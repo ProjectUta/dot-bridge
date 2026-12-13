@@ -1500,3 +1500,11 @@ class StaticPageTests(unittest.TestCase):
                     self.assertNotRegex(src, FORBIDDEN)
                     self.assertNotIn("mock-api", src)
                     self.assertNotRegex(src, r"\b(?:window\.)?pywebview(?:\.api)?\s*=(?!=)")
+
+    def test_v2_focused_letter_taller_than_the_feed_scrolls_to_its_top(self):
+        # 比消息区还高的信若居中，顶上写发件人和标题的那一行会被滚出去；这种卡片和告警卡一样顶部对齐。
+        script = (WEB / "v2/chat.js").read_text("utf-8")
+        # 算出来的对齐方式要真的交给 scrollIntoView。
+        scroll = script[script.index("var blockPos = "):]
+        self.assertRegex(scroll, r'^var blockPos = [^;]*;\s*focusedEl\.scrollIntoView\(\{ block: blockPos, ')
+        self.assertIn('focusedEl.offsetHeight > chatFeedEl.clientHeight) ? "start" : "center"', script)

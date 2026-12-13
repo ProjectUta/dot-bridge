@@ -2074,7 +2074,9 @@
 
     if (state.shouldScrollFocus && focusedEl && typeof focusedEl.scrollIntoView === "function") {
       state.shouldScrollFocus = false;
-      var blockPos = focusedEl.classList.contains("warning-card") ? "start" : "center";
+      // 告警卡、以及展开后比消息区还高的信都顶部对齐：居中会把顶上写发件人和标题的那一行滚出显示区。
+      var blockPos = (focusedEl.classList.contains("warning-card") ||
+        focusedEl.offsetHeight > chatFeedEl.clientHeight) ? "start" : "center";
       focusedEl.scrollIntoView({ block: blockPos, behavior: "smooth" });
       state.scrollToLatest = false;
     } else if (state.scrollToLatest || (wasAtBottom && savedScrollTop > 0)) {
