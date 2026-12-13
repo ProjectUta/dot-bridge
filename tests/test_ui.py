@@ -1534,3 +1534,14 @@ class StaticPageTests(unittest.TestCase):
         self.assertNotIn("endReplyAfterSend", failed)
         self.assertIn("endReplyAfterSend(draft);", queued)
         self.assertEqual(send.count("endReplyAfterSend(draft);"), 2)
+
+    def test_v2_send_without_recipients_leaves_the_recipient_list_open(self):
+        # 没选收件人就点发送会打开收件人列表；这一下点击不能再冒泡到“点外面就关”的监听把它关掉。
+        script = (WEB / "v2/chat.js").read_text("utf-8")
+        self.assertIn('getElementById("composer-send").addEventListener("click", openComposerConfirm);', script)
+        self.assertIn("!toPickerEl.contains(ev.target)", script)
+        start = script.index("function openComposerConfirm(ev) {")
+        branch = script[script.index("if (!state.selectedRecipients.length) {", start):]
+        branch = branch[:branch.index("return;")]
+        self.assertIn('if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();', branch)
+        self.assertIn("setToDropdownOpen(true);", branch)

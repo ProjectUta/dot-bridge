@@ -2191,7 +2191,7 @@
     });
   }
 
-  function openComposerConfirm() {
+  function openComposerConfirm(ev) {
     if (!state.groupId) {
       showToast("当前没有可用的群组");
       return;
@@ -2204,6 +2204,8 @@
     }
     if (!state.selectedRecipients.length) {
       showToast("请至少选择一位收件人");
+      // 这一下点击别再冒泡到“点外面就关”的监听，否则刚打开的收件人列表立刻又被关上。
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
       setToDropdownOpen(true);
       return;
     }
