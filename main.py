@@ -35,6 +35,8 @@ def load_config():
 def validate_config(config):
     from swall.groups import normalize
     from swall.changes import DEFAULT_BUDGET
+    from swall.updates import source
+    source(config)
     if not isinstance(config.get("repos"), list):
         raise ValueError("config.json 的 repos 必须是数组")
     config.setdefault("max_change_analyses_per_scan", DEFAULT_BUDGET)

@@ -555,6 +555,10 @@ def one_shot(data, now, *, alive=None, report=_UNREAD):
         if stopped.facts["seconds"] < threshold:
             v.red.remove(stopped)
             v.confirming = {"why": "wake", "seconds": stopped.facts["seconds"]}
+    state = health.read(data / "state.json")
+    update = state.get("update") if isinstance(state, dict) else None
+    if isinstance(update, dict) and update.get("verification_failed"):
+        v.hints.append(Finding("UPDATE_UNVERIFIED", "hint"))
     diagnostics = health.read(data / "group-diagnostics.json")
     if isinstance(diagnostics, dict):
         if diagnostics.get("error"):
@@ -728,6 +732,8 @@ def reason(f, now, *, localtime=time.localtime, plain=False):
 def hint_text(f, now, *, localtime=time.localtime, plain=False):
     """提示的文字（不带句号）。plain：会话里的写法，只有固定类别、时间和次数，不带原文（原文在 main.py health）。"""
     x = f.facts
+    if f.code == "UPDATE_UNVERIFIED":
+        return "Dot Bridge 更新签名验证失败，已忽略此版本"
     if f.code == "MISSING_GITHUB":
         return f"{f.repo} 缺少 github，请在配置中补全所有者/仓库名"
     if f.code == "OFFLINE":

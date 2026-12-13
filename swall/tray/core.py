@@ -7,6 +7,7 @@ import subprocess
 import sys
 from threading import Event, Thread
 import time
+import uuid
 
 from .. import desktop, health, i18n, verdict
 from ..state import pending_keys, write_json
@@ -87,6 +88,8 @@ class Tray:
         self.data = Path(data)
         self.path = self.data / "tray.json"
         self.port = port
+        self.session = uuid.uuid4().hex
+        self.exit_for_update = False
         self.code = health.install_code(self.data.parent)
         self.icon_ok = False
         self.error = None
@@ -121,7 +124,7 @@ class Tray:
         record = self._record()
         self.starts = [t for t in self.starts if type(t) in (int, float)
                        and 0 <= now["wall"] - t < health.STARTS_WINDOW]
-        record.update(status="ok", last_check=now, starts=self.starts, icon_ok=self.icon_ok,
+        record.update(session=self.session, status="ok", last_check=now, starts=self.starts, icon_ok=self.icon_ok,
                       code=self.code, seen=sorted(self.seen), blinking=self.blinking)
         if self.port is None:
             record.pop("port", None)
@@ -145,6 +148,8 @@ class Tray:
 
         state = health.read(self.data / "state.json")
         if isinstance(state, dict):
+            update = state.get("update")
+            self.exit_for_update = isinstance(update, dict) and update.get("exit_tray") == self.session
             try:
                 self.current = pending_keys(state)
             except (ValueError, TypeError, KeyError, AttributeError):
@@ -177,7 +182,7 @@ class Tray:
 
     def menu(self):
         lang = i18n.language(health.read(self.data / "settings.json"))
-        return [(key, i18n.t("tray_" + key, lang)) for key in ("open", "scan", "quit")]
+        return [(key, i18n.t("tray_" + key, lang)) for key in ("open", "scan", "update", "quit")]
 
     def act(self, action):
         if action == "quit":
@@ -189,6 +194,20 @@ class Tray:
                 self.refresh(acknowledge=True)
         elif action == "scan":
             desktop.launch("scan")
+        elif action == "update":
+            Thread(target=_check_updates, args=(self.data,), daemon=True).start()
+
+
+def _check_updates(data):
+    import json
+    from .. import updates
+    from ..state import Store
+    try:
+        config = json.loads((data.parent / "config.json").read_text("utf-8-sig"))
+        updates.check(Store(data), config, manual=True)
+        desktop.open_review(data, "menu")
+    except (ValueError, OSError, RuntimeError):
+        pass
 
 
 def open_dotbridge(data):

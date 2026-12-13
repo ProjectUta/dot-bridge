@@ -245,6 +245,9 @@ def _run_icon(tray, bell):
             draw()
         elif msg == WM_BELL or (msg == WM_TIMER and wp == CHECK) or (msg == WM_POWERBROADCAST and wp == 18):
             tray.refresh()
+            if tray.exit_for_update:
+                user.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+                return 1
             notice = tray.group_notice() if added else None
             if notice:
                 nid.flags = 0x10  # NIF_INFO

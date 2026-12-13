@@ -1,0 +1,12 @@
+[
+  {
+    "key_id": "d0cf3e3db71c4670",
+    "public_key": "1lHOCfO9STBxw+aFopHJIo8Cgq9Utqy+lnXJI4MPga4=",
+    "role": "release"
+  },
+  {
+    "key_id": "088c453b44156440",
+    "public_key": "URJLubBC5aX1ZVDmgMVy2w9jUSUJHMsNNnvFtCjoy1Y=",
+    "role": "backup"
+  }
+]

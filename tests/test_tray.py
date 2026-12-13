@@ -689,7 +689,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         for lang, title in (("zh", "打开审核窗口"), ("en", "Open review window"), ("ja", "レビュー画面を開く")):
             self.put("settings", {"language": lang})
             self.assertEqual(tray.menu()[0][1], title)
-        self.assertEqual([action for action, _ in tray.menu()], ["open", "scan", "quit"])
+        self.assertEqual([action for action, _ in tray.menu()], ["open", "scan", "update", "quit"])
         with patch.object(subprocess, "Popen") as popen:
             for action, args in (("open", ["ui"]), ("click", ["ui"]), ("scan", ["scan"])):
                 tray.act(action)

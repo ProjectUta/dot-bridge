@@ -290,7 +290,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":[],"result":{"ok":true,"unread":1,"notices":[{"id":"n1","key":"example-org/team-chat","label":"讨论组","kind":"announcement","title":"管理员公告","text":"下周例会改为周四。","at":3600,"read":false,"sender":"MistQuill"}]}}
 ```
 
-`at` 为 Unix 秒，公告的 `sender` 为 GitHub login，正文按纯文本显示。类型为 `invite_accepted`、`invite_declined`、`member_joined`、`member_left`、`write_granted`、`joined_group`、`announcement`、`delivery_failed`、`update`（预留）。投递失败标题为“已读未同步”或“信件未发出”，text 含文件名和原因。管理员可在通知面板[预览并发送公告](multigroup.md#管理员公告)，也可使用 CLI `main.py announce <群组键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
+`at` 为 Unix 秒，公告的 `sender` 为 GitHub login，正文按纯文本显示。类型为 `invite_accepted`、`invite_declined`、`member_joined`、`member_left`、`write_granted`、`joined_group`、`announcement`、`delivery_failed`、`update`（客户端或桥更新）。投递失败标题为“已读未同步”或“信件未发出”，text 含文件名和原因。管理员可在通知面板[预览并发送公告](multigroup.md#管理员公告)，也可使用 CLI `main.py announce <群组键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
 
 ### `client_notice_history(offset=0, limit=50)`
 
@@ -1482,3 +1482,43 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 ```json
 {"args":["org/chat"],"result":{"ok":true,"preview":{"key":"org/chat","login":"user","body":"sage-join-request v1\norg/chat\n我已安装 Dot Bridge，请求写权限"}}}
 ```
+
+## M7 客户端更新
+
+完整客户端和托盘共用本机状态。配置文件的 `update_source` 只接受 `owner/name`，默认 `ProjectUta/dot-bridge`。扫描按群查询的本地日期每天检查一次，错过时在下次扫描补查。只取 GitHub 最新正式发布的元数据和签名清单。断网不弹窗，次日重试。验签失败在健康检查显示 `UPDATE_UNVERIFIED`。内置公钥列表为空时不会提供更新。
+
+### `client_update_status()`
+
+对应 `DotBridgeData.updateStatus()`，读本机状态并复验签名。`current`、`available` 是版本号或 null，开发目录没有 VERSION 时不联网。`last_check` 是 Unix 秒或 null。`error` 是 null、`network`、`invalid` 或 `unverified`。`ok` 表示接口调用成功。仅当 `available` 非空时显示横幅，可收起至下次启动。首次发现新版本时写入一条 `kind="update"`、`key=""` 的通知。
+
+```json
+{"args":[],"result":{"ok":true,"current":"0.10.0","available":"0.11.0","notes":"改进了群组通知。","can_install":true,"last_check":1800000000,"error":null}}
+```
+
+### `client_update_check_now()`
+
+对应 `updateCheckNow()`，忽略日期立即检查，返回同样的状态。托盘“检查更新”也会刷新状态。
+
+```json
+{"args":[],"result":{"ok":true,"current":"0.10.0","available":null,"notes":"","can_install":false,"last_check":1800000000,"error":"unverified"}}
+```
+
+### `client_update_preview()`
+
+对应 `updatePreview()`，取当前语言说明，比较安装包记录中的文件哈希，按路径排序。模型解读走无工具预分析通道，单独标注 `opinion_label`。未启用 AI 或解读失败时 `model_opinion` 为 null，`analysis_error` 给出原因，不影响确认。说明、路径和模型输出均按纯文本显示，禁止作为 HTML、Markdown 或命令处理。
+
+```json
+{"args":[],"result":{"ok":true,"version":"0.11.0","notes":"改进了群组通知。","files":{"added":[],"modified":["swall/notices.py"],"removed":[]},"model_opinion":"通知显示可能有变化。","opinion_label":"模型意见","analysis_error":null,"can_install":true,"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+```
+
+### `client_update_install(preview_hash, confirm=false)`
+
+对应 `updateInstall(previewHash, true)`。仅在 `can_install` 为真且用户明确回答“现在更新吗？”后调用。缺少确认、预览过期、版本低于 `min_upgrade_from`、签名或下载校验失败都不会启动安装。失败返回 `{ok:false, error:string}`，可重新检查、预览和重试。成功返回 `{ok:true, result:"launched", version:string}`，表示已启动安装程序，尚未确认安装完成。
+
+```json
+{"args":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"result":"launched","version":"0.11.0"}}
+```
+
+确认后复验缓存清单的原始字节和预览，下载至 `data/update/`，核对大小和 SHA-256。Windows 使用 `/UPDATEFROM=<当前目录> /LANG=<zhCN|en|ja> /SILENT /SUPPRESSMSGBOXES /NORESTART`。安装程序通过 `-Detect` 核实原目录并沿用后端、待确认状态和托盘设置。目录不符或未检测到已有安装即中止。macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac.sh --install-dir <当前目录>`，沿用原设置。启动后仅退出本次托盘。安装器按原设置启动托盘，未启用托盘时辅助进程在成功后重新打开窗口，并负责清理临时文件。
+
+本地浏览器预览（`?preview=1`）可追加 `&update=available`、`&update=error`、`&update=none`。默认无更新。

@@ -11,11 +11,12 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import keys
 import public_check
 import release
 from bridge_catalog import catalog
@@ -115,7 +116,9 @@ class ReleaseTests(unittest.TestCase):
         fixture.start()
         cls.addClassCleanup(fixture.stop)
         cls.out = cls.root / "first"
-        release.main([cls.tree, str(cls.out), "--version", VERSION])
+        with redirect_stderr(io.StringIO()) as warnings:
+            release.main([cls.tree, str(cls.out), "--version", VERSION])
+        cls.warnings = warnings.getvalue()
         cls.data = (cls.out / ZIP).read_bytes()
         cls.digest = hashlib.sha256(cls.data).hexdigest()
 
@@ -124,7 +127,7 @@ class ReleaseTests(unittest.TestCase):
         release.main([self.tree, str(other), "--version", VERSION])
         self.assertEqual(self.data, (other / ZIP).read_bytes())
         with zipfile.ZipFile(self.out / ZIP) as archive:
-            self.assertEqual(archive.namelist(), sorted([*self.selected, "swall/VERSION"]))
+            self.assertEqual(archive.namelist(), sorted([*self.selected, "swall/VERSION", "swall/update_snapshot.json"]))
             for entry in archive.infolist():
                 self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
             for name in ("install_mac.sh", "uninstall_mac.sh"):
@@ -144,7 +147,7 @@ class ReleaseTests(unittest.TestCase):
             release.main([self.tree, str(self.root / "stale"), "--version", VERSION])
 
     def test_release_attachments(self):
-        self.assertEqual({p.name for p in self.out.iterdir()}, {ZIP, ZIP + ".sha256", GUIDE, "RELEASE-NOTES.md"})
+        self.assertEqual({p.name for p in self.out.iterdir()}, {ZIP, ZIP + ".sha256", GUIDE, "RELEASE-NOTES.md", "release.json"})
         self.assertEqual((self.out / (ZIP + ".sha256")).read_bytes(),
                          f"{self.digest}  {ZIP}\n".encode("ascii"))
         guide = (self.out / GUIDE).read_text("utf-8")
@@ -179,7 +182,7 @@ class ReleaseTests(unittest.TestCase):
         notes = (folder / "RELEASE-NOTES.md").read_text("utf-8")
         self.assertEqual(re.findall(r"^## (.+)$", notes, re.M), ["中文", "English", "日本語"])
         sections = re.split(r"^## .+\n", notes, flags=re.M)[1:]
-        assets = sorted(p for p in folder.iterdir() if p.name != "RELEASE-NOTES.md")
+        assets = sorted(p for p in folder.iterdir() if p.name not in ("RELEASE-NOTES.md", "release.json"))
         rows = [f"| [{p.name}]({release.DOWNLOAD}/v{VERSION}/{p.name}) | "
                 f"`{hashlib.sha256(p.read_bytes()).hexdigest()}` |" for p in assets]
         blocks = re.findall(r"^```.+?^```", sections[0], re.M | re.S)
@@ -190,6 +193,67 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual("SmartScreen" in section, setup)
             self.assertIn(f"]({release.DOWNLOAD}/v{VERSION}/{GUIDE})", section)
             self.assertNotIn("latest", section)
+
+    def test_unsigned_manifest(self):
+        self.assertIn("UNSIGNED", self.warnings)
+        manifest = json.loads((self.out / "release.json").read_bytes())
+        self.assertTrue(manifest["unsigned"])
+        self.assertEqual(manifest["version"], VERSION)
+        self.assertIsNone(manifest["min_upgrade_from"])
+        self.assertRegex(manifest["published"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertEqual(set(manifest["notes"]), {"zh", "en", "ja"})
+        self.assertEqual(set(manifest["assets"]), {ZIP, GUIDE})
+        with zipfile.ZipFile(self.out / ZIP) as archive:
+            expected = {name: hashlib.sha256(archive.read(name)).hexdigest() for name in archive.namelist()}
+            self.assertEqual(manifest["files"], expected)
+            expected.pop("swall/update_snapshot.json")
+            self.assertEqual(json.loads(archive.read("swall/update_snapshot.json")), expected)
+
+    def test_notes_and_key_input(self):
+        with self.assertRaises(SystemExit):
+            release.note_sections("## zh\n内容\n## en\nNotes")
+        key = self.root / "unused.pem"
+        with patch("getpass.getpass", side_effect=["one", "two"]), self.assertRaises(SystemExit):
+            keys.generate(key, passphrase=True)
+        self.assertFalse(key.exists())
+        key.write_bytes(b"invalid")
+        with patch("getpass.getpass") as prompt, self.assertRaises(SystemExit):
+            keys.sign(key, b"example")
+        prompt.assert_not_called()
+
+    def test_signed_release(self):
+        from swall.updates import verify_manifest
+        key = self.root / "throwaway.pem"
+        notes = self.root / "custom.md"
+        notes.write_bytes("## zh\n你好\n## en\nHi\n## ja\nこんにちは\n".encode())
+        out = self.root / "signed"
+        with patch("getpass.getpass", return_value=os.urandom(16).hex()) as prompt, redirect_stdout(io.StringIO()):
+            keys.generate(key, passphrase=True)
+            release.main([self.tree, str(out), "--version", "1.0.0", "--notes-file", str(notes),
+                          "--min-upgrade-from", "0.10.0", "--sign-key", str(key)])
+        self.assertEqual(prompt.call_count, 3)
+        self.assertIn(b"ENCRYPTED PRIVATE KEY", key.read_bytes())
+        public = json.loads(key.with_suffix(".pub").read_bytes())
+        raw = (out / "release.json").read_bytes()
+        sig = (out / "release.json.sig").read_bytes()
+        result = verify_manifest(raw, sig, [public])
+        self.assertEqual(result["notes"], dict(zh="你好", en="Hi", ja="こんにちは"))
+        self.assertEqual(result["min_upgrade_from"], "0.10.0")
+        with self.assertRaises(ValueError):
+            verify_manifest(raw + b" ", sig, [public])
+
+    def test_unencrypted_key_signs_without_prompt(self):
+        from swall.updates import verify_manifest
+        key = self.root / "plain.pem"
+        with patch("getpass.getpass") as prompt, redirect_stdout(io.StringIO()):
+            keys.generate(key)
+            signed = keys.sign(key, b"example")
+        prompt.assert_not_called()
+        self.assertTrue(key.read_bytes().startswith(b"-----BEGIN PRIVATE KEY-----"))
+        public = json.loads(key.with_suffix(".pub").read_bytes())
+        self.assertEqual(signed["key_id"], public["key_id"])
+        with self.assertRaises(SystemExit):
+            keys.generate(Path(release.__file__).parent / "inside.pem")
 
     def test_zip_only_notes(self):
         self.check_release_notes(self.out, setup=False)
@@ -204,6 +268,8 @@ class ReleaseTests(unittest.TestCase):
                       "ReadOnly := True", "启动 Dot Bridge", "--launch", "DotBridgeRoot", "CompareText(Current, Root)", "Open log",
                       "Retry", "ExecAndLogOutput", "Progress.SetText", "AllowDowngrade", "{#Bundle}"):
             self.assertIn(token, iss)
+        self.assertIn("{param:UPDATEFROM|}", iss)
+        self.assertIn("CompareText(ExpectedRoot, Lines[1])", iss)
         self.assertIn("AfterInstall: InstallPayload", iss)
         self.assertLess(iss.index("procedure InstallPayload;"), iss.index("RunInstaller(Args, Lines)"))
         self.assertIn("CompareText(Bound, InstallPath(''))", iss)
@@ -242,16 +308,18 @@ assert bundle.startswith('/DBundle=') and output.startswith('/O') and name.start
         self.assertEqual((out / name).read_bytes(), b"MZ" + self.data)
         digest = hashlib.sha256(b"MZ" + self.data).hexdigest()
         self.assertEqual((out / (name + ".sha256")).read_bytes(), f"{digest}  {name}\n".encode())
+        manifest = json.loads((out / "release.json").read_bytes())
+        self.assertEqual(manifest["assets"][name], dict(sha256=digest, size=(out / name).stat().st_size))
         notes = (out / "RELEASE-NOTES.md").read_text("utf-8")
         self.assertNotIn("latest", notes)
         for text in ("SmartScreen", "unsigned", "Sage", name, digest, GUIDE, self.digest,
                      f"tag=v{VERSION}", f"$tag = 'v{VERSION}'", "install_windows.ps1", "install_mac.sh"):
             self.assertIn(text, notes)
         for path in out.iterdir():
-            if path.name != "RELEASE-NOTES.md":
+            if path.name not in ("RELEASE-NOTES.md", "release.json"):
                 self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), notes)
         for path in self.out.iterdir():
-            if path.name == "RELEASE-NOTES.md":
+            if path.name in ("RELEASE-NOTES.md", "release.json"):
                 continue
             self.assertEqual(path.read_bytes(), (out / path.name).read_bytes())
 

@@ -394,6 +394,10 @@
     ];
 
     var list = recent.slice();
+    if (getQueryParam("update") === "available") {
+      list.unshift({ id: "notice-update", key: "", label: "Dot Bridge", kind: "update",
+        title: "Dot Bridge", text: "可以更新到 0.11.0", at: now, read: false });
+    }
     for (var i = 0; i < 52; i += 1) {
       var sample = historySamples[i % historySamples.length];
       list.push({
@@ -3074,6 +3078,43 @@
         ok: true,
         message: "已切换界面语言为 " + findLabel(mockState.languages, id)
       });
+    },
+
+    updateStatus: function () {
+      if (isPywebviewPresent()) return callApi("client_update_status", []);
+      var mode = getQueryParam("update");
+      var available = mode === "available";
+      var notes = { zh: "改进了群组通知。", en: "Improved group notifications.", ja: "グループ通知を改善しました。" };
+      return Promise.resolve({
+        ok: true, current: "0.10.0", available: available ? "0.11.0" : null,
+        notes: available ? notes[getQueryParam("lang") || mockState.language] || notes.zh : "", can_install: available,
+        last_check: Math.floor(Date.now() / 1000), error: mode === "error" ? "unverified" : null
+      });
+    },
+
+    updateCheckNow: function () {
+      if (isPywebviewPresent()) return callApi("client_update_check_now", []);
+      return DotBridgeData.updateStatus();
+    },
+
+    updatePreview: async function () {
+      if (isPywebviewPresent()) return callApi("client_update_preview", []);
+      var status = await DotBridgeData.updateStatus();
+      if (!status.available) return { ok: false, error: status.error || "No verified update available" };
+      var labels = { zh: "模型意见", en: "Model opinion", ja: "モデルの意見" };
+      return {
+        ok: true, version: status.available, notes: status.notes, can_install: true,
+        files: { added: ["swall/new.py"], modified: ["swall/notices.py"], removed: ["swall/old.py"] },
+        model_opinion: status.notes, opinion_label: labels[getQueryParam("lang") || mockState.language] || labels.zh,
+        analysis_error: null, preview_hash: "a".repeat(64)
+      };
+    },
+
+    updateInstall: function (previewHash, confirm) {
+      if (isPywebviewPresent()) return callApi("client_update_install", [previewHash, confirm === true]);
+      return Promise.resolve(getQueryParam("update") === "available" && confirm === true && previewHash === "a".repeat(64)
+        ? { ok: true, result: "launched", version: "0.11.0" }
+        : { ok: false, error: "Update confirmation required" });
     },
 
     scanNow: function () {

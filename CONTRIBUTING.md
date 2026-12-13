@@ -43,3 +43,21 @@ The builder checks the working tree and the requested Git snapshot, then uses `g
 The builder checks the bridge catalog, writes `swall/VERSION` and puts a versioned guide link inside the ZIP. The separate `INSTALL-WITH-AI.md` contains the finished ZIP digest. The installer embeds that same ZIP.
 
 Verify each ZIP and optional EXE against its `.sha256` file. Review the English, Chinese and Japanese instructions in `RELEASE-NOTES.md`. The build runs locally. For publication, use the matching tag (for example `v1.2.3`), use the notes as the release body and attach the ZIP, optional EXE, corresponding checksum files and rendered installation guide.
+
+## Sign a release for in-app updates
+
+Install `cryptography` in a developer environment with `python -m pip install cryptography` for signing, key generation and the release tests. It is not a client dependency. Run key generation on a trusted machine, with a new output path outside any repository (the tool refuses a path inside a Git checkout). Every maintainer who publishes releases uses their own key; the project also keeps one offline backup key.
+
+```sh
+python release/keys.py generate <private-file.pem>
+```
+
+By default the key file is not encrypted, so releasing needs no typing: the file itself is the secret. Keep it in your user profile, outside Git, CI and release attachments, and back it up. Add `--passphrase` to encrypt it instead; signing then prompts for it. The printed JSON and sibling `.pub` file contain the base64 raw Ed25519 public key and its `key_id` (first 16 lowercase hex digits of its SHA-256). Review the fingerprints independently. Add each maintainer's public record and the backup's to the array in `swall/update_keys.json` **before building the first client that should trust them**. An empty list rejects every update. To rotate, ship the new list signed with a still trusted key. Remove a retired entry or mark it `"revoked": true`. Keep the backup offline.
+
+```sh
+python release/release.py HEAD dist/1.2.3 --version 1.2.3 --sign-key <private-file.pem> --notes-file notes.md --min-upgrade-from 0.10.0
+```
+
+Add `--setup-exe` as above for Windows. An encrypted key prompts for its passphrase locally. The optional UTF-8 notes file uses three nonempty Markdown sections headed `## zh`, `## en`, `## ja`. Without it, the localized generated release notes are used. Omit the minimum version for no lower bound. The package contains a file hash receipt at `swall/update_snapshot.json` covering all other ZIP entries. The manifest also hashes the receipt itself.
+
+Publish `release.json` and `release.json.sig` alongside the attachments above. The signature file is JSON with `key_id` and `signature` (base64 Ed25519 over the exact manifest bytes). Preserve those bytes, including the final newline. A build without a signing key has `"unsigned": true` and no signature file. Such builds are for manual installation only. Users of 0.9.x must manually install a trusted M7 build once.

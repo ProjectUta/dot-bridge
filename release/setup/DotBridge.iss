@@ -160,7 +160,7 @@ end;
 procedure InitializeWizard;
 var
   Lines: TArrayOfString;
-  Error, Prompt: String;
+  Error, Prompt, ExpectedRoot: String;
 begin
   LogFile := AddBackslash(GetEnv('TEMP')) + 'DotBridge-Setup-' +
     GetDateTimeString('yyyymmdd-hhnnss', '-', '-') + '.log';
@@ -173,6 +173,10 @@ begin
   if GetArrayLength(Lines) > 4 then
     if Lines[4] <> '' then MsgBox(Lines[4], mbInformation, MB_OK);
   Upgrade := Lines[0] = '1';
+  { In-app updates may never fall through to a fresh install or a different root. }
+  ExpectedRoot := ExpandConstant('{param:UPDATEFROM|}');
+  if (ExpectedRoot <> '') and ((not Upgrade) or (CompareText(ExpectedRoot, Lines[1]) <> 0)) then
+    RaiseException(CustomMessage('Choose'));
   Backend := Lines[2];
   PendingChoice := Lines[6] = '1';
   if GetArrayLength(Lines) > 7 then

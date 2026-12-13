@@ -6,7 +6,7 @@ from functools import wraps
 from pathlib import Path
 import time
 
-from . import apibackends, credstore
+from . import apibackends, credstore, updates
 from .setupapi import SetupApi
 from .groups import analysis_allowed, group_key, group_label, require_writable
 from .parser import valid_filename
@@ -26,6 +26,7 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard",
                   "client_open_review", "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
                   "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                   "client_create_bridge_preview", "client_create_bridge_confirm",
+                  "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                   "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
                   "client_invite_preview", "client_invite_confirm", "client_retry_outbox", "client_discard_outbox",
                   "client_outbox_draft", "admin_groups", "announce_preview", "announce_send")
@@ -441,6 +442,19 @@ class ClientApi(SetupApi):
         result = create_bridge(self._group_config_path(), self._store, link, preview_hash=preview_hash, workdir=workdir)
         self._reload_groups()
         return result
+
+    def client_update_status(self):
+        return updates.status(self._store, self._config, self._lang())
+
+    def client_update_preview(self):
+        return updates.preview(self._store, self._config, self._lang())
+
+    def client_update_check_now(self):
+        updates.check(self._store, self._config, manual=True)
+        return self.client_update_status()
+
+    def client_update_install(self, preview_hash, confirm=False):
+        return updates.install(self._store, self._config, self._lang(), preview_hash, confirm)
 
     def client_upgrade_bridge_status(self, key):
         from .bridgeupgrade import status

@@ -167,8 +167,8 @@
 
 **发布端。**
 1. 每个版本除安装包外，多发 `release.json` 和 `release.json.sig`。`release.json`：`version`、`published`（UTC）、`min_upgrade_from`（可空）、`notes`（zh / en / ja 三段）、`assets`（文件名 → SHA-256 与大小，含 ZIP、Windows 安装程序、INSTALL-WITH-AI.md）、`files`（安装包内每个文件 → SHA-256，用于列出改动）。
-2. `release.json.sig` 是对 `release.json` 原始字节的 Ed25519 签名（base64，附 key id）。`release/release.py --sign-key <私钥文件>` 生成；私钥文件加密保存，签名时由本人输入口令，私钥不进仓库、不进 CI。
-3. 维护两把密钥：主密钥（发版用）和备用密钥（离线保存，只在主密钥丢失或泄露时用）。两把公钥都内置在 Dot Bridge 里，任一把签名有效即可。换密钥（撤销旧钥、加新钥）随某个版本发布：新版本内置新的公钥列表。
+2. `release.json.sig` 是对 `release.json` 原始字节的 Ed25519 签名（base64，附 key id）。`release/release.py --sign-key <私钥文件>` 生成。已定：私钥默认不设口令（发版不用输入），文件本身就是秘密，放在发版人自己的用户目录，不进仓库、不进 CI；需要时可加口令。
+3. 每个负责发版的人各用自己的密钥，另有一把备用密钥离线保存（只在发版密钥丢失或泄露时用）。所有公钥都内置在 Dot Bridge 里，任一把签名有效即可。换密钥（撤销旧钥、加新钥）随某个版本发布：新版本内置新的公钥列表。
 
 **客户端。**
 1. 默认更新源 `ProjectUta/dot-bridge`，配置项 `update_source` 可改（只接受 `owner/name`）。

@@ -1,5 +1,6 @@
 {
   "repos": [],
+  "update_source": "ProjectUta/dot-bridge",
   "claude_path": "%USERPROFILE%\\.local\\bin\\claude.exe",
   "ai_backend": "claude",
   "api_backends": {

@@ -4,11 +4,14 @@ python release/release.py <commit> <output-dir> --version 1.2.3 [--setup-exe ISC
 The optional Windows build uses Inno Setup 6.7.4 and its Japanese language file.
 """
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import io
+import json
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import zipfile
@@ -201,13 +204,53 @@ def release_notes(tree, attachments, version, digest):
     ])
 
 
+def note_sections(text):
+    labels = {"中文": "zh", "English": "en", "日本語": "ja", "zh": "zh", "en": "en", "ja": "ja"}
+    parts = re.split(r"(?m)^#{1,2}[ \t]+(zh|en|ja|中文|English|日本語)[ \t]*$", text)
+    result = {labels[key]: value.strip() for key, value in zip(parts[1::2], parts[2::2])}
+    if len(parts) != 7 or len(result) != 3 or not all(result.values()):
+        raise SystemExit("Expected three nonempty Markdown sections ## zh, ## en, ## ja")
+    return result
+
+
+def json_bytes(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+
+
+def write_manifest(args, attachments, notes, hashes, reviews):
+    assets = {p.name: dict(sha256=hashlib.sha256(p.read_bytes()).hexdigest(), size=p.stat().st_size)
+              for p in attachments.iterdir() if p.suffix != ".sha256"}
+    manifest = dict(version=args.version, min_upgrade_from=args.min_upgrade_from,
+                    published=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    notes=note_sections((args.notes_file or notes).read_text("utf-8-sig")),
+                    assets=assets, files=hashes)
+    if not args.sign_key:
+        manifest["unsigned"] = True
+        print("WARNING: UNSIGNED RELEASE. Clients will reject this update!", file=sys.stderr)
+    raw = json_bytes(manifest)
+    if len(raw) > 2**20:
+        raise SystemExit("release.json exceeds the 1 MiB client limit")
+    require_clean(public_check.check_files({"release.json": raw}, reviews))
+    (attachments / "release.json").write_bytes(raw)
+    if args.sign_key:
+        from keys import sign
+        signature = json_bytes(sign(args.sign_key, raw))
+        require_clean(public_check.check_files({"release.json.sig": signature}, reviews))
+        (attachments / "release.json.sig").write_bytes(signature)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("commit")
     parser.add_argument("output", type=Path, help="new or empty directory")
     parser.add_argument("--version", required=True, help="SemVer without the v prefix")
     parser.add_argument("--setup-exe", type=Path, metavar="ISCC", help="also build Windows setup with ISCC.exe")
+    parser.add_argument("--sign-key", type=Path, help="Ed25519 private key (PKCS8 PEM, optionally encrypted)")
+    parser.add_argument("--notes-file", type=Path, help="Markdown with ## zh, ## en, ## ja sections")
+    parser.add_argument("--min-upgrade-from", help="oldest compatible installed SemVer")
     args = parser.parse_args(argv)
+    if args.min_upgrade_from is not None and not SEMVER.fullmatch(args.min_upgrade_from):
+        parser.error("expected a SemVer for --min-upgrade-from")
     version = args.version
     if not SEMVER.fullmatch(version):
         parser.error("expected a SemVer version such as 1.2.3 or 1.2.3-rc.1")
@@ -226,6 +269,13 @@ def main(argv=None):
         (tree / GUIDE).write_text(f"[Download the rendered installation guide for v{version}]"
                                   f"({DOWNLOAD}/v{version}/{GUIDE})\n", encoding="utf-8", newline="\n")
         (tree / "swall/VERSION").write_bytes((version + "\n").encode("ascii"))
+        # Keep a receipt for the entire package, including files skipped by
+        # platform installers. Its own digest is computed from the receipt on read.
+        hashes = {p.relative_to(tree).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                  for p in tree.rglob("*") if p.is_file()}
+        receipt = "swall/update_snapshot.json"
+        (tree / receipt).write_bytes(json_bytes(hashes))
+        hashes[receipt] = hashlib.sha256((tree / receipt).read_bytes()).hexdigest()
         write_zip(tree, archive)
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 
@@ -249,6 +299,7 @@ def main(argv=None):
         notes = Path(tmp) / "RELEASE-NOTES.md"
         notes.write_bytes(release_notes(tree, attachments, version, digest).encode("utf-8"))
         require_clean(public_check.check_files({notes.name: notes.read_bytes()}, reviews))
+        write_manifest(args, attachments, notes, hashes, reviews)
         shutil.copytree(attachments, args.output, dirs_exist_ok=True)
         shutil.copyfile(notes, args.output / notes.name)
         print(f"{digest}  {archive.name}")

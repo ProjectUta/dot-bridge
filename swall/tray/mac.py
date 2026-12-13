@@ -45,6 +45,9 @@ class DotBridgeTrayController(F.NSObject):
     @objc.IBAction
     def refresh_(self, sender):
         self.tray.refresh()
+        if self.tray.exit_for_update:
+            A.NSApplication.sharedApplication().stop_(self)
+            return
         notice = self.tray.group_notice()
         if notice:
             notification = F.NSUserNotification.alloc().init()
