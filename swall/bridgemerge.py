@@ -1,4 +1,4 @@
-"""协议的逐行三方合并。模型仅解释原文，不参与匹配、选择或生成提交。"""
+"""协议的逐行三方合并。仅接收方告警解读原文，模型不参与合并和发布。"""
 import difflib
 import json
 
@@ -74,8 +74,7 @@ def plan(original, group, target, mode, original_sha=None, original_version=None
             item = dict(id=kind + "-" + str(len(groups[kind]) + 1), path=path, line=start + 1,
                         original=before, group=ours, template=theirs, choice=None,
                         group_diff=diff(before, ours, "原文", "本群"),
-                        template_diff=diff(before, theirs, "原文", "新模板"),
-                        label="模型意见", explanation="", explain_status="pending")
+                        template_diff=diff(before, theirs, "原文", "新模板"))
             groups[kind].append(item)
             parts.append("".join(base[cursor:start]))
             parts.append(item if kind == "conflict" else ours if kind == "keep" else theirs)
@@ -131,8 +130,15 @@ def match_received(report, files, incoming):
     return True
 
 
+def prepare_analysis(report):
+    """只有接收方成功还原的告警才需要解读。"""
+    for items in report["groups"].values():
+        for item in items:
+            item.update(label="模型意见", explanation="", explain_status="pending")
+
+
 def pending(report):
-    return [item for items in report["groups"].values() for item in items if item["explain_status"] == "pending"]
+    return [item for items in report["groups"].values() for item in items if item.get("explain_status") == "pending"]
 
 
 def explain(items, config, language, data):

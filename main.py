@@ -591,8 +591,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                                         ("conflict", "两边都改了同一处、需要你选的")):
                         print(title)
                         for item in report["groups"][kind]:
-                            print(item["id"], item["path"], item["line"], item["label"],
-                                  item["explanation"] or "暂无解读", item["choice"] or "")
+                            print(item["id"], item["path"], item["line"], item["choice"] or "")
                             print(item["group_diff"], item["template_diff"], sep="")
                     if not result["can_confirm"]:
                         print("请用 --choose 冲突编号=group 或 --choose 冲突编号=template 逐处选择。"
@@ -600,8 +599,6 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                               else "合并后没有变动，无需提交。")
                     for name, diff in result["diffs"].items():
                         print(name, diff or "无变化", sep="\n")
-                    opinion = result["interpretation"]
-                    print(opinion["label"], opinion["summary"], opinion["detail"] or "暂无解读")
             elif args.command == "invite":
                 result = bridgeadmin.invite(path, store, args.key, args.login,
                                             preview_hash=args.confirm, gh_runner=gh_runner)

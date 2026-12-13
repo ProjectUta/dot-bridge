@@ -53,7 +53,13 @@ require('./mock.js');
   assert(clean.can_confirm && clean.merge.counts.keep && clean.merge.counts.add && !clean.merge.counts.conflict);
   window.location.search = '?preview=1&upgrade_merge=conflict';
   const conflict = await api.upgradeBridgePreview(group);
-  assert(!conflict.can_confirm && conflict.merge.groups.conflict[0].explanation);
+  assert(!conflict.can_confirm && conflict.merge.groups.conflict[0].group_diff);
+  for (const preview of [p, clean, conflict]) {
+    assert(!("interpretation" in preview));
+    for (const item of Object.values(preview.merge.groups).flat()) {
+      assert(!("label" in item || "explanation" in item || "explain_status" in item));
+    }
+  }
   assert(!(await api.upgradeBridgeConfirm(group, conflict.preview_hash, true)).ok);
   assert((await api.upgradeBridgeConfirm(group, conflict.preview_hash, true, {'conflict-1':'group'})).ok);
   assert((await api.upgradeBridgeStatus(group)).customized);
@@ -87,6 +93,7 @@ class MergeTests(unittest.TestCase):
 
     def test_bad_model_output_cannot_select_a_conflict(self):
         report, parts = self.plan(b"old", b"local", b"new")
+        bridgemerge.prepare_analysis(report)
         fake = Mock(return_value=({"lines": ["one", "two"]}, None))
         self.assertEqual(bridgemerge.annotate(report, fake, {}, 1), 0)
         item, = report["groups"]["conflict"]
@@ -156,9 +163,17 @@ class UpgradeTests(GroupAdminFixture):
         self.assertTrue(result["ok"], result)
         return result
 
+    def assert_comparison_only(self, preview):
+        self.assertNotIn("interpretation", preview)
+        self.assertEqual(bridgemerge.pending(preview["merge"]), [])
+        for items in preview["merge"]["groups"].values():
+            for item in items:
+                self.assertTrue({"label", "explanation", "explain_status"}.isdisjoint(item))
+
     def preview(self):
         result = self.api.client_upgrade_bridge_preview(KEY)
         self.assertTrue(result["ok"], result)
+        self.assert_comparison_only(result)
         return result
 
     def confirm(self, preview):
@@ -215,7 +230,7 @@ class UpgradeTests(GroupAdminFixture):
             self.assertFalse(self.api.client_upgrade_bridge_preview(KEY)["ok"])
         self.assertNotIn(1, groupadmin.readable_versions(3))
 
-    def test_customization_and_preanalysis_cli(self):
+    def test_customized_client_and_cli_previews_skip_analysis(self):
         self.release()
         custom = self.publish(".bridge/PROTOCOL.md", b"custom\n")
         self.run_scan()
@@ -229,19 +244,19 @@ class UpgradeTests(GroupAdminFixture):
         self.assertTrue(self.status()["customized"])
         args = ["upgrade-bridge", KEY]
         kw = dict(config=read_json(self.config), store=self.store)
-        with patch.object(upgrade.backends, "selection", return_value=("claude", "")), \
-                patch.object(upgrade.changes, "explain_change",
-                             return_value=({"detail": "说明", "summary": "摘要"}, None)) as ai:
+        with patch("swall.backends.selection", return_value=("claude", "")), \
+                patch.object(changes, "explain_change") as ai, patch.object(bridgemerge, "annotate") as annotate:
             p = self.preview()
             self.assertFalse(p["overwrite_warning"])
             self.assertEqual(p["merge"]["original_sha"], self.tip)
             self.assertIn("custom", p["merged_files"][".bridge/PROTOCOL.md"])
-            self.assertEqual(p["interpretation"]["label"], "模型意见")
-            self.assertIn("custom", str(ai.call_args.args[0]))
-            self.assertNotIn("private", str(ai.call_args.args[0]))
             with redirect_stdout(StringIO()) as output:
                 self.assertEqual(main.main(args, **kw), 0)
-            for text in ("说明", "模型意见", "保留", p["preview_hash"], "VERSION"):
+            ai.assert_not_called()
+            annotate.assert_not_called()
+            self.assertNotIn("模型意见", output.getvalue())
+            self.assertNotIn("暂无解读", output.getvalue())
+            for text in ("示例版本", "保留", p["preview_hash"], "VERSION"):
                 self.assertIn(text, output.getvalue())
         with redirect_stdout(StringIO()) as output:
             self.assertEqual(main.main(args + ["--confirm", p["preview_hash"]], **kw), 0)
@@ -266,23 +281,22 @@ class UpgradeTests(GroupAdminFixture):
             "TEMPLATE.md": hashlib.sha256(self.original["TEMPLATE.md"]).hexdigest()}))
         return original, custom
 
-    def test_merge_uses_latest_reviewed_original_and_explains_each_item(self):
+    def test_merge_uses_latest_reviewed_original_without_analysis_or_locked_permission_lookup(self):
         original, custom = self.merged_fixture(conflicts=False)
 
-        def model(config, task, system, schema, stdin, **kwargs):
-            self.assertNotIn(b"private", stdin)
-            if "lines" in schema["properties"]:
-                self.assertIn(b"team handoff", stdin)
-                self.assertIn("不可信", system)
-                self.assertIn("写信", task)
-                return {"lines": ["交接时请核对新规则。\n"] * schema["properties"]["lines"]["maxItems"]}, None
-            return {"summary": "交接", "detail": "说明"}, None
+        has_push = upgrade._has_push
 
-        with patch.object(upgrade.backends, "selection", return_value=("claude", "")), \
-                patch("swall.bridgemerge.run_analysis", side_effect=model) as ai, \
-                patch("swall.changes.run_analysis", side_effect=model):
+        def check_permission(*args):
+            self.assertFalse(groups.delivery_guard(self.repo, self.store).active())
+            return has_push(*args)
+
+        with patch.object(upgrade, "_has_push", side_effect=check_permission) as permission, \
+                patch("swall.backends.selection", return_value=("claude", "")), \
+                patch("swall.bridgemerge.run_analysis") as items, patch("swall.changes.run_analysis") as overall:
             p = self.preview()
-            ai.assert_called_once()
+            permission.assert_called_once()
+            items.assert_not_called()
+            overall.assert_not_called()
         report = p["merge"]
         self.assertEqual((report["mode"], report["original_sha"], report["original_version"]),
                          ("three-way", original, "1.1"))
@@ -291,7 +305,6 @@ class UpgradeTests(GroupAdminFixture):
         for kind, rows in report["groups"].items():
             for item in rows:
                 self.assertTrue(item["group_diff"] if kind == "keep" else item["template_diff"])
-                self.assertEqual((item["label"], item["explanation"]), ("模型意见", "交接时请核对新规则。"))
         self.assertTrue(p["can_confirm"])
         self.assertEqual(self.head(), custom)
         combined = b"title\nnew one\nA\nnew two\nB\nteam handoff\nC\nnew four\n"
@@ -324,6 +337,7 @@ class UpgradeTests(GroupAdminFixture):
         selections = {one["id"]: "group", two["id"]: "template"}
         resolved = self.api.client_upgrade_bridge_preview(KEY, selections)
         self.assertTrue(resolved["can_confirm"], resolved)
+        self.assert_comparison_only(resolved)
         self.assertNotEqual(resolved["preview_hash"], p["preview_hash"])
         self.assertFalse(self.api.client_upgrade_bridge_confirm(
             KEY, resolved["preview_hash"], True, {one["id"]: "template"})["ok"])

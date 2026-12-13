@@ -1,8 +1,7 @@
 """从已审快照识别模板。自动和确认发布共用一次性、带租约的推送。"""
-from functools import partial
 import subprocess
 
-from . import backends, bridgeadmin, bridgemerge, bridgetemplate as template, changes, groupadmin as admin, history, notices, send
+from . import bridgeadmin, bridgemerge, bridgetemplate as template, changes, groupadmin as admin, history, notices, send
 from .bridgetemplate import MINOR_FILES, UPGRADE_FILES
 from .gitio import Git, checked_sha
 from .groups import group_key, group_label, require_writable
@@ -150,6 +149,7 @@ def receiver_merge(git, approved, pin):
         return None
     report, parts = _merge(git, approved, source, entries, target)
     if report["mode"] == "three-way" and bridgemerge.match_received(report, parts, incoming):
+        bridgemerge.prepare_analysis(report)
         return report
     return None
 
@@ -167,7 +167,7 @@ def _plan(git, approved, tip, auto, options, choices, confirming):
     report = digest = None
     if not auto:
         report, parts = _merge(git, approved, source, before, target)
-        # 绑定预览时已选择的答案、完整备选原文和目标，解读本身不参与授权。
+        # 绑定预览时已选择的答案、完整备选原文和目标。
         selected = options["choices"]
         if not isinstance(choices, dict) or any(k in selected and selected[k] != v for k, v in choices.items()):
             raise ValueError("冲突选择已变化，请重新预览")
@@ -185,26 +185,6 @@ def _plan(git, approved, tip, auto, options, choices, confirming):
             diffs[path] = bridgemerge.diff(source.get(name, b"").decode(), data.decode(),
                                            "a/" + path if name in before else "/dev/null", "b/" + path)
     return edits, diffs, report, digest, target
-
-
-def _opinion(config, store, diffs, report):
-    opinion = dict(label="模型意见", explain_status="none", summary="", detail="")
-    if backends.selection(config, store.data)[0] != "none":
-        bridgemerge.annotate(report, partial(changes.explain_change, data=store.data), config,
-                             budget=len(bridgemerge.pending(report)))
-        patch = dict(diff=[dict(kind="ctx", text=line) for diff in diffs.values() for line in diff.splitlines()],
-                     diff_note=None)
-        try:
-            result, error = changes.explain_change(patch, config, data=store.data)
-            if error:
-                return dict(opinion, explain_status="error", detail=error)
-            opinion.update(explain_status="done", summary=result["summary"], detail=result["detail"])
-        except Exception as error:
-            opinion.update(explain_status="error", detail=str(error))
-    else:
-        for item in bridgemerge.pending(report):
-            item["explain_status"] = "none"
-    return opinion
 
 
 def _published(store, repo, base, sha, target, auto):
@@ -231,7 +211,18 @@ def _published(store, repo, base, sha, target, auto):
 
 
 def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None, _auto=False):
+    previewing = not _auto and preview_hash is None
+    if previewing:
+        # 预览时在群锁外查询权限，确认发布时仍在锁内复核。
+        initial = admin._read_config(path)
+        checked = admin._find(initial, key)
+        if not checked:
+            raise ValueError("群组未添加")
+        if not _has_push(initial, checked, gh_runner):
+            raise ValueError("需要有写权限的成员升级")
     with bridgeadmin._write_target(path, store, key) as (config, repo, git):
+        if previewing and checked != repo:
+            raise ValueError("群组配置已变化，请重新预览")
         key = group_key(repo)
         approved = _baseline(repo, store)
         row = classify(git, approved)
@@ -240,7 +231,7 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
         if (not row["supported"] or row["classification"] not in eligible
                 or _auto and row["minor"] >= latest["minor"]):
             raise ValueError("该群没有可用的协议升级")
-        if not _has_push(config, repo, gh_runner):
+        if not previewing and not _has_push(config, repo, gh_runner):
             raise ValueError("需要有写权限的成员升级")
         receipt = bridgeadmin._receipt(store, "upgrade", key)
         saved = bridgeadmin._load(receipt, preview_hash) if preview_hash is not None else None
@@ -260,14 +251,13 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
             raise ValueError("升级提交只能修改指定协议文件")
         if not _auto:
             if saved is None:
-                opinion = _opinion(config, store, diffs, report)
                 write_json(receipt, dict(options=options, preview_hash=digest))
                 warning = ("未找到原模板，将整份覆盖本群对 PROTOCOL.md 或 TEMPLATE.md 的改动"
                            if report["mode"] == "overwrite" else "")
                 ready = all(i["choice"] for i in report["groups"]["conflict"])
                 return dict(ok=True, **options, diffs=diffs, overwrite_warning=warning, merge=report,
                             merged_files={".bridge/" + n: raw.decode() for n, raw in files.items()},
-                            can_confirm=ready and bool(edits), interpretation=opinion, preview_hash=digest)
+                            can_confirm=ready and bool(edits), preview_hash=digest)
             if digest != preview_hash:
                 raise ValueError("预览哈希不符，请重新预览")
         if not edits:

@@ -180,7 +180,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 按群复核权限和远端协议文件。`approved` 是已审基准，`base` 是这次预览的远端提交。`merge.mode` 为 `standard`（标准模板）、`three-way`（保留本群改动）或 `overwrite`（从已审基准沿第一父提交找不到匹配模板）。最后一种必须突出显示 `overwrite_warning`。
 
-先显示 `merge.summary` 和 `counts`，再按 `groups.keep`（本群自己改过、会保留的）、`add`（新版本带来的、会加入的）、`conflict`（两边都改了同一处、需要你选的）逐条展示。每条先显示 `label` 和 `explanation`，其下并排或上下显示 `original`、`group`、`template`。`line` 从原模板第 1 行起算。`group_diff` 和 `template_diff` 用 +/- 标明相对原文的增删。`interpretation` 为整体解读。所有内容按纯文本展示，模型意见仅供参考，以原文为准。预分析只处理本群的比较内容。`explain_status` 可以是 done、pending、none（未开启）或 error（解读失败），缺少意见时仍可查看原文。
+先显示 `merge.summary` 和 `counts`，再按 `groups.keep`（本群自己改过、会保留的）、`add`（新版本带来的、会加入的）、`conflict`（两边都改了同一处、需要你选的）逐条展示。每条并排或上下显示 `original`、`group`、`template`。`line` 从原模板第 1 行起算。`group_diff` 和 `template_diff` 用 +/- 标明相对原文的增删。所有内容按纯文本展示。客户端和命令行的协议升级预览都不调用 AI，不返回解读字段，也无需轮询。
 
 `choices` 是冲突编号到 `"group"`（保留本群的）或 `"template"`（用新模板的）的映射。可传部分选择再次预览。`merged_files` 为合并后全文，`diffs` 为相对本群现状的三份统一格式 diff，空串表示无变化。未选的冲突暂时显示本群原文，不能直接确认。选完后建议带完整选择重新预览，使用最新的 `preview_hash`。全部选完且确有变动才有 `can_confirm:true`。
 
@@ -198,13 +198,12 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
       "counts":{"keep":0,"add":1,"conflict":1},
       "groups":{
         "keep":[],
-        "add":[{"id":"add-1","path":".bridge/VERSION","line":1,"original":"1\n","group":"1\n","template":"2\n","choice":null,"group_diff":"","template_diff":"--- 原文\n+++ 新模板\n@@ -1 +1 @@\n-1\n+2\n","label":"模型意见","explanation":"升级后需要支持第二版的客户端。","explain_status":"done"}],
-        "conflict":[{"id":"conflict-1","path":".bridge/PROTOCOL.md","line":1,"original":"交接\n","group":"写明负责人\n","template":"列出下一步\n","choice":null,"group_diff":"--- 原文\n+++ 本群\n@@ -1 +1 @@\n-交接\n+写明负责人\n","template_diff":"--- 原文\n+++ 新模板\n@@ -1 +1 @@\n-交接\n+列出下一步\n","label":"模型意见","explanation":"本群交接要写明谁接手，新版要求说明接下来做什么。","explain_status":"done"}]
+        "add":[{"id":"add-1","path":".bridge/VERSION","line":1,"original":"1\n","group":"1\n","template":"2\n","choice":null,"group_diff":"","template_diff":"--- 原文\n+++ 新模板\n@@ -1 +1 @@\n-1\n+2\n"}],
+        "conflict":[{"id":"conflict-1","path":".bridge/PROTOCOL.md","line":1,"original":"交接\n","group":"写明负责人\n","template":"列出下一步\n","choice":null,"group_diff":"--- 原文\n+++ 本群\n@@ -1 +1 @@\n-交接\n+写明负责人\n","template_diff":"--- 原文\n+++ 新模板\n@@ -1 +1 @@\n-交接\n+列出下一步\n"}]
       }
     },
     "merged_files":{".bridge/PROTOCOL.md":"写明负责人\n",".bridge/TEMPLATE.md":"示例\n",".bridge/VERSION":"2\n"},
     "diffs":{".bridge/PROTOCOL.md":"",".bridge/TEMPLATE.md":"",".bridge/VERSION":"--- a/.bridge/VERSION\n+++ b/.bridge/VERSION\n@@ -1 +1 @@\n-1\n+2\n"},
-    "interpretation":{"label":"模型意见","explain_status":"done","summary":"交接规则有改动。","detail":"请核对交接步骤。"},
     "preview_hash":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
   }
 }
@@ -1034,7 +1033,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `get_change(group, sha, path)`
 
-收到合并过的协议时仍保留告警。能从本机已审历史和模板逐字节还原该提交时，告警行和协议文件详情附带与升级预览同结构的 `merge`。冲突的 `choice` 表示发布者已经采用的版本，接收方只审核原文，不再选择。无法还原时仍按原有流程审核文件 diff。
+收到合并过的协议时仍保留告警。能从本机已审历史和模板逐字节还原该提交时，告警行和协议文件详情附带与升级预览分组相同的 `merge`。接收方告警仍按原有扫描流程解读，每条另含 `label`、`explanation` 和 `explain_status`。冲突的 `choice` 表示发布者已经采用的版本，接收方只审核原文，不再选择。无法还原时仍按原有流程审核文件 diff。
 
 不占用 UI 写锁。`sha` 必须是当前告警完整提交，`path` 必须逐字匹配告警文件。可用 diff 是含 `kind` 和 `text` 的行数组。失败时另含 `diff_note`。
 

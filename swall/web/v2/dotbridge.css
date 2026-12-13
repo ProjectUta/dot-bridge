@@ -4565,13 +4565,6 @@ html[data-theme="dark"] .upgrade-overwrite-warn {
   word-break: break-word;
 }
 
-/* Collapsible overall model interpretation */
-.upgrade-interp-card {
-  border-radius: 12px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--hairline);
-  overflow: hidden;
-}
 .upgrade-collapse-btn {
   width: 100%;
   padding: 9px 12px;
@@ -4606,33 +4599,6 @@ html[data-theme="dark"] .upgrade-overwrite-warn {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: right;
-}
-.upgrade-interp-body {
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--hairline);
-  background: var(--surface-solid);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.upgrade-interp-body.is-hidden-el {
-  display: none;
-}
-.upgrade-interp-summary {
-  font-size: 12.5px;
-  font-weight: 600;
-  line-height: 1.5;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-.upgrade-interp-detail {
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--ink-secondary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  word-break: break-word;
 }
 .upgrade-interp-note {
   font-size: 11px;
@@ -4779,17 +4745,6 @@ html[data-theme="dark"] .upgrade-item-card--add {
   color: var(--mint-text);
 }
 
-/* Explanation first (model opinion) */
-.upgrade-explain-row {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--hairline);
-}
 .upgrade-model-tag {
   flex-shrink: 0;
   padding: 1px 6px;
@@ -4803,25 +4758,6 @@ html[data-theme="dark"] .upgrade-item-card--add {
 html[data-theme="dark"] .upgrade-model-tag {
   background: rgba(167, 139, 250, 0.16);
 }
-.upgrade-explain-text {
-  flex: 1;
-  min-width: 140px;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--ink);
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-.upgrade-explain-text.is-pending {
-  color: var(--amber-text);
-}
-.upgrade-explain-text.is-muted {
-  color: var(--ink-muted);
-}
-.upgrade-explain-text.is-error {
-  color: var(--danger);
-}
-
 /* Original vs Group vs Template comparison: stacked when narrow, side by side when wide */
 .upgrade-compare-grid {
   display: grid;

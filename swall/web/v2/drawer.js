@@ -216,13 +216,6 @@
       count_conflict: "需选择 {n}",
       overwrite_title: "将整份覆盖本群改动",
       overwrite_fallback: "未找到原模板，升级后将整份覆盖本群对协议文件的改动。",
-      model_opinion: "模型意见",
-      interp_title: "整体解读",
-      interp_disclaimer: "模型意见仅供参考，以原文为准。",
-      explain_pending: "模型意见生成中，可先对照下方原文。",
-      explain_none: "未开启 AI 分析，请直接对照下方原文。",
-      explain_error: "模型意见生成失败，请直接对照下方原文。",
-      explain_empty: "无补充说明，请查看下方原文对比。",
       sec_keep: "本群自己改过、会保留的",
       sec_add: "新版本带来的、会加入的",
       sec_conflict: "两边都改了同一处、需要你选的",
@@ -289,13 +282,6 @@
       count_conflict: "Choose {n}",
       overwrite_title: "Group customizations will be overwritten",
       overwrite_fallback: "Original template not found. Upgrading will overwrite this group's customizations to protocol files.",
-      model_opinion: "Model opinion",
-      interp_title: "Overall summary",
-      interp_disclaimer: "Model opinion is for reference only; original text prevails.",
-      explain_pending: "Model opinion is pending; you can inspect the original text below.",
-      explain_none: "AI analysis is off; review the original text below.",
-      explain_error: "Could not generate model opinion; review the original text below.",
-      explain_empty: "No extra explanation; review the text comparison below.",
       sec_keep: "Group customizations kept",
       sec_add: "New changes from this update",
       sec_conflict: "Changed on both sides, needs your choice",
@@ -362,13 +348,6 @@
       count_conflict: "要選択 {n}",
       overwrite_title: "グループの独自変更が上書きされます",
       overwrite_fallback: "元のテンプレートが見つからないため、アップグレードすると本グループのプロトコル変更が上書きされます。",
-      model_opinion: "モデルの意見",
-      interp_title: "全体の解説",
-      interp_disclaimer: "モデルの意見は参考情報です。原文を基準としてください。",
-      explain_pending: "モデルの意見を生成中です。下の原文を先に確認できます。",
-      explain_none: "AI 分析は無効です。下の原文を直接ご確認ください。",
-      explain_error: "モデルの意見を生成できませんでした。下の原文をご確認ください。",
-      explain_empty: "補足説明はありません。下の原文比較をご確認ください。",
       sec_keep: "このグループで変更し、保持される内容",
       sec_add: "新バージョンから追加される内容",
       sec_conflict: "双方で変更され、選択が必要な箇所",
@@ -424,12 +403,6 @@
         ? String(vars[name])
         : "";
     });
-  }
-
-  function localizeModelLabel(raw) {
-    var trimmed = typeof raw === "string" ? raw.trim() : "";
-    if (!trimmed || trimmed === "模型意见") return U("model_opinion");
-    return trimmed;
   }
 
   var APP_UPDATE_STRINGS = {
@@ -808,7 +781,6 @@
       confirmError: "",
       confirmSuccess: null,
       choices: {},
-      interpExpanded: false,
       fullDiffExpanded: false,
       opener: null,
       confirmOpener: null
@@ -5041,24 +5013,6 @@
     return pre;
   }
 
-  function resolveExplainCopy(status, text) {
-    var st = typeof status === "string" ? status.trim().toLowerCase() : "";
-    var clean = typeof text === "string" ? text.trim() : "";
-    if (st === "pending") {
-      return { text: clean || U("explain_pending"), tone: "is-pending" };
-    }
-    if (st === "none") {
-      return { text: clean || U("explain_none"), tone: "is-muted" };
-    }
-    if (st === "error") {
-      return { text: clean || U("explain_error"), tone: "is-error" };
-    }
-    if (clean) {
-      return { text: clean, tone: "" };
-    }
-    return { text: U("explain_empty"), tone: "is-muted" };
-  }
-
   function countUnresolvedConflicts(preview) {
     var conflicts = (preview && preview.merge && preview.merge.groups && Array.isArray(preview.merge.groups.conflict))
       ? preview.merge.groups.conflict
@@ -5148,25 +5102,7 @@
 
     card.appendChild(head);
 
-    /* 1. Label + plain-language explanation FIRST */
-    var explainRow = document.createElement("div");
-    explainRow.className = "upgrade-explain-row";
-
-    var modelTag = document.createElement("span");
-    modelTag.className = "upgrade-model-tag";
-    modelTag.textContent = localizeModelLabel(item.label);
-    modelTag.title = U("interp_disclaimer");
-    explainRow.appendChild(modelTag);
-
-    var expInfo = resolveExplainCopy(item.explain_status, item.explanation);
-    var expText = document.createElement("span");
-    expText.className = "upgrade-explain-text" + (expInfo.tone ? " " + expInfo.tone : "");
-    expText.textContent = expInfo.text;
-    explainRow.appendChild(expText);
-
-    card.appendChild(explainRow);
-
-    /* 2. Original vs Group vs Template comparison (side by side when wide, stacked when narrow) */
+    /* Original vs Group vs Template comparison (side by side when wide, stacked when narrow) */
     var grid = document.createElement("div");
     grid.className = "upgrade-compare-grid";
 
@@ -5228,7 +5164,7 @@
 
     card.appendChild(grid);
 
-    /* 3. Conflict resolution buttons */
+    /* Conflict resolution buttons */
     if (isConflict) {
       var choiceRow = document.createElement("div");
       choiceRow.className = "upgrade-choice-row";
@@ -5497,96 +5433,6 @@
 
         owBox.appendChild(owCopy);
         upgradeModalBodyEl.appendChild(owBox);
-      }
-
-      /* Collapsible overall model interpretation */
-      if (prev.interpretation && typeof prev.interpretation === "object") {
-        var interp = prev.interpretation;
-        var interpCard = document.createElement("div");
-        interpCard.className = "upgrade-interp-card";
-
-        var interpBtn = document.createElement("button");
-        interpBtn.type = "button";
-        interpBtn.className = "upgrade-collapse-btn";
-        interpBtn.setAttribute("aria-expanded", flow.interpExpanded ? "true" : "false");
-
-        var interpChev = document.createElement("span");
-        interpChev.className = "upgrade-collapse-chev";
-        interpChev.setAttribute("aria-hidden", "true");
-        interpChev.textContent = flow.interpExpanded ? "▾" : "▸";
-        interpBtn.appendChild(interpChev);
-
-        var interpTag = document.createElement("span");
-        interpTag.className = "upgrade-model-tag";
-        interpTag.textContent = localizeModelLabel(interp.label);
-        interpBtn.appendChild(interpTag);
-
-        var interpTitle = document.createElement("span");
-        interpTitle.className = "upgrade-collapse-title";
-        interpTitle.textContent = U("interp_title");
-        interpBtn.appendChild(interpTitle);
-
-        var interpStatus = typeof interp.explain_status === "string" ? interp.explain_status.trim().toLowerCase() : "";
-        var interpSum = typeof interp.summary === "string" ? interp.summary.trim() : "";
-        var interpDet = typeof interp.detail === "string" ? interp.detail.trim() : "";
-
-        var interpMeta = document.createElement("span");
-        interpMeta.className = "upgrade-collapse-meta";
-        if (interpStatus === "pending") {
-          interpMeta.textContent = U("explain_pending");
-        } else if (interpStatus === "none") {
-          interpMeta.textContent = U("explain_none");
-        } else if (interpStatus === "error") {
-          interpMeta.textContent = U("explain_error");
-        } else {
-          interpMeta.textContent = interpSum || interpDet || "";
-        }
-        interpBtn.appendChild(interpMeta);
-
-        var interpBody = document.createElement("div");
-        interpBody.className = "upgrade-interp-body" + (flow.interpExpanded ? "" : " is-hidden-el");
-
-        if (interpStatus === "pending" || interpStatus === "none" || interpStatus === "error") {
-          var statusCopy = resolveExplainCopy(interpStatus, interpSum || interpDet);
-          var stEl = document.createElement("div");
-          stEl.className = "upgrade-explain-text" + (statusCopy.tone ? " " + statusCopy.tone : "");
-          stEl.textContent = statusCopy.text;
-          interpBody.appendChild(stEl);
-        } else {
-          if (interpSum) {
-            var sumLine = document.createElement("div");
-            sumLine.className = "upgrade-interp-summary";
-            sumLine.textContent = interpSum;
-            interpBody.appendChild(sumLine);
-          }
-          if (interpDet) {
-            var detLine = document.createElement("div");
-            detLine.className = "upgrade-interp-detail";
-            detLine.textContent = interpDet;
-            interpBody.appendChild(detLine);
-          }
-          if (!interpSum && !interpDet) {
-            var emptyInterp = document.createElement("div");
-            emptyInterp.className = "upgrade-interp-detail";
-            emptyInterp.textContent = U("explain_empty");
-            interpBody.appendChild(emptyInterp);
-          }
-        }
-        var disclaimer = document.createElement("div");
-        disclaimer.className = "upgrade-interp-note";
-        disclaimer.textContent = U("interp_disclaimer");
-        interpBody.appendChild(disclaimer);
-
-        interpBtn.addEventListener("click", function () {
-          flow.interpExpanded = !flow.interpExpanded;
-          interpBody.classList.toggle("is-hidden-el", !flow.interpExpanded);
-          interpChev.textContent = flow.interpExpanded ? "▾" : "▸";
-          interpBtn.setAttribute("aria-expanded", flow.interpExpanded ? "true" : "false");
-        });
-
-        interpCard.appendChild(interpBtn);
-        interpCard.appendChild(interpBody);
-        upgradeModalBodyEl.appendChild(interpCard);
       }
 
       /* Three sections in strict order: keep, add, conflict */
@@ -5879,7 +5725,6 @@
     flow.confirmError = "";
     flow.confirmSuccess = null;
     flow.choices = {};
-    flow.interpExpanded = false;
     flow.fullDiffExpanded = false;
     flow.opener = document.activeElement;
     flow.confirmOpener = null;

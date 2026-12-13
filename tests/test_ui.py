@@ -1041,6 +1041,10 @@ global.window = {
 
     def test_client_setup_and_review_controls(self):
         drawer = (WEB / "v2/drawer.js").read_text("utf-8")
+        upgrade = drawer[drawer.index("function buildUpgradeItemCard"):drawer.index("function requestUpgradePreview")]
+        self.assertIn("upgrade-compare-grid", upgrade)
+        for token in ("upgrade-model-tag", "upgrade-interp-card", "upgrade-explain", "explain_status"):
+            self.assertNotIn(token, upgrade)
         self.assertIn("!groups.length && window.DotBridgeData.hasBackend()", drawer)
         self.assertIn('event.kinds.includes("setup") && !data.groups.length', drawer)
         self.assertIn("writeRequest(res.key, preview, posting)", drawer)

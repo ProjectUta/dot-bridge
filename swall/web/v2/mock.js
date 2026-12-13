@@ -2741,34 +2741,31 @@
       function compare(before, after) {
         return before === after ? "" : "@@ -1 +1 @@\n-" + before + "+" + after;
       }
-      function item(kind, name, original, ours, theirs, explanation) {
+      function item(kind, name, original, ours, theirs) {
         var path = ".bridge/" + name;
         var id = kind + "-" + (groups[kind].length + 1);
         var choice = kind === "conflict" ? choices[id] || null : null;
         groups[kind].push({
           id: id, path: path, line: 1, original: original, group: ours, template: theirs, choice: choice,
-          group_diff: compare(original, ours), template_diff: compare(original, theirs),
-          label: "模型意见", explain_status: "done", explanation: explanation
+          group_diff: compare(original, ours), template_diff: compare(original, theirs)
         });
         files[path] = kind === "add" || choice === "template" ? theirs : ours;
         diffs[path] = compare(ours, files[path]);
       }
       if (merging) {
-        item("keep", "PROTOCOL.md", "交接时记录日期\n", "交接时记录日期和时区\n", "交接时记录日期\n",
-          "交接时仍按本群约定写明时区。");
+        item("keep", "PROTOCOL.md", "交接时记录日期\n", "交接时记录日期和时区\n", "交接时记录日期\n");
         if (preset === "conflict") {
-          item("conflict", "TEMPLATE.md", "记录进度\n", "写明下一班负责人\n", "写明下一步任务\n",
-            "本群要求写明由谁接手，新模板要求写明接下来做什么。");
+          item("conflict", "TEMPLATE.md", "记录进度\n", "写明下一班负责人\n", "写明下一步任务\n");
         } else {
-          item("add", "TEMPLATE.md", "记录进度\n", "记录进度\n", "写明下一步任务\n", "交接信要写明下一步任务。");
+          item("add", "TEMPLATE.md", "记录进度\n", "记录进度\n", "写明下一步任务\n");
         }
       } else {
         var before = overwrite ? "本群约定\n" : "旧版交接规则\n";
-        item("add", "PROTOCOL.md", before, before, "新版交接规则\n", "交接时改用新版规则。");
-        item("add", "TEMPLATE.md", "记录进度\n", "记录进度\n", "写明下一步任务\n", "交接信要写明下一步任务。");
+        item("add", "PROTOCOL.md", before, before, "新版交接规则\n");
+        item("add", "TEMPLATE.md", "记录进度\n", "记录进度\n", "写明下一步任务\n");
       }
       if (status.major === 1) {
-        item("add", "VERSION", "1\n", "1\n", "2\n", "升级到第二版后，需要支持新版协议的客户端。");
+        item("add", "VERSION", "1\n", "1\n", "2\n");
       } else {
         files[".bridge/VERSION"] = "2\n";
         diffs[".bridge/VERSION"] = "";
@@ -2789,9 +2786,7 @@
           original_sha: overwrite ? null : (merging ? "c" : "a").repeat(40),
           original_version: overwrite ? null : "1.1", groups: groups, counts: counts,
           summary: "保留 " + counts.keep + " 处本群改动，加入 " + counts.add + " 处新内容，有 " + counts.conflict + " 处需要你选。"
-        },
-        interpretation: { label: "模型意见", explain_status: "done", summary: "交接规则有改动。",
-          detail: status.customized ? "请先核对本群保留的约定。" : "升级后请按新格式发信。" }
+        }
       };
       result.preview_hash = mockHexHash(JSON.stringify(result));
       mockState.upgradePreviews[key] = clone(result);
