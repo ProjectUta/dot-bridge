@@ -347,7 +347,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 群列表按 `last_activity` 倒序，同一时间按 `label` 升序，无时间的群排在最后。时间取已检查快照中收件箱和归档的最新信件文件名，以不含时区的 ISO 字符串返回，无可用时间时为 null。`scope` 为 repo 或 bridge。`reminder_mode` 为群的生效模式，`reminder_follow` 表示是否跟随全局。只读群包含 `readonly: true` 和 `readonly_reason`，旧配置缺少原因时显示通用只读提示。
 
-不占用 UI 写锁。`groups[].unread` 统计已检查提交的 inbox 中本人回执未勾选的信件，`groups[].new` 统计其中本机尚未打开当前 blob 的信件，包括已离开待审队列的信件。`groups[].pending` 是该群待审信件数。`pending` 数组先列所有群的未确认告警（`kind: "warning"`），再列信件（`kind: "letter"`）。每群当前已检查的完整提交至多对应一条告警，跨文件累计。单群扫描失败时，该群的 `error` 字段给出原因，其他群的结果照常返回。待确认期间告警的 `is_new` 为 true。待审信件的 `is_new` 表示本机尚未打开当前 blob，与转到状态无关。
+不占用 UI 写锁。`groups[].unread` 统计已检查提交的 inbox 中本人回执未勾选的信件，扣除本机正在同步或已同步的同一版本回执。`groups[].new` 统计其中本机尚未打开当前 blob 的信件，包括已离开待审队列的信件。`groups[].pending` 是该群待审信件数。`pending` 数组先列所有群的未确认告警（`kind: "warning"`），再列信件（`kind: "letter"`）。每群当前已检查的完整提交至多对应一条告警，跨文件累计。单群扫描失败时，该群的 `error` 字段给出原因，其他群的结果照常返回。待确认期间告警的 `is_new` 为 true。待审信件的 `is_new` 表示本机尚未打开当前 blob，与转到状态无关。
 
 `files[].status` 描述该路径在累计区间两个端点的变化。`A` 为新增，`M` 为修改，`D` 为删除，`reverted` 表示两端相同。旧缓存或无法比较时为 `unknown`。首次扫描按配置的 `scope` 提示审核整个仓库或整个 `.bridge/`，首次提示的 `files` 为空。后续扫描在 `bridge` 范围内只返回该目录下的改动。`explain_status` 汇总各文件的解读状态，优先级依次为 `pending`、`error`、`done`、`none`。
 
@@ -973,6 +973,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 写锁。只从待审信的审核视图调用。目标不可自动打开时读取返回的提示。格式错误时拒绝转交。启用分析时，分析排队中、失败或报告过期也会拒绝转交。仅 `none` 模式允许无报告转交，交接单开头提醒用户自行核对。
 
+成功打开助手会话后保留交接记录，同时按 `client_mark_read` 的规则将本人回执入队，立即更新未读数。回执同步失败不撤销交接。仅生成交接单或打开文件夹时不勾选回执。
+
 交接单内的 `main.py verify-handoff --id <编号>` 只接受 Dot Bridge 本机生成的 24 位小写十六进制编号。退出码 0 表示匹配，1 表示仅本人回执变化，2 表示不符，3 表示无法验证。后两种情况须回到 Dot Bridge 重新审核。整仓群可在用户确认后运行 `main.py ff-reviewed --id <编号>`，或用 `--yes` 明确确认。只快进到该交接记录指定的提交。
 
 ```json
@@ -982,20 +984,22 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
   ],
   "result": {
     "ok": true,
-    "message": "已生成交接单"
+    "queued": true, "groups": ["example-org/team-chat"],
+    "message": "已交给 Claude 处理"
   }
 }
 ```
 
 ### `handoff_many(keys)`
 
-参数校验、写锁、刷新和返回字段同 `mark_read_many(keys)`。每封信须通过单封交接的分析和 Git 指纹检查。每个仓库生成一份合并交接单，按传入顺序保留该仓库每封信的完整交接单，仅调用一次打开操作。AI 会话打开成功后，逐封记录交接去处和状态。需要手动打开时，该组每封信保留待审状态，`failed` 中的 `error` 提示手动打开交接单。
+参数校验、写锁、刷新和返回字段同 `mark_read_many(keys)`。每封信须通过单封交接的分析和 Git 指纹检查。每个仓库生成一份合并交接单，按传入顺序保留该仓库每封信的完整交接单，仅调用一次打开操作。AI 会话打开成功后，逐封记录交接去处和状态，并按单封交接的规则同步回执。需要手动打开时，该组每封信保留待审状态，`failed` 中的 `error` 提示手动打开交接单。
 
 ```json
 {
   "args": [["[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]"]],
   "result": {
     "ok": true, "done": 1, "failed": [],
+    "queued": true, "groups": ["example-org/team-chat"],
     "message": "已交接 1 封，0 封失败。"
   }
 }

@@ -14,7 +14,7 @@ import time
 import uuid
 import webbrowser
 
-from . import backends, changes, desktop, gitio, health, history, i18n, outbox, richtext, setupapi
+from . import backends, changes, desktop, gitio, health, history, i18n, notices, outbox, richtext, setupapi
 from .groups import group_key, group_label
 from .migration import migrate
 from .gitio import checked_sha
@@ -596,7 +596,25 @@ class Api(ClientApi):
 
     def _finish_handoff(self, item, target):
         item["handoff_backend"] = target
-        self._store.finish(item, "handed_off", require_pending=True)
+        repo = self._repos[item["repo"]]
+        # Prepare outside the state lock. A refusal must not undo an opened handoff.
+        failure = None
+        try:
+            self._check_enqueue_target(item["repo"])
+            task = outbox.read_task(self._config, repo, self._store, item, self._store.item_key(item))
+            task["handoff"] = True
+        except Exception as error:
+            failure = error
+        with self._store.finishing(item, "handed_off", require_pending=True) as state:
+            if failure is None:
+                try:
+                    outbox.enqueue_task(self._store, state, task)
+                except (ValueError, RuntimeError, OSError) as error:
+                    failure = error
+            if failure is not None:
+                notices.add(self._store, state, repo, "delivery_failed",
+                            f'{item["filename"]}：{_write_error(failure, self._lang())}', title="已读未同步")
+        return failure is None
 
     @_persist
     def handoff(self, key):
@@ -605,9 +623,12 @@ class Api(ClientApi):
         target = self._handoff_target()
         if not open_handoff(repo, path, target, config=self._config, data=self._store.data):
             return {"ok": True, "message": t("manual_open", self._lang())}
-        self._finish_handoff(item, target)
+        queued = self._finish_handoff(item, target)
         label = target_label(target, self._lang())
-        return {"ok": True, "message": t("handed_off", self._lang(), label=label)}
+        result = {"ok": True, "message": t("handed_off", self._lang(), label=label)}
+        if queued:
+            result.update(queued=True, groups=[item["repo"]])
+        return result
 
     @_persist
     def handoff_many(self, keys):
@@ -625,6 +646,8 @@ class Api(ClientApi):
             except Exception as error:
                 errors[key] = _write_error(error, lang)
 
+        changed = set()
+        queued = False
         for group, entries in groups.items():
             try:
                 target = self._handoff_target()
@@ -637,10 +660,15 @@ class Api(ClientApi):
                 continue
             for key, item, _ in entries:
                 try:
-                    self._finish_handoff(item, target)
+                    if self._finish_handoff(item, target):
+                        queued = True
+                    changed.add(group)
                 except Exception as error:
                     errors[key] = _write_error(error, lang)
-        return _batch_result(keys, errors, "batch_handoff_summary", lang)
+        result = _batch_result(keys, errors, "batch_handoff_summary", lang)
+        if queued:
+            result.update(queued=True, groups=sorted(changed))
+        return result
 
     @_persist
     def ignore(self, key):

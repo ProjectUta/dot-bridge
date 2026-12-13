@@ -83,31 +83,35 @@ def enqueue(store, tasks, *, replace_id=None):
                 raise ValueError("原草稿已变化")
             del state["outbox"][replace_id]
         for task in tasks:
-            record = state["repos"].get(task["group"], {})
-            if (history.checked_commit(record) != task["pinned"] or record.get("scan_inputs", {}).get("readonly")
-                    or task["identity"][-1] == "bridge" and not record.get("approved_sha")):
-                raise ValueError("审核版本或群组权限已变化")
-            key = task.get("queue_key")
-            if key:
-                _, item = store._queue_path(task["group"], task["filename"])
-                if (not item or store.item_key(item) != key or key in state["handled"]
-                        or item.get("blob_id") and item["blob_id"] != task["blob"]):
-                    raise ValueError("待审项已变化")
-                if state["plans"].get(key, {}).get("filename"):
-                    raise ValueError("已有待推送的回复")
-            published = state["published"].get(task["group"], {}).get(task["filename"])
-            if (published and published["kind"] == task["kind"] and published.get("blob") == task.get("blob")
-                    and published.get("draft") == task.get("draft")):
-                continue
-            existing = next((other for other in state["outbox"].values()
-                             if (other["group"], other["filename"], other["kind"]) ==
-                             (task["group"], task["filename"], task["kind"])), None)
-            if existing:
-                if (existing["status"] != "pending" or existing.get("draft") != task.get("draft")
-                        or existing.get("blob") != task.get("blob")):
-                    raise ValueError("该信已有投递任务，请先处理")
-                continue
-            state["outbox"][task["id"]] = task
+            enqueue_task(store, state, task)
+
+
+def enqueue_task(store, state, task):
+    record = state["repos"].get(task["group"], {})
+    if (history.checked_commit(record) != task["pinned"] or record.get("scan_inputs", {}).get("readonly")
+            or task["identity"][-1] == "bridge" and not record.get("approved_sha")):
+        raise ValueError("审核版本或群组权限已变化")
+    key = task.get("queue_key")
+    if key:
+        _, item = store._queue_path(task["group"], task["filename"])
+        if (not item or store.item_key(item) != key or key in state["handled"]
+                or item.get("blob_id") and item["blob_id"] != task["blob"]):
+            raise ValueError("待审项已变化")
+        if state["plans"].get(key, {}).get("filename"):
+            raise ValueError("已有待推送的回复")
+    published = state["published"].get(task["group"], {}).get(task["filename"])
+    if (published and published["kind"] == task["kind"] and published.get("blob") == task.get("blob")
+            and published.get("draft") == task.get("draft")):
+        return
+    existing = next((other for other in state["outbox"].values()
+                     if (other["group"], other["filename"], other["kind"]) ==
+                     (task["group"], task["filename"], task["kind"])), None)
+    if existing:
+        if (existing["status"] != "pending" or existing.get("draft") != task.get("draft")
+                or existing.get("blob") != task.get("blob")):
+            raise ValueError("该信已有投递任务，请先处理")
+        return
+    state["outbox"][task["id"]] = task
 
 
 def overlay(result, state, group):
@@ -204,6 +208,11 @@ def _finish(store, repo, tasks, candidate):
             store.log("composed", group, row["filename"])
 
 
+def _already_handled(state, row):
+    status = state["handled"].get(row.get("queue_key"))
+    return status is not None and not (row.get("handoff") and status == "handed_off")
+
+
 def _publish_reads(config, repo, store, tasks):
     git = Git(repo["path"])
     branch = repo["branch"]
@@ -245,7 +254,7 @@ def _publish_reads(config, repo, store, tasks):
                 continue
             if not checked or not on_branch(row["pinned"]) or not on_branch(checked):
                 raise ValueError("审核基线已失效")
-            if row.get("queue_key") in state["handled"]:
+            if _already_handled(state, row):
                 raise ValueError("待审项已处理")
             versions = {checked}
             if repo.get("scope") == "bridge":
@@ -274,7 +283,7 @@ def _publish_reads(config, repo, store, tasks):
         require_writable(repo, store, record=latest)
         if history.checked_commit(latest) != checked or latest.get("approved_sha") != record.get("approved_sha"):
             raise ValueError("审核基线已变化")
-        if any(row.get("queue_key") in live["handled"] for row in approved):
+        if any(_already_handled(live, row) for row in approved):
             raise ValueError("待审项已处理")
         for row in approved:
             live["outbox"][row["id"]]["plan"] = dict(base=base, candidate=candidate, members_hash=members_hash)

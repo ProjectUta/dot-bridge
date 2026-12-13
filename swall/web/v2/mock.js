@@ -2397,8 +2397,10 @@
       }
       msg.handed_off = true;
       msg.pending = false;
-      syncMockCounts();
-      return Promise.resolve({ ok: true, message: "已生成交接单" });
+      return DotBridgeData.clientMarkRead(msg.group, msg.filename).then(function () {
+        syncMockCounts();
+        return { ok: true, message: "已生成交接单" };
+      });
     },
 
     markReadMany: function (keys) {

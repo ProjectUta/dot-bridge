@@ -118,7 +118,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 - `get_state()` 顶层新增 `"backend": {"id": "codex", "label": "Codex"}`，表示当前设置的后端。
 - `get_state().handoff_target` 给出当前交接去处的 id 和显示名。`letter.handoff.backend_label` 取交接时记录的去处；旧记录没有这项时填 `"Claude"`。
 - `letter` 新增 `analysis_backend_label`，表示这份分析由哪个后端生成；旧缓存没有这项时填 `"Claude"`。
-- 格式正确的信成功转到 AI 时提示 `已交给 <label> 处理，处理完由 <label> 勾选已读`。只打开文件夹时提示手动打开交接单，信件留在待审队列。
+- 格式正确的信成功转到 AI 时提示 `已交给 <label> 处理`，由 Dot Bridge 在后台同步本人回执。只打开文件夹时提示手动打开交接单，信件留在待审队列。
 - 新增方法，并加入 `_METHODS`：
   - `get_settings()`：只读，完整示例见 `docs/API-client-v2.md`。`backend` 和 `options` 给出分析后端及选项，`available` 表示能否解析出可执行文件。`handoff` 是当前生效的去处，`handoff_saved` 表示它是否来自已保存的选择，`handoff_options` 列出可选去处。
   - `set_handoff(id)`：接受当前可用的去处，保存到 `data/settings.json` 的 `handoff_target`。

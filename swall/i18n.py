@@ -266,9 +266,9 @@ _MESSAGES = {
         "引き継ぎメモを作成しました。手動で開いてください。",
     ),
     "handed_off": (
-        "已交给 {label} 处理，处理完由 {label} 勾选已读",
-        "Handed off to {label}, who will mark the letter as read after handling it.",
-        "{label} に引き継ぎました。処理後に {label} が既読にします。",
+        "已交给 {label} 处理",
+        "Handed off to {label}.",
+        "{label} に引き継ぎました。",
     ),
     "only_malformed": (
         "只有格式错误的信可在 GitHub 打开",
@@ -428,14 +428,14 @@ _MESSAGES = {
         "確認済みコミットがありません。先に Dot Bridge でスキャンしてください。",
     ),
     "receipt_note_repo": (
-        "安全墙没有替用户标记已读。核对原信并与用户处理完毕后，按 .bridge/PROTOCOL.md “开工时”第 4、5 步，只勾选 {me} 自己那一行的已读确认。所有收件人都已勾选时一并归档。按“聊天记忆”规则记一行，将这些改动一起提交并推送到 {branch}。",
-        "The safety wall has left the letter unread. After verifying and handling it with the user, follow steps 4 and 5 of the opening procedure in .bridge/PROTOCOL.md. Check only {me}’s receipt. Archive once all recipients have checked theirs. Record the conversation memory entry, commit these changes together and push to {branch}.",
-        "安全ウォールでは既読にしていません。原文を照合し、ユーザーと処理を終えてから .bridge/PROTOCOL.md の開始手順4、5に従い、{me} 自身の既読欄だけをチェックしてください。全員が既読ならアーカイブし、会話記録を1行追加して一緒にコミットし、{branch} にプッシュしてください。",
+        "交接成功后，Dot Bridge 会在后台勾选 {me} 的回执，全员已读时自动归档。请勿手动修改回执或归档。与用户处理完毕后，按 .bridge/PROTOCOL.md 的“聊天记忆”规则记一行，提交并推送到 {branch}。",
+        "After a successful handoff, Dot Bridge checks {me}’s receipt in the background and archives the letter once everyone has read it. Leave receipts and archiving to Dot Bridge. After handling the letter with the user, add a conversation memory entry per .bridge/PROTOCOL.md, commit it and push to {branch}.",
+        "引き継ぎが成功すると、Dot Bridge がバックグラウンドで {me} の既読欄にチェックを入れ、全員が既読になると自動でアーカイブします。既読欄の変更とアーカイブは Dot Bridge に任せてください。ユーザーと対応を終えたら、.bridge/PROTOCOL.md に従って会話記録を1行追加し、コミットして {branch} にプッシュしてください。",
     ),
     "receipt_note": (
-        "交接不会自动标记已读。用户确认处理完毕后，请通过 Dot Bridge 只勾选 {me} 的回执。全员已读时 Dot Bridge 会自动归档。要回复时，请在 Dot Bridge 中预览收件人、正文、提醒设置和相关的聊天记忆，经用户确认后再由 Dot Bridge 发送到本群配置的分支 {branch}。不要直接修改、提交或推送桥文件。",
-        "Handoff does not mark the letter as read. Once the user confirms it has been handled, use Dot Bridge to mark only {me}’s receipt. Dot Bridge archives the letter when all recipients have read it. For replies, preview the recipients, body, mentions and any conversation memory changes in Dot Bridge. Only after the user confirms should Dot Bridge send the reply to this group’s configured branch {branch}. Do not edit, commit or push bridge files directly.",
-        "引き継ぎだけでは既読になりません。ユーザーが対応の完了を確認したら、Dot Bridge で {me} の既読欄だけにチェックを入れてください。全員が既読になると Dot Bridge が自動でアーカイブします。返信するときは、Dot Bridge で宛先、本文、メンション設定、会話記録の変更をプレビューし、ユーザーの確認を得てから Dot Bridge でこのグループの設定先ブランチ {branch} に送信してください。橋のファイルを直接編集、コミット、プッシュしないでください。",
+        "交接成功后，Dot Bridge 会在后台勾选 {me} 的回执，全员已读时自动归档。要回复时，请在 Dot Bridge 中预览收件人、正文、提醒设置和相关的聊天记忆，经用户确认后再由 Dot Bridge 发送到本群配置的分支 {branch}。不要直接修改、提交或推送桥文件。",
+        "After a successful handoff, Dot Bridge checks {me}’s receipt in the background and archives the letter once everyone has read it. For replies, preview the recipients, body, mentions and any conversation memory changes in Dot Bridge. Only after the user confirms should Dot Bridge send the reply to this group’s configured branch {branch}. Do not edit, commit or push bridge files directly.",
+        "引き継ぎが成功すると、Dot Bridge がバックグラウンドで {me} の既読欄にチェックを入れ、全員が既読になると自動でアーカイブします。返信するときは、Dot Bridge で宛先、本文、メンション設定、会話記録の変更をプレビューし、ユーザーの確認を得てから Dot Bridge でこのグループの設定先ブランチ {branch} に送信してください。橋のファイルを直接編集、コミット、プッシュしないでください。",
     ),
     "receipt_invalid": (
         "此信格式错误，安全墙仅交接。请勿再勾选回执或归档。",

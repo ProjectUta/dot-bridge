@@ -58,6 +58,8 @@ class ReviewTests(unittest.TestCase):
         self.store.put(self.item)
         with self.store.edit() as state:
             state["repos"] = {(r.get("github") or r["name"]): {"checked_sha": self.item["pinned"]} for r in self.config["repos"]}
+            state["repos"][self.item["repo"]].update(
+                scan_inputs={"me": "Me"}, inbox_oids={self.item["filename"]: self.item["blob_id"]})
         self.public_analysis = {k: v for k, v in VALID.items() if k not in ("translated_title", "translated_body")}
 
     def warning(self, group="org/chat", path="config.ini", sha=None, **fields):
@@ -227,7 +229,8 @@ class ReviewTests(unittest.TestCase):
         other = dict(self.item, repo=webui.group_key(repo))
         self.store.put(other)
         with self.store.edit() as state:
-            state["repos"][other["repo"]] = {"checked_sha": other["pinned"]}
+            state["repos"][other["repo"]] = dict(checked_sha=other["pinned"], scan_inputs={"me": repo["me"]},
+                                                 inbox_oids={other["filename"]: other["blob_id"]})
         return repo, other
 
     def test_mark_read_many_accepts_fifty_and_continues_after_delivery_error(self):
@@ -250,6 +253,8 @@ class ReviewTests(unittest.TestCase):
     def test_handoff_many_merges_complete_notes_in_request_order(self):
         second = dict(self.item, filename="20260102-1100-second.md", raw=self.item["raw"].replace("正文", "第二封"))
         self.store.put(second)
+        with self.store.edit() as state:
+            state["repos"][second["repo"]]["inbox_oids"][second["filename"]] = second["blob_id"]
         keys = [self.store.item_key(second), self.key]
         webui.backends.update_setting(self.store.data, "handoff_target", "codex")
         with patch.object(webui, "open_handoff", side_effect=[False, True]) as launch:
@@ -258,12 +263,14 @@ class ReviewTests(unittest.TestCase):
                                       "error": "已交接 0 封，2 封失败。",
                                       "failed": [{"key": k, "error": webui.t("manual_open", "zh")} for k in keys[::-1]]})
             self.assertEqual({self.store.item_key(i) for i in self.store.pending()}, set(keys))
+            self.assertEqual(self.store.read()["outbox"], {})
             launch.assert_called_once()
             previous_path = launch.call_args.args[1]
             launch.reset_mock()
             result = self.api.handoff_many(keys)
             launch.assert_called_once_with(self.repo, previous_path, "codex", config=self.config, data=self.store.data)
-        self.assertEqual(result, {"ok": True, "done": 2, "failed": [], "message": "已交接 2 封，0 封失败。"})
+        self.assertEqual(result, {"ok": True, "done": 2, "failed": [], "message": "已交接 2 封，0 封失败。",
+                                  "queued": True, "groups": [self.item["repo"]]})
         self.assertEqual(previous_path.parent, self.store.data.resolve() / "handoff")
         self.assertRegex(previous_path.name, r"^batch-[0-9a-f]{24}\.md$")
         merged = previous_path.read_text("utf-8")
@@ -274,6 +281,7 @@ class ReviewTests(unittest.TestCase):
         state = self.store.read()
         self.assertEqual(state["handled"], dict.fromkeys(keys, "handed_off"))
         self.assertEqual(state["handoff_backends"], dict.fromkeys(keys, "codex"))
+        self.assertEqual({r["queue_key"] for r in state["outbox"].values()}, set(keys))
 
     def test_handoff_many_opens_each_repo_and_isolates_open_failures(self):
         other_repo, other = self.same_letter_in_another_group()
@@ -290,6 +298,8 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(path.read_text("utf-8").count(START), 1)
             self.assertIn(self.store.handoff_path(item).read_text("utf-8"), path.read_text("utf-8"))
         self.assertEqual(self.store.read()["handled"], {other_key: "handed_off"})
+        task, = self.store.read()["outbox"].values()
+        self.assertEqual(task["queue_key"], other_key)
 
     def test_handoff_many_skips_unanalyzed_and_missing_blob_before_writing(self):
         pending = dict(self.item, filename="20260102-1100-pending.md", analysis=None)
@@ -466,6 +476,18 @@ class ReviewTests(unittest.TestCase):
             launch.assert_not_called()
         self.assertEqual(len(self.store.pending()), 1)
 
+    def test_handoff_survives_refused_receipt(self):
+        with self.store.edit() as state:
+            state["plans"][self.key] = {"filename": "reply.md"}
+        with patch.object(webui, "open_handoff", return_value=True):
+            result = self.api.handoff(self.key)
+        self.assertTrue(result["ok"], result)
+        self.assertFalse(result.get("queued"))
+        state = self.store.read()
+        self.assertEqual(state["handled"][self.key], "handed_off")
+        self.assertFalse(state["outbox"])
+        self.assertIn("已有待推送的回复", state["notices"][0]["text"])
+
     def test_handoff_manual_retry_finishes_locally_and_advances(self):
         # Handoff must succeed immediately even while scan.lock is held.
         with (FileLock(self.store.data / "scan.lock"),
@@ -473,6 +495,7 @@ class ReviewTests(unittest.TestCase):
             result = self.api.handoff(self.key)
             self.assertTrue(result["ok"])
             self.assertIn("手动打开", result["message"])
+            self.assertFalse(self.store.read()["outbox"])
             mark.assert_not_called()
         path = self.store.handoff_path(self.item)
         self.assertEqual(self.api.get_state()["letter"]["handoff"],
@@ -480,9 +503,11 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(path.is_file())
         next_item = dict(self.item, filename="20260102-1200-信.md")
         self.store.put(next_item)
+        with self.store.edit() as state:
+            state["repos"][next_item["repo"]]["inbox_oids"][next_item["filename"]] = next_item["blob_id"]
         with patch.object(webui, "open_handoff", return_value=True), patch.object(webui, "deliver") as mark:
             self.assertEqual(self.api.handoff(self.key),
-                             {"ok": True, "message": "已交给 Claude 处理，处理完由 Claude 勾选已读"})
+                             {"ok": True, "message": "已交给 Claude 处理", "queued": True, "groups": ["org/chat"]})
             self.assertEqual(self.store.read()["handled"][self.key], "handed_off")
             self.assertTrue(path.is_file())
             next_key = self.store.item_key(next_item)
@@ -523,6 +548,8 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(self.api.set_backend("claude")["ok"])
         with self.store.edit() as state:
             state["handed_off_at"][self.key] = 0
+            task, = state["outbox"].values()
+            task["status"] = "failed"
         self.store.put(updated)
         letter = self.api.get_state()["letter"]
         self.assertEqual(letter["analysis_backend_label"], "Antigravity")
@@ -560,7 +587,7 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(self.api.set_handoff(["file"])["ok"])
         with patch.object(webui, "open_handoff", return_value=True) as launch:
             self.assertEqual(self.api.handoff(self.key)["message"],
-                             "已交给 Claude Code CLI 处理，处理完由 Claude Code CLI 勾选已读")
+                             "已交给 Claude Code CLI 处理")
             self.assertEqual(launch.call_args.args[2], "claude-cli")
         self.assertEqual(self.store.read()["handoff_backends"][self.key], "claude-cli")
 

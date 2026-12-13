@@ -469,7 +469,7 @@ class Store:
                 attention = state.get("last_ui_launch", {}).get("attention", [])
                 if key in attention:
                     attention.remove(key)
-                item = dict(item, handed_off=True, handoff_backend=backend)
+                item = dict(item, handed_off=True, handoff_backend=backend, handed_off_at=started)
             elif status == "read_elsewhere":
                 # 远端恢复了同一封未读信；上次的发送计划属于此前的回执。
                 del state["handled"][key]
@@ -485,7 +485,8 @@ class Store:
             if current and current["fingerprint"] != item["fingerprint"]:
                 self.drop_handoff(current)
             elif current and current.get("handed_off"):
-                item = dict(item, handed_off=True, handoff_backend=current.get("handoff_backend", "claude"))
+                item = dict(item, handed_off=True, handoff_backend=current.get("handoff_backend", "claude"),
+                            handed_off_at=current.get("handed_off_at"))
             write_json(path, item)
             if status == "handed_off":
                 # Publish the reminder only after its provenance is back in the queue.
@@ -518,6 +519,12 @@ class Store:
             state["mention_retries"][key] = task["to"]
 
     def finish(self, item, status, *, require_pending=False, delivery=None):
+        with self.finishing(item, status, require_pending=require_pending, delivery=delivery):
+            pass
+
+    @contextlib.contextmanager
+    def finishing(self, item, status, *, require_pending=False, delivery=None):
+        """Allow a receipt to be queued against the pending item in the same state write."""
         if status not in ("replied", "marked_read", "ignored", "handed_off", "read_elsewhere"):
             raise ValueError("未知的处理状态")
         with _mutex(self.guard), self._observe_write():
@@ -527,12 +534,22 @@ class Store:
                 _, current = self._queue_path(item["repo"], item["filename"])
                 if key in state["handled"] or not current or self.item_key(current) != key:
                     raise ValueError("此信已移出队列或内容已更新")
+            yield state
             different_blob = False
             if delivery:
                 _, current = self._queue_path(item["repo"], item["filename"])
-                different_blob = bool(current and self.item_key(current) == key and current.get("blob_id")
-                                      and current["blob_id"] != item["blob_id"])
-            if not different_blob and (status != "read_elsewhere" or key not in state["handled"]):
+                if current and self.item_key(current) == key:
+                    different_blob = bool(current.get("blob_id") and current["blob_id"] != item["blob_id"])
+                    # A delayed receipt can land after the reminder moved the handoff back to the queue.
+                    if (not different_blob and delivery[0].get("handoff") and current.get("handed_off")
+                            and current.get("handed_off_at") is not None and key not in state["handled"]):
+                        state["handled"][key] = "handed_off"
+                        state["handed_off_at"][key] = current["handed_off_at"]
+                        state.setdefault("handoff_backends", {})[key] = current["handoff_backend"]
+            # A receipt (or a concurrent scan observing it) doesn't supersede a handoff.
+            keep_handoff = (state["handled"].get(key) == "handed_off"
+                            and (delivery is not None or status == "read_elsewhere"))
+            if not different_blob and not keep_handoff and (status != "read_elsewhere" or key not in state["handled"]):
                 state["handled"][key] = status
             if status == "handed_off":
                 state["handed_off_at"][key] = time.time()
@@ -540,10 +557,10 @@ class Store:
                 if item.get("blob_id"):
                     # Handing a letter off counts as having seen it.
                     state["seen"].setdefault(self.key(item["repo"], item["filename"], item["blob_id"]), time.time())
-            elif not different_blob:
+            elif not different_blob and not keep_handoff:
                 state["handed_off_at"].pop(key, None)
                 state.get("handoff_backends", {}).pop(key, None)
-            if status == "read_elsewhere":
+            if status == "read_elsewhere" and not keep_handoff:
                 self.drop_handoff(item)
             if delivery:
                 self.record_delivery(state, *delivery)

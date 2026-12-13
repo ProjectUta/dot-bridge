@@ -917,13 +917,16 @@ class ClientApi(SetupApi):
         task = outbox.compose_task(self._config, self._repos[group], self._store, draft)
         return dict(self._enqueue([task], replace_id=replace_id), filename=expected_filename)
 
+    def _check_enqueue_target(self, group):
+        repo = self._repos[group]
+        _, current = outbox.current_target(self._config, repo, self._config_path)
+        if outbox._identity(current) != outbox._identity(repo):
+            raise ValueError("群组配置已变化")
+        require_writable(current, self._store)
+
     def _enqueue(self, tasks, *, replace_id=None):
         for group in {task["group"] for task in tasks}:
-            repo = self._repos[group]
-            _, current = outbox.current_target(self._config, repo, self._config_path)
-            if outbox._identity(current) != outbox._identity(repo):
-                raise ValueError("群组配置已变化")
-            require_writable(current, self._store)
+            self._check_enqueue_target(group)
         outbox.enqueue(self._store, tasks, replace_id=replace_id)
         return dict(ok=True, queued=True, groups=sorted({row["group"] for row in tasks}))
 

@@ -4,6 +4,7 @@ import json
 from threading import Event
 from unittest.mock import Mock, patch
 
+from main import entry
 from swall import outbox, scan, send, webui
 from swall.gitio import Git, GitError
 from swall.state import Store
@@ -52,6 +53,87 @@ class OutboxTests(RepositoryFixture):
 
     def drain(self):
         return outbox.drain_group(self.config, self.repo, self.store)
+
+    def handoff(self, *names):
+        webui.backends.save_selection(self.config, self.store.data, "none")
+        keys = [self.queue_key(name) for name in names]
+        for item in self.store.pending():
+            raw = self.reader.blob(self.sha, f"{send.INBOX}/{item['filename']}").decode()
+            self.store.put(dict(item, raw=raw))
+        with patch.object(self.api, "_handoff_target", return_value="codex-cli"), \
+                patch.object(webui, "open_handoff", return_value=True), \
+                patch.object(Git, "fetch", side_effect=AssertionError("network at handoff")):
+            result = self.api.handoff(keys[0]) if len(keys) == 1 else self.api.handoff_many(keys)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.store.read()["handled"], dict.fromkeys(keys, "handed_off"))
+        return keys
+
+    def test_handoff_queues_receipt_and_updates_group_immediately(self):
+        self.assertEqual(self.api.drawer_data()["groups"][0]["unread"], 2)
+        key, = self.handoff(A)
+        row, = Store(self.store.data).read()["outbox"].values()
+        self.assertEqual((row["kind"], row["filename"], row["identity"][1]), ("read", A, "Wren"))
+        self.assertTrue(self.api._outbox_wake.is_set())
+        self.assertEqual(self.api.drawer_data()["groups"][0]["unread"], 1)
+        self.assertTrue(self.message(A)["read_pending"])
+        self.assertEqual(self.store.pending(), [])
+        self.assertIn(key, self.store.read()["handed_off_at"])
+
+    def test_batch_handoff_delivers_only_own_ticks_and_keeps_cli_review(self):
+        keys = self.handoff(A, B)
+        before = self.store.read()
+        self.assertEqual(self.api.client_groups()[0]["unread"], 0)
+        self.assertTrue(self.drain())
+        state = self.store.read()
+        self.assertEqual(state["outbox"], {})
+        for field in ("handled", "handed_off_at", "handoff_backends"):
+            self.assertEqual(state[field], before[field])
+        self.assertEqual(state["handoff_backends"], dict.fromkeys(keys, "codex-cli"))
+        self.assertEqual(self.api.client_groups()[0]["unread"], 0)
+        self.assertNotIn(B, self.remote.objects("main", send.INBOX))
+        for name, folder in ((A, send.INBOX), (B, send.ARCHIVE)):
+            original = self.reader.blob(self.sha, f"{send.INBOX}/{name}")
+            self.assertEqual(self.remote.blob("main", f"{folder}/{name}"),
+                             original.replace(b"- [ ] Wren", b"- [x] Wren"))
+        records = list((self.store.data / "handoff").glob("*.json"))
+        self.assertEqual(len(records), 2)
+        for record in records:
+            for cmd, flags, expected in (("verify-handoff", [], 1), ("ff-reviewed", ["--yes"], 0)):
+                self.assertEqual(entry([cmd, "--id", record.stem, *flags], store=self.store, config=self.config),
+                                 expected)
+        self.assertEqual(self.reader.text("rev-parse", "HEAD"), self.sha)
+
+    def test_handoff_survives_offline_rejection_and_retry(self):
+        key, = self.handoff(A)
+        before = self.store.read()
+        with patch.object(Git, "fetch", side_effect=GitError("offline")):
+            self.drain()
+        row, = self.store.read()["outbox"].values()
+        self.assertEqual(row["status"], "pending")
+        self.assertGreater(row["next_attempt"], 0)
+        with self.store.edit() as state:
+            state["outbox"][row["id"]]["next_attempt"] = 0
+        with patch.object(send, "push_candidate", side_effect=ValueError("rejected")):
+            self.drain()
+        state = self.store.read()
+        self.assertEqual(state["outbox"][row["id"]]["status"], "failed")
+        self.assertEqual(state["notices"][0]["kind"], "delivery_failed")
+        self.assertTrue(self.message(A)["unread"])
+        self.assertEqual(state["handled"][key], "handed_off")
+        self.assertEqual(self.store.pending(), [])
+        # The failed receipt is still retryable after the 24-hour reminder.
+        item = send.inbox_read_item(self.config, self.repo, self.sha, A)
+        with patch("swall.state.time.time", return_value=before["handed_off_at"][key] + 86401):
+            self.assertTrue(self.store.put(item))
+        self.assertTrue(self.message(A)["handed_off"])
+        self.assertTrue(self.api.client_retry_outbox(row["id"])["queued"])
+        self.drain()
+        state = self.store.read()
+        self.assertFalse(state["outbox"])
+        self.assertEqual(self.store.pending(), [])
+        self.assertEqual(state["handled"][key], "handed_off")
+        self.assertEqual(state["handed_off_at"], before["handed_off_at"])
+        self.assertEqual(state["handoff_backends"], before["handoff_backends"])
 
     def compose(self, *, mention=False, kind="闲聊"):
         args = (GROUP, ["Fern"], kind, "pears", "Review the pear harvest.", mention)
