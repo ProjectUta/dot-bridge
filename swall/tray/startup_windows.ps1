@@ -16,13 +16,24 @@ function Get-DotBridgePaths([string]$Directory, [string]$ScanTask) {
     $directory = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
     $programs = [Environment]::GetFolderPath('Programs')
     if (-not $programs) { throw '找不到当前用户的开始菜单。' }
+    # Windows 桌面（跟随 OneDrive 等重定向）；找不到时跳过桌面快捷方式。
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    # 开始菜单和桌面快捷方式共用的显示名，只在这里定义。改名不止改这一处：已有安装的记录里 link 是旧名字的路径，
+    # Get-DotBridgeRecord 会判不匹配，所以还要像下面的 Legacy 那样认旧记录，并删掉旧名字的快捷方式。
+    $name = 'Dot Bridge'
     [pscustomobject]@{
         Root = $directory
         Exe = Join-Path $directory 'venv\Scripts\pythonw.exe'
         Main = Join-Path $directory 'main.py'
         Task = "$ScanTask-Tray"
-        Link = Join-Path $programs 'Dot Bridge.lnk'
+        Name = $name
+        Link = Join-Path $programs "$name.lnk"
+        # 桌面上的快捷方式。代码里的 “Desktop”（如 Remove-DotBridgeDesktop）指开始菜单入口加托盘任务，不是这个文件夹。
+        Shortcut = $(if ($desktop) { Join-Path $desktop "$name.lnk" })
         Record = Join-Path $directory 'data\dotbridge-desktop.json'
+        # 两个快捷方式都带上审核窗口进程的 AppUserModelID（swall/webui.py 的 _APP_ID，测试核对两处相同），
+        # 任务栏才认得窗口属于本程序，显示快捷方式的名字和图标，而不是 pythonw.exe 的。
+        AppId = 'ProjectUta.GroupchatSafetyWall'
         Legacy = [pscustomobject]@{
             Root = $directory
             Task = "$ScanTask-Tray"
@@ -46,15 +57,18 @@ function Get-DotBridgeRecord($Paths) {
     if (-not (Test-DotBridgePlainFile $Paths.Record)) { throw 'Dot Bridge 安装记录不是普通文件。' }
     $record = [IO.File]::ReadAllText($Paths.Record) | ConvertFrom-Json
     if ($record.root -ine $Paths.Root -or $record.task -ine $Paths.Task -or $record.link -ine $Paths.Link -or
-            $record.registered -isnot [bool] -or $record.sha256 -notmatch '^(?:-|[a-f0-9]{64})$') {
+            $record.registered -isnot [bool] -or $record.sha256 -notmatch '^(?:-|[a-f0-9]{64})$' -or
+            ($null -ne $record.shortcut_sha256 -and $record.shortcut_sha256 -notmatch '^(?:-|[a-f0-9]{64})$')) {
         throw 'Dot Bridge 安装记录与本目录或当前用户不匹配。'
     }
     return $record
 }
 
-function Write-DotBridgeRecord($Paths, [string]$Digest, [bool]$Registered) {
+# $Shortcut：本安装放在桌面的快捷方式的摘要，'-' 或空表示没放（旧版记录没有这一项）。
+function Write-DotBridgeRecord($Paths, [string]$Digest, [bool]$Registered, [string]$Shortcut) {
     $temp = $Paths.Record + '.' + [guid]::NewGuid()
-    $record = @{root=$Paths.Root; task=$Paths.Task; registered=$Registered; link=$Paths.Link; sha256=$Digest}
+    $record = @{root=$Paths.Root; task=$Paths.Task; registered=$Registered; link=$Paths.Link
+                sha256=$(if ($Digest) { $Digest } else { '-' }); shortcut_sha256=$(if ($Shortcut) { $Shortcut } else { '-' })}
     try {
         [IO.File]::WriteAllText($temp, ($record | ConvertTo-Json))
         if ([IO.File]::Exists($Paths.Record)) { [IO.File]::Replace($temp, $Paths.Record, [NullString]::Value) }
@@ -119,6 +133,19 @@ function Get-DotBridgeObjects($Paths) {
     # Both generations use the same tray task. A legacy hash can only
     # authorize the legacy path, even during an interrupted upgrade.
     $ownLink = Test-DotBridgeLink $Paths $record
+    # The desktop shortcut likewise counts only through this generation's record.
+    $shortcut = if ($Paths.Shortcut) { Get-Item -LiteralPath $Paths.Shortcut -Force -ErrorAction SilentlyContinue }
+    $ownShortcut = $false
+    $shortcutError = $null
+    if ($shortcut -and $record.shortcut_sha256 -match '^[a-f0-9]{64}$' -and (Test-DotBridgePlainFile $Paths.Shortcut)) {
+        # 桌面上的读不了（被独占打开、云端文件脱机等）就确认不了归属：调用方不动它，也不让安装、设置或卸载因此失败。
+        try {
+            $hash = (Get-FileHash -LiteralPath $Paths.Shortcut -Algorithm SHA256 -ErrorAction Stop).Hash
+            $ownShortcut = $hash -ieq $record.shortcut_sha256
+        } catch { $shortcutError = $_.Exception.Message }
+    }
+    # 本安装放过桌面快捷方式（记录里有摘要），现在却不在了或已不是那个：当作使用者删了。读不了的不算。
+    $shortcutGone = $record.shortcut_sha256 -match '^[a-f0-9]{64}$' -and -not $ownShortcut -and -not $shortcutError
     if (-not $record -and $legacy) {
         $record = $legacy
         $recordPaths = $Paths.Legacy
@@ -126,12 +153,13 @@ function Get-DotBridgeObjects($Paths) {
     [pscustomobject]@{
         Record = $record; Task = $task; Matches = $taskMatches; OwnTask = ($record.registered -and $taskMatches)
         Link = $link; OwnLink = $ownLink; RecordPaths = $recordPaths; Legacy = $legacy
+        Shortcut = $shortcut; OwnShortcut = $ownShortcut; ShortcutError = $shortcutError; ShortcutGone = $shortcutGone
     }
 }
 
 function Assert-DotBridgeObjects($Objects, [switch]$CheckLink) {
     if ($Objects.Task -and -not $Objects.OwnTask) { throw '同名托盘任务不属于本安装。' }
-    if ($CheckLink -and $Objects.Link -and -not $Objects.OwnLink) { throw '开始菜单中的 Dot Bridge.lnk 与本安装记录不匹配。' }
+    if ($CheckLink -and $Objects.Link -and -not $Objects.OwnLink) { throw "开始菜单中的 $($Objects.Link.FullName) 与本安装记录不匹配。" }
 }
 
 function New-DotBridgeTaskXml($Paths) {
@@ -240,30 +268,127 @@ function Stop-DotBridgeTray($Paths, $Objects, [switch]$Preview) {
     foreach ($p in (Get-DotBridgePythonProcesses $Paths tray)) { Stop-DotBridgeProcess $p }
 }
 
-function Install-DotBridgeLink($Paths) {
+function Set-DotBridgeAppId([string]$Path, [string]$AppId) {
+    # 写快捷方式的 System.AppUserModel.ID（propkey.h 的 PKEY_AppUserModel_ID），经 IPropertyStore。
+    if (-not ('DotBridgeLink.AppId' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+namespace DotBridgeLink {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct PropertyKey { public Guid FormatId; public int PropertyId; }
+    [StructLayout(LayoutKind.Sequential)]
+    struct PropVariant { public ushort Type; ushort reserved1, reserved2, reserved3; public IntPtr Value; IntPtr unused; }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore {
+        void GetCount(out uint count);
+        void GetAt(uint index, out PropertyKey key);
+        void GetValue(ref PropertyKey key, out PropVariant value);
+        void SetValue(ref PropertyKey key, ref PropVariant value);
+        void Commit();
+    }
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    class ShellLink { }
+    public static class AppId {
+        public static void Set(string path, string id) {
+            object link = new ShellLink();
+            try {
+                ((IPersistFile)link).Load(path, 2);  // STGM_READWRITE
+                var key = new PropertyKey { FormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), PropertyId = 5 };
+                var value = new PropVariant { Type = 31, Value = Marshal.StringToCoTaskMemUni(id) };  // VT_LPWSTR
+                try {
+                    ((IPropertyStore)link).SetValue(ref key, ref value);
+                    ((IPropertyStore)link).Commit();
+                } finally { Marshal.FreeCoTaskMem(value.Value); }
+                ((IPersistFile)link).Save(path, true);
+            } finally { Marshal.ReleaseComObject(link); }
+        }
+    }
+}
+'@
+    }
+    [DotBridgeLink.AppId]::Set($Path, $AppId)
+}
+
+function Save-DotBridgeLink($Paths, [string]$Path) {
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $Path)) | Out-Null
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($Path)
+    $shortcut.TargetPath = $Paths.Exe
+    $shortcut.Arguments = '-I "{0}" open' -f $Paths.Main
+    $shortcut.WorkingDirectory = $Paths.Root
+    $shortcut.IconLocation = (Join-Path $Paths.Root 'swall\web\app.ico') + ',0'
+    $shortcut.Save()
+    # 只影响任务栏显示，写不上不让安装失败。
+    try { Set-DotBridgeAppId $Path $Paths.AppId } catch {
+        Write-Warning "没能给快捷方式写上 AppUserModelID，任务栏可能仍显示 Python：$($_.Exception.Message)"
+    }
+}
+
+# 开始菜单入口；-Shortcut 时是桌面快捷方式。本安装的也换成新建的（旧版建的没有 AppUserModelID）。
+function Install-DotBridgeLink($Paths, [switch]$Shortcut) {
     $objects = Get-DotBridgeObjects $Paths
     Assert-DotBridgeObjects $objects -CheckLink
-    if ($objects.OwnLink) {
-        Remove-LegacyDesktop $Paths.Legacy
-        return
-    }
-    $parent = Split-Path -Parent $Paths.Link
-    [IO.Directory]::CreateDirectory($parent) | Out-Null
+    $record = $objects.Record
+    # 旧名字那一代的记录（Legacy）只认旧名字的入口，它的摘要不带进本代的记录。
+    $current = if ($objects.RecordPaths -eq $Paths) { $record }
+    $path, $own = if ($Shortcut) { $Paths.Shortcut, $objects.OwnShortcut } else { $Paths.Link, $objects.OwnLink }
     [IO.Directory]::CreateDirectory((Split-Path -Parent $Paths.Record)) | Out-Null
-    $temp = Join-Path $parent ("Dot Bridge-" + [guid]::NewGuid() + ".lnk")
+    # 建在同一文件夹，才能整个换上。
+    $temp = $path -replace '\.lnk$', ('-' + [guid]::NewGuid() + '.lnk')
     try {
-        $shell = New-Object -ComObject WScript.Shell
-        $shortcut = $shell.CreateShortcut($temp)
-        $shortcut.TargetPath = $Paths.Exe
-        $shortcut.Arguments = '-I "{0}" open' -f $Paths.Main
-        $shortcut.WorkingDirectory = $Paths.Root
-        $shortcut.IconLocation = (Join-Path $Paths.Root 'swall\web\app.ico') + ',0'
-        $shortcut.Save()
-        Write-DotBridgeRecord $Paths (Get-FileHash -LiteralPath $temp).Hash ([bool]$objects.Record.registered)
-        [IO.File]::Move($temp, $Paths.Link)
-        Remove-LegacyDesktop $Paths.Legacy
+        Save-DotBridgeLink $Paths $temp
+        $digest = (Get-FileHash -LiteralPath $temp).Hash
+        $linkDigest, $shortcutDigest = if ($Shortcut) { $current.sha256, $digest } else { $digest, $current.shortcut_sha256 }
+        Write-DotBridgeRecord $Paths $linkDigest ([bool]$record.registered) $shortcutDigest
+        try {
+            if ($own) { [IO.File]::Replace($temp, $path, [NullString]::Value) } else { [IO.File]::Move($temp, $path) }
+        } catch {
+            # 换不上时记录退回原样，原来那个仍算本安装的；只是没换新就照旧用。
+            $failure = $_
+            if ($current) { Write-DotBridgeRecord $Paths $current.sha256 $current.registered $current.shortcut_sha256 }
+            if (-not $own) { throw $failure }
+            Write-Warning "没能换新 $path，保留原来的：$($failure.Exception.Message)"
+        }
+        if (-not $Shortcut) { Remove-LegacyDesktop $Paths.Legacy }
     } finally {
-        [IO.File]::Delete($temp)
+        # 文件夹建不了时 Delete 也会抛错，盖掉真正的原因。
+        if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
+    }
+}
+
+# 桌面快捷方式：只建、刷新、删本安装的，别人的不动。data/settings.json 的 desktop_shortcut 存使用者的选择，
+# 安装记录的 shortcut_sha256 存本安装放了哪个。只提示，不让安装因桌面图标失败。
+function Set-DotBridgeShortcut($Paths, [bool]$Enabled, [string]$Interpreter, [switch]$Preview) {
+    try {
+        if (-not $Paths.Shortcut) { Write-Output '找不到当前用户的桌面，跳过桌面快捷方式。'; return }
+        $objects = Get-DotBridgeObjects $Paths
+        if ($objects.ShortcutError) {
+            Write-Warning "读不了桌面上的 $($Paths.Shortcut)，确认不了归属，这次不改动它，也不改 desktop_shortcut：$($objects.ShortcutError)"
+            return
+        }
+        $foreign = $objects.Shortcut -and -not $objects.OwnShortcut
+        $plan = if ($foreign) { "桌面上的 $($Paths.Shortcut) 不属于本安装，不改动它" }
+                elseif ($Enabled -and $objects.OwnShortcut) { "刷新桌面快捷方式 $($Paths.Shortcut)" }
+                elseif ($Enabled) { "在桌面建快捷方式 $($Paths.Shortcut)" }
+                elseif ($objects.OwnShortcut) { "删除本安装的桌面快捷方式 $($Paths.Shortcut)" }
+                else { '不建桌面快捷方式' }
+        Write-Output "$($Paths.Name)：desktop_shortcut=$($Enabled.ToString().ToLowerInvariant())；$plan。"
+        if ($Preview) { return }
+        if ($Enabled -and -not $foreign) {
+            Install-DotBridgeLink $Paths -Shortcut
+        } else {
+            if ($objects.OwnShortcut) { Remove-Item -LiteralPath $Paths.Shortcut -Force }
+            if ($objects.RecordPaths -eq $Paths -and $objects.Record.shortcut_sha256 -notin $null, '-') {
+                Write-DotBridgeRecord $Paths $objects.Record.sha256 $objects.Record.registered '-'
+            }
+        }
+        $choice = if ($Enabled) { 'on' } else { 'off' }
+        & $Interpreter -IB (Join-Path $Paths.Root 'install_snapshot.py') --shortcut-setting $Paths.Root $choice
+        if ($LASTEXITCODE -ne 0) { throw '写 desktop_shortcut 失败。' }
+    } catch {
+        Write-Warning "桌面快捷方式没有设好，安装照常继续：$($_.Exception.Message)"
     }
 }
 
@@ -288,7 +413,7 @@ function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter) {
             Unregister-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Confirm:$false
         }
         if ($objects.Record -and $Enabled -ne $objects.Record.registered) {
-            Write-DotBridgeRecord $objects.RecordPaths $objects.Record.sha256 $Enabled
+            Write-DotBridgeRecord $objects.RecordPaths $objects.Record.sha256 $Enabled $objects.Record.shortcut_sha256
         }
         Set-DotBridgePreference $Paths $Enabled $Interpreter
     } catch {
@@ -302,7 +427,7 @@ function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter) {
             Unregister-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Confirm:$false
         }
         if ($objects.Record -and $objects.Record.registered -ne $current.Record.registered) {
-            Write-DotBridgeRecord $objects.RecordPaths $objects.Record.sha256 $objects.Record.registered
+            Write-DotBridgeRecord $objects.RecordPaths $objects.Record.sha256 $objects.Record.registered $objects.Record.shortcut_sha256
         }
         throw
     }
@@ -310,14 +435,29 @@ function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter) {
 
 function Remove-DotBridgeDesktop($Paths, $Objects, [switch]$Preview) {
     Stop-DotBridgeTray $Paths $objects -Preview:$Preview
-    Write-Output "清理本安装的托盘任务 $($Paths.Task) 和开始菜单入口 $($Paths.Link)"
+    Write-Output "清理本安装的托盘任务 $($Paths.Task)、开始菜单入口 $($Paths.Link) 和桌面快捷方式 $($Paths.Shortcut)"
     if ($objects.Task -and -not $objects.OwnTask) { Write-Warning "保留无法确认归属的托盘任务 $($Paths.Task)。" }
     if ($objects.Link -and -not $objects.OwnLink) { Write-Warning "保留无法确认归属或内容已改的入口 $($Paths.Link)。" }
+    if ($objects.ShortcutError) {
+        Write-Warning "读不了桌面快捷方式 $($Paths.Shortcut)，确认不了归属，先保留它：$($objects.ShortcutError)"
+    } elseif ($objects.Shortcut -and -not $objects.OwnShortcut) {
+        Write-Warning "保留不属于本安装或内容已改的桌面快捷方式 $($Paths.Shortcut)。"
+    }
     if ($objects.Legacy) { Remove-LegacyDesktop $Paths.Legacy -Preview:$Preview }
     if ($Preview) { return }
     if ($objects.OwnTask) { Unregister-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Confirm:$false }
     if ($objects.OwnLink) { Remove-Item -LiteralPath $Paths.Link -Force }
-    if ($objects.Record -and $objects.RecordPaths -eq $Paths) { Remove-Item -LiteralPath $Paths.Record -Force }
+    # 桌面那个读不了或删不掉时卸载照常往下走；记录只留它，保留文件时重跑卸载可以删掉。
+    # 它的摘要只会来自本代的记录（见 Get-DotBridgeObjects）。
+    $kept = if ($objects.ShortcutError) { $objects.Record.shortcut_sha256 }
+    if ($objects.OwnShortcut) {
+        try { Remove-Item -LiteralPath $Paths.Shortcut -Force -ErrorAction Stop } catch {
+            Write-Warning "没能删除桌面快捷方式 $($Paths.Shortcut)，先保留它：$($_.Exception.Message)"
+            $kept = $objects.Record.shortcut_sha256
+        }
+    }
+    if ($kept) { Write-DotBridgeRecord $Paths '-' $false $kept }
+    elseif ($objects.Record -and $objects.RecordPaths -eq $Paths) { Remove-Item -LiteralPath $Paths.Record -Force }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {

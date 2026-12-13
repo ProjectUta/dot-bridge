@@ -1,8 +1,10 @@
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import shutil
+import stat
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -22,6 +24,8 @@ class DotBridgeDesktopTests(unittest.TestCase):
         self.task = self.fixture / "GroupchatSafetyWall-Tray.xml"
         self.scan = self.fixture / "GroupchatSafetyWall.xml"
         self.link = self.fixture / "Programs/Dot Bridge.lnk"
+        self.desktop = self.fixture / "Desktop/Dot Bridge.lnk"
+        self.record = self.wall / "data/dotbridge-desktop.json"
         self.settings = self.wall / "data/settings.json"
         self.wall.mkdir()
         for sub in ("venv/Scripts", "../base"):
@@ -32,14 +36,17 @@ class DotBridgeDesktopTests(unittest.TestCase):
         for name in ("install_windows.ps1", "uninstall_windows.ps1", "install_snapshot.py", "main.py"):
             shutil.copy(self.source / name, self.wall)
         shutil.copytree(self.source / "swall", self.wall / "swall", ignore=shutil.ignore_patterns("__pycache__"))
+        # Never touch the real Start menu or Desktop: the copy reads both folders from the fixture.
         helper = self.wall / "swall/tray/startup_windows.ps1"
         uninstall = self.wall / "uninstall_windows.ps1"
         uninstall.write_text(uninstall.read_text("utf-8-sig").replace(
             "    # 要不要删除本机全部文件。", "    $interactive = [bool]$RemoveFiles"), "utf-8-sig")
         contents = helper.read_text("utf-8-sig")
-        self.assertIn("[Environment]::GetFolderPath('Programs')", contents)
-        helper.write_text(contents.replace("[Environment]::GetFolderPath('Programs')", "$env:DOTBRIDGE_TEST_PROGRAMS"),
-                          "utf-8-sig")
+        for folder in ("Programs", "Desktop"):
+            call = f"[Environment]::GetFolderPath('{folder}')"
+            self.assertIn(call, contents)
+            contents = contents.replace(call, f"$env:DOTBRIDGE_TEST_{folder.upper()}")
+        helper.write_text(contents, "utf-8-sig")
         (self.wall / ".safety-wall-install").write_text(marker_text(self.wall), "utf-8")
         (self.wall / "installed_commit.txt").touch()
 
@@ -102,8 +109,20 @@ class DotBridgeDesktopTests(unittest.TestCase):
     def test_registration_failure_rolls_back_links_and_task(self):
         output = self.invoke("install", "-WithTray", "-FailSetting", expected=1)
         self.assertIn("Rolled back", output)
-        for path in (self.link, self.scan, self.task, self.fixture / "InstallDir"):
+        for path in (self.link, self.desktop, self.scan, self.task, self.fixture / "InstallDir"):
             self.assertFalse(path.exists(), path)
+
+    def test_failed_update_puts_back_the_replaced_entry_with_its_record(self):
+        from swall.webui import _APP_ID
+        self.invoke("install", "-WithoutTray")
+        self.invoke("old-links")  # Entries without the AppUserModelID: the update replaces them.
+        before = [path.read_bytes() for path in (self.link, self.desktop, self.record)]
+        self.assertIn("Rolled back", self.invoke("install", "-WithTray", "-FailSetting", expected=1))
+        self.assertEqual([path.read_bytes() for path in (self.link, self.desktop, self.record)], before)
+        # Still this installation's: the next update replaces both instead of stopping at a mismatch.
+        self.invoke("install", "-WithoutTray")
+        for path in (self.link, self.desktop):
+            self.assertEqual(self.read_link(path)["id"], _APP_ID)
 
     def test_location_only_published_on_success_and_cleared_on_uninstall(self):
         record = self.fixture / "InstallDir"
@@ -132,18 +151,240 @@ class DotBridgeDesktopTests(unittest.TestCase):
             self.assertEqual(entry.exists(), root != self.wall)
             self.assertFalse((self.fixture / "InstallDir").exists())
 
+    def read_link(self, path):
+        self.assertTrue(path.exists(), path)
+        return json.loads(self.invoke("link", "-Link", str(path)))
+
+    def saved(self, key):
+        return json.loads(self.settings.read_text("utf-8")).get(key)
+
+    def from_source(self):
+        """Turn the copy into the program's source in src (no marker, no installed commit, no venv). Installing with
+        -FromSource then goes through the snapshot into wall, as every fresh install and every update does."""
+        self.src = self.fixture / "src"
+        self.wall.rename(self.src)
+        for name in (".safety-wall-install", "installed_commit.txt"):
+            (self.src / name).unlink()
+        shutil.rmtree(self.src / "venv")
+
+    def calls(self, output, option):
+        """Recorded calls of install_snapshot.py given this option: the interpreter, then its arguments."""
+        return [call for call in (json.loads(line[4:]) for line in output.splitlines() if line.startswith("RAN "))
+                if option in call]
+
+    def assert_folder(self, output, options, folder):
+        for option in options:
+            call, = self.calls(output, option)
+            self.assertEqual(call[call.index(option) + 1], str(folder), option)
+
     def test_install_choice_preview_and_file_only(self):
         self.assertIn("-NoTray", self.invoke("install", expected=1))
+        self.assertIn("只能选一个", self.invoke("install", "-WithoutTray", "-DesktopShortcut", "-NoDesktopShortcut",
+                                           expected=1))
         preview = self.invoke("install", "-Preview", "-WithTray")
         self.assertIn("Dot Bridge.lnk", preview)
+        self.assertIn(f"desktop_shortcut=true；在桌面建快捷方式 {self.desktop}", preview)
         self.assertIn("如需更换 venv，先停止本安装的审核窗口和 WebView2", preview)
-        for options in (("-Preview", "-FileOnly"), ("-FileOnly",)):
+        for options in (("-Preview", "-FileOnly"), ("-FileOnly",), ("-FileOnly", "-DesktopShortcut")):
             output = self.invoke("install", *options)
             self.assertIn("跳过托盘选择", output)
             self.assertNotIn("PREFERENCE", output)
             if "-Preview" not in options:
                 self.assertIn("PROVISION close_review=0", output)
-        for path in (self.link, self.task, self.scan, self.settings):
+        for path in (self.link, self.desktop, self.task, self.scan, self.settings):
+            self.assertFalse(path.exists(), path)
+
+    def test_desktop_shortcut_matches_start_menu_and_follows_saved_choice(self):
+        from swall.webui import _APP_ID
+        self.invoke("install", "-WithoutTray")
+        self.assertIs(self.saved("desktop_shortcut"), True)
+        start = self.read_link(self.link)
+        self.assertEqual(self.read_link(self.desktop), start)
+        self.assertEqual(Path(start["exe"]), self.wall / "venv/Scripts/pythonw.exe")
+        self.assertEqual(start["id"], _APP_ID)
+        # Links written by an older installer carry no AppUserModelID; an update replaces them.
+        self.invoke("old-links")
+        for path in (self.link, self.desktop):
+            self.assertIsNone(self.read_link(path)["id"])
+        self.assertIn(f"刷新桌面快捷方式 {self.desktop}", self.invoke("install"))
+        for path in (self.link, self.desktop):
+            self.assertEqual(self.read_link(path), start)
+        self.assertIs(self.saved("desktop_shortcut"), True)
+        # The user deleted it: later updates leave it deleted until asked again.
+        self.desktop.unlink()
+        for _ in range(2):
+            self.invoke("install")
+            self.assertFalse(self.desktop.exists())
+            self.assertIs(self.saved("desktop_shortcut"), False)
+        self.invoke("install", "-DesktopShortcut")
+        self.assertEqual(self.read_link(self.desktop), start)
+        self.assertIs(self.saved("desktop_shortcut"), True)
+        self.invoke("install", "-NoDesktopShortcut")
+        self.assertFalse(self.desktop.exists())
+        self.assertIs(self.saved("desktop_shortcut"), False)
+        self.assertEqual(self.read_link(self.link), start)
+        self.assertIs(self.saved("tray_enabled"), False)
+
+    def test_update_from_an_installer_without_desktop_shortcuts_places_one(self):
+        from swall.webui import _APP_ID
+        self.invoke("install", "-WithoutTray")
+        self.invoke("old-links")
+        # What installers from before desktop shortcuts leave: no desktop shortcut, no shortcut_sha256 in the record, no saved choice.
+        self.desktop.unlink()
+        record = json.loads(self.record.read_text("utf-8"))
+        del record["shortcut_sha256"]
+        self.record.write_text(json.dumps(record), "utf-8")
+        settings = json.loads(self.settings.read_text("utf-8"))
+        del settings["desktop_shortcut"]
+        self.settings.write_text(json.dumps(settings), "utf-8")
+        self.assertIsNone(self.read_link(self.link)["id"])
+        self.assertIn(f"在桌面建快捷方式 {self.desktop}", self.invoke("install"))
+        for path in (self.link, self.desktop):
+            self.assertEqual(self.read_link(path)["id"], _APP_ID)
+        digest = json.loads(self.record.read_text("utf-8"))["shortcut_sha256"]
+        self.assertEqual(digest.lower(), hashlib.sha256(self.desktop.read_bytes()).hexdigest())
+        self.assertIs(self.saved("desktop_shortcut"), True)
+        self.invoke("uninstall")
+        for path in (self.link, self.desktop, self.record):
+            self.assertFalse(path.exists(), path)
+
+    def test_changed_or_restored_desktop_shortcut_is_the_users(self):
+        self.invoke("install", "-WithoutTray")
+        original = self.desktop.read_bytes()
+        foreign = f"桌面上的 {self.desktop} 不属于本安装，不改动它"
+        # Changed by the user: no longer this installation's, and counted as removed.
+        self.desktop.write_bytes(b"user edited")
+        self.assertIn(foreign, self.invoke("install"))
+        self.assertEqual(self.desktop.read_bytes(), b"user edited")
+        self.assertIs(self.saved("desktop_shortcut"), False)
+        # Deleted, then restored from the Recycle Bin after an update: the same bytes, but the user's now.
+        self.desktop.unlink()
+        self.invoke("install")
+        self.desktop.write_bytes(original)
+        for options in ((), ("-NoDesktopShortcut",)):
+            self.assertIn(foreign, self.invoke("install", *options))
+            self.assertEqual(self.desktop.read_bytes(), original)
+        self.invoke("uninstall")
+        self.assertEqual(self.desktop.read_bytes(), original)
+
+    def test_unusable_desktop_folder_does_not_fail_install(self):
+        (self.fixture / "Desktop").write_bytes(b"not a folder")
+        output = self.invoke("install", "-WithoutTray")
+        self.assertIn("桌面快捷方式没有设好，安装照常继续", output)
+        self.assertNotIn('"Delete"', output)  # The warning gives the real cause, not the temporary file's cleanup.
+        for path in (self.link, self.scan):
+            self.assertTrue(path.exists(), path)
+        self.assertIs(self.saved("tray_enabled"), False)
+
+    def test_unreadable_or_undeletable_desktop_shortcut_fails_nothing(self):
+        self.invoke("install", "-WithoutTray")
+        shortcut = self.desktop.read_bytes()
+        digest = json.loads(self.record.read_text("utf-8"))["shortcut_sha256"]
+        # Held open without sharing (or a cloud file offline): its owner cannot be checked, so it is left alone.
+        for options in (("-Preview",), (), ("-NoDesktopShortcut",)):
+            self.assertIn("读不了桌面上的", self.invoke("install", "-HoldDesktop", "None", *options))
+        for action in ("enable", "disable"):
+            self.invoke(action, "-HoldDesktop", "None")
+        self.assertEqual(self.desktop.read_bytes(), shortcut)
+        self.assertEqual(json.loads(self.record.read_text("utf-8"))["shortcut_sha256"], digest)
+        self.assertIs(self.saved("desktop_shortcut"), True)
+        self.assertIn("读不了桌面快捷方式", self.invoke("uninstall", "-HoldDesktop", "None"))
+        for path in (self.link, self.task, self.scan):
+            self.assertFalse(path.exists(), path)
+        self.assertEqual(self.desktop.read_bytes(), shortcut)
+        # The record keeps just this shortcut: uninstalling again removes it once it can be deleted.
+        self.assertIn("没能删除桌面快捷方式", self.invoke("uninstall", "-HoldDesktop", "Read"))
+        self.assertEqual(self.desktop.read_bytes(), shortcut)
+        self.invoke("uninstall")
+        self.assertFalse(self.desktop.exists())
+        self.assertFalse(self.record.exists())
+
+    def test_file_only_and_preview_leave_desktop_shortcut_and_choice_alone(self):
+        self.invoke("install", "-WithoutTray")
+        before = [path.read_bytes() for path in (self.desktop, self.record, self.settings)]
+        self.assertIn(f"删除本安装的桌面快捷方式 {self.desktop}", self.invoke("install", "-Preview", "-NoDesktopShortcut"))
+        file_only = (("-FileOnly", "-NoDesktopShortcut"), ("-FileOnly", "-DesktopShortcut", "-NoDesktopShortcut"))
+        # -NoTask refuses to update an installation that has a scan task; without one it installs the files.
+        for options in file_only:
+            self.assertIn("已有扫描任务", self.invoke("install", *options, expected=1))
+        self.scan.unlink()
+        for options in file_only:
+            self.invoke("install", *options)
+        self.assertEqual([path.read_bytes() for path in (self.desktop, self.record, self.settings)], before)
+        self.desktop.unlink()
+        self.assertIn("desktop_shortcut=false；不建桌面快捷方式", self.invoke("install", "-Preview"))
+        self.invoke("install", "-FileOnly")
+        self.assertFalse(self.desktop.exists())
+        self.assertEqual([path.read_bytes() for path in (self.record, self.settings)], before[1:])
+
+    def test_foreign_desktop_shortcut_is_left_alone_and_install_succeeds(self):
+        self.desktop.parent.mkdir()
+        self.desktop.write_bytes(b"someone else's shortcut")
+        # Not recorded as this installation's, so it is not even read: an unreadable one changes nothing.
+        for options in ((), ("-DesktopShortcut",), ("-NoDesktopShortcut",), ("-HoldDesktop", "None")):
+            output = self.invoke("install", "-WithoutTray", *options)
+            self.assertIn(f"桌面上的 {self.desktop} 不属于本安装，不改动它", output)
+            self.assertEqual(self.desktop.read_bytes(), b"someone else's shortcut")
+            self.assertTrue(self.link.exists())
+        self.assertIn("保留不属于本安装或内容已改的桌面快捷方式", self.invoke("uninstall"))  # Warnings wrap.
+        self.assertEqual(self.desktop.read_bytes(), b"someone else's shortcut")
+        self.assertFalse(self.link.exists())
+
+    def test_install_from_source_chooses_and_places_everything_in_the_install_dir(self):
+        from swall.webui import _APP_ID
+        self.from_source()
+        output = self.invoke("install", "-FromSource", "-WithTray")
+        snapshot, = self.calls(output, "--desktop")
+        self.assertEqual(snapshot[-2:], [str(self.wall), "HEAD"])
+        # Asked, saved and finished in the installation, never in the program's source.
+        self.assert_folder(output, ("--tray-choice", "--shortcut-choice", "--shortcut-setting", "--tray-setting",
+                                    "--finish"), self.wall)
+        self.assertFalse((self.src / "data").exists())
+        self.assertEqual((self.saved("tray_enabled"), self.saved("desktop_shortcut")), (True, True))
+        # The snapshot stops this installation's tray under its lock: the script itself stops nothing.
+        self.assertNotIn("停止本安装的托盘", output)
+        self.assertNotIn("STOP ", output)
+        start = self.read_link(self.link)
+        self.assertEqual(self.read_link(self.desktop), start)
+        self.assertEqual((Path(start["exe"]), start["id"]), (self.wall / "venv/Scripts/pythonw.exe", _APP_ID))
+        digest = json.loads(self.record.read_text("utf-8"))["shortcut_sha256"]
+        self.assertEqual(digest.lower(), hashlib.sha256(self.desktop.read_bytes()).hexdigest())
+        self.assertTrue(self.task.exists())
+        self.assertEqual(ET.parse(self.scan).findtext(".//{*}WorkingDirectory"), str(self.wall))
+
+    def test_update_from_source_keeps_the_choices_saved_in_the_install_dir(self):
+        self.from_source()
+        self.invoke("install", "-FromSource", "-WithoutTray", "-NoDesktopShortcut")
+        self.assertEqual((self.saved("tray_enabled"), self.saved("desktop_shortcut")), (False, False))
+        # The source holds the opposite choices: an update has to go by the installation's.
+        decoy = self.src / "data/settings.json"
+        decoy.parent.mkdir()
+        decoy.write_text(json.dumps({"tray_enabled": True, "desktop_shortcut": True}), "utf-8")
+        output = self.invoke("install", "-FromSource")
+        self.assertIn(f"SNAPSHOT {self.wall}", output)
+        self.assert_folder(output, ("--tray-choice", "--shortcut-choice"), self.wall)
+        self.assertIn("tray_enabled=off", output)
+        self.assertFalse(self.desktop.exists())
+        self.assertFalse(self.task.exists())
+        self.assertTrue(self.link.exists())
+        self.assertEqual((self.saved("tray_enabled"), self.saved("desktop_shortcut")), (False, False))
+        self.assertEqual(json.loads(decoy.read_text("utf-8")), {"tray_enabled": True, "desktop_shortcut": True})
+
+    def test_dry_run_from_source_previews_the_desktop_and_changes_nothing(self):
+        self.from_source()
+        output = self.invoke("install", "-FromSource", "-Preview", "-WithTray")
+        self.assertIn(f"desktop_shortcut=true；在桌面建快捷方式 {self.desktop}",
+                      output)
+        # Stopping this installation's tray is only previewed.
+        self.assertIn(f"停止本安装的托盘：{self.wall}", output)
+        self.assertNotIn("STOP ", output)
+        # The hint about replacing the venv is for an in-place re-registration, which this is not.
+        self.assertNotIn("如需更换 venv", output)
+        snapshot, = self.calls(output, "--dry-run")
+        self.assertEqual(snapshot[-2:], [str(self.wall), "HEAD"])
+        for option in ("--shortcut-setting", "--tray-setting", "--finish"):
+            self.assertEqual(self.calls(output, option), [], option)
+        for path in (self.wall, self.link, self.desktop, self.task, self.scan, self.src / "data"):
             self.assertFalse(path.exists(), path)
 
     def test_remove_files_deletes_private_runtime_and_leaves_external_python(self):
@@ -161,6 +402,15 @@ class DotBridgeDesktopTests(unittest.TestCase):
         self.assertIn(f"--remove-api-credentials {self.wall}", output)
         self.assertFalse(self.wall.exists())
         self.assertTrue((self.fixture / "base/python.exe").is_file())
+
+    def test_display_name_is_defined_once_for_both_shortcuts(self):
+        helper = self.wall / "swall/tray/startup_windows.ps1"
+        contents = helper.read_text("utf-8-sig")
+        self.assertEqual(contents.count("'Dot Bridge'"), 1)
+        helper.write_text(contents.replace("'Dot Bridge'", "'Renamed App'"), "utf-8-sig")
+        self.invoke("install", "-WithoutTray")
+        for folder in ("Programs", "Desktop"):
+            self.assertEqual([path.name for path in (self.fixture / folder).iterdir()], ["Renamed App.lnk"])
 
     def test_process_ownership_for_manual_trays_and_venv_children(self):
         self.assertEqual(self.invoke("processes").splitlines(), ["21", "22", "23"])
@@ -195,6 +445,9 @@ class DotBridgeDesktopTests(unittest.TestCase):
         self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], True)
         self.invoke("disable")
         self.assertFalse(self.task.exists())
+        # Rolling the record back kept the desktop shortcut this installation's.
+        self.invoke("uninstall")
+        self.assertFalse(self.desktop.exists())
 
     def test_update_controls_and_uninstall_keep_files(self):
         self.invoke("install", "-WithoutTray")
@@ -226,14 +479,22 @@ class DotBridgeDesktopTests(unittest.TestCase):
         self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], False)
         self.assertTrue(self.link.exists())
         self.invoke("install", "-WithTray")
-        self.assertIn("Dot Bridge.lnk", self.invoke("uninstall", "-Preview"))
+        preview = self.invoke("uninstall", "-Preview")
+        self.assertIn("Dot Bridge.lnk", preview)
+        self.assertIn(f"桌面快捷方式 {self.desktop}", preview)
         self.assertTrue(self.link.exists())
+        self.assertTrue(self.desktop.exists())
         self.assertTrue(self.task.exists())
         self.assertIn("STOP GroupchatSafetyWall-Tray", self.invoke("uninstall"))
         self.assertFalse(self.link.exists())
+        self.assertFalse(self.desktop.exists())
         self.assertFalse(self.task.exists())
         self.assertFalse(self.scan.exists())
         self.assertTrue((self.wall / "main.py").exists())
+        # Files and the saved choice stay, so a reinstall brings the shortcut back.
+        self.assertIs(self.saved("desktop_shortcut"), True)
+        self.invoke("install")
+        self.assertTrue(self.desktop.exists())
 
     def legacy_desktop(self, *, both=False):
         self.invoke("install", "-WithTray")
@@ -277,28 +538,67 @@ class DotBridgeDesktopTests(unittest.TestCase):
         self.invoke("uninstall")
         self.assertFalse(link.exists() or record.exists() or self.task.exists() or self.link.exists())
 
+    def test_legacy_record_never_owns_the_desktop_shortcut(self):
+        # A record under the previous name vouches only for its own entries. Even with the digest of the desktop
+        # shortcut in it, neither uninstalling nor the upgrade (nor their previews) refreshes, deletes or counts
+        # that shortcut as gone, and the upgrade does not carry the digest into the new record.
+        _, record = self.legacy_desktop()
+        self.assertRegex(json.loads(record.read_text("utf-8"))["shortcut_sha256"], "^[0-9A-Fa-f]{64}$")
+        before = self.desktop.read_bytes()
+        self.assertIn("保留不属于本安装或内容已改的桌面快捷方式", self.invoke("uninstall", "-Preview"))
+        foreign = f"桌面上的 {self.desktop} 不属于本安装，不改动它"
+        self.assertIn(foreign, self.invoke("install", "-Preview"))
+        self.assertIn(foreign, self.invoke("install"))
+        self.assertEqual(self.desktop.read_bytes(), before)
+        self.assertEqual(json.loads(self.record.read_text("utf-8"))["shortcut_sha256"], "-")
+        self.assertIs(self.saved("desktop_shortcut"), True)
+        self.assertIn("保留不属于本安装或内容已改的桌面快捷方式", self.invoke("uninstall"))
+        self.assertEqual(self.desktop.read_bytes(), before)
+
     def test_missing_main_still_removes_recorded_desktop(self):
         self.invoke("install", "-WithTray")
         (self.wall / "main.py").unlink()
         self.invoke("uninstall")
-        for path in (self.task, self.link, self.scan):
+        for path in (self.task, self.link, self.desktop, self.scan):
             self.assertFalse(path.exists(), path)
 
     def test_corrupt_record_keeps_desktop_but_removes_scan_task(self):
         self.invoke("install", "-WithTray")
         (self.wall / "data/dotbridge-desktop.json").write_text("{", "ascii")
-        self.assertIn("保留开始菜单入口和托盘任务", self.invoke("uninstall"))
+        self.assertIn("保留开始菜单入口、桌面快捷方式和托盘任务", self.invoke("uninstall"))
         self.assertTrue(self.task.exists())
         self.assertTrue(self.link.exists())
+        self.assertTrue(self.desktop.exists())
         self.assertFalse(self.scan.exists())
+
+    def test_malformed_shortcut_digest_is_a_corrupt_record(self):
+        self.invoke("install", "-WithoutTray")
+        record = json.loads(self.record.read_text("utf-8"))
+        self.record.write_text(json.dumps(dict(record, shortcut_sha256="not a digest")), "utf-8")
+        self.assertIn("保留开始菜单入口、桌面快捷方式和托盘任务", self.invoke("uninstall"))
+        self.assertTrue(self.link.exists())
+        self.assertTrue(self.desktop.exists())
+
+    def test_failed_refresh_keeps_previous_shortcuts_owned(self):
+        self.invoke("install", "-WithoutTray")
+        before = [path.read_bytes() for path in (self.link, self.desktop)]
+        for path in (self.link, self.desktop):
+            path.chmod(stat.S_IREAD)  # File.Replace refuses a read-only target.
+        self.assertIn("没能换新", self.invoke("install"))
+        self.assertEqual([path.read_bytes() for path in (self.link, self.desktop)], before)
+        self.invoke("uninstall")
+        self.assertFalse(self.link.exists())
+        self.assertFalse(self.desktop.exists())
 
     def test_foreign_task_and_modified_link_survive_uninstall(self):
         self.invoke("install", "-WithTray")
         self.task.write_text(self.task.read_text("utf-8").replace(' tray</Arguments>', ' scan</Arguments>'), "utf-8")
         self.link.write_bytes(b"user replacement")
+        self.desktop.write_bytes(b"user replacement")
         self.invoke("uninstall")
         self.assertTrue(self.task.exists())
         self.assertEqual(self.link.read_bytes(), b"user replacement")
+        self.assertEqual(self.desktop.read_bytes(), b"user replacement")
 
     def test_unregistered_task_is_preserved_even_if_its_action_matches(self):
         self.invoke("install", "-WithTray")
@@ -310,6 +610,7 @@ class DotBridgeDesktopTests(unittest.TestCase):
         self.invoke("uninstall")
         self.assertEqual(self.task.read_bytes(), task)
         self.assertFalse(self.link.exists())
+        self.assertFalse(self.desktop.exists())
 
 
 @unittest.skipUnless(os.name == "nt", "Windows PowerShell uninstaller")
@@ -357,7 +658,7 @@ class UninstallTests(unittest.TestCase):
         record.parent.mkdir()
         record.write_text("{}", "ascii")
         output = self.dry_run("Stay")
-        self.assertLess(output.index("保留开始菜单入口和托盘任务"), output.index("farewell"))
+        self.assertLess(output.index("保留开始菜单入口、桌面快捷方式和托盘任务"), output.index("farewell"))
 
     def test_notification_requires_working_interpreter(self):
         self.python.touch()

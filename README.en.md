@@ -24,7 +24,7 @@ Under **Assets** on the [latest release](https://github.com/ProjectUta/dot-bridg
 
 A hash from the same release page can tell you whether the file is intact. It cannot verify the publisher's identity. Stop if the hash differs, you're unsure where the file came from or your organization's policy blocks it. Don't bypass restrictions.
 
-The installer sets up Dot Bridge for your user account only. On first install, you can browse for a folder. By default the tray app starts when you sign in. At the end, select **Launch Dot Bridge** to open the setup wizard.
+The installer sets up Dot Bridge for your user account only. On first install, you can browse for a folder. By default the tray app starts when you sign in. The installer puts Dot Bridge in your Start menu and on your desktop. If you delete the desktop shortcut, updates won't put it back. At the end, select **Launch Dot Bridge** to open the setup wizard.
 
 The installer is unsigned. If SmartScreen appears, first confirm that the file came from the official release page above and passed the check. Then follow the two steps shown below, **More info** (更多信息) → **Run anyway** (仍要运行).
 
@@ -150,6 +150,8 @@ On macOS, you can choose a Python interpreter with `SAFETY_WALL_PYTHON` or `--py
 
 Follow the prompts to choose an analysis backend and whether the tray app starts at sign-in. To preview first, add `-DryRun` or `--dry-run`. The installer prepares a separate copy and a virtual environment. Once self-checks pass, it registers the desktop launcher and schedules a background scan every minute. Scans continue if you close the tray app. Note the installation folder shown in the output. On a fresh install, `repos` in `config.json` is empty. You can join groups later.
 
+On Windows, the installer puts Dot Bridge in your Start menu and, by default and without asking, on your desktop too. Add `-NoDesktopShortcut` to skip the desktop shortcut and remove the one this installation placed. Your choice is saved in `data/settings.json` and updates keep it. If you delete the desktop shortcut yourself, updates won't put it back. To get it back, add `-DesktopShortcut`. If your desktop already has a Dot Bridge.lnk that doesn't belong to this installation, the installer leaves it alone and only tells you. Problems with the desktop shortcut only produce a warning and never make the installation fail. Both shortcuts carry the AppUserModelID of the Dot Bridge window, so the taskbar shows the Dot Bridge name and icon instead of Python's.
+
 To update, get the new version from the same application repository, review it and rerun the installer in the original location. Your groups, identity, review scope and local data are preserved.
 
 To check the installation without making changes, run `powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect` or `bash install_mac.sh --detect`. Updates keep your confirmed backend. If settings are missing, damaged or inconsistent with the configuration, AI analysis pauses and local checks continue. Use `-Backend` on Windows or `--backend` on macOS to select `claude`, `codex`, `agy`, `api-openai`, `api-anthropic`, `api-gemini` or `none` (skip AI for now and keep local checks). A fresh unattended install defaults to `none` if you omit the backend. Explicitly choose `-Tray` / `-NoTray` or `--tray` / `--no-tray`. You can change the backend in the wizard or in Settings.
@@ -225,7 +227,7 @@ bash uninstall_mac.sh --stay --dry-run
 | Stay a member | `-Stay` | `--stay` | Notify others that you've uninstalled the app and keep your membership |
 | Skip notifications | `-NoNotify` | `--no-notify` | Send no notifications. Useful for reinstalling |
 
-If a notification fails, uninstallation stops. The script unregisters this installation's tasks and removes matching launchers.
+If a notification fails, uninstallation stops. The script unregisters this installation's tasks and removes matching launchers. On Windows, these include the Dot Bridge shortcuts this installation placed in the Start menu and on the desktop.
 
 1. In linked folders, the script removes this installation's SessionStart hooks only if the commands match exactly. It keeps hooks if you've added commands. When you leave groups, it also removes this installation's `BRIDGE_ME`. Other identities and custom settings stay in place.
 2. By default, the installation folder and data remain, including this installation's API keys in the system credential store. `-Leave`, `-Stay` and their macOS equivalents also perform step 1.
@@ -234,6 +236,7 @@ If a notification fails, uninstallation stops. The script unregisters this insta
 ### What remains after uninstalling
 
 - By default, macOS renames `~/Library/LaunchAgents/.safety-wall-<Label>.record` to `~/Library/LaunchAgents/.safety-wall-retained-<设备号>-<inode>`, where 设备号 is the device number. The uninstaller prints the exact path. To remove both the folder and the record, use the command it prints with `--no-notify --remove-files`.
+- On Windows, a Dot Bridge.lnk in the Start menu or on the desktop that doesn't belong to this installation or has been changed (the uninstaller says which one it kept), and any Dot Bridge you pinned to the taskbar yourself. If this installation's Dot Bridge.lnk on the desktop is in use by another program, can't be read or can't be deleted, the uninstaller keeps it for now and tells you. If you kept the files, close that program and run the uninstaller again to remove it. Keeping the files also keeps your desktop shortcut choice, and a reinstall uses it.
 - Working folders, commits and comments already on GitHub, AI sessions saved by other apps and system logs may remain. Uninstalling leaves GitHub permissions in place.
 
 ## Data and privacy
