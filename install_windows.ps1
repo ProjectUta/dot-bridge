@@ -369,7 +369,8 @@ function Read-DotBridgeMetadata([string]$File) {
             if ($value -isnot [pscustomobject] -or ($value.PSObject.Properties['tray_enabled'] -and
                 $value.tray_enabled -isnot [bool]) -or ($value.PSObject.Properties['ai_choice_pending'] -and
                 $value.ai_choice_pending -isnot [bool]) -or ($value.PSObject.Properties['ai_backend'] -and
-                $value.ai_backend -cnotin 'claude','codex','agy','none','api-openai','api-anthropic','api-gemini')) {
+                ($value.ai_backend -isnot [string] -or
+                 $value.ai_backend -cnotin 'claude','codex','agy','none','api-openai','api-anthropic','api-gemini'))) {
                 throw (Get-DotBridgeText '设置类型不正确' "Invalid settings type" "設定の型が無効です")
             }
             return $value
@@ -395,6 +396,10 @@ function Write-DotBridgeDetection([string]$Directory) {
         $info.tray = $settings.tray_enabled -is [bool] -and $settings.tray_enabled
         $config = Read-DotBridgeMetadata (Join-Path $Directory 'config.json')
         if ($settings.ai_backend -eq 'none') { $info.backend = 'none' }
+        elseif (!$settings.ai_choice_pending -and (!$settings -or !$settings.PSObject.Properties['ai_backend'])) {
+            # Before 0.9.1 the installer stored the choice only in config.json.
+            if ($config.ai_backend -and $config.ai_backend -ne 'none') { $info.backend = $config.ai_backend }
+        }
         elseif ($settings.ai_backend -and -not $settings.ai_choice_pending) {
             $base = if ($settings.PSObject.Properties['ai_config_backend']) { $settings.ai_config_backend } else { $settings.ai_backend }
             if ($base -ceq $config.ai_backend) { $info.backend = $settings.ai_backend }

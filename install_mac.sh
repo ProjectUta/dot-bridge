@@ -214,7 +214,7 @@ print_mac_detection() {
             die "$invalid $file\n" unless ref($value) eq "HASH";
             return $value;
         }
-        my $result = {installed => JSON::PP::false, dir => "", version => "", commit => "", backend => "", tray => JSON::PP::false};
+        my $result = {installed => JSON::PP::false, dir => "", version => "", commit => "", backend => "", tray => JSON::PP::false, pending => JSON::PP::true};
         if (length $dir) {
             $result->{installed} = JSON::PP::true;
             $result->{dir} = decode("UTF-8", $dir);
@@ -227,13 +227,17 @@ print_mac_detection() {
             die "$bad_dir\n" if -l "$dir/data";
             my $settings = metadata("$dir/data/settings.json");
             die "$bad_tray\n" if exists $settings->{tray_enabled} && !JSON::PP::is_bool($settings->{tray_enabled});
+            die "$invalid $dir/data/settings.json\n" if exists $settings->{ai_choice_pending} && !JSON::PP::is_bool($settings->{ai_choice_pending});
             $result->{tray} = JSON::PP::true if $settings->{tray_enabled};
             my $config = metadata("$dir/config.json")->{ai_backend} // "";
-            my $choice = $settings->{ai_backend} // "";
-            if ($choice eq "none" || (!$settings->{ai_choice_pending} &&
-                ($settings->{ai_config_backend} // $choice) eq $config &&
+            # Before 0.9.1 the installer stored the choice only in config.json.
+            my $legacy = !exists $settings->{ai_backend};
+            my $choice = $legacy ? $config : ($settings->{ai_backend} // "");
+            if ((!$legacy && $choice eq "none") || (!$settings->{ai_choice_pending} &&
+                ($legacy || ($settings->{ai_config_backend} // $choice) eq $config) &&
                 $choice =~ /^(claude|codex|agy|api-openai|api-anthropic|api-gemini)\z/)) {
                 $result->{backend} = $choice;
+                $result->{pending} = JSON::PP::false unless $settings->{ai_choice_pending};
             }
         }
         print encode_json($result), "\n";

@@ -851,12 +851,21 @@ def install(source, destination, revision, dry_run, backend="none", *, desktop=F
 
 
 def configured_backend(root):
-    if not (root / "data/settings.json").is_file():
-        return None
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from swall import backends
-    config = {"ai_backend": _backend_from(root / "config.json")}
-    value, warning = backends.selection(config, root / "data")
+    try:
+        settings = backends.read_settings(root / "data")
+    except FileNotFoundError:
+        settings = {}
+    except (OSError, ValueError):
+        return None
+    backend = _backend_from(root / "config.json")
+    # Pre-0.9.1 installs recorded the confirmed choice only in config.json.
+    # A first-install directory can already contain both config.json and data/.
+    if ("ai_backend" not in settings and settings.get("ai_choice_pending", False) is False
+            and backend not in (None, "none") and existing_install(root)):
+        return backend
+    value, warning = backends.selection({"ai_backend": backend}, settings=settings)
     return None if warning else value
 
 

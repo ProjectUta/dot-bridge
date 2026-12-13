@@ -23,6 +23,37 @@ from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, STAGING_PREFIX, WIN
                               report_setup, stage_mac_release, tray_choice, unmerge_all, unmerge_settings, warn_if_missing)
 
 
+def check_legacy_upgrade(test, root, detect, upgrade):
+    from swall.backends import selection
+
+    config = root / "config.json"
+    settings = root / "data/settings.json"
+    original = json.loads(config.read_text("utf-8"))
+    for choice, expected in (({}, "claude"), ({"ai_backend": "none"}, "none")):
+        with test.subTest(choice=choice):
+            config.write_text(json.dumps(dict(original, ai_backend="claude")), "utf-8")
+            local = dict(choice, tray_enabled=False)
+            settings.write_text(json.dumps(local), "utf-8")
+            info = detect()
+            test.assertTrue(info["installed"])
+            test.assertEqual(info["backend"], expected)
+            test.assertIs(info["pending"], False)
+            test.assertIs(info["tray"], False)
+            test.assertEqual(json.loads(settings.read_text("utf-8")), local)
+            upgrade()
+            updated = json.loads(config.read_text("utf-8"))
+            test.assertEqual(updated["ai_backend"], expected)
+            test.assertEqual(json.loads(settings.read_text("utf-8")),
+                             dict(local, ai_backend=expected, ai_choice_pending=False, ai_config_backend=expected))
+            test.assertEqual(selection(updated, root / "data"), (expected, ""))
+
+    config.write_text(json.dumps(dict(original, ai_backend="claude")), "utf-8")
+    settings.write_text('{"ai_choice_pending":true}', "utf-8")
+    info = detect()
+    test.assertEqual(info["backend"], "")
+    test.assertIs(info["pending"], True)
+
+
 @unittest.skipUnless(sys.platform == "darwin", "macOS installer, PlistBuddy and launchd output format")
 class MacDotBridgeTests(unittest.TestCase):
     def setUp(self):
@@ -144,13 +175,13 @@ esac
         def default(*args, expected=0):
             return self.invoke("install", *args, backend=None, expected=expected, default_dir=True)
 
-        empty = dict(installed=False, dir="", version="", commit="", backend="", tray=False)
+        empty = dict(installed=False, dir="", version="", commit="", backend="", tray=False, pending=True)
         self.assertEqual(json.loads(default("--detect")), empty)
         self.assertEqual(list(self.home.iterdir()), [])
         self.assertIn("先跳过 AI 分析", self.invoke("install", "--tray", backend=None))
         record = self.agent.with_name(f".safety-wall-{self.label}.record")
         self.assertTrue(record.exists())
-        detected = dict(installed=True, dir=str(self.wall), version="", commit="", backend="none", tray=True)
+        detected = dict(installed=True, dir=str(self.wall), version="", commit="", backend="none", tray=True, pending=True)
         self.assertEqual(json.loads(default("--detect")), detected)
         self.assertIn("每个用户只能有一份", default("--install-dir", str(self.home / "new"), expected=1))
         self.assertIn("沿用已配置的 AI 后端：none", default("--no-tray"))
@@ -158,6 +189,12 @@ esac
         self.invoke("uninstall", default_dir=True)
         self.assertFalse(record.exists())
         self.assertEqual(json.loads(default("--detect")), empty)
+
+    def test_mac_legacy_backend_upgrade(self):
+        self.invoke("install", "--no-tray")
+        check_legacy_upgrade(self, self.wall,
+                             lambda: json.loads(self.invoke("install", "--detect", backend=None, default_dir=True)),
+                             lambda: self.invoke("install", "--no-tray", backend=None, default_dir=True))
 
     def test_install_update_runtime_switches_and_uninstall(self):
         self.assertIn("--no-tray", self.invoke("install", expected=1))
@@ -561,6 +598,14 @@ function Set-DotBridgeStartup {}
         (self.destination / MARKER).write_text("bad", "ascii")
         self.assertIn("安装标记", self.invoke(self.program, "-Detect", expected=1))
 
+    def test_windows_legacy_backend_upgrade(self):
+        self.make_release(self.program)
+        self.invoke(self.program)
+        (self.root / "location.txt").write_text(str(self.destination), "utf-8-sig")
+        check_legacy_upgrade(self, self.destination,
+                             lambda: json.loads(self.invoke(self.program, "-Detect", backend=None, default_dir=True)),
+                             lambda: self.invoke(self.program, backend=None, default_dir=True))
+
     def test_rollback_after_failed_selftest(self):
         self.make_release(self.program)
         self.invoke(self.program, backend="none")
@@ -718,6 +763,26 @@ class InstallConfigTests(unittest.TestCase):
                 self.assertIsNone(configured_backend(self.root))
                 settings.write_text(json.dumps({"ai_backend": backend}))
                 self.assertEqual(configured_backend(self.root), backend)
+
+    def test_legacy_choice_requires_existing_install_and_no_explicit_choice(self):
+        settings = self.root / "data/settings.json"
+        settings.parent.mkdir()
+        settings.write_text('{"tray_enabled":false}')
+        self.config.write_text('{"ai_backend":"claude"}')
+        self.assertIsNone(configured_backend(self.root))
+        (self.root / "main.py").touch()
+        (self.root / "installed_commit.txt").touch()
+        for backend in BACKENDS:
+            with self.subTest(backend=backend):
+                self.config.write_text(json.dumps({"ai_backend": backend}))
+                self.assertEqual(configured_backend(self.root), None if backend == "none" else backend)
+        self.config.write_text('{"ai_backend":"claude"}')
+        for record in ({"ai_choice_pending": True}, {"ai_backend": None},
+                       {"ai_backend": "codex"}, {"ai_backend": "claude", "ai_choice_pending": True}):
+            settings.write_text(json.dumps(record))
+            self.assertIsNone(configured_backend(self.root))
+        settings.write_text('{"ai_backend":"none"}')
+        self.assertEqual(configured_backend(self.root), "none")
 
     def test_configured_backend_ignores_missing_or_bad_config(self):
         self.assertIsNone(configured_backend(self.root / "missing"))
