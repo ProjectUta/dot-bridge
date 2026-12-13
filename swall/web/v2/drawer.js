@@ -39,6 +39,12 @@
   var settingBackendEl = document.getElementById("setting-backend");
   var settingHandoffEl = document.getElementById("setting-handoff");
   var settingTrayBtnEl = document.getElementById("setting-tray-btn");
+  var settingUpdateTitleEl = document.getElementById("setting-update-title");
+  var settingUpdateVersionEl = document.getElementById("setting-update-version");
+  var settingUpdateLastCheckEl = document.getElementById("setting-update-last-check");
+  var settingUpdateStatusEl = document.getElementById("setting-update-status");
+  var settingCheckUpdateBtnEl = document.getElementById("setting-check-update-btn");
+  var settingViewUpdateBtnEl = document.getElementById("setting-view-update-btn");
 
   var contextMenuEl = document.getElementById("pending-context-menu");
   var ctxMarkReadBtnEl = document.getElementById("ctx-mark-read-btn");
@@ -137,6 +143,26 @@
   var noticeAnnounceBtnEl = document.getElementById("notice-announce-btn");
   var noticeSecondaryBtnEl = document.getElementById("notice-secondary-btn");
   var noticePrimaryBtnEl = document.getElementById("notice-primary-btn");
+
+  var appUpdateBannerSlotEl = document.getElementById("app-update-banner-slot");
+  var appUpdateModalBackdropEl = document.getElementById("app-update-modal-backdrop");
+  var appUpdateModalEl = document.getElementById("app-update-modal");
+  var appUpdateModalTitleEl = document.getElementById("app-update-modal-title");
+  var appUpdateModalSubEl = document.getElementById("app-update-modal-sub");
+  var appUpdateModalCloseBtnEl = document.getElementById("app-update-modal-close-btn");
+  var appUpdateModalBodyEl = document.getElementById("app-update-modal-body");
+  var appUpdateFooterHintEl = document.getElementById("app-update-footer-hint");
+  var appUpdateCancelBtnEl = document.getElementById("app-update-cancel-btn");
+  var appUpdateRetryBtnEl = document.getElementById("app-update-retry-btn");
+  var appUpdateConfirmOpenBtnEl = document.getElementById("app-update-confirm-open-btn");
+  var appUpdateConfirmBackdropEl = document.getElementById("app-update-confirm-backdrop");
+  var appUpdateConfirmDialogEl = document.getElementById("app-update-confirm-dialog");
+  var appUpdateConfirmTitleEl = document.getElementById("app-update-confirm-title");
+  var appUpdateConfirmCloseBtnEl = document.getElementById("app-update-confirm-close-btn");
+  var appUpdateConfirmTargetEl = document.getElementById("app-update-confirm-target");
+  var appUpdateConfirmDescEl = document.getElementById("app-update-confirm-desc");
+  var appUpdateConfirmNoBtnEl = document.getElementById("app-update-confirm-no-btn");
+  var appUpdateConfirmYesBtnEl = document.getElementById("app-update-confirm-yes-btn");
 
   var upgradeBannerSlotEl = document.getElementById("upgrade-banner-slot");
   var upgradeModalBackdropEl = document.getElementById("upgrade-modal-backdrop");
@@ -406,6 +432,266 @@
     return trimmed;
   }
 
+  var APP_UPDATE_STRINGS = {
+    zh: {
+      banner_region_aria: "软件更新提示",
+      banner_available: "可以更新到 Dot Bridge {version}",
+      banner_view_update: "查看更新",
+      banner_collapse_aria: "收起提示（下次启动前不再显示）",
+      notice_view_update: "查看更新",
+      notice_open_aria: "查看 Dot Bridge 更新详情",
+      settings_title: "软件更新",
+      settings_ver_prefix: "v{version}",
+      settings_ver_dev: "开发版",
+      settings_last_check: "上次检查：{time}",
+      settings_never_checked: "尚未检查更新",
+      settings_checking: "正在检查更新…",
+      settings_up_to_date: "已是最新版本",
+      settings_found: "发现新版本 {version}",
+      settings_dev_note: "开发目录未启用应用内更新",
+      settings_check_btn: "检查更新",
+      settings_checking_btn: "检查中…",
+      settings_view_btn: "查看更新",
+      time_just_now: "刚刚",
+      time_min_ago: "{n} 分钟前",
+      time_hour_ago: "{n} 小时前",
+      time_day_ago: "{n} 天前",
+      err_unverified: "更新签名校验失败，已拒绝本次更新。",
+      err_network: "无法连接更新服务器，请检查网络后重试。",
+      err_invalid: "更新清单格式无效，已跳过。",
+      err_download_failed: "下载安装包失败，请检查网络后重试。",
+      err_sha_mismatch: "安装包 SHA-256 校验未通过，已中止安装。",
+      err_size_mismatch: "安装包大小校验未通过，已中止安装。",
+      err_launch_failed: "启动安装程序失败，请重试。",
+      err_preview_changed: "更新预览已过期或当前版本暂不可安装，请重试。",
+      err_confirm_required: "需要再次确认后才能开始安装。",
+      modal_title: "Dot Bridge 更新",
+      modal_loading: "正在获取更新预览与改动清单…",
+      modal_close: "关闭",
+      modal_done: "完成",
+      modal_update_btn: "更新",
+      modal_updating_btn: "更新中…",
+      modal_retry_btn: "重试",
+      ver_current: "当前 v{version}",
+      ver_new: "新版 v{version}",
+      notes_heading: "更新说明",
+      notes_empty: "本次发布未附带更新说明。",
+      opinion_label: "模型意见",
+      opinion_disclaimer: "模型意见仅供参考，以更新说明和改动文件为准。",
+      opinion_pending: "模型意见生成中，可先核对更新说明与改动文件。",
+      opinion_none: "未开启 AI 分析，未生成模型意见，不影响更新。",
+      opinion_error_prefix: "未能生成模型意见（不影响更新）：",
+      opinion_error_fallback: "未能生成模型意见，不影响更新。",
+      files_heading: "改动文件",
+      files_total: "共 {n} 个文件",
+      files_none: "本次更新未列出文件改动。",
+      files_added: "新增",
+      files_modified: "修改",
+      files_removed: "删除",
+      count_added: "新增 {n}",
+      count_modified: "修改 {n}",
+      count_removed: "删除 {n}",
+      group_empty: "无",
+      verify_line: "安装前会自动校验安装包签名与文件 SHA-256 哈希，校验通过后才会启动安装程序。",
+      footer_ready: "核对无误后点击「更新」进行二次确认",
+      footer_cannot_install: "当前版本或平台暂不支持应用内自动安装，请前往发布页手动更新",
+      footer_loading: "正在加载更新预览…",
+      footer_preview_error: "获取更新预览失败，可点击「重试」",
+      footer_install_error: "更新未完成，可点击「重试」重新核对并安装",
+      footer_success: "安装程序已启动，Dot Bridge 即将关闭",
+      confirm_title: "现在更新吗？",
+      confirm_desc: "Dot Bridge 会关闭并在更新后重新打开。",
+      confirm_cancel: "取消",
+      confirm_yes: "是，现在更新",
+      phase_downloading: "下载中",
+      phase_verifying: "校验中",
+      phase_launching: "启动安装程序",
+      progress_downloading: "正在下载安装包…",
+      progress_verifying: "正在校验安装包签名与文件哈希…",
+      progress_launching: "正在启动安装程序…",
+      success_title: "安装程序已启动",
+      success_detail: "Dot Bridge 即将关闭，并在更新到 {version} 后重新打开。",
+      error_preview_fallback: "获取更新预览失败，请重试。",
+      error_install_fallback: "更新失败，请重试。"
+    },
+    en: {
+      banner_region_aria: "Software update notice",
+      banner_available: "Update available: Dot Bridge {version}",
+      banner_view_update: "View update",
+      banner_collapse_aria: "Collapse banner until next launch",
+      notice_view_update: "View update",
+      notice_open_aria: "Open Dot Bridge update details",
+      settings_title: "Software update",
+      settings_ver_prefix: "v{version}",
+      settings_ver_dev: "Dev",
+      settings_last_check: "Last checked: {time}",
+      settings_never_checked: "Not checked yet",
+      settings_checking: "Checking for updates...",
+      settings_up_to_date: "Up to date",
+      settings_found: "Update found: {version}",
+      settings_dev_note: "In-app updates are disabled in a development checkout",
+      settings_check_btn: "Check for updates",
+      settings_checking_btn: "Checking...",
+      settings_view_btn: "View update",
+      time_just_now: "Just now",
+      time_min_ago: "{n}m ago",
+      time_hour_ago: "{n}h ago",
+      time_day_ago: "{n}d ago",
+      err_unverified: "Update signature verification failed. The update was rejected.",
+      err_network: "Could not reach the update server. Check your connection and try again.",
+      err_invalid: "The update manifest is invalid.",
+      err_download_failed: "Failed to download the update package. Check your network and retry.",
+      err_sha_mismatch: "Package SHA-256 verification failed. Installation was aborted.",
+      err_size_mismatch: "Package size check failed. Installation was aborted.",
+      err_launch_failed: "Could not launch the installer. Please retry.",
+      err_preview_changed: "Update preview changed or cannot be installed. Please retry.",
+      err_confirm_required: "Explicit confirmation is required before installing.",
+      modal_title: "Dot Bridge Update",
+      modal_loading: "Loading update preview and file changes...",
+      modal_close: "Close",
+      modal_done: "Done",
+      modal_update_btn: "Update",
+      modal_updating_btn: "Updating...",
+      modal_retry_btn: "Retry",
+      ver_current: "Current v{version}",
+      ver_new: "New v{version}",
+      notes_heading: "Release notes",
+      notes_empty: "No release notes provided.",
+      opinion_label: "Model opinion",
+      opinion_disclaimer: "Model opinion is for reference only; release notes and file list prevail.",
+      opinion_pending: "Model opinion is pending; you can review the release notes and file list below.",
+      opinion_none: "AI analysis is off; no model opinion was generated. You can still update.",
+      opinion_error_prefix: "Could not generate model opinion (update unaffected): ",
+      opinion_error_fallback: "Could not generate model opinion. You can still update.",
+      files_heading: "Changed files",
+      files_total: "{n} file(s)",
+      files_none: "No file changes listed for this update.",
+      files_added: "Added",
+      files_modified: "Modified",
+      files_removed: "Removed",
+      count_added: "Added {n}",
+      count_modified: "Modified {n}",
+      count_removed: "Removed {n}",
+      group_empty: "None",
+      verify_line: "The package signature and file SHA-256 hashes are checked automatically before launching the installer.",
+      footer_ready: "Ready. Click Update to confirm.",
+      footer_cannot_install: "Automatic in-app install is unavailable for this version or platform. Please update manually from the release page.",
+      footer_loading: "Loading update preview...",
+      footer_preview_error: "Could not load update preview. Click Retry.",
+      footer_install_error: "Update did not complete. Click Retry to re-check and install.",
+      footer_success: "Installer launched. Dot Bridge will close now.",
+      confirm_title: "Update now?",
+      confirm_desc: "Dot Bridge will close and reopen after updating.",
+      confirm_cancel: "Cancel",
+      confirm_yes: "Yes, update now",
+      phase_downloading: "Downloading",
+      phase_verifying: "Verifying",
+      phase_launching: "Launching installer",
+      progress_downloading: "Downloading update package...",
+      progress_verifying: "Verifying signature and file hashes...",
+      progress_launching: "Launching installer...",
+      success_title: "Installer launched",
+      success_detail: "Dot Bridge will close now and reopen after updating to {version}.",
+      error_preview_fallback: "Could not load update preview. Please retry.",
+      error_install_fallback: "Update failed. Please retry."
+    },
+    ja: {
+      banner_region_aria: "ソフトウェア更新のお知らせ",
+      banner_available: "Dot Bridge {version} に更新できます",
+      banner_view_update: "更新内容を見る",
+      banner_collapse_aria: "次回起動までバナーを折りたたむ",
+      notice_view_update: "更新内容を見る",
+      notice_open_aria: "Dot Bridge の更新内容を開く",
+      settings_title: "ソフトウェア更新",
+      settings_ver_prefix: "v{version}",
+      settings_ver_dev: "開発版",
+      settings_last_check: "最終確認: {time}",
+      settings_never_checked: "未確認",
+      settings_checking: "更新を確認中…",
+      settings_up_to_date: "最新バージョンです",
+      settings_found: "新しいバージョン {version} が見つかりました",
+      settings_dev_note: "開発ディレクトリではアプリ内更新を利用できません",
+      settings_check_btn: "更新を確認",
+      settings_checking_btn: "確認中…",
+      settings_view_btn: "更新内容を見る",
+      time_just_now: "たった今",
+      time_min_ago: "{n}分前",
+      time_hour_ago: "{n}時間前",
+      time_day_ago: "{n}日前",
+      err_unverified: "更新の署名検証に失敗したため拒否されました。",
+      err_network: "更新サーバーに接続できませんでした。ネットワークを確認して再試行してください。",
+      err_invalid: "更新マニフェストの形式が無効です。",
+      err_download_failed: "パッケージのダウンロードに失敗しました。ネットワークを確認して再試行してください。",
+      err_sha_mismatch: "パッケージの SHA-256 検証に失敗したため中止しました。",
+      err_size_mismatch: "パッケージサイズの検証に失敗したため中止しました。",
+      err_launch_failed: "インストーラーを起動できませんでした。再試行してください。",
+      err_preview_changed: "更新プレビューが変更されたか、インストールできません。再試行してください。",
+      err_confirm_required: "インストールを開始するには再確認が必要です。",
+      modal_title: "Dot Bridge の更新",
+      modal_loading: "更新プレビューと変更ファイルを読み込み中…",
+      modal_close: "閉じる",
+      modal_done: "完了",
+      modal_update_btn: "更新",
+      modal_updating_btn: "更新中…",
+      modal_retry_btn: "再試行",
+      ver_current: "現在 v{version}",
+      ver_new: "新版 v{version}",
+      notes_heading: "リリースノート",
+      notes_empty: "リリースノートはありません。",
+      opinion_label: "モデルの意見",
+      opinion_disclaimer: "モデルの意見は参考情報です。リリースノートとファイル一覧を基準にしてください。",
+      opinion_pending: "モデルの意見を生成中です。下のリリースノートと変更ファイルを確認できます。",
+      opinion_none: "AI 分析が無効のためモデルの意見はありません。更新には影響しません。",
+      opinion_error_prefix: "モデルの意見を取得できませんでした（更新は可能です）: ",
+      opinion_error_fallback: "モデルの意見を取得できませんでしたが、更新は可能です。",
+      files_heading: "変更されるファイル",
+      files_total: "計 {n} 件",
+      files_none: "変更ファイルの一覧はありません。",
+      files_added: "追加",
+      files_modified: "変更",
+      files_removed: "削除",
+      count_added: "追加 {n}",
+      count_modified: "変更 {n}",
+      count_removed: "削除 {n}",
+      group_empty: "なし",
+      verify_line: "インストール前にパッケージの署名とファイルの SHA-256 ハッシュを自動検証し、一致した場合のみインストーラーを起動します。",
+      footer_ready: "内容を確認し、「更新」から最終確認へ進めます",
+      footer_cannot_install: "このバージョンまたは環境ではアプリ内インストールに対応していません。リリースページから手動で更新してください",
+      footer_loading: "更新プレビューを読み込み中…",
+      footer_preview_error: "更新プレビューを取得できませんでした。「再試行」を押してください",
+      footer_install_error: "更新を完了できませんでした。「再試行」で再確認してやり直せます",
+      footer_success: "インストーラーを起動しました。Dot Bridge はまもなく終了します",
+      confirm_title: "今すぐ更新しますか？",
+      confirm_desc: "Dot Bridge は終了し、更新後に再び開きます。",
+      confirm_cancel: "キャンセル",
+      confirm_yes: "はい、今すぐ更新",
+      phase_downloading: "ダウンロード中",
+      phase_verifying: "検証中",
+      phase_launching: "インストーラーを起動中",
+      progress_downloading: "更新パッケージをダウンロード中…",
+      progress_verifying: "パッケージの署名とファイルハッシュを検証中…",
+      progress_launching: "インストーラーを起動中…",
+      success_title: "インストーラーを起動しました",
+      success_detail: "Dot Bridge はまもなく終了し、{version} への更新後に再び開きます。",
+      error_preview_fallback: "更新プレビューを取得できませんでした。再試行してください。",
+      error_install_fallback: "更新に失敗しました。再試行してください。"
+    }
+  };
+
+  function AU(key, vars) {
+    var lang = getUiLang();
+    var dict = APP_UPDATE_STRINGS[lang] || APP_UPDATE_STRINGS.zh;
+    var text = Object.prototype.hasOwnProperty.call(dict, key)
+      ? dict[key]
+      : (APP_UPDATE_STRINGS.zh[key] || key);
+    if (!vars) return text;
+    return String(text).replace(/\{([a-zA-Z0-9_]+)\}/g, function (_m, name) {
+      return Object.prototype.hasOwnProperty.call(vars, name) && vars[name] !== undefined && vars[name] !== null
+        ? String(vars[name])
+        : "";
+    });
+  }
+
   var NOTICE_HISTORY_LIMIT = 50;
   var ANNOUNCE_MAX_CHARS = 2000;
   var NOTICE_KIND_META = {
@@ -524,6 +810,26 @@
       choices: {},
       interpExpanded: false,
       fullDiffExpanded: false,
+      opener: null,
+      confirmOpener: null
+    },
+    appUpdateStatus: null,
+    appUpdateChecking: false,
+    appUpdateStatusSeq: 0,
+    appUpdateBannerCollapsed: false,
+    appUpdateFlow: {
+      open: false,
+      confirmOpen: false,
+      loading: false,
+      installing: false,
+      installPhase: "",
+      installTimers: [],
+      request: 0,
+      preview: null,
+      previewError: "",
+      installError: "",
+      installSuccess: null,
+      expandedGroups: { added: true, modified: true, removed: true },
       opener: null,
       confirmOpener: null
     }
@@ -2167,11 +2473,18 @@
       };
     });
     var st = data.status || {};
+    var au = state.appUpdateStatus;
     return JSON.stringify({
       groups: groups,
       pending: pending,
       starred: starred,
       upgrade: upgradeSig,
+      appUpdate: {
+        c: (au && au.current) || "",
+        a: (au && au.available) || "",
+        e: (au && au.error) || "",
+        col: Boolean(state.appUpdateBannerCollapsed)
+      },
       lang: getUiLang(),
       selectedPending: getSortedSelectedPendingKeys(),
       reminder_mode: state.reminderMode,
@@ -2190,6 +2503,7 @@
     var savedScroll = drawerScrollEl ? drawerScrollEl.scrollTop : 0;
     prunePendingSelection(state.data, state.chatTarget);
     state.activeNavKeys = computeActiveNavKeys(state.data, state.chatTarget);
+    renderAppUpdateBanner();
     renderUpgradeBanner();
     var renamingStillExists = Boolean(state.renamingGroup && findGroupByKey(state.renamingGroup));
     if (!renamingStillExists) {
@@ -2650,6 +2964,8 @@
 
   function openSettingsModal(instant) {
     closeAllCards();
+    renderSettingsUpdateSection();
+    fetchAppUpdateStatus(true);
     if (instant) {
       showFloatingCard(settingsCardEl, true);
     }
@@ -2660,6 +2976,7 @@
         return;
       }
       renderSettingsModal(settings);
+      renderSettingsUpdateSection();
       if (!instant) {
         showFloatingCard(settingsCardEl, false);
       }
@@ -2811,7 +3128,7 @@
 
   function translateControls() {
     document.querySelectorAll("#open-add-group-btn span, #add-group-sheet *, .setting-list *, #add-group-sheet").forEach(function (el) {
-      if (!el.children.length && !el.matches("input, option, pre") && !el.closest(".sheet-result, .preview-files-list, .preview-meta-card")) {
+      if (!el.children.length && !el.matches("input, option, pre") && !el.closest(".sheet-result, .preview-files-list, .preview-meta-card, .setting-update-box")) {
         if (!el.dataset.label && joinStrings[el.textContent]) el.dataset.label = el.textContent;
         if (el.dataset.label) el.textContent = J(el.dataset.label);
       }
@@ -2821,6 +3138,7 @@
         if (el.hasAttribute(key)) el.setAttribute(attr, J(el.getAttribute(key)));
       });
     });
+    renderSettingsUpdateSection();
   }
 
   function createFileAccordionItem(opts) {
@@ -3709,12 +4027,22 @@
     return Math.floor(diffDays / 365) + " 年前";
   }
 
+  function isAppUpdateNotice(notice) {
+    if (!notice || notice.kind !== "update") return false;
+    var key = typeof notice.key === "string" ? notice.key.trim() : "";
+    if (key) return false;
+    var label = typeof notice.label === "string" ? notice.label.trim() : "";
+    var title = typeof notice.title === "string" ? notice.title.trim() : "";
+    return label === "Dot Bridge" || title === "Dot Bridge" || notice.id === "notice-update";
+  }
+
   function createNoticeItemEl(notice) {
     var isUnread = notice && notice.read === false;
     var kind = (notice && typeof notice.kind === "string") ? notice.kind : "";
     var kindInfo = NOTICE_KIND_META[kind] || { label: "通知", tone: "default" };
     var isAnnouncement = kind === "announcement";
     var isUpdate = kind === "update";
+    var isAppUpdate = isAppUpdateNotice(notice);
     var risk = (notice && typeof notice.risk === "string") ? notice.risk.trim() : "";
     var summary = (notice && typeof notice.summary === "string") ? notice.summary.trim() : "";
     var analysisError = (notice && typeof notice.analysis_error === "string")
@@ -3733,6 +4061,7 @@
       (isUnread ? " is-unread" : "") +
       (isAnnouncement ? " is-announcement" : "") +
       (isUpdate ? " is-update" : "") +
+      (isAppUpdate ? " is-app-update" : "") +
       (isWarn ? " is-warn" : "") +
       (isHighRisk ? " is-warn-high" : "");
 
@@ -3870,6 +4199,26 @@
       safeTag.textContent = "已过安全墙";
       safeRow.appendChild(safeTag);
       content.appendChild(safeRow);
+    }
+
+    if (isAppUpdate) {
+      var actionCue = document.createElement("div");
+      actionCue.className = "notice-action-cue";
+      actionCue.textContent = AU("notice_view_update") + " ›";
+      content.appendChild(actionCue);
+
+      card.setAttribute("role", "button");
+      card.setAttribute("tabindex", "0");
+      card.setAttribute("aria-label", AU("notice_open_aria"));
+      card.addEventListener("click", function () {
+        openAppUpdateModal(false);
+      });
+      card.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          openAppUpdateModal(false);
+        }
+      });
     }
 
     card.appendChild(content);
@@ -5727,6 +6076,1005 @@
     });
   }
 
+  /* ====== M7 应用内软件更新：顶部横幅、设置检查、更新弹窗与二次确认 ====== */
+
+  function isAppUpdateModalOpen() {
+    return Boolean(state.appUpdateFlow && state.appUpdateFlow.open);
+  }
+
+  function isAppUpdateConfirmOpen() {
+    return Boolean(state.appUpdateFlow && state.appUpdateFlow.confirmOpen);
+  }
+
+  function localizeAppUpdateOpinionLabel(raw) {
+    var trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed || trimmed === "模型意见") return AU("opinion_label");
+    return trimmed;
+  }
+
+  function localizeAppUpdateError(rawErr) {
+    var clean = typeof rawErr === "string" ? rawErr.trim() : "";
+    if (!clean) return AU("error_install_fallback");
+    var low = clean.toLowerCase();
+    if (low === "unverified" || low.indexOf("signature") !== -1) return AU("err_unverified");
+    if (low === "network") return AU("err_network");
+    if (low === "invalid") return AU("err_invalid");
+    if (low.indexOf("download failed") !== -1) return AU("err_download_failed");
+    if (low.indexOf("sha-256") !== -1 || low.indexOf("sha256") !== -1) return AU("err_sha_mismatch");
+    if (low.indexOf("size mismatch") !== -1) return AU("err_size_mismatch");
+    if (low.indexOf("launch failed") !== -1 || low.indexOf("did not start") !== -1) return AU("err_launch_failed");
+    if (low.indexOf("preview changed") !== -1 || low.indexOf("no verified update") !== -1 || low.indexOf("unavailable") !== -1) {
+      return AU("err_preview_changed");
+    }
+    if (low.indexOf("confirmation required") !== -1) return AU("err_confirm_required");
+    return clean;
+  }
+
+  function formatAppUpdateLastCheck(rawAt) {
+    var ms = parseNoticeTimestamp(rawAt);
+    if (!ms) return "";
+    var diffSec = Math.floor((Date.now() - ms) / 1000);
+    if (diffSec < 0) return formatExactDateTime(ms);
+    if (diffSec < 60) return AU("time_just_now");
+    if (diffSec < 3600) return AU("time_min_ago", { n: Math.floor(diffSec / 60) });
+    if (diffSec < 86400) return AU("time_hour_ago", { n: Math.floor(diffSec / 3600) });
+    var diffDays = Math.floor(diffSec / 86400);
+    if (diffDays < 7) return AU("time_day_ago", { n: diffDays });
+    return formatExactDateTime(ms);
+  }
+
+  function formatAppUpdateVersionSpan(currentVer, newVer) {
+    var cur = typeof currentVer === "string" ? currentVer.trim() : "";
+    var next = typeof newVer === "string" ? newVer.trim() : "";
+    if (cur && next) return cur + " → " + next;
+    if (next) return "v" + next;
+    if (cur) return "v" + cur;
+    return "";
+  }
+
+  function isNoAiAnalysisError(rawErr) {
+    var clean = typeof rawErr === "string" ? rawErr.trim() : "";
+    if (!clean) return false;
+    var low = clean.toLowerCase();
+    return (
+      low === "none" ||
+      low === "no_ai" ||
+      clean.indexOf("不使用 AI") !== -1 ||
+      low.indexOf("ai analysis disabled") !== -1 ||
+      low.indexOf("ai analysis off") !== -1 ||
+      low.indexOf("without ai") !== -1 ||
+      clean.indexOf("AI 分析を使わない") !== -1
+    );
+  }
+
+  function resolveAppUpdateOpinion(prev) {
+    if (!prev || typeof prev !== "object") {
+      return { state: "none", text: AU("opinion_none"), tone: "is-muted" };
+    }
+    var opinion = typeof prev.model_opinion === "string" ? prev.model_opinion.trim() : "";
+    if (opinion) {
+      return { state: "done", text: opinion, tone: "" };
+    }
+    var expStatus = typeof prev.explain_status === "string" ? prev.explain_status.trim().toLowerCase() : "";
+    var err = typeof prev.analysis_error === "string" ? prev.analysis_error.trim() : "";
+    if (expStatus === "pending" || err.toLowerCase() === "pending") {
+      return { state: "pending", text: AU("opinion_pending"), tone: "is-pending" };
+    }
+    if (expStatus === "none" || isNoAiAnalysisError(err) || (!err && (!state.settings || state.settings.backend === "none"))) {
+      return { state: "none", text: AU("opinion_none"), tone: "is-muted" };
+    }
+    if (err) {
+      return { state: "error", text: AU("opinion_error_prefix") + err, tone: "is-error" };
+    }
+    return { state: "none", text: AU("opinion_none"), tone: "is-muted" };
+  }
+
+  function renderAppUpdateBanner() {
+    if (!appUpdateBannerSlotEl) return;
+    appUpdateBannerSlotEl.setAttribute("aria-label", AU("banner_region_aria"));
+    clearChildren(appUpdateBannerSlotEl);
+
+    var st = state.appUpdateStatus;
+    var availVer = (st && st.ok !== false && typeof st.available === "string") ? st.available.trim() : "";
+    if (!availVer || state.appUpdateBannerCollapsed) {
+      appUpdateBannerSlotEl.classList.add("is-hidden-el");
+      return;
+    }
+
+    var banner = document.createElement("div");
+    banner.className = "upgrade-banner app-update-banner";
+
+    var topRow = document.createElement("div");
+    topRow.className = "upgrade-banner-top";
+
+    var iconWrap = document.createElement("span");
+    iconWrap.className = "upgrade-banner-icon";
+    iconWrap.setAttribute("aria-hidden", "true");
+    var iconSvg = cloneTemplateIcon("icon-upgrade-tpl");
+    if (iconSvg) iconWrap.appendChild(iconSvg);
+    topRow.appendChild(iconWrap);
+
+    var copyCol = document.createElement("div");
+    copyCol.className = "upgrade-banner-copy";
+
+    var titleEl = document.createElement("div");
+    titleEl.className = "upgrade-banner-title";
+    titleEl.textContent = AU("banner_available", { version: availVer });
+    copyCol.appendChild(titleEl);
+
+    topRow.appendChild(copyCol);
+
+    var collapseBtn = document.createElement("button");
+    collapseBtn.className = "upgrade-banner-collapse";
+    collapseBtn.type = "button";
+    collapseBtn.textContent = "✕";
+    collapseBtn.title = AU("banner_collapse_aria");
+    collapseBtn.setAttribute("aria-label", AU("banner_collapse_aria"));
+    collapseBtn.addEventListener("click", function () {
+      state.appUpdateBannerCollapsed = true;
+      renderAppUpdateBanner();
+      if (state.data) {
+        state.lastRenderSig = computeDrawerSignature(state.data, state.chatTarget);
+      }
+    });
+    topRow.appendChild(collapseBtn);
+
+    banner.appendChild(topRow);
+
+    var actionRow = document.createElement("div");
+    actionRow.className = "upgrade-banner-actions";
+    var viewBtn = document.createElement("button");
+    viewBtn.className = "upgrade-banner-btn";
+    viewBtn.type = "button";
+    viewBtn.textContent = AU("banner_view_update");
+    viewBtn.addEventListener("click", function () {
+      openAppUpdateModal(false);
+    });
+    actionRow.appendChild(viewBtn);
+    banner.appendChild(actionRow);
+
+    appUpdateBannerSlotEl.appendChild(banner);
+    appUpdateBannerSlotEl.classList.remove("is-hidden-el");
+  }
+
+  function renderSettingsUpdateSection() {
+    if (!settingUpdateTitleEl || !settingCheckUpdateBtnEl) return;
+    var st = state.appUpdateStatus;
+    var checking = Boolean(state.appUpdateChecking);
+
+    settingUpdateTitleEl.textContent = AU("settings_title");
+
+    if (settingUpdateVersionEl) {
+      var curVer = (st && typeof st.current === "string") ? st.current.trim() : "";
+      if (curVer) {
+        settingUpdateVersionEl.textContent = AU("settings_ver_prefix", { version: curVer });
+        settingUpdateVersionEl.classList.remove("is-hidden-el");
+      } else if (st) {
+        settingUpdateVersionEl.textContent = AU("settings_ver_dev");
+        settingUpdateVersionEl.classList.remove("is-hidden-el");
+      } else {
+        settingUpdateVersionEl.textContent = "";
+        settingUpdateVersionEl.classList.add("is-hidden-el");
+      }
+    }
+
+    if (settingUpdateLastCheckEl) {
+      if (st && st.last_check) {
+        var rel = formatAppUpdateLastCheck(st.last_check);
+        settingUpdateLastCheckEl.textContent = rel
+          ? AU("settings_last_check", { time: rel })
+          : AU("settings_never_checked");
+        var exact = formatExactDateTime(parseNoticeTimestamp(st.last_check));
+        settingUpdateLastCheckEl.title = exact || "";
+      } else {
+        settingUpdateLastCheckEl.textContent = AU("settings_never_checked");
+        settingUpdateLastCheckEl.title = "";
+      }
+    }
+
+    var availVer = (st && st.ok !== false && typeof st.available === "string") ? st.available.trim() : "";
+    if (settingUpdateStatusEl) {
+      settingUpdateStatusEl.className = "setting-update-status";
+      if (checking) {
+        settingUpdateStatusEl.textContent = AU("settings_checking");
+        settingUpdateStatusEl.classList.add("is-checking");
+      } else if (st && st.ok === false) {
+        settingUpdateStatusEl.textContent = localizeAppUpdateError(st.error || "");
+        settingUpdateStatusEl.classList.add("is-error");
+      } else if (availVer) {
+        settingUpdateStatusEl.textContent = AU("settings_found", { version: availVer });
+        settingUpdateStatusEl.classList.add("is-found");
+      } else if (st && st.error) {
+        settingUpdateStatusEl.textContent = localizeAppUpdateError(st.error);
+        settingUpdateStatusEl.classList.add("is-error");
+      } else if (st && !st.current) {
+        settingUpdateStatusEl.textContent = AU("settings_dev_note");
+      } else if (st) {
+        settingUpdateStatusEl.textContent = AU("settings_up_to_date");
+        settingUpdateStatusEl.classList.add("is-ok");
+      } else {
+        settingUpdateStatusEl.textContent = "";
+        settingUpdateStatusEl.classList.add("is-hidden-el");
+      }
+    }
+
+    settingCheckUpdateBtnEl.disabled = checking;
+    settingCheckUpdateBtnEl.textContent = checking ? AU("settings_checking_btn") : AU("settings_check_btn");
+
+    if (settingViewUpdateBtnEl) {
+      settingViewUpdateBtnEl.textContent = AU("settings_view_btn");
+      settingViewUpdateBtnEl.classList.toggle("is-hidden-el", checking || !availVer);
+    }
+  }
+
+  function fetchAppUpdateStatus(force) {
+    if (!window.DotBridgeData || typeof window.DotBridgeData.updateStatus !== "function") {
+      return Promise.resolve(null);
+    }
+    if (!force && state.appUpdateStatus && state.appUpdateStatus.ok !== undefined) {
+      return Promise.resolve(state.appUpdateStatus);
+    }
+    var seq = ++state.appUpdateStatusSeq;
+    return Promise.resolve(window.DotBridgeData.updateStatus()).then(function (res) {
+      if (seq !== state.appUpdateStatusSeq) return res;
+      var normalized = (res && typeof res === "object")
+        ? res
+        : { ok: false, current: null, available: null, error: "network" };
+      state.appUpdateStatus = normalized;
+      renderAppUpdateBanner();
+      renderSettingsUpdateSection();
+      if (state.appUpdateFlow.open) {
+        renderAppUpdateModal();
+      }
+      if (state.data) {
+        state.lastRenderSig = computeDrawerSignature(state.data, state.chatTarget);
+      }
+      return normalized;
+    }, function (err) {
+      if (seq !== state.appUpdateStatusSeq) return null;
+      state.appUpdateStatus = {
+        ok: false,
+        current: state.appUpdateStatus ? state.appUpdateStatus.current : null,
+        available: null,
+        last_check: state.appUpdateStatus ? state.appUpdateStatus.last_check : null,
+        error: (err && err.message) ? String(err.message) : "network"
+      };
+      renderAppUpdateBanner();
+      renderSettingsUpdateSection();
+      return state.appUpdateStatus;
+    });
+  }
+
+  function runManualUpdateCheck() {
+    if (state.appUpdateChecking) return;
+    if (!window.DotBridgeData || typeof window.DotBridgeData.updateCheckNow !== "function") return;
+    state.appUpdateChecking = true;
+    var seq = ++state.appUpdateStatusSeq;
+    renderSettingsUpdateSection();
+
+    var checkPromise = Promise.resolve(window.DotBridgeData.updateCheckNow());
+    var settledPromise = window.DotBridgeData.hasBackend()
+      ? checkPromise
+      : new Promise(function (resolve, reject) {
+          setTimeout(function () {
+            checkPromise.then(resolve, reject);
+          }, 260);
+        });
+
+    settledPromise.then(function (res) {
+      if (seq !== state.appUpdateStatusSeq) return;
+      state.appUpdateChecking = false;
+      var normalized = (res && typeof res === "object")
+        ? res
+        : { ok: false, current: null, available: null, error: "network" };
+      state.appUpdateStatus = normalized;
+      if (normalized.ok !== false && normalized.available) {
+        state.appUpdateBannerCollapsed = false;
+      }
+      renderAppUpdateBanner();
+      renderSettingsUpdateSection();
+      if (state.appUpdateFlow.open) {
+        renderAppUpdateModal();
+      }
+      if (state.data) {
+        state.lastRenderSig = computeDrawerSignature(state.data, state.chatTarget);
+      }
+      if (normalized.ok !== false && normalized.available) {
+        refresh();
+      }
+    }, function (err) {
+      if (seq !== state.appUpdateStatusSeq) return;
+      state.appUpdateChecking = false;
+      state.appUpdateStatus = {
+        ok: false,
+        current: state.appUpdateStatus ? state.appUpdateStatus.current : null,
+        available: null,
+        last_check: state.appUpdateStatus ? state.appUpdateStatus.last_check : null,
+        error: (err && err.message) ? String(err.message) : "network"
+      };
+      renderAppUpdateBanner();
+      renderSettingsUpdateSection();
+    });
+  }
+
+  function clearAppUpdateInstallTimers() {
+    var flow = state.appUpdateFlow;
+    if (Array.isArray(flow.installTimers)) {
+      flow.installTimers.forEach(function (id) {
+        clearTimeout(id);
+      });
+    }
+    flow.installTimers = [];
+  }
+
+  function canOpenAppUpdateConfirm() {
+    var flow = state.appUpdateFlow;
+    return Boolean(
+      flow.open &&
+      flow.preview &&
+      flow.preview.ok !== false &&
+      flow.preview.can_install === true &&
+      typeof flow.preview.preview_hash === "string" &&
+      flow.preview.preview_hash.length > 0 &&
+      !flow.loading &&
+      !flow.installing &&
+      !flow.previewError &&
+      !flow.installError &&
+      !flow.installSuccess
+    );
+  }
+
+  function renderAppUpdateModal() {
+    if (!appUpdateModalEl || !appUpdateModalBodyEl) return;
+    var flow = state.appUpdateFlow;
+    var prev = flow.preview;
+    var st = state.appUpdateStatus;
+    var currentVer = (st && typeof st.current === "string") ? st.current.trim() : "";
+    var newVer = (prev && typeof prev.version === "string" && prev.version.trim())
+      ? prev.version.trim()
+      : ((st && typeof st.available === "string") ? st.available.trim() : "");
+
+    appUpdateModalTitleEl.textContent = AU("modal_title");
+    appUpdateModalCloseBtnEl.setAttribute("aria-label", AU("modal_close"));
+    appUpdateModalCloseBtnEl.disabled = Boolean(flow.installing);
+
+    var subText = formatAppUpdateVersionSpan(currentVer, newVer);
+    appUpdateModalSubEl.textContent = subText;
+    appUpdateModalSubEl.title = subText;
+
+    clearChildren(appUpdateModalBodyEl);
+
+    if (flow.loading && !prev) {
+      var loadingBox = document.createElement("div");
+      loadingBox.className = "upgrade-loading-box";
+      loadingBox.textContent = AU("modal_loading");
+      appUpdateModalBodyEl.appendChild(loadingBox);
+    } else if (flow.previewError && !prev) {
+      var loadErr = document.createElement("div");
+      loadErr.className = "upgrade-error-card";
+      var loadErrTxt = document.createElement("div");
+      loadErrTxt.className = "upgrade-error-text";
+      loadErrTxt.textContent = localizeAppUpdateError(flow.previewError);
+      loadErr.appendChild(loadErrTxt);
+      var loadErrActions = document.createElement("div");
+      loadErrActions.className = "upgrade-error-actions";
+      var loadRetryBtn = document.createElement("button");
+      loadRetryBtn.type = "button";
+      loadRetryBtn.className = "btn-soft";
+      loadRetryBtn.textContent = AU("modal_retry_btn");
+      loadRetryBtn.addEventListener("click", function () {
+        requestAppUpdatePreview({ reopenConfirmOnReady: false });
+      });
+      loadErrActions.appendChild(loadRetryBtn);
+      loadErr.appendChild(loadErrActions);
+      appUpdateModalBodyEl.appendChild(loadErr);
+    } else if (prev) {
+      /* Install success card */
+      if (flow.installSuccess) {
+        var succCard = document.createElement("div");
+        succCard.className = "upgrade-success-card";
+        var succIcon = document.createElement("span");
+        succIcon.className = "upgrade-success-icon";
+        succIcon.setAttribute("aria-hidden", "true");
+        succIcon.textContent = "✓";
+        succCard.appendChild(succIcon);
+
+        var succCopy = document.createElement("div");
+        succCopy.className = "upgrade-success-copy";
+        var succTitle = document.createElement("div");
+        succTitle.className = "upgrade-success-title";
+        succTitle.textContent = AU("success_title");
+        succCopy.appendChild(succTitle);
+
+        var succDetail = document.createElement("div");
+        succDetail.className = "upgrade-success-detail";
+        succDetail.textContent = AU("success_detail", {
+          version: flow.installSuccess.version || newVer
+        });
+        succCopy.appendChild(succDetail);
+        succCard.appendChild(succCopy);
+        appUpdateModalBodyEl.appendChild(succCard);
+      }
+
+      /* Install progress states (downloading / verifying / launching) */
+      if (flow.installing) {
+        var phases = ["downloading", "verifying", "launching"];
+        var activeIdx = phases.indexOf(flow.installPhase);
+        if (activeIdx === -1) activeIdx = 0;
+
+        var progCard = document.createElement("div");
+        progCard.className = "app-update-progress-card";
+        progCard.setAttribute("role", "status");
+
+        var progHead = document.createElement("div");
+        progHead.className = "app-update-progress-head";
+        progHead.textContent = AU("progress_" + phases[activeIdx]);
+        progCard.appendChild(progHead);
+
+        var stepsRow = document.createElement("div");
+        stepsRow.className = "app-update-steps";
+        phases.forEach(function (phase, idx) {
+          var stepEl = document.createElement("span");
+          var isDone = idx < activeIdx;
+          var isActive = idx === activeIdx;
+          stepEl.className = "app-update-step" + (isDone ? " is-done" : (isActive ? " is-active" : ""));
+          stepEl.textContent = (isDone ? "✓ " : "") + AU("phase_" + phase);
+          stepsRow.appendChild(stepEl);
+        });
+        progCard.appendChild(stepsRow);
+        appUpdateModalBodyEl.appendChild(progCard);
+      }
+
+      /* Install error or refresh error card */
+      var activeErr = flow.installError || flow.previewError;
+      if (activeErr) {
+        var errCard = document.createElement("div");
+        errCard.className = "upgrade-error-card";
+        errCard.setAttribute("role", "alert");
+        var errTxt = document.createElement("div");
+        errTxt.className = "upgrade-error-text";
+        errTxt.textContent = localizeAppUpdateError(activeErr);
+        errCard.appendChild(errTxt);
+        var errAct = document.createElement("div");
+        errAct.className = "upgrade-error-actions";
+        var inlineRetryBtn = document.createElement("button");
+        inlineRetryBtn.type = "button";
+        inlineRetryBtn.className = "btn-soft";
+        inlineRetryBtn.disabled = Boolean(flow.loading || flow.installing);
+        inlineRetryBtn.textContent = AU("modal_retry_btn");
+        inlineRetryBtn.addEventListener("click", function () {
+          retryAppUpdateAction();
+        });
+        errAct.appendChild(inlineRetryBtn);
+        errCard.appendChild(errAct);
+        appUpdateModalBodyEl.appendChild(errCard);
+      }
+
+      /* Version transition + plain-text release notes (preserving line breaks) */
+      var notesCard = document.createElement("div");
+      notesCard.className = "upgrade-notes-card";
+
+      var verRow = document.createElement("div");
+      verRow.className = "app-update-ver-row";
+      if (currentVer) {
+        var curPill = document.createElement("span");
+        curPill.className = "upgrade-mode-pill";
+        curPill.textContent = AU("ver_current", { version: currentVer });
+        verRow.appendChild(curPill);
+
+        var arrowEl = document.createElement("span");
+        arrowEl.className = "app-update-ver-arrow";
+        arrowEl.setAttribute("aria-hidden", "true");
+        arrowEl.textContent = "→";
+        verRow.appendChild(arrowEl);
+      }
+      if (newVer) {
+        var newPill = document.createElement("span");
+        newPill.className = "upgrade-ver-pill";
+        newPill.textContent = AU("ver_new", { version: newVer });
+        verRow.appendChild(newPill);
+      }
+      notesCard.appendChild(verRow);
+
+      var notesHeadLabel = document.createElement("div");
+      notesHeadLabel.className = "app-update-section-label";
+      notesHeadLabel.textContent = AU("notes_heading");
+      notesCard.appendChild(notesHeadLabel);
+
+      var rawNotes = typeof prev.notes === "string" ? prev.notes : "";
+      if (rawNotes.trim()) {
+        var notesTxt = document.createElement("div");
+        notesTxt.className = "upgrade-notes-text";
+        notesTxt.textContent = rawNotes;
+        notesCard.appendChild(notesTxt);
+      } else {
+        var notesEmpty = document.createElement("div");
+        notesEmpty.className = "app-update-notes-empty";
+        notesEmpty.textContent = AU("notes_empty");
+        notesCard.appendChild(notesEmpty);
+      }
+      appUpdateModalBodyEl.appendChild(notesCard);
+
+      /* AI interpretation card marked with model opinion label */
+      var opinionInfo = resolveAppUpdateOpinion(prev);
+      var opinionCard = document.createElement("div");
+      opinionCard.className = "app-update-opinion-card";
+
+      var opinionHead = document.createElement("div");
+      opinionHead.className = "app-update-opinion-head";
+
+      var opinionTag = document.createElement("span");
+      opinionTag.className = "upgrade-model-tag";
+      opinionTag.textContent = localizeAppUpdateOpinionLabel(prev.opinion_label);
+      opinionHead.appendChild(opinionTag);
+
+      var opinionNote = document.createElement("span");
+      opinionNote.className = "upgrade-interp-note";
+      opinionNote.textContent = AU("opinion_disclaimer");
+      opinionHead.appendChild(opinionNote);
+
+      opinionCard.appendChild(opinionHead);
+
+      var opinionBody = document.createElement("div");
+      opinionBody.className = "app-update-opinion-text" + (opinionInfo.tone ? " " + opinionInfo.tone : "");
+      opinionBody.textContent = opinionInfo.text;
+      opinionCard.appendChild(opinionBody);
+      appUpdateModalBodyEl.appendChild(opinionCard);
+
+      /* Changed files grouped by Added / Modified / Removed (collapsible, monospace paths) */
+      var filesObj = (prev.files && typeof prev.files === "object") ? prev.files : {};
+      var addedFiles = Array.isArray(filesObj.added) ? filesObj.added.filter(function (p) { return typeof p === "string"; }) : [];
+      var modifiedFiles = Array.isArray(filesObj.modified) ? filesObj.modified.filter(function (p) { return typeof p === "string"; }) : [];
+      var removedFiles = Array.isArray(filesObj.removed) ? filesObj.removed.filter(function (p) { return typeof p === "string"; }) : [];
+      var totalFiles = addedFiles.length + modifiedFiles.length + removedFiles.length;
+
+      var filesCard = document.createElement("section");
+      filesCard.className = "app-update-files-card";
+
+      var filesHead = document.createElement("div");
+      filesHead.className = "app-update-files-head";
+
+      var filesTitle = document.createElement("h3");
+      filesTitle.className = "app-update-files-title";
+      filesTitle.textContent = AU("files_heading") + " · " + AU("files_total", { n: totalFiles });
+      filesHead.appendChild(filesTitle);
+
+      var filesChips = document.createElement("div");
+      filesChips.className = "upgrade-count-chips";
+      [
+        { cls: addedFiles.length > 0 ? "upgrade-count-chip--add" : "upgrade-count-chip--zero", text: AU("count_added", { n: addedFiles.length }) },
+        { cls: modifiedFiles.length > 0 ? "upgrade-count-chip--conflict" : "upgrade-count-chip--zero", text: AU("count_modified", { n: modifiedFiles.length }) },
+        { cls: removedFiles.length > 0 ? "upgrade-count-chip--remove" : "upgrade-count-chip--zero", text: AU("count_removed", { n: removedFiles.length }) }
+      ].forEach(function (c) {
+        var chip = document.createElement("span");
+        chip.className = "upgrade-count-chip " + c.cls;
+        chip.textContent = c.text;
+        filesChips.appendChild(chip);
+      });
+      filesHead.appendChild(filesChips);
+      filesCard.appendChild(filesHead);
+
+      if (!totalFiles) {
+        var noFilesEl = document.createElement("div");
+        noFilesEl.className = "upgrade-section-empty";
+        noFilesEl.textContent = AU("files_none");
+        filesCard.appendChild(noFilesEl);
+      } else {
+        var groupWrap = document.createElement("div");
+        groupWrap.className = "app-update-file-groups";
+
+        [
+          { kind: "added", symbol: "+", label: AU("files_added"), items: addedFiles },
+          { kind: "modified", symbol: "~", label: AU("files_modified"), items: modifiedFiles },
+          { kind: "removed", symbol: "-", label: AU("files_removed"), items: removedFiles }
+        ].forEach(function (grp) {
+          var count = grp.items.length;
+          var isExpanded = count > 0 && Boolean(flow.expandedGroups && flow.expandedGroups[grp.kind]);
+
+          var grpEl = document.createElement("div");
+          grpEl.className = "app-update-file-group";
+
+          var toggleBtn = document.createElement("button");
+          toggleBtn.type = "button";
+          toggleBtn.className = "app-update-file-group-btn";
+          toggleBtn.disabled = count === 0;
+          toggleBtn.setAttribute("aria-expanded", isExpanded ? "true" : "false");
+
+          var chev = document.createElement("span");
+          chev.className = "upgrade-collapse-chev";
+          chev.setAttribute("aria-hidden", "true");
+          chev.textContent = count === 0 ? "·" : (isExpanded ? "▾" : "▸");
+          toggleBtn.appendChild(chev);
+
+          var badge = document.createElement("span");
+          badge.className = "app-update-file-badge app-update-file-badge--" + grp.kind;
+          badge.setAttribute("aria-hidden", "true");
+          badge.textContent = grp.symbol;
+          toggleBtn.appendChild(badge);
+
+          var nameEl = document.createElement("span");
+          nameEl.className = "app-update-file-group-name";
+          nameEl.textContent = grp.label;
+          toggleBtn.appendChild(nameEl);
+
+          var cntEl = document.createElement("span");
+          cntEl.className = "upgrade-section-count";
+          cntEl.textContent = count > 0 ? String(count) : AU("group_empty");
+          toggleBtn.appendChild(cntEl);
+
+          grpEl.appendChild(toggleBtn);
+
+          if (count > 0) {
+            var ul = document.createElement("ul");
+            ul.className = "app-update-file-list" + (isExpanded ? "" : " is-hidden-el");
+            grp.items.forEach(function (filePath) {
+              var li = document.createElement("li");
+              li.className = "app-update-file-path";
+              li.textContent = filePath;
+              ul.appendChild(li);
+            });
+            toggleBtn.addEventListener("click", function () {
+              var next = !Boolean(flow.expandedGroups[grp.kind]);
+              flow.expandedGroups[grp.kind] = next;
+              ul.classList.toggle("is-hidden-el", !next);
+              chev.textContent = next ? "▾" : "▸";
+              toggleBtn.setAttribute("aria-expanded", next ? "true" : "false");
+            });
+            grpEl.appendChild(ul);
+          }
+
+          groupWrap.appendChild(grpEl);
+        });
+
+        filesCard.appendChild(groupWrap);
+      }
+      appUpdateModalBodyEl.appendChild(filesCard);
+
+      /* Signature and file hash verification notice */
+      var verifyRow = document.createElement("div");
+      verifyRow.className = "app-update-verify-note";
+      var verifyIcon = document.createElement("span");
+      verifyIcon.className = "app-update-verify-icon";
+      verifyIcon.setAttribute("aria-hidden", "true");
+      var shieldSvg = cloneTemplateIcon("icon-shield-check-tpl");
+      if (shieldSvg) verifyIcon.appendChild(shieldSvg);
+      verifyRow.appendChild(verifyIcon);
+
+      var verifyTxt = document.createElement("span");
+      verifyTxt.textContent = AU("verify_line");
+      verifyRow.appendChild(verifyTxt);
+      appUpdateModalBodyEl.appendChild(verifyRow);
+    }
+
+    /* Footer controls & hints */
+    var hasErr = Boolean(flow.installError || flow.previewError);
+    var readyToConfirm = canOpenAppUpdateConfirm();
+
+    appUpdateCancelBtnEl.textContent = flow.installSuccess ? AU("modal_done") : AU("modal_close");
+    appUpdateCancelBtnEl.disabled = Boolean(flow.installing);
+
+    appUpdateRetryBtnEl.textContent = AU("modal_retry_btn");
+    appUpdateRetryBtnEl.classList.toggle("is-hidden-el", !hasErr || Boolean(flow.installSuccess));
+    appUpdateRetryBtnEl.disabled = Boolean(flow.loading || flow.installing);
+
+    appUpdateConfirmOpenBtnEl.classList.toggle("is-hidden-el", Boolean(flow.installSuccess));
+    appUpdateConfirmOpenBtnEl.textContent = flow.installing ? AU("modal_updating_btn") : AU("modal_update_btn");
+    appUpdateConfirmOpenBtnEl.disabled = !readyToConfirm;
+
+    if (flow.installSuccess) {
+      appUpdateFooterHintEl.textContent = AU("footer_success");
+    } else if (flow.installing) {
+      var phaseKey = flow.installPhase || "downloading";
+      appUpdateFooterHintEl.textContent = AU("progress_" + phaseKey);
+    } else if (flow.loading) {
+      appUpdateFooterHintEl.textContent = AU("footer_loading");
+    } else if (flow.installError) {
+      appUpdateFooterHintEl.textContent = AU("footer_install_error");
+    } else if (flow.previewError) {
+      appUpdateFooterHintEl.textContent = AU("footer_preview_error");
+    } else if (prev && prev.can_install !== true) {
+      appUpdateFooterHintEl.textContent = AU("footer_cannot_install");
+    } else if (readyToConfirm) {
+      appUpdateFooterHintEl.textContent = AU("footer_ready");
+    } else {
+      appUpdateFooterHintEl.textContent = "";
+    }
+  }
+
+  function requestAppUpdatePreview(opts) {
+    var flow = state.appUpdateFlow;
+    if (!flow.open) return Promise.resolve();
+    if (!window.DotBridgeData || typeof window.DotBridgeData.updatePreview !== "function") {
+      flow.previewError = AU("error_preview_fallback");
+      renderAppUpdateModal();
+      return Promise.resolve();
+    }
+    var reopenConfirmOnReady = Boolean(opts && opts.reopenConfirmOnReady);
+    var reqId = ++flow.request;
+    flow.loading = true;
+    flow.previewError = "";
+    flow.installError = "";
+    flow.installSuccess = null;
+    renderAppUpdateModal();
+
+    return Promise.resolve(window.DotBridgeData.updatePreview()).then(function (res) {
+      if (reqId !== flow.request || !flow.open) return;
+      flow.loading = false;
+      if (!res || res.ok === false) {
+        flow.previewError = (res && typeof res.error === "string" && res.error.trim())
+          ? res.error.trim()
+          : AU("error_preview_fallback");
+        flow.preview = null;
+        renderAppUpdateModal();
+        return;
+      }
+      flow.preview = res;
+      flow.previewError = "";
+      flow.installError = "";
+
+      var filesObj = (res.files && typeof res.files === "object") ? res.files : {};
+      var addedLen = Array.isArray(filesObj.added) ? filesObj.added.length : 0;
+      var modLen = Array.isArray(filesObj.modified) ? filesObj.modified.length : 0;
+      var remLen = Array.isArray(filesObj.removed) ? filesObj.removed.length : 0;
+      flow.expandedGroups = {
+        added: addedLen > 0 && addedLen <= 12,
+        modified: modLen > 0 && modLen <= 12,
+        removed: remLen > 0 && remLen <= 12
+      };
+
+      renderAppUpdateModal();
+      if (appUpdateModalBodyEl) {
+        appUpdateModalBodyEl.scrollTop = 0;
+      }
+      if (reopenConfirmOnReady && canOpenAppUpdateConfirm()) {
+        openAppUpdateConfirmDialog();
+      }
+    }, function (err) {
+      if (reqId !== flow.request || !flow.open) return;
+      flow.loading = false;
+      flow.previewError = (err && err.message) ? String(err.message) : AU("error_preview_fallback");
+      flow.preview = null;
+      renderAppUpdateModal();
+    });
+  }
+
+  function retryAppUpdateAction() {
+    var flow = state.appUpdateFlow;
+    if (flow.loading || flow.installing) return;
+    var wasInstallErr = Boolean(flow.installError);
+    requestAppUpdatePreview({ reopenConfirmOnReady: wasInstallErr });
+  }
+
+  function openAppUpdateModal(instant) {
+    if (!appUpdateModalBackdropEl || !appUpdateModalEl) return;
+    closeGroupMenu();
+    closeContextMenu();
+    closeAllCards();
+    if (isUpgradeModalOpen()) {
+      closeUpgradeModal(false);
+    }
+
+    var flow = state.appUpdateFlow;
+    clearAppUpdateInstallTimers();
+    flow.open = true;
+    flow.confirmOpen = false;
+    flow.loading = true;
+    flow.installing = false;
+    flow.installPhase = "";
+    flow.preview = null;
+    flow.previewError = "";
+    flow.installError = "";
+    flow.installSuccess = null;
+    flow.expandedGroups = { added: true, modified: true, removed: true };
+    flow.opener = document.activeElement;
+    flow.confirmOpener = null;
+
+    if (instant) {
+      appUpdateModalBackdropEl.classList.add("is-instant");
+    }
+    appUpdateModalBackdropEl.classList.add("is-open");
+    appUpdateModalBackdropEl.setAttribute("aria-hidden", "false");
+    renderAppUpdateModal();
+
+    if (instant) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          appUpdateModalBackdropEl.classList.remove("is-instant");
+        });
+      });
+    }
+    requestAnimationFrame(function () {
+      focusWithoutScroll(appUpdateModalCloseBtnEl || appUpdateModalEl);
+    });
+
+    if (!state.appUpdateStatus) {
+      fetchAppUpdateStatus(false);
+    }
+    requestAppUpdatePreview({ reopenConfirmOnReady: false });
+  }
+
+  function closeAppUpdateModal(force) {
+    var flow = state.appUpdateFlow;
+    if (!flow.open) return false;
+    if (flow.installing && !force) return false;
+    if (flow.confirmOpen) {
+      closeAppUpdateConfirmDialog(true);
+    }
+    clearAppUpdateInstallTimers();
+    flow.open = false;
+    flow.request += 1;
+    flow.loading = false;
+    flow.installing = false;
+    flow.installPhase = "";
+
+    if (appUpdateModalBackdropEl) {
+      appUpdateModalBackdropEl.classList.remove("is-open");
+      appUpdateModalBackdropEl.classList.remove("is-instant");
+      appUpdateModalBackdropEl.setAttribute("aria-hidden", "true");
+    }
+    var opener = flow.opener;
+    flow.opener = null;
+    if (opener && typeof opener.focus === "function" && document.contains(opener)) {
+      try {
+        opener.focus();
+      } catch (_err) {
+        // Ignore focus errors on detached elements
+      }
+    }
+    return true;
+  }
+
+  function renderAppUpdateConfirmDialog() {
+    var flow = state.appUpdateFlow;
+    var prev = flow.preview;
+    if (!appUpdateConfirmDialogEl || !prev) return;
+    var st = state.appUpdateStatus;
+    var currentVer = (st && typeof st.current === "string") ? st.current.trim() : "";
+    var newVer = typeof prev.version === "string" ? prev.version.trim() : "";
+
+    appUpdateConfirmTitleEl.textContent = AU("confirm_title");
+    appUpdateConfirmCloseBtnEl.setAttribute("aria-label", AU("modal_close"));
+    appUpdateConfirmNoBtnEl.textContent = AU("confirm_cancel");
+    appUpdateConfirmYesBtnEl.textContent = AU("confirm_yes");
+
+    clearChildren(appUpdateConfirmTargetEl);
+    var nameEl = document.createElement("div");
+    nameEl.className = "leave-group-label";
+    nameEl.textContent = "Dot Bridge";
+    appUpdateConfirmTargetEl.appendChild(nameEl);
+
+    var spanText = formatAppUpdateVersionSpan(currentVer, newVer);
+    if (spanText) {
+      var verEl = document.createElement("div");
+      verEl.className = "leave-group-key";
+      verEl.textContent = spanText;
+      appUpdateConfirmTargetEl.appendChild(verEl);
+    }
+
+    appUpdateConfirmDescEl.textContent = AU("confirm_desc");
+  }
+
+  function openAppUpdateConfirmDialog() {
+    if (!canOpenAppUpdateConfirm() || !appUpdateConfirmBackdropEl || !appUpdateConfirmDialogEl) return;
+    var flow = state.appUpdateFlow;
+    flow.confirmOpen = true;
+    flow.confirmOpener = document.activeElement;
+    renderAppUpdateConfirmDialog();
+    appUpdateConfirmBackdropEl.classList.add("is-open");
+    appUpdateConfirmBackdropEl.setAttribute("aria-hidden", "false");
+    requestAnimationFrame(function () {
+      focusWithoutScroll(appUpdateConfirmNoBtnEl || appUpdateConfirmDialogEl);
+    });
+  }
+
+  function closeAppUpdateConfirmDialog(skipRestoreFocus) {
+    var flow = state.appUpdateFlow;
+    if (!flow.confirmOpen) return;
+    flow.confirmOpen = false;
+    if (appUpdateConfirmBackdropEl) {
+      appUpdateConfirmBackdropEl.classList.remove("is-open");
+      appUpdateConfirmBackdropEl.setAttribute("aria-hidden", "true");
+    }
+    var opener = flow.confirmOpener;
+    flow.confirmOpener = null;
+    if (!skipRestoreFocus && opener && typeof opener.focus === "function" && document.contains(opener)) {
+      try {
+        opener.focus();
+      } catch (_err) {
+        // Ignore focus errors
+      }
+    }
+  }
+
+  function executeAppUpdateInstall() {
+    var flow = state.appUpdateFlow;
+    if (!canOpenAppUpdateConfirm()) return;
+    var previewHash = flow.preview.preview_hash;
+    var targetVersion = flow.preview.version || "";
+    var reqId = ++flow.request;
+
+    closeAppUpdateConfirmDialog(true);
+    clearAppUpdateInstallTimers();
+    flow.installing = true;
+    flow.installPhase = "downloading";
+    flow.installError = "";
+    flow.installSuccess = null;
+    renderAppUpdateModal();
+    if (appUpdateModalBodyEl) {
+      appUpdateModalBodyEl.scrollTop = 0;
+    }
+
+    var isLive = window.DotBridgeData.hasBackend();
+    var verifyDelay = isLive ? 800 : 280;
+    var launchDelay = isLive ? 1800 : 560;
+
+    flow.installTimers.push(setTimeout(function () {
+      if (reqId !== flow.request || !flow.installing) return;
+      flow.installPhase = "verifying";
+      if (flow.open) renderAppUpdateModal();
+    }, verifyDelay));
+
+    flow.installTimers.push(setTimeout(function () {
+      if (reqId !== flow.request || !flow.installing) return;
+      flow.installPhase = "launching";
+      if (flow.open) renderAppUpdateModal();
+    }, launchDelay));
+
+    var installCall = Promise.resolve(window.DotBridgeData.updateInstall(previewHash, true));
+    var settledInstall = isLive
+      ? installCall
+      : new Promise(function (resolve, reject) {
+          flow.installTimers.push(setTimeout(function () {
+            installCall.then(resolve, reject);
+          }, 840));
+        });
+
+    settledInstall.then(function (res) {
+      if (reqId !== flow.request) return;
+      clearAppUpdateInstallTimers();
+      flow.installing = false;
+      flow.installPhase = "";
+
+      if (!res || res.ok === false) {
+        flow.installError = (res && typeof res.error === "string" && res.error.trim())
+          ? res.error.trim()
+          : AU("error_install_fallback");
+        if (flow.open) {
+          renderAppUpdateModal();
+          if (appUpdateModalBodyEl) appUpdateModalBodyEl.scrollTop = 0;
+          focusWithoutScroll(appUpdateRetryBtnEl || appUpdateModalCloseBtnEl);
+        } else {
+          showToast(localizeAppUpdateError(flow.installError), 3600);
+        }
+        return;
+      }
+
+      var finalVer = (res && typeof res.version === "string" && res.version.trim())
+        ? res.version.trim()
+        : targetVersion;
+      flow.installSuccess = { version: finalVer };
+      if (flow.open) {
+        renderAppUpdateModal();
+        if (appUpdateModalBodyEl) appUpdateModalBodyEl.scrollTop = 0;
+        focusWithoutScroll(appUpdateCancelBtnEl || appUpdateModalCloseBtnEl);
+      }
+      showToast(AU("success_title"), 3200);
+    }, function (err) {
+      if (reqId !== flow.request) return;
+      clearAppUpdateInstallTimers();
+      flow.installing = false;
+      flow.installPhase = "";
+      flow.installError = (err && err.message) ? String(err.message) : AU("error_install_fallback");
+      if (flow.open) {
+        renderAppUpdateModal();
+        if (appUpdateModalBodyEl) appUpdateModalBodyEl.scrollTop = 0;
+        focusWithoutScroll(appUpdateRetryBtnEl || appUpdateModalCloseBtnEl);
+      } else {
+        showToast(localizeAppUpdateError(flow.installError), 3600);
+      }
+    });
+  }
+
   function applyInitialOpenParam() {
     if (initialOpenHandled) return;
     initialOpenHandled = true;
@@ -5750,6 +7098,8 @@
       openLeaveGroupCard(groups[0], true);
     } else if (openParam === "notices") {
       openNoticeSheet(true);
+    } else if (openParam === "update" || openParam === "app-update") {
+      openAppUpdateModal(true);
     } else if (openParam === "upgrade") {
       var upgKey = (state.chatTarget && state.chatTarget.group) || (firstWritable && firstWritable.group) || (groups[0] && groups[0].group);
       if (upgKey) {
@@ -5848,6 +7198,7 @@
         state.lastRenderSig = nextSig;
         if (groups) {
           state.activeNavKeys = computeActiveNavKeys(data, state.chatTarget);
+          renderAppUpdateBanner();
           renderUpgradeBanner();
           if (!state.renamingGroup) renderGroups(data.groups);
           renderPending(data.pending);
@@ -5863,6 +7214,18 @@
         (event.kinds.indexOf("groups") !== -1 || event.kinds.indexOf("scan") !== -1 || event.kinds.indexOf("config") !== -1)
       );
       refreshUpgradeStatuses(data.groups, forceUpgradeStatus);
+      var forceAppUpdateStatus = Boolean(
+        !state.appUpdateStatus ||
+        (event && event.kinds && !focusOnly && (
+          event.kinds.indexOf("scan") !== -1 ||
+          event.kinds.indexOf("notices") !== -1 ||
+          event.kinds.indexOf("config") !== -1 ||
+          event.kinds.indexOf("update") !== -1
+        ))
+      );
+      if (forceAppUpdateStatus) {
+        fetchAppUpdateStatus(Boolean(state.appUpdateStatus));
+      }
       if (state.contextMenuOpen && !state.batchBusy) {
         if (!state.selectedPendingKeys.size) {
           closeContextMenu();
@@ -6038,13 +7401,23 @@
       if (state.settings) state.settings.language = next;
       window.DotBridgeData.language = next;
       translateControls();
+      renderAppUpdateBanner();
       renderUpgradeBanner();
+      renderSettingsUpdateSection();
+      fetchAppUpdateStatus(true);
       if (state.data && !state.renamingGroup) {
         renderGroups(state.data.groups);
         state.lastRenderSig = computeDrawerSignature(state.data, state.chatTarget);
       }
       if (state.upgradeFlow.open) renderUpgradeModal();
       if (state.upgradeFlow.confirmOpen) renderUpgradeConfirmDialog();
+      if (state.appUpdateFlow.open) {
+        renderAppUpdateModal();
+        if (!state.appUpdateFlow.installing && !state.appUpdateFlow.installSuccess) {
+          requestAppUpdatePreview({ reopenConfirmOnReady: false });
+        }
+      }
+      if (state.appUpdateFlow.confirmOpen) renderAppUpdateConfirmDialog();
       if (state.noticeFlow.open) renderNoticeSheet();
       showToast((res && res.message) || "语言设置已更新");
     });
@@ -6585,8 +7958,76 @@
     });
   }
 
+  if (settingCheckUpdateBtnEl) {
+    settingCheckUpdateBtnEl.addEventListener("click", runManualUpdateCheck);
+  }
+  if (settingViewUpdateBtnEl) {
+    settingViewUpdateBtnEl.addEventListener("click", function () {
+      closeAllCards();
+      openAppUpdateModal(false);
+    });
+  }
+
+  if (appUpdateModalCloseBtnEl) {
+    appUpdateModalCloseBtnEl.addEventListener("click", function () {
+      closeAppUpdateModal(false);
+    });
+  }
+  if (appUpdateCancelBtnEl) {
+    appUpdateCancelBtnEl.addEventListener("click", function () {
+      closeAppUpdateModal(false);
+    });
+  }
+  if (appUpdateRetryBtnEl) {
+    appUpdateRetryBtnEl.addEventListener("click", function () {
+      retryAppUpdateAction();
+    });
+  }
+  if (appUpdateConfirmOpenBtnEl) {
+    appUpdateConfirmOpenBtnEl.addEventListener("click", function () {
+      openAppUpdateConfirmDialog();
+    });
+  }
+  if (appUpdateModalBackdropEl) {
+    appUpdateModalBackdropEl.addEventListener("click", function (ev) {
+      if (ev.target === appUpdateModalBackdropEl && !isAppUpdateConfirmOpen()) {
+        closeAppUpdateModal(false);
+      }
+    });
+  }
+  if (appUpdateConfirmCloseBtnEl) {
+    appUpdateConfirmCloseBtnEl.addEventListener("click", function () {
+      closeAppUpdateConfirmDialog(false);
+    });
+  }
+  if (appUpdateConfirmNoBtnEl) {
+    appUpdateConfirmNoBtnEl.addEventListener("click", function () {
+      closeAppUpdateConfirmDialog(false);
+    });
+  }
+  if (appUpdateConfirmBackdropEl) {
+    appUpdateConfirmBackdropEl.addEventListener("click", function (ev) {
+      if (ev.target === appUpdateConfirmBackdropEl) {
+        closeAppUpdateConfirmDialog(false);
+      }
+    });
+  }
+  if (appUpdateConfirmYesBtnEl) {
+    appUpdateConfirmYesBtnEl.addEventListener("click", function () {
+      executeAppUpdateInstall();
+    });
+  }
+
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Tab") {
+      if (isAppUpdateConfirmOpen()) {
+        trapFocusKeydown(ev, appUpdateConfirmDialogEl);
+        return;
+      }
+      if (isAppUpdateModalOpen()) {
+        trapFocusKeydown(ev, appUpdateModalEl);
+        return;
+      }
       if (isUpgradeConfirmOpen()) {
         trapFocusKeydown(ev, upgradeConfirmDialogEl);
         return;
@@ -6600,7 +8041,13 @@
       if (pendingDrag.active) {
         finishPendingDrag(false);
       }
-      if (isUpgradeConfirmOpen()) {
+      if (isAppUpdateConfirmOpen()) {
+        ev.preventDefault();
+        closeAppUpdateConfirmDialog(false);
+      } else if (isAppUpdateModalOpen()) {
+        ev.preventDefault();
+        closeAppUpdateModal(false);
+      } else if (isUpgradeConfirmOpen()) {
         ev.preventDefault();
         closeUpgradeConfirmDialog(false);
       } else if (isUpgradeModalOpen()) {
@@ -6622,7 +8069,7 @@
       }
       return;
     }
-    if (hotkeyCardEl.classList.contains("is-open") || hasOpenSheet() || isUpgradeModalOpen() || isUpgradeConfirmOpen()) {
+    if (hotkeyCardEl.classList.contains("is-open") || hasOpenSheet() || isUpgradeModalOpen() || isUpgradeConfirmOpen() || isAppUpdateModalOpen() || isAppUpdateConfirmOpen()) {
       return;
     }
     var activeTag = document.activeElement && document.activeElement.tagName

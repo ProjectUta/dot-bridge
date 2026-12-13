@@ -3102,19 +3102,36 @@
       var status = await DotBridgeData.updateStatus();
       if (!status.available) return { ok: false, error: status.error || "No verified update available" };
       var labels = { zh: "模型意见", en: "Model opinion", ja: "モデルの意見" };
+      var aiMode = getQueryParam("update_ai");
+      var modelOpinion = status.notes;
+      var analysisError = null;
+      if (aiMode === "none") {
+        modelOpinion = null;
+        analysisError = null;
+      } else if (aiMode === "error") {
+        modelOpinion = null;
+        analysisError = "Analysis unavailable";
+      } else if (aiMode === "pending") {
+        modelOpinion = null;
+        analysisError = "pending";
+      }
       return {
         ok: true, version: status.available, notes: status.notes, can_install: true,
         files: { added: ["swall/new.py"], modified: ["swall/notices.py"], removed: ["swall/old.py"] },
-        model_opinion: status.notes, opinion_label: labels[getQueryParam("lang") || mockState.language] || labels.zh,
-        analysis_error: null, preview_hash: "a".repeat(64)
+        model_opinion: modelOpinion, opinion_label: labels[getQueryParam("lang") || mockState.language] || labels.zh,
+        analysis_error: analysisError, preview_hash: "a".repeat(64)
       };
     },
 
     updateInstall: function (previewHash, confirm) {
       if (isPywebviewPresent()) return callApi("client_update_install", [previewHash, confirm === true]);
-      return Promise.resolve(getQueryParam("update") === "available" && confirm === true && previewHash === "a".repeat(64)
-        ? { ok: true, result: "launched", version: "0.11.0" }
-        : { ok: false, error: "Update confirmation required" });
+      if (getQueryParam("update") === "available" && confirm === true && previewHash === "a".repeat(64)) {
+        if (getQueryParam("update_install_error") === "1") {
+          return Promise.resolve({ ok: false, error: "Asset SHA-256 mismatch" });
+        }
+        return Promise.resolve({ ok: true, result: "launched", version: "0.11.0" });
+      }
+      return Promise.resolve({ ok: false, error: "Update confirmation required" });
     },
 
     scanNow: function () {

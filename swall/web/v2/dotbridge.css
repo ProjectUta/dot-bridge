@@ -5087,3 +5087,393 @@ html[data-theme="dark"] .upgrade-confirm-dialog .btn-soft:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.10);
   color: var(--ink);
 }
+
+/* ====== M7 In-App Software Update: Banner, Settings, Notice & Modal ====== */
+
+.app-update-banner-slot {
+  padding: 8px 16px 2px 18px;
+  flex-shrink: 0;
+}
+.app-update-banner-slot.is-hidden-el {
+  display: none;
+}
+.app-update-banner-slot:not(.is-hidden-el) + .upgrade-banner-slot:not(.is-hidden-el) {
+  padding-top: 6px;
+}
+
+/* Settings card: software update section */
+.setting-update-box {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.setting-update-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.setting-update-ver {
+  flex-shrink: 0;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--hairline);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+.setting-update-meta {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.setting-update-status {
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  background: var(--surface-subtle);
+  border: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+}
+.setting-update-status.is-hidden-el {
+  display: none;
+}
+.setting-update-status.is-checking {
+  background: rgba(37, 99, 235, 0.08);
+  border-color: rgba(37, 99, 235, 0.20);
+  color: var(--blue);
+}
+html[data-theme="dark"] .setting-update-status.is-checking {
+  background: rgba(96, 165, 250, 0.14);
+  border-color: rgba(96, 165, 250, 0.26);
+}
+.setting-update-status.is-ok {
+  background: var(--mint-bg);
+  border-color: rgba(21, 128, 61, 0.20);
+  color: var(--mint-text);
+}
+html[data-theme="dark"] .setting-update-status.is-ok {
+  border-color: rgba(74, 222, 128, 0.26);
+}
+.setting-update-status.is-found {
+  background: var(--multi-sel-bg);
+  border-color: var(--multi-sel-border);
+  color: var(--blue);
+  font-weight: 550;
+}
+.setting-update-status.is-error {
+  background: rgba(220, 38, 38, 0.08);
+  border-color: rgba(220, 38, 38, 0.24);
+  color: var(--danger);
+}
+html[data-theme="dark"] .setting-update-status.is-error {
+  background: rgba(248, 113, 113, 0.12);
+  border-color: rgba(248, 113, 113, 0.28);
+}
+.setting-update-actions {
+  margin-top: 3px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.setting-update-btn {
+  height: 29px;
+  padding: 0 11px;
+  font-size: 12px;
+  border: 1px solid var(--card-border);
+}
+.setting-update-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.setting-update-view-btn {
+  height: 29px;
+}
+.setting-update-view-btn.is-hidden-el {
+  display: none;
+}
+
+/* Clickable Dot Bridge app-update notice in Notification Center */
+.notice-item.is-app-update {
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+.notice-item.is-app-update:hover {
+  background: var(--multi-sel-bg);
+  border-color: var(--multi-sel-border);
+}
+.notice-item.is-app-update:active {
+  transform: scale(0.99);
+}
+.notice-item.is-app-update:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--surface-solid), 0 0 0 4px var(--blue);
+}
+.notice-action-cue {
+  margin-top: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--blue);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+/* App update modal layout & components */
+.app-update-modal {
+  width: min(640px, calc(100vw - 24px));
+}
+.app-update-ver-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.app-update-ver-arrow {
+  font-size: 12px;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+.app-update-section-label {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+}
+.app-update-notes-empty {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+/* 3-step install progress tracker */
+.app-update-progress-card {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--multi-sel-bg);
+  border: 1px solid var(--multi-sel-border);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.app-update-progress-head {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--blue);
+}
+.app-update-steps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.app-update-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  background: var(--surface-solid);
+  border: 1px solid var(--hairline);
+  color: var(--ink-muted);
+}
+.app-update-step.is-active {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #FFFFFF;
+  font-weight: 650;
+}
+.app-update-step.is-done {
+  background: var(--mint-bg);
+  border-color: rgba(21, 128, 61, 0.24);
+  color: var(--mint-text);
+}
+html[data-theme="dark"] .app-update-step.is-done {
+  border-color: rgba(74, 222, 128, 0.28);
+}
+
+/* AI opinion card inside app update modal */
+.app-update-opinion-card {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.app-update-opinion-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.app-update-opinion-text {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.app-update-opinion-text.is-pending {
+  color: var(--amber-text);
+}
+.app-update-opinion-text.is-muted {
+  color: var(--ink-muted);
+}
+.app-update-opinion-text.is-error {
+  color: var(--danger);
+}
+
+/* Changed files grouped by Added / Modified / Removed */
+.app-update-files-card {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: var(--surface-solid);
+  border: 1px solid var(--card-border);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.app-update-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.app-update-files-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.upgrade-count-chip--remove {
+  background: rgba(220, 38, 38, 0.11);
+  color: var(--danger);
+}
+html[data-theme="dark"] .upgrade-count-chip--remove {
+  background: rgba(248, 113, 113, 0.16);
+}
+.app-update-file-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.app-update-file-group {
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+}
+.app-update-file-group-btn {
+  width: 100%;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  transition: background-color 0.14s ease;
+}
+.app-update-file-group-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.app-update-file-group-btn:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+.app-update-file-badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+.app-update-file-badge--added {
+  background: var(--mint-bg);
+  color: var(--mint-text);
+}
+.app-update-file-badge--modified {
+  background: var(--amber-bg);
+  color: var(--amber-text);
+}
+.app-update-file-badge--removed {
+  background: rgba(220, 38, 38, 0.12);
+  color: var(--danger);
+}
+html[data-theme="dark"] .app-update-file-badge--removed {
+  background: rgba(248, 113, 113, 0.18);
+}
+.app-update-file-group-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  flex: 1;
+  min-width: 0;
+}
+.app-update-file-list {
+  list-style: none;
+  margin: 0;
+  padding: 6px 10px 8px 28px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-input);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 190px;
+  overflow-y: auto;
+}
+.app-update-file-list.is-hidden-el {
+  display: none;
+}
+.app-update-file-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: text;
+}
+
+/* Signature and hash verification assurance line */
+.app-update-verify-note {
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--hairline);
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+.app-update-verify-icon {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mint-text);
+  margin-top: 1px;
+}
