@@ -138,6 +138,274 @@
   var noticeSecondaryBtnEl = document.getElementById("notice-secondary-btn");
   var noticePrimaryBtnEl = document.getElementById("notice-primary-btn");
 
+  var upgradeBannerSlotEl = document.getElementById("upgrade-banner-slot");
+  var upgradeModalBackdropEl = document.getElementById("upgrade-modal-backdrop");
+  var upgradeModalEl = document.getElementById("upgrade-modal");
+  var upgradeModalTitleEl = document.getElementById("upgrade-modal-title");
+  var upgradeModalSubEl = document.getElementById("upgrade-modal-sub");
+  var upgradeModalCloseBtnEl = document.getElementById("upgrade-modal-close-btn");
+  var upgradeModalBodyEl = document.getElementById("upgrade-modal-body");
+  var upgradeFooterHintEl = document.getElementById("upgrade-footer-hint");
+  var upgradeCancelBtnEl = document.getElementById("upgrade-cancel-btn");
+  var upgradeRetryBtnEl = document.getElementById("upgrade-retry-btn");
+  var upgradeConfirmOpenBtnEl = document.getElementById("upgrade-confirm-open-btn");
+  var upgradeConfirmBackdropEl = document.getElementById("upgrade-confirm-backdrop");
+  var upgradeConfirmDialogEl = document.getElementById("upgrade-confirm-dialog");
+  var upgradeConfirmTitleEl = document.getElementById("upgrade-confirm-title");
+  var upgradeConfirmCloseBtnEl = document.getElementById("upgrade-confirm-close-btn");
+  var upgradeConfirmTargetEl = document.getElementById("upgrade-confirm-target");
+  var upgradeConfirmDescEl = document.getElementById("upgrade-confirm-desc");
+  var upgradeConfirmWarnEl = document.getElementById("upgrade-confirm-warn");
+  var upgradeConfirmNoBtnEl = document.getElementById("upgrade-confirm-no-btn");
+  var upgradeConfirmYesBtnEl = document.getElementById("upgrade-confirm-yes-btn");
+
+  var UPGRADE_STRINGS = {
+    zh: {
+      banner_region_aria: "协议升级提示",
+      banner_can_upgrade: "{group} 可以升级协议到 {version}",
+      banner_unsupported: "{group} 的协议版本不受当前 Dot Bridge 支持",
+      banner_view_update: "查看更新",
+      banner_collapse_aria: "收起提示（下次启动前不再显示）",
+      badge_tooltip: "{group} 可以升级协议到 {version}",
+      badge_upgrade_short: "升级",
+      menu_upgrade: "查看协议更新",
+      notice_update_label: "更新",
+      modal_title: "协议更新内容",
+      modal_loading: "正在获取协议更新预览…",
+      modal_updating: "正在根据你的选择更新预览…",
+      modal_close: "关闭",
+      modal_done: "完成",
+      modal_upgrade_btn: "升级协议",
+      modal_upgrading_btn: "升级中…",
+      modal_repreview_btn: "重新预览",
+      version_target: "目标版本 {version}",
+      version_base: "原模板 {version}",
+      branch_label: "分支 {branch}",
+      mode_standard: "标准升级",
+      mode_three_way: "三方合并（保留本群改动）",
+      mode_overwrite: "整份覆盖",
+      merge_summary_tpl: "保留 {keep} 处本群改动，加入 {add} 处新内容，有 {conflict} 处需要你选。",
+      count_keep: "保留 {n}",
+      count_add: "加入 {n}",
+      count_conflict: "需选择 {n}",
+      overwrite_title: "将整份覆盖本群改动",
+      overwrite_fallback: "未找到原模板，升级后将整份覆盖本群对协议文件的改动。",
+      model_opinion: "模型意见",
+      interp_title: "整体解读",
+      interp_disclaimer: "模型意见仅供参考，以原文为准。",
+      explain_pending: "模型意见生成中，可先对照下方原文。",
+      explain_none: "未开启 AI 分析，请直接对照下方原文。",
+      explain_error: "模型意见生成失败，请直接对照下方原文。",
+      explain_empty: "无补充说明，请查看下方原文对比。",
+      sec_keep: "本群自己改过、会保留的",
+      sec_add: "新版本带来的、会加入的",
+      sec_conflict: "两边都改了同一处、需要你选的",
+      sec_empty: "无此项改动",
+      line_num: "第 {line} 行",
+      col_original: "原模板",
+      col_group: "本群",
+      col_template: "新模板",
+      col_same: "与原模板相同",
+      text_empty: "（空）",
+      choose_group: "保留本群的",
+      choose_template: "用新模板的",
+      conflict_pending: "需要你选",
+      conflict_chosen_group: "已选：保留本群的",
+      conflict_chosen_template: "已选：用新模板的",
+      full_diff_title: "完整改动",
+      full_diff_summary: "{changed} / {total} 个文件有改动",
+      file_changed: "有改动",
+      file_unchanged: "无变化",
+      footer_need_choose: "还有 {n} 处需要选择后才能升级",
+      footer_no_diff: "合并结果与本群现状相同，无需提交",
+      footer_need_repreview: "请先重新预览后再确认升级",
+      footer_ready: "核对无误后点击「升级协议」进行二次确认",
+      confirm_title: "现在升级吗？",
+      confirm_desc: "将向 {group}（分支 {branch}）推送一个只包含 .bridge/PROTOCOL.md、.bridge/TEMPLATE.md 与 .bridge/VERSION 的提交，升级协议到 {version}。",
+      confirm_overwrite_note: "注意：当前为整份覆盖模式，本群对协议文件的改动会被覆盖。",
+      confirm_cancel: "取消",
+      confirm_yes: "是，现在升级",
+      progress_pushing: "正在推送协议升级提交，请稍候…",
+      success_title: "协议升级完成",
+      success_detail: "{group} 已升级到协议版本 {version}",
+      success_sha_prefix: "提交",
+      error_preview_fallback: "获取协议更新预览失败，请重试。",
+      error_confirm_fallback: "协议升级失败，请重新预览后再试。",
+      reason_unsupported_fallback: "该群协议版本较新，请更新 Dot Bridge"
+    },
+    en: {
+      banner_region_aria: "Protocol upgrade notice",
+      banner_can_upgrade: "{group} can upgrade protocol to {version}",
+      banner_unsupported: "{group} uses an unsupported protocol version",
+      banner_view_update: "View update",
+      banner_collapse_aria: "Collapse banner until next launch",
+      badge_tooltip: "{group} can upgrade protocol to {version}",
+      badge_upgrade_short: "Update",
+      menu_upgrade: "View protocol update",
+      notice_update_label: "Update",
+      modal_title: "Protocol Update",
+      modal_loading: "Loading protocol update preview...",
+      modal_updating: "Updating preview with your choices...",
+      modal_close: "Close",
+      modal_done: "Done",
+      modal_upgrade_btn: "Upgrade",
+      modal_upgrading_btn: "Upgrading...",
+      modal_repreview_btn: "Re-preview",
+      version_target: "Target {version}",
+      version_base: "Base {version}",
+      branch_label: "Branch {branch}",
+      mode_standard: "Standard upgrade",
+      mode_three_way: "Three-way merge (keeps customizations)",
+      mode_overwrite: "Full overwrite",
+      merge_summary_tpl: "Keep {keep} group customization(s), add {add} new change(s), {conflict} conflict(s) to choose.",
+      count_keep: "Keep {n}",
+      count_add: "Add {n}",
+      count_conflict: "Choose {n}",
+      overwrite_title: "Group customizations will be overwritten",
+      overwrite_fallback: "Original template not found. Upgrading will overwrite this group's customizations to protocol files.",
+      model_opinion: "Model opinion",
+      interp_title: "Overall summary",
+      interp_disclaimer: "Model opinion is for reference only; original text prevails.",
+      explain_pending: "Model opinion is pending; you can inspect the original text below.",
+      explain_none: "AI analysis is off; review the original text below.",
+      explain_error: "Could not generate model opinion; review the original text below.",
+      explain_empty: "No extra explanation; review the text comparison below.",
+      sec_keep: "Group customizations kept",
+      sec_add: "New changes from this update",
+      sec_conflict: "Changed on both sides, needs your choice",
+      sec_empty: "No items in this section",
+      line_num: "Line {line}",
+      col_original: "Original",
+      col_group: "Group",
+      col_template: "New template",
+      col_same: "Same as original",
+      text_empty: "(empty)",
+      choose_group: "Keep group version",
+      choose_template: "Use new template",
+      conflict_pending: "Choice needed",
+      conflict_chosen_group: "Chosen: Keep group",
+      conflict_chosen_template: "Chosen: New template",
+      full_diff_title: "Full diff",
+      full_diff_summary: "{changed} / {total} files changed",
+      file_changed: "Changed",
+      file_unchanged: "No changes",
+      footer_need_choose: "Resolve {n} remaining conflict(s) to upgrade",
+      footer_no_diff: "Merged result matches current group files; nothing to commit",
+      footer_need_repreview: "Re-preview before confirming upgrade",
+      footer_ready: "Ready. Click Upgrade to confirm.",
+      confirm_title: "Upgrade now?",
+      confirm_desc: "Push a single commit to {group} (branch {branch}) updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION to protocol {version}.",
+      confirm_overwrite_note: "Warning: Overwrite mode will replace this group's customizations to protocol files.",
+      confirm_cancel: "Cancel",
+      confirm_yes: "Yes, upgrade now",
+      progress_pushing: "Pushing protocol upgrade commit...",
+      success_title: "Protocol upgraded",
+      success_detail: "{group} upgraded to protocol {version}",
+      success_sha_prefix: "Commit",
+      error_preview_fallback: "Could not load protocol update preview.",
+      error_confirm_fallback: "Protocol upgrade failed. Re-preview and try again.",
+      reason_unsupported_fallback: "Newer protocol version. Please update Dot Bridge."
+    },
+    ja: {
+      banner_region_aria: "プロトコル更新のお知らせ",
+      banner_can_upgrade: "{group} のプロトコルを {version} にアップグレードできます",
+      banner_unsupported: "{group} のプロトコルバージョンはこの Dot Bridge で未対応です",
+      banner_view_update: "更新内容を見る",
+      banner_collapse_aria: "次回起動までバナーを折りたたむ",
+      badge_tooltip: "{group} のプロトコルを {version} にアップグレードできます",
+      badge_upgrade_short: "更新",
+      menu_upgrade: "プロトコル更新を確認",
+      notice_update_label: "更新",
+      modal_title: "プロトコル更新内容",
+      modal_loading: "プロトコル更新のプレビューを読み込み中…",
+      modal_updating: "選択内容でプレビューを更新中…",
+      modal_close: "閉じる",
+      modal_done: "完了",
+      modal_upgrade_btn: "アップグレード",
+      modal_upgrading_btn: "アップグレード中…",
+      modal_repreview_btn: "再プレビュー",
+      version_target: "更新先 {version}",
+      version_base: "元テンプレート {version}",
+      branch_label: "ブランチ {branch}",
+      mode_standard: "標準アップグレード",
+      mode_three_way: "3方向マージ（独自変更を保持）",
+      mode_overwrite: "全面上書き",
+      merge_summary_tpl: "グループの独自変更を {keep} 件保持、新しい変更を {add} 件追加、選択が必要な競合が {conflict} 件あります。",
+      count_keep: "保持 {n}",
+      count_add: "追加 {n}",
+      count_conflict: "要選択 {n}",
+      overwrite_title: "グループの独自変更が上書きされます",
+      overwrite_fallback: "元のテンプレートが見つからないため、アップグレードすると本グループのプロトコル変更が上書きされます。",
+      model_opinion: "モデルの意見",
+      interp_title: "全体の解説",
+      interp_disclaimer: "モデルの意見は参考情報です。原文を基準としてください。",
+      explain_pending: "モデルの意見を生成中です。下の原文を先に確認できます。",
+      explain_none: "AI 分析は無効です。下の原文を直接ご確認ください。",
+      explain_error: "モデルの意見を生成できませんでした。下の原文をご確認ください。",
+      explain_empty: "補足説明はありません。下の原文比較をご確認ください。",
+      sec_keep: "このグループで変更し、保持される内容",
+      sec_add: "新バージョンから追加される内容",
+      sec_conflict: "双方で変更され、選択が必要な箇所",
+      sec_empty: "該当する変更はありません",
+      line_num: "{line} 行目",
+      col_original: "元テンプレート",
+      col_group: "このグループ",
+      col_template: "新テンプレート",
+      col_same: "元と同じ",
+      text_empty: "（空）",
+      choose_group: "グループの版を残す",
+      choose_template: "新テンプレートを使う",
+      conflict_pending: "選択が必要",
+      conflict_chosen_group: "選択済み: グループ版",
+      conflict_chosen_template: "選択済み: 新テンプレート",
+      full_diff_title: "変更内容の全文",
+      full_diff_summary: "{total} 件中 {changed} 件のファイルに変更あり",
+      file_changed: "変更あり",
+      file_unchanged: "変更なし",
+      footer_need_choose: "アップグレードするには残り {n} 件を選択してください",
+      footer_no_diff: "マージ結果が現在のファイルと同一のため送信不要です",
+      footer_need_repreview: "確認前に再プレビューしてください",
+      footer_ready: "内容を確認し、「アップグレード」から最終確認へ進めます",
+      confirm_title: "今すぐアップグレードしますか？",
+      confirm_desc: "{group}（ブランチ {branch}）へ .bridge/PROTOCOL.md、.bridge/TEMPLATE.md、.bridge/VERSION のみを含むコミットをプッシュし、プロトコルを {version} に更新します。",
+      confirm_overwrite_note: "注意: 全面上書きモードのため、このグループの独自変更は上書きされます。",
+      confirm_cancel: "キャンセル",
+      confirm_yes: "はい、アップグレードする",
+      progress_pushing: "プロトコル更新コミットをプッシュ中…",
+      success_title: "プロトコルを更新しました",
+      success_detail: "{group} のプロトコルを {version} に更新しました",
+      success_sha_prefix: "コミット",
+      error_preview_fallback: "プロトコル更新プレビューを取得できませんでした。",
+      error_confirm_fallback: "アップグレードに失敗しました。再プレビューしてやり直してください。",
+      reason_unsupported_fallback: "新しいプロトコルです。Dot Bridge を更新してください。"
+    }
+  };
+
+  function getUiLang() {
+    var lang = window.DotBridgeData && window.DotBridgeData.language;
+    return (lang === "en" || lang === "ja") ? lang : "zh";
+  }
+
+  function U(key, vars) {
+    var lang = getUiLang();
+    var dict = UPGRADE_STRINGS[lang] || UPGRADE_STRINGS.zh;
+    var text = Object.prototype.hasOwnProperty.call(dict, key)
+      ? dict[key]
+      : (UPGRADE_STRINGS.zh[key] || key);
+    if (!vars) return text;
+    return String(text).replace(/\{([a-zA-Z0-9_]+)\}/g, function (_m, name) {
+      return Object.prototype.hasOwnProperty.call(vars, name) && vars[name] !== undefined && vars[name] !== null
+        ? String(vars[name])
+        : "";
+    });
+  }
+
+  function localizeModelLabel(raw) {
+    var trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed || trimmed === "模型意见") return U("model_opinion");
+    return trimmed;
+  }
+
   var NOTICE_HISTORY_LIMIT = 50;
   var ANNOUNCE_MAX_CHARS = 2000;
   var NOTICE_KIND_META = {
@@ -236,6 +504,28 @@
       preview: null,
       fileExpanded: false,
       busy: false
+    },
+    upgradeStatusByGroup: {},
+    upgradeStatusSeq: {},
+    collapsedUpgradeBanners: new Set(),
+    upgradeFlow: {
+      open: false,
+      confirmOpen: false,
+      group: null,
+      label: "",
+      loading: false,
+      updatingChoice: false,
+      confirming: false,
+      request: 0,
+      preview: null,
+      previewError: "",
+      confirmError: "",
+      confirmSuccess: null,
+      choices: {},
+      interpExpanded: false,
+      fullDiffExpanded: false,
+      opener: null,
+      confirmOpener: null
     }
   };
 
@@ -1307,6 +1597,27 @@
 
     var isReadonly = Boolean(groupObj.readonly);
     var roHint = groupObj.readonly_reason || "只读群组不可执行此操作";
+    var upgStatus = state.upgradeStatusByGroup[groupObj.group];
+
+    if (upgStatus && upgStatus.ok !== false && upgStatus.available) {
+      var upgCan = Boolean(upgStatus.can_upgrade);
+      var upgReason = (typeof upgStatus.reason === "string" && upgStatus.reason.trim())
+        ? upgStatus.reason.trim()
+        : (upgStatus.supported === false ? U("reason_unsupported_fallback") : roHint);
+      groupContextMenuEl.appendChild(createMenuItem({
+        label: U("menu_upgrade"),
+        sub: upgStatus.target_version ? ("v" + upgStatus.target_version) : "",
+        iconId: "icon-upgrade-tpl",
+        disabled: !upgCan,
+        title: upgCan
+          ? U("badge_tooltip", { group: groupObj.label || groupObj.group, version: upgStatus.target_version || "" })
+          : upgReason,
+        onClick: function () {
+          closeGroupMenu();
+          openUpgradeModal(groupObj.group, false);
+        }
+      }));
+    }
 
     groupContextMenuEl.appendChild(createMenuItem({
       label: "邀请成员",
@@ -1484,6 +1795,29 @@
 
       var indicators = document.createElement("span");
       indicators.className = "group-indicators";
+
+      var upgSt = state.upgradeStatusByGroup[gid];
+      if (upgSt && upgSt.ok !== false && upgSt.available) {
+        var upgBadge = document.createElement("span");
+        var upgCanAct = Boolean(upgSt.can_upgrade);
+        upgBadge.className = "pill-upgrade" + (upgCanAct ? "" : " is-readonly");
+        var upgSvg = cloneTemplateIcon("icon-upgrade-tpl");
+        if (upgSvg) upgBadge.appendChild(upgSvg);
+        var verStr = typeof upgSt.target_version === "string" ? upgSt.target_version.trim() : "";
+        var upgTxt = document.createElement("span");
+        upgTxt.textContent = verStr || U("badge_upgrade_short");
+        upgBadge.appendChild(upgTxt);
+        var upgTip = upgCanAct
+          ? U("badge_tooltip", { group: labelText, version: verStr })
+          : ((typeof upgSt.reason === "string" && upgSt.reason.trim())
+            ? upgSt.reason.trim()
+            : (upgSt.supported === false
+              ? U("reason_unsupported_fallback")
+              : U("badge_tooltip", { group: labelText, version: verStr })));
+        upgBadge.title = upgTip;
+        upgBadge.setAttribute("aria-label", upgTip);
+        indicators.appendChild(upgBadge);
+      }
 
       if (g.error) {
         var errIcon = document.createElement("span");
@@ -1820,11 +2154,25 @@
         title: s.title || ""
       };
     });
+    var upgradeSig = (data.groups || []).map(function (g) {
+      var u = g && state.upgradeStatusByGroup[g.group];
+      return {
+        g: (g && g.group) || "",
+        a: Boolean(u && u.ok !== false && u.available),
+        c: Boolean(u && u.ok !== false && u.can_upgrade),
+        v: (u && u.target_version) || "",
+        r: (u && u.reason) || "",
+        s: Boolean(u && u.supported === false),
+        col: Boolean(g && state.collapsedUpgradeBanners.has(g.group))
+      };
+    });
     var st = data.status || {};
     return JSON.stringify({
       groups: groups,
       pending: pending,
       starred: starred,
+      upgrade: upgradeSig,
+      lang: getUiLang(),
       selectedPending: getSortedSelectedPendingKeys(),
       reminder_mode: state.reminderMode,
       hotkey: state.hotkey,
@@ -1842,6 +2190,7 @@
     var savedScroll = drawerScrollEl ? drawerScrollEl.scrollTop : 0;
     prunePendingSelection(state.data, state.chatTarget);
     state.activeNavKeys = computeActiveNavKeys(state.data, state.chatTarget);
+    renderUpgradeBanner();
     var renamingStillExists = Boolean(state.renamingGroup && findGroupByKey(state.renamingGroup));
     if (!renamingStillExists) {
       state.renamingGroup = null;
@@ -3365,6 +3714,7 @@
     var kind = (notice && typeof notice.kind === "string") ? notice.kind : "";
     var kindInfo = NOTICE_KIND_META[kind] || { label: "通知", tone: "default" };
     var isAnnouncement = kind === "announcement";
+    var isUpdate = kind === "update";
     var risk = (notice && typeof notice.risk === "string") ? notice.risk.trim() : "";
     var summary = (notice && typeof notice.summary === "string") ? notice.summary.trim() : "";
     var analysisError = (notice && typeof notice.analysis_error === "string")
@@ -3382,6 +3732,7 @@
     card.className = "notice-item" +
       (isUnread ? " is-unread" : "") +
       (isAnnouncement ? " is-announcement" : "") +
+      (isUpdate ? " is-update" : "") +
       (isWarn ? " is-warn" : "") +
       (isHighRisk ? " is-warn-high" : "");
 
@@ -3403,7 +3754,19 @@
 
     var kindTag = document.createElement("span");
     kindTag.className = "notice-kind-tag notice-kind-tag--" + kindInfo.tone;
-    kindTag.textContent = kindInfo.label;
+    if (isUpdate) {
+      var upgIconWrap = document.createElement("span");
+      upgIconWrap.className = "notice-kind-icon";
+      upgIconWrap.setAttribute("aria-hidden", "true");
+      var upgTagSvg = cloneTemplateIcon("icon-upgrade-tpl");
+      if (upgTagSvg) upgIconWrap.appendChild(upgTagSvg);
+      kindTag.appendChild(upgIconWrap);
+      var upgTagText = document.createElement("span");
+      upgTagText.textContent = U("notice_update_label");
+      kindTag.appendChild(upgTagText);
+    } else {
+      kindTag.textContent = kindInfo.label;
+    }
     metaLeft.appendChild(kindTag);
 
     var groupText = (notice && typeof notice.label === "string" && notice.label.trim())
@@ -4073,6 +4436,1297 @@
     });
   }
 
+  /* ====== 桥协议升级：横幅、更新内容弹窗与二次确认 ====== */
+
+  function isUpgradeModalOpen() {
+    return Boolean(state.upgradeFlow && state.upgradeFlow.open);
+  }
+
+  function isUpgradeConfirmOpen() {
+    return Boolean(state.upgradeFlow && state.upgradeFlow.confirmOpen);
+  }
+
+  function getFocusableElements(container) {
+    if (!container) return [];
+    var nodes = container.querySelectorAll(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    );
+    var out = [];
+    for (var i = 0; i < nodes.length; i += 1) {
+      var el = nodes[i];
+      if (!el || el.classList.contains("is-hidden-el")) continue;
+      if (el.closest(".is-hidden-el")) continue;
+      if (el.offsetParent === null && window.getComputedStyle(el).position !== "fixed") continue;
+      out.push(el);
+    }
+    return out;
+  }
+
+  function trapFocusKeydown(ev, container) {
+    if (!container || ev.key !== "Tab") return;
+    var focusables = getFocusableElements(container);
+    if (!focusables.length) {
+      ev.preventDefault();
+      focusWithoutScroll(container);
+      return;
+    }
+    var first = focusables[0];
+    var last = focusables[focusables.length - 1];
+    var active = document.activeElement;
+    if (ev.shiftKey) {
+      if (active === first || !container.contains(active)) {
+        ev.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !container.contains(active)) {
+      ev.preventDefault();
+      first.focus();
+    }
+  }
+
+  function getActiveBannerGroupKey() {
+    var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
+    if (!groups.length) return null;
+    var targetGroup = state.chatTarget && state.chatTarget.group;
+    if (targetGroup && findGroupByKey(targetGroup)) {
+      return targetGroup;
+    }
+    for (var i = 0; i < groups.length; i += 1) {
+      var g = groups[i];
+      if (!g || !g.group) continue;
+      var st = state.upgradeStatusByGroup[g.group];
+      if (st && st.ok !== false && st.available && !state.collapsedUpgradeBanners.has(g.group)) {
+        return g.group;
+      }
+    }
+    return null;
+  }
+
+  function renderUpgradeBanner() {
+    if (!upgradeBannerSlotEl) return;
+    upgradeBannerSlotEl.setAttribute("aria-label", U("banner_region_aria"));
+    clearChildren(upgradeBannerSlotEl);
+
+    var activeKey = getActiveBannerGroupKey();
+    if (!activeKey || state.collapsedUpgradeBanners.has(activeKey)) {
+      upgradeBannerSlotEl.classList.add("is-hidden-el");
+      return;
+    }
+    var st = state.upgradeStatusByGroup[activeKey];
+    if (!st || st.ok === false || !st.available) {
+      upgradeBannerSlotEl.classList.add("is-hidden-el");
+      return;
+    }
+
+    var groupLabel = getGroupLabel(activeKey);
+    var canUpgrade = Boolean(st.can_upgrade);
+    var targetVer = typeof st.target_version === "string" ? st.target_version.trim() : "";
+    var reasonText = (typeof st.reason === "string" && st.reason.trim())
+      ? st.reason.trim()
+      : (st.supported === false ? U("reason_unsupported_fallback") : "");
+
+    var banner = document.createElement("div");
+    banner.className = "upgrade-banner" + (canUpgrade ? "" : " is-readonly");
+
+    var topRow = document.createElement("div");
+    topRow.className = "upgrade-banner-top";
+
+    var iconWrap = document.createElement("span");
+    iconWrap.className = "upgrade-banner-icon";
+    iconWrap.setAttribute("aria-hidden", "true");
+    var iconSvg = cloneTemplateIcon("icon-upgrade-tpl");
+    if (iconSvg) iconWrap.appendChild(iconSvg);
+    topRow.appendChild(iconWrap);
+
+    var copyCol = document.createElement("div");
+    copyCol.className = "upgrade-banner-copy";
+
+    var titleEl = document.createElement("div");
+    titleEl.className = "upgrade-banner-title";
+    if (st.supported === false && !targetVer) {
+      titleEl.textContent = U("banner_unsupported", { group: groupLabel });
+    } else {
+      titleEl.textContent = U("banner_can_upgrade", {
+        group: groupLabel,
+        version: targetVer
+      });
+    }
+    copyCol.appendChild(titleEl);
+
+    if (!canUpgrade && reasonText) {
+      var reasonEl = document.createElement("div");
+      reasonEl.className = "upgrade-banner-reason";
+      reasonEl.textContent = reasonText;
+      copyCol.appendChild(reasonEl);
+    }
+
+    topRow.appendChild(copyCol);
+
+    var collapseBtn = document.createElement("button");
+    collapseBtn.className = "upgrade-banner-collapse";
+    collapseBtn.type = "button";
+    collapseBtn.textContent = "✕";
+    collapseBtn.title = U("banner_collapse_aria");
+    collapseBtn.setAttribute("aria-label", U("banner_collapse_aria"));
+    collapseBtn.addEventListener("click", function () {
+      state.collapsedUpgradeBanners.add(activeKey);
+      renderUpgradeBanner();
+      if (state.data) {
+        state.lastRenderSig = computeDrawerSignature(state.data, state.chatTarget);
+      }
+    });
+    topRow.appendChild(collapseBtn);
+
+    banner.appendChild(topRow);
+
+    if (canUpgrade) {
+      var actionRow = document.createElement("div");
+      actionRow.className = "upgrade-banner-actions";
+      var viewBtn = document.createElement("button");
+      viewBtn.className = "upgrade-banner-btn";
+      viewBtn.type = "button";
+      viewBtn.textContent = U("banner_view_update");
+      viewBtn.addEventListener("click", function () {
+        openUpgradeModal(activeKey, false);
+      });
+      actionRow.appendChild(viewBtn);
+      banner.appendChild(actionRow);
+    }
+
+    upgradeBannerSlotEl.appendChild(banner);
+    upgradeBannerSlotEl.classList.remove("is-hidden-el");
+  }
+
+  function fetchUpgradeStatusForGroup(groupKey, force) {
+    if (!groupKey) return Promise.resolve(null);
+    if (!window.DotBridgeData || typeof window.DotBridgeData.upgradeBridgeStatus !== "function") {
+      return Promise.resolve(null);
+    }
+    var existing = state.upgradeStatusByGroup[groupKey];
+    if (!force && existing && existing.ok !== undefined) {
+      return Promise.resolve(existing);
+    }
+    var seq = (state.upgradeStatusSeq[groupKey] || 0) + 1;
+    state.upgradeStatusSeq[groupKey] = seq;
+
+    return Promise.resolve(window.DotBridgeData.upgradeBridgeStatus(groupKey)).then(function (res) {
+      if (state.upgradeStatusSeq[groupKey] !== seq) return res;
+      if (state.data && !findGroupByKey(groupKey)) return null;
+      var normalized = (res && typeof res === "object")
+        ? res
+        : { ok: false, available: false, can_upgrade: false };
+      state.upgradeStatusByGroup[groupKey] = normalized;
+      renderUpgradeBanner();
+      if (state.data && !state.renamingGroup) {
+        renderGroups(state.data.groups);
+        state.lastRenderSig = computeDrawerSignature(state.data, state.chatTarget);
+      }
+      return normalized;
+    }, function () {
+      if (state.upgradeStatusSeq[groupKey] !== seq) return null;
+      state.upgradeStatusByGroup[groupKey] = { ok: false, available: false, can_upgrade: false };
+      renderUpgradeBanner();
+      return null;
+    });
+  }
+
+  function refreshUpgradeStatuses(groups, force) {
+    var list = Array.isArray(groups) ? groups : [];
+    var valid = {};
+    list.forEach(function (g) {
+      if (g && g.group) valid[g.group] = true;
+    });
+    Object.keys(state.upgradeStatusByGroup).forEach(function (k) {
+      if (!valid[k]) {
+        delete state.upgradeStatusByGroup[k];
+        delete state.upgradeStatusSeq[k];
+      }
+    });
+    state.collapsedUpgradeBanners.forEach(function (k) {
+      if (!valid[k]) {
+        state.collapsedUpgradeBanners.delete(k);
+      }
+    });
+    list.forEach(function (g) {
+      if (g && g.group) {
+        fetchUpgradeStatusForGroup(g.group, Boolean(force));
+      }
+    });
+    renderUpgradeBanner();
+  }
+
+  function createUnifiedDiffEl(diffText, isFull) {
+    var box = document.createElement("div");
+    box.className = "upgrade-diff-box" + (isFull ? " upgrade-diff-box--full" : "");
+    var raw = typeof diffText === "string" ? diffText : "";
+    var lines = raw.split(/\r?\n/);
+    if (lines.length && lines[lines.length - 1] === "") {
+      lines.pop();
+    }
+    lines.forEach(function (line) {
+      var row = document.createElement("div");
+      var cls = "upgrade-diff-line";
+      if (line.indexOf("--- ") === 0 || line.indexOf("+++ ") === 0) {
+        cls += " upgrade-diff-line--meta";
+      } else if (line.indexOf("@@") === 0) {
+        cls += " diff-line--hunk";
+      } else if (line.charAt(0) === "+") {
+        cls += " diff-line--add";
+      } else if (line.charAt(0) === "-") {
+        cls += " diff-line--del";
+      } else {
+        cls += " diff-line--ctx";
+      }
+      row.className = cls;
+      row.textContent = line.length ? line : " ";
+      box.appendChild(row);
+    });
+    return box;
+  }
+
+  function createTextBlockEl(rawText) {
+    var pre = document.createElement("pre");
+    var hasText = typeof rawText === "string" && rawText.length > 0;
+    pre.className = "upgrade-text-block" + (hasText ? "" : " is-empty");
+    pre.textContent = hasText ? rawText : U("text_empty");
+    return pre;
+  }
+
+  function resolveExplainCopy(status, text) {
+    var st = typeof status === "string" ? status.trim().toLowerCase() : "";
+    var clean = typeof text === "string" ? text.trim() : "";
+    if (st === "pending") {
+      return { text: clean || U("explain_pending"), tone: "is-pending" };
+    }
+    if (st === "none") {
+      return { text: clean || U("explain_none"), tone: "is-muted" };
+    }
+    if (st === "error") {
+      return { text: clean || U("explain_error"), tone: "is-error" };
+    }
+    if (clean) {
+      return { text: clean, tone: "" };
+    }
+    return { text: U("explain_empty"), tone: "is-muted" };
+  }
+
+  function countUnresolvedConflicts(preview) {
+    var conflicts = (preview && preview.merge && preview.merge.groups && Array.isArray(preview.merge.groups.conflict))
+      ? preview.merge.groups.conflict
+      : [];
+    var n = 0;
+    conflicts.forEach(function (c) {
+      if (c && !c.choice) n += 1;
+    });
+    return n;
+  }
+
+  function canOpenUpgradeConfirm() {
+    var flow = state.upgradeFlow;
+    return Boolean(
+      flow.open &&
+      flow.preview &&
+      flow.preview.ok !== false &&
+      flow.preview.can_confirm === true &&
+      typeof flow.preview.preview_hash === "string" &&
+      flow.preview.preview_hash.length > 0 &&
+      !flow.loading &&
+      !flow.updatingChoice &&
+      !flow.confirming &&
+      !flow.previewError &&
+      !flow.confirmError &&
+      !flow.confirmSuccess
+    );
+  }
+
+  function handleConflictChoice(itemId, side) {
+    var flow = state.upgradeFlow;
+    if (!flow.open || flow.loading || flow.updatingChoice || flow.confirming || flow.confirmSuccess) return;
+    if (!itemId || (side !== "group" && side !== "template")) return;
+    if (flow.choices[itemId] === side && !flow.confirmError && !flow.previewError) return;
+    var nextChoices = Object.assign({}, flow.choices);
+    nextChoices[itemId] = side;
+    flow.choices = nextChoices;
+    var savedScroll = upgradeModalBodyEl ? upgradeModalBodyEl.scrollTop : 0;
+    requestUpgradePreview(flow.group, nextChoices, {
+      isChoiceUpdate: true,
+      restoreScrollTop: savedScroll,
+      focusChoiceKey: itemId + ":" + side
+    });
+  }
+
+  function buildUpgradeItemCard(kind, item) {
+    var flow = state.upgradeFlow;
+    var isConflict = kind === "conflict";
+    var currentChoice = isConflict ? (item.choice || flow.choices[item.id] || null) : null;
+    var isResolved = Boolean(isConflict && (currentChoice === "group" || currentChoice === "template"));
+
+    var card = document.createElement("article");
+    card.className = "upgrade-item-card upgrade-item-card--" + kind + (isResolved ? " is-resolved" : "");
+
+    var head = document.createElement("div");
+    head.className = "upgrade-item-head";
+
+    var loc = document.createElement("div");
+    loc.className = "upgrade-item-loc";
+
+    var pathEl = document.createElement("span");
+    pathEl.className = "upgrade-item-path";
+    pathEl.textContent = item.path || "";
+    loc.appendChild(pathEl);
+
+    if (typeof item.line === "number" && isFinite(item.line)) {
+      var lineEl = document.createElement("span");
+      lineEl.className = "upgrade-item-line";
+      lineEl.textContent = U("line_num", { line: item.line });
+      loc.appendChild(lineEl);
+    }
+
+    head.appendChild(loc);
+
+    if (isConflict) {
+      var badge = document.createElement("span");
+      badge.className = "upgrade-conflict-badge" + (isResolved ? " is-resolved" : "");
+      if (currentChoice === "group") {
+        badge.textContent = U("conflict_chosen_group");
+      } else if (currentChoice === "template") {
+        badge.textContent = U("conflict_chosen_template");
+      } else {
+        badge.textContent = U("conflict_pending");
+      }
+      head.appendChild(badge);
+    }
+
+    card.appendChild(head);
+
+    /* 1. Label + plain-language explanation FIRST */
+    var explainRow = document.createElement("div");
+    explainRow.className = "upgrade-explain-row";
+
+    var modelTag = document.createElement("span");
+    modelTag.className = "upgrade-model-tag";
+    modelTag.textContent = localizeModelLabel(item.label);
+    modelTag.title = U("interp_disclaimer");
+    explainRow.appendChild(modelTag);
+
+    var expInfo = resolveExplainCopy(item.explain_status, item.explanation);
+    var expText = document.createElement("span");
+    expText.className = "upgrade-explain-text" + (expInfo.tone ? " " + expInfo.tone : "");
+    expText.textContent = expInfo.text;
+    explainRow.appendChild(expText);
+
+    card.appendChild(explainRow);
+
+    /* 2. Original vs Group vs Template comparison (side by side when wide, stacked when narrow) */
+    var grid = document.createElement("div");
+    grid.className = "upgrade-compare-grid";
+
+    var origCol = document.createElement("div");
+    origCol.className = "upgrade-compare-col";
+    var origHead = document.createElement("div");
+    origHead.className = "upgrade-compare-col-head";
+    var origLabel = document.createElement("span");
+    origLabel.className = "upgrade-compare-label";
+    origLabel.textContent = U("col_original");
+    origHead.appendChild(origLabel);
+    origCol.appendChild(origHead);
+    origCol.appendChild(createTextBlockEl(item.original));
+    grid.appendChild(origCol);
+
+    var groupCol = document.createElement("div");
+    groupCol.className = "upgrade-compare-col" + (isConflict && currentChoice === "group" ? " is-chosen" : "");
+    var groupHead = document.createElement("div");
+    groupHead.className = "upgrade-compare-col-head";
+    var groupLabel = document.createElement("span");
+    groupLabel.className = "upgrade-compare-label";
+    groupLabel.textContent = U("col_group");
+    groupHead.appendChild(groupLabel);
+    var hasGroupDiff = typeof item.group_diff === "string" && item.group_diff.trim().length > 0;
+    if (!hasGroupDiff) {
+      var groupSame = document.createElement("span");
+      groupSame.className = "upgrade-compare-same";
+      groupSame.textContent = U("col_same");
+      groupHead.appendChild(groupSame);
+    }
+    groupCol.appendChild(groupHead);
+    groupCol.appendChild(createTextBlockEl(item.group));
+    if (hasGroupDiff) {
+      groupCol.appendChild(createUnifiedDiffEl(item.group_diff, false));
+    }
+    grid.appendChild(groupCol);
+
+    var tplCol = document.createElement("div");
+    tplCol.className = "upgrade-compare-col" + (isConflict && currentChoice === "template" ? " is-chosen" : "");
+    var tplHead = document.createElement("div");
+    tplHead.className = "upgrade-compare-col-head";
+    var tplLabel = document.createElement("span");
+    tplLabel.className = "upgrade-compare-label";
+    tplLabel.textContent = U("col_template");
+    tplHead.appendChild(tplLabel);
+    var hasTplDiff = typeof item.template_diff === "string" && item.template_diff.trim().length > 0;
+    if (!hasTplDiff) {
+      var tplSame = document.createElement("span");
+      tplSame.className = "upgrade-compare-same";
+      tplSame.textContent = U("col_same");
+      tplHead.appendChild(tplSame);
+    }
+    tplCol.appendChild(tplHead);
+    tplCol.appendChild(createTextBlockEl(item.template));
+    if (hasTplDiff) {
+      tplCol.appendChild(createUnifiedDiffEl(item.template_diff, false));
+    }
+    grid.appendChild(tplCol);
+
+    card.appendChild(grid);
+
+    /* 3. Conflict resolution buttons */
+    if (isConflict) {
+      var choiceRow = document.createElement("div");
+      choiceRow.className = "upgrade-choice-row";
+      var choiceDisabled = Boolean(flow.loading || flow.updatingChoice || flow.confirming || flow.confirmSuccess);
+
+      var keepBtn = document.createElement("button");
+      keepBtn.type = "button";
+      keepBtn.className = "upgrade-choice-btn" + (currentChoice === "group" ? " is-selected" : "");
+      keepBtn.setAttribute("data-upgrade-choice", String(item.id || "") + ":group");
+      keepBtn.setAttribute("aria-pressed", currentChoice === "group" ? "true" : "false");
+      keepBtn.disabled = choiceDisabled;
+      keepBtn.textContent = U("choose_group");
+      keepBtn.addEventListener("click", function () {
+        handleConflictChoice(item.id, "group");
+      });
+
+      var tplBtn = document.createElement("button");
+      tplBtn.type = "button";
+      tplBtn.className = "upgrade-choice-btn" + (currentChoice === "template" ? " is-selected" : "");
+      tplBtn.setAttribute("data-upgrade-choice", String(item.id || "") + ":template");
+      tplBtn.setAttribute("aria-pressed", currentChoice === "template" ? "true" : "false");
+      tplBtn.disabled = choiceDisabled;
+      tplBtn.textContent = U("choose_template");
+      tplBtn.addEventListener("click", function () {
+        handleConflictChoice(item.id, "template");
+      });
+
+      choiceRow.appendChild(keepBtn);
+      choiceRow.appendChild(tplBtn);
+
+      if (flow.updatingChoice) {
+        var updNote = document.createElement("span");
+        updNote.className = "upgrade-choice-updating";
+        updNote.textContent = U("modal_updating");
+        choiceRow.appendChild(updNote);
+      }
+
+      card.appendChild(choiceRow);
+    }
+
+    return card;
+  }
+
+  function renderUpgradeModal() {
+    if (!upgradeModalEl || !upgradeModalBodyEl) return;
+    var flow = state.upgradeFlow;
+    var prev = flow.preview;
+    var groupLabel = flow.label || getGroupLabel(flow.group) || flow.group || "";
+
+    upgradeModalTitleEl.textContent = U("modal_title");
+    upgradeModalCloseBtnEl.setAttribute("aria-label", U("modal_close"));
+    upgradeModalCloseBtnEl.disabled = Boolean(flow.confirming);
+
+    var subParts = [groupLabel];
+    if (prev && prev.version) {
+      subParts.push(U("version_target", { version: prev.version }));
+    } else {
+      var cachedSt = flow.group && state.upgradeStatusByGroup[flow.group];
+      if (cachedSt && cachedSt.target_version) {
+        subParts.push(U("version_target", { version: cachedSt.target_version }));
+      }
+    }
+    if (prev && prev.branch) {
+      subParts.push(U("branch_label", { branch: prev.branch }));
+    }
+    var subText = subParts.filter(Boolean).join(" · ");
+    upgradeModalSubEl.textContent = subText;
+    upgradeModalSubEl.title = subText;
+
+    clearChildren(upgradeModalBodyEl);
+
+    if (flow.loading && !prev) {
+      var loadingBox = document.createElement("div");
+      loadingBox.className = "upgrade-loading-box";
+      loadingBox.textContent = U("modal_loading");
+      upgradeModalBodyEl.appendChild(loadingBox);
+    } else if (flow.previewError && !prev) {
+      var loadErr = document.createElement("div");
+      loadErr.className = "upgrade-error-card";
+      var loadErrTxt = document.createElement("div");
+      loadErrTxt.className = "upgrade-error-text";
+      loadErrTxt.textContent = flow.previewError;
+      loadErr.appendChild(loadErrTxt);
+      var loadErrActions = document.createElement("div");
+      loadErrActions.className = "upgrade-error-actions";
+      var loadRetryBtn = document.createElement("button");
+      loadRetryBtn.type = "button";
+      loadRetryBtn.className = "btn-soft";
+      loadRetryBtn.textContent = U("modal_repreview_btn");
+      loadRetryBtn.addEventListener("click", function () {
+        requestUpgradePreview(flow.group, flow.choices, { isChoiceUpdate: false });
+      });
+      loadErrActions.appendChild(loadRetryBtn);
+      loadErr.appendChild(loadErrActions);
+      upgradeModalBodyEl.appendChild(loadErr);
+    } else if (prev) {
+      var merge = (prev.merge && typeof prev.merge === "object") ? prev.merge : {};
+      var mergeGroups = (merge.groups && typeof merge.groups === "object") ? merge.groups : {};
+      var keepList = Array.isArray(mergeGroups.keep) ? mergeGroups.keep : [];
+      var addList = Array.isArray(mergeGroups.add) ? mergeGroups.add : [];
+      var conflictList = Array.isArray(mergeGroups.conflict) ? mergeGroups.conflict : [];
+      var counts = (merge.counts && typeof merge.counts === "object")
+        ? {
+            keep: typeof merge.counts.keep === "number" ? merge.counts.keep : keepList.length,
+            add: typeof merge.counts.add === "number" ? merge.counts.add : addList.length,
+            conflict: typeof merge.counts.conflict === "number" ? merge.counts.conflict : conflictList.length
+          }
+        : { keep: keepList.length, add: addList.length, conflict: conflictList.length };
+
+      /* Success card at top if upgrade succeeded */
+      if (flow.confirmSuccess) {
+        var succCard = document.createElement("div");
+        succCard.className = "upgrade-success-card";
+        var succIcon = document.createElement("span");
+        succIcon.className = "upgrade-success-icon";
+        succIcon.setAttribute("aria-hidden", "true");
+        succIcon.textContent = "✓";
+        succCard.appendChild(succIcon);
+
+        var succCopy = document.createElement("div");
+        succCopy.className = "upgrade-success-copy";
+        var succTitle = document.createElement("div");
+        succTitle.className = "upgrade-success-title";
+        succTitle.textContent = U("success_title");
+        succCopy.appendChild(succTitle);
+
+        var succDetail = document.createElement("div");
+        succDetail.className = "upgrade-success-detail";
+        succDetail.appendChild(document.createTextNode(U("success_detail", {
+          group: groupLabel,
+          version: flow.confirmSuccess.version || prev.version || ""
+        })));
+        if (flow.confirmSuccess.sha) {
+          var shaBadge = document.createElement("span");
+          shaBadge.className = "upgrade-sha-badge";
+          shaBadge.textContent = U("success_sha_prefix") + " " + String(flow.confirmSuccess.sha).slice(0, 7);
+          shaBadge.title = String(flow.confirmSuccess.sha);
+          succDetail.appendChild(shaBadge);
+        }
+        succCopy.appendChild(succDetail);
+        succCard.appendChild(succCopy);
+        upgradeModalBodyEl.appendChild(succCard);
+      }
+
+      /* Confirm progress box */
+      if (flow.confirming) {
+        var progBox = document.createElement("div");
+        progBox.className = "sheet-progress";
+        progBox.textContent = U("progress_pushing");
+        upgradeModalBodyEl.appendChild(progBox);
+      }
+
+      /* Confirm error or re-preview error box */
+      var activeErr = flow.confirmError || flow.previewError;
+      if (activeErr) {
+        var errCard = document.createElement("div");
+        errCard.className = "upgrade-error-card";
+        var errTxt = document.createElement("div");
+        errTxt.className = "upgrade-error-text";
+        errTxt.textContent = activeErr;
+        errCard.appendChild(errTxt);
+        var errAct = document.createElement("div");
+        errAct.className = "upgrade-error-actions";
+        var inlineRetryBtn = document.createElement("button");
+        inlineRetryBtn.type = "button";
+        inlineRetryBtn.className = "btn-soft";
+        inlineRetryBtn.disabled = Boolean(flow.loading || flow.updatingChoice || flow.confirming);
+        inlineRetryBtn.textContent = U("modal_repreview_btn");
+        inlineRetryBtn.addEventListener("click", function () {
+          requestUpgradePreview(flow.group, flow.choices, { isChoiceUpdate: false });
+        });
+        errAct.appendChild(inlineRetryBtn);
+        errCard.appendChild(errAct);
+        upgradeModalBodyEl.appendChild(errCard);
+      }
+
+      /* Version + release notes */
+      var notesCard = document.createElement("div");
+      notesCard.className = "upgrade-notes-card";
+      var notesHead = document.createElement("div");
+      notesHead.className = "upgrade-notes-head";
+
+      if (prev.version) {
+        var verPill = document.createElement("span");
+        verPill.className = "upgrade-ver-pill";
+        verPill.textContent = U("version_target", { version: prev.version });
+        notesHead.appendChild(verPill);
+      }
+      if (merge.original_version) {
+        var basePill = document.createElement("span");
+        basePill.className = "upgrade-mode-pill";
+        basePill.textContent = U("version_base", { version: merge.original_version });
+        notesHead.appendChild(basePill);
+      }
+      var modePill = document.createElement("span");
+      modePill.className = "upgrade-mode-pill" + (merge.mode === "overwrite" ? " is-overwrite" : "");
+      if (merge.mode === "three-way") {
+        modePill.textContent = U("mode_three_way");
+      } else if (merge.mode === "overwrite") {
+        modePill.textContent = U("mode_overwrite");
+      } else {
+        modePill.textContent = U("mode_standard");
+      }
+      notesHead.appendChild(modePill);
+      notesCard.appendChild(notesHead);
+
+      if (typeof prev.notes === "string" && prev.notes.trim()) {
+        var notesTxt = document.createElement("div");
+        notesTxt.className = "upgrade-notes-text";
+        notesTxt.textContent = prev.notes.trim();
+        notesCard.appendChild(notesTxt);
+      }
+      upgradeModalBodyEl.appendChild(notesCard);
+
+      /* merge.summary on top */
+      var sumCard = document.createElement("div");
+      sumCard.className = "upgrade-summary-card";
+      var sumTxt = document.createElement("div");
+      sumTxt.className = "upgrade-summary-text";
+      /* Built locally so it follows the UI language and the conflicts still left to choose. */
+      sumTxt.textContent = U("merge_summary_tpl", {
+        keep: counts.keep, add: counts.add, conflict: countUnresolvedConflicts(prev)
+      });
+      sumCard.appendChild(sumTxt);
+
+      var chipRow = document.createElement("div");
+      chipRow.className = "upgrade-count-chips";
+      [
+        { cls: counts.keep > 0 ? "upgrade-count-chip--keep" : "upgrade-count-chip--zero", text: U("count_keep", { n: counts.keep }) },
+        { cls: counts.add > 0 ? "upgrade-count-chip--add" : "upgrade-count-chip--zero", text: U("count_add", { n: counts.add }) },
+        { cls: counts.conflict > 0 ? "upgrade-count-chip--conflict" : "upgrade-count-chip--zero", text: U("count_conflict", { n: counts.conflict }) }
+      ].forEach(function (c) {
+        var chip = document.createElement("span");
+        chip.className = "upgrade-count-chip " + c.cls;
+        chip.textContent = c.text;
+        chipRow.appendChild(chip);
+      });
+      sumCard.appendChild(chipRow);
+      upgradeModalBodyEl.appendChild(sumCard);
+
+      /* Prominent overwrite warning when merge.mode === "overwrite" or overwrite_warning set */
+      var owWarnText = typeof prev.overwrite_warning === "string" ? prev.overwrite_warning.trim() : "";
+      if (merge.mode === "overwrite" || owWarnText) {
+        var owBox = document.createElement("div");
+        owBox.className = "upgrade-overwrite-warn";
+        owBox.setAttribute("role", "alert");
+
+        var owIcon = document.createElement("span");
+        owIcon.className = "upgrade-overwrite-icon";
+        owIcon.setAttribute("aria-hidden", "true");
+        var warnSvg = cloneTemplateIcon("icon-warn-tpl");
+        if (warnSvg) owIcon.appendChild(warnSvg);
+        owBox.appendChild(owIcon);
+
+        var owCopy = document.createElement("div");
+        owCopy.className = "upgrade-overwrite-copy";
+        var owTitle = document.createElement("div");
+        owTitle.className = "upgrade-overwrite-title";
+        owTitle.textContent = U("overwrite_title");
+        owCopy.appendChild(owTitle);
+
+        var owTextEl = document.createElement("div");
+        owTextEl.className = "upgrade-overwrite-text";
+        owTextEl.textContent = owWarnText || U("overwrite_fallback");
+        owCopy.appendChild(owTextEl);
+
+        owBox.appendChild(owCopy);
+        upgradeModalBodyEl.appendChild(owBox);
+      }
+
+      /* Collapsible overall model interpretation */
+      if (prev.interpretation && typeof prev.interpretation === "object") {
+        var interp = prev.interpretation;
+        var interpCard = document.createElement("div");
+        interpCard.className = "upgrade-interp-card";
+
+        var interpBtn = document.createElement("button");
+        interpBtn.type = "button";
+        interpBtn.className = "upgrade-collapse-btn";
+        interpBtn.setAttribute("aria-expanded", flow.interpExpanded ? "true" : "false");
+
+        var interpChev = document.createElement("span");
+        interpChev.className = "upgrade-collapse-chev";
+        interpChev.setAttribute("aria-hidden", "true");
+        interpChev.textContent = flow.interpExpanded ? "▾" : "▸";
+        interpBtn.appendChild(interpChev);
+
+        var interpTag = document.createElement("span");
+        interpTag.className = "upgrade-model-tag";
+        interpTag.textContent = localizeModelLabel(interp.label);
+        interpBtn.appendChild(interpTag);
+
+        var interpTitle = document.createElement("span");
+        interpTitle.className = "upgrade-collapse-title";
+        interpTitle.textContent = U("interp_title");
+        interpBtn.appendChild(interpTitle);
+
+        var interpStatus = typeof interp.explain_status === "string" ? interp.explain_status.trim().toLowerCase() : "";
+        var interpSum = typeof interp.summary === "string" ? interp.summary.trim() : "";
+        var interpDet = typeof interp.detail === "string" ? interp.detail.trim() : "";
+
+        var interpMeta = document.createElement("span");
+        interpMeta.className = "upgrade-collapse-meta";
+        if (interpStatus === "pending") {
+          interpMeta.textContent = U("explain_pending");
+        } else if (interpStatus === "none") {
+          interpMeta.textContent = U("explain_none");
+        } else if (interpStatus === "error") {
+          interpMeta.textContent = U("explain_error");
+        } else {
+          interpMeta.textContent = interpSum || interpDet || "";
+        }
+        interpBtn.appendChild(interpMeta);
+
+        var interpBody = document.createElement("div");
+        interpBody.className = "upgrade-interp-body" + (flow.interpExpanded ? "" : " is-hidden-el");
+
+        if (interpStatus === "pending" || interpStatus === "none" || interpStatus === "error") {
+          var statusCopy = resolveExplainCopy(interpStatus, interpSum || interpDet);
+          var stEl = document.createElement("div");
+          stEl.className = "upgrade-explain-text" + (statusCopy.tone ? " " + statusCopy.tone : "");
+          stEl.textContent = statusCopy.text;
+          interpBody.appendChild(stEl);
+        } else {
+          if (interpSum) {
+            var sumLine = document.createElement("div");
+            sumLine.className = "upgrade-interp-summary";
+            sumLine.textContent = interpSum;
+            interpBody.appendChild(sumLine);
+          }
+          if (interpDet) {
+            var detLine = document.createElement("div");
+            detLine.className = "upgrade-interp-detail";
+            detLine.textContent = interpDet;
+            interpBody.appendChild(detLine);
+          }
+          if (!interpSum && !interpDet) {
+            var emptyInterp = document.createElement("div");
+            emptyInterp.className = "upgrade-interp-detail";
+            emptyInterp.textContent = U("explain_empty");
+            interpBody.appendChild(emptyInterp);
+          }
+        }
+        var disclaimer = document.createElement("div");
+        disclaimer.className = "upgrade-interp-note";
+        disclaimer.textContent = U("interp_disclaimer");
+        interpBody.appendChild(disclaimer);
+
+        interpBtn.addEventListener("click", function () {
+          flow.interpExpanded = !flow.interpExpanded;
+          interpBody.classList.toggle("is-hidden-el", !flow.interpExpanded);
+          interpChev.textContent = flow.interpExpanded ? "▾" : "▸";
+          interpBtn.setAttribute("aria-expanded", flow.interpExpanded ? "true" : "false");
+        });
+
+        interpCard.appendChild(interpBtn);
+        interpCard.appendChild(interpBody);
+        upgradeModalBodyEl.appendChild(interpCard);
+      }
+
+      /* Three sections in strict order: keep, add, conflict */
+      var sectionDefs = [
+        { kind: "keep", title: U("sec_keep"), count: counts.keep, items: keepList },
+        { kind: "add", title: U("sec_add"), count: counts.add, items: addList },
+        { kind: "conflict", title: U("sec_conflict"), count: counts.conflict, items: conflictList }
+      ];
+
+      sectionDefs.forEach(function (sec) {
+        var sectionEl = document.createElement("section");
+        sectionEl.className = "upgrade-section upgrade-section--" + sec.kind;
+
+        var secHead = document.createElement("div");
+        secHead.className = "upgrade-section-head";
+
+        var secTitleWrap = document.createElement("div");
+        secTitleWrap.className = "upgrade-section-title-wrap";
+        var secDot = document.createElement("span");
+        secDot.className = "upgrade-section-dot";
+        secDot.setAttribute("aria-hidden", "true");
+        secTitleWrap.appendChild(secDot);
+
+        var secTitle = document.createElement("h3");
+        secTitle.className = "upgrade-section-title";
+        secTitle.textContent = sec.title;
+        secTitleWrap.appendChild(secTitle);
+        secHead.appendChild(secTitleWrap);
+
+        var secCount = document.createElement("span");
+        secCount.className = "upgrade-section-count";
+        secCount.textContent = String(sec.count);
+        secHead.appendChild(secCount);
+
+        sectionEl.appendChild(secHead);
+
+        if (!sec.items.length) {
+          var emptyEl = document.createElement("div");
+          emptyEl.className = "upgrade-section-empty";
+          emptyEl.textContent = U("sec_empty");
+          sectionEl.appendChild(emptyEl);
+        } else {
+          sec.items.forEach(function (item) {
+            if (!item) return;
+            sectionEl.appendChild(buildUpgradeItemCard(sec.kind, item));
+          });
+        }
+
+        upgradeModalBodyEl.appendChild(sectionEl);
+      });
+
+      /* Collapsed "完整改动" section with the three file diffs */
+      var diffsObj = (prev.diffs && typeof prev.diffs === "object") ? prev.diffs : {};
+      var canonicalPaths = [".bridge/PROTOCOL.md", ".bridge/TEMPLATE.md", ".bridge/VERSION"];
+      var diffPaths = [];
+      canonicalPaths.forEach(function (p) {
+        if (Object.prototype.hasOwnProperty.call(diffsObj, p)) {
+          diffPaths.push(p);
+        }
+      });
+      Object.keys(diffsObj).sort().forEach(function (p) {
+        if (diffPaths.indexOf(p) === -1) {
+          diffPaths.push(p);
+        }
+      });
+      if (!diffPaths.length) {
+        diffPaths = canonicalPaths.slice();
+      }
+      var changedFileCount = diffPaths.filter(function (p) {
+        return typeof diffsObj[p] === "string" && diffsObj[p].trim().length > 0;
+      }).length;
+
+      var fullDiffWrap = document.createElement("section");
+      fullDiffWrap.className = "upgrade-full-diff-section";
+
+      var fullDiffBtn = document.createElement("button");
+      fullDiffBtn.type = "button";
+      fullDiffBtn.className = "upgrade-collapse-btn";
+      fullDiffBtn.setAttribute("aria-expanded", flow.fullDiffExpanded ? "true" : "false");
+
+      var fullChev = document.createElement("span");
+      fullChev.className = "upgrade-collapse-chev";
+      fullChev.setAttribute("aria-hidden", "true");
+      fullChev.textContent = flow.fullDiffExpanded ? "▾" : "▸";
+      fullDiffBtn.appendChild(fullChev);
+
+      var fullTitle = document.createElement("span");
+      fullTitle.className = "upgrade-collapse-title";
+      fullTitle.textContent = U("full_diff_title");
+      fullDiffBtn.appendChild(fullTitle);
+
+      var fullMeta = document.createElement("span");
+      fullMeta.className = "upgrade-collapse-meta";
+      fullMeta.textContent = U("full_diff_summary", {
+        changed: changedFileCount,
+        total: diffPaths.length
+      });
+      fullDiffBtn.appendChild(fullMeta);
+
+      var fullDiffBody = document.createElement("div");
+      fullDiffBody.className = "upgrade-full-diff-body" + (flow.fullDiffExpanded ? "" : " is-hidden-el");
+
+      diffPaths.forEach(function (filePath) {
+        var diffStr = typeof diffsObj[filePath] === "string" ? diffsObj[filePath] : "";
+        var hasChange = diffStr.trim().length > 0;
+
+        var fCard = document.createElement("div");
+        fCard.className = "upgrade-file-diff-card";
+
+        var fHead = document.createElement("div");
+        fHead.className = "upgrade-file-diff-head";
+
+        var fPath = document.createElement("span");
+        fPath.className = "upgrade-file-diff-path";
+        fPath.textContent = filePath;
+        fHead.appendChild(fPath);
+
+        var fTag = document.createElement("span");
+        fTag.className = "upgrade-file-diff-tag" + (hasChange ? " is-changed" : "");
+        fTag.textContent = hasChange ? U("file_changed") : U("file_unchanged");
+        fHead.appendChild(fTag);
+
+        fCard.appendChild(fHead);
+
+        if (hasChange) {
+          fCard.appendChild(createUnifiedDiffEl(diffStr, true));
+        } else {
+          var noChg = document.createElement("div");
+          noChg.className = "upgrade-file-diff-empty";
+          noChg.textContent = U("file_unchanged");
+          fCard.appendChild(noChg);
+        }
+
+        fullDiffBody.appendChild(fCard);
+      });
+
+      fullDiffBtn.addEventListener("click", function () {
+        flow.fullDiffExpanded = !flow.fullDiffExpanded;
+        fullDiffBody.classList.toggle("is-hidden-el", !flow.fullDiffExpanded);
+        fullChev.textContent = flow.fullDiffExpanded ? "▾" : "▸";
+        fullDiffBtn.setAttribute("aria-expanded", flow.fullDiffExpanded ? "true" : "false");
+      });
+
+      fullDiffWrap.appendChild(fullDiffBtn);
+      fullDiffWrap.appendChild(fullDiffBody);
+      upgradeModalBodyEl.appendChild(fullDiffWrap);
+    }
+
+    /* Footer controls & hints */
+    var unresolved = prev ? countUnresolvedConflicts(prev) : 0;
+    var hasErr = Boolean(flow.confirmError || flow.previewError);
+    var readyToConfirm = canOpenUpgradeConfirm();
+
+    upgradeCancelBtnEl.textContent = flow.confirmSuccess ? U("modal_done") : U("modal_close");
+    upgradeCancelBtnEl.disabled = Boolean(flow.confirming);
+
+    upgradeRetryBtnEl.textContent = U("modal_repreview_btn");
+    upgradeRetryBtnEl.classList.toggle("is-hidden-el", !hasErr || Boolean(flow.confirmSuccess));
+    upgradeRetryBtnEl.disabled = Boolean(flow.loading || flow.updatingChoice || flow.confirming);
+
+    upgradeConfirmOpenBtnEl.classList.toggle("is-hidden-el", Boolean(flow.confirmSuccess));
+    upgradeConfirmOpenBtnEl.textContent = flow.confirming ? U("modal_upgrading_btn") : U("modal_upgrade_btn");
+    upgradeConfirmOpenBtnEl.disabled = !readyToConfirm;
+
+    if (flow.confirmSuccess) {
+      upgradeFooterHintEl.textContent = U("success_detail", {
+        group: groupLabel,
+        version: flow.confirmSuccess.version || (prev && prev.version) || ""
+      });
+    } else if (flow.confirming) {
+      upgradeFooterHintEl.textContent = U("progress_pushing");
+    } else if (flow.loading) {
+      upgradeFooterHintEl.textContent = U("modal_loading");
+    } else if (flow.updatingChoice) {
+      upgradeFooterHintEl.textContent = U("modal_updating");
+    } else if (hasErr) {
+      upgradeFooterHintEl.textContent = U("footer_need_repreview");
+    } else if (prev && !prev.can_confirm) {
+      upgradeFooterHintEl.textContent = unresolved > 0
+        ? U("footer_need_choose", { n: unresolved })
+        : U("footer_no_diff");
+    } else if (readyToConfirm) {
+      upgradeFooterHintEl.textContent = U("footer_ready");
+    } else {
+      upgradeFooterHintEl.textContent = "";
+    }
+  }
+
+  function requestUpgradePreview(groupKey, choices, opts) {
+    var flow = state.upgradeFlow;
+    if (!groupKey || !flow.open) return Promise.resolve();
+    var isChoiceUpdate = Boolean(opts && opts.isChoiceUpdate);
+    var restoreScrollTop = (opts && typeof opts.restoreScrollTop === "number") ? opts.restoreScrollTop : null;
+    var focusChoiceKey = (opts && typeof opts.focusChoiceKey === "string") ? opts.focusChoiceKey : "";
+    var reqId = ++flow.request;
+
+    if (isChoiceUpdate) {
+      flow.updatingChoice = true;
+    } else {
+      flow.loading = true;
+      flow.previewError = "";
+      flow.confirmError = "";
+      flow.confirmSuccess = null;
+    }
+    renderUpgradeModal();
+
+    var choiceObj = (choices && typeof choices === "object") ? choices : {};
+    var hasChoices = Object.keys(choiceObj).length > 0;
+    return Promise.resolve(
+      window.DotBridgeData.upgradeBridgePreview(groupKey, hasChoices ? choiceObj : null)
+    ).then(function (res) {
+      if (reqId !== flow.request || !flow.open) return;
+      flow.loading = false;
+      flow.updatingChoice = false;
+      if (!res || res.ok === false) {
+        flow.previewError = (res && typeof res.error === "string" && res.error.trim())
+          ? res.error.trim()
+          : U("error_preview_fallback");
+        if (!isChoiceUpdate) {
+          flow.preview = null;
+        }
+        renderUpgradeModal();
+        return;
+      }
+      flow.preview = res;
+      flow.previewError = "";
+      flow.confirmError = "";
+
+      var syncedChoices = {};
+      if (res.choices && typeof res.choices === "object") {
+        Object.keys(res.choices).forEach(function (id) {
+          if (res.choices[id] === "group" || res.choices[id] === "template") {
+            syncedChoices[id] = res.choices[id];
+          }
+        });
+      }
+      var resConflicts = (res.merge && res.merge.groups && Array.isArray(res.merge.groups.conflict))
+        ? res.merge.groups.conflict
+        : [];
+      resConflicts.forEach(function (c) {
+        if (c && c.id && (c.choice === "group" || c.choice === "template")) {
+          syncedChoices[c.id] = c.choice;
+        }
+      });
+      flow.choices = syncedChoices;
+
+      renderUpgradeModal();
+      if (restoreScrollTop !== null && upgradeModalBodyEl) {
+        upgradeModalBodyEl.scrollTop = restoreScrollTop;
+      } else if (!isChoiceUpdate && upgradeModalBodyEl) {
+        upgradeModalBodyEl.scrollTop = 0;
+      }
+      if (focusChoiceKey && upgradeModalBodyEl) {
+        var choiceBtns = upgradeModalBodyEl.querySelectorAll("[data-upgrade-choice]");
+        for (var ci = 0; ci < choiceBtns.length; ci += 1) {
+          if (choiceBtns[ci].getAttribute("data-upgrade-choice") === focusChoiceKey) {
+            focusWithoutScroll(choiceBtns[ci]);
+            break;
+          }
+        }
+      }
+    }, function (err) {
+      if (reqId !== flow.request || !flow.open) return;
+      flow.loading = false;
+      flow.updatingChoice = false;
+      flow.previewError = (err && err.message) ? String(err.message) : U("error_preview_fallback");
+      if (!isChoiceUpdate) {
+        flow.preview = null;
+      }
+      renderUpgradeModal();
+    });
+  }
+
+  function openUpgradeModal(groupKey, instant) {
+    if (!groupKey || !upgradeModalBackdropEl || !upgradeModalEl) return;
+    closeGroupMenu();
+    closeContextMenu();
+    closeAllCards();
+
+    var flow = state.upgradeFlow;
+    flow.open = true;
+    flow.confirmOpen = false;
+    flow.group = groupKey;
+    flow.label = getGroupLabel(groupKey) || groupKey;
+    flow.loading = true;
+    flow.updatingChoice = false;
+    flow.confirming = false;
+    flow.preview = null;
+    flow.previewError = "";
+    flow.confirmError = "";
+    flow.confirmSuccess = null;
+    flow.choices = {};
+    flow.interpExpanded = false;
+    flow.fullDiffExpanded = false;
+    flow.opener = document.activeElement;
+    flow.confirmOpener = null;
+
+    if (instant) {
+      upgradeModalBackdropEl.classList.add("is-instant");
+    }
+    upgradeModalBackdropEl.classList.add("is-open");
+    upgradeModalBackdropEl.setAttribute("aria-hidden", "false");
+    renderUpgradeModal();
+
+    if (instant) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          upgradeModalBackdropEl.classList.remove("is-instant");
+        });
+      });
+    }
+    requestAnimationFrame(function () {
+      focusWithoutScroll(upgradeModalCloseBtnEl || upgradeModalEl);
+    });
+
+    requestUpgradePreview(groupKey, {}, { isChoiceUpdate: false });
+  }
+
+  function closeUpgradeModal(force) {
+    var flow = state.upgradeFlow;
+    if (!flow.open) return false;
+    if (flow.confirming && !force) return false;
+    if (flow.confirmOpen) {
+      closeUpgradeConfirmDialog(true);
+    }
+    flow.open = false;
+    flow.request += 1;
+    flow.loading = false;
+    flow.updatingChoice = false;
+    flow.confirming = false;
+
+    if (upgradeModalBackdropEl) {
+      upgradeModalBackdropEl.classList.remove("is-open");
+      upgradeModalBackdropEl.classList.remove("is-instant");
+      upgradeModalBackdropEl.setAttribute("aria-hidden", "true");
+    }
+    var opener = flow.opener;
+    flow.opener = null;
+    if (opener && typeof opener.focus === "function" && document.contains(opener)) {
+      try {
+        opener.focus();
+      } catch (_err) {
+        // Ignore focus errors on detached elements
+      }
+    }
+    return true;
+  }
+
+  function renderUpgradeConfirmDialog() {
+    var flow = state.upgradeFlow;
+    var prev = flow.preview;
+    if (!upgradeConfirmDialogEl || !prev) return;
+    var groupLabel = flow.label || getGroupLabel(flow.group) || flow.group || "";
+
+    upgradeConfirmTitleEl.textContent = U("confirm_title");
+    upgradeConfirmCloseBtnEl.setAttribute("aria-label", U("modal_close"));
+    upgradeConfirmNoBtnEl.textContent = U("confirm_cancel");
+    upgradeConfirmYesBtnEl.textContent = U("confirm_yes");
+
+    clearChildren(upgradeConfirmTargetEl);
+    var lblEl = document.createElement("div");
+    lblEl.className = "leave-group-label";
+    lblEl.textContent = groupLabel;
+    upgradeConfirmTargetEl.appendChild(lblEl);
+
+    if (flow.group && flow.group !== groupLabel) {
+      var keyEl = document.createElement("div");
+      keyEl.className = "leave-group-key";
+      keyEl.textContent = flow.group;
+      upgradeConfirmTargetEl.appendChild(keyEl);
+    }
+
+    upgradeConfirmDescEl.textContent = U("confirm_desc", {
+      group: groupLabel,
+      branch: prev.branch || "main",
+      version: prev.version || ""
+    });
+
+    var isOverwrite = Boolean((prev.merge && prev.merge.mode === "overwrite") || prev.overwrite_warning);
+    if (isOverwrite) {
+      upgradeConfirmWarnEl.textContent = (typeof prev.overwrite_warning === "string" && prev.overwrite_warning.trim())
+        ? prev.overwrite_warning.trim()
+        : U("confirm_overwrite_note");
+      upgradeConfirmWarnEl.classList.remove("is-hidden-el");
+    } else {
+      upgradeConfirmWarnEl.textContent = "";
+      upgradeConfirmWarnEl.classList.add("is-hidden-el");
+    }
+  }
+
+  function openUpgradeConfirmDialog() {
+    if (!canOpenUpgradeConfirm() || !upgradeConfirmBackdropEl || !upgradeConfirmDialogEl) return;
+    var flow = state.upgradeFlow;
+    flow.confirmOpen = true;
+    flow.confirmOpener = document.activeElement;
+    renderUpgradeConfirmDialog();
+    upgradeConfirmBackdropEl.classList.add("is-open");
+    upgradeConfirmBackdropEl.setAttribute("aria-hidden", "false");
+    requestAnimationFrame(function () {
+      focusWithoutScroll(upgradeConfirmNoBtnEl || upgradeConfirmDialogEl);
+    });
+  }
+
+  function closeUpgradeConfirmDialog(skipRestoreFocus) {
+    var flow = state.upgradeFlow;
+    if (!flow.confirmOpen) return;
+    flow.confirmOpen = false;
+    if (upgradeConfirmBackdropEl) {
+      upgradeConfirmBackdropEl.classList.remove("is-open");
+      upgradeConfirmBackdropEl.setAttribute("aria-hidden", "true");
+    }
+    var opener = flow.confirmOpener;
+    flow.confirmOpener = null;
+    if (!skipRestoreFocus && opener && typeof opener.focus === "function" && document.contains(opener)) {
+      try {
+        opener.focus();
+      } catch (_err) {
+        // Ignore focus errors
+      }
+    }
+  }
+
+  function executeUpgradeConfirm() {
+    var flow = state.upgradeFlow;
+    if (!canOpenUpgradeConfirm()) return;
+    var groupKey = flow.group;
+    var groupLabel = flow.label || getGroupLabel(groupKey) || groupKey;
+    var previewHash = flow.preview.preview_hash;
+    var targetVersion = flow.preview.version || "";
+    var choicesArg = Object.keys(flow.choices).length ? Object.assign({}, flow.choices) : null;
+
+    closeUpgradeConfirmDialog(true);
+    flow.confirming = true;
+    flow.confirmError = "";
+    flow.confirmSuccess = null;
+    renderUpgradeModal();
+    if (upgradeModalBodyEl) {
+      upgradeModalBodyEl.scrollTop = 0;
+    }
+
+    Promise.resolve(
+      window.DotBridgeData.upgradeBridgeConfirm(groupKey, previewHash, true, choicesArg)
+    ).then(function (res) {
+      flow.confirming = false;
+      if (!res || res.ok === false) {
+        flow.confirmError = (res && typeof res.error === "string" && res.error.trim())
+          ? res.error.trim()
+          : U("error_confirm_fallback");
+        if (flow.open) {
+          renderUpgradeModal();
+          if (upgradeModalBodyEl) upgradeModalBodyEl.scrollTop = 0;
+          focusWithoutScroll(upgradeRetryBtnEl || upgradeModalCloseBtnEl);
+        } else {
+          showToast(flow.confirmError, 3600);
+        }
+        return;
+      }
+
+      var finalVer = (res && res.version) || targetVersion;
+      var finalSha = (res && typeof res.sha === "string") ? res.sha : "";
+      flow.confirmSuccess = { version: finalVer, sha: finalSha };
+      if (flow.open) {
+        renderUpgradeModal();
+        if (upgradeModalBodyEl) upgradeModalBodyEl.scrollTop = 0;
+        focusWithoutScroll(upgradeCancelBtnEl || upgradeModalCloseBtnEl);
+      }
+
+      var toastText = U("success_detail", { group: groupLabel, version: finalVer });
+      if (finalSha) {
+        toastText += " (" + finalSha.slice(0, 7) + ")";
+      }
+      showToast(toastText, 3200);
+      state.collapsedUpgradeBanners.delete(groupKey);
+      fetchUpgradeStatusForGroup(groupKey, true);
+      state.lastRenderSig = "";
+      refresh();
+    }, function (err) {
+      flow.confirming = false;
+      flow.confirmError = (err && err.message) ? String(err.message) : U("error_confirm_fallback");
+      if (flow.open) {
+        renderUpgradeModal();
+        if (upgradeModalBodyEl) upgradeModalBodyEl.scrollTop = 0;
+        focusWithoutScroll(upgradeRetryBtnEl || upgradeModalCloseBtnEl);
+      } else {
+        showToast(flow.confirmError, 3600);
+      }
+    });
+  }
+
   function applyInitialOpenParam() {
     if (initialOpenHandled) return;
     initialOpenHandled = true;
@@ -4096,6 +5750,11 @@
       openLeaveGroupCard(groups[0], true);
     } else if (openParam === "notices") {
       openNoticeSheet(true);
+    } else if (openParam === "upgrade") {
+      var upgKey = (state.chatTarget && state.chatTarget.group) || (firstWritable && firstWritable.group) || (groups[0] && groups[0].group);
+      if (upgKey) {
+        openUpgradeModal(upgKey, true);
+      }
     } else if (openParam === "warning") {
       var pending = (state.data && Array.isArray(state.data.pending)) ? state.data.pending : [];
       var firstWarn = pending.find(function (p) { return p && p.kind === "warning"; });
@@ -4189,6 +5848,7 @@
         state.lastRenderSig = nextSig;
         if (groups) {
           state.activeNavKeys = computeActiveNavKeys(data, state.chatTarget);
+          renderUpgradeBanner();
           if (!state.renamingGroup) renderGroups(data.groups);
           renderPending(data.pending);
           if (focusOnly || event.kinds.indexOf("starred") !== -1) renderStarred(data.starred);
@@ -4196,6 +5856,13 @@
           renderAll();
         }
       }
+      var forceUpgradeStatus = Boolean(
+        event &&
+        event.kinds &&
+        !focusOnly &&
+        (event.kinds.indexOf("groups") !== -1 || event.kinds.indexOf("scan") !== -1 || event.kinds.indexOf("config") !== -1)
+      );
+      refreshUpgradeStatuses(data.groups, forceUpgradeStatus);
       if (state.contextMenuOpen && !state.batchBusy) {
         if (!state.selectedPendingKeys.size) {
           closeContextMenu();
@@ -4371,6 +6038,14 @@
       if (state.settings) state.settings.language = next;
       window.DotBridgeData.language = next;
       translateControls();
+      renderUpgradeBanner();
+      if (state.data && !state.renamingGroup) {
+        renderGroups(state.data.groups);
+        state.lastRenderSig = computeDrawerSignature(state.data, state.chatTarget);
+      }
+      if (state.upgradeFlow.open) renderUpgradeModal();
+      if (state.upgradeFlow.confirmOpen) renderUpgradeConfirmDialog();
+      if (state.noticeFlow.open) renderNoticeSheet();
       showToast((res && res.message) || "语言设置已更新");
     });
   });
@@ -4858,12 +6533,80 @@
     }
   });
 
+  if (upgradeModalCloseBtnEl) {
+    upgradeModalCloseBtnEl.addEventListener("click", function () {
+      closeUpgradeModal(false);
+    });
+  }
+  if (upgradeCancelBtnEl) {
+    upgradeCancelBtnEl.addEventListener("click", function () {
+      closeUpgradeModal(false);
+    });
+  }
+  if (upgradeRetryBtnEl) {
+    upgradeRetryBtnEl.addEventListener("click", function () {
+      var flow = state.upgradeFlow;
+      if (flow.loading || flow.updatingChoice || flow.confirming) return;
+      requestUpgradePreview(flow.group, flow.choices, { isChoiceUpdate: false });
+    });
+  }
+  if (upgradeConfirmOpenBtnEl) {
+    upgradeConfirmOpenBtnEl.addEventListener("click", function () {
+      openUpgradeConfirmDialog();
+    });
+  }
+  if (upgradeModalBackdropEl) {
+    upgradeModalBackdropEl.addEventListener("click", function (ev) {
+      if (ev.target === upgradeModalBackdropEl && !isUpgradeConfirmOpen()) {
+        closeUpgradeModal(false);
+      }
+    });
+  }
+  if (upgradeConfirmCloseBtnEl) {
+    upgradeConfirmCloseBtnEl.addEventListener("click", function () {
+      closeUpgradeConfirmDialog(false);
+    });
+  }
+  if (upgradeConfirmNoBtnEl) {
+    upgradeConfirmNoBtnEl.addEventListener("click", function () {
+      closeUpgradeConfirmDialog(false);
+    });
+  }
+  if (upgradeConfirmBackdropEl) {
+    upgradeConfirmBackdropEl.addEventListener("click", function (ev) {
+      if (ev.target === upgradeConfirmBackdropEl) {
+        closeUpgradeConfirmDialog(false);
+      }
+    });
+  }
+  if (upgradeConfirmYesBtnEl) {
+    upgradeConfirmYesBtnEl.addEventListener("click", function () {
+      executeUpgradeConfirm();
+    });
+  }
+
   document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Tab") {
+      if (isUpgradeConfirmOpen()) {
+        trapFocusKeydown(ev, upgradeConfirmDialogEl);
+        return;
+      }
+      if (isUpgradeModalOpen()) {
+        trapFocusKeydown(ev, upgradeModalEl);
+        return;
+      }
+    }
     if (ev.key === "Escape") {
       if (pendingDrag.active) {
         finishPendingDrag(false);
       }
-      if (groupContextMenuEl && !groupContextMenuEl.classList.contains("is-hidden-el")) {
+      if (isUpgradeConfirmOpen()) {
+        ev.preventDefault();
+        closeUpgradeConfirmDialog(false);
+      } else if (isUpgradeModalOpen()) {
+        ev.preventDefault();
+        closeUpgradeModal(false);
+      } else if (groupContextMenuEl && !groupContextMenuEl.classList.contains("is-hidden-el")) {
         closeGroupMenu();
       } else if (state.contextMenuOpen) {
         closeContextMenu();
@@ -4879,7 +6622,7 @@
       }
       return;
     }
-    if (hotkeyCardEl.classList.contains("is-open") || hasOpenSheet()) {
+    if (hotkeyCardEl.classList.contains("is-open") || hasOpenSheet() || isUpgradeModalOpen() || isUpgradeConfirmOpen()) {
       return;
     }
     var activeTag = document.activeElement && document.activeElement.tagName

@@ -839,6 +839,7 @@ class ReviewTests(unittest.TestCase):
                     "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
                     "client_create_bridge_preview", "client_create_bridge_confirm",
+                    "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
                     "client_invite_preview", "client_invite_confirm",
                     "admin_groups", "announce_preview", "announce_send",
                     "client_groups", "client_letters", "client_body", "client_status", "client_theme",

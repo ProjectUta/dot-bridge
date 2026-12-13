@@ -65,7 +65,18 @@ class FollowupTests(GroupAdminFixture):
                 args = self.config, self.store, KEY, login
                 preview = bridgeadmin.invite(*args, gh_runner=github)
                 comment = preview["github_invite_comment"]
-                self.assertIn(invites.INSTALL_URL, comment)
+                self.assertTrue(comment.startswith(f"@{login} 你已加入群聊仓库 {KEY}。请安装 Dot Bridge："))
+                zh, en = comment.split("\n\n")
+                for section in (zh, en):
+                    latest = invites.INSTALL_URL + "/releases/latest"
+                    self.assertIn(f"]({latest})", section)
+                    self.assertIn(f"[INSTALL-WITH-AI.md]({latest}/download/INSTALL-WITH-AI.md)", section)
+                    self.assertIn("Dot Bridge → 添加群组", section)
+                    self.assertIn(f"https://github.com/{KEY}", section)
+                self.assertIn("Windows 安装程序", zh)
+                self.assertIn("AI 助手", zh)
+                self.assertIn("Windows installer", en)
+                self.assertIn("AI assistant", en)
                 self.assertEqual("自动获得写权限" in comment, owner == "Organization")
                 bridgeadmin.invite(*args, preview_hash=preview["preview_hash"], gh_runner=github)
                 self.collaborators.add(login)
@@ -223,6 +234,34 @@ class FollowupTests(GroupAdminFixture):
         self.assertEqual(self.store.read()["pending_invites"][KEY]["nova"]["stage"], "accepted")
         self.assertEqual(notices.pop_notice(self.store), "Nova 已接受邀请")
         self.assertIsNone(notices.pop_notice(self.store))
+
+    def test_retry_recognizes_previous_dot_bridge_and_sage_welcomes(self):
+        self.pending("Nova")
+        self.pending("Sky", stage="accepted_write")
+        self.collaborators.update(("Nova", "Sky"))
+        with self.store.edit() as state:
+            for item in state["pending_invites"][KEY].values():
+                item["comment_sha"] = self.tip
+
+        def retry(argv):
+            if argv[1:] == ["api", "user", "--jq", ".login"]:
+                return b"team-admin"
+            if "/commits/" in argv[2] and argv[-2:] == ["--paginate", "--slurp"]:
+                rows = []
+                for login, name in (("Nova", "Dot Bridge"), ("Sky", "Sage")):
+                    body = (f"@{login} 你已加入群聊仓库 {KEY}。请安装 {name}：{invites.INSTALL_URL}\n"
+                            '装好后在侧边栏“＋ 添加群组”粘贴本仓库链接加入。')
+                    if login == "Nova":
+                        body += "加入后会自动获得写权限。"
+                    rows.append(dict(user=dict(login="team-admin"), body=body))
+                return json.dumps([rows])
+            return self.github(argv)
+
+        self.poll(100, retry)
+        self.assertFalse(self.posted)
+        pending = self.store.read()["pending_invites"][KEY]
+        self.assertEqual(pending["nova"]["stage"], "accepted")
+        self.assertNotIn("sky", pending)
 
     def test_declined_and_expired(self):
         self.pending("Sky")

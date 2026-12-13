@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 
@@ -6,6 +7,27 @@ WALL = Path(__file__).resolve().parents[1]
 
 
 class InstallDocsTests(unittest.TestCase):
+    def test_readme_translations_match_commands_structure_and_links(self):
+        names = ["README.md", "README.en.md", "README.ja.md"]
+        switcher = list(zip(("中文", "English", "日本語"), names))
+        fences = re.compile(rb"^```[^\r\n]*\r?\n.*?^```(?=\r?$)", re.M | re.S)
+
+        def contents(data):
+            prose = fences.sub(b"", data).decode("utf-8")
+            headings = re.findall(r"^(#+) ", prose, re.M)
+            commands = re.findall(r"^\| (`[^|]+) \|", prose, re.M)
+            links = re.findall(r"\]\(([^)]+)\)", prose)
+            return fences.findall(data), headings, commands, links
+
+        original = contents((WALL / names[0]).read_bytes())
+        self.assertTrue(original[0])
+        for name in names:
+            with self.subTest(name=name):
+                data = (WALL / name).read_bytes()
+                line = data.splitlines()[0].decode("utf-8")
+                self.assertEqual(re.findall(r"\[([^]]+)\]\(([^)]+)\)", line), switcher)
+                self.assertEqual(contents(data), original)
+
     def test_move_requires_relinking_and_key_reentry(self):
         text = (WALL / "README.md").read_text("utf-8")
         for token in ("不要移动旧目录或复制 config.json", "绝对路径", "重新输入密钥", "关联工作目录", "删除旧安装"):

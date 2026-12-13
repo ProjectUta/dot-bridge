@@ -164,6 +164,64 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 命令行使用 `main.py create-bridge <链接或群组键> [--platform 平台] [--agents-line] [--branch 分支] [--workdir 路径]`，默认使用本机操作系统名和 main 分支。追加 `--confirm <预览哈希>` 才推送，确认时可沿用预览选项或选择关联目录。
 
+### `client_upgrade_bridge_status(key)`
+
+按群键查询横幅。版本只取本机已审基准，推送权限向 GitHub 查询。尚无基准或查询失败返回 `{ok:false,error}`。以下示例使用虚构的 2.0。
+
+```json
+{"args":["example-org/team-chat"],"result":{"ok":true,"key":"example-org/team-chat","classification":"older-major","major":1,"minor":1,"customized":false,"supported":true,"target_version":"2.0","available":true,"has_push":true,"readonly":false,"can_upgrade":true,"reason":""}}
+```
+
+`classification` 为 `up-to-date`（已是最新版）、`clean-known`（同大版较旧，后台自动升级）、`customized`（本群改过）、`older-major`、`newer-major` 或 `invalid`。旧大版也可能有 `customized:true`。未知小版本的 `minor` 为 null。缺 VERSION 按 1，格式无效时 `major` 为 null。
+
+仅 `available` 显示手动升级提示，仅 `can_upgrade` 显示操作按钮。无写权限或只读时显示 `reason`，不支持的协议只提示更新 Dot Bridge。横幅可收起到下次启动。自动推送和接收已知小版本在 `client_notices()` 中各用一条 `kind="update"` 通知。
+
+### `client_upgrade_bridge_preview(key, choices=null)`
+
+按群复核权限和远端协议文件。`approved` 是已审基准，`base` 是这次预览的远端提交。`merge.mode` 为 `standard`（标准模板）、`three-way`（保留本群改动）或 `overwrite`（从已审基准沿第一父提交找不到匹配模板）。最后一种必须突出显示 `overwrite_warning`。
+
+先显示 `merge.summary` 和 `counts`，再按 `groups.keep`（本群自己改过、会保留的）、`add`（新版本带来的、会加入的）、`conflict`（两边都改了同一处、需要你选的）逐条展示。每条先显示 `label` 和 `explanation`，其下并排或上下显示 `original`、`group`、`template`。`line` 从原模板第 1 行起算。`group_diff` 和 `template_diff` 用 +/- 标明相对原文的增删。`interpretation` 为整体解读。所有内容按纯文本展示，模型意见仅供参考，以原文为准。预分析只处理本群的比较内容。`explain_status` 可以是 done、pending、none（未开启）或 error（解读失败），缺少意见时仍可查看原文。
+
+`choices` 是冲突编号到 `"group"`（保留本群的）或 `"template"`（用新模板的）的映射。可传部分选择再次预览。`merged_files` 为合并后全文，`diffs` 为相对本群现状的三份统一格式 diff，空串表示无变化。未选的冲突暂时显示本群原文，不能直接确认。选完后建议带完整选择重新预览，使用最新的 `preview_hash`。全部选完且确有变动才有 `can_confirm:true`。
+
+```json
+{
+  "args":["example-org/team-chat",null],
+  "result":{
+    "ok":true,"key":"example-org/team-chat","branch":"main","me":"alice",
+    "base":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","approved":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "version":"2.0","notes":"补充交接步骤。","customized":true,"overwrite_warning":"",
+    "can_confirm":false,"choices":{},
+    "merge":{
+      "mode":"three-way","original_sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","original_version":"1.1",
+      "summary":"保留 0 处本群改动，加入 1 处新内容，有 1 处需要你选。",
+      "counts":{"keep":0,"add":1,"conflict":1},
+      "groups":{
+        "keep":[],
+        "add":[{"id":"add-1","path":".bridge/VERSION","line":1,"original":"1\n","group":"1\n","template":"2\n","choice":null,"group_diff":"","template_diff":"--- 原文\n+++ 新模板\n@@ -1 +1 @@\n-1\n+2\n","label":"模型意见","explanation":"升级后需要支持第二版的客户端。","explain_status":"done"}],
+        "conflict":[{"id":"conflict-1","path":".bridge/PROTOCOL.md","line":1,"original":"交接\n","group":"写明负责人\n","template":"列出下一步\n","choice":null,"group_diff":"--- 原文\n+++ 本群\n@@ -1 +1 @@\n-交接\n+写明负责人\n","template_diff":"--- 原文\n+++ 新模板\n@@ -1 +1 @@\n-交接\n+列出下一步\n","label":"模型意见","explanation":"本群交接要写明谁接手，新版要求说明接下来做什么。","explain_status":"done"}]
+      }
+    },
+    "merged_files":{".bridge/PROTOCOL.md":"写明负责人\n",".bridge/TEMPLATE.md":"示例\n",".bridge/VERSION":"2\n"},
+    "diffs":{".bridge/PROTOCOL.md":"",".bridge/TEMPLATE.md":"",".bridge/VERSION":"--- a/.bridge/VERSION\n+++ b/.bridge/VERSION\n@@ -1 +1 @@\n-1\n+2\n"},
+    "interpretation":{"label":"模型意见","explain_status":"done","summary":"交接规则有改动。","detail":"请核对交接步骤。"},
+    "preview_hash":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  }
+}
+```
+
+### `client_upgrade_bridge_confirm(key, preview_hash, confirm=true, choices=null)`
+
+写锁。展示预览并询问“现在升级吗？”后，仅在用户明确同意时调用。可补齐预览中未选的冲突，已在预览中指定的答案不可变更。漏选、额外编号、无效选择或无实际变动均不提交。复核哈希、权限、已审基准和远端最新提交，只推送一次。若返回 `{ok:false,error}`，显示原因并重新预览。
+
+```json
+{"args":["example-org/team-chat","cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",true,{"conflict-1":"group"}],"result":{"ok":true,"key":"example-org/team-chat","version":"2.0","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+```
+
+命令行使用 `main.py upgrade-bridge <群键> [--choose conflict-1=group] [--choose conflict-2=template] [--confirm <预览哈希>]`。每个冲突指定一次，省略 `--confirm` 只预览。自动升级仅由扫描触发，保留本群独有内容的群继续按改过的群处理。
+
+预览模式用 `DotBridgeData.upgradeBridgeStatus/upgradeBridgePreview/upgradeBridgeConfirm`。月沼观测站有自动更新通知和大版本升级，水鸟绘本组无写权限。栈道地图组通过 `&upgrade_merge=clean`、`&upgrade_merge=conflict`、`&upgrade_merge=missing`（默认）分别演示自动合并、逐项选择和找不到原模板。加 `&upgrade_error=1` 可模拟确认失败。
+
 ### `client_invite_preview(key, login)`
 
 管理员预览协作者邀请。`owner_type` 来自仓库 `owner.type`，与权限说明一起计入哈希。组织仓库先给只读权限。个人仓库在 GitHub 上只能给写权限，对方接受后直接能写。`github_invite_note` 说明授权方式，`github_invite_comment` 为接受邀请后的提醒预览，安装链接指向 [ProjectUta/dot-bridge](https://github.com/ProjectUta/dot-bridge)。`files` 为空。账号无效、缺少管理员权限、对方已在群中或已是协作者时返回错误。
@@ -975,6 +1033,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 ```
 
 ### `get_change(group, sha, path)`
+
+收到合并过的协议时仍保留告警。能从本机已审历史和模板逐字节还原该提交时，告警行和协议文件详情附带与升级预览同结构的 `merge`。冲突的 `choice` 表示发布者已经采用的版本，接收方只审核原文，不再选择。无法还原时仍按原有流程审核文件 diff。
 
 不占用 UI 写锁。`sha` 必须是当前告警完整提交，`path` 必须逐字匹配告警文件。可用 diff 是含 `kind` 和 `text` 的行数组。失败时另含 `diff_note`。
 

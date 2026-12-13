@@ -4,7 +4,8 @@ import re
 
 
 def analysis_allowed(repo, record):
-    return not repo.get("readonly") and (repo.get("scope") != "bridge" or bool(record.get("approved_sha")))
+    return (not repo.get("readonly") and not record.get("protocol_readonly")
+            and (repo.get("scope") != "bridge" or bool(record.get("approved_sha"))))
 
 
 def delivery_guard(repo, store):
@@ -24,13 +25,14 @@ def guarded_delivery(method):
 
 
 def require_writable(repo, store, *, record=None):
+    if record is None and store is not None:
+        record = store.read()["repos"].get(group_key(repo), {})
+    if record and record.get("protocol_readonly"):
+        raise ValueError("该群协议版本不受支持，只读，请更新 Dot Bridge")
     if repo.get("readonly") or record and record.get("scan_inputs", {}).get("readonly"):
         raise ValueError("该群为只读，无法发信")
     if repo.get("scope") == "bridge":
-        if record is None:
-            record = store.read()["repos"].get(group_key(repo), {}) if store is not None else {}
-        if record.get("scan_inputs", {}).get("readonly"):
-            raise ValueError("该群为只读，无法发信")
+        record = record or {}
         inputs = record.get("scan_inputs", {})
         if any(inputs.get(field, repo[field]) != repo[field] for field in ("me", "path", "branch")):
             raise ValueError("群组配置已变化，请重新打开群组")

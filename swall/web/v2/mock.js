@@ -280,6 +280,11 @@
     var day = 86400;
     var recent = [
       {
+        id: "notice-bridge-minor", key: "moonfen/field-notes", label: "月沼观测站",
+        kind: "update", title: "更新", text: "已把 月沼观测站 的协议自动更新到 1.1",
+        at: now - 5 * 60, read: false
+      },
+      {
         id: "notice-1",
         key: "",
         label: "",
@@ -431,6 +436,7 @@
       me: "mistfin",
       remarks: readStorage(REMARKS_KEY, {}),
       bridgePreviews: {},
+      upgradePreviews: {},
       invitePreviews: {},
       leavePreviews: {},
       announcePreviews: {},
@@ -2568,6 +2574,117 @@
         status: "已建桥",
         sha: "53fd53bd14c31afdd7aa5f605bdc9f22c7ea669e"
       });
+    },
+
+    upgradeBridgeStatus: function (key) {
+      if (isPywebviewPresent()) return callApi("client_upgrade_bridge_status", [key]);
+      var group = findMockGroup(key);
+      if (!group) return Promise.resolve({ ok: false, error: "群组未添加" });
+      var current = Boolean(group.upgraded);
+      var customized = (!current || group.keptCustom) && key === "moonfen/trail-map";
+      var older = !current && (!customized || ["clean", "conflict"].includes(getQueryParam("upgrade_merge")));
+      return Promise.resolve({
+        ok: true, key: key, target_version: "2.0", major: older ? 1 : 2,
+        minor: customized ? null : (current ? 0 : 1), supported: true,
+        classification: older ? "older-major" : (customized ? "customized" : "up-to-date"),
+        customized: customized, available: !current, can_upgrade: !current && !group.readonly,
+        has_push: !group.readonly, readonly: Boolean(group.readonly),
+        reason: group.readonly ? "需要有写权限的成员升级" : ""
+      });
+    },
+
+    upgradeBridgePreview: async function (key, choices) {
+      if (isPywebviewPresent()) return callApi("client_upgrade_bridge_preview", [key, choices || null]);
+      var status = await DotBridgeData.upgradeBridgeStatus(key);
+      if (!status.can_upgrade) return { ok: false, error: status.error || status.reason || "没有可用的协议升级" };
+      var preset = getQueryParam("upgrade_merge") || "missing";
+      var merging = status.customized && (preset === "clean" || preset === "conflict");
+      var overwrite = status.customized && !merging;
+      var groups = { keep: [], add: [], conflict: [] };
+      var diffs = {}, files = {};
+      choices = choices || {};
+      function compare(before, after) {
+        return before === after ? "" : "@@ -1 +1 @@\n-" + before + "+" + after;
+      }
+      function item(kind, name, original, ours, theirs, explanation) {
+        var path = ".bridge/" + name;
+        var id = kind + "-" + (groups[kind].length + 1);
+        var choice = kind === "conflict" ? choices[id] || null : null;
+        groups[kind].push({
+          id: id, path: path, line: 1, original: original, group: ours, template: theirs, choice: choice,
+          group_diff: compare(original, ours), template_diff: compare(original, theirs),
+          label: "模型意见", explain_status: "done", explanation: explanation
+        });
+        files[path] = kind === "add" || choice === "template" ? theirs : ours;
+        diffs[path] = compare(ours, files[path]);
+      }
+      if (merging) {
+        item("keep", "PROTOCOL.md", "交接时记录日期\n", "交接时记录日期和时区\n", "交接时记录日期\n",
+          "交接时仍按本群约定写明时区。");
+        if (preset === "conflict") {
+          item("conflict", "TEMPLATE.md", "记录进度\n", "写明下一班负责人\n", "写明下一步任务\n",
+            "本群要求写明由谁接手，新模板要求写明接下来做什么。");
+        } else {
+          item("add", "TEMPLATE.md", "记录进度\n", "记录进度\n", "写明下一步任务\n", "交接信要写明下一步任务。");
+        }
+      } else {
+        var before = overwrite ? "本群约定\n" : "旧版交接规则\n";
+        item("add", "PROTOCOL.md", before, before, "新版交接规则\n", "交接时改用新版规则。");
+        item("add", "TEMPLATE.md", "记录进度\n", "记录进度\n", "写明下一步任务\n", "交接信要写明下一步任务。");
+      }
+      if (status.major === 1) {
+        item("add", "VERSION", "1\n", "1\n", "2\n", "升级到第二版后，需要支持新版协议的客户端。");
+      } else {
+        files[".bridge/VERSION"] = "2\n";
+        diffs[".bridge/VERSION"] = "";
+      }
+      if (Object.keys(choices).some(function (id) {
+        return !groups.conflict.some(function (c) { return c.id === id; }) ||
+          !["group", "template"].includes(choices[id]);
+      })) return { ok: false, error: "冲突选择无效" };
+      var counts = { keep: groups.keep.length, add: groups.add.length, conflict: groups.conflict.length };
+      var result = {
+        ok: true, key: key, branch: "main", me: mockState.me, version: status.target_version,
+        base: "a".repeat(40), approved: "a".repeat(40), notes: "补充交接步骤，统一信件格式。",
+        customized: status.customized, choices: choices, merged_files: files, diffs: diffs,
+        overwrite_warning: overwrite ? "未找到原模板，将整份覆盖本群对 PROTOCOL.md 或 TEMPLATE.md 的改动" : "",
+        can_confirm: groups.conflict.every(function (c) { return c.choice; }) && Object.values(diffs).some(Boolean),
+        merge: {
+          mode: merging ? "three-way" : (overwrite ? "overwrite" : "standard"),
+          original_sha: overwrite ? null : (merging ? "c" : "a").repeat(40),
+          original_version: overwrite ? null : "1.1", groups: groups, counts: counts,
+          summary: "保留 " + counts.keep + " 处本群改动，加入 " + counts.add + " 处新内容，有 " + counts.conflict + " 处需要你选。"
+        },
+        interpretation: { label: "模型意见", explain_status: "done", summary: "交接规则有改动。",
+          detail: status.customized ? "请先核对本群保留的约定。" : "升级后请按新格式发信。" }
+      };
+      result.preview_hash = mockHexHash(JSON.stringify(result));
+      mockState.upgradePreviews[key] = clone(result);
+      return result;
+    },
+
+    upgradeBridgeConfirm: function (key, previewHash, confirm, choices) {
+      var flag = confirm === undefined ? true : confirm;
+      if (isPywebviewPresent()) return callApi("client_upgrade_bridge_confirm", [key, previewHash, flag, choices || null]);
+      var group = findMockGroup(key);
+      var p = mockState.upgradePreviews[key];
+      if (!group || group.readonly || flag !== true || !p || p.preview_hash !== previewHash) {
+        return Promise.resolve({ ok: false, error: "请重新预览并确认" });
+      }
+      var answers = Object.assign({}, p.choices, choices);
+      if (Object.keys(answers).length !== p.merge.counts.conflict || p.merge.groups.conflict.some(function (item) {
+        return !["group", "template"].includes(answers[item.id]) || (item.choice && item.choice !== answers[item.id]);
+      })) return Promise.resolve({ ok: false, error: "请逐处选择" });
+      if (!p.merge.counts.add && !Object.values(answers).includes("template")) {
+        return Promise.resolve({ ok: false, error: "合并结果与本群协议相同，无需提交" });
+      }
+      delete mockState.upgradePreviews[key];
+      if (getQueryParam("upgrade_error") === "1") {
+        return Promise.resolve({ ok: false, error: "预览后远端已变化，请重新预览" });
+      }
+      group.upgraded = true;
+      group.keptCustom = p.merge.mode === "three-way";
+      return Promise.resolve({ ok: true, key: key, version: "2.0", sha: "b".repeat(40) });
     },
 
     invitePreview: function (key, login) {

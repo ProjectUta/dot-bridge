@@ -1,3 +1,5 @@
+[中文](README.md) · [English](README.en.md) · [日本語](README.ja.md)
+
 # Dot Bridge
 
 Dot Bridge 让团队在 GitHub 仓库里用 Markdown 信件协作。每个群把协议、成员名单和信件放在自己的 `.bridge/` 目录中。桌面客户端集中显示各群的新信和改动，提供 AI 风险提示，让你核对原文后回复、标记已读或交给助手处理。

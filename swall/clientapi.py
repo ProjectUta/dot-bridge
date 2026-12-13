@@ -26,6 +26,7 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard",
                   "client_open_review", "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
                   "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                   "client_create_bridge_preview", "client_create_bridge_confirm",
+                  "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
                   "client_invite_preview", "client_invite_confirm", "client_retry_outbox", "client_discard_outbox",
                   "client_outbox_draft", "admin_groups", "announce_preview", "announce_send")
 _THEMES = ("system", "light", "dark")
@@ -214,6 +215,8 @@ class ClientApi(SetupApi):
             groups.append(summary)
             remarks = self._remarks(settings, group)
             record = changes.scoped_record(state["repos"].get(group, {}), repo)
+            if record.get("protocol_readonly") and not repo.get("readonly"):
+                summary.update(readonly=True, readonly_reason="该群协议版本不受支持，请更新 Dot Bridge")
             try:
                 topics = {i["filename"] for i in items if i["repo"] == group}
                 topics.update(favorites.get(group, ()))
@@ -438,6 +441,20 @@ class ClientApi(SetupApi):
         result = create_bridge(self._group_config_path(), self._store, link, preview_hash=preview_hash, workdir=workdir)
         self._reload_groups()
         return result
+
+    def client_upgrade_bridge_status(self, key):
+        from .bridgeupgrade import status
+        return status(self._group_config_path(), self._store, key)
+
+    def client_upgrade_bridge_preview(self, key, choices=None):
+        from .bridgeupgrade import upgrade
+        return upgrade(self._group_config_path(), self._store, key, choices=choices)
+
+    def client_upgrade_bridge_confirm(self, key, preview_hash, confirm=True, choices=None):
+        from .bridgeupgrade import upgrade
+        if confirm is not True or not isinstance(preview_hash, str):
+            raise ValueError("请先确认协议升级预览")
+        return upgrade(self._group_config_path(), self._store, key, preview_hash=preview_hash, choices=choices)
 
     def client_invite_preview(self, key, login):
         from .bridgeadmin import invite

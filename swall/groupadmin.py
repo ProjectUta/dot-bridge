@@ -9,7 +9,7 @@ import tempfile
 
 import install_snapshot as installer
 
-from . import backends, changes, history
+from . import backends, bridgetemplate, changes, history
 from .executable import ROOT
 from .gitio import Git
 from .groups import delivery_guard, group_key, normalize
@@ -17,7 +17,12 @@ from .parser import MEMBER_NAME, parse_absent
 from .send import gh_command
 from .state import FileLock, _mutex, read_json, safe_child as _safe_child, write_json
 
-SUPPORTED_VERSIONS = frozenset({1})
+
+def readable_versions(major):
+    return frozenset(range(max(1, major - 1), major + 1))
+
+
+SUPPORTED_VERSIONS = readable_versions(bridgetemplate.PUBLISHED[-1]["major"])
 
 
 def parse_link(link):
@@ -125,14 +130,18 @@ def _clone(stage, key, branch):
     return repo
 
 
-def supported_version(git, entries):
+def protocol_major(git, entries):
     if "VERSION" not in entries:
-        return True
+        return 1
     mode, size, oid = entries["VERSION"]
     if mode not in (b"100644", b"100755") or size > 32:
-        return False
+        return None
     value = git.blobs([oid], max_letter_bytes=32)[oid].strip()
-    return value.isdigit() and int(value) in SUPPORTED_VERSIONS
+    return int(value) if value.isdigit() else None
+
+
+def supported_version(git, entries):
+    return protocol_major(git, entries) in SUPPORTED_VERSIONS
 
 
 def update_copy(store, key, inputs, sha):
@@ -404,7 +413,7 @@ def _remove_plan(store, config, entry, *, include_clone=True):
     for alias in aliases:
         files.update((changes._directory(store, alias), history._cache_path(store.data, alias)))
     from .bridgeadmin import _receipt
-    for operation in ("invite", "join-roster", "announce", "leave", "create"):
+    for operation in ("invite", "join-roster", "announce", "leave", "create", "upgrade"):
         files.add(_receipt(store, operation, key))
     path = _configured(entry["path"])
     managed = clone_path(store, key)

@@ -13,7 +13,8 @@ from inspect import Parameter, signature
 from pathlib import Path
 
 from . import backends, changes, desktop, i18n, statuscheck
-from .groups import analysis_allowed, group_key
+from .bridgetemplate import MINOR_PATHS, UPGRADE_PATHS
+from .groups import analysis_allowed, group_key, group_label
 from .migration import migrate
 from .analyze import SCHEMA_VERSION, analysis_cache_matches, analyze_letter, gather_context, prior_risk, reviewed_letters
 from .gitio import Git, GitError, checked_sha
@@ -89,7 +90,7 @@ def _resolve_authors(config, repo, store, record, gh_runner, refresh):
 
 
 def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pending=True, refresh=None,
-                   pending_authors=None):
+                   pending_authors=None, accepted=None):
     @cache
     def status_files(sha):
         try:
@@ -130,12 +131,28 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
             flagged = []
             touches_in_range = list(git.changes_since(old, pinned, bridge_only=True) if bridge
                                     else git.changes_since(old, pinned))
+            # 桥范围的路径过滤不能证明整个区间纯净。免审必须从已审提交重新检查全仓历史。
+            if (touches_in_range and previous.get("pending_warnings") == [] and not previous.get("scan_incomplete")
+                    and (previous.get("approved_sha") if bridge else checked_sha(previous)) == old
+                    and all(t[1] in MINOR_PATHS for t in touches_in_range)
+                    and not previous.get("own_upgrade")):
+                from .bridgeupgrade import received
+                try:
+                    target = received(git, old, pinned)
+                except (GitError, OSError, ValueError):
+                    target = None
+                if target:
+                    if accepted is not None:
+                        accepted.append(target)
+                    return [], {}, {}
             # 分叉时两端快照的差异（sha 为 None）与逐提交历史分别配对。
             removals = defaultdict(list)
             for sha, path, modes, _, old_oid, _ in touches_in_range:
                 if modes == (b"100644", b"000000") and path.startswith(INBOX + "/"):
                     removals[sha is None, path].append((sha, old_oid))
             for sha, path, modes, carried, _, new_oid in touches_in_range:
+                if sha and sha == previous.get("own_upgrade") and path in UPGRADE_PATHS:
+                    continue
                 if bridge and not path.startswith(".bridge/"):
                     continue
                 directory, _, name = path.rpartition("/")
@@ -251,6 +268,8 @@ def ack(store, group, sha, paths=None):
                       first_run=False, warning_changes={}, ack_seq=record.get("ack_seq", 0) + 1)
         record.pop("author_pending", None)
         record.pop("author_base", None)
+        record.pop("merge_id", None)
+        record.pop("merge_pending", None)
         # Restart reminder timing, but keep the identities already presented.
         # Old mail must not steal focus from a warning on the next scan.
         previous = state.pop("last_ui_launch", None)
@@ -464,6 +483,8 @@ def _end_record(lock, failures):
 
 def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.explain_change,
          status_analyzer=statuscheck.check_status, launch=launch_ui, sleep=time.sleep, gh_runner=None, config_path=None):
+    from . import bridgeupgrade, groupadmin, notices
+    group_config = config_path or store.data.parent / "config.json"
     no_ai = backends.selection(config, store.data)[0] == "none"
     budget = config["max_analyses_per_scan"]
     change_budget = config.get("max_change_analyses_per_scan", changes.DEFAULT_BUDGET)
@@ -528,6 +549,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     inputs["github"] = repo.get("github", "")
                     inputs["scope"] = repo.get("scope", "repo")
                     inputs["membership_version"] = 1
+                    inputs["protocol_major"] = max(groupadmin.SUPPORTED_VERSIONS)
                     inputs["readonly"] = bool(repo.get("readonly"))
                     inputs["analysis_language"] = lang
                     if no_ai:
@@ -571,20 +593,33 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if owed:
                             retry_mentions(config, repo, store, git, record["last_sha"], gh_runner,
                                            _budgeted("mention", owed), refresh=lock.refresh)
+                        bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner)
                         continue
                     fetch_with_retry(git, repo["branch"], sleep)
                     pin = git.pin(repo["branch"])
+                    supported = groupadmin.supported_version(git, git.objects(pin, ".bridge"))
+                    accepted = []
                     pending_authors = dict(record.get("author_pending", {}))
                     base = record.get("author_base") if pending_authors else record.get("last_sha")
                     warnings, authors, commits = warnings_since(
-                        git, record, pin, config, repo, gh_runner, refresh=lock.refresh, pending_authors=pending_authors)
+                        git, record, pin, config, repo, gh_runner, refresh=lock.refresh, pending_authors=pending_authors,
+                        accepted=accepted)
                     details = changes.prepare(git, store, group, record, pin, warnings, lock.refresh, lang,
                                               bridge_only=repo.get("scope") == "bridge")
+                    # 整仓模式没有 approved_sha。保留最后一次完整且无待审告警的协议基准。
+                    if inputs["scope"] == "repo":
+                        details["protocol_base"] = bridgeupgrade.repo_baseline(record)
+                    if accepted:
+                        details["pending_upgrade_notice"] = accepted[0]
+                    elif record.get("last_sha") == pin and record.get("pending_upgrade_notice"):
+                        details["pending_upgrade_notice"] = record["pending_upgrade_notice"]
+                    own = record.get("own_upgrade")
+                    observed_own = own and git.is_ancestor(own, pin)
                     prior_status = record.get("checked_status", {})
                     if record.get("scan_inputs", {}).get("max_letter_bytes") != inputs["max_letter_bytes"]:
                         prior_status = {}
                     record = dict(label=repo.get("label") or repo.get("name") or group, last_sha=pin, checked_sha=checked_sha(record), approved_sha=record.get("approved_sha"),
-                                  author_pending=pending_authors, author_base=base,
+                                  author_pending=pending_authors, author_base=base, protocol_readonly=not supported,
                                   pending_warnings=warnings, warning_authors=authors,
                                   warning_commits=commits, ack_seq=start_ack_seq,
                                   checked_status=prior_status, status_warnings=record.get("status_warnings", {}),
@@ -592,6 +627,11 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     lock.refresh()
                     with store.edit() as live:
                         live_record = live["repos"].get(group, {})
+                        if live_record.get("last_sha") != state["repos"].get(group, {}).get("last_sha"):
+                            # 本机在扫描期间发布了升级，不能用更早的快照覆盖。
+                            continue
+                        if live_record.get("own_upgrade") and (live_record["own_upgrade"] != own or not observed_own):
+                            record["own_upgrade"] = live_record["own_upgrade"]
                         live_ack_seq = live_record.get("ack_seq", 0)
                         if live_ack_seq != start_ack_seq:
                             record["ack_seq"] = live_ack_seq
@@ -751,6 +791,10 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                 from .groupadmin import update_copy
                                 update_copy(store, group, inputs, pin)
                                 live_repo["approved_sha"] = pin
+                        target = live_repo.pop("pending_upgrade_notice", None)
+                        if target and not live_repo["pending_warnings"]:
+                            notices.add(store, live, repo, "update",
+                                        f"{group_label(repo)} 协议已更新到 {target}（与本机 Dot Bridge 自带模板一致）")
                     record["checked_sha"] = pin
                     record["checked_status"] = checked_status
                     _resolve_authors(config, repo, store, record, gh_runner, lock.refresh)
@@ -761,6 +805,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     owed = _budgeted("mention", owed_mentions(store.read(), store, repo))
                     retry_mentions(config, repo, store, git, pin, gh_runner, owed, refresh=lock.refresh)
                     store.log("扫描完成", group)
+                    bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner)
                 except LockBusy:
                     raise
                 except Exception as error:
@@ -1102,6 +1147,7 @@ def _analyze_changes(store, group, record, config, budget, analyzer, refresh):
     try:
         waiting = sum(1 for entry in record.get("warning_changes", {}).values()
                       if entry.get("explain_status") == "pending")
+        waiting += int(bool(record.get("merge_pending")))
         needed = min(budget, waiting)
         fit = _hook("slots", "changes", needed, config.get("analysis_timeout_sec"), default=needed)
         cap = budget if fit >= needed else max(0, fit)

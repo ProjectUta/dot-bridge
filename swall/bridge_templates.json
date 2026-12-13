@@ -1,0 +1,11 @@
+[
+  {
+    "major": 1,
+    "minor": 0,
+    "sha256": {
+      "PROTOCOL.md": "efbbf31b37cc7816380540705c1ebfa634eff7e1640f4e06037d8ad5f3f6f20e",
+      "TEMPLATE.md": "e7f93b183ded03c900689eb48d02eb9788e3fbf4d6d1c70fdbfd895dbb15e9fd"
+    },
+    "notes": "首次发布标准桥模板，规定群聊协作流程和信件格式。"
+  }
+]

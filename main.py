@@ -119,6 +119,11 @@ def cli():
     invite.add_argument("key", metavar="群组键")
     invite.add_argument("login", metavar="GitHub用户名")
     invite.add_argument("--confirm", metavar="预览哈希")
+    upgrade = sub.add_parser("upgrade-bridge", help="预览或确认群聊协议升级")
+    upgrade.add_argument("key", metavar="群组键")
+    upgrade.add_argument("--confirm", metavar="预览哈希")
+    upgrade.add_argument("--choose", action="append", default=[], metavar="冲突编号=group|template",
+                         help="每处冲突指定一次，group 保留本群，template 用新模板")
     link = sub.add_parser("link-workdir", help="关联本地工作目录")
     link.add_argument("key", metavar="群组键")
     link.add_argument("workdir", metavar="工作目录")
@@ -560,13 +565,41 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 return 1
             _say(backends.label(args.id, lang))
             return 0
-        if args.command in ("create-bridge", "invite", "announce", "leave-group"):
+        if args.command in ("create-bridge", "invite", "announce", "leave-group", "upgrade-bridge"):
             from swall import bridgeadmin
             path = config_path or store.data.parent / "config.json"
             if args.command == "create-bridge":
                 result = bridgeadmin.create_bridge(path, store, args.link, platform=args.platform,
                                                    agents_line=args.agents_line, workdir=args.workdir,
                                                    branch=args.branch, preview_hash=args.confirm, gh_runner=gh_runner)
+            elif args.command == "upgrade-bridge":
+                from swall.bridgeupgrade import upgrade
+                choices = {}
+                for value in args.choose:
+                    name, _, side = value.partition("=")
+                    if not name or name in choices or side not in ("group", "template"):
+                        raise ValueError("请为每个冲突编号指定一次 group 或 template")
+                    choices[name] = side
+                result = upgrade(path, store, args.key, preview_hash=args.confirm, choices=choices, gh_runner=gh_runner)
+                if args.confirm is None:
+                    print(result["version"], result["notes"], result["overwrite_warning"])
+                    report = result["merge"]
+                    print(report["summary"])
+                    for kind, title in (("keep", "本群自己改过、会保留的"), ("add", "新版本带来的、会加入的"),
+                                        ("conflict", "两边都改了同一处、需要你选的")):
+                        print(title)
+                        for item in report["groups"][kind]:
+                            print(item["id"], item["path"], item["line"], item["label"],
+                                  item["explanation"] or "暂无解读", item["choice"] or "")
+                            print(item["group_diff"], item["template_diff"], sep="")
+                    if not result["can_confirm"]:
+                        print("请用 --choose 冲突编号=group 或 --choose 冲突编号=template 逐处选择。"
+                              if any(not i["choice"] for i in report["groups"]["conflict"])
+                              else "合并后没有变动，无需提交。")
+                    for name, diff in result["diffs"].items():
+                        print(name, diff or "无变化", sep="\n")
+                    opinion = result["interpretation"]
+                    print(opinion["label"], opinion["summary"], opinion["detail"] or "暂无解读")
             elif args.command == "invite":
                 result = bridgeadmin.invite(path, store, args.key, args.login,
                                             preview_hash=args.confirm, gh_runner=gh_runner)

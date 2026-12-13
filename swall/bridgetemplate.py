@@ -1,11 +1,36 @@
 """从本机安装的协议文件渲染完整的标准桥。"""
+import hashlib
+import json
+
 from .executable import ROOT
 from .parser import MEMBER_NAME
 
 TEMPLATE = ROOT / "bridge-template"
+PUBLISHED = json.loads((ROOT / "swall/bridge_templates.json").read_text("utf-8"))
+MINOR_FILES = ("PROTOCOL.md", "TEMPLATE.md")
+UPGRADE_FILES = (*MINOR_FILES, "VERSION")
+MINOR_PATHS = frozenset(".bridge/" + name for name in MINOR_FILES)
+UPGRADE_PATHS = MINOR_PATHS | {".bridge/VERSION"}
 DOCUMENTS = ("PROTOCOL.md", "TEMPLATE.md", "contracts.md", "README.md", "VERSION")
 EMPTY_FILES = (".bridge/archive/.gitkeep", ".bridge/inbox/.gitkeep", ".bridge/status/.gitkeep")
 BRIDGE_FILES = frozenset(".bridge/" + name for name in DOCUMENTS).union(EMPTY_FILES)
+
+
+def identify(major, files):
+    if not all(name in files for name in MINOR_FILES):
+        return None
+    hashes = {name: hashlib.sha256(files[name]).hexdigest() for name in MINOR_FILES}
+    return next((row for row in reversed(PUBLISHED)
+                 if row["major"] == major and row["sha256"] == hashes), None)
+
+
+def upgrade_template():
+    files = {name: (TEMPLATE / name).read_bytes() for name in UPGRADE_FILES}
+    latest = PUBLISHED[-1]
+    if (files["VERSION"].strip() != str(latest["major"]).encode()
+            or identify(latest["major"], files) != latest):
+        raise ValueError("本机桥模板与发布清单不一致")
+    return files
 
 
 def _render(name, me, **fields):

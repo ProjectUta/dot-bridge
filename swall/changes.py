@@ -4,7 +4,8 @@ import json
 import re
 import shutil
 
-from . import i18n
+from . import bridgemerge, i18n
+from .bridgetemplate import UPGRADE_PATHS
 from .analyze import DIFF_BYTES, data_block, run_analysis
 from .gitio import GitError, checked_sha
 from .state import read_json, write_json
@@ -115,6 +116,8 @@ def collect_diff(git, base, pin, path):
 
 def explain_change(patch, config, *, data=None, lang=None):
     language = i18n.LANGS[lang or i18n.current(data)]
+    if "bridge_items" in patch:
+        return bridgemerge.explain(patch["bridge_items"], config, language, data)
     prefixes = {"hunk": "", "add": "+", "del": "-", "ctx": " "}
     text = "\n".join(prefixes[row["kind"]] + row["text"] for row in patch["diff"])
     clipped = patch["diff_note"] or len(text.replace("@", "＠").encode("utf-8")) > DIFF_BYTES
@@ -167,6 +170,14 @@ def _explanation(directory, entry, lang):
     return detail
 
 
+def _merge_detail(directory, record, lang):
+    name = record.get("merge_id", "")
+    if (record.get("scan_inputs", {}).get("analysis_language") == lang
+            and re.fullmatch(r"merge-[0-9a-f]{64}\.json", name)):
+        return read_json(directory / name)
+    return None
+
+
 def file_detail(store, group, record, path, lang=None):
     lang = lang or i18n.current(store.data)
     entry = file_state(record, path, lang)
@@ -179,6 +190,8 @@ def file_detail(store, group, record, path, lang=None):
         result.update(patch)
     result["detail"] = _explanation(directory, entry, lang)
     result["diff_note"] = i18n.diagnostic(result["diff_note"], lang)
+    if path in UPGRADE_PATHS and (report := _merge_detail(directory, record, lang)):
+        result["merge"] = report
     return result
 
 
@@ -206,6 +219,8 @@ def warning_rows(store, group, record, lang, *, with_detail=False):
     status = next((s for s in ("pending", "error", "done") if s in statuses), "none")
     row = dict(kind="warning", group=group, sha=sha, title=title, files=files, explain_status=status,
                is_new=True, queue_key=store.key("warning", group, sha))
+    if report := _merge_detail(_directory(store, group), record, lang):
+        row["merge"] = report
     if initial:
         row["first_run"] = True
         if (FIRST_BRIDGE in record.get("pending_warnings", ()) or
@@ -275,11 +290,39 @@ def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, b
             except (GitError, OSError, ValueError) as error:
                 entries[path] = {"summary": "", "explain_status": "error", "detail": str(error),
                                  "diff_note": "无法读取该路径的 diff"}
-    return {"warning_base": base, "first_run": initial, "warning_changes": entries}
+    details = {"warning_base": base, "first_run": initial, "warning_changes": entries}
+    if base and UPGRADE_PATHS.intersection(warnings):
+        from .bridgeupgrade import receiver_merge, repo_baseline
+        from .bridgetemplate import PUBLISHED
+        approved = previous.get("approved_sha") if bridge_only else repo_baseline(previous)
+        if not approved:
+            return details
+        name = "merge-" + _digest(approved, pin, lang, PUBLISHED[-1]) + ".json"
+        try:
+            report = read_json(directory / name)
+            if report is None:
+                report = receiver_merge(git, approved, pin)
+                write_json(directory / name, report or {})
+            if report:
+                details.update(merge_id=name, merge_pending=bool(bridgemerge.pending(report)))
+        except (GitError, OSError, ValueError):
+            # 无法重建合并时仍完整保留原告警和逐文件 diff。
+            pass
+    return details
 
 
 def analyze_pending(store, group, record, config, budget, analyzer, refresh):
     directory = _directory(store, group)
+    if budget and record.get("merge_pending"):
+        report = _merge_detail(directory, record, record["scan_inputs"]["analysis_language"])
+        if report:
+            budget = bridgemerge.annotate(report, analyzer, config, budget, refresh)
+            refresh()
+            with store.edit() as state:
+                live = state["repos"].get(group, {})
+                if live.get("merge_id") == record["merge_id"] and live.get("pending_warnings"):
+                    write_json(directory / record["merge_id"], report)
+                    live["merge_pending"] = bool(bridgemerge.pending(report))
     for path, entry in record.get("warning_changes", {}).items():
         if not budget:
             break

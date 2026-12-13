@@ -35,6 +35,7 @@
         </span>
       </button>
     </div>
+    <div class="upgrade-banner-slot is-hidden-el" id="upgrade-banner-slot" role="region" aria-label="协议升级提示"></div>
     <div class="drawer-scroll" id="drawer-scroll">
 
       <section class="nav-group nav-group--blue">
@@ -415,8 +416,51 @@
     </button>
   </div>
 
+  <div class="upgrade-modal-backdrop" id="upgrade-modal-backdrop" aria-hidden="true">
+    <section class="upgrade-modal" id="upgrade-modal" role="dialog" aria-modal="true" aria-labelledby="upgrade-modal-title" tabindex="-1">
+      <header class="upgrade-modal-head">
+        <div class="upgrade-modal-head-left">
+          <span class="upgrade-modal-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16V8"/><path d="m8.5 11.5 3.5-3.5 3.5 3.5"/></svg>
+          </span>
+          <div class="upgrade-modal-title-col">
+            <h2 class="upgrade-modal-title" id="upgrade-modal-title">协议更新内容</h2>
+            <div class="upgrade-modal-sub" id="upgrade-modal-sub"></div>
+          </div>
+        </div>
+        <button class="icon-close" id="upgrade-modal-close-btn" type="button" aria-label="关闭">✕</button>
+      </header>
+      <div class="upgrade-modal-body" id="upgrade-modal-body"></div>
+      <footer class="upgrade-modal-footer" id="upgrade-modal-footer">
+        <div class="upgrade-footer-hint" id="upgrade-footer-hint"></div>
+        <div class="upgrade-footer-actions">
+          <button class="btn-soft" id="upgrade-cancel-btn" type="button">关闭</button>
+          <button class="btn-soft is-hidden-el" id="upgrade-retry-btn" type="button">重新预览</button>
+          <button class="composer-send sheet-primary-btn" id="upgrade-confirm-open-btn" type="button" disabled>升级协议</button>
+        </div>
+      </footer>
+    </section>
+  </div>
+
+  <div class="upgrade-confirm-backdrop" id="upgrade-confirm-backdrop" aria-hidden="true">
+    <section class="upgrade-confirm-dialog" id="upgrade-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="upgrade-confirm-title" aria-describedby="upgrade-confirm-desc" tabindex="-1">
+      <div class="remark-head">
+        <strong class="remark-title" id="upgrade-confirm-title">现在升级吗？</strong>
+        <button class="icon-close" id="upgrade-confirm-close-btn" type="button" aria-label="关闭">✕</button>
+      </div>
+      <div class="upgrade-confirm-target" id="upgrade-confirm-target"></div>
+      <p class="remark-desc upgrade-confirm-desc" id="upgrade-confirm-desc"></p>
+      <div class="upgrade-confirm-warn is-hidden-el" id="upgrade-confirm-warn"></div>
+      <div class="remark-actions remark-actions--split">
+        <button class="btn-soft" id="upgrade-confirm-no-btn" type="button">取消</button>
+        <button class="composer-send sheet-primary-btn" id="upgrade-confirm-yes-btn" type="button">是，现在升级</button>
+      </div>
+    </section>
+  </div>
+
   <div class="toast" id="toast"></div>
 
+  <template id="icon-upgrade-tpl"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16V8"/><path d="m8.5 11.5 3.5-3.5 3.5 3.5"/></svg></template>
   <template id="icon-warn-tpl"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg></template>
   <template id="icon-remind-follow-tpl"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg></template>
   <template id="icon-remind-focus-tpl"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></template>

@@ -18,11 +18,28 @@ LIFETIME = 30 * 86400
 
 
 def invite_comment(key, login, *, personal):
+    latest = f"{INSTALL_URL}/releases/latest"
+    guide = f"{latest}/download/INSTALL-WITH-AI.md"
+    repo = f"https://github.com/{key}"
+    body = (f"@{login} 你已加入群聊仓库 {key}。请安装 Dot Bridge："
+            f"使用[最新版的 Windows 安装程序]({latest})，"
+            f"或把最新版 [INSTALL-WITH-AI.md]({guide}) 发给你的 AI 助手。"
+            f"安装后，打开 Dot Bridge → 添加群组，粘贴仓库链接 {repo}")
+    if not personal:
+        body += "\n加入后会自动获得写权限。"
+    return (body + "\n\n"
+            f"Use the [Windows installer from the latest release]({latest}) or send "
+            f"[INSTALL-WITH-AI.md]({guide}) to your AI assistant. "
+            f"Then open Dot Bridge → 添加群组 (Add group) and paste {repo}")
+
+
+def _legacy_invite_comments(key, login, *, personal):
+    # A previous version may have posted the welcome before losing the response.
     body = (f"@{login} 你已加入群聊仓库 {key}。请安装 Dot Bridge：{INSTALL_URL}\n"
             '装好后在侧边栏“＋ 添加群组”粘贴本仓库链接加入。')
     if not personal:
         body += "加入后会自动获得写权限。"
-    return body
+    return body, body.replace("请安装 Dot Bridge", "请安装 Sage")
 
 
 def collaborator(exe, gh, endpoint):
@@ -128,10 +145,12 @@ def _inviter(config, repo, store, pending, runner, comments):
                         state["pending_invites"][key][folded].pop("unconfirmed", None)
                 continue
             if collaborator(exe, gh, endpoint):
-                body = invite_comment(key, login, personal=item["stage"] == "accepted_write")
+                personal = item["stage"] == "accepted_write"
+                body = invite_comment(key, login, personal=personal)
                 _comment(config, repo, store, item, body, runner,
                          lambda state: state["pending_invites"][key][folded],
-                         alternatives=(body.replace("请安装 Dot Bridge", "请安装 Sage"),))
+                         alternatives=(body.replace("请安装 Dot Bridge", "请安装 Sage"),
+                                       *_legacy_invite_comments(key, login, personal=personal)))
                 kind, message = "invite_accepted", f"{login} 已接受邀请"
                 if item["stage"] == "invited":
                     with store.edit() as state:
