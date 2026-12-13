@@ -1545,3 +1545,49 @@ class StaticPageTests(unittest.TestCase):
         branch = branch[:branch.index("return;")]
         self.assertIn('if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();', branch)
         self.assertIn("setToDropdownOpen(true);", branch)
+
+    def test_v2_group_rename_takes_the_backend_limit_and_keeps_edits_on_blur(self):
+        from swall import groupadmin
+
+        script = (WEB / "v2/drawer.js").read_text("utf-8")
+        limit = int(re.search(r"renameInput\.maxLength = (\d+);", script).group(1))
+
+        class Validated(Exception):
+            pass
+
+        # 输入框允许的最长显示名，后端正好接受（检查通过、走到加锁那一步）；多一个字就拒绝。
+        # 这里靠 set_group_label 先校验、后加锁；真实 API 的 40/41 边界另见 test_groupadmin 的
+        # test_group_label_validates_persists_and_reloads_drawer。
+        store = Mock(data=Path("unused"))
+        with patch("swall.groupadmin.FileLock", side_effect=Validated):
+            try:
+                with self.assertRaises(Validated):
+                    groupadmin.set_group_label(Path("unused.json"), store, "k", "x" * limit)
+            except ValueError as exc:
+                self.fail(f"the rename input allows {limit} characters but the backend rejects that: {exc}")
+            with self.assertRaises(ValueError):
+                groupadmin.set_group_label(Path("unused.json"), store, "k", "x" * (limit + 1))
+        # 点到别处：改了就和 Enter 一样保存，没改或清空了才放弃；Esc 仍是放弃。
+        # 首行守卫也挡住 Esc：取消时重绘会把仍有焦点的输入框移走，浏览器随之发 blur，不能把它当成保存。
+        blur = script[script.index('renameInput.addEventListener("blur", function () {'):]
+        blur = blur[:blur.index("});")]
+        self.assertIn("if (state.renameBusy || state.renamingGroup !== gid) return;", blur)
+        self.assertRegex(blur, r"if \(typed && typed !== labelText\) \{\s*"
+                               r"commitInlineRename\(g, renameInput\.value, renameInput, true\);\s*"
+                               r"\} else \{\s*cancelInlineRename\(\);\s*\}")
+        keys = script[script.index('renameInput.addEventListener("keydown", function (ev) {'):]
+        keys = keys[:keys.index("});")]
+        self.assertIn("commitInlineRename(g, renameInput.value, renameInput);", keys)
+        self.assertRegex(keys, r'"Escape"\) \{\s*ev\.preventDefault\(\);\s*cancelInlineRename\(\);')
+        # 失焦触发的保存失败：退出改名并提示原因，不把焦点拉回改名框（否则每点一次别处就再试一次）；
+        # Enter 失败仍留在框里、焦点回到框里。
+        commit = script[script.index("function commitInlineRename(groupObj, rawValue, inputEl, fromBlur) {"):]
+        commit = commit[commit.index("setGroupLabel(groupObj.group, nextLabel).then(function (res) {"):]
+        self.assertIn("if (res && res.ok === false && fromBlur) {", commit)
+        blur_failed = commit[commit.index("if (res && res.ok === false && fromBlur) {"):]
+        blur_failed = blur_failed[:blur_failed.index("return;")]
+        self.assertIn("if (state.renamingGroup === groupObj.group) {", blur_failed)
+        self.assertIn("state.renamingGroup = null;", blur_failed)
+        self.assertRegex(blur_failed, r"showToast\([^;]*res\.error")
+        self.assertNotIn("focus()", blur_failed)
+        self.assertLess(commit.index("&& fromBlur) {"), commit.index("inputEl.focus();"))
