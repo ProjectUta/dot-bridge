@@ -3000,8 +3000,17 @@
 
   if (jumpLatestBtnEl) {
     var jumpLatestShieldTimer = 0;
+    // 点箭头会收起回复栏，消息区变高、箭头下移；屏蔽期内连点的下一下会落进消息区。
+    // 在捕获阶段拦下，免得误选下面的卡片。
+    chatFeedEl.addEventListener("click", function (ev) {
+      if (!jumpLatestBtnEl.classList.contains("is-shielding")) return;
+      ev.stopPropagation();
+      ev.preventDefault();
+    }, true);
     jumpLatestBtnEl.addEventListener("click", function (ev) {
       ev.stopPropagation();
+      // 箭头的点击不再冒泡到 document，要自己关掉收件人列表。
+      if (state.toDropdownOpen) setToDropdownOpen(false);
       // 按钮淡出时仍挡住点击，免得连点的第二下落到下面的卡片上，把选中的待审信换掉。
       jumpLatestBtnEl.classList.add("is-shielding");
       clearTimeout(jumpLatestShieldTimer);

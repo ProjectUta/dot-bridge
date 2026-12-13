@@ -879,15 +879,18 @@ def _snapshot_report(config, repo, store, git, gh_runner):
     observed = warning_line(group_key(repo), previous.get("last_sha"), pin, warnings)
     if observed:
         banner = (banner + "\n" + observed + "（请先运行 main.py scan，再确认此提交）").lstrip()
-    if repo.get("scope") == "bridge":
+    bridge = repo.get("scope") == "bridge"
+    if bridge:
+        folder = str(Path(repo["path"]) / ".bridge")
         pin = previous.get("approved_sha") or checked_sha(previous)
         if not pin:
-            steps = ("session_scan", "session_bridge_wait", "session_send")
-            return f"[bridge] {mode} " + " ".join(i18n.t(k, lang) for k in steps)
+            steps = (i18n.t("session_scan", lang), i18n.t("session_bridge_wait", lang, folder=folder),
+                     i18n.t("session_send", lang))
+            return f"[bridge] {mode} " + " ".join(steps)
     me = repo["me"]
     try:
         snapshot = Snapshot(git, pin)
-        if repo.get("scope") != "bridge" and me not in snapshot.roster:
+        if not bridge and me not in snapshot.roster:
             raise ValueError("配置中的本机用户不在成员名单")
     except (GitError, ValueError) as e:
         if banner:
@@ -904,10 +907,10 @@ def _snapshot_report(config, repo, store, git, gh_runner):
     report = "[bridge] " + i18n.t("session_inbox", lang, me=me, unread=unread, errors=errors,
                                    label=mode)
     checked = checked_sha(previous)
-    if repo.get("scope") == "bridge":
+    if bridge:
         approved = previous.get("approved_sha")
-        report += "\n[bridge] " + (i18n.t("session_bridge", lang, pin=approved, folder=".bridge/")
-                                    if approved else i18n.t("session_bridge_wait", lang))
+        report += "\n[bridge] " + (i18n.t("session_bridge", lang, pin=approved, folder=folder)
+                                    if approved else i18n.t("session_bridge_wait", lang, folder=folder))
         report += " " + i18n.t("session_send", lang)
     elif isinstance(checked, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", checked):
         report += "\n[bridge] " + i18n.t("session_checked", lang, pin=checked)

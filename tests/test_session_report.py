@@ -577,16 +577,33 @@ class ScopeTests(RepositoryFixture):
             lines = self.report(workdir, inject=False)
         self.assertIn(f"但 {key} 最近一次拉取失败", lines[0])
         self.assertIn(f"已审只读副本的提交：{self.pin}", "\n".join(lines))
+        self.assertIn(str(self.reader.repo / ".bridge"), "\n".join(lines))
         self.assertIn(f"最近一次拉取 {key} 失败", lines[-1])
         self.assertIn("verify-handoff --id HANDOFF_ID", "\n".join(lines))
         self.assertNotIn("ff-reviewed", "\n".join(lines))
-        for private in (str(self.reader.repo), str(workdir), BRAVO, "canary"):
+        for private in (str(self.writer.repo), str(workdir), BRAVO, "canary"):
             self.assertNotIn(private, "\n".join(lines))
         self.bravo["workdir"] = str(self.reader.repo)
         with patch("swall.gitio.Git.fetch") as fetch:
             self.assertEqual(self.report(self.reader.repo),
                              [UNSCOPED_LINE, "[bridge] 会话报告出错：该仓库路径对应多个登记项目"])
             fetch.assert_not_called()
+
+    def test_bridge_wait_identifies_only_the_linked_groups_copy(self):
+        workdir = self.folder / "linked"
+        workdir.mkdir()
+        self.alpha.update(scope="bridge", workdir=str(workdir))
+        self.put(two_projects(health.now(), bravo=dict(cls="auth", count=health.K_REPO, seen=200, text=PATH_TEXT)))
+        for checked in (None, self.pin):
+            with self.subTest(checked=checked):
+                with self.store.edit() as state:
+                    state["repos"][ALPHA]["checked_sha"] = checked
+                report = "\n".join(self.report(workdir))
+                self.assertEqual("尚无安全墙已检查的提交" in report, checked is None)
+                self.assertIn("首次确认后才可读取", report)
+                self.assertIn(str(self.reader.repo / ".bridge"), report)
+                for private in (str(self.writer.repo), str(workdir), BRAVO, "canary"):
+                    self.assertNotIn(private, report)
 
     def test_migration_diagnostics_do_not_leak_another_group(self):
         self.put(two_projects(health.now()))

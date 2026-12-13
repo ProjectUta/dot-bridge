@@ -1498,6 +1498,17 @@ class StaticPageTests(unittest.TestCase):
         self.assertIn("state.chatOpenSeen === false", script)
         self.assertIn("chatFeedEl.scrollTop = savedScrollTop;", script)
 
+    def test_v2_jump_latest_shields_feed_and_closes_recipients(self):
+        # 连点“回到最新”时，第二下不能穿过箭头选中卡片；箭头点击也要关掉收件人列表。
+        script = (WEB / "v2/chat.js").read_text("utf-8")
+        shield = script.index('chatFeedEl.addEventListener("click", function (ev) {')
+        guard = script[shield:script.index("}, true);", shield)]
+        self.assertIn('jumpLatestBtnEl.classList.contains("is-shielding")', guard)
+        self.assertIn("ev.stopPropagation();", guard)
+        self.assertIn("ev.preventDefault();", guard)
+        handler = script[script.index('jumpLatestBtnEl.addEventListener("click"'):]
+        self.assertIn("if (state.toDropdownOpen) setToDropdownOpen(false);", handler[:600])
+
     def test_v2_handoff_button_requires_successful_analysis(self):
         script = (WEB / "v2/chat.js").read_text("utf-8")
         self.assertIn("msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true", script)

@@ -374,7 +374,8 @@ class GroupAdminTests(GroupAdminFixture):
             self.assertEqual(main.main(["session-report", "--repo", str(self.work.repo)],
                                        config=cfg, store=self.store), 0)
         self.assertIn(f"已审只读副本的提交：{self.tip}", out.getvalue())
-        self.assertNotIn(str(git.repo), out.getvalue())
+        self.assertIn(str(git.repo / ".bridge"), out.getvalue())
+        self.assertNotIn(str(self.work.repo), out.getvalue())
         self.assertIn("只能通过 Dot Bridge", out.getvalue())
         self.assertNotIn("ff-only", out.getvalue())
         ack(self.store, KEY, next_sha)

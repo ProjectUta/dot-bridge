@@ -413,9 +413,9 @@ _MESSAGES = {
         "Dot Bridge のクローン {folder} にある確認済みの読み取り専用コピー（{pin}）を参照してください。",
     ),
     "session_bridge_wait": (
-        "首次确认后才可读取已审只读副本。",
-        "Confirm the initial review before reading the copy.",
-        "初回確認後に読み取り専用コピーを参照できます。",
+        "首次确认后才可读取已审只读副本（位于 Dot Bridge 克隆的 {folder}）。",
+        "Confirm the initial review before reading the read-only copy in the Dot Bridge clone at {folder}.",
+        "初回確認後に、Dot Bridge のクローン内の {folder} にある確認済みの読み取り専用コピーを参照できます。",
     ),
     "session_send": (
         "本群回信只能通过 Dot Bridge 发信流程，预览并确认后发送。不要在工作分支提交桥文件。",
