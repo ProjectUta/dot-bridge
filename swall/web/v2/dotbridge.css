@@ -2395,10 +2395,141 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   color: var(--danger);
 }
 
+.warning-files-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 0 2px;
+}
+.warning-files-summary {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ink-secondary);
+}
+.warning-files-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.warning-files-ctrl-btn {
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--card-border);
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.4;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease,
+    transform 0.12s ease,
+    opacity 0.14s ease;
+}
+.warning-files-ctrl-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--sel-line);
+  color: var(--ink);
+}
+.warning-files-ctrl-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.warning-files-ctrl-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--surface-solid), 0 0 0 4px var(--blue);
+}
+.warning-files-ctrl-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .warning-files {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+.warning-group {
+  border-radius: 11px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+.warning-group.is-open {
+  border-color: var(--card-border);
+}
+.warning-group-head {
+  width: 100%;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  text-align: left;
+  transition: background-color 0.14s ease;
+}
+.warning-group-head:hover {
+  background: var(--surface-hover);
+}
+.warning-group-head:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+  border-radius: 10px;
+}
+.warning-group-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.warning-group-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.warning-group-count {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface-solid);
+  border: 1px solid var(--hairline);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.warning-group-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.warning-group-tally {
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.warning-group-body {
+  padding: 6px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface-solid);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 .warning-file-item {
   border-radius: 11px;
@@ -2421,6 +2552,10 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
 .warning-file-row:hover {
   background: var(--surface-hover);
 }
+.warning-file-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+}
 .warning-file-chevron {
   width: 12px;
   flex-shrink: 0;
@@ -2442,6 +2577,9 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
 .warning-file-status.is-del {
   background: rgba(220, 38, 38, 0.12);
   color: var(--danger);
+}
+html[data-theme="dark"] .warning-file-status.is-del {
+  background: rgba(248, 113, 113, 0.16);
 }
 .warning-file-status.is-mod {
   background: var(--amber-bg);

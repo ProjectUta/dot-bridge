@@ -1330,6 +1330,137 @@
       ja: "承認するとこのコミットが基準となり、書き込み権限があれば自動登録されます。"
     }[setupMock.language];
   }
+  if (!nativeCard && getQueryParam("warn_files") === "many" && mockState.warnings && mockState.warnings[0]) {
+    var manyWarn = mockState.warnings[0];
+    var manyFileSpecs = [
+      ["README.md", "M", "更新春季观测站目录结构与启动说明", "done"],
+      ["pyproject.toml", "M", "补充监测脚本依赖版本范围", "done"],
+      ["CHANGELOG.md", "A", "新增本次观测模块重构变更记录", "done"],
+      ["Makefile", "M", "添加批量校验与导出目标", "done"],
+
+      ["wetland/gauge.py", "M", "调整水位采样间隔并记录采样单位", "done"],
+      ["wetland/config.py", "M", "新增分站点采样频率配置项", "done"],
+      ["wetland/__init__.py", "M", "导出新的采样器与单位校验工具", "done"],
+
+      ["wetland/web/app.js", "M", "接入多站点切换与时间范围筛选", "done"],
+      ["wetland/web/chart.js", "M", "优化水位折线图坐标刻度计算", "done"],
+      ["wetland/web/dashboard.html", "M", "调整观测总览面板布局结构", "done"],
+      ["wetland/web/styles.css", "M", "统一深浅主题下的曲线配色变量", "done"],
+      ["wetland/web/filters.js", "A", "新增按岸段与仪器类型筛选逻辑", "done"],
+      ["wetland/web/legend.js", "A", "", "pending"],
+      ["wetland/web/timeline.js", "A", "添加逐日水位变化时间轴组件", "done"],
+      ["wetland/web/legacy_plot.js", "D", "移除已弃用的旧版静态绘图脚本", "done"],
+      ["wetland/web/old_theme.css", "D", "清理不再使用的旧样式表", "done"],
+      ["wetland/web/components/gauge_card.js", "A", "新增单站点水尺读数卡片组件", "done"],
+      ["wetland/web/components/tide_badge.js", "A", "", "pending"],
+      ["wetland/web/components/station_list.js", "M", "展示各样点最近一次同步时间", "done"],
+      ["wetland/web/utils/format.js", "R", "从 format_date.js 重命名并合并数值格式化", "done"],
+      ["wetland/web/utils/units.js", "M", "补充厘米与毫米自动换算辅助函数", "done"],
+
+      ["wetland/sensors/water_level.py", "M", "增加水位异常跳变平滑过滤", "done"],
+      ["wetland/sensors/rainfall.py", "M", "修正翻斗雨量计累计清零边界条件", "done"],
+      ["wetland/sensors/wind_speed.py", "M", "补充阵风峰值记录字段", "done"],
+      ["wetland/sensors/humidity.py", "A", "新增空气湿度探头解析器", "done"],
+      ["wetland/sensors/temperature.py", "M", "统一摄氏度小数保留精度", "done"],
+      ["wetland/sensors/calibration.py", "M", "", "pending"],
+      ["wetland/sensors/battery.py", "A", "新增低电量告警阈值检查", "done"],
+      ["wetland/sensors/serial_port.py", "D", "移除不再维护的串口轮询旧实现", "done"],
+      ["wetland/sensors/drivers/ultrasonic.py", "A", "新增超声波液位计驱动适配", "done"],
+      ["wetland/sensors/drivers/barometer.py", "R", "从 pressure.py 重命名并整理接口", "done"],
+
+      ["wetland/export/csv_writer.py", "M", "输出 CSV 时固定列顺序并附加单位表头", "done"],
+      ["wetland/export/json_dump.py", "M", "补充导出元数据与时区标注", "done"],
+      ["wetland/export/monthly_report.py", "A", "新增月度水位汇总报表生成器", "done"],
+      ["wetland/export/chart_svg.py", "A", "支持离线导出矢量水位走势图", "done"],
+      ["wetland/export/archive.py", "R", "从 pack.py 重命名并统一归档命名规则", "done"],
+      ["wetland/export/legacy_xml.py", "D", "移除旧版 XML 导出模块", "done"],
+      ["wetland/export/schema.json", "M", "更新观测记录导出字段说明", "done"],
+      ["wetland/export/templates/summary.txt", "A", "新增纯文本月报汇总模板", "done"],
+
+      ["scripts/plot-levels.sh", "A", "", "pending"],
+      ["scripts/sync_logs.py", "M", "为本地日志同步补充断点续传标记", "done"],
+      ["scripts/check_drift.py", "A", "新增传感器基线漂移巡检脚本", "done"],
+      ["scripts/clean_cache.sh", "D", "删除过时的临时缓存清理脚本", "done"],
+      ["scripts/export_week.sh", "M", "更新周报导出脚本的默认输出目录", "done"],
+      ["scripts/verify_units.py", "M", "放宽历史归档文件中的单位大小写校验", "done"],
+
+      ["docs/field_guide.md", "M", "补充东岸与西岸分岸采样说明", "done"],
+      ["docs/sensor_setup.md", "M", "更新水尺安装与水平校准步骤", "done"],
+      ["docs/sampling_interval.md", "A", "记录 45 秒常规采样间隔评估依据", "done"],
+      ["docs/north_bank_notes.md", "A", "新增北岸旧水尺对照表文档", "done"],
+      ["docs/water_scale.md", "R", "从 ruler_notes.md 重命名并补全刻度图例", "done"],
+      ["docs/troubleshooting.md", "M", "添加低温环境读数排查条目", "done"],
+
+      ["tests/test_gauge.py", "M", "更新采样间隔断言并覆盖默认单位标注", "done"],
+      ["tests/test_rainfall.py", "M", "增加跨日累计雨量重置用例", "done"],
+      ["tests/test_wind_speed.py", "M", "补充阵风峰值边界测试", "done"],
+      ["tests/test_calibration.py", "A", "", "pending"],
+      ["tests/test_csv_writer.py", "M", "验证导出列顺序与 UTF-8 编码", "done"],
+      ["tests/test_monthly_report.py", "A", "新增月报统计汇总单元测试", "done"],
+      ["tests/test_filters.py", "A", "覆盖网页端岸段筛选组合逻辑", "done"],
+      ["tests/test_legacy_xml.py", "D", "随旧版 XML 导出模块一并移除测试", "done"],
+      ["tests/fixtures/sample_readings.csv", "A", "新增脱敏观测读数测试样例", "done"]
+    ];
+    manyWarn.files = manyFileSpecs.map(function (spec) {
+      return {
+        path: spec[0],
+        status: spec[1],
+        summary: spec[2],
+        explain_status: spec[3]
+      };
+    });
+    manyWarn.title = "仓库改动：" + manyWarn.files.length + " 个文件";
+    manyWarn.explain_status = "pending";
+    manyWarn.detail = "检测到仓库大范围改动（共 " + manyWarn.files.length + " 个文件），主要集中在 wetland/ 监测前端、传感器与导出模块，另有 5 个文件仍在分析中。已完成分析的改动未发现凭据读取或异常外传。";
+    manyWarn.files.forEach(function (file) {
+      var cKey = manyWarn.group + "/" + manyWarn.sha + "/" + file.path;
+      if (mockState.mockChanges[cKey]) return;
+      var diffRows;
+      if (file.status === "A") {
+        diffRows = [
+          { kind: "hunk", text: "@@ -0,0 +1,4 @@" },
+          { kind: "add", text: "# " + file.path },
+          { kind: "add", text: "MODULE_VERSION = '2032.4'" },
+          { kind: "add", text: "DEFAULT_UNIT = 'cm'" },
+          { kind: "add", text: "SAMPLE_INTERVAL_SEC = 45" }
+        ];
+      } else if (file.status === "D") {
+        diffRows = [
+          { kind: "hunk", text: "@@ -1,3 +0,0 @@" },
+          { kind: "del", text: "# Deprecated module: " + file.path },
+          { kind: "del", text: "LEGACY_FORMAT = True" },
+          { kind: "del", text: "POLL_SECONDS = 120" }
+        ];
+      } else if (file.status === "R") {
+        diffRows = [
+          { kind: "hunk", text: "@@ -1,3 +1,4 @@" },
+          { kind: "ctx", text: "# Renamed to " + file.path },
+          { kind: "del", text: "EXPORT_NAME = 'legacy'" },
+          { kind: "add", text: "EXPORT_NAME = 'standard'" },
+          { kind: "add", text: "NORMALIZE_UNIT = True" }
+        ];
+      } else {
+        diffRows = [
+          { kind: "hunk", text: "@@ -12,4 +12,5 @@" },
+          { kind: "ctx", text: "# " + file.path },
+          { kind: "del", text: "INTERVAL_SEC = 60" },
+          { kind: "add", text: "INTERVAL_SEC = 45" },
+          { kind: "add", text: "UNIT_LABEL = 'cm'" }
+        ];
+      }
+      mockState.mockChanges[cKey] = {
+        explain_status: file.explain_status,
+        detail: file.explain_status === "pending"
+          ? ""
+          : (file.summary + "。未发现外部下载、凭据读取或异常脚本。"),
+        diff: diffRows,
+        diff_note: file.status === "D" ? "该文件在本次提交中被删除" : null
+      };
+    });
+    if (getQueryParam("focus") === null) {
+      mockState.active_focus = "warning:" + manyWarn.sha;
+    }
+  }
 
   function localizeSetupProviders(st) {
     var lang = st.language;

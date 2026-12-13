@@ -65,6 +65,7 @@
     bodyLoading: {},
     repliesOpen: {},
     warningFileOpen: {},
+    warningGroupOpen: {},
     warningChangeCache: {},
     warningChangeLoading: {},
     warningAckBusy: {},
@@ -844,6 +845,212 @@
     return wrap;
   }
 
+  var WARNING_GROUP_THRESHOLD = 8;
+  var WARNING_ROOT_GROUP_KEY = "";
+  var WARNING_ROOT_GROUP_LABEL = "根目录";
+  var WARNING_STATUS_ORDER = ["新增", "修改", "删除", "重命名"];
+
+  function splitWarningPathDirs(rawPath) {
+    var norm = String(rawPath || "").replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/^\/+/, "");
+    var parts = norm.split("/").filter(Boolean);
+    if (parts.length <= 1) return [];
+    return parts.slice(0, -1);
+  }
+
+  function groupWarningFiles(validFiles) {
+    var total = validFiles.length;
+    var firstSegCounts = {};
+    var parsed = validFiles.map(function (f) {
+      var dirs = splitWarningPathDirs(f.path);
+      var first = dirs.length ? dirs[0] : WARNING_ROOT_GROUP_KEY;
+      firstSegCounts[first] = (firstSegCounts[first] || 0) + 1;
+      return { file: f, dirs: dirs, first: first };
+    });
+
+    var expandFirst = {};
+    Object.keys(firstSegCounts).forEach(function (seg) {
+      if (seg === WARNING_ROOT_GROUP_KEY) return;
+      if (firstSegCounts[seg] * 2 > total) {
+        expandFirst[seg] = true;
+      }
+    });
+
+    var bucketMap = {};
+    var groups = [];
+    parsed.forEach(function (entry) {
+      var key = WARNING_ROOT_GROUP_KEY;
+      var label = WARNING_ROOT_GROUP_LABEL;
+      var isRoot = true;
+      if (entry.dirs.length) {
+        isRoot = false;
+        if (expandFirst[entry.first] && entry.dirs.length >= 2) {
+          key = entry.dirs[0] + "/" + entry.dirs[1];
+        } else {
+          key = entry.dirs[0];
+        }
+        label = key;
+      }
+      if (!Object.prototype.hasOwnProperty.call(bucketMap, key)) {
+        var grp = {
+          key: key,
+          label: label,
+          isRoot: isRoot,
+          files: [],
+          statusCounts: {},
+          extraStatuses: [],
+          pendingCount: 0
+        };
+        bucketMap[key] = grp;
+        groups.push(grp);
+      }
+      var bucket = bucketMap[key];
+      bucket.files.push(entry.file);
+      if (entry.file.explain_status === "pending") {
+        bucket.pendingCount += 1;
+      }
+      var stMeta = formatFileStatus(entry.file.status);
+      if (stMeta && stMeta.label) {
+        if (!Object.prototype.hasOwnProperty.call(bucket.statusCounts, stMeta.label)) {
+          bucket.statusCounts[stMeta.label] = {
+            label: stMeta.label,
+            cls: stMeta.cls,
+            count: 0
+          };
+          if (WARNING_STATUS_ORDER.indexOf(stMeta.label) === -1) {
+            bucket.extraStatuses.push(stMeta.label);
+          }
+        }
+        bucket.statusCounts[stMeta.label].count += 1;
+      }
+    });
+
+    groups.forEach(function (grp) {
+      var tallies = [];
+      WARNING_STATUS_ORDER.concat(grp.extraStatuses).forEach(function (label) {
+        if (grp.statusCounts[label] && grp.statusCounts[label].count > 0) {
+          tallies.push(grp.statusCounts[label]);
+        }
+      });
+      grp.tallies = tallies;
+    });
+
+    groups.sort(function (a, b) {
+      if (a.isRoot && !b.isRoot) return -1;
+      if (!a.isRoot && b.isRoot) return 1;
+      if (a.key < b.key) return -1;
+      if (a.key > b.key) return 1;
+      return 0;
+    });
+
+    return groups;
+  }
+
+  function focusWarnControl(focusKey) {
+    if (!focusKey || !chatFeedEl) return;
+    var targets = chatFeedEl.querySelectorAll("[data-warn-focus]");
+    for (var i = 0; i < targets.length; i += 1) {
+      if (targets[i].getAttribute("data-warn-focus") === focusKey && !targets[i].disabled) {
+        try {
+          targets[i].focus({ preventScroll: true });
+        } catch (_err) {
+          targets[i].focus();
+        }
+        break;
+      }
+    }
+  }
+
+  function buildWarningFileItem(f, wGroup, wSha) {
+    var openKey = wSha + "/" + f.path;
+    var cacheKey = wGroup + "/" + wSha + "/" + f.path;
+    var isOpen = Boolean(state.warningFileOpen[openKey]);
+
+    var itemEl = document.createElement("div");
+    itemEl.className = "warning-file-item" + (isOpen ? " is-open" : "");
+
+    var rowBtn = document.createElement("button");
+    rowBtn.className = "warning-file-row";
+    rowBtn.type = "button";
+    rowBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    rowBtn.setAttribute("data-warn-focus", "file:" + openKey);
+
+    var chev = document.createElement("span");
+    chev.className = "warning-file-chevron";
+    chev.setAttribute("aria-hidden", "true");
+    chev.textContent = isOpen ? "▾" : "▸";
+    rowBtn.appendChild(chev);
+
+    var stMeta = formatFileStatus(f.status);
+    if (stMeta) {
+      var stEl = document.createElement("span");
+      stEl.className = "warning-file-status " + stMeta.cls;
+      stEl.textContent = stMeta.label;
+      rowBtn.appendChild(stEl);
+    }
+
+    var pathEl = document.createElement("span");
+    pathEl.className = "warning-file-path";
+    pathEl.textContent = f.path;
+    pathEl.title = f.path;
+    rowBtn.appendChild(pathEl);
+
+    if (f.explain_status === "pending") {
+      var fPend = document.createElement("span");
+      fPend.className = "warning-file-pending";
+      fPend.textContent = "分析中";
+      rowBtn.appendChild(fPend);
+    }
+
+    rowBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      var nextOpen = !state.warningFileOpen[openKey];
+      state.warningFileOpen[openKey] = nextOpen;
+      if (nextOpen) {
+        if (state.expandedId !== null) {
+          state.expandedId = null;
+          clearReplyTarget(true);
+        }
+        state.focusId = null;
+        if (wSha) {
+          state.focusWarningSha = wSha;
+          state.lastAppliedFocus = "warning:" + wSha;
+          if (wGroup) {
+            window.DotBridgeData.chatFocus(wGroup, "warning:" + wSha);
+          }
+        }
+        loadWarningChange(wGroup, wSha, f.path);
+      } else {
+        if (!hasAnyOpenWarningFile(wSha) && state.focusWarningSha === wSha) {
+          state.focusWarningSha = null;
+          state.lastAppliedFocus = null;
+          if (wGroup) {
+            window.DotBridgeData.chatFocus(wGroup, null);
+          }
+        }
+        renderFeed({ preserveAnim: true });
+      }
+    });
+    itemEl.appendChild(rowBtn);
+
+    if (f.summary) {
+      var sumEl = document.createElement("div");
+      sumEl.className = "warning-file-summary";
+      sumEl.textContent = f.summary;
+      itemEl.appendChild(sumEl);
+    }
+
+    if (isOpen) {
+      itemEl.appendChild(
+        buildFileChangeDetail(
+          state.warningChangeCache[cacheKey],
+          Boolean(state.warningChangeLoading[cacheKey])
+        )
+      );
+    }
+
+    return itemEl;
+  }
+
   function hasAnyOpenWarningFile(sha) {
     if (!sha) return false;
     var prefix = sha + "/";
@@ -972,100 +1179,162 @@
       card.appendChild(aiWrap);
     }
 
-    if (files.length) {
+    var validFiles = files.filter(function (f) { return Boolean(f && f.path); });
+    if (validFiles.length) {
       var fileList = document.createElement("div");
       fileList.className = "warning-files";
 
-      files.forEach(function (f) {
-        if (!f || !f.path) return;
-        var openKey = wSha + "/" + f.path;
-        var cacheKey = wGroup + "/" + wSha + "/" + f.path;
-        var isOpen = Boolean(state.warningFileOpen[openKey]);
+      if (validFiles.length <= WARNING_GROUP_THRESHOLD) {
+        validFiles.forEach(function (f) {
+          fileList.appendChild(buildWarningFileItem(f, wGroup, wSha));
+        });
+      } else {
+        var groups = groupWarningFiles(validFiles);
+        var allGroupsOpen = groups.every(function (g) {
+          return Boolean(state.warningGroupOpen[wSha + "/" + g.key]);
+        });
+        var anyGroupOpen = groups.some(function (g) {
+          return Boolean(state.warningGroupOpen[wSha + "/" + g.key]);
+        });
 
-        var itemEl = document.createElement("div");
-        itemEl.className = "warning-file-item" + (isOpen ? " is-open" : "");
+        var bar = document.createElement("div");
+        bar.className = "warning-files-bar";
 
-        var rowBtn = document.createElement("button");
-        rowBtn.className = "warning-file-row";
-        rowBtn.type = "button";
-        rowBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+        var summaryText = document.createElement("span");
+        summaryText.className = "warning-files-summary";
+        summaryText.textContent = "共 " + validFiles.length + " 个文件，分布在 " + groups.length + " 个文件夹";
+        bar.appendChild(summaryText);
 
-        var chev = document.createElement("span");
-        chev.className = "warning-file-chevron";
-        chev.setAttribute("aria-hidden", "true");
-        chev.textContent = isOpen ? "▾" : "▸";
-        rowBtn.appendChild(chev);
+        var controls = document.createElement("div");
+        controls.className = "warning-files-controls";
 
-        var stMeta = formatFileStatus(f.status);
-        if (stMeta) {
-          var stEl = document.createElement("span");
-          stEl.className = "warning-file-status " + stMeta.cls;
-          stEl.textContent = stMeta.label;
-          rowBtn.appendChild(stEl);
-        }
-
-        var pathEl = document.createElement("span");
-        pathEl.className = "warning-file-path";
-        pathEl.textContent = f.path;
-        pathEl.title = f.path;
-        rowBtn.appendChild(pathEl);
-
-        if (f.explain_status === "pending") {
-          var fPend = document.createElement("span");
-          fPend.className = "warning-file-pending";
-          fPend.textContent = "分析中";
-          rowBtn.appendChild(fPend);
-        }
-
-        rowBtn.addEventListener("click", function (ev) {
+        var expandAllBtn = document.createElement("button");
+        expandAllBtn.className = "warning-files-ctrl-btn";
+        expandAllBtn.type = "button";
+        expandAllBtn.textContent = "全部展开";
+        expandAllBtn.disabled = allGroupsOpen;
+        expandAllBtn.setAttribute("data-warn-focus", "bulk:" + wSha + ":expand");
+        expandAllBtn.addEventListener("click", function (ev) {
           ev.stopPropagation();
-          var nextOpen = !state.warningFileOpen[openKey];
-          state.warningFileOpen[openKey] = nextOpen;
-          if (nextOpen) {
-            if (state.expandedId !== null) {
-              state.expandedId = null;
-              clearReplyTarget(true);
-            }
-            state.focusId = null;
-            if (wSha) {
-              state.focusWarningSha = wSha;
-              state.lastAppliedFocus = "warning:" + wSha;
-              if (wGroup) {
-                window.DotBridgeData.chatFocus(wGroup, "warning:" + wSha);
-              }
-            }
-            loadWarningChange(wGroup, wSha, f.path);
-          } else {
-            if (!hasAnyOpenWarningFile(wSha) && state.focusWarningSha === wSha) {
-              state.focusWarningSha = null;
-              state.lastAppliedFocus = null;
-              if (wGroup) {
-                window.DotBridgeData.chatFocus(wGroup, null);
-              }
-            }
-            renderFeed({ preserveAnim: true });
+          var fromKeyboard = ev.detail === 0;
+          groups.forEach(function (g) {
+            state.warningGroupOpen[wSha + "/" + g.key] = true;
+          });
+          renderFeed({ preserveAnim: true });
+          if (fromKeyboard) {
+            focusWarnControl("bulk:" + wSha + ":collapse");
           }
         });
-        itemEl.appendChild(rowBtn);
+        controls.appendChild(expandAllBtn);
 
-        if (f.summary) {
-          var sumEl = document.createElement("div");
-          sumEl.className = "warning-file-summary";
-          sumEl.textContent = f.summary;
-          itemEl.appendChild(sumEl);
-        }
+        var collapseAllBtn = document.createElement("button");
+        collapseAllBtn.className = "warning-files-ctrl-btn";
+        collapseAllBtn.type = "button";
+        collapseAllBtn.textContent = "全部收起";
+        collapseAllBtn.disabled = !anyGroupOpen;
+        collapseAllBtn.setAttribute("data-warn-focus", "bulk:" + wSha + ":collapse");
+        collapseAllBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          var fromKeyboard = ev.detail === 0;
+          groups.forEach(function (g) {
+            delete state.warningGroupOpen[wSha + "/" + g.key];
+          });
+          renderFeed({ preserveAnim: true });
+          if (fromKeyboard) {
+            focusWarnControl("bulk:" + wSha + ":expand");
+          }
+        });
+        controls.appendChild(collapseAllBtn);
 
-        if (isOpen) {
-          itemEl.appendChild(
-            buildFileChangeDetail(
-              state.warningChangeCache[cacheKey],
-              Boolean(state.warningChangeLoading[cacheKey])
-            )
-          );
-        }
+        bar.appendChild(controls);
+        card.appendChild(bar);
 
-        fileList.appendChild(itemEl);
-      });
+        groups.forEach(function (grp, idx) {
+          var groupOpenKey = wSha + "/" + grp.key;
+          var isGroupOpen = Boolean(state.warningGroupOpen[groupOpenKey]);
+          var bodyId = "warn-grp-" + (wSha ? wSha.slice(0, 10) : "0") + "-" + idx;
+
+          var grpEl = document.createElement("div");
+          grpEl.className = "warning-group" + (isGroupOpen ? " is-open" : "");
+
+          var grpBtn = document.createElement("button");
+          grpBtn.className = "warning-group-head";
+          grpBtn.type = "button";
+          grpBtn.setAttribute("aria-expanded", isGroupOpen ? "true" : "false");
+          if (isGroupOpen) {
+            grpBtn.setAttribute("aria-controls", bodyId);
+          }
+          grpBtn.setAttribute("data-warn-focus", "group:" + groupOpenKey);
+
+          var mainPart = document.createElement("span");
+          mainPart.className = "warning-group-main";
+
+          var chev = document.createElement("span");
+          chev.className = "warning-file-chevron";
+          chev.setAttribute("aria-hidden", "true");
+          chev.textContent = isGroupOpen ? "▾" : "▸";
+          mainPart.appendChild(chev);
+
+          var folderPathEl = document.createElement("span");
+          folderPathEl.className = "warning-group-path";
+          folderPathEl.textContent = grp.label;
+          folderPathEl.title = grp.label;
+          mainPart.appendChild(folderPathEl);
+
+          var countEl = document.createElement("span");
+          countEl.className = "warning-group-count";
+          countEl.textContent = grp.files.length + " 个文件";
+          mainPart.appendChild(countEl);
+
+          grpBtn.appendChild(mainPart);
+
+          if (grp.tallies.length || grp.pendingCount > 0) {
+            var metaPart = document.createElement("span");
+            metaPart.className = "warning-group-meta";
+
+            grp.tallies.forEach(function (tally) {
+              var tallyEl = document.createElement("span");
+              tallyEl.className = "warning-file-status warning-group-tally " + tally.cls;
+              tallyEl.textContent = tally.label + " " + tally.count;
+              metaPart.appendChild(tallyEl);
+            });
+
+            if (grp.pendingCount > 0) {
+              var grpPend = document.createElement("span");
+              grpPend.className = "warning-file-pending";
+              grpPend.textContent = "分析中";
+              grpPend.title = "有 " + grp.pendingCount + " 个文件正在分析中";
+              metaPart.appendChild(grpPend);
+            }
+
+            grpBtn.appendChild(metaPart);
+          }
+
+          grpBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            if (state.warningGroupOpen[groupOpenKey]) {
+              delete state.warningGroupOpen[groupOpenKey];
+            } else {
+              state.warningGroupOpen[groupOpenKey] = true;
+            }
+            renderFeed({ preserveAnim: true });
+          });
+
+          grpEl.appendChild(grpBtn);
+
+          if (isGroupOpen) {
+            var grpBody = document.createElement("div");
+            grpBody.className = "warning-group-body";
+            grpBody.id = bodyId;
+            grp.files.forEach(function (f) {
+              grpBody.appendChild(buildWarningFileItem(f, wGroup, wSha));
+            });
+            grpEl.appendChild(grpBody);
+          }
+
+          fileList.appendChild(grpEl);
+        });
+      }
 
       card.appendChild(fileList);
     }
@@ -1102,6 +1371,9 @@
         }
         Object.keys(state.warningFileOpen).forEach(function (k) {
           if (k.indexOf(wSha + "/") === 0) delete state.warningFileOpen[k];
+        });
+        Object.keys(state.warningGroupOpen).forEach(function (k) {
+          if (k.indexOf(wSha + "/") === 0) delete state.warningGroupOpen[k];
         });
         Object.keys(state.warningChangeCache).forEach(function (k) {
           if (k.indexOf(wGroup + "/" + wSha + "/") === 0) delete state.warningChangeCache[k];
@@ -1740,6 +2012,9 @@
     var focusedReplyFor = null;
     var focusedReplySel = null;
     var activeEl = document.activeElement;
+    var focusedWarnKey = (activeEl && chatFeedEl.contains(activeEl))
+      ? activeEl.getAttribute("data-warn-focus")
+      : null;
     chatFeedEl.querySelectorAll(".reply-inline-input[data-reply-for]").forEach(function (inp) {
       var key = inp.getAttribute("data-reply-for");
       if (key) {
@@ -2083,6 +2358,9 @@
     } else {
       chatFeedEl.scrollTop = savedScrollTop;
     }
+    if (focusedWarnKey) {
+      focusWarnControl(focusedWarnKey);
+    }
     updateJumpLatestVisibility();
     scheduleJumpLatestUpdate();
   }
@@ -2314,6 +2592,17 @@
         state.shouldScrollFocus = true;
         var wFiles = Array.isArray(firstWarn.files) ? firstWarn.files : [];
         if (wFiles.length && wFiles[0] && wFiles[0].path) {
+          var validWFiles = wFiles.filter(function (f) { return Boolean(f && f.path); });
+          if (validWFiles.length > WARNING_GROUP_THRESHOLD) {
+            var groups = groupWarningFiles(validWFiles);
+            for (var gi = 0; gi < groups.length; gi += 1) {
+              var hasFirst = groups[gi].files.some(function (f) { return f.path === wFiles[0].path; });
+              if (hasFirst) {
+                state.warningGroupOpen[(firstWarn.sha || "") + "/" + groups[gi].key] = true;
+                break;
+              }
+            }
+          }
           var openKey = (firstWarn.sha || "") + "/" + wFiles[0].path;
           state.warningFileOpen[openKey] = true;
           loadWarningChange(firstWarn.group || state.groupId, firstWarn.sha || "", wFiles[0].path);
@@ -2541,6 +2830,7 @@
           state.fullBodyOpen = {};
           state.repliesOpen = {};
           state.warningFileOpen = {};
+          state.warningGroupOpen = {};
           state.warningChangeCache = {};
           state.warningChangeLoading = {};
           state.warningAckBusy = {};
