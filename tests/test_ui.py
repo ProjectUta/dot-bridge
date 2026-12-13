@@ -1516,3 +1516,21 @@ class StaticPageTests(unittest.TestCase):
         self.assertIn('<div class="sheet-field is-hidden-el" id="add-join-workdir-wrap">', page)
         self.assertRegex(css, r"\n\.sheet-field \{[^}]*\bdisplay: flex;")
         self.assertRegex(css, r"\n\.sheet-field\.is-hidden-el \{\s*display: none;\s*\}")
+
+    def test_v2_sent_reply_returns_the_composer_to_a_new_message(self):
+        # 底部输入框的回复发出或进了发送队列就退出回复（同回复条的 ✕），光标回到输入框；发送失败时回复和草稿都留着。
+        script = (WEB / "v2/chat.js").read_text("utf-8")
+        helper = script[script.index("function endReplyAfterSend(draft) {"):script.index("function confirmSend() {")]
+        # 只管底部输入框的回复；发送途中已换了回复对象就不动（卡片里的追加回复、普通消息都不受影响）。
+        self.assertIn('if (draft.kind !== "message" || !draft.replyTo) return;', helper)
+        self.assertIn("if (!state.replyTarget || state.replyTarget.filename !== draft.replyTo) return;", helper)
+        self.assertIn("clearReplyTarget(true);", helper)
+        self.assertIn("composerInputEl.focus();", helper)
+        send = script[script.index("function confirmSend() {"):script.index("function applyInitialOpenParam() {")]
+        failed = send[send.index("if (res && res.ok === false) {"):]
+        failed = failed[:failed.index("}")]
+        queued = send[send.index("if (res && res.queued) {"):]
+        queued = queued[:queued.index("return;")]
+        self.assertNotIn("endReplyAfterSend", failed)
+        self.assertIn("endReplyAfterSend(draft);", queued)
+        self.assertEqual(send.count("endReplyAfterSend(draft);"), 2)

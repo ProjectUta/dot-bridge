@@ -2223,6 +2223,15 @@
     });
   }
 
+  // 底部输入框的回复发出（或已进发送队列）后退出回复，和点回复条的 ✕ 一样：
+  // 收件人、类型回到回复前的普通写信，光标回到输入框。发送失败时不调用，回复状态和草稿都留着。
+  function endReplyAfterSend(draft) {
+    if (draft.kind !== "message" || !draft.replyTo) return;
+    if (!state.replyTarget || state.replyTarget.filename !== draft.replyTo) return;
+    clearReplyTarget(true);
+    composerInputEl.focus();
+  }
+
   function confirmSend() {
     if (!state.pendingDraft) return;
     var draft = state.pendingDraft;
@@ -2254,6 +2263,7 @@
           });
         }
         showToast("已确认 · 发送中");
+        endReplyAfterSend(draft);
         return;
       }
       if (draft.kind === "reply") {
@@ -2264,6 +2274,7 @@
         showToast((res && res.message) || "已追加回复");
       } else {
         composerInputEl.value = "";
+        endReplyAfterSend(draft);
         refreshLocal().then(function () {
           chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
           updateJumpLatestVisibility();
