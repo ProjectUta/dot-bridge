@@ -1,0 +1,1459 @@
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date
+from inspect import getfullargspec
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
+import re
+import shutil
+import subprocess
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+from threading import Event
+import unittest
+from unittest.mock import Mock, patch
+# Load before tests fake sys.platform; on Windows a "darwin" import pulls in macOS-only _scproxy.
+import urllib.request  # noqa: F401
+
+from swall import health, verdict, webui
+from swall.analyze import END, SCHEMA_VERSION, START
+from swall.send import Preview, PreviewExpired
+from swall.state import FileLock, Store
+from tests.test_analyze import VALID
+
+if sys.platform == "darwin":
+    # 用例里的 patch.dict(sys.modules) 会把期间新导入的 PyObjC 模块删掉，PyObjC 不能再导入第二次
+    # （RuntimeError: Reload of objc._objc）。先在这里导入一次，之后的 patch.dict 就不会动它们。
+    try:
+        import AppKit  # noqa: F401
+    except ImportError:
+        pass
+
+
+class ReviewTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Store(Path(tmp.name))
+        apps = patch("swall.handoff.app_installed", side_effect=lambda backend: backend in self.apps)
+        self.apps = {"claude", "codex", "agy"}
+        apps.start()
+        self.addCleanup(apps.stop)
+        self.repo = dict(name="chat", me="Me", path=tmp.name, branch="main", github="org/chat")
+        self.config = {"repos": [self.repo, dict(self.repo, name="other", github="", me="Other")]}
+        self.api = webui.Api(self.config, self.store)
+        self.item = dict(repo="org/chat", filename="20260102-1024-问候.md", pinned="a" * 40,
+                         fingerprint="f" * 64, blob_id="1" * 40, format_error=None,
+                         analysis_version=SCHEMA_VERSION, analysis_language="zh", analysis=VALID, analysis_error=None,
+                         raw="---\nfrom: Pal\nto: Me, Bo\ntype: 请求\n---\n正文\n## 已读确认\n- [ ] Me\n- [ ] Bo\n",
+                         parsed={"sender": "Pal", "to": ["Me", "Bo"], "type": "请求"})
+        self.key = self.store.item_key(self.item)
+        self.store.put(self.item)
+        with self.store.edit() as state:
+            state["repos"] = {(r.get("github") or r["name"]): {"checked_sha": self.item["pinned"]} for r in self.config["repos"]}
+        self.public_analysis = {k: v for k, v in VALID.items() if k not in ("translated_title", "translated_body")}
+
+    def warning(self, group="org/chat", path="config.ini", sha=None, **fields):
+        with self.store.edit() as state:
+            state["repos"][group] = dict(last_sha=sha or "b" * 40, pending_warnings=[path],
+                                         warning_authors={path: ["Git <git@local>"]}, **fields)
+
+    def test_state_shape_body_selection_time_and_legacy_report(self):
+        second = dict(self.item, filename="20260101-2359-昨天.md")
+        older = dict(self.item, repo="other", filename="20251220-2222-过去.md")
+        self.store.put(second)
+        self.store.put(older)
+        self.assertEqual(self.api.select(self.key), {"ok": True})
+        with patch("swall.webui.date", wraps=date) as clock:
+            clock.today.return_value = date(2026, 1, 2)
+            state = self.api.get_state()
+        self.assertEqual(set(state), {"me", "letter", "letters", "current", "warnings", "busy", "backend", "language",
+                                      "handoff_target", "mode"})
+        self.assertEqual(state["current"], self.key)
+        self.assertEqual(state["me"], "Me")
+        self.assertFalse(state["busy"])
+        self.assertEqual(state["warnings"], [])
+        self.assertEqual([r["time"] for r in state["letters"]], ["12-20", "昨天", "10:24"])
+        caption = state["letters"][-1]
+        self.assertEqual(caption, {"key": self.key, "group": "org/chat", "label": "chat", "sender": "Pal", "title": "问候", "type": "请求",
+                                   "time": "10:24", "departed": False, "format_error": None, "translated_title": None})
+        self.assertEqual(state["letter"], {
+            **{k: v for k, v in caption.items() if k != "time"},
+            "repo": "org/chat", "filename": self.item["filename"], "commit": self.item["pinned"],
+            "body": [{"type": "paragraph", "inlines": [{"text": "正文", "bold": False, "code": False}]}],
+            "translated_body": None, "translation_status": "same", "translation_error": None,
+            "can_reply_all": True, "analysis": self.public_analysis, "analysis_error": None, "analysis_backend_label": "Claude", "handoff": None})
+        old = dict(self.item, analysis={"summary": "旧缓存"}, analysis_version=1)
+        self.store.put(old)
+        self.assertIsNone(self.api.get_state()["letter"]["analysis"])
+        self.assertEqual(self.api.get_state()["letter"]["analysis_error"], "尚未分析")
+        self.api.select(self.store.item_key(older))
+        self.assertEqual(self.api.get_state()["me"], "Other")
+
+    def test_language_settings_hide_old_analysis_and_localize_operations(self):
+        self.assertEqual(self.api.get_settings()["languages"],
+                         [{"id": "zh", "label": "中文"}, {"id": "en", "label": "English"},
+                          {"id": "ja", "label": "日本語"}])
+        for lang, label, notice, pending, invalid in (
+                ("en", "English", "next scan", "Not yet analyzed", "Invalid interface language."),
+                ("ja", "日本語", "次回のスキャン", "未分析", "表示言語が無効です。")):
+            result = self.api.set_language(lang)
+            self.assertTrue(result["ok"])
+            self.assertIn(label, result["message"])
+            self.assertIn(notice, result["message"])
+            self.assertEqual(self.api.get_settings()["language"], lang)
+            self.assertEqual(self.api.set_language([]), {"ok": False, "error": invalid})
+            self.assertFalse(self.api.set_language("xx")["ok"])
+            with self.api._write_lock:
+                self.assertFalse(self.api.set_language("zh")["ok"])
+            state = self.api.get_state()
+            self.assertEqual(state["language"], lang)
+            letter = state["letter"]
+            self.assertIsNone(letter["analysis"])
+            self.assertEqual(letter["analysis_error"], pending)
+            self.assertEqual(letter["translation_status"], "pending")
+            self.assertIsNone(letter["translation_error"])
+            self.assertIsNone(letter["translated_body"])
+            self.assertIsNone(letter["translated_title"])
+            self.assertIsNone(state["letters"][0]["translated_title"])
+
+    def test_translation_states_preserve_original_and_render_only_blocks(self):
+        self.api.set_language("en")
+        source = "原文"
+        unsafe = "<script>example</script>"
+        report = dict(VALID, translated_body="## Hello\n\n" + unsafe, translated_title=unsafe)
+        item = dict(self.item, analysis_language="en", parsed=dict(self.item["parsed"], body=source))
+        for fields, status in [
+                ({"analysis": report}, "done"),
+                ({"analysis": dict(report, translated_title="")}, "done"),
+                ({"analysis": dict(report, translated_body="")}, "same"),
+                ({"analysis": report, "analysis_language": "ja"}, "pending"),
+                ({"analysis": None, "analysis_error": "Codex 分析超时，进程已终止"}, "error"),
+                ({"analysis": report, "parsed": dict(item["parsed"], body="字" * 30001)}, "too_long"),
+                ({"format_error": "第一行必须为 ---", "parsed": None}, "none")]:
+            with self.subTest(status=status):
+                self.store.put(dict(item, **fields))
+                state = self.api.get_state()
+                letter = state["letter"]
+                title = (fields["analysis"]["translated_title"] or None) if status == "done" else None
+                for caption in (letter, state["letters"][0]):
+                    self.assertEqual(caption["title"], "问候")
+                    self.assertEqual(caption["translated_title"], title)
+                self.assertEqual(letter["translation_status"], status)
+                if status == "done":
+                    self.assertEqual(letter["body"], webui.richtext.parse(source))
+                    self.assertEqual(letter["translated_body"], webui.richtext.parse(report["translated_body"]))
+                    self.assertNotIn("translated_body", letter["analysis"])
+                    self.assertNotIn("translated_title", letter["analysis"])
+                else:
+                    self.assertIsNone(letter["translated_body"])
+                if status == "error":
+                    self.assertIn("timed out", letter["translation_error"])
+                    self.assertEqual(letter["analysis_error"], letter["translation_error"])
+                else:
+                    self.assertIsNone(letter["translation_error"])
+
+    def test_unselected_titles_use_each_repository_reader_and_cache_version(self):
+        self.api.set_language("en")
+        self.api.select(self.key)
+        for minute, reader, version in (("1025", "Other", SCHEMA_VERSION), ("1026", "Me", SCHEMA_VERSION),
+                                        ("1027", "Other", SCHEMA_VERSION - 1)):
+            self.store.put(dict(self.item, repo="other", filename=f"20260102-{minute}-回复-问候.md",
+                                analysis=dict(VALID, translated_title="Greetings", translated_body="Hello"),
+                                analysis_me=reader, analysis_version=version, analysis_language="en"))
+        state = self.api.get_state()
+        self.assertEqual(state["current"], self.key)
+        self.assertEqual([row["translated_title"] for row in state["letters"]], [None, "Greetings", None, None])
+        self.assertTrue(all(row["title"] == "问候" for row in state["letters"]))
+
+    def test_key_validation_and_stale_queue(self):
+        self.store.finish(self.item, "read_elsewhere")
+        for key in (self.key, "", None, ["org/chat"], "../../state.json", "x" * 65537):
+            for method in ("send", "mark_read", "handoff", "ignore", "select", "open_letter"):
+                with self.subTest(method=method, key_type=type(key)), patch.object(webui, "deliver") as deliver:
+                    args = (key, "回复", False, True) if method == "send" else (key,)
+                    self.assertFalse(getattr(self.api, method)(*args)["ok"])
+                    deliver.assert_not_called()
+        self.assertIsNone(self.api.get_state()["letter"])
+        self.assertFalse(self.store.handoff_path(self.item).exists())
+
+    def test_send_validates_inputs_without_constructing_a_preview(self):
+        with patch.object(webui, "make_preview") as preview:
+            for body, all_, mention in (("", False, True), (" \t\n", False, True), (True, False, True),
+                                        ("a" * 20001, False, True), ("好", 1, True), ("好", False, "是")):
+                self.assertFalse(self.api.send(self.key, body, all_, mention)["ok"])
+            self.item["parsed"]["to"] = ["Me"]
+            self.store.put(self.item)
+            self.assertFalse(self.api.get_state()["letter"]["can_reply_all"])
+            self.assertFalse(self.api.send(self.key, "正文", True, True)["ok"])
+            preview.assert_not_called()
+
+    def test_send_one_click_and_mark_read_message(self):
+        preview = Preview("draft.md", "reply")
+        with patch.object(webui, "make_preview", return_value=preview) as make, \
+                patch.object(webui, "deliver", return_value="已发送给 Pal") as deliver:
+            self.assertEqual(self.api.send(self.key, "正文", True, False), {"ok": True, "message": "已发送给 Pal"})
+            make.assert_called_once_with(self.repo, self.item, "正文", True, False, store=self.store)
+            deliver.assert_called_once_with(self.config, self.repo, self.store, self.item, preview, lang="zh")
+            with patch.object(webui.outbox, "read_task", wraps=self.read_task):
+                self.assertTrue(self.api.mark_read(self.key)["queued"])
+            self.assertEqual(deliver.call_count, 1)
+
+    def read_task(self, config, repo, store, item, key):
+        return webui.outbox._task(repo, "read", item["filename"], item["pinned"], blob=item["blob_id"],
+                                  fingerprint=item["fingerprint"], queue_key=key)
+
+    def test_batch_rejects_invalid_lists_before_processing_any_key(self):
+        invalid = (None, self.key, (self.key,), [], [self.key, ""], [self.key, []],
+                   [self.key, self.key], [self.key, *map(str, range(50))])
+        for method in (self.api.mark_read_many, self.api.handoff_many):
+            with patch.object(self.api, "_repo_item") as lookup:
+                for keys in invalid:
+                    with self.subTest(method=method.__name__, keys=keys):
+                        self.assertEqual(method(keys), {"ok": False, "error": webui.t("bad_args", "zh")})
+                lookup.assert_not_called()
+
+    def same_letter_in_another_group(self):
+        repo = dict(self.repo, github="another/chat", path=str(self.store.data / "another"))
+        self.config["repos"].append(repo)
+        self.api = webui.Api(self.config, self.store)
+        other = dict(self.item, repo=webui.group_key(repo))
+        self.store.put(other)
+        with self.store.edit() as state:
+            state["repos"][other["repo"]] = {"checked_sha": other["pinned"]}
+        return repo, other
+
+    def test_mark_read_many_accepts_fifty_and_continues_after_delivery_error(self):
+        other_repo, second = self.same_letter_in_another_group()
+        self.api.set_language("en")
+        missing = list(map(str, range(48)))
+        with patch.object(webui.outbox, "read_task", side_effect=[OSError("disk busy"),
+                self.read_task(self.config, other_repo, self.store, second, self.store.item_key(second))]) as prepare, \
+                patch.object(self.api, "_refresh") as refresh:
+            result = self.api.mark_read_many([self.key, *missing, self.store.item_key(second)])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["done"], 1)
+        self.assertEqual(result["failed"], [
+            {"key": self.key, "error": webui.t("technical_error", "en", detail="disk busy")},
+            *({"key": key, "error": webui.t("stale", "en")} for key in missing)])
+        self.assertEqual(result["message"], webui.t("batch_read_summary", "en", done=1, failed=49))
+        self.assertEqual([c.args[-1] for c in prepare.call_args_list], [self.key, self.store.item_key(second)])
+        refresh.assert_called_once_with(groups=[second["repo"]], kinds=["pending", "history"])
+
+    def test_handoff_many_merges_complete_notes_in_request_order(self):
+        second = dict(self.item, filename="20260102-1100-second.md", raw=self.item["raw"].replace("正文", "第二封"))
+        self.store.put(second)
+        keys = [self.store.item_key(second), self.key]
+        webui.backends.update_setting(self.store.data, "handoff_target", "codex")
+        with patch.object(webui, "open_handoff", side_effect=[False, True]) as launch:
+            manual = self.api.handoff_many(keys[::-1])
+            self.assertEqual(manual, {"ok": False, "done": 0, "message": "已交接 0 封，2 封失败。",
+                                      "error": "已交接 0 封，2 封失败。",
+                                      "failed": [{"key": k, "error": webui.t("manual_open", "zh")} for k in keys[::-1]]})
+            self.assertEqual({self.store.item_key(i) for i in self.store.pending()}, set(keys))
+            launch.assert_called_once()
+            previous_path = launch.call_args.args[1]
+            launch.reset_mock()
+            result = self.api.handoff_many(keys)
+            launch.assert_called_once_with(self.repo, previous_path, "codex", config=self.config, data=self.store.data)
+        self.assertEqual(result, {"ok": True, "done": 2, "failed": [], "message": "已交接 2 封，0 封失败。"})
+        self.assertEqual(previous_path.parent, self.store.data.resolve() / "handoff")
+        self.assertRegex(previous_path.name, r"^batch-[0-9a-f]{24}\.md$")
+        merged = previous_path.read_text("utf-8")
+        self.assertTrue(merged.startswith(webui.t("batch_handoff_header", "zh", count=2)))
+        self.assertEqual((merged.count(START), merged.count(END)), (2, 2))
+        notes = [self.store.handoff_path(item).read_text("utf-8") for item in (second, self.item)]
+        self.assertLess(merged.index(notes[0]), merged.index(notes[1]))
+        state = self.store.read()
+        self.assertEqual(state["handled"], dict.fromkeys(keys, "handed_off"))
+        self.assertEqual(state["handoff_backends"], dict.fromkeys(keys, "codex"))
+
+    def test_handoff_many_opens_each_repo_and_isolates_open_failures(self):
+        other_repo, other = self.same_letter_in_another_group()
+        other_key = self.store.item_key(other)
+        with patch.object(webui, "open_handoff", side_effect=[OSError("open failed"), True]) as launch:
+            result = self.api.handoff_many([self.key, other_key])
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["done"], 1)
+        self.assertEqual(result["failed"], [{"key": self.key, "error": "open failed"}])
+        self.assertEqual([c.args[0] for c in launch.call_args_list], [self.repo, other_repo])
+        paths = [c.args[1] for c in launch.call_args_list]
+        self.assertNotEqual(*paths)
+        for path, item in zip(paths, (self.item, other)):
+            self.assertEqual(path.read_text("utf-8").count(START), 1)
+            self.assertIn(self.store.handoff_path(item).read_text("utf-8"), path.read_text("utf-8"))
+        self.assertEqual(self.store.read()["handled"], {other_key: "handed_off"})
+
+    def test_handoff_many_skips_unanalyzed_and_missing_blob_before_writing(self):
+        pending = dict(self.item, filename="20260102-1100-pending.md", analysis=None)
+        missing = dict(self.item, filename="20260102-1200-missing.md", blob_id=None)
+        for item in (pending, missing):
+            self.store.put(item)
+        keys = [self.store.item_key(i) for i in (pending, missing)]
+        with patch.object(webui, "open_handoff", return_value=True) as launch, \
+                patch.object(webui, "write_handoff", wraps=webui.write_handoff) as write:
+            result = self.api.handoff_many([*keys, self.key])
+        write.assert_called_once()
+        self.assertEqual(write.call_args.args[1]["filename"], self.item["filename"])
+        launch.assert_called_once()
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["done"], 1)
+        self.assertEqual(result["failed"], [{"key": key, "error": webui.t(reason, "zh")}
+                         for key, reason in zip(keys, ("handoff_requires_analysis", "missing_oid"))])
+        self.assertEqual({self.store.item_key(i) for i in self.store.pending()}, set(keys))
+
+    def test_restore_compares_body_and_both_switches_then_sends_exact_candidate(self):
+        saved = Preview("saved.md", "上次的提交", ("原稿", True, False))
+        with patch.object(webui, "make_preview", return_value=saved), patch.object(webui, "deliver") as deliver:
+            for values in (("新稿", True, False), ("原稿", False, False), ("原稿", True, True)):
+                result = self.api.send(self.key, *values)
+                self.assertFalse(result["ok"])
+                self.assertIn("已恢复到编辑框", result["error"])
+                self.assertEqual(result["restored"], {"body": "原稿", "reply_all": True, "mention": False})
+            deliver.assert_not_called()
+            deliver.return_value = "已推送"
+            self.assertTrue(self.api.send(self.key, *saved.restored_inputs)["ok"])
+            deliver.assert_called_once_with(self.config, self.repo, self.store, self.item, saved, lang="zh")
+
+    def test_expired_preview_or_delivery_error_is_returned_verbatim(self):
+        for failure in ("make_preview", "deliver"):
+            with self.subTest(failure=failure), patch.object(webui, "make_preview",
+                    return_value=Preview("n", "t")) as make, patch.object(webui, "deliver") as deliver:
+                (make if failure == "make_preview" else deliver).side_effect = PreviewExpired("原信有变化")
+                self.assertEqual(self.api.send(self.key, "正文", False, True), {"ok": False, "error": "原信有变化"})
+                if failure == "make_preview":
+                    deliver.assert_not_called()
+                self.assertEqual(self.store.pending(), [self.item])
+                self.assertFalse(self.api.get_state()["busy"])
+
+    def test_concurrent_writes_are_refused_while_polling_works(self):
+        entered, resume = Event(), Event()
+        def prepare(*args):
+            entered.set()
+            resume.wait(5)
+            return self.read_task(*args)
+        with patch.object(webui.outbox, "read_task", side_effect=prepare), ThreadPoolExecutor(max_workers=1) as pool:
+            active = pool.submit(self.api.mark_read, self.key)
+            try:
+                self.assertTrue(entered.wait(3))
+                self.assertTrue(self.api.get_state()["busy"])
+                operations = ((self.api.send, (self.key, "正文", False, True)), (self.api.close, ()),
+                              (self.api.ack, ("org/chat", "b" * 40)),
+                              *((getattr(self.api, m), (self.key,)) for m in
+                                ("ignore", "select", "handoff", "mark_read", "open_letter")))
+                for operation, args in operations:
+                    self.assertEqual(operation(*args), {"ok": False, "error": "正在处理上一个操作"})
+            finally:
+                resume.set()
+            self.assertTrue(active.result(timeout=3)["ok"])
+
+    def test_ack_validates_live_full_sha_and_only_clears_the_requested_group(self):
+        self.warning()
+        self.warning("other")
+        sha = "b" * 40
+        for group, pin in (("unknown", sha), ("org/chat", sha[:12]), ("org/chat", "c" * 40), ("org/chat", None),
+                           (["org/chat"], sha), ("g" * 32769, sha)):
+            self.assertFalse(self.api.ack(group, pin)["ok"])
+        state = self.api.get_state()
+        self.assertEqual(state["warnings"][0]["files"], [{"path": "config.ini", "authors": ["Git <git@local>"],
+                                                          "commits": [], "summary": "", "explain_status": "none"}])
+        new_sha = sha[:12] + "c" * 28
+        self.warning(sha=new_sha)
+        self.assertFalse(self.api.ack("org/chat", sha)["ok"])
+        # Ack must succeed immediately even while scan.lock is held.
+        with FileLock(self.store.data / "scan.lock"):
+            self.assertTrue(self.api.ack("org/chat", new_sha)["ok"])
+        self.assertFalse(self.api.ack("org/chat", new_sha)["ok"])
+        self.assertEqual([w["group"] for w in self.api.get_state()["warnings"]], ["other"])
+        self.assertIsNone(self.api.get_state()["current"])  # queue item belongs to an earlier scan
+
+    def test_lazy_detail_requires_current_repo_pin_and_exact_known_path(self):
+        self.warning(path="--odd/path")
+        args = ("org/chat", "b" * 40, "--odd/path")
+        with patch.object(webui.changes, "file_detail", wraps=webui.changes.file_detail) as load:
+            self.api.get_state()
+            for bad in (("org/chat", args[1], "../../other"), ("other", args[1], args[2]),
+                        ("org/chat", "c" * 40, args[2]), ("org/chat", args[1], []), ("org/chat", args[1], "a"*65537)):
+                self.assertFalse(self.api.get_change(*bad)["ok"])
+            load.assert_not_called()
+            self.assertEqual(self.api.get_change(*args), {"explain_status": "none", "diff": None, "detail": "",
+                                                          "diff_note": "旧版本告警，无法显示改动内容"})
+        self.warning(path=webui.changes.FIRST_RUN)
+        self.assertTrue(self.api.get_state()["warnings"][0]["first_run"])
+        self.assertEqual(self.api.get_state()["warnings"][0]["files"], [])
+
+    def test_warning_shows_its_range_and_each_files_commits(self):
+        self.warning(warning_base="a" * 40,
+                     warning_commits={"config.ini": [["c" * 40, "Git <git@local>"], ["d" * 40, None]]})
+        warning = self.api.get_state()["warnings"][0]
+        self.assertEqual((warning["base"], warning["sha"]), ("a" * 40, "b" * 40))
+        self.assertEqual(warning["files"][0]["commits"], [{"sha": "c" * 40, "author": "Git <git@local>"},
+                                                          {"sha": "d" * 40, "author": None}])
+        self.warning(path=webui.changes.FIRST_RUN, warning_base="a" * 40)
+        self.assertIsNone(self.api.get_state()["warnings"][0]["base"])
+
+    def test_format_error_and_open_letter_only_uses_configured_github_url(self):
+        self.assertFalse(self.api.open_letter(self.key)["ok"])
+        broken = dict(self.item, format_error="信头错误", parsed=None, raw="<script>bad</script>", analysis=None)
+        self.store.put(broken)
+        self.assertEqual(self.api.get_state()["letter"]["body"], [{"type": "code", "text": broken["raw"]}])
+        self.assertFalse(self.api.send(self.key, "回复", False, True)["ok"])
+        self.assertFalse(self.api.mark_read(self.key)["ok"])
+        with patch.object(webui.webbrowser, "open", return_value=True) as opener:
+            self.assertTrue(self.api.open_letter(self.key)["ok"])
+            opener.assert_called_once_with("https://github.com/org/chat/blob/main/.bridge/inbox/"
+                                           "20260102-1024-%E9%97%AE%E5%80%99.md")
+        self.assertFalse(self.api.handoff(self.key)["ok"])
+        self.assertFalse(self.store.handoff_path(broken).exists())
+        self.assertTrue(self.api.close()["ok"])
+        self.assertEqual(len(self.store.pending()), 1)
+
+    def test_only_local_none_allows_handoff_without_analysis(self):
+        item = dict(self.item, analysis=None, analysis_pending=True, analysis_backend="none", ai_backend="none")
+        self.store.put(item)
+        self.assertFalse(self.api.handoff(self.key)["ok"])
+        self.assertTrue(self.api.set_backend("none")["ok"])
+        with patch.object(webui, "open_handoff", return_value=False) as opened:
+            for lang in ("zh", "en", "ja"):
+                self.assertEqual(self.api.set_language(lang)["message"],
+                                 webui.t("language_saved", lang, label=webui.i18n.LANGS[lang]))
+                notice = webui.t("no_ai_notice", lang)
+                state = self.api.get_state()
+                self.assertEqual(state["backend"]["label"], webui.t("no_ai", lang))
+                self.assertEqual(state["letter"]["analysis_notice"], notice)
+                self.assertIsNone(state["letter"]["analysis"])
+                self.assertTrue(state["letter"]["handoff_ready"])
+                self.assertTrue(self.api.handoff(self.key)["ok"])
+                path = opened.call_args.args[1]
+                text = path.read_text("utf8")
+                self.assertTrue(text.startswith(notice))
+                self.assertIn("verify-handoff --id ", text)
+                self.assertNotIn(webui.t("analysis_title", lang), text)
+                self.api.handoff_many([self.key])
+                self.assertTrue(opened.call_args.args[1].read_text("utf8").startswith(notice))
+            self.store.put(dict(item, format_error="bad"))
+            self.assertFalse(self.api.handoff(self.key)["ok"])
+            self.store.put(item)
+            self.api._repos["org/chat"]["readonly"] = True
+            self.assertFalse(self.api.handoff(self.key)["ok"])
+            self.api._repos["org/chat"].pop("readonly")
+            self.config["claude_path"] = sys.executable
+            self.assertTrue(self.api.set_backend("claude")["ok"])
+            self.assertFalse(self.api.handoff(self.key)["ok"])
+
+    def test_handoff_requires_success_before_write_or_open(self):
+        with patch.object(webui, "write_handoff") as write, patch.object(webui, "open_handoff") as launch:
+            for lang in ("zh", "en", "ja"):
+                webui.i18n.save(self.store.data, lang)
+                for fields in ({"analysis": None, "analysis_pending": True}, {"analysis_error": "timeout"},
+                               {"analysis_version": 1}, {"format_error": "broken"}):
+                    with self.subTest(lang=lang, fields=fields):
+                        self.store.put(dict(self.item, analysis_language=lang) | fields)
+                        self.assertEqual(self.api.handoff(self.key),
+                                         {"ok": False, "error": webui.t("handoff_requires_analysis", lang)})
+            write.assert_not_called()
+            launch.assert_not_called()
+        self.assertEqual(len(self.store.pending()), 1)
+
+    def test_handoff_manual_retry_finishes_locally_and_advances(self):
+        # Handoff must succeed immediately even while scan.lock is held.
+        with (FileLock(self.store.data / "scan.lock"),
+              patch.object(webui, "open_handoff", return_value=False), patch.object(webui, "deliver") as mark):
+            result = self.api.handoff(self.key)
+            self.assertTrue(result["ok"])
+            self.assertIn("手动打开", result["message"])
+            mark.assert_not_called()
+        path = self.store.handoff_path(self.item)
+        self.assertEqual(self.api.get_state()["letter"]["handoff"],
+                         {"path": str(path), "opened": False, "backend_label": "Claude"})
+        self.assertTrue(path.is_file())
+        next_item = dict(self.item, filename="20260102-1200-信.md")
+        self.store.put(next_item)
+        with patch.object(webui, "open_handoff", return_value=True), patch.object(webui, "deliver") as mark:
+            self.assertEqual(self.api.handoff(self.key),
+                             {"ok": True, "message": "已交给 Claude 处理，处理完由 Claude 勾选已读"})
+            self.assertEqual(self.store.read()["handled"][self.key], "handed_off")
+            self.assertTrue(path.is_file())
+            next_key = self.store.item_key(next_item)
+            self.assertEqual(self.api.get_state()["current"], next_key)
+            self.assertTrue(self.api.handoff(next_key)["ok"])
+            self.assertEqual(self.api.get_state()["letters"], [])
+            mark.assert_not_called()
+
+    def test_switch_backend_keeps_cached_analysis_and_handoff_source(self):
+        self.config.update(codex_path=sys.executable, agy_path=str(self.store.data / "missing-agy"),
+                           claude_path=str(self.store.data / "missing-claude"))
+        self.assertFalse(self.api.set_backend([])["ok"])
+        self.assertFalse(self.api.set_backend("agy")["ok"])
+        self.assertFalse((self.store.data / "settings.json").exists())
+        with self.api._write_lock:
+            self.assertIn("上一个操作", self.api.set_backend("codex")["error"])
+        self.assertEqual(self.api.set_backend("codex"), {"ok": True, "message": "已切换到 Codex，之后的分析都用它"})
+        with patch.object(webui.backends, "command_prefix", wraps=webui.backends.command_prefix) as resolve:
+            settings = webui.Api(self.config, self.store).get_settings()
+            self.assertCountEqual([call.args[1] for call in resolve.call_args_list], webui.backends.LABELS)
+        self.assertEqual(settings["backend"], "codex")
+        # Backends that are not installed are not listed at all.
+        self.assertEqual([o["id"] for o in settings["options"]], ["codex", "none"])
+        self.assertTrue(settings["options"][0]["available"])
+        self.assertEqual(settings["handoff"], "codex")
+        self.assertEqual([o["id"] for o in settings["handoff_options"]], ["claude", "codex", "agy", "codex-cli"])
+        state = self.api.get_state()
+        self.assertEqual(state["backend"], {"id": "codex", "label": "Codex"})
+        self.assertEqual(state["letter"]["analysis_backend_label"], "Claude")
+        self.assertEqual(state["letter"]["analysis"], self.public_analysis)
+        updated = dict(self.item, analysis_backend="agy")
+        self.store.put(updated)
+        with patch.object(webui, "open_handoff", return_value=True) as launch:
+            self.assertTrue(self.api.handoff(self.key)["ok"])
+            self.assertEqual(launch.call_args.args[2], "codex")
+        self.config["claude_path"] = sys.executable
+        self.assertTrue(self.api.set_backend("claude")["ok"])
+        with self.store.edit() as state:
+            state["handed_off_at"][self.key] = 0
+        self.store.put(updated)
+        letter = self.api.get_state()["letter"]
+        self.assertEqual(letter["analysis_backend_label"], "Antigravity")
+        self.assertEqual(letter["handoff"]["backend_label"], "Codex")
+
+    def test_inferred_handoff_follows_backend_until_selected(self):
+        self.apps = {"codex"}
+        self.config.update(claude_path=sys.executable, codex_path=sys.executable)
+
+        def check(target, saved):
+            settings = self.api.get_settings()
+            self.assertEqual((settings["handoff"], settings["handoff_saved"]), (target, saved))
+            self.assertEqual(self.api.get_state()["handoff_target"]["id"], target)
+
+        check("claude-cli", False)
+        self.assertTrue(self.api.set_backend("codex")["ok"])
+        check("codex", False)
+        self.assertTrue(self.api.set_handoff("codex")["ok"])
+        self.assertTrue(self.api.set_backend("claude")["ok"])
+        self.api = webui.Api(self.config, self.store)
+        check("codex", True)
+        self.apps.clear()
+        check("claude-cli", False)
+
+    def test_handoff_offers_available_ais_and_falls_back_when_none_remain(self):
+        self.apps = set()
+        self.config.update(claude_path=sys.executable, codex_path=str(self.store.data / "missing-codex"),
+                           agy_path=str(self.store.data / "missing-agy"))
+        settings = self.api.get_settings()
+        self.assertEqual(settings["handoff"], "claude-cli")  # no desktop app: the CLI of the same AI
+        self.assertEqual(settings["handoff_options"],
+                         [{"id": "claude-cli", "label": "Claude Code CLI"}])
+        self.assertEqual(self.api.get_state()["handoff_target"], {"id": "claude-cli", "label": "Claude Code CLI"})
+        self.assertFalse(self.api.set_handoff("codex-cli")["ok"])
+        self.assertFalse(self.api.set_handoff(["file"])["ok"])
+        with patch.object(webui, "open_handoff", return_value=True) as launch:
+            self.assertEqual(self.api.handoff(self.key)["message"],
+                             "已交给 Claude Code CLI 处理，处理完由 Claude Code CLI 勾选已读")
+            self.assertEqual(launch.call_args.args[2], "claude-cli")
+        self.assertEqual(self.store.read()["handoff_backends"][self.key], "claude-cli")
+
+        second = dict(self.item, filename="20260102-1200-信.md")
+        self.store.put(second)
+        self.assertFalse(self.api.set_handoff("file")["ok"])
+        self.config["claude_path"] = str(self.store.data / "missing-claude")
+        self.assertEqual(self.api.get_settings()["handoff_options"], [])
+        self.assertEqual(self.api.get_state()["handoff_target"]["id"], "file")
+        with patch.object(webui, "open_handoff", return_value=False) as launch:
+            self.assertIn("手动打开", self.api.handoff(self.store.item_key(second))["message"])
+            self.assertEqual(launch.call_args.args[2], "file")
+        self.assertEqual(len(self.store.pending()), 1)  # only opening the file does not count as handed off
+
+        # The saved choice no longer exists (an app was uninstalled): fall back without failing.
+        webui.backends.update_setting(self.store.data, "handoff_target", "codex")
+        self.config["claude_path"] = sys.executable
+        self.assertEqual(self.api.get_settings()["handoff"], "claude-cli")
+
+    def test_state_does_not_probe_installed_ais_on_every_poll(self):
+        with patch.object(webui, "available_targets", return_value=["codex"]) as probe:
+            for _ in range(3):
+                self.assertEqual(self.api.get_state()["handoff_target"]["id"], "codex")
+            self.assertEqual(probe.call_count, 1)
+            self.api.get_settings()
+            self.assertEqual(probe.call_count, 2)
+
+    def test_ignore_advances_to_next_in_chronological_order(self):
+        for hour in ("0800", "1200"):
+            self.store.put(dict(self.item, filename=f"20260102-{hour}-信.md"))
+        self.api.select(self.key)
+        self.api.get_state()
+        self.assertTrue(self.api.ignore(self.key)["ok"])
+        state = self.api.get_state()
+        self.assertEqual(state["letter"]["filename"], "20260102-1200-信.md")
+        self.assertEqual(self.store.read()["handled"][self.key], "ignored")
+
+    def test_caption_drops_stacked_reply_prefixes(self):
+        from datetime import date
+        item = {"filename": "20261206-1201-回复-回复-回复-cloud-kite-parade路线图.md", "parsed": {}}
+        self.assertEqual(webui._caption(item, "k", date(2026, 12, 6))["title"], "cloud-kite-parade路线图")
+        item["filename"] = "20261206-1201-回复-.md"
+        self.assertEqual(webui._caption(item, "k", date(2026, 12, 6))["title"], "回复-")
+
+    def test_windows_requires_webview2_before_it_exposes_the_bridge(self):
+        binding = Mock()
+        platforms = Mock()
+        platforms.winforms.renderer = "mshtml"
+        with patch.object(sys, "platform", "win32"), \
+                patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}):
+            with self.assertRaisesRegex(RuntimeError, "WebView2"):
+                webui.run_ui(self.config, self.store)
+        binding.create_window.assert_not_called()
+        binding.start.assert_not_called()
+
+    def test_webview_storage_uses_unique_dir_cleans_stale_and_never_follows_links(self):
+        root = self.store.data / "webview"
+        stale = root / "s-000000000000"
+        (stale / "nested").mkdir(parents=True)
+        (stale / "nested" / "old.txt").write_text("old", "utf-8")
+        (root / "stray.tmp").write_text("tmp", "utf-8")
+        outside = self.store.data / "keep-me"
+        outside.mkdir()
+        sentinel = outside / "safe.txt"
+        sentinel.write_text("safe", "utf-8")
+        link = root / "s-link"
+        link_created = False
+        try:
+            link.symlink_to(outside, target_is_directory=True)
+            link_created = True
+        except OSError:
+            pass
+        first = webui._webview_storage(self.store.data)
+        second = webui._webview_storage(self.store.data)
+        self.assertEqual(first.parent, root)
+        self.assertEqual(second.parent, root)
+        self.assertNotEqual(first, second)
+        self.assertFalse(stale.exists())
+        self.assertFalse((root / "stray.tmp").exists())
+        if link_created:
+            self.assertFalse(link.exists() or link.is_symlink())
+        self.assertTrue(sentinel.is_file())
+
+    def test_setup_window_bridge_and_finish(self):
+        from datetime import datetime
+        from unittest.mock import MagicMock
+        import main
+        root = self.store.data
+        store = Store(root / "data")
+        (root / "installed_commit.txt").write_text("36fdf14", "utf-8")
+        binding, platforms = MagicMock(screens=[]), Mock()
+        platforms.winforms.renderer = "edgechromium"
+        window = binding.create_window.return_value
+        expected = {
+            "client_preferences", "client_set_preferences", "client_set_backend",
+            "client_setup_status", "client_setup_install", "client_setup_install_poll",
+            "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
+            "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
+            "setup_choose_folder", "setup_finish",
+        }
+
+        def start(worker, **options):
+            self.assertTrue(FileLock(store.data / "setup.lock", None).active())
+            self.assertFalse(options["debug"])
+            self.assertEqual(Path(options["storage_path"]).parent, store.data / "setup-webview")
+            methods = {f.__name__: f for f in window.expose.call_args.args}
+            self.assertEqual(set(methods), expected)
+            self.assertEqual(getfullargspec(methods["setup_choose_folder"]).args, [])
+            self.assertEqual(getfullargspec(methods["client_setup_install"]).args, ["tool", "confirmed"])
+            marker = store.data / "setup.json"
+            self.assertFalse(methods["setup_finish"](True)["ok"])
+            self.assertFalse(methods["setup_finish"]()["ok"])
+            self.assertFalse(marker.exists())
+            window.destroy.assert_not_called()
+            self.assertTrue(methods["setup_finish"]()["ok"])
+            record = webui.read_json(marker)
+            self.assertEqual(record["version"], "36fdf14")
+            self.assertIsNotNone(datetime.fromisoformat(record["completed_at"]).tzinfo)
+            window.destroy.assert_called_once_with()
+
+        binding.start.side_effect = start
+        with patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}), \
+                patch.object(webui, "_work_area", return_value=(0, 0, 1280, 752)), \
+                patch.object(webui.setupapi, "required_ready", side_effect=[False, True]), \
+                FileLock(store.data / "ui.lock", None):
+            self.assertEqual(main.main(["setup"], config=self.config, store=store), 0)
+        binding.create_window.assert_called_once()
+        args, kw = binding.create_window.call_args
+        self.assertTrue(args[1].startswith("file:") and args[1].endswith("/v2/setup.html"))
+        self.assertEqual((kw["width"], kw["height"]), (880, 640))
+        self.assertTrue(kw["resizable"] and kw["frameless"])
+        self.assertFalse(kw["easy_drag"])
+        self.assertEqual(kw["transparent"], kw["vibrancy"])
+        self.assertEqual(dir(kw["js_api"]), [])
+        self.assertFalse(hasattr(kw["js_api"], "__class__"))
+        self.assertFalse((store.data / "setup.lock").exists())
+
+    def test_setup_choose_folder(self):
+        import stat
+        from unittest.mock import MagicMock
+        binding = MagicMock(screens=[])
+        window = binding.create_window.return_value
+        dialog = window.create_file_dialog
+        root = self.store.data
+        folder = root / "工作 目录"
+        folder.mkdir()
+        settings = root / "settings.json"
+        with patch.object(webui, "_webview_backend", return_value=(binding, None)), \
+                patch.dict(sys.modules, {"webview": binding}):
+            webui.run_setup(self.config, self.store)
+            choose = {f.__name__: f for f in window.expose.call_args.args}["setup_choose_folder"]
+            self.assertFalse(choose(str(root))["ok"])
+            dialog.assert_not_called()
+            dialog.return_value = None
+            self.assertEqual(choose(), {"path": None})
+            dialog.assert_called_once_with(binding.FileDialog.FOLDER, directory=str(Path.home()))
+            self.assertFalse(settings.exists())
+
+            webui.backends.update_setting(root, "default_workdir", str(root))
+            original = settings.read_bytes()
+            dialog.return_value = (str(folder),)
+            self.assertEqual(choose(), {"path": str(folder)})
+            dialog.assert_called_with(binding.FileDialog.FOLDER, directory=str(root))
+            self.assertEqual(settings.read_bytes(), original)
+
+            missing = root / "missing"
+            webui.backends.update_setting(root, "default_workdir", str(missing))
+            dialog.return_value = ()
+            self.assertEqual(choose(), {"path": None})
+            dialog.assert_called_with(binding.FileDialog.FOLDER, directory=str(Path.home()))
+            for result in [(".",), (str(missing),), (str(settings),), (None,), str(root), (str(root), str(folder))]:
+                with self.subTest(result=result):
+                    dialog.return_value = result
+                    self.assertFalse(choose()["ok"])
+            self.assertFalse(missing.exists())
+
+            dialog.return_value = (str(folder),)
+            with patch.object(Path, "lstat", return_value=Mock(st_mode=stat.S_IFLNK, st_file_attributes=0)):
+                self.assertFalse(choose()["ok"])
+            if sys.platform == "win32":
+                junction = Mock(st_mode=stat.S_IFDIR, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                with patch.object(Path, "lstat", return_value=junction):
+                    self.assertFalse(choose()["ok"])
+
+    def test_second_setup_invocation_restores_the_existing_window(self):
+        from unittest.mock import MagicMock
+        from types import SimpleNamespace
+        import os
+        binding = MagicMock(screens=[])
+        window = binding.create_window.return_value
+        stop = Mock()
+        stop.wait.side_effect = [False, True]
+
+        def start(worker, **options):
+            webui.run_setup(self.config, self.store)
+            worker()
+
+        binding.start.side_effect = start
+        window.native.Invoke.side_effect = lambda fn: fn()
+        with patch.object(webui, "_webview_backend", return_value=(binding, None)), \
+                patch.object(webui, "Event", return_value=stop), \
+                patch.dict(sys.modules, {"System": SimpleNamespace(Action=lambda fn: fn)}), \
+                patch.object(webui.desktop, "_canonical_windows_owner", return_value=True) as owns, \
+                patch.object(webui.desktop, "_focus_windows") as allow, patch.object(webui.desktop, "_focus_mac") as mac:
+            webui.run_setup(self.config, self.store)
+        if sys.platform == "win32":
+            owns.assert_called_once_with(self.store.data.parent, os.getpid(), setup=True)
+            allow.assert_called_once_with(os.getpid())
+            window.native.Activate.assert_called_once_with()
+        elif sys.platform == "darwin":
+            mac.assert_called_once_with(os.getpid())
+        binding.create_window.assert_called_once()
+        window.restore.assert_called_once_with()
+        window.show.assert_called_once_with()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows foreground permission")
+    def test_windows_setup_owner_is_distinct_from_review_owner(self):
+        import subprocess
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        if not pythonw.exists():
+            self.skipTest("No windowed interpreter")
+        root = self.store.data / "Dot Bridge Install"
+        root.mkdir()
+        entry = root / "main.py"
+        entry.write_text("import time; time.sleep(15)", "utf-8")
+        with subprocess.Popen([str(pythonw), "-I", str(entry), "setup"], cwd=root) as process:
+            try:
+                self.assertTrue(webui.desktop._canonical_windows_owner(root, process.pid, setup=True))
+                self.assertFalse(webui.desktop._canonical_windows_owner(root, process.pid))
+                self.assertFalse(webui.desktop._canonical_windows_owner(root.parent, process.pid, setup=True))
+            finally:
+                process.terminate()
+
+    def test_reopen_setup_uses_installed_interpreter_without_shell_or_wait(self):
+        import os
+        import subprocess
+        root = self.store.data / "Dot Bridge Install"
+        with patch.object(webui.desktop, "ROOT", root), patch.object(subprocess, "Popen") as spawn:
+            self.assertEqual(self.api.open_setup_wizard(), {"ok": True})
+        spawn.assert_called_once()
+        args, kwargs = spawn.call_args
+        exe = root / ("venv/Scripts/pythonw.exe" if os.name == "nt" else "venv/bin/python")
+        self.assertEqual(args[0], [str(exe), "-I", str(root / "main.py"), "setup"])
+        self.assertEqual(kwargs["cwd"], root)
+        self.assertFalse(kwargs.get("shell"))
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        if os.name == "nt":
+            self.assertTrue(kwargs["creationflags"] & subprocess.DETACHED_PROCESS)
+        else:
+            self.assertTrue(kwargs["start_new_session"])
+        spawn.return_value.wait.assert_not_called()
+        spawn.return_value.communicate.assert_not_called()
+
+    def test_entry_aliases_create_two_shared_lock_windows_with_only_allowlisted_methods(self):
+        from unittest.mock import MagicMock
+        import main
+        binding = Mock(screens=[])  # macOS 分支读 webview.screens，替身要像真的一样是列表
+        platforms = Mock()
+        platforms.winforms.renderer = "edgechromium"
+        expected = {"select", "get_state", "send", "mark_read", "handoff", "ignore", "open_letter", "ack",
+                    "mark_read_many", "handoff_many", "client_retry_outbox", "client_discard_outbox", "client_outbox_draft",
+                    "close", "get_change", "get_settings", "set_backend", "set_handoff", "set_language",
+                    "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
+                    "client_add_group_check", "client_add_group", "client_leave_group_preview", "client_leave_group_confirm",
+                    "client_setup_status", "client_setup_install", "client_setup_install_poll",
+                    "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
+                    "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
+                    "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
+                    "client_create_bridge_preview", "client_create_bridge_confirm",
+                    "client_invite_preview", "client_invite_confirm",
+                    "admin_groups", "announce_preview", "announce_send",
+                    "client_groups", "client_letters", "client_body", "client_status", "client_theme",
+                    "set_theme", "set_tray_enabled", "set_hotkey", "set_remarks", "set_reminder_mode", "set_group_label",
+                    "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
+                    "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
+                    "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic"}
+
+        def start(worker, **options):
+            self.assertTrue(FileLock(self.store.data / "ui.lock", None).active())
+            self.assertEqual(Path(options["storage_path"]).parent, self.store.data / "webview")
+            self.assertFalse(options["debug"])
+
+        webui.backends.update_setting(self.store.data, "chat_size", [810, 654])
+
+        binding.start.side_effect = start
+        with patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}), \
+                patch.object(webui, "_work_area", return_value=(0, 0, 1280, 752)):
+            for flag in ([], ["--stay"], ["--client"]):
+                drawer, chat = MagicMock(), MagicMock()
+                binding.create_window.side_effect = [drawer, chat]
+                binding.create_window.reset_mock()
+                self.assertEqual(main.main(["ui", *flag], config=self.config, store=self.store), 0)
+                for (args, kw), name, window in zip(binding.create_window.call_args_list,
+                                                    ("drawer", "chat"), (drawer, chat), strict=True):
+                    self.assertTrue(args[1].startswith("file:") and args[1].split("#")[0].endswith("/v2/" + name + ".html"))
+                    self.assertTrue(kw["frameless"])
+                    self.assertEqual(kw["transparent"], kw["vibrancy"])
+                    if sys.platform == "win32":
+                        self.assertEqual(args[1].split("#")[1], "chat-window" if name == "chat" else "drawer")
+                        self.assertFalse(kw["shadow"])
+                        if name == "chat":
+                            self.assertEqual((kw["width"], kw["height"], kw["min_size"]), (810, 654, (480, 520)))
+                        else:
+                            self.assertEqual((kw["width"], kw["min_size"]), (320, (1, 1)))
+                    self.assertEqual(kw["vibrancy"], sys.platform == "darwin" and webui._mac_vibrancy())
+                    self.assertFalse(kw["easy_drag"])
+                    self.assertEqual((kw["resizable"], kw["hidden"], kw["on_top"]),
+                                     (name == "chat", True, name == "drawer"))
+                    self.assertEqual(dir(kw["js_api"]), [])
+                    self.assertFalse(hasattr(kw["js_api"], "_store"))
+                    methods = {f.__name__: getfullargspec(f).args for f in window.expose.call_args.args}
+                    self.assertEqual(set(methods), expected)
+                    self.assertEqual(methods["send"], ["key", "body", "reply_all", "mention"])
+            self.assertEqual(binding.start.call_count, 3)
+
+    def test_wait_launch_uses_one_lock_and_logs_lifecycle(self):
+        import json
+        from threading import Timer
+        from unittest.mock import MagicMock
+        binding, platforms = Mock(screens=[]), Mock()  # macOS 分支读 webview.screens
+        platforms.winforms.renderer = "edgechromium"
+        binding.create_window.side_effect = [MagicMock(), MagicMock()]
+        old = FileLock(self.store.data / "ui.lock", None)
+        old.__enter__()
+        release = Timer(0.1, old.__exit__, (None, None, None))
+        def start(worker, **kwargs):
+            self.assertTrue(FileLock(old.path, None).active())
+            self.assertNotEqual(json.loads(old.path.read_text("utf8"))["token"], old.token)
+        binding.start.side_effect = start
+        release.start()
+        try:
+            with patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}), \
+                    patch.object(webui, "_work_area", return_value=(0, 0, 1200, 800)):
+                webui.run_ui(self.config, self.store, wait=True)
+        finally:
+            release.join()
+        binding.start.assert_called_once()
+        events = [json.loads(line) for log in (self.store.data / "logs").glob("*.log")
+                  for line in log.read_text("utf8").splitlines()]
+        self.assertEqual([(e["action"], e["mode"]) for e in events if e.get("event") == "审核窗口"],
+                         [("open", "drawer"), ("closed", "drawer")])
+        self.assertFalse(old.path.exists())
+
+    def test_api_document_has_json_call_and_result_for_each_exposed_method(self):
+        import json
+        from inspect import signature
+        docs = Path(__file__).resolve().parents[1] / "docs"
+        doc = "\n".join((docs / name).read_text("utf8") for name in ("API-client-v2.md", "multigroup.md"))
+        wizard = webui._Wizard(self.config, self.store)
+        wizard_only = {"setup_choose_folder", "setup_finish"}
+        self.assertTrue(wizard_only.isdisjoint(webui._METHODS))
+        methods = {}
+        for part in re.split(r"(?m)^#{3,4} (?=`\w+\()", doc)[1:]:
+            name = part[1:part.index("(")]
+            payload = json.loads(part.split("```json", 1)[1].split("```", 1)[0])
+            self.assertIsNotNone(payload["result"])
+            api = wizard if name in wizard_only else self.api
+            signature(getattr(api, name)).bind(*payload["args"])
+            methods[name] = payload
+        self.assertEqual(set(methods), set(webui._METHODS) | wizard_only)
+        message = methods["chat_data"]["result"]["messages"][0]
+        self.assertEqual((message["read_by"], message["readers_total"]), ([], 1))
+        self.assertIs(methods["client_chat_target"]["result"]["chat_open"], True)
+        options = methods["get_settings"]["result"]["handoff_options"]
+        ids = [option["id"] for option in options]
+        self.assertNotIn("file", ids)
+        self.assertIn(methods["set_handoff"]["args"][0], ids)
+
+    def test_geometry_150_percent_primary_work_area_and_adjacent_monitor(self):
+        from types import SimpleNamespace
+        # Simulate an already DPI-aware caller receiving physical primary work area.
+        import ctypes
+        user = Mock()
+        def area(action, unused, ptr, flags):
+            self.assertEqual(action, 0x30)
+            r = ptr._obj
+            r.left, r.top, r.right, r.bottom = 0, 60, 1920, 1200
+            return 1
+        user.SystemParametersInfoW.side_effect = area
+        user.GetDpiForSystem.return_value = 144
+        with patch.object(ctypes, "windll", SimpleNamespace(user32=user), create=True):
+            work = webui._win_work_area()
+        self.assertEqual(webui._geometry(work), (320, 732, 946, 54))
+        primary = SimpleNamespace(x=0, y=0, width=1280, height=800, frame=None, scale=1.5)
+        other = SimpleNamespace(x=1280, y=0, width=1024, height=768, frame=None, scale=1)
+        with patch.object(sys, "platform", "linux"):
+            self.assertEqual(webui._work_area(Mock(screens=[other, primary])), (0, 0, 1280, 800))
+
+    def test_reopen_only_repositions_when_work_area_changes(self):
+        from unittest.mock import call
+        drawer = Mock()
+        with patch.object(webui, "_work_area", return_value=(0, 40, 1280, 800)):
+            reveal = webui._drawer_reveal(drawer, Mock(), (0, 0, 800, 600))
+            reveal()
+            self.assertEqual(drawer.method_calls[-3:], [call.resize(320, 732), call.move(946, 54), call.show()])
+            drawer.reset_mock()
+            reveal()
+            self.assertEqual(drawer.method_calls, [call.show()])
+
+    def test_card_requires_data_and_a_current_frame_before_reveal(self):
+        from queue import Queue
+        from swall.presentation import Card
+        window, cloak, paint = Mock(), Mock(return_value=True), Queue()
+        callbacks = Queue()
+        window.evaluate_js.side_effect = lambda js, cb: callbacks.put(cb)
+        card = Card(window, "drawer", self.store, window.show, cloak, paint.put)
+        self.addCleanup(card.close)
+
+        def drain():
+            done = Event()
+            card.queue.put((done.set, ()))
+            self.assertTrue(done.wait(2))
+
+        card.request(True)
+        drain()
+        window.show.assert_not_called()
+        card.loaded()
+        callbacks.get(timeout=1)(True)
+        first = paint.get(timeout=1)
+        cloak.assert_called_once_with(True)
+        card.request(False)
+        first(True)
+        drain()
+        window.hide.assert_called_once_with()
+        self.assertNotIn(False, [call.args[0] for call in cloak.call_args_list])
+        card.request(True)
+        paint.get(timeout=1)(True)
+        drain()
+        cloak.assert_called_with(False)
+        callbacks.get(timeout=1)({})
+        card.request(False)
+        close = callbacks.get(timeout=1)
+        card.request(True)
+        close({})
+        drain()
+        window.hide.assert_called_once_with()
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_preview_reads_previous_webview_preferences_and_writes_new_keys(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const storage = new Map([["sage_v2_theme", '"dark"']]);
+global.window = {
+  location: {search: "?preview=1", hash: ""},
+  addEventListener() {},
+  localStorage: {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value)
+  }
+};
+(async function () {
+  require("./mock.js");
+  assert.equal(await window.DotBridgeData.clientTheme(), "dark");
+  await window.DotBridgeData.setTheme("light");
+  assert.equal(storage.get("dotbridge_v2_theme"), '"light"');
+  assert.equal(storage.get("sage_v2_theme"), '"dark"');
+  delete require.cache[require.resolve("./mock.js")];
+  require("./mock.js");
+  assert.equal(await window.DotBridgeData.clientTheme(), "light");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
+
+    def test_native_card_uses_the_page_solid_colors_even_without_dwm(self):
+        colors = Mock()
+        colors.ColorTranslator.FromHtml.side_effect = lambda color: color
+        css = (WEB / "v2/dotbridge.css").read_text("utf8")
+        with patch.dict(sys.modules, {"System.Drawing": colors}):
+            for dark, color in ((True, "#16181D"), (False, "#FCFCFD")):
+                form = Mock()
+                self.assertIn("--surface-solid: " + color, css)
+                with patch.object(webui, "_dwm_card", side_effect=OSError):
+                    webui._surface(form, dark)
+                self.assertEqual(form.BackColor, color)
+                self.assertEqual(form.webview.DefaultBackgroundColor, color)
+        native = re.search(r":is\(\.drawer, \.chat-window\):target\s*\{([^}]+)", css).group(1)
+        for rule in ("inset: 0;", "background: var(--surface-solid);", "border-radius: 0;", "box-shadow: none;",
+                     "transition: none;", "transform: none;", "opacity: 1;"):
+            self.assertIn(rule, native)
+
+    def test_windows_presents_a_populated_static_page_at_zero_host_alpha(self):
+        from queue import Queue
+        from swall.presentation import Card
+        window, motion, events = Mock(), Mock(), []
+        callbacks, paint = Queue(), Queue()
+        window.evaluate_js.side_effect = lambda js, cb: callbacks.put((js, cb))
+        window.hide.side_effect = lambda: events.append("hide")
+        motion.origin = None
+        motion.conceal.side_effect = lambda: events.append("alpha 0")
+        motion.settle.side_effect = lambda: events.append("settle")
+
+        def frames(opened):
+            events.append("open frame" if opened else "close frame")
+            yield
+            events.append("alpha 255" if opened else "alpha 0")
+
+        motion.frames.side_effect = frames
+        def cloak(hidden):
+            events.append("cloak" if hidden else "uncloak")
+            return True
+        card = Card(window, "drawer", self.store, lambda: events.append("show"), cloak, paint.put)
+        card.motion = motion
+        self.addCleanup(card.close)
+        card.request(True)
+        card.loaded()
+        js, ready = callbacks.get(timeout=1)
+        self.assertEqual(js, "window.DotBridgeV2.ready")
+        ready(True)
+        painted = paint.get(timeout=1)
+        self.assertEqual(events, ["alpha 0", "cloak", "show"])
+        painted(True)
+        self.assertTrue(card.refreshable.wait(1))
+        self.assertLess(events.index("uncloak"), events.index("open frame"))
+        done = Event()
+        motion.settle.side_effect = lambda: (events.append("settle"), done.set())
+        card.request(False)
+        self.assertTrue(done.wait(1))
+        self.assertEqual(events[-4:], ["close frame", "alpha 0", "hide", "settle"])
+        self.assertTrue(callbacks.empty())
+        window.run_js.assert_called_once_with("window.DotBridgeV2.refresh(true)")
+
+    @unittest.skipUnless(sys.platform == "win32", "Win32 HWND motion")
+    def test_native_frames_move_and_fade_one_hwnd_and_reverse_at_150_percent(self):
+        from swall import win_card_motion as native
+        for name, offset in (("drawer", (501, 0)), ("chat", (0, 36))):
+            motion = native.WindowMotion(123, name)
+            user = motion.user = Mock()
+            user.GetWindowLongW.return_value = 0x80
+            user.GetDpiForWindow.return_value = 144
+            user.GetSystemMetrics.return_value = 1920
+            def rect(hwnd, ptr):
+                ptr._obj.left, ptr._obj.top = 1419, 21
+                return True
+            user.GetWindowRect.side_effect = rect
+            motion.flush = Mock(return_value=0)
+            motion.conceal()
+            self.assertEqual(user.SetWindowLongW.call_args.args[2], 0x80080)
+            dx, dy = offset
+            def pose():
+                _, _, x, y, _, _, flags = user.SetWindowPos.call_args.args
+                self.assertEqual(flags, 0x15)
+                return x, y, user.SetLayeredWindowAttributes.call_args.args[2]
+            with patch.object(native, "time") as clock:
+                clock.perf_counter.return_value = 0.
+                opening = motion.frames(True)
+                next(opening)
+                self.assertEqual(pose(), (1419 + dx, 21 + dy, 0))
+                clock.perf_counter.return_value = .25
+                next(opening)
+                midpoint = pose()
+                self.assertEqual(midpoint[2], 241)  # CSS ease-out at t = 0.5
+                closing = motion.frames(False)
+                next(closing)
+                self.assertEqual(pose(), midpoint)
+                clock.perf_counter.return_value = .55
+                self.assertEqual(list(closing), [])
+                self.assertEqual(pose(), (1419 + dx, 21 + dy, 0))
+                motion.settle()
+                self.assertEqual(pose(), (1419, 21, 255))
+                self.assertIsNone(motion.origin)
+                user.GetWindowRect.assert_called_once()
+
+    @unittest.skipUnless(sys.platform == "win32", "Win32 layered window")
+    def test_chat_motion_applies_position_and_uniform_alpha_to_a_hidden_hwnd(self):
+        import ctypes
+        from ctypes import wintypes
+        from swall.win_card_motion import WindowMotion
+        user = ctypes.WinDLL("user32", use_last_error=True)
+        user.CreateWindowExW.restype = wintypes.HWND
+        hwnd = user.CreateWindowExW(0, "STATIC", None, 0x80000000, 75, 90, 320, 300,
+                                    None, None, None, None)  # Hidden WS_POPUP with actual Win32 state.
+        self.assertTrue(hwnd, ctypes.get_last_error())
+        handle = wintypes.HWND(hwnd)
+        self.addCleanup(user.DestroyWindow, handle)
+        motion = WindowMotion(hwnd, "chat")
+        motion.conceal()
+
+        def state():
+            rect, alpha, flags = wintypes.RECT(), ctypes.c_ubyte(), wintypes.DWORD()
+            self.assertTrue(user.GetWindowRect(handle, ctypes.byref(rect)))
+            self.assertTrue(user.GetLayeredWindowAttributes(handle, None, ctypes.byref(alpha), ctypes.byref(flags)))
+            self.assertEqual(flags.value, 2)
+            return rect.left, rect.top, alpha.value
+
+        # Resize the resting window between presentations. The compositor may
+        # translate it but must preserve the new outer dimensions in both directions.
+        self.assertTrue(user.SetWindowPos(handle, None, 0, 0, 810, 654, 0x16))
+        x, y, alpha = state()
+        self.assertEqual(alpha, 0)
+        list(motion.frames(True))
+        self.assertEqual(state(), (x, y, 255))
+        motion.settle()
+        list(motion.frames(False))
+        self.assertEqual(state(), (x, y + round(24 * user.GetDpiForWindow(handle) / 96), 0))
+        motion.settle()
+        self.assertEqual(state(), (x, y, 255))
+        rect = wintypes.RECT()
+        self.assertTrue(user.GetWindowRect(handle, ctypes.byref(rect)))
+        self.assertEqual((rect.right - rect.left, rect.bottom - rect.top), (810, 654))
+
+    @unittest.skipUnless(sys.platform == "win32", "WinForms controller startup")
+    def test_prewarm_cloaks_before_show_and_parks_without_changing_opacity(self):
+        import ctypes
+        window, card, user = Mock(), Mock(), Mock()
+        form = window.native
+        form.Handle.ToInt64.return_value = 123
+        form.Invoke.side_effect = lambda action: action()
+        user.GetWindowLongW.return_value = 0x40000
+        with patch.object(webui, "_cloak", return_value=True) as cloak, \
+                patch.object(ctypes, "WinDLL", return_value=user), \
+                patch.dict(sys.modules, {"System": Mock(Action=lambda action: action)}):
+            webui._prime_windows(window, card)
+            cloak.assert_called_once_with(window, True)
+            self.assertFalse(window.hidden)
+            self.assertEqual(user.SetWindowLongW.call_args.args[2], 0x08000080)
+            card.park()
+            form.Hide.assert_called_once_with()
+            self.assertTrue(window.hidden)
+            self.assertEqual(user.SetWindowLongW.call_args.args[2], 0x40000)
+
+    def test_hidden_pages_do_not_receive_background_refresh(self):
+        drawer, chat = self.api._window, self.api._chat_window = Mock(), Mock()
+        self.api._drawer_open = False
+        self.api._refresh()
+        drawer.run_js.assert_not_called()
+        chat.run_js.assert_not_called()
+        self.api._chat_open = True
+        self.api._refresh()
+        drawer.run_js.assert_not_called()
+        chat.run_js.assert_called_once()
+
+    def test_chat_native_resize_hits_cursors_minimum_and_saved_logical_size(self):
+        import ctypes
+        from types import SimpleNamespace as NS
+        from unittest.mock import MagicMock
+        form, user = MagicMock(), Mock()
+        form.Handle.ToInt64.return_value = 123
+        form.ClientSize = NS(Width=960, Height=1080)
+        form.PointToScreen.side_effect = lambda location: location
+        user.GetDpiForWindow.return_value = 144
+        cursors = NS(SizeNWSE="nwse", SizeNESW="nesw", SizeNS="ns", SizeWE="ew", Default="arrow")
+        modules = {"System.Windows.Forms": NS(Cursors=cursors, MouseButtons=NS(Left=1), Padding=lambda n: NS(Left=n)),
+                   "System.Drawing": NS(Size=lambda w, h: (w, h))}
+        move, down, leave = form.MouseMove, form.MouseDown, form.MouseLeave
+        begin, end, dpi = form.ResizeBegin, form.ResizeEnd, form.DpiChanged
+        with patch.dict(sys.modules, modules), patch.object(ctypes, "windll", NS(user32=user), create=True):
+            wizard = MagicMock()
+            wizard.Handle.ToInt64.return_value = 456
+            webui._enable_chat_resize(wizard)
+            self.assertEqual(wizard.Padding.Left, 9)
+            wizard.ResizeEnd.__iadd__.assert_not_called()
+            webui._enable_chat_resize(form, self.store.data)
+            self.assertEqual((form.Padding.Left, form.MinimumSize), (9, (720, 780)))
+            hover = move.__iadd__.call_args.args[0]
+            press = down.__iadd__.call_args.args[0]
+            cases = ((8, 8, 13, "nwse"), (500, 8, 12, "ns"), (951, 8, 14, "nesw"), (8, 500, 10, "ew"),
+                     (951, 500, 11, "ew"), (8, 1071, 16, "nesw"), (500, 1071, 15, "ns"), (951, 1071, 17, "nwse"))
+            for x, y, hit, cursor in cases:
+                event = NS(X=x, Y=y, Button=1, Location=NS(X=x, Y=y))
+                hover(form, event)
+                self.assertEqual(form.Cursor, cursor)
+                press(form, event)
+                hwnd, message, edge, position = user.SendMessageW.call_args.args
+                self.assertEqual((hwnd.value, message, edge, position), (123, 0xA1, hit, x | (y << 16)))
+            for x, y, button in ((9, 9, 1), (-1, 5, 1), (0, 5, 2)):
+                press(form, NS(X=x, Y=y, Button=button))
+            self.assertEqual(user.SendMessageW.call_count, len(cases))
+            leave.__iadd__.call_args.args[0](form, None)
+            self.assertEqual(form.Cursor, cursors.Default)
+
+            form.Width, form.Height = 960, 1080
+            begin.__iadd__.call_args.args[0](form, None)
+            form.Width, form.Height = 1215, 981
+            end.__iadd__.call_args.args[0](form, None)
+            self.assertEqual(webui.backends.read_settings(self.store.data)["chat_size"], [810, 654])
+            dpi.__iadd__.call_args.args[0](form, NS(DeviceDpiNew=192))
+            self.assertEqual((form.Padding.Left, form.MinimumSize), (12, (960, 1040)))
+
+    def test_windows_restores_outer_bounds_after_removing_frame(self):
+        import ctypes
+        from types import SimpleNamespace
+        window = Mock(initial_x=946, initial_y=14, initial_width=320, initial_height=724)
+        window.native.Handle.ToInt32.return_value = 512
+        user = Mock()
+        user.GetDpiForWindow.return_value = 144
+        from unittest.mock import MagicMock
+        window.native.webview = MagicMock()
+        navigation = window.native.webview.NavigationCompleted
+        label = Mock()
+        forms = SimpleNamespace(Label=lambda: label, DockStyle=SimpleNamespace(Fill=5))
+        with patch.dict(sys.modules, {"System.Windows.Forms": forms, "System.Drawing": Mock()}), \
+                patch.object(ctypes, "windll", SimpleNamespace(user32=user), create=True), \
+                patch.object(webui, "_surface") as surface:
+            with patch.object(webui, "_enable_chat_resize") as resize:
+                webui._windows_surface(window, self.api)
+                resize.assert_called_once_with(window.native)
+            window.native.SetBounds.assert_called_once_with(1419, 21, 480, 1086)
+            user.GetDpiForWindow.assert_called_once_with(512)
+            surface.assert_called_with(window.native, webui._dark(self.api.client_theme()))
+            callback = navigation.__iadd__.call_args.args[0]
+            callback(None, SimpleNamespace(IsSuccess=False))
+            self.assertTrue(label.Visible)
+            self.assertIn("WebView2", label.Text)
+            label.BringToFront.assert_called_with()
+            surface.assert_called_with(window.native, webui._dark(self.api.client_theme()))
+            callback(None, SimpleNamespace(IsSuccess=True))
+            self.assertFalse(label.Visible)
+            surface.assert_called_with(window.native, webui._dark(self.api.client_theme()))
+
+            with patch("swall.win_card_motion.WindowMotion"), patch.object(webui, "_prime_windows"), \
+                    patch.object(webui, "_enable_chat_resize") as resize:
+                card = Mock()
+                card.name = "drawer"
+                webui._windows_surface(window, self.api, card)
+                resize.assert_not_called()
+                card.name = "chat"
+                webui._windows_surface(window, self.api, card)
+                resize.assert_called_once_with(window.native, self.store.data)
+
+    def test_dwm_clips_card_corners_and_disables_system_backdrop_and_border(self):
+        import ctypes
+        for dark in (True, False):
+            attrs, margins = {}, []
+            dwm = Mock()
+            def attribute(hwnd, key, ptr, size):
+                attrs[key] = ptr._obj.value
+                return 0
+            dwm.DwmSetWindowAttribute.side_effect = attribute
+            dwm.DwmExtendFrameIntoClientArea.side_effect = lambda hwnd, ptr: margins.append(list(ptr._obj))
+            with patch.object(ctypes, "windll", Mock(dwmapi=dwm), create=True):
+                webui._dwm_card(123, dark)
+            self.assertEqual(attrs, {2: 2, 3: 1, 20: int(dark), 33: 2, 34: -2, 38: 1})
+            self.assertEqual(margins, [[1, 1, 1, 1]])
+
+    def test_scan_request_selects_checked_target_even_if_another_letter_is_newer(self):
+        from swall import desktop
+        self.api._slide_drawer = Mock()
+        self.api._drawer_open = False
+        self.api._window, self.api._chat_window = Mock(), Mock()
+        newer = dict(self.item, filename="20260103-1200-later.md")
+        self.store.put(newer)
+        focus = [self.item["repo"], self.item["filename"]]
+        with FileLock(self.store.data / "ui.lock", None) as lock:
+            from swall.state import read_json
+            owner = read_json(lock.path)
+            self.assertFalse(desktop.queue_ui_request(self.store.data, dict(owner, token="old"), "toggle"))
+            self.assertTrue(desktop.queue_ui_request(self.store.data, owner, "scan", focus))
+            stop = Mock()
+            stop.wait.side_effect = [False, True]
+            with patch.object(self.api, "_topic") as topic, patch.object(sys, "platform", "linux"):
+                webui._watch_ui(self.api, lock.token, stop)
+            topic.assert_not_called()  # A checked queue key already identifies the review.
+            self.assertEqual(self.api._current, self.key)
+            self.assertEqual(self.api.client_chat_target(), dict(group=focus[0], label="chat", filename=focus[1], chat_open=True))
+            self.api._slide_drawer.assert_not_called()
+            self.assertFalse(self.api._drawer_open)
+            self.api._chat_window.show.assert_called_once_with()
+            self.assertEqual(list((self.store.data / "ui-requests").glob("*.json")), [])
+        self.store.finish(self.item, "ignored")
+        self.api._chat_window.show.reset_mock()
+        webui._scan_open(self.api, focus)
+        self.api._chat_window.show.assert_not_called()
+
+    def test_tray_toggle_closing_the_drawer_also_closes_the_chat_card(self):
+        # 托盘图标或快捷键收起侧边栏时，开着的聊天卡片一起收回；打开侧边栏不会把卡片带回来。
+        self.api._drawer_card, self.api._present_chat = Mock(), Mock()
+        self.api._drawer_open, self.api._chat_open = True, True
+        self.assertTrue(webui._toggle_requested(self.api, 5)["ok"])
+        self.api._drawer_card.request.assert_called_once_with(False, started_ms=5)
+        self.api._present_chat.assert_called_once_with(False)
+        self.assertFalse(self.api._chat_open)
+        webui._toggle_requested(self.api, None)
+        self.api._drawer_card.request.assert_called_with(True, started_ms=None)
+        self.api._present_chat.assert_called_once_with(False)
+        self.assertFalse(self.api._chat_open)
+
+    def test_refresh_on_external_changes_and_thirty_second_fallback(self):
+        from swall.state import write_json
+        now = [100]
+        def ticks():
+            yield False
+            yield False
+            write_json(self.store.data / "health.json", {"schema": 1})
+            yield False
+            now[0] += 29
+            yield False
+            now[0] += 1
+            yield False
+            yield True
+        stop = Mock()
+        stop.wait.side_effect = ticks()
+        with patch.object(sys, "platform", "linux"), patch.object(webui.time, "monotonic", side_effect=lambda: now[0]), \
+                patch.object(self.api, "_refresh") as refresh:
+            webui._watch_ui(self.api, "token", stop)
+        self.assertEqual(refresh.call_count, 3)
+
+
+WEB = Path(__file__).resolve().parents[1] / "swall" / "web"
+CSP = {"default-src": ["'none'"], "script-src": ["'self'", "'unsafe-eval'"], "style-src": ["'self'"],
+       "img-src": ["'self'", "data:"], "font-src": ["'self'"], "connect-src": ["'none'"],
+       "form-action": ["'none'"], "base-uri": ["'none'"], "frame-ancestors": ["'none'"]}
+FORBIDDEN = re.compile(
+    r"\b(?:innerHTML|outerHTML|insertAdjacentHTML|eval)\b|\bdocument\s*\.\s*write(?:ln)?\b"
+    r"|\bnew\s+Function\b|\b(?:setTimeout|setInterval)\s*\(\s*['\"\x60]"
+    r"|<a\b[^>]*\bhref\b|\bwindow\s*\.\s*open\b|\blocation(?:\s*\.\s*href)?\s*=(?!=)"
+    r"|\bcreateElement\s*\(\s*['\"]a['\"]\s*\)", re.IGNORECASE)
+
+
+class Page(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.elements = []
+        self.script = False
+        self.inline_script = []
+
+    def handle_starttag(self, tag, attrs):
+        self.elements.append((tag, dict(attrs)))
+        if tag == "script":
+            self.script = True
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.script = False
+
+    def handle_data(self, data):
+        if self.script and data.strip():
+            self.inline_script.append(data)
+
+
+class StaticPageTests(unittest.TestCase):
+    def test_v2_pages_have_local_assets_and_original_csp(self):
+        pages = list((WEB / "v2").rglob("*.html"))
+        self.assertTrue({"drawer.html", "chat.html"} <= {p.name for p in pages})
+        for path in pages:
+            with self.subTest(page=path):
+                self.check_page(path)
+
+    def check_page(self, path):
+        page = Page()
+        page.feed(path.read_text("utf-8"))
+        page.close()
+        self.assertFalse(page.inline_script)
+        policies, scripts = [], []
+        for tag, attrs in page.elements:
+            self.assertNotIn(tag, ("style", "a", "base", "iframe", "object", "embed"))
+            self.assertFalse(any(a.startswith("on") or a == "style" for a in attrs))
+            if tag == "meta" and attrs.get("http-equiv", "").lower() == "content-security-policy":
+                self.assertFalse(scripts, "CSP 应在脚本之前")
+                policies.append(attrs["content"])
+            if tag == "script":
+                scripts.append(attrs.get("src"))
+                self.assertTrue(attrs.get("src"), "禁止内联脚本")
+            for attr in ("src", "href"):
+                if attr in attrs:
+                    value = attrs[attr]
+                    url = urlsplit(value)
+                    self.assertFalse(url.scheme or url.netloc or value.startswith(("/", "\\")))
+                    asset = (path.parent / url.path).resolve()
+                    self.assertTrue(asset.is_relative_to(WEB.resolve()) and asset.is_file(), value)
+                    # v2 ships its local preview/data adapter with the pages.
+                    # Every referenced script is subject to the same source checks.
+                    self.assertNotIn("mock-api", value.lower())
+        self.assertEqual(len(policies), 1)
+        directives = [s.split() for s in policies[0].split(";") if s.strip()]
+        self.assertEqual(len(directives), len(CSP))
+        self.assertEqual({key: values for key, *values in directives}, CSP)
+
+    def test_v2_chat_opens_at_the_latest_letter(self):
+        # 列表从旧到新：打开群、换群、关上再打开都回到最底下的最新一封；打开期间刷新不动用户的位置。
+        script = (WEB / "v2/chat.js").read_text("utf-8")
+        self.assertIn("scrollToLatest: true,", script)
+        self.assertIn("chatFeedEl.scrollTop = chatFeedEl.scrollHeight;", script)
+        self.assertIn("state.chatOpenSeen === false", script)
+        self.assertIn("chatFeedEl.scrollTop = savedScrollTop;", script)
+
+    def test_v2_handoff_button_requires_successful_analysis(self):
+        script = (WEB / "v2/chat.js").read_text("utf-8")
+        self.assertIn("aiBtn.disabled = !msg.risk_level", script)
+        self.assertIn('aiBtn.disabled ? "分析完成后才能转给 AI"', script)
+
+    def test_v2_records_a_pending_letter_as_shown_only_after_drawing_its_full_text(self):
+        script = (WEB / "v2/chat.js").read_text("utf-8")
+        load = script[script.index("function loadFullBody("):script.index("function buildDigestBox(")]
+        # A pending letter is not drawn from the cache here: each 查看全文 reads it again, draws it, then records it
+        # with the commit that read returned.
+        self.assertIn("if (state.bodyCache[cacheKey] && !msg.pending) {", load)
+        self.assertIn("renderFeed({ preserveAnim: true });\n"
+                      "      if (!res.truncated && Array.isArray(res.body)) noteBodyShown(msg, res.commit);", load)
+        # Nowhere else: other redraws can show a cached copy from an older commit, or an emptied box.
+        self.assertEqual(script.count("noteBodyShown("), 2)  # The definition and the call above.
+        self.assertEqual(script.count("DotBridgeData.markShown("), 1)
+        shown = script[script.index("function noteBodyShown("):script.index("function loadFullBody(")]
+        self.assertIn("state.expandedId !== msgKey || !state.fullBodyOpen[msgKey]", shown)
+        self.assertIn("if (!group || group !== state.groupId) return;", shown)
+        data = (WEB / "v2/mock.js").read_text("utf-8")
+        self.assertIn('callApi("client_mark_shown", [group, filename, commit])', data)
+
+    def test_v2_scripts_and_styles_have_no_remote_resources_or_unsafe_js(self):
+        for path in WEB.rglob("*"):
+            if path.suffix not in (".css", ".js", ".html"):
+                continue
+            with self.subTest(file=path):
+                src = path.read_text("utf-8")
+                self.assertNotRegex(src, r"(?i)https?://|\bfetch\s*\(")
+                if path.suffix == ".js":
+                    self.assertNotRegex(src, FORBIDDEN)
+                    self.assertNotIn("mock-api", src)
+                    self.assertNotRegex(src, r"\b(?:window\.)?pywebview(?:\.api)?\s*=(?!=)")

@@ -1,0 +1,1466 @@
+"""本地审核窗口。JS 传来的标识只用于匹配当前队列或告警。"""
+from datetime import date, datetime, timedelta
+from functools import partial, wraps
+from inspect import signature
+from pathlib import Path
+import json
+import os
+import re
+import shutil
+import struct
+import sys
+from threading import Event, Lock, Thread
+import time
+import uuid
+import webbrowser
+
+from . import backends, changes, desktop, gitio, health, history, i18n, outbox, richtext, setupapi
+from .groups import group_key, group_label
+from .migration import migrate
+from .gitio import checked_sha
+from .desktop import dark_mode
+from .presentation import Card
+from .analyze import MAX_TRANSLATION, cached_analysis, prior_risk
+from .clientapi import CLIENT_METHODS, SETUP_METHODS, ClientApi
+from .handoff import (available_targets, handoff_target, open_handoff, require_analysis, save_handoff_target,
+                      target_label, write_handoff, write_merged_handoff)
+from .i18n import t
+from .parser import FormatError, parse_letter
+from .scan import ack as acknowledge
+from .send import MAX_REPLY_CHARS, deliver, inbox_url, letter_timestamp_and_title, make_preview
+from .state import FileLock, LockBusy, _plain_directory, read_json, write_json
+
+
+_METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff", "handoff_many", "ignore", "open_letter",
+            "ack", "close", "get_change", "get_settings", "set_backend", "set_handoff", "set_language") + CLIENT_METHODS
+_ICON = Path(__file__).with_name("web") / "app.ico"
+_ICON_DARK = _ICON.with_name("app-dark.ico")  # 深色任务栏用：描边换成浅色，不然看着小一圈
+# Windows 11 任务栏在 100% 缩放下画 24 像素（其余缩放按比例）；.ico 里有手绘的 24 像素一档。
+_TASKBAR_ICON_SIZE = 24
+# 自己的 AppUserModelID：任务栏按它分组、显示窗口自己的图标，而不是归到 Python 名下。
+_APP_ID = "ProjectUta.GroupchatSafetyWall"
+_UI_OPEN_WAIT = 10  # seconds; ui --wait: a click while the previous window is still closing
+_TARGETS_TTL = 60  # Installed assistants are expensive to probe on refresh.
+
+
+class _NoBridgeAttributes:
+    # pywebview 6.2.1 falls back to dotted getattr on js_api for unregistered names.
+    # All application dispatch goes through the explicit window.expose table.
+    __slots__ = ()
+
+    def __dir__(self):
+        return []
+
+    def __getattribute__(self, name):
+        raise AttributeError(name)
+
+
+def _string(value, maximum, lang):
+    if not isinstance(value, str) or not 0 < len(value) <= maximum:
+        raise ValueError(t("arg_invalid", lang))
+
+
+def _write_error(error, lang):
+    message = i18n.diagnostic(str(error), lang, fallback="technical_error" if isinstance(error, OSError) else None)
+    return message or t("failed", lang)
+
+
+def _valid_keys(keys):
+    return (isinstance(keys, list) and 1 <= len(keys) <= 50
+            and all(isinstance(key, str) and key for key in keys) and len(set(keys)) == len(keys))
+
+
+def _batch_result(keys, errors, summary, lang):
+    failed = [{"key": key, "error": errors[key]} for key in keys if key in errors]
+    done = len(keys) - len(failed)
+    message = t(summary, lang, done=done, failed=len(failed))
+    result = {"ok": done > 0, "done": done, "failed": failed, "message": message}
+    if not done:
+        result["error"] = message
+    return result
+
+
+def _write(method, *, persist=False):
+    parameters = signature(method)
+
+    @wraps(method)
+    def operation(self, *args, **kwargs):
+        if not self._write_lock.acquire(blocking=False):
+            return {"ok": False, "error": t("busy", self._lang())}
+        try:
+            try:
+                parameters.bind(self, *args, **kwargs)
+            except TypeError:
+                return {"ok": False, "error": t("bad_args", self._lang())}
+            if persist and self._migration_pending:
+                migrate(self._store, self._config["repos"], self._config_path)
+                self._migration_pending = False
+            with self._store.broadcasting():
+                result = method(self, *args, **kwargs) or {"ok": True}
+        except Exception as error:
+            return {"ok": False, "error": _write_error(error, self._lang())}
+        finally:
+            self._write_lock.release()
+        if method.__name__ in ("admin_groups", "announce_preview"):
+            return result
+        if method.__name__ == "announce_send":
+            posted = [row["group"] for row in result.get("results", []) if row["ok"]]
+            if posted:
+                self._refresh(groups=posted, kinds=["notices"])
+        elif result.get("ok"):
+            if "groups" in result:
+                self._refresh(groups=result["groups"], kinds=["pending", "history"])
+                if result.get("queued"):
+                    self._outbox_wake.set()
+            elif method.__name__ in ("client_chat_focus", "open_chat", "close_chat") or (
+                    method.__name__ == "_scan_open" and "group" in result):
+                self._refresh(drawer_only=True, groups=[], kinds=["focus"])
+            elif method.__name__ == "ack":
+                self._refresh(groups=[args[0] if args else kwargs["group"]], kinds=["pending", "history"])
+            elif method.__name__ == "star_topic":
+                self._refresh(groups=[args[0] if args else kwargs["group"]], kinds=["history", "starred"])
+            elif method.__name__ not in ("toggle_drawer", "_scan_open", "_toggle_requested"):
+                self._refresh()
+        return result
+    return operation
+
+
+def _persist(method):
+    """首次写入持久数据时迁移；仅改变窗口焦点或选择的操作共用 UI 锁。"""
+    return _write(method, persist=True)
+
+
+def _read(method):
+    parameters = signature(method)
+
+    @wraps(method)
+    def operation(self, *args, **kwargs):
+        try:
+            parameters.bind(self, *args, **kwargs)
+        except TypeError:
+            return {"ok": False, "error": t("bad_args", self._lang())}
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as error:
+            return {"ok": False, "error": i18n.diagnostic(str(error), self._lang()) or t("failed", self._lang())}
+    return operation
+
+
+def _caption(item, key, today, lang="zh"):
+    name = item["filename"]
+    timestamp, title = letter_timestamp_and_title(name)
+    stamp = ""
+    if timestamp:
+        try:
+            moment = datetime.strptime(timestamp, "%Y%m%d-%H%M")
+            if moment.date() == today:
+                stamp = moment.strftime("%H:%M")
+            elif moment.date() == today - timedelta(days=1):
+                stamp = t("yesterday", lang)
+            else:
+                stamp = moment.strftime("%m-%d")
+        except ValueError:
+            pass
+    parsed = item.get("parsed") or {}
+    return {"key": key, "sender": parsed.get("sender", t("unknown", lang)), "title": title,
+            "departed": bool(parsed.get("departed")),
+            "type": parsed.get("type", ""), "time": stamp,
+            "format_error": i18n.diagnostic(item.get("format_error"), lang, fallback="format_error")}
+
+
+def _body_text(item):
+    parsed = item["parsed"]
+    if "body" in parsed:
+        return parsed["body"]
+    # Queues written before v2 store only the header fields and the complete source.
+    letter = parse_letter(item["filename"], item["raw"], {parsed["sender"], *parsed["to"]})
+    if isinstance(letter, FormatError):
+        return None
+    return letter.body
+
+
+def _translation_status(item, source, analysis, error):
+    if source is None:
+        return "none"
+    if len(source) > MAX_TRANSLATION:
+        return "too_long"
+    if analysis:
+        return "done" if analysis["translated_body"] else "same"
+    if error and not item.get("analysis_pending"):
+        return "error"
+    return "pending"
+
+
+def _letter_content(item, source, analysis, error, status):
+    return {
+        "body": [{"type": "code", "text": item["raw"]}] if source is None else richtext.parse(source),
+        "translation_status": status,
+        "translation_error": error if status == "error" else None,
+        "translated_body": richtext.parse(analysis["translated_body"]) if status == "done" else None,
+        "analysis": {k: v for k, v in analysis.items() if k not in ("translated_title", "translated_body")} if analysis else None,
+    }
+
+
+def _reply_all(item, repo):
+    parsed = item.get("parsed")
+    return bool(parsed and repo and set(parsed.get("active_to", parsed["to"])) - {repo["me"], parsed["sender"]})
+
+
+class Api(ClientApi):
+    admin_groups = _persist(ClientApi.admin_groups)
+    announce_preview = _persist(ClientApi.announce_preview)
+    announce_send = _persist(ClientApi.announce_send)
+    client_create_bridge_preview = _read(ClientApi.client_create_bridge_preview)
+    client_create_bridge_confirm = _write(ClientApi.client_create_bridge_confirm)
+    client_invite_preview = _read(ClientApi.client_invite_preview)
+    client_invite_confirm = _write(ClientApi.client_invite_confirm)
+    client_preferences = _read(ClientApi.client_preferences)
+    client_set_preferences = _persist(ClientApi.client_set_preferences)
+    client_add_group_check = _read(ClientApi.client_add_group_check)
+    client_add_group = _write(ClientApi.client_add_group)
+    client_notices = _read(ClientApi.client_notices)
+    client_notice_history = _read(ClientApi.client_notice_history)
+    client_mark_notices_read = _write(ClientApi.client_mark_notices_read)
+    client_pending_invites = _read(ClientApi.client_pending_invites)
+    client_leave_group_preview = _read(ClientApi.client_leave_group_preview)
+    client_leave_group_confirm = _write(ClientApi.client_leave_group_confirm)
+    set_group_label = _write(ClientApi.set_group_label)
+    set_theme = _persist(ClientApi.set_theme)
+    set_tray_enabled = _persist(ClientApi.set_tray_enabled)
+    set_hotkey = _persist(ClientApi.set_hotkey)
+    set_remarks = _persist(ClientApi.set_remarks)
+    set_reminder_mode = _persist(ClientApi.set_reminder_mode)
+    drawer_data = _read(ClientApi.drawer_data)
+    chat_data = _read(ClientApi.chat_data)
+    open_chat = _write(ClientApi.open_chat)
+    client_chat_focus = _write(ClientApi.client_chat_focus)
+    close_chat = _write(ClientApi.close_chat)
+    toggle_drawer = _write(ClientApi.toggle_drawer)
+    star_topic = _persist(ClientApi.star_topic)
+    client_compose_send = _persist(ClientApi.client_compose_send)
+    client_mark_read = _persist(ClientApi.client_mark_read)
+    client_mark_seen = _read(ClientApi.client_mark_seen)
+    client_mark_shown = _read(ClientApi.client_mark_shown)
+    client_retry_outbox = _persist(ClientApi.client_retry_outbox)
+    client_discard_outbox = _persist(ClientApi.client_discard_outbox)
+    client_outbox_draft = _read(ClientApi.client_outbox_draft)
+
+    def __init__(self, config, store, *, stay=False, client=False, config_path=None):
+        self._config_path = config_path
+        self._migration_pending = True
+        self._history_to_save = {}
+        self._seen_heads = {}
+        self._outbox_wake = Event()
+        self._refresh_version = 0
+        self._round_data = None
+        self._round_lock = Lock()
+        self._drawer_cache_lock = Lock()
+        self._drawer_cache = None
+        self._chat_cache = {}
+        self._drawer_open = True
+        self._chat_open = False
+        self._slide_drawer = None
+        self._present_chat = None
+        self._drawer_card = self._chat_card = None
+        self._resident = None
+        self._window = None
+        self._config = config
+        self._store = store
+        self._repos = {group_key(r): r for r in config["repos"]}
+        self._write_lock = Lock()
+        self._selection = Lock()
+        self._current = None
+        self._order = []
+        self._set_title = None
+        self._chat_window = None
+        self._chat_target = None
+        self._chat_restore = None
+        self._closing = False
+        self._closed_at = None
+        self._targets = None
+        self._targets_at = 0.0
+
+    def _refresh(self, *, drawer_only=False, groups=None, kinds=None):
+        with self._round_lock:
+            if kinds != ["focus"]:
+                self._refresh_version += 1
+                self._round_data = None
+            event = dict(groups=groups, kinds=kinds, version=self._refresh_version)
+        script = "window.DotBridgeV2 && window.DotBridgeV2.refresh(" + json.dumps(event, ensure_ascii=True) + ")"
+        windows = [(self._window, self._drawer_open, self._drawer_card)]
+        if not drawer_only:
+            windows.append((self._chat_window, self._chat_open, self._chat_card))
+        for window, opened, card in windows:
+            if window is not None and opened and (card is None or card.refreshable.is_set()):
+                try:
+                    if window.events.loaded.is_set():
+                        window.run_js(script)
+                except Exception:
+                    pass  # A closing renderer must not reverse an already completed write.
+
+    def _checked_queue(self):
+        state, items = self._snapshot()
+        syncing = {r["queue_key"] for r in state["outbox"].values() if r.get("queue_key") and r["status"] == "pending"}
+        checked = []
+        repinned = {}
+        for item in items:
+            if self._store.item_key(item) in syncing:
+                continue
+            group = item["repo"]
+            sha = checked_sha(state["repos"].get(group, {}))
+            if group not in self._repos or not sha:
+                continue
+            if item.get("pinned") == sha:
+                checked.append(item)
+            elif item.get("blob_id"):
+                if group not in repinned:
+                    try:
+                        rows = self._history(group, state)
+                        matches = history.matching_queue(items, self._repos[group], rows)
+                        repinned[group] = {self._store.item_key(i) for i in matches}
+                    except (gitio.GitError, OSError, ValueError):
+                        repinned[group] = set()
+                if self._store.item_key(item) in repinned[group]:
+                    checked.append(dict(item, pinned=sha))
+        return state, checked
+
+    def _lang(self):
+        return i18n.language(self._settings())
+
+    def _available_targets(self, *, fresh=False, options=None):
+        now = time.monotonic()
+        targets = self._targets
+        if fresh or targets is None or now - self._targets_at > _TARGETS_TTL:
+            targets = available_targets(self._config, options)
+            self._targets = targets
+            self._targets_at = now
+        return targets
+
+    def _item(self, key):
+        _string(key, 65536, self._lang())
+        for item in self._checked_queue()[1]:
+            if self._store.item_key(item) == key:
+                return item
+        raise ValueError(t("stale", self._lang()))
+
+    def _repo_item(self, key, *, require_valid=False):
+        item = self._item(key)
+        repo = self._repos.get(item["repo"])
+        if not repo:
+            raise ValueError(t("missing_repo", self._lang()))
+        if require_valid and (item.get("format_error") or not item.get("parsed")):
+            raise ValueError(t("bad_letter", self._lang()))
+        return repo, item
+
+    def _warning(self, group, sha):
+        _string(group, 32768, self._lang())
+        _string(sha, 40, self._lang())
+        repo = self._repos.get(group)
+        if not repo or not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError(t("bad_sha", self._lang()))
+        group = group_key(repo)
+        record = changes.scoped_record(self._store.read()["repos"].get(group, {}), repo)
+        if sha != changes.warning_sha(record):
+            raise ValueError(t("stale_warning", self._lang()))
+        return group, record
+
+    def get_change(self, group, sha, path):
+        try:
+            _string(path, 65536, self._lang())
+            name, record = self._warning(group, sha)
+            if path in changes.warning_paths(record):
+                return changes.file_detail(self._store, name, record, path)
+            raise ValueError(t("unknown_path", self._lang()))
+        except (OSError, ValueError) as error:
+            message = i18n.diagnostic(str(error), self._lang())
+            return {"ok": False, "error": message, "diff_note": message}
+
+    def get_settings(self, group=None):
+        backend, _ = backends.selection(self._config, self._store.data)
+        lang = self._lang()
+        # 没装的 AI 不列出来（免得让人觉得还得去装别家的）；只有正在用、却找不到的那个照列，附上原因。
+        options = [backends.option(self._config, k) for k in backends.LABELS]
+        targets = self._available_targets(fresh=True, options=options)
+        options.append(backends.option(self._config, "none", lang=lang))
+        options = [o for o in options if o["available"] or o["id"] == backend]
+        for option in options:
+            if not option["available"]:
+                option["detail"] = i18n.diagnostic(option["detail"], lang)
+        target, saved = handoff_target(self._store.data, backend, targets)
+        saved_settings = self._settings()
+        tray_enabled = saved_settings.get("tray_enabled") is True
+        hotkey = saved_settings.get("hotkey", "Alt+Z")
+        if not isinstance(hotkey, str):
+            hotkey = "Alt+Z"
+        group_settings = {}
+        if group is None:
+            group = self.client_chat_target()["group"]
+        elif group not in self._repos:
+            raise ValueError(t("missing_repo", lang))
+        else:
+            mode, follow = backends.reminder_setting(saved_settings, group)
+            group_settings["group_reminder_mode"] = "follow" if follow else mode
+        remarks = self._remarks(saved_settings, group)
+        if remarks and group in self._repos:
+            listed = self._history(group, self._store.read(), limit=0)
+            if listed["sha"]:
+                remarks = {n: v for n, v in remarks.items() if n in listed["members"]}
+        reminder_mode, _ = backends.reminder_setting(saved_settings)
+        return {"backend": backend, "options": options, "language": lang, "tray_enabled": tray_enabled,
+                "hotkey": hotkey, "remarks": remarks, "reminder_mode": reminder_mode, **group_settings,
+                "handoff": target, "handoff_saved": saved,
+                "handoff_options": [{"id": k, "label": target_label(k, lang)} for k in targets],
+                "languages": [{"id": k, "label": v} for k, v in i18n.LANGS.items()]}
+
+    @_persist
+    def set_language(self, id):
+        i18n.save(self._store.data, id)
+        if self._set_title:
+            self._set_title(t("window_title", id))
+        mode, _ = backends.selection(self._config, self._store.data)
+        message = "language_saved" if mode == "none" else "language_set"
+        return {"ok": True, "message": t(message, id, label=i18n.LANGS[id])}
+
+    @_persist
+    def set_handoff(self, id):
+        _string(id, 32, self._lang())
+        save_handoff_target(self._config, self._store.data, id)
+        self._targets = None
+        return {"ok": True, "message": t("handoff_set", self._lang(), label=target_label(id, self._lang()))}
+
+    @_persist
+    def set_backend(self, id):
+        backends.save_selection(self._config, self._store.data, id)
+        lang = self._lang()
+        label = backends.label(id, lang)
+        return {"ok": True, "message": label if id == "none" else t("backend_set", lang, label=label)}
+
+    def get_state(self, version=None):
+        with self._view_round(version):
+            return self._review_state()
+
+    def _review_state(self):
+        with self._selection:
+            state, items = self._checked_queue()
+            by_key = {self._store.item_key(i): i for i in items}
+            if self._current not in by_key:
+                following = ()
+                if self._current in self._order:
+                    following = self._order[self._order.index(self._current) + 1:]
+                self._current = next((k for k in following if k in by_key), next(iter(by_key), None))
+            self._order = list(by_key)
+            current = self._current
+        lang = self._lang()
+        settings = self._settings()
+        backend, _ = backends.selection(self._config, settings=settings)
+        no_ai = backend == "none"
+        today = date.today()
+        letters = []
+        default_me = next((r["me"] for r in self._repos.values()), "")
+        me = default_me
+        letter = None
+        for key, item in by_key.items():
+            repo = self._repos.get(item["repo"])
+            reader = repo["me"] if repo else default_me
+            analysis, error = (None, None) if no_ai else cached_analysis(item, reader, lang)
+            needs_source = key == current or analysis and analysis.get("translated_body")
+            source = _body_text(item) if needs_source and not item.get("format_error") else None
+            status = "none" if no_ai else _translation_status(item, source, analysis, error)
+            caption = _caption(item, key, today, lang)
+            caption["translated_title"] = (analysis["translated_title"] or None) if status == "done" else None
+            caption.update(group=item["repo"], label=group_label(repo))
+            if no_ai:
+                caption.update(self._unanalyzed(item, repo, state, lang))
+            letters.append(caption)
+            if key != current:
+                continue
+            me = reader
+            error = i18n.diagnostic(error, lang, fallback="technical_error")
+            path = self._store.handoff_path(item)
+            handoff = None
+            if path.is_file():
+                handoff = {"opened": bool(item.get("handed_off")), "path": str(path),
+                           "backend_label": target_label(item.get("handoff_backend", "claude"), lang)}
+            letter = dict(caption, repo=item["repo"], filename=item["filename"], commit=item["pinned"],
+                          can_reply_all=_reply_all(item, repo), **_letter_content(item, source, analysis, error, status),
+                          analysis_backend_label=backends.label(item.get("analysis_backend"), lang),
+                          analysis_error=None if analysis else error or t("pending", lang), handoff=handoff)
+            if no_ai:
+                letter.update(analysis_backend_label=backends.label(backend, lang), analysis_error=None)
+            elif not analysis:
+                letter["analysis"] = prior_risk(item, reader)
+            del letter["time"]
+        warnings = []
+        for group in self._repos:
+            record = changes.scoped_record(state["repos"].get(group, {}), self._repos[group])
+            if not record.get("pending_warnings") or record.get("last_sha") != checked_sha(record):
+                continue
+            initial = changes.first_run(record)
+            files = []
+            for path in changes.warning_paths(record):
+                entry = changes.file_state(record, path, lang)
+                authors = record.get("warning_authors", {}).get(path, [])
+                commits = [{"sha": sha, "author": i18n.diagnostic(author, lang) if author else None}
+                           for sha, author in record.get("warning_commits", {}).get(path, [])]
+                files.append({"path": path, "authors": [i18n.diagnostic(a, lang) for a in authors],
+                              "commits": commits,
+                              "summary": entry["summary"], "explain_status": entry["explain_status"]})
+            # The files add up every commit after base (the last commit scanned before these warnings, i.e. with none pending) up to sha.
+            warnings.append({"group": group, "label": group_label(self._repos[group]),
+                             "title": changes.first_title(record, lang) if initial else None, "sha": record["last_sha"],
+                             "base": None if initial else record.get("warning_base"),
+                             "first_run": initial, "files": files})
+            if initial and record.get("first_members"):
+                warnings[-1]["members"] = record["first_members"]
+        target, _ = handoff_target(self._store.data, backend, self._available_targets(), settings=settings)
+        return {"mode": "drawer", "language": lang, "backend": {"id": backend, "label": backends.label(backend, lang)},
+                "handoff_target": {"id": target, "label": target_label(target, lang)},
+                "me": me, "letters": letters, "current": current, "letter": letter,
+                "warnings": warnings, "busy": self._write_lock.locked()}
+
+    @_write
+    def select(self, key):
+        with self._selection:
+            self._current = self._store.item_key(self._item(key))
+
+    @_persist
+    def send(self, key, body, reply_all, mention):
+        _string(body, MAX_REPLY_CHARS, self._lang())
+        if not body.strip():
+            raise ValueError(t("empty_reply", self._lang()))
+        if type(reply_all) is not bool or type(mention) is not bool:
+            raise ValueError(t("bool_required", self._lang()))
+        repo, item = self._repo_item(key, require_valid=True)
+        if reply_all and not _reply_all(item, repo):
+            raise ValueError(t("no_others", self._lang()))
+        preview = make_preview(repo, item, body, reply_all, mention, store=self._store)
+        restored = preview.restored_inputs
+        if restored is not None and restored != (body, reply_all, mention):
+            return {"ok": False, "error": t("restore", self._lang()),
+                    "restored": dict(zip(("body", "reply_all", "mention"), restored))}
+        return {"ok": True, "message": deliver(self._config, repo, self._store, item, preview, lang=self._lang())}
+
+    def _mark_read(self, key):
+        repo, item = self._repo_item(key, require_valid=True)
+        return self._enqueue([outbox.read_task(self._config, repo, self._store, item, key)])
+
+    @_persist
+    def mark_read(self, key):
+        return self._mark_read(key)
+
+    @_persist
+    def mark_read_many(self, keys):
+        lang = self._lang()
+        if not _valid_keys(keys):
+            return {"ok": False, "error": t("bad_args", lang)}
+        errors = {}
+        tasks = []
+        state, checked = self._checked_queue()
+        by_key = {self._store.item_key(i): i for i in checked}
+        for key in keys:
+            try:
+                item = by_key.get(key)
+                if not item or not item.get("parsed") or item.get("format_error"):
+                    raise ValueError(t("stale", lang))
+                tasks.append(outbox.read_task(self._config, self._repos[item["repo"]], self._store, item, key,
+                                              record=state["repos"].get(item["repo"], {})))
+            except Exception as error:
+                errors[key] = _write_error(error, lang)
+        result = _batch_result(keys, errors, "batch_read_summary", lang)
+        if tasks:
+            result.update(self._enqueue(tasks))
+        return result
+
+    def _handoff_item(self, key):
+        repo, item = self._repo_item(key)
+        require_analysis(item, repo["me"], self._lang(), data=self._store.data)
+        if not item.get("blob_id"):
+            raise ValueError(t("missing_oid", self._lang()))
+        return repo, item
+
+    def _handoff_target(self):
+        backend, _ = backends.selection(self._config, self._store.data)
+        target, _ = handoff_target(self._store.data, backend, self._available_targets(fresh=True))
+        return target
+
+    def _finish_handoff(self, item, target):
+        item["handoff_backend"] = target
+        self._store.finish(item, "handed_off", require_pending=True)
+
+    @_persist
+    def handoff(self, key):
+        repo, item = self._handoff_item(key)
+        path = write_handoff(self._store, item, repo)
+        target = self._handoff_target()
+        if not open_handoff(repo, path, target, config=self._config, data=self._store.data):
+            return {"ok": True, "message": t("manual_open", self._lang())}
+        self._finish_handoff(item, target)
+        label = target_label(target, self._lang())
+        return {"ok": True, "message": t("handed_off", self._lang(), label=label)}
+
+    @_persist
+    def handoff_many(self, keys):
+        lang = self._lang()
+        if not _valid_keys(keys):
+            return {"ok": False, "error": t("bad_args", lang)}
+        groups = {}
+        errors = {}
+        for key in keys:
+            try:
+                repo, item = self._handoff_item(key)
+                path = write_handoff(self._store, item, repo)
+                note = path.read_text(encoding="utf-8")
+                groups.setdefault(group_key(repo), []).append((key, item, note))
+            except Exception as error:
+                errors[key] = _write_error(error, lang)
+
+        for group, entries in groups.items():
+            try:
+                target = self._handoff_target()
+                path = write_merged_handoff(self._store.data, {key: note for key, _, note in entries}, lang)
+                if not open_handoff(self._repos[group], path, target, config=self._config, data=self._store.data):
+                    raise ValueError(t("manual_open", lang))
+            except Exception as error:
+                reason = _write_error(error, lang)
+                errors.update((key, reason) for key, _, _ in entries)
+                continue
+            for key, item, _ in entries:
+                try:
+                    self._finish_handoff(item, target)
+                except Exception as error:
+                    errors[key] = _write_error(error, lang)
+        return _batch_result(keys, errors, "batch_handoff_summary", lang)
+
+    @_persist
+    def ignore(self, key):
+        self._store.finish(self._item(key), "ignored", require_pending=True)
+
+    @_write
+    def open_letter(self, key):
+        repo, item = self._repo_item(key)
+        if not item.get("format_error"):
+            raise ValueError(t("only_malformed", self._lang()))
+        if not webbrowser.open(inbox_url(repo, item["filename"])):
+            raise ValueError(t("browser_failed", self._lang()))
+
+    @_persist
+    def ack(self, group, sha, paths=None):
+        name, record = self._warning(group, sha)
+        acknowledge(self._store, name, record["last_sha"], paths=paths)
+        if self._chat_target and self._chat_target.get("warning") == sha and self._chat_target["group"] == group:
+            self._chat_target = {"group": group, "filename": None}
+
+    def close(self, auto=False):
+        if type(auto) is not bool:
+            return {"ok": False, "error": t("bad_args", self._lang())}
+        return {"ok": True} if auto else self.toggle_drawer(False)
+
+
+def _log_window(store, action, mode, **fields):
+    try:
+        store.log_event("审核窗口", action=action, mode=mode, **fields)
+    except OSError:
+        pass  # Logging must not keep the window from opening or closing.
+
+
+def _win_work_area():
+    import ctypes
+    from ctypes import wintypes
+    user = ctypes.windll.user32
+    # Both calls use the caller's DPI awareness. Before pywebview.start these can
+    # be virtualized (96 DPI), afterwards physical (144 DPI at 150%).
+    rect = wintypes.RECT()
+    if not user.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+        raise OSError("SPI_GETWORKAREA")
+    scale = user.GetDpiForSystem() / 96
+    return tuple(round(v / scale) for v in (rect.left, rect.top, rect.right, rect.bottom))
+
+
+def _work_area(webview):
+    if sys.platform == "win32":
+        try:
+            return _win_work_area()
+        except (AttributeError, OSError, ZeroDivisionError):
+            pass
+    if sys.platform == "darwin":
+        try:
+            from AppKit import NSScreen
+            primary = NSScreen.screens()[0]
+            frame, visible = primary.frame(), primary.visibleFrame()
+            top = round(frame.size.height - visible.origin.y - visible.size.height)
+            left = round(visible.origin.x)
+            return left, top, left + round(visible.size.width), top + round(visible.size.height)
+        except (ImportError, IndexError, AttributeError):
+            pass
+    screens = webview.screens
+    primary = next((s for s in screens if s.x == 0 and s.y == 0), screens[0] if screens else None)
+    if primary is None:
+        return 0, 0, 1024, 768
+    rect = primary.frame
+    if hasattr(rect, "Right"):
+        return rect.Left, rect.Top, rect.Right, rect.Bottom
+    return primary.x, primary.y, primary.x + primary.width, primary.y + primary.height
+
+
+_CHAT_MIN_SIZE = (480, 520)
+
+
+def _geometry(area, drawer=True, chat_size=None):
+    left, top, right, bottom = area
+    if drawer:
+        width = min(320, max(1, right - left - 28))
+        return width, max(1, bottom - top - 28), right - width - 14, top + 14
+    width, height = 640, 720
+    if isinstance(chat_size, list) and len(chat_size) == 2 and all(type(n) is int and n > 0 for n in chat_size):
+        width, height = chat_size
+    width, height = min(width, right - left), min(height, bottom - top)
+    if sys.platform == "win32":
+        width, height = max(_CHAT_MIN_SIZE[0], width), max(_CHAT_MIN_SIZE[1], height)
+    return width, height, left + max(0, right - left - width) // 2, top + max(0, bottom - top - height) // 2
+
+
+def _drawer_reveal(window, webview, area):
+    def show():
+        nonlocal area
+        current = _work_area(webview)
+        if area != current:
+            width, height, x, y = _geometry(current)
+            window.resize(width, height)
+            window.move(x, y)
+            area = current
+        if sys.platform == "win32" and str(window.native.WindowState) == "Minimized":
+            window.restore()
+        window.show()
+    return show
+
+
+def _window_icons():
+    """开窗时选图标，返回（标题栏用，任务栏用），各跟各的深浅设置；主题在窗口开着时切换，下次开窗才跟上。
+    读不到设置时：任务栏当深色（没有这一项的老版 Windows 10 任务栏只有深色），标题栏当浅色（同 pywebview）。"""
+    def pick(dark):
+        return _ICON_DARK if dark and _ICON_DARK.is_file() else _ICON
+    return (pick(dark_mode("AppsUseLightTheme", missing=False)),
+            pick(dark_mode("SystemUsesLightTheme", missing=True)))
+
+
+_SHARP_TASKBAR_SIZES = (24, 48)  # .ico 里现成、像素方正的两档：任务栏在 100% 与 200% 缩放时画的尺寸
+
+
+def _set_taskbar_icon(window, icon):
+    """把窗口的大图标（任务栏用的那个）换成按任务栏深浅选的文件。任务栏只在建按钮时取一次图标，
+    所以由 before_show 在界面线程上调用：窗体已建好（WinForms 已设好自己的图标），还没显示。
+    尺寸按主任务栏所在显示器的 DPI 算：100% 时 24、200% 时 48，这两档 .ico 里现成，直接给，免得 WinForms
+    给的 32 像素被任务栏缩糊；其余缩放（125%、150% 等）沿用 WinForms 本来会给的尺寸（SM_CXICON），只换文件，
+    不比原来差。副屏任务栏缩放不同时，它从这同一个图标缩放。只影响图标，失败就保持 WinForms 原来设的。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32")  # 自己的函数表：不改 pywebview 共用的 windll.user32 的参数类型
+        user32.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+        user32.FindWindowW.restype = wintypes.HWND
+        user32.GetSystemMetrics.argtypes = (ctypes.c_int,)
+        user32.GetSystemMetrics.restype = ctypes.c_int
+        user32.LoadImageW.argtypes = (wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                      ctypes.c_int, ctypes.c_int, wintypes.UINT)
+        user32.LoadImageW.restype = wintypes.HANDLE
+        user32.SendMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        user32.SendMessageW.restype = wintypes.LPARAM
+        hwnd = window.native.Handle.ToInt64()
+        size = 0
+        if hasattr(user32, "GetDpiForWindow"):  # Windows 10 1607 起
+            user32.GetDpiForWindow.argtypes = (wintypes.HWND,)
+            user32.GetDpiForWindow.restype = wintypes.UINT
+            # 资源管理器按显示器感知 DPI，取到的是任务栏所在显示器的；本进程只按系统 DPI 感知，问自己的窗口不准。
+            taskbar = user32.FindWindowW("Shell_TrayWnd", None)
+            if taskbar:
+                size = round(_TASKBAR_ICON_SIZE * user32.GetDpiForWindow(taskbar) / 96)
+        if size not in _SHARP_TASKBAR_SIZES:
+            size = user32.GetSystemMetrics(11)  # SM_CXICON：WinForms 设大图标时用的尺寸
+        handle = user32.LoadImageW(None, str(icon), 1, size, size, 0x10)  # IMAGE_ICON, LR_LOADFROMFILE
+        if handle:
+            # 图标句柄随窗口用到进程结束，不销毁。
+            user32.SendMessageW(hwnd, 0x0080, 1, handle)  # WM_SETICON, ICON_BIG
+    except Exception:  # noqa: BLE001 - 任何失败都只是图标不理想
+        pass
+
+
+def _ico_png(path, side=0):
+    """取 .ico 里内嵌的 PNG（side=0 即 256 像素那档）；没有就返回 None。"""
+    try:
+        ico = path.read_bytes()
+        for i in range(struct.unpack_from("<H", ico, 4)[0]):
+            width, height, _, _, _, _, size, offset = struct.unpack_from("<BBBBHHII", ico, 6 + 16 * i)
+            png = ico[offset:offset + size]
+            if width == height == side and len(png) == size and png.startswith(b"\x89PNG\r\n\x1a\n"):
+                return png
+    except (OSError, struct.error):
+        pass
+    return None
+
+
+def _set_mac_dock_icon():
+    """macOS：窗口进程是 venv 里的 python，没有自己的 .app，Dock 上是空白的 python 图标；换成 Dot Bridge 的。
+    先让 pywebview 的 Cocoa 模块按它自己的顺序建 NSApplication（它要在建之前写深色外观等设置），再换图标。
+    菜单栏的应用名由启动时可执行文件所在的 bundle 决定，运行中改不了。只影响外观，失败就保持原样。"""
+    try:
+        import AppKit
+        import Foundation
+        import webview.platforms.cocoa  # noqa: F401 - 建 NSApplication 并先写好它的 Info 设置
+        png = _ico_png(_ICON)
+        if png:
+            image = AppKit.NSImage.alloc().initWithData_(Foundation.NSData.dataWithBytes_length_(png, len(png)))
+            if image is not None:
+                AppKit.NSApplication.sharedApplication().setApplicationIconImage_(image)
+    except Exception:  # noqa: BLE001 - 任何失败都只是图标不理想
+        pass
+
+
+def _webview_storage(data, folder="webview"):
+    """A fresh WebView2 profile for this window. Called while holding its window lock, so every
+    other entry belongs to a window that has closed or is still closing: sharing its profile attaches the
+    new window to a browser process that is exiting, or to a folder pywebview is deleting."""
+    root = data / folder
+    root.mkdir(parents=True, exist_ok=True)
+    for entry in root.iterdir():
+        try:
+            if entry.is_symlink() or getattr(os.path, "isjunction", lambda _: False)(entry):
+                # Remove only the link; rmtree would follow it out of data/.
+                try:
+                    entry.unlink()
+                except OSError:
+                    os.rmdir(entry)  # Windows directory symlinks and junctions
+            elif entry.is_dir():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink()
+        except OSError:
+            pass  # Still held by a closing window; removed next time.
+    return root / f"s-{uuid.uuid4().hex[:12]}"
+
+
+def _dark(theme):
+    if theme != "system":
+        return theme == "dark"
+    if sys.platform == "win32":
+        return dark_mode("AppsUseLightTheme", missing=False)
+    if sys.platform == "darwin":
+        try:
+            from AppKit import NSUserDefaults
+            return NSUserDefaults.standardUserDefaults().stringForKey_("AppleInterfaceStyle") == "Dark"
+        except (ImportError, AttributeError):
+            pass
+    return False
+
+
+def _mac_vibrancy():
+    try:
+        from AppKit import NSVisualEffectView, NSWorkspace
+        return bool(NSVisualEffectView) and not NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceTransparency()
+    except (ImportError, AttributeError):
+        return False
+
+
+def _dwm_card(hwnd, dark):
+    import ctypes as c
+    from ctypes import wintypes
+    dwm = c.windll.dwmapi
+    hwnd = wintypes.HWND(hwnd)
+
+    def attr(key, value):
+        n = c.c_int(value)
+        return dwm.DwmSetWindowAttribute(hwnd, key, c.byref(n), c.sizeof(n)) == 0
+
+    attr(20, int(dark))
+    attr(2, 2)  # DWMNCRP_ENABLED: DWM owns the shadow on the frameless form.
+    attr(3, 1)  # DWMWA_TRANSITIONS_FORCEDISABLED: Dot Bridge times the reveal and hide.
+    attr(33, 2)
+    attr(34, -2)  # DWMWA_COLOR_NONE: suppress the compositor's one-pixel outline.
+    attr(38, 1)  # DWMSBT_NONE: acrylic and Mica paint the entire HWND.
+    margins = (c.c_int * 4)(1, 1, 1, 1)  # Minimal frame for the native drop shadow.
+    dwm.DwmExtendFrameIntoClientArea(hwnd, c.byref(margins))
+
+
+def _card_color(dark):
+    return "#16181D" if dark else "#FCFCFD"  # dotbridge.css --surface-solid
+
+
+def _cloak(window, hidden):
+    import ctypes
+    value = ctypes.c_int(hidden)
+    hwnd = ctypes.c_void_p(window.native.Handle.ToInt64())
+    return ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 13, ctypes.byref(value), ctypes.sizeof(value)) == 0
+
+
+def _prime_windows(window, card):
+    # WinForms in pywebview 6.2.1 implements hidden=True by changing Opacity
+    # around Show/Hide. That can recreate the HWND during controller creation
+    # (HRESULT 0x80070578). Keep the handle stable through its first Shown.
+    import ctypes
+    if not _cloak(window, True):
+        return
+    form = window.native
+    hwnd = ctypes.c_void_p(form.Handle.ToInt64())
+    user = ctypes.WinDLL("user32")
+    style = user.GetWindowLongW(hwnd, -20)
+    user.SetWindowLongW(hwnd, -20, (style | 0x08000080) & ~0x00040000)  # NOACTIVATE | TOOLWINDOW
+
+    def park():
+        from System import Action
+        def hide():
+            form.Hide()
+            user.SetWindowLongW(hwnd, -20, style)
+            window.hidden = True
+        form.Invoke(Action(hide))
+
+    card.park = park
+    # Keep WebView2's viewport active during the first navigation. The HWND
+    # remains cloaked and absent from the taskbar until the renderer is ready.
+    window.hidden = False
+
+
+def _paint_frame(window, done):
+    # A one-pixel compositor readback also works when occlusion throttles rAF.
+    # Discard the result; the completed capture is our frame fence.
+    from System import Action, Array
+    from System.Threading.Tasks import Task
+    form = window.native
+
+    def capture():
+        try:
+            task = form.webview.CoreWebView2.CallDevToolsProtocolMethodAsync(
+                "Page.captureScreenshot", '{"clip":{"x":0,"y":0,"width":1,"height":1,"scale":1}}')
+            completed = Task.WhenAny(Array[Task]([task, Task.Delay(1000)]))
+            completed.ContinueWith(Action[Task[Task]](
+                lambda result: done(result.Result == task and not task.IsFaulted and not task.IsCanceled)))
+        except Exception:
+            done(False)
+    form.BeginInvoke(Action(capture))
+
+
+def _surface(form, dark):
+    from System.Drawing import ColorTranslator
+    solid = ColorTranslator.FromHtml(_card_color(dark))
+    form.BackColor = solid
+    form.webview.DefaultBackgroundColor = solid
+    try:
+        _dwm_card(form.Handle.ToInt64(), dark)
+    except (OSError, AttributeError):
+        pass  # Older DWM versions can still present the opaque card.
+
+
+def _enable_chat_resize(form, data=None):
+    """Give WinForms the outer six logical pixels. WebView2 owns the interior."""
+    import ctypes
+    from System.Drawing import Size
+    from System.Windows.Forms import Cursors, MouseButtons, Padding
+
+    hwnd = ctypes.c_void_p(form.Handle.ToInt64())
+    user = ctypes.windll.user32
+    # WM_NCLBUTTONDOWN hit codes and their system resize cursors.
+    edges = {(-1, -1): (13, Cursors.SizeNWSE), (0, -1): (12, Cursors.SizeNS), (1, -1): (14, Cursors.SizeNESW),
+             (-1, 0): (10, Cursors.SizeWE), (1, 0): (11, Cursors.SizeWE),
+             (-1, 1): (16, Cursors.SizeNESW), (0, 1): (15, Cursors.SizeNS), (1, 1): (17, Cursors.SizeNWSE)}
+
+    def scale_frame(dpi):
+        form.Padding = Padding(max(1, round(6 * dpi / 96)))
+        form.MinimumSize = Size(*(round(n * dpi / 96) for n in _CHAT_MIN_SIZE))
+
+    def edge_at(event):
+        edge = form.Padding.Left
+        size = form.ClientSize
+        if not (0 <= event.X < size.Width and 0 <= event.Y < size.Height):
+            return None
+        x = -1 if event.X < edge else int(event.X >= size.Width - edge)
+        y = -1 if event.Y < edge else int(event.Y >= size.Height - edge)
+        return edges.get((x, y))
+
+    def hover(sender, event):
+        hit = edge_at(event)
+        form.Cursor = hit[1] if hit else Cursors.Default
+
+    def leave(sender, event):
+        form.Cursor = Cursors.Default
+
+    def press(sender, event):
+        hit = edge_at(event)
+        if event.Button == MouseButtons.Left and hit:
+            point = form.PointToScreen(event.Location)
+            position = (point.X & 0xffff) | ((point.Y & 0xffff) << 16)
+            user.ReleaseCapture()
+            user.SendMessageW(hwnd, 0xA1, hit[0], position)
+
+    initial_size = None
+
+    def begin_resize(sender, event):
+        nonlocal initial_size
+        initial_size = form.Width, form.Height
+
+    def save_size(sender, event):
+        if initial_size == (form.Width, form.Height):
+            return  # WinForms also sends ResizeEnd after moving the card.
+        dpi = user.GetDpiForWindow(hwnd) or 96
+        size = [round(n * 96 / dpi) for n in (form.Width, form.Height)]
+        try:
+            backends.update_setting(data, "chat_size", size)
+        except OSError:
+            pass  # The window remains usable if its local settings are read-only.
+
+    scale_frame(user.GetDpiForWindow(hwnd) or 96)
+    form.DpiChanged += lambda sender, event: scale_frame(event.DeviceDpiNew)
+    form.MouseMove += hover
+    form.MouseLeave += leave
+    form.MouseDown += press
+    if data is not None:
+        form.ResizeBegin += begin_resize
+        form.ResizeEnd += save_size
+
+
+def _windows_surface(window, api, card=None):
+    from System.Windows.Forms import DockStyle, Label
+    from System.Drawing import Color
+    form = window.native
+    # WinForms applies its original caption/border after setting Size, then
+    # removes those non-client pixels for frameless windows. Restore outer bounds.
+    import ctypes
+    scale = ctypes.windll.user32.GetDpiForWindow(form.Handle.ToInt32()) / 96
+    form.SetBounds(*(round(v * scale) for v in
+                     (window.initial_x, window.initial_y, window.initial_width, window.initial_height)))
+    _surface(form, _dark(api.client_theme()))
+    if card:
+        from .win_card_motion import WindowMotion
+        card.motion = WindowMotion(form.Handle.ToInt64(), card.name)
+        if card.name == "chat":
+            _enable_chat_resize(form, api._store.data)
+        _prime_windows(window, card)
+    else:
+        _enable_chat_resize(form)  # The wizard must not overwrite the saved chat size.
+    failure = Label()
+    failure.Text = "Dot Bridge · 正在打开…"
+    failure.Dock = DockStyle.Fill
+    failure.ForeColor = Color.White if _dark(api.client_theme()) else Color.Black
+    form.Controls.Add(failure)
+    failure.BringToFront()
+    if card:
+        def paint_error(visible):
+            from System import Action
+            def update():
+                failure.Visible = visible
+                if visible:
+                    failure.Text = "Dot Bridge · WebView2 无法绘制页面，请重新打开窗口"
+                    failure.BringToFront()
+            form.Invoke(Action(update))
+        card.paint_error = paint_error
+
+    def navigation(sender, event):
+        dark = _dark(api.client_theme())
+        _surface(form, dark)
+        failure.Visible = not event.IsSuccess
+        if not event.IsSuccess:
+            failure.Text = "Dot Bridge · WebView2 无法加载本地页面"
+            failure.ForeColor = Color.White if dark else Color.Black
+            failure.BringToFront()
+            if card:
+                card.navigation_failed()
+
+    def initialized(sender, event):
+        if not event.IsSuccess:
+            navigation(sender, event)
+
+    form.webview.NavigationCompleted += navigation
+    form.webview.CoreWebView2InitializationCompleted += initialized
+
+
+def _expose(window, api, methods=_METHODS):
+    functions = []
+    for name in methods:
+        method = getattr(api, name)
+        function = partial(_read(getattr(type(api), name)), api)
+        function.__name__ = name
+        function.__signature__ = signature(method)
+        functions.append(function)
+    window.expose(*functions)
+
+
+@_write
+def _scan_open(api, focus):
+    # Revalidate the focus if a letter or warning changed while the shell started.
+    if not isinstance(focus, list) or len(focus) != 2:
+        return
+    if isinstance(focus[1], str) and focus[1].startswith(changes.WARNING_FOCUS_PREFIX):
+        try:
+            return ClientApi.open_chat(api, *focus)
+        except ValueError:
+            pass  # A late warning must not change either window's visibility.
+        return
+    for item in api._checked_queue()[1]:
+        if [item["repo"], item["filename"]] == focus:
+            return ClientApi.open_chat(api, *focus)
+
+
+def _deliver_outbox(api, stop):
+    last_mentions = 0
+    while not stop.is_set():
+        try:
+            state = api._store.read()
+            groups = {r["group"] for r in state["outbox"].values() if r["status"] == "pending"}
+            check_mentions = time.monotonic() >= last_mentions
+            if check_mentions:
+                groups.update(json.loads(k)[0] for k in state["mention_retries"])
+                last_mentions = time.monotonic() + 30
+            for group in sorted(groups):
+                repo = api._repos.get(group)
+                if not repo or stop.is_set():
+                    continue
+                with api._store.broadcasting():
+                    changed = outbox.drain_group(api._config, repo, api._store, config_path=api._config_path)
+                if changed:
+                    api._refresh(groups=[group], kinds=["history", "pending", "notices"])
+                if changed or check_mentions:
+                    with api._store.broadcasting():
+                        reminded = outbox.deliver_mentions(api._config, repo, api._store, config_path=api._config_path)
+                    if reminded:
+                        api._refresh(groups=[group], kinds=["history"])
+        except Exception as error:
+            try:
+                api._store.log("后台投递暂缓：" + str(error)[:300])
+            except OSError:
+                pass  # A temporarily unavailable data directory must not stop the worker.
+        api._outbox_wake.wait(5)
+        api._outbox_wake.clear()
+
+
+def _watch_ui(api, token, stop, wait_request=None):
+    data = api._store.data
+    directory = data / "ui-requests"
+    paths = [data / name for name in ("state.json", "settings.json", "health.json", "queue")]
+    previous = None
+    if api._config_path is not None:
+        paths.append(api._config_path)
+    previous_dark = None
+    next_theme_check = 0
+    next_refresh = 0
+    while not (stop.is_set() if wait_request else stop.wait(0.12)):
+        try:
+            if api._resident and api._resident.stopped.is_set() and not api._resident.detached:
+                api._window.destroy()
+                if stop.wait(0.12):
+                    return
+                continue
+            for path in sorted(directory.glob("*.json")):
+                try:
+                    request = read_json(path)
+                except ValueError:
+                    request = None
+                if not isinstance(request, dict):
+                    path.unlink(missing_ok=True)
+                    continue
+                if request.get("token") == token:
+                    if api._write_lock.locked():
+                        break
+                    if request.get("action") == "toggle":
+                        if not _toggle_requested(api, request.get("started_ms")).get("ok"):
+                            break
+                    elif request.get("action") == "scan":
+                        result = _scan_open(api, request.get("focus"))
+                        if result.get("error") == t("busy", api._lang()):
+                            break
+                path.unlink(missing_ok=True)
+            if not (api._drawer_open or api._chat_open):
+                continue
+            # External processes publish atomically. Only changing files trigger
+            # a bridge call. Neither renderer has to poll the backend for mail.
+            stamp = tuple(p.stat().st_mtime_ns if p.exists() else None for p in paths)
+            if api._config_path is not None and (previous is None or stamp[-1] != previous[-1]):
+                # 命令行也可以增删群组；发布后的配置由常驻窗口重新读取。
+                if not api._write_lock.acquire(blocking=False):
+                    continue
+                try:
+                    api._reload_groups()
+                finally:
+                    api._write_lock.release()
+            due = time.monotonic() >= next_refresh
+            local = (previous and stamp[1:3] == previous[1:3] and stamp[4:] == previous[4:]
+                     and api._store.already_broadcast((previous[0], previous[3]), (stamp[0], stamp[3])))
+            if local and not due:
+                previous = stamp
+            if stamp != previous or due:
+                if previous is None or stamp[1] != previous[1]:
+                    next_theme_check = 0
+                previous = stamp
+                next_refresh = time.monotonic() + 30
+                api._refresh()
+            if sys.platform == "win32" and time.monotonic() >= next_theme_check:
+                next_theme_check = time.monotonic() + 5
+                dark = _dark(api.client_theme())
+                if dark != previous_dark:
+                    from System import Action
+                    for win in (api._window, api._chat_window):
+                        if win.native is not None and win.events.loaded.is_set():
+                            form = win.native
+                            form.Invoke(Action(lambda: _surface(form, dark)))
+                    previous_dark = dark
+        except Exception:
+            if stop.is_set():
+                return  # A native form may have been disposed during theme application.
+        finally:
+            if wait_request and not stop.is_set():
+                wait_request(0.12 if api._write_lock.locked() else 1)
+
+
+@_write
+def _toggle_requested(api, started_ms):
+    api._drawer_open = not api._drawer_open
+    api._drawer_card.request(api._drawer_open, started_ms=started_ms if type(started_ms) is int else None)
+    ClientApi._follow_drawer(api, api._drawer_open)  # 托盘图标或快捷键：聊天卡片随侧边栏收起和恢复
+    return {"ok": True}
+
+
+def _start_shell(webview, api, token, gui, scan_focus):
+    area = _work_area(webview)
+    pages = Path(__file__).with_name("web") / "v2"
+    theme = api.client_theme()
+    color = _card_color(_dark(theme))
+    title_icon, taskbar_icon = _window_icons() if sys.platform == "win32" else (None, None)
+    vibrant = sys.platform == "darwin" and _mac_vibrancy()
+    api._drawer_open = scan_focus is None and (not api._resident or api._resident.open_on_start)
+    for chat in (False, True):
+        windows_chat = chat and sys.platform == "win32"
+        size = api._settings().get("chat_size") if windows_chat else None
+        width, height, x, y = _geometry(area, drawer=not chat, chat_size=size)
+        name = "chat" if chat else "drawer"
+        options = dict(width=width, height=height, x=x, y=y, hidden=True,
+                       min_size=(min(320, width), min(280, height)) if chat else (1, 1),
+                       resizable=chat, on_top=not chat, frameless=True, easy_drag=False,
+                       transparent=vibrant, background_color=color,
+                       vibrancy=vibrant, shadow=sys.platform != "win32", js_api=_NoBridgeAttributes())
+        if windows_chat:
+            options["min_size"] = _CHAT_MIN_SIZE
+        # TODO(macOS): persist user resize and use the same logical minimum.
+        if sys.platform == "darwin" and webview.screens:
+            options["screen"] = webview.screens[0]
+        url = (pages / (name + ".html")).as_uri()
+        if sys.platform == "win32":
+            url += "#chat-window" if chat else "#drawer"  # Select the full-bleed card before the first paint.
+        else:
+            url += "#dotbridge-native"
+        win = webview.create_window("Dot Bridge · Chat" if chat else "Dot Bridge", url, **options)
+        if chat:
+            api._chat_window = win
+        else:
+            api._window = win
+        _expose(win, api)
+        windows = sys.platform == "win32"
+        card = Card(win, name, api._store, win.show if chat else _drawer_reveal(win, webview, area),
+                    partial(_cloak, win) if windows else None, partial(_paint_frame, win) if windows else None)
+        if sys.platform == "darwin":
+            # 原生移动整个 NSWindow（毛玻璃和阴影一起动）。在页面载入前接上，JS 的卡片动画就不会启用。
+            from .mac_card_motion import MacWindowMotion
+            card.motion = MacWindowMotion(win, name)
+        if chat:
+            api._chat_card = card
+            api._present_chat = card.request
+        else:
+            api._drawer_card = card
+            api._slide_drawer = card.request
+        win.events.loaded += card.loaded
+        if sys.platform == "win32":
+            win.events.before_show += partial(_windows_surface, win, api, card)
+            if taskbar_icon:
+                win.events.before_show += partial(_set_taskbar_icon, win, taskbar_icon)
+        elif sys.platform == "darwin":
+            win.events.before_show += lambda window: window.native.setHasShadow_(True)
+        win.events.loaded += lambda window: window.run_js(
+            "document.addEventListener('contextmenu', e => e.preventDefault(), true)")
+    drawer, chat = api._window, api._chat_window
+    api._set_title = drawer.set_title
+    if api._drawer_open:
+        api._slide_drawer(True)
+    stop = Event()
+
+    def close_card():
+        if api._closing:
+            return True
+        Thread(target=api.close_chat, daemon=True).start()
+        return False
+
+    def close_shell():
+        if api._resident and not api._resident.stopped.is_set():
+            Thread(target=api.toggle_drawer, args=(False,), daemon=True).start()
+            return False
+        if not api._write_lock.acquire(False):
+            return False
+        try:
+            # A hidden drawer is a live IPC recipient. Mark actual teardown
+            # before stopping the request worker so a click can reopen it.
+            lock = api._store.data / "ui.lock"
+            try:
+                owner = read_json(lock)
+                if owner and owner.get("token") == token:
+                    write_json(lock, dict(owner, closing=True))
+            except (OSError, ValueError):
+                pass  # The UI must still be able to close if its store goes away.
+            api._closing = True
+            api._closed_at = time.monotonic()
+            stop.set()
+            Thread(target=chat.destroy, daemon=True).start()
+            return True
+        finally:
+            api._write_lock.release()
+
+    chat.events.closing += close_card
+    drawer.events.closing += close_shell
+
+    def started():
+        Thread(target=_deliver_outbox, args=(api, stop), name="dotbridge-outbox", daemon=True).start()
+        if scan_focus is not None:
+            try:
+                _scan_open(api, json.loads(scan_focus))
+            except ValueError:
+                pass
+        if sys.platform == "win32":
+            from .tray.win_wake import listener
+            with listener(token) as wake:
+                _watch_ui(api, token, stop, wake)
+        else:
+            _watch_ui(api, token, stop)
+
+    storage = _webview_storage(api._store.data)
+    _log_window(api._store, "open", "drawer")
+    try:
+        webview.start(started, gui=gui, debug=False, storage_path=str(storage),
+                      **({"icon": str(title_icon)} if title_icon else {}))
+    finally:
+        stop.set()
+        api._outbox_wake.set()
+        api._drawer_card.close()
+        api._chat_card.close()
+        history.flush_disk_cache(api._store.data, api._history_to_save)
+        _log_window(api._store, "closed", "drawer",
+                    seconds=round(time.monotonic() - api._closed_at, 1) if api._closed_at else None)
+
+
+def run_ui(config, store, client=False, *, stay=False, wait=False, config_path=None):
+    focus = os.environ.get(desktop.SCAN_FOCUS)
+    try:
+        with FileLock(store.data / "ui.lock", stale_after=None, wait=_UI_OPEN_WAIT if wait else 0) as lock:
+            _run_locked(config, store, lock.token, focus, config_path=config_path)
+    except LockBusy:
+        if focus is None:
+            desktop.focus_review(store.data)
+        else:
+            desktop.queue_ui_request(store.data, read_json(store.data / "ui.lock"), "scan", json.loads(focus))
+
+
+def _webview_backend():
+    try:
+        import webview
+    except ImportError as error:
+        raise RuntimeError("无法导入 pywebview，请从安装目录的 venv 启动") from error
+    gui = None
+    if sys.platform == "win32":
+        from webview.platforms import winforms
+        if winforms.renderer != "edgechromium":
+            raise RuntimeError("审核窗口需要 Microsoft Edge WebView2 运行时")
+        gui = "edgechromium"
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(_APP_ID)
+        except (AttributeError, OSError):
+            pass
+    elif sys.platform == "darwin":
+        _set_mac_dock_icon()
+    return webview, gui
+
+
+def _run_locked(config, store, token, focus, resident=None, *, config_path=None):
+    webview, gui = _webview_backend()
+    api = Api(config, store, config_path=config_path)
+    api._resident = resident
+    _start_shell(webview, api, token, gui, focus)
+
+
+class _Wizard(Api):
+    def setup_choose_folder(self):
+        import webview
+
+        directory = self._settings().get("default_workdir")
+        if not (isinstance(directory, str) and Path(directory).is_absolute() and os.path.isdir(directory)):
+            directory = str(Path.home())
+        selected = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=directory)
+        if selected is None or (isinstance(selected, (tuple, list)) and not selected):
+            return {"path": None}
+        path = selected[0] if isinstance(selected, (tuple, list)) and len(selected) == 1 else None
+        if (not isinstance(path, str) or not path.isprintable()
+                or not Path(path).is_absolute() or not _plain_directory(Path(path))):
+            raise ValueError(t("workdir_invalid", self._lang()))
+        return {"path": path}
+
+    @_write
+    def setup_finish(self):
+        root = self._group_config_path().parent.resolve()
+        if not setupapi.required_ready(root, self._config):
+            return {"ok": False, "error": t("setup_needed", self._lang())}
+        write_json(self._store.data / "setup.json", {
+            "completed_at": datetime.now().astimezone().isoformat(),
+            "version": health.install_code(root) or "dev",
+        })
+        self._window.destroy()
+        return {"ok": True}
+
+
+def _watch_setup(window, request, token, stop):
+    while not stop.wait(0.25):
+        try:
+            if read_json(request) != token:
+                continue
+            request.unlink()
+            window.restore()
+            window.show()
+            if sys.platform == "win32":
+                from System import Action
+                window.native.Invoke(Action(window.native.Activate))
+            elif sys.platform == "darwin":
+                desktop._focus_mac(os.getpid())
+        except (OSError, ValueError):
+            continue
+
+
+def run_setup(config, store, *, config_path=None):
+    lock = FileLock(store.data / "setup.lock", stale_after=None)
+    request = store.data / "setup-focus.json"
+    try:
+        with lock:
+            webview, gui = _webview_backend()
+            api = _Wizard(config, store, config_path=config_path)
+            api._drawer_open = False
+            width, height, x, y = _geometry(_work_area(webview), drawer=False, chat_size=[880, 640])
+            vibrant = sys.platform == "darwin" and _mac_vibrancy()
+            url = (Path(__file__).with_name("web") / "v2/setup.html").as_uri()
+            window = webview.create_window(
+                "Dot Bridge · Setup", url, width=width, height=height, x=x, y=y,
+                min_size=_CHAT_MIN_SIZE, resizable=True, frameless=True, easy_drag=False,
+                transparent=vibrant, vibrancy=vibrant, shadow=sys.platform != "win32",
+                background_color=_card_color(_dark(api.client_theme())), js_api=_NoBridgeAttributes())
+            api._window = window
+            _expose(window, api, SETUP_METHODS + ("setup_choose_folder", "setup_finish"))
+            title_icon, taskbar_icon = _window_icons() if sys.platform == "win32" else (None, None)
+            if sys.platform == "win32":
+                window.events.before_show += partial(_windows_surface, window, api)
+                if taskbar_icon:
+                    window.events.before_show += partial(_set_taskbar_icon, window, taskbar_icon)
+            stop = Event()
+            storage = _webview_storage(store.data, "setup-webview")
+            try:
+                webview.start(partial(_watch_setup, window, request, lock.token, stop),
+                              gui=gui, debug=False, storage_path=str(storage),
+                              **({"icon": str(title_icon)} if title_icon else {}))
+            finally:
+                stop.set()
+    except LockBusy:
+        owner = read_json(lock.path)
+        if isinstance(owner, dict) and owner.get("token"):
+            pid = owner.get("pid")
+            if (sys.platform == "win32" and type(pid) is int and pid > 0
+                    and desktop._canonical_windows_owner(store.data.parent, pid, setup=True)):
+                desktop._focus_windows(pid)
+            write_json(request, owner["token"])

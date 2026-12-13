@@ -1,0 +1,1113 @@
+"""扫描远端快照、安排只读分析，生成会话报告与自检。"""
+import contextlib
+import copy
+import hashlib
+import json
+import re
+import stat
+import subprocess
+import time
+from collections import Counter, defaultdict
+from functools import cache, partial
+from inspect import Parameter, signature
+from pathlib import Path
+
+from . import backends, changes, desktop, i18n, statuscheck
+from .groups import analysis_allowed, group_key
+from .migration import migrate
+from .analyze import SCHEMA_VERSION, analysis_cache_matches, analyze_letter, gather_context, prior_risk, reviewed_letters
+from .gitio import Git, GitError, checked_sha
+from .parser import FormatError, parse_absent, parse_departed, parse_roster, parse_letter, same_except_ticks, valid_filename
+from .send import gh_command, letter_timestamp_and_title, owed_mentions, retry_mentions
+from .state import FileLock, LockBusy, pending_keys, read_json
+
+try:
+    from . import health
+except Exception:   # health 坏了也照常扫描，只是不记录（同 main.entry）；钩子都经过 _hook
+    health = None
+
+INBOX = ".bridge/inbox"
+UI_REMINDER_SECONDS = 30 * 60
+STATE_VERSION = 2
+
+
+UNVERIFIED = "（未核实）"
+
+
+def _resolve_authors(config, repo, store, record, gh_runner, refresh):
+    """信件入队后核实作者。每次联网前检查预算，未轮到的提交留给下次。"""
+    pending = record.get("author_pending", {})
+    if not repo.get("github") or not pending or not _may("authors", 5):
+        return
+    endpoint = f"repos/{repo['github']}"
+    refresh()
+    try:
+        exe, runner = gh_command(config, gh_runner, timeout=5)
+    except Exception:
+        return
+    try:
+        rows = runner([exe, "api", f"{endpoint}/compare/{record['author_base']}...{record['last_sha']}?per_page=100",
+                       "--paginate", "--jq", '.commits[] | [.sha, (.author.login // "")] | @tsv'])
+        if not isinstance(rows, (str, bytes)):
+            raise ValueError("作者响应无效")
+        if isinstance(rows, bytes):
+            rows = rows.decode()
+        logins = dict(line.split("\t", 1) for line in rows.splitlines())
+        attempted = list(pending)
+    except Exception:
+        logins, attempted = {}, []
+        for sha in pending:
+            if not _may("authors", 5):
+                break
+            refresh()
+            attempted.append(sha)
+            try:
+                login = runner([exe, "api", f"{endpoint}/commits/{sha}", "--jq", ".author.login"])
+                if isinstance(login, (str, bytes)):
+                    logins[sha] = (login.decode() if isinstance(login, bytes) else login).strip()
+            except Exception:
+                pass
+    if not attempted:
+        return
+    refresh()
+    start_ack_seq = record.get("ack_seq", 0)
+    with store.edit() as state:
+        live = state["repos"].get(group_key(repo), {})
+        if live.get("ack_seq", 0) != start_ack_seq or not live.get("pending_warnings"):
+            return
+        for path, pairs in live["warning_commits"].items():
+            before = {author for _, author in pairs}
+            for pair in pairs:
+                sha = pair[0]
+                login = logins.get(sha)
+                if sha in pending and login and login != "null":
+                    pair[1] = f"{login}（Git：{pending[sha]}）"
+            legacy = [a for a in live["warning_authors"].get(path, []) if a not in before]
+            live["warning_authors"][path] = list(dict.fromkeys(legacy + [a for _, a in pairs if a]))
+        for sha in attempted:
+            live["author_pending"].pop(sha, None)
+
+
+def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pending=True, refresh=None,
+                   pending_authors=None):
+    @cache
+    def status_files(sha):
+        try:
+            return {f"{m}.md" for m in git.roster(sha) if m.upper() not in ("CLAUDE", "AGENTS")}
+        except (GitError, ValueError):
+            return set()
+
+    @cache
+    def inbox_at(sha):
+        return git.objects(sha, INBOX)
+
+    @cache
+    def commit_author(sha):
+        if refresh is not None:
+            refresh()
+        try:
+            name, email = git.commit_author(sha)
+            identity = f"{name} <{email}>"
+            if pending_authors is not None:
+                pending_authors[sha] = identity
+            return identity + UNVERIFIED
+        except (GitError, OSError, ValueError):
+            return None
+
+    bridge = repo.get("scope") == "bridge"
+    previous = changes.scoped_record(previous, repo)
+    warnings = dict.fromkeys(previous.get("pending_warnings", []) if include_pending else ())
+    authors = {path: list(names) for path, names in previous.get("warning_authors", {}).items()
+               if path in warnings}
+    commits = {path: [list(pair) for pair in pairs] for path, pairs in previous.get("warning_commits", {}).items()
+               if path in warnings}
+    if "pending_warnings" not in previous:
+        warnings[changes.FIRST_BRIDGE if bridge else changes.FIRST_RUN] = None
+    old = previous.get("last_sha")
+    if old and old != pinned:
+        touches = {}
+        try:
+            flagged = []
+            touches_in_range = list(git.changes_since(old, pinned, bridge_only=True) if bridge
+                                    else git.changes_since(old, pinned))
+            # 分叉时两端快照的差异（sha 为 None）与逐提交历史分别配对。
+            removals = defaultdict(list)
+            for sha, path, modes, _, old_oid, _ in touches_in_range:
+                if modes == (b"100644", b"000000") and path.startswith(INBOX + "/"):
+                    removals[sha is None, path].append((sha, old_oid))
+            for sha, path, modes, carried, _, new_oid in touches_in_range:
+                if bridge and not path.startswith(".bridge/"):
+                    continue
+                directory, _, name = path.rpartition("/")
+                archived = False
+                if directory == ".bridge/archive" and modes == (b"000000", b"100644"):
+                    for source_sha, source_oid in removals.get((sha is None, f"{INBOX}/{name}"), ()):
+                        if source_sha != sha and name in inbox_at(sha or pinned) and name in inbox_at(pinned):
+                            continue
+                        if source_oid == new_oid:
+                            archived = True
+                        else:
+                            with git.mapped_blob(source_oid) as old_raw, git.mapped_blob(new_oid) as new_raw:
+                                archived = same_except_ticks(old_raw, new_raw)
+                        if archived:
+                            break
+                allowed = ((directory == INBOX or archived) and valid_filename(name)
+                           or directory == ".bridge/status" and name in status_files(sha or pinned))
+                if not allowed or not set(modes) <= {b"000000", b"100644"}:
+                    flagged.append((sha, path, carried))
+            # A merge that only carries what another commit in the range wrote is credited to that commit. Whether a
+            # status file is allowed depends on each commit's roster, so when only the merge's context flags the
+            # path (e.g. its roster dropped the file's owner), warn here and credit the merge.
+            written = {path for _, path, carried in flagged if not carried}
+            for sha, path, carried in flagged:
+                if carried and (path in written or path in warnings):
+                    continue
+                warnings[path] = None
+                if sha:
+                    touches.setdefault(path, {})[sha] = None
+        except GitError:
+            warnings[changes.COMPARE_ERROR] = None
+        for path in warnings:
+            # git log lists the newest commit first; keep each path's commits oldest first, also across scans.
+            for sha in reversed(touches.get(path, {})):
+                pairs = commits.setdefault(path, [])
+                if any(known == sha for known, _ in pairs):
+                    continue
+                author = commit_author(sha)
+                if author and author not in authors.setdefault(path, []):
+                    authors[path].append(author)
+                pairs.append([sha, author])
+    return list(warnings), authors, commits
+
+
+def warning_line(group, base, pin, warnings):
+    """会话报告只列固定类别和总数，路径和修改人留在审核窗口。"""
+    if not warnings:
+        return ""
+    counts = Counter()
+    notices = []
+    for path in warnings:
+        if path in (*changes.FIRST_NOTICES, changes.COMPARE_ERROR):
+            notices.append(path)
+        elif path.startswith(".claude/"):
+            counts[".claude/"] += 1
+        elif path.startswith(".bridge/archive/"):
+            counts["归档"] += 1
+        elif path.startswith(".bridge/inbox/"):
+            counts["收件箱"] += 1
+        elif path.startswith("scripts/") or path.lower().endswith((".py", ".sh", ".ps1", ".bat", ".cmd", ".js")):
+            counts["脚本"] += 1
+        elif path == ".bridge/contracts.md":
+            counts["成员约定"] += 1
+        elif path.startswith(".bridge/status/"):
+            counts["状态文件"] += 1
+        else:
+            counts["其他"] += 1
+    notices.extend(f"{label} {count} 个" for label, count in sorted(counts.items()))
+    span = f"{base} 之后到 {pin} 的累计改动" if base else f"截至 {pin}"
+    return f"[{group}] 拉取前请先看这些改动（{span}）：{'、'.join(notices)}。具体内容请在审核窗口查看。"
+
+
+def pending_warnings(state, repos):
+    records = state["repos"]
+    notices = {}
+    for group in (group_key(repo) for repo in repos):
+        record = records.get(group, {})
+        if record.get("pending_warnings"):
+            notices[group] = (record["last_sha"], tuple(record["pending_warnings"]),
+                              record.get("warning_authors", {}))
+    return notices
+
+
+def ack(store, group, sha, paths=None):
+    with store.edit() as state:
+        record = state["repos"].get(group, {})
+        if not record.get("pending_warnings"):
+            raise ValueError("该仓库当前没有待确认告警")
+        if sha != record["last_sha"]:
+            raise ValueError("SHA 与最近扫描显示的完整提交不符，请重新查看告警")
+        inputs = record.get("scan_inputs", {})
+        if inputs.get("scope") == "bridge" and (checked_sha(record) != sha or record.get("scan_incomplete")):
+            raise ValueError("请等待本次扫描完成后再确认")
+        visible = changes.warning_paths(record)
+        if ((paths is None and record.get("status_warnings"))
+                or (paths is not None and paths != visible)):
+            raise ValueError("告警列表已变化，请重新查看并确认窗口显示的路径")
+        base = record.get("approved_sha") or record.get("warning_base")
+        if base and ".bridge/contracts.md" in visible and inputs.get("path"):
+            from .notices import reviewed
+            git = Git(inputs["path"])
+            try:
+                reviewed(store, state, dict(inputs, key=group, label=record.get("label", group)),
+                         git.contracts(base).decode(), git.contracts(sha).decode())
+            except (GitError, ValueError):
+                # 删除或损坏的名单仍可审核。缺少有效的前后名单时无法识别成员变动。
+                pass
+        if inputs.get("scope") == "bridge":
+            from .groupadmin import update_copy
+            update_copy(store, group, inputs, sha)
+            record["approved_sha"] = sha
+        record.update(pending_warnings=[], status_warnings={}, warning_authors={}, warning_commits={}, warning_base=None,
+                      first_run=False, warning_changes={}, ack_seq=record.get("ack_seq", 0) + 1)
+        record.pop("author_pending", None)
+        record.pop("author_base", None)
+        # Restart reminder timing, but keep the identities already presented.
+        # Old mail must not steal focus from a warning on the next scan.
+        previous = state.pop("last_ui_launch", None)
+        if isinstance(previous, dict) and isinstance(previous.get("attention"), list):
+            state["attention_before_ack"] = previous["attention"]
+    # Publish the acknowledgement before retiring cached diffs; if a scan is running it cleans up on next run.
+    try:
+        with FileLock(store.data / "scan.lock"):
+            if not store.read()["repos"].get(group, {}).get("pending_warnings"):
+                changes.clear_cache(store, group)
+    except LockBusy:
+        pass
+    except OSError:
+        store.log("告警已确认，改动缓存将在下次扫描时清理", group)
+    store.log(f"已确认仓库告警 {sha[:12]}", group)
+
+
+class Snapshot:
+    def __init__(self, git, pinned, reviewed=frozenset(), status_blob=None):
+        self.git = git
+        self.pinned = pinned
+        self.reviewed = reviewed  # (文件名, 指纹)：本机审过的信，只有它们可作背景
+        self.status_blob = status_blob
+        contracts = git.contracts(pinned).decode()
+        self.roster = parse_roster(contracts)
+        self.active = self.roster - parse_absent(contracts)
+        self.departed = parse_departed(contracts)
+        self.inbox = git.objects(pinned, INBOX)
+        self.targets = {name for name, (mode, _, _) in self.inbox.items()
+                        if mode in (b"100644", b"100755")}
+        self.archive = git.objects(pinned, ".bridge/archive")
+        self.targets.update(name for name, (mode, _, _) in self.archive.items()
+                            if mode in (b"100644", b"100755"))
+
+    def analyze(self, name, raw, sender, me, config, analyzer, backend=None, data=None, lang="zh", body=None):
+        # Keep the original two-argument callback usable for local integrations.
+        params = signature(analyzer).parameters
+        keywords = any(p.kind == Parameter.VAR_KEYWORD for p in params.values())
+        kwargs = {}
+        try:
+            if keywords or "context" in params:
+                kwargs["context"] = gather_context(
+                    self.git, self.pinned, me, sender, name, inbox=self.inbox, archive=self.archive,
+                    roster=self.roster, max_letter_bytes=config["max_letter_bytes"], reviewed=self.reviewed,
+                    status_blob=self.status_blob)
+            if keywords or "me" in params:
+                kwargs["me"] = me
+            if keywords or "backend" in params:
+                kwargs["backend"] = backend
+            if keywords or "data" in params:
+                kwargs["data"] = data
+            if keywords or "lang" in params:
+                kwargs["lang"] = lang
+            if keywords or "body" in params:
+                kwargs["body"] = body
+            if keywords or "title" in params:
+                kwargs["title"] = letter_timestamp_and_title(name)[1]
+            return analyzer(raw, config, **kwargs)
+        except (GitError, OSError, ValueError) as error:
+            return None, f"信件分析失败：{error}"
+
+    def letters(self, limit):
+        """超限项仅提供文件名与格式错误，原文和指纹均为 None。"""
+        for name, (mode, size, oid) in sorted(self.inbox.items()):
+            if not name.endswith(".md") or mode not in (b"100644", b"100755", b"120000"):
+                continue
+            error = ""
+            try:
+                name.encode("utf-8")
+            except UnicodeEncodeError:
+                name = name.encode("utf-8", "surrogateescape").decode("ascii", "backslashreplace")
+                error = "文件名不是有效的 UTF-8"
+            if size > limit:
+                yield name, None, FormatError(f"信件超过 {limit} 字节上限"), None, oid
+                continue
+            # Read by blob ID: works for unrepresentable names, and a link blob is only its text.
+            data = self.git.run("cat-file", "blob", oid).stdout
+            try:
+                raw = data.decode("utf-8")
+            except UnicodeDecodeError:
+                raw = data.decode("utf-8", "replace")
+                error = "信件不是有效的 UTF-8（无效字节显示为替换字符）"
+            if mode == b"120000":
+                error = "信件是符号链接（原文显示链接本身）"
+            result = FormatError(error) if error else parse_letter(name, raw, self.roster)
+            if not isinstance(result, FormatError) and result.reply_to and result.reply_to not in self.targets:
+                result = FormatError("reply_to 在当前提交的 inbox 和 archive 中都不存在")
+            fingerprint = (hashlib.sha256(b"invalid\0" + name.encode() + data).hexdigest()
+                           if isinstance(result, FormatError) else result.fingerprint)
+            yield name, raw, result, fingerprint, oid
+
+
+def fetch_with_retry(git, branch, sleep):
+    for attempt in range(4):
+        try:
+            git.fetch(branch)
+            return
+        except GitError:
+            if attempt == 3 or not _may("fetch", network=True):
+                raise
+            sleep(20)
+
+
+def launch_ui(focus=None):
+    child = desktop.launch("review", focus=focus)
+    try:
+        return child.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def maybe_launch_ui(store, repos, launch):
+    # The tray needs fresh letter identities even while the review window is open.
+    state, items = store.snapshot(tray_repos=[group_key(repo) for repo in repos])
+    try:
+        settings = backends.read_settings(store.data)
+    except (OSError, ValueError):
+        settings = {}
+
+    # 托盘保留完整队列，只有允许提醒的群参与弹窗去重和焦点选择。
+    groups = {group for group in state["tray_repos"]
+              if backends.reminder_setting(settings, group)[0] != "dnd"}
+    # Normal unread mail stays in the drawer/tray. Local format errors and
+    # repository warnings still need attention even without analysis.
+    no_ai = backends.selection({}, settings=settings)[0] == "none"
+    items = [item for item in items if item["repo"] in groups and (not no_ai or item.get("format_error"))]
+    letters = [store.item_key(item) for item in items]
+    attention = pending_keys(dict(state, tray_repos=groups, tray_letters=letters))
+    if not attention:
+        return
+
+    previous = state.get("last_ui_launch")
+    now = time.time()
+    # A running tray keeps blinking for unhandled items, so reopen only for new ones.
+    tray = health is not None and health.lock_held(store.data / health.TRAY_LOCK) is True
+    if (previous and attention.issubset(previous["attention"])
+            and (tray or now - previous["time"] < UI_REMINDER_SECONDS)):
+        return
+    fresh = attention.difference(previous["attention"] if previous else ())
+    candidates = fresh.difference(state.get("attention_before_ack", ())) or fresh or attention
+    eligible = [item for item in reversed(items)
+                if item.get("pinned") == checked_sha(state["repos"].get(item["repo"], {}))]
+    target = next((i for i in eligible if store.item_key(i) in candidates), None)
+    focus = [target["repo"], target["filename"]] if target else None
+    if target is None:
+        for group in state.get("tray_repos", []):
+            record = state["repos"].get(group, {})
+            sha = changes.warning_sha(record)
+            if sha and any(store.key("warning", group, path, sha) in candidates
+                           for path in record["pending_warnings"]):
+                focus = [group, changes.WARNING_FOCUS_PREFIX + sha]
+                break
+    try:
+        lock = FileLock(store.data / "ui.lock", None)
+        if lock.active():
+            # Routine reminders never interrupt an already open UI.
+            if not fresh or not desktop.queue_ui_request(store.data, read_json(lock.path), "scan", focus):
+                _hook("note_ui", "ok")
+                return
+            code = None
+        else:
+            code = launch(focus)
+    except (OSError, subprocess.SubprocessError) as error:
+        _hook("note_ui", "error", str(error))
+        raise
+    if type(code) is int and code != 0:
+        _hook("note_ui", "crashed", f"退出码 {code}")
+        return
+    _hook("note_ui", "ok")
+    with store.edit() as state:
+        state["last_ui_launch"] = {"time": now, "attention": sorted(attention)}
+        state.pop("attention_before_ack", None)
+
+
+def _retire_published(state, group, observed):
+    overlays = state["published"].get(group, {})
+    for name, row in observed.items():
+        if overlays.get(name, {}).get("id") == row["id"]:
+            del overlays[name]
+
+
+def _unchanged(git, branch, record, inputs, analysis_due):
+    last = record.get("last_sha")
+    if (not last or record.get("scan_error") or "warning_base" not in record or record.get("scan_incomplete")
+            or record.get("scan_inputs") != inputs or analysis_due):
+        return False
+    try:
+        return git.remote_sha(branch) == last and git.pin(branch, optional=True) == last
+    except (GitError, OSError):
+        return False
+
+
+@contextlib.contextmanager
+def _end_record(lock, failures):
+    try:
+        yield
+    except LockBusy:
+        _hook("note_busy")
+        _hook("publish_end", lock.while_owned, failures)
+        raise
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        _hook("note_failure", "run", error)
+        _hook("publish_end", lock.while_owned, failures, code=1)
+        raise
+    except BaseException as error:
+        _hook("publish_end", lock.while_owned, failures, exc=error)
+        raise
+    else:
+        _hook("publish_end", lock.while_owned, failures)
+
+
+def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.explain_change,
+         status_analyzer=statuscheck.check_status, launch=launch_ui, sleep=time.sleep, gh_runner=None, config_path=None):
+    no_ai = backends.selection(config, store.data)[0] == "none"
+    budget = config["max_analyses_per_scan"]
+    change_budget = config.get("max_change_analyses_per_scan", changes.DEFAULT_BUDGET)
+    if no_ai:
+        change_budget = 0
+    lang = i18n.current(store.data)
+    if change_analyzer is changes.explain_change:
+        change_analyzer = partial(change_analyzer, data=store.data, lang=lang)
+    if status_analyzer is statuscheck.check_status:
+        status_analyzer = partial(status_analyzer, data=store.data, lang=lang)
+    failures = []
+    try:
+        with FileLock(store.data / "scan.lock") as lock, _end_record(lock, failures):
+            _hook("note_locked")
+            migrate(store, config["repos"], config_path)
+            sleep = _refreshing(sleep, lock.refresh)
+            cutoff = time.time() - 7 * 24 * 3600
+            handoff = store.data / "handoff"
+            for path in (() if handoff.is_symlink() else handoff.glob("*")):
+                if not re.fullmatch(r"[0-9a-f]{24}\.(?:md|json)", path.name):
+                    continue
+                try:
+                    info = path.lstat()
+                    if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
+                        path.unlink(missing_ok=True)
+                except OSError as error:
+                    failures.append(f"清理交接单 {path.name} 失败：{error}")
+            migrating = store.read().get("version", 0) < STATE_VERSION
+            if migrating:
+                with store.edit() as state:
+                    for record in state["repos"].values():
+                        if not record.get("last_sha"):
+                            continue
+                        warnings = record.setdefault("pending_warnings", [changes.FIRST_RUN])
+                        for path in record.pop("warnings", []):
+                            if path not in warnings:
+                                warnings.append(path)
+                        record["scan_incomplete"] = True
+
+            repos = [dict(repo, key=group_key(repo)) for repo in config["repos"]]
+            _hook("note_repos", repos)
+            for repo in _hook("order_repos", repos, default=repos):
+                group = repo["key"]
+                if not _hook("repo_begin", group, default=True):
+                    continue
+                git = record = None
+                try:
+                    state, pending = store.snapshot()
+                    if any(row["group"] == group and row["status"] == "pending" for row in state["outbox"].values()):
+                        from .outbox import drain_group
+                        if drain_group(config, repo, store, config_path=config_path):
+                            state, pending = store.snapshot()
+                    git = Git(repo["path"])
+                    record = state["repos"].get(group, {})
+                    published = state["published"].get(group, {})
+                    start_ack_seq = record.get("ack_seq", 0)
+                    if not record.get("pending_warnings"):
+                        # Finish cleanup if a previous process exited just after saving an acknowledgement.
+                        changes.clear_cache(store, group)
+                    record = changes.scoped_record(record, repo)
+                    inputs = {key: repo[key] for key in ("me", "path", "branch")}
+                    inputs["github"] = repo.get("github", "")
+                    inputs["scope"] = repo.get("scope", "repo")
+                    inputs["membership_version"] = 1
+                    inputs["readonly"] = bool(repo.get("readonly"))
+                    inputs["analysis_language"] = lang
+                    if no_ai:
+                        inputs["no_ai"] = True
+                    inputs["status_check_version"] = statuscheck.CHECK_VERSION
+                    inputs["max_letter_bytes"] = config["max_letter_bytes"]
+                    previous = {item["filename"]: item for item in pending if item["repo"] == group}
+                    for name, item in list(previous.items()):
+                        if not item.get("format_error") and item.get("analysis_version") != SCHEMA_VERSION:
+                            # Before any fetch, so it happens even offline: an older analysis may quote letters
+                            # nobody reviewed here. Its queued handoff goes, and the analysis is redone.
+                            store.drop_handoff(item)
+                            previous[name] = dict(item, analysis_version=SCHEMA_VERSION, analysis=None,
+                                                  prior_risk=prior_risk(item, repo["me"]),
+                                                  analysis_error=None, analysis_pending=True)
+                            store.put(previous[name])
+                    # A v1 queue might already have a complete v2 scan record and no pending flag.
+                    legacy_analysis = any(not i.get("format_error") and not analysis_cache_matches(i, repo["me"], lang)
+                                          for i in previous.values())
+                    waiting = any(i.get("analysis_pending") for i in previous.values())
+                    status_waiting = bool(record.get("status_pending"))
+                    analysis_due = not no_ai and analysis_allowed(repo, record) and (
+                        legacy_analysis or (budget > 0 and (waiting or status_waiting)))
+                    checked_at = time.time()
+                    handoffs = store.due_handoffs(group, checked_at)
+                    # 已在同一提交核对过的到期交接（如已归档）无需每轮重复 fetch。
+                    handoff_check = any(deadline > record.get("handoffs_checked_at", 0)
+                                        for deadline in handoffs.values())
+                    if not handoff_check and _unchanged(git, repo["branch"], record, inputs, analysis_due):
+                        if published:
+                            with store.edit() as live:
+                                _retire_published(live, group, published)
+                        if not no_ai and waiting and budget == 0 and config["max_analyses_per_scan"] > 0:
+                            _hook("note_cut", "analysis_count")
+                        _resolve_authors(config, repo, store, record, gh_runner, lock.refresh)
+                        if not analysis_allowed(repo, record):
+                            continue
+                        change_budget = _analyze_changes(store, group, record, config, change_budget,
+                                                         change_analyzer, lock.refresh)
+                        owed = list(owed_mentions(state, store, repo))
+                        if owed:
+                            retry_mentions(config, repo, store, git, record["last_sha"], gh_runner,
+                                           _budgeted("mention", owed), refresh=lock.refresh)
+                        continue
+                    fetch_with_retry(git, repo["branch"], sleep)
+                    pin = git.pin(repo["branch"])
+                    pending_authors = dict(record.get("author_pending", {}))
+                    base = record.get("author_base") if pending_authors else record.get("last_sha")
+                    warnings, authors, commits = warnings_since(
+                        git, record, pin, config, repo, gh_runner, refresh=lock.refresh, pending_authors=pending_authors)
+                    details = changes.prepare(git, store, group, record, pin, warnings, lock.refresh, lang,
+                                              bridge_only=repo.get("scope") == "bridge")
+                    prior_status = record.get("checked_status", {})
+                    if record.get("scan_inputs", {}).get("max_letter_bytes") != inputs["max_letter_bytes"]:
+                        prior_status = {}
+                    record = dict(label=repo.get("label") or repo.get("name") or group, last_sha=pin, checked_sha=checked_sha(record), approved_sha=record.get("approved_sha"),
+                                  author_pending=pending_authors, author_base=base,
+                                  pending_warnings=warnings, warning_authors=authors,
+                                  warning_commits=commits, ack_seq=start_ack_seq,
+                                  checked_status=prior_status, status_warnings=record.get("status_warnings", {}),
+                                  scan_inputs=inputs, scan_incomplete=True, **details)
+                    lock.refresh()
+                    with store.edit() as live:
+                        live_record = live["repos"].get(group, {})
+                        live_ack_seq = live_record.get("ack_seq", 0)
+                        if live_ack_seq != start_ack_seq:
+                            record["ack_seq"] = live_ack_seq
+                            record["approved_sha"] = live_record.get("approved_sha")
+                            if pin == live_record.get("last_sha"):
+                                # User acknowledged warnings at this exact commit while scan ran: keep cleared.
+                                record.update(pending_warnings=[], warning_authors={}, warning_commits={},
+                                              warning_base=None, first_run=False, warning_changes={},
+                                              author_pending={}, author_base=None, status_warnings={})
+                            else:
+                                # Commit also advanced during ack: defer warning diff to next scan from live_record.
+                                live_record["scan_incomplete"] = True
+                                continue
+                        live["repos"][group] = record
+                    # Letters are analysed before this scan checks status files: use the previous result.
+                    snapshot = Snapshot(git, pin, reviewed_letters(state["handled"], group, state["shown"]),
+                                        statuscheck.safe_blob(prior_status, f"{repo['me']}.md"))
+                    if repo.get("scope") != "bridge" and repo["me"] not in snapshot.roster:
+                        raise ValueError("配置中的本机用户不在成员名单")
+                    allowed = analysis_allowed(repo, record)
+                    for name, raw, parsed, digest, oid in snapshot.letters(config["max_letter_bytes"]):
+                        if raw is None:
+                            store.log(f"格式错误：{parsed.reason}", group, name)
+                        invalid = isinstance(parsed, FormatError)
+                        addressed = repo["me"] in (raw or "") if invalid else parsed.receipts.get(repo["me"]) is False
+                        addressed = addressed and repo["me"] in snapshot.active
+                        if invalid and not addressed:
+                            if name in previous:
+                                store.remove_stale(previous.pop(name))
+                            continue
+                        key = store.key(group, name, digest)
+                        if not addressed:
+                            continue
+                        if state["handled"].get(key) not in (None, "read_elsewhere") and key not in handoffs:
+                            continue
+                        old = previous.pop(name, {})
+                        same = old.get("fingerprint") == digest and bool(old.get("format_error")) == invalid
+                        cached = same and analysis_cache_matches(old, repo["me"], lang)
+                        item = dict(repo=group, filename=name, pinned=pin, raw=raw, fingerprint=digest, blob_id=oid,
+                                    parsed=None if invalid else dict(
+                                        sender=parsed.sender, to=parsed.to, type=parsed.type, body=parsed.body,
+                                        departed=parsed.sender in snapshot.departed,
+                                        active_to=[n for n in parsed.to if n in snapshot.active]),
+                                    format_error=parsed.reason if invalid else None,
+                                    analysis_version=SCHEMA_VERSION, analysis_language=lang, analysis_me=repo["me"],
+                                    analysis_backend=old.get("analysis_backend", "claude") if cached else None,
+                                    analysis=old.get("analysis") if cached else None,
+                                    analysis_error=old.get("analysis_error") if cached else None)
+                        due = not invalid and (not cached or old.get("analysis_pending", False))
+                        if not invalid and no_ai and item["analysis"] is None:
+                            # The queue stays eligible after opt-in, including old failed attempts.
+                            item.update(analysis_backend="none", analysis_error=None)
+                            due = True
+                        if not no_ai and allowed and due and _may_analyze(budget, config):
+                            lock.refresh()
+                            budget -= 1
+                            backend, _ = backends.selection(config, store.data)
+                            item["analysis_backend"] = backend
+                            item["analysis"], item["analysis_error"] = snapshot.analyze(
+                                name, raw, parsed.sender, repo["me"], config, analyzer, backend, store.data,
+                                lang=lang, body=parsed.body)
+                            lock.refresh()
+                            due = backend == "none"  # The local selection can change during a scan.
+                        if same and item["analysis"] is None:
+                            risk = prior_risk(old, repo["me"])
+                            if risk:
+                                item["prior_risk"] = risk
+                                due = True
+                        item["analysis_pending"] = due
+                        if store.put(item):
+                            store.log("交接超过 24 小时仍未勾选回执，重新提醒", group, name)
+                        elif not same:
+                            store.log("格式错误待审" if invalid else "新信待审", group, name)
+                    # 剩下的是本提交中已读、不再寄给我，或已移出 inbox 的信件。
+                    for old in previous.values():
+                        store.finish(old, "read_elsewhere")
+                    # Inspect members' .bridge/status/<member>.md via the same
+                    # tool-free analysis channel; suspicious files enter pending_warnings.
+                    checked_status = {}
+                    suspicious_status = []
+                    status_pending = False
+                    for sname, ssize, soid in statuscheck.other_status_files(git, pin, repo["me"], snapshot.roster):
+                        prev_entry = statuscheck.current_entry(prior_status, sname, soid)
+                        if prev_entry and not prev_entry.get("error"):
+                            checked_status[sname] = prev_entry
+                            continue
+                        identity = {"version": statuscheck.CHECK_VERSION, "blob_id": soid, "sha": pin}
+                        if ssize > config["max_letter_bytes"]:
+                            checked_status[sname] = identity | statuscheck.oversize_result(config["max_letter_bytes"])
+                            suspicious_status.append(sname)
+                            continue
+                        if not no_ai and (not allowed or not _may_analyze(budget, config)):
+                            if prev_entry:
+                                checked_status[sname] = prev_entry
+                            status_pending = True
+                            continue
+                        lock.refresh()
+                        if not no_ai:
+                            budget -= 1
+                        sdata = git.run("cat-file", "blob", soid).stdout
+                        try:
+                            sraw = sdata.decode("utf-8")
+                        except UnicodeDecodeError:
+                            checked_status[sname] = {
+                                **identity, "safe": False,
+                                "risk_level": "high", "summary": "状态文件不是有效的 UTF-8",
+                            }
+                            suspicious_status.append(sname)
+                            continue
+                        if no_ai:
+                            # UTF-8 and size checks still apply. Never certify an unchecked file.
+                            status_pending = True
+                            continue
+                        try:
+                            sresult, serror = status_analyzer(sraw, config)
+                        except Exception as error:
+                            sresult, serror = None, str(error) or type(error).__name__
+                        lock.refresh()
+                        if serror or not isinstance(sresult, dict):
+                            checked_status[sname] = {**identity, "error": True, "safe": False}
+                            status_pending = True
+                            store.log(f"状态文件检查失败：{serror}", group, sname)
+                            continue
+                        safe = statuscheck.is_safe(sresult)
+                        checked_status[sname] = {
+                            **identity, "safe": safe,
+                            "risk_level": sresult.get("risk_level", "high"),
+                            "summary": sresult.get("summary", ""), "reason": sresult.get("reason", ""),
+                        }
+                        if not safe:
+                            suspicious_status.append(sname)
+                            store.log("状态文件存在可疑内容", group, sname)
+                    with store.edit() as live:
+                        _retire_published(live, group, published)
+                        live_repo = live["repos"][group]
+                        live_repo["inbox_oids"] = {name: oid for name, (mode, _, oid) in snapshot.inbox.items()
+                                                  if mode in (b"100644", b"100755")}
+                        live_repo["checked_sha"] = pin
+                        live_repo["checked_status"] = checked_status
+                        live_repo["status_pending"] = status_pending
+                        live_repo.pop("scan_incomplete", None)
+                        if handoffs:
+                            live_repo["handoffs_checked_at"] = checked_at
+                        if suspicious_status:
+                            pw = live_repo.setdefault("pending_warnings", [])
+                            for sname in suspicious_status:
+                                spath = f"{statuscheck.STATUS_DIR}/{sname}"
+                                result = checked_status[sname]
+                                live_repo.setdefault("status_warnings", {})[spath] = {
+                                    key: result.get(key, "") for key in ("summary", "reason")}
+                                if spath not in pw:
+                                    pw.append(spath)
+                        if inputs["scope"] == "bridge":
+                            if changes.first_run(live_repo):
+                                live_repo["first_members"] = sorted(snapshot.roster)
+                            elif not live_repo["pending_warnings"] and live_repo.get("approved_sha") != pin:
+                                from .groupadmin import update_copy
+                                update_copy(store, group, inputs, pin)
+                                live_repo["approved_sha"] = pin
+                    record["checked_sha"] = pin
+                    record["checked_status"] = checked_status
+                    _resolve_authors(config, repo, store, record, gh_runner, lock.refresh)
+                    if not allowed:
+                        continue
+                    change_budget = _analyze_changes(store, group, record, config, change_budget,
+                                                     change_analyzer, lock.refresh)
+                    owed = _budgeted("mention", owed_mentions(store.read(), store, repo))
+                    retry_mentions(config, repo, store, git, pin, gh_runner, owed, refresh=lock.refresh)
+                    store.log("扫描完成", group)
+                except LockBusy:
+                    raise
+                except Exception as error:
+                    lock.refresh()
+                    with store.edit() as live:
+                        live["repos"].setdefault(group, {})["scan_error"] = str(error)[:300] or type(error).__name__
+                    _hook("repo_error", group, error, behind=partial(_behind, git, repo, record))
+                    failures.append(f"{group}：{error}")
+                    store.log("扫描失败", group)
+            _hook("repos_done")
+            if migrating and not failures:
+                lock.refresh()
+                with store.edit() as state:
+                    state["version"] = STATE_VERSION
+            _hook("note_summary", partial(_summary, store, config["repos"], no_ai=no_ai))
+            maybe_launch_ui(store, config["repos"], launch)
+    except LockBusy:
+        _hook("note_busy")
+        return []
+    except TimeoutError as error:
+        # 共享锁超时也可能发生在迁移、记录仓库错误或启动提醒时。不要再尝试写同一把锁保护的日志。
+        _hook("note_failure", "run", error)
+        return failures + [str(error)]
+    # 信件扫描和提醒已完成并释放 scan.lock。慢速 GitHub 查询只占用所属群的发送锁。
+    from .invites import follow_up
+    for repo in repos:
+        if repo.get("github"):
+            try:
+                follow_up(config_path or store.data.parent / "config.json", config, repo, store, gh_runner)
+            except Exception as error:
+                try:
+                    store.log(f"群组查询失败：{error}", repo["key"])
+                except TimeoutError as log_error:
+                    failures.append(f"{repo['key']}：群组查询失败：{error}；日志写入失败：{log_error}")
+    return failures
+
+
+def session_report(config, repo, store, *, gh_runner=None):
+    git = Git(repo["path"])
+    fetch_note = ""
+    try:
+        git.fetch(repo["branch"])
+    except (OSError, GitError):
+        fetch_note = "本次未能核对远端。"
+    try:
+        report = _snapshot_report(config, repo, store, git, gh_runner)
+    except (OSError, RuntimeError, ValueError) as error:
+        if fetch_note:
+            error.warning_banner = fetch_note + getattr(error, "warning_banner", "")
+        raise
+    return report + (f"\n[bridge] {fetch_note}" if fetch_note else "")
+
+
+def _snapshot_report(config, repo, store, git, gh_runner):
+    from .handoff import verification_steps
+    lang = i18n.current(store.data)
+    backend, warning = backends.selection(config, store.data)
+    mode = backends.label(backend, lang)
+    pin = git.pin(repo["branch"], optional=True)
+    if not pin:
+        return f"[bridge] {mode} " + i18n.t("session_scan", lang)
+    previous = changes.scoped_record(store.read()["repos"].get(group_key(repo), {}), repo)
+    banner = warning_line(group_key(repo), previous.get("warning_base"), previous.get("last_sha"),
+                          previous.get("pending_warnings", []))
+    warnings, _, _ = warnings_since(git, previous, pin, config, repo, gh_runner, include_pending=False)
+    observed = warning_line(group_key(repo), previous.get("last_sha"), pin, warnings)
+    if observed:
+        banner = (banner + "\n" + observed + "（请先运行 main.py scan，再确认此提交）").lstrip()
+    if repo.get("scope") == "bridge":
+        pin = previous.get("approved_sha") or checked_sha(previous)
+        if not pin:
+            steps = ("session_scan", "session_bridge_wait", "session_send")
+            return f"[bridge] {mode} " + " ".join(i18n.t(k, lang) for k in steps)
+    me = repo["me"]
+    try:
+        snapshot = Snapshot(git, pin)
+        if repo.get("scope") != "bridge" and me not in snapshot.roster:
+            raise ValueError("配置中的本机用户不在成员名单")
+    except (GitError, ValueError) as e:
+        if banner:
+            error = ValueError(banner)
+            error.warning_banner = banner
+            raise error from e
+        raise
+    unread = errors = 0
+    for _, raw, parsed, _, _ in snapshot.letters(config["max_letter_bytes"]):
+        if isinstance(parsed, FormatError):
+            errors += raw is None or me in raw
+        else:
+            unread += me in snapshot.active and parsed.receipts.get(me) is False
+    report = "[bridge] " + i18n.t("session_inbox", lang, me=me, unread=unread, errors=errors,
+                                   label=mode)
+    checked = checked_sha(previous)
+    if repo.get("scope") == "bridge":
+        approved = previous.get("approved_sha")
+        report += "\n[bridge] " + (i18n.t("session_bridge", lang, pin=approved, folder=".bridge/")
+                                    if approved else i18n.t("session_bridge_wait", lang))
+        report += " " + i18n.t("session_send", lang)
+    elif isinstance(checked, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", checked):
+        report += "\n[bridge] " + i18n.t("session_checked", lang, pin=checked)
+    else:
+        report += "\n[bridge] " + i18n.t("session_scan", lang)
+    report += "\n[bridge] " + verification_steps(repo, lang)
+    if warning:
+        report += "\n[bridge] " + warning
+    status_issues = statuscheck.status_issues(git, pin, me, snapshot.roster, previous.get("checked_status"))
+    issues = Counter(status_issues.values())
+    for reason, message in (("error", "状态文件检查失败，先不要读"), ("unsafe", "状态文件内容可疑，先不要读"),
+                            ("pending", "状态文件尚未通过安全墙检查，先不要读")):
+        if issues[reason]:
+            report += f"\n[bridge] {message}（{issues[reason]} 个，提交 {pin}）。"
+    if banner:
+        report += "\n[bridge] " + banner
+    return report
+
+
+def _local_identity_warning(repo_path, me):
+    try:
+        path = (repo_path / ".claude" / "settings.local.json").resolve(strict=True)
+    except FileNotFoundError:
+        return None
+    if not path.is_relative_to(repo_path) or not path.is_file():
+        raise ValueError("设置文件必须是仓库内的普通文件")
+    settings = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(settings, dict) or not isinstance(settings.get("env", {}), dict):
+        raise ValueError("设置及其 env 字段必须是 JSON 对象")
+    env = settings.get("env", {})
+    if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:
+        return f"警告：.claude/settings.local.json 中的 env.BRIDGE_ME 与配置中的 me（{me}）不一致"
+    return None
+
+
+def selftest(config, data=None):
+    lines = []
+    good = True
+    for repo in config["repos"]:
+        label = group_key(repo)
+        git = Git(repo["path"])
+        try:
+            git.fetch(repo["branch"], dry_run=True)
+            lines.append(f"[{label}] fetch 连通性：通过（只读试运行）")
+        except (OSError, GitError):
+            lines.append(f"[{label}] fetch 连通性：失败。")
+            good = False
+        try:
+            pin = git.pin(repo["branch"])
+            snapshot = Snapshot(git, pin)
+            errors = 0
+            total = 0
+            for _, _, parsed, _, _ in snapshot.letters(config["max_letter_bytes"]):
+                total += 1
+                if isinstance(parsed, FormatError):
+                    errors += 1
+            lines.append(f"[{label}] origin/{repo['branch']} {pin}：成员 {len(snapshot.roster)} 人，"
+                         f"inbox {total} 封，合格 {total-errors} 封，格式错误 {errors} 封。具体内容请在审核窗口查看。")
+            if repo.get("scope") == "bridge" and repo["me"] not in snapshot.active:
+                lines.append(f"[{label}] 本人尚未加入成员名单")
+            elif repo["me"] not in snapshot.roster:
+                lines.append(f"[{label}] 本机用户不在成员名单")
+                good = False
+        except (OSError, RuntimeError, ValueError):
+            lines.append(f"[{label}] 读取快照失败。具体内容请在审核窗口查看。")
+            good = False
+        try:
+            warning = _local_identity_warning(git.repo, repo["me"])
+            if warning:
+                lines.append(f"[{label}] {warning}")
+        except (OSError, RuntimeError, ValueError):
+            lines.append(f"[{label}] 读取 .claude/settings.local.json 失败。")
+            good = False
+    return _runtime_checks(config, data, lines, good)
+
+
+def install_selftest(config, store):
+    """An upgrade may be offline. Never fetch or substitute an unreviewed tip for a group's approval."""
+    import sys
+
+    lines = [f"Python {sys.version.split()[0]}：{sys.executable}"]
+    good = sys.prefix != sys.base_prefix and Path(sys.prefix).resolve() == (store.data.parent / "venv").resolve()
+    lines.append("venv 检查通过" if good else "未使用本安装的 venv")
+    try:
+        gh, _ = gh_command(config, None, timeout=20)
+        lines.append(f"gh 路径：{gh}")
+    except OSError as error:
+        lines.append(f"gh 检查失败：{error}")
+        good = False
+
+    repos = config["repos"]
+    records = store.read()["repos"] if repos else {}
+    # Before the first scan migrates legacy keys, an unambiguous name can still identify a group.
+    aliases = Counter(alias for repo in repos for alias in {group_key(repo), repo.get("name")})
+    for repo in repos:
+        key = group_key(repo)
+        name = repo.get("name")
+        record = records.get(key)
+        if record is None and name and aliases[name] == 1:
+            record = records.get(name)
+        record = record or {}
+        sha = record.get("approved_sha")
+        inputs = record.get("scan_inputs", {})
+        if (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha)
+                or any(inputs[field] != repo.get(field) for field in ("path", "branch", "github", "scope")
+                       if field in inputs)):
+            lines.append(f"[{key}] 尚无匹配的已审基准，跳过名单检查")
+            continue
+        try:
+            contracts = Git(repo["path"], create_hooks=False).contracts(sha).decode("utf-8")
+            active = parse_roster(contracts) - parse_absent(contracts)
+            status = "已加入" if repo["me"] in active else "本人不在活跃成员名单中"
+            lines.append(f"[{key}] 已审名单 {sha}：{status}")
+        except (OSError, RuntimeError, ValueError):
+            lines.append(f"[{key}] 无法读取已审名单，请在 Dot Bridge 中检查群组")
+    return _runtime_checks(config, store.data, lines, good)
+
+
+def _runtime_checks(config, data, lines, good):
+    backend, _ = backends.selection(config, data)
+    option = backends.option(config, backend, lang=i18n.current(data))
+    exists = option["available"]
+    lines.append(option["label"] if backend == "none" else f"{option['label']} 路径：{option['detail']}")
+    try:
+        import webview
+    except (ImportError, OSError) as error:
+        lines.append(f"pywebview 导入失败：{error}")
+        good = False
+    else:
+        lines.append("pywebview 导入通过")
+    return lines, bool(good and exists)
+
+
+# ---- swall.health 的钩子----
+# 没有当前运行（测试、别的命令）、health 导入失败或钩子出错时，钩子什么都不做：放行、原样返回、不记录。
+# 钩子绝不往扫描里抛错，也不改变扫描交付的信件、告警、@ 提醒和审核窗口。
+
+def _hook(name, *args, default=None, **kwargs):
+    """调 swall.health 的钩子 name。health 不能用、没有这个钩子、钩子出错或返回的类型不对时返回 default。"""
+    try:
+        if name == "order_repos":
+            repos = args[0]
+            result = getattr(health, name)(copy.deepcopy(repos))
+            if result == repos:
+                return repos
+            remaining = list(repos)
+            if not isinstance(result, list) or len(result) != len(remaining):
+                raise ValueError("仓库排列不完整")
+            for repo in result:
+                remaining.remove(repo)
+        else:
+            result = getattr(health, name)(*args, **kwargs)
+        if default is None or type(result) is type(default):
+            return result
+    except Exception:
+        pass
+    try:
+        health.hook_failed(name)
+    except Exception:
+        pass
+    return default
+
+
+def _may(step, seconds=None, *, network=False):
+    """时间预算放不放行这一步；不放行的留给下一次扫描。"""
+    return _hook("allows", step, seconds, network=network, default=True)
+
+
+def _budgeted(step, items):
+    """逐个交出 items，每个之前看一次时间预算，放不下就停；剩下的留在状态里，下一次扫描再做。
+
+    按真用掉的时间算：立刻跳过的（例如提交不在分支上的 @ 提醒）不占预算，排在它们后面的照样轮得到。"""
+    for item in items:
+        if not _may(step):
+            return
+        yield item
+
+
+def _may_analyze(budget, config):
+    """这封信这次分析吗：每次扫描的分析次数和时间预算都放得下才分析。
+
+    次数（max_analyses_per_scan）用完时记在正在扫的仓库上（设为 0 暂停分析时不记）；没分析的信照常进队列，
+    留在 analysis_pending，下一次扫描接着分析。"""
+    if budget <= 0:
+        if config["max_analyses_per_scan"] > 0:
+            _hook("note_cut", "analysis_count")
+        return False
+    return _may("analysis", config.get("analysis_timeout_sec"))
+
+
+def _refreshing(sleep, refresh):
+    """拉取重试之间的等待前后都刷新 scan.lock（四次拉取最长 780 秒，比锁的 600 秒过期还长）。
+
+    LockBusy 照常抛出。只在记录安全墙状态的运行里生效；测试和别的调用方的扫描照旧。"""
+    if _hook("current") is None:
+        return sleep
+
+    def refreshed(seconds):
+        refresh()
+        sleep(seconds)
+        refresh()
+    return refreshed
+
+
+def _behind(git, repo, record):
+    """本地跟踪分支有提交，安全墙尚未完成该提交的信件核对。"""
+    try:
+        if git is None or not record or not record.get("last_sha"):
+            return False
+        local = git.pin(repo["branch"], optional=True)
+        return local is not None and local != checked_sha(record)
+    except Exception:
+        return False
+
+
+def _analyze_changes(store, group, record, config, budget, analyzer, refresh):
+    """changes.analyze_pending，只做时间预算放得下的几次解读；没做的留在 pending，下一次接着做。返回剩下的次数。"""
+    if not budget:
+        return budget
+    try:
+        waiting = sum(1 for entry in record.get("warning_changes", {}).values()
+                      if entry.get("explain_status") == "pending")
+        needed = min(budget, waiting)
+        fit = _hook("slots", "changes", needed, config.get("analysis_timeout_sec"), default=needed)
+        cap = budget if fit >= needed else max(0, fit)
+    except Exception:
+        cap = budget
+    left = changes.analyze_pending(store, group, record, config, cap, analyzer, refresh)
+    return budget - (cap - left)
+
+
+def _summary(store, repos, *, no_ai=False):
+    """结束前的待审数和提示，一次 snapshot 算出（不靠 maybe_launch_ui：审核窗口开着时它提前返回，m8）。出错时 None。"""
+    try:
+        state, pending = store.snapshot()
+        errors = [] if no_ai else [item for item in pending if item.get("analysis_error")]
+        warnings = pending_warnings(state, repos).values()
+        explain = sum(1 for repo in repos
+                      for entry in state["repos"].get(group_key(repo), {}).get("warning_changes", {}).values()
+                      if entry.get("explain_status") == "error")
+        return {"attention": {"letters": len(pending),
+                              "warnings": sum(len(paths) for _, paths, _ in warnings),
+                              "handed_off": sum(1 for status in state["handled"].values() if status == "handed_off")},
+                "notes": {"analysis_errors": len(errors),
+                          "analysis_error_text": str(errors[0]["analysis_error"])[:200] if errors else None,
+                          "analysis_waiting": 0 if no_ai else sum(1 for item in pending if item.get("analysis_pending")),
+                          "explain_errors": explain,
+                          "status_errors": sum(1 for repo in repos for entry in
+                                               state["repos"].get(group_key(repo), {}).get("checked_status", {}).values()
+                                               if entry.get("error")),
+                          "mention_failures": sum(1 for repo in repos for _ in owed_mentions(state, store, repo))}}
+    except Exception:
+        return None

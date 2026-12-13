@@ -1,0 +1,699 @@
+"""群聊安全墙命令行入口。"""
+import argparse
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+if sys.version_info < (3, 10):
+    sys.exit("群聊安全墙需要 Python 3.10 或更高版本")
+
+if sys.flags.isolated:
+    # -I omits the script directory. Import the reviewed copy alongside this entry point.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# 同 swall.executable.ROOT。swall 的模块都在用到的函数里导入：哪个模块坏了，scan 也先记下“开始”（swall.health）。
+ROOT = Path(__file__).resolve().parent
+MAX_ANALYSIS_TIMEOUT = 600   # 更长的分析放不进 14 分钟的自限（swall.health.T_KILL）
+
+
+def _read_config():
+    with (ROOT / "config.json").open(encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+def load_config():
+    config = _read_config()
+    validate_config(config)
+    return config
+
+
+def validate_config(config):
+    from swall.groups import normalize
+    from swall.changes import DEFAULT_BUDGET
+    if not isinstance(config.get("repos"), list):
+        raise ValueError("config.json 的 repos 必须是数组")
+    config.setdefault("max_change_analyses_per_scan", DEFAULT_BUDGET)
+    for field, minimum in (("analysis_timeout_sec", 1), ("max_letter_bytes", 1),
+                           ("max_analyses_per_scan", 0), ("max_change_analyses_per_scan", 0)):
+        if type(config.get(field)) is not int or config[field] < minimum:
+            raise ValueError(f"config.json 数值无效：{field}")
+    if config["analysis_timeout_sec"] > MAX_ANALYSIS_TIMEOUT:
+        raise ValueError("config.json 数值无效：analysis_timeout_sec（最大 600；更长的分析放不进 14 分钟的上限）")
+    for field in ("claude_path", "gh_path", "git_path"):
+        if field != "claude_path" and field not in config:
+            continue
+        if not isinstance(config.get(field), str) or not config[field].strip():
+            raise ValueError(f"config.json 缺少可执行路径：{field}")
+    project = config.get("antigravity_project", "")
+    if not isinstance(project, str) or len(project) > 200 or not project.isprintable():
+        raise ValueError("config.json 的 antigravity_project 必须是最多 200 个可打印字符的字符串")
+    names = set()
+    for repo in config["repos"]:
+        if not isinstance(repo, dict):
+            raise ValueError("config.json 的仓库条目必须是对象")
+        if not all(isinstance(repo.get(k), str) and repo[k] for k in ("path", "me", "branch")):
+            raise ValueError("仓库配置不完整")
+        normalize(repo)
+        key = repo["key"].casefold()
+        if key in names:
+            raise ValueError("群组键重复")
+        names.add(key)
+        branch = repo["branch"]
+        if (branch.startswith(("-", "/", ".")) or branch.endswith(("/", ".", ".lock"))
+                or ".." in branch or "@{" in branch or "//" in branch or branch == "@"
+                or re.search(r"[\x00-\x20\x7f~^:?*\[\\]", branch)):
+            raise ValueError("分支名无效")
+        path = Path(os.path.expandvars(repo["path"])).expanduser()
+        repo["path"] = str((ROOT / path).resolve())
+
+
+class CommandLine(argparse.ArgumentParser):
+    def __init__(self, **kwargs):
+        super().__init__(add_help=False, **kwargs)
+        self._positionals.title = "参数"
+        self._optionals.title = "选项"
+        self.add_argument("-h", "--help", action="help", help="显示使用说明")
+
+    def format_help(self):
+        return super().format_help().replace("usage: ", "用法：", 1)
+
+    def error(self, message):
+        self.print_help(sys.stderr)
+        self.exit(2, "命令或参数无效，请按上面的用法输入。\n")
+
+
+def cli():
+    parser = CommandLine(description="本机群聊安全墙")
+    sub = parser.add_subparsers(title="命令", required=True, dest="command")
+    sub.add_parser("scan", help="检查新信并打开审核窗口")
+    sub.add_parser("setup", help="打开 Dot Bridge 安装引导")
+    ui = sub.add_parser("ui", help="打开审核窗口")
+    ui.add_argument("--stay", action="store_true", help="兼容旧命令，打开抽屉")
+    ui.add_argument("--client", action="store_true", help="兼容旧命令，打开抽屉")
+    ui.add_argument("--wait", action="store_true", help="上一个窗口还在关时等它关完再打开（最多 10 秒）")
+    tray = sub.add_parser("tray", help="启动 Dot Bridge 托盘或设置登录启动")
+    switch = tray.add_mutually_exclusive_group()
+    switch.add_argument("--enable", dest="startup", action="store_const", const="enable")
+    switch.add_argument("--disable", dest="startup", action="store_const", const="disable")
+    sub.add_parser("open", help="按上次的窗口模式打开 Dot Bridge，已有窗口时将其前置")
+    add = sub.add_parser("add-group", help="从 GitHub 加入群组")
+    add.add_argument("link", metavar="链接或群组键")
+    add.add_argument("--workdir", metavar="工作目录")
+    add.add_argument("--me", metavar="成员名")
+    add.add_argument("--branch", default="main", metavar="分支")
+    add.add_argument("--dry-run", action="store_true", help="预检加入操作")
+    create = sub.add_parser("create-bridge", help="预览或确认建桥")
+    create.add_argument("link", metavar="链接或群组键")
+    create.add_argument("--platform", metavar="平台")
+    create.add_argument("--agents-line", action="store_true", default=None, help="在 AGENTS.md 追加群聊提示")
+    create.add_argument("--workdir", metavar="工作目录")
+    create.add_argument("--branch", metavar="分支")
+    create.add_argument("--confirm", metavar="预览哈希")
+    invite = sub.add_parser("invite", help="预览或确认邀请成员")
+    invite.add_argument("key", metavar="群组键")
+    invite.add_argument("login", metavar="GitHub用户名")
+    invite.add_argument("--confirm", metavar="预览哈希")
+    link = sub.add_parser("link-workdir", help="关联本地工作目录")
+    link.add_argument("key", metavar="群组键")
+    link.add_argument("workdir", metavar="工作目录")
+    for name, help_text in (("leave-group", "退出群聊"), ("announce", "发送管理员公告")):
+        command = sub.add_parser(name, help=help_text)
+        command.add_argument("key", metavar="群组键")
+        command.add_argument("--confirm", metavar="预览哈希")
+        if name == "announce":
+            command.add_argument("--file", type=Path, required=True)
+    confirm = sub.add_parser("ack", help="确认已检查指定提交的仓库告警")
+    confirm.add_argument("--repo", metavar="群组键", required=True)
+    confirm.add_argument("--path", action="append", help="窗口显示的告警路径，可重复传入")
+    confirm.add_argument("sha", metavar="完整提交SHA")
+    check = sub.add_parser("selftest", help="只读检查本机配置与远端快照")
+    check.add_argument("--install", action="store_true", help="检查安装环境与已配置群组的已审名单")
+    status = sub.add_parser("health", help="显示安全墙状态（扫描是否按时在跑、哪里出了错）")
+    status.add_argument("--json", action="store_true", help="以 JSON 输出")
+    from swall.i18n import t
+    backend = sub.add_parser("set-backend", allow_abbrev=False, help=t("backend_help", "zh"))
+    backend.add_argument("id")
+    backend.add_argument("--yes", action="store_true")
+    for name, key in (("verify-handoff", "verify_help"), ("ff-reviewed", "ff_help")):
+        review = sub.add_parser(name, allow_abbrev=False, help=t(key, "zh"))
+        review.add_argument("--id", required=True, action="append")
+        if name == "ff-reviewed":
+            review.add_argument("--yes", action="store_true")
+    report = sub.add_parser("session-report", help="输出会话开始报告")
+    report.add_argument("--repo", metavar="仓库路径", required=True)
+    mention = sub.add_parser("mention", help="为已推送的信件发送 GitHub 提醒")
+    mention.add_argument("message", metavar="消息文件路径")
+    mention.add_argument("--repo", metavar="群组键")
+    bye = sub.add_parser("farewell", help="卸载前通知群里（退出群聊，或只卸载安全墙、留在群里）")
+    kind = bye.add_mutually_exclusive_group(required=True)
+    kind.add_argument("--leave", action="store_true", help="退出群聊：名单标为已退出、本人未读标已读、通知其余成员")
+    kind.add_argument("--stay", action="store_true", help="留在群里，只通知大家本机不再运行安全墙")
+    bye.add_argument("--repo", metavar="群组键", help="只处理这个仓库；省略时处理全部已配置仓库")
+    bye.add_argument("--note", metavar="附言", help="附在通知信末尾的一段话")
+    bye.add_argument("--dry-run", action="store_true", help="只显示将要提交的改动和信件全文")
+    return parser
+
+
+def mention_repo(repos, name, message):
+    from swall.groups import group_key
+    if name is not None:
+        selected = next((r for r in repos if group_key(r) == name), None)
+        if selected is None:
+            raise ValueError("该仓库名称未在 config.json 中配置")
+        return selected
+    if len(repos) == 1:
+        return repos[0]
+    # Only the user-supplied path selects among trusted config entries. Never open it.
+    source = Path(os.path.abspath(message))
+    for location in (source, Path.cwd()):
+        matches = [r for r in repos if location.is_relative_to(Path(r["path"]))]
+        if len(matches) == 1:
+            return matches[0]
+    raise ValueError("无法确定消息所属仓库，请用 --repo 指定已配置的仓库名")
+
+
+def _note(phase, value):
+    """告诉 swall.health 这次 scan 在哪个阶段出了错（phase 为 "scan" 时 value 是仓库错误列表）。
+
+    只有 scan 有当前运行时才记；这里出任何错都不影响原来的处理。"""
+    try:
+        from swall import health
+        if phase == "scan":
+            health.note_scan_errors(value)
+        else:
+            health.note_failure(phase, value)
+    except Exception:
+        pass
+
+
+# 会话报告接住的异常：模块坏了时导入也可能抛 SystemExit 或 KeyboardInterrupt，钩子照样要以 0 退出。
+REPORT_ERRORS = (Exception, SystemExit, KeyboardInterrupt)
+# 会话报告整份最多这么多字：Claude Code 超过 10,000 字就只给 AI 一个文件路径和前 2,000 字的预览。
+REPORT_MAX = 8000
+REPORT_CUT = "[bridge] （会话报告太长，后面省略了 {n} 字；待审的信和告警在审核窗口里看：main.py ui）"
+
+
+def _describe(error):
+    """异常的类型和原文，一行。"""
+    try:
+        return f"{type(error).__name__}：{' '.join(str(error).split())[:300]}"
+    except Exception:
+        return type(error).__name__
+
+
+def _report_error(error):
+    """“会话报告出错：”后面的固定类别，不带原文（原文可能带本机路径、由信件标题生成的文件名、别的项目名）。
+    main() 自己接住的四类（读 config.json、仓库和 data/ 出错）是“读取配置或仓库失败”；漏出 main() 的是本体自己
+    坏了，按种类说，不说成配置或仓库的问题。"""
+    if isinstance(error, SystemExit):
+        return f"程序退出（退出码 {error.code}）" if type(error.code) is int else "程序退出"
+    if isinstance(error, KeyboardInterrupt):
+        return "运行被中断"
+    if isinstance(error, SyntaxError):
+        return "程序语法错误"
+    if isinstance(error, ImportError):   # 安装坏了：模块缺了或导入不了
+        return "程序导入失败"
+    if isinstance(error, (OSError, RuntimeError, ValueError, subprocess.SubprocessError)):   # 同 main() 的 except
+        return "读取配置或仓库失败"
+    return "程序出错"
+
+
+def _as_printed(text):
+    """text 在 stdout 上打印出来的样子：stdout 编码不了的字符换成反斜杠转义（backslashreplace）。会话报告的预算按它
+    算长度。从不抛出：stdout 的编码用不了时原样返回。"""
+    try:
+        encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+        return text.encode(encoding, "backslashreplace").decode(encoding)
+    except Exception:
+        return text
+
+
+def _say(text):
+    """打印到 stdout（_as_printed 的样子）并立刻刷出；打印本身出错也不抛（会话报告一律以 0 退出）。"""
+    try:
+        print(_as_printed(text), flush=True)
+    except Exception:
+        pass
+
+
+def _display_name(name):
+    # 即使 stdout 只能用 ASCII，一个码位转义后也最多占 10 字。
+    return name if len(name) <= 60 else name[:59] + "…"
+
+
+def _diagnostic(row):
+    # health.json 的计数没有位数限制。只缩短长数字，保留完整的诊断类别。
+    return re.sub(r"[0-9]{33,}", lambda m: m[0][:16] + "…" + m[0][-8:], row)
+
+
+def _repo_arg(args):
+    """--repo 的值，和 main() 用的那个相同：同一个 cli() 解析（缩写、--repo=、给了几次取最后一个都一样）。参数解析
+    不了（main() 不会跑）时 None。不打印任何东西：用法和 --help 留给后面真正解析的那一次。只用标准库，从不抛出。"""
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return getattr(cli().parse_args(args), "repo", None)
+    except REPORT_ERRORS:
+        return None
+
+
+def _report_project(path, config):
+    """返回唯一匹配的登记项或固定错误文案。只用标准库，首行输出前就能确定范围。"""
+    try:
+        if path is not None:
+            target = Path(path).expanduser().resolve()
+            # 托管克隆和关联工作目录都可以启动会话，同一登记项只算一次。
+            matches = [r for r in config["repos"] if isinstance(r, dict) and r.get("path")
+                       and any(value and (ROOT / Path(os.path.expandvars(value)).expanduser()).resolve() == target
+                               for value in (r["path"], r.get("workdir")))]
+            if len(matches) == 1:
+                return matches[0], None
+            if matches:
+                return None, "该仓库路径对应多个登记项目"
+    except REPORT_ERRORS:
+        pass
+    return None, "该仓库路径未在 config.json 中配置"
+
+
+def _setup_hint(data, config=None):
+    # A broken installation must never suppress the independent health verdict.
+    try:
+        from swall import i18n, setupapi
+        if not setupapi.required_ready(data.parent, config):
+            return i18n.t("setup_needed", i18n.current(data))
+    except REPORT_ERRORS:
+        pass
+    return None
+
+
+def health_command(as_json, data):
+    """main.py health [--json]：打印安全墙状态。config.json 坏了也能用。
+
+    退出码：没有红色 0（只有提示、正在确认、本机的钟读不出也是 0），有红色 2（health.json 没有或读不出也是），
+    判定本身出错 1。是不是“正常”看 --json 的 ok。"""
+    try:
+        from swall import health, verdict
+        now = health.now()
+        result = verdict.one_shot(data, now)
+        lines = verdict.cli_lines(data, now, verdict=result)
+        from swall import backends, i18n
+        if backends.selection({}, data)[0] == "none":
+            lines.append(i18n.t("no_ai", i18n.current(data)))
+        hint = _setup_hint(data)
+        if hint:
+            lines.append(hint)
+        _say(verdict.as_json(result, now, lines) if as_json else "\n".join(lines))
+        return 2 if result.red else 0
+    except Exception as e:
+        if as_json:
+            _say(json.dumps({"ok": False, "state": "error", "error": _describe(e)}, ensure_ascii=False))
+        else:
+            _say(f"安全墙：状态读不出（{_describe(e)}）。")
+        return 1
+
+
+def _unchecked_line(repo, data):
+    """安全墙最近一次拉取这个仓库失败，而这台电脑（这个会话的 fetch，或用户自己的 git）已经拉到了安全墙
+    还没检查过的提交时，返回要补的那一行；否则 None。
+
+    只读：health.json、state.json 都经 health.read（不拿 Store 的锁，带 FILE_SHARE_DELETE），git 只读本地跟踪分支。
+    缺记录、读不出、git 出错时都是 None，从不抛出。"""
+    try:
+        from swall import health
+        from swall.gitio import Git, checked_sha
+        from swall.groups import group_key
+        name, data = group_key(repo), Path(data)
+        record = health.read(data / health.HEALTH)["repos"][name]
+        if not (type(record.get("fail_streak")) is int and record["fail_streak"] >= 1):
+            return None
+        scan = health.read(data / "state.json")["repos"][name]
+        last = checked_sha(scan)
+        tip = Git(repo["path"]).pin(repo["branch"], optional=True)
+        if not (tip and scan.get("last_sha") and tip != last):
+            return None
+        error = record.get("error") if isinstance(record.get("error"), dict) else {}
+        if error.get("class") == "network":
+            return ("[bridge] 安全墙拉不到 GitHub，但这个会话拉到了安全墙还没检查过的新提交：两边的网络设置不同（代理？）。"
+                    "修好之前，新信没有经过安全墙。")
+        label = health.CLASS_TEXT.get(error.get("class"), "其他错误")
+        return (f"[bridge] 安全墙最近一次拉取 {_display_name(name)} 失败（{label}，连续 {record['fail_streak']} 次），"
+                "但这个会话拉到了安全墙还没检查过的新提交。"
+                "修好之前，新信没有经过安全墙。")
+    except Exception:
+        return None
+
+
+def session_report_command(args, *, data, config=None, store=None, gh_runner=None):
+    """会话开头的报告：先认出 --repo 是哪个项目，只用 swall.health、swall.verdict 和 data/ 算出并打印安全墙那一行
+    （以及托盘、暂停那几行；只说这个项目和本体），再跑原来的报告，最后补充拉取失败提示。
+
+    所有输出都在 stdout，一律以 0 退出：Claude Code 只在钩子以 0 退出时把 stdout 交给 AI，正是本体坏了的
+    时候 AI 最需要看到这些。安全墙那几行一行一行先出去（首行最先：后面的行编码不了、整个进程被杀，它也已经在了）。
+    整份不超过 REPORT_MAX 字（按打印出来的样子算，_as_printed）：安全墙那几行最先、拉取失败提示最后，中间放不下的
+    整行省略。出错只写固定类别（_report_error），不带原文；判定出错只说状态读不出（原文多半是别的项目的事实）。"""
+    from_disk = config is None
+    config_error = None
+    if from_disk:
+        try:
+            config = _read_config()
+        except REPORT_ERRORS as e:
+            config_error = _report_error(e)
+    project = _report_project(_repo_arg(args), config)
+    repo, _ = project
+    scope = ""
+    if repo:
+        try:
+            from swall.groups import group_key, normalize
+            if from_disk:
+                normalize(repo)   # 和 validate_config 一样从 github 或旧 name 推导群键
+            scope = group_key(repo)
+        except REPORT_ERRORS as e:
+            config_error = _report_error(e)
+    try:
+        from swall import health, verdict
+        lines = verdict.report_lines(data, health.now(), repo=scope, display_repo=_display_name(scope))
+        if not (isinstance(lines, list) and lines and isinstance(lines[0], str)
+                and lines[0].startswith("[bridge] 安全墙")):
+            raise ValueError("状态行无效")
+    except REPORT_ERRORS:   # health.py、verdict.py 坏了也要有这一行
+        lines = ["[bridge] 安全墙：状态读不出。"]
+    first = _diagnostic(lines[0])
+    _say(first)
+    used = len(_as_printed(first)) + len(os.linesep)
+    rest = []
+    for row in lines[1:]:
+        if not isinstance(row, str):
+            continue
+        row = _diagnostic(row)
+        size = len(_as_printed(row)) + len(os.linesep)
+        # fetch 之前先刷出状态；占用过半时，其余状态行等末行长度已知后再统一结算。
+        if not rest and used + size <= REPORT_MAX // 2:
+            _say(row)
+            used += size
+        else:
+            rest.append(row)
+    parsed = False
+    try:   # 先单独解析参数：只有 argparse 的退出说成“命令或参数无效”
+        help_text = io.StringIO()
+        with contextlib.redirect_stdout(help_text):
+            cli().parse_args(args)
+        parsed = True
+    except SystemExit as e:   # 用法已经打到 stderr（--help 是 0，什么都不补）
+        if e.code:
+            rest.append(f"[bridge] 会话报告出错：命令或参数无效（退出码 {e.code}）")
+        else:
+            rest.extend(help_text.getvalue().splitlines())
+    except REPORT_ERRORS as e:
+        rest.append(f"[bridge] 会话报告出错：{_report_error(e)}")
+    checked_repo = None
+    if parsed and config_error:
+        rest.append(f"[bridge] 会话报告出错：{config_error}")
+    elif parsed:
+        out, failed = io.StringIO(), None
+        try:
+            with contextlib.redirect_stdout(out):   # 收下来，按行进预算
+                if from_disk:
+                    validate_config(config)
+                checked_repo = repo
+                main(args, config=config, store=store, gh_runner=gh_runner, report_project=project)
+        except REPORT_ERRORS as e:   # main() 处理不了的（例如 swall/scan.py 坏了，或者导入时就退出）
+            failed = f"[bridge] 会话报告出错：{_report_error(e)}"
+        rest += out.getvalue().splitlines()
+        if failed:
+            rest.append(failed)
+    line = None
+    try:
+        if checked_repo is not None:
+            line = _unchecked_line(checked_repo, data)
+            if line:
+                line = _diagnostic(line)
+    except REPORT_ERRORS:
+        pass
+    costs = [len(_as_printed(row)) + len(os.linesep) for row in rest]
+    room = REPORT_MAX - used - (len(_as_printed(line)) + len(os.linesep) if line else 0)
+    if sum(costs) > room:
+        room -= len(_as_printed(REPORT_CUT.format(n=sum(costs)))) + len(os.linesep)
+        kept = 0
+        while kept < len(rest) and costs[kept] <= room:
+            room -= costs[kept]
+            kept += 1
+        rest = rest[:kept] + [REPORT_CUT.format(n=len("\n".join(rest[kept:])))]
+    for row in rest:
+        _say(row)
+    if line:
+        _say(line)
+    return 0
+
+
+def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
+    """命令行入口。scan 在导入其他 swall 模块、读 config 前记录开始，持扫描锁发布结束结果。
+
+    health 判定独立于 config。session-report 先匹配项目，再用 health 和 verdict 生成首行，配置读不出时只报本体。"""
+    args = sys.argv[1:] if argv is None else list(argv)
+    if data is None:
+        data = store.data if store is not None else ROOT / "data"
+    if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["set-backend"]):
+        from swall.state import Store
+        return main(args, config=config, store=store or Store(data))
+    if args[:1] == ["health"]:
+        try:
+            options = cli().parse_args(args)
+        except SystemExit as e:   # 用法不对（用法已经打到 stderr）：1，不和“有红色”的 2 混在一起；--help 是 0
+            return 1 if e.code else 0
+        return health_command(options.json, data)
+    if args[:1] == ["session-report"]:
+        return session_report_command(args, data=data, config=config, store=store, gh_runner=gh_runner)
+    if args[:1] in (["tray"], ["open"]):
+        return desktop_command(cli().parse_args(args), data)
+    if args[:1] != ["scan"]:
+        return main(args, config=config, store=store, gh_runner=gh_runner)
+    if any(arg in ("-h", "--h", "--he", "--hel", "--help") for arg in args[1:]):
+        try:
+            cli().parse_args(args)
+        except SystemExit as e:
+            return e.code
+    try:
+        from swall import health
+        run = health.begin(data)
+    except Exception:   # health 本身坏了也照常扫描，只是没人记录
+        return main(args, config=config, store=store, gh_runner=gh_runner)
+    code = error = None
+    try:
+        code = main(args, config=config, store=store, gh_runner=gh_runner)
+    except BaseException as e:
+        error = e
+        raise
+    finally:
+        health.finish(run, code=code, exc=error, fallback=True)
+    return code
+
+
+def desktop_command(args, data):
+    from swall.tray import core
+    try:
+        if args.command == "open":
+            core.open_dotbridge(Path(data))
+        elif args.startup:
+            core.configure_startup(Path(data), args.startup)
+        else:
+            return core.run(data)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        _say(f"Dot Bridge：{error}")
+        return 1
+    return 0
+
+
+def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("verify-handoff", "ff-reviewed"):
+        from swall.handoff import review_command
+        from swall.state import Store
+        # Keep malformed invocations on the same localized, fail-closed
+        # output path as invalid IDs. Help is only valid by itself.
+        if len(argv) == 2 and argv[1] in ("-h", "--help"):
+            from swall import i18n
+            lang = i18n.current(store.data if store else ROOT / "data")
+            _say(i18n.t("ff_help" if argv[0] == "ff-reviewed" else "verify_help", lang))
+            _say(f"main.py {argv[0]} --id HANDOFF_ID" + (" [--yes]" if argv[0] == "ff-reviewed" else ""))
+            return 0
+        try:
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                args = cli().parse_args(argv)
+        except SystemExit:
+            token, yes = "", False
+        else:
+            token = args.id[0] if len(args.id) == 1 else ""
+            yes = getattr(args, "yes", False)
+        return review_command(store or Store(ROOT / "data"), load_config if config is None else lambda: config,
+                              token, fast_forward=argv[0] == "ff-reviewed", yes=yes)
+    args = cli().parse_args(argv)
+    if args.command == "health":
+        return health_command(args.json, store.data if store is not None else ROOT / "data")
+    if args.command in ("tray", "open"):
+        return desktop_command(args, store.data if store is not None else ROOT / "data")
+    phase = "config"
+    try:
+        config_path = ROOT / "config.json" if config is None else None
+        if config is None:
+            config = load_config()
+        phase = "run"
+        from swall.groups import group_key
+        from swall.scan import ack, scan, selftest, session_report
+        from swall.state import Store
+        store = store if store is not None else Store(ROOT / "data")
+        if args.command == "set-backend":
+            from swall import backends, i18n
+            lang = i18n.current(store.data)
+            if args.id == "none" and not args.yes:
+                _say(i18n.t("no_ai_confirm", lang))
+                _say(i18n.t("backend_help", lang))
+                return 1
+            try:
+                backends.save_selection(config, store.data, args.id)
+            except ValueError as error:
+                _say(i18n.diagnostic(str(error), lang))
+                return 1
+            _say(backends.label(args.id, lang))
+            return 0
+        if args.command in ("create-bridge", "invite", "announce", "leave-group"):
+            from swall import bridgeadmin
+            path = config_path or store.data.parent / "config.json"
+            if args.command == "create-bridge":
+                result = bridgeadmin.create_bridge(path, store, args.link, platform=args.platform,
+                                                   agents_line=args.agents_line, workdir=args.workdir,
+                                                   branch=args.branch, preview_hash=args.confirm, gh_runner=gh_runner)
+            elif args.command == "invite":
+                result = bridgeadmin.invite(path, store, args.key, args.login,
+                                            preview_hash=args.confirm, gh_runner=gh_runner)
+            elif args.command == "announce":
+                from swall.announcements import announce
+                body = args.file.read_text(encoding="utf-8-sig")
+                result = announce(path, store, args.key, body, preview_hash=args.confirm, gh_runner=gh_runner)
+            else:
+                from swall.groupadmin import leave_group
+                result = leave_group(path, store, args.key, preview_hash=args.confirm, gh_runner=gh_runner)
+            if args.confirm is None:
+                print(result["key"], result.get("branch", ""))
+                if "description" in result:
+                    print(result["description"])
+                if result.get("workdir"):
+                    print("关联工作目录", result["workdir"])
+                for name, content in result.get("files", {}).items():
+                    print(f"\n{name}\n{content}")
+                if "github_invite_note" in result:
+                    print(result["github_invite_note"])
+                    print("接受邀请后将发布以下评论", result["github_invite_comment"], sep="\n")
+                print("预览哈希", result["preview_hash"])
+            else:
+                print(json.dumps(result, ensure_ascii=False))
+            return 0
+        if args.command in ("add-group", "link-workdir"):
+            from swall import groupadmin
+            path = config_path or store.data.parent / "config.json"
+            if args.command == "add-group":
+                result = groupadmin.add_group(path, store, args.link, workdir=args.workdir, me=args.me,
+                                              branch=args.branch, dry_run=args.dry_run, gh_runner=gh_runner)
+                if result["status"] == "no_bridge":
+                    result["error"] += "。可使用 create-bridge 命令预览建桥"
+            else:
+                result = groupadmin.link_workdir(path, store, args.key, args.workdir)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result["ok"] else 1
+        if args.command == "selftest":
+            if args.install:
+                from swall.scan import install_selftest
+                lines, ok = install_selftest(config, store)
+            else:
+                lines, ok = selftest(config, store.data)
+            print("\n".join(lines))
+            return 0 if ok else 1
+        from swall.migration import migrate
+        if args.command == "setup":
+            from swall.webui import run_setup
+            run_setup(config, store, config_path=config_path)
+        elif args.command == "ui":
+            from swall.webui import run_ui
+            run_ui(config, store, stay=args.stay, client=args.client, wait=args.wait, config_path=config_path)
+        elif args.command == "scan":
+            errors = scan(config, store, gh_runner=gh_runner, config_path=config_path)
+            _note("scan", errors)
+            for error in errors:
+                print(error, file=sys.stderr)
+            return int(bool(errors))
+        elif args.command == "session-report":
+            repo, error = report_project or _report_project(args.repo, config)
+            if error:
+                _say(f"[bridge] 会话报告出错：{error}")
+                return 0
+            try:
+                _say(session_report(config, repo, store, gh_runner=gh_runner))
+            finally:
+                hint = _setup_hint(store.data, config)
+                if hint:
+                    _say("[bridge] " + hint)
+        elif args.command == "ack":
+            if args.repo not in {group_key(r) for r in config["repos"]}:
+                raise ValueError("该仓库名称未在 config.json 中配置")
+            migrate(store, config["repos"], config_path)
+            ack(store, args.repo, args.sha, args.path)
+            print(f"[{args.repo}] 已确认 {args.sha} 的仓库告警")
+        elif args.command == "mention":
+            from swall.send import mention_file
+            repo = mention_repo(config["repos"], args.repo, args.message)
+            migrate(store, config["repos"], config_path)
+            print(mention_file(config, repo, store, args.message, gh_runner=gh_runner))
+        elif args.command == "farewell":
+            from swall.farewell import farewell
+            repos = config["repos"] if args.repo is None else [mention_repo(config["repos"], args.repo, "")]
+            if not args.dry_run:
+                migrate(store, config["repos"], config_path)
+            failed = False
+            for repo in repos:
+                try:
+                    print(farewell(config, repo, store, "leave" if args.leave else "stay",
+                                   note=args.note, dry_run=args.dry_run, gh_runner=gh_runner))
+                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+                    failed = True
+                    detail = "干跑未完成，具体内容请在审核窗口查看。" if args.dry_run else str(e)
+                    print(f"[{group_key(repo)}] 通知失败：{detail}", file=sys.stderr)
+            return int(failed)
+        return 0
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
+        _note(phase, e)
+        if args.command == "session-report":
+            # 钩子以非 0 退出时 AI 看不到 stdout：出错也打到 stdout、以 0 退出（含 scan.py 的告警横幅）。
+            _say(f"[bridge] 会话报告出错：{_report_error(e)}")
+            if getattr(e, "warning_banner", None):
+                _say("[bridge] " + e.warning_banner)
+            return 0
+        # pythonw 没有控制台，scan 已单独记录本地事件。
+        if sys.stderr is not None:
+            print(f"安全墙：{e}", file=sys.stderr)
+        return 1
+
+
+def utf8_stdio():
+    # Piped output (SessionStart hook, commands run by an assistant) uses the ANSI code page on
+    # Windows. Non-Chinese code pages such as cp932 cannot encode simplified Chinese and crash.
+    # -I ignores PYTHONIOENCODING and PYTHONUTF8, so switch here. Consoles are already UTF-8.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
+if __name__ == "__main__":
+    utf8_stdio()
+    code = entry()
+    if sys.platform == "darwin" and sys.argv[1:2] in (["ui"], ["setup"]):
+        # pywebview's Cocoa evaluate_js() can leave a non-daemon bridge thread blocked on
+        # its semaphore after the AppKit loop exits; ui.lock is already released here.
+        if sys.stdout is not None:
+            sys.stdout.flush()
+        if sys.stderr is not None:
+            sys.stderr.flush()
+        os._exit(code)
+    raise SystemExit(code)

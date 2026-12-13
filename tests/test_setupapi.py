@@ -1,0 +1,206 @@
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from swall import ghauth, identity, runtime, setupapi, toolrun
+
+
+def status(**updates):
+    account = dict(active=True, login="sample-account", state="success", tokenSource="keyring")
+    account.update(updates)
+    return json.dumps({"hosts": {"github.com": [account]}}).encode()
+
+
+class LoginTests(unittest.TestCase):
+    def test_status_parses_json_even_on_zero_exit_for_auth_failure(self):
+        self.assertEqual(ghauth.parse_status(status()), "sample-account")
+        for raw in [b"", b"{}", b'{"hosts":{}}', status(state="error"), status(active=False),
+                    status(login=""), status(active="true"), status(login="ghp_sampletoken")]:
+            with self.subTest(raw=raw):
+                self.assertIsNone(ghauth.parse_status(raw))
+        tools = Mock()
+        tools.run.return_value = subprocess.CompletedProcess([], 0, status(state="error"), b"")
+        with patch.object(ghauth, "plaintext", return_value=False):
+            self.assertFalse(ghauth.status(tools)["logged_in"])
+        self.assertEqual(tools.run.call_args.args, ("gh", ["auth", "status", "--active",
+                                                          "--hostname", "github.com", "--json", "hosts"]))
+
+    def test_json_plaintext_source_cannot_pass_as_secure_storage(self):
+        tools = Mock()
+        raw = status(tokenSource="hosts.yml")
+        tools.run.return_value = subprocess.CompletedProcess([], 0, raw, b"")
+        with patch.object(ghauth, "plaintext", return_value=False):
+            self.assertTrue(ghauth.status(tools)["plaintext"])
+
+    def test_hosts_file_and_shared_plaintext_warning(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, XDG_CONFIG_HOME=tmp, GH_CONFIG_DIR="ignored"):
+            hosts = Path(tmp) / "gh/hosts.yml"
+            hosts.parent.mkdir()
+            self.assertFalse(ghauth.plaintext())
+            hosts.write_bytes(b"github.com:\n    user: sample\n")
+            self.assertFalse(ghauth.plaintext())
+            hosts.write_bytes(b"github.com:\n    users:\n        sample:\n            oauth_token: ghp_dummy\n")
+            self.assertTrue(ghauth.plaintext())
+            tools = Mock()
+            tools.run.return_value = subprocess.CompletedProcess([], 0, status(), b"")
+            result = ghauth.login(tools, Mock())
+            self.assertIn("hosts.yml", result["error"])
+            self.assertNotIn("dummy", str(result))
+            tools.login.assert_not_called()
+
+    def test_only_device_fields_surface_and_status_is_rechecked(self):
+        with TemporaryDirectory() as tmp, patch.object(ghauth, "plaintext", return_value=False):
+            tools = Mock(root=Path(tmp))
+            tools.run.side_effect = [subprocess.CompletedProcess([], 1, b"", b""),
+                                     subprocess.CompletedProcess([], 0, status(), b"")]
+            child = Mock(stdout=io.BytesIO(b"token: ghp_dummy\n! First copy your one-time code: ABCD-1234\n"
+                                           b"Bearer github_pat_fake https://example.invalid/path\n"))
+            tools.login.return_value = unittest.mock.MagicMock()
+            tools.login.return_value.__enter__.return_value = child
+            report = Mock()
+            result = ghauth.login(tools, report)
+            self.assertEqual(result["login"], "sample-account")
+            self.assertEqual(tools.run.call_count, 2)
+            report.assert_any_call(phase="device", code="ABCD-1234", url="https://github.com/login/device")
+            self.assertIsNone(report.call_args.kwargs["code"])
+            self.assertNotRegex(str([report.call_args_list, result]), r"dummy|fake|example.invalid")
+            self.assertIsNone(ghauth.device_code(b"one-time code: ghp_1234-ABCD"))
+
+    def test_worker_does_not_leak_subprocess_errors(self):
+        job = setupapi.Job("login")
+        def fail(task):
+            task.report(code="ABCD-1234")
+            raise RuntimeError("gho_secret")
+        job.start(fail)
+        result = wait_for_job(job.poll)
+        self.assertFalse(result["ok"])
+        self.assertNotRegex(str(result), "secret|ABCD")
+
+
+def wait_for_job(poll):
+    for _ in range(200):
+        state = poll()
+        if state.get("done"):
+            return state
+        time.sleep(.01)
+    raise AssertionError("job did not finish")
+
+
+class SetupTests(unittest.TestCase):
+    def test_required_checks_are_read_only_and_skip_optional_backends(self):
+        with TemporaryDirectory() as tmp, patch.object(runtime, "detect") as detect, \
+                patch.object(runtime, "python_status", return_value={"available": True}) as python, \
+                patch.object(ghauth, "status") as login, patch.object(identity, "ensure") as initialize, \
+                patch.object(setupapi, "cli_status") as cli, patch.object(setupapi.apibackends, "status") as api, \
+                patch.object(toolrun.Tools, "run") as run:
+            root = Path(tmp).resolve()
+            self.assertFalse(setupapi.required_ready(root))
+            self.assertFalse((root / "data").exists())
+            (root / "data").mkdir()
+            (root / "data/gitconfig").touch()
+            (root / "config.json").write_text('{"repos": []}', "utf-8")
+            valid = b"user.name\nTest\0user.email\nuser@example.org\0"
+            for missing in (None, "python", "git", "gh", "login", "identity", "unreadable", "plaintext"):
+                with self.subTest(missing=missing):
+                    python.return_value = {"available": missing != "python"}
+                    detect.side_effect = lambda root, config, name: {"available": name != missing}
+                    login.return_value = dict(logged_in=missing != "login", login="sample",
+                                              plaintext=missing == "plaintext")
+                    run.return_value = Mock(returncode=128 if missing == "unreadable" else 0,
+                                            stdout=b"user.name\nTest\0" if missing == "identity" else valid)
+                    self.assertEqual(setupapi.required_ready(root), missing is None)
+            initialize.assert_not_called()
+            cli.assert_not_called()
+            api.assert_not_called()
+            self.assertEqual(list((root / "data").iterdir()), [root / "data/gitconfig"])
+
+    def test_status_only_required_tools_and_secure_login_block_completion(self):
+        with patch.object(runtime, "detect", return_value={"available": True}), \
+                patch.object(runtime, "python_status", return_value={"available": True}), \
+                patch.object(ghauth, "status") as login, \
+                patch.object(identity, "ensure", return_value={"source": "imported"}) as author, \
+                patch.object(setupapi, "cli_status", return_value={"installed": False}), \
+                patch.object(setupapi.apibackends, "status", return_value={"configured": False}):
+            for active, plain, expected in [(True, False, True), (False, False, False),
+                                            (True, True, False), (True, None, False)]:
+                login.return_value = dict(logged_in=active, plaintext=plain, login="sample-account")
+                result = setupapi.summary(toolrun.ROOT, {})
+                self.assertEqual(result["ready"], expected)
+                self.assertEqual(len(result["api"]), 3)
+                self.assertEqual(len(result["cli"]), 3)
+            login.return_value = dict(logged_in=True, plaintext=False, login="sample-account")
+            author.return_value = identity.MISSING.copy()
+            result = setupapi.summary(toolrun.ROOT, {})
+            self.assertFalse(result["ready"])
+            self.assertEqual(result["identity"]["source"], "missing")
+            author.return_value = {"source": "github"}
+            self.assertEqual(setupapi.summary(toolrun.ROOT, {})["identity"]["source"], "github")
+            author.assert_called_with(unittest.mock.ANY, "sample-account")
+            with patch.object(runtime, "detect", return_value={"available": False}):
+                self.assertFalse(setupapi.summary(toolrun.ROOT, {})["ready"])
+
+    def test_approved_commands_only(self):
+        api = setupapi.SetupApi()
+        with patch.object(subprocess, "Popen") as launch, patch.object(subprocess, "run") as run:
+            for args in [("codex", "install", 1), ("claude", "login", False),
+                         ("codex && whoami", "login", True), ("agy", "other", True)]:
+                self.assertFalse(api.client_setup_open_cli(*args)["ok"])
+            launch.assert_not_called()
+            run.assert_not_called()
+            if os.name == "nt" or setupapi.sys.platform == "darwin":
+                api.client_setup_open_cli("codex", "install", True)
+                call = (launch if os.name == "nt" else run).call_args
+                self.assertEqual(call.args[0][-1], "npm i -g @openai/codex")
+                if os.name == "nt":
+                    self.assertEqual(call.kwargs["creationflags"], subprocess.CREATE_NEW_CONSOLE)
+        self.assertFalse(api.client_setup_install("git")["ok"])
+        self.assertFalse(api.client_setup_install("python", True)["ok"])
+        self.assertFalse(api.client_setup_gh_login()["ok"])
+
+    def test_login_job_initializes_commit_identity(self):
+        api = setupapi.SetupApi()
+        api._config = {}
+        api._group_config_path = lambda: toolrun.ROOT / "config.json"
+        account = dict(logged_in=True, login="sample-account", plaintext=False)
+        with patch.object(ghauth, "login", return_value=account), \
+                patch.object(identity, "ensure", return_value=dict(source="github")) as ensure:
+            job = api.client_setup_gh_login(True)["job"]
+            result = wait_for_job(lambda: api.client_setup_gh_poll(job))
+            ensure.assert_called_once_with(unittest.mock.ANY, "sample-account")
+            self.assertEqual(result["identity"]["source"], "github")
+
+    def test_install_poll_and_cancel(self):
+        api = setupapi.SetupApi()
+        api._config = {}
+        api._group_config_path = lambda: toolrun.ROOT / "config.json"
+        def install(root, tool, *, report, cancelled, guard):
+            report(phase="download", received=12)
+            for _ in range(200):
+                if cancelled():
+                    raise runtime.Cancelled()
+                time.sleep(.01)
+            raise AssertionError()
+        with patch.object(runtime, "install", install):
+            key = api.client_setup_install("git", True)["job"]
+            self.assertFalse(api.client_setup_gh_login(True)["ok"])
+            self.assertFalse(api.client_setup_gh_poll(key)["ok"])
+            api.client_setup_install_poll(key, True)
+            state = wait_for_job(lambda: api.client_setup_install_poll(key))
+            self.assertEqual(state["phase"], "cancelled")
+            self.assertEqual(state["received"], 12)
+
+    def test_cli_probe_does_not_inherit_git_context(self):
+        with patch.object(setupapi.backends, "option", return_value=dict(label="Codex", available=True)), \
+                patch.object(setupapi.backends, "command_prefix", return_value=["test-command"]), \
+                patch.dict(os.environ, GIT_CONFIG_GLOBAL="bad", GH_TOKEN="bad"), \
+                patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"tool 1.2.3")) as run:
+            row = setupapi.cli_status({}, "codex")
+            self.assertEqual(row["version"], "1.2.3")
+            for call in run.call_args_list:
+                self.assertFalse({"GH_TOKEN", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"} & call.kwargs["env"].keys())

@@ -1,0 +1,913 @@
+"""Data and window operations exposed by the full client."""
+from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import wraps
+from pathlib import Path
+import time
+
+from . import apibackends, credstore
+from .setupapi import SetupApi
+from .groups import analysis_allowed, group_key, group_label, require_writable
+from .parser import valid_filename
+from . import analyze, announcements, outbox, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
+
+SETUP_METHODS = ("client_preferences", "client_set_preferences", "client_set_backend",
+                  "client_setup_status", "client_setup_install", "client_setup_install_poll",
+                  "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
+                  "client_api_providers", "client_api_save", "client_api_delete", "client_api_test")
+CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard",
+                  "client_add_group_check", "client_add_group", "client_leave_group_preview", "client_leave_group_confirm",
+                  "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
+                  "client_groups", "client_letters", "client_body", "client_status", "client_theme",
+                  "set_theme", "set_tray_enabled", "set_hotkey", "set_remarks",
+                  "set_reminder_mode", "set_group_label", "client_scan_now",
+                  "client_open_group", "client_chat_target", "client_chat_focus",
+                  "client_open_review", "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
+                  "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
+                  "client_create_bridge_preview", "client_create_bridge_confirm",
+                  "client_invite_preview", "client_invite_confirm", "client_retry_outbox", "client_discard_outbox",
+                  "client_outbox_draft", "admin_groups", "announce_preview", "announce_send")
+_THEMES = ("system", "light", "dark")
+
+
+_view = ContextVar("client_view", default=None)
+
+
+def _api_write(method):
+    # webui imports this mixin. Resolve its shared write lock after import.
+    @wraps(method)
+    def operation(self, *args, **kwargs):
+        from .webui import _write
+        return _write(method)(self, *args, **kwargs)
+    return operation
+
+
+class ClientApi(SetupApi):
+    def open_setup_wizard(self):
+        desktop.launch("setup")
+        return {"ok": True}
+
+    def client_preferences(self):
+        from .handoff import handoff_target, target_label
+        settings = self._settings()
+        lang = i18n.language(settings) if "language" in settings else i18n.system_language()
+        available = self._available_targets(fresh=True)
+        backend, _ = backends.selection(self._config, settings=settings)
+        target, saved = handoff_target(self._store.data, backend, available, settings=settings)
+        # A legacy config may contain Claude as a template default. A fresh
+        # wizard must wait for an explicit selection, including for opt-out.
+        chosen = settings.get("ai_backend") == backend
+        return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
+                    handoff_target=target if available else None, handoff_saved=saved,
+                    handoff_options=[dict(id=k, label=target_label(k, lang)) for k in available],
+                    default_workdir=settings.get("default_workdir"), backend=backend if chosen else None,
+                    choice_required=not chosen, skip_notice=i18n.t("no_ai_confirm", lang))
+
+    def client_set_preferences(self, values):
+        lang = self._lang()
+        if (not isinstance(values, dict) or not values
+                or values.keys() - {"language", "handoff_target", "default_workdir"}):
+            raise ValueError(i18n.t("arg_invalid", lang))
+        language = values.get("language", lang)
+        if not isinstance(language, str) or language not in i18n.LANGS:
+            raise ValueError(i18n.t("language_invalid", lang))
+        target = values.get("handoff_target")
+        if target is not None and target not in self._available_targets(fresh=True):
+            raise ValueError(i18n.t("target_unavailable", lang))
+        folder = values.get("default_workdir")
+        if folder is not None:
+            try:
+                valid = (isinstance(folder, str) and folder.isprintable() and Path(folder).is_absolute()
+                         and Path(folder).is_dir())
+            except (OSError, ValueError):
+                valid = False
+            if not valid:
+                raise ValueError(i18n.t("workdir_invalid", lang))
+        backends.update_settings(self._store.data, values)
+        if "language" in values and self._set_title:
+            self._set_title(i18n.t("window_title", language))
+        return {"ok": True}
+
+    def client_set_backend(self, id, confirmed=False):
+        if type(confirmed) is not bool or (id == "none" and not confirmed):
+            return {"ok": False, "error": i18n.t("no_ai_confirm" if id == "none" else "arg_invalid", self._lang())}
+        return self.set_backend(id)
+
+    @staticmethod
+    def _unanalyzed(item, repo, state, lang):
+        ready = (not item.get("format_error") and bool(item.get("parsed") and item.get("blob_id"))
+                 and item.get("analysis_me", repo["me"]) == repo["me"]
+                 and analysis_allowed(repo, state["repos"].get(item["repo"], {})))
+        return dict(analysis_state="none", analysis_notice=i18n.t("no_ai_notice", lang), handoff_ready=ready)
+
+    def client_api_providers(self):
+        return backends.analysis_options(self._config, self._store.data)
+
+    @_api_write
+    def client_api_save(self, provider, key, model=None, base_url=None):
+        from .groupadmin import _read_config
+        from .state import FileLock, _mutex, write_json
+        path = self._group_config_path()
+        with FileLock(self._store.data / "scan.lock"), _mutex(self._store.guard):
+            config = _read_config(path)
+            fields = apibackends.proposed(config, provider, key, model, base_url)
+            entries = config.setdefault("api_backends", {})
+            if not isinstance(entries, dict):
+                raise ValueError("config.json 的 api_backends 必须是对象")
+            entries[provider] = fields
+            with credstore.replacing(provider, key, fields["base_url"]) as tail:
+                write_json(path, config)
+            self._config["api_backends"] = entries
+        return dict(ok=True, masked_tail=tail)
+
+    @_api_write
+    def client_api_delete(self, provider):
+        credstore.delete(provider)
+        return {"ok": True}
+
+    def client_api_test(self, provider, key=None, model=None, base_url=None):
+        try:
+            apibackends.test_connection(self._config, provider, key, model, base_url)
+        except ValueError as error:
+            return {"ok": False, "error": str(error)}
+        return {"ok": True}
+
+    @contextmanager
+    def _view_round(self, version):
+        with self._round_lock:
+            shared = type(version) is int and version == self._refresh_version
+            data = self._round_data if shared else None
+            if data is None:
+                data = (self._store.snapshot(), self._read_settings(), health.read(self._store.data / health.HEALTH))
+                if shared:
+                    self._round_data = data
+        token = _view.set(data)
+        try:
+            yield
+        finally:
+            _view.reset(token)
+
+    def _snapshot(self):
+        view = _view.get()
+        return view[0] if view else self._store.snapshot()
+
+    def _settings(self):
+        view = _view.get()
+        return view[1] if view else self._read_settings()
+
+    def _read_settings(self):
+        try:
+            return backends.read_settings(self._store.data)
+        except (ValueError, OSError):
+            return {}
+
+    def _history(self, group, state, *, limit=None, excerpt=False, topics=None):
+        if not isinstance(group, str) or group not in self._repos:
+            raise ValueError(i18n.t("missing_repo", self._lang()))
+        listed = history.list_letters(self._repos[group], state["repos"].get(group, {}), limit=limit,
+                                    max_letter_bytes=self._config.get("max_letter_bytes"),
+                                    lang=self._lang(), cache_dir=self._store.data, excerpt=excerpt, with_inbox_oids=True,
+                                    defer_cache=self._history_to_save, topics=topics)
+        if "inbox_oids" in listed:
+            self._seen_heads[group] = (listed.get("sha"), listed["inbox_oids"])
+        return outbox.overlay(listed, state, group)
+
+    def _seen_inbox(self, group, state, listed):
+        return {name for name, oid in listed.get("inbox_oids", {}).items()
+                if self._store.is_seen(group, name, oid, state=state)}
+
+    def _drawer(self, include_items, selected=None):
+        state, items = self._snapshot()
+        reports = (_view.get()[2] if _view.get() else health.read(self._store.data / health.HEALTH)) or {}
+        reports = reports.get("repos", {}) if isinstance(reports, dict) else {}
+        groups, warnings, pending, starred = [], [], [], []
+        settings = self._settings()
+        no_ai = backends.selection(self._config, settings=settings)[0] == "none"
+        favorites = self._stars(settings)
+        for group, repo in self._repos.items():
+            if selected is not None and group not in selected:
+                continue
+            label = group_label(repo)
+            mode, follow = backends.reminder_setting(settings, group)
+            summary = dict(group=group, label=label, me=repo["me"], scope=repo.get("scope", "repo"),
+                           reminder_mode=mode, reminder_follow=follow, last_activity=None)
+            if repo.get("readonly"):
+                summary.update(readonly=True, readonly_reason=repo.get("readonly_reason") or "该群为只读")
+            request = state.get("join_requests", {}).get(group, {})
+            summary["awaiting_write"] = bool(repo.get("readonly") and request.get("sent"))
+            groups.append(summary)
+            remarks = self._remarks(settings, group)
+            record = changes.scoped_record(state["repos"].get(group, {}), repo)
+            try:
+                topics = {i["filename"] for i in items if i["repo"] == group}
+                topics.update(favorites.get(group, ()))
+                topics.update(state["published"].get(group, {}))
+                topics.update(r["filename"] for r in state["outbox"].values() if r["group"] == group)
+                listed = self._history(group, state, topics=topics)
+                syncing = {r["filename"] for r in listed["letters"] if r.get("read_pending")}
+                queued = {i["filename"]: i for i in history.matching_queue(items, repo, listed)
+                          if i["filename"] not in syncing}
+            except (gitio.GitError, OSError, ValueError) as error:
+                summary.update(unread=0, new=0, pending=0, scanned_at=None, not_scanned=False,
+                               error=i18n.diagnostic(str(error), self._lang()))
+                continue
+            report = reports.get(group) if isinstance(reports, dict) else None
+            seen = (report.get("last_seen") or report.get("last_ok")) if isinstance(report, dict) else None
+            unread = listed.get("unread_names")
+            if unread is None:
+                unread = {r["filename"] for r in listed["letters"] if r.get("unread")}
+            oids = listed.get("inbox_oids", {})
+            opened = {name for name in unread | queued.keys() if name in oids
+                      and self._store.is_seen(group, name, oids[name], state=state)}
+            summary.update(unread=len(unread), new=len(unread - opened), pending=len(queued),
+                           last_activity=max((r["time"] for r in listed["letters"]), default=listed.get("last_activity") or "") or None,
+                           not_scanned=not listed["sha"],
+                           scanned_at=seen.get("wall") if listed["sha"] and isinstance(seen, dict) else None)
+            if listed.get("last_activity"):
+                summary["last_activity"] = max(summary["last_activity"] or "", listed["last_activity"])
+            if record.get("scan_error"):
+                summary["error"] = i18n.diagnostic(record["scan_error"], self._lang())
+            if include_items:
+                warnings.extend(dict(w, label=label) for w in
+                                changes.warning_rows(self._store, group, record, self._lang()))
+                history.include_queue_errors(listed, queued.values(), self._lang())
+                for row in listed["letters"]:
+                    name = row["filename"]
+                    topic = dict(group=group, label=label, filename=name, title=row.get("title", name))
+                    if name in favorites.get(group, []):
+                        starred.append(topic)
+                    if name in queued and row["folder"] == "inbox":
+                        item = queued[name]
+                        sender = row.get("from", "")
+                        pending.append(dict(topic, kind="letter", sender=sender, departed=row.get("departed", False), display_name=remarks.get(sender, sender),
+                                            queue_key=self._store.item_key(item), blob=row.get("blob"), is_new=name not in opened))
+                        if no_ai:
+                            pending[-1].update(self._unanalyzed(item, repo, state, self._lang()))
+        # 稳定排序让同一时间（包括无信）的群按显示名升序排列。
+        groups.sort(key=lambda g: g["label"])
+        groups.sort(key=lambda g: g["last_activity"] or "", reverse=True)
+        if not include_items:
+            return groups
+        hotkey = settings.get("hotkey")
+        return dict(ok=True, groups=groups, pending=warnings + pending, starred=starred,
+                    reminder_mode=backends.reminder_setting(settings)[0],
+                    hotkey=hotkey if isinstance(hotkey, str) else "Alt+Z",
+                    status=self.client_status(), theme=self.client_theme(),
+                    drawer_open=self._drawer_open, chat_open=self._chat_open)
+
+    @staticmethod
+    def _remarks(settings, group):
+        groups = settings.get("remarks")
+        remarks = groups.get(group) if isinstance(groups, dict) else None
+        return {k: v for k, v in remarks.items() if isinstance(v, str)} if isinstance(remarks, dict) else {}
+
+    @staticmethod
+    def _stars(settings):
+        stars = settings.get("starred")
+        return {k: [n for n in names if isinstance(n, str) and valid_filename(n)]
+                for k, names in stars.items() if isinstance(names, list)} if isinstance(stars, dict) else {}
+
+    def _group_config_path(self):
+        return self._config_path or self._store.data.parent / "config.json"
+
+    def _reload_groups(self):
+        from main import validate_config
+        from .groupadmin import _read_config
+        config = _read_config(self._group_config_path())
+        validate_config(config)
+        self._config = config
+        self._repos = {group_key(r): r for r in config["repos"]}
+        self._history_to_save.clear()
+        self._chat_cache.clear()
+        self._drawer_cache = None
+        self._seen_heads.clear()
+
+    def client_add_group_check(self, link):
+        from .groupadmin import add_group
+        result = add_group(self._group_config_path(), self._store, link, dry_run=True)
+        if "workdir" in result and result["workdir"] is None:
+            result["workdir"] = self._settings().get("default_workdir")
+        return result
+
+    def client_add_group(self, link, workdir=None, confirm=False):
+        from .groupadmin import add_group
+        if confirm is not True:
+            raise ValueError("加入群组需要二次确认")
+        result = add_group(self._group_config_path(), self._store, link, workdir=workdir)
+        if result["ok"]:
+            self._reload_groups()
+        return result
+
+    def client_leave_group_preview(self, key):
+        from .groupadmin import leave_group
+        return leave_group(self._group_config_path(), self._store, key)
+
+    def client_leave_group_confirm(self, key, preview_hash, confirm=True):
+        from .groupadmin import leave_group
+        if confirm is not True or not isinstance(preview_hash, str):
+            raise ValueError("请先确认退出预览")
+        result = leave_group(self._group_config_path(), self._store, key, preview_hash=preview_hash)
+        self._reload_groups()
+        return result
+
+    def admin_groups(self, refresh=False):
+        if type(refresh) is not bool:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        cache = self._store.read().get("admin_groups", {})
+        rows = []
+        for key, repo in self._repos.items():
+            entry = cache.get(key, {})
+            if refresh or not 0 <= time.time() - entry.get("at", 0) < 86400 or "admin" not in entry:
+                try:
+                    entry = dict(admin=announcements.is_admin(self._config, key))
+                except Exception as error:
+                    entry = dict(admin=False, error=str(error) or type(error).__name__)
+                with self._store.edit() as state:
+                    state.setdefault("admin_groups", {})[key] = dict(entry, at=time.time())
+            row = dict(group=key, label=group_label(repo), admin=entry["admin"] and not repo.get("readonly"))
+            if "error" in entry:
+                row["error"] = entry["error"]
+            rows.append(row)
+        return dict(ok=True, groups=rows)
+
+    def _check_announcement(self, groups, text):
+        announcements.validate_body(text)
+        if (not isinstance(groups, list) or not 1 <= len(groups) <= 20
+                or any(not isinstance(g, str) or g not in self._repos for g in groups)
+                or len(set(groups)) != len(groups)):
+            raise ValueError("请选择 1 至 20 个不同的已配置群组")
+
+    def announce_preview(self, groups, text):
+        self._check_announcement(groups, text)
+        rows, hashes = [], {}
+        for group in groups:
+            try:
+                preview = announcements.announce(self._group_config_path(), self._store, group, text)
+            except Exception as error:
+                return dict(ok=False, group=group, error=f"{group}：{error}")
+            hashes[group] = preview["preview_hash"]
+            rows.append(dict(group=group, label=group_label(self._repos[group]), preview_hash=hashes[group]))
+        return dict(ok=True, groups=rows, text=text, preview_hash=announcements.combined_hash(hashes))
+
+    def announce_send(self, groups, text, preview_hash):
+        self._check_announcement(groups, text)
+        hashes = {group: announcements.saved_hash(self._store, group, text) for group in groups}
+        if announcements.combined_hash(hashes) != preview_hash:
+            raise ValueError("公告预览已变化，请重新预览")
+        results = []
+        for group in groups:
+            try:
+                announcements.announce(self._group_config_path(), self._store, group, text, preview_hash=hashes[group])
+                results.append(dict(group=group, ok=True))
+            except Exception as error:
+                results.append(dict(group=group, ok=False, error=str(error) or type(error).__name__))
+        return dict(ok=all(row["ok"] for row in results), results=results)
+
+    def client_notices(self):
+        from .notices import LIFETIME
+        cutoff = time.time() - LIFETIME
+        rows = [row for row in reversed(self._store.read().get("notices", [])) if row["at"] >= cutoff]
+        return dict(ok=True, unread=sum(not row["read"] for row in rows), notices=rows)
+
+    def client_notice_history(self, offset=0, limit=50):
+        if type(offset) is not int or type(limit) is not int or min(offset, limit) < 0:
+            raise ValueError("分页参数须为非负整数")
+        rows = self._store.read().get("notices", [])[::-1]
+        return dict(ok=True, total=len(rows), notices=rows[offset:offset + limit])
+
+    def client_mark_notices_read(self, ids=None):
+        if ids is not None and (not isinstance(ids, list) or not all(isinstance(i, str) for i in ids)):
+            raise ValueError("通知编号须为字符串列表")
+        selected = set(ids or [])
+        with self._store.edit() as state:
+            for row in state.get("notices", []):
+                if ids is None or row["id"] in selected:
+                    row["read"] = True
+        return dict(ok=True)
+
+    def client_pending_invites(self):
+        pending = self._store.read().get("pending_invites", {})
+        return [dict(key=key, label=group_label(self._repos[key]), login=item["login"],
+                     stage=item["stage"], invited_at=item["invited_at"])
+                for key, group in pending.items() if key in self._repos for item in group.values()]
+
+    def client_groups(self):
+        with self._view_round(None):
+            return self._drawer(False)
+
+    def set_group_label(self, group, label):
+        from .groupadmin import set_group_label
+        result = set_group_label(self._group_config_path(), self._store, group, label)
+        self._reload_groups()
+        return result
+
+    def client_create_bridge_preview(self, link, platform, agents_line=False):
+        from .bridgeadmin import create_bridge
+        return create_bridge(self._group_config_path(), self._store, link, platform=platform, agents_line=agents_line)
+
+    def client_create_bridge_confirm(self, link, preview_hash, confirm=True, workdir=None):
+        from .bridgeadmin import create_bridge
+        if confirm is not True or not isinstance(preview_hash, str):
+            raise ValueError("请先确认建桥预览")
+        result = create_bridge(self._group_config_path(), self._store, link, preview_hash=preview_hash, workdir=workdir)
+        self._reload_groups()
+        return result
+
+    def client_invite_preview(self, key, login):
+        from .bridgeadmin import invite
+        return invite(self._group_config_path(), self._store, key, login)
+
+    def client_invite_confirm(self, key, login, preview_hash, confirm=True):
+        from .bridgeadmin import invite
+        if confirm is not True or not isinstance(preview_hash, str):
+            raise ValueError("请先确认邀请预览")
+        return invite(self._group_config_path(), self._store, key, login, preview_hash=preview_hash)
+
+    def _group_filter(self, groups):
+        if groups is not None and (not isinstance(groups, list) or
+                                   any(not isinstance(g, str) or g not in self._repos for g in groups)):
+            raise ValueError("群组范围无效")
+        return groups
+
+    def drawer_data(self, groups=None, version=None):
+        with self._drawer_cache_lock, self._view_round(version):
+            selected = self._group_filter(groups)
+            cached = self._drawer_cache
+            if not cached or set(self._repos) != {g["group"] for g in cached["groups"]}:
+                selected = None
+            data = self._drawer(True, selected)
+            if selected is not None:
+                for field in ("groups", "pending", "starred"):
+                    data[field] += [r for r in cached[field] if r["group"] not in selected]
+                order = {group: i for i, group in enumerate(self._repos)}
+                data["pending"].sort(key=lambda r: (r["kind"] != "warning", order[r["group"]]))
+                data["starred"].sort(key=lambda r: order[r["group"]])
+                data["groups"].sort(key=lambda g: g["label"])
+                data["groups"].sort(key=lambda g: g["last_activity"] or "", reverse=True)
+            self._drawer_cache = data
+            return data
+
+    def _letters(self, group, *, full):
+        state, items = self._snapshot()
+        result = self._history(group, state, limit=None if full else 2000, excerpt=full)
+        queued = history.matching_queue(items, self._repos[group], result)
+        lang = self._lang()
+        if full:
+            opened = self._seen_inbox(group, state, result)
+            history.include_queue_errors(result, queued, lang)
+            record = changes.scoped_record(state["repos"].get(group, {}), self._repos[group])
+            result["warnings"] = changes.warning_rows(self._store, group, record, lang, with_detail=True)
+            for warning in result["warnings"]:
+                warning["label"] = group_label(self._repos[group])
+        result.pop("inbox_oids", None)
+        repo = self._repos[group]
+        no_ai = backends.selection(self._config, settings=self._settings())[0] == "none"
+        index = history.pending_index(self._store, queued, reader=None if no_ai else repo["me"],
+                                      lang=lang, with_points=full)
+        if no_ai:
+            for item in queued:
+                index[group, item["filename"]].update(self._unanalyzed(item, repo, state, lang))
+        for row in result["letters"]:
+            entry = index.get((group, row["filename"]))
+            if entry and row["folder"] == "inbox" and not row.get("read_pending"):
+                row.update(entry, pending=True)
+            if full:
+                row["seen"] = row["folder"] == "inbox" and row["filename"] in opened
+                row.setdefault("key_points", [])
+        return result
+
+    def client_letters(self, group):
+        try:
+            return self._letters(group, full=False)
+        except (gitio.GitError, OSError, ValueError) as error:
+            return {"ok": False, "error": i18n.diagnostic(str(error), self._lang())}
+
+    def _inbox_repo(self, group, filename):
+        if not isinstance(group, str) or group not in self._repos:
+            raise ValueError(i18n.t("missing_repo", self._lang()))
+        if not isinstance(filename, str) or not send.valid_filename(filename):
+            raise ValueError(i18n.t("信件文件名不合格", self._lang()))
+        return self._repos[group]
+
+    def client_mark_seen(self, group, filename, blob=None):
+        repo = self._inbox_repo(group, filename)
+        if blob is not None:
+            if not isinstance(blob, str):
+                raise ValueError("原信版本无效")
+            with self._store.broadcasting():
+                changed = self._store.mark_seen(group, filename, blob, cached_head=self._seen_heads.get(group, (None, {})))
+            if changed is not NotImplemented:
+                return self._seen_result(group, changed)
+        record = self._store.read()["repos"].get(group, {})
+        sha = history.checked_commit(record)
+        if not sha:
+            if blob is not None:
+                return {"ok": False, "stale": True}
+            raise ValueError(i18n.t("bad_sha", self._lang()))
+        oids = record.get("inbox_oids")
+        cached_sha, cached = self._seen_heads.get(group, (None, {}))
+        if oids is None and cached_sha == sha:
+            oids = cached
+        if oids is None:
+            # Older scans predate the persisted index.
+            oids = {name: info[2] for name, info in gitio.Git(repo["path"]).objects(sha, send.INBOX).items()
+                    if info[0] in (b"100644", b"100755")}
+        current = oids.get(filename)
+        if blob is not None and current != blob:
+            return {"ok": False, "stale": True}
+        if not current:
+            raise ValueError("原信已归档、已删除，或不是普通文件")
+        with self._store.broadcasting():
+            changed = self._store.mark_seen(group, filename, current, checked=sha)
+        return self._seen_result(group, changed)
+
+    def _seen_result(self, group, changed):
+        if changed is None:
+            return {"ok": False, "stale": True}
+        if changed:
+            self._refresh(groups=[group], kinds=["pending", "history"])
+        return {"ok": True}
+
+    def client_mark_shown(self, group, filename, commit):
+        """The chat card calls this after it rendered a pending letter's full text from client_body at commit.
+        Only a version whose full text was displayed while its analysis was current can be analysis background
+        once marked read or handed off. Checked here, not taken from the page."""
+        repo = self._inbox_repo(group, filename)
+        lang = self._lang()
+        state, items = self._checked_queue()
+        sha = history.checked_commit(state["repos"].get(group, {}))
+        if not sha:
+            raise ValueError(i18n.t("bad_sha", lang))
+        # The checked queue holds only pending versions at the checked commit; handled ones are gone.
+        item = next((i for i in items if i["repo"] == group and i["filename"] == filename), None)
+        if commit != sha or item is None:
+            raise ValueError(i18n.t("stale", lang))
+        # client_body read this blob at commit, so the text on screen is the queued version.
+        entry = gitio.Git(repo["path"]).objects(sha, send.INBOX).get(filename)
+        if not entry or entry[0] not in (b"100644", b"100755") or entry[2] != item.get("blob_id"):
+            raise ValueError(i18n.t("stale", lang))
+        # A configured letter limit can exceed the review window's display limit.
+        parsed = item.get("parsed")
+        body = parsed.get("body") if isinstance(parsed, dict) else None
+        if item.get("format_error") or not isinstance(body, str) or len(body.encode("utf-8")) > history._BODY_BYTES:
+            raise ValueError(i18n.t("bad_letter", lang))
+        report, error = analyze.cached_analysis(item, repo["me"], lang)
+        if (backends.selection(self._config, settings=self._settings())[0] == "none"
+                or not report or error or item.get("analysis_pending")):
+            raise ValueError(i18n.t("pending", lang))
+        with self._store.broadcasting():
+            self._store.mark_shown(item)
+        return {"ok": True}
+
+    def client_mark_read(self, group, filename, blob=None):
+        repo = self._inbox_repo(group, filename)
+        lang = self._lang()
+        state, items = self._store.snapshot()
+        sha = history.checked_commit(state["repos"].get(group, {}))
+        if not sha:
+            raise ValueError(i18n.t("bad_sha", lang))
+        item = send.inbox_read_item(self._config, repo, sha, filename)
+        if blob is not None and blob != item["blob_id"]:
+            return {"ok": False, "stale": True, "error": "原信版本已变化"}
+        listed = dict(sha=sha, inbox_oids={filename: item["blob_id"]})
+        same_name = (entry for entry in items if entry["filename"] == filename)
+        queued = history.matching_queue(same_name, repo, listed)
+        key = self._store.item_key(queued[0]) if queued else None
+        task = outbox.read_task(self._config, repo, self._store, queued[0] if queued else item, key, checked=item)
+        return self._enqueue([task])
+
+    def chat_data(self, group, groups=None, version=None):
+        selected = self._group_filter(groups)
+        if selected is not None and group not in selected and group in self._chat_cache:
+            return self._chat_cache[group]
+        with self._view_round(version):
+            data = self._chat(group)
+        self._chat_cache[group] = data
+        return data
+
+    def _chat(self, group):
+        result = self._letters(group, full=True)
+        settings = self._settings()
+        remarks, stars = self._remarks(settings, group), self._stars(settings).get(group, [])
+        messages = result.pop("letters")
+        replies = Counter(r["reply_to"] for r in messages if r.get("reply_to"))
+        for row in messages:
+            sender = row.get("from", "")
+            name = row["filename"]
+            row.update(sender=sender, display_name=remarks.get(sender, sender), title=row.get("title", name),
+                       summary=row.get("summary", ""), pending=bool(row.get("pending")), risk_level=row.get("risk_level"),
+                       reply_count=replies[name], starred=name in stars)
+        result["members"] = [dict(id=n, display_name=remarks.get(n, n), departed=False) for n in result["members"]]
+        target = self.client_chat_target()
+        focus = None
+        if group == target["group"]:
+            focus = target["filename"]
+            if any(w["sha"] == target.get("warning") for w in result["warnings"]):
+                focus = changes.WARNING_FOCUS_PREFIX + target["warning"]
+        return dict(result, ok=True, me=self._repos[group]["me"], messages=messages, focus=focus, theme=self.client_theme())
+
+    def _topic(self, group, filename):
+        if not isinstance(filename, str) or not valid_filename(filename):
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        rows = self._history(group, self._store.read())["letters"]
+        for row in rows:
+            if row["filename"] == filename:
+                return row
+        raise ValueError(i18n.t("unknown_path", self._lang()))
+
+    def star_topic(self, group, filename, on):
+        if type(on) is not bool:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        self._topic(group, filename)
+        def update(previous):
+            names = set(previous or ())
+            if on:
+                names.add(filename)
+            else:
+                names.discard(filename)
+            return sorted(names)
+
+        backends.update_group_setting(self._store.data, "starred", group, update)
+        return {"ok": True, "starred": on}
+
+    def client_body(self, group, folder, filename):
+        if not isinstance(group, str) or group not in self._repos:
+            return {"ok": False, "error": i18n.t("missing_repo", self._lang())}
+        state = self._store.read()
+        record = state["repos"].get(group, {})
+        result = history.get_body(self._repos[group], record, folder, filename, lang=self._lang(), cache_dir=self._store.data)
+        if result.get("ok") or folder != "inbox" or not isinstance(filename, str):
+            return result
+        rows = [state["published"].get(group, {}).get(filename)]
+        rows.extend(r for r in state["outbox"].values() if r["group"] == group and r["filename"] == filename)
+        for row in rows:
+            if row and row["kind"] == "compose":
+                return dict(ok=True, path=f"{send.INBOX}/{filename}", commit=row.get("candidate"),
+                            body=richtext.parse(row["draft"]["body"]))
+        return result
+
+    def client_status(self):
+        now = health.now()
+        view = _view.get()
+        result = verdict.one_shot(self._store.data, now, report=view[2]) if view else verdict.one_shot(self._store.data, now)
+        if result.red:
+            level = "red"
+        elif result.confirming or result.state != "ok":
+            level = "checking"
+        elif result.hints or not result.ok:
+            level = "amber"
+        else:
+            level = "ok"
+        extra = []
+        if backends.selection(self._config, settings=self._settings())[0] == "none":
+            extra.append(i18n.t("no_ai", self._lang()))
+        return {"level": level, "line": verdict.first_line(result, now).removeprefix("[bridge] "),
+                "extra": extra + [verdict.reason(f, now) for f in result.red[1:]] +
+                         [verdict.hint_text(f, now) for f in result.hints]}
+
+    def client_theme(self):
+        theme = self._settings().get("theme")
+        return theme if theme in _THEMES else "system"
+
+    def set_theme(self, id):
+        if id not in _THEMES:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        backends.update_setting(self._store.data, "theme", id)
+        return {"ok": True}
+
+    def client_open_review(self, queue_key):
+        return self.select(queue_key)
+
+    def set_tray_enabled(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        from .tray.core import configure_startup
+        if self._resident:
+            self._resident.configure(enabled)
+        else:
+            configure_startup(self._store.data, "enable" if enabled else "disable")
+        return {"ok": True}
+
+    def set_hotkey(self, hotkey):
+        from .tray.core import parse_hotkey
+        parsed = parse_hotkey(hotkey)
+        canonical = parsed[0] if parsed is not None else ""
+        backends.update_setting(self._store.data, "hotkey", canonical)
+        health.ring(self._store.data)
+        return {"ok": True, "hotkey": canonical}
+
+    def _settings_group(self, group):
+        if group is None and len(self._repos) == 1:
+            return next(iter(self._repos))
+        if not isinstance(group, str) or group not in self._repos:
+            raise ValueError(i18n.t("missing_repo", self._lang()))
+        return group
+
+    def set_remarks(self, remarks, group=None):
+        group = self._settings_group(group)
+        if not isinstance(remarks, dict) or len(remarks) > 200:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        cleaned = {}
+        for k, v in remarks.items():
+            if not isinstance(k, str) or not 0 < len(k) <= 64 or not isinstance(v, str):
+                raise ValueError(i18n.t("arg_invalid", self._lang()))
+            val = v.strip()[:32]
+            if val:
+                cleaned[k] = val
+        if cleaned:
+            listed = self._history(group, self._store.read(), limit=0)
+            if listed["sha"]:
+                cleaned = {name: value for name, value in cleaned.items() if name in listed["members"]}
+        backends.update_group_setting(self._store.data, "remarks", group, lambda _: cleaned)
+        return {"ok": True, "remarks": cleaned}
+
+    def set_reminder_mode(self, mode, group=None):
+        if mode not in backends.REMINDER_MODES and not (group is not None and mode == "follow"):
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        if group is None:
+            backends.update_setting(self._store.data, "reminder_mode", mode)
+            result = dict(ok=True, reminder_mode=mode)
+        else:
+            group = self._settings_group(group)
+
+            def override(_):
+                # 移除群也持有设置锁。旧窗口不能把刚清理的群覆盖写回来。
+                if self._config_path is not None:
+                    from .groupadmin import _read_config
+                    if not any(group_key(r) == group for r in _read_config(self._config_path)["repos"]):
+                        raise ValueError(i18n.t("missing_repo", self._lang()))
+                return None if mode == "follow" else mode
+
+            settings = backends.update_group_setting(self._store.data, "group_reminder_modes", group, override)
+            effective, follow = backends.reminder_setting(settings, group)
+            result = dict(ok=True, reminder_mode=effective, group=group, follow=follow)
+        health.ring(self._store.data)
+        return result
+
+    def client_scan_now(self):
+        desktop.launch("scan")
+        return {"ok": True}
+
+    def client_open_group(self, group, target_filename=None):
+        return self.open_chat(group, target_filename)
+
+    def _set_chat_focus(self, group, focus):
+        if not isinstance(group, str) or group not in self._repos:
+            raise ValueError(i18n.t("missing_repo", self._lang()))
+        item = None
+        target = {"group": group, "label": group_label(self._repos[group]), "filename": None}
+        if isinstance(focus, str) and focus.startswith(changes.WARNING_FOCUS_PREFIX):
+            sha = focus.removeprefix(changes.WARNING_FOCUS_PREFIX)
+            self._warning(group, sha)
+            target["warning"] = sha
+        elif focus is not None:
+            item = next((i for i in self._checked_queue()[1] if i["repo"] == group and i["filename"] == focus), None)
+            if item is None:
+                self._topic(group, focus)
+            target["filename"] = focus
+        if item is not None:
+            with self._selection:
+                self._current = self._store.item_key(item)
+        self._chat_target = target
+        return target
+
+    def client_chat_focus(self, group, focus=None):
+        target = self._set_chat_focus(group, focus)
+        return {"ok": True, **target}
+
+    def open_chat(self, group, focus=None):
+        started_ms = time.time_ns() // 1_000_000
+        target = self._set_chat_focus(group, focus)
+        self._chat_restore = None
+        self._chat_open = True
+        if self._present_chat is not None:
+            self._present_chat(True, target, started_ms)
+        elif self._chat_window is not None:
+            self._chat_window.set_title(f"Dot Bridge · {target['label']}")
+            self._chat_window.show()
+        return {"ok": True, **target}
+
+    def close_chat(self):
+        self._chat_restore = None
+        return ClientApi._hide_chat(self)
+
+    def _hide_chat(self):
+        if self._present_chat is not None:
+            self._present_chat(False)
+        elif self._chat_window is not None:
+            self._chat_window.hide()
+        self._chat_open = False
+        return {"ok": True, "chat_open": False}
+
+    def toggle_drawer(self, force=None):
+        if force is not None and type(force) is not bool:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        opened = not self._drawer_open if force is None else force
+        if self._slide_drawer is not None:
+            self._slide_drawer(opened)
+        self._drawer_open = opened
+        ClientApi._follow_drawer(self, opened)
+        return {"ok": True, "drawer_open": opened}
+
+    def _follow_drawer(self, opened):
+        """收起侧边栏就是收起 Dot Bridge：聊天卡片一起收回；再展开时把收起前开着的卡片原样带回来。"""
+        if not opened:
+            if self._chat_open:
+                self._chat_restore = dict(self._chat_target) if self._chat_target else None
+                ClientApi._hide_chat(self)
+            return
+        target = self._chat_restore
+        self._chat_restore = None
+        if not target or target["group"] not in self._repos or self._chat_open:
+            return
+        self._chat_target = target
+        self._chat_open = True
+        if self._present_chat is not None:
+            self._present_chat(True, target, time.time_ns() // 1_000_000)
+        elif self._chat_window is not None:
+            self._chat_window.show()
+
+    def client_chat_target(self, with_version=False):
+        target = getattr(self, "_chat_target", None)
+        if not target or target["group"] not in self._repos:
+            target = {"group": next(iter(self._repos), None), "filename": None}
+        repo = self._repos.get(target["group"])
+        result = dict(target, label=group_label(repo) if repo else None, chat_open=self._chat_open)
+        if with_version:
+            result["version"] = self._refresh_version
+        return result
+
+    def client_compose_preview(self, group, recipients, letter_type, subject, body, mention, reply_to=None):
+        if not isinstance(group, str) or group not in self._repos:
+            return {"ok": False, "error": i18n.t("missing_repo", self._lang())}
+        try:
+            preview = send.compose_preview(
+                self._config, self._repos[group], self._store,
+                recipients, letter_type, subject or "", body, mention,
+                reply_to=reply_to or None,
+            )
+            return {"ok": True, **preview}
+        except (OSError, ValueError) as error:
+            return {"ok": False, "error": i18n.diagnostic(str(error), self._lang())}
+
+    def client_compose_send(self, group, recipients, letter_type, subject, body, mention,
+                            expected_filename, expected_sha256, reply_to=None, expected_status_sha256=None, replace_id=None):
+        if not isinstance(group, str) or group not in self._repos:
+            raise ValueError(i18n.t("missing_repo", self._lang()))
+        draft = dict(recipients=recipients, letter_type=letter_type, subject=subject or "", body=body,
+                     mention=mention, expected_filename=expected_filename, expected_sha256=expected_sha256,
+                     reply_to=reply_to or None, expected_status_sha256=expected_status_sha256 or None)
+        task = outbox.compose_task(self._config, self._repos[group], self._store, draft)
+        return dict(self._enqueue([task], replace_id=replace_id), filename=expected_filename)
+
+    def _enqueue(self, tasks, *, replace_id=None):
+        for group in {task["group"] for task in tasks}:
+            repo = self._repos[group]
+            _, current = outbox.current_target(self._config, repo, self._config_path)
+            if outbox._identity(current) != outbox._identity(repo):
+                raise ValueError("群组配置已变化")
+            require_writable(current, self._store)
+        outbox.enqueue(self._store, tasks, replace_id=replace_id)
+        return dict(ok=True, queued=True, groups=sorted({row["group"] for row in tasks}))
+
+    def _failed_task(self, id):
+        row = self._store.read()["outbox"].get(id)
+        if not row or row["status"] != "failed" or row["group"] not in self._repos:
+            raise ValueError("找不到失败的投递任务")
+        return row
+
+    def client_outbox_draft(self, id):
+        row = self._failed_task(id)
+        if row["kind"] != "compose":
+            raise ValueError("该任务没有发信草稿")
+        return dict(ok=True, group=row["group"], to=row["to"], **row["draft"])
+
+    def client_discard_outbox(self, id):
+        row = self._failed_task(id)
+        with self._store.edit() as state:
+            if state["outbox"].get(id) != row:
+                raise ValueError("任务已变化")
+            del state["outbox"][id]
+        return dict(ok=True, groups=[row["group"]])
+
+    def client_retry_outbox(self, id):
+        row = self._failed_task(id)
+        if row["kind"] != "read":
+            raise ValueError("请重新编辑并确认发信预览")
+        _, repo = outbox.current_target(self._config, self._repos[row["group"]], self._config_path)
+        if outbox._identity(repo) != row["identity"]:
+            raise ValueError("群组配置已变化")
+        state = self._store.read()
+        record = state["repos"].get(row["group"], {})
+        require_writable(repo, self._store, record=record)
+        sha = history.checked_commit(record)
+        if not sha or send.inbox_read_item(self._config, repo, sha, row["filename"])["blob_id"] != row["blob"]:
+            raise ValueError("原信版本已变化，请重新核对")
+        with self._store.edit() as state:
+            latest = state["repos"].get(row["group"], {})
+            require_writable(repo, self._store, record=latest)
+            if state["outbox"].get(id) != row or history.checked_commit(latest) != sha:
+                raise ValueError("任务已变化")
+            state["outbox"][id].update(status="pending", next_attempt=0, pinned=sha, last_error="")
+        return dict(ok=True, queued=True, groups=[row["group"]])

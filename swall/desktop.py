@@ -1,0 +1,229 @@
+"""Platform helpers shared by the scanner, review window and tray."""
+import json
+import os
+import re
+import time
+import uuid
+from pathlib import Path
+import subprocess
+import sys
+
+from .executable import ROOT
+
+
+SCAN_FOCUS = "DOTBRIDGE_SCAN_FOCUS"
+TRAY_OPEN = "DOTBRIDGE_TRAY_OPEN"
+
+
+def launch(command, *, wait=False, focus=None):
+    args = {"review": ["ui"], "drawer": ["ui"], "setup": ["setup"],
+            "scan": ["scan"], "tray": ["tray"], "tray-open": ["tray"]}[command]
+    if wait:
+        if args[0] != "ui":
+            raise ValueError("Only the review window can wait")
+        args = [*args, "--wait"]
+    exe = Path(sys.executable)
+    if command == "setup":
+        exe = ROOT / ("venv/Scripts/pythonw.exe" if os.name == "nt" else "venv/bin/python")
+    if sys.platform == "darwin" and args[0] == "ui":
+        exe = _mac_bundle_python() or exe
+    flags = 0
+    if os.name == "nt":
+        exe = exe.with_name("pythonw.exe")
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    env = os.environ.copy()
+    env.pop(SCAN_FOCUS, None)
+    env.pop(TRAY_OPEN, None)
+    if command == "tray-open":
+        env[TRAY_OPEN] = "1"
+    if command == "review":
+        env[SCAN_FOCUS] = json.dumps(focus)
+    return subprocess.Popen([str(exe), "-I", str(ROOT / "main.py"), *args], cwd=ROOT, env=env,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=os.name != "nt", creationflags=flags)
+
+
+def _mac_bundle_python():
+    """Dot Bridge.app 里指向本安装 venv 的 python。从它启动的审核窗口，菜单栏应用名是 Dot Bridge 而不是 python。
+    链接不在、指向别的安装或别的 venv，或 bundle 的 pyvenv.cfg 不是普通文件、与本安装 venv 的不一致
+    （例如 venv 重建过而 Dot Bridge.app 没跟着更新）时返回 None，照旧用 venv 的 python。"""
+    contents = Path.home() / "Applications/Dot Bridge.app/Contents"
+    python, lib, cfg = contents / "MacOS/python3", contents / "lib", contents / "pyvenv.cfg"
+    try:
+        if (python.is_symlink() and lib.is_symlink() and cfg.is_file() and not cfg.is_symlink()
+                and python.resolve() == (ROOT / "venv/bin/python").resolve()
+                and lib.resolve() == (ROOT / "venv/lib").resolve()
+                and cfg.read_bytes() == (ROOT / "venv/pyvenv.cfg").read_bytes()):
+            return python
+    except OSError:
+        pass
+    return None
+
+
+def _owns_review(root, pid):
+    # Use the installer's matcher, including the Windows venv launcher and its child.
+    if sys.platform == "win32":
+        if os.name == "nt" and _canonical_windows_owner(root, pid):
+            return True
+        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        cmd = [str(shell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
+               str(ROOT / "swall/tray/startup_windows.ps1"), "-Operation", "owns-review",
+               "-Root", str(root), "-ReviewPid", str(pid)]
+    elif sys.platform == "darwin":
+        cmd = ["/bin/bash", str(ROOT / "install_mac.sh"), "--owns-review", str(root), str(pid)]
+    else:
+        return False
+    return subprocess.run(cmd, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, timeout=5,
+                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0).returncode == 0
+
+
+def _canonical_windows_owner(root, pid, *, setup=False):
+    """Fast path for the absolute command line produced by the installer and launch()."""
+    import ctypes as c
+    import _winapi
+    from ctypes import wintypes as w
+
+    class UnicodeString(c.Structure):
+        _fields_ = [("length", w.USHORT), ("maximum", w.USHORT), ("buffer", c.c_void_p)]
+
+    try:
+        handle = _winapi.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    except OSError:
+        return False
+    try:
+        image = c.create_unicode_buffer(32768)
+        size = w.DWORD(len(image))
+        h = w.HANDLE(handle)
+        if not c.windll.kernel32.QueryFullProcessImageNameW(h, 0, image, c.byref(size)):
+            return False
+        if Path(image.value).name.lower() != "pythonw.exe":
+            return False
+        buf = c.create_string_buffer(131072)
+        # ProcessCommandLineInformation returns a UNICODE_STRING inside the caller's buffer.
+        if c.windll.ntdll.NtQueryInformationProcess(h, 60, buf, len(buf), None) != 0:
+            return False
+        value = UnicodeString.from_buffer(buf)
+        command = c.wstring_at(value.buffer, value.length // 2)
+        # Match the complete canonical invocation, including the installer's
+        # quotes around paths without spaces. Legacy launchers use the fallback.
+        main = re.escape(str(root / "main.py"))
+        mode = "setup" if setup else "(?:ui|tray)"
+        return bool(re.fullmatch(rf'\s*(?:"[^"]+"|\S+)\s+-I\s+(?:"{main}"|{main})\s+{mode}\s*',
+                                 command, re.IGNORECASE))
+    finally:
+        _winapi.CloseHandle(handle)
+
+
+def _focus_windows(pid):
+    # The validated shell handles Show/Activate on its UI thread. Give it the
+    # foreground permission from this user gesture, including when both HWNDs
+    # are hidden or the drawer has a localized window title.
+    import ctypes as C
+    from ctypes import wintypes as W
+    user = C.WinDLL("user32", use_last_error=True)
+    user.AllowSetForegroundWindow.argtypes = [W.DWORD]
+    user.AllowSetForegroundWindow.restype = W.BOOL
+    return bool(user.AllowSetForegroundWindow(pid))
+
+
+def _focus_mac(pid):
+    from AppKit import NSApplicationActivateIgnoringOtherApps, NSRunningApplication
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+    return bool(app and app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps))
+
+
+def queue_ui_request(data, owner, action, focus=None, *, started_ms=None):
+    """Atomically address one running shell. A replacement shell ignores the old token."""
+    from .state import read_json, write_json
+    if not isinstance(owner, dict) or not owner.get("token") or owner.get("closing") or read_json(data / "ui.lock") != owner:
+        return False
+    path = data / "ui-requests" / f"{time.time_ns():020}-{uuid.uuid4().hex}.json"
+    request = dict(token=owner["token"], action=action, focus=focus)
+    if started_ms is not None:
+        request["started_ms"] = started_ms
+    write_json(path, request)
+    if sys.platform == "win32" and os.name == "nt":
+        from .tray.win_wake import signal
+        signal(owner["token"])
+    return True
+
+
+def focus_review(data, *, started_ms=None):
+    """Toggle the verified drawer. None means the window is closing."""
+    from . import health
+    if started_ms is None:
+        started_ms = time.time_ns() // 1_000_000
+    try:
+        lock = data / "ui.lock"
+        record = health.read(lock)
+        pid = record.get("pid") if isinstance(record, dict) else None
+        if type(pid) is not int or pid <= 0 or not health.alive(record):
+            return False
+        if (pid != os.getpid() and not _owns_review(data.parent, pid)) or health.read(lock) != record:
+            return False
+        if record.get("closing"):
+            return None
+        if sys.platform == "win32":
+            _focus_windows(pid)
+        elif sys.platform == "darwin":
+            _focus_mac(pid)
+        if queue_ui_request(data, record, "toggle", started_ms=started_ms):
+            return True
+        live = health.read(lock)
+        if live is None or (live.get("token") == record.get("token") and live.get("closing")):
+            return None
+        return False
+    except Exception:
+        # The window can close or the desktop can deny activation during a click.
+        return False
+
+
+def open_review(data, trigger, *, blinking=False):
+    started_ms = time.time_ns() // 1_000_000
+    from . import health
+    from .state import FileLock, Store
+    if trigger not in ("open", "menu", "click", "hotkey"):
+        raise ValueError("Unknown review trigger")
+    start_tray = False
+    if trigger == "open":
+        start_tray = not health.lock_held(data / health.TRAY_LOCK)
+        tray = None if start_tray else health.read(data / "tray.json")
+        blinking = isinstance(tray, dict) and tray.get("blinking") is True
+
+    result = "launch_failed"
+    try:
+        if start_tray and sys.platform == "win32" and not FileLock(data / "ui.lock", None).observed_active():
+            launch("tray-open")
+            result = "launched"
+            return
+        if start_tray:
+            launch("tray")
+        if FileLock(data / "ui.lock", None).observed_active(read=health.read):
+            result = "focus_failed"
+            focused = focus_review(data, started_ms=started_ms)
+            if focused:
+                result = "focused"
+            elif focused is None:
+                # The previous window is still closing: open the new one once it has.
+                result = "launch_failed"
+                launch("drawer", wait=True)
+                result = "queued"
+            return
+        launch("drawer")
+        result = "launched"
+    finally:
+        try:
+            Store(data).log_event("托盘打开", trigger=trigger, blinking=blinking, mode="drawer", result=result)
+        except OSError:
+            pass  # Logging must not prevent a click or mask its original error.
+
+
+def dark_mode(setting, missing):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return winreg.QueryValueEx(key, setting)[0] == 0
+    except OSError:
+        return missing

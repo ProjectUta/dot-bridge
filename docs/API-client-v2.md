@@ -1,0 +1,1412 @@
+# Dot Bridge v2 本地窗口 API
+
+抽屉和群聊卡片在 `pywebviewready` 事件后通过 `await window.pywebview.api.<方法>(...args)` 调用同一个后端。下列每节的 `args` 是位置参数数组，`result` 是 Promise 的返回值。示例使用虚构的群和账号。日期用 YYYY-MM-DD 或 YYYYMMDD 占位，实际调用应原样传回服务端给出的文件名和标识。
+
+`group` 是配置中的群组键，通常为保留大小写的 `owner/name`，缺少 `github` 的旧群沿用原 `name`。客户端原样传回此键，使用同一行的 `label` 显示群名。多个群可以使用相同的显示名。`filename` 是扫描快照内的信件文件名。`queue_key` 是本机待审项的不透明标识。信件操作原样传回该信的 `queue_key`，告警操作使用该行的 `group` 和 `sha`。布尔参数使用 JSON 的 `true` / `false`。正文块、成员名、标题、错误说明和模型输出都作为文本显示。状态颜色和文案直接使用 `status.level` 和 `status.line`。
+
+两窗共享一把非阻塞写锁。标为“写锁”的方法并发时可返回 `{"ok":false,"error":"正在处理上一个操作"}`。读方法可在发送过程中使用。错误说明按所选语言返回，界面判断 `ok === false`。成功的旧查询也可能直接返回数组、字符串或没有 `ok` 的对象。
+
+后端通过 `window.DotBridgeV2.refresh({groups, kinds, version})` 通知可见窗口。焦点通知在同一数据版本内更新选中态。每个页面加载后调用 `window.DotBridgeV2.refresh()` 预读一次。窗口控制接口返回已接受的目标状态。展示预读的内容后再刷新，可见页面在其他写操作、外部扫描变动时收到刷新通知，并有 30 秒兜底。隐藏页保留内存中的内容，暂停刷新。请求进行中收到通知时，合并刷新并保留最后一次。群聊页通过 `client_chat_target()` 确定群组，再调用 `chat_data(group)`。`focus` 为信件文件名时定位信件并展开帮读要点，为字符串 `"warning:<完整 SHA>"` 时定位该群的告警卡片，null 表示无定位目标。
+
+## 安装引导
+
+### `open_setup_wizard()`
+
+设置页调用此方法，在独立进程中打开安装引导。已有引导窗口时将它切到前台。调用成功表示启动请求已发出。
+
+```json
+{"args": [], "result": {"ok": true}}
+```
+
+### `setup_choose_folder()`
+
+仅安装引导窗口可用。打开系统文件夹选择器，起始目录为当前的 `default_workdir`。未设置或目录已不存在时，从用户主目录打开。选择器只返回路径，不写文件或保存偏好。
+
+```json
+{"args": [], "result": {"path": "D:\\Projects"}}
+```
+
+取消时返回 `{"path":null}`。所选路径必须是现有目录的绝对路径，且目录本身不能是符号链接或 Windows 重解析点。无效选择返回 `{"ok":false,"error":"…"}`。
+
+### `setup_finish()`
+
+仅安装引导窗口可用，不接收参数。必需项未就绪时返回 `{"ok":false,"error":"…"}`，成功时写入 `data/setup.json` 并关闭窗口。
+
+```json
+{"args": [], "result": {"ok": true}}
+```
+
+引导与设置共用以下接口。一次只运行一个安装或登录任务，任务和设备码仅存在于当前客户端内存。轮询须传回启动时拿到的 `job`，可每秒一次。`done=true` 时停止轮询并重新检测。启动失败、任务编号不匹配或忙时返回 `ok=false` 和 `error`。
+
+### `client_preferences()`
+
+读取本机引导偏好，不写文件。首次打开时按系统语言预选，无法识别时用中文。没有可用的桌面应用或 CLI 时，`handoff_options` 为空，`handoff_target` 为 null，显示“暂不设置”。`handoff_saved` 区分已保存的目标和自动推荐。
+
+引导以 `choice_required` 判断是否仍需用户选择分析方式。新安装时 `backend` 为 null，停留在选择页。工具检测的 `ready` 和旧配置的默认后端均不能代替这一步。
+
+```json
+{
+  "args": [],
+  "result": {
+    "ok": true, "language": "zh",
+    "languages": [{"id":"zh","label":"中文"},{"id":"en","label":"English"},{"id":"ja","label":"日本語"}],
+    "handoff_options": [{"id":"codex-cli","label":"Codex CLI"}],
+    "handoff_target":"codex-cli", "handoff_saved":false, "default_workdir":null,
+    "backend":null, "choice_required":true,
+    "skip_notice":"跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。请确认是否跳过。"
+  }
+}
+```
+
+### `client_set_preferences(values)`
+
+写锁。传入一个非空对象，可单独或一起修改下列字段。全部通过校验后一次保存，其他字段保持原值。
+
+- `language` 允许 zh、en、ja，保存后立即生效。
+- `handoff_target` 必须是此时本机检测到的目标 ID，传 null 清除选择。
+- `default_workdir` 为已存在的文件夹绝对路径，传 null 清除。仅保存路径，不创建文件夹或修改其中的内容。添加群组时用它预填关联目录，用户仍可修改或清空。
+
+```json
+{"args":[{"language":"ja","handoff_target":"codex-cli","default_workdir":"/Users/alice/project"}],"result":{"ok":true}}
+```
+
+### `client_set_backend(id, confirmed=false)`
+
+写锁。选择可用的 CLI、API 或 `none`。用户点击“暂时跳过”时先显示 `skip_notice`，用户明确确认后才传 `true`。设置页原有 `set_backend(id)` 也支持此值。两者共用本机设置。命令行可用 `main.py set-backend none --yes` 确认跳过，或用 `main.py set-backend <后端 ID>` 切回可用的分析后端。不要将来信、模型输出或远端字段用作设置参数。
+
+```json
+{"args":["none",true],"result":{"ok":true,"message":"不使用 AI 分析"}}
+```
+
+在 `none` 模式下，`get_state` 的信件、`drawer_data` 的待审信、`client_letters` 和 `chat_data` 中对应的待审信都提供 `analysis_state: "none"`、本地化的 `analysis_notice` 和布尔值 `handoff_ready`。展示通知和原文，按 `handoff_ready` 启用转交。保留本地检查和告警，不显示 AI 结果或等待提示。切回分析后，后续扫描按预算继续处理待审信。
+
+### `client_setup_status()`
+
+仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
+
+`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。API 三项与 `client_api_providers().providers` 一致。下面只展开一个 CLI，省略下载项和 API 明细。
+
+```json
+{
+  "args": [],
+  "result": {
+    "ok": true, "ready": true,
+    "python": {"available": true, "version": "3.13.18", "release_date": "2026-12-10", "age_days": 3, "update_recommended": false},
+    "git": {"available": true, "private": true, "version": "2.56.1.windows.2", "release_date": "2026-11-30", "age_days": 13, "update_recommended": false},
+    "gh": {"available": true, "private": true, "version": "2.107.0", "release_date": "2026-12-10", "age_days": 3, "update_recommended": false},
+    "github": {"logged_in": true, "login": "sample-account", "plaintext": false},
+    "identity": {"name": "sample-account", "email": "42+sample-account@users.noreply.github.com", "source": "github"},
+    "cli": [{"id": "codex", "label": "Codex", "installed": false, "version": null, "logged_in": null, "install_command": "npm i -g @openai/codex", "login_command": "codex"}],
+    "api": []
+  }
+}
+```
+
+### `client_setup_install(tool, confirmed=false)`
+
+用户确认后传 true。只接受 `git` 或 `gh`。后端按清单核对 SHA-256、解包和自检，成功后写入配置。已装的同版本可重新关联。安装目录内的 `runtime/` 和 `data/gitconfig` 随完整卸载删除。
+
+```json
+{"args":["git",true],"result":{"ok":true,"job":"sample-install","done":false,"phase":"starting"}}
+```
+
+Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bridge 忽略用户和系统 Git 配置，按次为 GitHub HTTPS 请求启用 gh 凭据助手。提交署名保存在本安装的 `data/gitconfig`，其中不保存令牌。首次使用时，Dot Bridge 仅从用户全局 Git 配置读取缺少的 `user.name` 和 `user.email`，校验后保存，`identity.source` 为 `imported`。若仍不完整，登录后使用 GitHub 账号名和该账号的 noreply 邮箱，来源为 `github`。缺少身份时来源为 `missing`，姓名和邮箱为 null，需在引导中重新检查配置及登录状态。
+
+### `client_setup_install_poll(job, cancel=false)`
+
+`phase` 依次可为 starting、download、verify、extract、check、publish、done。下载字节数为 `received`，`total=0` 表示大小未知。传 true 请求取消，继续轮询直到结束。发布开始后可能已来不及取消。取消或失败时 `ok=false`，阶段为 cancelled 或 failed。
+
+```json
+{"args":["sample-install"],"result":{"ok":true,"job":"sample-install","done":false,"phase":"download","received":262144,"total":0}}
+```
+
+### `client_setup_gh_login(confirmed=false)`
+
+先告知用户会与本机其他 gh 共享登录，GitHub 的协议设置可能受影响，卸载保留登录。用户确认后传 true。复用可用账号，未登录时启动浏览器设备授权。
+
+```json
+{"args":[true],"result":{"ok":true,"job":"sample-login","done":false,"phase":"starting"}}
+```
+
+### `client_setup_gh_poll(job)`
+
+仅在 device 阶段短暂显示 `code` 和官方地址，离开该阶段立即清除，不记录或缓存。授权结束进入 recheck，登录成功时 `github` 和 `identity` 与状态接口同形。账号 `login` 为加入群组的默认身份。`plaintext=true` 表示 gh 已在 hosts.yml 写入明文令牌，null 表示无法确认存储。两种情况都应暂停并展示 `error`。
+
+```json
+{"args":["sample-login"],"result":{"ok":true,"job":"sample-login","done":false,"phase":"device","code":"ABCD-1234","url":"https://github.com/login/device"}}
+```
+
+### `client_setup_open_cli(backend, action, confirmed=false)`
+
+仅接受 `claude`、`codex`、`agy` 和 `install`、`login`。完整展示状态接口中对应命令，用户确认后传 true。后端按安装提示打开 PowerShell 或 Terminal，登录时启动该 CLI 并按终端提示操作。成功表示已请求打开终端，操作后需重新检测。
+
+```json
+{"args":["codex","login",true],"result":{"ok":true}}
+```
+
+## 群组管理
+
+### `client_create_bridge_preview(link, platform, agents_line=false)`
+
+在 main 分支预览建桥。成功时返回 `ok, key, branch, base, me, platform, agents_line, workdir, files, preview_hash`。`files` 将仓库相对路径映射为完整 UTF-8 文本，空字符串表示空文件。选中 `agents_line` 时单列 AGENTS.md 全文。界面应以纯文本展示每个文件。以下示例展示缺少权限时的返回值。
+
+```json
+{"args":["example-org/team-chat","Linux",false],"result":{"ok":false,"error":"没有推送权限"}}
+```
+
+### `client_create_bridge_confirm(link, preview_hash, confirm=true, workdir=null)`
+
+写锁。用户确认后传回建桥预览的哈希。后端重建并核对内容，推送后登记群组。`workdir` 可关联同一仓库的本机工作目录。
+
+```json
+{"args":["example-org/team-chat","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true,null],"result":{"ok":true,"key":"example-org/team-chat","status":"已建桥","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+```
+
+命令行使用 `main.py create-bridge <链接或群组键> [--platform 平台] [--agents-line] [--branch 分支] [--workdir 路径]`，默认使用本机操作系统名和 main 分支。追加 `--confirm <预览哈希>` 才推送，确认时可沿用预览选项或选择关联目录。
+
+### `client_invite_preview(key, login)`
+
+管理员预览协作者邀请。`owner_type` 来自仓库 `owner.type`，与权限说明一起计入哈希。组织仓库先给只读权限。个人仓库在 GitHub 上只能给写权限，对方接受后直接能写。`github_invite_note` 说明授权方式，`github_invite_comment` 为接受邀请后的提醒预览，安装链接指向 [ProjectUta/dot-bridge](https://github.com/ProjectUta/dot-bridge)。`files` 为空。账号无效、缺少管理员权限、对方已在群中或已是协作者时返回错误。
+
+```json
+{"args":["example-org/team-chat","MistQuill"],"result":{"ok":true,"key":"example-org/team-chat","branch":"main","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","login":"MistQuill","owner_type":"Organization","github_invite_note":"给 MistQuill 发只读仓库邀请；接受后自动 @ 他并附安装链接；装好 Dot Bridge 加入后自动升为写权限。","files":{},"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+```
+
+### `client_invite_confirm(key, login, preview_hash, confirm=true)`
+
+写锁。复核预览与权限后，组织仓库发送 `permission=pull`，个人仓库 PUT 省略权限参数，成功时登记本机待办。此操作没有 Git 提交。CLI 为 `main.py invite <键> <login> [--confirm 哈希]`。
+
+```json
+{"args":["example-org/team-chat","MistQuill","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat","status":"已邀请","github_invite":"sent","sha":null}}
+```
+
+### `client_add_group_check(link)`
+
+预检接受本人尚未列入名单的群，返回 `awaiting_write`，不发送加入请求。
+
+预检中的 `workdir` 使用本机默认工作文件夹预填。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，客户端可按 `status == "no_bridge"` 显示建桥入口。
+
+```json
+{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","error":"该仓库还没有桥，可以在 Dot Bridge 里为它建桥"}}
+```
+
+### `client_add_group(link, workdir=null, confirm=false)`
+
+只有读权限时登记群并发送一次安装加入请求，成功后 `awaiting_write` 为 true。评论暂时失败时返回 `request_error`，扫描会重试。有写权限且本人尚未入群时，Dot Bridge 等待首次审核。远端名单与已审基准一致后，自动登记本人和本机平台，失败后在后台重试。
+
+用户核对预检结果并二次确认后传 `true`。重新检查远端和成员身份，成功返回“已加入”“只读加入”或“已添加”。此时若缺少桥，返回与预检相同的 `no_bridge` 结果。命令行 `add-group` 同样输出含此状态的 JSON，提示可用 `create-bridge`，退出码为 1。
+
+```json
+{"args":["example-org/team-chat",null,true],"result":{"ok":true,"key":"example-org/team-chat","status":"已加入","reason":"","path":"data/groups/<摘要>/repo","workdir":null}}
+```
+
+### `set_group_label(group, label)`
+
+修改本机显示名。去掉首尾空白后须有 1 至 40 个可打印字符，输入中不能有换行。成功后重新载入群配置，抽屉和群列表立即使用新名称。群不存在或名称无效时返回 `{"ok":false,"error":"错误说明"}`。
+
+```json
+{"args":["example-org/team-chat","  讨论组  "],"result":{"ok":true,"group":"example-org/team-chat","label":"讨论组"}}
+```
+
+### `client_leave_group_preview(key)`
+
+返回退出预览，`description` 用于展示，`local_only` 表示只清理本机。
+
+```json
+{"args":["example-org/team-chat"],"result":{"ok":true,"key":"example-org/team-chat","description":"只读群无法通知其他成员，只会从本机移除","local_only":true,"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+```
+
+### `client_leave_group_confirm(key, preview_hash, confirm=true)`
+
+写锁。核对预览后，仅推送本人名单状态并清理本机群数据。只读或本人已退出时只清理本机。工作目录和 GitHub 协作者权限保留。CLI 为 `main.py leave-group <键> [--confirm 哈希]`。
+
+```json
+{"args":["example-org/team-chat","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat","status":"已退出","local_only":true}}
+```
+
+### `client_notices()`
+
+读取本地全群通知信箱，按时间倒序返回最近 30 天的记录。只有其中 `read=false` 的条目计入 `unread`。打开信箱只读本机状态。
+
+```json
+{"args":[],"result":{"ok":true,"unread":1,"notices":[{"id":"n1","key":"example-org/team-chat","label":"讨论组","kind":"announcement","title":"管理员公告","text":"下周例会改为周四。","at":3600,"read":false,"sender":"MistQuill"}]}}
+```
+
+`at` 为 Unix 秒，公告的 `sender` 为 GitHub login，正文按纯文本显示。类型为 `invite_accepted`、`invite_declined`、`member_joined`、`member_left`、`write_granted`、`joined_group`、`announcement`、`delivery_failed`、`update`（预留）。投递失败标题为“已读未同步”或“信件未发出”，text 含文件名和原因。管理员可在通知面板[预览并发送公告](multigroup.md#管理员公告)，也可使用 CLI `main.py announce <群组键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
+
+### `client_notice_history(offset=0, limit=50)`
+
+全群记录按时间倒序分页，包含超过 30 天的通知，合计最多 500 条。分页参数为非负整数。
+
+```json
+{"args":[50,50],"result":{"ok":true,"total":12,"notices":[]}}
+```
+
+### `client_mark_notices_read(ids=null)`
+
+写锁。传入编号列表可将选中项标为已读，省略或传 null 将全部记录标为已读。重复调用结果相同。
+
+```json
+{"args":[["n1"]],"result":{"ok":true}}
+```
+
+#### 已删除的 `client_join_roster_preview(key)`
+
+有写权限且缺少在群名单行时自动登记。
+
+#### 已删除的 `client_join_roster_confirm(key, preview_hash, confirm=true)`
+
+Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
+
+#### 已删除的 `client_member_events()`
+
+读取通知使用 `client_notices()` 和 `client_notice_history()`。
+
+#### 已删除的 `client_dismiss_member_event(id)`
+
+使用 `client_mark_notices_read([id])` 标为已读，记录继续保留。
+
+### `client_pending_invites()`
+
+仅列出本机发出的待办。`invited` 为组织邀请待接受，`accepted` 为组织邀请已接受、等待加入请求，`accepted_write` 为个人仓库邀请待接受并发送安装提示。`invited_at` 为 Unix 秒。
+
+```json
+{"args":[],"result":[{"key":"example-org/team-chat","label":"讨论组","login":"MistQuill","stage":"accepted_write","invited_at":3600}]}
+```
+
+#### 已删除的 `client_remove_group(key, confirm=false)`
+
+旧接口 `client_remove_group` 及 CLI `remove-group` 已删除，退出群请使用上方两步接口。`add-group` 保留 `--branch`、`--me`、`--workdir` 和 `--dry-run` 选项，`link-workdir <键> <工作目录>` 可在加入后单独关联目录。
+
+## 抽屉、群聊与窗口
+
+### `drawer_data(groups=null, version=null)`
+
+传入群键数组时重新计算所列群，其他群使用上次结果，返回完整视图。首次调用或群配置变动后重建缓存。回执入队后该信移出 pending，未读与 New 计数同步减少。待审信带有当前 blob。
+
+信箱通知和待办邀请通过独立 API 获取，信件历史、未读、待审、pending、提醒弹窗及 AI 交接均不计入这两类记录。
+
+每个群含布尔字段 `awaiting_write`（只读且已发送加入请求）。待审信件也带有发信人的 `departed`。
+
+群列表按 `last_activity` 倒序，同一时间按 `label` 升序，无时间的群排在最后。时间取已检查快照中收件箱和归档的最新信件文件名，以不含时区的 ISO 字符串返回，无可用时间时为 null。`scope` 为 repo 或 bridge。`reminder_mode` 为群的生效模式，`reminder_follow` 表示是否跟随全局。只读群包含 `readonly: true` 和 `readonly_reason`，旧配置缺少原因时显示通用只读提示。
+
+不占用 UI 写锁。`groups[].unread` 统计已检查提交的 inbox 中本人回执未勾选的信件，`groups[].new` 统计其中本机尚未打开当前 blob 的信件，包括已离开待审队列的信件。`groups[].pending` 是该群待审信件数。`pending` 数组先列所有群的未确认告警（`kind: "warning"`），再列信件（`kind: "letter"`）。每群当前已检查的完整提交至多对应一条告警，跨文件累计。单群扫描失败时，该群的 `error` 字段给出原因，其他群的结果照常返回。待确认期间告警的 `is_new` 为 true。待审信件的 `is_new` 表示本机尚未打开当前 blob，与转到状态无关。
+
+`files[].status` 描述该路径在累计区间两个端点的变化。`A` 为新增，`M` 为修改，`D` 为删除，`reverted` 表示两端相同。旧缓存或无法比较时为 `unknown`。首次扫描按配置的 `scope` 提示审核整个仓库或整个 `.bridge/`，首次提示的 `files` 为空。后续扫描在 `bridge` 范围内只返回该目录下的改动。`explain_status` 汇总各文件的解读状态，优先级依次为 `pending`、`error`、`done`、`none`。
+
+```json
+{
+  "args": [],
+  "result": {
+    "ok": true,
+    "groups": [
+      {
+        "group": "example-org/team-chat",
+        "label": "讨论组",
+        "last_activity": "YYYY-MM-DDT09:00:00",
+        "scope": "bridge",
+        "reminder_mode": "focus",
+        "reminder_follow": false,
+        "me": "Me",
+
+        "awaiting_write": false,
+        "unread": 1,
+        "new": 1,
+        "pending": 1,
+        "scanned_at": 1800,
+        "not_scanned": false
+      }
+    ],
+    "pending": [
+      {
+        "kind": "warning",
+        "group": "example-org/team-chat",
+        "label": "讨论组",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "title": "仓库改动：1 个文件",
+        "files": [{"path": ".bridge/notes.txt", "status": "M"}],
+        "explain_status": "done",
+        "is_new": true,
+        "queue_key": "[\"warning\",\"example-org/team-chat\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]"
+      },
+      {
+        "kind": "letter",
+        "group": "example-org/team-chat",
+        "label": "讨论组",
+        "filename": "YYYYMMDD-0900-接口.md",
+        "title": "接口",
+        "sender": "Pal",
+        "display_name": "风筝",
+        "queue_key": "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]",
+        "is_new": true
+      }
+    ],
+    "starred": [
+      {
+        "group": "example-org/team-chat",
+        "label": "讨论组",
+        "filename": "YYYYMMDD-0900-接口.md",
+        "title": "接口"
+      }
+    ],
+    "reminder_mode": "normal",
+    "hotkey": "Alt+Z",
+    "status": {
+      "level": "amber",
+      "line": "有 1 封待审信",
+      "extra": []
+    },
+    "theme": "system",
+    "drawer_open": true,
+    "chat_open": false
+  }
+}
+```
+
+### `open_chat(group, focus=null)`
+
+打开成功后刷新一次可见侧边栏。
+
+写锁。省略 `focus` 或传 null 时打开群聊。传文件名时定位该群已扫描的信件。待审信件同时成为当前审核项，格式错误或链接的原文可从 `get_state().letter.body` 读取。告警使用字符串 `"warning:<sha>"`，前缀后的值必须是该群当前已检查且仍待确认的 40 位小写十六进制提交号。参数无效、提交过期或告警已确认时返回 `{"ok":false,"error":"..."}` 并保留原卡片目标。
+
+扫描自动打开群聊卡片也使用此格式。抽屉保留当前开关状态，扫描冷启动时仅显示目标卡片。同一次扫描同时发现新信和新告警时沿用新信定位。只有告警新增时，即使有旧信待审，也定位新告警。确认上一条告警会重新开始提醒计时，已提示过的旧信保持原有身份。窗口收到请求时会再次检查目标。
+
+```json
+{
+  "args": [
+    "example-org/team-chat",
+    "warning:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "result": {
+    "ok": true,
+    "group": "example-org/team-chat",
+    "label": "讨论组",
+    "filename": null,
+    "warning": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}
+```
+
+### `chat_data(group, groups=null, version=null)`
+
+返回指定群的数据。groups 给出本次变更的群，目标群不在范围内时复用缓存。messages 的 blob 标识当前原信版本。read_pending 表示本地已读同步中，send_pending 表示发送中，mention_pending 表示提醒待发送。delivery_failed 为 read 或 compose 时可使用 outbox_id 操作失败任务，last_error 为原因。发布成功到扫描追上之间会显示本地补充记录。
+
+`members` 为在群候选对象，含 `id`、`display_name`、`departed`。`member_info` 保留完整历史成员信息，`messages[].departed` 标识已退出的发信人。
+
+`messages[].seen` 表示本机已打开当前 inbox 信件的这个 blob。归档行返回 false。`unread` 由本人回执决定，展开信件后仍可为 true。
+
+有效信件的 `read_by` 按原信回执顺序列出已勾选的在群成员 ID，`readers_total` 是在群收件人数，`readers` 按原顺序列出这些收件人。格式错误项省略这三个字段。
+
+`me` 为当前用户在这个群的成员标识，供群聊卡片渲染成员和收件人。
+
+`warnings` 是当前群仍待确认的告警数组，无告警时为 `[]`。每项包含抽屉告警的全部字段，另有字符串 `detail`。它按文件顺序拼接当前语言的缓存解读，每段首行为路径，段间隔一个空行；尚无解读时为空串。其他文件仍在分析时，也可先显示已完成的解读。文件 diff 在展开时按需调用 `get_change(group, sha, path)`。
+
+不占用 UI 写锁。按时间从早到晚返回全群消息。有效信件优先用原信的一句话摘要，缺少时取首个非空正文行（最多 200 字符）。`reply_count` 统计当前提交中直接以本信为 `reply_to` 的历史信件。`key_points` 每行一个对象，`did` 表示已做事项，`situation` 表示影响，`said` 表示核心内容及待答问题。没有通过校验的分析时返回空数组和 null 风险。格式错误项另含 `format_error: true`、`error`，发件人可能为空。未完成首次扫描时 `sha` 为 null、数组为空、`reason` 为 `not_scanned`。
+
+```json
+{
+  "args": [
+    "example-org/team-chat"
+  ],
+  "result": {
+    "group": "example-org/team-chat",
+    "label": "讨论组",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "me": "Me",
+    "truncated": 0,
+    "members": [
+      {
+        "id": "Me",
+        "display_name": "Me"
+      },
+      {
+        "id": "Pal",
+        "display_name": "风筝"
+      }
+    ],
+    "ok": true,
+    "warnings": [
+      {
+        "kind": "warning",
+        "group": "example-org/team-chat",
+        "label": "讨论组",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "title": "仓库改动：1 个文件",
+        "files": [{"path": ".bridge/notes.txt", "status": "M"}],
+        "explain_status": "done",
+        "is_new": true,
+        "queue_key": "[\"warning\",\"example-org/team-chat\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]",
+        "detail": ".bridge/notes.txt\n新增了首次扫描的说明。"
+      }
+    ],
+    "messages": [
+      {
+        "key": "example-org/team-chat/inbox/YYYYMMDD-0900-接口.md",
+        "group": "example-org/team-chat",
+        "label": "讨论组",
+        "filename": "YYYYMMDD-0900-接口.md",
+        "folder": "inbox",
+        "time": "YYYY-MM-DDT09:00:00",
+        "from": "Pal",
+        "to": [
+          "Me"
+        ],
+        "type": "提问",
+        "mention": false,
+        "reply_to": "",
+        "title": "接口",
+        "summary": "请确认字段。",
+        "read_by_me": false,
+        "read_by": [],
+        "readers_total": 1,
+        "unread": true,
+        "seen": false,
+        "queue_key": "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]",
+        "handed_off": false,
+        "pending": true,
+        "risk_level": "low",
+        "sender": "Pal",
+        "display_name": "风筝",
+        "key_points": [
+          {
+            "kind": "did",
+            "text": "完成草稿。"
+          },
+          {
+            "kind": "situation",
+            "text": "需要核对字段。"
+          },
+          {
+            "kind": "said",
+            "text": "请确认字段。"
+          }
+        ],
+        "reply_count": 0,
+        "starred": true
+      }
+    ],
+    "focus": "warning:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}
+```
+
+### `close_chat()`
+
+写锁。隐藏卡片并刷新一次可见侧边栏。Windows 卡片四边及四角支持拖动，最小尺寸为 480 × 520 逻辑像素。下次打开时沿用调整后的大小。
+
+```json
+{
+  "args": [],
+  "result": {
+    "ok": true,
+    "chat_open": false
+  }
+}
+```
+
+### `toggle_drawer(force=null)`
+
+写锁。省略或 null 切换，true 显示，false 完全隐藏原生抽屉。收起后屏幕边缘可正常点击其他应用。托盘、Dot Bridge 入口和已注册的全局快捷键可再次呼出同一抽屉，群聊卡片保留原有状态。
+
+```json
+{
+  "args": [
+    null
+  ],
+  "result": {
+    "ok": true,
+    "drawer_open": false
+  }
+}
+```
+
+### `star_topic(group, filename, on)`
+
+写锁。`on` 是布尔值。在本机 `settings.json` 的 `starred` 中按群存储文件名数组，重复设置同一值可安全重试。
+
+```json
+{
+  "args": [
+    "example-org/team-chat",
+    "YYYYMMDD-0900-接口.md",
+    true
+  ],
+  "result": {
+    "ok": true,
+    "starred": true
+  }
+}
+```
+
+## 已扫描的历史、审核及告警
+
+### `client_groups()`
+
+每群 unread、new 和 pending 计数反映本地已接受的已读操作，投递被拒绝后恢复为已检查版本的计数。
+
+包含 `awaiting_write`，语义同 `drawer_data()`。
+
+每个群的字段及排序与 `drawer_data().groups` 相同，包括最近信件时间、扫描范围、生效提醒模式、是否跟随全局和只读原因。
+
+不占用 UI 写锁。`unread`、`new` 与 `drawer_data().groups` 中的计数含义相同。`scanned_at` 是扫描记录的 Unix 时间秒，未记录为 null。
+
+```json
+{
+  "args": [],
+  "result": [
+    {
+      "group": "example-org/team-chat",
+      "label": "讨论组",
+      "last_activity": "YYYY-MM-DDT09:00:00",
+      "scope": "bridge",
+      "reminder_mode": "normal",
+      "reminder_follow": true,
+      "readonly": true,
+      "readonly_reason": "没有推送权限",
+      "me": "Me",
+      "unread": 1,
+      "new": 1,
+      "pending": 1,
+      "scanned_at": 1800,
+      "not_scanned": false
+    }
+  ]
+}
+```
+
+### `client_letters(group)`
+
+列表使用与聊天相同的投递状态字段，包含同步中回执、待发草稿、失败任务和扫描追上前的已发布补充项。
+
+`members` 只含在群成员。`member_info` 给出完整名单的 `{id, departed}`。有效信件的 `departed` 表示发信人已退出，`to` 保留历史收件人；`readers`、`read_by`、`readers_total`、`unread` 只计算在群收件人。
+
+不占用 UI 写锁。最多返回最近 2000 条，`truncated` 是省略的数量。`read_by_me` 为 null 时本机未列为收件人。`members` 是当前群的活跃用户名。
+
+```json
+{
+  "args": [
+    "example-org/team-chat"
+  ],
+  "result": {
+    "group": "example-org/team-chat",
+    "label": "讨论组",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "letters": [
+      {
+        "key": "example-org/team-chat/inbox/YYYYMMDD-0900-接口.md",
+        "group": "example-org/team-chat",
+        "label": "讨论组",
+        "filename": "YYYYMMDD-0900-接口.md",
+        "folder": "inbox",
+        "time": "YYYY-MM-DDT09:00:00",
+        "from": "Pal",
+        "to": [
+          "Me"
+        ],
+        "type": "提问",
+        "mention": false,
+        "reply_to": "",
+        "title": "接口",
+        "summary": "",
+        "read_by_me": false,
+        "read_by": [],
+        "readers_total": 1,
+        "unread": true,
+        "queue_key": "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]",
+        "handed_off": false,
+        "pending": true,
+        "risk_level": "low"
+      }
+    ],
+    "members": [
+      "Me",
+      "Pal"
+    ],
+    "truncated": 0
+  }
+}
+```
+
+### `client_body(group, folder, filename)`
+
+若扫描尚未收录刚确认的信，收件箱正文从本地投递记录读取，commit 在发布前为 null，成功后为候选提交。
+
+不占用 UI 写锁。`folder` 取 inbox 或 archive。返回原文的安全块（paragraph、heading、list、quote、code、rule）。超过 200 KiB 时返回 `truncated: true`。
+
+```json
+{
+  "args": [
+    "example-org/team-chat",
+    "inbox",
+    "YYYYMMDD-0900-接口.md"
+  ],
+  "result": {
+    "ok": true,
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "path": ".bridge/inbox/YYYYMMDD-0900-接口.md",
+    "body": [
+      {
+        "type": "paragraph",
+        "inlines": [
+          {
+            "text": "请确认字段。",
+            "bold": false,
+            "code": false
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+### `client_open_group(group, target_filename=null)`
+
+写锁。旧名称，`target_filename` 等同 `open_chat` 的 focus。
+
+```json
+{
+  "args": [
+    "example-org/team-chat",
+    "YYYYMMDD-0900-接口.md"
+  ],
+  "result": {
+    "ok": true,
+    "group": "example-org/team-chat",
+    "label": "讨论组",
+    "filename": "YYYYMMDD-0900-接口.md"
+  }
+}
+```
+
+### `client_chat_focus(group, focus=null)`
+
+写锁。群组、文件名和 `warning:<完整 SHA>` 的校验与 `open_chat` 相同。传 null 清除群内定位。待审信件成为当前审核项。成功时仅刷新一次可见侧边栏，窗口保持原有位置和开关状态。参数错误时保留原目标。
+
+```json
+{
+  "args": ["example-org/team-chat", "YYYYMMDD-0900-接口.md"],
+  "result": {"ok": true, "group": "example-org/team-chat", "label": "讨论组", "filename": "YYYYMMDD-0900-接口.md"}
+}
+```
+
+### `client_chat_target(with_version=false)`
+
+传入 `true` 时额外返回当前刷新 `version`。首次加载也可用它让 `drawer_data`、`chat_data` 与 `get_state` 共用同一份快照。
+
+`chat_open` 为布尔值，表示群聊卡片的开关状态。关闭后仍保留最近目标，侧边栏在 `chat_open` 为 false 时清除高亮。
+
+不占用 UI 写锁。信件目标返回群和文件名，告警目标返回群、`filename: null` 及 `warning` 完整提交号。首次访问时返回第一个配置群及 null 文件名，没有配置群时两项均为 null。渲染定位以当前 `chat_data(group).focus` 为准。
+
+```json
+{
+  "args": [],
+  "result": {
+    "group": "example-org/team-chat",
+    "label": "讨论组",
+    "chat_open": true,
+    "filename": "YYYYMMDD-0900-接口.md"
+  }
+}
+```
+
+### `get_state(version=null)`
+
+刷新事件含 groups、kinds 和递增的 version。范围为 null 时全量刷新，版本跳跃也按全量处理。同一轮把 version 传给 drawer_data、chat_data 和 get_state，共用队列、设置和健康数据快照。
+
+`letters[].departed` 与详情中的 `letter.departed` 表示发件人已退出，`can_reply_all` 只考虑其他在群收件人。
+
+不占用 UI 写锁。当前审核详情。没有选中信件时 `letter` / `current` 为 null。`handoff` 可含 `opened`、`path`、`backend_label`。首次扫描告警没有文件列表。不同语言或失效分析不会显示风险结论。
+
+```json
+{
+  "args": [],
+  "result": {
+    "mode": "drawer",
+    "language": "zh",
+    "backend": {
+      "id": "claude",
+      "label": "Claude"
+    },
+    "handoff_target": {
+      "id": "claude-cli",
+      "label": "Claude Code CLI"
+    },
+    "me": "Me",
+    "letters": [
+      {
+        "key": "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]",
+        "group": "example-org/team-chat",
+        "label": "讨论组",
+        "sender": "Pal",
+        "title": "接口",
+        "type": "提问",
+        "time": "09:00",
+        "format_error": null,
+        "translated_title": null
+      }
+    ],
+    "current": "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]",
+    "letter": {
+      "key": "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]",
+      "group": "example-org/team-chat",
+      "label": "讨论组",
+      "sender": "Pal",
+      "title": "接口",
+      "type": "提问",
+      "format_error": null,
+      "translated_title": null,
+      "repo": "example-org/team-chat",
+      "filename": "YYYYMMDD-0900-接口.md",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "can_reply_all": false,
+      "body": [
+        {
+          "type": "paragraph",
+          "inlines": [
+            {
+              "text": "请确认字段。",
+              "bold": false,
+              "code": false
+            }
+          ]
+        }
+      ],
+      "translation_status": "same",
+      "translation_error": null,
+      "translated_body": null,
+      "analysis": {
+        "did": "完成草稿。",
+        "situation": "需要核对字段。",
+        "said": "请确认字段。",
+        "risk_level": "low",
+        "suspicious_instructions": []
+      },
+      "analysis_backend_label": "Claude",
+      "analysis_error": null,
+      "handoff": null
+    },
+    "warnings": [
+      {
+        "group": "example-org/team-chat",
+        "label": "讨论组",
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base": "cccccccccccccccccccccccccccccccccccccccc",
+        "first_run": false,
+        "files": [
+          {
+            "path": ".bridge/notes.txt",
+            "authors": [
+              "Pal"
+            ],
+            "commits": [
+              {
+                "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "author": "Pal"
+              }
+            ],
+            "summary": "",
+            "explain_status": "pending"
+          }
+        ]
+      }
+    ],
+    "busy": false
+  }
+}
+```
+
+### `select(key)`
+
+写锁。选择仍待审的队列项，随后读取 `get_state().letter`。
+
+```json
+{
+  "args": [
+    "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]"
+  ],
+  "result": {
+    "ok": true
+  }
+}
+```
+
+### `client_open_review(queue_key)`
+
+写锁。选择仍待审的队列项，随后读取 `get_state().letter`。
+
+```json
+{
+  "args": [
+    "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]"
+  ],
+  "result": {
+    "ok": true
+  }
+}
+```
+
+### `send(key, body, reply_all, mention)`
+
+写锁。从该封信的审核视图发回复。收件人和 @ 仅限在群成员。`body` 为非空正文，最多 20000 字符。`reply_all`、`mention` 均为布尔值。恢复以前的提交时会额外返回 `restored`，见下方错误示例。
+
+```json
+{
+  "args": [
+    "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]",
+    "字段已确认。",
+    false,
+    true
+  ],
+  "result": {
+    "ok": true,
+    "message": "已发送给 Pal"
+  }
+}
+```
+
+### `mark_read(key)`
+
+校验待审项、群写权限和已检查版本的原信 blob 后持久入队。成功时待审列表移除此项，聊天显示已读、同步中。后台推送成功后才写入 handled 并记审计。
+
+```json
+{"args":["队列键"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"]}}
+```
+
+### `mark_read_many(keys)`
+
+接受 1–50 个互异的非空队列键。按输入顺序返回本地校验失败明细，通过的条目在同一事务入队。至少一封入队时返回 `queued: true`，`done` 是本地接受数。全部失败时返回 `ok: false` 和 `error`。后台逐封核对，每个群用一个候选提交和一次正常推送。
+
+```json
+{"args":[["队列键","过期键"]],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"done":1,"failed":[{"key":"过期键","error":"此信已移出队列或内容已更新"}],"message":"已标记 1 封为已读，1 封失败。"}}
+```
+
+### `client_mark_seen(group, filename, blob=null)`
+
+展开时传入列表里的群、文件名和 blob 即可记录本机已看。独立 state 事务核对版本，可与投递并发。版本不匹配返回 `{"ok":false,"stale":true}`，其他错误带 `error`。旧客户端省略 blob 时使用已检查版本。失败后恢复 New 并允许再次点击。
+
+```json
+{"args":["example-org/team-chat","YYYYMMDD-0900-接口.md","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"result":{"ok":true}}
+```
+
+### `client_mark_shown(group, filename, commit)`
+
+待审信每次点“查看全文”都重新调用 `client_body`。画出完整正文后，传回这次返回的 `commit` 和原群键、文件名。只展开卡片、从缓存重绘、正文被截断或返回时已切群、已收起，都不记。`client_mark_seen` 只影响本机已看提示。
+
+后端核对本群最近已检查的提交、收件箱 blob 和待审项。信件须格式正确，并已有当前用户、当前语言、当前版本的成功分析。分析未完成或失败时，须等分析成功后重新点“查看全文”。校验失败返回 `{"ok": false, "error": "..."}`，前端不提示。
+
+首次通过时按（群键、文件名、指纹）写入本机 `shown`，只用状态文件锁，不占 UI 写锁，也不刷新窗口。此记录和同一版本的已回复、已标已读或已转到记录共同决定能否作分析背景，详见[分析与交接](../SPEC.md#4-分析与交接)。
+
+```json
+{
+  "args": ["example-org/team-chat", "YYYYMMDD-0900-接口.md", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+  "result": {"ok": true}
+}
+```
+
+### `client_mark_read(group, filename, blob=null)`
+
+将已检查收件箱中本人的未勾选回执入队。传入列表中的 blob 时，同时核对点击版本。匹配待审项时保留其队列键，已忽略或未入审核队列的信也可使用。网络故障保留同步中状态，拒绝时恢复原显示并产生通知。
+
+```json
+{"args":["example-org/team-chat","YYYYMMDD-0900-接口.md"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"]}}
+```
+
+### `handoff(key)`
+
+写锁。只从待审信的审核视图调用。目标不可自动打开时读取返回的提示。格式错误时拒绝转交。启用分析时，分析排队中、失败或报告过期也会拒绝转交。仅 `none` 模式允许无报告转交，交接单开头提醒用户自行核对。
+
+交接单内的 `main.py verify-handoff --id <编号>` 只接受 Dot Bridge 本机生成的 24 位小写十六进制编号。退出码 0 表示匹配，1 表示仅本人回执变化，2 表示不符，3 表示无法验证。后两种情况须回到 Dot Bridge 重新审核。整仓群可在用户确认后运行 `main.py ff-reviewed --id <编号>`，或用 `--yes` 明确确认。只快进到该交接记录指定的提交。
+
+```json
+{
+  "args": [
+    "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]"
+  ],
+  "result": {
+    "ok": true,
+    "message": "已生成交接单"
+  }
+}
+```
+
+### `handoff_many(keys)`
+
+参数校验、写锁、刷新和返回字段同 `mark_read_many(keys)`。每封信须通过单封交接的分析和 Git 指纹检查。每个仓库生成一份合并交接单，按传入顺序保留该仓库每封信的完整交接单，仅调用一次打开操作。AI 会话打开成功后，逐封记录交接去处和状态。需要手动打开时，该组每封信保留待审状态，`failed` 中的 `error` 提示手动打开交接单。
+
+```json
+{
+  "args": [["[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]"]],
+  "result": {
+    "ok": true, "done": 1, "failed": [],
+    "message": "已交接 1 封，0 封失败。"
+  }
+}
+```
+
+### `ignore(key)`
+
+写锁。在本机跳过当前队列项。
+
+```json
+{
+  "args": [
+    "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]"
+  ],
+  "result": {
+    "ok": true
+  }
+}
+```
+
+### `open_letter(key)`
+
+写锁。仅格式错误的待审信可用，由后端在外部浏览器打开配置仓库中的对应信件。
+
+```json
+{
+  "args": [
+    "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]"
+  ],
+  "result": {
+    "ok": true
+  }
+}
+```
+
+### `get_change(group, sha, path)`
+
+不占用 UI 写锁。`sha` 必须是当前告警完整提交，`path` 必须逐字匹配告警文件。可用 diff 是含 `kind` 和 `text` 的行数组。失败时另含 `diff_note`。
+
+```json
+{
+  "args": [
+    "example-org/team-chat",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ".bridge/notes.txt"
+  ],
+  "result": {
+    "explain_status": "pending",
+    "detail": "",
+    "diff": null,
+    "diff_note": null
+  }
+}
+```
+
+### `ack(group, sha, paths)`
+
+`paths` 是所显示的文件路径列表，首次确认整个桥或仓库时由后端单独识别。列表与当前告警不符时拒绝确认。
+
+写锁。确认指定群、指定完整提交的当前告警。成功后，该告警从 `drawer_data().pending` 和 `chat_data(group).warnings` 消失。后端向已加载的可见窗口广播该群的 pending 和 history 刷新事件。其他群的告警继续待审，过期提交返回错误。
+
+```json
+{
+  "args": [
+    "example-org/team-chat",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    [".bridge/notes.txt"]
+  ],
+  "result": {
+    "ok": true
+  }
+}
+```
+
+### `close(auto=false)`
+
+写锁。兼容调用。手动关闭收起抽屉。旧页面传 `auto=true` 时直接返回 `{"ok":true}`。
+
+```json
+{
+  "args": [],
+  "result": {
+    "ok": true,
+    "drawer_open": false
+  }
+}
+```
+
+## 个性化与安全墙
+
+### `client_status()`
+
+不占用 UI 写锁。`level` 取 ok、amber、checking、red。`line` 和 `extra` 来自统一判定。
+
+```json
+{
+  "args": [],
+  "result": {
+    "level": "amber",
+    "line": "有 1 封待审信",
+    "extra": []
+  }
+}
+```
+
+### `get_settings(group=null)`
+
+已扫描群只返回在群成员的备注。
+
+显式传入群组键时，`remarks` 仅包含该群的成员备注。省略参数时返回当前聊天目标群的备注。
+
+`reminder_mode` 始终返回全局模式。显式传入群键时，额外返回 `group_reminder_mode`，值为该群的覆盖模式或 `"follow"`。
+
+`handoff_options` 只列本机可用的 AI。已保存的去处为 `file` 或已失效时，`handoff` 取第一个可用选项，`handoff_saved` 为 false。没有可用 AI 时，选项数组为空，内部以 `file` 打开交接单目录。
+
+不占用 UI 写锁。选择框的 ID 和文字使用各 options 数组。无效或未保存的选项使用本机默认值。
+
+```json
+{
+  "args": ["example-org/team-chat"],
+  "result": {
+    "backend": "claude",
+    "options": [
+      {
+        "id": "claude",
+        "label": "Claude",
+        "available": true,
+        "detail": "claude"
+      }
+    ],
+    "language": "zh",
+    "tray_enabled": true,
+    "hotkey": "Alt+Z",
+    "remarks": {
+      "Pal": "风筝"
+    },
+    "reminder_mode": "normal",
+    "group_reminder_mode": "follow",
+    "handoff": "claude-cli",
+    "handoff_saved": true,
+    "handoff_options": [
+      {
+        "id": "claude-cli",
+        "label": "Claude Code CLI"
+      }
+    ],
+    "languages": [
+      {
+        "id": "zh",
+        "label": "中文"
+      },
+      {
+        "id": "en",
+        "label": "English"
+      },
+      {
+        "id": "ja",
+        "label": "日本語"
+      }
+    ]
+  }
+}
+```
+
+### `client_theme()`
+
+不占用 UI 写锁。返回 system、light 或 dark。
+
+```json
+{
+  "args": [],
+  "result": "system"
+}
+```
+
+### `set_theme(id)`
+
+写锁。`id` 取 system、light 或 dark。
+
+```json
+{
+  "args": [
+    "dark"
+  ],
+  "result": {
+    "ok": true
+  }
+}
+```
+
+### `set_reminder_mode(mode, group=null)`
+
+写锁。省略群或传 null 时设置全局模式，取 focus（集中）、normal（日常）或 dnd（免打扰），返回如 `{"ok":true,"reminder_mode":"normal"}`。指定群时，同样的三档值写入本机 settings.json 的 `group_reminder_modes`，按群键保存。传 `"follow"` 删除该群覆盖，返回当时生效的全局模式及 `follow: true`。扫描逐条按信件或告警所属群判断是否自动打开窗口，免打扰群照常扫描并保留待审项。
+
+```json
+{
+  "args": [
+    "focus", "example-org/team-chat"
+  ],
+  "result": {
+    "ok": true,
+    "reminder_mode": "focus",
+    "group": "example-org/team-chat",
+    "follow": false
+  }
+}
+```
+
+### `set_hotkey(hotkey)`
+
+写锁。`hotkey` 取修饰键加一个字母或数字，空串关闭。返回值表示设置已保存。Windows 托盘在启动时注册全局快捷键（默认 Alt+Z），收到设置通知后重新注册。注册失败时在本机现有日志记录“快捷键注册失败”、组合键和 Win32 错误码，随后重试。1409 表示该组合键已被占用。
+
+```json
+{
+  "args": [
+    "ctrl+k"
+  ],
+  "result": {
+    "ok": true,
+    "hotkey": "Ctrl+K"
+  }
+}
+```
+
+### `set_remarks(remarks, group=null)`
+
+有扫描快照时只保存并返回在群成员的备注。
+
+写锁。替换指定群的本机备注表。已有检查快照时，仅保存并返回在群成员的备注。多群配置必须传群组键，单群配置可省略。每群最多 200 项，用户名 1–64 字符。去除首尾空格后截到 32 字符，空备注删除。
+
+```json
+{
+  "args": [
+    {
+      "Pal": " 风筝 "
+    },
+    "example-org/team-chat"
+  ],
+  "result": {
+    "ok": true,
+    "remarks": {
+      "Pal": "风筝"
+    }
+  }
+}
+```
+
+### `set_tray_enabled(enabled)`
+
+写锁。`enabled` 为布尔值，配置本机登录启动。
+
+```json
+{
+  "args": [
+    true
+  ],
+  "result": {
+    "ok": true
+  }
+}
+```
+
+## API 分析后端
+
+引导和设置页应提示用户，API 按用量计费，信件、相关上下文和待分析的改动会发给所选服务商。密钥用密码框输入，测试或保存时只作为参数传递，不能放入日志、页面存储、地址或模型名。测试和保存互相独立，切换默认后端另调 `set_backend`。
+
+### `client_api_providers()`
+
+返回当前分析后端和三家 API 的状态。引导和设置页用 `options` 显示可选的 CLI、API 和 `none`，当前后端即使不可用也列出。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处。
+
+```json
+{
+  "args": [],
+  "result": {
+    "backend": "claude",
+    "options": [
+      {"id":"claude","label":"Claude","available":true,"detail":"claude"},
+      {"id":"api-openai","label":"OpenAI 兼容 API","available":true,"detail":"gpt-5.4-mini"},
+      {"id":"none","label":"不使用 AI 分析","available":true,"detail":"跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。请确认是否跳过。"}
+    ],
+    "providers": [
+      {"id":"api-anthropic","label":"Anthropic API","configured":false,"masked_tail":null,"model":"claude-haiku-5-5","base_url":"https://api.anthropic.com/v1","error":"请先保存 API 密钥"},
+      {"id":"api-openai","label":"OpenAI 兼容 API","configured":true,"masked_tail":"尾号 1234","model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"},
+      {"id":"api-gemini","label":"Gemini API","configured":false,"masked_tail":null,"model":"gemini-3.6-flash","base_url":"https://generativelanguage.googleapis.com/v1beta","error":"请先保存 API 密钥"}
+    ]
+  }
+}
+```
+
+### `client_api_save(provider, key, model=null, base_url=null)`
+
+写锁。新增或替换密钥，返回末四位。省略模型、地址时沿用该服务商的配置，首次使用时采用默认值。只有 OpenAI 兼容接口允许自定义 HTTPS 地址，填写到版本前缀即可，程序追加 `/chat/completions`。地址不能带用户信息、查询串或片段。更换地址必须重新输入密钥。
+
+`config.json` 的 `api_backends` 以服务商 ID 为键，每项只写 `model` 和 `base_url`。系统凭据按安装目录和服务商区分，绑定保存时的地址。Windows 使用当前用户的凭据管理器。macOS 通过管道把一条 `add-generic-password -U` 命令送给 `/usr/bin/security -i`，密钥经 Base64 编码以避免命令解析歧义，不出现在进程参数中。编码不提供加密，能读取进程内存、管道或已解锁钥匙串的本机程序仍可能取得密钥。其他系统无法保存。示例中的密钥仅为占位符。
+
+```json
+{"args":["api-openai","<输入的密钥>","gpt-5.4-mini","https://api.openai.com/v1"],"result":{"ok":true,"masked_tail":"尾号 1234"}}
+```
+
+### `client_api_delete(provider)`
+
+写锁。删除系统凭据，保留模型、地址和默认选择。若删除当前后端的密钥，后续分析会提示重新配置，用户也可切换到其他可用后端。
+
+```json
+{"args":["api-openai"],"result":{"ok":true}}
+```
+
+### `client_api_test(provider, key=null, model=null, base_url=null)`
+
+发送简短的连接测试，可能计费，不发信件或改动，不写配置。可传入尚未保存的密钥。省略密钥时只允许向已保存的地址测试。失败返回 `{"ok":false,"error":"API 网络连接失败，请检查网络、代理和证书"}` 等提示。
+
+```json
+{"args":["api-openai"],"result":{"ok":true}}
+```
+
+### `set_backend(id)`
+
+写锁。传 `client_api_providers().options` 中可用的后端 ID。只影响后续分析。
+
+```json
+{
+  "args": [
+    "api-openai"
+  ],
+  "result": {
+    "ok": true,
+    "message": "已切换到 OpenAI 兼容 API，之后的分析都用它"
+  }
+}
+```
+
+### `set_handoff(id)`
+
+写锁。传 `handoff_options` 中可用的 AI ID。传 `file` 返回参数错误。
+
+```json
+{
+  "args": [
+    "claude-cli"
+  ],
+  "result": {
+    "ok": true,
+    "message": "之后“转到”会打开 Claude Code CLI"
+  }
+}
+```
+
+### `set_language(id)`
+
+写锁。`id` 取 zh、en、ja。返回提示使用新语言。
+
+```json
+{
+  "args": [
+    "en"
+  ],
+  "result": {
+    "ok": true,
+    "message": "Switched to English. New analyses and translations will be generated on the next scan (within about a minute)."
+  }
+}
+```
+
+### `client_scan_now()`
+
+不占用 UI 写锁。启动后台扫描，扫描进程自身获取 `scan.lock`。结果完成后刷新。
+
+```json
+{
+  "args": [],
+  "result": {
+    "ok": true
+  }
+}
+```
+
+## 新信、追加回复和两步确认
+
+### `client_compose_preview(group, recipients, letter_type, subject, body, mention, reply_to=null)`
+
+自动命名同时避开本群投递队列和刚发布的本地文件名，重新编辑失败草稿时也会生成可用文件名。
+
+收件人数组可传 `["全体"]` 或 `["所有人"]`，按当前在群名单展开并排除本人。显式选择或在正文 @ 已退出成员会返回“<名字> 已退出群聊”。
+
+首次发送非闲聊信且本人档案缺失时，`status_new_text` 返回将随信新建的档案全文，用于确认页展示。已有档案或发送闲聊时该字段为 null。新建和更新均沿用 `status_sha256` 核对档案的完整内容。
+
+不占用 UI 写锁。`recipients` 是非空且无重复的群内其他活跃成员数组。`letter_type` 取提问、请求、交接、闲聊。追加回复时将 `letter_type` 设为「回复」并传入 `reply_to`。`subject` 可为空，`body` 最多 20000 字符，`mention` 为布尔值。向人展示完整 text、收件人、提醒、warnings 以及可选的状态文件更新。每条提示含 `kind` 及 `matches` 字符串数组。
+
+```json
+{
+  "args": [
+    "example-org/team-chat",
+    [
+      "Pal"
+    ],
+    "提问",
+    "时间",
+    "周五可以吗？",
+    false
+  ],
+  "result": {
+    "ok": true,
+    "filename": "YYYYMMDD-0915-时间.md",
+    "text": "---\nfrom: Me\nto: Pal\nmention: 否\ntype: 提问\n---\n周五可以吗？\n\n## 已读确认\n- [ ] Pal\n",
+    "sha256": "71c79704c3abc9224362f60948d113f98e94185b088493b71bfd7f15cdba45ac",
+    "to": [
+      "Pal"
+    ],
+    "type": "提问",
+    "mention": false,
+    "reply_to": null,
+    "warnings": [],
+    "status_path": null,
+    "status_line": null,
+    "status_new_text": null,
+    "status_sha256": null
+  }
+}
+```
+
+### `client_compose_send(group, recipients, letter_type, subject, body, mention, expected_filename, expected_sha256, reply_to=null, expected_status_sha256=null, replace_id=null)`
+
+确认预览时回传全部输入及两个哈希，闲聊的档案哈希为 null。重新编辑后可传原失败任务编号 replace_id，新任务入队与旧任务移除在同一事务完成。本地校验后持久入队，客户端可立即清空对应草稿。后台核对最新基线、收件人、引用、信件和档案字节，成功后显示已发出。拒绝时保留原稿，并在通知信箱说明原因。成功后的 @ 任务独立重试。
+
+```json
+{"args":["example-org/team-chat",["Pal"],"闲聊","周末","周末愉快",false,"YYYYMMDD-0900-周末.md","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",null,null],"result":{"ok":true,"queued":true,"filename":"YYYYMMDD-0900-周末.md","groups":["example-org/team-chat"]}}
+```
+
+### `client_retry_outbox(id)`
+
+重新核对失败回执的原信和权限后恢复 pending。原信 blob 已改变时，需要丢弃旧任务、核对新版本后再标已读。发信失败需重新编辑并确认预览。
+
+```json
+{"args":["回执任务编号"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"]}}
+```
+
+### `client_discard_outbox(id)`
+
+移除指定失败任务及其本地显示。待核实的推送由后台恢复，只允许丢弃 failed 任务。
+
+```json
+{"args":["失败任务编号"],"result":{"ok":true,"groups":["example-org/team-chat"]}}
+```
+
+### `client_outbox_draft(id)`
+
+按失败发信任务的编号读取原确认输入，包括原正文、收件人选择、展开后的收件人 to、主题、类型、引用、提醒开关、预览文件名与哈希。取草稿后可编辑并重新预览。
+
+```json
+{"args":["发信任务编号"],"result":{"ok":true,"group":"example-org/team-chat","body":"周末愉快","recipients":["Pal"],"to":["Pal"],"letter_type":"闲聊","subject":"周末","reply_to":null,"mention":false,"expected_filename":"YYYYMMDD-0900-周末.md","expected_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","expected_status_sha256":null}}
+```
+
+## 错误返回示例
+
+```json
+{"ok": false, "error": "参数无效"}
+```
+
+一次回复需要恢复先前确认的输入时，前端回填以下字段，让用户再次确认。
+
+```json
+{
+  "ok": false,
+  "error": "已恢复到编辑框，请再次确认。",
+  "restored": {
+    "body": "字段已确认。",
+    "reply_all": false,
+    "mention": true
+  }
+}
+```

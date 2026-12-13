@@ -1,0 +1,1026 @@
+"""配置 Dot Bridge，在 Windows 上从已审阅的 Git 提交或解压目录安装。"""
+
+import argparse
+import errno
+import io
+import json
+import os
+import plistlib
+from pathlib import Path
+import re
+import shlex
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+
+BACKENDS = ("claude", "codex", "agy")
+MAC_AGY_FALLBACK = Path("/Applications/Gemini.app/Contents/Helpers/agy")
+MARKER = ".safety-wall-install"
+# 设计文档运行用不到，不装（README 留着：里面有卸载办法）。
+NOT_INSTALLED = ("docs", "SPEC.md")
+MARKER_HEAD = "GroupchatSafetyWall install"
+WINDOWS_FILES = (
+    "main.py", "swall", "bridge-template", "config.example.json", "README.md",
+    "install_windows.ps1", "uninstall_windows.ps1", "install_mac.sh", "uninstall_mac.sh",
+    "requirements-ui.txt", "requirements-ui-build.txt", "install_venv.py", "install_snapshot.py",
+    "LICENSE", "NOTICE",
+)
+
+
+# 首次安装时，目录里只允许有这些（安装器自己会留下或复用的；同 Mac 安装脚本的规矩）。
+FIRST_INSTALL_ALLOWED = {"config.json", "data", "empty-hooks", "venv", ".install.lock"}
+STAGING_PREFIX = ".install-staging-"
+INSTALL_SIGNATURE = ("installed_commit.txt", "main.py")
+
+
+def existing_install(destination):
+    return all((destination / name).is_file() for name in INSTALL_SIGNATURE)
+
+
+def _plain_entry(path, kind):
+    info = path.lstat()
+    return kind(info.st_mode) and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+
+def check_destination(destination, release_names=()):
+    """只有标记与本目录相符的安装可以跳过检查；旧安装只额外接受发行文件。"""
+    if not os.path.lexists(destination):
+        return
+    if not destination.is_dir():
+        raise ValueError(f"安装目录 {destination} 已存在，但不是目录")
+    allowed = FIRST_INSTALL_ALLOWED
+    legacy = existing_install(destination)
+    if legacy:
+        marker = destination / MARKER
+        try:
+            if _plain_entry(marker, stat.S_ISREG) and marker.read_text("utf-8") == marker_text(destination):
+                return
+        except (FileNotFoundError, UnicodeDecodeError):
+            pass
+        allowed = allowed.union(INSTALL_SIGNATURE, {MARKER}, (name.lower() for name in release_names))
+
+    def owned_entry(entry):
+        if entry.name.lower() == "runtime":
+            # The bootstrap has already published PBS. Never claim an arbitrary runtime/
+            # (including other packages alongside ours) on a first or unmarked install.
+            python = Path(sys.executable)
+            receipt = python.parent / ".pbs-sha256"
+            return (python.parent.parent == entry and python.name.lower() == "python.exe"
+                    and _plain_entry(entry, stat.S_ISDIR) and list(entry.iterdir()) == [python.parent]
+                    and _plain_entry(python.parent, stat.S_ISDIR)
+                    and receipt.is_file() and _plain_entry(receipt, stat.S_ISREG))
+        if entry.name.lower().startswith(STAGING_PREFIX):
+            return _plain_entry(entry, stat.S_ISDIR)
+        return entry.name.lower() in allowed
+
+    foreign = sorted(entry.name for entry in destination.iterdir() if not owned_entry(entry))
+    if foreign:
+        shown = "、".join(foreign[:5]) + (f" 等 {len(foreign)} 项" if len(foreign) > 5 else "")
+        if legacy:
+            raise ValueError(f"旧安装 {destination} 缺少与本目录匹配的安装标记，并含有发行文件以外的项目（{shown}）。"
+                             "请核对这些项目，将自己的文件移出安装目录，或删除确认不需要的文件后再更新。")
+        raise ValueError(
+            f"安装目录 {destination} 里已经有别的文件（{shown}），又不是安全墙的安装目录。"
+            "卸载时带 -RemoveFiles 会删除整个安装目录，所以不装进这里，什么都没有改动。"
+            "请换一个不存在或空的目录；如果这些是安全墙上次没装完留下的，核对后删掉再装。")
+
+
+def marker_text(destination):
+    """Windows 安装标记：第一行固定，第二行是安装目录本身；目录被整个复制或挪走后就对不上。"""
+    return "".join(line + "\n" for line in (MARKER_HEAD, str(destination)))
+
+
+def configured_path(root, value):
+    return (root / Path(os.path.expandvars(value)).expanduser()).resolve()
+
+
+def find_program(command, root, search_path, repos, *, keep_link=False):
+    command = os.path.expandvars(os.path.expanduser(command))
+    if os.path.dirname(command):
+        candidates = [root / command]
+    else:
+        # Windows 也仅从明确的 PATH 目录查找，避免在共享仓库中执行同名文件。
+        paths = os.get_exec_path() if search_path is None else search_path.split(os.pathsep)
+        candidates = [Path(p) / command for p in paths if Path(p).is_absolute()]
+    for candidate in candidates:
+        found = shutil.which(str(candidate))
+        if found:
+            program = Path(found).resolve()
+            if any(program.is_relative_to(repo) for repo in repos):
+                continue
+            if os.name != "nt" or program.suffix.lower() in (".exe", ".com"):
+                return os.path.abspath(found) if keep_link else str(program)
+
+
+def git_command(repo, root=None):
+    # -I omits the script directory. Import only from this release.
+    if __name__ == "__main__" and str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from swall.toolrun import Tools
+    tools = Tools(root=root, repos=(repo,)) if root else Tools(repos=(repo,))
+    options = ["-C", str(repo), "-c", "core.fsmonitor=false",
+               "-c", f"core.hooksPath={((root or tools.root) / 'empty-hooks').as_posix()}"]
+
+    def output(*args):
+        return tools.run("git", [*options, *args], check=True, timeout=120).stdout
+    return output
+
+
+def revision_sha(repo, root, revision):
+    return git_command(repo, root)("rev-parse", "--verify", "--end-of-options",
+                                   revision + "^{commit}").decode("ascii").strip()
+
+
+def install_command(backend):
+    windows = os.name == "nt"
+    if backend == "claude":
+        return ("irm https://claude.ai/install.ps1 | iex" if windows else
+                "curl -fsSL https://claude.ai/install.sh | bash")
+    if backend == "agy":
+        return ("irm https://antigravity.google/cli/install.ps1 | iex" if windows else
+                "curl -fsSL https://antigravity.google/cli/install.sh | bash")
+    if backend == "codex":
+        return "npm i -g @openai/codex"
+    raise ValueError("无效的 AI 后端")
+
+
+def warn_if_missing(config, backend, root, search_path, *, resolve_default=False):
+    windows = os.name == "nt"
+    command = config.get(backend + "_path")
+    if isinstance(command, str) and command:
+        command = os.path.expandvars(os.path.expanduser(command))
+        if os.path.dirname(command):
+            command = str(root / command)
+        found = shutil.which(command, path=search_path)
+        if found:
+            if resolve_default:
+                config[backend + "_path"] = os.path.abspath(found)
+            return
+    found = shutil.which(backend, path=search_path)
+    if found:
+        config[backend + "_path"] = os.path.abspath(found)
+        return
+    fallbacks = ()
+    if backend == "claude":
+        fallbacks = (Path.home() / ".local/bin" / ("claude.exe" if windows else "claude"),)
+    elif backend == "agy":
+        if windows:
+            fallbacks = (Path(os.environ["LOCALAPPDATA"]) / "agy/bin/agy.exe",) if os.environ.get("LOCALAPPDATA") else ()
+        elif sys.platform == "darwin":
+            fallbacks = (Path.home() / ".local/bin/agy", MAC_AGY_FALLBACK)
+        else:
+            fallbacks = (Path.home() / ".local/bin/agy",)
+    install = install_command(backend)
+    for path in fallbacks:
+        if path.is_file() and os.access(path, os.X_OK):
+            config[backend + "_path"] = str(path)
+            return
+    print(f"警告：找不到 {backend}，安全墙将继续安装。请运行 {install}，"
+          f"然后在终端运行 {backend} 并按提示登录。", file=sys.stderr)
+
+
+def prepare_config(root, template, backend, output, search_path=None):
+    if backend not in BACKENDS:
+        raise ValueError("ai_backend 必须是 claude、codex 或 agy")
+    config = root / "config.json"
+    example = json.loads(template.read_text(encoding="utf-8-sig"))
+    if not isinstance(example, dict):
+        raise ValueError(f"需要 JSON 对象：{template}")
+    if os.path.lexists(config):
+        if not _plain_entry(config, stat.S_ISREG):
+            raise ValueError(f"需要普通配置文件：{config}")
+        data = json.loads(config.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict):
+            raise ValueError(f"需要 JSON 对象：{config}")
+    else:
+        # Even an older release template may contain a sample group.
+        data = dict(example, repos=[])
+    repos = data.setdefault("repos", [])
+    if not isinstance(repos, list) or not all(isinstance(entry, dict) for entry in repos):
+        raise ValueError("repos 必须是仓库配置对象的数组")
+    key = backend + "_path"
+    old_cli = data.get(key)
+    if (sys.platform == "darwin" and backend == "claude" and
+            (not old_cli or old_cli == example.get(key))):
+        data[key] = "~/.local/bin/claude"
+    warn_if_missing(data, backend, root, search_path, resolve_default=old_cli == example.get(key))
+    folders = [configured_path(root, entry[field]) for entry in repos for field in ("path", "workdir")
+               if isinstance(entry.get(field), str) and entry[field]]
+    old_tools = {name + "_path": data.get(name + "_path") for name in ("git", "gh")}
+    for field, previous in old_tools.items():
+        name = field.removesuffix("_path")
+        if not previous or previous == name:
+            # Pin PATH discoveries for scheduled tasks, LaunchAgent and uninstall.
+            data.pop(field, None)
+            path = find_program(name, root, search_path, folders, keep_link=True)
+            if path and not (sys.platform == "darwin" and Path(path).resolve() == Path("/usr/bin/git")):
+                data[field] = path
+    data["ai_backend"] = backend
+    content = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    if output is None:
+        print("配置预览 config.json：\n" + content)
+        report_setup(root, data, preview=True)
+        return
+    atomic_write(output, content.encode("utf-8"), temp_dir=output.parent)
+    changed = []
+    if data.get(key) != old_cli:
+        changed.append(key)
+    changed.extend(k for k, v in old_tools.items() if data.get(k) != v)
+    print("自动补全的配置项：" + ("、".join(changed) or "无"))
+
+
+def atomic_write(output, content, *, temp_dir):
+    tmp = tempfile.NamedTemporaryFile(dir=temp_dir, delete=False)
+    temp = Path(tmp.name)
+    try:
+        with tmp:
+            tmp.write(content)
+        temp.replace(output)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def write_settings_file(path, content):
+    try:
+        atomic_write(path, content, temp_dir=None)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        # 原子替换不能跨卷。同目录重试，atomic_write 会在失败时清理临时文件。
+        atomic_write(path, content, temp_dir=path.parent)
+
+
+def quote_path(path):
+    if os.name == "nt":
+        return "'" + path.as_posix().replace("'", "'\\''") + "'"
+    return shlex.quote(str(path))
+
+
+def hook_command(root, folder):
+    python = venv_python(root)
+    return f"{quote_path(python)} -I {quote_path(root / 'main.py')} session-report --repo {quote_path(folder)}"
+
+
+def _hook_commands(root, folder, aliases=()):
+    return {hook_command(r, folder) for r in (root, root.resolve(), *aliases)}
+
+
+def _command_text(entry):
+    if isinstance(entry, dict) and entry.get("type", "command") == "command" and isinstance(entry.get("command"), str):
+        return entry["command"]
+    return ""
+
+
+def _report_hook(command, roots):
+    """Return the install root and whether the shell command continues after its report."""
+    if "session-report" not in command:
+        return None, False
+    lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&`")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        args = list(lexer)
+    except ValueError:
+        return None, False
+    match args:
+        case [script, "session-report", *tail]:
+            pass
+        case [python, "-I", script, "session-report", *tail] | [python, script, "session-report", *tail]:
+            executable = Path(python)
+            if not re.fullmatch(r"(?:py|pythonw?(?:\d+(?:\.\d+)*)?)(?:\.exe)?", os.path.normcase(executable.name)):
+                return None, False
+            if Path(script) == Path("main.py"):
+                script = next((r / "main.py" for r in roots if executable == venv_python(r)), script)
+        case _:
+            return None, False
+    path = Path(script)
+    if not path.is_absolute() or path != path.parent / "main.py":
+        return None, False
+    # Only check shell metacharacters against the filesystem when quoted literally.
+    if any(char in str(path) for char in "$*?[`") and quote_path(path) not in command:
+        return None, False
+    if tail[:1] == ["--repo"] and len(tail) >= 2:
+        tail = tail[2:]
+    return path.parent, bool(tail)
+
+
+def _missing_report(root):
+    try:
+        return not stat.S_ISREG((root / "main.py").stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def venv_python(root):
+    return root / ("venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python")
+
+
+def invalid_constant(value):
+    raise ValueError(f"JSON 含无效的数值：{value}")
+
+
+def merge_settings(root, folder, me, preview):
+    path = folder / ".claude/settings.local.json"
+    hook = {"type": "command", "command": hook_command(root, folder)}
+    snippet = {"env": {"BRIDGE_ME": me}, "hooks": {"SessionStart": [{"hooks": [hook]}]}}
+    original = None
+    try:
+        for item in (path.parent, path):
+            if os.path.lexists(item):
+                info = item.lstat()
+                if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise ValueError("设置路径含链接")
+        if path.exists():
+            if not path.is_file():
+                raise ValueError("需要普通设置文件")
+            original = path.read_bytes()
+        settings = ({} if original is None else
+                    json.loads(original.decode("utf-8-sig"), parse_constant=invalid_constant))
+        if not isinstance(settings, dict):
+            raise ValueError("需要 JSON 对象")
+        env = settings.setdefault("env", {})
+        hooks = settings.setdefault("hooks", {})
+        if not isinstance(env, dict) or not isinstance(hooks, dict):
+            raise ValueError("env 和 hooks 必须是对象")
+        sessions = hooks.setdefault("SessionStart", [])
+        if not isinstance(sessions, list):
+            raise ValueError("SessionStart 必须是数组")
+        merged = []
+        inserted = False
+        commands = _hook_commands(root, folder)
+        roots = (root, root.resolve())
+        for group in sessions:
+            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+                raise ValueError("SessionStart 条目缺少 hooks 数组")
+            keep = []
+            for entry in group["hooks"]:
+                command = _command_text(entry)
+                target, extended = _report_hook(command, roots)
+                if _same_command(command, commands) or (target in roots and not extended):
+                    if not inserted and not group.get("matcher"):
+                        keep.append(hook)
+                        inserted = True
+                    continue
+                if target in roots:
+                    print(f"保留本安装追加了命令的钩子，报告会运行两次：{target}")
+                elif target is not None:
+                    if _missing_report(target):
+                        if not extended:
+                            print(f"移除失效的 SessionStart 钩子：{target / 'main.py'}")
+                            continue
+                        print(f"保留追加了命令的失效钩子：{target / 'main.py'}。请手动核对追加的操作。")
+                    else:
+                        print(f"保留其他安装的 SessionStart 钩子：{target}。如需移除，请在 {path} "
+                              f"的 hooks.SessionStart 中删除调用 {target / 'main.py'} 的命令条目。")
+                keep.append(entry)
+            if keep or not group["hooks"]:
+                merged.append(dict(group, hooks=keep))
+        if not inserted:
+            merged.append({"hooks": [hook]})
+        hooks["SessionStart"] = merged
+        if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:
+            print(f"将更新 Claude 设置中的 BRIDGE_ME 为 {me}")
+        env["BRIDGE_ME"] = me
+        content = json.dumps(settings, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    except (ValueError, OSError) as error:
+        print(f"警告：{path} 无法自动合并（{error}）。请手动合并以下内容：")
+        print(json.dumps(snippet, ensure_ascii=False, indent=2))
+        return "Claude 设置需要手动合并"
+    if preview:
+        print(f"Claude 设置合并预览 {path}：\n{content}")
+        return "已预览 Claude 设置"
+    if original is None or settings != json.loads(original.decode("utf-8-sig")):
+        path.parent.mkdir(exist_ok=True)
+        if original is not None:
+            write_settings_file(path.with_suffix(".json.bak"), original)
+        write_settings_file(path, content.encode("utf-8"))
+    return "Claude 设置已合并"
+
+
+def _same_command(command, ours):
+    # Windows 的路径不分大小写；别的平台逐字比较。
+    if os.name == "nt":
+        return command.casefold() in {c.casefold() for c in ours}
+    return command in ours
+
+
+def strip_settings(settings, commands, drop_identity, *, notice_roots=(), exact_entry=False):
+    """去掉本安装合并的 SessionStart 钩子：命令与安装器生成的那条（commands 之一）完全相同才算；
+    用户在后面接了自己的操作的，原样保留。可选去掉 env.BRIDGE_ME。
+    只整理因此变空的容器；用户自己的其他设置原样保留。返回 (新设置, 是否改动)。"""
+    data = json.loads(json.dumps(settings))
+    changed = False
+    hooks = data.get("hooks")
+    if isinstance(hooks, dict) and isinstance(hooks.get("SessionStart"), list):
+        groups, removed = [], False
+        for group in hooks["SessionStart"]:
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+                keep = []
+                for entry in group["hooks"]:
+                    command = _command_text(entry)
+                    matches = _same_command(command, commands)
+                    if exact_entry:
+                        matches = command in commands and entry == {"type": "command", "command": command}
+                    if matches:
+                        continue
+                    if notice_roots and _report_hook(command, notice_roots)[0] in notice_roots:
+                        print(f"保留仍调用本安装的自定义钩子，请核对：{command}")
+                    keep.append(entry)
+                if len(keep) != len(group["hooks"]):
+                    removed = True
+                    if not keep:
+                        continue
+                    group = dict(group, hooks=keep)
+            groups.append(group)
+        if removed:
+            changed = True
+            if groups:
+                hooks["SessionStart"] = groups
+            else:
+                del hooks["SessionStart"]
+                if not hooks:
+                    del data["hooks"]
+    env = data.get("env")
+    if drop_identity and (changed or not exact_entry) and isinstance(env, dict) and "BRIDGE_ME" in env:
+        changed = True
+        del env["BRIDGE_ME"]
+        if not env:
+            del data["env"]
+    return data, changed
+
+
+def _identity(settings):
+    env = settings.get("env") if isinstance(settings, dict) else None
+    value = env.get("BRIDGE_ME") if isinstance(env, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def unmerge_settings(root, folder, drop_identity, preview, *, aliases=()):
+    """撤销 merge_settings：卸载时调用。返回一行说明。
+    aliases：安装目录的其他写法（例如解析链接前的路径），安装时可能用它生成了钩子命令。"""
+    path = folder / ".claude/settings.local.json"
+    backup = path.with_suffix(".json.bak")
+    commands = _hook_commands(root, folder, aliases)
+    for item in (path.parent, path, backup):
+        if os.path.lexists(item):
+            info = item.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                return f"警告：{item} 是链接，未自动清理，请手动检查"
+    notes = []
+    current = None
+    installed_me = None
+    if path.is_file():
+        try:
+            settings = json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=invalid_constant)
+            if not isinstance(settings, dict):
+                raise ValueError("需要 JSON 对象")
+        except (ValueError, OSError) as error:
+            return f"警告：{path} 无法解析（{error}），未自动清理；请手动删掉其中指向 {root} 的 SessionStart 钩子"
+        installed_me = _identity(settings)
+        current, changed = strip_settings(settings, commands, drop_identity,
+                                          notice_roots=(root, root.resolve(), *aliases))
+        if not changed:
+            notes.append(f"{path}：没有本安装合并的项")
+        elif not current:
+            notes.append(f"删除 {path}（去掉本安装合并的项后为空）")
+            if not preview:
+                path.unlink()
+        else:
+            notes.append(f"从 {path} 去掉本安装合并的项" + ("和 BRIDGE_ME" if drop_identity else "（保留 BRIDGE_ME）"))
+            if not preview:
+                content = json.dumps(current, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+                write_settings_file(path, content.encode("utf-8"))
+    if backup.is_file():
+        try:
+            saved = json.loads(backup.read_bytes().decode("utf-8-sig"), parse_constant=invalid_constant)
+            # 身份也要对得上：安装前若是别的 BRIDGE_ME，这份备份是唯一的记录，不能删。
+            redundant = (isinstance(saved, dict) and strip_settings(saved, commands, True)[0]
+                         == strip_settings(current or {}, commands, True)[0]
+                         and _identity(saved) in (None, installed_me))
+        except (ValueError, OSError):
+            redundant = False
+        if redundant:
+            notes.append(f"删除安装器留下的备份 {backup}（与现有设置相同，只差本安装的项）")
+            if not preview:
+                backup.unlink()
+        else:
+            notes.append(f"保留 {backup}：它和现有设置不同，可能含你自己的改动，请自行核对后删除")
+    return "；".join(notes) or f"{path}：不存在，跳过"
+
+
+def hook_folder(root, entry, *, uninstall=False):
+    # Older installs wrote hooks at path. Never create new ones there implicitly.
+    value = entry.get("workdir")
+    if uninstall and "workdir" not in entry and entry.get("scope") != "bridge":
+        value = entry.get("path")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    folder = configured_path(root, value)
+    if folder.is_relative_to((root / "data").resolve()) or root.resolve().is_relative_to(folder):
+        return None
+    return folder
+
+
+def unmerge_all(root, drop_identity, preview, aliases=()):
+    data = json.loads((root / "config.json").read_text("utf-8-sig"))
+    folders = set()
+    for entry in data.get("repos", []):
+        if isinstance(entry, dict):
+            folder = hook_folder(root, entry, uninstall=True)
+            if folder and folder not in folders:
+                print(unmerge_settings(root, folder, drop_identity, preview, aliases=aliases))
+                folders.add(folder)
+
+
+def report_setup(root, config, *, preview):
+    backend = config["ai_backend"]
+    if backend == "claude":
+        for entry in config["repos"]:
+            folder = hook_folder(root, entry)
+            me = entry.get("me")
+            if not folder or not isinstance(me, str) or not me.strip():
+                continue
+            if folder.is_dir():
+                print(merge_settings(root, folder, me, preview))
+            else:
+                print(f"工作目录不存在，跳过 Claude 设置：{folder}")
+    ok = True
+    if not preview:
+        try:
+            ok = subprocess.run([str(venv_python(root)), "-I", str(root / "main.py"),
+                                 "selftest", "--install"], cwd=root).returncode == 0
+        except OSError as error:
+            print(f"无法运行自检：{error}", file=sys.stderr)
+            ok = False
+    print("干跑汇总" if preview else "安装汇总")
+    print(f"{backend} 路径：{config.get(backend + '_path', '')}")
+    if not config["repos"]:
+        print("打开 Dot Bridge，选择“添加群组”加入群聊。")
+    elif backend != "claude":
+        print("每次开始新会话时，请对助手说“看看群聊”。")
+    if not ok:
+        raise ValueError("安装已完成，但自检未通过，请按上面的提示修正后重跑安装")
+
+
+def snapshot_archive(git, sha, *paths):
+    raw = git("archive", "--format=zip", sha, "--", *paths)
+    return zipfile.ZipFile(io.BytesIO(raw))
+
+
+def unchanged_docs(repo, destination, prefix):
+    """只撤掉与原安装提交逐字节相同的普通文件；链接和无法核实的文件留在原处。"""
+    if repo is None:
+        return
+    try:
+        sha = (destination / "installed_commit.txt").read_text("ascii").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha):
+            return
+        git = git_command(repo, destination)
+    except (OSError, UnicodeError):
+        return
+    for name in NOT_INSTALLED:
+        root = destination / name
+        if not os.path.lexists(root):
+            continue
+        try:
+            archive = snapshot_archive(git, sha + "^{commit}", prefix + name)
+        except (OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
+            continue
+        with archive:
+            pending = [root]
+            while pending:
+                path = pending.pop()
+                entry = prefix + path.relative_to(destination).as_posix()
+                try:
+                    info = path.lstat()
+                    if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        archive.getinfo(entry + "/")  # Skip user-added directories wholesale.
+                        pending.extend(path.iterdir())
+                    elif stat.S_ISREG(info.st_mode):
+                        old = archive.getinfo(entry)
+                        if (not stat.S_ISLNK(old.external_attr >> 16) and info.st_size == old.file_size
+                                and path.read_bytes() == archive.read(old)):
+                            yield path
+                except (OSError, KeyError, zipfile.BadZipFile):
+                    continue
+
+
+def publish(stage, destination, backup, repo, prefix):
+    """Restore the previous code if Windows refuses a replacement (e.g. a locked file).
+    Retired files stay in backup until the staged replacements succeed."""
+    replaced = []
+    retired_dirs = set()
+    try:
+        for target in unchanged_docs(repo, destination, prefix):
+            name = target.relative_to(destination)
+            previous = backup / name
+            previous.parent.mkdir(parents=True, exist_ok=True)
+            target.rename(previous)
+            replaced.append(target)
+            retired_dirs.update(parent for parent in name.parents if parent != Path("."))
+        for source in sorted(stage.iterdir()):
+            target = destination / source.name
+            if os.path.lexists(target):
+                target.rename(backup / target.name)
+            replaced.append(target)
+            source.rename(target)
+    except OSError:
+        for target in reversed(replaced):
+            if target.exists():
+                target.rename(stage / target.name)
+            previous = backup / target.relative_to(destination)
+            if previous.exists():
+                previous.rename(target)
+        raise
+    for directory in sorted(retired_dirs, key=lambda path: len(path.parts), reverse=True):
+        try:
+            (destination / directory).rmdir()
+        except OSError:
+            pass  # Includes directories that still contain user files.
+
+
+def archive_prefix(tree):
+    return "" if tree == "." else tree + "/"
+
+
+def release_entries(archive, tree, include=None):
+    """Select release files from the commit archive, including on older bytecode-tracking revisions."""
+    files = {}
+    dirs = set()
+    prefix = archive_prefix(tree)
+    excluded = {".gitignore", "config.json", "data", "venv", "tests", "installed_commit.txt", ".install.lock", MARKER,
+                *(name.lower() for name in NOT_INSTALLED)}
+    is_reserved = getattr(os.path, "isreserved", lambda name: Path(name).is_reserved())
+    for member in archive.infolist():
+        if not member.filename.startswith(prefix):
+            continue
+        path = Path(member.filename[len(prefix):])
+        if not path.parts or path.parts[0].lower() in excluded or (include is not None and path.parts[0] not in include):
+            continue
+        if any(part.lower() == "__pycache__" for part in path.parts) or path.suffix.lower() in (".pyc", ".pyo"):
+            continue
+        if (path.anchor or ".." in path.parts or any(
+            p.endswith((".", " ")) or ":" in p or is_reserved(p) for p in path.parts
+        ) or stat.S_ISLNK(member.external_attr >> 16)):
+            raise ValueError(f"不支持的归档路径：{member.filename}")
+        dirs.update(path.parents)
+        if member.is_dir():
+            dirs.add(path)
+        else:
+            files[path] = member
+    return files, dirs
+
+
+def extract_release(archive, files, dirs, stage):
+    for path in sorted(dirs):
+        (stage / path).mkdir(exist_ok=True)
+    for path, member in files.items():
+        target = stage / path
+        with archive.open(member) as source, target.open("wb") as output:
+            shutil.copyfileobj(source, output)
+        if os.name != "nt" and (member.external_attr >> 16) & stat.S_IXUSR:
+            target.chmod(target.stat().st_mode | stat.S_IXUSR)
+
+
+def program_archive(repo, sha, tree, include, root=None):
+    """Restrict git archive itself, including when the program is at the repository root."""
+    git = git_command(repo, root)
+    prefix = archive_prefix(tree)
+    obj = sha if not prefix else f"{sha}:{tree}"
+    names = git("ls-tree", "-z", "--name-only", obj).split(b"\0")
+    paths = [prefix + name for name in include if name.encode() in names]
+    if not paths:
+        raise ValueError("提交中没有程序文件")
+    return snapshot_archive(git, sha, *paths)
+
+
+def extracted_archive(source, include):
+    """Feed a standalone release through the same validation and staging as a Git snapshot."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        pending = [source / name for name in include if os.path.lexists(source / name)]
+        while pending:
+            path = pending.pop()
+            if path.name.lower() == "__pycache__" or path.suffix.lower() in (".pyc", ".pyo"):
+                continue
+            if _plain_entry(path, stat.S_ISDIR):
+                pending.extend(path.iterdir())
+            elif _plain_entry(path, stat.S_ISREG):
+                archive.write(path, path.relative_to(source))
+            else:
+                raise ValueError(f"不支持的发行文件或链接：{path}")
+    return zipfile.ZipFile(buffer)
+
+
+def stage_mac_release(repo, sha, source, stage, include, root=None):
+    tree = source.relative_to(repo).as_posix()
+    with program_archive(repo, sha, tree, include, root) as archive:
+        files, dirs = release_entries(archive, tree, set(include))
+        extract_release(archive, files, dirs, stage)
+
+
+def install(source, destination, revision, dry_run, backend="claude", *, desktop=False):
+    source = source.resolve()
+    repo = next((p for p in (source, *source.parents) if (p / ".git").exists()), None)
+    # Match the path spelling passed by PowerShell to --finish, including junctions.
+    requested_destination = destination.absolute()
+    destination = destination.resolve()
+    origin = repo or source
+    if destination.is_relative_to(origin) or origin.is_relative_to(destination):
+        raise ValueError(f"安装目录必须与工作树分开：{destination}")
+    if not existing_install(destination):
+        check_destination(destination)
+
+    if repo:
+        sha = revision_sha(repo, destination, revision)
+        tree = source.relative_to(repo).as_posix()
+        print(f"安装提交 {sha} 到 {destination}")
+        archive = program_archive(repo, sha, tree, WINDOWS_FILES, destination)
+    else:
+        if revision != "HEAD":
+            raise ValueError("解压目录不能指定 Git 提交")
+        sha, tree = "", "."
+        print(f"从解压目录 {source} 安装到 {destination}")
+        archive = extracted_archive(source, WINDOWS_FILES)
+    with archive:
+        prefix = archive_prefix(tree)
+        files, dirs = release_entries(archive, tree, WINDOWS_FILES)
+        pages = ("swall/web/v2/drawer.html", "swall/web/v2/chat.html")
+        if Path("swall/web/v2") not in dirs:
+            pages = ("swall/web/index.html",)  # Installing an explicitly selected pre-v2 release.
+        templates = ("PROTOCOL.md", "TEMPLATE.md", "contracts.md", "README.md", "VERSION", "status.md")
+        for name in ("main.py", "swall/__init__.py", *pages, "config.example.json",
+                     "install_snapshot.py", "uninstall_windows.ps1", *("bridge-template/" + t for t in templates),
+                     "requirements-ui.txt", "requirements-ui-build.txt", "install_venv.py", "install_windows.ps1"):
+            if Path(name) not in files:
+                raise ValueError(f"发行文件缺少 {name}")
+        tray_script = Path("swall/tray/startup_windows.ps1")
+        if desktop and tray_script not in files:
+            raise ValueError("发行文件没有 Dot Bridge 登录启动支持；请使用对应版本的安装脚本")
+
+        # Replace top-level code directories as units to retire stale modules and bytecode.
+        top_level = {p for p in dirs | files.keys() if len(p.parts) == 1} | {Path("installed_commit.txt")}
+        # 旧版装过、现已不装的文档也算发行文件；publish 只撤掉与原安装提交相同的。
+        check_destination(destination, (*(p.name for p in top_level), *NOT_INSTALLED))
+        for path in sorted(top_level):
+            target = destination / path
+            if os.path.lexists(target) and getattr(target.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                raise ValueError(f"安装目录含意外链接：{target}")
+            if path in dirs:
+                print(f"替换目录 {path}/")
+        for path in sorted(files):
+            print(f"复制 {path}")
+        for name in NOT_INSTALLED:
+            if repo and os.path.lexists(destination / name):
+                print(f"核对 {name}，只撤掉与原安装提交相同的文档")
+        print("保留 data/，按已审阅的依赖创建或复用 venv/")
+        if existing_install(destination):
+            print("替换程序文件前，停止本安装的审核窗口和 WebView2。")
+        print(f"记录 installed_commit.txt = {sha}" if sha else "清空 installed_commit.txt")
+        if os.name == "nt":
+            print(f"写安装标记 {MARKER}")
+        if dry_run:
+            prepare_config(requested_destination, zipfile.Path(archive, prefix + "config.example.json"),
+                           backend, None)
+            return
+
+        destination.mkdir(parents=True, exist_ok=True)
+        # Windows drops this exclusive lock on close, including after process termination.
+        def open_lock(path, flags):
+            return os.open(path, flags | os.O_TEMPORARY)
+
+        with (
+            open(destination / ".install.lock", "xb", opener=open_lock),
+            tempfile.TemporaryDirectory(dir=destination, prefix=STAGING_PREFIX) as temp,
+        ):
+            stage = Path(temp) / "new"
+            backup = Path(temp) / "old"
+            backup.mkdir()
+            extract_release(archive, files, dirs, stage)
+            (stage / "installed_commit.txt").write_text(sha + "\n" if sha else "", encoding="ascii")
+            if os.name == "nt":
+                # 卸载脚本只在这个标记写着自己的目录时才删整个目录（macOS 的安装脚本另有标记与记录）。
+                (stage / MARKER).write_text(marker_text(destination), encoding="utf-8")
+            prepare_config(destination, stage / "config.example.json", backend,
+                           stage / "config.json")
+            env_backup = Path(temp) / "environment"
+            provision = [sys.executable, "-I", "-B", str(stage / "install_venv.py"),
+                         str(destination), "--backup", str(env_backup)]
+            replacing_programs = existing_install(destination)
+            if replacing_programs:
+                shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+                powershell = [str(shell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"]
+                if desktop:
+                    subprocess.run([*powershell, str(stage / tray_script), "-Operation", "prepare",
+                                    "-Root", str(destination)], check=True)
+            # Pass intent to the pinned provisioner without changing its CLI.
+            close_for_venv = desktop or replacing_programs
+            subprocess.run(provision, env=dict(os.environ, SAFETY_WALL_CLOSE_REVIEW="1" if close_for_venv else "0"),
+                           check=True)
+            try:
+                if replacing_programs:
+                    # Also applies to older target commits and file-only updates. Use the
+                    # running installer's ownership matcher before publishing any new code.
+                    subprocess.run([*powershell, str(Path(__file__).resolve().parent / tray_script),
+                                    "-Operation", "close-review", "-Root", str(destination)], check=True)
+                publish(stage, destination, backup, repo, prefix)
+            except BaseException:
+                subprocess.run([*provision, "--restore"], check=True)
+                raise
+
+
+def configured_backend(root):
+    config = root / "config.json"
+    try:
+        if not _plain_entry(config, stat.S_ISREG):
+            return None
+        data = json.loads(config.read_text("utf-8-sig"), parse_constant=invalid_constant)
+    except (OSError, ValueError, RecursionError):
+        return None
+    backend = data.get("ai_backend") if isinstance(data, dict) else None
+    return backend if backend in BACKENDS else None
+
+
+def tray_choice(root, explicit, interactive):
+    if explicit in ("on", "off"):
+        return explicit
+    try:
+        settings = json.loads((root / "data/settings.json").read_text("utf-8-sig"))
+    except FileNotFoundError:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise ValueError("settings.json 需要 JSON 对象")
+    if "tray_enabled" in settings:
+        if type(settings["tray_enabled"]) is not bool:
+            raise ValueError("settings.json 的 tray_enabled 必须为布尔值")
+        return "on" if settings["tray_enabled"] else "off"
+    if not interactive:
+        raise ValueError("非交互安装请让使用者选择是否常驻托盘，再指定 -Tray / -NoTray（macOS：--tray / --no-tray）")
+    print("要常驻托盘并开机自启动吗？[Y/n] ", end="", file=sys.stderr, flush=True)
+    value = input().strip().lower()
+    if value in ("", "y", "yes"):
+        return "on"
+    if value in ("n", "no"):
+        return "off"
+    raise ValueError("请输入 Y 或 n")
+
+
+def build_dotbridge_app(root, output):
+    """Build in staging. The icon source's 256px PNG is already shipped inside app.ico."""
+    contents = output / "Contents"
+    executable = contents / "MacOS/Dot Bridge"
+    resources = contents / "Resources"
+    executable.parent.mkdir(parents=True)
+    resources.mkdir()
+    executable.write_text("#!/bin/sh\nexec " + shlex.join(
+        [str(root / "venv/bin/python"), "-I", str(root / "main.py"), "open"]) + "\n", encoding="utf-8")
+    executable.chmod(0o755)
+    # 审核窗口进程从 bundle 里的 python 启动，macOS 才把菜单栏应用名显示成 Dot Bridge（而不是 python）。
+    # 这个 python 是指向 venv 的链接；同目录的 pyvenv.cfg 与 lib 链接让它照常用 venv 的 site-packages。
+    # venv 没有 pyvenv.cfg（不是标准 venv）时不建这三项，窗口照旧从 venv 启动，只是菜单栏仍显示 python。
+    venv_cfg = root / "venv/pyvenv.cfg"
+    if venv_cfg.is_file():
+        (contents / "MacOS/python3").symlink_to(root / "venv/bin/python")
+        (contents / "pyvenv.cfg").write_bytes(venv_cfg.read_bytes())
+        (contents / "lib").symlink_to(root / "venv/lib")
+    (contents / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleExecutable": "Dot Bridge", "CFBundleIconFile": "Dot Bridge.icns",
+        "CFBundleIdentifier": "com.rabbitdobi.groupchatsafetywall.dotbridge",
+        "CFBundleName": "Dot Bridge", "CFBundlePackageType": "APPL", "LSUIElement": True,
+    }))
+    ico = (Path(__file__).parent / "swall/web/app.ico").read_bytes()
+    count = struct.unpack_from("<H", ico, 4)[0]
+    for i in range(count):
+        width, height, _, _, _, _, size, offset = struct.unpack_from("<BBBBHHII", ico, 6 + 16 * i)
+        if width == height == 0:
+            png = ico[offset:offset + size]
+            if len(png) == size and png.startswith(b"\x89PNG\r\n\x1a\n"):
+                header = struct.pack(">4sI4sI", b"icns", 16 + size, b"ic08", 8 + size)
+                (resources / "Dot Bridge.icns").write_bytes(header + png)
+                return
+    raise ValueError("app.ico 缺少 256 像素的 PNG")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["--snapshot-head"]:
+        parser.add_argument("repo", type=Path)
+        parser.add_argument("root", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        print(revision_sha(args.repo, args.root, "HEAD"))
+        return
+    if sys.argv[1:2] == ["--stage-mac"]:
+        parser.add_argument("root", type=Path)
+        parser.add_argument("repo", type=Path)
+        parser.add_argument("sha")
+        parser.add_argument("source", type=Path)
+        parser.add_argument("stage", type=Path)
+        parser.add_argument("files", nargs="+")
+        args = parser.parse_args(sys.argv[2:])
+        stage_mac_release(args.repo, args.sha, args.source, args.stage, args.files, args.root)
+        return
+    if sys.argv[1:2] == ["--configured-backend"]:
+        parser.add_argument("root", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        backend = configured_backend(args.root)
+        if backend:
+            print(backend)
+        return
+    if sys.argv[1:2] == ["--tray-choice"]:
+        parser.add_argument("root", type=Path)
+        parser.add_argument("choice", choices=("ask", "on", "off"))
+        parser.add_argument("--non-interactive", action="store_true")
+        args = parser.parse_args(sys.argv[2:])
+        print(tray_choice(args.root, args.choice, sys.stdin.isatty() and not args.non_interactive))
+        return
+    if sys.argv[1:2] == ["--remove-api-credentials"]:
+        parser.add_argument("root", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from swall.credstore import remove_install_credentials
+        remove_install_credentials(args.root)
+        return
+    if sys.argv[1:2] == ["--tray-setting"]:
+        parser.add_argument("root", type=Path)
+        parser.add_argument("choice", choices=("on", "off"))
+        args = parser.parse_args(sys.argv[2:])
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from swall.backends import update_setting
+        update_setting(args.root / "data", "tray_enabled", args.choice == "on")
+        return
+    if sys.argv[1:2] == ["--dotbridge-app"]:
+        parser.add_argument("root", type=Path)
+        parser.add_argument("output", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        build_dotbridge_app(args.root, args.output)
+        return
+    if sys.argv[1:2] == ["--finish"]:
+        parser.add_argument("root", type=Path)
+        parser.add_argument("--wizard", choices=("fresh", "upgrade"))
+        args = parser.parse_args(sys.argv[2:])
+        data = json.loads((args.root / "config.json").read_text("utf-8-sig"))
+        report_setup(args.root, data, preview=False)
+        print("可随时从 Dot Bridge 设置重新打开安装引导。")
+        if args.wizard:
+            # Use the published installation, even when invoked from a separate source tree.
+            root = args.root.resolve()
+            sys.path.insert(0, str(root))
+            from swall import desktop, setupapi
+            try:
+                if args.wizard == "fresh" or (not (root / "data/setup.json").exists()
+                                              and not setupapi.required_ready(root, data)):
+                    desktop.launch("setup")
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                print("无法自动打开安装引导，请运行 main.py setup。", file=sys.stderr)
+        return
+    if sys.argv[1:2] == ["--unmerge-settings"]:
+        parser.add_argument("root", type=Path)
+        parser.add_argument("--drop-identity", action="store_true", help="同时删除 env.BRIDGE_ME（退出群聊时）")
+        parser.add_argument("--dry-run", action="store_true")
+        args = parser.parse_args(sys.argv[2:])
+        # 安装时用的是传进来的写法，没解析链接；两种都认。
+        unmerge_all(args.root.resolve(), args.drop_identity, args.dry_run, aliases=(args.root.absolute(),))
+        return
+    if sys.argv[1:2] == ["--config-only"]:
+        parser.add_argument("root", type=Path)
+        parser.add_argument("template", type=Path)
+        parser.add_argument("backend", choices=BACKENDS)
+        parser.add_argument("--output", type=Path, help="输出配置路径，省略时只预览")
+        parser.add_argument("--search-path")
+        args = parser.parse_args(sys.argv[2:])
+        prepare_config(args.root, args.template, args.backend, args.output, args.search_path)
+        return
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("revision")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--backend", choices=BACKENDS, default="claude")
+    parser.add_argument("--desktop", action="store_true")
+    args = parser.parse_args()
+    install(Path(__file__).resolve().parent, args.destination, args.revision, args.dry_run, args.backend,
+            desktop=args.desktop)
+
+
+def utf8_stdio():
+    # See main.utf8_stdio: piped output on a cp932 (or other non-Chinese) Windows would crash.
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and stream.encoding.lower().replace("-", "") != "utf8":
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
+if __name__ == "__main__":
+    utf8_stdio()
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"安装命令失败（退出码 {error.returncode}）：{error.cmd[0]}")
+    except (OSError, ValueError) as error:
+        sys.exit(f"安装提示：{error}")

@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.pyo
+config.json
+data/
+venv/
+installed_commit.txt
+.safety-wall-install
+.install-staging-*/
+.safety-wall-update.*/
+.dotbridge-update.*/
+.claude/settings.local.json*

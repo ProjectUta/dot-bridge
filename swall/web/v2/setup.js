@@ -1,0 +1,3173 @@
+(function () {
+  "use strict";
+
+  var HTTPS_PREFIX = "https:" + "//";
+  var STEP_IDS = ["prefs", "tools", "github", "ai", "finish"];
+
+  var STRINGS = {
+    zh: {
+      page_title: "Dot Bridge · 安装引导",
+      rail_subtitle: "安装引导",
+      rail_theme: "主题",
+      theme_toggle_light: "当前深色主题，点击切换浅色",
+      theme_toggle_dark: "当前浅色主题，点击切换深色",
+      mock_state_label: "预览状态（仅浏览器）",
+      recheck: "重新检测",
+      rechecking: "检测中…",
+      back: "上一步",
+      next: "下一步",
+      finish: "完成",
+      later: "稍后再说",
+      cancel: "取消",
+      confirm: "确认",
+      close: "关闭",
+      copy: "复制",
+      copied: "已复制",
+      copy_failed: "复制失败，请手动选中复制",
+      fix_now: "去处理",
+      none_val: "-",
+      days_unit: " 天",
+      req_badge: "必需",
+      opt_badge: "可选",
+      status_ready: "已就绪",
+      status_missing: "未就绪",
+      status_optional: "可选",
+      step_names: ["使用偏好", "Git 与 gh", "登录 GitHub", "AI 后端", "完成"],
+      step_titles: [
+        "使用偏好",
+        "Git 与 GitHub CLI",
+        "登录 GitHub",
+        "AI 后端",
+        "安装检查与完成"
+      ],
+      step_descs: [
+        "先设置界面语言、默认转交软件与工作文件夹，后续随时可在设置中修改。",
+        "Dot Bridge 使用独立的私有 Git 与 GitHub CLI，不修改系统 PATH 与全局 Git 配置。",
+        "登录 GitHub 账号以便收发群聊信件，并确认用于提交的署名信息。",
+        "选择使用本地订阅（CLI）、API 服务商，或暂时跳过 AI 分析。",
+        "核对全部必需项与内置运行时版本；必需项全部通过后即可完成引导。"
+      ],
+      step_meta_done: "已完成",
+      step_meta_pending: "待配置",
+      step_meta_ready: "已就绪",
+      step_meta_needed: "需要处理",
+      step_meta_skipped: "已跳过",
+      /* Step 1 */
+      pref_lang_label: "界面语言",
+      pref_lang_hint: "切换后立即生效，引导页面与 Dot Bridge 主界面都会按所选语言显示。",
+      pref_handoff_label: "转交给哪个软件",
+      pref_handoff_hint: "仅列出本机检测到的桌面应用或 CLI；稍后可随时在设置中修改。",
+      pref_handoff_none: "暂不设置",
+      pref_handoff_none_hint: "当前未检测到可用的桌面应用或 CLI，将默认设为暂不设置，后续可在设置中修改。",
+      pref_handoff_saved: "已保存",
+      pref_handoff_auto: "自动推荐",
+      pref_workdir_label: "默认工作文件夹（可选）",
+      pref_workdir_placeholder: "留空，或输入已存在的本地绝对路径（如 D:\\projects\\team）",
+      pref_workdir_hint: "之后“添加群组”时会预填此路径；只保存路径，不会在此创建或改动文件夹内容。",
+      pref_workdir_choose: "选择文件夹…",
+      pref_workdir_picker_unavailable: "当前环境暂不支持选择文件夹对话框，请直接在上方输入框手动输入路径。",
+      pref_workdir_picker_failed: "无法打开文件夹选择窗口，请直接在上方输入框手动输入路径。",
+      pref_workdir_clear: "清空",
+      pref_save_btn: "保存偏好",
+      pref_saving: "保存中…",
+      pref_saved_ok: "偏好已保存",
+      pref_save_fail: "保存偏好失败",
+      /* Step 2 */
+      tools_isolation_note: "所有下载均来自官方固定版本并核对 SHA-256，仅解压到 Dot Bridge 安装目录的 runtime/，不修改系统 PATH，卸载时可一并清理。",
+      tool_git_title: "Git",
+      tool_gh_title: "GitHub CLI (gh)",
+      tool_ok: "已就绪",
+      tool_missing: "未安装",
+      tool_installing: "安装中",
+      tool_private_tag: "Dot Bridge 私有",
+      tool_system_tag: "系统已装",
+      tool_version: "版本",
+      tool_release_date: "上游发布日期",
+      tool_age: "已发布天数",
+      tool_update_hint: "已满 90 天，建议更新 Dot Bridge",
+      tool_dl_source: "官方来源",
+      tool_dl_version: "固定版本",
+      tool_dl_archive: "安装包文件名",
+      tool_dl_size: "预计大小",
+      tool_dl_url: "官方下载地址",
+      tool_dl_unsupported: "当前平台暂不支持自动下载此工具，请手动安装满足最低版本要求后点击重新检测。",
+      tool_install_btn: "一键安装",
+      tool_cancel_btn: "取消安装",
+      tool_cancelling: "正在取消…",
+      tool_dl_confirm_title: "确认下载并安装 ",
+      tool_dl_confirm_intro: "即将从以下官方地址下载固定版本，核对 SHA-256 后安装到 Dot Bridge 私有目录 runtime/：",
+      tool_dl_confirm_btn: "确认下载并安装",
+      tool_install_ok: "安装完成并已通过自检",
+      tool_install_cancelled: "已取消安装，未保留临时文件",
+      tool_install_fail: "安装失败",
+      phase_starting: "准备中…",
+      phase_download: "正在下载…",
+      phase_verify: "正在核对 SHA-256…",
+      phase_extract: "正在解压…",
+      phase_check: "正在自检入口与版本…",
+      phase_publish: "正在写入私有目录…",
+      phase_done: "已完成",
+      phase_cancelled: "已取消",
+      phase_failed: "失败",
+      bytes_unknown: "已下载 ",
+      /* Step 3 */
+      gh_need_tool: "请先在上一步安装并就绪 GitHub CLI (gh)，再登录 GitHub。",
+      gh_auth_title: "GitHub 账号",
+      gh_logged_in: "已登录",
+      gh_logged_out: "未登录",
+      gh_need_attention: "需处理",
+      gh_auth_desc_in: "当前已复用本机 GitHub CLI 登录账号，添加群组时将默认使用该身份。",
+      gh_auth_desc_out: "点击下方按钮启动 GitHub 浏览器设备授权；完成后将自动重新检测账号。",
+      gh_account_label: "GitHub 账号（默认身份）",
+      gh_cred_store_label: "凭据存储",
+      gh_cred_store_ok: "系统凭据库（安全）",
+      gh_login_btn: "登录 GitHub",
+      gh_logging_in: "授权中…",
+      gh_shared_note: "说明：gh 的登录保存在系统凭据库中，与本机其他 gh 共用同一个 GitHub 登录；卸载 Dot Bridge 时会保留此登录，不会被删除。",
+      gh_confirm_title: "确认登录 GitHub",
+      gh_confirm_body: "即将调用 GitHub CLI 进行浏览器设备授权。请注意：",
+      gh_confirm_points: [
+        "此登录保存在系统凭据库，与本机其他 gh 共用同一个 GitHub 账号。",
+        "GitHub CLI 的协议设置可能会同步为 HTTPS。",
+        "卸载 Dot Bridge 时不会删除此 GitHub 登录。"
+      ],
+      gh_confirm_btn: "开始浏览器登录",
+      gh_device_heading: "请在浏览器中输入以下一次性验证码",
+      gh_copy_code: "复制验证码",
+      gh_copy_url: "复制验证地址",
+      gh_device_note: "已尝试在默认浏览器打开 GitHub 验证页面；若未自动打开，可复制上方地址前往验证。离开此阶段后验证码会立即清除。",
+      gh_phase_starting: "正在启动设备授权…",
+      gh_phase_device: "等待你在浏览器完成授权…",
+      gh_phase_recheck: "授权已返回，正在核对登录状态与提交身份…",
+      gh_login_done: "GitHub 登录成功",
+      gh_login_fail: "GitHub 登录失败",
+      gh_identity_title: "Git 提交身份",
+      gh_identity_ok: "已就绪",
+      gh_identity_missing: "缺失",
+      gh_id_name: "提交姓名 (user.name)",
+      gh_id_email: "提交邮箱 (user.email)",
+      gh_id_source: "身份来源",
+      gh_id_src_imported: "从全局 Git 配置导入",
+      gh_id_src_github: "来自 GitHub 账号",
+      gh_id_src_missing: "未设置",
+      gh_identity_missing_note: "尚未获取到有效的 Git 提交姓名与邮箱。完成 GitHub 登录后点击右上角“重新检测”即可自动补全。",
+      /* Step 4 */
+      ai_choice_cli_title: "订阅（CLI）",
+      ai_choice_cli_desc: "复用本机已订阅的 Claude、Codex 或 Antigravity 命令行工具，无需单独申请 API 密钥。",
+      ai_choice_api_title: "API",
+      ai_choice_api_desc: "使用 Anthropic、OpenAI 兼容接口（如 OpenAI、DeepSeek 等）或 Google Gemini 的 API 密钥。",
+      ai_mode_ready_count: " 个可用",
+      ai_mode_none_ready: "暂未就绪",
+      ai_mode_configured_count: " 个已配置",
+      ai_mode_none_configured: "暂未配置",
+      ai_cli_heading: "命令行 AI 工具",
+      ai_cli_recheck_hint: "在终端完成安装或登录后，请点击右上角“重新检测”。",
+      ai_cli_installed: "已安装",
+      ai_cli_not_installed: "未安装",
+      ai_cli_logged_in: "已登录",
+      ai_cli_not_logged_in: "未登录",
+      ai_cli_login_unknown: "登录状态需确认",
+      ai_cli_install_btn: "在终端中安装",
+      ai_cli_login_btn: "在终端中登录",
+      ai_cli_use_btn: "设为默认",
+      ai_cli_current_tag: "当前默认",
+      ai_cli_confirm_install_title: "确认在终端中安装 ",
+      ai_cli_confirm_login_title: "确认在终端中登录 ",
+      ai_cli_confirm_intro: "Dot Bridge 不会在后台静默运行远程脚本。确认后将打开一个新的终端窗口并执行以下官方命令：",
+      ai_cli_confirm_btn: "打开终端运行",
+      ai_cli_opened_toast: "已请求打开终端，完成后请点击“重新检测”",
+      ai_api_billing_note: "提示：API 按用量计费；启用后，收到的信件内容、相关上下文及待分析改动会发送给你选择的服务商。",
+      ai_api_saved_tag: "已保存（{tail}）",
+      ai_api_unsaved_tag: "未配置",
+      ai_api_delete_btn: "删除密钥",
+      ai_api_key_label: "API 密钥",
+      ai_api_key_placeholder: "输入新的 API 密钥（不会回显）",
+      ai_api_key_hint: "仅存入系统凭据库（Windows 凭据管理器 / macOS 钥匙串），不写入配置文件、不进日志，保存后输入框会自动清空。",
+      ai_api_model_label: "模型名称",
+      ai_api_url_label: "Base URL",
+      ai_api_url_hint_openai: "仅 OpenAI 兼容接口可自定义地址，必须使用 HTTPS（填写到版本前缀即可，修改地址需重新输入密钥）。",
+      ai_api_url_hint_fixed: "官方固定接口地址（不可修改）。",
+      ai_api_test_btn: "测试连接",
+      ai_api_testing: "测试中…",
+      ai_api_save_btn: "保存配置",
+      ai_api_saving: "保存中…",
+      ai_api_test_ok: "连接测试成功！",
+      ai_api_save_ok: "密钥与配置已保存到系统凭据库。",
+      ai_api_err_need_key: "请先输入 API 密钥。",
+      ai_api_err_https: "Base URL 必须以 HTTPS 开头，且不能包含空格、查询参数或片段。",
+      ai_api_delete_title: "删除已保存的 API 密钥",
+      ai_api_delete_body: "将从系统凭据库删除该服务商的密钥，模型名和地址会保留。确认删除吗？",
+      ai_api_delete_confirm: "确认删除",
+      ai_api_deleted_toast: "已删除该服务商的 API 密钥",
+      ai_default_title: "默认 AI 分析后端",
+      ai_default_desc: "你已配置多个可用的 AI 后端（或需确认默认项），请选择 Dot Bridge 分析来信时默认使用的后端：",
+      ai_default_current: "当前默认：",
+      ai_backend_switched: "默认 AI 后端已更新",
+      ai_skip_desc: "暂时不想安装 CLI 或配置 API？也可以先不使用 AI 分析，稍后随时在设置中开启。",
+      ai_skip_btn: "暂时跳过（不用 AI 分析）",
+      ai_skip_active_title: "当前已选择：不使用 AI 分析",
+      ai_skip_active_body: "本地安全检查仍会照常执行并拦截，转交信件将标注“未经 AI 分析”。你随时可以在上方选择 CLI 或 API 启用分析。",
+      ai_skip_dialog_title: "确认暂时跳过 AI 分析？",
+      ai_skip_dialog_points: [
+        "不进行 AI 分析，也不会弹出分析结果卡片。",
+        "不依赖 AI 的本地检查（成员名单、改动范围、仓库告警、协议版本、回执还原）仍会照常执行并拦截。",
+        "转交给其他软件的信件与交接单开头会明确标明“未经 AI 分析，请自己核对内容”。",
+        "之后随时可以在 Dot Bridge 设置中切换回 CLI 或 API 后端。"
+      ],
+      ai_skip_dialog_confirm: "确认跳过（不用 AI 分析）",
+      /* Step 5 */
+      finish_checklist_title: "环境与配置核对",
+      finish_ready_yes: "全部必需项已通过",
+      finish_ready_no: "仍有必需项未通过",
+      finish_runtime_title: "内置运行时版本与发布日期",
+      finish_age_title: "建议更新 Dot Bridge",
+      finish_age_body: "检测到部分内置运行时的上游发布日期已满 90 天，建议尽快更新 Dot Bridge 以获取最新安全修复。",
+      rt_col_name: "组件",
+      rt_col_version: "版本",
+      rt_col_date: "上游发布日期",
+      rt_col_age: "距今",
+      rt_age_warn: "（满 90 天建议更新）",
+      sum_python: "Python 运行时",
+      sum_git: "Git",
+      sum_gh: "GitHub CLI (gh)",
+      sum_github: "GitHub 登录",
+      sum_identity: "Git 提交身份",
+      sum_ai: "AI 分析后端",
+      sum_prefs: "使用偏好",
+      sum_ai_unselected: "尚未选择（可在 AI 后端步骤选择 CLI、API 或暂时跳过）",
+      sum_ai_skipped: "不使用 AI 分析（已跳过，可随时在设置中更改）",
+      sum_prefs_detail: "语言：{lang} · 转交：{handoff} · 默认目录：{workdir}",
+      sum_workdir_empty: "未设置",
+      footer_finish_blocked: "需先完成全部必需项才能点击完成",
+      finish_done_title: "安装引导已完成",
+      finish_done_body: "所有必需项均已就绪。现在可以关闭此引导窗口并打开 Dot Bridge 添加群组。",
+      later_toast: "已暂存当前进度；必需项尚未全部就绪，稍后可重新打开引导继续。"
+    },
+    en: {
+      page_title: "Dot Bridge · Setup Wizard",
+      rail_subtitle: "Setup Wizard",
+      rail_theme: "Theme",
+      theme_toggle_light: "Dark theme active, click for light",
+      theme_toggle_dark: "Light theme active, click for dark",
+      mock_state_label: "Mock State (Browser)",
+      recheck: "Re-check",
+      rechecking: "Checking...",
+      back: "Back",
+      next: "Next",
+      finish: "Finish",
+      later: "Later",
+      cancel: "Cancel",
+      confirm: "Confirm",
+      close: "Close",
+      copy: "Copy",
+      copied: "Copied",
+      copy_failed: "Copy failed. Select and copy manually.",
+      fix_now: "Configure",
+      none_val: "-",
+      days_unit: " days",
+      req_badge: "Required",
+      opt_badge: "Optional",
+      status_ready: "Ready",
+      status_missing: "Not ready",
+      status_optional: "Optional",
+      step_names: ["Preferences", "Git & gh", "GitHub Login", "AI Backend", "Finish"],
+      step_titles: [
+        "Preferences",
+        "Git & GitHub CLI",
+        "Sign in to GitHub",
+        "AI Backend",
+        "Summary & Finish"
+      ],
+      step_descs: [
+        "Choose your interface language, default handoff target, and optional default work folder.",
+        "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your system PATH or global Git config.",
+        "Sign in to GitHub to send and receive group letters, and verify your Git commit identity.",
+        "Choose a local subscription CLI, an API provider, or skip AI analysis for now.",
+        "Review all required checks and bundled runtime versions before finishing setup."
+      ],
+      step_meta_done: "Done",
+      step_meta_pending: "Pending",
+      step_meta_ready: "Ready",
+      step_meta_needed: "Action needed",
+      step_meta_skipped: "Skipped",
+      /* Step 1 */
+      pref_lang_label: "Interface language",
+      pref_lang_hint: "Applies immediately across this wizard and Dot Bridge.",
+      pref_handoff_label: "Handoff target",
+      pref_handoff_hint: "Only desktop apps and CLIs detected on this computer are listed. You can change this later in Settings.",
+      pref_handoff_none: "Not set",
+      pref_handoff_none_hint: "No available desktop app or CLI was detected yet. Leaving unset for now; you can change this in Settings later.",
+      pref_handoff_saved: "Saved",
+      pref_handoff_auto: "Recommended",
+      pref_workdir_label: "Default work folder (optional)",
+      pref_workdir_placeholder: "Leave empty, or enter an existing absolute folder path",
+      pref_workdir_hint: "Pre-fills the linked folder when adding a group. Dot Bridge only stores the path and does not create or edit files here.",
+      pref_workdir_choose: "Choose folder…",
+      pref_workdir_picker_unavailable: "Folder picker is unavailable here. Enter the folder path manually above.",
+      pref_workdir_picker_failed: "Could not open the folder picker. Enter the folder path manually above.",
+      pref_workdir_clear: "Clear",
+      pref_save_btn: "Save preferences",
+      pref_saving: "Saving...",
+      pref_saved_ok: "Preferences saved",
+      pref_save_fail: "Failed to save preferences",
+      /* Step 2 */
+      tools_isolation_note: "Downloads use pinned official releases verified with SHA-256 and extract only into Dot Bridge's private runtime/ directory. System PATH is untouched and removed on uninstall.",
+      tool_git_title: "Git",
+      tool_gh_title: "GitHub CLI (gh)",
+      tool_ok: "Ready",
+      tool_missing: "Missing",
+      tool_installing: "Installing",
+      tool_private_tag: "Dot Bridge Private",
+      tool_system_tag: "System",
+      tool_version: "Version",
+      tool_release_date: "Upstream release date",
+      tool_age: "Age",
+      tool_update_hint: "90+ days old, updating Dot Bridge is recommended",
+      tool_dl_source: "Source",
+      tool_dl_version: "Pinned version",
+      tool_dl_archive: "Archive",
+      tool_dl_size: "Estimated size",
+      tool_dl_url: "Download URL",
+      tool_dl_unsupported: "Automatic download is not supported on this platform. Install a compatible version manually and click Re-check.",
+      tool_install_btn: "Install",
+      tool_cancel_btn: "Cancel",
+      tool_cancelling: "Cancelling...",
+      tool_dl_confirm_title: "Confirm download for ",
+      tool_dl_confirm_intro: "Dot Bridge will download the pinned official archive below, verify its SHA-256 hash, and install it privately under runtime/:",
+      tool_dl_confirm_btn: "Download & Install",
+      tool_install_ok: "Installed and verified",
+      tool_install_cancelled: "Installation cancelled; no files kept",
+      tool_install_fail: "Installation failed",
+      phase_starting: "Starting...",
+      phase_download: "Downloading...",
+      phase_verify: "Verifying SHA-256...",
+      phase_extract: "Extracting...",
+      phase_check: "Running self-check...",
+      phase_publish: "Publishing to runtime/...",
+      phase_done: "Done",
+      phase_cancelled: "Cancelled",
+      phase_failed: "Failed",
+      bytes_unknown: "Downloaded ",
+      /* Step 3 */
+      gh_need_tool: "Install GitHub CLI (gh) in the previous step before signing in to GitHub.",
+      gh_auth_title: "GitHub Account",
+      gh_logged_in: "Signed in",
+      gh_logged_out: "Not signed in",
+      gh_need_attention: "Attention needed",
+      gh_auth_desc_in: "Reusing your active GitHub CLI login. This account is the default identity when adding groups.",
+      gh_auth_desc_out: "Click below to sign in via GitHub browser device authentication. Status refreshes automatically once complete.",
+      gh_account_label: "GitHub account (default identity)",
+      gh_cred_store_label: "Credential storage",
+      gh_cred_store_ok: "System credential store",
+      gh_login_btn: "Sign in to GitHub",
+      gh_logging_in: "Signing in...",
+      gh_shared_note: "Note: gh stores credentials in your system credential store, shared with any other gh on this computer. Uninstalling Dot Bridge keeps this login.",
+      gh_confirm_title: "Confirm GitHub Sign-in",
+      gh_confirm_body: "Dot Bridge will start GitHub CLI browser device authentication. Please note:",
+      gh_confirm_points: [
+        "This login is stored in the system credential store and shared with other gh installations on this computer.",
+        "GitHub CLI protocol settings may be set to HTTPS.",
+        "Uninstalling Dot Bridge will keep this GitHub login."
+      ],
+      gh_confirm_btn: "Continue in Browser",
+      gh_device_heading: "Enter this one-time code in your browser",
+      gh_copy_code: "Copy code",
+      gh_copy_url: "Copy URL",
+      gh_device_note: "A browser page has opened for GitHub verification. If it did not open, copy the URL above. This code clears immediately once this phase ends.",
+      gh_phase_starting: "Starting device authorization...",
+      gh_phase_device: "Waiting for browser authorization...",
+      gh_phase_recheck: "Authorization finished, re-checking account and commit identity...",
+      gh_login_done: "Signed in to GitHub",
+      gh_login_fail: "GitHub sign-in failed",
+      gh_identity_title: "Git Commit Identity",
+      gh_identity_ok: "Ready",
+      gh_identity_missing: "Missing",
+      gh_id_name: "Name (user.name)",
+      gh_id_email: "Email (user.email)",
+      gh_id_source: "Source",
+      gh_id_src_imported: "Imported from global Git config",
+      gh_id_src_github: "From GitHub account",
+      gh_id_src_missing: "Missing",
+      gh_identity_missing_note: "Commit name and email are not set yet. Sign in to GitHub and click Re-check to populate them.",
+      /* Step 4 */
+      ai_choice_cli_title: "Subscription (CLI)",
+      ai_choice_cli_desc: "Use your local Claude, Codex, or Antigravity CLI subscription with no separate API key.",
+      ai_choice_api_title: "API",
+      ai_choice_api_desc: "Connect with an Anthropic, OpenAI-compatible, or Google Gemini API key.",
+      ai_mode_ready_count: " ready",
+      ai_mode_none_ready: "None ready",
+      ai_mode_configured_count: " configured",
+      ai_mode_none_configured: "Not configured",
+      ai_cli_heading: "CLI AI Assistants",
+      ai_cli_recheck_hint: "After installing or signing in via terminal, click Re-check.",
+      ai_cli_installed: "Installed",
+      ai_cli_not_installed: "Not installed",
+      ai_cli_logged_in: "Signed in",
+      ai_cli_not_logged_in: "Not signed in",
+      ai_cli_login_unknown: "Sign-in status unknown",
+      ai_cli_install_btn: "Install in terminal",
+      ai_cli_login_btn: "Sign in in terminal",
+      ai_cli_use_btn: "Set as default",
+      ai_cli_current_tag: "Default",
+      ai_cli_confirm_install_title: "Install in terminal: ",
+      ai_cli_confirm_login_title: "Sign in in terminal: ",
+      ai_cli_confirm_intro: "Dot Bridge never runs remote install scripts silently in the background. Confirm to open a new terminal window running this exact command:",
+      ai_cli_confirm_btn: "Open Terminal",
+      ai_cli_opened_toast: "Terminal requested. Click Re-check once finished.",
+      ai_api_billing_note: "Note: API usage is billed by the provider. Letter content, related context, and changes to analyze will be sent to your chosen provider.",
+      ai_api_saved_tag: "Saved ({tail})",
+      ai_api_unsaved_tag: "Not configured",
+      ai_api_delete_btn: "Delete key",
+      ai_api_key_label: "API key",
+      ai_api_key_placeholder: "Enter API key (never echoed back)",
+      ai_api_key_hint: "Stored only in your system credential store (Windows Credential Manager / macOS Keychain). Never written to config or logs; input clears after saving.",
+      ai_api_model_label: "Model",
+      ai_api_url_label: "Base URL",
+      ai_api_url_hint_openai: "Custom base URL is supported for OpenAI-compatible endpoints only and must use HTTPS. Changing URL requires re-entering the key.",
+      ai_api_url_hint_fixed: "Official provider endpoint (read-only).",
+      ai_api_test_btn: "Test connection",
+      ai_api_testing: "Testing...",
+      ai_api_save_btn: "Save",
+      ai_api_saving: "Saving...",
+      ai_api_test_ok: "Connection test succeeded!",
+      ai_api_save_ok: "API key and configuration saved to system credential store.",
+      ai_api_err_need_key: "Enter an API key first.",
+      ai_api_err_https: "Base URL must start with HTTPS and contain no spaces, query string, or fragment.",
+      ai_api_delete_title: "Delete saved API key",
+      ai_api_delete_body: "This removes the saved API credential from your system credential store while keeping the model and base URL. Continue?",
+      ai_api_delete_confirm: "Delete key",
+      ai_api_deleted_toast: "Saved API key deleted",
+      ai_default_title: "Default AI Analysis Backend",
+      ai_default_desc: "Choose which configured backend Dot Bridge should use by default for analyzing letters:",
+      ai_default_current: "Default: ",
+      ai_backend_switched: "Default AI backend updated",
+      ai_skip_desc: "Prefer not to set up a CLI or API right now? You can skip AI analysis and enable it anytime in Settings.",
+      ai_skip_btn: "Skip for now (no AI analysis)",
+      ai_skip_active_title: "Currently selected: No AI analysis",
+      ai_skip_active_body: "Local safety checks still run and block as usual. Handed-off letters are marked as not analyzed by AI. You can choose CLI or API above anytime.",
+      ai_skip_dialog_title: "Skip AI analysis for now?",
+      ai_skip_dialog_points: [
+        "No AI analysis will run and no AI analysis cards will be shown.",
+        "Local checks (member roster, change scope, repository warnings, protocol version, receipt restore) still run and still block.",
+        "Letters and handoff sheets will be clearly marked: Not analyzed by AI, please verify content yourself.",
+        "You can switch to a CLI or API backend anytime later in Settings."
+      ],
+      ai_skip_dialog_confirm: "Confirm skip (no AI analysis)",
+      /* Step 5 */
+      finish_checklist_title: "Setup Checklist",
+      finish_ready_yes: "All required checks passed",
+      finish_ready_no: "Required items incomplete",
+      finish_runtime_title: "Bundled Runtime Versions & Upstream Dates",
+      finish_age_title: "Updating Dot Bridge is recommended",
+      finish_age_body: "One or more bundled runtimes are 90+ days past their upstream release date. Consider updating Dot Bridge for the latest fixes.",
+      rt_col_name: "Component",
+      rt_col_version: "Version",
+      rt_col_date: "Upstream date",
+      rt_col_age: "Age",
+      rt_age_warn: " (90+ days: update recommended)",
+      sum_python: "Python Runtime",
+      sum_git: "Git",
+      sum_gh: "GitHub CLI (gh)",
+      sum_github: "GitHub Login",
+      sum_identity: "Git Commit Identity",
+      sum_ai: "AI Backend",
+      sum_prefs: "Preferences",
+      sum_ai_unselected: "Not chosen yet (select CLI, API, or skip in AI Backend)",
+      sum_ai_skipped: "No AI analysis (skipped; changeable anytime in Settings)",
+      sum_prefs_detail: "Language: {lang} · Handoff: {handoff} · Work folder: {workdir}",
+      sum_workdir_empty: "Not set",
+      footer_finish_blocked: "Complete all required items to enable Finish",
+      finish_done_title: "Setup Complete",
+      finish_done_body: "All required items are ready. You may now close this window and start using Dot Bridge.",
+      later_toast: "Progress saved. Required items are not all complete yet; you can reopen Setup later."
+    },
+    ja: {
+      page_title: "Dot Bridge · セットアップ",
+      rail_subtitle: "セットアップ",
+      rail_theme: "テーマ",
+      theme_toggle_light: "ダークテーマ使用中、クリックでライトへ",
+      theme_toggle_dark: "ライトテーマ使用中、クリックでダークへ",
+      mock_state_label: "モック状態（ブラウザ用）",
+      recheck: "再検出",
+      rechecking: "検出中…",
+      back: "戻る",
+      next: "次へ",
+      finish: "完了",
+      later: "後で行う",
+      cancel: "キャンセル",
+      confirm: "確認",
+      close: "閉じる",
+      copy: "コピー",
+      copied: "コピーしました",
+      copy_failed: "コピーできませんでした。手動で選択してください。",
+      fix_now: "設定する",
+      none_val: "-",
+      days_unit: " 日",
+      req_badge: "必須",
+      opt_badge: "任意",
+      status_ready: "準備完了",
+      status_missing: "未完了",
+      status_optional: "任意",
+      step_names: ["基本設定", "Git と gh", "GitHub ログイン", "AI バックエンド", "完了"],
+      step_titles: [
+        "基本設定",
+        "Git と GitHub CLI",
+        "GitHub にログイン",
+        "AI バックエンド",
+        "確認と完了"
+      ],
+      step_descs: [
+        "表示言語、引き渡し先ソフト、デフォルト作業フォルダを設定します。後からいつでも変更できます。",
+        "Dot Bridge 専用の Git と GitHub CLI を利用します。システム PATH やグローバル Git 設定は変更しません。",
+        "グループ書簡の送受信に必要な GitHub ログインとコミット署名情報を確認します。",
+        "ローカルのサブスクリプション（CLI）、API プロバイダー、または AI 分析スキップを選択します。",
+        "必須項目とランタイムのバージョンを確認します。必須項目がすべて揃うと完了できます。"
+      ],
+      step_meta_done: "完了",
+      step_meta_pending: "未設定",
+      step_meta_ready: "準備完了",
+      step_meta_needed: "要対応",
+      step_meta_skipped: "スキップ",
+      /* Step 1 */
+      pref_lang_label: "表示言語",
+      pref_lang_hint: "選択すると即座にこのガイドと Dot Bridge 本体に反映されます。",
+      pref_handoff_label: "引き渡し先ソフト",
+      pref_handoff_hint: "この端末で検出されたデスクトップアプリまたは CLI のみ表示します。設定から後から変更できます。",
+      pref_handoff_none: "設定しない",
+      pref_handoff_none_hint: "利用可能なアプリや CLI が検出されていません。「設定しない」として進め、後で設定から変更できます。",
+      pref_handoff_saved: "保存済み",
+      pref_handoff_auto: "自動推奨",
+      pref_workdir_label: "デフォルト作業フォルダ（任意）",
+      pref_workdir_placeholder: "空欄のまま、または既存の絶対パスを入力",
+      pref_workdir_hint: "グループ追加時の関連ディレクトリ初期値として使われます。パスのみ保存し、フォルダ内容は変更しません。",
+      pref_workdir_choose: "フォルダーを選択…",
+      pref_workdir_picker_unavailable: "この環境ではフォルダー選択ダイアログを利用できません。上の入力欄にパスを直接入力してください。",
+      pref_workdir_picker_failed: "フォルダー選択ダイアログを開けませんでした。上の入力欄にパスを直接入力してください。",
+      pref_workdir_clear: "クリア",
+      pref_save_btn: "設定を保存",
+      pref_saving: "保存中…",
+      pref_saved_ok: "基本設定を保存しました",
+      pref_save_fail: "基本設定の保存に失敗しました",
+      /* Step 2 */
+      tools_isolation_note: "公式の固定バージョンを SHA-256 検証のうえ Dot Bridge 専用ディレクトリ runtime/ に展開します。システム PATH は変更せず、アンインストール時にまとめて削除できます。",
+      tool_git_title: "Git",
+      tool_gh_title: "GitHub CLI (gh)",
+      tool_ok: "準備完了",
+      tool_missing: "未インストール",
+      tool_installing: "インストール中",
+      tool_private_tag: "Dot Bridge 専用",
+      tool_system_tag: "システム",
+      tool_version: "バージョン",
+      tool_release_date: "公式リリース日",
+      tool_age: "経過日数",
+      tool_update_hint: "90日以上経過、Dot Bridge の更新を推奨",
+      tool_dl_source: "配布元",
+      tool_dl_version: "固定バージョン",
+      tool_dl_archive: "アーカイブ名",
+      tool_dl_size: "推定サイズ",
+      tool_dl_url: "公式ダウンロードURL",
+      tool_dl_unsupported: "このプラットフォームでは自動ダウンロードに未対応です。要件を満たすバージョンを手動導入後、再検出してください。",
+      tool_install_btn: "インストール",
+      tool_cancel_btn: "キャンセル",
+      tool_cancelling: "キャンセル中…",
+      tool_dl_confirm_title: "ダウンロードとインストールの確認: ",
+      tool_dl_confirm_intro: "以下の公式アーカイブをダウンロードし、SHA-256 検証後に Dot Bridge 専用の runtime/ へ配置します:",
+      tool_dl_confirm_btn: "ダウンロードしてインストール",
+      tool_install_ok: "インストールと自己検証が完了しました",
+      tool_install_cancelled: "インストールをキャンセルしました",
+      tool_install_fail: "インストールに失敗しました",
+      phase_starting: "開始しています…",
+      phase_download: "ダウンロード中…",
+      phase_verify: "SHA-256 を検証中…",
+      phase_extract: "展開中…",
+      phase_check: "動作確認中…",
+      phase_publish: "専用ディレクトリへ配置中…",
+      phase_done: "完了",
+      phase_cancelled: "キャンセル済み",
+      phase_failed: "失敗",
+      bytes_unknown: "ダウンロード済み ",
+      /* Step 3 */
+      gh_need_tool: "先に前のステップで GitHub CLI (gh) を準備してからログインしてください。",
+      gh_auth_title: "GitHub アカウント",
+      gh_logged_in: "ログイン済み",
+      gh_logged_out: "未ログイン",
+      gh_need_attention: "要確認",
+      gh_auth_desc_in: "本機の GitHub CLI ログインを再利用しています。グループ追加時のデフォルト ID になります。",
+      gh_auth_desc_out: "下のボタンからブラウザのデバイス認証を開始します。認証完了後に自動で再検出します。",
+      gh_account_label: "GitHub アカウント（デフォルト ID）",
+      gh_cred_store_label: "認証情報の保存先",
+      gh_cred_store_ok: "システム認証情報ストア",
+      gh_login_btn: "GitHub にログイン",
+      gh_logging_in: "認証中…",
+      gh_shared_note: "注意: gh のログイン情報はシステム認証情報ストアに保存され、この端末の他の gh と共有されます。Dot Bridge をアンインストールしてもログインは保持されます。",
+      gh_confirm_title: "GitHub ログインの確認",
+      gh_confirm_body: "GitHub CLI によるブラウザデバイス認証を開始します。以下をご確認ください:",
+      gh_confirm_points: [
+        "ログインはシステム認証情報ストアに保存され、この端末の他の gh と共有されます。",
+        "GitHub CLI のプロトコル設定が HTTPS に更新される場合があります。",
+        "Dot Bridge をアンインストールしてもこの GitHub ログインは削除されません。"
+      ],
+      gh_confirm_btn: "ブラウザでログインを開始",
+      gh_device_heading: "ブラウザで次のワンタイムコードを入力してください",
+      gh_copy_code: "コードをコピー",
+      gh_copy_url: "認証URLをコピー",
+      gh_device_note: "GitHub の認証ページをブラウザで開きました。開かない場合は上のURLをコピーしてください。この段階が終わるとコードは即座に消去されます。",
+      gh_phase_starting: "デバイス認証を開始しています…",
+      gh_phase_device: "ブラウザでの認証完了を待機中…",
+      gh_phase_recheck: "認証が完了しました。アカウントと署名情報を再確認中…",
+      gh_login_done: "GitHub にログインしました",
+      gh_login_fail: "GitHub ログインに失敗しました",
+      gh_identity_title: "Git コミット署名",
+      gh_identity_ok: "準備完了",
+      gh_identity_missing: "未設定",
+      gh_id_name: "名前 (user.name)",
+      gh_id_email: "メール (user.email)",
+      gh_id_source: "取得元",
+      gh_id_src_imported: "グローバル Git 設定から取り込み",
+      gh_id_src_github: "GitHub アカウントから取得",
+      gh_id_src_missing: "未設定",
+      gh_identity_missing_note: "有効なコミット署名（名前・メール）が未設定です。GitHub ログイン後に右上の「再検出」を押してください。",
+      /* Step 4 */
+      ai_choice_cli_title: "サブスクリプション（CLI）",
+      ai_choice_cli_desc: "端末上の Claude・Codex・Antigravity CLI をそのまま利用します。別途 API キーは不要です。",
+      ai_choice_api_title: "API",
+      ai_choice_api_desc: "Anthropic、OpenAI 互換エンドポイント、または Google Gemini の API キーで接続します。",
+      ai_mode_ready_count: " 件利用可",
+      ai_mode_none_ready: "未準備",
+      ai_mode_configured_count: " 件設定済み",
+      ai_mode_none_configured: "未設定",
+      ai_cli_heading: "CLI AI ツール",
+      ai_cli_recheck_hint: "ターミナルでの導入・ログイン完了後に右上の「再検出」を押してください。",
+      ai_cli_installed: "インストール済み",
+      ai_cli_not_installed: "未インストール",
+      ai_cli_logged_in: "ログイン済み",
+      ai_cli_not_logged_in: "未ログイン",
+      ai_cli_login_unknown: "ログイン状態未確認",
+      ai_cli_install_btn: "ターミナルで導入",
+      ai_cli_login_btn: "ターミナルでログイン",
+      ai_cli_use_btn: "既定に設定",
+      ai_cli_current_tag: "既定",
+      ai_cli_confirm_install_title: "ターミナルで導入: ",
+      ai_cli_confirm_login_title: "ターミナルでログイン: ",
+      ai_cli_confirm_intro: "Dot Bridge はバックグラウンドで外部スクリプトを自動実行しません。確認すると新しいターミナルで次の公式コマンドを実行します:",
+      ai_cli_confirm_btn: "ターミナルを開く",
+      ai_cli_opened_toast: "ターミナルの起動を要求しました。完了後に「再検出」を押してください。",
+      ai_api_billing_note: "注意: API は従量課金されます。有効にすると、書簡内容・関連コンテキスト・分析対象の変更内容が選択したプロバイダーへ送信されます。",
+      ai_api_saved_tag: "保存済み（{tail}）",
+      ai_api_unsaved_tag: "未設定",
+      ai_api_delete_btn: "キーを削除",
+      ai_api_key_label: "API キー",
+      ai_api_key_placeholder: "API キーを入力（再表示されません）",
+      ai_api_key_hint: "システム認証情報ストア（Windows 資格情報マネージャー / macOS キーチェーン）のみに保存され、設定ファイルやログには記録されません。保存後に入力欄は自動消去されます。",
+      ai_api_model_label: "モデル名",
+      ai_api_url_label: "ベース URL",
+      ai_api_url_hint_openai: "OpenAI 互換インターフェースのみ HTTPS のカスタム URL を指定できます（URL 変更時は API キーの再入力が必要です）。",
+      ai_api_url_hint_fixed: "公式エンドポイント（編集不可）。",
+      ai_api_test_btn: "接続テスト",
+      ai_api_testing: "テスト中…",
+      ai_api_save_btn: "保存",
+      ai_api_saving: "保存中…",
+      ai_api_test_ok: "接続テストに成功しました！",
+      ai_api_save_ok: "API キーと設定をシステム認証情報ストアに保存しました。",
+      ai_api_err_need_key: "先に API キーを入力してください。",
+      ai_api_err_https: "ベース URL は HTTPS で始まり、空白・クエリ・フラグメントを含めないでください。",
+      ai_api_delete_title: "保存済み API キーを削除",
+      ai_api_delete_body: "システム認証情報ストアからこのプロバイダーのキーを削除します（モデル名と URL は残ります）。削除しますか？",
+      ai_api_delete_confirm: "削除する",
+      ai_api_deleted_toast: "保存済み API キーを削除しました",
+      ai_default_title: "既定の AI 分析バックエンド",
+      ai_default_desc: "書簡の分析に使用する既定のバックエンドを選択してください:",
+      ai_default_current: "現在: ",
+      ai_backend_switched: "既定の AI バックエンドを更新しました",
+      ai_skip_desc: "今は CLI や API を用意しない場合、AI 分析をスキップして後で設定から有効にすることもできます。",
+      ai_skip_btn: "今はスキップ（AI 分析なし）",
+      ai_skip_active_title: "現在の選択: AI 分析なし",
+      ai_skip_active_body: "ローカル安全検査は通常どおり動作しブロックします。引き渡す書簡には「AI分析なし」と明記されます。上からいつでも CLI や API に切り替えられます。",
+      ai_skip_dialog_title: "AI 分析をスキップしますか？",
+      ai_skip_dialog_points: [
+        "AI 分析は実行されず、分析結果カードも表示されません。",
+        "AI を使わないローカル検査（メンバー名簿・変更範囲・リポジトリ警告・プロトコル版・既読復元）は通常どおり実行・ブロックされます。",
+        "引き渡す書簡と引き継ぎ書の冒頭に「AI分析なし・内容はご自身で確認してください」と明記されます。",
+        "後からいつでも Dot Bridge の設定で CLI または API に切り替えられます。"
+      ],
+      ai_skip_dialog_confirm: "スキップを確定（AI 分析なし）",
+      /* Step 5 */
+      finish_checklist_title: "セットアップ確認一覧",
+      finish_ready_yes: "必須項目はすべて準備完了",
+      finish_ready_no: "未完了の必須項目があります",
+      finish_runtime_title: "内蔵ランタイムのバージョンとリリース日",
+      finish_age_title: "Dot Bridge の更新をおすすめします",
+      finish_age_body: "一部の内蔵ランタイムが公式リリース日から 90 日以上経過しています。最新の修正のため Dot Bridge の更新をご検討ください。",
+      rt_col_name: "コンポーネント",
+      rt_col_version: "バージョン",
+      rt_col_date: "公式リリース日",
+      rt_col_age: "経過",
+      rt_age_warn: "（90日以上経過・更新推奨）",
+      sum_python: "Python ランタイム",
+      sum_git: "Git",
+      sum_gh: "GitHub CLI (gh)",
+      sum_github: "GitHub ログイン",
+      sum_identity: "Git コミット署名",
+      sum_ai: "AI バックエンド",
+      sum_prefs: "基本設定",
+      sum_ai_unselected: "未選択（AI バックエンド画面で CLI・API・スキップのいずれかを選択できます）",
+      sum_ai_skipped: "AI 分析なし（スキップ済み・設定からいつでも変更可能）",
+      sum_prefs_detail: "言語: {lang} · 引き渡し: {handoff} · 作業フォルダ: {workdir}",
+      sum_workdir_empty: "未設定",
+      footer_finish_blocked: "必須項目をすべて完了すると「完了」を押せます",
+      finish_done_title: "セットアップが完了しました",
+      finish_done_body: "必須項目がすべて準備完了です。このウィンドウを閉じて Dot Bridge を使い始められます。",
+      later_toast: "現在の内容を保存しました。必須項目が未完了のため、後でセットアップを再開してください。"
+    }
+  };
+
+  /* DOM refs */
+  var railSubtitleEl = document.getElementById("rail-subtitle");
+  var railThemeLabelEl = document.getElementById("rail-theme-label");
+  var setupThemeBtnEl = document.getElementById("setup-theme-btn");
+  var setupStepListEl = document.getElementById("setup-step-list");
+  var setupMockBarEl = document.getElementById("setup-mock-bar");
+  var setupMockLabelEl = document.getElementById("setup-mock-label");
+  var setupMockPresetEl = document.getElementById("setup-mock-preset");
+
+  var stepHeadingEl = document.getElementById("step-heading");
+  var stepSubheadingEl = document.getElementById("step-subheading");
+  var recheckBtnEl = document.getElementById("recheck-btn");
+  var recheckBtnLabelEl = document.getElementById("recheck-btn-label");
+  var globalErrorBoxEl = document.getElementById("global-error-box");
+
+  var panes = {
+    prefs: document.getElementById("pane-prefs"),
+    tools: document.getElementById("pane-tools"),
+    github: document.getElementById("pane-github"),
+    ai: document.getElementById("pane-ai"),
+    finish: document.getElementById("pane-finish")
+  };
+
+  /* Step 1 */
+  var prefLangLabelEl = document.getElementById("pref-lang-label");
+  var prefLangGridEl = document.getElementById("pref-lang-grid");
+  var prefLangHintEl = document.getElementById("pref-lang-hint");
+  var prefHandoffLabelEl = document.getElementById("pref-handoff-label");
+  var prefHandoffBadgeEl = document.getElementById("pref-handoff-badge");
+  var prefHandoffListEl = document.getElementById("pref-handoff-list");
+  var prefHandoffHintEl = document.getElementById("pref-handoff-hint");
+  var prefWorkdirLabelEl = document.getElementById("pref-workdir-label");
+  var prefWorkdirInputEl = document.getElementById("pref-workdir-input");
+  var prefWorkdirChooseBtnEl = document.getElementById("pref-workdir-choose-btn");
+  var prefWorkdirChooseLabelEl = document.getElementById("pref-workdir-choose-label");
+  var prefWorkdirClearBtnEl = document.getElementById("pref-workdir-clear-btn");
+  var prefWorkdirHintEl = document.getElementById("pref-workdir-hint");
+  var prefWorkdirPickerNoteEl = document.getElementById("pref-workdir-picker-note");
+  var prefErrorBoxEl = document.getElementById("pref-error-box");
+  var prefSaveBtnEl = document.getElementById("pref-save-btn");
+  var prefSaveStatusEl = document.getElementById("pref-save-status");
+
+  /* Step 2 */
+  var toolsIsolationNoteEl = document.getElementById("tools-isolation-note");
+  var toolsCardsRootEl = document.getElementById("tools-cards-root");
+
+  /* Step 3 */
+  var ghNeedToolCalloutEl = document.getElementById("gh-need-tool-callout");
+  var ghPlaintextCalloutEl = document.getElementById("gh-plaintext-callout");
+  var ghAuthTitleEl = document.getElementById("gh-auth-title");
+  var ghAuthPillEl = document.getElementById("gh-auth-pill");
+  var ghAuthDescEl = document.getElementById("gh-auth-desc");
+  var ghAccountMetaEl = document.getElementById("gh-account-meta");
+  var ghDeviceBoxEl = document.getElementById("gh-device-box");
+  var ghDeviceHeadingEl = document.getElementById("gh-device-heading");
+  var ghDeviceCodeEl = document.getElementById("gh-device-code");
+  var ghCopyCodeBtnEl = document.getElementById("gh-copy-code-btn");
+  var ghDeviceUrlBoxEl = document.getElementById("gh-device-url-box");
+  var ghDeviceUrlEl = document.getElementById("gh-device-url");
+  var ghCopyUrlBtnEl = document.getElementById("gh-copy-url-btn");
+  var ghDeviceNoteEl = document.getElementById("gh-device-note");
+  var ghLoginErrorEl = document.getElementById("gh-login-error");
+  var ghLoginBtnEl = document.getElementById("gh-login-btn");
+  var ghLoginPhaseTextEl = document.getElementById("gh-login-phase-text");
+  var ghSharedNoteEl = document.getElementById("gh-shared-note");
+  var ghIdentityTitleEl = document.getElementById("gh-identity-title");
+  var ghIdentityPillEl = document.getElementById("gh-identity-pill");
+  var ghIdentityMetaEl = document.getElementById("gh-identity-meta");
+  var ghIdentityMissingNoteEl = document.getElementById("gh-identity-missing-note");
+
+  /* Step 4 */
+  var aiSkipActiveBannerEl = document.getElementById("ai-skip-active-banner");
+  var aiModeCliBtnEl = document.getElementById("ai-mode-cli-btn");
+  var aiModeCliPillEl = document.getElementById("ai-mode-cli-pill");
+  var aiModeCliTitleEl = document.getElementById("ai-mode-cli-title");
+  var aiModeCliDescEl = document.getElementById("ai-mode-cli-desc");
+  var aiModeApiBtnEl = document.getElementById("ai-mode-api-btn");
+  var aiModeApiPillEl = document.getElementById("ai-mode-api-pill");
+  var aiModeApiTitleEl = document.getElementById("ai-mode-api-title");
+  var aiModeApiDescEl = document.getElementById("ai-mode-api-desc");
+  var aiCliPanelEl = document.getElementById("ai-cli-panel");
+  var aiCliHeadingEl = document.getElementById("ai-cli-heading");
+  var aiCliRecheckHintEl = document.getElementById("ai-cli-recheck-hint");
+  var aiCliListEl = document.getElementById("ai-cli-list");
+  var aiApiPanelEl = document.getElementById("ai-api-panel");
+  var aiApiBillingNoteEl = document.getElementById("ai-api-billing-note");
+  var aiApiProviderTabsEl = document.getElementById("ai-api-provider-tabs");
+  var aiApiProviderTitleEl = document.getElementById("ai-api-provider-title");
+  var aiApiSavedPillEl = document.getElementById("ai-api-saved-pill");
+  var aiApiDeleteBtnEl = document.getElementById("ai-api-delete-btn");
+  var aiApiKeyLabelEl = document.getElementById("ai-api-key-label");
+  var aiApiKeyInputEl = document.getElementById("ai-api-key-input");
+  var aiApiKeyHintEl = document.getElementById("ai-api-key-hint");
+  var aiApiModelLabelEl = document.getElementById("ai-api-model-label");
+  var aiApiModelInputEl = document.getElementById("ai-api-model-input");
+  var aiApiUrlLabelEl = document.getElementById("ai-api-url-label");
+  var aiApiUrlInputEl = document.getElementById("ai-api-url-input");
+  var aiApiUrlHintEl = document.getElementById("ai-api-url-hint");
+  var aiApiFeedbackEl = document.getElementById("ai-api-feedback");
+  var aiApiTestBtnEl = document.getElementById("ai-api-test-btn");
+  var aiApiSaveBtnEl = document.getElementById("ai-api-save-btn");
+  var aiDefaultCardEl = document.getElementById("ai-default-card");
+  var aiDefaultTitleEl = document.getElementById("ai-default-title");
+  var aiDefaultCurrentPillEl = document.getElementById("ai-default-current-pill");
+  var aiDefaultDescEl = document.getElementById("ai-default-desc");
+  var aiDefaultOptionsEl = document.getElementById("ai-default-options");
+  var aiSkipRowEl = document.getElementById("ai-skip-row");
+  var aiSkipDescEl = document.getElementById("ai-skip-desc");
+  var aiSkipBtnEl = document.getElementById("ai-skip-btn");
+
+  /* Step 5 */
+  var finishDoneBannerEl = document.getElementById("finish-done-banner");
+  var finishAgeBannerEl = document.getElementById("finish-age-banner");
+  var finishChecklistTitleEl = document.getElementById("finish-checklist-title");
+  var finishReadyPillEl = document.getElementById("finish-ready-pill");
+  var finishSummaryListEl = document.getElementById("finish-summary-list");
+  var finishRuntimeTitleEl = document.getElementById("finish-runtime-title");
+  var rtColNameEl = document.getElementById("rt-col-name");
+  var rtColVersionEl = document.getElementById("rt-col-version");
+  var rtColDateEl = document.getElementById("rt-col-date");
+  var rtColAgeEl = document.getElementById("rt-col-age");
+  var finishRuntimeTbodyEl = document.getElementById("finish-runtime-tbody");
+
+  /* Footer & Dialog */
+  var backBtnEl = document.getElementById("back-btn");
+  var laterBtnEl = document.getElementById("later-btn");
+  var footerNoteEl = document.getElementById("footer-note");
+  var nextBtnEl = document.getElementById("next-btn");
+  var finishBtnEl = document.getElementById("finish-btn");
+
+  var dialogBackdropEl = document.getElementById("setup-dialog-backdrop");
+  var dialogTitleEl = document.getElementById("setup-dialog-title");
+  var dialogBodyEl = document.getElementById("setup-dialog-body");
+  var dialogCloseBtnEl = document.getElementById("setup-dialog-close");
+  var dialogCancelBtnEl = document.getElementById("setup-dialog-cancel");
+  var dialogConfirmBtnEl = document.getElementById("setup-dialog-confirm");
+  var toastEl = document.getElementById("toast");
+
+  var state = {
+    stepIndex: 0,
+    lang: "zh",
+    theme: "light",
+    loading: false,
+    prefs: null,
+    status: null,
+    apiData: null,
+    prefDraft: {
+      handoff_target: null,
+      default_workdir: "",
+      dirty: false,
+      saving: false,
+      picking: false,
+      pickerSeq: 0,
+      pickerNoteKey: "",
+      savedHint: "",
+      error: ""
+    },
+    installJob: {
+      active: false,
+      tool: null,
+      job: null,
+      phase: null,
+      received: 0,
+      total: 0,
+      cancelling: false,
+      timer: null,
+      lastResultByTool: {}
+    },
+    ghLogin: {
+      active: false,
+      job: null,
+      phase: null,
+      code: null,
+      url: null,
+      error: "",
+      timer: null
+    },
+    aiTab: null, /* "cli" | "api" | null */
+    selectedProviderId: "api-anthropic",
+    apiFormDrafts: {}, /* providerId -> { model, base_url } (NEVER stores API key!) */
+    apiBusy: false,
+    apiFeedback: { kind: "", text: "" },
+    finished: false,
+    dialog: {
+      open: false,
+      busy: false,
+      onConfirm: null,
+      opener: null
+    }
+  };
+
+  var toastTimer = null;
+  var toolCardRefs = {};
+
+  function t(key) {
+    var bundle = STRINGS[state.lang] || STRINGS.zh;
+    if (Object.prototype.hasOwnProperty.call(bundle, key)) {
+      return bundle[key];
+    }
+    return STRINGS.zh[key] || key;
+  }
+
+  function clearChildren(el) {
+    if (!el) return;
+    while (el.firstChild) {
+      el.removeChild(el.firstChild);
+    }
+  }
+
+  function showToast(text, duration) {
+    if (!text) return;
+    toastEl.textContent = String(text);
+    toastEl.classList.add("is-show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toastEl.classList.remove("is-show");
+    }, typeof duration === "number" && duration > 0 ? duration : 2600);
+  }
+
+  function copyText(text) {
+    if (!text) return;
+    if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(function () {
+        showToast(t("copied"));
+      }).catch(function () {
+        fallbackCopy(text);
+      });
+      return;
+    }
+    fallbackCopy(text);
+  }
+
+  function fallbackCopy(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "readonly");
+      ta.className = "is-hidden-el";
+      document.body.appendChild(ta);
+      ta.classList.remove("is-hidden-el");
+      ta.select();
+      var ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      showToast(ok ? t("copied") : t("copy_failed"));
+    } catch (_err) {
+      showToast(t("copy_failed"));
+    }
+  }
+
+  function formatBytes(bytes) {
+    if (typeof bytes !== "number" || bytes <= 0) return "0 B";
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function isValidHttpsUrl(raw) {
+    if (typeof raw !== "string") return false;
+    var s = raw.trim();
+    if (s.toLowerCase().indexOf(HTTPS_PREFIX) !== 0) return false;
+    var rest = s.slice(HTTPS_PREFIX.length);
+    if (!rest || /\s/.test(s) || s.indexOf("?") !== -1 || s.indexOf("#") !== -1) return false;
+    var host = rest.split("/")[0];
+    if (!host || host.indexOf("@") !== -1) return false;
+    return true;
+  }
+
+  function applyTheme(next) {
+    var resolved = (next === "dark" || next === "light")
+      ? next
+      : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    state.theme = resolved;
+    document.documentElement.setAttribute("data-theme", resolved);
+    if (setupThemeBtnEl) {
+      var isDark = resolved === "dark";
+      setupThemeBtnEl.classList.toggle("is-dark", isDark);
+      setupThemeBtnEl.setAttribute("aria-checked", isDark ? "true" : "false");
+      setupThemeBtnEl.title = isDark ? t("theme_toggle_light") : t("theme_toggle_dark");
+      setupThemeBtnEl.setAttribute("aria-label", setupThemeBtnEl.title);
+    }
+  }
+
+  function applyHtmlLang(lang) {
+    var map = { zh: "zh-CN", en: "en", ja: "ja" };
+    document.documentElement.setAttribute("lang", map[lang] || "zh-CN");
+    document.title = t("page_title");
+  }
+
+  /* ====== Dialog Manager (Esc closes) ====== */
+
+  function openDialog(opts) {
+    state.dialog.open = true;
+    state.dialog.busy = false;
+    state.dialog.onConfirm = typeof opts.onConfirm === "function" ? opts.onConfirm : null;
+    state.dialog.opener = document.activeElement;
+
+    dialogTitleEl.textContent = opts.title || "";
+    clearChildren(dialogBodyEl);
+    if (typeof opts.buildBody === "function") {
+      opts.buildBody(dialogBodyEl);
+    }
+    dialogCancelBtnEl.textContent = opts.cancelLabel || t("cancel");
+    dialogConfirmBtnEl.textContent = opts.confirmLabel || t("confirm");
+    dialogConfirmBtnEl.className = "setup-btn " + (opts.danger ? "setup-btn--danger" : "setup-btn--primary");
+    dialogConfirmBtnEl.disabled = false;
+    dialogCancelBtnEl.disabled = false;
+    dialogCloseBtnEl.disabled = false;
+
+    dialogBackdropEl.classList.add("is-open");
+    dialogBackdropEl.setAttribute("aria-hidden", "false");
+    dialogConfirmBtnEl.focus();
+  }
+
+  function closeDialog(force) {
+    if (!state.dialog.open) return;
+    if (state.dialog.busy && !force) return;
+    state.dialog.open = false;
+    state.dialog.busy = false;
+    state.dialog.onConfirm = null;
+    dialogBackdropEl.classList.remove("is-open");
+    dialogBackdropEl.setAttribute("aria-hidden", "true");
+    var opener = state.dialog.opener;
+    state.dialog.opener = null;
+    if (opener && typeof opener.focus === "function") {
+      try {
+        opener.focus();
+      } catch (_err) {
+        // Ignore focus errors if element was detached
+      }
+    }
+  }
+
+  function setDialogBusy(busy) {
+    state.dialog.busy = Boolean(busy);
+    dialogConfirmBtnEl.disabled = state.dialog.busy;
+    dialogCancelBtnEl.disabled = state.dialog.busy;
+    dialogCloseBtnEl.disabled = state.dialog.busy;
+  }
+
+  /* ====== Polling Cleanup Helpers ====== */
+
+  function stopInstallPoll() {
+    if (state.installJob.timer) {
+      clearTimeout(state.installJob.timer);
+      state.installJob.timer = null;
+    }
+  }
+
+  function clearGhDeviceSecrets() {
+    state.ghLogin.code = null;
+    state.ghLogin.url = null;
+    if (ghDeviceCodeEl) ghDeviceCodeEl.textContent = "";
+    if (ghDeviceUrlEl) ghDeviceUrlEl.textContent = "";
+    if (ghDeviceBoxEl) ghDeviceBoxEl.classList.add("is-hidden-el");
+    if (ghDeviceUrlBoxEl) ghDeviceUrlBoxEl.classList.add("is-hidden-el");
+  }
+
+  function stopGhPoll() {
+    if (state.ghLogin.timer) {
+      clearTimeout(state.ghLogin.timer);
+      state.ghLogin.timer = null;
+    }
+  }
+
+  /* ====== Data Loading ====== */
+
+  function setGlobalError(msg) {
+    var clean = typeof msg === "string" ? msg.trim() : "";
+    globalErrorBoxEl.textContent = clean;
+    globalErrorBoxEl.classList.toggle("is-hidden-el", !clean);
+  }
+
+  function syncDraftsFromLoadedData(resetWorkdirDraft) {
+    if (state.prefs) {
+      if (state.prefs.language === "zh" || state.prefs.language === "en" || state.prefs.language === "ja") {
+        state.lang = state.prefs.language;
+      }
+      if (resetWorkdirDraft || !state.prefDraft.dirty) {
+        state.prefDraft.handoff_target = state.prefs.handoff_target || null;
+        state.prefDraft.default_workdir = state.prefs.default_workdir || "";
+        state.prefDraft.dirty = false;
+      }
+    }
+    if (state.apiData && Array.isArray(state.apiData.providers)) {
+      state.apiData.providers.forEach(function (p) {
+        if (!p || !p.id) return;
+        if (!state.apiFormDrafts[p.id]) {
+          state.apiFormDrafts[p.id] = {
+            model: p.model || "",
+            base_url: p.base_url || ""
+          };
+        }
+      });
+    }
+  }
+
+  function loadAllData(opts) {
+    var options = opts || {};
+    state.loading = true;
+    recheckBtnEl.disabled = true;
+    recheckBtnEl.classList.add("is-busy");
+    recheckBtnLabelEl.textContent = t("rechecking");
+
+    return Promise.all([
+      window.DotBridgeData.preferences(),
+      window.DotBridgeData.setupStatus(),
+      window.DotBridgeData.apiProviders()
+    ]).then(function (results) {
+      state.loading = false;
+      recheckBtnEl.disabled = false;
+      recheckBtnEl.classList.remove("is-busy");
+
+      var prefs = results[0];
+      var status = results[1];
+      var apiData = results[2];
+
+      if (prefs && prefs.ok !== false) {
+        state.prefs = prefs;
+      }
+      if (status && status.ok !== false) {
+        state.status = status;
+      }
+      if (apiData && apiData.ok !== false) {
+        state.apiData = apiData;
+      }
+
+      var err = (prefs && prefs.ok === false && prefs.error) ||
+        (status && status.ok === false && status.error) ||
+        (apiData && apiData.ok === false && apiData.error) ||
+        "";
+      setGlobalError(err);
+
+      syncDraftsFromLoadedData(Boolean(options.resetDrafts));
+
+      /* Decide default AI tab only if user already picked one (never preselect skip!) */
+      if (state.aiTab === null && state.prefs && state.prefs.backend && state.prefs.backend !== "none") {
+        if (state.prefs.backend.indexOf("api-") === 0) {
+          state.aiTab = "api";
+          state.selectedProviderId = state.prefs.backend;
+        } else {
+          state.aiTab = "cli";
+        }
+      }
+
+      renderAll();
+    }).catch(function () {
+      state.loading = false;
+      recheckBtnEl.disabled = false;
+      recheckBtnEl.classList.remove("is-busy");
+      recheckBtnLabelEl.textContent = t("recheck");
+      setGlobalError("Failed to load setup status");
+    });
+  }
+
+  function refreshStatusAndProviders() {
+    state.loading = true;
+    recheckBtnEl.disabled = true;
+    recheckBtnEl.classList.add("is-busy");
+    recheckBtnLabelEl.textContent = t("rechecking");
+
+    return Promise.all([
+      window.DotBridgeData.preferences(),
+      window.DotBridgeData.setupStatus(),
+      window.DotBridgeData.apiProviders()
+    ]).then(function (results) {
+      state.loading = false;
+      recheckBtnEl.disabled = false;
+      recheckBtnEl.classList.remove("is-busy");
+      if (results[0] && results[0].ok !== false) state.prefs = results[0];
+      if (results[1] && results[1].ok !== false) state.status = results[1];
+      if (results[2] && results[2].ok !== false) state.apiData = results[2];
+      syncDraftsFromLoadedData(false);
+      renderAll();
+    }).catch(function () {
+      state.loading = false;
+      recheckBtnEl.disabled = false;
+      recheckBtnEl.classList.remove("is-busy");
+      recheckBtnLabelEl.textContent = t("recheck");
+    });
+  }
+
+  /* ====== Step Status Calculations ====== */
+
+  function isStepComplete(stepId) {
+    var st = state.status;
+    var pr = state.prefs;
+    if (stepId === "prefs") {
+      return Boolean(pr && pr.language);
+    }
+    if (stepId === "tools") {
+      return Boolean(st && st.git && st.git.available && st.gh && st.gh.available);
+    }
+    if (stepId === "github") {
+      return Boolean(
+        st &&
+        st.github && st.github.logged_in && st.github.plaintext === false &&
+        st.identity && st.identity.source && st.identity.source !== "missing"
+      );
+    }
+    if (stepId === "ai") {
+      return Boolean(pr && !pr.choice_required && pr.backend);
+    }
+    if (stepId === "finish") {
+      return Boolean(st && st.ready);
+    }
+    return false;
+  }
+
+  function getStepMetaLabel(stepId) {
+    if (stepId === "ai" && state.prefs && state.prefs.backend === "none" && !state.prefs.choice_required) {
+      return t("step_meta_skipped");
+    }
+    if (isStepComplete(stepId)) {
+      return stepId === "finish" ? t("step_meta_ready") : t("step_meta_done");
+    }
+    if (stepId === "tools" || stepId === "github") {
+      return t("step_meta_needed");
+    }
+    return t("step_meta_pending");
+  }
+
+  /* ====== Render: Chrome & Rail ====== */
+
+  function renderRail() {
+    applyHtmlLang(state.lang);
+    railSubtitleEl.textContent = t("rail_subtitle");
+    railThemeLabelEl.textContent = t("rail_theme");
+    applyTheme(state.theme);
+
+    if (setupMockLabelEl) {
+      setupMockLabelEl.textContent = t("mock_state_label");
+    }
+
+    clearChildren(setupStepListEl);
+    var names = t("step_names");
+    STEP_IDS.forEach(function (stepId, idx) {
+      var li = document.createElement("li");
+      var btn = document.createElement("button");
+      btn.type = "button";
+      var active = idx === state.stepIndex;
+      var done = isStepComplete(stepId);
+      var warn = !done && (stepId === "tools" || stepId === "github") && state.status !== null;
+      btn.className = "setup-step-btn" +
+        (active ? " is-active" : "") +
+        (!active && done ? " is-done" : "") +
+        (!active && warn ? " is-warn" : "");
+      if (active) {
+        btn.setAttribute("aria-current", "step");
+      }
+
+      var num = document.createElement("span");
+      num.className = "setup-step-num";
+      num.textContent = (!active && done) ? "✓" : String(idx + 1);
+
+      var copy = document.createElement("span");
+      copy.className = "setup-step-copy";
+
+      var nameEl = document.createElement("span");
+      nameEl.className = "setup-step-name";
+      nameEl.textContent = names[idx] || stepId;
+
+      var metaEl = document.createElement("span");
+      metaEl.className = "setup-step-meta";
+      metaEl.textContent = getStepMetaLabel(stepId);
+
+      copy.appendChild(nameEl);
+      copy.appendChild(metaEl);
+      btn.appendChild(num);
+      btn.appendChild(copy);
+      btn.addEventListener("click", function () {
+        goToStep(idx);
+      });
+      li.appendChild(btn);
+      setupStepListEl.appendChild(li);
+    });
+  }
+
+  function renderHeaderAndFooter() {
+    var titles = t("step_titles");
+    var descs = t("step_descs");
+    stepHeadingEl.textContent = titles[state.stepIndex] || "";
+    stepSubheadingEl.textContent = descs[state.stepIndex] || "";
+    recheckBtnLabelEl.textContent = state.loading ? t("rechecking") : t("recheck");
+
+    STEP_IDS.forEach(function (id, idx) {
+      if (panes[id]) {
+        panes[id].classList.toggle("is-hidden-el", idx !== state.stepIndex);
+      }
+    });
+
+    var isFirst = state.stepIndex === 0;
+    var isLast = state.stepIndex === STEP_IDS.length - 1;
+
+    backBtnEl.textContent = t("back");
+    backBtnEl.classList.toggle("is-hidden-el", isFirst);
+
+    laterBtnEl.textContent = t("later");
+    laterBtnEl.classList.toggle("is-hidden-el", !isLast);
+
+    nextBtnEl.textContent = t("next");
+    nextBtnEl.classList.toggle("is-hidden-el", isLast);
+
+    finishBtnEl.textContent = t("finish");
+    finishBtnEl.classList.toggle("is-hidden-el", !isLast);
+
+    var ready = Boolean(state.status && state.status.ready);
+    finishBtnEl.disabled = !ready;
+    if (isLast && !ready) {
+      footerNoteEl.textContent = t("footer_finish_blocked");
+    } else {
+      footerNoteEl.textContent = "";
+    }
+  }
+
+  /* ====== Render: Step 1 (Preferences) ====== */
+
+  function renderPrefsStep() {
+    prefLangLabelEl.textContent = t("pref_lang_label");
+    prefLangHintEl.textContent = t("pref_lang_hint");
+    prefHandoffLabelEl.textContent = t("pref_handoff_label");
+    prefWorkdirLabelEl.textContent = t("pref_workdir_label");
+    prefWorkdirInputEl.placeholder = t("pref_workdir_placeholder");
+    prefWorkdirHintEl.textContent = t("pref_workdir_hint");
+    if (prefWorkdirChooseLabelEl) {
+      prefWorkdirChooseLabelEl.textContent = t("pref_workdir_choose");
+    } else if (prefWorkdirChooseBtnEl) {
+      prefWorkdirChooseBtnEl.textContent = t("pref_workdir_choose");
+    }
+    if (prefWorkdirChooseBtnEl) {
+      prefWorkdirChooseBtnEl.disabled = state.prefDraft.saving || state.prefDraft.picking;
+      prefWorkdirChooseBtnEl.setAttribute("aria-busy", state.prefDraft.picking ? "true" : "false");
+    }
+    if (prefWorkdirPickerNoteEl) {
+      var pickerNoteText = state.prefDraft.pickerNoteKey ? t(state.prefDraft.pickerNoteKey) : "";
+      prefWorkdirPickerNoteEl.textContent = pickerNoteText;
+      prefWorkdirPickerNoteEl.classList.toggle("is-hidden-el", !pickerNoteText);
+    }
+    prefWorkdirClearBtnEl.textContent = t("pref_workdir_clear");
+    prefSaveBtnEl.textContent = state.prefDraft.saving ? t("pref_saving") : t("pref_save_btn");
+    prefSaveBtnEl.disabled = state.prefDraft.saving || state.prefDraft.picking;
+    prefSaveStatusEl.textContent = state.prefDraft.savedHint || "";
+
+    prefErrorBoxEl.textContent = state.prefDraft.error || "";
+    prefErrorBoxEl.classList.toggle("is-hidden-el", !state.prefDraft.error);
+
+    /* Languages */
+    clearChildren(prefLangGridEl);
+    var langs = (state.prefs && Array.isArray(state.prefs.languages) && state.prefs.languages.length)
+      ? state.prefs.languages
+      : [
+          { id: "zh", label: "中文" },
+          { id: "en", label: "English" },
+          { id: "ja", label: "日本語" }
+        ];
+    langs.forEach(function (item) {
+      var active = item.id === state.lang;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "setup-lang-btn" + (active ? " is-active" : "");
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", active ? "true" : "false");
+
+      var labelSpan = document.createElement("span");
+      labelSpan.textContent = item.label;
+      var codeSpan = document.createElement("span");
+      codeSpan.className = "setup-lang-code";
+      codeSpan.textContent = item.id;
+
+      btn.appendChild(labelSpan);
+      btn.appendChild(codeSpan);
+      btn.addEventListener("click", function () {
+        selectLanguage(item.id);
+      });
+      prefLangGridEl.appendChild(btn);
+    });
+
+    /* Handoff targets */
+    clearChildren(prefHandoffListEl);
+    var handoffOpts = (state.prefs && Array.isArray(state.prefs.handoff_options))
+      ? state.prefs.handoff_options
+      : [];
+
+    if (!handoffOpts.length) {
+      prefHandoffBadgeEl.classList.add("is-hidden-el");
+      prefHandoffHintEl.textContent = t("pref_handoff_none_hint");
+      var emptyChip = document.createElement("div");
+      emptyChip.className = "setup-option-chip is-active";
+      var emptyText = document.createElement("span");
+      emptyText.textContent = t("pref_handoff_none");
+      var emptyDot = document.createElement("span");
+      emptyDot.className = "setup-option-dot";
+      emptyChip.appendChild(emptyText);
+      emptyChip.appendChild(emptyDot);
+      prefHandoffListEl.appendChild(emptyChip);
+    } else {
+      prefHandoffHintEl.textContent = t("pref_handoff_hint");
+      if (state.prefs && state.prefs.handoff_target && !state.prefDraft.dirty) {
+        prefHandoffBadgeEl.textContent = state.prefs.handoff_saved ? t("pref_handoff_saved") : t("pref_handoff_auto");
+        prefHandoffBadgeEl.classList.remove("is-hidden-el");
+      } else {
+        prefHandoffBadgeEl.classList.add("is-hidden-el");
+      }
+
+      var allChoices = handoffOpts.concat([{ id: null, label: t("pref_handoff_none") }]);
+      allChoices.forEach(function (opt) {
+        var selected = (state.prefDraft.handoff_target || null) === (opt.id || null);
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "setup-option-chip" + (selected ? " is-active" : "");
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("aria-checked", selected ? "true" : "false");
+
+        var textEl = document.createElement("span");
+        textEl.textContent = opt.label;
+        var dotEl = document.createElement("span");
+        dotEl.className = "setup-option-dot";
+
+        btn.appendChild(textEl);
+        btn.appendChild(dotEl);
+        btn.addEventListener("click", function () {
+          state.prefDraft.handoff_target = opt.id || null;
+          state.prefDraft.dirty = true;
+          state.prefDraft.savedHint = "";
+          state.prefDraft.error = "";
+          renderPrefsStep();
+        });
+        prefHandoffListEl.appendChild(btn);
+      });
+    }
+
+    /* Default workdir */
+    if (document.activeElement !== prefWorkdirInputEl) {
+      prefWorkdirInputEl.value = state.prefDraft.default_workdir || "";
+    }
+    prefWorkdirClearBtnEl.disabled = !prefWorkdirInputEl.value.trim() || state.prefDraft.saving || state.prefDraft.picking;
+  }
+
+  function chooseWorkdirFolder() {
+    if (state.prefDraft.picking || state.prefDraft.saving) return;
+    var seq = state.prefDraft.pickerSeq + 1;
+    state.prefDraft.pickerSeq = seq;
+    state.prefDraft.pickerNoteKey = "";
+
+    var invoke;
+    if (window.DotBridgeData && typeof window.DotBridgeData.setupChooseFolder === "function") {
+      invoke = function () { return window.DotBridgeData.setupChooseFolder(); };
+    } else if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.setup_choose_folder === "function") {
+      invoke = function () { return window.pywebview.api.setup_choose_folder(); };
+    } else {
+      state.prefDraft.pickerNoteKey = "pref_workdir_picker_unavailable";
+      renderPrefsStep();
+      prefWorkdirInputEl.focus();
+      return;
+    }
+
+    state.prefDraft.picking = true;
+    renderPrefsStep();
+
+    Promise.resolve().then(invoke).then(function (res) {
+      if (state.prefDraft.pickerSeq !== seq) return;
+      state.prefDraft.picking = false;
+      if (!res || typeof res !== "object" || res.ok === false) {
+        state.prefDraft.pickerNoteKey = (res && res.unavailable)
+          ? "pref_workdir_picker_unavailable"
+          : "pref_workdir_picker_failed";
+        renderPrefsStep();
+        return;
+      }
+      if (typeof res.path === "string" && res.path.trim()) {
+        state.prefDraft.default_workdir = res.path;
+        state.prefDraft.dirty = true;
+        state.prefDraft.savedHint = "";
+        state.prefDraft.error = "";
+        state.prefDraft.pickerNoteKey = "";
+        prefWorkdirInputEl.value = res.path;
+      } else {
+        state.prefDraft.pickerNoteKey = "";
+      }
+      renderPrefsStep();
+    }).catch(function () {
+      if (state.prefDraft.pickerSeq !== seq) return;
+      state.prefDraft.picking = false;
+      state.prefDraft.pickerNoteKey = "pref_workdir_picker_failed";
+      renderPrefsStep();
+    });
+  }
+
+  function selectLanguage(langId) {
+    if (langId !== "zh" && langId !== "en" && langId !== "ja") return;
+    if (langId === state.lang) return;
+    state.lang = langId;
+    state.prefDraft.savedHint = "";
+    state.prefDraft.error = "";
+    renderAll();
+
+    window.DotBridgeData.setPreferences({ language: langId }).then(function (res) {
+      if (res && res.ok === false) {
+        showToast(res.error || t("pref_save_fail"));
+        return;
+      }
+      refreshStatusAndProviders();
+    });
+  }
+
+  function savePreferences(silentSuccess) {
+    if (state.prefDraft.saving) return Promise.resolve(false);
+    var workdirRaw = prefWorkdirInputEl.value.trim();
+    var payload = {
+      language: state.lang,
+      default_workdir: workdirRaw ? workdirRaw : null
+    };
+    var hasHandoffOpts = Boolean(state.prefs && Array.isArray(state.prefs.handoff_options) && state.prefs.handoff_options.length);
+    if (hasHandoffOpts || state.prefDraft.handoff_target === null) {
+      payload.handoff_target = hasHandoffOpts ? (state.prefDraft.handoff_target || null) : null;
+    }
+
+    state.prefDraft.saving = true;
+    state.prefDraft.error = "";
+    state.prefDraft.savedHint = "";
+    state.prefDraft.pickerNoteKey = "";
+    renderPrefsStep();
+
+    return window.DotBridgeData.setPreferences(payload).then(function (res) {
+      state.prefDraft.saving = false;
+      if (!res || res.ok === false) {
+        state.prefDraft.error = (res && res.error) || t("pref_save_fail");
+        renderPrefsStep();
+        return false;
+      }
+      state.prefDraft.dirty = false;
+      state.prefDraft.default_workdir = workdirRaw;
+      state.prefDraft.savedHint = t("pref_saved_ok");
+      if (!silentSuccess) {
+        showToast(t("pref_saved_ok"));
+      }
+      return refreshStatusAndProviders().then(function () { return true; });
+    }).catch(function () {
+      state.prefDraft.saving = false;
+      state.prefDraft.error = t("pref_save_fail");
+      renderPrefsStep();
+      return false;
+    });
+  }
+
+  /* ====== Render & Logic: Step 2 (Git & GitHub CLI) ====== */
+
+  function ensureToolCardDom(toolId) {
+    if (toolCardRefs[toolId]) return toolCardRefs[toolId];
+
+    var card = document.createElement("div");
+    card.className = "setup-card";
+    card.setAttribute("data-tool", toolId);
+
+    var head = document.createElement("div");
+    head.className = "setup-card-head";
+    var titleWrap = document.createElement("div");
+    titleWrap.className = "setup-card-title-wrap";
+    var titleEl = document.createElement("h2");
+    titleEl.className = "setup-card-title";
+    var sourcePill = document.createElement("span");
+    sourcePill.className = "setup-pill setup-pill--muted is-hidden-el";
+    titleWrap.appendChild(titleEl);
+    titleWrap.appendChild(sourcePill);
+
+    var statusPill = document.createElement("span");
+    statusPill.className = "setup-pill";
+    head.appendChild(titleWrap);
+    head.appendChild(statusPill);
+
+    var metaGrid = document.createElement("div");
+    metaGrid.className = "setup-meta-grid";
+
+    var ageBanner = document.createElement("div");
+    ageBanner.className = "setup-callout setup-callout--warn is-hidden-el";
+
+    var errorBanner = document.createElement("div");
+    errorBanner.className = "setup-callout setup-callout--danger is-hidden-el";
+
+    var okBanner = document.createElement("div");
+    okBanner.className = "setup-callout setup-callout--ok is-hidden-el";
+
+    /* Fixed-structure progress box to avoid layout jumps while polling */
+    var progressBox = document.createElement("div");
+    progressBox.className = "setup-progress-box is-hidden-el";
+    var progressTop = document.createElement("div");
+    progressTop.className = "setup-progress-top";
+    var phaseSpan = document.createElement("span");
+    phaseSpan.className = "setup-progress-phase";
+    var bytesSpan = document.createElement("span");
+    bytesSpan.className = "setup-progress-bytes";
+    progressTop.appendChild(phaseSpan);
+    progressTop.appendChild(bytesSpan);
+
+    var progressBar = document.createElement("progress");
+    progressBar.className = "setup-progress-bar";
+    progressBar.max = 100;
+
+    var progressActions = document.createElement("div");
+    progressActions.className = "setup-progress-actions";
+    var progressNote = document.createElement("span");
+    progressNote.className = "setup-hint";
+    var cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+    cancelBtn.addEventListener("click", function () {
+      cancelToolInstall();
+    });
+    progressActions.appendChild(progressNote);
+    progressActions.appendChild(cancelBtn);
+
+    progressBox.appendChild(progressTop);
+    progressBox.appendChild(progressBar);
+    progressBox.appendChild(progressActions);
+
+    var btnRow = document.createElement("div");
+    btnRow.className = "setup-btn-row";
+    var installBtn = document.createElement("button");
+    installBtn.type = "button";
+    installBtn.className = "setup-btn setup-btn--primary";
+    installBtn.addEventListener("click", function () {
+      promptToolInstall(toolId);
+    });
+    btnRow.appendChild(installBtn);
+
+    card.appendChild(head);
+    card.appendChild(metaGrid);
+    card.appendChild(ageBanner);
+    card.appendChild(progressBox);
+    card.appendChild(errorBanner);
+    card.appendChild(okBanner);
+    card.appendChild(btnRow);
+
+    toolsCardsRootEl.appendChild(card);
+
+    var refs = {
+      card: card,
+      titleEl: titleEl,
+      sourcePill: sourcePill,
+      statusPill: statusPill,
+      metaGrid: metaGrid,
+      ageBanner: ageBanner,
+      errorBanner: errorBanner,
+      okBanner: okBanner,
+      progressBox: progressBox,
+      phaseSpan: phaseSpan,
+      bytesSpan: bytesSpan,
+      progressBar: progressBar,
+      progressNote: progressNote,
+      cancelBtn: cancelBtn,
+      btnRow: btnRow,
+      installBtn: installBtn
+    };
+    toolCardRefs[toolId] = refs;
+    return refs;
+  }
+
+  function addMetaCell(grid, label, value, opts) {
+    var o = opts || {};
+    var item = document.createElement("div");
+    item.className = "setup-meta-item" + (o.full ? " setup-meta-item--full" : "");
+    var k = document.createElement("span");
+    k.className = "setup-meta-key";
+    k.textContent = label;
+    var v = document.createElement("span");
+    v.className = "setup-meta-val" + (o.mono ? " setup-meta-val--mono" : "");
+    v.textContent = (value !== null && value !== undefined && String(value) !== "") ? String(value) : t("none_val");
+    item.appendChild(k);
+    item.appendChild(v);
+    grid.appendChild(item);
+  }
+
+  function phaseLabel(phase) {
+    var key = "phase_" + (phase || "starting");
+    return t(key);
+  }
+
+  function renderToolCard(toolId, info) {
+    var refs = ensureToolCardDom(toolId);
+    refs.titleEl.textContent = toolId === "git" ? t("tool_git_title") : t("tool_gh_title");
+
+    var isThisInstalling = state.installJob.active && state.installJob.tool === toolId;
+    var anyJobBusy = state.installJob.active || state.ghLogin.active;
+    var avail = Boolean(info && info.available);
+    var dl = (info && info.download) || null;
+
+    if (isThisInstalling) {
+      refs.statusPill.className = "setup-pill setup-pill--info";
+      refs.statusPill.textContent = t("tool_installing");
+    } else if (avail) {
+      refs.statusPill.className = "setup-pill setup-pill--ok";
+      refs.statusPill.textContent = t("tool_ok");
+    } else {
+      refs.statusPill.className = "setup-pill setup-pill--warn";
+      refs.statusPill.textContent = t("tool_missing");
+    }
+
+    if (avail) {
+      refs.sourcePill.textContent = info.private ? t("tool_private_tag") : t("tool_system_tag");
+      refs.sourcePill.classList.remove("is-hidden-el");
+    } else {
+      refs.sourcePill.classList.add("is-hidden-el");
+    }
+
+    clearChildren(refs.metaGrid);
+    if (avail) {
+      addMetaCell(refs.metaGrid, t("tool_version"), info.version || t("none_val"), { mono: true });
+      addMetaCell(refs.metaGrid, t("tool_release_date"), info.release_date || t("none_val"), { mono: true });
+      if (typeof info.age_days === "number") {
+        addMetaCell(refs.metaGrid, t("tool_age"), String(info.age_days) + t("days_unit"));
+      }
+      refs.metaGrid.classList.remove("is-hidden-el");
+    } else if (dl) {
+      addMetaCell(refs.metaGrid, t("tool_dl_source"), dl.source || toolId);
+      addMetaCell(refs.metaGrid, t("tool_dl_version"), dl.version || t("none_val"), { mono: true });
+      addMetaCell(refs.metaGrid, t("tool_dl_archive"), dl.archive || t("none_val"), { mono: true });
+      addMetaCell(refs.metaGrid, t("tool_dl_size"), typeof dl.size_mb === "number" ? ("~" + dl.size_mb + " MB") : t("none_val"));
+      addMetaCell(refs.metaGrid, t("tool_dl_url"), dl.url || t("none_val"), { mono: true, full: true });
+      refs.metaGrid.classList.remove("is-hidden-el");
+    } else {
+      refs.metaGrid.classList.add("is-hidden-el");
+    }
+
+    if (avail && info.update_recommended) {
+      refs.ageBanner.textContent = t("tool_update_hint");
+      refs.ageBanner.classList.remove("is-hidden-el");
+    } else {
+      refs.ageBanner.classList.add("is-hidden-el");
+    }
+
+    /* Progress box update without rebuilding DOM */
+    if (isThisInstalling) {
+      refs.progressBox.classList.remove("is-hidden-el");
+      refs.phaseSpan.textContent = phaseLabel(state.installJob.phase);
+      var rec = state.installJob.received || 0;
+      var tot = state.installJob.total || 0;
+      if (state.installJob.phase === "download") {
+        if (tot > 0) {
+          var pct = Math.min(100, Math.max(0, Math.round((rec / tot) * 100)));
+          refs.progressBar.max = 100;
+          refs.progressBar.value = pct;
+          refs.bytesSpan.textContent = formatBytes(rec) + " / " + formatBytes(tot) + " (" + pct + "%)";
+        } else {
+          refs.progressBar.removeAttribute("value");
+          refs.bytesSpan.textContent = rec > 0 ? (t("bytes_unknown") + formatBytes(rec)) : "";
+        }
+      } else if (state.installJob.phase === "verify" || state.installJob.phase === "extract" || state.installJob.phase === "check" || state.installJob.phase === "publish") {
+        refs.progressBar.removeAttribute("value");
+        refs.bytesSpan.textContent = tot > 0 ? formatBytes(tot) : "";
+      } else {
+        refs.progressBar.removeAttribute("value");
+        refs.bytesSpan.textContent = "";
+      }
+      refs.cancelBtn.textContent = state.installJob.cancelling ? t("tool_cancelling") : t("tool_cancel_btn");
+      refs.cancelBtn.disabled = state.installJob.cancelling || state.installJob.phase === "publish";
+      refs.progressNote.textContent = "";
+    } else {
+      refs.progressBox.classList.add("is-hidden-el");
+    }
+
+    var lastRes = state.installJob.lastResultByTool[toolId] || null;
+    var errText = "";
+    if (!isThisInstalling && lastRes && lastRes.kind === "error") {
+      errText = lastRes.text;
+    } else if (!avail && !dl) {
+      errText = (info && info.error) || t("tool_dl_unsupported");
+    }
+    refs.errorBanner.textContent = errText;
+    refs.errorBanner.classList.toggle("is-hidden-el", !errText);
+
+    var okText = (!isThisInstalling && lastRes && lastRes.kind === "ok") ? lastRes.text : "";
+    refs.okBanner.textContent = okText;
+    refs.okBanner.classList.toggle("is-hidden-el", !okText);
+
+    if (!avail && dl && !isThisInstalling) {
+      refs.btnRow.classList.remove("is-hidden-el");
+      refs.installBtn.textContent = t("tool_install_btn");
+      refs.installBtn.disabled = anyJobBusy;
+    } else {
+      refs.btnRow.classList.add("is-hidden-el");
+    }
+  }
+
+  function renderToolsStep() {
+    toolsIsolationNoteEl.textContent = t("tools_isolation_note");
+    var gitInfo = (state.status && state.status.git) || null;
+    var ghInfo = (state.status && state.status.gh) || null;
+    renderToolCard("git", gitInfo);
+    renderToolCard("gh", ghInfo);
+  }
+
+  function promptToolInstall(toolId) {
+    var info = state.status && state.status[toolId];
+    var dl = info && info.download;
+    if (!dl) return;
+    var toolLabel = toolId === "git" ? t("tool_git_title") : t("tool_gh_title");
+
+    openDialog({
+      title: t("tool_dl_confirm_title") + toolLabel,
+      confirmLabel: t("tool_dl_confirm_btn"),
+      buildBody: function (body) {
+        var p = document.createElement("div");
+        p.textContent = t("tool_dl_confirm_intro");
+        body.appendChild(p);
+
+        var grid = document.createElement("div");
+        grid.className = "setup-meta-grid";
+        addMetaCell(grid, t("tool_dl_source"), dl.source || toolId);
+        addMetaCell(grid, t("tool_dl_version"), dl.version || t("none_val"), { mono: true });
+        addMetaCell(grid, t("tool_dl_archive"), dl.archive || t("none_val"), { mono: true });
+        addMetaCell(grid, t("tool_dl_size"), typeof dl.size_mb === "number" ? ("~" + dl.size_mb + " MB") : t("none_val"));
+        addMetaCell(grid, t("tool_dl_url"), dl.url || t("none_val"), { mono: true, full: true });
+        body.appendChild(grid);
+      },
+      onConfirm: function () {
+        setDialogBusy(true);
+        startToolInstall(toolId).then(function () {
+          closeDialog(true);
+        });
+      }
+    });
+  }
+
+  function startToolInstall(toolId) {
+    state.installJob.lastResultByTool[toolId] = null;
+    return window.DotBridgeData.setupInstall(toolId, true).then(function (res) {
+      if (!res || res.ok === false || !res.job) {
+        state.installJob.lastResultByTool[toolId] = {
+          kind: "error",
+          text: (res && res.error) || t("tool_install_fail")
+        };
+        renderToolsStep();
+        return;
+      }
+      state.installJob.active = true;
+      state.installJob.tool = toolId;
+      state.installJob.job = res.job;
+      state.installJob.phase = res.phase || "starting";
+      state.installJob.received = 0;
+      state.installJob.total = 0;
+      state.installJob.cancelling = false;
+      renderToolsStep();
+      scheduleInstallPoll(false);
+    });
+  }
+
+  function scheduleInstallPoll(immediate) {
+    stopInstallPoll();
+    if (!state.installJob.active || !state.installJob.job) return;
+    state.installJob.timer = setTimeout(function () {
+      pollToolInstall(false);
+    }, immediate ? 120 : 1000);
+  }
+
+  function pollToolInstall(sendCancel) {
+    if (!state.installJob.active || !state.installJob.job) return;
+    var jobId = state.installJob.job;
+    var toolId = state.installJob.tool;
+    window.DotBridgeData.setupInstallPoll(jobId, Boolean(sendCancel)).then(function (res) {
+      if (!state.installJob.active || state.installJob.job !== jobId) return;
+      if (!res) {
+        finishInstallJob(toolId, "error", t("tool_install_fail"));
+        return;
+      }
+      if (typeof res.phase === "string") {
+        state.installJob.phase = res.phase;
+      }
+      if (typeof res.received === "number") {
+        state.installJob.received = res.received;
+      }
+      if (typeof res.total === "number") {
+        state.installJob.total = res.total;
+      }
+
+      if (res.done === true) {
+        if (res.ok === true && res.phase === "done") {
+          finishInstallJob(toolId, "ok", t("tool_install_ok"));
+        } else if (res.phase === "cancelled") {
+          finishInstallJob(toolId, "error", t("tool_install_cancelled"));
+        } else {
+          finishInstallJob(toolId, "error", res.error || t("tool_install_fail"));
+        }
+        return;
+      }
+
+      if (res.ok === false && res.error) {
+        finishInstallJob(toolId, "error", res.error);
+        return;
+      }
+
+      renderToolsStep();
+      scheduleInstallPoll(false);
+    }).catch(function () {
+      finishInstallJob(toolId, "error", t("tool_install_fail"));
+    });
+  }
+
+  function cancelToolInstall() {
+    if (!state.installJob.active || state.installJob.cancelling) return;
+    state.installJob.cancelling = true;
+    stopInstallPoll();
+    renderToolsStep();
+    pollToolInstall(true);
+  }
+
+  function finishInstallJob(toolId, kind, text) {
+    stopInstallPoll();
+    state.installJob.active = false;
+    state.installJob.tool = null;
+    state.installJob.job = null;
+    state.installJob.phase = null;
+    state.installJob.cancelling = false;
+    state.installJob.lastResultByTool[toolId] = { kind: kind, text: text };
+    renderToolsStep();
+    refreshStatusAndProviders();
+  }
+
+  /* ====== Render & Logic: Step 3 (GitHub Login & Identity) ====== */
+
+  function renderGithubStep() {
+    var ghToolOk = Boolean(state.status && state.status.gh && state.status.gh.available);
+    var github = (state.status && state.status.github) || { logged_in: false, login: null, plaintext: false };
+    var identity = (state.status && state.status.identity) || { name: null, email: null, source: "missing" };
+    var plaintextIssue = Boolean(github.plaintext === true || (github.plaintext === null && github.error));
+
+    ghNeedToolCalloutEl.textContent = t("gh_need_tool");
+    ghNeedToolCalloutEl.classList.toggle("is-hidden-el", ghToolOk);
+
+    ghPlaintextCalloutEl.textContent = plaintextIssue ? (github.error || "") : "";
+    ghPlaintextCalloutEl.classList.toggle("is-hidden-el", !plaintextIssue || !github.error);
+
+    ghAuthTitleEl.textContent = t("gh_auth_title");
+    ghSharedNoteEl.textContent = t("gh_shared_note");
+
+    if (plaintextIssue) {
+      ghAuthPillEl.className = "setup-pill setup-pill--danger";
+      ghAuthPillEl.textContent = t("gh_need_attention");
+      ghAuthDescEl.textContent = github.error || t("gh_auth_desc_out");
+    } else if (github.logged_in) {
+      ghAuthPillEl.className = "setup-pill setup-pill--ok";
+      ghAuthPillEl.textContent = t("gh_logged_in");
+      ghAuthDescEl.textContent = t("gh_auth_desc_in");
+    } else {
+      ghAuthPillEl.className = "setup-pill setup-pill--warn";
+      ghAuthPillEl.textContent = t("gh_logged_out");
+      ghAuthDescEl.textContent = t("gh_auth_desc_out");
+    }
+
+    clearChildren(ghAccountMetaEl);
+    if (github.logged_in && github.login) {
+      addMetaCell(ghAccountMetaEl, t("gh_account_label"), github.login, { mono: true });
+      addMetaCell(ghAccountMetaEl, t("gh_cred_store_label"), plaintextIssue ? t("gh_need_attention") : t("gh_cred_store_ok"));
+      ghAccountMetaEl.classList.remove("is-hidden-el");
+    } else {
+      ghAccountMetaEl.classList.add("is-hidden-el");
+    }
+
+    /* Device code box: visible ONLY during phase === "device" */
+    if (state.ghLogin.active && state.ghLogin.phase === "device" && state.ghLogin.code) {
+      ghDeviceHeadingEl.textContent = t("gh_device_heading");
+      ghDeviceCodeEl.textContent = state.ghLogin.code;
+      ghCopyCodeBtnEl.textContent = t("gh_copy_code");
+      ghDeviceNoteEl.textContent = t("gh_device_note");
+      if (state.ghLogin.url) {
+        ghDeviceUrlEl.textContent = state.ghLogin.url;
+        ghCopyUrlBtnEl.textContent = t("gh_copy_url");
+        ghDeviceUrlBoxEl.classList.remove("is-hidden-el");
+      } else {
+        ghDeviceUrlEl.textContent = "";
+        ghDeviceUrlBoxEl.classList.add("is-hidden-el");
+      }
+      ghDeviceBoxEl.classList.remove("is-hidden-el");
+    } else {
+      clearGhDeviceSecrets();
+    }
+
+    ghLoginErrorEl.textContent = state.ghLogin.error || "";
+    ghLoginErrorEl.classList.toggle("is-hidden-el", !state.ghLogin.error);
+
+    var anyJobBusy = state.installJob.active || state.ghLogin.active;
+    if (github.logged_in && !plaintextIssue && !state.ghLogin.active) {
+      ghLoginBtnEl.classList.add("is-hidden-el");
+    } else {
+      ghLoginBtnEl.classList.remove("is-hidden-el");
+      ghLoginBtnEl.textContent = state.ghLogin.active ? t("gh_logging_in") : t("gh_login_btn");
+      ghLoginBtnEl.disabled = !ghToolOk || plaintextIssue || anyJobBusy;
+    }
+
+    if (state.ghLogin.active) {
+      var pKey = "gh_phase_" + (state.ghLogin.phase || "starting");
+      ghLoginPhaseTextEl.textContent = t(pKey);
+    } else {
+      ghLoginPhaseTextEl.textContent = "";
+    }
+
+    /* Commit identity card */
+    ghIdentityTitleEl.textContent = t("gh_identity_title");
+    var idReady = Boolean(identity.source && identity.source !== "missing");
+    ghIdentityPillEl.className = "setup-pill " + (idReady ? "setup-pill--ok" : "setup-pill--warn");
+    ghIdentityPillEl.textContent = idReady ? t("gh_identity_ok") : t("gh_identity_missing");
+
+    clearChildren(ghIdentityMetaEl);
+    var srcLabel = identity.source === "imported"
+      ? t("gh_id_src_imported")
+      : (identity.source === "github" ? t("gh_id_src_github") : t("gh_id_src_missing"));
+    addMetaCell(ghIdentityMetaEl, t("gh_id_name"), identity.name || t("none_val"));
+    addMetaCell(ghIdentityMetaEl, t("gh_id_email"), identity.email || t("none_val"), { mono: true });
+    addMetaCell(ghIdentityMetaEl, t("gh_id_source"), srcLabel, { full: true });
+
+    ghIdentityMissingNoteEl.textContent = t("gh_identity_missing_note");
+    ghIdentityMissingNoteEl.classList.toggle("is-hidden-el", idReady);
+  }
+
+  function promptGhLogin() {
+    openDialog({
+      title: t("gh_confirm_title"),
+      confirmLabel: t("gh_confirm_btn"),
+      buildBody: function (body) {
+        var intro = document.createElement("div");
+        intro.textContent = t("gh_confirm_body");
+        body.appendChild(intro);
+
+        var ul = document.createElement("ul");
+        ul.className = "setup-dialog-list";
+        t("gh_confirm_points").forEach(function (pt) {
+          var li = document.createElement("li");
+          li.textContent = pt;
+          ul.appendChild(li);
+        });
+        body.appendChild(ul);
+      },
+      onConfirm: function () {
+        setDialogBusy(true);
+        startGhLogin().then(function () {
+          closeDialog(true);
+        });
+      }
+    });
+  }
+
+  function startGhLogin() {
+    state.ghLogin.error = "";
+    clearGhDeviceSecrets();
+    return window.DotBridgeData.setupGhLogin(true).then(function (res) {
+      if (!res || res.ok === false || !res.job) {
+        state.ghLogin.error = (res && res.error) || t("gh_login_fail");
+        renderGithubStep();
+        return;
+      }
+      state.ghLogin.active = true;
+      state.ghLogin.job = res.job;
+      state.ghLogin.phase = res.phase || "starting";
+      renderGithubStep();
+      scheduleGhPoll(true);
+    });
+  }
+
+  function scheduleGhPoll(immediate) {
+    stopGhPoll();
+    if (!state.ghLogin.active || !state.ghLogin.job) return;
+    state.ghLogin.timer = setTimeout(function () {
+      pollGhLogin();
+    }, immediate ? 200 : 1000);
+  }
+
+  function pollGhLogin() {
+    if (!state.ghLogin.active || !state.ghLogin.job) return;
+    var jobId = state.ghLogin.job;
+    window.DotBridgeData.setupGhPoll(jobId).then(function (res) {
+      if (!state.ghLogin.active || state.ghLogin.job !== jobId) return;
+      if (!res) {
+        finishGhLogin(false, t("gh_login_fail"));
+        return;
+      }
+      state.ghLogin.phase = res.phase || state.ghLogin.phase;
+
+      if (res.phase === "device") {
+        state.ghLogin.code = res.code || null;
+        state.ghLogin.url = res.url || null;
+      } else {
+        /* Immediately clear one-time code once leaving device phase */
+        clearGhDeviceSecrets();
+      }
+
+      if (res.done === true) {
+        if (res.github && state.status) {
+          state.status.github = res.github;
+        }
+        if (res.identity && state.status) {
+          state.status.identity = res.identity;
+        }
+        if (res.ok === true) {
+          finishGhLogin(true, "");
+        } else {
+          finishGhLogin(false, res.error || t("gh_login_fail"));
+        }
+        return;
+      }
+
+      if (res.ok === false && res.error) {
+        finishGhLogin(false, res.error);
+        return;
+      }
+
+      renderGithubStep();
+      scheduleGhPoll(false);
+    }).catch(function () {
+      finishGhLogin(false, t("gh_login_fail"));
+    });
+  }
+
+  function finishGhLogin(ok, errMsg) {
+    stopGhPoll();
+    state.ghLogin.active = false;
+    state.ghLogin.job = null;
+    state.ghLogin.phase = null;
+    clearGhDeviceSecrets();
+    state.ghLogin.error = ok ? "" : (errMsg || t("gh_login_fail"));
+    if (ok) {
+      showToast(t("gh_login_done"));
+    }
+    renderGithubStep();
+    refreshStatusAndProviders();
+  }
+
+  /* ====== Render & Logic: Step 4 (AI Backend) ====== */
+
+  function getProviderList() {
+    if (state.apiData && Array.isArray(state.apiData.providers) && state.apiData.providers.length) {
+      return state.apiData.providers;
+    }
+    if (state.status && Array.isArray(state.status.api) && state.status.api.length) {
+      return state.status.api;
+    }
+    return [];
+  }
+
+  function getSelectedProvider() {
+    var list = getProviderList();
+    for (var i = 0; i < list.length; i += 1) {
+      if (list[i] && list[i].id === state.selectedProviderId) return list[i];
+    }
+    if (list.length) {
+      state.selectedProviderId = list[0].id;
+      return list[0];
+    }
+    return null;
+  }
+
+  function getCurrentBackendId() {
+    if (state.prefs && !state.prefs.choice_required && state.prefs.backend) {
+      return state.prefs.backend;
+    }
+    return null;
+  }
+
+  function renderAiStep() {
+    var cliList = (state.status && Array.isArray(state.status.cli)) ? state.status.cli : [];
+    var providers = getProviderList();
+    var currentBackend = getCurrentBackendId();
+    var isSkipped = Boolean(currentBackend === "none");
+
+    /* Skip active banner */
+    clearChildren(aiSkipActiveBannerEl);
+    if (isSkipped) {
+      var bannerTitle = document.createElement("div");
+      bannerTitle.className = "setup-callout-title";
+      bannerTitle.textContent = t("ai_skip_active_title");
+      var bannerBody = document.createElement("div");
+      bannerBody.textContent = t("ai_skip_active_body");
+      aiSkipActiveBannerEl.appendChild(bannerTitle);
+      aiSkipActiveBannerEl.appendChild(bannerBody);
+      aiSkipActiveBannerEl.classList.remove("is-hidden-el");
+    } else {
+      aiSkipActiveBannerEl.classList.add("is-hidden-el");
+    }
+
+    /* Two equal choice cards */
+    var readyCliCount = cliList.filter(function (c) { return c && c.installed && c.logged_in !== false; }).length;
+    var configuredApiCount = providers.filter(function (p) { return p && p.configured; }).length;
+
+    aiModeCliTitleEl.textContent = t("ai_choice_cli_title");
+    aiModeCliDescEl.textContent = t("ai_choice_cli_desc");
+    aiModeCliPillEl.textContent = readyCliCount > 0 ? (readyCliCount + t("ai_mode_ready_count")) : t("ai_mode_none_ready");
+    aiModeCliPillEl.className = "setup-pill " + (readyCliCount > 0 ? "setup-pill--ok" : "setup-pill--muted");
+    aiModeCliBtnEl.classList.toggle("is-active", state.aiTab === "cli");
+    aiModeCliBtnEl.setAttribute("aria-selected", state.aiTab === "cli" ? "true" : "false");
+
+    aiModeApiTitleEl.textContent = t("ai_choice_api_title");
+    aiModeApiDescEl.textContent = t("ai_choice_api_desc");
+    aiModeApiPillEl.textContent = configuredApiCount > 0 ? (configuredApiCount + t("ai_mode_configured_count")) : t("ai_mode_none_configured");
+    aiModeApiPillEl.className = "setup-pill " + (configuredApiCount > 0 ? "setup-pill--ok" : "setup-pill--muted");
+    aiModeApiBtnEl.classList.toggle("is-active", state.aiTab === "api");
+    aiModeApiBtnEl.setAttribute("aria-selected", state.aiTab === "api" ? "true" : "false");
+
+    /* CLI Panel */
+    aiCliPanelEl.classList.toggle("is-hidden-el", state.aiTab !== "cli");
+    aiCliHeadingEl.textContent = t("ai_cli_heading");
+    aiCliRecheckHintEl.textContent = t("ai_cli_recheck_hint");
+    clearChildren(aiCliListEl);
+
+    cliList.forEach(function (cli) {
+      var row = document.createElement("div");
+      row.className = "setup-cli-row";
+
+      var infoCol = document.createElement("div");
+      infoCol.className = "setup-cli-info";
+
+      var topLine = document.createElement("div");
+      topLine.className = "setup-cli-top";
+
+      var nameEl = document.createElement("span");
+      nameEl.className = "setup-cli-name";
+      nameEl.textContent = cli.label || cli.id;
+      topLine.appendChild(nameEl);
+
+      if (cli.version) {
+        var verEl = document.createElement("span");
+        verEl.className = "setup-cli-ver";
+        verEl.textContent = "v" + cli.version;
+        topLine.appendChild(verEl);
+      }
+
+      var instPill = document.createElement("span");
+      instPill.className = "setup-pill " + (cli.installed ? "setup-pill--ok" : "setup-pill--muted");
+      instPill.textContent = cli.installed ? t("ai_cli_installed") : t("ai_cli_not_installed");
+      topLine.appendChild(instPill);
+
+      if (cli.installed) {
+        var loginPill = document.createElement("span");
+        if (cli.logged_in === true) {
+          loginPill.className = "setup-pill setup-pill--ok";
+          loginPill.textContent = t("ai_cli_logged_in");
+        } else if (cli.logged_in === false) {
+          loginPill.className = "setup-pill setup-pill--warn";
+          loginPill.textContent = t("ai_cli_not_logged_in");
+        } else {
+          loginPill.className = "setup-pill setup-pill--muted";
+          loginPill.textContent = t("ai_cli_login_unknown");
+        }
+        topLine.appendChild(loginPill);
+      }
+
+      if (currentBackend === cli.id) {
+        var defPill = document.createElement("span");
+        defPill.className = "setup-pill setup-pill--info";
+        defPill.textContent = t("ai_cli_current_tag");
+        topLine.appendChild(defPill);
+      }
+
+      infoCol.appendChild(topLine);
+      row.appendChild(infoCol);
+
+      var actionsCol = document.createElement("div");
+      actionsCol.className = "setup-cli-actions";
+
+      if (!cli.installed) {
+        var instBtn = document.createElement("button");
+        instBtn.type = "button";
+        instBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+        instBtn.textContent = t("ai_cli_install_btn");
+        instBtn.addEventListener("click", function () {
+          promptOpenCli(cli, "install");
+        });
+        actionsCol.appendChild(instBtn);
+      } else {
+        if (cli.logged_in !== true) {
+          var loginBtn = document.createElement("button");
+          loginBtn.type = "button";
+          loginBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+          loginBtn.textContent = t("ai_cli_login_btn");
+          loginBtn.addEventListener("click", function () {
+            promptOpenCli(cli, "login");
+          });
+          actionsCol.appendChild(loginBtn);
+        }
+        if (cli.logged_in !== false && currentBackend !== cli.id) {
+          var useBtn = document.createElement("button");
+          useBtn.type = "button";
+          useBtn.className = "setup-btn setup-btn--primary setup-btn--sm";
+          useBtn.textContent = t("ai_cli_use_btn");
+          useBtn.addEventListener("click", function () {
+            chooseBackend(cli.id);
+          });
+          actionsCol.appendChild(useBtn);
+        }
+      }
+
+      row.appendChild(actionsCol);
+      aiCliListEl.appendChild(row);
+    });
+
+    /* API Panel */
+    aiApiPanelEl.classList.toggle("is-hidden-el", state.aiTab !== "api");
+    aiApiBillingNoteEl.textContent = t("ai_api_billing_note");
+
+    clearChildren(aiApiProviderTabsEl);
+    var selectedProv = getSelectedProvider();
+    providers.forEach(function (p) {
+      var isSel = selectedProv && p.id === selectedProv.id;
+      var tab = document.createElement("button");
+      tab.type = "button";
+      tab.className = "setup-provider-tab" + (isSel ? " is-active" : "") + (p.configured ? " is-configured" : "");
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", isSel ? "true" : "false");
+
+      var dot = document.createElement("span");
+      dot.className = "setup-provider-dot";
+      dot.setAttribute("aria-hidden", "true");
+      var lbl = document.createElement("span");
+      lbl.textContent = p.label || p.id;
+
+      tab.appendChild(dot);
+      tab.appendChild(lbl);
+      tab.addEventListener("click", function () {
+        if (state.selectedProviderId === p.id) return;
+        state.selectedProviderId = p.id;
+        aiApiKeyInputEl.value = ""; /* Clear password input on tab switch */
+        state.apiFeedback = { kind: "", text: "" };
+        renderAiStep();
+      });
+      aiApiProviderTabsEl.appendChild(tab);
+    });
+
+    if (selectedProv) {
+      aiApiProviderTitleEl.textContent = selectedProv.label || selectedProv.id;
+      if (selectedProv.configured && selectedProv.masked_tail) {
+        aiApiSavedPillEl.className = "setup-pill setup-pill--ok";
+        aiApiSavedPillEl.textContent = t("ai_api_saved_tag").replace("{tail}", selectedProv.masked_tail);
+        aiApiDeleteBtnEl.classList.remove("is-hidden-el");
+      } else {
+        aiApiSavedPillEl.className = "setup-pill setup-pill--muted";
+        aiApiSavedPillEl.textContent = t("ai_api_unsaved_tag");
+        aiApiDeleteBtnEl.classList.add("is-hidden-el");
+      }
+      aiApiDeleteBtnEl.textContent = t("ai_api_delete_btn");
+      aiApiDeleteBtnEl.disabled = state.apiBusy;
+
+      aiApiKeyLabelEl.textContent = t("ai_api_key_label");
+      aiApiKeyInputEl.placeholder = t("ai_api_key_placeholder");
+      aiApiKeyHintEl.textContent = t("ai_api_key_hint");
+      aiApiModelLabelEl.textContent = t("ai_api_model_label");
+      aiApiUrlLabelEl.textContent = t("ai_api_url_label");
+
+      var draft = state.apiFormDrafts[selectedProv.id] || {
+        model: selectedProv.model || "",
+        base_url: selectedProv.base_url || ""
+      };
+      state.apiFormDrafts[selectedProv.id] = draft;
+
+      if (document.activeElement !== aiApiModelInputEl) {
+        aiApiModelInputEl.value = draft.model;
+      }
+      aiApiModelInputEl.placeholder = selectedProv.model || "";
+
+      var isOpenAi = selectedProv.id === "api-openai";
+      aiApiUrlInputEl.readOnly = !isOpenAi;
+      if (document.activeElement !== aiApiUrlInputEl) {
+        aiApiUrlInputEl.value = isOpenAi ? draft.base_url : (selectedProv.base_url || "");
+      }
+      aiApiUrlInputEl.placeholder = isOpenAi ? (HTTPS_PREFIX + "api.openai.com/v1") : (selectedProv.base_url || "");
+      aiApiUrlHintEl.textContent = isOpenAi ? t("ai_api_url_hint_openai") : t("ai_api_url_hint_fixed");
+
+      aiApiFeedbackEl.textContent = state.apiFeedback.text || "";
+      aiApiFeedbackEl.className = "setup-api-test-msg" +
+        (state.apiFeedback.kind === "ok" ? " is-ok" : (state.apiFeedback.kind === "error" ? " is-error" : ""));
+
+      aiApiTestBtnEl.textContent = state.apiBusy ? t("ai_api_testing") : t("ai_api_test_btn");
+      aiApiSaveBtnEl.textContent = state.apiBusy ? t("ai_api_saving") : t("ai_api_save_btn");
+      aiApiTestBtnEl.disabled = state.apiBusy;
+      aiApiSaveBtnEl.disabled = state.apiBusy;
+    }
+
+    /* Default backend chooser (shown whenever >= 1 CLI/API backend is available) */
+    var availBackends = (state.apiData && Array.isArray(state.apiData.options))
+      ? state.apiData.options.filter(function (o) { return o && o.id !== "none" && o.available; })
+      : [];
+
+    if (availBackends.length > 0) {
+      aiDefaultCardEl.classList.remove("is-hidden-el");
+      aiDefaultTitleEl.textContent = t("ai_default_title");
+      aiDefaultDescEl.textContent = t("ai_default_desc");
+
+      var activeMatch = availBackends.find(function (o) { return o.id === currentBackend; });
+      if (activeMatch) {
+        aiDefaultCurrentPillEl.textContent = t("ai_default_current") + activeMatch.label;
+        aiDefaultCurrentPillEl.classList.remove("is-hidden-el");
+      } else {
+        aiDefaultCurrentPillEl.classList.add("is-hidden-el");
+      }
+
+      clearChildren(aiDefaultOptionsEl);
+      availBackends.forEach(function (opt) {
+        var selected = opt.id === currentBackend;
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "setup-option-chip" + (selected ? " is-active" : "");
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("aria-checked", selected ? "true" : "false");
+
+        var textEl = document.createElement("span");
+        textEl.textContent = opt.label + (opt.detail ? (" (" + opt.detail + ")") : "");
+        var dotEl = document.createElement("span");
+        dotEl.className = "setup-option-dot";
+
+        btn.appendChild(textEl);
+        btn.appendChild(dotEl);
+        btn.addEventListener("click", function () {
+          chooseBackend(opt.id);
+        });
+        aiDefaultOptionsEl.appendChild(btn);
+      });
+    } else {
+      aiDefaultCardEl.classList.add("is-hidden-el");
+    }
+
+    /* Secondary skip row */
+    aiSkipDescEl.textContent = t("ai_skip_desc");
+    aiSkipBtnEl.textContent = t("ai_skip_btn");
+    aiSkipRowEl.classList.toggle("is-hidden-el", isSkipped);
+  }
+
+  function promptOpenCli(cli, action) {
+    var cmd = action === "install" ? cli.install_command : cli.login_command;
+    var titlePrefix = action === "install" ? t("ai_cli_confirm_install_title") : t("ai_cli_confirm_login_title");
+
+    openDialog({
+      title: titlePrefix + (cli.label || cli.id),
+      confirmLabel: t("ai_cli_confirm_btn"),
+      buildBody: function (body) {
+        var intro = document.createElement("div");
+        intro.textContent = t("ai_cli_confirm_intro");
+        body.appendChild(intro);
+
+        var pre = document.createElement("pre");
+        pre.className = "setup-dialog-cmd";
+        pre.textContent = cmd || "";
+        body.appendChild(pre);
+
+        var copyRow = document.createElement("div");
+        copyRow.className = "setup-btn-row";
+        var copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+        copyBtn.textContent = t("copy");
+        copyBtn.addEventListener("click", function () {
+          copyText(cmd || "");
+        });
+        copyRow.appendChild(copyBtn);
+        body.appendChild(copyRow);
+      },
+      onConfirm: function () {
+        setDialogBusy(true);
+        window.DotBridgeData.setupOpenCli(cli.id, action, true).then(function (res) {
+          closeDialog(true);
+          if (!res || res.ok === false) {
+            showToast((res && res.error) || "Failed to open terminal", 3600);
+            return;
+          }
+          showToast(t("ai_cli_opened_toast"), 3200);
+          if (!window.DotBridgeData.hasBackend()) {
+            refreshStatusAndProviders();
+          }
+        });
+      }
+    });
+  }
+
+  function chooseBackend(backendId) {
+    window.DotBridgeData.setSetupBackend(backendId, false).then(function (res) {
+      if (!res || res.ok === false) {
+        showToast((res && res.error) || "Failed to set backend", 3400);
+        return;
+      }
+      showToast((res && res.message) || t("ai_backend_switched"));
+      refreshStatusAndProviders();
+    });
+  }
+
+  function promptSkipAi() {
+    openDialog({
+      title: t("ai_skip_dialog_title"),
+      confirmLabel: t("ai_skip_dialog_confirm"),
+      buildBody: function (body) {
+        if (state.prefs && state.prefs.skip_notice) {
+          var notice = document.createElement("div");
+          notice.className = "setup-callout setup-callout--warn";
+          notice.textContent = state.prefs.skip_notice;
+          body.appendChild(notice);
+        }
+        var ul = document.createElement("ul");
+        ul.className = "setup-dialog-list";
+        t("ai_skip_dialog_points").forEach(function (pt) {
+          var li = document.createElement("li");
+          li.textContent = pt;
+          ul.appendChild(li);
+        });
+        body.appendChild(ul);
+      },
+      onConfirm: function () {
+        setDialogBusy(true);
+        window.DotBridgeData.setSetupBackend("none", true).then(function (res) {
+          closeDialog(true);
+          if (!res || res.ok === false) {
+            showToast((res && res.error) || "Failed to skip AI analysis", 3600);
+            return;
+          }
+          showToast((res && res.message) || t("ai_skip_active_title"));
+          refreshStatusAndProviders();
+        });
+      }
+    });
+  }
+
+  function handleApiTest() {
+    var prov = getSelectedProvider();
+    if (!prov || state.apiBusy) return;
+    var keyVal = aiApiKeyInputEl.value.trim();
+    var modelVal = aiApiModelInputEl.value.trim();
+    var isOpenAi = prov.id === "api-openai";
+    var urlVal = isOpenAi ? aiApiUrlInputEl.value.trim() : null;
+
+    if (isOpenAi && urlVal && !isValidHttpsUrl(urlVal)) {
+      state.apiFeedback = { kind: "error", text: t("ai_api_err_https") };
+      renderAiStep();
+      return;
+    }
+
+    state.apiBusy = true;
+    state.apiFeedback = { kind: "", text: t("ai_api_testing") };
+    renderAiStep();
+
+    window.DotBridgeData.apiTest(
+      prov.id,
+      keyVal || null,
+      modelVal || null,
+      isOpenAi ? (urlVal || null) : null
+    ).then(function (res) {
+      state.apiBusy = false;
+      if (!res || res.ok === false) {
+        state.apiFeedback = { kind: "error", text: (res && res.error) || "Test failed" };
+      } else {
+        state.apiFeedback = { kind: "ok", text: t("ai_api_test_ok") };
+      }
+      renderAiStep();
+    }).catch(function () {
+      state.apiBusy = false;
+      state.apiFeedback = { kind: "error", text: "Test failed" };
+      renderAiStep();
+    });
+  }
+
+  function handleApiSave() {
+    var prov = getSelectedProvider();
+    if (!prov || state.apiBusy) return;
+    var keyVal = aiApiKeyInputEl.value.trim();
+    var modelVal = aiApiModelInputEl.value.trim();
+    var isOpenAi = prov.id === "api-openai";
+    var urlVal = isOpenAi ? aiApiUrlInputEl.value.trim() : null;
+
+    if (!keyVal) {
+      state.apiFeedback = { kind: "error", text: t("ai_api_err_need_key") };
+      renderAiStep();
+      aiApiKeyInputEl.focus();
+      return;
+    }
+    if (isOpenAi && urlVal && !isValidHttpsUrl(urlVal)) {
+      state.apiFeedback = { kind: "error", text: t("ai_api_err_https") };
+      renderAiStep();
+      aiApiUrlInputEl.focus();
+      return;
+    }
+
+    state.apiBusy = true;
+    state.apiFeedback = { kind: "", text: t("ai_api_saving") };
+    renderAiStep();
+
+    window.DotBridgeData.apiSave(
+      prov.id,
+      keyVal,
+      modelVal || null,
+      isOpenAi ? (urlVal || null) : null
+    ).then(function (res) {
+      state.apiBusy = false;
+      if (!res || res.ok === false) {
+        state.apiFeedback = { kind: "error", text: (res && res.error) || "Save failed" };
+        renderAiStep();
+        return;
+      }
+      /* Immediately clear API key field after successful save */
+      aiApiKeyInputEl.value = "";
+      state.apiFeedback = { kind: "ok", text: t("ai_api_save_ok") };
+      showToast(t("ai_api_save_ok"));
+      refreshStatusAndProviders();
+    }).catch(function () {
+      state.apiBusy = false;
+      state.apiFeedback = { kind: "error", text: "Save failed" };
+      renderAiStep();
+    });
+  }
+
+  function promptApiDelete() {
+    var prov = getSelectedProvider();
+    if (!prov || state.apiBusy) return;
+    openDialog({
+      title: t("ai_api_delete_title"),
+      confirmLabel: t("ai_api_delete_confirm"),
+      danger: true,
+      buildBody: function (body) {
+        var p = document.createElement("div");
+        p.textContent = t("ai_api_delete_body");
+        body.appendChild(p);
+      },
+      onConfirm: function () {
+        setDialogBusy(true);
+        window.DotBridgeData.apiDelete(prov.id).then(function (res) {
+          closeDialog(true);
+          if (!res || res.ok === false) {
+            showToast((res && res.error) || "Delete failed", 3400);
+            return;
+          }
+          aiApiKeyInputEl.value = "";
+          state.apiFeedback = { kind: "", text: "" };
+          showToast(t("ai_api_deleted_toast"));
+          refreshStatusAndProviders();
+        });
+      }
+    });
+  }
+
+  /* ====== Render: Step 5 (Finish) ====== */
+
+  function renderFinishStep() {
+    var st = state.status || {};
+    var pr = state.prefs || {};
+    var ready = Boolean(st.ready);
+
+    /* Completion banner */
+    clearChildren(finishDoneBannerEl);
+    if (state.finished && ready) {
+      var doneTitle = document.createElement("div");
+      doneTitle.className = "setup-callout-title";
+      doneTitle.textContent = t("finish_done_title");
+      var doneBody = document.createElement("div");
+      doneBody.textContent = t("finish_done_body");
+      finishDoneBannerEl.appendChild(doneTitle);
+      finishDoneBannerEl.appendChild(doneBody);
+      finishDoneBannerEl.classList.remove("is-hidden-el");
+    } else {
+      finishDoneBannerEl.classList.add("is-hidden-el");
+    }
+
+    /* 90-day update recommendation banner */
+    var anyAged = Boolean(
+      (st.python && st.python.update_recommended) ||
+      (st.git && st.git.update_recommended) ||
+      (st.gh && st.gh.update_recommended)
+    );
+    clearChildren(finishAgeBannerEl);
+    if (anyAged) {
+      var ageTitle = document.createElement("div");
+      ageTitle.className = "setup-callout-title";
+      ageTitle.textContent = t("finish_age_title");
+      var ageBody = document.createElement("div");
+      ageBody.textContent = t("finish_age_body");
+      finishAgeBannerEl.appendChild(ageTitle);
+      finishAgeBannerEl.appendChild(ageBody);
+      finishAgeBannerEl.classList.remove("is-hidden-el");
+    } else {
+      finishAgeBannerEl.classList.add("is-hidden-el");
+    }
+
+    finishChecklistTitleEl.textContent = t("finish_checklist_title");
+    finishReadyPillEl.className = "setup-pill " + (ready ? "setup-pill--ok" : "setup-pill--warn");
+    finishReadyPillEl.textContent = ready ? t("finish_ready_yes") : t("finish_ready_no");
+
+    /* Build checklist rows */
+    var pyOk = Boolean(st.python && st.python.available);
+    var gitOk = Boolean(st.git && st.git.available);
+    var ghOk = Boolean(st.gh && st.gh.available);
+    var ghLoginOk = Boolean(st.github && st.github.logged_in && st.github.plaintext === false);
+    var idOk = Boolean(st.identity && st.identity.source && st.identity.source !== "missing");
+
+    var currentBackend = getCurrentBackendId();
+    var aiDetail = t("sum_ai_unselected");
+    var aiState = "optional";
+    if (currentBackend === "none") {
+      aiDetail = t("sum_ai_skipped");
+      aiState = "ok";
+    } else if (currentBackend) {
+      var matchOpt = (state.apiData && Array.isArray(state.apiData.options))
+        ? state.apiData.options.find(function (o) { return o && o.id === currentBackend; })
+        : null;
+      aiDetail = matchOpt ? (matchOpt.label + (matchOpt.detail ? (" (" + matchOpt.detail + ")") : "")) : currentBackend;
+      aiState = "ok";
+    }
+
+    var langMap = { zh: "中文", en: "English", ja: "日本語" };
+    var handoffLabel = t("pref_handoff_none");
+    if (pr.handoff_target && Array.isArray(pr.handoff_options)) {
+      var matchH = pr.handoff_options.find(function (h) { return h && h.id === pr.handoff_target; });
+      if (matchH) handoffLabel = matchH.label;
+    }
+    var prefsDetail = t("sum_prefs_detail")
+      .replace("{lang}", langMap[state.lang] || state.lang)
+      .replace("{handoff}", handoffLabel)
+      .replace("{workdir}", pr.default_workdir || t("sum_workdir_empty"));
+
+    var rows = [
+      {
+        name: t("sum_python"),
+        required: true,
+        state: pyOk ? "ok" : "missing",
+        detail: pyOk ? ("v" + (st.python.version || "")) : t("status_missing"),
+        step: null
+      },
+      {
+        name: t("sum_git"),
+        required: true,
+        state: gitOk ? "ok" : "missing",
+        detail: gitOk ? (st.git.version || t("status_ready")) : ((st.git && st.git.error) || t("tool_missing")),
+        step: 1
+      },
+      {
+        name: t("sum_gh"),
+        required: true,
+        state: ghOk ? "ok" : "missing",
+        detail: ghOk ? ("v" + (st.gh.version || "")) : ((st.gh && st.gh.error) || t("tool_missing")),
+        step: 1
+      },
+      {
+        name: t("sum_github"),
+        required: true,
+        state: ghLoginOk ? "ok" : "missing",
+        detail: ghLoginOk
+          ? (st.github.login || t("gh_logged_in"))
+          : ((st.github && st.github.error) || t("gh_logged_out")),
+        step: 2
+      },
+      {
+        name: t("sum_identity"),
+        required: true,
+        state: idOk ? "ok" : "missing",
+        detail: idOk
+          ? ((st.identity.name || "") + " <" + (st.identity.email || "") + ">")
+          : t("gh_id_src_missing"),
+        step: 2
+      },
+      {
+        name: t("sum_ai"),
+        required: false,
+        state: aiState,
+        detail: aiDetail,
+        step: 3
+      },
+      {
+        name: t("sum_prefs"),
+        required: false,
+        state: "ok",
+        detail: prefsDetail,
+        step: 0
+      }
+    ];
+
+    clearChildren(finishSummaryListEl);
+    rows.forEach(function (r) {
+      var row = document.createElement("div");
+      row.className = "setup-summary-row";
+
+      var left = document.createElement("div");
+      left.className = "setup-summary-left";
+
+      var icon = document.createElement("span");
+      icon.className = "setup-summary-icon " +
+        (r.state === "ok" ? "is-ok" : (r.state === "missing" ? "is-missing" : "is-optional"));
+      icon.textContent = r.state === "ok" ? "✓" : (r.state === "missing" ? "!" : "·");
+
+      var copy = document.createElement("div");
+      copy.className = "setup-summary-copy";
+
+      var headLine = document.createElement("div");
+      headLine.className = "setup-summary-head";
+      var nameEl = document.createElement("span");
+      nameEl.className = "setup-summary-name";
+      nameEl.textContent = r.name;
+      var tagEl = document.createElement("span");
+      tagEl.className = "setup-req-tag" + (r.required ? " setup-req-tag--required" : "");
+      tagEl.textContent = r.required ? t("req_badge") : t("opt_badge");
+      headLine.appendChild(nameEl);
+      headLine.appendChild(tagEl);
+
+      var detEl = document.createElement("div");
+      detEl.className = "setup-summary-detail";
+      detEl.textContent = r.detail;
+
+      copy.appendChild(headLine);
+      copy.appendChild(detEl);
+      left.appendChild(icon);
+      left.appendChild(copy);
+      row.appendChild(left);
+
+      if (r.step !== null && r.state !== "ok") {
+        var fixBtn = document.createElement("button");
+        fixBtn.type = "button";
+        fixBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+        fixBtn.textContent = t("fix_now");
+        fixBtn.addEventListener("click", function () {
+          goToStep(r.step);
+        });
+        row.appendChild(fixBtn);
+      }
+
+      finishSummaryListEl.appendChild(row);
+    });
+
+    /* Runtime versions & upstream release dates table */
+    finishRuntimeTitleEl.textContent = t("finish_runtime_title");
+    rtColNameEl.textContent = t("rt_col_name");
+    rtColVersionEl.textContent = t("rt_col_version");
+    rtColDateEl.textContent = t("rt_col_date");
+    rtColAgeEl.textContent = t("rt_col_age");
+
+    clearChildren(finishRuntimeTbodyEl);
+    var runtimes = [
+      { label: "Python", data: st.python },
+      { label: "Git", data: st.git },
+      { label: "GitHub CLI (gh)", data: st.gh }
+    ];
+    runtimes.forEach(function (rt) {
+      var tr = document.createElement("tr");
+      var d = rt.data || {};
+
+      var tdName = document.createElement("td");
+      tdName.textContent = rt.label;
+
+      var tdVer = document.createElement("td");
+      tdVer.className = "setup-runtime-mono";
+      tdVer.textContent = d.version || t("none_val");
+
+      var tdDate = document.createElement("td");
+      tdDate.className = "setup-runtime-mono";
+      tdDate.textContent = d.release_date || t("none_val");
+
+      var tdAge = document.createElement("td");
+      if (typeof d.age_days === "number") {
+        tdAge.textContent = String(d.age_days) + t("days_unit") + (d.update_recommended ? t("rt_age_warn") : "");
+      } else {
+        tdAge.textContent = t("none_val");
+      }
+
+      tr.appendChild(tdName);
+      tr.appendChild(tdVer);
+      tr.appendChild(tdDate);
+      tr.appendChild(tdAge);
+      finishRuntimeTbodyEl.appendChild(tr);
+    });
+  }
+
+  /* ====== Navigation & Orchestration ====== */
+
+  function renderAll() {
+    renderRail();
+    renderHeaderAndFooter();
+    renderPrefsStep();
+    renderToolsStep();
+    renderGithubStep();
+    renderAiStep();
+    renderFinishStep();
+  }
+
+  function goToStep(nextIdx) {
+    var clamped = Math.max(0, Math.min(STEP_IDS.length - 1, nextIdx));
+    if (clamped === state.stepIndex) return;
+
+    /* Clear any unsaved API key input when leaving AI Backend step */
+    if (state.stepIndex === 3 && aiApiKeyInputEl) {
+      aiApiKeyInputEl.value = "";
+    }
+
+    /* If leaving Step 1 with unsaved changes, save first */
+    if (state.stepIndex === 0 && state.prefDraft.dirty) {
+      savePreferences(true).then(function (ok) {
+        if (!ok) return;
+        state.stepIndex = clamped;
+        renderAll();
+      });
+      return;
+    }
+
+    state.stepIndex = clamped;
+    renderAll();
+  }
+
+  function handleFinish() {
+    if (!state.status || !state.status.ready) return;
+    finishBtnEl.disabled = true;
+    window.DotBridgeData.setupStatus().then(function (fresh) {
+      if (fresh && fresh.ok !== false) {
+        state.status = fresh;
+      }
+      if (!state.status || !state.status.ready) {
+        renderAll();
+        showToast(t("footer_finish_blocked"), 3200);
+        return null;
+      }
+      return window.DotBridgeData.setupFinish();
+    }).then(function (res) {
+      if (!res) return;
+      if (res.ok === false) {
+        finishBtnEl.disabled = !(state.status && state.status.ready);
+        showToast(res.error || t("footer_finish_blocked"), 3400);
+        return;
+      }
+      state.finished = true;
+      renderAll();
+      showToast(t("finish_done_title"), 3200);
+      if (res.fallback && window.DotBridgeData.hasBackend()) {
+        try {
+          window.close();
+        } catch (_err) {
+          // Host window controls closing if window.close is ignored
+        }
+      }
+    }).catch(function () {
+      finishBtnEl.disabled = !(state.status && state.status.ready);
+      showToast(t("footer_finish_blocked"), 3200);
+    });
+  }
+
+  function handleLater() {
+    showToast(t("later_toast"), 3400);
+    if (window.DotBridgeData.hasBackend()) {
+      try {
+        window.close();
+      } catch (_err) {
+        // Ignore if host intercepts closing
+      }
+    }
+  }
+
+  /* ====== Preview-only Mock State Switcher ====== */
+
+  function initMockPresetSwitcher() {
+    if (window.DotBridgeData.hasBackend()) {
+      setupMockBarEl.classList.add("is-hidden-el");
+      return;
+    }
+    setupMockBarEl.classList.remove("is-hidden-el");
+    var presets = window.DotBridgeData.listSetupMockPresets();
+    clearChildren(setupMockPresetEl);
+    presets.forEach(function (name) {
+      var opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      setupMockPresetEl.appendChild(opt);
+    });
+    setupMockPresetEl.value = window.DotBridgeData.getSetupMockPreset();
+
+    setupMockPresetEl.addEventListener("change", function () {
+      applyMockPreset(setupMockPresetEl.value, true);
+    });
+  }
+
+  function applyMockPreset(presetName, jumpToRelevantStep) {
+    stopInstallPoll();
+    stopGhPoll();
+    clearGhDeviceSecrets();
+    state.installJob.active = false;
+    state.installJob.tool = null;
+    state.installJob.job = null;
+    state.installJob.phase = null;
+    state.installJob.cancelling = false;
+    state.installJob.lastResultByTool = {};
+    state.ghLogin.active = false;
+    state.ghLogin.job = null;
+    state.ghLogin.phase = null;
+    state.ghLogin.error = "";
+    state.apiFormDrafts = {};
+    state.apiFeedback = { kind: "", text: "" };
+    state.prefDraft.picking = false;
+    state.prefDraft.pickerSeq += 1;
+    state.prefDraft.pickerNoteKey = "";
+    state.aiTab = null;
+    state.finished = false;
+    aiApiKeyInputEl.value = "";
+
+    var activePreset = window.DotBridgeData.setSetupMockPreset(presetName);
+    setupMockPresetEl.value = activePreset;
+
+    if (jumpToRelevantStep) {
+      if (activePreset === "missing") state.stepIndex = 0;
+      else if (activePreset === "downloading") state.stepIndex = 1;
+      else if (activePreset === "logged-out" || activePreset === "plaintext") state.stepIndex = 2;
+      else if (activePreset === "logged-in" || activePreset === "mixed") state.stepIndex = 3;
+      else if (activePreset === "skip") state.stepIndex = 4;
+    }
+
+    loadAllData({ resetDrafts: true }).then(function () {
+      if (activePreset === "downloading") {
+        startToolInstall("git");
+      }
+    });
+  }
+
+  /* ====== Event Listeners ====== */
+
+  setupThemeBtnEl.addEventListener("click", function () {
+    applyTheme(state.theme === "dark" ? "light" : "dark");
+  });
+
+  recheckBtnEl.addEventListener("click", function () {
+    if (state.loading) return;
+    refreshStatusAndProviders();
+  });
+
+  prefWorkdirInputEl.addEventListener("input", function () {
+    state.prefDraft.default_workdir = prefWorkdirInputEl.value;
+    state.prefDraft.dirty = true;
+    state.prefDraft.savedHint = "";
+    state.prefDraft.error = "";
+    state.prefDraft.pickerNoteKey = "";
+    prefWorkdirClearBtnEl.disabled = !prefWorkdirInputEl.value.trim();
+    prefErrorBoxEl.classList.add("is-hidden-el");
+    if (prefWorkdirPickerNoteEl) {
+      prefWorkdirPickerNoteEl.classList.add("is-hidden-el");
+    }
+    prefSaveStatusEl.textContent = "";
+  });
+
+  if (prefWorkdirChooseBtnEl) {
+    prefWorkdirChooseBtnEl.addEventListener("click", chooseWorkdirFolder);
+  }
+
+  prefWorkdirClearBtnEl.addEventListener("click", function () {
+    prefWorkdirInputEl.value = "";
+    state.prefDraft.default_workdir = "";
+    state.prefDraft.dirty = true;
+    state.prefDraft.savedHint = "";
+    state.prefDraft.error = "";
+    state.prefDraft.pickerNoteKey = "";
+    renderPrefsStep();
+    prefWorkdirInputEl.focus();
+  });
+
+  prefSaveBtnEl.addEventListener("click", function () {
+    savePreferences(false);
+  });
+
+  ghLoginBtnEl.addEventListener("click", promptGhLogin);
+  ghCopyCodeBtnEl.addEventListener("click", function () {
+    if (state.ghLogin.code) copyText(state.ghLogin.code);
+  });
+  ghCopyUrlBtnEl.addEventListener("click", function () {
+    if (state.ghLogin.url) copyText(state.ghLogin.url);
+  });
+
+  aiModeCliBtnEl.addEventListener("click", function () {
+    if (aiApiKeyInputEl) aiApiKeyInputEl.value = "";
+    state.aiTab = "cli";
+    renderAiStep();
+  });
+
+  aiModeApiBtnEl.addEventListener("click", function () {
+    state.aiTab = "api";
+    renderAiStep();
+  });
+
+  aiApiModelInputEl.addEventListener("input", function () {
+    var prov = getSelectedProvider();
+    if (!prov) return;
+    if (!state.apiFormDrafts[prov.id]) {
+      state.apiFormDrafts[prov.id] = { model: "", base_url: prov.base_url || "" };
+    }
+    state.apiFormDrafts[prov.id].model = aiApiModelInputEl.value;
+  });
+
+  aiApiUrlInputEl.addEventListener("input", function () {
+    var prov = getSelectedProvider();
+    if (!prov || prov.id !== "api-openai") return;
+    if (!state.apiFormDrafts[prov.id]) {
+      state.apiFormDrafts[prov.id] = { model: prov.model || "", base_url: "" };
+    }
+    state.apiFormDrafts[prov.id].base_url = aiApiUrlInputEl.value;
+  });
+
+  aiApiTestBtnEl.addEventListener("click", handleApiTest);
+  aiApiSaveBtnEl.addEventListener("click", handleApiSave);
+  aiApiDeleteBtnEl.addEventListener("click", promptApiDelete);
+  aiSkipBtnEl.addEventListener("click", promptSkipAi);
+
+  backBtnEl.addEventListener("click", function () {
+    goToStep(state.stepIndex - 1);
+  });
+
+  nextBtnEl.addEventListener("click", function () {
+    goToStep(state.stepIndex + 1);
+  });
+
+  finishBtnEl.addEventListener("click", handleFinish);
+  laterBtnEl.addEventListener("click", handleLater);
+
+  dialogCloseBtnEl.addEventListener("click", function () { closeDialog(false); });
+  dialogCancelBtnEl.addEventListener("click", function () { closeDialog(false); });
+  dialogBackdropEl.addEventListener("click", function (ev) {
+    if (ev.target === dialogBackdropEl) closeDialog(false);
+  });
+  dialogConfirmBtnEl.addEventListener("click", function () {
+    if (state.dialog.busy || typeof state.dialog.onConfirm !== "function") return;
+    state.dialog.onConfirm();
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" && state.dialog.open) {
+      ev.preventDefault();
+      closeDialog(false);
+    }
+  });
+
+  /* ====== Boot ====== */
+
+  window.DotBridgeData.applyInitialChrome();
+  applyTheme(document.documentElement.getAttribute("data-theme") || "light");
+  initMockPresetSwitcher();
+
+  var initialStepParam = window.DotBridgeData.getQueryParam("step");
+  if (initialStepParam) {
+    var foundStepIdx = STEP_IDS.indexOf(initialStepParam);
+    if (foundStepIdx !== -1) {
+      state.stepIndex = foundStepIdx;
+    } else {
+      var parsedNum = parseInt(initialStepParam, 10);
+      if (!isNaN(parsedNum) && parsedNum >= 1 && parsedNum <= STEP_IDS.length) {
+        state.stepIndex = parsedNum - 1;
+      }
+    }
+  } else if (!window.DotBridgeData.hasBackend()) {
+    var initPreset = window.DotBridgeData.getSetupMockPreset();
+    if (initPreset === "downloading") state.stepIndex = 1;
+    else if (initPreset === "logged-out" || initPreset === "plaintext") state.stepIndex = 2;
+    else if (initPreset === "logged-in" || initPreset === "mixed") state.stepIndex = 3;
+    else if (initPreset === "skip") state.stepIndex = 4;
+  }
+
+  window.DotBridgeData.onReady(function () {
+    loadAllData({ resetDrafts: true }).then(function () {
+      if (!window.DotBridgeData.hasBackend() && window.DotBridgeData.getSetupMockPreset() === "downloading") {
+        startToolInstall("git");
+      }
+    });
+  });
+})();

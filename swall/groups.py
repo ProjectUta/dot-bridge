@@ -1,0 +1,83 @@
+"""群组配置。群键保留 GitHub 返回的大小写，显示名不参与寻址。"""
+from functools import wraps
+import re
+
+
+def analysis_allowed(repo, record):
+    return not repo.get("readonly") and (repo.get("scope") != "bridge" or bool(record.get("approved_sha")))
+
+
+def delivery_guard(repo, store):
+    """让同一群的写入、邀请跟进和退出清理互斥，兼容旧版群配置。"""
+    from .changes import _digest
+    from .state import FileLock
+    return FileLock(store.data / ("group-" + _digest(group_key(repo)) + ".lock"), stale_after=None)
+
+
+def guarded_delivery(method):
+    @wraps(method)
+    def guarded(config, repo, store, *args, **kwargs):
+        with delivery_guard(repo, store):
+            require_writable(repo, store)
+            return method(config, repo, store, *args, **kwargs)
+    return guarded
+
+
+def require_writable(repo, store, *, record=None):
+    if repo.get("readonly") or record and record.get("scan_inputs", {}).get("readonly"):
+        raise ValueError("该群为只读，无法发信")
+    if repo.get("scope") == "bridge":
+        if record is None:
+            record = store.read()["repos"].get(group_key(repo), {}) if store is not None else {}
+        if record.get("scan_inputs", {}).get("readonly"):
+            raise ValueError("该群为只读，无法发信")
+        inputs = record.get("scan_inputs", {})
+        if any(inputs.get(field, repo[field]) != repo[field] for field in ("me", "path", "branch")):
+            raise ValueError("群组配置已变化，请重新打开群组")
+        if not analysis_allowed(repo, record):
+            raise ValueError("首次加入，请先确认整份 .bridge/")
+
+
+def group_key(repo):
+    if "key" in repo:
+        return repo["key"]
+    # 直接调用扫描、历史或发送模块也可能传入旧配置。
+    normalized = dict(repo)
+    normalize(normalized)
+    return normalized["key"]
+
+
+def group_label(repo):
+    return repo.get("label") or repo.get("name") or group_key(repo)
+
+
+def normalize(repo):
+    github = repo.get("github", "")
+    if not isinstance(github, str):
+        raise ValueError("github 应为 GitHub 所有者/仓库名")
+    if github:
+        github = github.strip()
+        for prefix in ("https://github.com/", "git@github.com:"):
+            if github.startswith(prefix):
+                github = github[len(prefix):]
+                break
+        github = github.removesuffix("/").removesuffix(".git")
+        if github.endswith(".git"):
+            raise ValueError("github 仓库名后有重复的 .git")
+        if (not re.fullmatch(r"[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+", github)
+                or github.split("/")[1] in (".", "..")):
+            raise ValueError("github 应为 GitHub 所有者/仓库名")
+    name = repo.get("name")
+    if name is not None and (not isinstance(name, str) or not name or not name.isprintable()):
+        raise ValueError("旧仓库名无效")
+    key = github or name
+    if not github and (not name or re.search(r'[<>:"/\\|?*]', name) or name.startswith("~")):
+        raise ValueError("缺少有效的旧仓库名")
+    label = repo.get("label", name or github.split("/")[-1])
+    if not isinstance(label, str) or not label or not label.isprintable():
+        raise ValueError("群组显示名无效")
+    scope = repo.get("scope", "repo")
+    if scope not in ("repo", "bridge"):
+        raise ValueError("群组 scope 无效")
+    repo.update(key=key, label=label, github=github, scope=scope)
+

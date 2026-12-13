@@ -1,0 +1,565 @@
+"""本地 JSON 状态、审阅队列、跨进程锁。"""
+import contextlib
+from collections import deque
+from contextvars import ContextVar
+import errno
+import hashlib
+import json
+import os
+import re
+import stat
+import tempfile
+import time
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+try:
+    # Windows 上读者按 health.read 的方式（带 FILE_SHARE_DELETE）开着 state.json、settings.json 时 os.replace 会被拒；
+    # replace_file 改用 POSIX 语义的改名，其余和 os.replace 一样。
+    from .health import replace_file as _replace_file
+except Exception:   # health 坏了也照常写（同 scan.py），只是读者开着文件时可能被拒
+    _replace_file = os.replace
+
+
+HANDOFF_REMIND_SECONDS = 24 * 3600
+
+
+class LockBusy(RuntimeError):
+    pass
+
+
+MUTEX_WAIT = 10.0   # 秒：_mutex 最多等这么久（原先 Windows 的 LK_LOCK 约 10 秒后报错，Mac 的 flock 无限期等）
+
+
+@contextlib.contextmanager
+def _mutex(path, wait=None):
+    """内核在进程退出时释放锁；锁定的文件本身不删除或替换。
+
+    最多等 wait 秒（默认 MUTEX_WAIT），拿不到就抛 TimeoutError（OSError 的子类，调用方原有的 except OSError 照样
+    接得住）。两个平台一样：别的进程一直占着、或同一进程嵌套拿同一把锁时报错，而不是无限期卡住（Mac 的 flock
+    按打开的文件算锁，同一进程把同一个文件打开两次也会互相挡住）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    limit = MUTEX_WAIT if wait is None else wait
+    deadline = time.monotonic() + limit
+    with path.open("a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+
+            def take():
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+
+            def give():
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+
+            busy = {errno.EACCES, getattr(errno, "EDEADLOCK", errno.EDEADLK)}
+        else:
+            import fcntl
+
+            def take():
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def give():
+                fcntl.flock(f, fcntl.LOCK_UN)
+
+            busy = {errno.EAGAIN, errno.EWOULDBLOCK}
+        while True:
+            try:
+                take()
+                break
+            except OSError as e:
+                if e.errno not in busy:
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(min(0.05, remaining))
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(errno.ETIMEDOUT, f"等了 {limit:g} 秒仍拿不到锁：{path.name}") from None
+        try:
+            yield
+        finally:
+            give()
+
+
+def _alive(pid):
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if not handle:
+            return ctypes.get_last_error() == 5  # Access denied, process exists
+        try:
+            return kernel.WaitForSingleObject(wintypes.HANDLE(handle), 0) == 258
+        finally:
+            kernel.CloseHandle(wintypes.HANDLE(handle))
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def read_json(path, default=None):
+    try:
+        with path.open(encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def write_text_atomic(path, text, *, errors="strict"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False,
+                                       mode="w", encoding="utf-8", errors=errors, newline="\n")
+    try:
+        with temp:
+            temp.write(text)
+            temp.flush()
+            os.fsync(temp.fileno())
+        _replace_file(temp.name, path)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+
+
+def write_json(path, value):
+    # Git paths can contain surrogateescaped bytes. Store them as JSON escapes.
+    write_text_atomic(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n", errors="backslashreplace")
+
+
+def _plain_directory(path):
+    """Release markers must be real directories, including on Windows with junctions."""
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    reparse = os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return stat.S_ISDIR(info.st_mode) and not reparse
+
+
+class FileLock:
+    def __init__(self, path, stale_after=600, *, wait=0):
+        self.path = Path(path)
+        self.stale_after = stale_after
+        self.wait = wait
+        self.token = uuid.uuid4().hex
+        self.guard = self.path.parent / ".locks.guard"
+        self.releases = self.path.parent / ".pending-releases" / self.path.name
+
+    def _release_if_owned(self, token):
+        value = read_json(self.path)
+        if isinstance(value, dict) and value.get("token") == token:
+            self.path.unlink()
+
+    def _release_dirs(self):
+        return _plain_directory(self.releases.parent) and _plain_directory(self.releases)
+
+    def _drain_releases(self):
+        # guard 串行处理释放标记。旧持有者可能在锁过期换主后才登记。
+        if not self._release_dirs():
+            return
+        for marker in self.releases.glob("*"):
+            if not re.fullmatch("[0-9a-f]{32}", marker.name) or not _plain_directory(marker):
+                continue
+            with contextlib.suppress(ValueError):  # 损坏的 JSON 沿用下方的过期判断
+                self._release_if_owned(marker.name)
+            # Only remove empty markers. Never descend into unexpected contents.
+            try:
+                marker.rmdir()
+            except OSError:
+                # Reusing the same FileLock must not let this leftover marker release the next owner.
+                if marker.name == self.token:
+                    self.token = uuid.uuid4().hex
+
+    def observed_active(self, *, read=read_json):
+        """Read-only observation. Lock acquisition checks again under the guard."""
+        if not self.path.exists():
+            return False
+        if self.stale_after is not None and time.time() - self.path.stat().st_mtime >= self.stale_after:
+            return False
+        try:
+            value = read(self.path)
+            token = value.get("token") if isinstance(value, dict) else None
+            if (isinstance(token, str) and re.fullmatch("[0-9a-f]{32}", token)
+                    and self._release_dirs() and _plain_directory(self.releases / token)):
+                return False
+            return _alive(int(value["pid"]))
+        except (ValueError, KeyError, TypeError, OverflowError):
+            return self.stale_after is not None
+
+    def active(self):
+        with _mutex(self.guard):
+            self._drain_releases()
+            return self.observed_active()
+
+    def __enter__(self):
+        deadline = time.monotonic() + self.wait
+        while True:
+            with _mutex(self.guard):
+                self._drain_releases()
+                if not self.observed_active():
+                    write_json(self.path, {"pid": os.getpid(), "token": self.token})
+                    return self
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise LockBusy("已有操作正在运行")
+            time.sleep(min(0.2, remaining))
+
+    def refresh(self):
+        with _mutex(self.guard):
+            if (read_json(self.path) or {}).get("token") != self.token:
+                raise LockBusy("锁已过期，请重新运行")
+            self.path.touch()
+
+    def while_owned(self, action):
+        """执行短操作时防止其他进程接走过期锁。"""
+        with _mutex(self.guard):
+            if (read_json(self.path) or {}).get("token") == self.token:
+                return action()
+            return False
+
+    def __exit__(self, *exc):
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(_mutex(self.guard))
+            except TimeoutError:
+                # mkdir 原子发布 token，其他进程取得 guard 后即可清理。
+                for directory in (self.releases.parent, self.releases, self.releases / self.token):
+                    try:
+                        directory.mkdir()
+                    except FileExistsError:
+                        if not _plain_directory(directory):
+                            raise
+                return
+            self._release_if_owned(self.token)
+
+
+def pending_keys(state):
+    """The same letter and warning identities for scan reminders and tray blinking."""
+    letters = state.get("tray_letters")
+    if letters is None:
+        # Before the first upgraded scan, use known letter identities from step 6.
+        letters = []
+        for key in state.get("last_ui_launch", {}).get("attention", []):
+            try:
+                parts = json.loads(key)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(parts, list) and len(parts) == 3:
+                letters.append(key)
+    if not isinstance(letters, list) or not all(isinstance(key, str) for key in letters):
+        raise ValueError("Invalid tray letter index")
+    keys = set(letters).difference(state.get("handled", {}))
+    records = state.get("repos", {})
+    for group in state.get("tray_repos", records):
+        record = records.get(group, {})
+        for path in record.get("pending_warnings", []):
+            keys.add(Store.key("warning", group, path, record["last_sha"]))
+    return keys
+
+
+def safe_child(root, *parts):
+    """Canonicalize only the trusted root, then check each original component."""
+    root = Path(root).resolve()
+    relative = Path(*parts)
+    if relative.anchor or not relative.parts or ".." in relative.parts:
+        raise ValueError("群组数据路径越界或包含链接")
+    path = root
+    for component in relative.parts:
+        path = path / component
+        if path.is_symlink() or path.resolve() != path:
+            raise ValueError("群组数据路径越界或包含链接")
+    return path
+
+
+class Store:
+    def __init__(self, data):
+        self.data = Path(data).resolve()
+        self.queue = self.data / "queue"
+        self.guard = self.data / ".state.guard"
+        self.path = self.data / "state.json"
+        self._broadcasting = ContextVar("broadcast_local_write", default=False)
+        self._local_stamps = deque(maxlen=256)
+
+    @contextlib.contextmanager
+    def broadcasting(self):
+        token = self._broadcasting.set(True)
+        try:
+            yield
+        finally:
+            self._broadcasting.reset(token)
+
+    def _ui_stamp(self):
+        return tuple(path.stat().st_mtime_ns if path.exists() else None for path in (self.path, self.queue))
+
+    @contextlib.contextmanager
+    def _observe_write(self):
+        if not self._broadcasting.get():
+            yield
+            return
+        before = self._ui_stamp()
+        yield
+        after = self._ui_stamp()
+        if before != after:
+            self._local_stamps.append((before, after))
+
+    def already_broadcast(self, before, after):
+        # An intervening external writer breaks the chain and forces a full refresh.
+        for start, end in self._local_stamps.copy():
+            if start == before:
+                before = end
+                if before == after:
+                    return True
+        return False
+
+    @staticmethod
+    def key(*parts):
+        return json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+
+    def item_key(self, item):
+        return self.key(item["repo"], item["filename"], item["fingerprint"])
+
+    def drop_handoff(self, item):
+        """删交接单，连同 macOS 上为它生成的终端启动脚本（交给 CLI 时才有）。"""
+        path = self.handoff_path(item)
+        path.unlink(missing_ok=True)
+        path.with_suffix(".command").unlink(missing_ok=True)
+
+    def handoff_path(self, item):
+        digest = hashlib.sha256(self.item_key(item).encode("utf-8", "surrogatepass")).hexdigest()[:24]
+        return self.data.absolute() / "handoff" / (digest + ".md")
+
+    def _read_state(self):
+        state = read_json(self.path, {})
+        if "member_events" in state:
+            from .notices import migrate
+            migrate(state)
+        state.setdefault("notices", [])
+        for key in ("repos", "seen", "shown", "handled", "handed_off_at", "plans", "mentions", "mention_retries",
+                    "outbox", "published"):
+            state.setdefault(key, {})
+        return state
+
+    def read(self):
+        if not self.guard.exists():
+            return self._read_state()
+        with _mutex(self.guard):
+            return self._read_state()
+
+    @contextlib.contextmanager
+    def edit(self):
+        with _mutex(self.guard), self._observe_write():
+            state = self._read_state()
+            yield state
+            write_json(self.path, state)
+
+    def is_seen(self, repo, filename, blob_id, *, state=None):
+        if state is None:
+            state = self.read()
+        return self.key(repo, filename, blob_id) in state["seen"]
+
+    def mark_seen(self, repo, filename, blob_id, *, checked=None, cached_head=None):
+        key = self.key(repo, filename, blob_id)
+        with _mutex(self.guard), self._observe_write():
+            state = self._read_state()
+            if checked is not None or cached_head is not None:
+                from .history import checked_commit
+                record = state["repos"].get(repo, {})
+                sha = checked_commit(record)
+                if not sha or checked is not None and sha != checked:
+                    return None
+                if cached_head is not None:
+                    cached_sha, cached_oids = cached_head
+                    oids = record.get("inbox_oids", cached_oids if sha == cached_sha else None)
+                    if oids is None:
+                        return NotImplemented  # First lookup after upgrading an old scan.
+                    if oids.get(filename) != blob_id:
+                        return None
+            if key not in state["seen"]:
+                state["seen"][key] = time.time()
+                write_json(self.path, state)
+                return True
+            return False
+
+    def mark_shown(self, item):
+        """The review window displayed this version's full text (same key as handled). Only such letters can be
+        analysis background (analyze.reviewed_letters); a state written before this field shows none."""
+        key = self.item_key(item)
+        with _mutex(self.guard), self._observe_write():
+            state = self._read_state()
+            if key not in state["shown"]:
+                state["shown"][key] = time.time()
+                write_json(self.path, state)
+
+    def _queue_path(self, repo, filename):
+        name = f"{repo}__{filename}.json"
+        digest = hashlib.sha256(self.key(repo, filename).encode("utf-8", "surrogatepass")).hexdigest()
+        fallback = self.queue / ("~" + digest + ".json")
+        if (re.search(r'[<>:"/\\|?*\x00-\x1f]', name)
+                or re.match(r"(?i)^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\.", name)
+                or len(name.encode("utf-8", "surrogatepass")) > 220 or fallback.exists()):
+            return fallback, read_json(fallback)
+        path = self.queue / name
+        existing = read_json(path)
+        if existing and (existing["repo"], existing["filename"]) != (repo, filename):
+            # Windows / macOS can fold case or normalize distinct Git filenames.
+            return fallback, read_json(fallback)
+        return path, existing
+
+    def snapshot(self, *, tray_repos=None):
+        guarded = tray_repos is not None or self.guard.exists()
+        with _mutex(self.guard) if guarded else contextlib.nullcontext():
+            state = self._read_state()
+            items = [read_json(p) for p in self.queue.glob("*.json")]
+            # 首次写入先创建永久状态锁。若读到一半才出现写者，持锁重取两个来源。
+            if not guarded and self.guard.exists():
+                return self.snapshot()
+            pending = sorted((i for i in items if self.item_key(i) not in state["handled"]),
+                             key=lambda i: (i["filename"], i["repo"]))
+            if tray_repos is not None:
+                letters = [self.item_key(i) for i in pending]
+                if letters != state.get("tray_letters") or tray_repos != state.get("tray_repos"):
+                    state.update(tray_letters=letters, tray_repos=tray_repos)
+                    write_json(self.path, state)
+            return state, pending
+
+    def pending(self):
+        return self.snapshot()[1]
+
+    def due_handoffs(self, repo, now):
+        """返回本仓库到期的交接及其到期时间；旧记录从首次扫描时起计时。"""
+        with _mutex(self.guard):
+            state = self._read_state()
+            starts = state["handed_off_at"]
+            due = {}
+            migrated = False
+            for key, status in state["handled"].items():
+                if status != "handed_off" or json.loads(key)[0] != repo:
+                    continue
+                if key not in starts:
+                    starts[key] = now
+                    migrated = True
+                deadline = starts[key] + HANDOFF_REMIND_SECONDS
+                if deadline <= now:
+                    due[key] = deadline
+            if migrated:
+                write_json(self.path, state)
+            return due
+
+    def put(self, item):
+        """写入待审项；仅在重新入队已到期的交接时返回 True。"""
+        with _mutex(self.guard):
+            key = self.item_key(item)
+            state = self._read_state()
+            status = state["handled"].get(key)
+            if status == "handed_off":
+                started = state["handed_off_at"].get(key)
+                if started is None or time.time() < started + HANDOFF_REMIND_SECONDS:
+                    return False
+                del state["handled"][key]
+                del state["handed_off_at"][key]
+                backend = state.get("handoff_backends", {}).pop(key, "claude")
+                attention = state.get("last_ui_launch", {}).get("attention", [])
+                if key in attention:
+                    attention.remove(key)
+                item = dict(item, handed_off=True, handoff_backend=backend)
+            elif status == "read_elsewhere":
+                # 远端恢复了同一封未读信；上次的发送计划属于此前的回执。
+                del state["handled"][key]
+                plan = state["plans"].pop(key, None)
+                if plan and plan.get("mention"):
+                    reminder = self.key(item["repo"], plan["filename"], plan["candidate"])
+                    if state["mentions"].get(reminder) not in ("sent", "skipped"):
+                        state["mention_retries"][reminder] = plan["to"]
+                write_json(self.path, state)
+            elif key in state["handled"]:
+                return False
+            path, current = self._queue_path(item["repo"], item["filename"])
+            if current and current["fingerprint"] != item["fingerprint"]:
+                self.drop_handoff(current)
+            elif current and current.get("handed_off"):
+                item = dict(item, handed_off=True, handoff_backend=current.get("handoff_backend", "claude"))
+            write_json(path, item)
+            if status == "handed_off":
+                # Publish the reminder only after its provenance is back in the queue.
+                write_json(self.path, state)
+            return status == "handed_off"
+
+    def mark_handed_off(self, item):
+        with _mutex(self.guard):
+            path, current = self._queue_path(item["repo"], item["filename"])
+            if current and current["fingerprint"] == item["fingerprint"]:
+                write_json(path, dict(current, handed_off=True, handoff_backend=item.get("handoff_backend", "claude")))
+
+    def _discard(self, item):
+        path, current = self._queue_path(item["repo"], item["filename"])
+        if current and current["fingerprint"] == item["fingerprint"]:
+            path.unlink()
+
+    def remove_stale(self, item):
+        with _mutex(self.guard):
+            self._discard(item)
+            self.drop_handoff(item)
+
+    def record_delivery(self, state, task, candidate):
+        group = task["group"]
+        state["outbox"].pop(task["id"])
+        published = {k: task[k] for k in ("id", "group", "kind", "filename", "identity", "blob", "draft", "to") if k in task}
+        state["published"].setdefault(group, {})[task["filename"]] = dict(published, candidate=candidate)
+        if task["kind"] == "compose" and task["draft"]["mention"]:
+            key = self.key(group, task["filename"], candidate)
+            state["mention_retries"][key] = task["to"]
+
+    def finish(self, item, status, *, require_pending=False, delivery=None):
+        if status not in ("replied", "marked_read", "ignored", "handed_off", "read_elsewhere"):
+            raise ValueError("未知的处理状态")
+        with _mutex(self.guard), self._observe_write():
+            state = self._read_state()
+            key = self.item_key(item)
+            if require_pending:
+                _, current = self._queue_path(item["repo"], item["filename"])
+                if key in state["handled"] or not current or self.item_key(current) != key:
+                    raise ValueError("此信已移出队列或内容已更新")
+            different_blob = False
+            if delivery:
+                _, current = self._queue_path(item["repo"], item["filename"])
+                different_blob = bool(current and self.item_key(current) == key and current.get("blob_id")
+                                      and current["blob_id"] != item["blob_id"])
+            if not different_blob and (status != "read_elsewhere" or key not in state["handled"]):
+                state["handled"][key] = status
+            if status == "handed_off":
+                state["handed_off_at"][key] = time.time()
+                state.setdefault("handoff_backends", {})[key] = item.get("handoff_backend", "claude")
+                if item.get("blob_id"):
+                    # Handing a letter off counts as having seen it.
+                    state["seen"].setdefault(self.key(item["repo"], item["filename"], item["blob_id"]), time.time())
+            elif not different_blob:
+                state["handed_off_at"].pop(key, None)
+                state.get("handoff_backends", {}).pop(key, None)
+            if status == "read_elsewhere":
+                self.drop_handoff(item)
+            if delivery:
+                self.record_delivery(state, *delivery)
+            write_json(self.path, state)  # A crash here cannot make a handled item actionable.
+            if not different_blob:
+                self._discard(item)
+        self.log(status, item["repo"], item["filename"])
+
+    def log(self, event, repo="", filename=""):
+        self.log_event(event, repo=repo, filename=filename)
+
+    def log_event(self, event, **fields):
+        now = datetime.now().astimezone()
+        directory = self.data / "logs"
+        directory.mkdir(parents=True, exist_ok=True)
+        record = dict(time=now.isoformat(timespec="seconds"), event=event, **fields)
+        with _mutex(self.guard):
+            with (directory / f"{now.date()}.log").open("a", encoding="utf-8") as f:
+                f.write(json.dumps(record, ensure_ascii=False) + "\n")

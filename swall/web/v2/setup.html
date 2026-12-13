@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="setup-page" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
+  <title>Dot Bridge · 安装引导</title>
+  <link rel="stylesheet" href="dotbridge.css">
+  <link rel="stylesheet" href="setup.css">
+  <script src="mock.js" defer></script>
+  <script src="setup.js" defer></script>
+</head>
+<body>
+  <div class="setup-stage">
+    <div class="setup-shell" id="setup-shell">
+      <aside class="setup-rail" aria-label="Setup steps">
+        <div class="setup-brand">
+          <span class="setup-brand-mark" aria-hidden="true">DB</span>
+          <div class="setup-brand-copy">
+            <span class="setup-brand-title">Dot Bridge</span>
+            <span class="setup-brand-sub" id="rail-subtitle">安装引导</span>
+          </div>
+        </div>
+
+        <nav aria-label="Wizard progress">
+          <ol class="setup-steps" id="setup-step-list"></ol>
+        </nav>
+
+        <div class="setup-rail-footer">
+          <div class="setup-rail-row">
+            <span class="setup-rail-label" id="rail-theme-label">主题</span>
+            <button class="theme-switch" id="setup-theme-btn" type="button" role="switch" aria-checked="false" aria-label="Toggle theme">
+              <span class="theme-icon theme-icon--sun" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+              </span>
+              <span class="theme-track" aria-hidden="true">
+                <span class="theme-knob"></span>
+              </span>
+              <span class="theme-icon theme-icon--moon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              </span>
+            </button>
+          </div>
+
+          <div class="setup-mock-bar is-hidden-el" id="setup-mock-bar">
+            <label class="setup-mock-label" for="setup-mock-preset" id="setup-mock-label">Mock State</label>
+            <select class="remark-input setting-select setup-mock-select" id="setup-mock-preset"></select>
+          </div>
+        </div>
+      </aside>
+
+      <main class="setup-main">
+        <header class="setup-head">
+          <div class="setup-head-copy">
+            <h1 class="setup-title" id="step-heading"></h1>
+            <p class="setup-desc" id="step-subheading"></p>
+          </div>
+          <button class="setup-recheck-btn" id="recheck-btn" type="button">
+            <svg class="setup-recheck-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <span id="recheck-btn-label">重新检测</span>
+          </button>
+        </header>
+
+        <div class="setup-body" id="setup-body">
+          <div class="setup-callout setup-callout--danger is-hidden-el" id="global-error-box" role="alert"></div>
+
+          <!-- Step 1: Preferences -->
+          <section class="setup-step-pane" id="pane-prefs" aria-labelledby="step-heading">
+            <div class="setup-card">
+              <div class="setup-field">
+                <span class="setup-label" id="pref-lang-label"></span>
+                <div class="setup-lang-grid" id="pref-lang-grid" role="radiogroup"></div>
+                <span class="setup-hint" id="pref-lang-hint"></span>
+              </div>
+            </div>
+
+            <div class="setup-card">
+              <div class="setup-field">
+                <div class="setup-card-head">
+                  <span class="setup-label" id="pref-handoff-label"></span>
+                  <span class="setup-pill setup-pill--muted is-hidden-el" id="pref-handoff-badge"></span>
+                </div>
+                <div class="setup-option-grid" id="pref-handoff-list" role="radiogroup"></div>
+                <span class="setup-hint" id="pref-handoff-hint"></span>
+              </div>
+            </div>
+
+            <div class="setup-card">
+              <div class="setup-field">
+                <label class="setup-label" for="pref-workdir-input" id="pref-workdir-label"></label>
+                <div class="setup-input-row">
+                  <input class="setup-input setup-input--mono" id="pref-workdir-input" type="text" autocomplete="off" spellcheck="false">
+                  <button class="setup-btn setup-btn--soft setup-btn--sm" id="pref-workdir-choose-btn" type="button">
+                    <svg class="setup-btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                    <span id="pref-workdir-choose-label"></span>
+                  </button>
+                  <button class="setup-btn setup-btn--soft setup-btn--sm" id="pref-workdir-clear-btn" type="button"></button>
+                </div>
+                <span class="setup-hint" id="pref-workdir-hint"></span>
+                <span class="setup-inline-note is-hidden-el" id="pref-workdir-picker-note" role="status" aria-live="polite"></span>
+              </div>
+              <div class="setup-callout setup-callout--danger is-hidden-el" id="pref-error-box" role="alert"></div>
+              <div class="setup-btn-row">
+                <button class="setup-btn setup-btn--soft setup-btn--sm" id="pref-save-btn" type="button"></button>
+                <span class="setup-hint" id="pref-save-status" aria-live="polite"></span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Step 2: Git & GitHub CLI -->
+          <section class="setup-step-pane is-hidden-el" id="pane-tools" aria-labelledby="step-heading">
+            <div class="setup-callout setup-callout--info" id="tools-isolation-note"></div>
+            <div id="tools-cards-root"></div>
+          </section>
+
+          <!-- Step 3: GitHub Login -->
+          <section class="setup-step-pane is-hidden-el" id="pane-github" aria-labelledby="step-heading">
+            <div class="setup-callout setup-callout--warn is-hidden-el" id="gh-need-tool-callout"></div>
+            <div class="setup-callout setup-callout--danger is-hidden-el" id="gh-plaintext-callout" role="alert"></div>
+
+            <div class="setup-card" id="gh-auth-card">
+              <div class="setup-card-head">
+                <div class="setup-card-title-wrap">
+                  <h2 class="setup-card-title" id="gh-auth-title"></h2>
+                </div>
+                <span class="setup-pill" id="gh-auth-pill"></span>
+              </div>
+              <p class="setup-card-sub" id="gh-auth-desc"></p>
+
+              <div class="setup-meta-grid is-hidden-el" id="gh-account-meta"></div>
+
+              <div class="setup-device-box is-hidden-el" id="gh-device-box" aria-live="polite">
+                <div class="setup-callout-title" id="gh-device-heading"></div>
+                <div class="setup-device-code-row">
+                  <span class="setup-device-code" id="gh-device-code"></span>
+                  <button class="setup-btn setup-btn--primary setup-btn--sm" id="gh-copy-code-btn" type="button"></button>
+                </div>
+                <div class="setup-url-box is-hidden-el" id="gh-device-url-box">
+                  <span class="setup-url-text" id="gh-device-url"></span>
+                  <button class="setup-btn setup-btn--soft setup-btn--sm" id="gh-copy-url-btn" type="button"></button>
+                </div>
+                <div class="setup-hint" id="gh-device-note"></div>
+              </div>
+
+              <div class="setup-callout setup-callout--danger is-hidden-el" id="gh-login-error" role="alert"></div>
+
+              <div class="setup-btn-row">
+                <button class="setup-btn setup-btn--primary" id="gh-login-btn" type="button"></button>
+                <span class="setup-hint" id="gh-login-phase-text" aria-live="polite"></span>
+              </div>
+
+              <div class="setup-callout" id="gh-shared-note"></div>
+            </div>
+
+            <div class="setup-card" id="gh-identity-card">
+              <div class="setup-card-head">
+                <div class="setup-card-title-wrap">
+                  <h2 class="setup-card-title" id="gh-identity-title"></h2>
+                </div>
+                <span class="setup-pill" id="gh-identity-pill"></span>
+              </div>
+              <div class="setup-meta-grid" id="gh-identity-meta"></div>
+              <div class="setup-callout setup-callout--warn is-hidden-el" id="gh-identity-missing-note"></div>
+            </div>
+          </section>
+
+          <!-- Step 4: AI Backend -->
+          <section class="setup-step-pane is-hidden-el" id="pane-ai" aria-labelledby="step-heading">
+            <div class="setup-callout setup-callout--info is-hidden-el" id="ai-skip-active-banner"></div>
+
+            <div class="setup-choice-grid" role="tablist" aria-label="AI backend mode">
+              <button class="setup-choice-card" id="ai-mode-cli-btn" type="button" role="tab" aria-selected="false">
+                <div class="setup-choice-head">
+                  <span class="setup-choice-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                  </span>
+                  <span class="setup-pill setup-pill--muted" id="ai-mode-cli-pill"></span>
+                </div>
+                <span class="setup-choice-title" id="ai-mode-cli-title"></span>
+                <span class="setup-choice-desc" id="ai-mode-cli-desc"></span>
+              </button>
+
+              <button class="setup-choice-card" id="ai-mode-api-btn" type="button" role="tab" aria-selected="false">
+                <div class="setup-choice-head">
+                  <span class="setup-choice-icon" aria-hidden="true">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                  </span>
+                  <span class="setup-pill setup-pill--muted" id="ai-mode-api-pill"></span>
+                </div>
+                <span class="setup-choice-title" id="ai-mode-api-title"></span>
+                <span class="setup-choice-desc" id="ai-mode-api-desc"></span>
+              </button>
+            </div>
+
+            <!-- CLI panel -->
+            <div class="setup-card is-hidden-el" id="ai-cli-panel">
+              <div class="setup-card-head">
+                <h2 class="setup-card-title" id="ai-cli-heading"></h2>
+                <span class="setup-hint" id="ai-cli-recheck-hint"></span>
+              </div>
+              <div class="setup-cli-list" id="ai-cli-list"></div>
+            </div>
+
+            <!-- API panel -->
+            <div class="setup-card is-hidden-el" id="ai-api-panel">
+              <div class="setup-callout setup-callout--warn" id="ai-api-billing-note"></div>
+              <div class="setup-provider-tabs" id="ai-api-provider-tabs" role="tablist"></div>
+
+              <div class="setup-api-saved-bar" id="ai-api-saved-bar">
+                <div class="setup-card-title-wrap">
+                  <span class="setup-label" id="ai-api-provider-title"></span>
+                  <span class="setup-pill" id="ai-api-saved-pill"></span>
+                </div>
+                <button class="setup-btn setup-btn--danger setup-btn--sm is-hidden-el" id="ai-api-delete-btn" type="button"></button>
+              </div>
+
+              <div class="setup-api-form">
+                <div class="setup-field">
+                  <label class="setup-label" for="ai-api-key-input" id="ai-api-key-label"></label>
+                  <input class="setup-input setup-input--mono" id="ai-api-key-input" type="password" autocomplete="new-password" spellcheck="false">
+                  <span class="setup-hint" id="ai-api-key-hint"></span>
+                </div>
+
+                <div class="setup-field">
+                  <label class="setup-label" for="ai-api-model-input" id="ai-api-model-label"></label>
+                  <input class="setup-input setup-input--mono" id="ai-api-model-input" type="text" autocomplete="off" spellcheck="false">
+                </div>
+
+                <div class="setup-field" id="ai-api-url-field">
+                  <label class="setup-label" for="ai-api-url-input" id="ai-api-url-label"></label>
+                  <input class="setup-input setup-input--mono" id="ai-api-url-input" type="text" autocomplete="off" spellcheck="false">
+                  <span class="setup-hint" id="ai-api-url-hint"></span>
+                </div>
+
+                <div class="setup-api-test-msg" id="ai-api-feedback" aria-live="polite"></div>
+
+                <div class="setup-btn-row">
+                  <button class="setup-btn setup-btn--soft" id="ai-api-test-btn" type="button"></button>
+                  <button class="setup-btn setup-btn--primary" id="ai-api-save-btn" type="button"></button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Default backend selection when CLI and/or API are available -->
+            <div class="setup-card is-hidden-el" id="ai-default-card">
+              <div class="setup-card-head">
+                <h2 class="setup-card-title" id="ai-default-title"></h2>
+                <span class="setup-pill setup-pill--info is-hidden-el" id="ai-default-current-pill"></span>
+              </div>
+              <p class="setup-card-sub" id="ai-default-desc"></p>
+              <div class="setup-option-grid" id="ai-default-options" role="radiogroup"></div>
+            </div>
+
+            <!-- Secondary skip action (never preselected) -->
+            <div class="setup-skip-row" id="ai-skip-row">
+              <span class="setup-skip-copy" id="ai-skip-desc"></span>
+              <button class="setup-skip-btn" id="ai-skip-btn" type="button"></button>
+            </div>
+          </section>
+
+          <!-- Step 5: Finish -->
+          <section class="setup-step-pane is-hidden-el" id="pane-finish" aria-labelledby="step-heading">
+            <div class="setup-callout setup-callout--ok is-hidden-el" id="finish-done-banner" role="status"></div>
+            <div class="setup-callout setup-callout--warn is-hidden-el" id="finish-age-banner" role="status"></div>
+
+            <div class="setup-card">
+              <div class="setup-card-head">
+                <h2 class="setup-card-title" id="finish-checklist-title"></h2>
+                <span class="setup-pill" id="finish-ready-pill"></span>
+              </div>
+              <div class="setup-summary-list" id="finish-summary-list"></div>
+            </div>
+
+            <div class="setup-card">
+              <div class="setup-card-head">
+                <h2 class="setup-card-title" id="finish-runtime-title"></h2>
+              </div>
+              <table class="setup-runtime-table">
+                <thead>
+                  <tr>
+                    <th id="rt-col-name"></th>
+                    <th id="rt-col-version"></th>
+                    <th id="rt-col-date"></th>
+                    <th id="rt-col-age"></th>
+                  </tr>
+                </thead>
+                <tbody id="finish-runtime-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <footer class="setup-footer">
+          <div class="setup-footer-left">
+            <button class="setup-btn setup-btn--soft" id="back-btn" type="button"></button>
+            <button class="setup-btn setup-btn--ghost is-hidden-el" id="later-btn" type="button"></button>
+          </div>
+          <div class="setup-footer-right">
+            <span class="setup-footer-note" id="footer-note"></span>
+            <button class="setup-btn setup-btn--primary" id="next-btn" type="button"></button>
+            <button class="setup-btn setup-btn--primary is-hidden-el" id="finish-btn" type="button"></button>
+          </div>
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- Accessible Confirmation Modal -->
+  <div class="setup-dialog-backdrop" id="setup-dialog-backdrop" aria-hidden="true">
+    <div class="setup-dialog" id="setup-dialog" role="dialog" aria-modal="true" aria-labelledby="setup-dialog-title">
+      <div class="setup-dialog-head">
+        <h2 class="setup-dialog-title" id="setup-dialog-title"></h2>
+        <button class="icon-close" id="setup-dialog-close" type="button" aria-label="Close">✕</button>
+      </div>
+      <div class="setup-dialog-body" id="setup-dialog-body"></div>
+      <div class="setup-dialog-footer">
+        <button class="setup-btn setup-btn--soft" id="setup-dialog-cancel" type="button"></button>
+        <button class="setup-btn setup-btn--primary" id="setup-dialog-confirm" type="button"></button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

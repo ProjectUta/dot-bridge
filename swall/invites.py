@@ -1,0 +1,268 @@
+"""GitHub 邀请、加入请求与后台群组查询。"""
+from datetime import datetime
+import json
+import time
+
+from . import groupadmin as admin, notices, send
+from .gitio import Git
+from .groups import delivery_guard, group_key, group_label
+from .parser import parse_absent, parse_roster
+from .project import INSTALL_URL
+from .state import _mutex, read_json
+
+# v1 writers must remain readable by older repository admins.
+REQUEST = "sage-join-request v1"
+REQUESTS = (REQUEST, "dotbridge-join-request v1", "dot-bridge-join-request v1")
+INTERVAL = 1800
+LIFETIME = 30 * 86400
+
+
+def invite_comment(key, login, *, personal):
+    body = (f"@{login} 你已加入群聊仓库 {key}。请安装 Dot Bridge：{INSTALL_URL}\n"
+            '装好后在侧边栏“＋ 添加群组”粘贴本仓库链接加入。')
+    if not personal:
+        body += "加入后会自动获得写权限。"
+    return body
+
+
+def collaborator(exe, gh, endpoint):
+    try:
+        gh([exe, "api", endpoint])
+    except send.GitHubHttpError as error:
+        if error.status == 404:
+            return False
+        raise
+    return True
+
+
+def _pages(exe, gh, endpoint):
+    pages = json.loads(gh([exe, "api", endpoint, "--paginate", "--slurp"]))
+    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+        raise ValueError("GitHub 分页响应无效")
+    return [item for page in pages for item in page]
+
+
+def _comment(config, repo, store, item, body, runner, save_sha, *, alternatives=()):
+    # 先保存目标提交。POST 响应丢失后，即使分支前移，仍在同一提交下去重。
+    sha = item.get("comment_sha")
+    if not sha:
+        git = Git(admin._configured(repo["path"]))
+        git.fetch(repo["branch"])
+        sha = git.text("log", "-1", "--format=%H", git.pin(repo["branch"]), "--", ".bridge")
+        if not sha:
+            raise ValueError("没有找到桥目录的提交")
+        with store.edit() as state:
+            save_sha(state)["comment_sha"] = sha
+    exe, gh = send.gh_command(config, runner, timeout=20)
+    endpoint = f"repos/{group_key(repo)}/commits/{sha}/comments"
+    if item.get("comment_sha"):
+        account = gh([exe, "api", "user", "--jq", ".login"]).strip()
+        author = account.decode() if isinstance(account, bytes) else account
+        for comment in _pages(exe, gh, endpoint):
+            if (comment.get("body") in (body, *alternatives)
+                    and (comment.get("user") or {}).get("login", "").casefold() == author.casefold()):
+                return comment
+    response = gh([exe, "api", endpoint, "-f", "body=" + body])
+    return json.loads(response) if response else {}
+
+
+def send_request(config, repo, store, runner):
+    key = group_key(repo)
+    item = store.read().get("join_requests", {}).get(key)
+    if item and not item.get("sent"):
+        body = f"{REQUEST}\n{key}\n我已安装 Dot Bridge，请求写权限"
+        _comment(config, repo, store, item, body, runner,
+                 lambda state: state["join_requests"][key],
+                 alternatives=(body.replace("我已安装 Dot Bridge", "我已安装 Sage"),
+                               *(body.replace(REQUEST, h, 1) for h in REQUESTS[1:])))
+        with store.edit() as state:
+            state["join_requests"][key]["sent"] = True
+
+
+def _requested_accounts(comments, key, pending):
+    requested = {}
+    for comment in comments:
+        lines = (comment.get("body") or "").replace("\r\n", "\n").split("\n", 2)
+        login = (comment.get("user") or {}).get("login")
+        if not login or login.casefold() not in pending or lines[0] not in REQUESTS or lines[1:2] != [key]:
+            continue
+        created = datetime.fromisoformat(comment["created_at"].replace("Z", "+00:00")).timestamp()
+        login = login.casefold()
+        requested[login] = max(requested.get(login, 0), created)
+    return requested
+
+
+def _inviter(config, repo, store, pending, runner, comments):
+    key = group_key(repo)
+    exe, gh = send.gh_command(config, runner, timeout=20)
+    invitations = requests = None
+    for folded, item in pending.items():
+        login = item["login"]
+        endpoint = f"repos/{key}/collaborators/{login}"
+        if item["stage"] in ("invited", "accepted_write"):
+            if invitations is None:
+                rows = _pages(exe, gh, f"repos/{key}/invitations")
+                invitations = {row["invitee"]["login"].casefold() for row in rows if row.get("invitee")}
+            if folded in invitations:
+                if item.get("unconfirmed"):
+                    with store.edit() as state:
+                        state["pending_invites"][key][folded].pop("unconfirmed", None)
+                continue
+            if collaborator(exe, gh, endpoint):
+                body = invite_comment(key, login, personal=item["stage"] == "accepted_write")
+                _comment(config, repo, store, item, body, runner,
+                         lambda state: state["pending_invites"][key][folded],
+                         alternatives=(body.replace("请安装 Dot Bridge", "请安装 Sage"),))
+                kind, message = "invite_accepted", f"{login} 已接受邀请"
+                if item["stage"] == "invited":
+                    with store.edit() as state:
+                        accepted = state["pending_invites"][key][folded]
+                        accepted.pop("unconfirmed", None)
+                        accepted["stage"] = "accepted"
+                        notices.add(store, state, repo, kind, message)
+                    continue
+            else:
+                if item.get("unconfirmed") and time.time() - item["invited_at"] < INTERVAL:
+                    continue
+                kind = "invite_declined"
+                message = (f"未查到 {login} 的邀请或访问权限，可重新邀请" if item.get("unconfirmed")
+                           else f"{login} 没有接受邀请")
+        elif item["stage"] == "accepted":
+            if requests is None:
+                requests = _requested_accounts(comments, key, pending)
+            if folded not in requests or requests[folded] < int(item["invited_at"]):
+                continue
+            # 升权前重查：接受邀请后被管理员移出仓库的人，不能凭旧评论再拿到写权限邀请。
+            if collaborator(exe, gh, endpoint):
+                gh([exe, "api", "-X", "PUT", endpoint, "-f", "permission=push"])
+                kind, message = "member_joined", f"{login} 已加入群 {group_label(repo)}"
+            else:
+                kind, message = "invite_declined", f"{login} 已不能访问仓库，不再升为写权限"
+        else:
+            raise ValueError("本机邀请状态无效")
+        with store.edit() as state:
+            group = state["pending_invites"][key]
+            del group[folded]
+            if not group:
+                del state["pending_invites"][key]
+            if kind == "member_joined":
+                notices.joined(store, state, repo, login)
+            else:
+                notices.add(store, state, repo, kind, message)
+        store.log(message, key)
+
+
+def _permission(path, config, repo, store, push):
+    key = group_key(repo)
+    writable = not repo.get("readonly")
+    if push == writable:
+        return
+    enroll = False
+    supported = False
+    if push:
+        git = Git(admin._configured(repo["path"]))
+        git.fetch(repo["branch"])
+        tip = git.pin(repo["branch"])
+        supported = admin.supported_version(git, git.objects(tip, ".bridge"))
+        if supported:
+            contracts = git.contracts(tip).decode()
+            active = parse_roster(contracts) - parse_absent(contracts)
+            enroll = repo["me"].casefold() not in {name.casefold() for name in active}
+    with _mutex(store.guard):
+        current = admin._read_config(path)
+        entry = admin._find(current, key)
+        if entry is None:
+            raise ValueError("群组已移除")
+        state = read_json(store.path, {})
+        if push:
+            request = state.get("join_requests", {}).pop(key, None)
+            if supported:
+                entry.pop("readonly", None)
+                entry.pop("readonly_reason", None)
+            else:
+                reason = "该群协议版本较新，请更新 Dot Bridge"
+                if entry.get("readonly_reason") == reason and not request:
+                    return
+                entry.update(readonly=True, readonly_reason=reason)
+            if request or repo.get("readonly_reason") == "没有推送权限":
+                notices.add(store, state, entry, "write_granted", f"你已获得 {group_label(entry)} 的写权限")
+            if enroll:
+                state.setdefault("roster_retry", {})[key] = True
+        else:
+            entry.update(readonly=True, readonly_reason="没有推送权限")
+        admin._publish(store, {path: current, store.path: state}, ())
+    for target in (repo, admin._find(config, key)):
+        for field in ("readonly", "readonly_reason"):
+            if field in entry:
+                target[field] = entry[field]
+            else:
+                target.pop(field, None)
+
+
+def query_slot(ts=None):
+    """本地时间所在的查询时段：每天 0 点、12 点各开一个。
+    旧版只记日期，按字符串比较早于当天两个时段，升级后自然补查。"""
+    moment = datetime.now() if ts is None else datetime.fromtimestamp(ts)
+    return f"{moment.date().isoformat()}T{'00' if moment.hour < 12 else '12'}"
+
+
+def _due(state, key, now, today):
+    awaiting = state.get("join_requests", {}).get(key, {}).get("sent")
+    if awaiting or state.get("pending_invites", {}).get(key) or state.get("roster_retry", {}).get(key):
+        return now - state.get("invite_checks", {}).get(key, -INTERVAL) >= INTERVAL
+    # 每天 0 点、12 点各一次；失败不记时段，但距上次尝试至少隔 INTERVAL 再试，断网时不会每分钟联网。
+    return (today > state.get("query_dates", {}).get(key, "")
+            and now - state.get("invite_checks", {}).get(key, -INTERVAL) >= INTERVAL)
+
+
+def follow_up(path, config, repo, store, runner, *, now=None):
+    from .bridgeadmin import auto_enroll
+    from .announcements import receive
+    key = group_key(repo)
+    supplied_time = now is not None
+    now = time.time() if now is None else now
+    today = query_slot(now)
+    if not _due(store.read(), key, now, today):
+        return
+    try:
+        send.gh_command(config, runner, timeout=20)
+    except FileNotFoundError:
+        return
+    with delivery_guard(repo, store):
+        # 邮件扫描结束后群可能已退出、重加或更换身份。只跟进当前配置。
+        if path.exists():
+            current = admin._find(admin._read_config(path), key)
+            if (current is None or admin._configured(current["path"]) != admin._configured(repo["path"])
+                    or any(current.get(f) != repo.get(f) for f in ("branch", "me", "readonly"))):
+                return
+            repo = dict(repo, label=group_label(current))
+        with store.edit() as state:
+            if not _due(state, key, now, today):
+                return
+            state.setdefault("invite_checks", {})[key] = now
+            pending = state.get("pending_invites", {}).get(key, {})
+            for folded, item in list(pending.items()):
+                if now - item["invited_at"] >= LIFETIME:
+                    del pending[folded]
+                    notices.add(store, state, repo, "invite_declined", f"{item['login']} 的邀请已过期")
+            if not pending:
+                state.get("pending_invites", {}).pop(key, None)
+            request = state.get("join_requests", {}).get(key)
+            if request and now - request["requested_at"] >= LIFETIME:
+                del state["join_requests"][key]
+                request = None
+        canonical, info, exe, gh = admin._lookup(config, key, runner)
+        if canonical.casefold() != key.casefold():
+            raise ValueError("目标群组不符")
+        push = info["permissions"].get("push") is True
+        _permission(path, config, repo, store, push)
+        if request and not push:
+            send_request(config, repo, store, runner)
+        if push and store.read().get("roster_retry", {}).get(key) and not repo.get("readonly"):
+            auto_enroll(config, repo, store, runner)
+        comments = _pages(exe, gh, f"repos/{key}/comments")
+        receive(config, store, repo, exe, gh, comments, now)
+        if pending:
+            _inviter(config, repo, store, pending, runner, comments)
+        with store.edit() as state:
+            state.setdefault("query_dates", {})[key] = today if supplied_time else query_slot()

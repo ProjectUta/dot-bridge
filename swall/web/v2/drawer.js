@@ -1,0 +1,4752 @@
+(function () {
+  "use strict";
+
+  var drawerEl = document.getElementById("drawer");
+  var collapseHandleEl = document.getElementById("drawer-collapse-handle");
+  var drawerScrollEl = document.getElementById("drawer-scroll");
+  var noticeBtnEl = document.getElementById("drawer-notice-btn");
+  var noticeBadgeEl = document.getElementById("drawer-notice-badge");
+  var themeBtnEl = document.getElementById("drawer-theme-btn");
+  var edgePeekEl = document.getElementById("edge-peek");
+  var groupListEl = document.getElementById("group-nav-list");
+  var pendingListEl = document.getElementById("pending-nav-list");
+  var starredListEl = document.getElementById("starred-nav-list");
+  var scanBtnEl = document.getElementById("drawer-scan-btn");
+  var statusDotEl = document.getElementById("drawer-status-dot");
+  var statusTextEl = document.getElementById("drawer-status-text");
+  var shortcutEl = document.getElementById("drawer-shortcut");
+
+  var remindBtnEl = document.getElementById("remind-mode-btn");
+  var remindLabelEl = document.getElementById("remind-mode-label");
+  var remindPanelEl = document.getElementById("remind-panel");
+  var remindTrackEl = document.getElementById("remind-track");
+  var remindDescEl = document.getElementById("remind-mode-desc");
+
+  var cardBackdropEl = document.getElementById("card-backdrop");
+  var remarkCardEl = document.getElementById("remark-card");
+  var remarkTitleEl = document.getElementById("remark-title");
+  var remarkGroupSelectEl = document.getElementById("remark-group-select");
+  var remarkRowsEl = document.getElementById("remark-rows");
+  var saveRemarkBtnEl = document.getElementById("save-remark-btn");
+
+  var hotkeySettingValEl = document.getElementById("hotkey-setting-val");
+  var hotkeyCardEl = document.getElementById("hotkey-card");
+  var hotkeyInputEl = document.getElementById("hotkey-input");
+  var hotkeyFeedbackEl = document.getElementById("hotkey-feedback");
+
+  var settingsCardEl = document.getElementById("settings-card");
+  var settingLangEl = document.getElementById("setting-language");
+  var settingBackendEl = document.getElementById("setting-backend");
+  var settingHandoffEl = document.getElementById("setting-handoff");
+  var settingTrayBtnEl = document.getElementById("setting-tray-btn");
+
+  var contextMenuEl = document.getElementById("pending-context-menu");
+  var ctxMarkReadBtnEl = document.getElementById("ctx-mark-read-btn");
+  var ctxMarkReadLabelEl = document.getElementById("ctx-mark-read-label");
+  var ctxHandoffBtnEl = document.getElementById("ctx-handoff-btn");
+  var ctxHandoffLabelEl = document.getElementById("ctx-handoff-label");
+
+  var toastEl = document.getElementById("toast");
+
+  var openAddGroupBtnEl = document.getElementById("open-add-group-btn");
+  var groupContextMenuEl = document.getElementById("group-context-menu");
+
+  var leaveGroupCardEl = document.getElementById("leave-group-card");
+  var leaveGroupTargetEl = document.getElementById("leave-group-target");
+  var leaveGroupDescEl = document.getElementById("leave-group-desc");
+  var leaveGroupErrorEl = document.getElementById("leave-group-error");
+  var confirmLeaveGroupBtnEl = document.getElementById("confirm-leave-group-btn");
+  var cancelLeaveGroupBtnEl = document.getElementById("cancel-leave-group-btn");
+  var closeLeaveGroupBtnEl = document.getElementById("close-leave-group-btn");
+
+  var addGroupSheetEl = document.getElementById("add-group-sheet");
+  var addGroupBackBtnEl = document.getElementById("add-group-back-btn");
+  var addGroupTitleEl = document.getElementById("add-group-sheet-title");
+  var addGroupSubEl = document.getElementById("add-group-sheet-sub");
+  var addGroupCloseBtnEl = document.getElementById("add-group-close-btn");
+  var addStepCheckEl = document.getElementById("add-step-check");
+  var addStepBridgeFormEl = document.getElementById("add-step-bridge-form");
+  var addStepBridgePreviewEl = document.getElementById("add-step-bridge-preview");
+  var addGroupLinkEl = document.getElementById("add-group-link");
+  var addGroupCheckBtnEl = document.getElementById("add-group-check-btn");
+  var addGroupCheckResultEl = document.getElementById("add-group-check-result");
+  var addJoinWorkdirWrapEl = document.getElementById("add-join-workdir-wrap");
+  var addGroupWorkdirEl = document.getElementById("add-group-workdir");
+  var addJoinErrorEl = document.getElementById("add-join-error");
+  var addJoinProgressEl = document.getElementById("add-join-progress");
+  var bridgeRepoBannerEl = document.getElementById("bridge-repo-banner");
+  var bridgePlatformEl = document.getElementById("bridge-platform");
+  var bridgeAgentsLineEl = document.getElementById("bridge-agents-line");
+  var bridgeWorkdirEl = document.getElementById("bridge-workdir");
+  var bridgeFormErrorEl = document.getElementById("bridge-form-error");
+  var bridgePreviewMetaEl = document.getElementById("bridge-preview-meta");
+  var bridgeAgentsCalloutEl = document.getElementById("bridge-agents-callout");
+  var bridgePreviewFilesEl = document.getElementById("bridge-preview-files");
+  var bridgePushNoticeEl = document.getElementById("bridge-push-notice");
+  var bridgePushProgressEl = document.getElementById("bridge-push-progress");
+  var bridgePreviewErrorEl = document.getElementById("bridge-preview-error");
+  var addGroupFooterEl = document.getElementById("add-group-footer");
+  var addGroupSecondaryBtnEl = document.getElementById("add-group-secondary-btn");
+  var addGroupPrimaryBtnEl = document.getElementById("add-group-primary-btn");
+
+  var inviteSheetEl = document.getElementById("invite-sheet");
+  var inviteBackBtnEl = document.getElementById("invite-back-btn");
+  var inviteTitleEl = document.getElementById("invite-sheet-title");
+  var inviteSubEl = document.getElementById("invite-sheet-sub");
+  var inviteCloseBtnEl = document.getElementById("invite-close-btn");
+  var inviteStepFormEl = document.getElementById("invite-step-form");
+  var inviteStepPreviewEl = document.getElementById("invite-step-preview");
+  var inviteLoginInputEl = document.getElementById("invite-login-input");
+  var inviteFormErrorEl = document.getElementById("invite-form-error");
+  var invitePreviewMetaEl = document.getElementById("invite-preview-meta");
+  var inviteAddedCardEl = document.getElementById("invite-added-card");
+  var inviteAddedRowEl = document.getElementById("invite-added-row");
+  var inviteFullFileEl = document.getElementById("invite-full-file");
+  var invitePushNoticeEl = document.getElementById("invite-push-notice");
+  var invitePushProgressEl = document.getElementById("invite-push-progress");
+  var invitePreviewErrorEl = document.getElementById("invite-preview-error");
+  var inviteSecondaryBtnEl = document.getElementById("invite-secondary-btn");
+  var invitePrimaryBtnEl = document.getElementById("invite-primary-btn");
+
+  var noticeSheetEl = document.getElementById("notice-sheet");
+  var noticeBackBtnEl = document.getElementById("notice-back-btn");
+  var noticeTitleEl = document.getElementById("notice-sheet-title");
+  var noticeSubEl = document.getElementById("notice-sheet-sub");
+  var noticeCloseBtnEl = document.getElementById("notice-close-btn");
+  var noticeViewRecentEl = document.getElementById("notice-view-recent");
+  var noticeViewHistoryEl = document.getElementById("notice-view-history");
+  var noticeViewComposeEl = document.getElementById("notice-view-compose");
+  var noticeViewConfirmEl = document.getElementById("notice-view-confirm");
+  var noticeRecentErrorEl = document.getElementById("notice-recent-error");
+  var noticeRecentListEl = document.getElementById("notice-recent-list");
+  var noticeHistoryErrorEl = document.getElementById("notice-history-error");
+  var noticeHistoryListEl = document.getElementById("notice-history-list");
+  var noticeLoadMoreBtnEl = document.getElementById("notice-load-more-btn");
+  var noticeAdminRefreshBtnEl = document.getElementById("notice-admin-refresh-btn");
+  var noticeAnnounceGroupsEl = document.getElementById("notice-announce-groups");
+  var noticeAnnounceTextEl = document.getElementById("notice-announce-text");
+  var noticeAnnounceCountEl = document.getElementById("notice-announce-count");
+  var noticeComposeErrorEl = document.getElementById("notice-compose-error");
+  var noticeConfirmTargetEl = document.getElementById("notice-confirm-target");
+  var noticeConfirmTextEl = document.getElementById("notice-confirm-text");
+  var noticeConfirmResultsEl = document.getElementById("notice-confirm-results");
+  var noticeConfirmErrorEl = document.getElementById("notice-confirm-error");
+  var noticeFooterEl = document.getElementById("notice-footer");
+  var noticeHistoryBtnEl = document.getElementById("notice-history-btn");
+  var noticeAnnounceBtnEl = document.getElementById("notice-announce-btn");
+  var noticeSecondaryBtnEl = document.getElementById("notice-secondary-btn");
+  var noticePrimaryBtnEl = document.getElementById("notice-primary-btn");
+
+  var NOTICE_HISTORY_LIMIT = 50;
+  var ANNOUNCE_MAX_CHARS = 2000;
+  var NOTICE_KIND_META = {
+    invite_accepted: { label: "邀请", tone: "invite" },
+    invite_declined: { label: "邀请", tone: "invite" },
+    member_joined: { label: "成员", tone: "member" },
+    member_left: { label: "成员", tone: "member" },
+    write_granted: { label: "权限", tone: "perm" },
+    joined_group: { label: "加群", tone: "group" },
+    announcement: { label: "公告", tone: "announce" },
+    update: { label: "更新", tone: "update" }
+  };
+
+  var REMIND_MODES = ["focus", "normal", "dnd"];
+  var REMIND_LABELS = {
+    focus: "集中",
+    normal: "日常",
+    dnd: "免打扰"
+  };
+  var REMIND_DESCS = {
+    focus: "每 10 秒加速扫描，有新信立即提醒",
+    normal: "每分钟扫描，有新信正常提醒",
+    dnd: "后台照常扫描入队，不自动弹窗"
+  };
+
+  var state = {
+    chatTarget: {
+      chatOpen: false,
+      group: null,
+      filename: null,
+      warning: null
+    },
+    activeNavKeys: {},
+    selectedPendingKeys: new Set(),
+    contextMenuOpen: false,
+    contextMenuPos: { x: 0, y: 0 },
+    batchBusy: false,
+    lastRenderSig: "",
+    themeSetting: "system",
+    theme: "light",
+    reminderMode: "normal",
+    remindExpanded: false,
+    hotkey: "Alt+Z",
+    remarks: {},
+    remarksGroup: null,
+    remarksRenderedGroup: null,
+    remarksBase: {},
+    remarksDrafts: {},
+    remarksSaving: false,
+    remarksRequest: 0,
+    settings: null,
+    data: null,
+    renamingGroup: null,
+    renameBusy: false,
+    menuGroup: null,
+    leaveTarget: null,
+    leaveLoading: false,
+    leaveBusy: false,
+    leaveRequest: 0,
+    noticesUnread: 0,
+    noticesCache: [],
+    noticeFlow: {
+      open: false,
+      view: "recent",
+      recentLoading: false,
+      recentItems: [],
+      historyLoading: false,
+      historyItems: [],
+      historyTotal: 0,
+      historyLoaded: false,
+      request: 0,
+      adminGroups: [],
+      adminLoading: false,
+      adminRequest: 0,
+      announceSelected: new Set(),
+      announceText: "",
+      announcePreview: null,
+      announceResults: null,
+      announceBusy: false,
+      announceRequest: 0
+    },
+    addFlow: {
+      open: false,
+      step: "check",
+      link: "",
+      checkResult: null,
+      bridgePreview: null,
+      expandedFiles: {},
+      busy: false
+    },
+    inviteFlow: {
+      open: false,
+      step: "form",
+      group: null,
+      label: "",
+      preview: null,
+      fileExpanded: false,
+      busy: false
+    }
+  };
+
+  var toastTimer = null;
+  var settingsLoading = false;
+  var initialOpenHandled = false;
+  var dragState = {
+    active: false,
+    moved: false,
+    pointerId: null,
+    startX: 0,
+    previewIdx: 1,
+    suppressClickUntil: 0
+  };
+  var pendingDrag = {
+    active: false,
+    pointerId: null,
+    captureEl: null,
+    anchorKey: "",
+    currentKey: "",
+    mode: "add",
+    baseSelection: null,
+    moved: false,
+    suppressNextClick: false,
+    suppressTimer: null
+  };
+
+  function clearChildren(el) {
+    while (el.firstChild) {
+      el.removeChild(el.firstChild);
+    }
+  }
+
+  function showToast(text, duration) {
+    if (!text) return;
+    toastEl.textContent = String(text);
+    toastEl.classList.add("is-show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toastEl.classList.remove("is-show");
+    }, typeof duration === "number" && duration > 0 ? duration : 2400);
+  }
+
+  function resolveTheme(theme) {
+    if (theme === "dark" || theme === "light") return theme;
+    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      return "dark";
+    }
+    return "light";
+  }
+
+  function applyTheme(theme) {
+    state.themeSetting = theme || "system";
+    var next = resolveTheme(state.themeSetting);
+    state.theme = next;
+    if (document.documentElement.getAttribute("data-theme") !== next) {
+      document.documentElement.setAttribute("data-theme", next);
+    }
+    if (themeBtnEl) {
+      var isDark = next === "dark";
+      themeBtnEl.classList.toggle("is-dark", isDark);
+      themeBtnEl.setAttribute("aria-checked", isDark ? "true" : "false");
+      themeBtnEl.title = isDark ? "当前深色主题，点击切换浅色" : "当前浅色主题，点击切换深色";
+    }
+  }
+
+  function syncEdgePeek() {
+    var collapsed = window.innerWidth <= 20 || !drawerEl.classList.contains("is-open");
+    edgePeekEl.classList.toggle("is-hidden", !collapsed);
+  }
+
+  function setDrawerOpen(open) {
+    drawerEl.classList.toggle("is-open", Boolean(open));
+    syncEdgePeek();
+  }
+
+  function resetRemarksState() {
+    state.remarksRequest += 1;
+    state.remarks = {};
+    state.remarksGroup = null;
+    state.remarksRenderedGroup = null;
+    state.remarksBase = {};
+    state.remarksDrafts = {};
+    state.remarksSaving = false;
+    if (saveRemarkBtnEl) {
+      saveRemarkBtnEl.disabled = false;
+    }
+  }
+
+  function closeAllCards() {
+    if (state.leaveBusy) return;
+    closeContextMenu();
+    resetRemarksState();
+    state.leaveRequest += 1;
+    state.leaveLoading = false;
+    [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, cardBackdropEl].forEach(function (el) {
+      if (!el) return;
+      el.classList.remove("is-open");
+      el.classList.remove("is-instant");
+    });
+    state.leaveTarget = null;
+  }
+
+  function cloneTemplateIcon(id) {
+    var tpl = document.getElementById(id);
+    if (!tpl || !tpl.content || !tpl.content.firstElementChild) return null;
+    return tpl.content.firstElementChild.cloneNode(true);
+  }
+
+  function detectDefaultPlatform() {
+    var raw = "";
+    if (navigator && navigator.userAgentData && typeof navigator.userAgentData.platform === "string") {
+      raw = navigator.userAgentData.platform;
+    } else if (navigator && typeof navigator.platform === "string" && navigator.platform) {
+      raw = navigator.platform;
+    } else if (navigator && typeof navigator.userAgent === "string") {
+      raw = navigator.userAgent;
+    }
+    var low = raw.toLowerCase();
+    if (low.indexOf("mac") !== -1 || low.indexOf("darwin") !== -1) return "Mac";
+    if (low.indexOf("win") !== -1) return "Windows";
+    return "Linux";
+  }
+
+  function getUtf8ByteLength(str) {
+    if (window.DotBridgeData && typeof window.DotBridgeData.utf8ByteLength === "function") {
+      return window.DotBridgeData.utf8ByteLength(str);
+    }
+    if (typeof TextEncoder !== "undefined") {
+      return new TextEncoder().encode(String(str || "")).length;
+    }
+    return String(str || "").length;
+  }
+
+  function findGroupByKey(groupKey) {
+    var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
+    for (var i = 0; i < groups.length; i += 1) {
+      if (groups[i] && groups[i].group === groupKey) return groups[i];
+    }
+    return null;
+  }
+
+  function getGroupLabel(groupKey) {
+    var g = findGroupByKey(groupKey);
+    return (g && g.label) || groupKey || "";
+  }
+
+  function setBoxMessage(el, text) {
+    if (!el) return;
+    var msg = typeof text === "string" ? text.trim() : "";
+    el.textContent = msg;
+    el.classList.toggle("is-hidden-el", !msg);
+  }
+
+  function isAnySheetBusy() {
+    return Boolean(state.addFlow.busy || state.inviteFlow.busy || state.noticeFlow.announceBusy);
+  }
+
+  function hasOpenSheet() {
+    return Boolean(
+      (addGroupSheetEl && addGroupSheetEl.classList.contains("is-open")) ||
+      (inviteSheetEl && inviteSheetEl.classList.contains("is-open")) ||
+      (noticeSheetEl && noticeSheetEl.classList.contains("is-open"))
+    );
+  }
+
+  function resetDrawerScroll() {
+    if (!drawerEl) return;
+    drawerEl.scrollLeft = 0;
+    drawerEl.scrollTop = 0;
+  }
+
+  function focusWithoutScroll(el) {
+    if (!el || typeof el.focus !== "function") return;
+    try {
+      el.focus({ preventScroll: true });
+    } catch (_err) {
+      el.focus();
+    }
+    resetDrawerScroll();
+  }
+
+  function resetSheetBodyScroll(sheetEl) {
+    if (!sheetEl) return;
+    var bodyEl = sheetEl.querySelector(".sheet-body");
+    if (bodyEl) {
+      bodyEl.scrollTop = 0;
+      bodyEl.scrollLeft = 0;
+    }
+  }
+
+  function closeAllSheets(force) {
+    if (!force && isAnySheetBusy()) return false;
+    [addGroupSheetEl, inviteSheetEl, noticeSheetEl].forEach(function (el) {
+      if (!el) return;
+      el.classList.remove("is-open");
+      el.classList.remove("is-instant");
+      el.setAttribute("aria-hidden", "true");
+    });
+    state.addFlow.open = false;
+    state.inviteFlow.open = false;
+    state.noticeFlow.open = false;
+    state.noticeFlow.request += 1;
+    state.noticeFlow.adminRequest += 1;
+    state.noticeFlow.announceRequest += 1;
+    state.noticeFlow.adminLoading = false;
+    state.noticeFlow.announceBusy = false;
+    resetDrawerScroll();
+    return true;
+  }
+
+  function showDrawerSheet(sheetEl, instant) {
+    if (!sheetEl) return;
+    closeGroupMenu();
+    closeAllCards();
+    resetDrawerScroll();
+    [addGroupSheetEl, inviteSheetEl, noticeSheetEl].forEach(function (el) {
+      if (el && el !== sheetEl) {
+        el.classList.remove("is-open");
+        el.setAttribute("aria-hidden", "true");
+      }
+    });
+    if (sheetEl !== addGroupSheetEl) state.addFlow.open = false;
+    if (sheetEl !== inviteSheetEl) state.inviteFlow.open = false;
+    if (sheetEl !== noticeSheetEl) {
+      state.noticeFlow.open = false;
+      state.noticeFlow.request += 1;
+      state.noticeFlow.adminRequest += 1;
+      state.noticeFlow.announceRequest += 1;
+      state.noticeFlow.adminLoading = false;
+      state.noticeFlow.announceBusy = false;
+    }
+    if (instant) {
+      sheetEl.classList.add("is-instant");
+    }
+    sheetEl.classList.add("is-open");
+    sheetEl.setAttribute("aria-hidden", "false");
+    resetSheetBodyScroll(sheetEl);
+    if (instant) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          sheetEl.classList.remove("is-instant");
+        });
+      });
+    }
+  }
+
+  function showFloatingCard(cardEl, instant) {
+    if (!cardEl) return;
+    closeGroupMenu();
+    resetDrawerScroll();
+    if (instant) {
+      cardEl.classList.add("is-instant");
+      if (cardBackdropEl) cardBackdropEl.classList.add("is-instant");
+    }
+    cardEl.classList.add("is-open");
+    if (cardBackdropEl) cardBackdropEl.classList.add("is-open");
+    if (instant) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          cardEl.classList.remove("is-instant");
+          if (cardBackdropEl) cardBackdropEl.classList.remove("is-instant");
+        });
+      });
+    }
+  }
+
+  function hasOpenCard() {
+    return (
+      remarkCardEl.classList.contains("is-open") ||
+      hotkeyCardEl.classList.contains("is-open") ||
+      settingsCardEl.classList.contains("is-open") ||
+      (leaveGroupCardEl && leaveGroupCardEl.classList.contains("is-open"))
+    );
+  }
+
+  function setRemindExpanded(open) {
+    state.remindExpanded = Boolean(open);
+    remindBtnEl.setAttribute("aria-expanded", state.remindExpanded ? "true" : "false");
+    remindBtnEl.classList.toggle("is-expanded", state.remindExpanded);
+    remindPanelEl.classList.toggle("is-open", state.remindExpanded);
+    remindPanelEl.setAttribute("aria-hidden", state.remindExpanded ? "false" : "true");
+  }
+
+  function renderRemindTrackIndex(idx) {
+    var safeIdx = Math.max(0, Math.min(REMIND_MODES.length - 1, idx));
+    remindTrackEl.setAttribute("data-index", String(safeIdx));
+    var activeMode = REMIND_MODES[safeIdx];
+    var opts = remindTrackEl.querySelectorAll("[data-remind]");
+    opts.forEach(function (btn) {
+      var isMatch = btn.getAttribute("data-remind") === activeMode;
+      btn.classList.toggle("is-active", isMatch);
+      btn.setAttribute("aria-checked", isMatch ? "true" : "false");
+    });
+    remindDescEl.textContent = REMIND_DESCS[activeMode] || REMIND_DESCS.normal;
+  }
+
+  function renderRemindMode() {
+    var mode = REMIND_MODES.indexOf(state.reminderMode) !== -1 ? state.reminderMode : "normal";
+    var idx = REMIND_MODES.indexOf(mode);
+    remindLabelEl.textContent = "当前模式：" + (REMIND_LABELS[mode] || "日常");
+    renderRemindTrackIndex(idx);
+  }
+
+  function selectReminderMode(mode) {
+    if (REMIND_MODES.indexOf(mode) === -1) return;
+    if (state.reminderMode === mode) {
+      renderRemindMode();
+      return;
+    }
+    var prev = state.reminderMode;
+    state.reminderMode = mode;
+    renderRemindMode();
+    window.DotBridgeData.setReminderMode(mode).then(function (res) {
+      if (res && res.ok === false) {
+        state.reminderMode = prev;
+        renderRemindMode();
+        showToast(res.error || "切换提醒模式失败");
+        return;
+      }
+      var finalMode = (res && REMIND_MODES.indexOf(res.reminder_mode) !== -1) ? res.reminder_mode : mode;
+      state.reminderMode = finalMode;
+      renderRemindMode();
+      showToast("提醒模式：" + (REMIND_LABELS[finalMode] || finalMode));
+      state.lastRenderSig = "";
+      refresh();
+    });
+  }
+
+  function renderHotkeyChrome() {
+    var hk = typeof state.hotkey === "string" ? state.hotkey : "";
+    if (hk) {
+      shortcutEl.textContent = hk;
+      if (hotkeySettingValEl) hotkeySettingValEl.textContent = hk;
+      edgePeekEl.setAttribute("title", "点击或按 " + hk + " 呼出 Dot Bridge");
+    } else {
+      shortcutEl.textContent = "快捷键已关闭";
+      if (hotkeySettingValEl) hotkeySettingValEl.textContent = "已关闭";
+      edgePeekEl.setAttribute("title", "点击呼出 Dot Bridge");
+    }
+  }
+
+  function computeActiveNavKeys(data, target) {
+    var keys = {};
+    if (!target || !target.chatOpen || !target.group) {
+      return keys;
+    }
+    var grp = target.group;
+    keys["group:" + grp] = true;
+
+    var pending = (data && Array.isArray(data.pending)) ? data.pending : [];
+    var starred = (data && Array.isArray(data.starred)) ? data.starred : [];
+
+    if (target.warning) {
+      var hasWarn = pending.some(function (p) {
+        return p && p.kind === "warning" && p.group === grp && p.sha === target.warning;
+      });
+      if (hasWarn) {
+        keys["warning:" + grp + "/" + target.warning] = true;
+      }
+    } else if (target.filename) {
+      var hasPend = pending.some(function (p) {
+        return p && p.kind !== "warning" && p.group === grp && p.filename === target.filename;
+      });
+      if (hasPend) {
+        keys["pending:" + grp + "/" + target.filename] = true;
+      }
+      var hasStar = starred.some(function (s) {
+        return s && s.group === grp && s.filename === target.filename;
+      });
+      if (hasStar) {
+        keys["star:" + grp + "/" + target.filename] = true;
+      }
+    }
+    return keys;
+  }
+
+  function applyOptimisticTarget(nextTarget) {
+    var letter = state.data && (state.data.pending || []).find(function (p) {
+      return p.kind === "letter" && p.is_new && p.group === nextTarget.group && p.filename === nextTarget.filename;
+    });
+    if (letter) {
+      letter.is_new = false;
+      var group = findGroupByKey(letter.group);
+      if (group && group.new > 0) group.new -= 1;
+      window.DotBridgeData.markSeen(letter.group, letter.filename, letter.blob).then(function (res) {
+        if (!res || !res.ok) {
+          letter.is_new = true;
+          refresh();
+        }
+      }, function () { letter.is_new = true; refresh(); });
+    }
+    state.chatTarget = {
+      chatOpen: Boolean(nextTarget && nextTarget.chatOpen),
+      group: (nextTarget && nextTarget.group) || null,
+      filename: (nextTarget && nextTarget.filename) || null,
+      warning: (nextTarget && nextTarget.warning) || null
+    };
+    state.lastRenderSig = "";
+    renderAll();
+  }
+
+  function getVisiblePendingLetters(data, target) {
+    var filterGroup = (target && target.chatOpen && target.group) ? target.group : null;
+    var list = (data && Array.isArray(data.pending)) ? data.pending : [];
+    var out = [];
+    list.forEach(function (p) {
+      if (!p || p.kind === "warning" || !p.queue_key) return;
+      if (filterGroup && p.group !== filterGroup) return;
+      out.push(p);
+    });
+    return out;
+  }
+
+  function prunePendingSelection(data, target) {
+    if (!state.selectedPendingKeys.size) return false;
+    var visible = getVisiblePendingLetters(data, target);
+    var validSet = new Set();
+    visible.forEach(function (p) {
+      validSet.add(p.queue_key);
+    });
+    var changed = false;
+    state.selectedPendingKeys.forEach(function (key) {
+      if (!validSet.has(key)) {
+        state.selectedPendingKeys.delete(key);
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
+  function getSortedSelectedPendingKeys() {
+    if (!state.selectedPendingKeys.size) return [];
+    return Array.from(state.selectedPendingKeys).sort();
+  }
+
+  function getOrderedSelectedPendingKeys() {
+    if (!state.selectedPendingKeys.size) return [];
+    var visible = getVisiblePendingLetters(state.data, state.chatTarget);
+    var ordered = [];
+    var seen = new Set();
+    visible.forEach(function (p) {
+      if (state.selectedPendingKeys.has(p.queue_key) && !seen.has(p.queue_key)) {
+        seen.add(p.queue_key);
+        ordered.push(p.queue_key);
+      }
+    });
+    return ordered;
+  }
+
+  function syncPendingSelectionDom() {
+    if (pendingListEl) {
+      var btns = pendingListEl.querySelectorAll("[data-queue-key]");
+      btns.forEach(function (btn) {
+        var key = btn.getAttribute("data-queue-key");
+        var isSel = Boolean(key && state.selectedPendingKeys.has(key));
+        btn.classList.toggle("is-selected", isSel);
+        btn.setAttribute("aria-selected", isSel ? "true" : "false");
+      });
+    }
+    if (state.data) {
+      state.lastRenderSig = computeDrawerSignature(state.data, state.chatTarget);
+    }
+  }
+
+  function clearPendingSelection() {
+    if (!state.selectedPendingKeys.size) return false;
+    state.selectedPendingKeys.clear();
+    syncPendingSelectionDom();
+    return true;
+  }
+
+  function getClosestElement(node, selector) {
+    if (!node) return null;
+    var el = node.nodeType === 1 ? node : node.parentElement;
+    return el && typeof el.closest === "function" ? el.closest(selector) : null;
+  }
+
+  function getVisiblePendingKeys() {
+    return getVisiblePendingLetters(state.data, state.chatTarget).map(function (p) {
+      return p.queue_key;
+    });
+  }
+
+  function clearPendingClickSuppress() {
+    pendingDrag.suppressNextClick = false;
+    if (pendingDrag.suppressTimer) {
+      clearTimeout(pendingDrag.suppressTimer);
+      pendingDrag.suppressTimer = null;
+    }
+  }
+
+  function armPendingClickSuppress() {
+    clearPendingClickSuppress();
+    pendingDrag.suppressNextClick = true;
+    pendingDrag.suppressTimer = setTimeout(clearPendingClickSuppress, 0);
+  }
+
+  function resolvePendingDragKey(clientX, clientY) {
+    if (!pendingListEl) return "";
+    if (typeof document.elementFromPoint === "function") {
+      var hit = document.elementFromPoint(clientX, clientY);
+      var hitBtn = getClosestElement(hit, "[data-queue-key]");
+      if (hitBtn && pendingListEl.contains(hitBtn)) {
+        var hitKey = hitBtn.getAttribute("data-queue-key");
+        if (hitKey) return hitKey;
+      }
+    }
+    var btns = pendingListEl.querySelectorAll("[data-queue-key]");
+    if (!btns.length) return "";
+    var bestKey = "";
+    var bestDist = Infinity;
+    for (var i = 0; i < btns.length; i += 1) {
+      var btn = btns[i];
+      var key = btn.getAttribute("data-queue-key");
+      if (!key) continue;
+      var rect = btn.getBoundingClientRect();
+      var dist;
+      if (clientY < rect.top) {
+        dist = rect.top - clientY;
+      } else if (clientY > rect.bottom) {
+        dist = clientY - rect.bottom;
+      } else {
+        dist = 0;
+      }
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestKey = key;
+        if (dist === 0) break;
+      }
+    }
+    return bestKey;
+  }
+
+  function applyPendingDragRange(targetKey) {
+    if (!pendingDrag.active || !targetKey || !pendingDrag.baseSelection) return;
+    var keys = getVisiblePendingKeys();
+    var anchorIdx = keys.indexOf(pendingDrag.anchorKey);
+    var currentIdx = keys.indexOf(targetKey);
+    if (anchorIdx === -1 || currentIdx === -1) return;
+
+    var visibleSet = new Set(keys);
+    var nextSel = new Set();
+    pendingDrag.baseSelection.forEach(function (k) {
+      if (visibleSet.has(k)) nextSel.add(k);
+    });
+
+    var start = Math.min(anchorIdx, currentIdx);
+    var end = Math.max(anchorIdx, currentIdx);
+    for (var i = start; i <= end; i += 1) {
+      if (pendingDrag.mode === "remove") {
+        nextSel.delete(keys[i]);
+      } else {
+        nextSel.add(keys[i]);
+      }
+    }
+
+    state.selectedPendingKeys = nextSel;
+    pendingDrag.currentKey = targetKey;
+    syncPendingSelectionDom();
+  }
+
+  function startPendingDrag(ev, letterBtn) {
+    if (state.batchBusy || !letterBtn) return;
+    var anchorKey = letterBtn.getAttribute("data-queue-key") || "";
+    if (!anchorKey) return;
+    if (pendingDrag.active) {
+      finishPendingDrag(false);
+    }
+    ev.preventDefault();
+    closeContextMenu();
+    pendingDrag.active = true;
+    pendingDrag.pointerId = ev.pointerId !== undefined ? ev.pointerId : null;
+    pendingDrag.captureEl = pendingListEl || letterBtn;
+    pendingDrag.anchorKey = anchorKey;
+    pendingDrag.currentKey = anchorKey;
+    pendingDrag.mode = state.selectedPendingKeys.has(anchorKey) ? "remove" : "add";
+    pendingDrag.baseSelection = new Set(state.selectedPendingKeys);
+    pendingDrag.moved = false;
+    document.body.classList.add("is-pending-dragging");
+    if (pendingDrag.captureEl && pendingDrag.pointerId !== null && typeof pendingDrag.captureEl.setPointerCapture === "function") {
+      try {
+        pendingDrag.captureEl.setPointerCapture(pendingDrag.pointerId);
+      } catch (_err) {
+        // Ignore capture errors in synthetic events
+      }
+    }
+  }
+
+  function handlePendingDragMove(ev) {
+    if (!pendingDrag.active) return;
+    if (pendingDrag.pointerId !== null && ev.pointerId !== undefined && ev.pointerId !== pendingDrag.pointerId) {
+      return;
+    }
+    if (ev.isTrusted && typeof ev.buttons === "number" && (ev.buttons & 1) === 0) {
+      finishPendingDrag(false);
+      return;
+    }
+    var targetKey = resolvePendingDragKey(ev.clientX, ev.clientY);
+    if (!targetKey) return;
+    if (!pendingDrag.moved) {
+      if (targetKey === pendingDrag.anchorKey) {
+        return;
+      }
+      pendingDrag.moved = true;
+    } else if (targetKey === pendingDrag.currentKey) {
+      return;
+    }
+    applyPendingDragRange(targetKey);
+  }
+
+  function finishPendingDrag(commitClick) {
+    if (!pendingDrag.active) return;
+    var wasMoved = pendingDrag.moved;
+    var anchorKey = pendingDrag.anchorKey;
+    var mode = pendingDrag.mode;
+    var captureEl = pendingDrag.captureEl;
+    var pointerId = pendingDrag.pointerId;
+
+    pendingDrag.active = false;
+    pendingDrag.pointerId = null;
+    pendingDrag.captureEl = null;
+    pendingDrag.anchorKey = "";
+    pendingDrag.currentKey = "";
+    pendingDrag.baseSelection = null;
+    pendingDrag.moved = false;
+    document.body.classList.remove("is-pending-dragging");
+
+    if (captureEl && pointerId !== null && typeof captureEl.releasePointerCapture === "function") {
+      try {
+        if (typeof captureEl.hasPointerCapture !== "function" || captureEl.hasPointerCapture(pointerId)) {
+          captureEl.releasePointerCapture(pointerId);
+        }
+      } catch (_err) {
+        // Ignore capture release errors
+      }
+    }
+
+    if (commitClick && !wasMoved && anchorKey && !state.batchBusy) {
+      if (mode === "remove") {
+        state.selectedPendingKeys.delete(anchorKey);
+      } else if (getVisiblePendingKeys().indexOf(anchorKey) !== -1) {
+        state.selectedPendingKeys.add(anchorKey);
+      }
+      syncPendingSelectionDom();
+    }
+
+    if (commitClick || wasMoved) {
+      armPendingClickSuppress();
+    }
+  }
+
+  function getCurrentHandoffLabel() {
+    var settings = state.settings;
+    if (!settings || settings.ok === false) return "";
+    var handoffId = settings.handoff;
+    var opts = Array.isArray(settings.handoff_options) ? settings.handoff_options : [];
+    if (!handoffId || !opts.length) return "";
+    for (var i = 0; i < opts.length; i += 1) {
+      if (opts[i] && opts[i].id === handoffId && opts[i].label) {
+        return String(opts[i].label);
+      }
+    }
+    return "";
+  }
+
+  function ensureSettingsLoaded() {
+    if (state.settings || settingsLoading) return;
+    settingsLoading = true;
+    window.DotBridgeData.getSettings().then(function (settings) {
+      settingsLoading = false;
+      if (!settings || settings.ok === false) return;
+      state.settings = settings;
+      if (state.contextMenuOpen) {
+        updateContextMenuLabels();
+        positionContextMenu(state.contextMenuPos.x, state.contextMenuPos.y);
+      }
+    }).catch(function () {
+      settingsLoading = false;
+    });
+  }
+
+  function updateContextMenuLabels() {
+    if (!ctxMarkReadLabelEl || !ctxHandoffLabelEl) return;
+    var count = getOrderedSelectedPendingKeys().length || state.selectedPendingKeys.size;
+    var prefix = count === 1 ? "" : "全部";
+    var readText = prefix + "已读（" + count + "）";
+    var handoffTargetLabel = getCurrentHandoffLabel();
+    var handoffBase = handoffTargetLabel ? (prefix + "转到 " + handoffTargetLabel) : (prefix + "转到");
+    var handoffText = handoffBase + "（" + count + "）";
+    ctxMarkReadLabelEl.textContent = readText;
+    ctxHandoffLabelEl.textContent = handoffText;
+    if (ctxMarkReadBtnEl) ctxMarkReadBtnEl.title = readText;
+    if (ctxHandoffBtnEl) ctxHandoffBtnEl.title = handoffText;
+  }
+
+  function setContextMenuBusy(busy) {
+    var disabled = Boolean(busy);
+    if (ctxMarkReadBtnEl) ctxMarkReadBtnEl.disabled = disabled;
+    if (ctxHandoffBtnEl) ctxHandoffBtnEl.disabled = disabled;
+  }
+
+  function positionContextMenu(clientX, clientY) {
+    if (!contextMenuEl) return;
+    contextMenuEl.style.left = "0px";
+    contextMenuEl.style.top = "0px";
+    var pad = 8;
+    var menuW = contextMenuEl.offsetWidth || 180;
+    var menuH = contextMenuEl.offsetHeight || 84;
+    var vw = window.innerWidth || 320;
+    var vh = window.innerHeight || 600;
+
+    var x = clientX;
+    if (x + menuW + pad > vw) {
+      x = vw - menuW - pad;
+    }
+    x = Math.max(pad, x);
+
+    var y = clientY;
+    if (y + menuH + pad > vh) {
+      var aboveY = clientY - menuH;
+      y = aboveY >= pad ? aboveY : (vh - menuH - pad);
+    }
+    y = Math.max(pad, y);
+
+    contextMenuEl.style.left = Math.round(x) + "px";
+    contextMenuEl.style.top = Math.round(y) + "px";
+  }
+
+  function openContextMenu(clientX, clientY) {
+    if (!contextMenuEl || state.batchBusy || pendingDrag.active) return;
+    if (!state.selectedPendingKeys.size) return;
+    closeGroupMenu();
+    state.contextMenuPos = { x: clientX, y: clientY };
+    updateContextMenuLabels();
+    setContextMenuBusy(false);
+    positionContextMenu(clientX, clientY);
+    state.contextMenuOpen = true;
+    contextMenuEl.classList.add("is-open");
+    contextMenuEl.setAttribute("aria-hidden", "false");
+    if (!state.settings) {
+      ensureSettingsLoaded();
+    }
+  }
+
+  function closeContextMenu() {
+    if (!contextMenuEl) return;
+    state.contextMenuOpen = false;
+    contextMenuEl.classList.remove("is-open");
+    contextMenuEl.setAttribute("aria-hidden", "true");
+  }
+
+  function formatBatchToast(action, res, requestedCount) {
+    if (!res || typeof res !== "object") {
+      return action === "markRead" ? "批量已读失败" : "批量转到失败";
+    }
+    var failed = Array.isArray(res.failed) ? res.failed : [];
+    var done = typeof res.done === "number" ? res.done : (res.ok ? requestedCount : 0);
+    var firstErr = (failed.length && failed[0] && failed[0].error) ? String(failed[0].error) : "";
+
+    if (failed.length > 0 && done > 0) {
+      return done + " 封成功，" + failed.length + " 封失败" + (firstErr ? "：" + firstErr : "");
+    }
+    if (failed.length > 0 && done === 0) {
+      if (failed.length === 1 && firstErr) {
+        return firstErr;
+      }
+      if (firstErr) {
+        return failed.length + " 封失败：" + firstErr;
+      }
+      return res.error || res.message || (action === "markRead" ? "批量已读失败" : "批量转到失败");
+    }
+    if (res.ok === false) {
+      return res.error || res.message || (action === "markRead" ? "批量已读失败" : "批量转到失败");
+    }
+    if (done > 0) {
+      return (action === "markRead" ? "已读 " : "已转到 ") + done + " 封";
+    }
+    return res.message || (action === "markRead" ? "已标记已读" : "已生成交接单");
+  }
+
+  function runPendingBatchAction(action) {
+    if (state.batchBusy) return;
+    var keys = getOrderedSelectedPendingKeys();
+    if (!keys.length) {
+      closeContextMenu();
+      return;
+    }
+    state.batchBusy = true;
+    setContextMenuBusy(true);
+
+    var op = action === "markRead"
+      ? window.DotBridgeData.markReadMany(keys)
+      : window.DotBridgeData.handoffMany(keys);
+
+    Promise.resolve(op).then(function (res) {
+      state.batchBusy = false;
+      setContextMenuBusy(false);
+      closeContextMenu();
+      var hasFailure = Boolean(
+        !res ||
+        res.ok === false ||
+        (Array.isArray(res.failed) && res.failed.length > 0)
+      );
+      var message = formatBatchToast(action, res, keys.length);
+      showToast(message + (res && res.queued ? " · 同步中" : ""), hasFailure ? 3800 : 2400);
+      clearPendingSelection();
+      if (!res || !res.queued) refresh();
+    }).catch(function () {
+      state.batchBusy = false;
+      setContextMenuBusy(false);
+      closeContextMenu();
+      showToast(action === "markRead" ? "批量已读失败" : "批量转到失败", 3800);
+      clearPendingSelection();
+      refresh();
+    });
+  }
+
+  function createNavItem(opts) {
+    var btn = document.createElement("button");
+    btn.className = "nav-item" + (opts.active ? " is-active" : "") + (opts.selected ? " is-selected" : "");
+    btn.type = "button";
+    if (opts.queueKey) {
+      btn.setAttribute("data-queue-key", opts.queueKey);
+      btn.setAttribute("aria-selected", opts.selected ? "true" : "false");
+    }
+
+    if (opts.tag) {
+      var tagEl = document.createElement("span");
+      tagEl.className = opts.tagClass || "pill-warn";
+      tagEl.textContent = opts.tag;
+      btn.appendChild(tagEl);
+    }
+
+    var label = document.createElement("span");
+    label.className = "nav-item-label";
+    if (Array.isArray(opts.labelParts) && opts.labelParts.length) {
+      opts.labelParts.forEach(function (part) {
+        if (!part || !part.text) return;
+        if (part.className) {
+          var partEl = document.createElement("span");
+          partEl.className = part.className;
+          partEl.textContent = part.text;
+          label.appendChild(partEl);
+        } else {
+          label.appendChild(document.createTextNode(part.text));
+        }
+      });
+    } else {
+      label.textContent = opts.label;
+    }
+    btn.appendChild(label);
+
+    if (opts.badge) {
+      var pill = document.createElement("span");
+      pill.className = "pill-new";
+      pill.textContent = opts.badge;
+      btn.appendChild(pill);
+    } else if (opts.meta) {
+      var meta = document.createElement("span");
+      meta.className = "nav-item-meta";
+      meta.textContent = opts.meta;
+      btn.appendChild(meta);
+    }
+
+    btn.addEventListener("click", function (ev) {
+      opts.onClick(ev);
+    });
+    if (typeof opts.onContextMenu === "function") {
+      btn.addEventListener("contextmenu", opts.onContextMenu);
+    }
+    return btn;
+  }
+
+  function startInlineRename(groupObj) {
+    if (!groupObj || !groupObj.group) return;
+    closeGroupMenu();
+    state.renamingGroup = groupObj.group;
+    state.renameBusy = false;
+    renderGroups((state.data && state.data.groups) || []);
+  }
+
+  function cancelInlineRename() {
+    if (!state.renamingGroup || state.renameBusy) return;
+    state.renamingGroup = null;
+    renderGroups((state.data && state.data.groups) || []);
+  }
+
+  function commitInlineRename(groupObj, rawValue, inputEl) {
+    if (!groupObj || state.renameBusy) return;
+    var nextLabel = String(rawValue || "").trim();
+    if (!nextLabel) {
+      showToast("显示名不能为空");
+      if (inputEl) inputEl.focus();
+      return;
+    }
+    var currentLabel = groupObj.label || groupObj.group;
+    if (nextLabel === currentLabel) {
+      state.renamingGroup = null;
+      renderGroups((state.data && state.data.groups) || []);
+      return;
+    }
+    state.renameBusy = true;
+    if (inputEl) inputEl.disabled = true;
+    window.DotBridgeData.setGroupLabel(groupObj.group, nextLabel).then(function (res) {
+      state.renameBusy = false;
+      if (res && res.ok === false) {
+        if (inputEl) {
+          inputEl.disabled = false;
+          inputEl.focus();
+        }
+        showToast(res.error || "修改显示名失败");
+        return;
+      }
+      state.renamingGroup = null;
+      showToast("已将显示名改为：" + ((res && res.label) || nextLabel));
+      state.lastRenderSig = "";
+      refresh();
+    });
+  }
+
+  function closeGroupMenu() {
+    if (!groupContextMenuEl) return;
+    var hadOpen = !groupContextMenuEl.classList.contains("is-hidden-el");
+    groupContextMenuEl.classList.add("is-hidden-el");
+    groupContextMenuEl.classList.remove("is-flip-up");
+    groupContextMenuEl.style.left = "";
+    groupContextMenuEl.style.top = "";
+    clearChildren(groupContextMenuEl);
+    state.menuGroup = null;
+    if (hadOpen) {
+      groupListEl.querySelectorAll(".group-row.is-menu-open").forEach(function (row) {
+        row.classList.remove("is-menu-open");
+      });
+    }
+  }
+
+  function addMenuDivider(container) {
+    var div = document.createElement("div");
+    div.className = "group-menu-divider";
+    container.appendChild(div);
+  }
+
+  function createMenuItem(opts) {
+    var btn = document.createElement("button");
+    btn.className = "group-menu-item" + (opts.danger ? " is-danger" : "");
+    btn.type = "button";
+    btn.setAttribute("role", opts.role || "menuitem");
+    if (opts.disabled) {
+      btn.disabled = true;
+    }
+    if (opts.title) {
+      btn.title = opts.title;
+    }
+
+    if (opts.iconId) {
+      var iconWrap = document.createElement("span");
+      iconWrap.className = "group-menu-icon";
+      var svg = cloneTemplateIcon(opts.iconId);
+      if (svg) iconWrap.appendChild(svg);
+      btn.appendChild(iconWrap);
+    }
+
+    var textSpan = document.createElement("span");
+    textSpan.className = "group-menu-text";
+    textSpan.textContent = opts.label;
+    if (opts.sub) {
+      var subSpan = document.createElement("span");
+      subSpan.className = "group-menu-sub";
+      subSpan.textContent = opts.sub;
+      textSpan.appendChild(subSpan);
+    }
+    btn.appendChild(textSpan);
+
+    if (opts.checked !== undefined) {
+      var chk = document.createElement("span");
+      chk.className = "group-menu-check";
+      chk.setAttribute("aria-hidden", "true");
+      chk.textContent = opts.checked ? "✓" : "";
+      btn.appendChild(chk);
+    }
+
+    btn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (btn.disabled) return;
+      opts.onClick();
+    });
+    return btn;
+  }
+
+  function selectGroupReminderMode(groupObj, mode) {
+    var gid = groupObj.group;
+    var label = groupObj.label || gid;
+    closeGroupMenu();
+    window.DotBridgeData.setReminderMode(mode, gid).then(function (res) {
+      if (res && res.ok === false) {
+        showToast(res.error || "设置群组提醒模式失败");
+        return;
+      }
+      if (mode === "follow" || (res && res.follow)) {
+        showToast("「" + label + "」已设为跟随全局");
+      } else {
+        var finalMode = (res && res.reminder_mode) || mode;
+        showToast("「" + label + "」提醒模式：" + (REMIND_LABELS[finalMode] || finalMode));
+      }
+      state.lastRenderSig = "";
+      refresh();
+    });
+  }
+
+  function openGroupMenu(groupObj, x, y, rowEl, opts) {
+    if (!groupContextMenuEl || !groupObj || !drawerEl) return;
+    closeGroupMenu();
+    closeContextMenu();
+    state.menuGroup = groupObj.group;
+    if (rowEl) {
+      rowEl.classList.add("is-menu-open");
+    }
+
+    clearChildren(groupContextMenuEl);
+
+    groupContextMenuEl.appendChild(createMenuItem({
+      label: "改显示名",
+      onClick: function () {
+        startInlineRename(groupObj);
+      }
+    }));
+
+    addMenuDivider(groupContextMenuEl);
+
+    var remindTitle = document.createElement("div");
+    remindTitle.className = "group-menu-section";
+    remindTitle.textContent = "提醒模式";
+    groupContextMenuEl.appendChild(remindTitle);
+
+    var isFollow = groupObj.reminder_follow !== false;
+    var activeGroupMode = groupObj.reminder_mode || state.reminderMode;
+    var globalModeLabel = REMIND_LABELS[state.reminderMode] || "日常";
+
+    groupContextMenuEl.appendChild(createMenuItem({
+      label: "跟随全局",
+      sub: "（" + globalModeLabel + "）",
+      iconId: "icon-remind-follow-tpl",
+      role: "menuitemradio",
+      checked: isFollow,
+      onClick: function () {
+        selectGroupReminderMode(groupObj, "follow");
+      }
+    }));
+
+    var modeEntries = [
+      { id: "focus", label: "集中", iconId: "icon-remind-focus-tpl" },
+      { id: "normal", label: "日常", iconId: "icon-remind-normal-tpl" },
+      { id: "dnd", label: "免打扰", iconId: "icon-remind-dnd-tpl" }
+    ];
+    modeEntries.forEach(function (entry) {
+      groupContextMenuEl.appendChild(createMenuItem({
+        label: entry.label,
+        iconId: entry.iconId,
+        role: "menuitemradio",
+        checked: !isFollow && activeGroupMode === entry.id,
+        onClick: function () {
+          selectGroupReminderMode(groupObj, entry.id);
+        }
+      }));
+    });
+
+    addMenuDivider(groupContextMenuEl);
+
+    var isReadonly = Boolean(groupObj.readonly);
+    var roHint = groupObj.readonly_reason || "只读群组不可执行此操作";
+
+    groupContextMenuEl.appendChild(createMenuItem({
+      label: "邀请成员",
+      disabled: isReadonly,
+      title: isReadonly ? roHint : "邀请 GitHub 成员加入本群",
+      onClick: function () {
+        closeGroupMenu();
+        openInviteSheet(groupObj, false);
+      }
+    }));
+
+    addMenuDivider(groupContextMenuEl);
+
+    groupContextMenuEl.appendChild(createMenuItem({
+      label: "退出群",
+      danger: true,
+      onClick: function () {
+        closeGroupMenu();
+        openLeaveGroupCard(groupObj, false);
+      }
+    }));
+
+    groupContextMenuEl.classList.remove("is-flip-up");
+    groupContextMenuEl.style.left = "0px";
+    groupContextMenuEl.style.top = "0px";
+    groupContextMenuEl.classList.remove("is-hidden-el");
+
+    var drawerRect = drawerEl.getBoundingClientRect();
+    var cardW = drawerEl.clientWidth || drawerRect.width;
+    var cardH = drawerEl.clientHeight || drawerRect.height;
+    var menuRect = groupContextMenuEl.getBoundingClientRect();
+    var menuW = groupContextMenuEl.offsetWidth || menuRect.width;
+    var menuH = groupContextMenuEl.offsetHeight || menuRect.height;
+    var pad = 8;
+
+    var left;
+    var top;
+    var flipUp = false;
+
+    if (opts && opts.anchorRect) {
+      var anchorLeft = opts.anchorRect.left - drawerRect.left;
+      var anchorRight = opts.anchorRect.right - drawerRect.left;
+      var anchorTop = opts.anchorRect.top - drawerRect.top;
+      var anchorBottom = opts.anchorRect.bottom - drawerRect.top;
+
+      left = anchorRight - menuW;
+      if (left < pad) {
+        left = anchorLeft;
+      }
+
+      var downTop = anchorBottom + 4;
+      if (downTop + menuH > cardH - pad) {
+        top = anchorTop - menuH - 4;
+        flipUp = true;
+      } else {
+        top = downTop;
+      }
+    } else {
+      var localX = x - drawerRect.left;
+      var localY = y - drawerRect.top;
+
+      if (localX + menuW > cardW - pad) {
+        left = localX - menuW;
+      } else {
+        left = localX;
+      }
+
+      if (localY + menuH > cardH - pad) {
+        top = localY - menuH;
+        flipUp = true;
+      } else {
+        top = localY;
+      }
+    }
+
+    var maxLeft = Math.max(pad, cardW - menuW - pad);
+    var maxTop = Math.max(pad, cardH - menuH - pad);
+    left = Math.max(pad, Math.min(left, maxLeft));
+    top = Math.max(pad, Math.min(top, maxTop));
+
+    groupContextMenuEl.classList.toggle("is-flip-up", flipUp);
+    groupContextMenuEl.style.left = Math.round(left) + "px";
+    groupContextMenuEl.style.top = Math.round(top) + "px";
+  }
+
+  function renderGroups(groups) {
+    clearChildren(groupListEl);
+    if (!groups || !groups.length) {
+      var empty = document.createElement("div");
+      empty.className = "nav-empty";
+      empty.textContent = "暂无群组";
+      groupListEl.appendChild(empty);
+      return;
+    }
+
+    groups.forEach(function (g) {
+      if (!g) return;
+      var gid = g.group;
+      var labelText = g.label || gid;
+
+      if (state.renamingGroup === gid) {
+        var renameRow = document.createElement("div");
+        renameRow.className = "group-rename-row";
+        var renameInput = document.createElement("input");
+        renameInput.className = "group-rename-input";
+        renameInput.type = "text";
+        renameInput.maxLength = 64;
+        renameInput.value = labelText;
+        renameInput.setAttribute("aria-label", "修改群组显示名");
+        renameInput.addEventListener("keydown", function (ev) {
+          ev.stopPropagation();
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            commitInlineRename(g, renameInput.value, renameInput);
+          } else if (ev.key === "Escape") {
+            ev.preventDefault();
+            cancelInlineRename();
+          }
+        });
+        renameInput.addEventListener("blur", function () {
+          if (!state.renameBusy && state.renamingGroup === gid) {
+            cancelInlineRename();
+          }
+        });
+        renameRow.appendChild(renameInput);
+        groupListEl.appendChild(renameRow);
+        requestAnimationFrame(function () {
+          renameInput.focus();
+          renameInput.select();
+        });
+        return;
+      }
+
+      var navKey = "group:" + gid;
+      var unreadCount = typeof g.unread === "number" ? g.unread : 0;
+      var newCount = typeof g.new === "number" ? g.new : 0;
+
+      var row = document.createElement("div");
+      row.className = "group-row" + (state.menuGroup === gid ? " is-menu-open" : "");
+
+      var btn = document.createElement("button");
+      btn.className = "nav-item group-nav-btn" + (state.activeNavKeys[navKey] ? " is-active" : "");
+      btn.type = "button";
+
+      var labelCol = document.createElement("span");
+      labelCol.className = "group-label-col";
+
+      var labelEl = document.createElement("span");
+      labelEl.className = "nav-item-label";
+      labelEl.textContent = labelText;
+      labelEl.title = labelText !== gid ? labelText + " (" + gid + ")" : labelText;
+      labelCol.appendChild(labelEl);
+
+      if (g.awaiting_write) {
+        var awaitingRow = document.createElement("span");
+        awaitingRow.className = "group-sub-row";
+        var awaitingTag = document.createElement("span");
+        awaitingTag.className = "group-sub-tag pill-awaiting";
+        awaitingTag.textContent = "等待写权限";
+        awaitingTag.title = g.readonly_reason || "已发送加入请求，等待管理员授予写权限";
+        awaitingRow.appendChild(awaitingTag);
+        labelCol.appendChild(awaitingRow);
+      } else if (g.readonly) {
+        var roRow = document.createElement("span");
+        roRow.className = "group-sub-row";
+        var roTag = document.createElement("span");
+        roTag.className = "group-sub-tag pill-readonly";
+        roTag.textContent = "只读";
+        roTag.title = g.readonly_reason || "只读群组";
+        roRow.appendChild(roTag);
+        labelCol.appendChild(roRow);
+      }
+
+      btn.appendChild(labelCol);
+
+      var indicators = document.createElement("span");
+      indicators.className = "group-indicators";
+
+      if (g.error) {
+        var errIcon = document.createElement("span");
+        errIcon.className = "group-err-icon";
+        errIcon.title = String(g.error);
+        errIcon.setAttribute("aria-label", "群组错误：" + String(g.error));
+        var warnSvg = cloneTemplateIcon("icon-warn-tpl");
+        if (warnSvg) errIcon.appendChild(warnSvg);
+        indicators.appendChild(errIcon);
+      }
+
+      if (unreadCount > 0) {
+        var unreadEl = document.createElement("span");
+        unreadEl.className = "pill-unread" + (newCount > 0 ? " is-new" : "");
+        unreadEl.textContent = String(unreadCount);
+        unreadEl.title = newCount > 0
+          ? "未读 " + unreadCount + " 封（" + newCount + " 封新信）"
+          : "未读 " + unreadCount + " 封";
+        indicators.appendChild(unreadEl);
+      } else if (g.not_scanned) {
+        var notScannedEl = document.createElement("span");
+        notScannedEl.className = "nav-item-meta";
+        notScannedEl.textContent = "未扫描";
+        indicators.appendChild(notScannedEl);
+      }
+
+      if (indicators.childNodes.length) {
+        btn.appendChild(indicators);
+      }
+
+      btn.addEventListener("click", function () {
+        closeGroupMenu();
+        closeContextMenu();
+        clearPendingSelection();
+        applyOptimisticTarget({
+          chatOpen: true,
+          group: gid,
+          filename: null,
+          warning: null
+        });
+        closeAllCards();
+        window.DotBridgeData.openChat(gid, null).then(function (res) {
+          if (res && res.ok === false) {
+            showToast(res.error || "打开群聊失败");
+            refresh();
+            return;
+          }
+          if (!window.DotBridgeData.hasBackend()) {
+            showToast("已打开群聊：" + labelText);
+          }
+        });
+      });
+
+      var moreBtn = document.createElement("button");
+      moreBtn.className = "group-more-btn";
+      moreBtn.type = "button";
+      moreBtn.textContent = "⋯";
+      moreBtn.title = "群组操作";
+      moreBtn.setAttribute("aria-label", "更多群组操作：" + labelText);
+      moreBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        if (state.menuGroup === gid && !groupContextMenuEl.classList.contains("is-hidden-el")) {
+          closeGroupMenu();
+          return;
+        }
+        var rect = moreBtn.getBoundingClientRect();
+        openGroupMenu(g, rect.right, rect.bottom + 4, row, { anchorRect: rect });
+      });
+
+      row.addEventListener("contextmenu", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openGroupMenu(g, ev.clientX, ev.clientY, row);
+      });
+
+      row.appendChild(btn);
+      row.appendChild(moreBtn);
+      groupListEl.appendChild(row);
+    });
+  }
+
+  function renderPending(pending) {
+    clearChildren(pendingListEl);
+    var filterGroup = (state.chatTarget && state.chatTarget.chatOpen && state.chatTarget.group)
+      ? state.chatTarget.group
+      : null;
+
+    var list = Array.isArray(pending) ? pending : [];
+    if (filterGroup) {
+      list = list.filter(function (p) {
+        return p && p.group === filterGroup;
+      });
+    }
+
+    if (!list.length) {
+      var empty = document.createElement("div");
+      empty.className = "nav-empty";
+      empty.textContent = "暂无待审消息";
+      pendingListEl.appendChild(empty);
+      return;
+    }
+
+    var sorted = list.slice().sort(function (a, b) {
+      var aw = a && a.kind === "warning" ? 0 : 1;
+      var bw = b && b.kind === "warning" ? 0 : 1;
+      return aw - bw;
+    });
+
+    sorted.forEach(function (p) {
+      if (!p) return;
+      if (p.kind === "warning") {
+        var sha = p.sha || "";
+        var warnNavKey = "warning:" + p.group + "/" + sha;
+        var warnTitle = p.title || "仓库改动";
+        var warnGroupLabel = p.label || getGroupLabel(p.group) || p.group || "";
+        var warnLabel = filterGroup ? warnTitle : (warnGroupLabel ? warnGroupLabel + " · " + warnTitle : warnTitle);
+        var warnItem = createNavItem({
+          tag: "改动",
+          tagClass: "pill-warn",
+          label: warnLabel,
+          badge: p.is_new ? "New" : "",
+          active: Boolean(state.activeNavKeys[warnNavKey]),
+          onClick: function (ev) {
+            if (ev && (ev.ctrlKey || ev.metaKey)) {
+              ev.preventDefault();
+              return;
+            }
+            closeContextMenu();
+            clearPendingSelection();
+            applyOptimisticTarget({
+              chatOpen: true,
+              group: p.group,
+              filename: null,
+              warning: sha
+            });
+            closeAllCards();
+            window.DotBridgeData.openChat(p.group, "warning:" + sha).then(function (res) {
+              if (res && res.ok === false) {
+                showToast(res.error || "打开仓库改动告警失败");
+                refresh();
+                return;
+              }
+              if (!window.DotBridgeData.hasBackend()) {
+                showToast("已定位仓库改动：" + warnTitle);
+              }
+            });
+          },
+          onContextMenu: function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeContextMenu();
+          }
+        });
+        pendingListEl.appendChild(warnItem);
+        return;
+      }
+
+      var navKey = "pending:" + p.group + "/" + p.filename;
+      var queueKey = p.queue_key || "";
+      var who = p.display_name || p.sender || "";
+      var isDeparted = Boolean(p.departed);
+      var title = p.title || p.filename || "";
+      var letterGroupLabel = p.label || getGroupLabel(p.group) || p.group || "";
+      var labelParts = [];
+      if (!filterGroup && letterGroupLabel) {
+        labelParts.push({ text: letterGroupLabel + " · " });
+      }
+      if (who) {
+        if (isDeparted) {
+          labelParts.push({ text: who + "（已退出）", className: "is-departed" });
+        } else {
+          labelParts.push({ text: who });
+        }
+        if (title) {
+          labelParts.push({ text: " · " + title });
+        }
+      } else {
+        labelParts.push({ text: title });
+      }
+      var item = createNavItem({
+        labelParts: labelParts,
+        badge: p.is_new ? "New" : "",
+        active: Boolean(state.activeNavKeys[navKey]),
+        selected: Boolean(queueKey && state.selectedPendingKeys.has(queueKey)),
+        queueKey: queueKey,
+        onClick: function (ev) {
+          if (ev && (ev.ctrlKey || ev.metaKey)) {
+            ev.preventDefault();
+            return;
+          }
+          closeContextMenu();
+          clearPendingSelection();
+          applyOptimisticTarget({
+            chatOpen: true,
+            group: p.group,
+            filename: p.filename,
+            warning: null
+          });
+          closeAllCards();
+          window.DotBridgeData.openChat(p.group, p.filename).then(function (res) {
+            if (res && res.ok === false) {
+              showToast(res.error || "打开待审信失败");
+              refresh();
+              return;
+            }
+            if (!window.DotBridgeData.hasBackend()) {
+              showToast("已定位待审消息：" + title);
+            }
+          });
+        },
+        onContextMenu: function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (state.batchBusy || pendingDrag.active || !queueKey) return;
+          if (!state.selectedPendingKeys.has(queueKey)) {
+            state.selectedPendingKeys.clear();
+            state.selectedPendingKeys.add(queueKey);
+            syncPendingSelectionDom();
+          }
+          openContextMenu(ev.clientX, ev.clientY);
+        }
+      });
+      pendingListEl.appendChild(item);
+    });
+  }
+
+  function renderStarred(starred) {
+    clearChildren(starredListEl);
+    if (!starred || !starred.length) {
+      var empty = document.createElement("div");
+      empty.className = "nav-empty";
+      empty.textContent = "暂无星标话题";
+      starredListEl.appendChild(empty);
+      return;
+    }
+
+    starred.forEach(function (s) {
+      var navKey = "star:" + s.group + "/" + s.filename;
+      var title = s.title || s.filename || "未命名话题";
+      var item = createNavItem({
+        label: title,
+        badge: "",
+        active: Boolean(state.activeNavKeys[navKey]),
+        onClick: function () {
+          closeContextMenu();
+          clearPendingSelection();
+          applyOptimisticTarget({
+            chatOpen: true,
+            group: s.group,
+            filename: s.filename,
+            warning: null
+          });
+          closeAllCards();
+          window.DotBridgeData.openChat(s.group, s.filename).then(function (res) {
+            if (res && res.ok === false) {
+              showToast(res.error || "打开星标话题失败");
+              refresh();
+              return;
+            }
+            if (!window.DotBridgeData.hasBackend()) {
+              showToast("已打开话题：" + title);
+            }
+          });
+        }
+      });
+      starredListEl.appendChild(item);
+    });
+  }
+
+  function renderFooter(data) {
+    var status = data.status || {};
+    var level = status.level || "ok";
+    var rawLine = status.line || "安全墙正常";
+    var line = String(rawLine).trim().replace(/[。.]+$/, "");
+    statusTextEl.textContent = line;
+    statusTextEl.title = line;
+    statusDotEl.classList.toggle("is-warn", level === "amber");
+    statusDotEl.classList.toggle("is-checking", level === "checking");
+    statusDotEl.classList.toggle("is-red", level === "red");
+
+    var extra = Array.isArray(status.extra) ? status.extra.filter(Boolean) : [];
+    if (scanBtnEl) {
+      var titleParts = [line];
+      if (extra.length) {
+        titleParts.push(extra.join("\n"));
+      }
+      titleParts.push("点击立即扫描");
+      scanBtnEl.title = titleParts.join("\n");
+    }
+    renderHotkeyChrome();
+  }
+
+  function computeDrawerSignature(data, chatTarget) {
+    if (!data) return "";
+    var groups = (data.groups || []).map(function (g) {
+      return {
+        group: g.group || "",
+        label: g.label || "",
+        error: g.error || "",
+        unread: typeof g.unread === "number" ? g.unread : 0,
+        new: typeof g.new === "number" ? g.new : 0,
+        pending: typeof g.pending === "number" ? g.pending : 0,
+        not_scanned: Boolean(g.not_scanned),
+        last_activity: g.last_activity || "",
+        scope: g.scope || "",
+        reminder_mode: g.reminder_mode || "",
+        reminder_follow: g.reminder_follow !== false,
+        readonly: Boolean(g.readonly),
+        readonly_reason: g.readonly_reason || "",
+        awaiting_write: Boolean(g.awaiting_write)
+      };
+    });
+    var pending = (data.pending || []).map(function (p) {
+      return {
+        kind: p.kind || "",
+        group: p.group || "",
+        label: p.label || "",
+        sha: p.sha || "",
+        filename: p.filename || "",
+        title: p.title || "",
+        sender: p.sender || "",
+        display_name: p.display_name || "",
+        departed: Boolean(p.departed),
+        queue_key: p.queue_key || "",
+        blob: p.blob || "",
+        is_new: Boolean(p.is_new)
+      };
+    });
+    var starred = (data.starred || []).map(function (s) {
+      return {
+        group: s.group || "",
+        label: s.label || "",
+        filename: s.filename || "",
+        title: s.title || ""
+      };
+    });
+    var st = data.status || {};
+    return JSON.stringify({
+      groups: groups,
+      pending: pending,
+      starred: starred,
+      selectedPending: getSortedSelectedPendingKeys(),
+      reminder_mode: state.reminderMode,
+      hotkey: state.hotkey,
+      status: {
+        level: st.level || "ok",
+        line: st.line || "",
+        extra: Array.isArray(st.extra) ? st.extra : []
+      },
+      chatTarget: chatTarget || null
+    });
+  }
+
+  function renderAll() {
+    if (!state.data) return;
+    var savedScroll = drawerScrollEl ? drawerScrollEl.scrollTop : 0;
+    prunePendingSelection(state.data, state.chatTarget);
+    state.activeNavKeys = computeActiveNavKeys(state.data, state.chatTarget);
+    var renamingStillExists = Boolean(state.renamingGroup && findGroupByKey(state.renamingGroup));
+    if (!renamingStillExists) {
+      state.renamingGroup = null;
+      renderGroups(state.data.groups);
+    }
+    renderPending(state.data.pending);
+    renderStarred(state.data.starred);
+    renderRemindMode();
+    renderFooter(state.data);
+    if (drawerScrollEl) {
+      drawerScrollEl.scrollTop = savedScroll;
+    }
+  }
+
+  function normalizeRemarksMap(source) {
+    var out = {};
+    Object.keys(source || {}).forEach(function (k) {
+      if (!k) return;
+      var val = String(source[k] || "").trim();
+      if (val) {
+        out[k] = val;
+      }
+    });
+    return out;
+  }
+
+  function mergeGroupRemarks(baseRemarks, draftRemarks) {
+    var merged = normalizeRemarksMap(baseRemarks);
+    Object.keys(draftRemarks || {}).forEach(function (id) {
+      if (!id) return;
+      var val = String(draftRemarks[id] || "").trim();
+      if (val) {
+        merged[id] = val;
+      } else {
+        delete merged[id];
+      }
+    });
+    return merged;
+  }
+
+  function remarksMapsEqual(a, b) {
+    var keysA = Object.keys(a || {});
+    var keysB = Object.keys(b || {});
+    if (keysA.length !== keysB.length) return false;
+    for (var i = 0; i < keysA.length; i += 1) {
+      var k = keysA[i];
+      if (!Object.prototype.hasOwnProperty.call(b, k) || a[k] !== b[k]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function syncRemarkGroupSelectDisabled() {
+    if (!remarkGroupSelectEl) return;
+    var opts = remarkGroupSelectEl.options;
+    var count = opts ? opts.length : 0;
+    var singleOrEmpty = count <= 1 || (count === 1 && !opts[0].value);
+    remarkGroupSelectEl.disabled = state.remarksSaving || singleOrEmpty;
+  }
+
+  function syncRemarkGroupSelectTitle() {
+    if (!remarkGroupSelectEl) return;
+    var opt = remarkGroupSelectEl.options[remarkGroupSelectEl.selectedIndex];
+    remarkGroupSelectEl.title = opt ? opt.textContent : "";
+  }
+
+  function buildRemarksGroupSelect(groups, selectedGroup) {
+    if (!remarkGroupSelectEl) return;
+    clearChildren(remarkGroupSelectEl);
+    var list = Array.isArray(groups) ? groups.filter(function (g) { return g && g.group; }) : [];
+    if (!list.length && selectedGroup) {
+      list = [{ group: selectedGroup, label: selectedGroup }];
+    }
+    if (!list.length) {
+      var emptyOpt = document.createElement("option");
+      emptyOpt.value = "";
+      emptyOpt.textContent = "暂无群组";
+      emptyOpt.disabled = true;
+      emptyOpt.selected = true;
+      remarkGroupSelectEl.appendChild(emptyOpt);
+      syncRemarkGroupSelectDisabled();
+      remarkGroupSelectEl.title = "";
+      return;
+    }
+    list.forEach(function (g) {
+      var opt = document.createElement("option");
+      opt.value = g.group;
+      opt.textContent = g.label || g.group;
+      remarkGroupSelectEl.appendChild(opt);
+    });
+    if (selectedGroup) {
+      remarkGroupSelectEl.value = selectedGroup;
+    }
+    syncRemarkGroupSelectDisabled();
+    syncRemarkGroupSelectTitle();
+  }
+
+  function captureCurrentRemarksDraft() {
+    var group = state.remarksRenderedGroup;
+    if (!group || !remarkRowsEl) return;
+    var inputs = remarkRowsEl.querySelectorAll("[data-remark-id]");
+    if (!inputs.length) return;
+    var base = state.remarksBase[group] || {};
+    var existing = state.remarksDrafts[group];
+    var draft = existing ? Object.assign({}, existing) : {};
+    var hasEntry = Object.keys(draft).length > 0;
+    inputs.forEach(function (inp) {
+      var id = inp.getAttribute("data-remark-id");
+      if (!id) return;
+      var val = inp.value;
+      var baseVal = base[id] || "";
+      if (val !== baseVal || Object.prototype.hasOwnProperty.call(draft, id)) {
+        draft[id] = val;
+        hasEntry = true;
+      }
+    });
+    if (hasEntry) {
+      state.remarksDrafts[group] = draft;
+    }
+  }
+
+  function loadRemarksGroup(group) {
+    if (!group) return Promise.resolve();
+    var request = ++state.remarksRequest;
+    state.remarksGroup = group;
+    state.remarksRenderedGroup = null;
+    if (remarkGroupSelectEl) {
+      remarkGroupSelectEl.value = group;
+      syncRemarkGroupSelectTitle();
+    }
+    clearChildren(remarkRowsEl);
+    var loading = document.createElement("div");
+    loading.className = "nav-empty";
+    loading.textContent = "加载中…";
+    remarkRowsEl.appendChild(loading);
+
+    return Promise.all([
+      window.DotBridgeData.getSettings(group),
+      Promise.resolve(window.DotBridgeData.clientLetters(group)).catch(function () { return null; })
+    ]).then(function (results) {
+      if (request !== state.remarksRequest) return;
+      var settings = results[0];
+      var res = results[1];
+      if (settings && settings.ok === false) {
+        clearChildren(remarkRowsEl);
+        var errEl = document.createElement("div");
+        errEl.className = "nav-empty";
+        errEl.textContent = settings.error || "加载备注失败";
+        remarkRowsEl.appendChild(errEl);
+        showToast(settings.error || "加载备注失败");
+        return;
+      }
+
+      var rawRemarks = (settings && settings.remarks && typeof settings.remarks === "object")
+        ? settings.remarks
+        : {};
+      var normalizedBase = normalizeRemarksMap(rawRemarks);
+      state.remarks = normalizedBase;
+      state.remarksBase[group] = normalizedBase;
+
+      var groupObj = findGroupByKey(group);
+      var currentMe = (groupObj && groupObj.me) || "";
+      var draft = state.remarksDrafts[group] || null;
+
+      clearChildren(remarkRowsEl);
+
+      var keys = [];
+      var seen = {};
+      function addMember(memberId) {
+        if (!memberId || memberId === currentMe || seen[memberId]) return;
+        seen[memberId] = true;
+        keys.push(memberId);
+      }
+
+      if (res && res.ok !== false && Array.isArray(res.members)) {
+        res.members.forEach(function (m) {
+          if (typeof m === "string") {
+            addMember(m);
+          } else if (m && m.id && !m.departed) {
+            addMember(m.id);
+          }
+        });
+      }
+      if (!keys.length && group && state.data && Array.isArray(state.data.pending)) {
+        state.data.pending.forEach(function (p) {
+          if (p && p.group === group && p.sender && !p.departed) {
+            addMember(p.sender);
+          }
+        });
+      }
+
+      if (!keys.length) {
+        var empty = document.createElement("div");
+        empty.className = "nav-empty";
+        empty.textContent = "当前群组暂无可设置备注的成员";
+        remarkRowsEl.appendChild(empty);
+      } else {
+        keys.forEach(function (memberId) {
+          var row = document.createElement("div");
+          row.className = "remark-row";
+
+          var nameSpan = document.createElement("span");
+          nameSpan.className = "remark-name";
+          nameSpan.textContent = memberId;
+          nameSpan.title = memberId;
+
+          var input = document.createElement("input");
+          input.className = "remark-input";
+          input.type = "text";
+          input.maxLength = 32;
+          input.setAttribute("data-remark-id", memberId);
+          var hasDraft = Boolean(draft && Object.prototype.hasOwnProperty.call(draft, memberId));
+          input.value = hasDraft ? draft[memberId] : (normalizedBase[memberId] || "");
+          input.placeholder = "输入本机备注";
+          input.addEventListener("input", function () {
+            if (!state.remarksDrafts[group]) {
+              state.remarksDrafts[group] = {};
+            }
+            state.remarksDrafts[group][memberId] = input.value;
+          });
+
+          row.appendChild(nameSpan);
+          row.appendChild(input);
+          remarkRowsEl.appendChild(row);
+        });
+      }
+      state.remarksRenderedGroup = group;
+    }, function (err) {
+      if (request !== state.remarksRequest) return;
+      var msg = (err && err.message) || "加载备注失败";
+      clearChildren(remarkRowsEl);
+      var errEl = document.createElement("div");
+      errEl.className = "nav-empty";
+      errEl.textContent = msg;
+      remarkRowsEl.appendChild(errEl);
+      showToast(msg);
+    });
+  }
+
+  function openRemarksModal(instant) {
+    closeAllCards();
+    var request = ++state.remarksRequest;
+    if (remarkTitleEl) {
+      remarkTitleEl.textContent = "群友备注";
+    }
+    clearChildren(remarkRowsEl);
+    var loading = document.createElement("div");
+    loading.className = "nav-empty";
+    loading.textContent = "加载中…";
+    remarkRowsEl.appendChild(loading);
+
+    var initialGroups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
+    var initialGroup = (state.chatTarget && state.chatTarget.group) || (initialGroups[0] && initialGroups[0].group) || "";
+    buildRemarksGroupSelect(initialGroups, initialGroup);
+    showFloatingCard(remarkCardEl, Boolean(instant));
+
+    window.DotBridgeData.chatTarget().then(function (target) {
+      if (request !== state.remarksRequest) return;
+      var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
+      var targetGroup = (target && target.group) || "";
+      var hasTargetInGroups = Boolean(targetGroup && groups.some(function (g) {
+        return g && g.group === targetGroup;
+      }));
+      var defaultGroup = hasTargetInGroups
+        ? targetGroup
+        : ((groups[0] && groups[0].group) || targetGroup || "");
+      buildRemarksGroupSelect(groups, defaultGroup);
+      if (!defaultGroup) {
+        clearChildren(remarkRowsEl);
+        var empty = document.createElement("div");
+        empty.className = "nav-empty";
+        empty.textContent = "当前群组暂无可设置备注的成员";
+        remarkRowsEl.appendChild(empty);
+        return;
+      }
+      return loadRemarksGroup(defaultGroup);
+    });
+  }
+
+  function setRemarksSavingUi(saving) {
+    state.remarksSaving = Boolean(saving);
+    if (saveRemarkBtnEl) {
+      saveRemarkBtnEl.disabled = state.remarksSaving;
+    }
+    syncRemarkGroupSelectDisabled();
+  }
+
+  function saveRemarks() {
+    if (state.remarksSaving) return;
+    if (!state.remarksGroup && !Object.keys(state.remarksDrafts || {}).length) return;
+    captureCurrentRemarksDraft();
+
+    var editedEntries = [];
+    Object.keys(state.remarksDrafts || {}).forEach(function (group) {
+      if (!group) return;
+      var base = state.remarksBase[group] || {};
+      var merged = mergeGroupRemarks(base, state.remarksDrafts[group]);
+      if (!remarksMapsEqual(normalizeRemarksMap(base), merged)) {
+        editedEntries.push({ group: group, merged: merged });
+      }
+    });
+
+    if (!editedEntries.length) {
+      closeAllCards();
+      refresh();
+      showToast("备注已更新（仅存本机）");
+      return;
+    }
+
+    var request = state.remarksRequest;
+    setRemarksSavingUi(true);
+
+    var chain = Promise.resolve({ ok: true });
+    editedEntries.forEach(function (entry) {
+      chain = chain.then(function (prev) {
+        if (!prev || prev.ok === false || request !== state.remarksRequest) {
+          return prev;
+        }
+        return window.DotBridgeData.saveRemarks(entry.merged, entry.group).then(function (res) {
+          if (request !== state.remarksRequest) {
+            return { ok: false, aborted: true };
+          }
+          if (res && res.ok === false) {
+            return { ok: false, error: res.error || "保存备注失败" };
+          }
+          var saved = (res && res.remarks && typeof res.remarks === "object")
+            ? res.remarks
+            : entry.merged;
+          state.remarksBase[entry.group] = normalizeRemarksMap(saved);
+          delete state.remarksDrafts[entry.group];
+          if (state.remarksGroup === entry.group) {
+            state.remarks = state.remarksBase[entry.group];
+          }
+          return { ok: true };
+        }, function (err) {
+          var msg = (err && err.message) || "保存备注失败";
+          return { ok: false, error: msg };
+        });
+      });
+    });
+
+    chain.then(function (result) {
+      if (request !== state.remarksRequest) return;
+      setRemarksSavingUi(false);
+      if (!result || result.ok === false) {
+        if (!result || !result.aborted) {
+          showToast((result && result.error) || "保存备注失败");
+        }
+        return;
+      }
+      closeAllCards();
+      refresh();
+      showToast("备注已更新（仅存本机）");
+    });
+  }
+
+  function setHotkeyFeedback(message, isError) {
+    hotkeyFeedbackEl.textContent = message;
+    hotkeyFeedbackEl.classList.toggle("is-error", Boolean(isError));
+  }
+
+  function extractMainKey(ev) {
+    if (ev.code) {
+      if (/^Key[A-Z]$/.test(ev.code)) return ev.code.slice(3);
+      if (/^Digit[0-9]$/.test(ev.code)) return ev.code.slice(5);
+    }
+    if (typeof ev.key === "string" && /^[A-Za-z0-9]$/.test(ev.key)) {
+      return ev.key.toUpperCase();
+    }
+    return "";
+  }
+
+  function openHotkeyModal(instant) {
+    closeAllCards();
+    hotkeyInputEl.value = typeof state.hotkey === "string" ? state.hotkey : "Alt+Z";
+    if (hotkeyInputEl.value) {
+      setHotkeyFeedback("当前组合：" + hotkeyInputEl.value + "，直接按键可重新录入。", false);
+    } else {
+      setHotkeyFeedback("当前已关闭全局快捷键，按下组合键可重新开启。", false);
+    }
+    showFloatingCard(hotkeyCardEl, Boolean(instant));
+    focusWithoutScroll(hotkeyInputEl);
+  }
+
+  function saveHotkey() {
+    var raw = hotkeyInputEl.value.trim();
+    var parsed = window.DotBridgeData.parseHotkey(raw);
+    if (!parsed.ok) {
+      setHotkeyFeedback(parsed.error, true);
+      showToast(parsed.error);
+      return;
+    }
+    window.DotBridgeData.setHotkey(parsed.canonical).then(function (res) {
+      if (res && res.ok === false) {
+        var errMsg = res.error || "快捷键保存失败";
+        setHotkeyFeedback(errMsg, true);
+        showToast(errMsg);
+        return;
+      }
+      var finalKey = res && typeof res.hotkey === "string" ? res.hotkey : parsed.canonical;
+      state.hotkey = finalKey;
+      renderHotkeyChrome();
+      closeAllCards();
+      showToast(finalKey ? "全局快捷键已设为 " + finalKey : "全局快捷键已关闭");
+    });
+  }
+
+  function populateSelect(selectEl, options, currentVal) {
+    clearChildren(selectEl);
+    (options || []).forEach(function (opt) {
+      var optionEl = document.createElement("option");
+      optionEl.value = opt.id;
+      optionEl.textContent = opt.available === false ? opt.label + "（不可用）" : opt.label;
+      if (opt.available === false && opt.id !== currentVal) {
+        optionEl.disabled = true;
+      }
+      selectEl.appendChild(optionEl);
+    });
+    if (currentVal !== undefined && currentVal !== null) {
+      selectEl.value = currentVal;
+    }
+  }
+
+  function renderTraySwitch(enabled) {
+    var on = Boolean(enabled);
+    settingTrayBtnEl.classList.toggle("is-on", on);
+    settingTrayBtnEl.setAttribute("aria-checked", on ? "true" : "false");
+  }
+
+  function renderSettingsModal(settings) {
+    if (!settings || settings.ok === false) return;
+    state.settings = settings;
+    if (typeof settings.hotkey === "string") {
+      state.hotkey = settings.hotkey;
+      renderHotkeyChrome();
+    }
+    populateSelect(settingLangEl, settings.languages || [], settings.language);
+    populateSelect(settingBackendEl, settings.options || [], settings.backend);
+    var handoffOpts = Array.isArray(settings.handoff_options) ? settings.handoff_options : [];
+    if (handoffOpts.length) {
+      settingHandoffEl.disabled = false;
+      populateSelect(settingHandoffEl, handoffOpts, settings.handoff);
+    } else {
+      clearChildren(settingHandoffEl);
+      var emptyOpt = document.createElement("option");
+      emptyOpt.value = "";
+      emptyOpt.textContent = "未检测到可用 AI 工具";
+      emptyOpt.disabled = true;
+      emptyOpt.selected = true;
+      settingHandoffEl.appendChild(emptyOpt);
+      settingHandoffEl.disabled = true;
+    }
+    renderTraySwitch(Boolean(settings.tray_enabled));
+  }
+
+  function openSettingsModal(instant) {
+    closeAllCards();
+    if (instant) {
+      showFloatingCard(settingsCardEl, true);
+    }
+    window.DotBridgeData.getSettings().then(function (settings) {
+      if (settings && settings.ok === false) {
+        showToast(settings.error || "加载设置失败");
+        if (instant) closeAllCards();
+        return;
+      }
+      renderSettingsModal(settings);
+      if (!instant) {
+        showFloatingCard(settingsCardEl, false);
+      }
+    });
+  }
+
+  function matchesConfiguredHotkey(ev) {
+    if (!state.hotkey) return false;
+    var parsed = window.DotBridgeData.parseHotkey(state.hotkey);
+    if (!parsed.ok || !parsed.key) return false;
+    var wantCtrl = parsed.mods.indexOf("Ctrl") !== -1;
+    var wantAlt = parsed.mods.indexOf("Alt") !== -1;
+    var wantShift = parsed.mods.indexOf("Shift") !== -1;
+    if (ev.metaKey) return false;
+    if (ev.ctrlKey !== wantCtrl || ev.altKey !== wantAlt || ev.shiftKey !== wantShift) {
+      return false;
+    }
+    return extractMainKey(ev) === parsed.key;
+  }
+
+  /* ====== 预览通用组件（全部使用 textContent，不拼接 HTML） ====== */
+
+  function renderPreviewMetaCard(container, rows) {
+    clearChildren(container);
+    (rows || []).forEach(function (item) {
+      if (!item || !item.value) return;
+      var row = document.createElement("div");
+      row.className = "preview-meta-row" + (item.isHash ? " preview-meta-row--stack" : "");
+
+      var kEl = document.createElement("span");
+      kEl.className = "preview-meta-key";
+      kEl.textContent = item.label;
+      row.appendChild(kEl);
+
+      var vEl = document.createElement(item.isHash ? "div" : "span");
+      vEl.className = item.isHash ? "preview-hash" : "preview-meta-val";
+      vEl.textContent = String(item.value);
+      if (item.isHash) {
+        vEl.title = String(item.value);
+      }
+      row.appendChild(vEl);
+
+      container.appendChild(row);
+    });
+  }
+
+  function createFileAccordionItem(opts) {
+    var path = opts.path;
+    var content = typeof opts.content === "string" ? opts.content : "";
+    var isOpen = Boolean(opts.expanded);
+    var isEmpty = content.length === 0;
+
+    var item = document.createElement("div");
+    item.className = "preview-file-item" + (opts.highlight ? " is-highlight" : "");
+
+    var rowBtn = document.createElement("button");
+    rowBtn.className = "preview-file-row";
+    rowBtn.type = "button";
+    rowBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+
+    var chev = document.createElement("span");
+    chev.className = "preview-file-chev";
+    chev.setAttribute("aria-hidden", "true");
+    chev.textContent = isOpen ? "▾" : "▸";
+    rowBtn.appendChild(chev);
+
+    var pathSpan = document.createElement("span");
+    pathSpan.className = "preview-file-path";
+    pathSpan.textContent = path;
+    pathSpan.title = path;
+    rowBtn.appendChild(pathSpan);
+
+    var tagSpan = document.createElement("span");
+    tagSpan.className = "preview-file-tag";
+    if (isEmpty) {
+      tagSpan.textContent = "空文件";
+    } else {
+      tagSpan.textContent = getUtf8ByteLength(content) + " B";
+    }
+    rowBtn.appendChild(tagSpan);
+
+    var pre = document.createElement("pre");
+    pre.className = "code-preview" + (isOpen ? "" : " is-hidden-el");
+    pre.textContent = isEmpty ? "（空占位文件）" : content;
+
+    rowBtn.addEventListener("click", function () {
+      var nextOpen = pre.classList.contains("is-hidden-el");
+      pre.classList.toggle("is-hidden-el", !nextOpen);
+      chev.textContent = nextOpen ? "▾" : "▸";
+      rowBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+      if (typeof opts.onToggle === "function") {
+        opts.onToggle(nextOpen);
+      }
+    });
+
+    item.appendChild(rowBtn);
+    item.appendChild(pre);
+    return item;
+  }
+
+  function isNoBridgeError(res) {
+    if (!res || res.ok !== false) return false;
+    if (res.status === "no_bridge") return true;
+    var err = typeof res.error === "string" ? res.error : "";
+    return err.indexOf("还没有桥") !== -1 || err.indexOf("create-bridge") !== -1;
+  }
+
+  function selectAndOpenNewGroup(groupKey, fallbackLabel) {
+    if (!groupKey) return;
+    applyOptimisticTarget({
+      chatOpen: true,
+      group: groupKey,
+      filename: null,
+      warning: null
+    });
+    window.DotBridgeData.openChat(groupKey, null).then(function (openRes) {
+      if (openRes && openRes.ok === false) {
+        showToast(openRes.error || "已添加群组，但打开群聊失败");
+      }
+      state.lastRenderSig = "";
+      refresh();
+    });
+    if (!window.DotBridgeData.hasBackend() && fallbackLabel) {
+      showToast("已切换到新群组：" + fallbackLabel);
+    }
+  }
+
+  /* ====== 添加群组与建桥面板 ====== */
+
+  function renderAddGroupSheet() {
+    var flow = state.addFlow;
+    var step = flow.step;
+    var busy = flow.busy;
+
+    addStepCheckEl.classList.toggle("is-hidden-el", step !== "check");
+    addStepBridgeFormEl.classList.toggle("is-hidden-el", step !== "bridge-form");
+    addStepBridgePreviewEl.classList.toggle("is-hidden-el", step !== "bridge-preview");
+
+    // 返回箭头每一步都显示：第一步点它关闭面板，回到侧边栏。
+    addGroupBackBtnEl.classList.remove("is-hidden-el");
+    addGroupBackBtnEl.disabled = busy;
+    addGroupCloseBtnEl.disabled = busy;
+
+    if (step === "check") {
+      addGroupTitleEl.textContent = "添加群组";
+      addGroupSubEl.textContent = "";
+      addGroupSubEl.title = "";
+      addGroupSubEl.classList.add("is-hidden-el");
+      addGroupLinkEl.disabled = busy;
+      addGroupCheckBtnEl.disabled = busy;
+      addGroupWorkdirEl.disabled = busy;
+
+      var res = flow.checkResult;
+      var joinable = Boolean(res && res.ok !== false && (res.status === "将加入" || res.status === "只读加入"));
+      addJoinWorkdirWrapEl.classList.toggle("is-hidden-el", !joinable);
+      addGroupFooterEl.classList.toggle("is-hidden-el", !joinable);
+      addGroupSecondaryBtnEl.classList.add("is-hidden-el");
+      addGroupPrimaryBtnEl.disabled = busy;
+      if (joinable) {
+        addGroupPrimaryBtnEl.textContent = busy
+          ? "加入中…"
+          : (res.status === "只读加入" ? "只读加入" : "加入");
+      }
+    } else if (step === "bridge-form") {
+      addGroupTitleEl.textContent = "在这个仓库建桥";
+      addGroupSubEl.textContent = flow.link;
+      addGroupSubEl.title = flow.link;
+      addGroupSubEl.classList.remove("is-hidden-el");
+      bridgePlatformEl.disabled = busy;
+      bridgeAgentsLineEl.disabled = busy;
+      bridgeWorkdirEl.disabled = busy;
+
+      addGroupFooterEl.classList.remove("is-hidden-el");
+      addGroupSecondaryBtnEl.classList.remove("is-hidden-el");
+      addGroupSecondaryBtnEl.textContent = "返回";
+      addGroupSecondaryBtnEl.disabled = busy;
+      addGroupPrimaryBtnEl.textContent = busy ? "生成预览中…" : "预览";
+      addGroupPrimaryBtnEl.disabled = busy;
+    } else if (step === "bridge-preview") {
+      var prev = flow.bridgePreview;
+      var subText = (prev && prev.key) || flow.link;
+      addGroupTitleEl.textContent = "建桥预览";
+      addGroupSubEl.textContent = subText;
+      addGroupSubEl.title = subText;
+      addGroupSubEl.classList.remove("is-hidden-el");
+
+      addGroupFooterEl.classList.remove("is-hidden-el");
+      addGroupSecondaryBtnEl.classList.remove("is-hidden-el");
+      addGroupSecondaryBtnEl.textContent = "返回修改";
+      addGroupSecondaryBtnEl.disabled = busy;
+      addGroupPrimaryBtnEl.textContent = busy ? "推送中…" : "确认推送";
+      addGroupPrimaryBtnEl.disabled = busy;
+    }
+  }
+
+  function renderAddGroupCheckResult(res) {
+    clearChildren(addGroupCheckResultEl);
+    setBoxMessage(addJoinErrorEl, "");
+    setBoxMessage(addJoinProgressEl, "");
+
+    if (!res) {
+      addGroupCheckResultEl.classList.add("is-hidden-el");
+      renderAddGroupSheet();
+      return;
+    }
+
+    addGroupCheckResultEl.classList.remove("is-hidden-el");
+
+    var head = document.createElement("div");
+    head.className = "sheet-result-head";
+
+    var pill = document.createElement("span");
+    pill.className = "status-pill";
+
+    var desc = document.createElement("div");
+    desc.className = "sheet-result-desc";
+
+    if (res.ok === false) {
+      if (isNoBridgeError(res)) {
+        pill.classList.add("status-pill--warn");
+        pill.textContent = "还没有桥";
+        head.appendChild(pill);
+        addGroupCheckResultEl.appendChild(head);
+
+        desc.textContent = res.error || "该仓库还没有群聊桥，可以立即初始化建桥。";
+        addGroupCheckResultEl.appendChild(desc);
+
+        var bridgeBtn = document.createElement("button");
+        bridgeBtn.className = "composer-send sheet-primary-btn sheet-result-action";
+        bridgeBtn.type = "button";
+        bridgeBtn.textContent = "在这个仓库建桥";
+        bridgeBtn.addEventListener("click", function () {
+          openBridgeFormStep();
+        });
+        addGroupCheckResultEl.appendChild(bridgeBtn);
+      } else {
+        pill.classList.add("status-pill--danger");
+        pill.textContent = "检查失败";
+        head.appendChild(pill);
+        addGroupCheckResultEl.appendChild(head);
+
+        desc.textContent = res.error || "无法读取该仓库，请检查链接或权限。";
+        addGroupCheckResultEl.appendChild(desc);
+      }
+    } else if (res.status === "已添加") {
+      pill.classList.add("status-pill--muted");
+      pill.textContent = "已添加";
+      head.appendChild(pill);
+      if (res.key) {
+        var existingKey = document.createElement("span");
+        existingKey.className = "sheet-result-key";
+        existingKey.textContent = res.key;
+        head.appendChild(existingKey);
+      }
+      addGroupCheckResultEl.appendChild(head);
+
+      desc.textContent = "该仓库已在你的群组列表中，无需重复添加。";
+      addGroupCheckResultEl.appendChild(desc);
+
+      if (res.key) {
+        var openBtn = document.createElement("button");
+        openBtn.className = "btn-soft sheet-result-action";
+        openBtn.type = "button";
+        openBtn.textContent = "打开该群";
+        openBtn.addEventListener("click", function () {
+          closeAllSheets(true);
+          selectAndOpenNewGroup(res.key, getGroupLabel(res.key));
+        });
+        addGroupCheckResultEl.appendChild(openBtn);
+      }
+    } else if (res.status === "只读加入") {
+      pill.classList.add("status-pill--warn");
+      pill.textContent = "只读加入";
+      head.appendChild(pill);
+      if (res.key) {
+        var roKey = document.createElement("span");
+        roKey.className = "sheet-result-key";
+        roKey.textContent = res.key;
+        head.appendChild(roKey);
+      }
+      addGroupCheckResultEl.appendChild(head);
+
+      var roReason = res.reason ? "原因：" + res.reason + "。" : "";
+      desc.textContent = roReason + "加入后可以查看信件，无法发信、邀请成员或编辑状态。";
+      addGroupCheckResultEl.appendChild(desc);
+    } else {
+      pill.classList.add("status-pill--ok");
+      pill.textContent = res.status || "将加入";
+      head.appendChild(pill);
+      if (res.key) {
+        var okKey = document.createElement("span");
+        okKey.className = "sheet-result-key";
+        okKey.textContent = res.key;
+        head.appendChild(okKey);
+      }
+      addGroupCheckResultEl.appendChild(head);
+
+      var infoParts = ["已检测到群聊桥"];
+      if (res.branch) infoParts.push("分支 " + res.branch);
+      if (res.me) infoParts.push("身份 " + res.me);
+      desc.textContent = infoParts.join(" · ") + "，确认后即可加入。";
+      addGroupCheckResultEl.appendChild(desc);
+    }
+
+    renderAddGroupSheet();
+  }
+
+  function openAddGroupSheet(instant) {
+    state.addFlow = {
+      open: true,
+      step: "check",
+      link: "",
+      checkResult: null,
+      bridgePreview: null,
+      expandedFiles: {},
+      busy: false
+    };
+    addGroupLinkEl.value = "";
+    addGroupWorkdirEl.value = "";
+    bridgeWorkdirEl.value = "";
+    bridgePlatformEl.value = detectDefaultPlatform();
+    bridgeAgentsLineEl.checked = false;
+    addGroupCheckBtnEl.textContent = "检查";
+    setBoxMessage(addJoinErrorEl, "");
+    setBoxMessage(addJoinProgressEl, "");
+    setBoxMessage(bridgeFormErrorEl, "");
+    setBoxMessage(bridgePreviewErrorEl, "");
+    setBoxMessage(bridgePushProgressEl, "");
+    renderAddGroupCheckResult(null);
+    showDrawerSheet(addGroupSheetEl, Boolean(instant));
+    requestAnimationFrame(function () {
+      focusWithoutScroll(addGroupLinkEl);
+    });
+  }
+
+  function runAddGroupCheck() {
+    if (state.addFlow.busy) return;
+    var link = addGroupLinkEl.value.trim();
+    if (!link) {
+      showToast("请输入 GitHub 链接或 owner/name");
+      focusWithoutScroll(addGroupLinkEl);
+      return;
+    }
+    state.addFlow.link = link;
+    state.addFlow.checkResult = null;
+    state.addFlow.busy = true;
+    addGroupCheckBtnEl.textContent = "检查中…";
+    setBoxMessage(addJoinErrorEl, "");
+    setBoxMessage(addJoinProgressEl, "");
+    renderAddGroupSheet();
+
+    window.DotBridgeData.addGroupCheck(link).then(function (res) {
+      state.addFlow.busy = false;
+      addGroupCheckBtnEl.textContent = "检查";
+      state.addFlow.checkResult = res || { ok: false, error: "检查失败，未收到后端响应" };
+      renderAddGroupCheckResult(state.addFlow.checkResult);
+    });
+  }
+
+  function submitAddGroupJoin() {
+    var flow = state.addFlow;
+    if (flow.busy || !flow.checkResult || flow.checkResult.ok === false) return;
+    var link = flow.link || addGroupLinkEl.value.trim();
+    var workdir = addGroupWorkdirEl.value.trim() || null;
+
+    flow.busy = true;
+    setBoxMessage(addJoinErrorEl, "");
+    setBoxMessage(addJoinProgressEl, "正在克隆并登记群组，请稍候…");
+    renderAddGroupSheet();
+
+    window.DotBridgeData.addGroup(link, workdir, true).then(function (res) {
+      flow.busy = false;
+      setBoxMessage(addJoinProgressEl, "");
+      if (!res || res.ok === false) {
+        setBoxMessage(addJoinErrorEl, (res && res.error) || "加入群组失败");
+        renderAddGroupSheet();
+        return;
+      }
+      var newKey = res.key || (flow.checkResult && flow.checkResult.key) || link;
+      var newLabel = newKey.split("/").pop() || newKey;
+      closeAllSheets(true);
+      showToast((res.status || "已加入") + "：" + newLabel);
+      selectAndOpenNewGroup(newKey, newLabel);
+    });
+  }
+
+  function openBridgeFormStep() {
+    var flow = state.addFlow;
+    flow.step = "bridge-form";
+    flow.bridgePreview = null;
+    bridgeRepoBannerEl.textContent = "目标仓库：" + flow.link;
+    bridgePlatformEl.value = detectDefaultPlatform();
+    bridgeAgentsLineEl.checked = false;
+    if (!bridgeWorkdirEl.value.trim() && addGroupWorkdirEl.value.trim()) {
+      bridgeWorkdirEl.value = addGroupWorkdirEl.value.trim();
+    }
+    setBoxMessage(bridgeFormErrorEl, "");
+    renderAddGroupSheet();
+    resetSheetBodyScroll(addGroupSheetEl);
+  }
+
+  function renderBridgePreviewContent() {
+    var prev = state.addFlow.bridgePreview;
+    if (!prev) return;
+    var workdir = bridgeWorkdirEl.value.trim();
+    var metaRows = [
+      { label: "目标仓库", value: prev.key || state.addFlow.link },
+      { label: "目标分支", value: prev.branch || "main" },
+      { label: "本机平台", value: prev.platform || bridgePlatformEl.value }
+    ];
+    if (workdir) {
+      metaRows.push({ label: "关联工作目录", value: workdir });
+    }
+    metaRows.push({ label: "预览哈希", value: prev.preview_hash || "", isHash: true });
+    renderPreviewMetaCard(bridgePreviewMetaEl, metaRows);
+
+    var filesObj = (prev.files && typeof prev.files === "object") ? prev.files : {};
+    var allPaths = Object.keys(filesObj).sort();
+    var hasAgents = Object.prototype.hasOwnProperty.call(filesObj, "AGENTS.md");
+
+    clearChildren(bridgeAgentsCalloutEl);
+    if (hasAgents) {
+      bridgeAgentsCalloutEl.classList.remove("is-hidden-el");
+      var agentsHead = document.createElement("div");
+      agentsHead.className = "preview-agents-head";
+      var agentsBadge = document.createElement("span");
+      agentsBadge.className = "pill-warn";
+      agentsBadge.textContent = "根目录改动";
+      var agentsTitle = document.createElement("span");
+      agentsTitle.textContent = "AGENTS.md 将被修改";
+      agentsHead.appendChild(agentsBadge);
+      agentsHead.appendChild(agentsTitle);
+      bridgeAgentsCalloutEl.appendChild(agentsHead);
+
+      var agentsNote = document.createElement("div");
+      agentsNote.className = "preview-agents-note";
+      agentsNote.textContent = "你勾选了指向桥提示，以下为将写入仓库根目录 AGENTS.md 的完整内容：";
+      bridgeAgentsCalloutEl.appendChild(agentsNote);
+
+      bridgeAgentsCalloutEl.appendChild(createFileAccordionItem({
+        path: "AGENTS.md",
+        content: filesObj["AGENTS.md"],
+        expanded: true,
+        highlight: true
+      }));
+    } else {
+      bridgeAgentsCalloutEl.classList.add("is-hidden-el");
+    }
+
+    clearChildren(bridgePreviewFilesEl);
+    allPaths.forEach(function (filePath) {
+      if (filePath === "AGENTS.md") return;
+      bridgePreviewFilesEl.appendChild(createFileAccordionItem({
+        path: filePath,
+        content: filesObj[filePath],
+        expanded: Boolean(state.addFlow.expandedFiles[filePath]),
+        onToggle: function (isOpen) {
+          state.addFlow.expandedFiles[filePath] = isOpen;
+        }
+      }));
+    });
+
+    var repoDisplay = prev.key || state.addFlow.link;
+    bridgePushNoticeEl.textContent = "将向 " + repoDisplay + " 推送一个只含以上文件的提交";
+  }
+
+  function requestBridgePreview() {
+    var flow = state.addFlow;
+    if (flow.busy) return;
+    var link = flow.link || addGroupLinkEl.value.trim();
+    var platform = bridgePlatformEl.value || detectDefaultPlatform();
+    var agentsLine = Boolean(bridgeAgentsLineEl.checked);
+
+    flow.busy = true;
+    setBoxMessage(bridgeFormErrorEl, "");
+    renderAddGroupSheet();
+
+    window.DotBridgeData.createBridgePreview(link, platform, agentsLine).then(function (res) {
+      flow.busy = false;
+      if (!res || res.ok === false) {
+        setBoxMessage(bridgeFormErrorEl, (res && res.error) || "生成建桥预览失败");
+        renderAddGroupSheet();
+        return;
+      }
+      flow.bridgePreview = res;
+      flow.expandedFiles = {};
+      flow.step = "bridge-preview";
+      setBoxMessage(bridgePreviewErrorEl, "");
+      setBoxMessage(bridgePushProgressEl, "");
+      renderBridgePreviewContent();
+      renderAddGroupSheet();
+      resetSheetBodyScroll(addGroupSheetEl);
+    });
+  }
+
+  function confirmBridgePush() {
+    var flow = state.addFlow;
+    if (flow.busy || !flow.bridgePreview) return;
+    var link = flow.link || flow.bridgePreview.key;
+    var previewHash = flow.bridgePreview.preview_hash;
+    var workdir = bridgeWorkdirEl.value.trim() || null;
+
+    flow.busy = true;
+    setBoxMessage(bridgePreviewErrorEl, "");
+    setBoxMessage(bridgePushProgressEl, "正在推送建桥提交并登记群组，请稍候…");
+    renderAddGroupSheet();
+
+    window.DotBridgeData.createBridgeConfirm(link, previewHash, true, workdir).then(function (res) {
+      flow.busy = false;
+      setBoxMessage(bridgePushProgressEl, "");
+      if (!res || res.ok === false) {
+        setBoxMessage(bridgePreviewErrorEl, (res && res.error) || "推送建桥失败，请返回修改或重试");
+        renderAddGroupSheet();
+        return;
+      }
+      var newKey = res.key || flow.bridgePreview.key || link;
+      var newLabel = newKey.split("/").pop() || newKey;
+      closeAllSheets(true);
+      showToast((res.status || "已建桥") + "：" + newLabel);
+      selectAndOpenNewGroup(newKey, newLabel);
+    });
+  }
+
+  /* ====== 邀请成员面板 ====== */
+
+  function extractAddedMemberRow(contractsText, login) {
+    var lines = String(contractsText || "").split(/\r?\n/);
+    var lowLogin = String(login || "").toLowerCase();
+    for (var i = lines.length - 1; i >= 0; i -= 1) {
+      var trimmed = lines[i].trim();
+      if (trimmed.indexOf("|") !== 0) continue;
+      var cols = trimmed.split("|").map(function (c) { return c.trim(); }).filter(Boolean);
+      if (cols.length && cols[0].toLowerCase() === lowLogin) {
+        return trimmed;
+      }
+    }
+    for (var j = lines.length - 1; j >= 0; j -= 1) {
+      var fallback = lines[j].trim();
+      if (fallback.indexOf("|") === 0 && fallback.indexOf("---") === -1) {
+        return fallback;
+      }
+    }
+    return "| " + login + " | 待填 |";
+  }
+
+  function renderInviteSheet() {
+    var flow = state.inviteFlow;
+    var busy = flow.busy;
+    var isPreview = flow.step === "preview";
+
+    inviteStepFormEl.classList.toggle("is-hidden-el", isPreview);
+    inviteStepPreviewEl.classList.toggle("is-hidden-el", !isPreview);
+    inviteBackBtnEl.classList.remove("is-hidden-el");
+    inviteBackBtnEl.disabled = busy;
+    inviteCloseBtnEl.disabled = busy;
+    inviteLoginInputEl.disabled = busy;
+
+    var inviteSubText = flow.label || flow.group || "";
+    inviteTitleEl.textContent = isPreview ? "邀请预览" : "邀请成员";
+    inviteSubEl.textContent = inviteSubText;
+    inviteSubEl.title = inviteSubText;
+
+    inviteSecondaryBtnEl.textContent = isPreview ? "返回修改" : "取消";
+    inviteSecondaryBtnEl.disabled = busy;
+    invitePrimaryBtnEl.textContent = isPreview
+      ? (busy ? "发送中…" : "发送邀请")
+      : (busy ? "生成预览中…" : "预览");
+    invitePrimaryBtnEl.disabled = busy;
+  }
+
+  function openInviteSheet(groupObj, instant) {
+    if (!groupObj || !groupObj.group) return;
+    if (groupObj.readonly) {
+      showToast(groupObj.readonly_reason || "只读群组无法邀请成员");
+      return;
+    }
+    state.inviteFlow = {
+      open: true,
+      step: "form",
+      group: groupObj.group,
+      label: groupObj.label || groupObj.group,
+      preview: null,
+      fileExpanded: false,
+      busy: false
+    };
+    inviteLoginInputEl.value = "";
+    setBoxMessage(inviteFormErrorEl, "");
+    setBoxMessage(invitePreviewErrorEl, "");
+    setBoxMessage(invitePushProgressEl, "");
+    renderInviteSheet();
+    showDrawerSheet(inviteSheetEl, Boolean(instant));
+    requestAnimationFrame(function () {
+      focusWithoutScroll(inviteLoginInputEl);
+    });
+  }
+
+  function requestInvitePreview() {
+    var flow = state.inviteFlow;
+    if (flow.busy || !flow.group) return;
+    var login = inviteLoginInputEl.value.trim();
+    if (!login) {
+      setBoxMessage(inviteFormErrorEl, "请输入要邀请的 GitHub 用户名");
+      focusWithoutScroll(inviteLoginInputEl);
+      return;
+    }
+    flow.busy = true;
+    setBoxMessage(inviteFormErrorEl, "");
+    renderInviteSheet();
+
+    window.DotBridgeData.invitePreview(flow.group, login).then(function (res) {
+      flow.busy = false;
+      if (!res || res.ok === false) {
+        setBoxMessage(inviteFormErrorEl, (res && res.error) || "生成邀请预览失败");
+        renderInviteSheet();
+        return;
+      }
+      flow.preview = res;
+      flow.step = "preview";
+      flow.fileExpanded = false;
+      setBoxMessage(invitePreviewErrorEl, "");
+      setBoxMessage(invitePushProgressEl, "");
+
+      var filesObj = (res.files && typeof res.files === "object") ? res.files : {};
+      var fileKeys = Object.keys(filesObj).sort();
+      var hasFiles = fileKeys.length > 0;
+
+      var ownerTypeText = "";
+      if (res.owner_type === "Organization") {
+        ownerTypeText = "组织仓库";
+      } else if (res.owner_type === "User") {
+        ownerTypeText = "个人仓库";
+      } else if (typeof res.owner_type === "string" && res.owner_type.trim()) {
+        ownerTypeText = res.owner_type.trim();
+      }
+
+      var metaRows = [
+        { label: "目标群组", value: res.key || flow.group },
+        { label: "邀请账号", value: res.login || login }
+      ];
+      if (ownerTypeText) {
+        metaRows.push({ label: "仓库类型", value: ownerTypeText });
+      }
+      if (hasFiles && res.branch) {
+        metaRows.push({ label: "目标分支", value: res.branch });
+      }
+      metaRows.push({ label: "预览哈希", value: res.preview_hash || "", isHash: true });
+      renderPreviewMetaCard(invitePreviewMetaEl, metaRows);
+
+      clearChildren(inviteFullFileEl);
+      if (hasFiles) {
+        var contractsPath = Object.prototype.hasOwnProperty.call(filesObj, ".bridge/contracts.md")
+          ? ".bridge/contracts.md"
+          : fileKeys[0];
+        var contractsContent = typeof filesObj[contractsPath] === "string" ? filesObj[contractsPath] : "";
+        if (inviteAddedCardEl) {
+          if (contractsContent) {
+            inviteAddedRowEl.textContent = "+ " + extractAddedMemberRow(contractsContent, res.login || login);
+            inviteAddedCardEl.classList.remove("is-hidden-el");
+          } else {
+            inviteAddedRowEl.textContent = "";
+            inviteAddedCardEl.classList.add("is-hidden-el");
+          }
+        }
+        fileKeys.forEach(function (filePath) {
+          inviteFullFileEl.appendChild(createFileAccordionItem({
+            path: filePath,
+            content: typeof filesObj[filePath] === "string" ? filesObj[filePath] : "",
+            expanded: false
+          }));
+        });
+        inviteFullFileEl.classList.remove("is-hidden-el");
+      } else {
+        if (inviteAddedCardEl) {
+          inviteAddedCardEl.classList.add("is-hidden-el");
+        }
+        inviteAddedRowEl.textContent = "";
+        inviteFullFileEl.classList.add("is-hidden-el");
+      }
+
+      var noteText = "";
+      if (typeof res.github_invite_note === "string" && res.github_invite_note.trim()) {
+        noteText = res.github_invite_note.trim();
+      } else if (typeof res.description === "string" && res.description.trim()) {
+        noteText = res.description.trim();
+      } else if (typeof res.note === "string" && res.note.trim()) {
+        noteText = res.note.trim();
+      } else if (hasFiles) {
+        noteText = "将向 " + (res.key || flow.group) + " 推送仅含 " + fileKeys[0] + " 的提交";
+      } else {
+        noteText = "将向 " + (res.login || login) + " 发送仓库协作者邀请";
+      }
+      if (res.github_invite_comment) {
+        noteText += "\n\n接受邀请后将发布以下评论\n" + res.github_invite_comment;
+      }
+      invitePushNoticeEl.textContent = noteText;
+      renderInviteSheet();
+      resetSheetBodyScroll(inviteSheetEl);
+    });
+  }
+
+  function confirmInvitePush() {
+    var flow = state.inviteFlow;
+    if (flow.busy || !flow.preview) return;
+    var key = flow.group;
+    var login = flow.preview.login || inviteLoginInputEl.value.trim();
+    var hash = flow.preview.preview_hash;
+
+    flow.busy = true;
+    setBoxMessage(invitePreviewErrorEl, "");
+    setBoxMessage(invitePushProgressEl, "正在发送邀请，请稍候…");
+    renderInviteSheet();
+
+    window.DotBridgeData.inviteConfirm(key, login, hash, true).then(function (res) {
+      flow.busy = false;
+      setBoxMessage(invitePushProgressEl, "");
+      if (!res || res.ok === false) {
+        setBoxMessage(invitePreviewErrorEl, (res && res.error) || "发送邀请失败，请返回重新预览");
+        renderInviteSheet();
+        return;
+      }
+      closeAllSheets(true);
+      var toastMsg = "";
+      if (res && typeof res.message === "string" && res.message.trim()) {
+        toastMsg = res.message.trim();
+      } else if (res && typeof res.status === "string" && res.status.trim()) {
+        var st = res.status.trim();
+        toastMsg = st.indexOf(login) !== -1 ? st : (st + "：" + login);
+      } else {
+        toastMsg = "已邀请：" + login;
+      }
+      showToast(toastMsg);
+      state.lastRenderSig = "";
+      refresh();
+    });
+  }
+
+  /* ====== 退出群二次确认卡 ====== */
+
+  function openLeaveGroupCard(groupObj, instant) {
+    if (!groupObj || !groupObj.group) return;
+    closeGroupMenu();
+    closeAllCards();
+    var reqId = ++state.leaveRequest;
+    state.leaveTarget = {
+      group: groupObj.group,
+      label: groupObj.label || groupObj.group,
+      previewHash: "",
+      localOnly: false
+    };
+    state.leaveBusy = false;
+    state.leaveLoading = true;
+
+    clearChildren(leaveGroupTargetEl);
+    var labelEl = document.createElement("div");
+    labelEl.className = "leave-group-label";
+    labelEl.textContent = state.leaveTarget.label;
+    leaveGroupTargetEl.appendChild(labelEl);
+
+    if (state.leaveTarget.label !== state.leaveTarget.group) {
+      var keyEl = document.createElement("div");
+      keyEl.className = "leave-group-key";
+      keyEl.textContent = state.leaveTarget.group;
+      leaveGroupTargetEl.appendChild(keyEl);
+    }
+
+    leaveGroupDescEl.textContent = "正在获取退出说明…";
+    leaveGroupDescEl.classList.remove("is-hidden-el");
+    setBoxMessage(leaveGroupErrorEl, "");
+    confirmLeaveGroupBtnEl.disabled = true;
+    confirmLeaveGroupBtnEl.textContent = "退出群";
+    cancelLeaveGroupBtnEl.disabled = false;
+    closeLeaveGroupBtnEl.disabled = false;
+    showFloatingCard(leaveGroupCardEl, Boolean(instant));
+
+    window.DotBridgeData.leaveGroupPreview(groupObj.group).then(function (res) {
+      if (reqId !== state.leaveRequest || !state.leaveTarget) return;
+      state.leaveLoading = false;
+      if (!res || res.ok === false) {
+        leaveGroupDescEl.textContent = "";
+        leaveGroupDescEl.classList.add("is-hidden-el");
+        setBoxMessage(leaveGroupErrorEl, (res && res.error) || "获取退出预览失败");
+        confirmLeaveGroupBtnEl.disabled = true;
+        return;
+      }
+      var previewHash = typeof res.preview_hash === "string" ? res.preview_hash : "";
+      var localOnly = Boolean(res.local_only);
+      state.leaveTarget.previewHash = previewHash;
+      state.leaveTarget.localOnly = localOnly;
+      var desc = (typeof res.description === "string" && res.description.trim())
+        ? res.description.trim()
+        : (localOnly ? "只读群无法通知其他成员，只会从本机移除。" : "确认后将退出该群并清理本机数据。");
+      leaveGroupDescEl.textContent = desc;
+      leaveGroupDescEl.classList.remove("is-hidden-el");
+      confirmLeaveGroupBtnEl.disabled = !previewHash;
+      if (!previewHash) {
+        setBoxMessage(leaveGroupErrorEl, "预览结果缺少校验哈希，请关闭后重试");
+      }
+    });
+  }
+
+  function confirmLeaveGroup() {
+    if (state.leaveBusy || state.leaveLoading || !state.leaveTarget || !state.leaveTarget.previewHash) return;
+    var target = state.leaveTarget;
+    state.leaveBusy = true;
+    setBoxMessage(leaveGroupErrorEl, "");
+    confirmLeaveGroupBtnEl.disabled = true;
+    confirmLeaveGroupBtnEl.textContent = "退出中…";
+    cancelLeaveGroupBtnEl.disabled = true;
+    closeLeaveGroupBtnEl.disabled = true;
+
+    window.DotBridgeData.leaveGroupConfirm(target.group, target.previewHash, true).then(function (res) {
+      state.leaveBusy = false;
+      if (!res || res.ok === false) {
+        confirmLeaveGroupBtnEl.disabled = false;
+        confirmLeaveGroupBtnEl.textContent = "退出群";
+        cancelLeaveGroupBtnEl.disabled = false;
+        closeLeaveGroupBtnEl.disabled = false;
+        setBoxMessage(leaveGroupErrorEl, (res && res.error) || "退出群失败");
+        return;
+      }
+      closeAllCards();
+      showToast("已退出 " + target.label);
+      state.lastRenderSig = "";
+      refresh();
+    });
+  }
+
+  /* ====== 通知信箱面板 ====== */
+
+  function renderNoticeBadge() {
+    if (!noticeBadgeEl || !noticeBtnEl) return;
+    var count = typeof state.noticesUnread === "number" && state.noticesUnread > 0
+      ? Math.floor(state.noticesUnread)
+      : 0;
+    if (count > 0) {
+      noticeBadgeEl.textContent = count > 99 ? "99+" : String(count);
+      noticeBadgeEl.classList.remove("is-hidden-el");
+      noticeBtnEl.title = "通知（" + count + " 条未读）";
+    } else {
+      noticeBadgeEl.textContent = "";
+      noticeBadgeEl.classList.add("is-hidden-el");
+      noticeBtnEl.title = "通知";
+    }
+  }
+
+  function parseNoticeTimestamp(rawAt) {
+    if (typeof rawAt === "number" && isFinite(rawAt)) {
+      return rawAt < 1e12 ? rawAt * 1000 : rawAt;
+    }
+    if (typeof rawAt === "string" && rawAt.trim()) {
+      var trimmed = rawAt.trim();
+      if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+        var num = Number(trimmed);
+        return num < 1e12 ? num * 1000 : num;
+      }
+      var parsed = Date.parse(trimmed);
+      if (!isNaN(parsed)) return parsed;
+    }
+    return 0;
+  }
+
+  function formatExactDateTime(ms) {
+    if (!ms) return "";
+    var d = new Date(ms);
+    if (isNaN(d.getTime())) return "";
+    var yyyy = String(d.getFullYear());
+    var mm = String(d.getMonth() + 1).padStart(2, "0");
+    var dd = String(d.getDate()).padStart(2, "0");
+    var hh = String(d.getHours()).padStart(2, "0");
+    var mi = String(d.getMinutes()).padStart(2, "0");
+    return yyyy + "-" + mm + "-" + dd + " " + hh + ":" + mi;
+  }
+
+  function formatRelativeTime(rawAt) {
+    var ms = parseNoticeTimestamp(rawAt);
+    if (!ms) return "";
+    var diffSec = Math.floor((Date.now() - ms) / 1000);
+    if (diffSec < 60) return "刚刚";
+    if (diffSec < 3600) return Math.floor(diffSec / 60) + " 分钟前";
+    if (diffSec < 86400) return Math.floor(diffSec / 3600) + " 小时前";
+    var diffDays = Math.floor(diffSec / 86400);
+    if (diffDays < 30) return diffDays + " 天前";
+    if (diffDays < 365) return Math.floor(diffDays / 30) + " 个月前";
+    return Math.floor(diffDays / 365) + " 年前";
+  }
+
+  function createNoticeItemEl(notice) {
+    var isUnread = notice && notice.read === false;
+    var kind = (notice && typeof notice.kind === "string") ? notice.kind : "";
+    var kindInfo = NOTICE_KIND_META[kind] || { label: "通知", tone: "default" };
+    var isAnnouncement = kind === "announcement";
+    var risk = (notice && typeof notice.risk === "string") ? notice.risk.trim() : "";
+    var summary = (notice && typeof notice.summary === "string") ? notice.summary.trim() : "";
+    var analysisError = (notice && typeof notice.analysis_error === "string")
+      ? notice.analysis_error.trim()
+      : (notice && notice.analysis_error ? "未能分析" : "");
+    var suspicious = (notice && Array.isArray(notice.suspicious))
+      ? notice.suspicious
+        .map(function (s) { return typeof s === "string" ? s.trim() : ""; })
+        .filter(Boolean)
+      : [];
+    var isWarn = isAnnouncement && Boolean(notice && notice.warn);
+    var isHighRisk = isWarn && risk === "高" && !analysisError;
+
+    var card = document.createElement("article");
+    card.className = "notice-item" +
+      (isUnread ? " is-unread" : "") +
+      (isAnnouncement ? " is-announcement" : "") +
+      (isWarn ? " is-warn" : "") +
+      (isHighRisk ? " is-warn-high" : "");
+
+    if (isUnread) {
+      var dot = document.createElement("span");
+      dot.className = "notice-unread-dot";
+      dot.setAttribute("aria-label", "未读");
+      card.appendChild(dot);
+    }
+
+    var content = document.createElement("div");
+    content.className = "notice-item-body";
+
+    var metaRow = document.createElement("div");
+    metaRow.className = "notice-item-meta";
+
+    var metaLeft = document.createElement("div");
+    metaLeft.className = "notice-item-meta-left";
+
+    var kindTag = document.createElement("span");
+    kindTag.className = "notice-kind-tag notice-kind-tag--" + kindInfo.tone;
+    kindTag.textContent = kindInfo.label;
+    metaLeft.appendChild(kindTag);
+
+    var groupText = (notice && typeof notice.label === "string" && notice.label.trim())
+      ? notice.label.trim()
+      : ((notice && typeof notice.key === "string" && notice.key.trim()) ? getGroupLabel(notice.key.trim()) : "");
+    if (groupText) {
+      var groupEl = document.createElement("span");
+      groupEl.className = "notice-group-label";
+      groupEl.textContent = groupText;
+      groupEl.title = groupText;
+      metaLeft.appendChild(groupEl);
+    }
+
+    metaRow.appendChild(metaLeft);
+
+    var relTime = formatRelativeTime(notice && notice.at);
+    if (relTime) {
+      var timeEl = document.createElement("span");
+      timeEl.className = "notice-time";
+      timeEl.textContent = relTime;
+      var exact = formatExactDateTime(parseNoticeTimestamp(notice && notice.at));
+      if (exact) timeEl.title = exact;
+      metaRow.appendChild(timeEl);
+    }
+
+    content.appendChild(metaRow);
+
+    if (notice && typeof notice.title === "string" && notice.title.trim()) {
+      var titleEl = document.createElement("div");
+      titleEl.className = "notice-item-title";
+      titleEl.textContent = notice.title.trim();
+      content.appendChild(titleEl);
+    }
+
+    if (isAnnouncement && notice && typeof notice.sender === "string" && notice.sender.trim()) {
+      var senderEl = document.createElement("div");
+      senderEl.className = "notice-item-sender";
+      senderEl.textContent = "来自 " + notice.sender.trim() + "（管理员）";
+      content.appendChild(senderEl);
+    }
+
+    if (notice && typeof notice.text === "string" && notice.text) {
+      var textEl = document.createElement("div");
+      textEl.className = "notice-item-text";
+      textEl.textContent = notice.text;
+      content.appendChild(textEl);
+    }
+
+    if (isWarn || (isAnnouncement && analysisError)) {
+      var safetyBox = document.createElement("div");
+      safetyBox.className = "notice-safety-box" + (isHighRisk ? " is-high" : "");
+
+      var safetyLine = document.createElement("div");
+      safetyLine.className = "notice-safety-line";
+
+      if (analysisError) {
+        var errMsgEl = document.createElement("span");
+        errMsgEl.className = "notice-safety-msg";
+        errMsgEl.textContent = "未能分析，请谨慎对待";
+        safetyLine.appendChild(errMsgEl);
+      } else {
+        if (risk) {
+          var riskPill = document.createElement("span");
+          riskPill.className = "notice-risk-pill" + (risk === "高" ? " is-high" : " is-mid");
+          riskPill.textContent = "风险：" + risk;
+          safetyLine.appendChild(riskPill);
+        }
+        if (summary) {
+          var summaryEl = document.createElement("span");
+          summaryEl.className = "notice-safety-summary";
+          summaryEl.textContent = summary;
+          safetyLine.appendChild(summaryEl);
+        }
+        if (!risk && !summary) {
+          var fallbackEl = document.createElement("span");
+          fallbackEl.className = "notice-safety-msg";
+          fallbackEl.textContent = "安全墙提示：请谨慎对待此公告";
+          safetyLine.appendChild(fallbackEl);
+        }
+      }
+
+      safetyBox.appendChild(safetyLine);
+
+      if (suspicious.length) {
+        var suspList = document.createElement("ul");
+        suspList.className = "notice-safety-suspicious";
+        suspicious.forEach(function (item) {
+          var li = document.createElement("li");
+          li.textContent = item;
+          suspList.appendChild(li);
+        });
+        safetyBox.appendChild(suspList);
+      }
+
+      content.appendChild(safetyBox);
+    } else if (isAnnouncement && risk === "低") {
+      var safeRow = document.createElement("div");
+      safeRow.className = "notice-safety-ok-row";
+      var safeTag = document.createElement("span");
+      safeTag.className = "notice-safe-tag";
+      safeTag.textContent = "已过安全墙";
+      safeRow.appendChild(safeTag);
+      content.appendChild(safeRow);
+    }
+
+    card.appendChild(content);
+    return card;
+  }
+
+  function renderNoticeList(container, items, isLoading, emptyText) {
+    clearChildren(container);
+    if (isLoading && (!items || !items.length)) {
+      var loading = document.createElement("div");
+      loading.className = "notice-empty";
+      loading.textContent = "加载中…";
+      container.appendChild(loading);
+      return;
+    }
+    if (!items || !items.length) {
+      var empty = document.createElement("div");
+      empty.className = "notice-empty";
+      empty.textContent = emptyText || "暂无通知";
+      container.appendChild(empty);
+      return;
+    }
+    items.forEach(function (n) {
+      if (!n) return;
+      container.appendChild(createNoticeItemEl(n));
+    });
+  }
+
+  function hasPartialSuccessResults(flow) {
+    return Boolean(
+      flow &&
+      Array.isArray(flow.announceResults) &&
+      flow.announceResults.some(function (r) { return r && r.ok === true; })
+    );
+  }
+
+  function syncAnnounceSelectionWithAdminGroups(preserveExisting) {
+    var flow = state.noticeFlow;
+    var list = Array.isArray(flow.adminGroups) ? flow.adminGroups : [];
+    var next = new Set();
+    if (preserveExisting && flow.announceSelected) {
+      var valid = {};
+      list.forEach(function (g) {
+        if (g && g.group) valid[g.group] = true;
+      });
+      flow.announceSelected.forEach(function (key) {
+        if (valid[key]) next.add(key);
+      });
+    }
+    if (list.length === 1 && list[0] && list[0].group) {
+      next.add(list[0].group);
+    }
+    flow.announceSelected = next;
+  }
+
+  function updateAnnounceComposeControls() {
+    var flow = state.noticeFlow;
+    var text = noticeAnnounceTextEl ? noticeAnnounceTextEl.value : flow.announceText;
+    flow.announceText = text;
+    if (noticeAnnounceCountEl) {
+      noticeAnnounceCountEl.textContent = text.length + " / " + ANNOUNCE_MAX_CHARS;
+      noticeAnnounceCountEl.classList.toggle("is-limit", text.length >= ANNOUNCE_MAX_CHARS);
+    }
+    if (flow.view === "compose") {
+      if (flow.adminGroups.length) {
+        noticeSubEl.textContent = "已选 " + flow.announceSelected.size + " / " + flow.adminGroups.length + " 个群组";
+      } else {
+        noticeSubEl.textContent = flow.adminLoading ? "正在刷新群组权限…" : "无可管理群组";
+      }
+      var canPreview = !flow.announceBusy &&
+        !flow.adminLoading &&
+        flow.announceSelected.size > 0 &&
+        text.trim().length > 0 &&
+        text.length <= ANNOUNCE_MAX_CHARS;
+      noticePrimaryBtnEl.disabled = !canPreview;
+    }
+  }
+
+  function renderAnnounceGroupList() {
+    if (!noticeAnnounceGroupsEl) return;
+    var flow = state.noticeFlow;
+    var disabled = Boolean(flow.announceBusy || flow.adminLoading);
+    clearChildren(noticeAnnounceGroupsEl);
+
+    if (flow.adminLoading && !flow.adminGroups.length) {
+      var loading = document.createElement("div");
+      loading.className = "announce-groups-empty";
+      loading.textContent = "正在加载管理员群组…";
+      noticeAnnounceGroupsEl.appendChild(loading);
+      return;
+    }
+
+    if (!flow.adminGroups.length) {
+      var empty = document.createElement("div");
+      empty.className = "announce-groups-empty";
+      empty.textContent = "当前没有可发公告的管理员群组";
+      noticeAnnounceGroupsEl.appendChild(empty);
+      return;
+    }
+
+    flow.adminGroups.forEach(function (g) {
+      var checked = flow.announceSelected.has(g.group);
+      var row = document.createElement("label");
+      row.className = "sheet-check-row announce-group-row" + (checked ? " is-checked" : "");
+
+      var cb = document.createElement("input");
+      cb.className = "sheet-checkbox";
+      cb.type = "checkbox";
+      cb.checked = checked;
+      cb.disabled = disabled;
+      cb.addEventListener("change", function () {
+        if (cb.checked) {
+          flow.announceSelected.add(g.group);
+        } else {
+          flow.announceSelected.delete(g.group);
+        }
+        row.classList.toggle("is-checked", cb.checked);
+        setBoxMessage(noticeComposeErrorEl, "");
+        updateAnnounceComposeControls();
+      });
+
+      var nameEl = document.createElement("span");
+      nameEl.className = "announce-group-name";
+      nameEl.textContent = g.label || g.group;
+      nameEl.title = g.group;
+
+      row.appendChild(cb);
+      row.appendChild(nameEl);
+      noticeAnnounceGroupsEl.appendChild(row);
+    });
+  }
+
+  function renderAnnounceConfirmView() {
+    var flow = state.noticeFlow;
+    var prev = flow.announcePreview;
+    if (!prev) return;
+
+    var labelByKey = {};
+    (flow.adminGroups || []).forEach(function (g) {
+      if (g && g.group) labelByKey[g.group] = g.label || g.group;
+    });
+    var labels = [];
+    (prev.groups || []).forEach(function (g) {
+      if (!g || !g.group) return;
+      var lbl = g.label || labelByKey[g.group] || getGroupLabel(g.group) || g.group;
+      labelByKey[g.group] = lbl;
+      labels.push(lbl);
+    });
+
+    noticeConfirmTargetEl.textContent = "将发给：" + labels.join("、");
+    noticeConfirmTextEl.textContent = typeof prev.text === "string" ? prev.text : "";
+
+    clearChildren(noticeConfirmResultsEl);
+    if (Array.isArray(flow.announceResults) && flow.announceResults.length > 0) {
+      noticeConfirmResultsEl.classList.remove("is-hidden-el");
+      flow.announceResults.forEach(function (item) {
+        if (!item) return;
+        var ok = item.ok === true;
+        var row = document.createElement("div");
+        row.className = "announce-result-row" + (ok ? " is-ok" : " is-fail");
+
+        var icon = document.createElement("span");
+        icon.className = "announce-result-icon";
+        icon.setAttribute("aria-hidden", "true");
+        icon.textContent = ok ? "✓" : "✗";
+
+        var copy = document.createElement("div");
+        copy.className = "announce-result-copy";
+
+        var nameEl = document.createElement("div");
+        nameEl.className = "announce-result-name";
+        nameEl.textContent = labelByKey[item.group] || getGroupLabel(item.group) || item.group || "";
+
+        var detailEl = document.createElement("div");
+        detailEl.className = "announce-result-detail";
+        detailEl.textContent = ok
+          ? "已发送"
+          : ((typeof item.error === "string" && item.error.trim()) ? item.error.trim() : "发送失败");
+
+        copy.appendChild(nameEl);
+        copy.appendChild(detailEl);
+        row.appendChild(icon);
+        row.appendChild(copy);
+        noticeConfirmResultsEl.appendChild(row);
+      });
+    } else {
+      noticeConfirmResultsEl.classList.add("is-hidden-el");
+    }
+  }
+
+  function renderNoticeSheet() {
+    var flow = state.noticeFlow;
+    var view = flow.view;
+    var isRecent = view === "recent";
+    var isHistory = view === "history";
+    var isCompose = view === "compose";
+    var isConfirm = view === "confirm";
+    var busy = Boolean(flow.announceBusy);
+
+    noticeViewRecentEl.classList.toggle("is-hidden-el", !isRecent);
+    noticeViewHistoryEl.classList.toggle("is-hidden-el", !isHistory);
+    noticeViewComposeEl.classList.toggle("is-hidden-el", !isCompose);
+    noticeViewConfirmEl.classList.toggle("is-hidden-el", !isConfirm);
+    noticeFooterEl.classList.toggle("is-hidden-el", isHistory);
+
+    noticeBackBtnEl.disabled = busy;
+    noticeCloseBtnEl.disabled = busy;
+
+    noticeHistoryBtnEl.classList.toggle("is-hidden-el", !isRecent);
+    noticeAnnounceBtnEl.classList.toggle("is-hidden-el", !isRecent || flow.adminGroups.length === 0);
+    noticeSecondaryBtnEl.classList.toggle("is-hidden-el", !isCompose && !isConfirm);
+    noticePrimaryBtnEl.classList.toggle("is-hidden-el", !isCompose && !isConfirm);
+
+    if (isHistory) {
+      noticeTitleEl.textContent = "通知记录";
+      noticeBackBtnEl.setAttribute("aria-label", "返回通知列表");
+      noticeBackBtnEl.title = "返回通知列表";
+      if (flow.historyLoaded) {
+        noticeSubEl.textContent = "共 " + flow.historyTotal + " 条";
+        noticeSubEl.classList.remove("is-hidden-el");
+      } else {
+        noticeSubEl.textContent = "全部历史记录";
+        noticeSubEl.classList.remove("is-hidden-el");
+      }
+      renderNoticeList(noticeHistoryListEl, flow.historyItems, flow.historyLoading, "暂无通知");
+      var hasMore = flow.historyLoaded && flow.historyItems.length < flow.historyTotal;
+      noticeLoadMoreBtnEl.classList.toggle("is-hidden-el", !hasMore);
+      noticeLoadMoreBtnEl.disabled = flow.historyLoading;
+      noticeLoadMoreBtnEl.textContent = flow.historyLoading ? "加载中…" : "加载更多";
+    } else if (isCompose) {
+      noticeTitleEl.textContent = "发公告";
+      noticeSubEl.classList.remove("is-hidden-el");
+      noticeBackBtnEl.setAttribute("aria-label", "返回通知列表");
+      noticeBackBtnEl.title = "返回通知列表";
+      noticeAdminRefreshBtnEl.disabled = busy || flow.adminLoading;
+      noticeAdminRefreshBtnEl.textContent = flow.adminLoading ? "刷新中…" : "刷新";
+      noticeAnnounceTextEl.disabled = busy;
+      if (noticeAnnounceTextEl.value !== flow.announceText) {
+        noticeAnnounceTextEl.value = flow.announceText;
+      }
+      renderAnnounceGroupList();
+      noticeSecondaryBtnEl.textContent = "取消";
+      noticeSecondaryBtnEl.disabled = busy;
+      noticePrimaryBtnEl.textContent = busy ? "预览中…" : "预览";
+      updateAnnounceComposeControls();
+    } else if (isConfirm) {
+      var hasResults = Array.isArray(flow.announceResults) && flow.announceResults.length > 0;
+      var someSent = hasPartialSuccessResults(flow);
+      noticeTitleEl.textContent = hasResults ? "发送结果" : "确认发公告";
+      noticeSubEl.textContent = hasResults
+        ? (someSent ? "部分群组发送失败，可重试未发出的" : "发送未完成，可重试")
+        : "确认无误后将推送到所选群组";
+      noticeSubEl.classList.remove("is-hidden-el");
+      noticeBackBtnEl.setAttribute("aria-label", someSent ? "返回通知列表" : "返回修改");
+      noticeBackBtnEl.title = someSent ? "返回通知列表" : "返回修改";
+      renderAnnounceConfirmView();
+      noticeSecondaryBtnEl.textContent = someSent ? "返回列表" : "返回修改";
+      noticeSecondaryBtnEl.disabled = busy;
+      noticePrimaryBtnEl.textContent = hasResults
+        ? (busy ? "重试中…" : "重试未发出的")
+        : (busy ? "发送中…" : "确认发送");
+      noticePrimaryBtnEl.disabled = busy;
+    } else {
+      noticeTitleEl.textContent = "通知";
+      noticeSubEl.textContent = "最近 30 天";
+      noticeSubEl.classList.remove("is-hidden-el");
+      noticeBackBtnEl.setAttribute("aria-label", "关闭通知");
+      noticeBackBtnEl.title = "返回";
+      renderNoticeList(noticeRecentListEl, flow.recentItems, flow.recentLoading, "暂无通知");
+    }
+  }
+
+  function loadAdminGroups(refresh, opts) {
+    var flow = state.noticeFlow;
+    var reqId = ++flow.adminRequest;
+    var fromCompose = Boolean(opts && opts.fromCompose);
+    flow.adminLoading = true;
+    if (fromCompose) {
+      setBoxMessage(noticeComposeErrorEl, "");
+      renderNoticeSheet();
+    }
+    return window.DotBridgeData.adminGroups(Boolean(refresh)).then(function (res) {
+      if (reqId !== flow.adminRequest || !flow.open) return;
+      flow.adminLoading = false;
+      if (!res || res.ok === false) {
+        if (fromCompose) {
+          setBoxMessage(noticeComposeErrorEl, (res && res.error) || "刷新管理员群组失败");
+        }
+        renderNoticeSheet();
+        return;
+      }
+      var rawGroups = Array.isArray(res.groups) ? res.groups : [];
+      flow.adminGroups = rawGroups.filter(function (g) {
+        return g && g.admin === true && typeof g.group === "string" && g.group.trim();
+      });
+      if (fromCompose || flow.view === "compose") {
+        syncAnnounceSelectionWithAdminGroups(true);
+      }
+      renderNoticeSheet();
+    });
+  }
+
+  function refreshNoticeRecentList() {
+    var flow = state.noticeFlow;
+    var reqId = ++flow.request;
+    flow.recentLoading = true;
+    setBoxMessage(noticeRecentErrorEl, "");
+    renderNoticeSheet();
+
+    return window.DotBridgeData.notices().then(function (res) {
+      if (reqId === flow.request && flow.open) {
+        flow.recentLoading = false;
+        if (!res || res.ok === false) {
+          setBoxMessage(noticeRecentErrorEl, (res && res.error) || "加载通知失败");
+          renderNoticeSheet();
+        } else {
+          var list = Array.isArray(res.notices) ? res.notices : [];
+          flow.recentItems = list;
+          state.noticesCache = list.map(function (item) {
+            return Object.assign({}, item, { read: true });
+          });
+          renderNoticeSheet();
+        }
+      }
+      return window.DotBridgeData.markNoticesRead();
+    }).then(function () {
+      state.noticesUnread = 0;
+      renderNoticeBadge();
+    });
+  }
+
+  function returnToNoticeRecent(shouldRefresh) {
+    var flow = state.noticeFlow;
+    flow.view = "recent";
+    flow.announcePreview = null;
+    flow.announceResults = null;
+    setBoxMessage(noticeComposeErrorEl, "");
+    setBoxMessage(noticeConfirmErrorEl, "");
+    renderNoticeSheet();
+    resetSheetBodyScroll(noticeSheetEl);
+    if (shouldRefresh) {
+      refreshNoticeRecentList();
+    }
+  }
+
+  function openAnnounceCompose() {
+    var flow = state.noticeFlow;
+    if (flow.announceBusy || !flow.adminGroups.length) return;
+    flow.announceRequest += 1;
+    flow.view = "compose";
+    flow.announceText = "";
+    flow.announcePreview = null;
+    flow.announceResults = null;
+    syncAnnounceSelectionWithAdminGroups(false);
+    if (noticeAnnounceTextEl) {
+      noticeAnnounceTextEl.value = "";
+    }
+    setBoxMessage(noticeComposeErrorEl, "");
+    setBoxMessage(noticeConfirmErrorEl, "");
+    renderNoticeSheet();
+    resetSheetBodyScroll(noticeSheetEl);
+    if (flow.adminGroups.length === 1 && noticeAnnounceTextEl) {
+      requestAnimationFrame(function () {
+        focusWithoutScroll(noticeAnnounceTextEl);
+      });
+    }
+  }
+
+  function requestAnnouncePreview() {
+    var flow = state.noticeFlow;
+    if (flow.announceBusy || flow.adminLoading) return;
+    var selectedKeys = flow.adminGroups
+      .filter(function (g) { return g && flow.announceSelected.has(g.group); })
+      .map(function (g) { return g.group; });
+    var rawText = noticeAnnounceTextEl ? noticeAnnounceTextEl.value : flow.announceText;
+    flow.announceText = rawText;
+
+    if (!selectedKeys.length) {
+      setBoxMessage(noticeComposeErrorEl, "请至少选择一个群组");
+      return;
+    }
+    if (!rawText.trim()) {
+      setBoxMessage(noticeComposeErrorEl, "请输入公告内容");
+      return;
+    }
+    if (rawText.length > ANNOUNCE_MAX_CHARS) {
+      setBoxMessage(noticeComposeErrorEl, "公告内容不能超过 " + ANNOUNCE_MAX_CHARS + " 字");
+      return;
+    }
+
+    var reqId = ++flow.announceRequest;
+    flow.announceBusy = true;
+    setBoxMessage(noticeComposeErrorEl, "");
+    renderNoticeSheet();
+
+    window.DotBridgeData.announcePreview(selectedKeys, rawText).then(function (res) {
+      if (reqId !== flow.announceRequest || !flow.open) return;
+      flow.announceBusy = false;
+      if (!res || res.ok === false) {
+        var errText = (res && typeof res.error === "string" && res.error.trim())
+          ? res.error.trim()
+          : "生成公告预览失败";
+        if (res && typeof res.group === "string" && res.group.trim()) {
+          var gLbl = getGroupLabel(res.group.trim());
+          if (gLbl && errText.indexOf(gLbl) === -1 && errText.indexOf(res.group.trim()) === -1) {
+            errText = gLbl + "：" + errText;
+          }
+        }
+        setBoxMessage(noticeComposeErrorEl, errText);
+        renderNoticeSheet();
+        return;
+      }
+      var prevGroups = Array.isArray(res.groups) && res.groups.length
+        ? res.groups
+        : selectedKeys.map(function (key) { return { group: key, label: getGroupLabel(key) || key }; });
+      var prevGroupKeys = prevGroups
+        .map(function (g) { return g && g.group; })
+        .filter(Boolean);
+      flow.announcePreview = {
+        groups: prevGroups,
+        groupKeys: prevGroupKeys.length ? prevGroupKeys : selectedKeys.slice(),
+        text: typeof res.text === "string" ? res.text : rawText,
+        preview_hash: typeof res.preview_hash === "string" ? res.preview_hash : ""
+      };
+      flow.announceResults = null;
+      flow.view = "confirm";
+      setBoxMessage(noticeConfirmErrorEl, "");
+      renderNoticeSheet();
+      resetSheetBodyScroll(noticeSheetEl);
+    });
+  }
+
+  function confirmAnnounceSend() {
+    var flow = state.noticeFlow;
+    if (flow.announceBusy || !flow.announcePreview) return;
+    var prev = flow.announcePreview;
+    var groupKeys = prev.groupKeys.slice();
+    var text = prev.text;
+    var previewHash = prev.preview_hash;
+
+    var reqId = ++flow.announceRequest;
+    flow.announceBusy = true;
+    setBoxMessage(noticeConfirmErrorEl, "");
+    renderNoticeSheet();
+
+    window.DotBridgeData.announceSend(groupKeys, text, previewHash).then(function (res) {
+      if (reqId !== flow.announceRequest || !flow.open) return;
+      flow.announceBusy = false;
+      if (res && res.ok === true) {
+        flow.announceText = "";
+        if (noticeAnnounceTextEl) {
+          noticeAnnounceTextEl.value = "";
+        }
+        showToast("公告已发送");
+        returnToNoticeRecent(true);
+        return;
+      }
+      if (res && Array.isArray(res.results) && res.results.length > 0) {
+        flow.announceResults = res.results;
+        if (typeof res.error === "string" && res.error.trim()) {
+          setBoxMessage(noticeConfirmErrorEl, res.error.trim());
+        }
+        renderNoticeSheet();
+        return;
+      }
+      var errMsg = (res && typeof res.error === "string" && res.error.trim())
+        ? res.error.trim()
+        : "发送公告失败";
+      if (errMsg.indexOf("预览已变化") !== -1 || errMsg.indexOf("重新预览") !== -1) {
+        flow.announcePreview = null;
+        flow.announceResults = null;
+        flow.view = "compose";
+        setBoxMessage(noticeConfirmErrorEl, "");
+        setBoxMessage(noticeComposeErrorEl, errMsg);
+        renderNoticeSheet();
+        resetSheetBodyScroll(noticeSheetEl);
+        return;
+      }
+      setBoxMessage(noticeConfirmErrorEl, errMsg);
+      renderNoticeSheet();
+    });
+  }
+
+  function openNoticeSheet(instant) {
+    var flow = state.noticeFlow;
+    flow.announceRequest += 1;
+    flow.open = true;
+    flow.view = "recent";
+    flow.recentItems = Array.isArray(state.noticesCache) ? state.noticesCache.slice() : [];
+    flow.adminGroups = [];
+    flow.adminLoading = false;
+    flow.announceSelected = new Set();
+    flow.announceText = "";
+    flow.announcePreview = null;
+    flow.announceResults = null;
+    flow.announceBusy = false;
+    if (noticeAnnounceTextEl) {
+      noticeAnnounceTextEl.value = "";
+    }
+    setBoxMessage(noticeRecentErrorEl, "");
+    setBoxMessage(noticeHistoryErrorEl, "");
+    setBoxMessage(noticeComposeErrorEl, "");
+    setBoxMessage(noticeConfirmErrorEl, "");
+
+    state.noticesUnread = 0;
+    renderNoticeBadge();
+    showDrawerSheet(noticeSheetEl, Boolean(instant));
+    refreshNoticeRecentList();
+    loadAdminGroups(false);
+  }
+
+  function openNoticeHistory() {
+    var flow = state.noticeFlow;
+    var reqId = ++flow.request;
+    flow.view = "history";
+    flow.historyItems = [];
+    flow.historyTotal = 0;
+    flow.historyLoaded = false;
+    flow.historyLoading = true;
+    setBoxMessage(noticeHistoryErrorEl, "");
+    renderNoticeSheet();
+    resetSheetBodyScroll(noticeSheetEl);
+
+    window.DotBridgeData.noticeHistory(0, NOTICE_HISTORY_LIMIT).then(function (res) {
+      if (reqId !== flow.request) return;
+      flow.historyLoading = false;
+      if (!res || res.ok === false) {
+        setBoxMessage(noticeHistoryErrorEl, (res && res.error) || "加载通知记录失败");
+        renderNoticeSheet();
+        return;
+      }
+      var items = Array.isArray(res.notices) ? res.notices : [];
+      flow.historyItems = items;
+      flow.historyTotal = typeof res.total === "number" ? res.total : items.length;
+      flow.historyLoaded = true;
+      renderNoticeSheet();
+    });
+  }
+
+  function loadMoreNoticeHistory() {
+    var flow = state.noticeFlow;
+    if (flow.historyLoading || flow.historyItems.length >= flow.historyTotal) return;
+    var reqId = flow.request;
+    var offset = flow.historyItems.length;
+    flow.historyLoading = true;
+    setBoxMessage(noticeHistoryErrorEl, "");
+    renderNoticeSheet();
+
+    window.DotBridgeData.noticeHistory(offset, NOTICE_HISTORY_LIMIT).then(function (res) {
+      if (reqId !== flow.request) return;
+      flow.historyLoading = false;
+      if (!res || res.ok === false) {
+        setBoxMessage(noticeHistoryErrorEl, (res && res.error) || "加载更多通知失败");
+        renderNoticeSheet();
+        return;
+      }
+      var items = Array.isArray(res.notices) ? res.notices : [];
+      flow.historyItems = flow.historyItems.concat(items);
+      if (typeof res.total === "number") {
+        flow.historyTotal = res.total;
+      }
+      flow.historyLoaded = true;
+      renderNoticeSheet();
+    });
+  }
+
+  function applyInitialOpenParam() {
+    if (initialOpenHandled) return;
+    initialOpenHandled = true;
+    var openParam = window.DotBridgeData.getQueryParam("open");
+    var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
+    var firstWritable = groups.find(function (g) { return g && !g.readonly; }) || groups[0] || null;
+    if (openParam === "remind") {
+      setRemindExpanded(true);
+    } else if (openParam === "hotkey") {
+      openHotkeyModal(true);
+    } else if (openParam === "settings") {
+      openSettingsModal(true);
+    } else if (openParam === "remarks") {
+      openRemarksModal(true);
+    } else if (openParam === "add-group") {
+      openAddGroupSheet(true);
+    } else if (openParam === "invite" && firstWritable) {
+      openInviteSheet(firstWritable, true);
+    } else if (openParam === "leave" && groups[0]) {
+      openLeaveGroupCard(groups[0], true);
+    } else if (openParam === "notices") {
+      openNoticeSheet(true);
+    } else if (openParam === "warning") {
+      var pending = (state.data && Array.isArray(state.data.pending)) ? state.data.pending : [];
+      var firstWarn = pending.find(function (p) { return p && p.kind === "warning"; });
+      if (firstWarn) {
+        applyOptimisticTarget({
+          chatOpen: true,
+          group: firstWarn.group,
+          filename: null,
+          warning: firstWarn.sha || null
+        });
+      }
+    }
+  }
+
+  var refreshVersion = 0;
+  function doRefresh(event) {
+    var focusEvent = event && event.kinds && event.kinds[0] === "focus";
+    var focusOnly = focusEvent && state.data && event.version === refreshVersion;
+    var groups = focusOnly ? [] : event && !focusEvent && event.version === refreshVersion + 1 ? event.groups : null;
+    var version = event && event.version;
+    if (version) refreshVersion = version;
+    var targetRequest = window.DotBridgeData.chatTarget();
+    var drawerRequest = focusOnly ? state.data : Number.isInteger(version)
+      ? window.DotBridgeData.drawer(groups, version)
+      : targetRequest.then(function (target) { return window.DotBridgeData.drawer(groups, target && target.version); });
+    return Promise.all([
+      drawerRequest,
+      targetRequest,
+      groups && event.kinds.indexOf("notices") === -1 ? null : window.DotBridgeData.notices().catch(function () { return null; })
+    ]).then(function (results) {
+      var data = results[0];
+      var target = results[1];
+      var noticesRes = results[2];
+      if (noticesRes && noticesRes.ok !== false && !state.noticeFlow.open) {
+        state.noticesUnread = typeof noticesRes.unread === "number" ? noticesRes.unread : 0;
+        if (Array.isArray(noticesRes.notices)) {
+          state.noticesCache = noticesRes.notices;
+        }
+        renderNoticeBadge();
+      }
+      if (!data) return;
+      if (data.ok === false) {
+        if (!state.data) {
+          state.data = {groups: [], pending: [], starred: [], status: {line: data.error}};
+          state.lastRenderSig = "";
+          renderAll();
+        }
+        showToast(data.error || "加载抽屉数据失败");
+        return;
+      }
+      state.data = data;
+      if (REMIND_MODES.indexOf(data.reminder_mode) !== -1) {
+        state.reminderMode = data.reminder_mode;
+      }
+      if (typeof data.hotkey === "string") {
+        state.hotkey = data.hotkey;
+      }
+
+      var validTarget = target && target.ok !== false ? target : null;
+      var chatOpen = (validTarget && typeof validTarget.chat_open === "boolean")
+        ? validTarget.chat_open
+        : Boolean(data.chat_open);
+      var targetGroup = (validTarget && validTarget.group) || null;
+      var targetFilename = (validTarget && validTarget.filename) || null;
+      var targetWarning = (validTarget && validTarget.warning) || null;
+      if (!targetWarning && targetFilename && typeof targetFilename === "string" && targetFilename.indexOf("warning:") === 0) {
+        targetWarning = targetFilename.slice(8);
+        targetFilename = null;
+      }
+      state.chatTarget = {
+        chatOpen: chatOpen,
+        group: targetGroup,
+        filename: targetFilename,
+        warning: targetWarning
+      };
+
+      var qTheme = window.DotBridgeData.getQueryParam("theme");
+      if (qTheme === "dark" || qTheme === "light") {
+        applyTheme(qTheme);
+      } else if (data.theme) {
+        applyTheme(data.theme);
+      }
+      if (typeof data.drawer_open === "boolean" && !window.DotBridgeData.hasBackend() && !window.DotBridgeData.isPreview()) {
+        setDrawerOpen(data.drawer_open);
+      }
+
+      prunePendingSelection(data, state.chatTarget);
+
+      var nextSig = computeDrawerSignature(data, state.chatTarget);
+      if (nextSig !== state.lastRenderSig) {
+        state.lastRenderSig = nextSig;
+        if (groups) {
+          state.activeNavKeys = computeActiveNavKeys(data, state.chatTarget);
+          if (!state.renamingGroup) renderGroups(data.groups);
+          renderPending(data.pending);
+          if (focusOnly || event.kinds.indexOf("starred") !== -1) renderStarred(data.starred);
+        } else {
+          renderAll();
+        }
+      }
+      if (state.contextMenuOpen && !state.batchBusy) {
+        if (!state.selectedPendingKeys.size) {
+          closeContextMenu();
+        } else {
+          updateContextMenuLabels();
+          positionContextMenu(state.contextMenuPos.x, state.contextMenuPos.y);
+        }
+      }
+      if (!state.settings) {
+        ensureSettingsLoaded();
+      }
+      applyInitialOpenParam();
+    });
+  }
+
+  var refresh = window.DotBridgeData.createRefresher(doRefresh);
+
+  if (cardBackdropEl) {
+    cardBackdropEl.addEventListener("click", closeAllCards);
+  }
+
+  edgePeekEl.addEventListener("click", function () {
+    window.DotBridgeData.toggleDrawer(true).then(function (res) {
+      if (res && res.ok === false) {
+        showToast(res.error || "展开抽屉失败");
+        return;
+      }
+      var isOpen = res && typeof res.drawer_open === "boolean" ? res.drawer_open : true;
+      setDrawerOpen(isOpen);
+    });
+  });
+
+  if (collapseHandleEl) {
+    collapseHandleEl.addEventListener("click", function () {
+      collapseHandleEl.blur();
+      closeContextMenu();
+      window.DotBridgeData.toggleDrawer(false).then(function (res) {
+        if (res && res.ok === false) {
+          showToast(res.error || "收起侧边栏失败");
+          return;
+        }
+        if (!window.DotBridgeData.hasBackend()) {
+          setDrawerOpen(false);
+        }
+      });
+    });
+  }
+
+  if (scanBtnEl) {
+    scanBtnEl.addEventListener("click", function () {
+      window.DotBridgeData.scanNow().then(function (res) {
+        if (res && res.ok === false) {
+          showToast(res.error || "触发扫描失败");
+          return;
+        }
+        showToast("已触发后台扫描");
+      });
+    });
+  }
+
+  document.getElementById("open-remarks-btn").addEventListener("click", function () {
+    openRemarksModal(false);
+  });
+  document.getElementById("close-remark-btn").addEventListener("click", closeAllCards);
+  if (remarkGroupSelectEl) {
+    remarkGroupSelectEl.addEventListener("change", function () {
+      if (state.remarksSaving) return;
+      var nextGroup = remarkGroupSelectEl.value;
+      if (!nextGroup || nextGroup === state.remarksGroup) return;
+      captureCurrentRemarksDraft();
+      loadRemarksGroup(nextGroup);
+    });
+  }
+  document.getElementById("save-remark-btn").addEventListener("click", saveRemarks);
+
+  document.getElementById("open-hotkey-btn").addEventListener("click", function () {
+    openHotkeyModal(false);
+  });
+  document.getElementById("close-hotkey-btn").addEventListener("click", closeAllCards);
+  document.getElementById("clear-hotkey-btn").addEventListener("click", function () {
+    hotkeyInputEl.value = "";
+    setHotkeyFeedback("已清空，点保存后将关闭全局快捷键。", false);
+    focusWithoutScroll(hotkeyInputEl);
+  });
+  document.getElementById("reset-hotkey-btn").addEventListener("click", function () {
+    hotkeyInputEl.value = "Alt+Z";
+    setHotkeyFeedback("已恢复默认组合 Alt+Z，点保存生效。", false);
+  });
+  document.getElementById("save-hotkey-btn").addEventListener("click", saveHotkey);
+
+  hotkeyInputEl.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape" || ev.key === "Tab") {
+      return;
+    }
+    if (ev.key === "Enter" && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) {
+      ev.preventDefault();
+      saveHotkey();
+      return;
+    }
+    if ((ev.key === "Backspace" || ev.key === "Delete") && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) {
+      ev.preventDefault();
+      hotkeyInputEl.value = "";
+      setHotkeyFeedback("已清空，点保存后将关闭全局快捷键。", false);
+      return;
+    }
+    ev.preventDefault();
+    var isPureModifier =
+      ev.key === "Control" || ev.key === "Alt" || ev.key === "Shift" || ev.key === "Meta";
+    var mods = [];
+    if (ev.ctrlKey) mods.push("Ctrl");
+    if (ev.altKey) mods.push("Alt");
+    if (ev.shiftKey) mods.push("Shift");
+
+    if (isPureModifier) {
+      if (mods.length) {
+        setHotkeyFeedback("正在录入：" + mods.join("+") + "+… 请继续按字母或数字", false);
+      } else {
+        setHotkeyFeedback("请使用 Alt / Ctrl / Shift + 字母或数字", true);
+      }
+      return;
+    }
+    if (ev.metaKey) {
+      setHotkeyFeedback("不支持 Win / Command 键，请改用 Alt / Ctrl / Shift", true);
+      return;
+    }
+    var mainKey = extractMainKey(ev);
+    if (!mods.length || !mainKey) {
+      setHotkeyFeedback("格式无效：请按下 Alt / Ctrl / Shift + 单个字母或数字", true);
+      return;
+    }
+    var combo = mods.concat([mainKey]).join("+");
+    hotkeyInputEl.value = combo;
+    setHotkeyFeedback("已录入：" + combo + "，点保存生效。", false);
+  });
+
+  document.getElementById("open-settings-btn").addEventListener("click", function () {
+    openSettingsModal(false);
+  });
+  document.getElementById("close-settings-btn").addEventListener("click", closeAllCards);
+
+  var openSetupWizardBtnEl = document.getElementById("open-setup-wizard-btn");
+  if (openSetupWizardBtnEl) {
+    openSetupWizardBtnEl.addEventListener("click", function () {
+      if (!window.DotBridgeData || typeof window.DotBridgeData.openSetupWizard !== "function") {
+        showToast("当前版本暂不支持重新打开安装引导");
+        return;
+      }
+      window.DotBridgeData.openSetupWizard().then(function (res) {
+        if (!res || res.ok === false) {
+          showToast((res && res.error) || "当前版本暂不支持重新打开安装引导", 3000);
+          return;
+        }
+        closeAllCards();
+        if (res.message) {
+          showToast(res.message);
+        }
+      }).catch(function () {
+        showToast("当前版本暂不支持重新打开安装引导", 3000);
+      });
+    });
+  }
+
+  settingLangEl.addEventListener("change", function () {
+    var next = settingLangEl.value;
+    var prev = state.settings ? state.settings.language : next;
+    window.DotBridgeData.setLanguage(next).then(function (res) {
+      if (res && res.ok === false) {
+        settingLangEl.value = prev;
+        showToast(res.error || "切换语言失败");
+        return;
+      }
+      if (state.settings) state.settings.language = next;
+      showToast((res && res.message) || "语言设置已更新");
+    });
+  });
+
+  settingBackendEl.addEventListener("change", function () {
+    var next = settingBackendEl.value;
+    var prev = state.settings ? state.settings.backend : next;
+    window.DotBridgeData.setBackend(next).then(function (res) {
+      if (res && res.ok === false) {
+        settingBackendEl.value = prev;
+        showToast(res.error || "切换 AI 助手失败");
+        return;
+      }
+      showToast((res && res.message) || "AI 助手已切换");
+      window.DotBridgeData.getSettings().then(function (settings) {
+        if (settings && settings.ok === false) {
+          showToast(settings.error || "刷新设置失败");
+          return;
+        }
+        renderSettingsModal(settings);
+      });
+    });
+  });
+
+  settingHandoffEl.addEventListener("change", function () {
+    var next = settingHandoffEl.value;
+    var prev = state.settings ? state.settings.handoff : next;
+    window.DotBridgeData.setHandoff(next).then(function (res) {
+      if (res && res.ok === false) {
+        settingHandoffEl.value = prev;
+        showToast(res.error || "切换转到去处失败");
+        return;
+      }
+      if (state.settings) state.settings.handoff = next;
+      showToast((res && res.message) || "转到去处已更新");
+    });
+  });
+
+  settingTrayBtnEl.addEventListener("click", function () {
+    var prev = Boolean(state.settings && state.settings.tray_enabled);
+    var next = !prev;
+    renderTraySwitch(next);
+    window.DotBridgeData.setTray(next).then(function (res) {
+      if (res && res.ok === false) {
+        renderTraySwitch(prev);
+        showToast(res.error || "设置开机托盘失败");
+        return;
+      }
+      if (state.settings) state.settings.tray_enabled = next;
+      showToast(next ? "已开启开机常驻托盘" : "已关闭开机常驻托盘");
+    });
+  });
+
+  document.getElementById("drawer-theme-btn").addEventListener("click", function () {
+    var prevSetting = state.themeSetting;
+    var next = state.theme === "dark" ? "light" : "dark";
+    applyTheme(next);
+    window.DotBridgeData.setTheme(next).then(function (res) {
+      if (res && res.ok === false) {
+        applyTheme(prevSetting);
+        showToast(res.error || "切换主题失败");
+      }
+    });
+  });
+
+  remindBtnEl.addEventListener("click", function () {
+    setRemindExpanded(!state.remindExpanded);
+  });
+
+  remindTrackEl.querySelectorAll("[data-remind]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      if (Date.now() < dragState.suppressClickUntil) return;
+      var mode = btn.getAttribute("data-remind");
+      selectReminderMode(mode);
+    });
+  });
+
+  function indexFromClientX(clientX) {
+    var rect = remindTrackEl.getBoundingClientRect();
+    if (!rect.width) return 1;
+    var ratio = (clientX - rect.left) / rect.width;
+    var idx = Math.floor(ratio * REMIND_MODES.length);
+    return Math.max(0, Math.min(REMIND_MODES.length - 1, idx));
+  }
+
+  remindTrackEl.addEventListener("pointerdown", function (ev) {
+    if (ev.button !== 0) return;
+    dragState.active = true;
+    dragState.moved = false;
+    dragState.pointerId = ev.pointerId;
+    dragState.startX = ev.clientX;
+    dragState.previewIdx = indexFromClientX(ev.clientX);
+  });
+
+  remindTrackEl.addEventListener("pointermove", function (ev) {
+    if (!dragState.active || ev.pointerId !== dragState.pointerId) return;
+    if (!dragState.moved && Math.abs(ev.clientX - dragState.startX) > 4) {
+      dragState.moved = true;
+      remindTrackEl.classList.add("is-dragging");
+      if (typeof remindTrackEl.setPointerCapture === "function") {
+        try {
+          remindTrackEl.setPointerCapture(ev.pointerId);
+        } catch (_err) {
+          // Ignore capture errors in synthetic events
+        }
+      }
+    }
+    if (dragState.moved) {
+      var idx = indexFromClientX(ev.clientX);
+      if (idx !== dragState.previewIdx) {
+        dragState.previewIdx = idx;
+        renderRemindTrackIndex(idx);
+      }
+    }
+  });
+
+  function finishTrackDrag(ev, commit) {
+    if (!dragState.active || ev.pointerId !== dragState.pointerId) return;
+    var wasMoved = dragState.moved;
+    var finalIdx = dragState.previewIdx;
+    dragState.active = false;
+    dragState.moved = false;
+    dragState.pointerId = null;
+    remindTrackEl.classList.remove("is-dragging");
+    if (wasMoved) {
+      dragState.suppressClickUntil = Date.now() + 120;
+      if (commit) {
+        selectReminderMode(REMIND_MODES[finalIdx]);
+      } else {
+        renderRemindMode();
+      }
+    }
+  }
+
+  remindTrackEl.addEventListener("pointerup", function (ev) {
+    finishTrackDrag(ev, true);
+  });
+  remindTrackEl.addEventListener("pointercancel", function (ev) {
+    finishTrackDrag(ev, false);
+  });
+
+  /* ====== 多群组面板与菜单事件绑定 ====== */
+
+  if (openAddGroupBtnEl) {
+    openAddGroupBtnEl.addEventListener("click", function () {
+      openAddGroupSheet(false);
+    });
+  }
+
+  addGroupCloseBtnEl.addEventListener("click", function () {
+    closeAllSheets(false);
+  });
+
+  addGroupBackBtnEl.addEventListener("click", function () {
+    if (state.addFlow.busy) return;
+    if (state.addFlow.step === "bridge-preview") {
+      state.addFlow.step = "bridge-form";
+      setBoxMessage(bridgePreviewErrorEl, "");
+      renderAddGroupSheet();
+    } else if (state.addFlow.step === "bridge-form") {
+      state.addFlow.step = "check";
+      setBoxMessage(bridgeFormErrorEl, "");
+      renderAddGroupSheet();
+    } else {
+      closeAllSheets(false);
+    }
+  });
+
+  addGroupCheckBtnEl.addEventListener("click", runAddGroupCheck);
+
+  addGroupLinkEl.addEventListener("input", function () {
+    if (state.addFlow.checkResult) {
+      state.addFlow.checkResult = null;
+      renderAddGroupCheckResult(null);
+    }
+  });
+
+  addGroupLinkEl.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      runAddGroupCheck();
+    }
+  });
+
+  addGroupWorkdirEl.addEventListener("keydown", function (ev) {
+    // 回车不触发加入提交，需显式点击按钮
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+    }
+  });
+
+  bridgeWorkdirEl.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+    }
+  });
+
+  // 预览确认步骤屏蔽回车键，防止误触发推送
+  function blockEnterKey(ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+    }
+  }
+  addStepBridgePreviewEl.addEventListener("keydown", blockEnterKey);
+  addGroupPrimaryBtnEl.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" && (state.addFlow.step === "bridge-preview" || state.addFlow.step === "check")) {
+      ev.preventDefault();
+    }
+  });
+
+  addGroupSecondaryBtnEl.addEventListener("click", function () {
+    if (state.addFlow.busy) return;
+    if (state.addFlow.step === "bridge-preview") {
+      state.addFlow.step = "bridge-form";
+      setBoxMessage(bridgePreviewErrorEl, "");
+      renderAddGroupSheet();
+    } else if (state.addFlow.step === "bridge-form") {
+      state.addFlow.step = "check";
+      setBoxMessage(bridgeFormErrorEl, "");
+      renderAddGroupSheet();
+    }
+  });
+
+  addGroupPrimaryBtnEl.addEventListener("click", function () {
+    if (state.addFlow.busy) return;
+    if (state.addFlow.step === "check") {
+      submitAddGroupJoin();
+    } else if (state.addFlow.step === "bridge-form") {
+      requestBridgePreview();
+    } else if (state.addFlow.step === "bridge-preview") {
+      confirmBridgePush();
+    }
+  });
+
+  inviteCloseBtnEl.addEventListener("click", function () {
+    closeAllSheets(false);
+  });
+
+  inviteBackBtnEl.addEventListener("click", function () {
+    if (state.inviteFlow.busy) return;
+    if (state.inviteFlow.step === "preview") {
+      state.inviteFlow.step = "form";
+      setBoxMessage(invitePreviewErrorEl, "");
+      renderInviteSheet();
+    } else {
+      closeAllSheets(false);
+    }
+  });
+
+  inviteLoginInputEl.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      requestInvitePreview();
+    }
+  });
+
+  inviteStepPreviewEl.addEventListener("keydown", blockEnterKey);
+  invitePrimaryBtnEl.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" && state.inviteFlow.step === "preview") {
+      ev.preventDefault();
+    }
+  });
+
+  inviteSecondaryBtnEl.addEventListener("click", function () {
+    if (state.inviteFlow.busy) return;
+    if (state.inviteFlow.step === "preview") {
+      state.inviteFlow.step = "form";
+      setBoxMessage(invitePreviewErrorEl, "");
+      renderInviteSheet();
+    } else {
+      closeAllSheets(false);
+    }
+  });
+
+  invitePrimaryBtnEl.addEventListener("click", function () {
+    if (state.inviteFlow.busy) return;
+    if (state.inviteFlow.step === "form") {
+      requestInvitePreview();
+    } else {
+      confirmInvitePush();
+    }
+  });
+
+  closeLeaveGroupBtnEl.addEventListener("click", closeAllCards);
+  cancelLeaveGroupBtnEl.addEventListener("click", closeAllCards);
+  leaveGroupCardEl.addEventListener("keydown", blockEnterKey);
+  confirmLeaveGroupBtnEl.addEventListener("keydown", blockEnterKey);
+  confirmLeaveGroupBtnEl.addEventListener("click", confirmLeaveGroup);
+
+  if (noticeBtnEl) {
+    noticeBtnEl.addEventListener("click", function () {
+      openNoticeSheet(false);
+    });
+  }
+  if (noticeCloseBtnEl) {
+    noticeCloseBtnEl.addEventListener("click", function () {
+      closeAllSheets(false);
+    });
+  }
+  if (noticeBackBtnEl) {
+    noticeBackBtnEl.addEventListener("click", function () {
+      var flow = state.noticeFlow;
+      if (flow.announceBusy) return;
+      if (flow.view === "history") {
+        flow.view = "recent";
+        renderNoticeSheet();
+        resetSheetBodyScroll(noticeSheetEl);
+      } else if (flow.view === "compose") {
+        flow.announceRequest += 1;
+        returnToNoticeRecent(false);
+      } else if (flow.view === "confirm") {
+        flow.announceRequest += 1;
+        if (hasPartialSuccessResults(flow)) {
+          returnToNoticeRecent(true);
+        } else {
+          flow.view = "compose";
+          flow.announceResults = null;
+          setBoxMessage(noticeConfirmErrorEl, "");
+          renderNoticeSheet();
+          resetSheetBodyScroll(noticeSheetEl);
+        }
+      } else {
+        closeAllSheets(false);
+      }
+    });
+  }
+  if (noticeHistoryBtnEl) {
+    noticeHistoryBtnEl.addEventListener("click", openNoticeHistory);
+  }
+  if (noticeLoadMoreBtnEl) {
+    noticeLoadMoreBtnEl.addEventListener("click", loadMoreNoticeHistory);
+  }
+  if (noticeAnnounceBtnEl) {
+    noticeAnnounceBtnEl.addEventListener("click", openAnnounceCompose);
+  }
+  if (noticeAdminRefreshBtnEl) {
+    noticeAdminRefreshBtnEl.addEventListener("click", function () {
+      if (state.noticeFlow.announceBusy || state.noticeFlow.adminLoading) return;
+      loadAdminGroups(true, { fromCompose: true });
+    });
+  }
+  if (noticeAnnounceTextEl) {
+    noticeAnnounceTextEl.addEventListener("input", function () {
+      setBoxMessage(noticeComposeErrorEl, "");
+      updateAnnounceComposeControls();
+    });
+  }
+  if (noticeViewConfirmEl) {
+    noticeViewConfirmEl.addEventListener("keydown", blockEnterKey);
+  }
+  if (noticePrimaryBtnEl) {
+    noticePrimaryBtnEl.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter" && state.noticeFlow.view === "confirm") {
+        ev.preventDefault();
+      }
+    });
+    noticePrimaryBtnEl.addEventListener("click", function () {
+      if (state.noticeFlow.announceBusy) return;
+      if (state.noticeFlow.view === "compose") {
+        requestAnnouncePreview();
+      } else if (state.noticeFlow.view === "confirm") {
+        confirmAnnounceSend();
+      }
+    });
+  }
+  if (noticeSecondaryBtnEl) {
+    noticeSecondaryBtnEl.addEventListener("click", function () {
+      var flow = state.noticeFlow;
+      if (flow.announceBusy) return;
+      if (flow.view === "compose") {
+        flow.announceRequest += 1;
+        returnToNoticeRecent(false);
+      } else if (flow.view === "confirm") {
+        flow.announceRequest += 1;
+        if (hasPartialSuccessResults(flow)) {
+          returnToNoticeRecent(true);
+        } else {
+          flow.view = "compose";
+          flow.announceResults = null;
+          setBoxMessage(noticeConfirmErrorEl, "");
+          renderNoticeSheet();
+          resetSheetBodyScroll(noticeSheetEl);
+        }
+      }
+    });
+  }
+
+  document.addEventListener("click", function (ev) {
+    if (
+      groupContextMenuEl &&
+      !groupContextMenuEl.classList.contains("is-hidden-el") &&
+      !groupContextMenuEl.contains(ev.target)
+    ) {
+      closeGroupMenu();
+    }
+  });
+
+  if (drawerScrollEl) {
+    drawerScrollEl.addEventListener("scroll", closeGroupMenu, { passive: true });
+  }
+
+  if (ctxMarkReadBtnEl) {
+    ctxMarkReadBtnEl.addEventListener("click", function () {
+      runPendingBatchAction("markRead");
+    });
+  }
+
+  if (ctxHandoffBtnEl) {
+    ctxHandoffBtnEl.addEventListener("click", function () {
+      runPendingBatchAction("handoff");
+    });
+  }
+
+  document.addEventListener("click", function (ev) {
+    if (!pendingDrag.suppressNextClick) return;
+    clearPendingClickSuppress();
+    ev.preventDefault();
+    ev.stopPropagation();
+  }, true);
+
+  document.addEventListener("contextmenu", function (ev) {
+    var tgt = ev.target;
+    var editable = tgt && (tgt.isContentEditable || /^(INPUT|TEXTAREA)$/.test(tgt.tagName));
+    if (!editable) ev.preventDefault();
+    if (state.contextMenuOpen && (!contextMenuEl || !contextMenuEl.contains(ev.target))) {
+      closeContextMenu();
+    }
+  });
+
+  document.addEventListener("pointerdown", function (ev) {
+    var inContextMenu = Boolean(contextMenuEl && contextMenuEl.contains(ev.target));
+    if (state.contextMenuOpen && !inContextMenu) {
+      closeContextMenu();
+    }
+    if (ev.button !== 0) return;
+
+    var letterBtn = pendingListEl ? getClosestElement(ev.target, "[data-queue-key]") : null;
+    var isPendingLetter = Boolean(letterBtn && pendingListEl.contains(letterBtn));
+
+    if (ev.ctrlKey || ev.metaKey) {
+      if (isPendingLetter && !state.batchBusy) {
+        startPendingDrag(ev, letterBtn);
+      }
+      return;
+    }
+
+    if (!inContextMenu && !isPendingLetter && !state.batchBusy) {
+      clearPendingSelection();
+    }
+  });
+
+  window.addEventListener("pointermove", handlePendingDragMove);
+  window.addEventListener("pointerup", function (ev) {
+    if (!pendingDrag.active) return;
+    if (pendingDrag.pointerId !== null && ev.pointerId !== undefined && ev.pointerId !== pendingDrag.pointerId) {
+      return;
+    }
+    finishPendingDrag(true);
+  });
+  window.addEventListener("pointercancel", function (ev) {
+    if (!pendingDrag.active) return;
+    if (pendingDrag.pointerId !== null && ev.pointerId !== undefined && ev.pointerId !== pendingDrag.pointerId) {
+      return;
+    }
+    finishPendingDrag(false);
+  });
+
+  if (drawerScrollEl) {
+    drawerScrollEl.addEventListener("scroll", closeContextMenu, { passive: true });
+  }
+  window.addEventListener("scroll", closeContextMenu, { passive: true });
+  window.addEventListener("blur", function () {
+    closeContextMenu();
+    if (pendingDrag.active) {
+      finishPendingDrag(false);
+    }
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") {
+      if (pendingDrag.active) {
+        finishPendingDrag(false);
+      }
+      if (groupContextMenuEl && !groupContextMenuEl.classList.contains("is-hidden-el")) {
+        closeGroupMenu();
+      } else if (state.contextMenuOpen) {
+        closeContextMenu();
+        clearPendingSelection();
+      } else if (state.selectedPendingKeys.size > 0) {
+        clearPendingSelection();
+      } else if (hasOpenCard()) {
+        closeAllCards();
+      } else if (hasOpenSheet()) {
+        closeAllSheets(false);
+      } else if (state.remindExpanded) {
+        setRemindExpanded(false);
+      }
+      return;
+    }
+    if (hotkeyCardEl.classList.contains("is-open") || hasOpenSheet()) {
+      return;
+    }
+    var activeTag = document.activeElement && document.activeElement.tagName
+      ? document.activeElement.tagName.toUpperCase()
+      : "";
+    if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") {
+      return;
+    }
+    if (matchesConfiguredHotkey(ev)) {
+      ev.preventDefault();
+      closeContextMenu();
+      var nextOpen = !drawerEl.classList.contains("is-open");
+      window.DotBridgeData.toggleDrawer(nextOpen).then(function (res) {
+        if (res && res.ok === false) {
+          showToast(res.error || "切换抽屉状态失败");
+          return;
+        }
+        if (!window.DotBridgeData.hasBackend()) {
+          setDrawerOpen(nextOpen);
+        }
+      });
+    }
+  });
+
+  window.addEventListener("resize", function () {
+    syncEdgePeek();
+    closeGroupMenu();
+    closeContextMenu();
+  });
+  window.addEventListener("storage", function (ev) {
+    if (!window.DotBridgeData.hasBackend() && ev && ev.key === "dotbridge_v2_theme" && ev.newValue) {
+      try {
+        applyTheme(JSON.parse(ev.newValue));
+      } catch (_err) {
+        // Ignore malformed storage values
+      }
+    }
+  });
+
+  window.DotBridgeV2 = {
+    refresh: refresh,
+    ready: window.DotBridgeData.startCard(refresh)
+  };
+
+  window.DotBridgeData.applyInitialChrome();
+  applyTheme(document.documentElement.getAttribute("data-theme") || "light");
+  syncEdgePeek();
+})();

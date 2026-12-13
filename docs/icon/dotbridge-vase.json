@@ -1,0 +1,59 @@
+{
+  "说明": "群聊安全墙的图标源稿：Dot Bridge 的像素风つぼ，里面一片朝下挂的叶子。rows16 是 16 像素原稿，32、48、256 都由它整数倍放大；rows24 是任务栏（Windows 11，100% 缩放）用的 24 像素手绘稿。palette_dark 是深色任务栏用的替换色（只换描边）。用同目录的 make_icon.py 生成 swall/web/app.ico 和 app-dark.ico。",
+  "palette": {
+    ".": "transparent",
+    "o": "#2F3B2A",
+    "d": "#6E8558",
+    "g": "#8FA876",
+    "l": "#A9BF93",
+    "h": "#E9F0E1",
+    "w": "#F4F8EF"
+  },
+  "palette_dark": {
+    "o": "#C3D1B3"
+  },
+  "rows16": [
+    "....oooooooo....",
+    "....ohhhhhho....",
+    ".....olgwdo.....",
+    "...oolgwlwdoo...",
+    "..olggwwlwwgdo..",
+    "..olggwwlwwwdo..",
+    "..olgwwwlwwwdo..",
+    "..olgwwlwwwgdo..",
+    "..olgwwlwwwgdo..",
+    "...ogwwlwwgdo...",
+    "...oggwlwggdo...",
+    "...oggwlgggdo...",
+    "....ogwgggdo....",
+    "....ogggggdo....",
+    "...olggggggdo...",
+    "...oooooooooo..."
+  ],
+  "rows24": [
+    "......oooooooooooo......",
+    "......ohhhhhhhhhho......",
+    "......ohhhhhhhhhho......",
+    ".......olgggwggdo.......",
+    ".......olgggwggdo.......",
+    "....doolgggwlwggdood....",
+    "...dollgggwwlwwwgddod...",
+    "...olggggwwwlwwwwggdo...",
+    "...olggggwwwlwwwwwgdo...",
+    "...olgggwwwwlwwwwwgdo...",
+    "...olgggwwwwlwwwwwgdo...",
+    "...olggwwwwlwwwwwggdo...",
+    "...olggwwwwlwwwwwggdo...",
+    "....oggwwwwlwwwwggdo....",
+    "....oggwwwwlwwwgggdo....",
+    "....ogggwwlwwwggggdo....",
+    ".....ogggwlwwggggdo.....",
+    ".....ogggwlwgggggdo.....",
+    "......oggwlgggggdo......",
+    "......oggwggggggdo......",
+    ".....dogggggggggdod.....",
+    ".....olggggggggggdo.....",
+    ".....olggggggggggdo.....",
+    ".....oooooooooooooo....."
+  ]
+}

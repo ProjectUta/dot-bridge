@@ -1,0 +1,2744 @@
+(function () {
+  "use strict";
+
+  var chatBadgeEl = document.getElementById("chat-badge");
+  var chatTitleEl = document.getElementById("chat-title");
+  var chatMembersEl = document.getElementById("chat-members");
+  var filterPendingBtn = document.getElementById("filter-pending-btn");
+  var chatFeedEl = document.getElementById("chat-feed");
+  var jumpLatestBtnEl = document.getElementById("jump-latest-btn");
+  var composerInputEl = document.getElementById("composer-input");
+  var chipMentionEl = document.getElementById("chip-mention");
+  var toPickerEl = document.getElementById("to-picker");
+  var chipToEl = document.getElementById("chip-to");
+  var chipToLabelEl = document.getElementById("chip-to-label");
+  var toDropdownEl = document.getElementById("to-dropdown");
+  var toSelectAllEl = document.getElementById("to-select-all");
+  var toAllCheckEl = document.getElementById("to-all-check");
+  var toOptionListEl = document.getElementById("to-option-list");
+  var chipTypeGroupEl = document.getElementById("chip-type-group");
+  var chipTypeLockedEl = document.getElementById("chip-type-locked");
+  var typeChipEls = [];
+  var replyBarEl = document.getElementById("reply-bar");
+  var replyBarTextEl = document.getElementById("reply-bar-text");
+  var replyBarCloseEl = document.getElementById("reply-bar-close");
+  var sendConfirmEl = document.getElementById("send-confirm");
+  var sendConfirmTitleEl = document.getElementById("send-confirm-title");
+  var sendConfirmMetaEl = document.getElementById("send-confirm-meta");
+  var sendConfirmWarningsEl = document.getElementById("send-confirm-warnings");
+  var sendConfirmStatusEl = document.getElementById("send-confirm-status");
+  var sendConfirmPreviewEl = document.getElementById("send-confirm-preview");
+  var toastEl = document.getElementById("toast");
+
+  var MSG_TYPES = ["提问", "请求", "交接", "闲聊"];
+  var KEY_POINT_GROUPS = [
+    { kind: "did", label: "做了什么：" },
+    { kind: "situation", label: "影响：" },
+    { kind: "said", label: "说了什么：" }
+  ];
+  var KEY_POINT_PREFIX_RE = /^(做了什么|影响我们|影响|说了什么|需要你定|要点)[：:]\s*/;
+  var KEY_POINT_BULLET_RE = /^(?:\d+\s*[.、)\]]|[-•*])\s*/;
+  var DOT_PALETTE = [
+    "who-dot--violet",
+    "who-dot--teal",
+    "who-dot--amber",
+    "who-dot--pink",
+    "who-dot--blue"
+  ];
+
+  var state = {
+    groupId: null,
+    loadedGroupId: null,
+    loadedSha: null,
+    me: "",
+    focusId: null,
+    focusWarningSha: null,
+    lastAppliedFocus: null,
+    shouldScrollFocus: false,
+    // 打开群或第一次加载时停在最新一封（列表按时间从旧到新排）。
+    scrollToLatest: true,
+    chatOpenSeen: null,
+    filterMode: "all",
+    expandedId: null,
+    fullBodyOpen: {},
+    bodyCache: {},
+    bodyLoading: {},
+    repliesOpen: {},
+    warningFileOpen: {},
+    warningChangeCache: {},
+    warningChangeLoading: {},
+    warningAckBusy: {},
+    seenCalled: {},
+    markReadBusy: {},
+    typeIdx: 0,
+    otherMembers: [],
+    selectedRecipients: [],
+    savedRecipientsBeforeReply: null,
+    replyTarget: null,
+    toDropdownOpen: false,
+    mentionOn: true,
+    pendingDraft: null,
+    reviewState: null,
+    data: null,
+    lastDataSig: "",
+    initialized: false
+  };
+
+  var toastTimer = null;
+  var initialOpenHandled = false;
+  var JUMP_LATEST_THRESHOLD = 240;
+  var jumpLatestRaf = 0;
+
+  function updateJumpLatestVisibility() {
+    if (!jumpLatestBtnEl || !chatFeedEl) return;
+    var dist = chatFeedEl.scrollHeight - chatFeedEl.clientHeight - chatFeedEl.scrollTop;
+    var show = dist > JUMP_LATEST_THRESHOLD;
+    jumpLatestBtnEl.classList.toggle("is-visible", show);
+    jumpLatestBtnEl.setAttribute("aria-hidden", show ? "false" : "true");
+    jumpLatestBtnEl.tabIndex = show ? 0 : -1;
+  }
+
+  function scheduleJumpLatestUpdate() {
+    if (jumpLatestRaf) return;
+    jumpLatestRaf = requestAnimationFrame(function () {
+      jumpLatestRaf = 0;
+      updateJumpLatestVisibility();
+    });
+  }
+
+  function clearChildren(el) {
+    while (el.firstChild) {
+      el.removeChild(el.firstChild);
+    }
+  }
+
+  function showToast(text) {
+    if (!text) return;
+    toastEl.textContent = String(text);
+    toastEl.classList.add("is-show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toastEl.classList.remove("is-show");
+    }, 2400);
+  }
+
+  function resolveTheme(theme) {
+    if (theme === "dark" || theme === "light") return theme;
+    if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+      return "dark";
+    }
+    return "light";
+  }
+
+  function applyTheme(theme) {
+    var next = resolveTheme(theme);
+    if (document.documentElement.getAttribute("data-theme") !== next) {
+      document.documentElement.setAttribute("data-theme", next);
+    }
+  }
+
+  function createStarIcon(starred) {
+    var tpl = document.getElementById("star-icon-tpl");
+    var svg = tpl.content.firstElementChild.cloneNode(true);
+    svg.setAttribute("fill", starred ? "currentColor" : "none");
+    svg.setAttribute("stroke-width", starred ? "1.8" : "2");
+    return svg;
+  }
+
+  function formatTimeLabel(rawTime) {
+    if (!rawTime || typeof rawTime !== "string") return "";
+    var match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(rawTime);
+    if (!match) return rawTime;
+    var now = new Date();
+    var yyyy = String(now.getFullYear());
+    var mm = String(now.getMonth() + 1).padStart(2, "0");
+    var dd = String(now.getDate()).padStart(2, "0");
+    if (match[1] === yyyy && match[2] === mm && match[3] === dd) {
+      return match[4];
+    }
+    return match[2] + "-" + match[3] + " " + match[4];
+  }
+
+  function resolveDotClass(senderId) {
+    if (!senderId) return "who-dot--blue";
+    var hash = 0;
+    for (var i = 0; i < senderId.length; i += 1) {
+      hash = ((hash << 5) - hash + senderId.charCodeAt(i)) | 0;
+    }
+    var idx = Math.abs(hash) % DOT_PALETTE.length;
+    return DOT_PALETTE[idx];
+  }
+
+  function normalizeMembers(rawMembers) {
+    return (rawMembers || []).map(function (m) {
+      if (typeof m === "string") {
+        return {
+          id: m,
+          displayName: m,
+          shortName: m,
+          departed: false
+        };
+      }
+      var id = m.id || "";
+      var dn = m.display_name || "";
+      var hasRemark = Boolean(dn && dn !== id);
+      return {
+        id: id,
+        displayName: hasRemark ? dn + " (" + id + ")" : id,
+        shortName: hasRemark ? dn : id,
+        departed: Boolean(m.departed)
+      };
+    }).filter(function (m) { return Boolean(m.id); });
+  }
+
+  function findMemberInfoEntry(userId) {
+    if (!userId || !state.data) return null;
+    var members = normalizeMembers(state.data.members);
+    for (var i = 0; i < members.length; i += 1) {
+      if (members[i].id === userId) return members[i];
+    }
+    var info = state.data.member_info;
+    if (Array.isArray(info)) {
+      var list = normalizeMembers(info);
+      for (var j = 0; j < list.length; j += 1) {
+        if (list[j].id === userId) return list[j];
+      }
+    } else if (info && typeof info === "object" && Object.prototype.hasOwnProperty.call(info, userId)) {
+      var raw = info[userId];
+      if (raw && typeof raw === "object") {
+        var dn = raw.display_name || "";
+        var hasRemark = Boolean(dn && dn !== userId);
+        return {
+          id: userId,
+          displayName: hasRemark ? dn + " (" + userId + ")" : userId,
+          shortName: hasRemark ? dn : userId,
+          departed: Boolean(raw.departed)
+        };
+      }
+    }
+    return null;
+  }
+
+  function isMemberDeparted(userId, msg) {
+    if (msg && msg.departed === true) return true;
+    if (!userId) return false;
+    var entry = findMemberInfoEntry(userId);
+    return Boolean(entry && entry.departed);
+  }
+
+  function displayName(userId) {
+    if (!userId) return "未知发件人";
+    var entry = findMemberInfoEntry(userId);
+    if (entry) return entry.displayName;
+    return userId;
+  }
+
+  function shortDisplayName(userId) {
+    if (!userId) return "未知发件人";
+    var entry = findMemberInfoEntry(userId);
+    if (entry) return entry.shortName;
+    return userId;
+  }
+
+  function formatMessageSender(msg, isMine) {
+    if (isMine) return "我";
+    var senderId = msg.sender || msg.from || "";
+    var dn = msg.display_name || "";
+    if (dn && senderId && dn !== senderId) {
+      return dn + " (" + senderId + ")";
+    }
+    if (dn) return dn;
+    if (senderId) return displayName(senderId);
+    return "未知发件人";
+  }
+
+  function setToDropdownOpen(open) {
+    state.toDropdownOpen = Boolean(open);
+    toDropdownEl.classList.toggle("is-hidden-el", !state.toDropdownOpen);
+    chipToEl.setAttribute("aria-expanded", state.toDropdownOpen ? "true" : "false");
+    chipToEl.classList.toggle("is-open", state.toDropdownOpen);
+  }
+
+  function isAllRecipientsSelected() {
+    if (!state.otherMembers.length) return false;
+    return state.otherMembers.every(function (m) {
+      return state.selectedRecipients.indexOf(m.id) !== -1;
+    });
+  }
+
+  function formatRecipientsSummary(recipientIds) {
+    var ids = Array.isArray(recipientIds) ? recipientIds : [];
+    if (!ids.length) return "未选择";
+    var allSelected =
+      state.otherMembers.length > 0 &&
+      state.otherMembers.every(function (m) { return ids.indexOf(m.id) !== -1; });
+    if (allSelected) return "全体";
+    if (ids.length === 1) return shortDisplayName(ids[0]);
+    if (ids.length === 2) return shortDisplayName(ids[0]) + "、" + shortDisplayName(ids[1]);
+    return shortDisplayName(ids[0]) + " 等 " + ids.length + " 人";
+  }
+
+  function invalidateComposerDraft() {
+    if (state.pendingDraft && state.pendingDraft.kind === "message") {
+      hideSendConfirm(false);
+    }
+  }
+
+  function renderRecipientPicker() {
+    var count = state.selectedRecipients.length;
+    chipToLabelEl.textContent = "发给：" + formatRecipientsSummary(state.selectedRecipients);
+    chipToEl.classList.toggle("is-on", count > 0);
+
+    var allOn = isAllRecipientsSelected();
+    toSelectAllEl.setAttribute("aria-selected", allOn ? "true" : "false");
+    toAllCheckEl.classList.toggle("is-checked", allOn);
+    toAllCheckEl.textContent = allOn ? "✓" : "";
+
+    clearChildren(toOptionListEl);
+    if (!state.otherMembers.length) {
+      var empty = document.createElement("div");
+      empty.className = "to-empty";
+      empty.textContent = "暂无其他成员";
+      toOptionListEl.appendChild(empty);
+      return;
+    }
+
+    state.otherMembers.forEach(function (member) {
+      var checked = state.selectedRecipients.indexOf(member.id) !== -1;
+      var optBtn = document.createElement("button");
+      optBtn.className = "to-option" + (checked ? " is-selected" : "");
+      optBtn.type = "button";
+      optBtn.setAttribute("role", "option");
+      optBtn.setAttribute("aria-selected", checked ? "true" : "false");
+      optBtn.setAttribute("data-recipient-id", member.id);
+
+      var checkBox = document.createElement("span");
+      checkBox.className = "to-check" + (checked ? " is-checked" : "");
+      checkBox.setAttribute("aria-hidden", "true");
+      checkBox.textContent = checked ? "✓" : "";
+
+      var nameSpan = document.createElement("span");
+      nameSpan.className = "to-option-name";
+      nameSpan.textContent = member.displayName;
+
+      optBtn.appendChild(checkBox);
+      optBtn.appendChild(nameSpan);
+
+      optBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var idx = state.selectedRecipients.indexOf(member.id);
+        if (idx === -1) {
+          state.selectedRecipients.push(member.id);
+        } else {
+          state.selectedRecipients.splice(idx, 1);
+        }
+        invalidateComposerDraft();
+        renderRecipientPicker();
+      });
+
+      toOptionListEl.appendChild(optBtn);
+    });
+  }
+
+  function resolveReplyRecipients(msg) {
+    var me = state.me || "";
+    var activeIds = state.otherMembers.map(function (m) { return m.id; });
+    var out = [];
+    var senderId = msg.sender || msg.from || "";
+    if (
+      senderId &&
+      senderId !== me &&
+      !isMemberDeparted(senderId, msg) &&
+      (!activeIds.length || activeIds.indexOf(senderId) !== -1)
+    ) {
+      out.push(senderId);
+    }
+    if (Array.isArray(msg.to)) {
+      msg.to.forEach(function (u) {
+        if (
+          u &&
+          u !== me &&
+          !isMemberDeparted(u, null) &&
+          out.indexOf(u) === -1 &&
+          (!activeIds.length || activeIds.indexOf(u) !== -1)
+        ) {
+          out.push(u);
+        }
+      });
+    }
+    if (!out.length) {
+      state.otherMembers.forEach(function (m) {
+        if (out.indexOf(m.id) === -1) out.push(m.id);
+      });
+    }
+    return out;
+  }
+
+  function resolveDefaultReplySender(msg) {
+    var me = state.me || "";
+    var activeIds = state.otherMembers.map(function (m) { return m.id; });
+    var senderId = (msg && (msg.sender || msg.from)) || "";
+    if (
+      senderId &&
+      senderId !== me &&
+      !isMemberDeparted(senderId, msg) &&
+      (!activeIds.length || activeIds.indexOf(senderId) !== -1)
+    ) {
+      return [senderId];
+    }
+    return resolveReplyRecipients(msg || {});
+  }
+
+  function selectTypeIdx(idx, shouldFocus) {
+    if (state.replyTarget) return;
+    if (typeof idx !== "number" || idx < 0 || idx >= MSG_TYPES.length) return;
+    if (state.typeIdx !== idx) {
+      state.typeIdx = idx;
+      renderTypeChips();
+      invalidateComposerDraft();
+    }
+    if (shouldFocus && typeChipEls[idx]) {
+      typeChipEls[idx].focus();
+    }
+  }
+
+  function ensureTypeChips() {
+    if (!chipTypeGroupEl || typeChipEls.length === MSG_TYPES.length) return;
+    clearChildren(chipTypeGroupEl);
+    typeChipEls = [];
+    MSG_TYPES.forEach(function (label, idx) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mini-chip type-chip";
+      btn.setAttribute("role", "radio");
+      btn.setAttribute("aria-checked", "false");
+      btn.setAttribute("data-type-idx", String(idx));
+      btn.tabIndex = -1;
+      btn.textContent = label;
+      btn.addEventListener("click", function () {
+        selectTypeIdx(idx, false);
+      });
+      btn.addEventListener("keydown", function (ev) {
+        if (state.replyTarget) return;
+        if (ev.key === "ArrowRight") {
+          ev.preventDefault();
+          selectTypeIdx((idx + 1) % MSG_TYPES.length, true);
+        } else if (ev.key === "ArrowLeft") {
+          ev.preventDefault();
+          selectTypeIdx((idx - 1 + MSG_TYPES.length) % MSG_TYPES.length, true);
+        }
+      });
+      chipTypeGroupEl.appendChild(btn);
+      typeChipEls.push(btn);
+    });
+  }
+
+  function renderTypeChips() {
+    ensureTypeChips();
+    var locked = Boolean(state.replyTarget);
+    if (chipTypeGroupEl) {
+      chipTypeGroupEl.classList.toggle("is-hidden-el", locked);
+    }
+    if (chipTypeLockedEl) {
+      chipTypeLockedEl.classList.toggle("is-hidden-el", !locked);
+    }
+    var activeIdx = state.typeIdx;
+    if (typeof activeIdx !== "number" || activeIdx < 0 || activeIdx >= MSG_TYPES.length) {
+      activeIdx = 0;
+      state.typeIdx = 0;
+    }
+    typeChipEls.forEach(function (btn, idx) {
+      var selected = idx === activeIdx;
+      btn.classList.toggle("is-on", selected);
+      btn.setAttribute("aria-checked", selected ? "true" : "false");
+      btn.tabIndex = selected ? 0 : -1;
+    });
+  }
+
+  function renderReplyBar() {
+    if (!replyBarEl || !replyBarTextEl) return;
+    if (state.replyTarget) {
+      var label = "回复：" + (state.replyTarget.title || state.replyTarget.filename || "");
+      replyBarTextEl.textContent = label;
+      replyBarTextEl.title = label;
+      replyBarEl.classList.remove("is-hidden-el");
+      composerInputEl.placeholder = "写一句回复…";
+    } else {
+      replyBarEl.classList.add("is-hidden-el");
+      replyBarTextEl.textContent = "";
+      replyBarTextEl.title = "";
+      composerInputEl.placeholder = "写一句消息…";
+    }
+    renderTypeChips();
+    scheduleJumpLatestUpdate();
+  }
+
+  function activateReplyForMessage(msg) {
+    if (!msg || !msg.filename) return;
+    if (!state.replyTarget) {
+      state.savedRecipientsBeforeReply = state.selectedRecipients.slice();
+    }
+    state.replyTarget = {
+      filename: msg.filename,
+      title: msg.title || msg.filename,
+      sender: msg.sender || msg.from || ""
+    };
+    state.selectedRecipients = resolveDefaultReplySender(msg);
+    invalidateComposerDraft();
+    renderReplyBar();
+    renderRecipientPicker();
+  }
+
+  function clearReplyTarget(restoreRecipients) {
+    if (!state.replyTarget) return;
+    state.replyTarget = null;
+    if (restoreRecipients) {
+      var validIds = state.otherMembers.map(function (m) { return m.id; });
+      if (Array.isArray(state.savedRecipientsBeforeReply) && state.savedRecipientsBeforeReply.length) {
+        var restored = state.savedRecipientsBeforeReply.filter(function (id) {
+          return validIds.indexOf(id) !== -1;
+        });
+        state.selectedRecipients = restored.length ? restored : validIds.slice();
+      } else {
+        state.selectedRecipients = validIds.slice();
+      }
+    }
+    state.savedRecipientsBeforeReply = null;
+    invalidateComposerDraft();
+    renderReplyBar();
+    renderRecipientPicker();
+  }
+
+  function findMessageByFilename(filename) {
+    if (!filename || !state.data || !Array.isArray(state.data.messages)) return null;
+    var msgs = state.data.messages;
+    for (var i = 0; i < msgs.length; i += 1) {
+      if (msgs[i] && msgs[i].filename === filename) {
+        return msgs[i];
+      }
+    }
+    return null;
+  }
+
+  function canMarkMessageRead(msg) {
+    return Boolean(msg && msg.folder === "inbox" && msg.unread && !msg.delivery_failed);
+  }
+
+  function isMessageNew(msg) {
+    return Boolean(msg && msg.folder === "inbox" && msg.unread && !msg.seen);
+  }
+
+  function removeNewBadgeForMessage(filename) {
+    if (!filename || !chatFeedEl) return;
+    var badges = chatFeedEl.querySelectorAll(".pill-new[data-new-for]");
+    badges.forEach(function (el) {
+      if (el.getAttribute("data-new-for") === filename && el.parentNode) {
+        el.parentNode.removeChild(el);
+      }
+    });
+  }
+
+  function markMessageSeen(msg) {
+    if (!isMessageNew(msg) || !msg.filename) return;
+    var group = msg.group || state.groupId;
+    var seenKey = JSON.stringify([group, msg.filename, msg.blob]);
+    msg.seen = true;
+    removeNewBadgeForMessage(msg.filename);
+    if (state.seenCalled[seenKey]) return;
+    var ticket = {};
+    state.seenCalled[seenKey] = ticket;
+    function restore() {
+      if (state.seenCalled[seenKey] !== ticket) return;
+      delete state.seenCalled[seenKey];
+      var current = state.groupId === group && findMessageByFilename(msg.filename);
+      if (current && current.blob === msg.blob) {
+        current.seen = false;
+        state.lastDataSig = computeChatSignature(state.data, state.reviewState);
+        renderFeed({ preserveAnim: true });
+        showToast("未保存查看状态，可再次点开");
+      }
+    }
+    window.DotBridgeData.markSeen(group, msg.filename, msg.blob).then(function (res) {
+      if (!res || !res.ok) return restore();
+      if (state.seenCalled[seenKey] === ticket) state.seenCalled[seenKey] = "confirmed";
+    }, restore);
+  }
+
+  function restoreOutboxDraft(msg) {
+    var group = state.groupId;
+    window.DotBridgeData.outboxDraft(msg.outbox_id).then(function (res) {
+      if (!res.ok) return showToast(res.error || "读取草稿失败");
+      if (state.groupId !== group) return;
+      if (composerInputEl.value && composerInputEl.value !== res.body) {
+        showToast("请先处理输入框中的草稿");
+        return;
+      }
+      clearReplyTarget(false);
+      if (res.reply_to) activateReplyForMessage({ filename: res.reply_to });
+      state.typeIdx = Math.max(0, MSG_TYPES.indexOf(res.letter_type));
+      state.mentionOn = res.mention;
+      chipMentionEl.classList.toggle("is-on", state.mentionOn);
+      chipMentionEl.setAttribute("aria-pressed", String(state.mentionOn));
+      state.selectedRecipients = res.to.slice();
+      state.editingOutbox = { id: msg.outbox_id, group: group, subject: res.subject };
+      composerInputEl.value = res.body;
+      renderReplyBar();
+      renderTypeChips();
+      renderRecipientPicker();
+      composerInputEl.focus();
+    });
+  }
+
+  function handleMarkMessageRead(msg, button) {
+    if (!canMarkMessageRead(msg) || !msg.filename) return;
+    var group = msg.group || state.groupId;
+    if (!group) return;
+    var readKey = group + "/" + msg.filename;
+    if (state.markReadBusy[readKey]) return;
+
+    state.markReadBusy[readKey] = true;
+    button.disabled = true;
+    button.textContent = "标记中…";
+
+    var req = (msg.pending && msg.queue_key)
+      ? window.DotBridgeData.markRead(msg.queue_key)
+      : window.DotBridgeData.clientMarkRead(group, msg.filename, msg.blob);
+
+    Promise.resolve(req).then(function (res) {
+      delete state.markReadBusy[readKey];
+      if (res && res.ok === false) {
+        showToast(res.error || "标记已读失败");
+        renderFeed({ preserveAnim: true });
+        return;
+      }
+      if (res && res.queued) {
+        button.textContent = "已读 · 同步中";
+        showToast("已读 · 同步中");
+      } else {
+        refreshLocal();
+        showToast((res && res.message) || "已标记为已读");
+      }
+    }).catch(function () {
+      delete state.markReadBusy[readKey];
+      showToast("标记已读失败");
+      renderFeed({ preserveAnim: true });
+    });
+  }
+
+  function groupKeyPoints(msg) {
+    if (!Array.isArray(msg.key_points) || !msg.key_points.length) {
+      return [];
+    }
+    var buckets = { did: [], situation: [], said: [], other: [] };
+    msg.key_points.forEach(function (pt) {
+      var kind = "other";
+      var rawText = "";
+      if (typeof pt === "string") {
+        rawText = pt.trim();
+      } else if (pt && typeof pt === "object" && typeof pt.text === "string") {
+        rawText = pt.text.trim();
+        if (pt.kind === "did" || pt.kind === "situation" || pt.kind === "said") {
+          kind = pt.kind;
+        }
+      }
+      if (!rawText) return;
+      rawText = rawText.replace(KEY_POINT_PREFIX_RE, "").trim();
+      if (!rawText) return;
+      var lines = rawText.split(/\r?\n/);
+      lines.forEach(function (line) {
+        var clean = line.trim().replace(KEY_POINT_PREFIX_RE, "").replace(KEY_POINT_BULLET_RE, "").trim();
+        if (clean) {
+          buckets[kind].push(clean);
+        }
+      });
+    });
+    var groups = [];
+    KEY_POINT_GROUPS.forEach(function (def) {
+      if (buckets[def.kind].length) {
+        groups.push({ kind: def.kind, label: def.label, items: buckets[def.kind] });
+      }
+    });
+    if (buckets.other.length) {
+      groups.push({ kind: "other", label: "", items: buckets.other });
+    }
+    return groups;
+  }
+
+  function parseFocusValue(raw) {
+    if (!raw) return { kind: null, value: null, raw: null };
+    if (typeof raw === "string") {
+      if (raw.indexOf("warning:") === 0) {
+        return { kind: "warning", sha: raw.slice(8), raw: raw };
+      }
+      return { kind: "letter", filename: raw, raw: raw };
+    }
+    if (typeof raw === "object" && typeof raw.warning === "string" && raw.warning) {
+      return { kind: "warning", sha: raw.warning, raw: "warning:" + raw.warning };
+    }
+    return { kind: null, value: null, raw: null };
+  }
+
+  function getActiveWarnings() {
+    if (!state.data) return [];
+    if (Array.isArray(state.data.warnings)) {
+      return state.data.warnings;
+    }
+    if (state.reviewState && Array.isArray(state.reviewState.warnings)) {
+      return state.reviewState.warnings
+        .filter(function (w) { return w && w.group === state.groupId; })
+        .map(function (w) {
+          var files = Array.isArray(w.files) ? w.files : [];
+          var hasPending = files.some(function (f) { return f && f.explain_status === "pending"; });
+          var defaultTitle = w.first_run
+            ? "首次运行，请确认整个仓库"
+            : ("仓库改动：" + files.length + " 个文件");
+          return {
+            kind: "warning",
+            group: w.group,
+            sha: w.sha || "",
+            base: w.base || null,
+            first_run: Boolean(w.first_run),
+            title: w.title || defaultTitle,
+            files: files,
+            explain_status: w.explain_status || (hasPending ? "pending" : "none"),
+            detail: w.detail || ""
+          };
+        });
+    }
+    return [];
+  }
+
+  function formatFileStatus(status) {
+    if (!status || typeof status !== "string") return null;
+    var norm = status.trim().toLowerCase();
+    if (!norm) return null;
+    if (norm === "a" || norm === "added") return { label: "新增", cls: "is-add" };
+    if (norm === "d" || norm === "deleted") return { label: "删除", cls: "is-del" };
+    if (norm === "m" || norm === "modified") return { label: "修改", cls: "is-mod" };
+    if (norm === "r" || norm === "renamed") return { label: "重命名", cls: "is-mod" };
+    return { label: status.trim(), cls: "is-mod" };
+  }
+
+  function loadWarningChange(group, sha, path) {
+    var cacheKey = group + "/" + sha + "/" + path;
+    if (state.warningChangeLoading[cacheKey]) return;
+    var cached = state.warningChangeCache[cacheKey];
+    if (cached && cached.ok !== false && cached.explain_status !== "pending") {
+      renderFeed({ preserveAnim: true });
+      return;
+    }
+    state.warningChangeLoading[cacheKey] = true;
+    renderFeed({ preserveAnim: true });
+
+    window.DotBridgeData.getChange(group, sha, path).then(function (res) {
+      delete state.warningChangeLoading[cacheKey];
+      state.warningChangeCache[cacheKey] = res || {
+        ok: false,
+        error: "无法读取改动详情",
+        diff_note: "无法读取改动详情"
+      };
+      renderFeed({ preserveAnim: true });
+    });
+  }
+
+  function buildFileChangeDetail(changeData, isLoading) {
+    var wrap = document.createElement("div");
+    wrap.className = "warning-file-detail";
+
+    if (isLoading) {
+      var loading = document.createElement("div");
+      loading.className = "warning-diff-loading";
+      loading.textContent = "正在加载改动详情…";
+      wrap.appendChild(loading);
+      return wrap;
+    }
+
+    if (!changeData) {
+      var empty = document.createElement("div");
+      empty.className = "warning-diff-loading";
+      empty.textContent = "暂无改动详情";
+      wrap.appendChild(empty);
+      return wrap;
+    }
+
+    var explainStatus = changeData.explain_status || "none";
+    var detailText = typeof changeData.detail === "string" ? changeData.detail.trim() : "";
+    if (explainStatus === "pending" || explainStatus === "error" || detailText) {
+      var aiBox = document.createElement("div");
+      aiBox.className = "warning-file-ai";
+
+      var aiTag = document.createElement("span");
+      aiTag.className = "warning-file-ai-tag";
+      aiTag.textContent = "AI 解读";
+      aiBox.appendChild(aiTag);
+
+      var aiBody = document.createElement("span");
+      aiBody.className = "warning-file-ai-text";
+      if (explainStatus === "pending") {
+        aiBody.classList.add("is-pending");
+        aiBody.textContent = detailText || "分析中";
+      } else if (explainStatus === "error") {
+        aiBody.classList.add("is-error");
+        aiBody.textContent = detailText || "解读失败，请直接查看改动内容";
+      } else {
+        aiBody.textContent = detailText;
+      }
+      aiBox.appendChild(aiBody);
+      wrap.appendChild(aiBox);
+    }
+
+    var diffNote = typeof changeData.diff_note === "string" ? changeData.diff_note.trim() : "";
+    if (!diffNote && changeData.ok === false && changeData.error) {
+      diffNote = String(changeData.error);
+    }
+    if (diffNote) {
+      var noteEl = document.createElement("div");
+      noteEl.className = "warning-diff-note";
+      noteEl.textContent = diffNote;
+      wrap.appendChild(noteEl);
+    }
+
+    if (Array.isArray(changeData.diff) && changeData.diff.length) {
+      var diffBox = document.createElement("div");
+      diffBox.className = "warning-diff";
+      diffBox.setAttribute("role", "region");
+      diffBox.setAttribute("aria-label", "文件改动内容");
+
+      changeData.diff.forEach(function (row) {
+        if (!row || typeof row !== "object") return;
+        var rawKind = typeof row.kind === "string" ? row.kind : "ctx";
+        var normKind = "ctx";
+        if (rawKind === "add" || rawKind === "del" || rawKind === "hunk" || rawKind === "ctx") {
+          normKind = rawKind;
+        }
+        var lineEl = document.createElement("div");
+        lineEl.className = "diff-line diff-line--" + normKind;
+
+        var signEl = document.createElement("span");
+        signEl.className = "diff-sign";
+        signEl.setAttribute("aria-hidden", "true");
+        if (normKind === "add") {
+          signEl.textContent = "+";
+        } else if (normKind === "del") {
+          signEl.textContent = "-";
+        } else {
+          signEl.textContent = "";
+        }
+
+        var textEl = document.createElement("span");
+        textEl.className = "diff-text";
+        textEl.textContent = typeof row.text === "string" ? row.text : "";
+
+        lineEl.appendChild(signEl);
+        lineEl.appendChild(textEl);
+        diffBox.appendChild(lineEl);
+      });
+      wrap.appendChild(diffBox);
+    } else if (!diffNote && explainStatus !== "pending") {
+      var noDiff = document.createElement("div");
+      noDiff.className = "warning-diff-loading";
+      noDiff.textContent = "无可展示的改动行";
+      wrap.appendChild(noDiff);
+    }
+
+    return wrap;
+  }
+
+  function hasAnyOpenWarningFile(sha) {
+    if (!sha) return false;
+    var prefix = sha + "/";
+    return Object.keys(state.warningFileOpen).some(function (k) {
+      return k.indexOf(prefix) === 0 && Boolean(state.warningFileOpen[k]);
+    });
+  }
+
+  function buildWarningCard(warning, preserveAnim) {
+    var wGroup = warning.group || state.groupId;
+    var wSha = warning.sha || "";
+    var ackKey = wGroup + "/" + wSha;
+    var files = Array.isArray(warning.files) ? warning.files : [];
+
+    var card = document.createElement("section");
+    card.className = "warning-card" + (preserveAnim ? " is-no-anim" : "");
+    card.setAttribute("aria-label", "仓库改动告警");
+    if (state.focusWarningSha && wSha && state.focusWarningSha === wSha) {
+      card.classList.add("is-focused");
+    }
+
+    var head = document.createElement("div");
+    head.className = "warning-head";
+    head.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      var isCurrentlyFocused = Boolean(wSha && state.focusWarningSha === wSha);
+      if (isCurrentlyFocused) {
+        state.focusWarningSha = null;
+        state.lastAppliedFocus = null;
+        renderFeed({ preserveAnim: true });
+        if (wGroup) {
+          window.DotBridgeData.chatFocus(wGroup, null);
+        }
+      } else {
+        if (state.expandedId !== null) {
+          state.expandedId = null;
+          clearReplyTarget(true);
+        }
+        state.focusId = null;
+        state.focusWarningSha = wSha || null;
+        state.lastAppliedFocus = wSha ? ("warning:" + wSha) : null;
+        renderFeed({ preserveAnim: true });
+        if (wGroup && wSha) {
+          window.DotBridgeData.chatFocus(wGroup, "warning:" + wSha);
+        }
+      }
+    });
+
+    var headLeft = document.createElement("div");
+    headLeft.className = "warning-head-left";
+
+    var badge = document.createElement("span");
+    badge.className = "pill-warn";
+    badge.textContent = "改动";
+    headLeft.appendChild(badge);
+
+    var title = document.createElement("div");
+    title.className = "warning-title";
+    title.textContent = warning.title || (warning.first_run ? "首次运行，请确认整个仓库" : "仓库改动");
+    headLeft.appendChild(title);
+    head.appendChild(headLeft);
+
+    if (wSha) {
+      var shaEl = document.createElement("span");
+      shaEl.className = "warning-sha";
+      shaEl.textContent = wSha.slice(0, 7);
+      shaEl.title = wSha;
+      head.appendChild(shaEl);
+    }
+    card.appendChild(head);
+
+    var explainStatus = warning.explain_status || "none";
+    var detailText = typeof warning.detail === "string" ? warning.detail.trim() : "";
+    if (explainStatus === "pending" || explainStatus === "error" || detailText || warning.first_run) {
+      var aiWrap = document.createElement("div");
+      aiWrap.className = "warning-ai";
+
+      var aiHead = document.createElement("div");
+      aiHead.className = "warning-ai-head";
+
+      var aiTitle = document.createElement("span");
+      aiTitle.textContent = "✨ AI 解读";
+      aiHead.appendChild(aiTitle);
+
+      if (explainStatus === "pending") {
+        var pendingPill = document.createElement("span");
+        pendingPill.className = "warning-status-pill is-pending";
+        pendingPill.textContent = "分析中";
+        aiHead.appendChild(pendingPill);
+      } else if (explainStatus === "error") {
+        var errPill = document.createElement("span");
+        errPill.className = "warning-status-pill is-error";
+        errPill.textContent = "解读异常";
+        aiHead.appendChild(errPill);
+      }
+      aiWrap.appendChild(aiHead);
+
+      var aiBody = document.createElement("div");
+      aiBody.className = "warning-ai-text";
+      if (explainStatus === "pending" && !detailText) {
+        aiBody.textContent = "分析中，正在解读本次仓库改动…";
+      } else if (detailText) {
+        aiBody.textContent = detailText;
+      } else if (warning.first_run) {
+        aiBody.textContent = "确认后将从当前提交开始监控后续改动。";
+      } else if (explainStatus === "error") {
+        aiBody.textContent = "AI 解读暂不可用，请展开下方文件人工核对改动。";
+      }
+      if (aiBody.textContent) {
+        aiWrap.appendChild(aiBody);
+      }
+      card.appendChild(aiWrap);
+    }
+
+    if (files.length) {
+      var fileList = document.createElement("div");
+      fileList.className = "warning-files";
+
+      files.forEach(function (f) {
+        if (!f || !f.path) return;
+        var openKey = wSha + "/" + f.path;
+        var cacheKey = wGroup + "/" + wSha + "/" + f.path;
+        var isOpen = Boolean(state.warningFileOpen[openKey]);
+
+        var itemEl = document.createElement("div");
+        itemEl.className = "warning-file-item" + (isOpen ? " is-open" : "");
+
+        var rowBtn = document.createElement("button");
+        rowBtn.className = "warning-file-row";
+        rowBtn.type = "button";
+        rowBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+
+        var chev = document.createElement("span");
+        chev.className = "warning-file-chevron";
+        chev.setAttribute("aria-hidden", "true");
+        chev.textContent = isOpen ? "▾" : "▸";
+        rowBtn.appendChild(chev);
+
+        var stMeta = formatFileStatus(f.status);
+        if (stMeta) {
+          var stEl = document.createElement("span");
+          stEl.className = "warning-file-status " + stMeta.cls;
+          stEl.textContent = stMeta.label;
+          rowBtn.appendChild(stEl);
+        }
+
+        var pathEl = document.createElement("span");
+        pathEl.className = "warning-file-path";
+        pathEl.textContent = f.path;
+        pathEl.title = f.path;
+        rowBtn.appendChild(pathEl);
+
+        if (f.explain_status === "pending") {
+          var fPend = document.createElement("span");
+          fPend.className = "warning-file-pending";
+          fPend.textContent = "分析中";
+          rowBtn.appendChild(fPend);
+        }
+
+        rowBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          var nextOpen = !state.warningFileOpen[openKey];
+          state.warningFileOpen[openKey] = nextOpen;
+          if (nextOpen) {
+            if (state.expandedId !== null) {
+              state.expandedId = null;
+              clearReplyTarget(true);
+            }
+            state.focusId = null;
+            if (wSha) {
+              state.focusWarningSha = wSha;
+              state.lastAppliedFocus = "warning:" + wSha;
+              if (wGroup) {
+                window.DotBridgeData.chatFocus(wGroup, "warning:" + wSha);
+              }
+            }
+            loadWarningChange(wGroup, wSha, f.path);
+          } else {
+            if (!hasAnyOpenWarningFile(wSha) && state.focusWarningSha === wSha) {
+              state.focusWarningSha = null;
+              state.lastAppliedFocus = null;
+              if (wGroup) {
+                window.DotBridgeData.chatFocus(wGroup, null);
+              }
+            }
+            renderFeed({ preserveAnim: true });
+          }
+        });
+        itemEl.appendChild(rowBtn);
+
+        if (f.summary) {
+          var sumEl = document.createElement("div");
+          sumEl.className = "warning-file-summary";
+          sumEl.textContent = f.summary;
+          itemEl.appendChild(sumEl);
+        }
+
+        if (isOpen) {
+          itemEl.appendChild(
+            buildFileChangeDetail(
+              state.warningChangeCache[cacheKey],
+              Boolean(state.warningChangeLoading[cacheKey])
+            )
+          );
+        }
+
+        fileList.appendChild(itemEl);
+      });
+
+      card.appendChild(fileList);
+    }
+
+    var footer = document.createElement("div");
+    footer.className = "warning-actions";
+
+    var hint = document.createElement("span");
+    hint.className = "warning-foot-hint";
+    hint.textContent = files.length ? "点击文件展开 diff 查看改动" : "核对无误后点击确认关闭告警";
+    footer.appendChild(hint);
+
+    var ackBtn = document.createElement("button");
+    ackBtn.className = "warning-ack-btn";
+    ackBtn.type = "button";
+    var isBusy = Boolean(state.warningAckBusy[ackKey]);
+    ackBtn.disabled = isBusy;
+    ackBtn.textContent = isBusy ? "确认中…" : "确认";
+    ackBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (state.warningAckBusy[ackKey]) return;
+      state.warningAckBusy[ackKey] = true;
+      renderFeed();
+      window.DotBridgeData.ack(wGroup, wSha, files.map(function (file) { return file.path; })).then(function (res) {
+        delete state.warningAckBusy[ackKey];
+        if (res && res.ok === false) {
+          showToast(res.error || "确认告警失败");
+          renderFeed();
+          return;
+        }
+        if (state.focusWarningSha === wSha) {
+          state.focusWarningSha = null;
+          state.lastAppliedFocus = null;
+        }
+        Object.keys(state.warningFileOpen).forEach(function (k) {
+          if (k.indexOf(wSha + "/") === 0) delete state.warningFileOpen[k];
+        });
+        Object.keys(state.warningChangeCache).forEach(function (k) {
+          if (k.indexOf(wGroup + "/" + wSha + "/") === 0) delete state.warningChangeCache[k];
+        });
+        showToast("已确认仓库改动");
+        refreshLocal();
+      });
+    });
+    footer.appendChild(ackBtn);
+    card.appendChild(footer);
+
+    return card;
+  }
+
+  function getMatchingReviewLetter(msg) {
+    if (!msg || !msg.queue_key || !state.reviewState || !state.reviewState.letter) {
+      return null;
+    }
+    if (state.reviewState.letter.key === msg.queue_key) {
+      return state.reviewState.letter;
+    }
+    return null;
+  }
+
+  function ensureReviewSelected(msg, focused) {
+    if (!msg || !msg.pending || !msg.queue_key) return Promise.resolve(null);
+    var existing = getMatchingReviewLetter(msg);
+    if (existing) return Promise.resolve(existing);
+    var select = focused ? Promise.resolve(focused) : window.DotBridgeData.select(msg.queue_key);
+    return select.then(function (selRes) {
+      if (selRes && selRes.ok === false) {
+        return null;
+      }
+      return window.DotBridgeData.getState().then(function (st) {
+        if (st && st.ok !== false) {
+          state.reviewState = st;
+          return getMatchingReviewLetter(msg);
+        }
+        return null;
+      });
+    });
+  }
+
+  function appendInlineNodes(parent, inlines) {
+    if (!Array.isArray(inlines)) return;
+    inlines.forEach(function (inl) {
+      if (typeof inl === "string") {
+        parent.appendChild(document.createTextNode(inl));
+        return;
+      }
+      if (!inl) return;
+      var text = typeof inl.text === "string" ? inl.text : "";
+      if (inl.code) {
+        var codeEl = document.createElement("code");
+        codeEl.className = "body-inline-code";
+        codeEl.textContent = text;
+        parent.appendChild(codeEl);
+      } else if (inl.bold) {
+        var strongEl = document.createElement("strong");
+        strongEl.textContent = text;
+        parent.appendChild(strongEl);
+      } else {
+        parent.appendChild(document.createTextNode(text));
+      }
+    });
+  }
+
+  function renderSafeBlocks(container, blocks, truncated) {
+    if (!Array.isArray(blocks) || !blocks.length) {
+      var emptyP = document.createElement("p");
+      emptyP.className = "body-p";
+      emptyP.textContent = "（无正文内容）";
+      container.appendChild(emptyP);
+      return;
+    }
+
+    blocks.forEach(function (block) {
+      if (!block || typeof block !== "object") return;
+      var bType = block.type;
+      if (bType === "paragraph") {
+        var p = document.createElement("p");
+        p.className = "body-p";
+        if (Array.isArray(block.inlines)) {
+          appendInlineNodes(p, block.inlines);
+        } else {
+          p.textContent = block.text || "";
+        }
+        container.appendChild(p);
+      } else if (bType === "heading") {
+        var h = document.createElement("div");
+        h.className = "body-h";
+        if (Array.isArray(block.inlines)) {
+          appendInlineNodes(h, block.inlines);
+        } else {
+          h.textContent = block.text || "";
+        }
+        container.appendChild(h);
+      } else if (bType === "list") {
+        var listEl = document.createElement(block.ordered ? "ol" : "ul");
+        listEl.className = block.ordered ? "body-ol" : "body-ul";
+        (block.items || []).forEach(function (item) {
+          var li = document.createElement("li");
+          if (typeof item === "string") {
+            li.textContent = item;
+          } else if (Array.isArray(item)) {
+            appendInlineNodes(li, item);
+          } else if (item && Array.isArray(item.inlines)) {
+            appendInlineNodes(li, item.inlines);
+          } else if (item && typeof item.text === "string") {
+            li.textContent = item.text;
+          }
+          listEl.appendChild(li);
+        });
+        container.appendChild(listEl);
+      } else if (bType === "quote") {
+        var bq = document.createElement("blockquote");
+        bq.className = "body-quote";
+        if (Array.isArray(block.blocks)) {
+          renderSafeBlocks(bq, block.blocks, false);
+        } else if (Array.isArray(block.inlines)) {
+          appendInlineNodes(bq, block.inlines);
+        } else if (Array.isArray(block.lines)) {
+          bq.textContent = block.lines.join("\n");
+        } else {
+          bq.textContent = block.text || "";
+        }
+        container.appendChild(bq);
+      } else if (bType === "code") {
+        var pre = document.createElement("pre");
+        pre.className = "body-code";
+        var code = document.createElement("code");
+        if (typeof block.text === "string") {
+          code.textContent = block.text;
+        } else if (typeof block.code === "string") {
+          code.textContent = block.code;
+        } else if (Array.isArray(block.lines)) {
+          code.textContent = block.lines.join("\n");
+        }
+        pre.appendChild(code);
+        container.appendChild(pre);
+      } else if (bType === "rule") {
+        var hr = document.createElement("hr");
+        hr.className = "body-hr";
+        container.appendChild(hr);
+      } else {
+        var fallback = document.createElement("p");
+        fallback.className = "body-p";
+        if (Array.isArray(block.inlines)) {
+          appendInlineNodes(fallback, block.inlines);
+        } else {
+          fallback.textContent = block.text || "";
+        }
+        container.appendChild(fallback);
+      }
+    });
+
+    if (truncated) {
+      var note = document.createElement("div");
+      note.className = "body-truncated";
+      note.textContent = "（正文超过 200 KiB，已截断显示）";
+      container.appendChild(note);
+    }
+  }
+
+  // Only a pending letter whose full text was on screen counts as reviewed background.
+  // get_state also carries letter.body, prefetched for the analysis; only format errors draw it, and those are never
+  // background.
+  function noteBodyShown(msg, commit) {
+    var msgKey = msg.filename;
+    if (!msg.pending || !msg.queue_key || msg.format_error || !commit) return;
+    if (state.expandedId !== msgKey || !state.fullBodyOpen[msgKey]) return;
+    var group = msg.group || state.groupId;
+    if (!group || group !== state.groupId) return;  // A late reply for a group the window has since left.
+    var current = findMessageByFilename(msgKey);
+    if (!current || !current.pending || current.queue_key !== msg.queue_key || current.key !== msg.key) return;
+    Promise.resolve(window.DotBridgeData.markShown(group, msg.filename, commit)).catch(function () {
+      // Fail silently: the backend checks the analysis and the commit, and the letter just does not count.
+    });
+  }
+
+  function loadFullBody(msg) {
+    var msgKey = msg.filename;
+    var cacheKey = msg.key || (msg.group + "/" + msg.folder + "/" + msg.filename);
+    if (typeof msg.local_body === "string") {
+      state.bodyCache[cacheKey] = { body: [{ type: "code", text: msg.local_body }], truncated: false };
+    }
+    // Pending cards can outlive a commit change. Fetch the text and its commit together on each open.
+    if (state.bodyCache[cacheKey] && !msg.pending) {
+      renderFeed({ preserveAnim: true });
+      return;
+    }
+    if (state.bodyLoading[cacheKey]) return;
+    state.bodyLoading[cacheKey] = true;
+    renderFeed({ preserveAnim: true });
+
+    if (msg.format_error && msg.queue_key) {
+      ensureReviewSelected(msg).then(function (letter) {
+        delete state.bodyLoading[cacheKey];
+        if (letter && Array.isArray(letter.body)) {
+          state.bodyCache[cacheKey] = { body: letter.body, truncated: false };
+          renderFeed({ preserveAnim: true });
+          return;
+        }
+        state.fullBodyOpen[msgKey] = false;
+        showToast("无法读取格式错误信件的原文");
+        renderFeed({ preserveAnim: true });
+      });
+      return;
+    }
+
+    var group = msg.group || state.groupId;
+    var folder = msg.folder || "inbox";
+    window.DotBridgeData.clientBody(group, folder, msg.filename).then(function (res) {
+      delete state.bodyLoading[cacheKey];
+      if (!res || res.ok === false) {
+        state.fullBodyOpen[msgKey] = false;
+        showToast((res && res.error) || "加载全文失败");
+        renderFeed({ preserveAnim: true });
+        return;
+      }
+      state.bodyCache[cacheKey] = {
+        body: Array.isArray(res.body) ? res.body : [],
+        truncated: Boolean(res.truncated)
+      };
+      renderFeed({ preserveAnim: true });
+      if (!res.truncated && Array.isArray(res.body)) noteBodyShown(msg, res.commit);
+    });
+  }
+
+  function buildDigestBox(msg, allMessages, preserveAnim) {
+    var msgKey = msg.filename;
+    var cacheKey = msg.key || (msg.group + "/" + msg.folder + "/" + msg.filename);
+    var dig = document.createElement("div");
+    dig.className = "ai-digest" + (preserveAnim ? " is-no-anim" : "");
+    dig.addEventListener("click", function (ev) { ev.stopPropagation(); });
+
+    var digestGroups = groupKeyPoints(msg);
+    var hasDigestGroups = digestGroups.length > 0;
+    var reviewLetter = getMatchingReviewLetter(msg);
+    var analysis = reviewLetter && reviewLetter.analysis ? reviewLetter.analysis : null;
+
+    if (hasDigestGroups || msg.risk_level) {
+      var head = document.createElement("div");
+      head.className = "ai-digest-head";
+
+      var headLeft = document.createElement("span");
+      headLeft.textContent = hasDigestGroups ? "✨ AI 帮读要点" : "✨ 安全检查";
+      head.appendChild(headLeft);
+
+      var risk = msg.risk_level;
+      if (risk) {
+        var safeSpan = document.createElement("span");
+        if (risk === "high") {
+          safeSpan.className = "safe-tiny is-high";
+          safeSpan.textContent = "! 高风险";
+        } else if (risk === "medium") {
+          safeSpan.className = "safe-tiny is-warn";
+          safeSpan.textContent = "! 需留意";
+        } else {
+          safeSpan.className = "safe-tiny";
+          safeSpan.textContent = "✓ 安全";
+        }
+        head.appendChild(safeSpan);
+      }
+
+      dig.appendChild(head);
+    }
+
+    if (hasDigestGroups) {
+      var groupsWrap = document.createElement("div");
+      groupsWrap.className = "digest-groups";
+      digestGroups.forEach(function (grp) {
+        var section = document.createElement("div");
+        section.className = "digest-group";
+        if (grp.label) {
+          var subTitle = document.createElement("div");
+          subTitle.className = "digest-group-title";
+          subTitle.textContent = grp.label;
+          section.appendChild(subTitle);
+        }
+        var ol = document.createElement("ol");
+        ol.className = "digest-list";
+        grp.items.forEach(function (text) {
+          var li = document.createElement("li");
+          li.className = "digest-item";
+          li.textContent = text;
+          ol.appendChild(li);
+        });
+        section.appendChild(ol);
+        groupsWrap.appendChild(section);
+      });
+      dig.appendChild(groupsWrap);
+    }
+
+    var suspicious = (analysis && analysis.suspicious_instructions) || msg.suspicious_instructions;
+    if (Array.isArray(suspicious) && suspicious.length) {
+      var warnBox = document.createElement("div");
+      warnBox.className = "digest-warning";
+      warnBox.textContent = "可疑指令提醒：" + suspicious.join("；");
+      dig.appendChild(warnBox);
+    }
+
+    var acts = document.createElement("div");
+    acts.className = "msg-actions";
+
+    if (canMarkMessageRead(msg)) {
+      var readKey = (msg.group || state.groupId || "") + "/" + msg.filename;
+      var isReadBusy = Boolean(state.markReadBusy[readKey]);
+      var readBtn = document.createElement("button");
+      readBtn.className = "btn-soft";
+      readBtn.type = "button";
+      readBtn.disabled = isReadBusy;
+      readBtn.textContent = isReadBusy ? "标记中…" : "标为已读";
+      readBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        handleMarkMessageRead(msg, readBtn);
+      });
+      acts.appendChild(readBtn);
+    }
+
+    if (msg.pending && msg.queue_key) {
+      var aiBtn = document.createElement("button");
+      aiBtn.className = "btn-soft";
+      aiBtn.type = "button";
+      aiBtn.disabled = !msg.risk_level || msg.handoff_ready === false;
+      aiBtn.textContent = aiBtn.disabled ? "分析完成后才能转给 AI" :
+        (msg.handed_off ? "再次转到 AI 助手" : "转到 AI 助手");
+      aiBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        window.DotBridgeData.handoff(msg.queue_key).then(function (res) {
+          if (res && res.ok === false) {
+            showToast(res.error || "转交失败");
+            return;
+          }
+          refreshLocal();
+          showToast((res && res.message) || "已生成交接单");
+        });
+      });
+      acts.appendChild(aiBtn);
+
+      var ignoreBtn = document.createElement("button");
+      ignoreBtn.className = "btn-soft";
+      ignoreBtn.type = "button";
+      ignoreBtn.textContent = "忽略";
+      ignoreBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        window.DotBridgeData.ignore(msg.queue_key).then(function (res) {
+          if (res && res.ok === false) {
+            showToast(res.error || "忽略失败");
+            return;
+          }
+          state.expandedId = null;
+          state.focusId = null;
+          state.lastAppliedFocus = null;
+          clearReplyTarget(true);
+          window.DotBridgeData.chatFocus(state.groupId, null);
+          refreshLocal();
+          showToast("已跳过当前待审项");
+        });
+      });
+      acts.appendChild(ignoreBtn);
+    }
+
+    if (msg.format_error && msg.queue_key) {
+      var openExtBtn = document.createElement("button");
+      openExtBtn.className = "btn-soft";
+      openExtBtn.type = "button";
+      openExtBtn.textContent = "在外部打开";
+      openExtBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        window.DotBridgeData.openLetter(msg.queue_key).then(function (res) {
+          if (res && res.ok === false) {
+            showToast(res.error || "外部打开失败");
+            return;
+          }
+          showToast("已在外部浏览器打开原信");
+        });
+      });
+      acts.appendChild(openExtBtn);
+    }
+
+    var fullBtn = document.createElement("button");
+    fullBtn.className = "btn-soft";
+    fullBtn.type = "button";
+    if (state.bodyLoading[cacheKey]) {
+      fullBtn.textContent = "加载全文中…";
+      fullBtn.disabled = true;
+    } else {
+      fullBtn.textContent = state.fullBodyOpen[msgKey] ? "收起全文" : "查看全文";
+    }
+    fullBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      var nextOpen = !state.fullBodyOpen[msgKey];
+      state.fullBodyOpen[msgKey] = nextOpen;
+      if (nextOpen) {
+        loadFullBody(msg);
+      } else {
+        renderFeed({ preserveAnim: true });
+      }
+    });
+    acts.appendChild(fullBtn);
+
+    var directReplies = allMessages.filter(function (other) {
+      return other.reply_to && other.reply_to === msg.filename;
+    });
+    var replyCount = typeof msg.reply_count === "number" ? msg.reply_count : directReplies.length;
+
+    if (replyCount === 0 && !state.repliesOpen[msgKey]) {
+      var replyBtn = document.createElement("button");
+      replyBtn.className = "btn-soft";
+      replyBtn.type = "button";
+      replyBtn.textContent = "追加回复";
+      replyBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        state.repliesOpen[msgKey] = true;
+        renderFeed({ preserveAnim: true });
+      });
+      acts.appendChild(replyBtn);
+    }
+
+    dig.appendChild(acts);
+
+    if (state.fullBodyOpen[msgKey]) {
+      var bodyBox = document.createElement("div");
+      bodyBox.className = "msg-full-body";
+      if (state.bodyLoading[cacheKey]) {
+        bodyBox.textContent = "正在加载正文…";
+      } else if (state.bodyCache[cacheKey]) {
+        renderSafeBlocks(bodyBox, state.bodyCache[cacheKey].body, state.bodyCache[cacheKey].truncated);
+      }
+      dig.appendChild(bodyBox);
+    }
+
+    if (replyCount > 0 || state.repliesOpen[msgKey]) {
+      var repliesWrap = document.createElement("div");
+      repliesWrap.className = "replies-wrap";
+
+      if (replyCount > 0) {
+        var toggleBtn = document.createElement("button");
+        toggleBtn.className = "replies-toggle";
+        toggleBtn.type = "button";
+        toggleBtn.textContent = state.repliesOpen[msgKey]
+          ? "收起历史回复 (" + replyCount + ")"
+          : "展开历史回复 (" + replyCount + ")";
+        toggleBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          state.repliesOpen[msgKey] = !state.repliesOpen[msgKey];
+          renderFeed({ preserveAnim: true });
+        });
+        repliesWrap.appendChild(toggleBtn);
+      }
+
+      if (state.repliesOpen[msgKey]) {
+        if (directReplies.length) {
+          var rList = document.createElement("div");
+          rList.className = "replies-list";
+          directReplies.forEach(function (r) {
+            var rItem = document.createElement("div");
+            rItem.className = "reply-item";
+
+            var rHead = document.createElement("div");
+            rHead.className = "reply-item-head";
+            var rSender = document.createElement("span");
+            var rSenderId = r.sender || r.from || "";
+            var rIsMine = Boolean(state.me && (r.sender === state.me || r.from === state.me));
+            var rDeparted = !rIsMine && isMemberDeparted(rSenderId, r);
+            if (rDeparted) {
+              rSender.className = "is-departed";
+              rSender.textContent = formatMessageSender(r, rIsMine) + "（已退出）";
+            } else {
+              rSender.textContent = formatMessageSender(r, rIsMine);
+            }
+            var rTime = document.createElement("span");
+            rTime.className = "reply-item-time";
+            rTime.textContent = formatTimeLabel(r.time || "");
+            rHead.appendChild(rSender);
+            rHead.appendChild(rTime);
+
+            var rText = document.createElement("div");
+            rText.textContent = r.summary || r.title || "";
+
+            rItem.appendChild(rHead);
+            rItem.appendChild(rText);
+            rList.appendChild(rItem);
+          });
+          repliesWrap.appendChild(rList);
+        }
+
+        var rRow = document.createElement("div");
+        rRow.className = "reply-inline-row";
+        var rInput = document.createElement("input");
+        rInput.className = "reply-inline-input";
+        rInput.type = "text";
+        rInput.setAttribute("data-reply-for", msgKey);
+        rInput.placeholder = "追加一条回复…";
+        var rSend = document.createElement("button");
+        rSend.className = "reply-inline-btn";
+        rSend.type = "button";
+        rSend.textContent = "追加";
+        rSend.addEventListener("click", function () {
+          var val = rInput.value.trim();
+          if (!val) {
+            showToast("请输入回复内容");
+            rInput.focus();
+            return;
+          }
+          requestSendConfirm({
+            kind: "reply",
+            group: state.groupId,
+            recipients: resolveReplyRecipients(msg),
+            type: "回复",
+            subject: "",
+            mention: state.mentionOn,
+            text: val,
+            replyTo: msg.filename,
+            replyTitle: msg.title || msg.filename,
+            sourceInput: rInput
+          });
+        });
+        rRow.appendChild(rInput);
+        rRow.appendChild(rSend);
+        repliesWrap.appendChild(rRow);
+      }
+
+      dig.appendChild(repliesWrap);
+    }
+
+    var readersList = Array.isArray(msg.readers) ? msg.readers : [];
+    if (!msg.format_error && readersList.length) {
+      var readRow = document.createElement("div");
+      readRow.className = "msg-read-receipt";
+
+      var readLabel = document.createElement("span");
+      readLabel.className = "msg-read-label";
+      readLabel.textContent = "已读：";
+      readRow.appendChild(readLabel);
+
+      var readList = Array.isArray(msg.read_by) ? msg.read_by : [];
+      var chipsWrap = document.createElement("div");
+      chipsWrap.className = "msg-read-chips";
+      readersList.forEach(function (uid) {
+        if (!uid) return;
+        var hasRead = readList.indexOf(uid) !== -1;
+        var departed = isMemberDeparted(uid, null);
+        var chip = document.createElement("span");
+        chip.className = "read-chip" + (hasRead ? " is-read" : " is-unread") + (departed ? " is-departed" : "");
+        chip.textContent = shortDisplayName(uid) + (departed ? "（已退出）" : "");
+        chip.title = displayName(uid) + (departed ? "（已退出）" : "") + (hasRead ? " · 已读" : " · 未读");
+        chipsWrap.appendChild(chip);
+      });
+      readRow.appendChild(chipsWrap);
+      dig.appendChild(readRow);
+    }
+
+    return dig;
+  }
+
+  function syncGroupMembers() {
+    if (!state.groupId || !state.data) {
+      state.otherMembers = [];
+      state.selectedRecipients = [];
+      return;
+    }
+    var gid = state.data.group || state.groupId;
+    var allMembers = normalizeMembers(state.data.members);
+    var me = state.me || "";
+    var others = allMembers.filter(function (m) { return m.id !== me && !m.departed; });
+    state.otherMembers = others;
+
+    if (state.loadedGroupId !== gid) {
+      state.loadedGroupId = gid;
+      state.selectedRecipients = others.map(function (m) { return m.id; });
+    } else {
+      var validIds = others.map(function (m) { return m.id; });
+      state.selectedRecipients = state.selectedRecipients.filter(function (id) {
+        return validIds.indexOf(id) !== -1;
+      });
+    }
+  }
+
+  function renderHeader() {
+    if (!state.groupId || !state.data) {
+      chatTitleEl.textContent = "暂无群组";
+      chatTitleEl.title = "";
+      chatBadgeEl.textContent = "--";
+      chatMembersEl.textContent = "";
+      document.title = "Dot Bridge · 群聊";
+      filterPendingBtn.textContent = "待审";
+      state.otherMembers = [];
+      state.selectedRecipients = [];
+      renderRecipientPicker();
+      renderReplyBar();
+      return;
+    }
+
+    var label = state.data.label || state.groupId;
+    chatTitleEl.textContent = label;
+    chatTitleEl.title = label !== state.groupId ? label + " (" + state.groupId + ")" : label;
+    chatBadgeEl.textContent = label.slice(0, 2).toUpperCase();
+    document.title = "Dot Bridge · " + label;
+
+    var allMembers = normalizeMembers(state.data.members);
+    var me = state.me || "";
+    clearChildren(chatMembersEl);
+    allMembers.forEach(function (m, idx) {
+      if (idx > 0) {
+        chatMembersEl.appendChild(document.createTextNode(" · "));
+      }
+      var nameText = m.id === me ? m.id : m.displayName;
+      if (m.departed) {
+        var depEl = document.createElement("span");
+        depEl.className = "is-departed";
+        depEl.textContent = nameText + "（已退出）";
+        chatMembersEl.appendChild(depEl);
+      } else {
+        chatMembersEl.appendChild(document.createTextNode(nameText));
+      }
+    });
+
+    var msgs = state.data.messages || [];
+    var warnings = getActiveWarnings();
+    var pendingCount = warnings.length + msgs.filter(function (m) { return Boolean(m.pending); }).length;
+    filterPendingBtn.textContent = pendingCount > 0 ? "待审 " + pendingCount : "待审";
+
+    syncGroupMembers();
+    renderRecipientPicker();
+    renderReplyBar();
+  }
+
+  function renderFeed(opts) {
+    var preserveAnim = Boolean(opts && opts.preserveAnim);
+    var savedScrollTop = chatFeedEl.scrollTop;
+    // 原本就在底部（差不到一行）时，新信进来后继续贴底。
+    var wasAtBottom = chatFeedEl.scrollHeight - chatFeedEl.scrollTop - chatFeedEl.clientHeight < 40;
+    var savedReplyInputs = {};
+    var focusedReplyFor = null;
+    var focusedReplySel = null;
+    var activeEl = document.activeElement;
+    chatFeedEl.querySelectorAll(".reply-inline-input[data-reply-for]").forEach(function (inp) {
+      var key = inp.getAttribute("data-reply-for");
+      if (key) {
+        savedReplyInputs[key] = inp.value;
+        if (activeEl === inp) {
+          focusedReplyFor = key;
+          focusedReplySel = { start: inp.selectionStart, end: inp.selectionEnd };
+        }
+      }
+    });
+
+    var retained = new Map();
+    var patchCards = Boolean(opts && opts.partial && state.data && state.groupId &&
+      !state.data.truncated && !getActiveWarnings().length && !state.data.reason);
+    if (patchCards) {
+      Array.from(chatFeedEl.children).forEach(function (node) {
+        if (node.dotBridgeKey) retained.set(node.dotBridgeKey, node);
+        else node.remove();
+      });
+    } else {
+      clearChildren(chatFeedEl);
+    }
+    renderHeader();
+
+    if (!state.groupId || !state.data) {
+      var noGroup = document.createElement("div");
+      noGroup.className = "feed-empty";
+      noGroup.textContent = "暂未配置群组";
+      chatFeedEl.appendChild(noGroup);
+      updateJumpLatestVisibility();
+      return;
+    }
+
+    if (state.data.reason === "not_scanned") {
+      var notScanned = document.createElement("div");
+      notScanned.className = "feed-empty";
+      notScanned.textContent = "该群尚未完成首次扫描，扫描完成后将自动显示消息";
+      chatFeedEl.appendChild(notScanned);
+      updateJumpLatestVisibility();
+      return;
+    }
+
+    var allMsgs = state.data.messages || [];
+    var warnings = getActiveWarnings();
+    var titleByFilename = {};
+    allMsgs.forEach(function (m) {
+      if (m.filename) {
+        titleByFilename[m.filename] = m.title || m.filename;
+      }
+    });
+
+    var focusedEl = null;
+
+    warnings.forEach(function (w) {
+      var warnCard = buildWarningCard(w, preserveAnim);
+      if (state.focusWarningSha && w.sha === state.focusWarningSha) {
+        focusedEl = warnCard;
+      }
+      chatFeedEl.appendChild(warnCard);
+    });
+
+    if (typeof state.data.truncated === "number" && state.data.truncated > 0) {
+      var truncNotice = document.createElement("div");
+      truncNotice.className = "feed-notice";
+      truncNotice.textContent = "已省略更早的 " + state.data.truncated + " 封历史信件";
+      chatFeedEl.appendChild(truncNotice);
+    }
+
+    var list = allMsgs.filter(function (m) {
+      if (state.filterMode === "pending") return Boolean(m.pending);
+      return true;
+    });
+
+    if (patchCards) {
+      var visible = new Set(list.map(function (msg) { return msg.key || msg.filename; }));
+      retained.forEach(function (node, key) { if (!visible.has(key)) node.remove(); });
+    }
+    if (!list.length && !warnings.length) {
+      var empty = document.createElement("div");
+      empty.className = "feed-empty";
+      empty.textContent = state.filterMode === "pending" ? "当前没有待审消息" : "暂无消息";
+      chatFeedEl.appendChild(empty);
+      updateJumpLatestVisibility();
+      return;
+    }
+
+    var previousCard = null;
+    function placeCard(card) {
+      var next = previousCard ? previousCard.nextSibling : chatFeedEl.firstChild;
+      if (!patchCards) chatFeedEl.appendChild(card);
+      else if (next !== card) chatFeedEl.insertBefore(card, next);
+      previousCard = card;
+    }
+    list.forEach(function (m) {
+      var msgKey = m.filename;
+      var key = m.key || msgKey;
+      var signature = JSON.stringify([m, state.focusId === msgKey, state.expandedId === msgKey,
+        state.markReadBusy[state.groupId + "/" + msgKey], titleByFilename[m.reply_to]]);
+      var existing = retained.get(key);
+      if (existing && existing.dotBridgeSignature === signature && state.expandedId !== msgKey) {
+        placeCard(existing);
+        return;
+      }
+      var senderId = m.sender || m.from || "";
+      var isMine = Boolean(state.me && senderId && senderId === state.me);
+
+      var card = document.createElement("article");
+      card.className = "msg-card" + (isMine ? " is-mine" : "");
+      if (state.focusId && state.focusId === msgKey) {
+        card.classList.add("is-focused");
+        focusedEl = card;
+      }
+
+      var meta = document.createElement("div");
+      meta.className = "msg-meta";
+
+      var isSenderDeparted = !isMine && isMemberDeparted(senderId, m);
+      var who = document.createElement("span");
+      who.className = "msg-who";
+      if (!isMine) {
+        var dot = document.createElement("span");
+        dot.className = "who-dot " + resolveDotClass(senderId) + (isSenderDeparted ? " is-departed" : "");
+        who.appendChild(dot);
+      }
+      if (isSenderDeparted) {
+        var senderSpan = document.createElement("span");
+        senderSpan.className = "msg-sender-name is-departed";
+        senderSpan.textContent = formatMessageSender(m, isMine) + "（已退出）";
+        who.appendChild(senderSpan);
+      } else {
+        who.appendChild(document.createTextNode(formatMessageSender(m, isMine)));
+      }
+      if (m.delivery_failed) {
+        var retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "mark-read-pill";
+        retry.title = m.last_error || "";
+        retry.textContent = m.delivery_failed === "compose" ? "失败 · 重新编辑" : "失败 · 重试";
+        retry.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          if (m.delivery_failed === "compose") restoreOutboxDraft(m);
+          else window.DotBridgeData.retryOutbox(m.outbox_id).then(function (res) {
+            showToast(res.ok ? "已读 · 同步中" : res.error || "重试失败");
+          });
+        });
+        who.appendChild(retry);
+        var discard = document.createElement("button");
+        discard.type = "button";
+        discard.className = "mark-read-pill";
+        discard.textContent = "丢弃";
+        discard.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          window.DotBridgeData.discardOutbox(m.outbox_id).then(function (res) {
+            if (!res.ok) showToast(res.error || "丢弃失败");
+          });
+        });
+        who.appendChild(discard);
+      } else if (m.read_pending || m.send_pending || m.mention_pending) {
+        var sync = document.createElement("span");
+        sync.className = "pill-read";
+        sync.textContent = m.read_pending ? "已读 · 同步中" : m.send_pending ? "发送中" : "提醒待发送";
+        who.appendChild(sync);
+      } else if (m.pending) {
+        var badge = document.createElement("span");
+        badge.className = "pill-new";
+        badge.textContent = "待审";
+        who.appendChild(badge);
+      } else if (!m.format_error) {
+        var readBy = Array.isArray(m.read_by) ? m.read_by : [];
+        var readersTotal = typeof m.readers_total === "number" ? m.readers_total : 0;
+        if (readersTotal > 0 && readBy.length >= readersTotal) {
+          var allReadBadge = document.createElement("span");
+          allReadBadge.className = "pill-read is-all";
+          allReadBadge.textContent = "全员已读";
+          who.appendChild(allReadBadge);
+        } else if (m.read_by_me === true) {
+          var myReadBadge = document.createElement("span");
+          myReadBadge.className = "pill-read";
+          myReadBadge.textContent = "已读";
+          who.appendChild(myReadBadge);
+        }
+      }
+      if (isMessageNew(m)) {
+        var newBadge = document.createElement("span");
+        newBadge.className = "pill-new";
+        newBadge.setAttribute("data-new-for", msgKey);
+        newBadge.textContent = "New";
+        who.appendChild(newBadge);
+      }
+      meta.appendChild(who);
+
+      var metaRight = document.createElement("span");
+      metaRight.className = "msg-meta-right";
+
+      if (!m.delivery_failed && canMarkMessageRead(m)) {
+        var quickReadKey = (m.group || state.groupId || "") + "/" + msgKey;
+        var quickReadBusy = Boolean(state.markReadBusy[quickReadKey]);
+        var quickReadBtn = document.createElement("button");
+        quickReadBtn.className = "mark-read-pill";
+        quickReadBtn.type = "button";
+        quickReadBtn.disabled = quickReadBusy;
+        quickReadBtn.textContent = quickReadBusy ? "标记中…" : "标为已读";
+        quickReadBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          handleMarkMessageRead(m, quickReadBtn);
+        });
+        metaRight.appendChild(quickReadBtn);
+      }
+
+      var starBtn = document.createElement("button");
+      starBtn.className = "star-btn" + (m.starred ? " is-starred" : "");
+      starBtn.type = "button";
+      var starLabel = m.starred ? "取消星标" : "加入星标话题";
+      starBtn.title = starLabel;
+      starBtn.setAttribute("aria-label", starLabel);
+      starBtn.setAttribute("aria-pressed", m.starred ? "true" : "false");
+      starBtn.appendChild(createStarIcon(Boolean(m.starred)));
+      starBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        var nextStar = !m.starred;
+        window.DotBridgeData.starTopic(state.groupId, msgKey, nextStar).then(function (res) {
+          if (res && res.ok === false) {
+            showToast(res.error || "更新星标失败");
+            return;
+          }
+          showToast(nextStar ? "已加入星标话题" : "已取消星标");
+          refreshLocal();
+        });
+      });
+
+      var tm = document.createElement("span");
+      tm.className = "msg-time";
+      tm.textContent = formatTimeLabel(m.time || "");
+
+      metaRight.appendChild(starBtn);
+      metaRight.appendChild(tm);
+      meta.appendChild(metaRight);
+      card.appendChild(meta);
+
+      var title = document.createElement("div");
+      title.className = "msg-title";
+      title.textContent = m.title || m.filename || "无标题";
+      card.appendChild(title);
+
+      if (m.reply_to) {
+        var ref = document.createElement("div");
+        ref.className = "msg-reply-ref";
+        ref.textContent = "回复：" + (titleByFilename[m.reply_to] || m.reply_to);
+        card.appendChild(ref);
+      }
+
+      if (m.summary) {
+        var prev = document.createElement("div");
+        prev.className = "msg-preview";
+        prev.textContent = m.summary;
+        card.appendChild(prev);
+      }
+
+      if (m.format_error) {
+        var errBox = document.createElement("div");
+        errBox.className = "msg-format-error";
+        errBox.textContent = m.error || "信件格式错误";
+        card.appendChild(errBox);
+      }
+
+      if (state.expandedId === msgKey) {
+        card.appendChild(buildDigestBox(m, allMsgs, preserveAnim));
+      }
+
+      card.addEventListener("click", function () {
+        var isCurrentlyOpen = state.expandedId === msgKey;
+        state.focusWarningSha = null;
+        if (isCurrentlyOpen) {
+          state.expandedId = null;
+          state.focusId = null;
+          state.lastAppliedFocus = null;
+          clearReplyTarget(true);
+          renderFeed({ preserveAnim: true });
+          if (state.groupId) {
+            window.DotBridgeData.chatFocus(state.groupId, null);
+          }
+        } else {
+          state.expandedId = msgKey;
+          state.focusId = msgKey;
+          state.lastAppliedFocus = msgKey;
+          activateReplyForMessage(m);
+          renderFeed();
+          markMessageSeen(m);
+          var focusCall = state.groupId
+            ? window.DotBridgeData.chatFocus(state.groupId, msgKey)
+            : Promise.resolve(null);
+          if (m.pending && m.queue_key && !getMatchingReviewLetter(m)) {
+            focusCall.then(function (focused) {
+              return ensureReviewSelected(m, focused);
+            }).then(function (letter) {
+              if (letter && state.expandedId === msgKey) {
+                renderFeed({ preserveAnim: true });
+              }
+            });
+          }
+        }
+      });
+
+      card.dotBridgeSignature = signature;
+      card.dotBridgeKey = key;
+      if (existing) existing.replaceWith(card);
+      placeCard(card);
+    });
+
+    chatFeedEl.querySelectorAll(".reply-inline-input[data-reply-for]").forEach(function (inp) {
+      var key = inp.getAttribute("data-reply-for");
+      if (key && Object.prototype.hasOwnProperty.call(savedReplyInputs, key)) {
+        inp.value = savedReplyInputs[key];
+        if (focusedReplyFor === key) {
+          inp.focus();
+          if (focusedReplySel && typeof inp.setSelectionRange === "function") {
+            try {
+              inp.setSelectionRange(focusedReplySel.start, focusedReplySel.end);
+            } catch (_err) {
+              // Ignore selection restore errors
+            }
+          }
+        }
+      }
+    });
+
+    if (state.shouldScrollFocus && focusedEl && typeof focusedEl.scrollIntoView === "function") {
+      state.shouldScrollFocus = false;
+      var blockPos = focusedEl.classList.contains("warning-card") ? "start" : "center";
+      focusedEl.scrollIntoView({ block: blockPos, behavior: "smooth" });
+      state.scrollToLatest = false;
+    } else if (state.scrollToLatest || (wasAtBottom && savedScrollTop > 0)) {
+      if (state.data && (state.data.messages || []).length) state.scrollToLatest = false;
+      chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
+    } else {
+      chatFeedEl.scrollTop = savedScrollTop;
+    }
+    updateJumpLatestVisibility();
+    scheduleJumpLatestUpdate();
+  }
+
+  function hideSendConfirm(restoreFocus) {
+    var src = state.pendingDraft && state.pendingDraft.sourceInput;
+    state.pendingDraft = null;
+    sendConfirmEl.classList.add("is-hidden-el");
+    clearChildren(sendConfirmWarningsEl);
+    sendConfirmWarningsEl.classList.add("is-hidden-el");
+    if (sendConfirmStatusEl) {
+      sendConfirmStatusEl.textContent = "";
+      sendConfirmStatusEl.classList.add("is-hidden-el");
+    }
+    if (restoreFocus && src && typeof src.focus === "function") {
+      src.focus();
+    }
+    scheduleJumpLatestUpdate();
+  }
+
+  function renderConfirmWarnings(warnings) {
+    clearChildren(sendConfirmWarningsEl);
+    if (!Array.isArray(warnings) || !warnings.length) {
+      sendConfirmWarningsEl.classList.add("is-hidden-el");
+      return;
+    }
+    warnings.forEach(function (w) {
+      var item = document.createElement("div");
+      item.className = "send-confirm-warning-item";
+      var matches = Array.isArray(w.matches) ? w.matches.join("、") : "";
+      item.textContent = "提醒（" + (w.kind || "内容检查") + "）：" + matches;
+      sendConfirmWarningsEl.appendChild(item);
+    });
+    sendConfirmWarningsEl.classList.remove("is-hidden-el");
+  }
+
+  function requestSendConfirm(draftSpec) {
+    setToDropdownOpen(false);
+    var subject = typeof draftSpec.subject === "string" ? draftSpec.subject : "";
+    window.DotBridgeData.composePreview(
+      draftSpec.group,
+      draftSpec.recipients,
+      draftSpec.type,
+      subject,
+      draftSpec.text,
+      Boolean(draftSpec.mention),
+      draftSpec.replyTo || null
+    ).then(function (preview) {
+      if (state.groupId !== draftSpec.group) return;
+      if (!preview || preview.ok === false) {
+        showToast((preview && preview.error) || "无法生成发送预览");
+        return;
+      }
+      state.pendingDraft = {
+        kind: draftSpec.kind,
+        group: draftSpec.group,
+        recipients: draftSpec.recipients.slice(),
+        type: draftSpec.type,
+        subject: subject,
+        mention: Boolean(draftSpec.mention),
+        text: draftSpec.text,
+        replyTo: draftSpec.replyTo || null,
+        replyTitle: draftSpec.replyTitle || "",
+        sourceInput: draftSpec.sourceInput || null,
+        replaceId: draftSpec.replaceId || null,
+        preview: preview
+      };
+      sendConfirmTitleEl.textContent =
+        draftSpec.replyTo ? "回复 · 发送前确认" : "发送前确认";
+      var shownTo = Array.isArray(preview.to) && preview.to.length ? preview.to : draftSpec.recipients;
+      var shownType = preview.type || draftSpec.type;
+      var shownMention = typeof preview.mention === "boolean" ? preview.mention : Boolean(draftSpec.mention);
+      var metaParts = [shownType, "发给 " + formatRecipientsSummary(shownTo)];
+      if (shownMention) metaParts.push("@提醒");
+      if (draftSpec.replyTitle) metaParts.push("回复《" + draftSpec.replyTitle + "》");
+      sendConfirmMetaEl.textContent = metaParts.join(" · ");
+      renderConfirmWarnings(preview.warnings);
+
+      if (sendConfirmStatusEl) {
+        if (preview.status_path || preview.status_line) {
+          var statusParts = [];
+          if (preview.status_path) statusParts.push(preview.status_path);
+          if (preview.status_new_text) {
+            sendConfirmStatusEl.textContent = "新建个人档案：" + preview.status_path;
+            var profilePreview = document.createElement("pre");
+            profilePreview.textContent = preview.status_new_text;
+            sendConfirmStatusEl.appendChild(profilePreview);
+          } else {
+            if (preview.status_line) statusParts.push(preview.status_line);
+            sendConfirmStatusEl.textContent = "状态文件更新：" + statusParts.join(" · ");
+          }
+          sendConfirmStatusEl.classList.remove("is-hidden-el");
+        } else {
+          sendConfirmStatusEl.textContent = "";
+          sendConfirmStatusEl.classList.add("is-hidden-el");
+        }
+      }
+
+      sendConfirmPreviewEl.textContent = typeof preview.text === "string" && preview.text
+        ? preview.text
+        : draftSpec.text;
+      sendConfirmEl.classList.remove("is-hidden-el");
+      scheduleJumpLatestUpdate();
+    });
+  }
+
+  function openComposerConfirm() {
+    if (!state.groupId) {
+      showToast("当前没有可用的群组");
+      return;
+    }
+    var val = composerInputEl.value.trim();
+    if (!val) {
+      showToast("请输入消息正文");
+      composerInputEl.focus();
+      return;
+    }
+    if (!state.selectedRecipients.length) {
+      showToast("请至少选择一位收件人");
+      setToDropdownOpen(true);
+      return;
+    }
+    var isReplying = Boolean(state.replyTarget && state.replyTarget.filename);
+    requestSendConfirm({
+      kind: "message",
+      group: state.groupId,
+      recipients: state.selectedRecipients.slice(),
+      type: isReplying ? "回复" : MSG_TYPES[state.typeIdx],
+      subject: state.editingOutbox && state.editingOutbox.group === state.groupId ? state.editingOutbox.subject : "",
+      mention: state.mentionOn,
+      text: val,
+      replaceId: state.editingOutbox && state.editingOutbox.group === state.groupId ? state.editingOutbox.id : null,
+      replyTo: isReplying ? state.replyTarget.filename : null,
+      replyTitle: isReplying ? state.replyTarget.title : "",
+      sourceInput: composerInputEl
+    });
+  }
+
+  function confirmSend() {
+    if (!state.pendingDraft) return;
+    var draft = state.pendingDraft;
+    hideSendConfirm(false);
+    window.DotBridgeData.composeSend(
+      draft.group,
+      draft.recipients,
+      draft.type,
+      draft.subject || "",
+      draft.text,
+      Boolean(draft.mention),
+      draft.preview.filename,
+      draft.preview.sha256,
+      draft.replyTo || null,
+      draft.preview.status_sha256 || null,
+      draft.replaceId
+    ).then(function (res) {
+      if (res && res.ok === false) {
+        showToast(res.error || (draft.kind === "reply" ? "追加回复失败" : "发送失败"));
+        return;
+      }
+      if (state.groupId !== draft.group) return;
+      if (res && res.queued) {
+        if (draft.sourceInput && draft.sourceInput.value.trim() === draft.text.trim()) draft.sourceInput.value = "";
+        if (state.editingOutbox && state.editingOutbox.id === draft.replaceId) state.editingOutbox = null;
+        if (draft.kind === "reply") {
+          chatFeedEl.querySelectorAll(".reply-inline-input[data-reply-for]").forEach(function (field) {
+            if (field.getAttribute("data-reply-for") === draft.replyTo && field.value.trim() === draft.text.trim()) field.value = "";
+          });
+        }
+        showToast("已确认 · 发送中");
+        return;
+      }
+      if (draft.kind === "reply") {
+        if (draft.sourceInput) {
+          draft.sourceInput.value = "";
+        }
+        refreshLocal();
+        showToast((res && res.message) || "已追加回复");
+      } else {
+        composerInputEl.value = "";
+        refreshLocal().then(function () {
+          chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
+          updateJumpLatestVisibility();
+        });
+        showToast((res && res.message) || "已发送");
+      }
+    });
+  }
+
+  function applyInitialOpenParam() {
+    if (initialOpenHandled) return;
+    initialOpenHandled = true;
+    var openParam = window.DotBridgeData.getQueryParam("open");
+    if (openParam === "to") {
+      setToDropdownOpen(true);
+    } else if (openParam === "confirm") {
+      if (!composerInputEl.value.trim()) {
+        composerInputEl.value = "收到！我会再核对一遍观测记录。";
+      }
+      openComposerConfirm();
+    } else if (openParam === "reply-confirm") {
+      var msgs = (state.data && state.data.messages) || [];
+      var targetMsg = msgs.find(function (m) { return m.filename === "m1"; }) || msgs[0];
+      if (targetMsg) {
+        state.expandedId = targetMsg.filename;
+        state.repliesOpen[targetMsg.filename] = true;
+        renderFeed();
+        markMessageSeen(targetMsg);
+        requestSendConfirm({
+          kind: "reply",
+          group: state.groupId,
+          recipients: resolveReplyRecipients(targetMsg),
+          type: "回复",
+          subject: "",
+          mention: state.mentionOn,
+          text: "北岸旧水尺的照片也请一并附上。",
+          replyTo: targetMsg.filename,
+          replyTitle: targetMsg.title || targetMsg.filename,
+          sourceInput: null
+        });
+      }
+    } else if (openParam === "warning") {
+      var warnings = getActiveWarnings();
+      var firstWarn = warnings[0];
+      if (firstWarn) {
+        state.focusWarningSha = firstWarn.sha || null;
+        state.focusId = null;
+        state.expandedId = null;
+        clearReplyTarget(true);
+        state.shouldScrollFocus = true;
+        var wFiles = Array.isArray(firstWarn.files) ? firstWarn.files : [];
+        if (wFiles.length && wFiles[0] && wFiles[0].path) {
+          var openKey = (firstWarn.sha || "") + "/" + wFiles[0].path;
+          state.warningFileOpen[openKey] = true;
+          loadWarningChange(firstWarn.group || state.groupId, firstWarn.sha || "", wFiles[0].path);
+        } else {
+          renderFeed();
+        }
+      }
+    }
+  }
+
+  function computeChatSignature(chatData, reviewState) {
+    if (!chatData) return "";
+    var msgs = (chatData.messages || []).map(function (m) {
+      return {
+        key: m.key || "",
+        blob: m.blob || "",
+        delivery: [m.outbox_id, m.read_pending, m.send_pending, m.delivery_failed, m.last_error, m.mention_pending],
+        filename: m.filename || "",
+        folder: m.folder || "",
+        time: m.time || "",
+        sender: m.sender || m.from || "",
+        display_name: m.display_name || "",
+        departed: Boolean(m.departed),
+        to: Array.isArray(m.to) ? m.to : [],
+        type: m.type || "",
+        mention: Boolean(m.mention),
+        reply_to: m.reply_to || "",
+        title: m.title || "",
+        summary: m.summary || "",
+        pending: Boolean(m.pending),
+        unread: Boolean(m.unread),
+        seen: Boolean(m.seen),
+        handed_off: Boolean(m.handed_off),
+        starred: Boolean(m.starred),
+        risk_level: m.risk_level || null,
+        suspicious_instructions: m.suspicious_instructions || [],
+        handoff_ready: m.handoff_ready,
+        key_points: Array.isArray(m.key_points) ? m.key_points : [],
+        reply_count: typeof m.reply_count === "number" ? m.reply_count : 0,
+        read_by_me: typeof m.read_by_me === "boolean" ? m.read_by_me : null,
+        read_by: Array.isArray(m.read_by) ? m.read_by : null,
+        readers: Array.isArray(m.readers) ? m.readers : null,
+        readers_total: typeof m.readers_total === "number" ? m.readers_total : null,
+        format_error: Boolean(m.format_error),
+        error: m.error || ""
+      };
+    });
+    var warns = (chatData.warnings || []).map(function (w) {
+      return {
+        group: w.group || "",
+        sha: w.sha || "",
+        title: w.title || "",
+        first_run: Boolean(w.first_run),
+        explain_status: w.explain_status || "",
+        detail: w.detail || "",
+        files: (w.files || []).map(function (f) {
+          return {
+            path: f.path || "",
+            status: f.status || "",
+            summary: f.summary || "",
+            explain_status: f.explain_status || ""
+          };
+        })
+      };
+    });
+    var members = (chatData.members || []).map(function (mem) {
+      if (typeof mem === "string") return mem;
+      return (mem.id || "") + ":" + (mem.display_name || "") + ":" + (mem.departed ? "1" : "0");
+    });
+    var memberInfoSig = chatData.member_info ? JSON.stringify(chatData.member_info) : "";
+    var revLetter = reviewState && reviewState.letter ? {
+      key: reviewState.letter.key || "",
+      analysis: reviewState.letter.analysis ? {
+        risk_level: reviewState.letter.analysis.risk_level || null,
+        suspicious_instructions: Array.isArray(reviewState.letter.analysis.suspicious_instructions)
+          ? reviewState.letter.analysis.suspicious_instructions
+          : []
+      } : null
+    } : null;
+    var revWarnings = (!Array.isArray(chatData.warnings) && reviewState && Array.isArray(reviewState.warnings))
+      ? reviewState.warnings.filter(function (w) { return w && w.group === chatData.group; })
+      : null;
+    return JSON.stringify({
+      group: chatData.group || "",
+      label: chatData.label || "",
+      me: chatData.me || "",
+      reason: chatData.reason || "",
+      truncated: chatData.truncated || 0,
+      members: members,
+      member_info: memberInfoSig,
+      warnings: warns,
+      messages: msgs,
+      revLetter: revLetter,
+      revWarnings: revWarnings
+    });
+  }
+
+  var composerDrafts = new Map();
+  function switchComposerGroup(group) {
+    if (state.groupId === group) return;
+    if (state.groupId) composerDrafts.set(state.groupId, composerInputEl.value);
+    hideSendConfirm(false);
+    composerInputEl.value = composerDrafts.get(group) || "";
+  }
+
+  var recentGroups = new Map();
+  var refreshVersion = 0;
+  function doRefresh(opts) {
+    var event = opts && opts.event;
+    var groups = event && event.version === refreshVersion + 1 ? event.groups : null;
+    var version = event && event.version;
+    if (version) refreshVersion = version;
+    if (groups && state.initialized && groups.indexOf(state.groupId) === -1) return Promise.resolve();
+    var overrideGroup = opts && opts.group ? opts.group : null;
+    var overrideFocus = opts && opts.focus ? opts.focus : null;
+    var hasExplicitFocus = Boolean(overrideFocus);
+
+    var targetPromise = overrideGroup
+      ? Promise.resolve({ group: overrideGroup, filename: overrideFocus })
+      : window.DotBridgeData.chatTarget();
+
+    return targetPromise.then(function (target) {
+      if (!Number.isInteger(version) && target) version = target.version;
+      if (target && target.ok === false) {
+        showToast(target.error || "获取当前群组失败");
+        return;
+      }
+      var groupId = target && target.group ? target.group : null;
+      // 卡片关上再打开（群没变、数据也没变，不会重画）时，同样回到最新一封；指定了要看的信则不动。
+      var reopened = Boolean(target && target.chat_open) && state.chatOpenSeen === false;
+      if (target && typeof target.chat_open === "boolean") state.chatOpenSeen = target.chat_open;
+      if (reopened && !hasExplicitFocus && !(target.focus || target.filename || target.warning)) {
+        state.scrollToLatest = true;
+        chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
+      }
+      var targetFocus = target
+        ? (target.focus || target.filename || (target.warning ? "warning:" + target.warning : null))
+        : null;
+
+      if (!groupId) {
+        switchComposerGroup(null);
+        state.groupId = null;
+        state.data = null;
+        state.lastDataSig = "";
+        clearReplyTarget(false);
+        renderFeed();
+        return;
+      }
+
+      var cached = opts && opts.useCache && recentGroups.get(groupId);
+      return (cached ? Promise.resolve(cached) : Promise.all([
+        window.DotBridgeData.chat(groupId, groups, version),
+        window.DotBridgeData.hasBackend() ? null : window.DotBridgeData.clientTheme(),
+        window.DotBridgeData.getState(version)
+      ])).then(function (results) {
+        var chatData = results[0];
+        var themeVal = (chatData && chatData.theme) || results[1];
+        var reviewState = results[2];
+
+        if (!chatData) return;
+        if (chatData.ok === false) {
+          if (state.groupId !== groupId) {
+            switchComposerGroup(groupId);
+            state.groupId = groupId;
+            state.data = {
+              group: groupId,
+              label: (target && target.label) || groupId,
+              members: [],
+              messages: []
+            };
+            state.reviewState = null;
+            state.lastDataSig = "";
+            clearReplyTarget(false);
+            renderFeed();
+          }
+          showToast(chatData.error || "加载群聊失败");
+          return;
+        }
+
+        var qTheme = window.DotBridgeData.getQueryParam("theme");
+        if (qTheme === "dark" || qTheme === "light") {
+          applyTheme(qTheme);
+        } else if (typeof themeVal === "string" && themeVal) {
+          applyTheme(themeVal);
+        }
+
+        var prevGroup = state.groupId;
+        var nextGroup = chatData.group || groupId;
+        var groupChanged = prevGroup !== nextGroup;
+        var nextReviewState = reviewState && reviewState.ok !== false ? reviewState : null;
+        var nextSig = computeChatSignature(chatData, nextReviewState);
+
+        var incomingFocus = overrideFocus || chatData.focus || targetFocus || null;
+        var parsedFocus = parseFocusValue(incomingFocus);
+        var focusDidChange = false;
+        if (parsedFocus.kind === "warning") {
+          focusDidChange = hasExplicitFocus || parsedFocus.raw !== state.lastAppliedFocus || groupChanged;
+        } else if (parsedFocus.kind === "letter") {
+          focusDidChange = hasExplicitFocus || parsedFocus.raw !== state.lastAppliedFocus || groupChanged;
+        } else if (!state.initialized && !window.DotBridgeData.hasBackend()) {
+          focusDidChange = true;
+        }
+
+        recentGroups.delete(groupId);
+        recentGroups.set(groupId, results);
+        if (recentGroups.size > 3) recentGroups.delete(recentGroups.keys().next().value);
+
+        if (!groupChanged && !focusDidChange && state.initialized && nextSig === state.lastDataSig) {
+          if (!(opts && opts.useCache) && state.expandedId) {
+            markMessageSeen(findMessageByFilename(state.expandedId));
+          }
+          return;
+        }
+
+        switchComposerGroup(nextGroup);
+        state.groupId = nextGroup;
+
+        if (groupChanged) {
+          state.scrollToLatest = true;
+          state.focusId = null;
+          state.focusWarningSha = null;
+          state.expandedId = null;
+          state.lastAppliedFocus = null;
+          state.fullBodyOpen = {};
+          state.repliesOpen = {};
+          state.warningFileOpen = {};
+          state.warningChangeCache = {};
+          state.warningChangeLoading = {};
+          state.warningAckBusy = {};
+          state.seenCalled = {};
+          state.markReadBusy = {};
+          state.replyTarget = null;
+          state.savedRecipientsBeforeReply = null;
+        }
+
+        if (chatData.sha && state.loadedSha && chatData.sha !== state.loadedSha) {
+          state.bodyCache = {};
+          state.seenCalled = {};
+        }
+        state.loadedSha = chatData.sha || null;
+
+        state.me = chatData.me || "";
+
+        state.reviewState = nextReviewState;
+        state.data = chatData;
+        state.lastDataSig = nextSig;
+
+        syncGroupMembers();
+
+        var prevExpanded = state.expandedId;
+        if (parsedFocus.kind === "warning") {
+          if (focusDidChange) {
+            state.focusWarningSha = parsedFocus.sha;
+            state.focusId = null;
+            if (state.expandedId !== null) {
+              state.expandedId = null;
+              clearReplyTarget(true);
+            }
+            state.lastAppliedFocus = parsedFocus.raw;
+            state.shouldScrollFocus = true;
+          }
+        } else if (parsedFocus.kind === "letter") {
+          if (focusDidChange) {
+            state.focusWarningSha = null;
+            state.focusId = parsedFocus.filename;
+            state.expandedId = parsedFocus.filename;
+            state.lastAppliedFocus = parsedFocus.raw;
+            state.shouldScrollFocus = true;
+            if (prevExpanded !== parsedFocus.filename) {
+              var focusMsg = findMessageByFilename(parsedFocus.filename);
+              if (focusMsg) {
+                activateReplyForMessage(focusMsg);
+              }
+            }
+          }
+        } else if (!state.initialized && !window.DotBridgeData.hasBackend()) {
+          var msgs = chatData.messages || [];
+          var defaultMsg = msgs.find(function (m) { return m.filename === "m1"; });
+          if (defaultMsg) {
+            state.expandedId = defaultMsg.filename;
+            state.lastAppliedFocus = defaultMsg.filename;
+            activateReplyForMessage(defaultMsg);
+          }
+        }
+
+        var wasInitialized = state.initialized;
+        state.initialized = true;
+        renderFeed({ preserveAnim: wasInitialized && !groupChanged && !focusDidChange,
+          partial: Boolean(groups && !groupChanged && !focusDidChange) });
+        if (!(opts && opts.useCache) && state.expandedId) {
+          markMessageSeen(findMessageByFilename(state.expandedId));
+        }
+        applyInitialOpenParam();
+      });
+    });
+  }
+
+  var refreshQueued = window.DotBridgeData.createRefresher(doRefresh);
+
+  function refresh(keepContent) {
+    return refreshQueued({ fromExternal: true, keepContent: keepContent === true, event: keepContent });
+  }
+
+  function refreshLocal() {
+    return refreshQueued({ fromExternal: false });
+  }
+
+  function focusMessage(groupId, filename) {
+    return refreshQueued({
+      fromExternal: true,
+      group: groupId || null,
+      focus: filename || null
+    });
+  }
+
+  document.getElementById("close-chat-btn").addEventListener("click", function () {
+    window.DotBridgeData.closeChat().then(function (res) {
+      if (res && res.ok === false) {
+        showToast(res.error || "关闭群聊失败");
+        return;
+      }
+      if (!window.DotBridgeData.hasBackend()) {
+        showToast("已请求关闭群聊窗口");
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-filter]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      document.querySelectorAll("[data-filter]").forEach(function (b) {
+        b.classList.remove("is-active");
+      });
+      btn.classList.add("is-active");
+      state.filterMode = btn.getAttribute("data-filter");
+      renderFeed();
+    });
+  });
+
+  chipMentionEl.addEventListener("click", function () {
+    state.mentionOn = !state.mentionOn;
+    chipMentionEl.classList.toggle("is-on", state.mentionOn);
+    chipMentionEl.setAttribute("aria-pressed", state.mentionOn ? "true" : "false");
+    invalidateComposerDraft();
+  });
+
+  chipToEl.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    setToDropdownOpen(!state.toDropdownOpen);
+  });
+
+  toSelectAllEl.addEventListener("click", function (ev) {
+    ev.stopPropagation();
+    if (isAllRecipientsSelected()) {
+      state.selectedRecipients = [];
+    } else {
+      state.selectedRecipients = state.otherMembers.map(function (m) { return m.id; });
+    }
+    invalidateComposerDraft();
+    renderRecipientPicker();
+  });
+
+  document.addEventListener("click", function (ev) {
+    if (state.toDropdownOpen && !toPickerEl.contains(ev.target)) {
+      setToDropdownOpen(false);
+    }
+  });
+
+  renderTypeChips();
+
+  if (replyBarCloseEl) {
+    replyBarCloseEl.addEventListener("click", function () {
+      clearReplyTarget(true);
+    });
+  }
+
+  composerInputEl.addEventListener("input", invalidateComposerDraft);
+
+  document.getElementById("composer-send").addEventListener("click", openComposerConfirm);
+  document.getElementById("send-cancel-btn").addEventListener("click", function () {
+    hideSendConfirm(true);
+  });
+  document.getElementById("send-confirm-btn").addEventListener("click", confirmSend);
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") {
+      if (state.toDropdownOpen) {
+        setToDropdownOpen(false);
+      } else if (!sendConfirmEl.classList.contains("is-hidden-el")) {
+        hideSendConfirm(true);
+      }
+    }
+  });
+
+  if (jumpLatestBtnEl) {
+    var jumpLatestShieldTimer = 0;
+    jumpLatestBtnEl.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      // 按钮淡出时仍挡住点击，免得连点的第二下落到下面的卡片上，把选中的待审信换掉。
+      jumpLatestBtnEl.classList.add("is-shielding");
+      clearTimeout(jumpLatestShieldTimer);
+      jumpLatestShieldTimer = setTimeout(function () {
+        jumpLatestBtnEl.classList.remove("is-shielding");
+      }, 500);
+      // 回到最新消息 = 不再看选中的那封：取消选中（卡片蓝框、回复栏、侧边栏高亮）。
+      if (state.focusId || state.expandedId || state.focusWarningSha) {
+        state.expandedId = null;
+        state.focusId = null;
+        state.focusWarningSha = null;
+        state.lastAppliedFocus = null;
+        state.shouldScrollFocus = false;
+        clearReplyTarget(true);
+        renderFeed({ preserveAnim: true });
+        if (state.groupId) {
+          window.DotBridgeData.chatFocus(state.groupId, null);
+        }
+      }
+      chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
+      updateJumpLatestVisibility();
+    });
+  }
+
+  chatFeedEl.addEventListener("scroll", scheduleJumpLatestUpdate, { passive: true });
+  window.addEventListener("resize", scheduleJumpLatestUpdate);
+
+  window.addEventListener("storage", function (ev) {
+    if (!window.DotBridgeData.hasBackend() && ev && ev.key === "dotbridge_v2_theme" && ev.newValue) {
+      try {
+        applyTheme(JSON.parse(ev.newValue));
+      } catch (_err) {
+        // Ignore malformed storage values
+      }
+    }
+  });
+
+  window.DotBridgeV2 = {
+    refresh: refresh,
+    focus: focusMessage,
+    ready: window.DotBridgeData.startCard(refresh),
+    prepare: function (target) {
+      var focus = target.filename || (target.warning ? "warning:" + target.warning : null);
+      if (state.groupId === target.group && !focus) return Promise.resolve(true);
+      return refreshQueued({group: target.group, focus: focus, useCache: true, fromExternal: true})
+        .then(function () { return state.groupId === target.group; });
+    }
+  };
+
+  window.DotBridgeData.applyInitialChrome();
+})();

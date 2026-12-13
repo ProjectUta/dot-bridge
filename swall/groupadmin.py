@@ -1,0 +1,537 @@
+"""群组加入、关联与移除。命令行和窗口共用这些事务。"""
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+import install_snapshot as installer
+
+from . import backends, changes, history
+from .executable import ROOT
+from .gitio import Git
+from .groups import delivery_guard, group_key, normalize
+from .parser import MEMBER_NAME, parse_absent
+from .send import gh_command
+from .state import FileLock, _mutex, read_json, safe_child as _safe_child, write_json
+
+SUPPORTED_VERSIONS = frozenset({1})
+
+
+def parse_link(link):
+    if not isinstance(link, str) or not re.fullmatch(
+            r"(?:https://github\.com/|git@github\.com:)?[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", link):
+        raise ValueError("请输入 GitHub HTTPS 链接、SSH 链接或 owner/name")
+    repo = {"github": link}
+    normalize(repo)
+    return repo["key"]
+
+
+def _configured(path):
+    return (ROOT / Path(os.path.expandvars(path)).expanduser()).resolve()
+
+
+def clone_path(store, key):
+    return _safe_child(store.data, "groups", changes._digest(key), "repo")
+
+
+def _overlap(first, second):
+    return first.is_relative_to(second) or second.is_relative_to(first)
+
+
+def _check_locations(store, repos, dest, folder=None, current=None):
+    for other in repos:
+        if other is current:
+            continue
+        for field in ("path", "workdir"):
+            if other.get(field):
+                path = _configured(other[field])
+                if _overlap(path, dest) or (folder and _overlap(path, folder)):
+                    raise ValueError("路径与其他群组的目录重叠")
+    if folder and _overlap(folder, store.data.resolve()):
+        raise ValueError("工作目录不能与 Dot Bridge 数据目录重叠")
+
+
+def _workdir(value, key):
+    if not isinstance(value, (str, Path)) or not str(value).strip():
+        raise ValueError("请选择 Git 工作树根目录")
+    path = Path(value).expanduser().resolve(strict=True)
+    git = Git(path, create_hooks=False)
+    if Path(git.text("rev-parse", "--show-toplevel")).resolve() != path:
+        raise ValueError("请选择 Git 工作树根目录")
+    origin = git.text("config", "--get", "remote.origin.url")
+    if (not origin.startswith(("https://github.com/", "git@github.com:"))
+            or parse_link(origin).casefold() != key.casefold()):
+        raise ValueError("工作目录的 origin 与群组不符")
+    return path
+
+
+def _find(config, key):
+    if not isinstance(key, str) or not key:
+        raise ValueError("群组键无效")
+    return next((r for r in config["repos"] if group_key(r).casefold() == key.casefold()), None)
+
+
+def _read_config(path):
+    return json.loads(path.read_text(encoding="utf-8-sig"))
+
+
+def _lookup(config, link, runner, *, for_invite=False):
+    slug = parse_link(link)
+    program, run = gh_command(config, runner, timeout=20)
+    try:
+        info = json.loads(run([program, "api", "repos/" + slug]))
+    except (RuntimeError, OSError, ValueError) as error:
+        raise ValueError("无法读取 GitHub 仓库，请检查仓库是否存在及读取权限") from error
+    if not isinstance(info, dict) or not isinstance(info.get("permissions"), dict):
+        raise ValueError("GitHub 未返回仓库权限")
+    key = info.get("full_name")
+    if parse_link(key) != key:
+        raise ValueError("GitHub 返回的仓库名称无效")
+    if for_invite:
+        if info["permissions"].get("admin") is not True:
+            raise ValueError("你没有这个仓库的管理员权限，请让仓库管理员邀请")
+        if (info.get("owner") or {}).get("type") not in ("User", "Organization"):
+            raise ValueError("GitHub 未返回支持的仓库所有者类型")
+    return key, info, program, run
+
+
+def _clone(stage, key, branch):
+    git = Git(stage, create_hooks=False)
+    if not isinstance(branch, str) or not branch or branch == "@" or branch.startswith("-") or "@{" in branch:
+        raise ValueError("分支名无效")
+    git.run("check-ref-format", "--branch", branch)
+    url = "https://github.com/" + key + ".git"
+    if git.text("ls-remote", "--get-url", url) != url:
+        raise ValueError("Git 配置重写了克隆源地址")
+    git.run("clone", "--no-checkout", "--no-recurse-submodules", "--single-branch",
+            "--template=", "--branch", branch, "--", url, "repo", https_only=True)
+    repo = Git(stage / "repo", create_hooks=False)
+    repo.run("config", "protocol.allow", "never")
+    repo.run("config", "protocol.https.allow", "always")
+    repo.run("config", "http.followRedirects", "false")
+    repo.run("config", "core.sparseCheckout", "true")
+    repo.run("config", "core.sparseCheckoutCone", "false")
+    repo.run("config", "core.symlinks", "false")
+    patterns = repo.repo / ".git/info/sparse-checkout"
+    patterns.parent.mkdir(exist_ok=True)
+    patterns.write_bytes(b"/.bridge/\n")
+    return repo
+
+
+def supported_version(git, entries):
+    if "VERSION" not in entries:
+        return True
+    mode, size, oid = entries["VERSION"]
+    if mode not in (b"100644", b"100755") or size > 32:
+        return False
+    value = git.blobs([oid], max_letter_bytes=32)[oid].strip()
+    return value.isdigit() and int(value) in SUPPORTED_VERSIONS
+
+
+def update_copy(store, key, inputs, sha):
+    """旧配置可指向工作仓库；只有本安装为该键分配的克隆才允许检出。"""
+    if inputs.get("scope") != "bridge":
+        return
+    path = clone_path(store, key)
+    if Path(inputs["path"]).resolve() == path:
+        if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha):
+            raise ValueError("已审提交无效")
+        Git(path).run("checkout", "--detach", "--force", sha, "--")
+
+
+def _restore(path, original):
+    if original is not None and path.exists() and path.read_bytes() == original:
+        return
+    if original is None:
+        path.unlink(missing_ok=True)
+    else:
+        installer.write_settings_file(path, original)
+
+
+def _settings(root, folder, me, *, remove, preview, rollback):
+    path = _safe_child(folder, ".claude", "settings.local.json")
+    backup = _safe_child(folder, ".claude", "settings.local.json.bak")
+    original = path.read_bytes() if path.exists() else None
+    if not preview:
+        if not path.parent.exists():
+            rollback.callback(lambda: path.parent.rmdir() if path.parent.exists() else None)
+        for item in (path, backup):
+            rollback.callback(_restore, item, item.read_bytes() if item.exists() else None)
+    if remove:
+        if original is None:
+            return
+        settings = json.loads(original.decode("utf-8-sig"), parse_constant=installer.invalid_constant)
+        if not isinstance(settings, dict):
+            raise ValueError("Claude 设置必须是 JSON 对象")
+        cleaned, changed = installer.strip_settings(settings, {installer.hook_command(root, folder)},
+                                                    installer._identity(settings) == me, exact_entry=True)
+        if changed and not preview:
+            installer.write_settings_file(backup, original)
+            write_json(path, cleaned)
+    elif installer.merge_settings(root, folder, me, preview) == "Claude 设置需要手动合并":
+        raise ValueError("Claude 设置无法自动合并，请检查 settings.local.json")
+
+
+def add_group(config_path, store, link, *, workdir=None, me=None, branch="main", dry_run=False, gh_runner=None):
+    config = _read_config(config_path)
+    key, info, program, gh = _lookup(config, link, gh_runner)
+    if _find(config, key):
+        return dict(ok=True, status="已添加", key=key)
+    dest = clone_path(store, key)
+    folder = _workdir(workdir, key) if workdir is not None else None
+    _check_locations(store, config["repos"], dest, folder)
+    root = config_path.parent.resolve()
+    # 未审文件不检出。预检只使用自动清理的临时克隆，发布时在目标卷上暂存。
+    with ExitStack() as cleanup:
+        staging = None
+        if not dry_run:
+            if not store.data.exists():
+                store.data.mkdir(parents=True, exist_ok=True)
+                cleanup.callback(_remove_empty, store.data)
+            staging = dest.parent.parent
+            if not staging.exists():
+                staging.mkdir(parents=True, exist_ok=True)
+                cleanup.callback(_remove_empty, staging)
+        stage = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=staging)))
+        git = _clone(stage, key, branch)
+        sha = git.pin(branch)
+        entries = git.objects(sha, ".bridge")
+        if "PROTOCOL.md" not in entries:
+            return dict(ok=False, status="no_bridge", error="该仓库还没有桥，可以在 Dot Bridge 里为它建桥")
+        if entries["PROTOCOL.md"][0] not in (b"100644", b"100755"):
+            raise ValueError("该仓库还没有桥，请使用 create-bridge 建桥")
+        login = me
+        if login is None:
+            login = gh([program, "api", "user", "--jq", ".login"]).strip()
+            if isinstance(login, bytes):
+                login = login.decode("utf-8")
+        if not isinstance(login, str) or not MEMBER_NAME.fullmatch(login):
+            raise ValueError("无效的 GitHub 用户名")
+        members = [m for m in git.roster(sha) if m.casefold() == login.casefold()]
+        if len(members) > 1:
+            raise ValueError("成员名单存在大小写重复的身份")
+        member = members[0] if members else login
+        absent = parse_absent(git.contracts(sha).decode())
+        reason = ""
+        if not supported_version(git, entries):
+            reason = "该群协议版本较新，请更新 Dot Bridge"
+        elif info["permissions"].get("push") is not True:
+            reason = "没有推送权限"
+        entry = dict(key=key, label=key.split("/")[1], github=key, path=str(dest),
+                     workdir=str(folder) if folder else None, me=member, branch=branch, scope="bridge")
+        needs_roster = not reason and (not members or member in absent)
+        if reason:
+            entry["readonly"] = True
+            entry["readonly_reason"] = reason
+        result = dict(ok=True, key=key, status="只读加入" if reason else "将加入", reason=reason,
+                      awaiting_write=False, path=str(dest), workdir=entry["workdir"],
+                      me=member, branch=branch, scope="bridge")
+        if dry_run:
+            if dest.parent.exists():
+                raise ValueError("克隆目标已存在")
+            if folder and backends.selection(config, store.data)[0] == "claude":
+                _settings(root, folder, member, remove=False, preview=True, rollback=cleanup)
+            return result
+        request = info["permissions"].get("push") is not True
+        if not register_clone(config_path, store, entry, git, folder, request=request, enroll=needs_roster):
+            return dict(ok=True, status="已添加", key=key)
+        if request:
+            from .invites import send_request
+            try:
+                with delivery_guard(entry, store):
+                    send_request(config, entry, store, gh_runner)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                result["request_error"] = str(error)
+                store.log(f"加入请求待重试：{error}", key)
+            else:
+                result["awaiting_write"] = True
+        if needs_roster:
+            from .bridgeadmin import auto_enroll
+            try:
+                with delivery_guard(entry, store):
+                    auto_enroll(config, entry, store, gh_runner)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+                store.log(f"自动加入名单待重试：{error}", key)
+        return dict(result, status="只读加入" if reason else "已加入")
+
+
+def register_clone(config_path, store, entry, git, folder, *, created_sha=None, request=False, enroll=False):
+    """原子发布克隆、配置及建桥者逐字节确认过的基准。"""
+    key = entry["key"]
+    with (FileLock(store.data / "scan.lock"), _mutex(store.guard),
+          _mutex(store.data / ".settings.guard"), ExitStack() as undo):
+        config = _read_config(config_path)
+        if _find(config, key):
+            return False
+        dest = clone_path(store, key)
+        _check_locations(store, config["repos"], dest, folder)
+        writes, files = _remove_plan(store, config, entry, include_clone=False)
+        dest.parent.mkdir()
+        undo.callback(dest.parent.rmdir)
+        git.repo.rename(dest)
+        undo.callback(dest.rename, git.repo)
+        if request:
+            state = writes.setdefault(store.path, read_json(store.path, {}))
+            state.setdefault("join_requests", {})[key] = dict(requested_at=time.time(), sent=False)
+        if enroll:
+            state = writes.setdefault(store.path, read_json(store.path, {}))
+            state.setdefault("roster_retry", {})[key] = True
+        if created_sha:
+            update_copy(store, key, entry, created_sha)
+            state = writes.setdefault(store.path, read_json(store.path, {}))
+            state.setdefault("repos", {})[key] = dict(
+                last_sha=created_sha, checked_sha=created_sha, approved_sha=created_sha,
+                pending_warnings=[], scan_inputs={k: entry[k] for k in ("scope", "me", "path", "branch")})
+        if folder and backends.selection(config, store.data)[0] == "claude":
+            _settings(config_path.parent.resolve(), folder, entry["me"], remove=False, preview=False, rollback=undo)
+        config["repos"].append(entry)
+        writes[config_path] = config
+        _publish(store, writes, files)
+        undo.pop_all()
+    return True
+
+
+def _remove_empty(directory):
+    if directory.is_dir() and not any(directory.iterdir()):
+        directory.rmdir()
+
+
+def set_group_label(config_path, store, key, label):
+    if not isinstance(label, str) or label.splitlines() != [label]:
+        raise ValueError("群组显示名须为单行文本")
+    label = label.strip()
+    if not 1 <= len(label) <= 40 or not label.isprintable():
+        raise ValueError("群组显示名须为 1 至 40 个可打印字符")
+    with FileLock(store.data / "scan.lock"), _mutex(store.guard):
+        config = _read_config(config_path)
+        entry = _find(config, key)
+        if entry is None:
+            raise ValueError("群组未添加")
+        entry["label"] = label
+        write_json(config_path, config)
+        return dict(ok=True, group=group_key(entry), label=label)
+
+
+def link_workdir(config_path, store, key, workdir):
+    with FileLock(store.data / "scan.lock"), _mutex(store.guard), ExitStack() as undo:
+        config = _read_config(config_path)
+        entry = _find(config, key)
+        if entry is None:
+            raise ValueError("群组未添加")
+        key = group_key(entry)
+        folder = _workdir(workdir, key)
+        _check_locations(store, config["repos"], _configured(entry["path"]), folder, current=entry)
+        root = config_path.parent.resolve()
+        if entry.get("workdir") and _configured(entry["workdir"]) != folder:
+            _settings(root, _configured(entry["workdir"]), entry["me"], remove=True, preview=False, rollback=undo)
+        if backends.selection(config, store.data)[0] == "claude":
+            _settings(root, folder, entry["me"], remove=False, preview=False, rollback=undo)
+        entry["workdir"] = str(folder)
+        write_json(config_path, config)
+        undo.pop_all()
+        return dict(ok=True, status="已关联", key=key, workdir=str(folder))
+
+
+def _remove_plan(store, config, entry, *, include_clone=True):
+    key = group_key(entry)
+    aliases = {key}
+    old = entry.get("name")
+    if old and not any(r is not entry and old in (r.get("name"), group_key(r)) for r in config["repos"]):
+        aliases.add(old)
+    state = read_json(_safe_child(store.data, "state.json"), {})
+    settings_path = _safe_child(store.data, "settings.json")
+    settings = read_json(settings_path, {})
+    files = set()
+
+    def handoff(item):
+        path = store.handoff_path(item)
+        files.update((path, path.with_suffix(".command")))
+
+    for path in _safe_child(store.data, "handoff").glob("*.json"):
+        if not re.fullmatch(r"[0-9a-f]{24}\.json", path.name):
+            continue
+        record = read_json(_safe_child(store.data, "handoff", path.name))
+        if isinstance(record, dict) and record.get("repo") in aliases:
+            files.add(path)
+    for path in _safe_child(store.data, "queue").glob("*.json"):
+        item = read_json(_safe_child(store.data, "queue", path.name))
+        if item["repo"] in aliases:
+            files.add(path)
+            handoff(item)
+    for field in ("repos", "farewells", "join_requests", "pending_invites", "invite_checks", "member_events", "group_notices",
+                  "roster_retry", "query_dates", "announcement_ids", "announcement_outbox", "admin_groups",
+                  "joined_members", "departures"):
+        for alias in aliases:
+            state.get(field, {}).pop(alias, None)
+    for token, task in list(state.get("outbox", {}).items()):
+        if task["group"] in aliases:
+            del state["outbox"][token]
+    for alias in aliases:
+        state.get("published", {}).pop(alias, None)
+    if "notices" in state:
+        state["notices"] = [row for row in state["notices"] if row["key"] not in aliases]
+        ids = {row["id"] for row in state["notices"]}
+        state["notice_tray"] = [i for i in state.get("notice_tray", []) if i in ids]
+    for field in ("handled", "handed_off_at", "handoff_backends", "plans", "mentions", "mention_retries", "seen", "shown",
+                  "own_status_commits"):
+        mapping = state.get(field, {})
+        for token in list(mapping):
+            parts = json.loads(token)
+            if parts[0] in aliases:
+                if field in ("handled", "handed_off_at", "handoff_backends") and len(parts) == 3:
+                    handoff(dict(zip(("repo", "filename", "fingerprint"), parts)))
+                del mapping[token]
+
+    def belongs(token):
+        parts = json.loads(token)
+        return parts[0] in aliases or (parts[0] == "warning" and parts[1] in aliases)
+
+    if "tray_repos" in state:
+        state["tray_repos"] = [v for v in state["tray_repos"] if v not in aliases]
+    for obj, field in ((state, "tray_letters"), (state, "attention_before_ack"),
+                       (state.get("last_ui_launch", {}), "attention")):
+        if field in obj:
+            obj[field] = [v for v in obj[field] if not belongs(v)]
+    remarks = settings.get("remarks", {})
+    if remarks and all(isinstance(v, str) for v in remarks.values()):
+        if len(config["repos"]) != 1:
+            raise ValueError("旧版全局备注无法归属到唯一群组")
+        settings["remarks"] = {group_key(config["repos"][0]): remarks}
+    for field in ("remarks", "starred", "group_reminder_modes"):
+        for alias in aliases:
+            settings.get(field, {}).pop(alias, None)
+    for alias in aliases:
+        files.update((changes._directory(store, alias), history._cache_path(store.data, alias)))
+    from .bridgeadmin import _receipt
+    for operation in ("invite", "join-roster", "announce", "leave", "create"):
+        files.add(_receipt(store, operation, key))
+    path = _configured(entry["path"])
+    managed = clone_path(store, key)
+    if include_clone and path == managed:
+        _check_locations(store, config["repos"], managed.parent, None, current=entry)
+        if entry.get("workdir") and _overlap(managed.parent, _configured(entry["workdir"])):
+            raise ValueError("工作目录与 Dot Bridge 克隆重叠")
+        files.add(managed.parent)
+    writes = {p: v for p, v in ((store.path, state), (settings_path, settings)) if v != read_json(p, {})}
+    validated = {_safe_child(store.data, p.relative_to(store.data)) for p in files}
+    return writes, {p for p in validated if p.exists()}
+
+
+def _publish(store, writes, files):
+    # 退役的文件先移到同一卷，任一配置替换失败均可按相反顺序还原。
+    with ExitStack() as cleanup, ExitStack() as undo:
+        if files:
+            trash = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=store.data)))
+            for i, src in enumerate(sorted(files)):
+                dst = trash / str(i)
+                src.rename(dst)
+                undo.callback(dst.rename, src)
+        for path, obj in writes.items():
+            original = path.read_bytes() if path.exists() else None
+            write_json(path, obj)
+            undo.callback(_restore, path, original)
+        undo.pop_all()
+
+
+def remove_group(config_path, store, key, *, dry_run=False):
+    with ExitStack() as locks:
+        if not dry_run:
+            locks.enter_context(FileLock(store.data / "scan.lock"))
+        config = _read_config(config_path)
+        entry = _find(config, key)
+        if entry is None:
+            raise ValueError("群组未添加")
+        key = group_key(entry)
+        if not dry_run:
+            locks.enter_context(delivery_guard(entry, store))
+            locks.enter_context(_mutex(store.guard))
+            locks.enter_context(_mutex(store.data / ".settings.guard"))
+        writes, files = _remove_plan(store, config, entry)
+        config["repos"].remove(entry)
+        writes[config_path] = config
+        with ExitStack() as undo:
+            if entry.get("workdir"):
+                folder = _configured(entry["workdir"])
+                _check_locations(store, config["repos"], clone_path(store, key), folder)
+                _settings(config_path.parent.resolve(), folder, entry["me"], remove=True,
+                          preview=dry_run, rollback=undo)
+            if dry_run:
+                return dict(ok=True, status="将移除", key=key, workdir=entry.get("workdir"),
+                            files=[str(p) for p in sorted(files | set(writes))])
+            _publish(store, writes, files)
+            undo.pop_all()
+        if clone_path(store, key) in files:
+            _remove_empty(clone_path(store, key).parent)
+        return dict(ok=True, status="已移除", key=key)
+
+
+
+def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None):
+    from datetime import datetime
+    from . import bridgeadmin, farewell
+    from .parser import parse_departed, parse_roster
+
+    with FileLock(store.data / "scan.lock", stale_after=None):
+        config = _read_config(config_path)
+        entry = _find(config, key)
+        if entry is None:
+            raise ValueError("群组未添加")
+        key = group_key(entry)
+        with delivery_guard(entry, store):
+            base = None
+            readonly = bool(entry.get("readonly"))
+            if not readonly and entry.get("github"):
+                canonical, info, _, _ = _lookup(config, key, gh_runner)
+                if canonical.casefold() != key.casefold():
+                    raise ValueError("目标群组不符")
+                readonly = info["permissions"].get("push") is not True
+            receipt = bridgeadmin._receipt(store, "leave", key)
+            now = datetime.now()
+            if preview_hash is not None:
+                saved = read_json(receipt, {})
+                if saved.get("preview_hash") != preview_hash or not saved.get("at"):
+                    raise ValueError("退出预览已变化，请重新预览")
+                previewed_at = datetime.fromisoformat(saved["at"])
+                if previewed_at.date() != now.date():
+                    raise ValueError("退出日期已变化，请重新预览")
+                now = previewed_at
+            if not readonly:
+                git = Git(_configured(entry["path"]))
+                if entry.get("github"):
+                    bridgeadmin._check_origin(git, key)
+                base = bridgeadmin._preview_tip(git, entry["branch"])
+                readonly = not supported_version(git, git.objects(base, ".bridge"))
+            target = dict(entry, path=str(_configured(entry["path"])))
+            local = True
+            if readonly:
+                note = "只读群无法通知其他成员，只会从本机移除"
+            else:
+                contracts = git.contracts(base).decode()
+                me = entry["me"]
+                local = me not in parse_roster(contracts) or me in parse_departed(contracts)
+                note = "本人不在群中，只会从本机移除"
+                if not local:
+                    from .groups import require_writable
+                    require_writable(entry, store)
+                    farewell.check_identity(target)
+                    note = f"将 {me} 的名单平台改为已退出（{now.date()}），随后清理本机群组"
+            digest = bridgeadmin._hash(["leave", entry, base, local, note, str(now.date())])
+            if preview_hash is None:
+                write_json(receipt, {"preview_hash": digest, "at": now.isoformat()})
+                return dict(ok=True, key=key, preview_hash=digest, description=note, local_only=local)
+            if preview_hash != digest:
+                raise ValueError("退出预览已变化，请重新预览")
+            if not local:
+                raw = contracts.encode()
+                revised = farewell.mark_departed(raw, me, str(now.date()))
+                bridgeadmin.membership_push(git, entry["branch"], base, raw, revised, store, "退出群聊成员名单")
+            with _mutex(store.guard), _mutex(store.data / ".settings.guard"):
+                writes, files = _remove_plan(store, config, entry)
+                config["repos"].remove(entry)
+                writes[config_path] = config
+                _publish(store, writes, files)
+            return dict(ok=True, key=key, status="已退出", local_only=local)

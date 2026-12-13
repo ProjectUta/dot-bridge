@@ -1,0 +1,657 @@
+import json
+import sys
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+import main
+from swall import verdict, webui
+from swall.state import Store
+from swall.tray import core
+
+
+class ClientApiTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.store = Store(Path(temp.name))
+        self.config = {"repos": [{"name": "chat", "me": "Me", "path": temp.name}]}
+        self.api = webui.Api(self.config, self.store)
+
+    def test_wizard_choice_and_preferences(self):
+        api = self.api
+        with patch.object(api, "_available_targets", return_value=[]) as targets, \
+                patch("swall.i18n.locale.getlocale", return_value=("Japanese_Japan", "932")):
+            fresh = api.client_preferences()
+            self.assertTrue(fresh["choice_required"])
+            self.assertEqual(fresh["language"], "ja")
+            self.assertIsNone(fresh["backend"])
+            self.assertIsNone(fresh["handoff_target"])
+            self.assertFalse(api.client_set_backend("none")["ok"])
+            self.assertFalse(api.client_set_backend("none", 1)["ok"])
+            self.assertFalse(api.client_set_preferences({"ai_backend": "none"})["ok"])
+            self.assertTrue(api.client_preferences()["choice_required"])
+            self.assertTrue(api.client_set_backend("none", True)["ok"])
+            self.assertFalse(api.client_preferences()["choice_required"])
+            self.assertEqual(api.client_preferences()["backend"], "none")
+            self.assertIn("不使用 AI 分析", api.client_status()["extra"])
+            self.assertIn("none", [o["id"] for o in api.client_api_providers()["options"]])
+            for value in ("claude", "file", "none", "api-openai", [], 1):
+                self.assertFalse(api.client_set_preferences({"handoff_target": value})["ok"])
+            targets.return_value = ["codex-cli"]
+            with TemporaryDirectory() as folder:
+                saved = dict(language="en", default_workdir=folder, handoff_target="codex-cli")
+                self.assertTrue(api.client_set_preferences(saved)["ok"])
+                prefs = api.client_preferences()
+                for field, value in saved.items():
+                    self.assertEqual(prefs[field], value)
+                self.assertEqual(api.get_state()["language"], "en")
+                self.assertEqual(list(Path(folder).iterdir()), [])
+                for bad in ("relative", "", 123, {}, folder + "\x00", str(self.store.data / "settings.json"),
+                            str(Path(folder) / "missing")):
+                    self.assertFalse(api.client_set_preferences(dict(language="ja", default_workdir=bad))["ok"])
+                for bad in (None, [], "xx"):
+                    self.assertFalse(api.client_set_preferences({"language": bad})["ok"])
+                self.assertEqual(api.client_preferences(), prefs)
+                with patch("swall.groupadmin.add_group", side_effect=lambda *a, **k: dict(ok=True, workdir=k.get("workdir"))), \
+                        patch.object(api, "_reload_groups"):
+                    self.assertEqual(api.client_add_group_check("a/b")["workdir"], folder)
+                    self.assertEqual(api.client_add_group("a/b", "override", True)["workdir"], "override")
+                    self.assertIsNone(api.client_add_group("a/b", None, True)["workdir"])
+                self.assertTrue(api.client_set_preferences({"default_workdir": None})["ok"])
+                self.assertIsNone(api.client_preferences()["default_workdir"])
+            self.assertEqual(api.client_preferences()["backend"], "none")
+
+    def test_api_lifecycle_and_default(self):
+        from swall import apibackends, credstore, handoff
+        from swall.state import write_json
+        import io
+        key = "canary-secret-4321"
+        provider = "api-openai"
+        url = "https://example.invalid/v1"
+        path = self.store.data / "config.json"
+        path.write_text(json.dumps(dict(self.config, other=9)), encoding="utf-8")
+        api = webui.Api(self.config, self.store, config_path=path)
+        blobs = {}
+
+        def access(name, action, blob=None):
+            if action == "load":
+                return blobs.get(name)
+            if action == "save":
+                blobs[name] = blob
+            if action == "delete":
+                blobs.pop(name, None)
+
+        with (patch.object(credstore, "_access", side_effect=access),
+              patch.object(apibackends, "urlopen") as http, self.assertNoLogs()):
+            self.assertFalse(api.set_backend(provider)["ok"])
+            self.assertEqual(len(api.client_api_providers()["providers"]), 3)
+            http.return_value = io.BytesIO(b'{"choices":[{"message":{"content":"OK"}}]}')
+            self.assertEqual(api.client_api_test(provider, key, "m", url), {"ok": True})
+            self.assertEqual(blobs, {})
+            with api._write_lock:
+                self.assertFalse(api.client_api_save(provider, key)["ok"])
+            self.assertEqual(api.client_api_save(provider, key, "m", url + "/"), {"ok": True, "masked_tail": "尾号 4321"})
+            config = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(config["api_backends"], {provider: dict(model="m", base_url=url)})
+            self.assertEqual(config["other"], 9)
+            self.assertTrue(api.set_backend(provider)["ok"])
+            status = api.client_api_providers()
+            self.assertEqual(status["backend"], provider)
+            self.assertIn(provider, [row["id"] for row in status["options"] if row["available"]])
+            row, = [item for item in status["providers"] if item["configured"]]
+            self.assertEqual(row["masked_tail"], "尾号 4321")
+            self.assertEqual(api.get_settings()["backend"], provider)
+            self.assertFalse(any("api-" in t for t in handoff.available_targets(config)))
+            self.assertNotIn(key, repr(status))
+            http.side_effect = OSError(key)
+            self.assertFalse(api.client_api_test(provider)["ok"])
+            self.assertNotIn(key, str(api.client_api_test(provider)))
+            http.reset_mock()
+            self.assertFalse(api.client_api_test(provider, base_url="https://other.invalid")["ok"])
+            http.assert_not_called()
+            def fail_config(target, value):
+                if target == path:
+                    raise OSError("full")
+                write_json(target, value)
+
+            with patch("swall.state.write_json", side_effect=fail_config):
+                self.assertFalse(api.client_api_save(provider, "replacement-7890")["ok"])
+            self.assertEqual(credstore.load(provider, url), "尾号 4321")
+            self.assertEqual(api.client_api_delete(provider), {"ok": True})
+            self.assertFalse(api.set_backend(provider)["ok"])
+            self.assertFalse(any(row["configured"] for row in api.client_api_providers()["providers"]))
+            for file in self.store.data.rglob("*"):
+                if file.is_file():
+                    self.assertNotIn(key.encode(), file.read_bytes())
+
+    def test_api_rejects_insecure_settings(self):
+        key = "canary-secret-1234"
+        path = self.store.data / "config.json"
+        path.write_text('{"repos":[]}', encoding="utf-8")
+        api = webui.Api(self.config, self.store, config_path=path)
+        with patch("swall.credstore._access") as store, patch("swall.apibackends.urlopen") as http:
+            for url in ("http://example.invalid", "https://user@example.invalid", "https://example.invalid?key=" + key,
+                        "https://example.invalid#" + key, "https://example.invalid/" + key, "https://[broken", 1):
+                for method in (api.client_api_test, api.client_api_save):
+                    result = method("api-openai", key, "m", url)
+                    self.assertFalse(result["ok"])
+                    self.assertNotIn(key, str(result))
+            for args in (("api-openai", key, key), ("api-gemini", key, "foo/bar"),
+                         ("api-anthropic", key, "m", "https://other.invalid"), (key, key)):
+                self.assertFalse(api.client_api_save(*args)["ok"])
+            store.assert_not_called()
+            http.assert_not_called()
+            self.assertNotIn(key, path.read_text("utf-8"))
+
+    def test_notice_retention_and_read_state_are_separate_from_mail(self):
+        from swall import notices, scan
+        from swall.state import pending_keys
+        repo, = self.config["repos"]
+        with self.store.edit() as state:
+            state["pending_invites"] = {"chat": {"nova": dict(login="Nova", stage="invited", invited_at=12)}}
+            for i in range(501):
+                notices.add(self.store, state, repo, "invite_accepted", f"成员 {i} 已接受邀请")
+        events = self.api.client_notices()["notices"]
+        self.assertEqual(len(events), 500)
+        self.assertNotIn("成员 0 已接受邀请", [event["text"] for event in events])
+        self.assertEqual(len({event["id"] for event in events}), 500)
+        self.assertEqual(set(events[0]), {"id", "key", "label", "kind", "text", "at", "read", "title"})
+        self.assertEqual(self.api.client_pending_invites(),
+                         [dict(key="chat", label="chat", login="Nova", invited_at=12, stage="invited")])
+        launch = Mock()
+        scan.maybe_launch_ui(self.store, [repo], launch)
+        launch.assert_not_called()
+        self.assertFalse(pending_keys(self.store.read()))
+        self.assertFalse(self.store.pending())
+        drawer = self.api.drawer_data()
+        self.assertEqual(drawer["pending"], [])
+        group, = drawer["groups"]
+        self.assertEqual([group[k] for k in ("new", "unread", "pending")], [0, 0, 0])
+        self.assertEqual(self.api.chat_data("chat")["messages"], [])
+        self.assertEqual(self.api.client_mark_notices_read([events[0]["id"]]), {"ok": True})
+        self.assertEqual(self.api.client_notices()["unread"], 499)
+        self.assertTrue(self.api.client_notices()["notices"][0]["read"])
+        self.api.client_mark_notices_read()
+        self.assertEqual(self.api.client_notices()["unread"], 0)
+        with self.store.edit() as state:
+            state["notices"][0]["at"] -= notices.LIFETIME + 1
+            state["notices"][0]["read"] = False
+        self.assertEqual(len(self.api.client_notices()["notices"]), 499)
+        self.assertEqual(self.api.client_notices()["unread"], 0)
+        history = self.api.client_notice_history(499, 1)
+        self.assertEqual(history["total"], 500)
+        self.assertEqual(history["notices"][0]["id"], events[-1]["id"])
+
+    def test_member_balloon_once_respects_effective_dnd(self):
+        from swall import notices
+        repo, = self.config["repos"]
+        tray = core.Tray.__new__(core.Tray)
+        tray.data = self.store.data
+
+        def record(message):
+            with self.store.edit() as state:
+                notices.add(self.store, state, repo, "invite_accepted", message)
+
+        record("Nova 已接受邀请")
+        self.assertEqual(tray.group_notice(), ("Dot Bridge 通知", "Nova 已接受邀请"))
+        self.assertIsNone(tray.group_notice())
+        record("Sky 已接受邀请")
+        webui.backends.update_setting(tray.data, "reminder_mode", "dnd")
+        self.assertIsNone(tray.group_notice())
+        record("Ash 已接受邀请")
+        webui.backends.update_setting(tray.data, "reminder_mode", "normal")
+        self.assertIsNone(tray.group_notice())
+        webui.backends.update_setting(tray.data, "group_reminder_modes", {"chat": "dnd"})
+        record("Echo 已接受邀请")
+        self.assertIsNone(tray.group_notice())
+        self.assertEqual(len(self.api.client_notices()["notices"]), 4)
+
+    def test_status_maps_one_verdict_and_uses_its_line(self):
+        hint = verdict.Finding("MENTION_FAILED", "hint", facts={"count": 2})
+        for result, level in ((verdict.Verdict(), "ok"), (verdict.Verdict(hints=[hint]), "amber"),
+                              (verdict.Verdict(state="clock"), "checking"),
+                              (verdict.Verdict(confirming={"why": "file"}), "checking"),
+                              (verdict.Verdict(red=[verdict.Finding("STOPPED", "red")], hints=[hint]), "red")):
+            with self.subTest(level=level), patch("swall.health.now", return_value={}), \
+                    patch.object(verdict, "one_shot", return_value=result) as evaluate, \
+                    patch.object(verdict, "first_line", return_value="[bridge] original") as line:
+                status = self.api.client_status()
+                self.assertEqual(status, {"level": level, "line": "original",
+                                          "extra": [verdict.hint_text(hint, {})] if result.hints else []})
+                evaluate.assert_called_once_with(self.store.data, {})
+                line.assert_called_once_with(result, {})
+
+    def test_theme_persistence_validation_and_shared_lock(self):
+        self.assertEqual(self.api.client_theme(), "system")
+        self.api.set_language("en")
+        for theme in ("light", "dark", "system"):
+            self.assertEqual(self.api.set_theme(theme), {"ok": True})
+            self.assertEqual(self.api.client_theme(), theme)
+            self.assertEqual(json.loads((self.store.data / "settings.json").read_text("utf-8")),
+                             {"theme": theme, "language": "en"})
+        with self.api._write_lock:
+            self.assertEqual(self.api.set_theme("dark"), self.api.set_language("ja"))
+            self.assertFalse(self.api.set_theme("dark")["ok"])
+            self.assertEqual(self.api.client_theme(), "system")
+        for invalid in ("auto", "Dark", [], None):
+            self.assertFalse(self.api.set_theme(invalid)["ok"])
+        self.assertEqual(self.api.client_theme(), "system")
+
+    def test_review_selects_only_a_live_checked_key(self):
+        api = webui.Api(self.config, self.store, client=True)
+        item = dict(repo="chat", filename="20261209-1000-test.md", fingerprint="fingerprint", pinned="a"*40)
+        with self.store.edit() as state:
+            state["repos"]["chat"] = {"checked_sha": item["pinned"]}
+        key = self.store.item_key(item)
+        self.store.put(item)
+        self.assertEqual(api.client_open_review(key), {"ok": True})
+        self.assertEqual(api._current, key)
+        self.store.finish(item, "ignored")
+        self.assertFalse(api.client_open_review(key)["ok"])
+
+    def test_tray_switch_uses_shared_write_lock_and_only_publishes_success(self):
+        data = self.store.data
+        self.api.set_language("en")
+        self.assertIs(self.api.get_settings()["tray_enabled"], False)
+
+        def configure(directory, operation):
+            self.assertTrue(self.api._write_lock.locked())
+            webui.backends.update_setting(directory, "tray_enabled", operation == "enable")
+
+        with patch.object(core, "configure_startup", side_effect=configure) as startup:
+            for enabled, operation in ((True, "enable"), (False, "disable")):
+                self.assertEqual(self.api.set_tray_enabled(enabled), {"ok": True})
+                startup.assert_called_with(data, operation)
+                self.assertIs(self.api.get_settings()["tray_enabled"], enabled)
+            startup.reset_mock()
+            with self.api._write_lock:
+                self.assertFalse(self.api.set_tray_enabled(True)["ok"])
+            for invalid in ("false", 1, None):
+                self.assertFalse(self.api.set_tray_enabled(invalid)["ok"])
+            startup.assert_not_called()
+
+        for original in (True, False):
+            webui.backends.update_setting(data, "tray_enabled", original)
+            with patch.object(core, "configure_startup", side_effect=RuntimeError("login item is busy")) as startup:
+                self.assertEqual(self.api.set_tray_enabled(not original), {"ok": False, "error": "login item is busy"})
+                startup.assert_called_once_with(data, "disable" if original else "enable")
+            self.assertEqual(webui.backends.read_settings(data), {"language": "en", "tray_enabled": original})
+
+    def test_set_hotkey_and_set_remarks_validate_persist_and_return_in_settings(self):
+        defaults = self.api.get_settings()
+        self.assertEqual(defaults["hotkey"], "Alt+Z")
+        self.assertEqual(defaults["remarks"], {})
+
+        with patch("swall.clientapi.health.ring") as ring:
+            res = self.api.set_hotkey("ctrl + shift + k")
+            self.assertEqual(res, {"ok": True, "hotkey": "Ctrl+Shift+K"})
+            ring.assert_called_once_with(self.store.data)
+            self.assertEqual(self.api.get_settings()["hotkey"], "Ctrl+Shift+K")
+
+            res = self.api.set_hotkey("")
+            self.assertEqual(res, {"ok": True, "hotkey": ""})
+            self.assertEqual(self.api.get_settings()["hotkey"], "")
+
+        for bad in ("Z", "Alt+", "Alt+F99", 123, None):
+            self.assertFalse(self.api.set_hotkey(bad)["ok"])
+
+        res = self.api.set_remarks({"alice": " 云帆 ", "empty": "   ", "bob": "风铃"})
+        self.assertEqual(res, {"ok": True, "remarks": {"alice": "云帆", "bob": "风铃"}})
+        self.assertEqual(self.api.get_settings()["remarks"], {"alice": "云帆", "bob": "风铃"})
+
+        for bad in ([], "not-dict", {"": "x"}, {"k": 123}):
+            self.assertFalse(self.api.set_remarks(bad)["ok"])
+
+        with self.api._write_lock:
+            self.assertFalse(self.api.set_hotkey("Alt+Z")["ok"])
+            self.assertFalse(self.api.set_remarks({"a": "b"})["ok"])
+
+    def test_reminder_mode_persists_rings_tray_triggers_scan_and_suppresses_dnd_popup(self):
+        from swall import scan
+        self.assertEqual(self.api.get_settings()["reminder_mode"], "normal")
+        with patch("swall.clientapi.health.ring") as ring:
+            for mode in ("focus", "dnd", "normal"):
+                self.assertEqual(self.api.set_reminder_mode(mode), {"ok": True, "reminder_mode": mode})
+                self.assertEqual(self.api.get_settings()["reminder_mode"], mode)
+            self.assertEqual(ring.call_count, 3)
+
+        for bad in ("fast", "", None, 123):
+            self.assertFalse(self.api.set_reminder_mode(bad)["ok"])
+
+        with self.api._write_lock:
+            self.assertFalse(self.api.set_reminder_mode("focus")["ok"])
+
+        with patch("swall.clientapi.desktop.launch") as launch_cmd:
+            self.assertEqual(self.api.client_scan_now(), {"ok": True})
+            launch_cmd.assert_called_once_with("scan")
+
+        # DND suppresses automatic review popup while still keeping pending items queued.
+        self.store.put(dict(repo="chat", filename="20260102-1024-问候.md", pinned="a" * 40,
+                            fingerprint="f" * 64, blob_id="1" * 40, format_error=None,
+                            raw="---\nfrom: Pal\nto: Me\ntype: 请求\n---\n正文\n",
+                            parsed={"sender": "Pal", "to": ["Me"], "type": "请求"}))
+        self.assertTrue(self.api.set_reminder_mode("dnd")["ok"])
+        popup = Mock()
+        scan.maybe_launch_ui(self.store, self.config["repos"], popup)
+        popup.assert_not_called()
+        self.assertEqual(len(self.store.pending()), 1)
+
+        self.assertTrue(self.api.set_reminder_mode("focus")["ok"])
+        scan.maybe_launch_ui(self.store, self.config["repos"], popup)
+        popup.assert_called_once()
+
+    def test_group_reminder_settings_and_legacy_readonly_reason(self):
+        first, second = "acme/chat", "demo/proj"
+        repos = [dict(github=first, me="Me", path=".", readonly=True),
+                 dict(github=second, me="Me", path=".")]
+        api = webui.Api(dict(repos=repos), self.store)
+        self.assertNotIn("group_reminder_mode", api.get_settings())
+        self.assertEqual(api.get_settings(first)["group_reminder_mode"], "follow")
+        self.assertFalse(api.set_reminder_mode("follow")["ok"])
+        self.assertFalse(api.set_reminder_mode("other", first)["ok"])
+        self.assertFalse(api.set_reminder_mode("focus", "absent")["ok"])
+        self.assertEqual(api.set_reminder_mode("focus", first),
+                         dict(ok=True, group=first, reminder_mode="focus", follow=False))
+        self.assertTrue(api.set_reminder_mode("dnd")["ok"])
+        settings = api.get_settings(first)
+        self.assertEqual((settings["reminder_mode"], settings["group_reminder_mode"]), ("dnd", "focus"))
+        for rows in (api.client_groups(), api.drawer_data()["groups"]):
+            a, b = rows
+            self.assertTrue(a["readonly_reason"])
+            self.assertNotIn("readonly_reason", b)
+            self.assertEqual((a["reminder_mode"], a["reminder_follow"]), ("focus", False))
+            self.assertEqual((b["reminder_mode"], b["reminder_follow"]), ("dnd", True))
+        self.assertEqual(webui.backends.read_settings(self.store.data)["group_reminder_modes"], {first: "focus"})
+        self.assertEqual(api.set_reminder_mode("follow", first),
+                         dict(ok=True, group=first, reminder_mode="dnd", follow=True))
+        self.assertEqual(api.get_settings(first)["group_reminder_mode"], "follow")
+        self.assertEqual(webui.backends.read_settings(self.store.data)["group_reminder_modes"], {})
+
+    def test_popup_filters_letters_and_warnings_by_group_mode(self):
+        from swall.scan import maybe_launch_ui
+        first, second = "acme/chat", "demo/proj"
+        repos = [dict(github=g, me="Me", path=".") for g in (first, second)]
+        api = webui.Api(dict(repos=repos), self.store)
+        sha, name = "a" * 40, "20261202-0930-提问.md"
+        with self.store.edit() as state:
+            state["repos"] = {first: dict(checked_sha=sha),
+                              second: dict(last_sha=sha, checked_sha=sha, pending_warnings=["notice.txt"])}
+        self.store.put(dict(repo=first, filename=name, fingerprint="abc", pinned=sha))
+        popup = Mock()
+        self.assertTrue(api.set_reminder_mode("dnd")["ok"])
+        maybe_launch_ui(self.store, repos, popup)
+        popup.assert_not_called()
+        self.assertTrue(api.set_reminder_mode("normal", second)["ok"])
+        maybe_launch_ui(self.store, repos, popup)
+        popup.assert_called_once_with([second, "warning:" + sha])
+        popup.reset_mock()
+        # 换成新告警，以免上一次弹窗的去重掩盖跟随全局免打扰的效果。
+        with self.store.edit() as state:
+            state["repos"][second]["pending_warnings"] = ["next.txt"]
+        self.assertTrue(api.set_reminder_mode("follow", second)["ok"])
+        maybe_launch_ui(self.store, repos, popup)
+        popup.assert_not_called()
+        self.assertTrue(api.set_reminder_mode("focus")["ok"])
+        self.assertTrue(api.set_reminder_mode("dnd", second)["ok"])
+        maybe_launch_ui(self.store, repos, popup)
+        popup.assert_called_once_with([first, name])
+        self.assertEqual(self.store.read()["last_ui_launch"]["attention"],
+                         [self.store.key(first, name, "abc")])
+
+    def test_v2_snapshots_use_checked_rows_valid_analysis_and_local_stars(self):
+        from swall.analyze import SCHEMA_VERSION
+        from tests.test_analyze import VALID
+        parent, reply = "20261201-0910-topic.md", "20261202-0930-reply.md"
+        sha = "b" * 40
+        with self.store.edit() as state:
+            state["repos"]["chat"] = {"checked_sha": sha, "last_sha": "a" * 40}
+        report = dict(VALID, did="- one\n- two", risk_level="medium")
+        item = dict(repo="chat", filename=parent, fingerprint="id", pinned="a" * 40, blob_id="same", analysis=report,
+                    analysis_version=SCHEMA_VERSION, analysis_language="zh")
+        self.store.put(item)
+        self.store.put(dict(item, filename=reply, blob_id="changed", pinned=sha))
+        def listing(repo, record, **kwargs):
+            self.assertEqual(record["checked_sha"], sha)
+            return dict(group="chat", label="chat", sha=sha, truncated=0, members=["Pal"],
+                        inbox_oids={parent: "same", reply: "same"}, letters=[
+                {"filename": name, "folder": "inbox", "from": "Pal", "title": title,
+                 "time": "2026-12-01T09:10:00" if name == parent else "2026-12-02T09:30:00",
+                 "unread": True, "summary": "hello", "reply_to": target}
+                for name, title, target in ((parent, "topic", ""), (reply, "reply", parent))])
+
+        with patch("swall.clientapi.history.list_letters", side_effect=listing):
+            self.api.set_remarks({"Pal": "friend"})
+            self.api.set_hotkey("Ctrl+K")
+            self.api.set_reminder_mode("dnd")
+            self.api.set_theme("dark")
+            for _ in range(2):
+                self.assertEqual(self.api.star_topic("chat", parent, True), {"ok": True, "starred": True})
+            data = self.api.drawer_data()
+            self.assertEqual(data["groups"], [dict(group="chat", label="chat", me="Me", unread=2, new=2, pending=1,
+                                                    scanned_at=None, not_scanned=False, scope="repo",
+                                                    awaiting_write=False,
+                                                    last_activity="2026-12-02T09:30:00", reminder_mode="dnd",
+                                                    reminder_follow=True)])
+            self.assertEqual(data["starred"], [dict(group="chat", label="chat", filename=parent, title="topic")])
+            self.assertEqual(data["pending"], [dict(kind="letter", group="chat", label="chat", filename=parent, title="topic", sender="Pal",
+                              display_name="friend", departed=False, queue_key=self.store.item_key(item), blob="same", is_new=True)])
+            self.assertEqual((data["theme"], data["hotkey"], data["reminder_mode"]), ("dark", "Ctrl+K", "dnd"))
+            self.assertEqual(data["status"], self.api.client_status())
+            self.assertEqual(self.api.open_chat("chat", parent), dict(ok=True, group="chat", label="chat", filename=parent))
+            self.assertTrue(self.api.client_open_review(self.store.item_key(item))["ok"])
+            chat = self.api.chat_data("chat")
+            self.assertEqual(chat["focus"], parent)
+            self.assertEqual(chat["members"], [dict(id="Pal", display_name="friend", departed=False)])
+            a, b = chat["messages"]
+            self.assertEqual([a[k] for k in ("display_name", "time", "title", "summary", "risk_level",
+                                              "pending", "reply_count", "starred")],
+                             ["friend", "2026-12-01T09:10:00", "topic", "hello", "medium", True, 1, True])
+            self.assertEqual(a["key_points"], [dict(kind=k, text=v) for k, v in
+                             (("did","one"), ("did","two"), ("situation",report["situation"]), ("said", report["said"]))])
+            self.assertEqual([b[k] for k in ("risk_level", "pending", "key_points", "reply_count")], [None,False,[],0])
+            self.assertEqual(webui.backends.read_settings(self.store.data)["starred"], {"chat": [parent]})
+            self.assertTrue(self.api.star_topic("chat", parent, False)["ok"])
+            self.assertEqual(self.api.drawer_data()["starred"], [])
+            for name in ("", "../other.md", 12, ["x"], "20261202-0800-absent.md"):
+                self.assertFalse(self.api.star_topic("chat", name, True)["ok"])
+                self.assertFalse(self.api.open_chat("chat", name)["ok"])
+            self.assertFalse(self.api.star_topic("chat", parent, 1)["ok"])
+            self.assertTrue(self.api.set_backend("none")["ok"])
+            for row in (self.api.chat_data("chat")["messages"][0], self.api.client_letters("chat")["letters"][0],
+                        self.api.drawer_data()["pending"][0]):
+                self.assertEqual(row["analysis_state"], "none")
+                self.assertIn("未经 AI 分析", row["analysis_notice"])
+                self.assertFalse(row.get("key_points"))
+                self.assertIsNone(row.get("risk_level"))
+            for group in ("absent", 0, []):
+                self.assertFalse(self.api.star_topic(group, parent, True)["ok"])
+                self.assertFalse(self.api.open_chat(group)["ok"])
+                self.assertFalse(self.api.chat_data(group)["ok"])
+
+    def test_unreadable_group_keeps_other_groups_in_drawer(self):
+        self.config["repos"].insert(0, dict(self.config["repos"][0], name="broken"))
+        api = webui.Api(self.config, self.store)
+        with self.store.edit() as state:
+            state["repos"]["broken"] = {"checked_sha": "a" * 40}
+        for groups in (api.client_groups(), api.drawer_data()["groups"]):
+            broken, good = groups
+            self.assertEqual(good["group"], "chat")
+            self.assertNotIn("error", good)
+            self.assertEqual((broken["group"], broken["pending"], broken["unread"]), ("broken", 0, 0))
+            self.assertTrue(broken["error"])
+        self.assertFalse(api.client_letters("broken")["ok"])
+        script = Path(webui.__file__).with_name("web") / "v2/drawer.js"
+        # 侧边栏要把群的错误显示出来（图标悬停显示原文）。
+        self.assertIn("errIcon.title = String(g.error)", script.read_text("utf-8"))
+
+    def warning_api(self):
+        from swall import changes
+        from swall.state import write_json
+        sha = "a" * 40
+        for group in ("other", "incomplete"):
+            self.config["repos"].append(dict(self.config["repos"][0], name=group))
+        self.api = webui.Api(self.config, self.store)
+        with self.store.edit() as state:
+            state["repos"] = {
+                "chat": dict(last_sha=sha, checked_sha=sha, pending_warnings=["config.ini", "old.txt"],
+                             warning_changes={
+                                 "config.ini": dict(status="M", explain_status="done", analysis_language="zh",
+                                                    analysis_id="ai-sample.json", diff_id="diff-on-demand.json"),
+                                 "old.txt": dict(explain_status="none")}),
+                "other": dict(last_sha=sha, pending_warnings=[changes.FIRST_RUN]),
+                "incomplete": dict(last_sha=sha, checked_sha="b" * 40, pending_warnings=["stale.txt"])}
+        write_json(changes._directory(self.store, "chat") / "ai-sample.json", {"detail": "核对超时设置。"})
+        self.store.put(dict(repo="chat", filename="bad.md", fingerprint="letter", pinned=sha, format_error="bad"))
+        def history(repo, record, **kwargs):
+            return dict(group=repo["name"], label=repo["name"], sha=record.get("checked_sha", sha), letters=[], members=[])
+        listing = patch("swall.clientapi.history.list_letters", side_effect=history)
+        listing.start()
+        self.addCleanup(listing.stop)
+        return sha
+
+    def test_drawer_lists_checked_warnings_before_letters_across_groups(self):
+        sha = self.warning_api()
+        rows = self.api.drawer_data()["pending"]
+        self.assertEqual([(r["kind"], r["group"]) for r in rows],
+                         [("warning", "chat"), ("warning", "other"), ("letter", "chat")])
+        self.assertEqual(rows[0], dict(kind="warning", group="chat", label="chat", sha=sha, title="仓库改动：2 个文件",
+                                      files=[dict(path="config.ini", status="M"),
+                                             dict(path="old.txt", status="unknown")],
+                                      explain_status="done", is_new=True, queue_key=self.store.key("warning", "chat", sha)))
+        self.assertEqual((rows[1]["title"], rows[1]["files"], rows[1]["explain_status"]),
+                         ("首次运行，请确认整个仓库", [], "none"))
+        self.assertEqual(len({r["queue_key"] for r in rows}), len(rows))
+
+    def test_chat_warnings_use_only_current_groups_cached_explanations(self):
+        self.warning_api()
+        drawer = self.api.drawer_data()["pending"]
+        self.assertEqual(self.api.chat_data("chat")["warnings"], [dict(drawer[0], detail="config.ini\n核对超时设置。")])
+        self.assertEqual(self.api.chat_data("other")["warnings"], [dict(drawer[1], detail="")])
+        self.assertEqual(self.api.chat_data("incomplete")["warnings"], [])
+        self.assertTrue(self.api.set_language("en")["ok"])
+        translated = self.api.chat_data("chat")["warnings"][0]
+        self.assertEqual((translated["explain_status"], translated["detail"]), ("pending", ""))
+
+    def test_warning_focus_requires_exact_live_sha_before_showing_chat(self):
+        sha = self.warning_api()
+        card = self.api._chat_window = Mock()
+        for group, focus in (("chat", {"warning": sha}), ("chat", "warning:"), ("chat", "warning:" + sha[:7]),
+                             ("chat", "warning:" + "c" * 40), ("chat", "warning:" + "z" * 40),
+                             ("chat", "warning:" + sha.upper()), ("incomplete", "warning:" + sha)):
+            with self.subTest(group=group, focus=focus):
+                self.assertFalse(self.api.open_chat(group, focus)["ok"])
+        card.show.assert_not_called()
+        focus = "warning:" + sha
+        self.assertEqual(self.api.open_chat("chat", focus), dict(ok=True, group="chat", label="chat", filename=None, warning=sha))
+        card.show.assert_called_once_with()
+        self.assertEqual(self.api.client_chat_target(), dict(group="chat", label="chat", filename=None, warning=sha, chat_open=True))
+        self.assertEqual(self.api.chat_data("chat")["focus"], focus)
+        self.assertIsNone(self.api.chat_data("other")["focus"])
+        with self.store.edit() as state:
+            state["repos"]["chat"]["pending_warnings"] = []
+        self.assertIsNone(self.api.chat_data("chat")["focus"])
+        self.assertFalse(self.api.open_chat("chat", focus)["ok"])
+        card.show.assert_called_once_with()
+
+    def test_ack_removes_only_its_warning_and_pushes_both_updated_views(self):
+        sha = self.warning_api()
+        self.assertTrue(self.api.open_chat("chat", "warning:" + sha)["ok"])
+        drawer, card = self.api._window, self.api._chat_window = Mock(), Mock()
+        pending, warnings = [], []
+        drawer.run_js.side_effect = lambda script: pending.extend(self.api.drawer_data()["pending"])
+        card.run_js.side_effect = lambda script: warnings.append(self.api.chat_data("chat")["warnings"])
+        self.assertFalse(self.api.ack("chat", "b" * 40)["ok"])
+        for window in (drawer, card):
+            window.run_js.assert_not_called()
+        self.assertFalse(self.api.ack("chat", sha, ["config.ini"])["ok"])
+        self.assertEqual(self.api.ack("chat", sha, ["config.ini", "old.txt"]), {"ok": True})
+        for window in (drawer, card):
+            window.run_js.assert_called_once()
+            self.assertIn("window.DotBridgeV2.refresh(", window.run_js.call_args.args[0])
+        self.assertEqual([(r["kind"], r["group"]) for r in pending], [("warning", "other"), ("letter", "chat")])
+        self.assertEqual(warnings, [[]])
+        self.assertEqual(self.api.client_chat_target(), dict(group="chat", label="chat", filename=None, chat_open=True))
+
+    def test_window_controls_serialize_without_refetching_both_pages(self):
+        drawer, card = Mock(), Mock()
+        self.api._window, self.api._chat_window = drawer, card
+        self.api._slide_drawer = Mock()
+        self.assertFalse(self.api.toggle_drawer("false")["ok"])
+        self.assertFalse(self.api.close_chat(123)["ok"])
+        self.assertFalse(self.api.drawer_data(123)["ok"])
+        self.assertFalse(self.api.chat_data()["ok"])
+        with self.api._write_lock:
+            for method, args in ((self.api.open_chat, ("chat",)), (self.api.close_chat, ()),
+                                 (self.api.toggle_drawer, ()), (self.api.star_topic, ("chat", "x", True))):
+                self.assertFalse(method(*args)["ok"])
+            self.assertTrue(self.api.drawer_data()["ok"])
+            self.assertTrue(self.api.chat_data("chat")["ok"])
+        drawer.run_js.assert_not_called()
+        card.show.assert_not_called()
+        self.assertTrue(self.api.client_open_group("chat")["ok"])
+        card.show.assert_called_once_with()
+        self.assertEqual(self.api.client_chat_target(), dict(group="chat", label="chat", filename=None, chat_open=True))
+        drawer.run_js.assert_called_once()
+        self.assertEqual(self.api.close_chat(), dict(ok=True, chat_open=False))
+        card.hide.assert_called_once_with()
+        self.assertTrue(self.api.client_open_group("chat")["ok"])
+        # 收起侧边栏时聊天卡片一起收回；再展开时把收起前开着的卡片带回来。
+        self.assertEqual(self.api.toggle_drawer(), dict(ok=True, drawer_open=False))
+        self.api._slide_drawer.assert_called_once_with(False)
+        self.assertEqual(card.hide.call_count, 2)
+        self.assertFalse(self.api.drawer_data()["chat_open"])
+        self.assertTrue(self.api.toggle_drawer(True)["drawer_open"])
+        self.assertEqual(card.show.call_count, 3)
+        self.assertTrue(self.api.client_chat_target()["chat_open"])
+        # 卡片已手动关掉时，收起再展开只回来侧边栏。
+        self.api.close_chat()
+        self.api.toggle_drawer()
+        self.api.toggle_drawer()
+        self.assertEqual(card.show.call_count, 3)
+        card.destroy.assert_not_called()
+        self.assertTrue(self.api.drawer_data()["drawer_open"])
+        self.assertFalse(self.api.client_chat_target()["chat_open"])
+        self.assertEqual(drawer.run_js.call_count, 4)  # 两次打开、两次手动关闭卡片各刷新侧边栏一次；收起和展开侧边栏不刷新
+        card.run_js.assert_not_called()
+
+    def test_restore_tracks_collapsed_target_until_explicit_open_or_close(self):
+        self.api._repos["other"] = dict(self.api._repos["chat"], name="other")
+        self.api.open_chat("chat")
+        self.api.toggle_drawer(False)
+        self.api.toggle_drawer(False)
+        self.api.client_chat_focus("other")
+        self.api.toggle_drawer(True)
+        restored = self.api.client_chat_target()
+        self.assertEqual((restored["chat_open"], restored["group"]), (True, "chat"))
+
+        self.api.toggle_drawer(False)
+        self.api.open_chat("other")
+        self.api.close_chat()
+        self.api.toggle_drawer(True)
+        self.assertFalse(self.api.client_chat_target()["chat_open"])
+
+    def test_focus_updates_review_and_only_notifies_drawer(self):
+        sha = self.warning_api()
+        drawer, card = self.api._window, self.api._chat_window = Mock(), Mock()
+        self.assertFalse(self.api.client_chat_target()["chat_open"])
+        self.api.open_chat("chat")
+        drawer.reset_mock()
+        card.reset_mock()
+        for focus, fields in (("bad.md", dict(filename="bad.md")),
+                              ("warning:" + sha, dict(filename=None, warning=sha)), (None, dict(filename=None))):
+            expected = dict(group="chat", label="chat", **fields)
+            self.assertEqual(self.api.client_chat_focus("chat", focus), dict(ok=True, **expected))
+            self.assertEqual(self.api.client_chat_target(), dict(chat_open=True, **expected))
+            if focus == "bad.md":
+                self.assertEqual(self.api._current, self.store.item_key(self.api._checked_queue()[1][0]))
+            drawer.run_js.assert_called_once()
+            drawer.reset_mock()
+        with self.api._write_lock:
+            self.assertFalse(self.api.client_chat_focus("chat")["ok"])
+        for group, focus in (("other", "bad.md"), ("chat", "warning:" + "b" * 40), ("absent", None)):
+            self.assertFalse(self.api.client_chat_focus(group, focus)["ok"])
+        self.assertEqual(self.api.client_chat_target(), dict(group="chat", label="chat", filename=None, chat_open=True))
+        drawer.run_js.assert_not_called()
+        self.assertEqual(card.mock_calls, [])

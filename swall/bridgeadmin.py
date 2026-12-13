@@ -1,0 +1,313 @@
+"""建桥和邀请的预览、复核及发布。预览凭据只保存在本机。"""
+from contextlib import contextmanager
+import hashlib
+import json
+import platform as host
+import re
+import time
+import tempfile
+from pathlib import Path
+
+from . import groupadmin as admin, send
+from .bridgetemplate import render_template
+from .gitio import Git, checked_sha
+from .groups import delivery_guard, group_key, group_label, require_writable
+from .parser import MEMBER_NAME, invite_row, parse_absent, parse_roster
+from .state import read_json, write_json
+
+CONTRACTS = ".bridge/contracts.md"
+
+
+def _hash(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=True, sort_keys=True,
+                                     separators=(",", ":")).encode("ascii")).hexdigest()
+
+
+def _receipt(store, operation, key):
+    return admin._safe_child(store.data, "bridge-previews", _hash([operation, key]) + ".json")
+
+
+def _check_origin(git, key):
+    send.check_origin(git, key)
+
+
+def _load(path, expected):
+    if not isinstance(expected, str) or not re.fullmatch("[0-9a-f]{64}", expected):
+        raise ValueError("预览哈希无效")
+    receipt = read_json(path)
+    if not receipt or receipt.get("preview_hash") != expected:
+        raise ValueError("预览哈希不符，请重新预览")
+    options = receipt["options"]
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", options["base"]):
+        raise ValueError("预览基准无效，请重新预览")
+    return options
+
+
+def _preview(options, changes):
+    files = {p: data.decode("utf-8") for p, (_, _, data) in changes.items()}
+    modes = {p: [a.decode(), b.decode()] for p, (a, b, _) in changes.items()}
+    return dict(ok=True, **options, files=files, preview_hash=_hash([options, files, modes]))
+
+
+def _check_history(git, start, base, path):
+    if start == base:
+        return
+    if not git.is_ancestor(start, base):
+        raise ValueError("远端历史已回退或替换，请重新预览")
+    if git.text("rev-list", "--full-history", "-1", f"{start}..{base}", "--", path):
+        if path == ".bridge":
+            raise ValueError("远端已有桥变更，请改用 add-group 加入")
+        raise ValueError("远端成员名单已变化，请重新预览")
+
+
+def _publish(git, options, expected, build, data_dir, message, *, creating=False):
+    branch = options["branch"]
+    git.require_identity()
+    git.check_delivery_refs(branch)
+    candidate = None
+    previous = git.pin(branch)
+    for attempt in range(5):
+        git.fetch(branch)
+        base = git.pin(branch)
+        if not git.is_ancestor(previous, base):
+            raise ValueError("远端历史已回退或替换，请重新预览")
+        if candidate and git.is_ancestor(candidate, base):
+            return candidate
+        if attempt == 4:
+            break
+        changes = build(base)
+        if _preview(options, changes)["preview_hash"] != expected:
+            raise ValueError("预览哈希不符，请重新预览")
+        if not changes:
+            return None
+        candidate = send._build(git, base, changes, message, data_dir)
+        send._verify(git, base, candidate, changes, create_bridge=creating)
+        if send.push_candidate(git, branch, base, candidate):
+            return candidate
+        previous = base
+    raise RuntimeError("推送失败，请重新预览后重试")
+
+
+def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=None,
+                  workdir=None, preview_hash=None, gh_runner=None):
+    config = admin._read_config(path)
+    key, info, exe, gh = admin._lookup(config, link, gh_runner)
+    if info["permissions"].get("push") is not True:
+        raise ValueError("没有推送权限")
+    if admin._find(config, key):
+        raise ValueError("群组已添加")
+    receipt = _receipt(store, "create", key)
+    saved = _load(receipt, preview_hash) if preview_hash is not None else {}
+    branch = saved.get("branch", "main") if branch is None else branch
+    platform = saved.get("platform", host.system()) if platform is None else platform
+    agents_line = saved.get("agents_line", False) if agents_line is None else agents_line
+    if type(agents_line) is not bool:
+        raise ValueError("建桥提示选项必须是布尔值")
+    login = gh([exe, "api", "user", "--jq", ".login"]).strip()
+    me = login.decode() if isinstance(login, bytes) else login
+    dest = admin.clone_path(store, key)
+    if workdir is None:
+        workdir = saved.get("workdir")
+    folder = admin._workdir(workdir, key) if workdir is not None else None
+    admin._check_locations(store, config["repos"], dest, folder)
+    if folder and admin.backends.selection(config, store.data)[0] == "claude":
+        admin._settings(path.parent.resolve(), folder, me, remove=False, preview=True, rollback=None)
+    if dest.parent.exists():
+        raise ValueError("克隆目标已存在")
+    staging = None
+    if saved:
+        staging = dest.parent.parent
+        staging.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=staging) as tmp:
+        git = admin._clone(Path(tmp), key, branch)
+        _check_origin(git, key)
+        start = saved.get("base", git.pin(branch))
+        preview_folder = saved.get("workdir", str(folder) if folder else None)
+        options = dict(key=key, branch=branch, base=start, me=me, platform=platform,
+                       agents_line=agents_line, workdir=preview_folder)
+
+        def build(base):
+            _check_history(git, start, base, ".bridge")
+            send.require_new_bridge(git, base)
+            changes = {p: (b"000000", b"100644", data) for p, data in render_template(me, platform).items()}
+            if agents_line:
+                changes["AGENTS.md"] = send.agents_append(git, base)
+            return changes
+
+        if preview_hash is None:
+            result = _preview(options, build(start))
+            write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
+            return result
+        sha = _publish(git, options, preview_hash, build, tmp, "创建群聊桥", creating=True)
+        entry = dict(key=key, github=key, label=key.split("/")[1], branch=branch, path=str(dest),
+                     me=me, scope="bridge", workdir=str(folder) if folder else None)
+        try:
+            if not admin.register_clone(path, store, entry, git, folder, created_sha=sha):
+                raise ValueError("群组已被另一个窗口加入")
+        except Exception as error:
+            raise RuntimeError(f"桥已推送，本机登记失败，请用 add-group 加入：{error}") from error
+        return dict(ok=True, key=key, status="已建桥", sha=sha)
+
+
+@contextmanager
+def _write_target(path, store, key, *, writable=True):
+    config = admin._read_config(path)
+    repo = admin._find(config, key)
+    if not repo:
+        raise ValueError("群组未添加")
+    key = group_key(repo)
+    with delivery_guard(repo, store):
+        config = admin._read_config(path)
+        current = admin._find(config, key)
+        if repo != current:
+            raise ValueError("群组配置已变化，请重新预览")
+        if writable:
+            require_writable(repo, store)
+        git = Git(admin._configured(repo["path"]))
+        admin._check_locations(store, config["repos"], git.repo, current=current)
+        if repo.get("github"):
+            _check_origin(git, key)
+        yield config, repo, git
+
+
+def _preview_tip(git, branch):
+    git.check_delivery_refs(branch)
+    previous = git.pin(branch, optional=True)
+    git.fetch(branch)
+    tip = git.pin(branch)
+    if previous and not git.is_ancestor(previous, tip):
+        raise ValueError("远端历史已回退或替换，请重新预览")
+    return tip
+
+
+def _reviewed_base(repo, store):
+    record = store.read()["repos"].get(group_key(repo), {})
+    approved = record.get("approved_sha")
+    if (not approved and repo.get("scope") != "bridge"
+            and record.get("pending_warnings") == [] and not record.get("scan_incomplete")):
+        approved = checked_sha(record)
+    if not isinstance(approved, str) or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", approved):
+        raise ValueError("请先确认群组的已审基准")
+    return approved
+
+
+def _members_at(git, repo, store, base):
+    approved = _reviewed_base(repo, store)
+    entries = git.objects(base, ".bridge")
+    if not admin.supported_version(git, entries):
+        raise ValueError("该群协议版本较新，只读加入，请更新 Dot Bridge")
+    if (not git.is_ancestor(approved, base)
+            or entries.get("contracts.md") != git.objects(approved, ".bridge").get("contracts.md")):
+        raise ValueError("远端成员名单已变化，请审核后重新预览")
+    return git.contracts(base)
+
+
+def invite(path, store, key, login, *, preview_hash=None, gh_runner=None):
+    from .invites import collaborator, invite_comment
+    if not isinstance(login, str) or not MEMBER_NAME.fullmatch(login):
+        raise ValueError("无效的 GitHub 用户名")
+    with _write_target(path, store, key, writable=False) as (config, repo, git):
+        key = group_key(repo)
+        canonical, info, exe, gh = admin._lookup(config, key, gh_runner, for_invite=True)
+        if canonical.casefold() != key.casefold():
+            raise ValueError("目标群组不符")
+        require_writable(repo, store)
+        try:
+            user = json.loads(gh([exe, "api", "users/" + login]))
+        except (RuntimeError, ValueError, OSError) as error:
+            raise ValueError("无法验证 GitHub 用户，请检查账号和连接") from error
+        if (not isinstance(user, dict) or not isinstance(user.get("login"), str)
+                or user["login"].casefold() != login.casefold()):
+            raise ValueError("未找到该 GitHub 用户")
+        branch = repo["branch"]
+        receipt = _receipt(store, "invite", key)
+        tip = _preview_tip(git, branch)
+        start = _load(receipt, preview_hash)["base"] if preview_hash is not None else tip
+        _check_history(git, start, tip, CONTRACTS)
+        raw = _members_at(git, repo, store, tip).decode()
+        if login.casefold() in {n.casefold() for n in parse_roster(raw) - parse_absent(raw)}:
+            raise ValueError("他已经在群里了")
+        endpoint = f"repos/{key}/collaborators/{login}"
+        if collaborator(exe, gh, endpoint):
+            raise ValueError("他已经能访问这个仓库")
+        if login.casefold() in store.read().get("pending_invites", {}).get(key, {}):
+            raise ValueError("本机已有该成员的待办邀请")
+        note = f"给 {login} 发只读仓库邀请；接受后自动 @ 他并附安装链接；装好 Dot Bridge 加入后自动升为写权限。"
+        owner_type = info["owner"]["type"]
+        personal = owner_type == "User"
+        if personal:
+            note = f"个人仓库在 GitHub 上只能给写权限，对方接受后直接能写。接受后自动 @ {login} 并附安装链接。"
+        comment = invite_comment(key, login, personal=personal)
+        options = dict(key=key, branch=branch, base=start, login=login, owner_type=owner_type,
+                       github_invite_note=note, github_invite_comment=comment)
+        result = _preview(options, {})
+        if preview_hash is None:
+            write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
+            return result
+        if result["preview_hash"] != preview_hash:
+            raise ValueError("预览哈希不符，请重新预览")
+        with store.edit() as state:
+            pending = state.setdefault("pending_invites", {}).setdefault(key, {})
+            pending[login.casefold()] = dict(login=login, invited_at=time.time(), unconfirmed=True,
+                                             stage="accepted_write" if personal else "invited")
+        gh([exe, "api", "-X", "PUT", endpoint] + ([] if personal else ["-f", "permission=pull"]))
+        with store.edit() as state:
+            state["pending_invites"][key][login.casefold()].pop("unconfirmed", None)
+        receipt.unlink(missing_ok=True)
+        return dict(ok=True, key=key, status="已邀请", github_invite="sent", sha=None)
+
+
+def _roster_reviewed(git, repo, store, base, entries):
+    """远端名单与本机已审基准一致才可自动登记；没有已审基准也算未审。"""
+    try:
+        approved = _reviewed_base(repo, store)
+    except ValueError:
+        return False
+    return (git.is_ancestor(approved, base)
+            and entries.get("contracts.md") == git.objects(approved, ".bridge").get("contracts.md"))
+
+
+def membership_push(git, branch, base, raw, revised, store, message):
+    """只发布本人名单行；名单在 fetch 后变化则交给下一次操作重试。"""
+    options = dict(branch=branch, base=base)
+
+    def build(tip):
+        _check_history(git, base, tip, CONTRACTS)
+        entries = git.objects(tip, ".bridge")
+        if not admin.supported_version(git, entries) or git.contracts(tip) != raw:
+            raise ValueError("远端桥版本或成员名单已变化")
+        mode = entries["contracts.md"][0]
+        return {CONTRACTS: (mode, mode, revised)}
+
+    expected = _preview(options, build(base))["preview_hash"]
+    return _publish(git, options, expected, build, store.data, message)
+
+
+def auto_enroll(config, repo, store, runner):
+    """在该群的 delivery_guard 内调用。持久待办只在成功后清除。"""
+    from . import notices
+    key = group_key(repo)
+    if not store.read().get("roster_retry", {}).get(key):
+        return
+    exe, gh = send.gh_command(config, runner, timeout=20)
+    account = gh([exe, "api", "user", "--jq", ".login"]).strip()
+    if isinstance(account, bytes):
+        account = account.decode()
+    if account.casefold() != repo["me"].casefold():
+        raise ValueError("本机身份与 GitHub 登录用户不符")
+    git = Git(admin._configured(repo["path"]))
+    _check_origin(git, key)
+    branch = repo["branch"]
+    base = _preview_tip(git, branch)
+    entries = git.objects(base, ".bridge")
+    if not admin.supported_version(git, entries):
+        raise ValueError("该群协议版本较新，请更新 Dot Bridge")
+    if not _roster_reviewed(git, repo, store, base, entries):
+        return   # 远端名单有本机未审的改动：先停下，用户在审核窗口审过后下次查询再登记
+    raw = git.contracts(base)
+    revised = invite_row(raw, repo["me"], platform=host.system(), allow_existing=True)
+    if revised != raw:
+        membership_push(git, branch, base, raw, revised, store, "加入群聊成员名单")
+    with store.edit() as state:
+        if state.get("roster_retry", {}).pop(key, False):
+            notices.add(store, state, repo, "joined_group", f"你已正式加入群 {group_label(repo)}")
