@@ -1508,3 +1508,11 @@ class StaticPageTests(unittest.TestCase):
         scroll = script[script.index("var blockPos = "):]
         self.assertRegex(scroll, r'^var blockPos = [^;]*;\s*focusedEl\.scrollIntoView\(\{ block: blockPos, ')
         self.assertIn('focusedEl.offsetHeight > chatFeedEl.clientHeight) ? "start" : "center"', script)
+
+    def test_v2_hidden_sheet_field_is_not_shown_by_its_own_display_rule(self):
+        # .sheet-field 自己写了 display:flex，盖过通用的 .is-hidden-el；“关联本机工作目录”要等检查通过才出现。
+        css = (WEB / "v2/dotbridge.css").read_text("utf-8")
+        page = (WEB / "v2/drawer.html").read_text("utf-8")
+        self.assertIn('<div class="sheet-field is-hidden-el" id="add-join-workdir-wrap">', page)
+        self.assertRegex(css, r"\n\.sheet-field \{[^}]*\bdisplay: flex;")
+        self.assertRegex(css, r"\n\.sheet-field\.is-hidden-el \{\s*display: none;\s*\}")

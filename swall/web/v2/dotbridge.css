@@ -3014,6 +3014,9 @@ html[data-theme="dark"] .drawer-sheet .btn-soft:hover:not(:disabled) {
   flex-direction: column;
   gap: 6px;
 }
+.sheet-field.is-hidden-el {
+  display: none;
+}
 .sheet-field > .remark-input {
   flex: 0 0 auto;
   width: 100%;
