@@ -291,3 +291,5 @@ with TemporaryDirectory() as tmp:
 ## References
 
 [Behavior specification](SPEC.md) · [Multiple groups](docs/multigroup.md) · [Window API](docs/API-client-v2.md) · [Apache-2.0 license](LICENSE) · [Copyright notices](NOTICE)
+
+[Development](https://github.com/ProjectUta/dot-bridge/blob/main/CONTRIBUTING.md)

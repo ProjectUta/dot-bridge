@@ -1,0 +1,258 @@
+"""Build offline Release attachments from a manifest-checked Git snapshot.
+
+python release/release.py <commit> <output-dir> --version 1.2.3 [--setup-exe ISCC.exe]
+The optional Windows build uses Inno Setup 6.7.4 and its Japanese language file.
+"""
+import argparse
+import hashlib
+import io
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import zipfile
+from pathlib import Path
+
+import public_check
+from bridge_catalog import catalog
+
+
+GUIDE = "INSTALL-WITH-AI.md"
+DOWNLOAD = "https://github.com/ProjectUta/dot-bridge/releases/download"
+EXECUTABLES = {"install_mac.sh", "uninstall_mac.sh"}
+
+# Numeric prerelease identifiers, unlike build identifiers, forbid leading zeros.
+NUMBER = r"(?:0|[1-9][0-9]*)"
+PRERELEASE = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+SEMVER = re.compile(
+    rf"{NUMBER}\.{NUMBER}\.{NUMBER}"
+    rf"(?:-{PRERELEASE}(?:\.{PRERELEASE})*)?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+)
+
+
+MANIFEST = "release/package-manifest.txt"
+SETUP_FILES = ("DotBridge.iss", "ChineseSimplified.isl", "run-setup.ps1")
+
+
+def snapshot(revision):
+    tree, files = public_check.read_tree(revision)
+    # Runtime-only snapshots predate the release directory. Supply just the
+    # build inputs for those revisions, never program files from the checkout.
+    inputs = {}
+    if not any(name.startswith("release/") for name in files):
+        paths = [MANIFEST, public_check.REVIEWS, *("release/setup/" + n for n in SETUP_FILES)]
+        inputs = {name: (public_check.REPO / name).read_bytes() for name in paths}
+    elif MANIFEST not in files or public_check.REVIEWS not in files:
+        raise SystemExit("Missing package manifest or binary reviews in the selected revision")
+    reviews = (inputs or files)[public_check.REVIEWS]
+    require_clean(public_check.check_files(files | inputs, reviews))
+    # Use the selected tree's attributes, including the platform script EOLs.
+    archive = public_check.git("archive", "--format=tar", tree)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        package = {m.name: tar.extractfile(m).read() for m in tar if m.isfile()}
+    if package.keys() != files.keys():
+        raise SystemExit("Archive paths differ from tracked files")
+    require_clean(public_check.check_files(package, reviews))
+    return package | inputs
+
+
+def selected(files):
+    entries = files[MANIFEST].decode("utf-8").splitlines()
+    chosen = set()
+    for entry in map(str.strip, entries):
+        if not entry or entry.startswith("#"):
+            continue
+        matches = {name for name in files if name == entry or (entry.endswith("/") and name.startswith(entry))}
+        if not matches:
+            raise SystemExit(f"Missing package manifest entry: {entry}")
+        chosen.update(matches)
+    return sorted(chosen)
+
+
+def require_clean(hits):
+    if hits:
+        raise SystemExit("Public deny scan failed:\n" + "\n".join(hits))
+
+
+def prepare_package(files, tree):
+    for name in selected(files):
+        dest = tree / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(files[name])
+
+
+def write_zip(tree, archive):
+    names = sorted(p.relative_to(tree).as_posix() for p in tree.rglob("*") if p.is_file())
+    with zipfile.ZipFile(archive, "x") as bundle:
+        for name in names:
+            entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            # Windows checkouts cannot supply Unix executable bits.
+            entry.create_system = 3
+            entry.external_attr = (0o100755 if name in EXECUTABLES else 0o100644) << 16
+            bundle.writestr(entry, (tree / name).read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+
+
+def render(template, version, filename, digest):
+    values = {"VERSION": version, "URL": f"{DOWNLOAD}/v{version}/{filename}", "SHA256": digest}
+    for key, value in values.items():
+        marker = "{{" + key + "}}"
+        if marker not in template:
+            raise SystemExit(f"Missing template marker {marker}")
+        template = template.replace(marker, value)
+    if "{{" in template or "}}" in template:
+        raise SystemExit("Unresolved template marker")
+    return template
+
+
+def build_setup(compiler, archive, version, attachments, files):
+    # Feed ISCC the exact checked ZIP, never a wildcard over a working copy.
+    folder = archive.parent / "setup"
+    folder.mkdir()
+    for filename in SETUP_FILES:
+        (folder / filename).write_bytes(files["release/setup/" + filename])
+    setup = folder / "DotBridge.iss"
+    name = f"DotBridge-Setup-{version}"
+    subprocess.run([str(compiler.resolve()), f"/DAppVersion={version}", f"/DBundle={archive}",
+                    f"/O{attachments}", f"/F{name}", str(setup)], check=True)
+    exe = attachments / (name + ".exe")
+    if not exe.is_file() or not exe.stat().st_size:
+        raise SystemExit(f"ISCC did not produce {exe.name}")
+    digest = hashlib.sha256(exe.read_bytes()).hexdigest()
+    (attachments / (exe.name + ".sha256")).write_bytes(f"{digest}  {exe.name}\n".encode("ascii"))
+    print(f"{digest}  {exe.name}")
+
+
+def zip_commands(tree, version, digest):
+    lines = []
+    readme = (tree / "README.md").read_text("utf-8").split("### 2.", 1)[1]
+    for lang, title in (("powershell", "Windows"), ("bash", "macOS")):
+        block = readme.split("```" + lang + "\n", 1)[1].split("```", 1)[0]
+        if lang == "powershell":
+            block = re.sub(r"(?m)^    \$tag = .*", f"    $tag = 'v{version}'", block)
+            block = re.sub(r"(?m)^    if \(\$tag .*\n", "", block)
+            block = block.replace('if ((Get-Content', f"if ($hash -ne '{digest}' -or (Get-Content")
+        else:
+            block = re.sub(r"(?m)^  latest=.*\n  tag=.*\n  .*?exit 1", f"  tag=v{version}", block)
+            block = block.replace("[[ $hash =~", f"[[ $hash == {digest} && $hash =~")
+        if "latest" in block or digest not in block or f"v{version}" not in block:
+            raise SystemExit(f"Check pinned {title} instructions")
+        lines += [f"### {title}", "", f"```{lang}", block.rstrip(), "```", ""]
+    return "\n".join(lines)
+
+
+def release_notes(tree, attachments, version, digest):
+    base = f"{DOWNLOAD}/v{version}"
+    guide = f"{base}/{GUIDE}"
+    hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+              for path in sorted(attachments.iterdir())}
+    rows = "\n".join(f"| [{name}]({base}/{name}) | `{value}` |" for name, value in hashes.items())
+    exe = next(attachments.glob("*.exe"), None)
+    verify = ""
+    if exe:
+        verify = (f"\n\n```powershell\nif ((Get-FileHash -LiteralPath './{exe.name}' -Algorithm SHA256).Hash "
+                  f"-ne '{hashes[exe.name]}') {{ throw 'SHA-256 mismatch' }}\n```")
+    commands = zip_commands(tree, version, digest)
+
+    def section(language, install, systems, asset, warning, zip_only, integrity, upgrade, help_text):
+        return "\n\n".join([
+            f"## {language}", f"**[{install}]({guide})**", systems,
+            f"| {asset} | SHA-256 |\n| --- | --- |\n{rows}",
+            warning + verify if exe else zip_only, integrity, upgrade, help_text, commands,
+        ])
+
+    return "\n".join([
+        f"# Dot Bridge {version}\n",
+        section("中文", "让 AI 帮你安装",
+                "Windows x64 或支持 x64 模拟的 Windows 11 ARM64，需安装 .NET 4.8 和 WebView2。"
+                "macOS 支持 Intel 和 Apple 芯片。",
+                "文件",
+                "Windows 安装程序未签名，SmartScreen 可能会提醒你。打开前请先用 PowerShell 校验。",
+                "此版本不含 Windows 安装程序。请使用下方命令从 ZIP 安装。",
+                "同一发布页的哈希只能核对文件完整性，不能证明发布者身份。校验不符、来源不明或组织策略阻止时请停止。",
+                "请在原目录升级 Sage。若要换位置，卸载时保留原文件，在空目录安装。重新关联各群并输入密钥后再考虑删除旧文件。",
+                "若安装引导提前关闭，请重新打开 Dot Bridge。安装失败时，保存终端输出或安装日志，按提示补齐所需组件后重试。"),
+        section("English", "Install with AI",
+                "Windows x64 or Windows 11 ARM64 with x64 emulation requires .NET 4.8 and WebView2. "
+                "macOS supports Intel and Apple silicon.",
+                "File",
+                "The Windows installer is unsigned. SmartScreen may show a warning. "
+                "Verify the file in PowerShell before opening it.",
+                "This release has no Windows installer. Use the ZIP commands below.",
+                "Hashes on this page check file integrity but cannot verify the publisher. "
+                "Stop if a hash differs, the source is unclear or your organization blocks the installation.",
+                "Upgrade Sage in place. To move it, keep the files when uninstalling and install in an empty folder. "
+                "Reconnect your groups and re-enter your keys before deleting any old files.",
+                "If setup closes early, reopen Dot Bridge. If installation fails, save the terminal output "
+                "or setup log, fix the problem it reports and try again."),
+        section("日本語", "AI にインストールを手伝ってもらう",
+                "Windows x64 または x64 エミュレーション対応の Windows 11 ARM64 では、.NET 4.8 と WebView2 が必要です。"
+                "macOS では Intel と Apple シリコンに対応しています。",
+                "ファイル",
+                "Windows インストーラーは未署名のため、SmartScreen の警告が出ることがあります。開く前に PowerShell で検証してください。",
+                "このリリースには Windows インストーラーがありません。下のコマンドで ZIP からインストールしてください。",
+                "このページのハッシュ値でファイルの破損は確認できますが、発行元は確認できません。"
+                "値が一致しない場合、入手元が不明な場合、組織のポリシーで禁止されている場合は中止してください。",
+                "Sage は同じ場所で更新してください。移動する場合は、ファイルを残してアンインストールし、空のフォルダーにインストールします。"
+                "各グループを再接続し、キーを再入力してから、古いファイルを削除するか決めてください。",
+                "セットアップが途中で閉じたら、Dot Bridge を開き直してください。インストールに失敗したら、"
+                "ターミナルの出力かインストールログを保存し、表示された問題を解決してからやり直してください。"),
+    ])
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("commit")
+    parser.add_argument("output", type=Path, help="new or empty directory")
+    parser.add_argument("--version", required=True, help="SemVer without the v prefix")
+    parser.add_argument("--setup-exe", type=Path, metavar="ISCC", help="also build Windows setup with ISCC.exe")
+    args = parser.parse_args(argv)
+    version = args.version
+    if not SEMVER.fullmatch(version):
+        parser.error("expected a SemVer version such as 1.2.3 or 1.2.3-rc.1")
+    if args.output.exists() and (not args.output.is_dir() or any(args.output.iterdir())):
+        parser.error("output must be a new or empty directory")
+
+    require_clean(public_check.scan_worktree())
+    files = snapshot(args.commit)
+    with tempfile.TemporaryDirectory() as tmp:
+        tree = Path(tmp) / "package"
+        prepare_package(files, tree)
+        catalog(tree)
+
+        archive = Path(tmp) / f"dot-bridge-{version}.zip"
+        template = (tree / GUIDE).read_text("utf-8")
+        (tree / GUIDE).write_text(f"[Download the rendered installation guide for v{version}]"
+                                  f"({DOWNLOAD}/v{version}/{GUIDE})\n", encoding="utf-8", newline="\n")
+        (tree / "swall/VERSION").write_bytes((version + "\n").encode("ascii"))
+        write_zip(tree, archive)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+
+        # A ZIP cannot contain its own digest. Include a pinned link inside.
+        attachments = Path(tmp) / "attachments"
+        attachments.mkdir()
+        guide = render(template, version, archive.name, digest)
+        (attachments / GUIDE).write_bytes(guide.encode("utf-8"))
+        (attachments / (archive.name + ".sha256")).write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
+        reviews = files[public_check.REVIEWS]
+        generated = {p.name: p.read_bytes() for p in attachments.iterdir()}
+        generated[GUIDE + ".link"] = (tree / GUIDE).read_bytes()
+        generated["swall/VERSION"] = (tree / "swall/VERSION").read_bytes()
+        hits = public_check.check_files(generated, reviews)
+        if hits:
+            raise SystemExit("Release attachments failed the deny scan:\n" + "\n".join(hits))
+
+        if args.setup_exe:
+            build_setup(args.setup_exe, archive, version, attachments, files)
+        archive.rename(attachments / archive.name)
+        notes = Path(tmp) / "RELEASE-NOTES.md"
+        notes.write_bytes(release_notes(tree, attachments, version, digest).encode("utf-8"))
+        require_clean(public_check.check_files({notes.name: notes.read_bytes()}, reviews))
+        shutil.copytree(attachments, args.output, dirs_exist_ok=True)
+        shutil.copyfile(notes, args.output / notes.name)
+        print(f"{digest}  {archive.name}")
+
+
+if __name__ == "__main__":
+    main()

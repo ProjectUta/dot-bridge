@@ -1,0 +1,45 @@
+# Contributing to Dot Bridge
+
+Work from the repository root with Python and Git on your PATH. The program starts in `main.py`, with application code in `swall/` and group templates in `bridge-template/`. See the [design index](docs/specs/README.md) for background.
+
+## Keep the repository public-safe
+
+- Use fictional data in examples and tests. Keep personal names, account handles, email addresses, private repository names, local paths, logs, session files and secrets out of every change.
+- Never create or use a `.bridge/` directory here. Exercise group operations in temporary repositories with test fixtures.
+- Review the full diff, including new files. Run `python release/public_check.py --include-untracked` to check new files before staging. Ignored files are excluded from this extra check.
+- Run `python release/public_check.py` after staging. It checks the working copies of all tracked paths. Resolve every hit before merging. The checker uses split literals so its own source is checked too. The rules catch known patterns and still require human review.
+- Inspect new or changed binary files and their metadata before adding their lowercase SHA-256 digest, two spaces and repository-relative path to [reviewed-binaries.txt](release/reviewed-binaries.txt). A rename requires a new entry.
+
+## Test changes
+
+Run focused tests during development, for example `python -m unittest tests.test_install_docs tests.test_ui`. Before merging to `main`, run both full suites and the public check.
+
+```sh
+python -m unittest discover -s tests
+python -m unittest discover -s release/tests
+python release/public_check.py
+```
+
+Platform-specific tests may skip. Check changes to installers on each affected operating system. Release tests use a temporary Git repository and a stand-in compiler.
+
+## Build a release
+
+1. Check [package-manifest.txt](release/package-manifest.txt). Each entry is a root-relative file or a directory ending in `/` that includes every tracked descendant. Keep release tooling, contributor files and design notes out of the package.
+2. Run `python release/bridge_catalog.py`. If a template changed intentionally, run `python release/bridge_catalog.py --notes "Describe the change"`, review `swall/bridge_templates.json` and include it in the release commit.
+3. Test the intended commit and run the public check. From that checkout, build into a new or empty output directory. Supply a semantic version without a leading `v`.
+
+```sh
+python release/release.py HEAD dist/1.2.3 --version 1.2.3
+```
+
+For a Windows installer, use Inno Setup **6.7.4** with its Japanese language file. The Simplified Chinese translation ships in `release/setup/`. Set `ISCC` to the compiler executable and use this PowerShell command instead.
+
+```powershell
+python release/release.py HEAD dist/1.2.3 --version 1.2.3 --setup-exe "$env:ISCC"
+```
+
+The builder checks the working tree and the requested Git snapshot, then uses `git archive` to assemble the package. The manifest, binary reviews and installer sources come from that revision. For earlier snapshots with no `release/` directory, these build inputs come from the checkout. Program files always come from the specified revision.
+
+The builder checks the bridge catalog, writes `swall/VERSION` and puts a versioned guide link inside the ZIP. The separate `INSTALL-WITH-AI.md` contains the finished ZIP digest. The installer embeds that same ZIP.
+
+Verify each ZIP and optional EXE against its `.sha256` file. Review the English, Chinese and Japanese instructions in `RELEASE-NOTES.md`. The build runs locally. For publication, use the matching tag (for example `v1.2.3`), use the notes as the release body and attach the ZIP, optional EXE, corresponding checksum files and rendered installation guide.

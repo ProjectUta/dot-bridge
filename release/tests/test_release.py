@@ -1,0 +1,406 @@
+"""From the repo root: python -m unittest discover -s release/tests -v"""
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import public_check
+import release
+from bridge_catalog import catalog
+
+
+VERSION = "1.2.3-rc.1+build.07"
+ZIP = f"dot-bridge-{VERSION}.zip"
+GUIDE = "INSTALL-WITH-AI.md"
+
+
+def scan(tree):
+    files = {p.relative_to(tree).as_posix(): p.read_bytes() for p in tree.rglob("*") if p.is_file()}
+    return public_check.check_files(files, (public_check.REPO / public_check.REVIEWS).read_bytes())
+
+
+class PublicCheckTests(unittest.TestCase):
+    def test_working_tree_is_public(self):
+        self.assertEqual(public_check.scan_worktree(), [])
+
+    def test_cli_rejects_a_tracked_leak_but_skips_untracked_files(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(public_check, "REPO", Path(folder)):
+            repo = Path(folder)
+            reviews = repo / public_check.REVIEWS
+            reviews.parent.mkdir()
+            reviews.touch()
+            public_check.git("init", "-q")
+            public_check.git("add", public_check.REVIEWS)
+            (repo / "new.md").write_bytes(b"AI" b"-GC")
+            self.assertEqual(public_check.scan_worktree(), [])
+            self.assertEqual(len(public_check.scan_worktree(include_untracked=True)), 1)
+            public_check.git("add", "new.md")
+            with patch.object(sys, "argv", ["public_check.py"]), patch("builtins.print"):
+                self.assertEqual(public_check.main(), 1)
+
+    def test_review_requires_exact_digest_and_path(self):
+        data = b"\xff\x01"
+        reviews = (hashlib.sha256(data).hexdigest() + "  dir/icon.ico\n").encode()
+        files = {"dir/icon.ico": data, "icon.ico": data}
+        self.assertEqual(public_check.check_files(files, reviews), ["icon.ico: unreviewed binary"])
+        self.assertTrue(public_check.check_files({"dir/icon.ico": data + b"x"}, reviews))
+
+    def test_filename_and_same_line_as_allowed_sample(self):
+        denied = "AI" "-gc"
+        files = {denied + ".md": b"", "tests/test_toolrun.py": (public_check.SAMPLE_EMAIL + " " + denied).encode()}
+        self.assertEqual(len(public_check.check_files(files, b"")), 2)
+
+
+class BridgeCatalogTests(unittest.TestCase):
+    def test_append_check_and_rollover(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            template = root / "bridge-template"
+            path = root / "swall/bridge_templates.json"
+            template.mkdir()
+            path.parent.mkdir()
+            (template / "TEMPLATE.md").write_bytes(b"example")
+            for major, minor in ((1, 0), (1, 1), (2, 0), (2, 1), (3, 0)):
+                (template / "VERSION").write_bytes(f"{major}\n".encode())
+                data = f"release {major}.{minor}\n".encode()
+                (template / "PROTOCOL.md").write_bytes(data)
+                with self.assertRaises(SystemExit):
+                    catalog(root)
+                catalog(root, "notes")
+                catalog(root)
+                rows = json.loads(path.read_bytes())
+                self.assertEqual(rows[-1], dict(major=major, minor=minor, notes="notes", sha256={
+                    "PROTOCOL.md": hashlib.sha256(data).hexdigest(),
+                    "TEMPLATE.md": hashlib.sha256(b"example").hexdigest()}))
+            self.assertEqual([(r["major"], r["minor"]) for r in rows], [(2, 0), (2, 1), (3, 0)])
+
+
+class ReleaseTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        cls.root = Path(temp.name)
+        repo = cls.root / "fixture"
+        repo.mkdir()
+
+        # Build a temporary Git tree, including new development files before staging.
+        files = public_check.working_files(include_untracked=True)
+        cls.selected = release.selected(files)
+        for name in set(cls.selected) | {n for n in files if n.startswith(("release/", "docs/specs/"))}:
+            dest = repo / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(files[name])
+        (repo / "development.md").write_bytes(b"excluded")
+
+        def git(*args):
+            return subprocess.check_output(["git", "-C", str(repo), *args], stderr=subprocess.PIPE).strip()
+
+        git("init", "-q")
+        git("add", "-f", "--", ".")
+        cls.tree = git("write-tree").decode("ascii")
+        fixture = patch.object(public_check, "REPO", repo)
+        fixture.start()
+        cls.addClassCleanup(fixture.stop)
+        cls.out = cls.root / "first"
+        release.main([cls.tree, str(cls.out), "--version", VERSION])
+        cls.data = (cls.out / ZIP).read_bytes()
+        cls.digest = hashlib.sha256(cls.data).hexdigest()
+
+    def test_reproducible_archive_and_unix_modes(self):
+        other = self.root / "second"
+        release.main([self.tree, str(other), "--version", VERSION])
+        self.assertEqual(self.data, (other / ZIP).read_bytes())
+        with zipfile.ZipFile(self.out / ZIP) as archive:
+            self.assertEqual(archive.namelist(), sorted([*self.selected, "swall/VERSION"]))
+            for entry in archive.infolist():
+                self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
+            for name in ("install_mac.sh", "uninstall_mac.sh"):
+                entry = archive.getinfo(name)
+                self.assertEqual(entry.create_system, 3)
+                self.assertEqual(stat.S_IMODE(entry.external_attr >> 16), 0o755)
+            self.assertEqual(archive.getinfo("README.md").external_attr >> 16 & 0o111, 0)
+
+    def test_release_checks_archived_template(self):
+        prepare = release.prepare_package
+
+        def stale(files, tree):
+            prepare(files, tree)
+            (tree / "bridge-template/TEMPLATE.md").write_bytes(b"changed")
+
+        with patch.object(release, "prepare_package", stale), self.assertRaisesRegex(SystemExit, "bridge_templates"):
+            release.main([self.tree, str(self.root / "stale"), "--version", VERSION])
+
+    def test_release_attachments(self):
+        self.assertEqual({p.name for p in self.out.iterdir()}, {ZIP, ZIP + ".sha256", GUIDE, "RELEASE-NOTES.md"})
+        self.assertEqual((self.out / (ZIP + ".sha256")).read_bytes(),
+                         f"{self.digest}  {ZIP}\n".encode("ascii"))
+        guide = (self.out / GUIDE).read_text("utf-8")
+        self.assertNotRegex(guide, r"\{\{|\}\}")
+        self.assertEqual(guide.count("```text"), 3)
+        for lang in ("zh", "en", "ja"):
+            with self.subTest(lang=lang):
+                block = guide.split(f"## {lang}\n")[1].split("```text\n")[1].split("```")[0]
+                self.assertIn(f"https://github.com/ProjectUta/dot-bridge/releases/download/v{VERSION}/{ZIP}", block)
+                self.assertEqual(block.count(self.digest), 2)
+                self.assertIn("Get-FileHash", block)
+                self.assertIn("shasum -a 256 -c -", block)
+                self.assertIn(r"powershell -ExecutionPolicy Bypass -File .\install_windows.ps1", block)
+                self.assertIn("bash install_mac.sh", block)
+
+                self.assertEqual(re.findall(r"^(\d)\. ", block, re.M), list("1234567"))
+                for token in ("-Detect", "--detect", "commit", "%LOCALAPPDATA%", "~/groupchat-safety-wall",
+                              "(claude)", "(codex)", "(agy)", "(none)", "-InstallDir", "--install-dir",
+                              "-Backend", "--backend", "-Tray", "-NoTray", "--tray", "--no-tray",
+                              "-InstallPython", "-NonInteractive", "-OpenWizard", "--open-wizard", "PATH", "exe", "SAFETY_WALL_PYTHON", "api-openai", "api-anthropic", "api-gemini"):
+                    self.assertIn(token, block)
+                steps = re.split(r"(?m)^\d\. ", block)
+                for step, token in enumerate({
+                    "zh": ["每次只问一个问题", "核对", "在原位置升级", "先跳过", "登录时", "明确确认", "立即停止", "安装引导窗口"],
+                    "en": ["one question at a time", "verify", "Upgrade in place", "skip for now", "sign-in",
+                           "explicit confirmation", "stop immediately", "setup wizard"],
+                    "ja": ["一度に一つだけ", "照合", "同じ場所で", "スキップ", "ログイン時", "承認", "中止", "ウィザード"],
+                }[lang]):
+                    self.assertIn(token, steps[step])
+
+    def check_release_notes(self, folder, *, setup):
+        notes = (folder / "RELEASE-NOTES.md").read_text("utf-8")
+        self.assertEqual(re.findall(r"^## (.+)$", notes, re.M), ["中文", "English", "日本語"])
+        sections = re.split(r"^## .+\n", notes, flags=re.M)[1:]
+        assets = sorted(p for p in folder.iterdir() if p.name != "RELEASE-NOTES.md")
+        rows = [f"| [{p.name}]({release.DOWNLOAD}/v{VERSION}/{p.name}) | "
+                f"`{hashlib.sha256(p.read_bytes()).hexdigest()}` |" for p in assets]
+        blocks = re.findall(r"^```.+?^```", sections[0], re.M | re.S)
+        self.assertEqual(len(blocks), 3 if setup else 2)
+        for section in sections:
+            self.assertEqual(re.findall(r"^\| \[.+$", section, re.M), rows)
+            self.assertEqual(re.findall(r"^```.+?^```", section, re.M | re.S), blocks)
+            self.assertEqual("SmartScreen" in section, setup)
+            self.assertIn(f"]({release.DOWNLOAD}/v{VERSION}/{GUIDE})", section)
+            self.assertNotIn("latest", section)
+
+    def test_zip_only_notes(self):
+        self.check_release_notes(self.out, setup=False)
+
+    def test_setup_is_per_user_and_delegates_install_and_removal(self):
+        setup = Path(release.__file__).parent / "setup"
+        iss = (setup / "DotBridge.iss").read_text("utf-8-sig")
+        wrapper = (setup / "run-setup.ps1").read_text("utf-8-sig")
+        for token in ("PrivilegesRequired=lowest", "ChineseSimplified.isl", "Default.isl", "Japanese.isl",
+                      "UninstallDisplayName=Dot Bridge", "uninstall_windows.ps1", "MB_DEFBUTTON2", "-RemoveFiles",
+                      "-Detect", "-InstallDir", "-Backend", "-Tray", "-NoTray", "SW_HIDE", "LogFile",
+                      "ReadOnly := True", "启动 Dot Bridge", "--launch", "DotBridgeRoot", "CompareText(Current, Root)", "Open log",
+                      "Retry", "ExecAndLogOutput", "Progress.SetText", "AllowDowngrade", "{#Bundle}"):
+            self.assertIn(token, iss)
+        self.assertIn("AfterInstall: InstallPayload", iss)
+        self.assertLess(iss.index("procedure InstallPayload;"), iss.index("RunInstaller(Args, Lines)"))
+        self.assertIn("CompareText(Bound, InstallPath(''))", iss)
+        self.assertIn("PayloadInstalled and not Finished", iss)
+        self.assertIn("Backend := Lines[2];", iss)
+        self.assertRegex(iss, r"if \(not Upgrade\) or \(\(Backend <> ''\) and \(Backend <> 'none'\)\) then begin\s+"
+                              r"Args := Args \+ ' -Backend ' \+ Backend;\s+"
+                              r"if PendingChoice then Args := Args \+ ' -PendingChoice';\s+end;")
+        for token in ("install_windows.ps1", "-Detect", "-InstallDir", "-Backend", "-Tray", "-NoTray",
+                      "-InstallPython", "-NonInteractive", "StandardOutput", "StandardError"):
+            self.assertIn(token, wrapper)
+        self.assertIn("SPDX-License-Identifier", (setup / "ChineseSimplified.isl").read_text("utf-8-sig"))
+        self.assertFalse(any(p.endswith((".isl", ".iss", "run-setup.ps1")) for p in self.selected))
+
+    def test_setup_exe_uses_exact_release_zip_and_writes_checksum(self):
+        out = self.root / "with setup"
+        fake = self.root / "fake iscc.py"
+        fake.write_text("""import sys
+from pathlib import Path
+version, bundle, output, name, source = sys.argv[1:]
+assert version == '/DAppVersion=' + name.split('Setup-')[1]
+assert Path(source).name == 'DotBridge.iss' and Path(source).exists()
+assert bundle.startswith('/DBundle=') and output.startswith('/O') and name.startswith('/F')
+(Path(output[2:]) / (name[2:] + '.exe')).write_bytes(b'MZ' + Path(bundle[9:]).read_bytes())
+""", "utf-8")
+        if os.name == "nt":
+            compiler = self.root / "ISCC.cmd"
+            compiler.write_text(f'@"{sys.executable}" "{fake}" %*\n', "utf-8")
+        else:
+            compiler = self.root / "ISCC"
+            compiler.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake}" "$@"\n', "utf-8")
+            compiler.chmod(0o755)
+        release.main([self.tree, str(out), "--version", VERSION, "--setup-exe", str(compiler)])
+        self.check_release_notes(out, setup=True)
+        name = f"DotBridge-Setup-{VERSION}.exe"
+        self.assertEqual((out / name).read_bytes(), b"MZ" + self.data)
+        digest = hashlib.sha256(b"MZ" + self.data).hexdigest()
+        self.assertEqual((out / (name + ".sha256")).read_bytes(), f"{digest}  {name}\n".encode())
+        notes = (out / "RELEASE-NOTES.md").read_text("utf-8")
+        self.assertNotIn("latest", notes)
+        for text in ("SmartScreen", "unsigned", "Sage", name, digest, GUIDE, self.digest,
+                     f"tag=v{VERSION}", f"$tag = 'v{VERSION}'", "install_windows.ps1", "install_mac.sh"):
+            self.assertIn(text, notes)
+        for path in out.iterdir():
+            if path.name != "RELEASE-NOTES.md":
+                self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), notes)
+        for path in self.out.iterdir():
+            if path.name == "RELEASE-NOTES.md":
+                continue
+            self.assertEqual(path.read_bytes(), (out / path.name).read_bytes())
+
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell")
+    def test_hidden_runner_detection_arguments_and_failure_log(self):
+        folder = self.root / "setup tmp"
+        folder.mkdir()
+        wrapper = Path(release.__file__).parent / "setup/run-setup.ps1"
+        shutil.copy(wrapper, folder)
+        target = folder / "目录 with spaces & punctuation"
+        log = folder / "output.log"
+        reply = folder / "result.txt"
+        with zipfile.ZipFile(folder / "release.zip", "w") as bundle:
+            bundle.writestr("swall/VERSION", "1.9.0")
+            bundle.writestr("swall/runtime_manifest.json", (public_check.REPO / "swall/runtime_manifest.json").read_bytes())
+            bundle.writestr("install_windows.ps1", r"""
+param([switch]$Detect, $InstallDir, $Backend, [switch]$Tray, [switch]$NoTray, [switch]$InstallPython, [switch]$PendingChoice)
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+if ($Detect) {
+    @{version="1.10.0";installed=($env:TEST_FRESH -ne '1');dir='C:\中文 folder';commit='';
+      backend=$env:TEST_BACKEND;pending=(!$env:TEST_BACKEND);tray=$false} | ConvertTo-Json -Compress
+    exit 0
+}
+Write-Output "$InstallDir $Backend $Tray $NoTray $InstallPython"
+Write-Output "Bound=$($PSBoundParameters.ContainsKey('Backend')) Backend=[$Backend] Pending=$PendingChoice"
+if ($NoTray) { [Console]::Error.WriteLine('测试失败'); [Console]::Error.WriteLine('https://example.invalid/help'); exit 9 }
+""".encode("utf-8-sig"))
+
+        def run(*args, backend="none", fresh=False):
+            return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
+                                   "Bypass", "-File", str(folder / wrapper.name), "-LogFile", str(log), *args],
+                                  env=dict(os.environ, TEST_BACKEND=backend, TEST_FRESH=str(int(fresh))),
+                                  capture_output=True, timeout=30).returncode
+
+        self.assertEqual(run("-Detect"), 0)
+        self.assertEqual(run("-Detect"), 0)  # Retry reuses a complete payload.
+        self.assertIn("1.10.0 -> 1.9.0", reply.read_text("utf-8-sig"))
+        self.assertIn("github.com/astral-sh/python-build-standalone", reply.read_text("utf-8-sig"))
+        self.assertEqual(reply.read_text("utf-8-sig").splitlines()[:4], ["1", r"C:\中文 folder", "none", "0"])
+        for fresh, backend, reported, flags, expected in (
+                (False, "claude", "claude", ["-Backend", "claude"], "Bound=True Backend=[claude] Pending=False"),
+                (False, "", "", [], "Bound=False Backend=[] Pending=False"),
+                (True, "", "none", ["-Backend", "none", "-PendingChoice"], "Bound=True Backend=[none] Pending=True")):
+            with self.subTest(fresh=fresh, backend=backend):
+                self.assertEqual(run("-Detect", backend=backend, fresh=fresh), 0)
+                lines = reply.read_text("utf-8-sig").splitlines()
+                self.assertEqual((lines[0], lines[2], lines[6]), (str(int(not fresh)), reported, str(int(not backend))))
+                self.assertEqual(run("-InstallDir", str(target), *flags, "-Tray"), 0)
+                self.assertIn(expected, log.read_text("utf-8-sig"))
+        args = ["-InstallDir", str(target), "-Backend", "none"]
+        self.assertEqual(run(*args, "-Tray"), 0)
+        self.assertEqual(run(*args, "-NoTray"), 1)
+        self.assertIn("测试失败", reply.read_text("utf-8-sig"))
+        self.assertIn("https://example.invalid/help", reply.read_text("utf-8-sig"))
+        output = log.read_text("utf-8-sig")
+        self.assertIn(f"{target} none True False True", output)
+        self.assertIn(f"{target} none False True True", output)
+        self.assertIn("测试失败", output)
+
+    def test_package_is_clean_and_readme_starts_with_release(self):
+        tree = self.root / "extracted"
+        with zipfile.ZipFile(self.out / ZIP) as archive:
+            archive.extractall(tree)
+        self.assertEqual(scan(tree), [])
+        for name in ("README.md", "README.en.md", "README.ja.md"):
+            self.assertTrue((tree / name).is_file(), name)
+        self.assertIn("swall/web/v2/dotbridge.css", self.selected)
+        self.assertIn("docs/icon/dotbridge-vase.json", self.selected)
+        self.assertFalse(any(n.startswith(("release/", "docs/specs/")) for n in self.selected))
+        self.assertTrue(set(self.selected).isdisjoint({"development.md", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md"}))
+        self.assertNotIn("{{", (tree / GUIDE).read_text("utf-8"))
+        self.assertIn(f"/v{VERSION}/{GUIDE}", (tree / GUIDE).read_text("utf-8"))
+        self.assertEqual((tree / "swall/VERSION").read_text().strip(), VERSION)
+        self.assertIn("tests/fixtures/runtime-digests.txt", self.selected)
+        readme = (tree / "README.md").read_text("utf-8").split("git clone")[0]
+        self.assertIn("releases/latest/download/INSTALL-WITH-AI.md", readme)
+        self.assertIn("更多信息 → 仍要运行", readme)
+        self.assertLess(readme.index("DotBridge-Setup-"), readme.index("Get-FileHash"))
+        self.assertLess(readme.index("bash install_mac.sh"), readme.index(GUIDE))
+        for check, extract, install in (("Get-FileHash", "Expand-Archive", "install_windows.ps1"),
+                                        ("shasum -a 256 -c", "unzip", "bash install_mac.sh")):
+            self.assertLess(readme.index(check), readme.index(extract))
+            self.assertLess(readme.index(extract), readme.index(install))
+
+    def test_invalid_versions_never_build(self):
+        with patch.object(release, "snapshot") as build, redirect_stderr(io.StringIO()):
+            for version in ("", "v1.2.3", "1.2", "01.2.3", "1.2.3-01", "1.2.3+a..b", "1.2.3/dir"):
+                with self.subTest(version=version), self.assertRaises(SystemExit):
+                    release.main([self.tree, str(self.root / "invalid"), "--version", version])
+            build.assert_not_called()
+
+    def test_bundle_allowance_is_limited_to_the_release_identifier(self):
+        tree = self.root / "bundle-ids"
+        tree.mkdir()
+        base = "com.rabbi" "tdobi.groupchatsafetywall"
+        (tree / "identifiers.txt").write_text(
+            f"{base}\n{base}.dotbridge\n{base}.other\n{base}.dotbridge.extra\n", encoding="utf-8")
+        self.assertEqual([hit.split(":")[1] for hit in scan(tree)], ["3", "4"])
+
+    def test_noreply_exceptions_are_exact_and_path_specific(self):
+        tree = self.root / "addresses"
+        tree.mkdir()
+        sample = public_check.SAMPLE_EMAIL
+        (tree / "other.md").write_text(sample, encoding="utf-8")
+        for name, literal in public_check.REVIEWED_NOREPLY.items():
+            path = tree / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(f'{literal} {sample.replace("42+", "43+")}\n', encoding="utf-8")
+        hits = scan(tree)
+        self.assertEqual({hit.split(":")[0] for hit in hits},
+                         {"other.md", "swall/identity.py", "docs/API-client-v2.md", "tests/test_toolrun.py"})
+
+    def test_leak_outside_manifest_in_selected_tree_blocks_release(self):
+        path = public_check.REPO / "development.md"
+        path.write_bytes(b"AI" b"-GC")
+        try:
+            public_check.git("add", path.name)
+            tree = public_check.git("write-tree").decode().strip()
+        finally:
+            path.write_bytes(b"excluded")
+            public_check.git("add", path.name)
+        out = self.root / "blocked-tree"
+        with self.assertRaisesRegex(SystemExit, "development.md"):
+            release.main([tree, str(out), "--version", VERSION])
+        self.assertFalse(out.exists())
+
+    def test_dirty_files_cannot_change_the_release(self):
+        readme = public_check.REPO / "README.md"
+        manifest = public_check.REPO / release.MANIFEST
+        original = readme.read_bytes(), manifest.read_bytes()
+        try:
+            readme.write_bytes(b"unstaged")
+            manifest.write_bytes(b"development.md")
+            out = self.root / "dirty"
+            release.main([self.tree, str(out), "--version", VERSION])
+            self.assertEqual((out / ZIP).read_bytes(), self.data)
+        finally:
+            readme.write_bytes(original[0])
+            manifest.write_bytes(original[1])
+
+    def test_scan_failure_stops_publication(self):
+        out = self.root / "blocked"
+        with patch.object(public_check, "scan_worktree", return_value=["hit"]), self.assertRaisesRegex(SystemExit, "deny scan"):
+            release.main([self.tree, str(out), "--version", "1.2.3"])
+        self.assertFalse(out.exists())
+        with self.assertRaisesRegex(SystemExit, "attachments failed"):
+            release.main([self.tree, str(out), "--version", "1.2.3-AI" "-GC"])
+        self.assertFalse(out.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

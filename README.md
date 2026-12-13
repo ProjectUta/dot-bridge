@@ -289,3 +289,5 @@ with TemporaryDirectory() as tmp:
 ## 参考
 
 [行为规格](SPEC.md) · [多群组](docs/multigroup.md) · [窗口 API](docs/API-client-v2.md) · [Apache-2.0 许可证](LICENSE) · [版权声明](NOTICE)
+
+[参与开发](https://github.com/ProjectUta/dot-bridge/blob/main/CONTRIBUTING.md)

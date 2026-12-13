@@ -680,7 +680,7 @@ function Set-DotBridgeStartup {}
                 check_destination(self.destination)
 
     def test_subdirectory_upgrade_keeps_groups_and_checks_only_reviewed_rosters(self):
-        source = self.program / "tools/safety-wall"
+        source = self.program / "nested package"
         self.make_release(source)
         self.commit_fixture(self.program)
         group = self.root / "private clone"
@@ -732,8 +732,8 @@ class InstallConfigTests(unittest.TestCase):
         self.config = self.root / "config.json"
         self.repo = self.root / "group chat"
         self.repo.mkdir()
-        self.release = self.repo / "tools" / "safety-wall"
-        self.prefix = self.release.relative_to(self.repo).as_posix() + "/"
+        self.release = self.repo
+        self.prefix = ""
         self.example = json.loads((Path(__file__).resolve().parents[1] / "config.example.json")
                                   .read_text("utf-8-sig"))
         self.template.write_text(json.dumps(self.example), encoding="utf-8")
@@ -1120,14 +1120,14 @@ class InstallConfigTests(unittest.TestCase):
         (release / "SPEC.md").write_bytes(b"spec")
         (release / "docs" / "nested" / "old.md").write_bytes(b"old\n")
         (release / "docs" / "edited.md").write_bytes(b"before\n")
-        (self.repo / ".gitattributes").write_bytes(b"*.md text eol=crlf\n")
         shutil.copytree(release, destination, dirs_exist_ok=True)
+        (self.repo / ".gitattributes").write_bytes(b"*.md text eol=crlf\n")
         (destination / "docs" / "nested" / "old.md").write_bytes(b"old\r\n")
         (destination / "docs" / "edited.md").write_bytes(b"before\r\n")
         git = ["git", "-C", str(self.repo), "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false",
                "-c", "user.name=Tester", "-c", "user.email=test@example.invalid"]
         subprocess.run([*git, "init", "-q"], check=True)
-        subprocess.run([*git, "add", ".gitattributes", "tools"], check=True)
+        subprocess.run([*git, "add", "."], check=True)
         subprocess.run([*git, "commit", "-qm", "previous release"], check=True)
         (destination / "installed_commit.txt").write_bytes(subprocess.check_output([*git, "rev-parse", "HEAD"]))
         (release / "docs" / "nested" / "old.md").write_bytes(b"new release")

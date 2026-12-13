@@ -1,0 +1,11 @@
+499c1bab2345b0cc121044bcd4ef7a0e7f061d3d7cbcd051c69443ba280548c5  swall/web/app-dark.ico
+3077f7e4099fbb3defbe842abf1935fb92f78906e56dc115afd520fe008873c9  swall/web/app.ico
+34528d469892bf5f8ede29125fee795dd54b55a3126710f7a9277fa82581d61e  swall/web/tray/blank.ico
+bfe791da795e6fed19a72c554ea74c5ee7db834f4076f4951a78fdec5bbaced8  swall/web/tray/mac-normal.png
+f3569be2075cc7156460cd158ee99601f6ce9a8c880a41e922a2ad328c9932a9  swall/web/tray/mac-normal@2x.png
+bfe791da795e6fed19a72c554ea74c5ee7db834f4076f4951a78fdec5bbaced8  swall/web/tray/mac-red.png
+f3569be2075cc7156460cd158ee99601f6ce9a8c880a41e922a2ad328c9932a9  swall/web/tray/mac-red@2x.png
+4e3a30e28217fecb3e6a2583add8946bc7c94aad6cded019559596f5f82f6a77  swall/web/tray/normal-dark.ico
+39a7bf4a4aa1b3d2c6940878547a984f49dbbdde120db3571ab4900c939134c5  swall/web/tray/normal.ico
+0cf06536e8785c6f254e53aaab3db733045e55f75bddee918467c73effa5968c  swall/web/tray/red-dark.ico
+942274fc2640fc0751fa121be3df78ab88c290e385993024ef6d4bb6a616d464  swall/web/tray/red.ico

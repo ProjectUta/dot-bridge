@@ -291,3 +291,5 @@ with TemporaryDirectory() as tmp:
 ## 参考資料
 
 [動作仕様](SPEC.md) · [複数グループの管理](docs/multigroup.md) · [ウィンドウ API](docs/API-client-v2.md) · [Apache-2.0 ライセンス](LICENSE) · [著作権表示](NOTICE)
+
+[開発に参加する](https://github.com/ProjectUta/dot-bridge/blob/main/CONTRIBUTING.md)

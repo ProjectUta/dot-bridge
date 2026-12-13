@@ -24,7 +24,7 @@ BACKENDS = (*CLI_BACKENDS, "none", "api-anthropic", "api-openai", "api-gemini")
 MAC_AGY_FALLBACK = Path("/Applications/Gemini.app/Contents/Helpers/agy")
 MARKER = ".safety-wall-install"
 # 设计文档运行用不到，不装（README 留着：里面有卸载办法）。
-NOT_INSTALLED = ("docs", "SPEC.md")
+NOT_INSTALLED = ("docs", "SPEC.md", "release", "CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md")
 MARKER_HEAD = "GroupchatSafetyWall install"
 WINDOWS_FILES = (
     "main.py", "swall", "bridge-template", "config.example.json", "README.md",

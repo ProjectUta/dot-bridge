@@ -10,3 +10,13 @@ installed_commit.txt
 .safety-wall-update.*/
 .dotbridge-update.*/
 .claude/settings.local.json*
+.bridge/
+.venv/
+.env
+.env.local
+.DS_Store
+Thumbs.db
+/dist/
+/build/
+/runtime/
+/swall/VERSION
