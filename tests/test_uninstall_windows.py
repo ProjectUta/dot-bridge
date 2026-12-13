@@ -50,6 +50,18 @@ class DotBridgeDesktopTests(unittest.TestCase):
         self.assertEqual(result.returncode, expected, output)
         return output
 
+    def test_location_only_published_on_success_and_cleared_on_uninstall(self):
+        record = self.fixture / "InstallDir"
+        self.invoke("install", "-Preview", "-WithTray")
+        self.assertFalse(record.exists())
+        self.invoke("install", "-WithTray")
+        self.assertEqual(record.read_text("utf-8"), str(self.wall))
+        self.invoke("uninstall", "-Preview")
+        self.assertTrue(record.exists())
+        self.invoke("uninstall")
+        self.assertFalse(record.exists())
+        self.assertTrue(self.wall.exists())
+
     def test_install_choice_preview_and_file_only(self):
         self.assertIn("-NoTray", self.invoke("install", expected=1))
         preview = self.invoke("install", "-Preview", "-WithTray")

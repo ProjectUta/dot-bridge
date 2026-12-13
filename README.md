@@ -4,11 +4,26 @@ Dot Bridge 让团队在 GitHub 仓库里用 Markdown 信件协作。每个群把
 
 ## 安装
 
-### 安装最新发布版
+### 1. Windows 安装程序
+
+在[最新 Release](https://github.com/ProjectUta/dot-bridge/releases/latest) 的附件中下载 `DotBridge-Setup-<版本>.exe` 和对应的 `.sha256`。用 PowerShell 的 `Get-FileHash -Algorithm SHA256` 核对安装程序，确认与校验文件一致后双击。安装仅面向当前用户。首次安装可浏览选择目录，默认登录时启动托盘。完成时勾选「启动 Dot Bridge」打开安装引导。
+
+安装程序未签名。若出现 SmartScreen，确认文件来自上面的官方发布页并且校验通过后，按图中顺序操作 **更多信息 → 仍要运行**。
+
+```text
+┌─ Windows 已保护你的电脑 ─┐       ┌─ 核对应用名称 ───────────┐
+│  ① 更多信息              │  →    │  DotBridge-Setup-…exe    │
+│              [不要运行]  │       │  ② [仍要运行] [不要运行] │
+└──────────────────────────┘       └──────────────────────────┘
+```
+
+可在 Windows「设置 → 应用」中卸载 Dot Bridge。默认保留程序和数据，不向群组发通知。需要通知或退出群组时，请使用下文的卸载脚本。
+
+### 2. 命令安装或升级（Windows / macOS）
+
+已安装时，直接重跑对应命令即可在原位置升级，无需指定目录。每位用户只能安装一份。换位置请先卸载。
 
 复制对应系统的整段命令。它会下载[最新 Release](https://github.com/ProjectUta/dot-bridge/releases/latest) 的 ZIP 和校验文件，核对 SHA-256，通过后解压到新文件夹并启动安装器。请自己点击确认窗口。
-
-想让 Claude、Codex 或 Antigravity 帮忙？下载 [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md)，复制其中一种语言的整段指令。
 
 **Windows · PowerShell**
 
@@ -51,11 +66,15 @@ Dot Bridge 让团队在 GitHub 仓库里用 Markdown 信件协作。每个群把
 )
 ```
 
+### 3. 让 AI 逐步安装
+
+下载 [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md)，把其中一种语言的整段指令复制给 Claude、Codex 或 Antigravity。助手会先检测已有安装，逐项询问位置、后端和托盘偏好，经你确认后才安装。
+
 ### 从源码安装（进阶）
 
 准备 Git 和 GitHub CLI，用 `gh auth login` 登录有权访问目标仓库的账号，确保 Git 能通过 HTTPS 访问该仓库。若使用 AI 分析，请安装并登录所选的 Claude、Codex 或 Antigravity CLI。
 
-- Windows 需要 Python 3.11–3.14（含 `pythonw.exe`）和 WebView2。
+- Windows 需要 .NET Framework 4.8 和 WebView2。安装器可下载并校验专用 Python，也可指定带 `pythonw.exe` 的 Python 3.11–3.14。
 - macOS 使用 uv 或 python.org 的 Python 3.10–3.14；都没有时安装器自动下载固定版本的独立 Python（见下文），不需要管理员。安装器不支持系统自带或 conda 的 Python。
 
 从 [ProjectUta/dot-bridge](https://github.com/ProjectUta/dot-bridge) 下载并解压 ZIP，或克隆程序仓库。
@@ -81,7 +100,7 @@ bash install_mac.sh
 
 **从旧版升级**时，请沿用原安装目录和 macOS 的 `--label`。安装器会核对安装记录和文件摘要，再替换开始菜单快捷方式或应用包。修改过的旧入口会保留。已有的群、设置、托盘启动偏好和运行时继续使用。首次读取每个服务商的 API 密钥时，Dot Bridge 会在系统凭据库中验证新条目后再删除旧条目。
 
-**每个 macOS 用户只能安装一份 Dot Bridge。** 应用始终放在 `~/Applications/Dot Bridge.app`。仅更改 `--install-dir` 或 `--label` 再装一份时，安装器会拒绝安装，提示「已有 Dot Bridge.app 与安装记录不匹配」。
+macOS 应用始终放在 `~/Applications/Dot Bridge.app`，更改 `--label` 也不能再装一份。
 
 要在保留原安装的同时试装，请在同一个终端中使用临时 `HOME`。卸载测试版时必须沿用安装时的 `HOME`、`--install-dir` 和 `--label`，省略这些设置会指向默认安装。
 
@@ -99,7 +118,7 @@ macOS 可用 `SAFETY_WALL_PYTHON` 或 `--python` 指定解释器。找不到 3.1
 
 更新时，从同一程序仓库取得并检查新版本，向原安装目录重跑安装脚本。已有群、身份、审核范围和本机数据会保留。
 
-安装和预览会自动沿用目标目录 `config.json` 中有效的 `ai_backend`。如果要更换后端，或非交互安装时没有可沿用的后端，请用 Windows 的 `-Backend` 或 macOS 的 `--backend` 指定 `claude`、`codex` 或 `agy`。
+只读查询可用 `powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect` 或 `bash install_mac.sh --detect`。升级会沿用已配置的后端。Windows 的 `-Backend` 和 macOS 的 `--backend` 可指定 `claude`、`codex`、`agy` 或 `none`（先跳过 AI 分析，保留本地检查）。非交互全新安装未指定后端时使用 `none`，请明确选择 `-Tray` / `-NoTray` 或 `--tray` / `--no-tray`。可在引导或设置中更改后端。
 
 ## 添加第一个群
 

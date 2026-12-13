@@ -945,8 +945,14 @@ def install_selftest(config, store):
         gh, _ = gh_command(config, None, timeout=20)
         lines.append(f"gh 路径：{gh}")
     except OSError as error:
-        lines.append(f"gh 检查失败：{error}")
-        good = False
+        # On a clean machine the setup wizard provisions gh after bootstrap.
+        # A configured path, refused executable or existing group must still fail.
+        if (isinstance(error, FileNotFoundError) and not config["repos"] and "gh_path" not in config
+                and config.get("ai_backend") == "none"):
+            lines.append("尚未安装 gh，请在安装引导中完成 GitHub CLI 设置。")
+        else:
+            lines.append(f"gh 检查失败：{error}")
+            good = False
 
     repos = config["repos"]
     records = store.read()["repos"] if repos else {}

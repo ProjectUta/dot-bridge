@@ -43,6 +43,7 @@ esac
         args = [str(python), "-I", str(self.root / "main.py"), "scan"]
         self.plist.write_bytes(plistlib.dumps({"Label": self.label, "ProgramArguments": args}))
         stat = self.root.stat()
+        self.retained = agents / f".safety-wall-retained-{stat.st_dev}-{stat.st_ino}"
         identity = f"safety-wall-mac-v1\n{self.label}\n{self.root}\n{stat.st_dev}:{stat.st_ino}\n"
         (self.root / ".safety-wall-install").write_text(identity, "utf-8")
         self.record.write_text(identity + hashlib.sha256(self.plist.read_bytes()).hexdigest() + "\n", "utf-8")
@@ -156,7 +157,8 @@ esac
         self.assertEqual(self.log.read_text().splitlines(), ["bootout"])
         self.assertFalse(self.plist.exists())
         self.assertTrue(self.root.is_dir())
-        self.assertTrue(self.record.exists())
+        self.assertFalse(self.record.exists())
+        self.assertTrue(self.retained.exists())
 
     def test_note_cannot_consume_dry_run(self):
         for mode in ("--no-notify", "--stay", "--leave"):
@@ -255,17 +257,20 @@ esac
         self.assertIn("请手动核对", output)
         self.assertFalse(self.plist.exists())
         self.assertFalse(self.loaded.exists())
-        self.assertTrue(self.record.exists())
+        self.assertFalse(self.record.exists())
+        self.assertTrue(self.retained.exists())
         self.assertTrue(self.root.is_dir())
-        self.assertIn(str(self.record), output)
+        self.assertIn(str(self.retained), output)
         command, = [line for line in output.splitlines() if line.startswith("bash ")]
         args = shlex.split(command)
         self.assertEqual(args, self.command + ["--no-notify", "--remove-files"])
         self.assertIn("--drop-identity", self.log.read_text())
         self.log.write_text("", "utf-8")
         self.uninstall(*args[len(self.command):], confirm=True)
-        cleanup, = self.log.read_text().splitlines()
+        cleanup, credentials = self.log.read_text().splitlines()
+        self.assertIn("--remove-api-credentials", credentials)
         self.assertIn("--unmerge-settings", cleanup)
         self.assertNotIn("--drop-identity", cleanup)
         self.assertFalse(self.root.exists())
         self.assertFalse(self.record.exists())
+        self.assertFalse(self.retained.exists())

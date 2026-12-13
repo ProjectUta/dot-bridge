@@ -37,4 +37,4 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(i18n.current(data), "en")
             i18n.save(data, "ja")
             self.assertEqual(json.loads(settings.read_text("utf-8")),
-                             {"language": "ja", "ai_backend": "codex", "extra": 42})
+                             {"language": "ja", "ai_backend": "codex", "ai_choice_pending": False, "extra": 42})

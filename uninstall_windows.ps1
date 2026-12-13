@@ -17,7 +17,8 @@ try {
 
     $taskName = 'GroupchatSafetyWall'
     . (Join-Path $PSScriptRoot 'swall\tray\startup_windows.ps1')
-    $interactive = -not ($MyInvocation.ExpectingInput -or [Console]::IsInputRedirected -or -not [Environment]::UserInteractive)
+    $interactive = -not ($MyInvocation.ExpectingInput -or [Console]::IsInputRedirected -or -not [Environment]::UserInteractive -or
+                          [Environment]::GetCommandLineArgs() -contains '-NonInteractive')
 
     function Get-FullPath([string]$Path) {
         $full = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
@@ -209,7 +210,15 @@ try {
             Write-Warning "venv 的 Python 无法运行：$python。请手动删掉各关联工作目录的 .claude/settings.local.json 中 hooks.SessionStart 下调用本安装 $dir\main.py session-report 的命令条目。"
         }
     }
+    function Remove-DotBridgeLocation {
+        $key = 'HKCU:\Software\ProjectUta\DotBridge'
+        $registered = (Get-ItemProperty -LiteralPath $key -Name InstallDir -ErrorAction SilentlyContinue).InstallDir
+        if (-not $DryRun -and $registered -and $registered -ieq $dir) {
+            Remove-ItemProperty -LiteralPath $key -Name InstallDir
+        }
+    }
     if (-not $RemoveFiles) {
+        Remove-DotBridgeLocation
         Write-Output "保留 $dir（含 runtime 里的私有 Python、venv、配置和 data 里的信件副本、交接单、日志）。"
         Write-Output "以后要删除安装目录，请运行：powershell -ExecutionPolicy Bypass -File `"$dir\uninstall_windows.ps1`" -NoNotify -RemoveFiles"
         exit 0
@@ -255,6 +264,7 @@ try {
         }
         exit 1
     }
+    Remove-DotBridgeLocation
     Write-Output "已删除 $dir。"
     Write-Output '本脚本不会也不应清理的：任务计划程序的系统运行日志；群聊仓库的克隆（不再需要可自行删除整个文件夹）；远端仓库里已推送的提交。'
 } catch {

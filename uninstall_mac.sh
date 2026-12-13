@@ -52,12 +52,17 @@ uninstall_main() {
     local action=卸载 remove_files=0 dry_run=0 confirmation change_lock='' mode='' note=''
     local home_dir script_dir install_dir label agent_dir marker plist_path record domain owned loaded
     init_mac_paths "$input_script_dir"
+    # When run from a deployed copy, default to its own verified location and label.
+    if [[ -f $script_dir/.safety-wall-install && ! -L $script_dir/.safety-wall-install ]]; then
+        install_dir=$script_dir
+        label=$(/usr/bin/sed -n '2p' "$script_dir/.safety-wall-install")
+    fi
     while (( $# )); do
         case "$1" in
             -h|--help)
                 cat <<'EOF'
 用法：bash uninstall_mac.sh (--leave | --stay | --no-notify) [--note 附言] [--install-dir 绝对路径] [--label 名称] [--remove-files] [--dry-run]
-默认卸载 com.rabbitdobi.groupchatsafetywall，保留 ~/groupchat-safety-wall。
+从安装目录运行时默认卸载本安装，保留程序和数据。
 保留文件时也停止本安装的托盘，清理其 LaunchAgent 和登记的 Dot Bridge.app。
 --leave 退出群聊：先通知其余成员，名单里本人平台标为“已退出”，本人名下未读统一标为已读。
 --stay 留在群里，只卸载安全墙：先通知其余成员。
@@ -208,7 +213,7 @@ EOF
     stop_review_windows
     if (( dry_run )); then
         if (( remove_files )); then
-            printf '终端确认后删除「%s」和安装记录「%s」\n' "$install_dir" "$record"
+            printf '终端确认后删除「%s」和安装记录「%s」\n' "$install_dir" "$ownership_record"
         else
             printf '保留安装目录「%s」\n' "$install_dir"
         fi
@@ -229,14 +234,19 @@ EOF
                 printf '警告：Python 无法运行，请在钥匙串中手动清理本安装的 API 密钥。\n' >&2
             fi
             if ! /bin/rm -rf -- "./${install_dir##*/}" || exists "$install_dir"; then
-                die "未能完整删除安装目录，请检查残留路径「${install_dir}」。安装记录保留在「${record}」"
+                die "未能完整删除安装目录，请检查残留路径「${install_dir}」。安装记录保留在「${ownership_record}」"
             fi
         )
-        /bin/rm -f -- "$record"
+        /bin/rm -f -- "$ownership_record"
     elif (( owned )); then
+        if [[ $ownership_record == "$record" ]]; then
+            ownership_record=$(retained_receipt) || die "无法读取安装目录身份"
+            ! exists "$ownership_record" || die "保留文件的归属记录已存在"
+            /bin/mv -- "$record" "$ownership_record"
+        fi
         printf '以后要删除安装目录和安装记录，请运行：\nbash %q --install-dir %q --label %q --no-notify --remove-files\n' \
             "$script_dir/uninstall_mac.sh" "$install_dir" "$label"
-        printf '如果已手动删除安装目录，请手动删除安装记录「%s」。\n' "$record"
+        printf '如果已手动删除安装目录，请手动删除安装记录「%s」。\n' "$ownership_record"
     fi
     printf '已卸载 %s。\n' "$label"
     exit 0

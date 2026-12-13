@@ -144,7 +144,7 @@ def save_selection(config, data, backend):
             raise ValueError(choice["detail"])
     elif backend != "none":
         command_prefix(config, backend)
-    update_setting(data, "ai_backend", backend)
+    update_settings(data, {"ai_backend": backend, "ai_choice_pending": False})
 
 
 def _npm_prefix(command, repos):

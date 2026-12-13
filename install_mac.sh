@@ -133,21 +133,116 @@ plist_digest() {
     printf '%s\n' "${digest%% *}"
 }
 
+# Never run code from a detected installation or provision Python to query it.
+marked_mac_dir() (
+    local install_dir=$1 identity
+    [[ $install_dir == /* && -d $install_dir ]] || return 1
+    install_dir=$(plain_directory_path "$install_dir") || return 1
+    local marker="$install_dir/.safety-wall-install"
+    [[ -f $marker && ! -L $marker ]] || return 1
+    identity=$(installation_identity) || return 1
+    /usr/bin/cmp -s "$marker" <(printf '%s\n' "$identity")
+)
+
+find_mac_install() {
+    local agents file saved job entry candidate item original=$label
+    agents=$(plain_directory_path "$home_dir/Library/LaunchAgents") || exit 1
+    existing_dir=''
+    # Discover custom labels from the ownership receipts too.
+    for file in "$agents/.safety-wall-$original.record" "$agents"/.safety-wall-*.record; do
+        item=${file##*/.safety-wall-}
+        item=${item%.record}
+        [[ $item =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && ${#item} -le 220 ]] || continue
+        saved='' entry=''
+        if [[ -f $file && ! -L $file && $(/usr/bin/sed -n '2p' "$file") == "$item" ]]; then
+            saved=$(/usr/bin/sed -n '3p' "$file")
+        elif [[ $item != "$original" ]]; then
+            continue
+        fi
+        label=$item
+        job="$agents/$label.plist"
+        if [[ -f $job && ! -L $job ]]; then
+            entry=$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$job" 2>/dev/null) || entry=''
+            if [[ $entry == -I ]]; then
+                entry=$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:2' "$job" 2>/dev/null) || entry=''
+            fi
+            if [[ $entry == /*/main.py ]]; then entry=${entry%/main.py}; else entry=''; fi
+        fi
+        for candidate in "$entry" "$saved"; do
+            if marked_mac_dir "$candidate"; then
+                if [[ -n $entry && -n $saved && $entry != "$saved" ]]; then
+                    printf 'LaunchAgent 与安装记录不一致，使用已验证的目录 %s。\n' "$candidate" >&2
+                fi
+                existing_dir=$candidate
+                return 0
+            fi
+        done
+    done
+    label=$original
+}
+
+print_mac_detection() {
+    # System Perl and JSON::PP are available before the private Python.
+    /usr/bin/perl -MJSON::PP -MEncode=decode -e '
+        my $dir = shift;
+        sub read_file {
+            my ($file) = @_;
+            return "" if -l $file || !-f $file;
+            open my $fh, "<:raw", $file or return "";
+            local $/;
+            my $text = <$fh> // "";
+            $text =~ s/^\xef\xbb\xbf//;
+            return $text;
+        }
+        sub metadata {
+            my $value = eval { decode_json(read_file(shift)) };
+            return ref($value) eq "HASH" ? $value : {};
+        }
+        my $result = {installed => JSON::PP::false, dir => "", commit => "", backend => "", tray => JSON::PP::false};
+        if (length $dir) {
+            $result->{installed} = JSON::PP::true;
+            $result->{dir} = decode("UTF-8", $dir);
+            my $sha = read_file("$dir/installed_commit.txt");
+            $sha =~ s/\s+$//;
+            $result->{commit} = decode("UTF-8", $sha);
+            my $settings = -l "$dir/data" ? {} : metadata("$dir/data/settings.json");
+            $result->{tray} = JSON::PP::true if JSON::PP::is_bool($settings->{tray_enabled}) && $settings->{tray_enabled};
+            for ($settings->{ai_backend}, metadata("$dir/config.json")->{ai_backend}) {
+                next unless defined && /^(claude|codex|agy|none|api-openai|api-anthropic|api-gemini)\z/;
+                $result->{backend} = $_;
+                last;
+            }
+        }
+        print encode_json($result), "\n";
+    ' -- "$existing_dir"
+}
+
+# A retained installation needs independent ownership evidence for later removal.
+retained_receipt() {
+    local id
+    id=$(/usr/bin/stat -f '%d-%i' "$install_dir") || return 1
+    printf '%s/.safety-wall-retained-%s' "${record%/*}" "$id"
+}
+
 check_ownership() {
     local identity digest
+    ownership_record=$record
     owned=0
     if exists "$install_dir/install_windows.ps1"; then
         die "不能接管源码或旧版部署目录：$install_dir"
     fi
     if exists "$marker" || exists "$record" || exists "$plist_path"; then
-        [[ -f $marker && ! -L $marker && -f $record && ! -L $record ]] ||
+        if ! exists "$record" && ! exists "$plist_path" && [[ -d $install_dir ]]; then
+            ownership_record=$(retained_receipt) || die "无法读取安装目录身份"
+        fi
+        [[ -f $marker && ! -L $marker && -f $ownership_record && ! -L $ownership_record ]] ||
             die "安装标记或 Label 的安装记录缺失，无法确认归属"
         identity=$(installation_identity) || die "无法读取安装目录身份"
         /usr/bin/cmp -s "$marker" <(printf '%s\n' "$identity") ||
             die "安装标记与目录或 Label 不匹配"
-        digest=$(/usr/bin/tail -n 1 "$record") || die "无法读取安装记录"
+        digest=$(/usr/bin/tail -n 1 "$ownership_record") || die "无法读取安装记录"
         [[ $digest =~ ^[a-f0-9]{64}$ ]] &&
-            /usr/bin/cmp -s "$record" <(printf '%s\n%s\n' "$identity" "$digest") ||
+            /usr/bin/cmp -s "$ownership_record" <(printf '%s\n%s\n' "$identity" "$digest") ||
             die "安装记录与目录或 Label 不匹配"
         if exists "$plist_path"; then
             [[ -f $plist_path && ! -L $plist_path && $(plist_digest "$plist_path") == "$digest" ]] ||
@@ -712,7 +807,7 @@ install_main() {
     local input_script_dir=${BASH_SOURCE[0]} search_path=${PATH:-} account agent_path
     local python_choice=${SAFETY_WALL_PYTHON:-} explicit_python=0 python_path='' dry_run=0
     local repo sha backend='' choice requested_dir='' requested_label=''
-    local tray_choice=ask tray_stopped=0 wizard=0
+    local tray_choice=ask tray_stopped=0 wizard=0 detect=0 existing_dir
     local home_dir script_dir install_dir label agent_dir marker plist_path record domain owned loaded
     local change_lock='' stage='' agent_stage='' item stopped=0 updating=0 committed=0 bootstrap_attempted=0
     local python_download='' runtime_added=''
@@ -726,7 +821,7 @@ install_main() {
         case "$1" in
             -h|--help)
                 cat <<'EOF'
-用法：bash install_mac.sh [--backend claude|codex|agy] [--tray | --no-tray] [--python 路径或命令] [--install-dir 绝对路径] [--label 名称] [--dry-run]
+用法：bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python 路径或命令] [--install-dir 绝对路径] [--label 名称] [--dry-run]
 也可通过 SAFETY_WALL_PYTHON 指定 Python，--python 优先。
 默认安装到 ~/groupchat-safety-wall，Label 为 com.rabbitdobi.groupchatsafetywall。
 --tray / --no-tray 启用或关闭托盘登录启动。重装默认保留已有选择。
@@ -739,8 +834,8 @@ EOF
                 case "$1" in
                     --backend)
                         case "$2" in
-                            claude|codex|agy) backend=$2 ;;
-                            *) die "--backend 必须是 claude、codex 或 agy" ;;
+                            claude|codex|agy|none|api-openai|api-anthropic|api-gemini) backend=$2 ;;
+                            *) die "--backend 必须是 claude、codex、agy、none 或已配置的 API 后端" ;;
                         esac ;;
                     --me) printf '%s\n' '已忽略 --me，请在添加群组时指定身份。' >&2 ;;
                     --python) python_choice=$2; explicit_python=1 ;;
@@ -753,14 +848,33 @@ EOF
                 [[ $tray_choice == ask ]] || die "--tray 和 --no-tray 只能选一个"
                 if [[ $1 == --tray ]]; then tray_choice=on; else tray_choice=off; fi
                 shift ;;
+            --detect) detect=1; shift ;;
+            --open-wizard) wizard=2; shift ;;
             --dry-run) dry_run=1; shift ;;
             *) die "未知参数 $1，请查看 --help" ;;
         esac
     done
 
     init_mac_paths "${input_script_dir:-/}"
-    install_dir=${requested_dir:-$install_dir}
     label=${requested_label:-$label}
+    [[ $label =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && ${#label} -le 220 ]] || die "Label 含无效字符或太长"
+    find_mac_install
+    if (( detect )); then print_mac_detection; return; fi
+    if [[ -n $existing_dir ]]; then
+        if [[ -n $requested_dir && ! $requested_dir -ef $existing_dir ]]; then
+            die "已安装在 $existing_dir，每个用户只能有一份。升级请省略目录或指定 $existing_dir；换位置请先卸载。"
+        fi
+        [[ -z $requested_label || $label == "$requested_label" ]] || die "已有安装使用 Label $label，请沿用原设置"
+        install_dir=$existing_dir
+        if [[ -z $requested_dir && -t 0 && $dry_run == 0 ]]; then
+            printf '将在原位置升级 %s，回车继续：' "$install_dir" >&2
+            IFS= read -r choice || die "未确认升级"
+        fi
+    elif [[ -z $requested_dir && -t 0 && $dry_run == 0 ]]; then
+        printf '安装到哪里？回车使用默认位置 %s：' "$install_dir" >&2
+        IFS= read -r requested_dir || die "无法读取目录"
+    fi
+    install_dir=${requested_dir:-$install_dir}
     check_target_path
     [[ $home_dir != *:* ]] || die "HOME 中的冒号无法写入 LaunchAgent 的 PATH"
     account=$(/usr/bin/id -un)
@@ -774,18 +888,21 @@ EOF
             printf '沿用已配置的 AI 后端：%s\n' "$backend"
         fi
     fi
-    if [[ -z $backend ]]; then
-        [[ -t 0 ]] || die "非交互安装请指定 --backend claude、codex 或 agy"
-        printf '%s\n' '选择你使用的 AI 助手：1) Claude  2) Codex  3) Antigravity (agy)' >&2
+    if [[ -z $backend && ! -t 0 ]]; then
+        backend=none
+        printf '%s\n' '非交互安装未指定后端，先跳过 AI 分析（none），可在安装引导中选择。'
+    elif [[ -z $backend ]]; then
+        printf '%s\n' '选择你使用的 AI 助手：1) Claude  2) Codex  3) Antigravity (agy)  4) 先跳过（不做 AI 分析，本地检查照常运行）' >&2
         IFS= read -r choice || die "无法读取选择，请使用 --backend"
         case "$choice" in
             1) backend=claude ;;
             2) backend=codex ;;
             3) backend=agy ;;
-            *) die "无效选择，请输入 1、2 或 3" ;;
+            4) backend=none ;;
+            *) die "无效选择，请输入 1、2、3 或 4" ;;
         esac
     fi
-    if [[ -t 0 && $tray_choice != off ]]; then wizard=1; fi
+    if [[ $wizard == 0 && -t 0 && $tray_choice != off ]]; then wizard=1; fi
     tray_choice=$("$python_path" -IB "$script_dir/install_snapshot.py" --tray-choice "$install_dir" "$tray_choice") || exit 1
     local -a setup_args=(--search-path "$agent_path:$search_path")
     repo=$script_dir
@@ -894,10 +1011,11 @@ EOF
     /bin/launchctl bootstrap "$domain" "$plist_path" || die "无法加载新任务"
     publish_dotbridge 1
     committed=1
+    if [[ $ownership_record != "$record" ]]; then /bin/rm -f -- "$ownership_record"; fi
     printf '已安装 %s，扫描间隔为 60 秒。\n' "$label"
     local -a finish_args=(--finish "$install_dir")
     if (( wizard )); then
-        if (( owned )); then finish_args+=(--wizard upgrade)
+        if (( owned && wizard != 2 )); then finish_args+=(--wizard upgrade)
         else finish_args+=(--wizard fresh); fi
     fi
     PATH="$agent_path:$search_path" "$python_path" -IB "$install_dir/install_snapshot.py" "${finish_args[@]}"

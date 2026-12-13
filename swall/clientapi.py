@@ -57,7 +57,7 @@ class ClientApi(SetupApi):
         target, saved = handoff_target(self._store.data, backend, available, settings=settings)
         # A legacy config may contain Claude as a template default. A fresh
         # wizard must wait for an explicit selection, including for opt-out.
-        chosen = settings.get("ai_backend") == backend
+        chosen = settings.get("ai_backend") == backend and not settings.get("ai_choice_pending")
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
                     handoff_target=target if available else None, handoff_saved=saved,
                     handoff_options=[dict(id=k, label=target_label(k, lang)) for k in available],

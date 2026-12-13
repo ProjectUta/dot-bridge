@@ -83,7 +83,7 @@ esac
             "import sys\nfrom pathlib import Path\np = Path(sys.argv[1]) / 'venv/bin/python'\n"
             "p.parent.mkdir(parents=True, exist_ok=True)\nif not p.exists(): p.symlink_to(sys.executable)\n", "utf-8")
 
-    def invoke(self, action, *args, backend="codex", expected=0, interactive=False):
+    def invoke(self, action, *args, backend="codex", expected=0, interactive=False, default_dir=False):
         if action == "install":
             # 用脚本文件跑，和用户运行 install_mac.sh 一样。macOS 自带的 bash 3.2 在 bash -c 里
             # 从函数内 exit 时，EXIT trap 读不到 install_main 的局部变量（cleanup_install 报 unbound）。
@@ -92,11 +92,15 @@ esac
                               "utf-8")
             command = ["/bin/bash", str(runner), str(self.source / "install_mac.sh"), "--install-dir",
                        str(self.wall), "--label", self.label, *args]
+            if default_dir:
+                command = command[:3] + list(args)
             if backend is not None:
                 command.extend(["--backend", backend])
         elif action == "uninstall":
             command = ["/bin/bash", str(self.wall / "uninstall_mac.sh"), "--no-notify", "--install-dir",
                        str(self.wall), "--label", self.label, *args]
+            if default_dir:
+                command = command[:3] + list(args)
         elif action == "quit":
             program = ("import sys; from pathlib import Path; root=Path(sys.argv[1]); sys.path.insert(0,str(root)); "
                        "from swall.tray.core import configure_startup; configure_startup(root/'data','disable',leaving=True)")
@@ -132,14 +136,24 @@ esac
         self.assertNotIn("沿用已配置的 AI 后端", preview)
         self.assertIn('"ai_backend": "codex"', preview)
 
-    def test_noninteractive_backend_required_for_missing_or_invalid_config(self):
-        for fresh in (True, False):
-            with self.subTest(fresh=fresh):
-                if not fresh:
-                    self.wall.mkdir()
-                    (self.wall / "config.json").write_text('{"ai_backend":"other"}', "utf-8")
-                output = self.invoke("install", "--dry-run", "--no-tray", backend=None, expected=1)
-                self.assertIn("非交互安装请指定 --backend claude、codex 或 agy", output)
+    def test_mac_detection_and_implicit_upgrade(self):
+        def default(*args, expected=0):
+            return self.invoke("install", *args, backend=None, expected=expected, default_dir=True)
+
+        empty = dict(installed=False, dir="", commit="", backend="", tray=False)
+        self.assertEqual(json.loads(default("--detect")), empty)
+        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertIn("先跳过 AI 分析", self.invoke("install", "--tray", backend=None))
+        record = self.agent.with_name(f".safety-wall-{self.label}.record")
+        self.assertTrue(record.exists())
+        detected = dict(installed=True, dir=str(self.wall), commit="", backend="none", tray=True)
+        self.assertEqual(json.loads(default("--detect")), detected)
+        self.assertIn("每个用户只能有一份", default("--install-dir", str(self.home / "new"), expected=1))
+        self.assertIn("沿用已配置的 AI 后端：none", default("--no-tray"))
+        self.assertEqual(json.loads(default("--detect")), dict(detected, tray=False))
+        self.invoke("uninstall", default_dir=True)
+        self.assertFalse(record.exists())
+        self.assertEqual(json.loads(default("--detect")), empty)
 
     def test_install_update_runtime_switches_and_uninstall(self):
         self.assertIn("--no-tray", self.invoke("install", expected=1))
@@ -394,7 +408,13 @@ class WindowsReleaseTests(unittest.TestCase):
             "(env / 'Lib/site-packages/webview.py').touch()\n", "utf-8")
         (source / "swall/tray/startup_windows.ps1").write_text(
             "function Enter-DotBridgeChange {}\n"
+            "function Get-ScheduledTask {\n"
+            "  if (Test-Path task.txt) { @{Actions=@(@{Arguments=('-I \"' + (Get-Content task.txt) + '\\main.py\" scan')})} }\n"
+            "}\n"
+            "function New-Item {}\n"
+            "function Set-ItemProperty($LiteralPath,$Name,$Value) { Set-Content location.txt $Value -Encoding UTF8 }\n"
             "function Get-ItemProperty($LiteralPath) {\n"
+            "  if ($LiteralPath -like '*DotBridge' -and (Test-Path location.txt)) { return @{InstallDir=(Get-Content location.txt)} }\n"
             "  [pscustomobject]@{Release=528040; pv='120.0.0.1'; CurrentBuildNumber=22621}\n"
             "}\n", "ascii")
         (source / "private.txt").touch()
@@ -434,8 +454,7 @@ class WindowsReleaseTests(unittest.TestCase):
         self.assertNotIn("沿用已配置的 AI 后端", preview)
         self.assertIn('"ai_backend": "codex"', preview)
 
-    def test_windows_installer_wizard_mode_and_opt_out(self):
-        self.make_release(self.program)
+    def stub_desktop(self):
         # Keep the actual installer and finish step. Substitute all desktop integrations.
         with (self.program / "swall/tray/startup_windows.ps1").open("a", encoding="ascii") as stubs:
             stubs.write("""
@@ -449,6 +468,27 @@ function Set-DotBridgeStartup {}
 """)
         with (self.program / "swall/desktop.py").open("a", encoding="utf-8") as stub:
             stub.write('\ndef launch(command): print("LAUNCH", command)\n')
+
+    def test_readme_command_upgrades_existing_directory_without_arguments(self):
+        self.make_release(self.program)
+        self.stub_desktop()
+        self.invoke(self.program, "-Tray", desktop=True)
+        (self.destination / "data").mkdir(exist_ok=True)
+        (self.destination / "data/settings.json").write_text('{"tray_enabled":true}', "utf-8")
+        (self.program / "location.txt").write_text(str(self.destination), "utf-8-sig")
+        (self.program / "swall/upgrade-sentinel.txt").write_text("new", "ascii")
+        env = dict(os.environ, LOCALAPPDATA=str(self.root), SAFETY_WALL_PYTHON="",
+                   PATH=str(self.commands) + os.pathsep + os.environ["PATH"])
+        result = subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", r".\install_windows.ps1"],
+                                cwd=self.program, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout.decode("utf-8", "replace"))
+        self.assertTrue((self.destination / "swall/upgrade-sentinel.txt").is_file())
+        self.assertFalse((self.root / "GroupchatSafetyWall").exists())
+
+    def test_windows_installer_wizard_mode_and_opt_out(self):
+        self.make_release(self.program)
+        self.stub_desktop()
         script = self.program / "install_windows.ps1"
         original = script.read_text("utf-8-sig")
         # Simulate a terminal while retaining the NoTask and DryRun guards.
@@ -468,16 +508,45 @@ function Set-DotBridgeStartup {}
         self.assertNotIn("LAUNCH", self.invoke(self.program))
         script.write_text(original, "utf-8-sig")
         self.assertNotIn("LAUNCH", self.invoke(self.program, "-Tray", desktop=True))
+        self.assertIn("LAUNCH setup", self.invoke(self.program, "-NoTray", "-OpenWizard", desktop=True))
 
-    def test_noninteractive_backend_required_for_missing_or_invalid_config(self):
+    def test_detect_and_default_upgrade_from_extracted_release(self):
         self.make_release(self.program)
-        for fresh in (True, False):
-            with self.subTest(fresh=fresh):
-                if not fresh:
-                    self.destination.mkdir()
-                    (self.destination / "config.json").write_text('{"ai_backend":"other"}', "utf-8")
-                output = self.invoke(self.program, "-DryRun", backend=None, expected=1)
-                self.assertIn("非交互安装请指定 -Backend claude、codex 或 agy。", output)
+        record = self.root / "location.txt"
+        (self.commands / "codex.exe").touch()
+
+        def detect():
+            line = self.invoke(self.program, "-Detect", backend=None, default_dir=True, explicit=False)
+            self.assertEqual(len(line.splitlines()), 1)
+            return json.loads(line)
+
+        empty = dict(installed=False, dir="", commit="", backend="", tray=False)
+        self.assertEqual(detect(), empty)
+        self.assertFalse(record.exists() or self.destination.exists())
+        self.assertIn("先跳过 AI 分析", self.invoke(self.program, backend=None))
+        self.assertEqual(record.read_text("utf-8-sig").strip(), str(self.destination))
+        settings = self.destination / "data/settings.json"
+        for path in (settings, self.destination / "config.json"):
+            self.assertEqual(json.loads(path.read_text("utf-8"))["ai_backend"], "none")
+        self.assertEqual(detect(), dict(empty, installed=True, dir=str(self.destination), backend="none"))
+        settings.write_text('{"ai_backend":"codex","tray_enabled":true}', "utf-8")
+        (self.destination / "installed_commit.txt").write_text("abc123\n", "ascii")
+        expected = dict(installed=True, dir=str(self.destination), commit="abc123", backend="codex", tray=True)
+        self.assertEqual(detect(), expected)
+        record.unlink()
+        (self.root / "task.txt").write_text(str(self.destination), "utf-8-sig")
+        self.assertEqual(detect(), expected)
+        old = self.destination
+        self.destination = self.root / "another"
+        record.write_text(str(self.destination), "utf-8-sig")
+        self.assertIn("计划任务与安装记录不一致", self.invoke(self.program, "-Detect", default_dir=True))
+        self.assertIn("每个用户只能有一份", self.invoke(self.program, backend=None, expected=1))
+        self.assertFalse(self.destination.exists())
+        self.assertIn("沿用已配置的 AI 后端：codex", self.invoke(self.program, backend=None, default_dir=True))
+        self.assertFalse((self.root / "GroupchatSafetyWall").exists())
+        self.assertEqual((old / "installed_commit.txt").read_text(), "")
+        (old / MARKER).write_text("bad", "ascii")
+        self.assertEqual(detect(), empty)
 
     def assert_fresh_install(self, sha):
         output = self.invoke(self.program)
@@ -506,6 +575,7 @@ function Set-DotBridgeStartup {}
     def test_extracted_release_copies_only_program_files(self):
         self.make_release(self.program)
         self.assert_fresh_install("")
+        (self.root / "location.txt").unlink()  # No registered location, e.g. after uninstall.
         default = self.root / "GroupchatSafetyWall"
         default.mkdir()
         (default / "config.json").write_text('{"ai_backend":"agy"}', "utf-8")
@@ -691,6 +761,22 @@ class InstallConfigTests(unittest.TestCase):
                     spawn.assert_not_called()
                 self.assertEqual(probe.call_count, int(mode == "upgrade" and not completed))
 
+    def test_pending_none_disables_analysis_but_requires_wizard_choice(self):
+        from install_snapshot import apply_install_backend
+        from swall import backends, webui
+        from swall.state import Store
+        self.prepare("none")
+        config = json.loads(self.config.read_text("utf-8"))
+        store = Store(self.root / "data")
+        api = webui.Api(config, store)
+        with patch.object(api, "_available_targets", return_value=[]), patch.object(sys, "path", list(sys.path)):
+            apply_install_backend(self.root, "none")
+            self.assertEqual(backends.selection(config, store.data), ("none", ""))
+            self.assertTrue(api.client_preferences()["choice_required"])
+            self.assertTrue(api.client_set_backend("none", True)["ok"])
+            apply_install_backend(self.root, "none")
+            self.assertFalse(api.client_preferences()["choice_required"])
+
     def test_setting_helper_changes_only_tray_preference(self):
         from install_snapshot import main
         settings = self.root / "data/settings.json"
@@ -825,6 +911,14 @@ class InstallConfigTests(unittest.TestCase):
             lines, ok = install_selftest(dict(config, gh_path=str(self.root / "missing")), store)
             self.assertFalse(ok)
             self.assertIn("gh 检查失败", "\n".join(lines))
+            config.pop("gh_path")
+            config["ai_backend"] = "none"
+            with patch("swall.scan.gh_command", side_effect=FileNotFoundError):
+                lines, ok = install_selftest(config, store)
+                self.assertTrue(ok, lines)
+                self.assertIn("安装引导", "\n".join(lines))
+            with patch("swall.scan.gh_command", side_effect=PermissionError):
+                self.assertFalse(install_selftest(config, store)[1])
 
     def test_install_selftest_matches_legacy_and_current_keys_without_migrating(self):
         from swall.scan import install_selftest

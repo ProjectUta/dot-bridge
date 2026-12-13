@@ -51,7 +51,20 @@ function Unregister-ScheduledTask($TaskName, $TaskPath, [switch]$Confirm) {
     [IO.File]::Delete((Join-Path $Fixture "$TaskName.xml"))
 }
 function Get-CimInstance { }
+$location = Join-Path $Fixture 'InstallDir'
+function New-Item {}
+function Set-ItemProperty($LiteralPath, $Name, $Value) {
+    if ($LiteralPath -ne 'HKCU:\Software\ProjectUta\DotBridge' -or $Name -ne 'InstallDir') { throw 'unexpected write' }
+    [IO.File]::WriteAllText($location, $Value)
+}
+function Remove-ItemProperty($LiteralPath, $Name) {
+    if ($LiteralPath -ne 'HKCU:\Software\ProjectUta\DotBridge' -or $Name -ne 'InstallDir') { throw 'unexpected removal' }
+    [IO.File]::Delete($location)
+}
 function Get-ItemProperty($LiteralPath) {
+    if ($LiteralPath -eq 'HKCU:\Software\ProjectUta\DotBridge' -and [IO.File]::Exists($location)) {
+        return @{InstallDir=[IO.File]::ReadAllText($location)}
+    }
     [pscustomobject]@{Release=528040; pv='120.0.0.1'; CurrentBuildNumber=22621}
 }
 if ($Action -eq 'install') {

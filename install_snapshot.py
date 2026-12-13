@@ -18,7 +18,8 @@ import tempfile
 import zipfile
 
 
-BACKENDS = ("claude", "codex", "agy")
+CLI_BACKENDS = ("claude", "codex", "agy")
+BACKENDS = (*CLI_BACKENDS, "none", "api-anthropic", "api-openai", "api-gemini")
 MAC_AGY_FALLBACK = Path("/Applications/Gemini.app/Contents/Helpers/agy")
 MARKER = ".safety-wall-install"
 # 设计文档运行用不到，不装（README 留着：里面有卸载办法）。
@@ -186,7 +187,7 @@ def warn_if_missing(config, backend, root, search_path, *, resolve_default=False
 
 def prepare_config(root, template, backend, output, search_path=None):
     if backend not in BACKENDS:
-        raise ValueError("ai_backend 必须是 claude、codex 或 agy")
+        raise ValueError("无效的 ai_backend")
     config = root / "config.json"
     example = json.loads(template.read_text(encoding="utf-8-sig"))
     if not isinstance(example, dict):
@@ -208,7 +209,8 @@ def prepare_config(root, template, backend, output, search_path=None):
     if (sys.platform == "darwin" and backend == "claude" and
             (not old_cli or old_cli == example.get(key))):
         data[key] = "~/.local/bin/claude"
-    warn_if_missing(data, backend, root, search_path, resolve_default=old_cli == example.get(key))
+    if backend in CLI_BACKENDS:
+        warn_if_missing(data, backend, root, search_path, resolve_default=old_cli == example.get(key))
     folders = [configured_path(root, entry[field]) for entry in repos for field in ("path", "workdir")
                if isinstance(entry.get(field), str) and entry[field]]
     old_tools = {name + "_path": data.get(name + "_path") for name in ("git", "gh")}
@@ -560,10 +562,15 @@ def report_setup(root, config, *, preview):
             print(f"无法运行自检：{error}", file=sys.stderr)
             ok = False
     print("干跑汇总" if preview else "安装汇总")
-    print(f"{backend} 路径：{config.get(backend + '_path', '')}")
+    if backend in CLI_BACKENDS:
+        print(f"{backend} 路径：{config.get(backend + '_path', '')}")
+    elif backend == "none":
+        print("先跳过 AI 分析，本地检查照常运行。可在安装引导或设置中选择后端。")
+    else:
+        print(f"AI 后端：{backend}")
     if not config["repos"]:
         print("打开 Dot Bridge，选择“添加群组”加入群聊。")
-    elif backend != "claude":
+    elif backend not in ("none", "claude"):
         print("每次开始新会话时，请对助手说“看看群聊”。")
     if not ok:
         raise ValueError("安装已完成，但自检未通过，请按上面的提示修正后重跑安装")
@@ -839,7 +846,18 @@ def install(source, destination, revision, dry_run, backend="claude", *, desktop
 
 
 def configured_backend(root):
-    config = root / "config.json"
+    # The wizard's local selection takes precedence over the install-time default.
+    try:
+        if _plain_entry(root / "data", stat.S_ISDIR):
+            selected = _backend_from(root / "data/settings.json")
+            if selected:
+                return selected
+    except FileNotFoundError:
+        pass
+    return _backend_from(root / "config.json")
+
+
+def _backend_from(config):
     try:
         if not _plain_entry(config, stat.S_ISREG):
             return None
@@ -848,6 +866,23 @@ def configured_backend(root):
         return None
     backend = data.get("ai_backend") if isinstance(data, dict) else None
     return backend if backend in BACKENDS else None
+
+
+def apply_install_backend(root, backend):
+    # The runtime intentionally ignores config-only opt-outs. Store "none"
+    # locally, without treating a bootstrap default as wizard confirmation.
+    settings = root / "data/settings.json"
+    if os.path.lexists(settings.parent) and not _plain_entry(settings.parent, stat.S_ISDIR):
+        raise ValueError("本机设置目录不能是链接")
+    if os.path.lexists(settings) and not _plain_entry(settings, stat.S_ISREG):
+        raise ValueError("本机设置文件不能是链接")
+    previous = _backend_from(settings)
+    if previous == backend or (not previous and backend != "none"):
+        return
+    settings.parent.mkdir(exist_ok=True)
+    sys.path.insert(0, str(root.resolve()))
+    from swall.backends import update_settings
+    update_settings(settings.parent, {"ai_backend": backend, "ai_choice_pending": backend == "none" and not previous})
 
 
 def tray_choice(root, explicit, interactive):
@@ -968,6 +1003,7 @@ def main():
         parser.add_argument("--wizard", choices=("fresh", "upgrade"))
         args = parser.parse_args(sys.argv[2:])
         data = json.loads((args.root / "config.json").read_text("utf-8-sig"))
+        apply_install_backend(args.root, data["ai_backend"])
         report_setup(args.root, data, preview=False)
         print("可随时从 Dot Bridge 设置重新打开安装引导。")
         if args.wizard:

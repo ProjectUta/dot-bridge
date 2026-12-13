@@ -2,10 +2,12 @@
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'GroupchatSafetyWall'),
     [string]$Commit = 'HEAD',
     [switch]$DryRun,
+    [switch]$Detect,
+    [switch]$OpenWizard,
     [switch]$NoTask,
     [switch]$Tray,
     [switch]$NoTray,
-    [ValidateSet('claude', 'codex', 'agy')]
+    [ValidateSet('claude', 'codex', 'agy', 'none', 'api-openai', 'api-anthropic', 'api-gemini')]
     [string]$Backend,
     [string]$Me,
     [switch]$InstallPython,
@@ -26,18 +28,14 @@ trap {
     [Console]::Error.WriteLine("安装没有完成：$($_.Exception.Message)（install_windows.ps1 第 $($_.InvocationInfo.ScriptLineNumber) 行）")
     Exit-Install 1
 }
-function Read-SafetyWallBackend([bool]$ExpectingInput) {
-    if ($ExpectingInput -or [Console]::IsInputRedirected -or -not [Environment]::UserInteractive) {
-        throw '非交互安装请指定 -Backend claude、codex 或 agy。'
-    }
-    try {
-        $choice = Read-Host '选择你使用的 AI 助手：1) Claude  2) Codex  3) Antigravity (agy)'
-    } catch { throw '无法读取选择，请指定 -Backend claude、codex 或 agy。' }
+function Read-SafetyWallBackend {
+    $choice = Read-Host '选择你使用的 AI 助手：1) Claude  2) Codex  3) Antigravity (agy)  4) 先跳过（不做 AI 分析，本地检查照常运行）'
     switch ($choice) {
         '1' { 'claude' }
         '2' { 'codex' }
         '3' { 'agy' }
-        default { throw '无效选择，请输入 1、2 或 3。' }
+        '4' { 'none' }
+        default { throw '无效选择，请输入 1、2、3 或 4。' }
     }
 }
 $taskName = 'GroupchatSafetyWall'
@@ -274,25 +272,99 @@ function Resolve-DotBridgePython([string]$Root, [bool]$Interactive, [string]$Not
     return Install-DotBridgePython $pin $Root $target $Changes
 }
 
-$workingDir = (Resolve-Path -LiteralPath $PSScriptRoot).ProviderPath
+$locationKey = 'HKCU:\Software\ProjectUta\DotBridge'
+
+function Get-DotBridgeInstallation {
+    $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+    $registered = (Get-ItemProperty -LiteralPath $locationKey -Name InstallDir -ErrorAction SilentlyContinue).InstallDir
+    $taskDir = $null
+    foreach ($action in $task.Actions) {
+        if ($action.Arguments -match '^\s*(?:-I\s+)?"([^"]+\\main\.py)"\s+scan\s*$') {
+            $taskDir = [IO.Path]::GetDirectoryName($Matches[1])
+            break
+        }
+    }
+    foreach ($candidate in $taskDir, $registered) {
+        if ($candidate -isnot [string] -or $candidate -notmatch '^[A-Z]:\\' -or
+            -not (Test-Path -LiteralPath $candidate -PathType Container)) { continue }
+        $dir = [IO.Path]::GetFullPath($candidate).TrimEnd('\')
+        Assert-DotBridgePlainPath $dir $true
+        if (-not (Test-DotBridgeInstallMarker $dir)) { continue }
+        if ($taskDir -and $registered -and $taskDir -ne $registered) {
+            [Console]::Error.WriteLine("计划任务与安装记录不一致，使用已验证的目录 $dir。")
+        }
+        return $dir
+    }
+}
+
+function Read-DotBridgeMetadata([string]$File) {
+    if (Test-Path -LiteralPath $File -PathType Leaf) {
+        Assert-DotBridgePlainPath $File $false
+        try { return [IO.File]::ReadAllText($File) | ConvertFrom-Json } catch { return $null }
+    }
+}
+
+function Write-DotBridgeDetection([string]$Directory) {
+    $info = [ordered]@{installed=[bool]$Directory; dir=$Directory; commit=''; backend=''; tray=$false}
+    if ($Directory) {
+        $sha = Join-Path $Directory 'installed_commit.txt'
+        if (Test-Path -LiteralPath $sha -PathType Leaf) {
+            Assert-DotBridgePlainPath $sha $false
+            $info.commit = [IO.File]::ReadAllText($sha).Trim()
+        }
+        $settings = $null
+        $data = Join-Path $Directory 'data'
+        if (Test-Path -LiteralPath $data) {
+            Assert-DotBridgePlainPath $data $true
+            $settings = Read-DotBridgeMetadata (Join-Path $data 'settings.json')
+        }
+        $info.tray = $settings.tray_enabled -is [bool] -and $settings.tray_enabled
+        $config = Read-DotBridgeMetadata (Join-Path $Directory 'config.json')
+        foreach ($value in $settings.ai_backend, $config.ai_backend) {
+            if ($value -is [string] -and $value -cin 'claude','codex','agy','none','api-openai','api-anthropic','api-gemini') {
+                $info.backend = $value
+                break
+            }
+        }
+    }
+    $info | ConvertTo-Json -Compress
+}
+
+if ($Detect) {
+    Write-DotBridgeDetection (Get-DotBridgeInstallation)
+    Exit-Install 0
+}
 
 $helper = Join-Path $PSScriptRoot 'install_snapshot.py'
 if ($PSBoundParameters.ContainsKey('Me')) { Write-Warning '已忽略 -Me，请在添加群组时指定身份。' }
-# Only a deployed copy can repair itself in place. Extracted sources use the normal staged install.
-$inPlace = (-not $PSBoundParameters.ContainsKey('InstallDir') -or $InstallDir -eq $workingDir) -and
-           (Test-Path -LiteralPath (Join-Path $workingDir 'installed_commit.txt') -PathType Leaf) -and
-           (Test-DotBridgeInstallMarker $workingDir)
-if (-not $inPlace) {
-    $workingDir = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir))
-    if ($workingDir -ne [IO.Path]::GetPathRoot($workingDir)) { $workingDir = $workingDir.TrimEnd('\') }
-}
 $interactive = -not ($DryRun -or $NoTask -or $MyInvocation.ExpectingInput -or [Console]::IsInputRedirected -or
                       -not [Environment]::UserInteractive -or [Environment]::GetCommandLineArgs() -contains '-NonInteractive')
 $lock = if (-not $DryRun) { Enter-DotBridgeChange }
 $changes = @{}
 try {
+$existingDir = Get-DotBridgeInstallation
+$sourceDir = (Resolve-Path -LiteralPath $PSScriptRoot).ProviderPath
+$deployed = (Test-Path -LiteralPath (Join-Path $sourceDir 'installed_commit.txt') -PathType Leaf) -and
+            (Test-DotBridgeInstallMarker $sourceDir)
+if (-not $PSBoundParameters.ContainsKey('InstallDir')) {
+    if ($existingDir -or $deployed) {
+        $InstallDir = if ($existingDir) { $existingDir } else { $sourceDir }
+        if ($interactive) { [void](Read-Host "将在原位置升级 $InstallDir，回车继续") }
+    } elseif ($interactive) {
+        $answer = Read-Host "安装到哪里？回车使用默认位置 $InstallDir"
+        if ($answer.Trim()) { $InstallDir = $answer.Trim().Trim('"') }
+    }
+}
+$workingDir = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir))
+if ($workingDir -ne [IO.Path]::GetPathRoot($workingDir)) { $workingDir = $workingDir.TrimEnd('\') }
+if ($existingDir -and $workingDir -ne $existingDir) {
+    throw "已安装在 $existingDir，每个用户只能有一份。升级请省略目录或指定 $existingDir；换位置请先卸载。"
+}
+$inPlace = $deployed -and $workingDir -eq $sourceDir
 $wizardArgs = @()
-if ($interactive -and -not $NoTray) {
+if ($OpenWizard -and -not $NoTask) {
+    $wizardArgs = @('--wizard', 'fresh')
+} elseif ($interactive -and -not $NoTray) {
     $upgrade = (Test-Path -LiteralPath (Join-Path $workingDir 'installed_commit.txt') -PathType Leaf) -and
                (Test-Path -LiteralPath (Join-Path $workingDir 'main.py') -PathType Leaf)
     $wizardArgs = @('--wizard', $(if ($upgrade) { 'upgrade' } else { 'fresh' }))
@@ -313,8 +385,11 @@ if (-not $PSBoundParameters.ContainsKey('Backend')) {
     if ($configured) {
         $Backend = $configured
         Write-Output "沿用已配置的 AI 后端：$Backend"
+    } elseif ($interactive) {
+        $Backend = Read-SafetyWallBackend
     } else {
-        $Backend = Read-SafetyWallBackend $MyInvocation.ExpectingInput
+        $Backend = 'none'
+        Write-Output '非交互安装未指定后端，先跳过 AI 分析（none），可在安装引导中选择。'
     }
 }
 $Backend = $Backend.ToLowerInvariant()
@@ -406,7 +481,9 @@ if (-not $DryRun) {
         Set-DotBridgeStartup $paths ($selected -eq 'on') $python
     }
     & $python -I -B $helper --finish $workingDir @wizardArgs
-    if ($LASTEXITCODE -ne 0) { Exit-Install $LASTEXITCODE }
+    if ($LASTEXITCODE -ne 0) { throw "安装自检失败，请查看上方输出（退出码 $LASTEXITCODE）。" }
+    if (-not (Test-Path -LiteralPath $locationKey)) { New-Item -Path $locationKey -Force | Out-Null }
+    Set-ItemProperty -LiteralPath $locationKey -Name InstallDir -Value $workingDir
 }
 } catch {
     if ($objects.OwnTask -and $objects.Task.State -eq 'Running' -and -not $DryRun) {
