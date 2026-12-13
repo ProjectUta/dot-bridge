@@ -19,6 +19,8 @@
 )
 
 $ErrorActionPreference = 'Stop'
+# How long an update waits for a scan that is already running (it usually takes well under a minute).
+$ScanWaitSeconds = 180
 $installLanguage = $Language
 function Get-DotBridgeUILanguage {
     # Get-UICulture can reflect the PowerShell host's language instead of the user's Windows UI.
@@ -572,8 +574,22 @@ if (-not $DryRun) {
     if ($scanTask) {
         $oldXml = Export-ScheduledTask -TaskName $taskName -TaskPath '\'
         $current = Get-DotBridgeTask $taskName
-        if (!$oldXml -or !(Test-DotBridgeScanTask $current $workingDir) -or $current.State -eq 'Running') {
-            throw (Get-DotBridgeText '扫描任务正在运行或已改变，请稍后重试。' "Scan task busy or changed. Retry later." "スキャン実行中または変更済みです。後ほど再試行してください。")
+        if (!$oldXml -or !(Test-DotBridgeScanTask $current $workingDir)) {
+            throw (Get-DotBridgeText '扫描任务已改变，请稍后重试。' "Scan task changed. Retry later." "スキャンタスクが変更されています。後ほど再試行してください。")
+        }
+        # The scan runs every minute. Pause new runs and let a running scan finish instead of giving up.
+        if ($current.State -eq 'Running') {
+            Write-DotBridgePhase (Get-DotBridgeText 'Waiting for the current scan / 等待本次扫描结束' "Waiting for the current scan to finish" "実行中のスキャンの終了を待っています")
+            Disable-ScheduledTask -TaskName $taskName -TaskPath '\' | Out-Null
+            $deadline = (Get-Date).AddSeconds($ScanWaitSeconds)
+            do {
+                Start-Sleep -Milliseconds 500
+                $current = Get-DotBridgeTask $taskName
+            } while ($current -and $current.State -eq 'Running' -and (Get-Date) -lt $deadline)
+            if (!$current -or $current.State -eq 'Running') {
+                if ($current) { Enable-ScheduledTask -TaskName $taskName -TaskPath '\' | Out-Null }
+                throw (Get-DotBridgeText '扫描任务仍在运行，请稍后重试。' "Scan still running. Retry later." "スキャンがまだ実行中です。後ほど再試行してください。")
+            }
         }
         Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false
         $retiredTask = $true
