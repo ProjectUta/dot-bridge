@@ -299,7 +299,9 @@ class HistoryTests(RepositoryFixture):
             {"text": "文" * ((200 * 1024) // 3), "bold": False, "code": False}]}])
 
     def test_queue_overlay_refreshes_independently_of_git(self):
+        from swall import backends
         store = Store(self.folder / "data")
+        backends.update_settings(store.data, dict(ai_backend="claude", ai_config_backend=None))
         with store.edit() as state:
             state["repos"]["chat"] = self.record
         api = Api({"repos": [self.repo, dict(self.repo, name="other")]}, store)

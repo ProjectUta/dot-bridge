@@ -128,7 +128,7 @@ class Tools:
     def run(self, name, args, *, timeout, cwd=None, env=None, **kwargs):
         program = self.path(name)
         if env is None:
-            env = self.environment(require_git=name == "git" or args != ["--version"])
+            env = self.environment(require_git=name == "git" or (args != ["--version"] and args[-1:] != ["--help"]))
         if kwargs.get("input") is None:
             kwargs.setdefault("stdin", subprocess.DEVNULL)
         kwargs.setdefault("stdout", subprocess.PIPE)

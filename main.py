@@ -44,8 +44,9 @@ def validate_config(config):
             raise ValueError(f"config.json 数值无效：{field}")
     if config["analysis_timeout_sec"] > MAX_ANALYSIS_TIMEOUT:
         raise ValueError("config.json 数值无效：analysis_timeout_sec（最大 600；更长的分析放不进 14 分钟的上限）")
-    for field in ("claude_path", "gh_path", "git_path"):
-        if field != "claude_path" and field not in config:
+    # Wizard-managed executables can be absent. Validate every supplied path.
+    for field in ("claude_path", "codex_path", "agy_path", "gh_path", "git_path"):
+        if field not in config:
             continue
         if not isinstance(config.get(field), str) or not config[field].strip():
             raise ValueError(f"config.json 缺少可执行路径：{field}")
@@ -105,7 +106,7 @@ def cli():
     add.add_argument("link", metavar="链接或群组键")
     add.add_argument("--workdir", metavar="工作目录")
     add.add_argument("--me", metavar="成员名")
-    add.add_argument("--branch", default="main", metavar="分支")
+    add.add_argument("--branch", metavar="分支")
     add.add_argument("--dry-run", action="store_true", help="预检加入操作")
     create = sub.add_parser("create-bridge", help="预览或确认建桥")
     create.add_argument("link", metavar="链接或群组键")

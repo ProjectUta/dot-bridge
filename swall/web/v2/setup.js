@@ -29,6 +29,12 @@
       days_unit: " 天",
       req_badge: "必需",
       opt_badge: "可选",
+      active_key: "请先选择其他后端或确认跳过，再删除当前密钥。",
+      cli_missing: "缺少依赖",
+      cli_restart: "安装后重新检测。若 PATH 已变更，请完全退出并重启 Dot Bridge。",
+      gh_offline: "无法验证 GitHub 登录。请检查网络后重新检测。",
+      gh_fix: "请修复系统凭据库。在终端退出此共享账号，再重新检测、登录并复查。不要展示令牌或 hosts.yml 内容。",
+      setup_failed: "操作失败，请重新检测后重试。",
       status_ready: "已就绪",
       status_missing: "未就绪",
       status_optional: "可选",
@@ -63,7 +69,7 @@
       pref_handoff_auto: "自动推荐",
       pref_workdir_label: "默认工作文件夹（可选）",
       pref_workdir_placeholder: "留空，或输入已存在的本地绝对路径（如 D:\\projects\\team）",
-      pref_workdir_hint: "之后“添加群组”时会预填此路径；只保存路径，不会在此创建或改动文件夹内容。",
+      pref_workdir_hint: "请选择 GitHub 仓库的克隆根目录。添加匹配的群组时才会预填，此处不改动文件。",
       pref_workdir_choose: "选择文件夹…",
       pref_workdir_picker_unavailable: "当前环境暂不支持选择文件夹对话框，请直接在上方输入框手动输入路径。",
       pref_workdir_picker_failed: "无法打开文件夹选择窗口，请直接在上方输入框手动输入路径。",
@@ -111,7 +117,7 @@
       phase_failed: "失败",
       bytes_unknown: "已下载 ",
       /* Step 3 */
-      gh_need_tool: "请先在上一步安装并就绪 GitHub CLI (gh)，再登录 GitHub。",
+      gh_need_tool: "请先在上一步准备好 Git 和 GitHub CLI (gh)，再登录 GitHub。",
       gh_auth_title: "GitHub 账号",
       gh_logged_in: "已登录",
       gh_logged_out: "未登录",
@@ -123,11 +129,11 @@
       gh_cred_store_ok: "系统凭据库（安全）",
       gh_login_btn: "登录 GitHub",
       gh_logging_in: "授权中…",
-      gh_shared_note: "说明：gh 的登录保存在系统凭据库中，与本机其他 gh 共用同一个 GitHub 登录；卸载 Dot Bridge 时会保留此登录，不会被删除。",
+      gh_shared_note: "Dot Bridge 要求 gh 使用系统凭据库。此登录与本机其他 gh 共用，卸载后仍会保留。",
       gh_confirm_title: "确认登录 GitHub",
       gh_confirm_body: "即将调用 GitHub CLI 进行浏览器设备授权。请注意：",
       gh_confirm_points: [
-        "此登录保存在系统凭据库，与本机其他 gh 共用同一个 GitHub 账号。",
+        "登录与本机其他 gh 共用。若 gh 将令牌保存为明文，须先修复凭据存储才能完成设置。",
         "GitHub CLI 的协议设置可能会同步为 HTTPS。",
         "卸载 Dot Bridge 时不会删除此 GitHub 登录。"
       ],
@@ -135,7 +141,7 @@
       gh_device_heading: "请在浏览器中输入以下一次性验证码",
       gh_copy_code: "复制验证码",
       gh_copy_url: "复制验证地址",
-      gh_device_note: "已尝试在默认浏览器打开 GitHub 验证页面；若未自动打开，可复制上方地址前往验证。离开此阶段后验证码会立即清除。",
+      gh_device_note: "切勿将验证码交给助手。已尝试在默认浏览器打开 GitHub 验证页面；若未自动打开，可复制上方地址前往验证。离开此阶段后验证码会立即清除。",
       gh_phase_starting: "正在启动设备授权…",
       gh_phase_device: "等待你在浏览器完成授权…",
       gh_phase_recheck: "授权已返回，正在核对登录状态与提交身份…",
@@ -192,7 +198,9 @@
       ai_api_save_btn: "保存配置",
       ai_api_saving: "保存中…",
       ai_api_test_ok: "连接测试成功！",
-      ai_api_save_ok: "密钥与配置已保存到系统凭据库。",
+      ai_api_save_ok: "密钥已保存到系统凭据库，模型和地址保存在 config.json。",
+      api_reset: "恢复官方地址",
+      api_destination: "请确认密钥的目标主机",
       ai_api_err_need_key: "请先输入 API 密钥。",
       ai_api_err_https: "Base URL 必须以 HTTPS 开头，且不能包含空格、查询参数或片段。",
       ai_api_delete_title: "删除已保存的 API 密钥",
@@ -267,6 +275,12 @@
       days_unit: " days",
       req_badge: "Required",
       opt_badge: "Optional",
+      active_key: "Choose another backend or confirm Skip before deleting the active key.",
+      cli_missing: "Missing prerequisites",
+      cli_restart: "Re-check after installation. If PATH changed, quit and restart Dot Bridge.",
+      gh_offline: "Cannot verify GitHub sign-in. Check your connection and re-check.",
+      gh_fix: "Repair or unlock the system credential store. Sign out of this shared account in a terminal, re-check, sign in and re-check. Never display tokens or hosts.yml contents.",
+      setup_failed: "Operation failed. Re-check and try again.",
       status_ready: "Ready",
       status_missing: "Not ready",
       status_optional: "Optional",
@@ -301,7 +315,7 @@
       pref_handoff_auto: "Recommended",
       pref_workdir_label: "Default work folder (optional)",
       pref_workdir_placeholder: "Leave empty, or enter an existing absolute folder path",
-      pref_workdir_hint: "Pre-fills the linked folder when adding a group. Dot Bridge only stores the path and does not create or edit files here.",
+      pref_workdir_hint: "Choose a local GitHub clone root. Only matching groups use this editable suggestion. No files change here.",
       pref_workdir_choose: "Choose folder…",
       pref_workdir_picker_unavailable: "Folder picker is unavailable here. Enter the folder path manually above.",
       pref_workdir_picker_failed: "Could not open the folder picker. Enter the folder path manually above.",
@@ -311,7 +325,7 @@
       pref_saved_ok: "Preferences saved",
       pref_save_fail: "Failed to save preferences",
       /* Step 2 */
-      tools_isolation_note: "Downloads use pinned official releases verified with SHA-256 and extract only into Dot Bridge's private runtime/ directory. System PATH is untouched and removed on uninstall.",
+      tools_isolation_note: "Downloads use pinned official releases verified with SHA-256 and extract only into Dot Bridge's private runtime/ directory. Uninstall can remove the private tools. System PATH stays unchanged.",
       tool_git_title: "Git",
       tool_gh_title: "GitHub CLI (gh)",
       tool_ok: "Ready",
@@ -349,7 +363,7 @@
       phase_failed: "Failed",
       bytes_unknown: "Downloaded ",
       /* Step 3 */
-      gh_need_tool: "Install GitHub CLI (gh) in the previous step before signing in to GitHub.",
+      gh_need_tool: "Install Git and GitHub CLI (gh) in the previous step before signing in to GitHub.",
       gh_auth_title: "GitHub Account",
       gh_logged_in: "Signed in",
       gh_logged_out: "Not signed in",
@@ -361,11 +375,11 @@
       gh_cred_store_ok: "System credential store",
       gh_login_btn: "Sign in to GitHub",
       gh_logging_in: "Signing in...",
-      gh_shared_note: "Note: gh stores credentials in your system credential store, shared with any other gh on this computer. Uninstalling Dot Bridge keeps this login.",
+      gh_shared_note: "Dot Bridge requires gh to use the system credential store. The login is shared with other gh installations and survives uninstall.",
       gh_confirm_title: "Confirm GitHub Sign-in",
       gh_confirm_body: "Dot Bridge will start GitHub CLI browser device authentication. Please note:",
       gh_confirm_points: [
-        "This login is stored in the system credential store and shared with other gh installations on this computer.",
+        "Other gh installations share this login. If gh saves a plaintext token, you must repair credential storage to finish setup.",
         "GitHub CLI protocol settings may be set to HTTPS.",
         "Uninstalling Dot Bridge will keep this GitHub login."
       ],
@@ -373,7 +387,7 @@
       gh_device_heading: "Enter this one-time code in your browser",
       gh_copy_code: "Copy code",
       gh_copy_url: "Copy URL",
-      gh_device_note: "A browser page has opened for GitHub verification. If it did not open, copy the URL above. This code clears immediately once this phase ends.",
+      gh_device_note: "Never give the code to an assistant. Dot Bridge tried to open GitHub in your browser. If it did not open, copy the URL above. This code clears immediately once this phase ends.",
       gh_phase_starting: "Starting device authorization...",
       gh_phase_device: "Waiting for browser authorization...",
       gh_phase_recheck: "Authorization finished, re-checking account and commit identity...",
@@ -430,7 +444,9 @@
       ai_api_save_btn: "Save",
       ai_api_saving: "Saving...",
       ai_api_test_ok: "Connection test succeeded!",
-      ai_api_save_ok: "API key and configuration saved to system credential store.",
+      ai_api_save_ok: "Key saved in the system credential store. Model and endpoint saved in config.json.",
+      api_reset: "Reset to official endpoint",
+      api_destination: "Confirm destination host for this key",
       ai_api_err_need_key: "Enter an API key first.",
       ai_api_err_https: "Base URL must start with HTTPS and contain no spaces, query string, or fragment.",
       ai_api_delete_title: "Delete saved API key",
@@ -505,6 +521,12 @@
       days_unit: " 日",
       req_badge: "必須",
       opt_badge: "任意",
+      active_key: "別のバックエンドを選択するかスキップを確定してからキーを削除してください。",
+      cli_missing: "必要なツールがありません",
+      cli_restart: "導入後に再検出してください。PATH が変更されたら Dot Bridge を終了して再起動してください。",
+      gh_offline: "GitHub のログイン状態を確認できません。接続を確認し再検出してください。",
+      gh_fix: "認証情報ストアを修復または解除し、端末で共有アカウントからログアウトして再検出、ログイン、再確認してください。トークンや hosts.yml の内容は表示しないでください。",
+      setup_failed: "操作に失敗しました。再検出してから再試行してください。",
       status_ready: "準備完了",
       status_missing: "未完了",
       status_optional: "任意",
@@ -519,7 +541,7 @@
       step_descs: [
         "表示言語、引き渡し先ソフト、デフォルト作業フォルダを設定します。後からいつでも変更できます。",
         "Dot Bridge 専用の Git と GitHub CLI を利用します。システム PATH やグローバル Git 設定は変更しません。",
-        "グループ書簡の送受信に必要な GitHub ログインとコミット署名情報を確認します。",
+        "グループ書簡の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
         "ローカルのサブスクリプション（CLI）、API プロバイダー、または AI 分析スキップを選択します。",
         "必須項目とランタイムのバージョンを確認します。必須項目がすべて揃うと完了できます。"
       ],
@@ -539,7 +561,7 @@
       pref_handoff_auto: "自動推奨",
       pref_workdir_label: "デフォルト作業フォルダ（任意）",
       pref_workdir_placeholder: "空欄のまま、または既存の絶対パスを入力",
-      pref_workdir_hint: "グループ追加時の関連ディレクトリ初期値として使われます。パスのみ保存し、フォルダ内容は変更しません。",
+      pref_workdir_hint: "GitHub のクローンのルートを選択してください。一致するグループだけに入力候補が表示されます。ここではファイルを変更しません。",
       pref_workdir_choose: "フォルダーを選択…",
       pref_workdir_picker_unavailable: "この環境ではフォルダー選択ダイアログを利用できません。上の入力欄にパスを直接入力してください。",
       pref_workdir_picker_failed: "フォルダー選択ダイアログを開けませんでした。上の入力欄にパスを直接入力してください。",
@@ -587,7 +609,7 @@
       phase_failed: "失敗",
       bytes_unknown: "ダウンロード済み ",
       /* Step 3 */
-      gh_need_tool: "先に前のステップで GitHub CLI (gh) を準備してからログインしてください。",
+      gh_need_tool: "先に前のステップで Git と GitHub CLI (gh) を準備してからログインしてください。",
       gh_auth_title: "GitHub アカウント",
       gh_logged_in: "ログイン済み",
       gh_logged_out: "未ログイン",
@@ -599,11 +621,11 @@
       gh_cred_store_ok: "システム認証情報ストア",
       gh_login_btn: "GitHub にログイン",
       gh_logging_in: "認証中…",
-      gh_shared_note: "注意: gh のログイン情報はシステム認証情報ストアに保存され、この端末の他の gh と共有されます。Dot Bridge をアンインストールしてもログインは保持されます。",
+      gh_shared_note: "システム認証情報ストアの使用が必要です。ログインは他の gh と共有され、アンインストール後も保持されます。",
       gh_confirm_title: "GitHub ログインの確認",
       gh_confirm_body: "GitHub CLI によるブラウザデバイス認証を開始します。以下をご確認ください:",
       gh_confirm_points: [
-        "ログインはシステム認証情報ストアに保存され、この端末の他の gh と共有されます。",
+        "他の gh とログインを共有します。トークンが平文で保存された場合、完了前に認証情報ストアの修復が必要です。",
         "GitHub CLI のプロトコル設定が HTTPS に更新される場合があります。",
         "Dot Bridge をアンインストールしてもこの GitHub ログインは削除されません。"
       ],
@@ -611,13 +633,13 @@
       gh_device_heading: "ブラウザで次のワンタイムコードを入力してください",
       gh_copy_code: "コードをコピー",
       gh_copy_url: "認証URLをコピー",
-      gh_device_note: "GitHub の認証ページをブラウザで開きました。開かない場合は上のURLをコピーしてください。この段階が終わるとコードは即座に消去されます。",
+      gh_device_note: "コードをアシスタントに渡さないでください。ブラウザで GitHub を開こうとしました。開かない場合は上のURLをコピーしてください。この段階が終わるとコードは即座に消去されます。",
       gh_phase_starting: "デバイス認証を開始しています…",
       gh_phase_device: "ブラウザでの認証完了を待機中…",
-      gh_phase_recheck: "認証が完了しました。アカウントと署名情報を再確認中…",
+      gh_phase_recheck: "認証が完了しました。アカウントと作成者情報を再確認中…",
       gh_login_done: "GitHub にログインしました",
       gh_login_fail: "GitHub ログインに失敗しました",
-      gh_identity_title: "Git コミット署名",
+      gh_identity_title: "Git コミット作成者",
       gh_identity_ok: "準備完了",
       gh_identity_missing: "未設定",
       gh_id_name: "名前 (user.name)",
@@ -626,7 +648,7 @@
       gh_id_src_imported: "グローバル Git 設定から取り込み",
       gh_id_src_github: "GitHub アカウントから取得",
       gh_id_src_missing: "未設定",
-      gh_identity_missing_note: "有効なコミット署名（名前・メール）が未設定です。GitHub ログイン後に右上の「再検出」を押してください。",
+      gh_identity_missing_note: "有効なコミット作成者（名前・メール）が未設定です。GitHub ログイン後に右上の「再検出」を押してください。",
       /* Step 4 */
       ai_choice_cli_title: "サブスクリプション（CLI）",
       ai_choice_cli_desc: "端末上の Claude・Codex・Antigravity CLI をそのまま利用します。別途 API キーは不要です。",
@@ -668,7 +690,9 @@
       ai_api_save_btn: "保存",
       ai_api_saving: "保存中…",
       ai_api_test_ok: "接続テストに成功しました！",
-      ai_api_save_ok: "API キーと設定をシステム認証情報ストアに保存しました。",
+      ai_api_save_ok: "キーはシステム認証情報ストアに、モデルと URL は config.json に保存しました。",
+      api_reset: "公式 URL に戻す",
+      api_destination: "キーの送信・保存先ホストを確認",
       ai_api_err_need_key: "先に API キーを入力してください。",
       ai_api_err_https: "ベース URL は HTTPS で始まり、空白・クエリ・フラグメントを含めないでください。",
       ai_api_delete_title: "保存済み API キーを削除",
@@ -707,7 +731,7 @@
       sum_git: "Git",
       sum_gh: "GitHub CLI (gh)",
       sum_github: "GitHub ログイン",
-      sum_identity: "Git コミット署名",
+      sum_identity: "Git コミット作成者",
       sum_ai: "AI バックエンド",
       sum_prefs: "基本設定",
       sum_ai_unselected: "未選択（AI バックエンド画面で CLI・API・スキップのいずれかを選択できます）",
@@ -866,7 +890,6 @@
     loading: false,
     prefs: null,
     status: null,
-    apiData: null,
     prefDraft: {
       handoff_target: null,
       default_workdir: "",
@@ -1104,8 +1127,8 @@
         state.prefDraft.dirty = false;
       }
     }
-    if (state.apiData && Array.isArray(state.apiData.providers)) {
-      state.apiData.providers.forEach(function (p) {
+    if (state.status && Array.isArray(state.status.api)) {
+      state.status.api.forEach(function (p) {
         if (!p || !p.id) return;
         if (!state.apiFormDrafts[p.id]) {
           state.apiFormDrafts[p.id] = {
@@ -1126,8 +1149,7 @@
 
     return Promise.all([
       window.DotBridgeData.preferences(),
-      window.DotBridgeData.setupStatus(),
-      window.DotBridgeData.apiProviders()
+      window.DotBridgeData.setupStatus()
     ]).then(function (results) {
       state.loading = false;
       recheckBtnEl.disabled = false;
@@ -1135,23 +1157,9 @@
 
       var prefs = results[0];
       var status = results[1];
-      var apiData = results[2];
-
-      if (prefs && prefs.ok !== false) {
-        state.prefs = prefs;
-      }
-      if (status && status.ok !== false) {
-        state.status = status;
-      }
-      if (apiData && apiData.ok !== false) {
-        state.apiData = apiData;
-      }
-
-      var err = (prefs && prefs.ok === false && prefs.error) ||
-        (status && status.ok === false && status.error) ||
-        (apiData && apiData.ok === false && apiData.error) ||
-        "";
-      setGlobalError(err);
+      state.prefs = prefs && prefs.ok !== false ? prefs : null;
+      state.status = status && status.ok !== false ? status : null;
+      setGlobalError((prefs && prefs.error) || (status && status.error) || "");
 
       syncDraftsFromLoadedData(Boolean(options.resetDrafts));
 
@@ -1171,38 +1179,27 @@
       recheckBtnEl.disabled = false;
       recheckBtnEl.classList.remove("is-busy");
       recheckBtnLabelEl.textContent = t("recheck");
-      setGlobalError("Failed to load setup status");
+      state.status = null;
+      renderAll();
+      setGlobalError(t("setup_failed"));
     });
   }
 
   function refreshStatusAndProviders() {
-    state.loading = true;
-    recheckBtnEl.disabled = true;
-    recheckBtnEl.classList.add("is-busy");
-    recheckBtnLabelEl.textContent = t("rechecking");
-
-    return Promise.all([
-      window.DotBridgeData.preferences(),
-      window.DotBridgeData.setupStatus(),
-      window.DotBridgeData.apiProviders()
-    ]).then(function (results) {
-      state.loading = false;
-      recheckBtnEl.disabled = false;
-      recheckBtnEl.classList.remove("is-busy");
-      if (results[0] && results[0].ok !== false) state.prefs = results[0];
-      if (results[1] && results[1].ok !== false) state.status = results[1];
-      if (results[2] && results[2].ok !== false) state.apiData = results[2];
-      syncDraftsFromLoadedData(false);
-      renderAll();
-    }).catch(function () {
-      state.loading = false;
-      recheckBtnEl.disabled = false;
-      recheckBtnEl.classList.remove("is-busy");
-      recheckBtnLabelEl.textContent = t("recheck");
-    });
+    return loadAllData();
   }
 
   /* ====== Step Status Calculations ====== */
+
+  function aiReady() {
+    var id = getCurrentBackendId();
+    return id === "none" || Boolean(id && state.status && state.status.options &&
+      state.status.options.some(function (o) { return o.id === id && o.available === true; }));
+  }
+
+  function canFinish() {
+    return Boolean(state.status && state.status.ready && aiReady() && !state.apiBusy && !state.loading);
+  }
 
   function isStepComplete(stepId) {
     var st = state.status;
@@ -1221,10 +1218,10 @@
       );
     }
     if (stepId === "ai") {
-      return Boolean(pr && !pr.choice_required && pr.backend);
+      return aiReady();
     }
     if (stepId === "finish") {
-      return Boolean(st && st.ready);
+      return canFinish();
     }
     return false;
   }
@@ -1326,7 +1323,8 @@
     finishBtnEl.textContent = t("finish");
     finishBtnEl.classList.toggle("is-hidden-el", !isLast);
 
-    var ready = Boolean(state.status && state.status.ready);
+    nextBtnEl.disabled = state.stepIndex === 3 && !aiReady();
+    var ready = canFinish();
     finishBtnEl.disabled = !ready;
     if (isLast && !ready) {
       footerNoteEl.textContent = t("footer_finish_blocked");
@@ -1467,8 +1465,6 @@
     var invoke;
     if (window.DotBridgeData && typeof window.DotBridgeData.setupChooseFolder === "function") {
       invoke = function () { return window.DotBridgeData.setupChooseFolder(); };
-    } else if (window.pywebview && window.pywebview.api && typeof window.pywebview.api.setup_choose_folder === "function") {
-      invoke = function () { return window.pywebview.api.setup_choose_folder(); };
     } else {
       state.prefDraft.pickerNoteKey = "pref_workdir_picker_unavailable";
       renderPrefsStep();
@@ -1784,7 +1780,7 @@
     var errText = "";
     if (!isThisInstalling && lastRes && lastRes.kind === "error") {
       errText = lastRes.text;
-    } else if (!avail && !dl) {
+    } else if (!avail && (!dl || (info && info.error))) {
       errText = (info && info.error) || t("tool_dl_unsupported");
     }
     refs.errorBanner.textContent = errText;
@@ -1940,7 +1936,7 @@
   /* ====== Render & Logic: Step 3 (GitHub Login & Identity) ====== */
 
   function renderGithubStep() {
-    var ghToolOk = Boolean(state.status && state.status.gh && state.status.gh.available);
+    var ghToolOk = Boolean(state.status && state.status.git && state.status.git.available && state.status.gh && state.status.gh.available);
     var github = (state.status && state.status.github) || { logged_in: false, login: null, plaintext: false };
     var identity = (state.status && state.status.identity) || { name: null, email: null, source: "missing" };
     var plaintextIssue = Boolean(github.plaintext === true || (github.plaintext === null && github.error));
@@ -1948,7 +1944,13 @@
     ghNeedToolCalloutEl.textContent = t("gh_need_tool");
     ghNeedToolCalloutEl.classList.toggle("is-hidden-el", ghToolOk);
 
-    ghPlaintextCalloutEl.textContent = plaintextIssue ? (github.error || "") : "";
+    ghPlaintextCalloutEl.textContent = github.plaintext === true ? t("gh_fix") : (github.error || "");
+    if (github.plaintext && github.logout) {
+      var logout = document.createElement("pre");
+      logout.className = "setup-dialog-cmd";
+      logout.textContent = github.logout;
+      ghPlaintextCalloutEl.appendChild(logout);
+    }
     ghPlaintextCalloutEl.classList.toggle("is-hidden-el", !plaintextIssue || !github.error);
 
     ghAuthTitleEl.textContent = t("gh_auth_title");
@@ -1957,7 +1959,11 @@
     if (plaintextIssue) {
       ghAuthPillEl.className = "setup-pill setup-pill--danger";
       ghAuthPillEl.textContent = t("gh_need_attention");
-      ghAuthDescEl.textContent = github.error || t("gh_auth_desc_out");
+      ghAuthDescEl.textContent = github.error || t("gh_need_attention");
+    } else if (github.offline) {
+      ghAuthPillEl.className = "setup-pill setup-pill--warn";
+      ghAuthPillEl.textContent = t("gh_need_attention");
+      ghAuthDescEl.textContent = t("gh_offline");
     } else if (github.logged_in) {
       ghAuthPillEl.className = "setup-pill setup-pill--ok";
       ghAuthPillEl.textContent = t("gh_logged_in");
@@ -2005,7 +2011,7 @@
     } else {
       ghLoginBtnEl.classList.remove("is-hidden-el");
       ghLoginBtnEl.textContent = state.ghLogin.active ? t("gh_logging_in") : t("gh_login_btn");
-      ghLoginBtnEl.disabled = !ghToolOk || plaintextIssue || anyJobBusy;
+      ghLoginBtnEl.disabled = !ghToolOk || github.offline || plaintextIssue || anyJobBusy;
     }
 
     if (state.ghLogin.active) {
@@ -2148,9 +2154,6 @@
   /* ====== Render & Logic: Step 4 (AI Backend) ====== */
 
   function getProviderList() {
-    if (state.apiData && Array.isArray(state.apiData.providers) && state.apiData.providers.length) {
-      return state.apiData.providers;
-    }
     if (state.status && Array.isArray(state.status.api) && state.status.api.length) {
       return state.status.api;
     }
@@ -2198,7 +2201,7 @@
     }
 
     /* Two equal choice cards */
-    var readyCliCount = cliList.filter(function (c) { return c && c.installed && c.logged_in !== false; }).length;
+    var readyCliCount = cliList.filter(function (c) { return c && c.ready === true; }).length;
     var configuredApiCount = providers.filter(function (p) { return p && p.configured; }).length;
 
     aiModeCliTitleEl.textContent = t("ai_choice_cli_title");
@@ -2263,7 +2266,7 @@
         topLine.appendChild(loginPill);
       }
 
-      if (currentBackend === cli.id) {
+      if (currentBackend === cli.id && cli.ready) {
         var defPill = document.createElement("span");
         defPill.className = "setup-pill setup-pill--info";
         defPill.textContent = t("ai_cli_current_tag");
@@ -2296,7 +2299,7 @@
           });
           actionsCol.appendChild(loginBtn);
         }
-        if (cli.logged_in !== false && currentBackend !== cli.id) {
+        if (cli.ready === true && currentBackend !== cli.id) {
           var useBtn = document.createElement("button");
           useBtn.type = "button";
           useBtn.className = "setup-btn setup-btn--primary setup-btn--sm";
@@ -2380,7 +2383,16 @@
       if (document.activeElement !== aiApiUrlInputEl) {
         aiApiUrlInputEl.value = isOpenAi ? draft.base_url : (selectedProv.base_url || "");
       }
-      aiApiUrlInputEl.placeholder = isOpenAi ? (HTTPS_PREFIX + "api.openai.com/v1") : (selectedProv.base_url || "");
+      var reset = document.getElementById("ai-api-reset");
+      reset.textContent = t("api_reset");
+      reset.classList.toggle("is-hidden-el", !isOpenAi);
+      reset.disabled = state.apiBusy;
+      reset.onclick = function () {
+        draft.base_url = HTTPS_PREFIX + "api.openai.com/v1";
+        aiApiUrlInputEl.value = draft.base_url;
+        state.apiFeedback = {};
+        renderAiStep();
+      };
       aiApiUrlHintEl.textContent = isOpenAi ? t("ai_api_url_hint_openai") : t("ai_api_url_hint_fixed");
 
       aiApiFeedbackEl.textContent = state.apiFeedback.text || "";
@@ -2394,8 +2406,8 @@
     }
 
     /* Default backend chooser (shown whenever >= 1 CLI/API backend is available) */
-    var availBackends = (state.apiData && Array.isArray(state.apiData.options))
-      ? state.apiData.options.filter(function (o) { return o && o.id !== "none" && o.available; })
+    var availBackends = (state.status && Array.isArray(state.status.options))
+      ? state.status.options.filter(function (o) { return o && o.id !== "none" && o.available; })
       : [];
 
     if (availBackends.length > 0) {
@@ -2451,11 +2463,19 @@
       confirmLabel: t("ai_cli_confirm_btn"),
       buildBody: function (body) {
         var intro = document.createElement("div");
-        intro.textContent = t("ai_cli_confirm_intro");
+        var missing = action === "install" && cli.missing && cli.missing.length;
+        intro.textContent = (missing ? t("cli_missing") + " · " + cli.missing.join(", ") : t("ai_cli_confirm_intro"))
+          + " " + t("cli_restart");
         body.appendChild(intro);
 
         var pre = document.createElement("pre");
         pre.className = "setup-dialog-cmd";
+        if (cli.guide) {
+          var guide = document.createElement("div");
+          guide.className = "setup-dialog-cmd";
+          guide.textContent = cli.guide;
+          body.appendChild(guide);
+        }
         pre.textContent = cmd || "";
         body.appendChild(pre);
 
@@ -2473,10 +2493,10 @@
       },
       onConfirm: function () {
         setDialogBusy(true);
-        window.DotBridgeData.setupOpenCli(cli.id, action, true).then(function (res) {
+        window.DotBridgeData.setupOpenCli(cli.id, action, true, cmd).then(function (res) {
           closeDialog(true);
           if (!res || res.ok === false) {
-            showToast((res && res.error) || "Failed to open terminal", 3600);
+            showToast((res && res.error) || t("setup_failed"), 3600);
             return;
           }
           showToast(t("ai_cli_opened_toast"), 3200);
@@ -2486,12 +2506,13 @@
         });
       }
     });
+    dialogConfirmBtnEl.disabled = !cmd || Boolean(action === "install" && cli.missing && cli.missing.length);
   }
 
   function chooseBackend(backendId) {
     window.DotBridgeData.setSetupBackend(backendId, false).then(function (res) {
       if (!res || res.ok === false) {
-        showToast((res && res.error) || "Failed to set backend", 3400);
+        showToast((res && res.error) || t("setup_failed"), 3400);
         return;
       }
       showToast((res && res.message) || t("ai_backend_switched"));
@@ -2524,7 +2545,7 @@
         window.DotBridgeData.setSetupBackend("none", true).then(function (res) {
           closeDialog(true);
           if (!res || res.ok === false) {
-            showToast((res && res.error) || "Failed to skip AI analysis", 3600);
+            showToast((res && res.error) || t("setup_failed"), 3600);
             return;
           }
           showToast((res && res.message) || t("ai_skip_active_title"));
@@ -2534,20 +2555,48 @@
     });
   }
 
-  function handleApiTest() {
+  function confirmEndpoint(save) {
     var prov = getSelectedProvider();
     if (!prov || state.apiBusy) return;
-    var keyVal = aiApiKeyInputEl.value.trim();
-    var modelVal = aiApiModelInputEl.value.trim();
-    var isOpenAi = prov.id === "api-openai";
-    var urlVal = isOpenAi ? aiApiUrlInputEl.value.trim() : null;
-
-    if (isOpenAi && urlVal && !isValidHttpsUrl(urlVal)) {
+    var key = aiApiKeyInputEl.value.trim();
+    var model = aiApiModelInputEl.value.trim();
+    var url = aiApiUrlInputEl.value.trim();
+    var host;
+    try {
+      host = new URL(url).host;
+      if (!isValidHttpsUrl(url) || !host || host !== url.split("/")[2].toLowerCase().replace(/:443$/, "")) throw Error();
+    } catch (_) {
       state.apiFeedback = { kind: "error", text: t("ai_api_err_https") };
       renderAiStep();
       return;
     }
+    if (save && !key) {
+      state.apiFeedback = { kind: "error", text: t("ai_api_err_need_key") };
+      renderAiStep();
+      aiApiKeyInputEl.focus();
+      return;
+    }
+    openDialog({
+      title: t("api_destination"),
+      confirmLabel: t(save ? "ai_api_save_btn" : "ai_api_test_btn"),
+      buildBody: function (body) {
+        var destination = document.createElement("strong");
+        destination.style.overflowWrap = "anywhere";
+        destination.textContent = host;
+        body.appendChild(destination);
+      },
+      onConfirm: function () {
+        closeDialog(true);
+        if (state.apiBusy) return;
+        (save ? saveEndpoint : testEndpoint)(prov, key, model, url);
+      }
+    });
+  }
 
+  function handleApiTest() { confirmEndpoint(false); }
+  function handleApiSave() { confirmEndpoint(true); }
+
+  function testEndpoint(prov, keyVal, modelVal, urlVal) {
     state.apiBusy = true;
     state.apiFeedback = { kind: "", text: t("ai_api_testing") };
     renderAiStep();
@@ -2556,43 +2605,23 @@
       prov.id,
       keyVal || null,
       modelVal || null,
-      isOpenAi ? (urlVal || null) : null
+      urlVal
     ).then(function (res) {
       state.apiBusy = false;
       if (!res || res.ok === false) {
-        state.apiFeedback = { kind: "error", text: (res && res.error) || "Test failed" };
+        state.apiFeedback = { kind: "error", text: (res && res.error) || t("setup_failed") };
       } else {
         state.apiFeedback = { kind: "ok", text: t("ai_api_test_ok") };
       }
       renderAiStep();
     }).catch(function () {
       state.apiBusy = false;
-      state.apiFeedback = { kind: "error", text: "Test failed" };
+      state.apiFeedback = { kind: "error", text: t("setup_failed") };
       renderAiStep();
     });
   }
 
-  function handleApiSave() {
-    var prov = getSelectedProvider();
-    if (!prov || state.apiBusy) return;
-    var keyVal = aiApiKeyInputEl.value.trim();
-    var modelVal = aiApiModelInputEl.value.trim();
-    var isOpenAi = prov.id === "api-openai";
-    var urlVal = isOpenAi ? aiApiUrlInputEl.value.trim() : null;
-
-    if (!keyVal) {
-      state.apiFeedback = { kind: "error", text: t("ai_api_err_need_key") };
-      renderAiStep();
-      aiApiKeyInputEl.focus();
-      return;
-    }
-    if (isOpenAi && urlVal && !isValidHttpsUrl(urlVal)) {
-      state.apiFeedback = { kind: "error", text: t("ai_api_err_https") };
-      renderAiStep();
-      aiApiUrlInputEl.focus();
-      return;
-    }
-
+  function saveEndpoint(prov, keyVal, modelVal, urlVal) {
     state.apiBusy = true;
     state.apiFeedback = { kind: "", text: t("ai_api_saving") };
     renderAiStep();
@@ -2601,11 +2630,11 @@
       prov.id,
       keyVal,
       modelVal || null,
-      isOpenAi ? (urlVal || null) : null
+      urlVal
     ).then(function (res) {
       state.apiBusy = false;
       if (!res || res.ok === false) {
-        state.apiFeedback = { kind: "error", text: (res && res.error) || "Save failed" };
+        state.apiFeedback = { kind: "error", text: (res && res.error) || t("setup_failed") };
         renderAiStep();
         return;
       }
@@ -2616,7 +2645,7 @@
       refreshStatusAndProviders();
     }).catch(function () {
       state.apiBusy = false;
-      state.apiFeedback = { kind: "error", text: "Save failed" };
+      state.apiFeedback = { kind: "error", text: t("setup_failed") };
       renderAiStep();
     });
   }
@@ -2624,6 +2653,11 @@
   function promptApiDelete() {
     var prov = getSelectedProvider();
     if (!prov || state.apiBusy) return;
+    if (prov.id === getCurrentBackendId()) {
+      state.apiFeedback = {kind: "error", text: t("active_key")};
+      renderAiStep();
+      return;
+    }
     openDialog({
       title: t("ai_api_delete_title"),
       confirmLabel: t("ai_api_delete_confirm"),
@@ -2638,7 +2672,7 @@
         window.DotBridgeData.apiDelete(prov.id).then(function (res) {
           closeDialog(true);
           if (!res || res.ok === false) {
-            showToast((res && res.error) || "Delete failed", 3400);
+            showToast((res && res.error) || t("setup_failed"), 3400);
             return;
           }
           aiApiKeyInputEl.value = "";
@@ -2655,7 +2689,7 @@
   function renderFinishStep() {
     var st = state.status || {};
     var pr = state.prefs || {};
-    var ready = Boolean(st.ready);
+    var ready = canFinish();
 
     /* Completion banner */
     clearChildren(finishDoneBannerEl);
@@ -2705,16 +2739,16 @@
 
     var currentBackend = getCurrentBackendId();
     var aiDetail = t("sum_ai_unselected");
-    var aiState = "optional";
+    var aiState = "missing";
     if (currentBackend === "none") {
       aiDetail = t("sum_ai_skipped");
       aiState = "ok";
     } else if (currentBackend) {
-      var matchOpt = (state.apiData && Array.isArray(state.apiData.options))
-        ? state.apiData.options.find(function (o) { return o && o.id === currentBackend; })
+      var matchOpt = (state.status && Array.isArray(state.status.options))
+        ? state.status.options.find(function (o) { return o && o.id === currentBackend; })
         : null;
       aiDetail = matchOpt ? (matchOpt.label + (matchOpt.detail ? (" (" + matchOpt.detail + ")") : "")) : currentBackend;
-      aiState = "ok";
+      aiState = aiReady() ? "ok" : "missing";
     }
 
     var langMap = { zh: "中文", en: "English", ja: "日本語" };
@@ -2770,7 +2804,7 @@
       },
       {
         name: t("sum_ai"),
-        required: false,
+        required: true,
         state: aiState,
         detail: aiDetail,
         step: 3
@@ -2914,13 +2948,10 @@
   }
 
   function handleFinish() {
-    if (!state.status || !state.status.ready) return;
+    if (!canFinish()) return;
     finishBtnEl.disabled = true;
-    window.DotBridgeData.setupStatus().then(function (fresh) {
-      if (fresh && fresh.ok !== false) {
-        state.status = fresh;
-      }
-      if (!state.status || !state.status.ready) {
+    loadAllData().then(function () {
+      if (!canFinish()) {
         renderAll();
         showToast(t("footer_finish_blocked"), 3200);
         return null;
@@ -2929,22 +2960,15 @@
     }).then(function (res) {
       if (!res) return;
       if (res.ok === false) {
-        finishBtnEl.disabled = !(state.status && state.status.ready);
+        finishBtnEl.disabled = !canFinish();
         showToast(res.error || t("footer_finish_blocked"), 3400);
         return;
       }
       state.finished = true;
       renderAll();
       showToast(t("finish_done_title"), 3200);
-      if (res.fallback && window.DotBridgeData.hasBackend()) {
-        try {
-          window.close();
-        } catch (_err) {
-          // Host window controls closing if window.close is ignored
-        }
-      }
     }).catch(function () {
-      finishBtnEl.disabled = !(state.status && state.status.ready);
+      finishBtnEl.disabled = !canFinish();
       showToast(t("footer_finish_blocked"), 3200);
     });
   }
@@ -3011,9 +3035,9 @@
 
     if (jumpToRelevantStep) {
       if (activePreset === "missing") state.stepIndex = 0;
-      else if (activePreset === "downloading") state.stepIndex = 1;
-      else if (activePreset === "logged-out" || activePreset === "plaintext") state.stepIndex = 2;
-      else if (activePreset === "logged-in" || activePreset === "mixed") state.stepIndex = 3;
+      else if (["downloading", "old-gh"].includes(activePreset)) state.stepIndex = 1;
+      else if (activePreset === "logged-out" || ["plaintext", "offline", "missing-git"].includes(activePreset)) state.stepIndex = 2;
+      else if (activePreset === "logged-in" || ["mixed", "active-api", "missing-npm"].includes(activePreset)) state.stepIndex = 3;
       else if (activePreset === "skip") state.stepIndex = 4;
     }
 
@@ -3157,9 +3181,9 @@
     }
   } else if (!window.DotBridgeData.hasBackend()) {
     var initPreset = window.DotBridgeData.getSetupMockPreset();
-    if (initPreset === "downloading") state.stepIndex = 1;
-    else if (initPreset === "logged-out" || initPreset === "plaintext") state.stepIndex = 2;
-    else if (initPreset === "logged-in" || initPreset === "mixed") state.stepIndex = 3;
+    if (["downloading", "old-gh"].includes(initPreset)) state.stepIndex = 1;
+    else if (initPreset === "logged-out" || ["plaintext", "offline", "missing-git"].includes(initPreset)) state.stepIndex = 2;
+    else if (initPreset === "logged-in" || ["mixed", "active-api", "missing-npm"].includes(initPreset)) state.stepIndex = 3;
     else if (initPreset === "skip") state.stepIndex = 4;
   }
 

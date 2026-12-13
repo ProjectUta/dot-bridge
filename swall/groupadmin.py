@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-import time
 
 import install_snapshot as installer
 
@@ -22,6 +21,8 @@ SUPPORTED_VERSIONS = frozenset({1})
 
 
 def parse_link(link):
+    if isinstance(link, str) and link.startswith("github.com/"):
+        link = "https://" + link
     if not isinstance(link, str) or not re.fullmatch(
             r"(?:https://github\.com/|git@github\.com:)?[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", link):
         raise ValueError("请输入 GitHub HTTPS 链接、SSH 链接或 owner/name")
@@ -55,7 +56,7 @@ def _check_locations(store, repos, dest, folder=None, current=None):
         raise ValueError("工作目录不能与 Dot Bridge 数据目录重叠")
 
 
-def _workdir(value, key):
+def _workdir(value, key=None):
     if not isinstance(value, (str, Path)) or not str(value).strip():
         raise ValueError("请选择 Git 工作树根目录")
     path = Path(value).expanduser().resolve(strict=True)
@@ -63,8 +64,10 @@ def _workdir(value, key):
     if Path(git.text("rev-parse", "--show-toplevel")).resolve() != path:
         raise ValueError("请选择 Git 工作树根目录")
     origin = git.text("config", "--get", "remote.origin.url")
-    if (not origin.startswith(("https://github.com/", "git@github.com:"))
-            or parse_link(origin).casefold() != key.casefold()):
+    if not origin.startswith(("https://github.com/", "git@github.com:")):
+        raise ValueError("工作目录的 origin 与群组不符")
+    actual = parse_link(origin)
+    if key and actual.casefold() != key.casefold():
         raise ValueError("工作目录的 origin 与群组不符")
     return path
 
@@ -176,11 +179,16 @@ def _settings(root, folder, me, *, remove, preview, rollback):
         raise ValueError("Claude 设置无法自动合并，请检查 settings.local.json")
 
 
-def add_group(config_path, store, link, *, workdir=None, me=None, branch="main", dry_run=False, gh_runner=None):
+def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, dry_run=False, gh_runner=None,
+              expected_status=None):
     config = _read_config(config_path)
     key, info, program, gh = _lookup(config, link, gh_runner)
-    if _find(config, key):
-        return dict(ok=True, status="已添加", key=key)
+    if branch is None:
+        branch = info.get("default_branch", "main")
+    existing = _find(config, key)
+    if existing:
+        return dict(ok=True, status="已添加", key=key, can_request=existing.get("readonly_reason") == "没有推送权限"
+                    and not info["permissions"].get("push"))
     dest = clone_path(store, key)
     folder = _workdir(workdir, key) if workdir is not None else None
     _check_locations(store, config["repos"], dest, folder)
@@ -201,7 +209,8 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch="main",
         sha = git.pin(branch)
         entries = git.objects(sha, ".bridge")
         if "PROTOCOL.md" not in entries:
-            return dict(ok=False, status="no_bridge", error="该仓库还没有桥，可以在 Dot Bridge 里为它建桥")
+            return dict(ok=False, status="no_bridge", key=key, branch=branch,
+                        can_create=info["permissions"].get("push") is True, error="该仓库还没有桥")
         if entries["PROTOCOL.md"][0] not in (b"100644", b"100755"):
             raise ValueError("该仓库还没有桥，请使用 create-bridge 建桥")
         login = me
@@ -228,7 +237,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch="main",
             entry["readonly"] = True
             entry["readonly_reason"] = reason
         result = dict(ok=True, key=key, status="只读加入" if reason else "将加入", reason=reason,
-                      awaiting_write=False, path=str(dest), workdir=entry["workdir"],
+                      awaiting_write=False, can_request=reason == "没有推送权限", path=str(dest), workdir=entry["workdir"],
                       me=member, branch=branch, scope="bridge")
         if dry_run:
             if dest.parent.exists():
@@ -236,19 +245,10 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch="main",
             if folder and backends.selection(config, store.data)[0] == "claude":
                 _settings(root, folder, member, remove=False, preview=True, rollback=cleanup)
             return result
-        request = info["permissions"].get("push") is not True
-        if not register_clone(config_path, store, entry, git, folder, request=request, enroll=needs_roster):
+        if expected_status is not None and expected_status != result["status"]:
+            raise ValueError("权限已变化，请重新检查")
+        if not register_clone(config_path, store, entry, git, folder, enroll=needs_roster):
             return dict(ok=True, status="已添加", key=key)
-        if request:
-            from .invites import send_request
-            try:
-                with delivery_guard(entry, store):
-                    send_request(config, entry, store, gh_runner)
-            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                result["request_error"] = str(error)
-                store.log(f"加入请求待重试：{error}", key)
-            else:
-                result["awaiting_write"] = True
         if needs_roster:
             from .bridgeadmin import auto_enroll
             try:
@@ -259,7 +259,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch="main",
         return dict(result, status="只读加入" if reason else "已加入")
 
 
-def register_clone(config_path, store, entry, git, folder, *, created_sha=None, request=False, enroll=False):
+def register_clone(config_path, store, entry, git, folder, *, created_sha=None, enroll=False):
     """原子发布克隆、配置及建桥者逐字节确认过的基准。"""
     key = entry["key"]
     with (FileLock(store.data / "scan.lock"), _mutex(store.guard),
@@ -274,9 +274,6 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
         undo.callback(dest.parent.rmdir)
         git.repo.rename(dest)
         undo.callback(dest.rename, git.repo)
-        if request:
-            state = writes.setdefault(store.path, read_json(store.path, {}))
-            state.setdefault("join_requests", {})[key] = dict(requested_at=time.time(), sent=False)
         if enroll:
             state = writes.setdefault(store.path, read_json(store.path, {}))
             state.setdefault("roster_retry", {})[key] = True

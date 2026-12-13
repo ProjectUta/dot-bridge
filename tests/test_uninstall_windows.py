@@ -33,6 +33,9 @@ class DotBridgeDesktopTests(unittest.TestCase):
             shutil.copy(self.source / name, self.wall)
         shutil.copytree(self.source / "swall", self.wall / "swall", ignore=shutil.ignore_patterns("__pycache__"))
         helper = self.wall / "swall/tray/startup_windows.ps1"
+        uninstall = self.wall / "uninstall_windows.ps1"
+        uninstall.write_text(uninstall.read_text("utf-8-sig").replace(
+            "    # 要不要删除本机全部文件。", "    $interactive = [bool]$RemoveFiles"), "utf-8-sig")
         contents = helper.read_text("utf-8-sig")
         self.assertIn("[Environment]::GetFolderPath('Programs')", contents)
         helper.write_text(contents.replace("[Environment]::GetFolderPath('Programs')", "$env:DOTBRIDGE_TEST_PROGRAMS"),
@@ -40,15 +43,67 @@ class DotBridgeDesktopTests(unittest.TestCase):
         (self.wall / ".safety-wall-install").write_text(marker_text(self.wall), "utf-8")
         (self.wall / "installed_commit.txt").touch()
 
-    def invoke(self, action, *options, expected=0):
+    def invoke(self, action, *options, expected=0, lang="zh"):
         harness = Path(__file__).parent / "fixtures/dotbridge_install.ps1"
         result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                                  "-File", str(harness), "-Fixture", str(self.fixture), "-Action", action, *options],
-                                env=dict(os.environ, DOTBRIDGE_TEST_PYTHON=sys.executable), stdin=subprocess.DEVNULL,
+                                env=dict(os.environ, DOTBRIDGE_TEST_PYTHON=sys.executable, DOTBRIDGE_LANG=lang),
+                                stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
         output = result.stdout.decode("utf-8", errors="replace")
         self.assertEqual(result.returncode, expected, output)
         return output
+
+    def test_fresh_install_uses_windows_ui_language(self):
+        for culture, message in (("zh-CN", "跳过托盘选择"), ("zh-TW", "跳过托盘选择"),
+                                 ("ja-JP", "タスクを省略"), ("en-US", "skips the shortcut"),
+                                 ("fr-FR", "skips the shortcut")):
+            with self.subTest(culture=culture):
+                output = self.invoke("install", "-Preview", "-FileOnly", "-Fresh", "-UICulture", culture, lang="")
+                self.assertIn(message, output)
+
+    def test_install_language_precedence(self):
+        self.settings.parent.mkdir()
+        self.settings.write_text('{"language":"ja"}', "utf-8")
+        args = ("install", "-Preview", "-FileOnly", "-UICulture", "en-US")
+        self.assertIn("タスクを省略", self.invoke(*args, lang=""))
+        (self.fixture / "InstallDir").write_text(str(self.wall), "utf-8")
+        self.assertIn("タスクを省略", self.invoke(*args, lang=""))
+        self.assertIn("跳过托盘选择", self.invoke(*args, lang="zh"))
+        self.assertIn("skips the shortcut", self.invoke(*args, "-Language", "en", lang="zh"))
+        self.assertEqual(json.loads(self.settings.read_text("utf-8")), {"language": "ja"})
+
+    def test_unverifiable_scan_is_never_replaced(self):
+        self.invoke("install", "-WithoutTray")
+        original = self.scan.read_bytes()
+        locator = self.fixture / "InstallDir"
+        locator.write_text(str(self.fixture / "another"))
+        settings = json.loads(self.settings.read_text("utf-8"))
+        self.settings.write_text(json.dumps(dict(settings, language="ja")), "utf-8")
+        conflict = self.invoke("install", "-WithoutTray", "-UICulture", "en-US", lang="", expected=1)
+        self.assertIn("タスクとインストール記録が一致しません", conflict)
+        self.assertIn("计划任务与安装记录不一致", self.invoke("install", "-WithoutTray", expected=1))
+        self.assertEqual(self.scan.read_bytes(), original)
+        locator.unlink()
+        self.invoke("install", "-Preview", "-WithoutTray")
+        (self.fixture / "denied").touch()
+        self.assertIn("access denied", self.invoke("install", "-WithoutTray", expected=1))
+        (self.fixture / "denied").unlink()
+        for field in ("UserId", "Command", "Arguments", "WorkingDirectory"):
+            xml = ET.fromstring(original)
+            for item in xml.iter():
+                if item.tag.endswith("}" + field):
+                    item.text = "S-1-0-0"
+            self.scan.write_bytes(ET.tostring(xml))
+            before = self.scan.read_bytes()
+            self.assertIn("无法核实", self.invoke("install", "-WithoutTray", expected=1))
+            self.assertEqual(self.scan.read_bytes(), before)
+
+    def test_registration_failure_rolls_back_links_and_task(self):
+        output = self.invoke("install", "-WithTray", "-FailSetting", expected=1)
+        self.assertIn("Rolled back", output)
+        for path in (self.link, self.scan, self.task, self.fixture / "InstallDir"):
+            self.assertFalse(path.exists(), path)
 
     def test_location_only_published_on_success_and_cleared_on_uninstall(self):
         record = self.fixture / "InstallDir"
@@ -61,6 +116,21 @@ class DotBridgeDesktopTests(unittest.TestCase):
         self.invoke("uninstall")
         self.assertFalse(record.exists())
         self.assertTrue(self.wall.exists())
+
+    def test_script_clears_only_its_own_apps_entry(self):
+        entry = self.fixture / "apps-entry"
+        script = self.wall / "uninstall_windows.ps1"
+        key = r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectUta.DotBridge_is1"
+        source = script.read_text("utf-8-sig")
+        self.assertIn(key, source)
+        script.write_text(source.replace(key, str(entry).replace("'", "''")), "utf-8-sig")
+        for root in (self.fixture / "other", self.wall):
+            (self.fixture / "InstallDir").write_text(str(self.wall), "utf-8")
+            entry.write_text(str(root), "utf-8")
+            output = self.invoke("uninstall")
+            self.assertIn("SessionStart hooks", output)
+            self.assertEqual(entry.exists(), root != self.wall)
+            self.assertFalse((self.fixture / "InstallDir").exists())
 
     def test_install_choice_preview_and_file_only(self):
         self.assertIn("-NoTray", self.invoke("install", expected=1))

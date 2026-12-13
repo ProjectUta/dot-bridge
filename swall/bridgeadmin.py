@@ -98,7 +98,7 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
         raise ValueError("群组已添加")
     receipt = _receipt(store, "create", key)
     saved = _load(receipt, preview_hash) if preview_hash is not None else {}
-    branch = saved.get("branch", "main") if branch is None else branch
+    branch = saved.get("branch", info.get("default_branch", "main")) if branch is None else branch
     platform = saved.get("platform", host.system()) if platform is None else platform
     agents_line = saved.get("agents_line", False) if agents_line is None else agents_line
     if type(agents_line) is not bool:
@@ -122,7 +122,7 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
         git = admin._clone(Path(tmp), key, branch)
         _check_origin(git, key)
         start = saved.get("base", git.pin(branch))
-        preview_folder = saved.get("workdir", str(folder) if folder else None)
+        preview_folder = str(folder) if folder else None
         options = dict(key=key, branch=branch, base=start, me=me, platform=platform,
                        agents_line=agents_line, workdir=preview_folder)
 

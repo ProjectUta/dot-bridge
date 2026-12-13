@@ -51,7 +51,8 @@ def settings(provider, model=None, base_url=None):
         raise ValueError("API 地址必须使用 HTTPS，不能含账号、查询串或片段")
     try:
         url = urlsplit(base_url)
-        valid = url.hostname and url.port != 0 and not url.netloc.endswith(":")
+        valid = (url.hostname and url.port != 0
+                 and re.fullmatch(r"(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?", url.netloc)) and not url.netloc.endswith(":")
     except ValueError:
         valid = False
     if not valid or set(url.path.split("/")) & {".", ".."}:
@@ -64,6 +65,8 @@ def settings(provider, model=None, base_url=None):
 
 def proposed(config, provider, key, model, base_url):
     credstore.validate(key)
+    if not base_url:
+        raise ValueError("请填写 API 地址")
     if not isinstance(provider, str) or provider not in DEFAULTS:
         raise ValueError("无效的 API 服务商")
     entries = config.get("api_backends", {})
@@ -71,7 +74,7 @@ def proposed(config, provider, key, model, base_url):
     if not isinstance(current, dict):
         current = {}
     fields = settings(provider, current.get("model") if model is None else model,
-                      current.get("base_url") if base_url is None else base_url)
+                      base_url)
     _check_secret(key, fields)
     return fields
 
@@ -295,10 +298,12 @@ def analyze(config, provider, task, system, schema, payload):
 def test_connection(config, provider, key=None, model=None, base_url=None):
     if not isinstance(provider, str) or provider not in DEFAULTS:
         raise ValueError("无效的 API 服务商")
+    if not base_url:
+        raise ValueError("请填写 API 地址")
     if key is None:
         current = _configured(config, provider)
         fields = settings(provider, current["model"] if model is None else model,
-                          current["base_url"] if base_url is None else base_url)
+                          base_url)
         if fields["base_url"] != current["base_url"]:
             raise ValueError("测试新地址时请重新填写密钥")
         key = _saved_key(provider, fields)

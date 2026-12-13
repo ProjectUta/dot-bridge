@@ -467,6 +467,7 @@ class BridgeAdminTests(GroupAdminFixture):
         self.assertFalse(self.store.read().get("roster_retry", {}).get(KEY))
 
     def test_leave_notifies_marks_and_preserves_workdir(self):
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         self.created(workdir=self.work.repo)
         self.writer.run("pull", "--ff-only")
         raw = parser.invite_row(self.writer.contracts("HEAD"), "bob", platform="Linux")
@@ -523,6 +524,7 @@ class BridgeAdminTests(GroupAdminFixture):
             self.invite(preview_hash=preview["preview_hash"])
 
     def test_workdir_hook_and_existing_agent_edits(self):
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         preview = self.create(agents_line=True, workdir=self.work.repo)
         self.publish("AGENTS.md", b"new text\n")
         with self.assertRaisesRegex(ValueError, "哈希"):

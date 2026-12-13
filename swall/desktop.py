@@ -1,4 +1,5 @@
 """Platform helpers shared by the scanner, review window and tray."""
+from datetime import datetime
 import json
 import os
 import re
@@ -15,7 +16,37 @@ SCAN_FOCUS = "DOTBRIDGE_SCAN_FOCUS"
 TRAY_OPEN = "DOTBRIDGE_TRAY_OPEN"
 
 
-def launch(command, *, wait=False, focus=None):
+def setup_complete(data):
+    try:
+        receipt = json.loads((data / "setup.json").read_text("utf-8"))
+        if not isinstance(receipt, dict) or not isinstance(receipt.get("completed_at"), str):
+            return False
+        datetime.fromisoformat(receipt["completed_at"])
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def launch_setup(data, timeout=20):
+    token = uuid.uuid4().hex
+    ready = data / ("setup-ready-" + token)
+    child = launch("setup", ready=token)
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            if ready.is_file():
+                return
+            if child.poll() is not None:
+                if ready.is_file():
+                    return
+                break
+            time.sleep(0.1)
+        raise RuntimeError("Setup window did not open")
+    finally:
+        ready.unlink(missing_ok=True)
+
+
+def launch(command, *, wait=False, focus=None, ready=None):
     args = {"review": ["ui"], "drawer": ["ui"], "setup": ["setup"],
             "scan": ["scan"], "tray": ["tray"], "tray-open": ["tray"]}[command]
     if wait:
@@ -32,6 +63,9 @@ def launch(command, *, wait=False, focus=None):
         exe = exe.with_name("pythonw.exe")
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     env = os.environ.copy()
+    env.pop("DOTBRIDGE_SETUP_READY", None)
+    if ready:
+        env["DOTBRIDGE_SETUP_READY"] = ready
     env.pop(SCAN_FOCUS, None)
     env.pop(TRAY_OPEN, None)
     if command == "tray-open":
@@ -149,7 +183,7 @@ def queue_ui_request(data, owner, action, focus=None, *, started_ms=None):
     return True
 
 
-def focus_review(data, *, started_ms=None):
+def focus_review(data, *, started_ms=None, action="toggle"):
     """Toggle the verified drawer. None means the window is closing."""
     from . import health
     if started_ms is None:
@@ -168,7 +202,7 @@ def focus_review(data, *, started_ms=None):
             _focus_windows(pid)
         elif sys.platform == "darwin":
             _focus_mac(pid)
-        if queue_ui_request(data, record, "toggle", started_ms=started_ms):
+        if queue_ui_request(data, record, action, started_ms=started_ms):
             return True
         live = health.read(lock)
         if live is None or (live.get("token") == record.get("token") and live.get("closing")):
@@ -185,9 +219,12 @@ def open_review(data, trigger, *, blinking=False):
     from .state import FileLock, Store
     if trigger not in ("open", "menu", "click", "hotkey"):
         raise ValueError("Unknown review trigger")
+    if not setup_complete(data):
+        return launch_setup(data)
     start_tray = False
     if trigger == "open":
-        start_tray = not health.lock_held(data / health.TRAY_LOCK)
+        start_tray = ((health.read(data / "settings.json") or {}).get("tray_enabled") is True
+                      and not health.lock_held(data / health.TRAY_LOCK))
         tray = None if start_tray else health.read(data / "tray.json")
         blinking = isinstance(tray, dict) and tray.get("blinking") is True
 

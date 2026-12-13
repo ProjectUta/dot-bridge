@@ -467,7 +467,13 @@ def lock_held(path):
 # ---- 安装和进程身份 ----
 
 def install_code(root):
-    """installed_commit.txt 里的提交号（7–40 位十六进制）；没有或不像提交号时 None。"""
+    """Prefer the package version. Git installations retain their commit ID."""
+    try:
+        version = (Path(root) / "swall/VERSION").read_text("ascii").strip()
+        if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9a-zA-Z.+-]+)?", version):
+            return version
+    except (OSError, ValueError):
+        pass
     try:
         text = (Path(root) / "installed_commit.txt").read_text(encoding="utf-8").strip()
     except (OSError, ValueError):

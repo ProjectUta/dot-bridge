@@ -3,7 +3,8 @@ function Get-ScheduledTask {
     if ($env:TASK_OWNER -eq 'none') { return }
     $base = $env:FIXTURE
     if ($env:TASK_OWNER -eq 'other') { $base = Join-Path $base 'other' }
-    [pscustomobject]@{ Actions = @(@{Execute = (Join-Path $base 'venv\Scripts\pythonw.exe')}) }
+    [pscustomobject]@{ Principal=@{UserId=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
+      Actions = @(@{Execute = (Join-Path $base 'venv\Scripts\pythonw.exe'); WorkingDirectory=$base; Arguments=('-I "{0}\main.py" scan' -f $base)}) }
 }
 function Get-Item([string]$LiteralPath, [switch]$Force) {
     $item = Microsoft.PowerShell.Management\Get-Item @PSBoundParameters
@@ -31,5 +32,8 @@ foreach ($name in 'Get-ScheduledTask','Get-Item','Get-CimInstance','Unregister-S
 }
 if ((Get-Alias $python).Definition -ne 'Invoke-FakePython') { throw 'missing Python alias' }
 $options = @{ $env:MODE = $true; RemoveFiles = ($env:REMOVE -eq '1'); DryRun = ($env:PREVIEW -eq '1') }
-& $env:SCRIPT -InstallDir $env:FIXTURE -ConfirmPath $env:FIXTURE @options
+function Read-Host { return $env:FIXTURE }
+function Get-ItemProperty {}
+$source = [IO.File]::ReadAllText($env:SCRIPT).Replace('    # 要不要删除本机全部文件。','    $interactive = [bool]$RemoveFiles').Replace('$PSScriptRoot', '(Split-Path -Parent $env:SCRIPT)')
+& ([scriptblock]::Create($source)) -InstallDir $env:FIXTURE @options
 exit $LASTEXITCODE

@@ -12,12 +12,12 @@ from .groups import analysis_allowed, group_key, group_label, require_writable
 from .parser import valid_filename
 from . import analyze, announcements, outbox, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
 
-SETUP_METHODS = ("client_preferences", "client_set_preferences", "client_set_backend",
+SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
                   "client_setup_status", "client_setup_install", "client_setup_install_poll",
                   "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
                   "client_api_providers", "client_api_save", "client_api_delete", "client_api_test")
 CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard",
-                  "client_add_group_check", "client_add_group", "client_leave_group_preview", "client_leave_group_confirm",
+                  "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
                   "client_groups", "client_letters", "client_body", "client_status", "client_theme",
                   "set_theme", "set_tray_enabled", "set_hotkey", "set_remarks",
@@ -44,6 +44,9 @@ def _api_write(method):
 
 
 class ClientApi(SetupApi):
+    def client_handshake(self):
+        return {"ok": True, "language": self._lang()}
+
     def open_setup_wizard(self):
         desktop.launch("setup")
         return {"ok": True}
@@ -57,9 +60,9 @@ class ClientApi(SetupApi):
         target, saved = handoff_target(self._store.data, backend, available, settings=settings)
         # A legacy config may contain Claude as a template default. A fresh
         # wizard must wait for an explicit selection, including for opt-out.
-        chosen = settings.get("ai_backend") == backend and not settings.get("ai_choice_pending")
+        chosen = settings.get("ai_backend") == backend and settings.get("ai_choice_pending", False) is False
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
-                    handoff_target=target if available else None, handoff_saved=saved,
+                    handoff_target=target if target != "file" else None, handoff_saved=saved,
                     handoff_options=[dict(id=k, label=target_label(k, lang)) for k in available],
                     default_workdir=settings.get("default_workdir"), backend=backend if chosen else None,
                     choice_required=not chosen, skip_notice=i18n.t("no_ai_confirm", lang))
@@ -82,8 +85,13 @@ class ClientApi(SetupApi):
                          and Path(folder).is_dir())
             except (OSError, ValueError):
                 valid = False
-            if not valid:
-                raise ValueError(i18n.t("workdir_invalid", lang))
+            from .groupadmin import _workdir
+            try:
+                if not valid:
+                    raise ValueError
+                _workdir(folder)
+            except (OSError, RuntimeError, ValueError, gitio.GitError):
+                raise ValueError(i18n.t("clone_needed", lang)) from None
         backends.update_settings(self._store.data, values)
         if "language" in values and self._set_title:
             self._set_title(i18n.t("window_title", language))
@@ -92,11 +100,10 @@ class ClientApi(SetupApi):
     def client_set_backend(self, id, confirmed=False):
         if type(confirmed) is not bool or (id == "none" and not confirmed):
             return {"ok": False, "error": i18n.t("no_ai_confirm" if id == "none" else "arg_invalid", self._lang())}
-        return self.set_backend(id)
+        return self.set_backend(id, confirmed)
 
-    @staticmethod
-    def _unanalyzed(item, repo, state, lang):
-        ready = (not item.get("format_error") and bool(item.get("parsed") and item.get("blob_id"))
+    def _unanalyzed(self, item, repo, state, lang):
+        ready = (backends.confirmed_skip(self._store.data) and not item.get("format_error") and bool(item.get("parsed") and item.get("blob_id"))
                  and item.get("analysis_me", repo["me"]) == repo["me"]
                  and analysis_allowed(repo, state["repos"].get(item["repo"], {})))
         return dict(analysis_state="none", analysis_notice=i18n.t("no_ai_notice", lang), handoff_ready=ready)
@@ -123,7 +130,15 @@ class ClientApi(SetupApi):
 
     @_api_write
     def client_api_delete(self, provider):
-        credstore.delete(provider)
+        from .state import _mutex
+        with _mutex(self._store.data / ".settings.guard"):
+            try:
+                active = backends.read_settings(self._store.data).get("ai_backend")
+            except FileNotFoundError:
+                active = None
+            if active == provider:
+                raise ValueError(i18n.t("active_key", self._lang()))
+            credstore.delete(provider)
         return {"ok": True}
 
     def client_api_test(self, provider, key=None, model=None, base_url=None):
@@ -283,18 +298,27 @@ class ClientApi(SetupApi):
         self._drawer_cache = None
         self._seen_heads.clear()
 
-    def client_add_group_check(self, link):
-        from .groupadmin import add_group
-        result = add_group(self._group_config_path(), self._store, link, dry_run=True)
-        if "workdir" in result and result["workdir"] is None:
-            result["workdir"] = self._settings().get("default_workdir")
+    def client_write_request(self, key, preview=None, confirmed=False):
+        from .invites import request_access
+        return request_access(self._config, self._repos[key], self._store, preview, confirmed)
+
+    def client_add_group_check(self, link, branch=None):
+        from .groupadmin import add_group, _workdir
+        result = add_group(self._group_config_path(), self._store, link, branch=branch, dry_run=True)
+        folder = self._settings().get("default_workdir")
+        if folder and result.get("key") and result["status"] != "已添加":
+            try:
+                result["workdir"] = str(_workdir(folder, result["key"]))
+            except (ValueError, RuntimeError, OSError, gitio.GitError):
+                result["workdir"] = None
         return result
 
-    def client_add_group(self, link, workdir=None, confirm=False):
+    def client_add_group(self, link, workdir=None, confirm=False, branch=None, expected_status=None):
         from .groupadmin import add_group
         if confirm is not True:
             raise ValueError("加入群组需要二次确认")
-        result = add_group(self._group_config_path(), self._store, link, workdir=workdir)
+        result = add_group(self._group_config_path(), self._store, link, workdir=workdir,
+                           branch=branch, expected_status=expected_status)
         if result["ok"]:
             self._reload_groups()
         return result
@@ -402,9 +426,10 @@ class ClientApi(SetupApi):
         self._reload_groups()
         return result
 
-    def client_create_bridge_preview(self, link, platform, agents_line=False):
+    def client_create_bridge_preview(self, link, platform, agents_line=False, branch=None, workdir=None):
         from .bridgeadmin import create_bridge
-        return create_bridge(self._group_config_path(), self._store, link, platform=platform, agents_line=agents_line)
+        return create_bridge(self._group_config_path(), self._store, link, platform=platform,
+                             agents_line=agents_line, branch=branch, workdir=workdir)
 
     def client_create_bridge_confirm(self, link, preview_hash, confirm=True, workdir=None):
         from .bridgeadmin import create_bridge

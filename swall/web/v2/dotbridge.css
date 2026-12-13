@@ -2373,6 +2373,13 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   color: var(--ink);
   white-space: pre-line; /* 每个文件一段、每段按行分条 */
 }
+.warning-ai-text > .remark-input {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  user-select: all;
+  cursor: text;
+}
 .warning-status-pill {
   padding: 1px 7px;
   border-radius: 999px;

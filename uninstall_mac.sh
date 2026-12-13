@@ -243,6 +243,7 @@ EOF
             ownership_record=$(retained_receipt) || die "无法读取安装目录身份"
             ! exists "$ownership_record" || die "保留文件的归属记录已存在"
             /bin/mv -- "$record" "$ownership_record"
+            printf '保留文件的安装记录已改名为 %s\n' "$ownership_record"
         fi
         printf '以后要删除安装目录和安装记录，请运行：\nbash %q --install-dir %q --label %q --no-notify --remove-files\n' \
             "$script_dir/uninstall_mac.sh" "$install_dir" "$label"

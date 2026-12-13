@@ -21,6 +21,16 @@ MANIFEST = ROOT / "swall/runtime_manifest.json"
 
 
 class ManifestTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("bash"), "requires Bash")
+    def test_mac_installer_languages(self):
+        for lang, message in (("zh", "未知参数"), ("en", "Unknown argument"), ("ja", "不明な引数")):
+            result = subprocess.run(["bash", "install_mac.sh", "--unknown"], cwd=ROOT,
+                                    env=dict(os.environ, DOTBRIDGE_LANG=lang),
+                                    capture_output=True, encoding="utf-8", timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(message, result.stderr)
+
+
     def test_pbs_pins_match_mac_installer(self):
         pin = json.loads(MANIFEST.read_text("utf-8"))["python"]
         mac = (ROOT / "install_mac.sh").read_text("utf-8")
@@ -83,7 +93,7 @@ class WindowsPythonTests(unittest.TestCase):
 
     def invoke(self, *args, error=None, **updates):
         machine = r"HKLM:\SOFTWARE" + (r"\WOW6432Node" if struct.calcsize("P") == 8 else "")
-        env = dict(os.environ, TEMP=str(self.scratch), TMP=str(self.scratch), SAFETY_WALL_PYTHON="",
+        env = dict(os.environ, DOTBRIDGE_LANG="zh", TEMP=str(self.scratch), TMP=str(self.scratch), SAFETY_WALL_PYTHON="",
                    PATH=str(self.system.parent) + os.pathsep + os.environ["PATH"],
                    TEST_ARCH="AMD64", TEST_NATIVE="",
                    TEST_ARCHIVE=str(self.archive), TEST_PRIVATE=str(self.package / "python.exe"),
@@ -102,6 +112,11 @@ class WindowsPythonTests(unittest.TestCase):
         self.assertEqual(list(self.scratch.glob(".install-staging-*")), [])
         self.assertEqual(list(self.dest.glob(".install-staging-*")), [])
         return result.stdout
+
+    def test_localized_missing_python(self):
+        for lang, message in (("zh", "缺少 Dot Bridge 私有 Python"), ("en", "Private Python missing"),
+                              ("ja", "専用 Python がありません")):
+            self.invoke(error=message, DOTBRIDGE_LANG=lang)
 
     def test_path_ignored_unless_explicit(self):
         output = self.invoke(error="-InstallPython")
@@ -170,6 +185,17 @@ class WindowsPythonTests(unittest.TestCase):
         output = self.invoke(error="校验不符")
         self.assertNotIn("PROBE", output)
 
+    def test_stale_legacy_python_can_use_verified_repair(self):
+        self.installed()
+        cfg = self.dest / "venv/pyvenv.cfg"
+        cfg.parent.mkdir()
+        cfg.write_text(f"home = {self.root / 'missing'}\n")
+        self.assertNotIn("FETCH", self.invoke(error="-InstallPython"))
+        output = self.invoke("-InstallPython")
+        self.assertIn("旧解释器不可用", output)
+        self.assertIn("PROBE", output)
+        self.assertIn("SHA-256", output)
+
     def test_bad_packages_never_published(self):
         for fields in (dict(TEST_VERSION="3.12.0"), dict(TEST_PLATFORM="win-arm64")):
             self.invoke("-InstallPython", error="版本、架构或模块检查失败", **fields)
@@ -192,7 +218,7 @@ class WindowsPythonTests(unittest.TestCase):
         output = self.invoke("-InstallPython", TEST_LOSE_NET="1", error=".NET Framework")
         self.assertIn("install_snapshot.py --backend", output)
         self.assertNotIn("--finish", output)
-        self.assertTrue((self.package / "python.exe").is_file())  # published venv now needs it
+        self.assertFalse(self.package.exists())  # rolled back before activation
 
     def test_architecture_decisions(self):
         output = self.invoke("-InstallPython", "-DryRun", TEST_BUILD="19045")

@@ -26,6 +26,7 @@ class AnalyzeTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.config = {"analysis_timeout_sec": 5}
+        (self.root / "settings.json").write_text('{"ai_backend":"claude","ai_config_backend":null}')
 
     def test_protocol_environment_and_timeout(self):
         nested = "<<<LET" + END + "TER_START>>>"

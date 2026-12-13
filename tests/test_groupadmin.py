@@ -120,7 +120,7 @@ class GroupAdminFixture(RepositoryFixture):
 
 class GroupAdminTests(GroupAdminFixture):
     def test_parse_link(self):
-        for link in ("acme/chat", "https://github.com/acme/chat.git", "git@github.com:acme/chat.git"):
+        for link in ("github.com/acme/chat", "acme/chat", "https://github.com/acme/chat.git", "git@github.com:acme/chat.git"):
             self.assertEqual(admin.parse_link(link), "acme/chat")
         for link in ("", "file:///repo", "../chat", "acme/..", "acme/chat.git.git", "acme/chat/",
                      "git://github.com/acme/chat", "https://github.com.example/acme/chat",
@@ -132,9 +132,11 @@ class GroupAdminTests(GroupAdminFixture):
         self.publish(".bridge/PROTOCOL.md", None)
         config = read_json(self.config)
         api = Api(config, self.store, config_path=self.config)
-        expected = dict(ok=False, status="no_bridge", error="该仓库还没有桥，可以在 Dot Bridge 里为它建桥")
+        expected = dict(ok=False, status="no_bridge", key=KEY, branch="main", can_create=True, error="该仓库还没有桥")
         self.assertEqual(api.client_add_group_check(KEY), expected)
         self.assertEqual(api.client_add_group(KEY, confirm=True), expected)
+        self.push = False
+        self.assertFalse(api.client_add_group_check(KEY)["can_create"])
         with redirect_stdout(StringIO()) as output:
             code = main.main(["add-group", KEY], config=config, store=self.store)
         self.assertEqual(code, 1)
@@ -164,6 +166,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(self.store.read()["notices"][0]["kind"], "joined_group")
 
     def test_readonly_leave_cleans_only_this_groups_local_data(self):
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         self.push = False
         self.add(workdir=self.work.repo)
         item = dict(repo=KEY, filename=LETTER, fingerprint="test-letter")
@@ -185,7 +188,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(set(self.store.read()["published"]), {"other/group"})
         self.assertFalse(admin.clone_path(self.store, KEY).parent.exists())
         self.assertEqual(self.store.read()["invite_checks"], {"other/group": 20})
-        self.assertFalse(self.store.read()["join_requests"])
+        self.assertFalse(self.store.read().get("join_requests"))
         self.assertEqual(read_json(self.store.data / "settings.json")["starred"], {"other/group": ["keep"]})
         self.assertEqual(self.settings.read_bytes(), original)
         self.assertEqual(self.work.text("rev-parse", "HEAD"), self.tip)
@@ -282,6 +285,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertFalse(self.settings.parent.exists())
 
     def test_origin_mismatch_and_invalid_settings(self):
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         self.work.run("remote", "set-url", "origin", "https://github.com/demo/proj")
         with self.assertRaisesRegex(ValueError, "origin"):
             self.add(workdir=self.work.repo)
@@ -296,6 +300,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertFalse(admin.clone_path(self.store, KEY).parent.exists())
 
     def test_config_failure_restores_clone_hook_and_backup(self):
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         write_json(self.settings, {"user": "keep"})
         backup = self.settings.with_suffix(".json.bak")
         backup.write_bytes(b"old backup")
@@ -347,6 +352,10 @@ class GroupAdminTests(GroupAdminFixture):
         record = self.store.read()["repos"][KEY]
         self.assertEqual(record["pending_warnings"], [changes.FIRST_BRIDGE])
         self.assertEqual(record["first_members"], ["alice", "bob"])
+        for lang in ("zh", "en", "ja"):
+            row, = changes.warning_rows(self.store, KEY, record, lang, with_detail=True)
+            self.assertEqual(row["review_url"], f"https://github.com/{KEY}/tree/{self.tip}/.bridge")
+            self.assertIn(".bridge/", row["baseline_notice"])
         with self.assertRaisesRegex(ValueError, "首次加入"):
             send.deliver({}, entry, self.store, {})
         self.assertFalse((git.repo / ".bridge").exists())
@@ -374,6 +383,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual((self.work.repo / "project.txt").read_bytes(), b"dirty")
 
     def test_hook_merge_and_removal_preserve_other_group(self):
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         self.add()
         extra = {"type": "command", "command": "custom session-report"}
         write_json(self.settings, {"hooks": {"SessionStart": [{"hooks": [extra]}]}})
@@ -460,6 +470,25 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(self.work.text("rev-parse", "HEAD"), self.tip)
         self.assertTrue((self.work.repo / ".bridge/PROTOCOL.md").exists())
 
+    def test_default_branch_and_clone_prefill(self):
+        self.writer.run("switch", "-c", "develop")
+        self.publish(".bridge/PROTOCOL.md", b"branch")
+
+        def default_branch(argv, **kw):
+            if argv[2] == "user":
+                return self.login.encode()
+            return json.dumps(dict(full_name=KEY, permissions=dict(push=True), default_branch="develop")).encode()
+
+        self.gh.side_effect = default_branch
+        api = Api(read_json(self.config), self.store, config_path=self.config)
+        self.assertFalse(api.client_set_preferences(dict(default_workdir=str(self.folder)))["ok"])
+        self.assertTrue(api.client_set_preferences(dict(default_workdir=str(self.work.repo)))["ok"])
+        result = api.client_add_group_check(KEY)
+        self.assertEqual((result["branch"], result["workdir"]), ("develop", str(self.work.repo)))
+        self.work.run("remote", "set-url", "origin", "https://github.com/other/project")
+        self.assertIsNone(api.client_add_group_check(KEY, "main")["workdir"])
+        self.assertFalse(api.client_add_group(KEY, str(self.work.repo), True)["ok"])
+
     def test_custom_branch_and_unreadable_repo(self):
         self.writer.run("switch", "-c", "bridge")
         self.publish(".bridge/PROTOCOL.md", b"branch")
@@ -500,6 +529,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertTrue(Path(entry["path"]).is_dir())
 
     def test_unlink_preserves_modified_hook(self):
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         self.add(workdir=self.work.repo)
         settings = read_json(self.settings)
         hooks = settings["hooks"]["SessionStart"][0]["hooks"]

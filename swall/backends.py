@@ -75,12 +75,19 @@ def update_setting(data, key, value):
 
 def update_settings(data, values):
     with _mutex(data / ".settings.guard"):
-        try:
-            settings = read_settings(data)
-        except (FileNotFoundError, ValueError):
-            settings = {}
-        settings.update(values)
-        write_json(data / "settings.json", settings)
+        _update_settings_locked(data, values)
+
+
+def _update_settings_locked(data, values):
+    try:
+        settings = read_settings(data)
+    except FileNotFoundError:
+        settings = {}
+    if ("ai_backend" in settings and (not isinstance(settings["ai_backend"], str)
+            or settings["ai_backend"] not in (*ANALYSIS_LABELS, "none"))):
+        raise ValueError("settings.json ai_backend 无效，请备份后修复")
+    settings.update(values)
+    write_json(data / "settings.json", settings)
 
 
 def update_group_setting(data, field, group, update):
@@ -110,41 +117,52 @@ def reminder_setting(settings, group=None):
 
 
 def label(backend, lang):
-    if backend == "none":
+    if backend in ("none", "api-openai"):
         from .i18n import t
-        return t("no_ai", lang)
+        return t("no_ai" if backend == "none" else "openai_label", lang)
     return LABELS.get(backend, LABELS["claude"])
 
 
 def selection(config, data=None, *, settings=None):
     """Return the effective id and a one-line diagnostic for an invalid setting."""
-    warning = ""
+    # Only local consent enables analysis. A wizard override is bound to the
+    # install default it replaced, so a later config change cannot revive it.
     try:
         if settings is None:
             settings = read_settings(data)
-        if "ai_backend" in settings:
-            value = settings["ai_backend"]
-            if isinstance(value, str) and (value == "none" or value in ANALYSIS_LABELS):
-                return value, warning
-            raise ValueError
-    except FileNotFoundError:
+        value = settings.get("ai_backend")
+        if value == "none":
+            return "none", ""
+        if (isinstance(value, str) and value in ANALYSIS_LABELS
+                and settings.get("ai_choice_pending", False) is False
+                and settings.get("ai_config_backend", value) == config.get("ai_backend")
+                and config.get("ai_backend") in (None, "none", *ANALYSIS_LABELS)):
+            return value, ""
+    except (OSError, ValueError, AttributeError):
         pass
+    return "none", "警告：settings.json 与配置不一致或尚未确认，已暂停 AI 分析。"
+
+
+def confirmed_skip(data):
+    """Suspension alone cannot authorize handoff without an analysis."""
+    try:
+        settings = read_settings(data)
+        return settings.get("ai_backend") == "none" and settings.get("ai_choice_pending", False) is False
     except (OSError, ValueError):
-        warning = "警告：settings.json 无效，已回退到配置。"
-    value = config.get("ai_backend", "claude")
-    if isinstance(value, str) and value in ANALYSIS_LABELS:
-        return value, warning
-    return "claude", warning + "警告：config.json 的 ai_backend 无效，已使用 Claude。"
+        return False
 
 
 def save_selection(config, data, backend):
-    if isinstance(backend, str) and backend in apibackends.LABELS:
-        choice = option(config, backend)
-        if not choice["available"]:
-            raise ValueError(choice["detail"])
-    elif backend != "none":
-        command_prefix(config, backend)
-    update_settings(data, {"ai_backend": backend, "ai_choice_pending": False})
+    with _mutex(data / ".settings.guard"):
+        # Serialize the final availability check with active-key deletion.
+        if isinstance(backend, str) and backend in apibackends.LABELS:
+            choice = option(config, backend)
+            if not choice["available"]:
+                raise ValueError(choice["detail"])
+        elif backend != "none":
+            command_prefix(config, backend)
+        _update_settings_locked(data, {"ai_backend": backend, "ai_choice_pending": False,
+                                       "ai_config_backend": config.get("ai_backend")})
 
 
 def _npm_prefix(command, repos):
@@ -196,11 +214,19 @@ def _api_option(row):
                 detail=row.get("error", row["model"]))
 
 
-def analysis_options(config, data):
+def analysis_options(config, data, *, status=None):
     """All selectable analysis engines, independently of handoff targets."""
     backend, _ = selection(config, data)
-    providers = [apibackends.status(config, name) for name in apibackends.LABELS]
-    options = [option(config, name) for name in LABELS]
+    if status is None:
+        from .setupapi import cli_status
+        providers = [apibackends.status(config, name) for name in apibackends.LABELS]
+        clients = [cli_status(config, name) for name in LABELS]
+    else:
+        providers, clients = status["api"], status["cli"]
+    options = []
+    for cli in clients:
+        options.append(dict(id=cli["id"], label=cli["label"], available=cli["ready"],
+                            detail=cli["version"] if cli["ready"] else "请先确认 CLI 登录状态"))
     options.extend(_api_option(row) for row in providers)
     from . import i18n
     options.append(option(config, "none", lang=i18n.current(data)))
@@ -317,7 +343,7 @@ def analyze(config, task, system, schema, payload, prefix, temp_root, backend=No
     selected, _ = selection(config, data)
     if backend is None:
         backend = selected
-    if selected == "none" or backend == "none":
+    if selected == "none" or backend != selected:
         from .i18n import current, t
         raise ValueError(t("no_ai", current(data)))
     if backend in apibackends.LABELS:

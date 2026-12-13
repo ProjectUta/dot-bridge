@@ -24,13 +24,28 @@
   var apiReadyResolvers = [];
   var readyListeners = [];
   var mockBooted = false;
-  var nativeCard = getQueryParam("preview") !== "1" &&
-    ["#drawer", "#chat-window", "#setup-window", "#dotbridge-native"].includes(window.location.hash);
+  var local = window.location.protocol === "file:" ||
+    (["http:", "https:"].includes(window.location.protocol) &&
+     ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname));
+  var nativeCard = !local || getQueryParam("preview") !== "1" ||
+    ["#drawer", "#chat-window", "#setup-window", "#dotbridge-native"].includes(window.location.hash) ||
+    typeof window.pywebview !== "undefined";
+  var connecting = false;
 
   function notifyPywebviewReady() {
-    if (pywebviewReady) return;
+    var api = window.pywebview && window.pywebview.api;
+    if (connecting || pywebviewReady || !api || typeof api.client_handshake !== "function") return;
+    connecting = true;
+    Promise.resolve().then(function () { return api.client_handshake(); }).then(function (res) {
+      connecting = false;
+      if (!res || res.ok !== true || api !== window.pywebview.api) return;
+      DotBridgeData.language = res.language;
+      bridgeConnected(api);
+    }).catch(function () { connecting = false; });
+  }
+
+  function bridgeConnected(api) {
     pywebviewReady = true;
-    var api = (window.pywebview && window.pywebview.api) || null;
     while (apiReadyResolvers.length) {
       var resolve = apiReadyResolvers.shift();
       resolve(api);
@@ -63,7 +78,7 @@
   function callApi(methodName, args) {
     return waitForPywebviewApi().then(function (api) {
       if (!api || typeof api[methodName] !== "function") {
-        return { ok: false, error: "后端接口不可用：" + methodName };
+        return { ok: false, error: ({en: "Native interface unavailable", ja: "接続先の機能を利用できません"}[DotBridgeData.language] || "后端接口不可用") };
       }
       try {
         return Promise.resolve(api[methodName].apply(api, args || [])).catch(function (err) {
@@ -224,6 +239,7 @@
   function parseMockRepoLink(link) {
     if (typeof link !== "string") return null;
     var trimmed = link.trim();
+    if (trimmed.startsWith("github.com/")) trimmed = "https:" + "//" + trimmed;
     if (!/^(?:https:\/\/github\.com\/|git@github\.com:)?[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(trimmed)) {
       return null;
     }
@@ -914,7 +930,7 @@
     return "https:" + "//" + rest;
   }
 
-  var SETUP_PRESETS = ["missing", "downloading", "logged-out", "logged-in", "mixed", "skip", "plaintext"];
+  var SETUP_PRESETS = ["missing", "downloading", "logged-out", "logged-in", "mixed", "skip", "plaintext", "offline", "old-gh", "active-api", "missing-npm", "missing-git", "first-review"];
 
   function setupMockLocale(lang) {
     if (lang === "en" || lang === "ja") return lang;
@@ -1105,7 +1121,8 @@
           version: null,
           logged_in: null,
           install_command: "irm claude.ai/install.ps1 | iex",
-          login_command: "claude"
+          guide: mockHttps("code.claude.com/docs/en/setup"),
+          login_command: "/demo/bin/claude"
         },
         {
           id: "codex",
@@ -1114,7 +1131,8 @@
           version: null,
           logged_in: null,
           install_command: "npm i -g @openai/codex",
-          login_command: "codex"
+          guide: mockHttps("developers.openai.com/codex/cli/"),
+          login_command: "/demo/bin/codex"
         },
         {
           id: "agy",
@@ -1123,7 +1141,8 @@
           version: null,
           logged_in: null,
           install_command: "npm i -g @google/antigravity",
-          login_command: "agy"
+          guide: mockHttps("antigravity.google/cli"),
+          login_command: "/demo/bin/agy"
         }
       ],
       providers: defaultSetupProviders(lang),
@@ -1203,7 +1222,7 @@
       st.cli[1].installed = true;
       st.cli[1].version = "0.28.0";
       st.cli[1].logged_in = false;
-    } else if (preset === "mixed") {
+    } else if (["mixed", "offline", "old-gh", "active-api", "missing-npm", "missing-git", "first-review"].includes(preset)) {
       markToolsReady(true);
       markGithubLoggedIn("imported");
       st.handoff_options = [
@@ -1250,6 +1269,7 @@
       st.github = {
         logged_in: true,
         login: "mistfin",
+        logout: "gh auth logout --hostname github.com --user mistfin",
         plaintext: true,
         error: setupMockMsg(lang, "plaintext_err")
       };
@@ -1264,10 +1284,42 @@
       st.handoff_target = "claude-cli";
     }
 
+    if (preset === "offline") st.github = { offline: true, logged_in: false, plaintext: false };
+    if (preset === "old-gh" || preset === "missing-git") {
+      if (preset === "old-gh") Object.assign(st.gh, {available: false, version: "2.40.0"});
+      else st.git.available = false;
+      st.github = {logged_in: false, plaintext: null};
+    }
+    if (preset === "active-api") {
+      st.backend = "api-openai";
+      st.providers[1].base_url = mockHttps("custom.invalid/v1");
+    }
+    if (preset === "missing-npm") Object.assign(st.cli[1], {installed: false, missing: ["npm"]});
     return st;
   }
 
   var setupMock = nativeCard ? null : createSetupMockState(getQueryParam("state") || "missing");
+
+  if (setupMock && setupMock.preset === "skip") {
+    Object.values(mockState.messagesByGroup).forEach(function (messages) {
+      messages.forEach(function (m) {
+        if (!m.pending) return;
+        m.risk_level = null;
+        m.analysis_notice = {zh: "未经 AI 分析", en: "No AI analysis", ja: "AI 未分析"}[setupMock.language];
+        m.handoff_ready = !m.format_error;
+      });
+    });
+  }
+  if (setupMock && setupMock.preset === "first-review") {
+    var first = mockState.warnings[0];
+    first.first_run = true;
+    first.review_url = mockHttps("github.com/" + first.group + "/tree/" + first.sha + "/.bridge");
+    first.baseline_notice = {
+      zh: "确认会将此提交设为审核基准。有写权限时将自动登记。",
+      en: "Approval sets the review baseline. Accounts with write access are then enrolled.",
+      ja: "承認するとこのコミットが基準となり、書き込み権限があれば自動登録されます。"
+    }[setupMock.language];
+  }
 
   function localizeSetupProviders(st) {
     var lang = st.language;
@@ -1295,7 +1347,7 @@
     var providers = localizeSetupProviders(st);
     var opts = [];
     st.cli.forEach(function (c) {
-      var avail = Boolean(c.installed && c.logged_in !== false);
+      var avail = Boolean(c.installed && c.logged_in === true && c.version);
       if (avail || st.backend === c.id) {
         opts.push({
           id: c.id,
@@ -1582,6 +1634,7 @@
   }
 
   var DotBridgeData = {
+    language: getQueryParam("lang") || mockState.language || "zh",
     startCard: function (refresh) {
       return new Promise(function (resolve) {
         DotBridgeData.onReady(function () {
@@ -1626,7 +1679,7 @@
       });
     },
     isPreview: function () {
-      return getQueryParam("preview") === "1";
+      return !isPywebviewPresent();
     },
 
     getQueryParam: getQueryParam,
@@ -1647,7 +1700,20 @@
         return;
       }
       if (isPywebviewPresent()) {
-        // Running inside pywebview: wait strictly for 'pywebviewready'
+        notifyPywebviewReady();
+        var timer = setInterval(function () {
+          if (pywebviewReady) clearInterval(timer);
+          else notifyPywebviewReady();
+        }, 500);
+        setTimeout(function () {
+          if (!pywebviewReady) {
+            var message = document.createElement("div");
+            message.className = "setup-callout setup-callout--warn";
+            message.textContent = "无法连接 Dot Bridge · Cannot connect to Dot Bridge · Dot Bridge に接続できません";
+            document.body.prepend(message);
+            readyListeners.push(function () { message.remove(); });
+          }
+        }, 12000);
         return;
       }
       // Standalone preview (window.pywebview absent): wait for load, then fall back to mock
@@ -2188,8 +2254,9 @@
         return callApi("get_settings", group ? [group] : []);
       }
       return Promise.resolve(clone({
-        backend: mockState.backend,
-        options: mockState.options,
+        backend: setupMock.backend || mockState.backend,
+        skip_notice: setupMockMsg(setupMock.language, "skip_notice"),
+        options: buildSetupBackendOptions(setupMock).options,
         language: mockState.language,
         tray_enabled: mockState.tray_enabled,
         hotkey: mockState.hotkey,
@@ -2280,9 +2347,16 @@
       return Promise.resolve({ ok: true, group: groupObj.group, label: cleanLabel });
     },
 
-    addGroupCheck: function (link) {
+    writeRequest: function (key, preview, confirmed) {
+      if (isPywebviewPresent()) return callApi("client_write_request", [key, preview, confirmed]);
+      if (confirmed) return Promise.resolve({ok: !key.includes("error"), sent: !key.includes("error")});
+      return Promise.resolve({ok: true, preview: {key: key, login: mockState.me,
+        body: "sage-join-request v1\n" + key + "\n我已安装 Dot Bridge，请求写权限"}});
+    },
+
+    addGroupCheck: function (link, branch) {
       if (isPywebviewPresent()) {
-        return callApi("client_add_group_check", [link]);
+        return callApi("client_add_group_check", [link, branch || null]);
       }
       var slug = parseMockRepoLink(link);
       if (!slug) {
@@ -2293,10 +2367,11 @@
         return Promise.resolve({
           ok: true,
           key: existing.group,
+          can_request: existing.readonly_reason === "没有推送权限",
           status: "已添加",
           reason: "",
           path: "/demo/moonfen/groups/existing/repo",
-          workdir: null
+          workdir: slug.includes("clone") ? "/demo/" + slug : null
         });
       }
       var low = slug.toLowerCase();
@@ -2304,7 +2379,7 @@
         return Promise.resolve({ ok: false, error: "无法读取 GitHub 仓库，请检查仓库是否存在及读取权限" });
       }
       if (low.indexOf("nobridge") !== -1 || low.indexOf("new") !== -1 || low.indexOf("empty") !== -1) {
-        return Promise.resolve({ ok: false, error: "该仓库还没有桥，请使用 create-bridge 建桥" });
+        return Promise.resolve({ok: false, status: "no_bridge", branch: branch || "develop", can_create: !low.includes("readonly")});
       }
       if (low.indexOf("nomember") !== -1 || low.indexOf("denied") !== -1) {
         return Promise.resolve({ ok: false, error: "请群里现有成员把你加进成员名单" });
@@ -2316,9 +2391,9 @@
           status: "只读加入",
           reason: "没有推送权限",
           path: "/demo/moonfen/groups/mock-ro/repo",
-          workdir: null,
+          workdir: slug.includes("clone") ? "/demo/" + slug : null,
           me: mockState.me,
-          branch: "main",
+          branch: branch || "develop",
           scope: "bridge"
         });
       }
@@ -2328,23 +2403,23 @@
         status: "将加入",
         reason: "",
         path: "/demo/moonfen/groups/mock-new/repo",
-        workdir: null,
+        workdir: slug.includes("clone") ? "/demo/" + slug : null,
         me: mockState.me,
-        branch: "main",
+        branch: branch || "develop",
         scope: "bridge"
       });
     },
 
-    addGroup: function (link, workdir, confirm) {
+    addGroup: function (link, workdir, confirm, branch, status) {
       var cleanWorkdir = (typeof workdir === "string" && workdir.trim()) ? workdir.trim() : null;
       var flag = confirm === true;
       if (isPywebviewPresent()) {
-        return callApi("client_add_group", [link, cleanWorkdir, flag]);
+        return callApi("client_add_group", [link, cleanWorkdir, flag, branch, status]);
       }
       if (!flag) {
         return Promise.resolve({ ok: false, error: "加入群组需要二次确认" });
       }
-      return DotBridgeData.addGroupCheck(link).then(function (check) {
+      return DotBridgeData.addGroupCheck(link, branch).then(function (check) {
         if (!check || check.ok === false) {
           return check || { ok: false, error: "检查仓库失败" };
         }
@@ -2382,6 +2457,7 @@
         return {
           ok: true,
           key: key,
+          can_request: isReadonly,
           status: isReadonly ? "只读加入" : "已加入",
           reason: check.reason || "",
           path: check.path,
@@ -2390,11 +2466,11 @@
       });
     },
 
-    createBridgePreview: function (link, platform, agentsLine) {
+    createBridgePreview: function (link, platform, agentsLine, branch, workdir) {
       var plat = (typeof platform === "string" && platform.trim()) ? platform.trim() : "Windows";
       var withAgents = Boolean(agentsLine);
       if (isPywebviewPresent()) {
-        return callApi("client_create_bridge_preview", [link, plat, withAgents]);
+        return callApi("client_create_bridge_preview", [link, plat, withAgents, branch, workdir]);
       }
       var slug = parseMockRepoLink(link);
       if (!slug) {
@@ -2423,12 +2499,12 @@
       var previewHash = mockHexHash("bridge:" + slug + ":" + plat + ":" + String(withAgents));
       var receipt = {
         key: slug,
-        branch: "main",
+        branch: branch || "develop",
         base: "392ee7107af997bd074715564c16d01296f29eae",
         me: me,
         platform: plat,
         agents_line: withAgents,
-        workdir: null,
+        workdir: slug.includes("clone") ? "/demo/" + slug : null,
         files: files,
         preview_hash: previewHash
       };
@@ -3046,10 +3122,10 @@
           if (api && typeof api.setup_finish === "function") {
             return callApi("setup_finish", []);
           }
-          return { ok: true, fallback: true };
+          return { ok: false };
         });
       }
-      if (!computeSetupReady(setupMock)) {
+      if (!computeSetupReady(setupMock) || setupMock.choice_required || !buildSetupBackendOptions(setupMock).options.some(function (o) { return o.id === setupMock.backend && o.available; })) {
         return Promise.resolve({ ok: false, error: "仍有必需项未就绪" });
       }
       return Promise.resolve({ ok: true });
@@ -3145,9 +3221,7 @@
 
     setupChooseFolder: function () {
       if (isPywebviewPresent()) {
-        var apiPromise = (pywebviewReady || (window.pywebview && window.pywebview.api))
-          ? Promise.resolve((window.pywebview && window.pywebview.api) || null)
-          : waitForPywebviewApi();
+        var apiPromise = waitForPywebviewApi();
         return apiPromise.then(function (api) {
           if (!api || typeof api.setup_choose_folder !== "function") {
             return { ok: false, unavailable: true, path: null };
@@ -3220,8 +3294,9 @@
         gh: setupMock.gh,
         github: ghCopy,
         identity: setupMock.identity,
-        cli: setupMock.cli,
-        api: localizeSetupProviders(setupMock)
+        cli: setupMock.cli.map(function (c) { return Object.assign({}, c, {ready: Boolean(c.installed && c.logged_in === true && c.version)}); }),
+        api: localizeSetupProviders(setupMock),
+        options: buildSetupBackendOptions(setupMock).options
       }));
     },
 
@@ -3332,8 +3407,8 @@
       if (!flag) {
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "need_confirm") });
       }
-      if (!setupMock.gh || !setupMock.gh.available) {
-        return Promise.resolve({ ok: false, error: "请先安装 GitHub CLI (gh)" });
+      if (!setupMock.git.available || !setupMock.gh.available || setupMock.github.offline || setupMock.github.plaintext) {
+        return Promise.resolve({ok: false, error: setupMock.github.error || "Git / GitHub CLI"});
       }
       if (setupMock.activeJob && !setupMock.activeJob.done) {
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "job_busy") });
@@ -3406,10 +3481,10 @@
       }));
     },
 
-    setupOpenCli: function (backend, action, confirmed) {
+    setupOpenCli: function (backend, action, confirmed, expected) {
       var flag = confirmed === true;
       if (isPywebviewPresent()) {
-        return callApi("client_setup_open_cli", [backend, action, flag]);
+        return callApi("client_setup_open_cli", [backend, action, flag, expected]);
       }
       if (["claude", "codex", "agy"].indexOf(backend) === -1 || ["install", "login"].indexOf(action) === -1) {
         return Promise.resolve({ ok: false, error: "参数无效" });
@@ -3418,6 +3493,10 @@
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "need_confirm") });
       }
       var row = setupMock.cli.find(function (c) { return c.id === backend; });
+      if (!row || !expected || expected !== row[action + "_command"] ||
+          (action === "install" && row.missing && row.missing.length)) {
+        return Promise.resolve({ok: false});
+      }
       if (row) {
         if (action === "install") {
           row.installed = true;
@@ -3425,7 +3504,7 @@
           row.logged_in = row.id === "agy" ? null : false;
         } else if (action === "login") {
           row.installed = true;
-          row.logged_in = true;
+          row.logged_in = row.id === "agy" ? null : true;
         }
       }
       return Promise.resolve({ ok: true });
@@ -3452,7 +3531,10 @@
       if (cleanKey.length < 5) {
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "api_key_invalid") });
       }
-      if (provider === "api-openai" && cleanUrl !== null) {
+      if (!cleanUrl || (provider !== "api-openai" && cleanUrl !== row.base_url)) {
+        return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "api_url_invalid")});
+      }
+      if (provider === "api-openai") {
         if (!isValidMockHttpsUrl(cleanUrl)) {
           return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "api_url_invalid") });
         }
@@ -3480,6 +3562,7 @@
       if (!row) {
         return Promise.resolve({ ok: false, error: "未知服务商" });
       }
+      if (provider === setupMock.backend) return Promise.resolve({ok: false});
       row.configured = false;
       row.tail_digits = null;
       row.masked_tail = null;
@@ -3498,7 +3581,10 @@
       if (!row) {
         return Promise.resolve({ ok: false, error: "未知服务商" });
       }
-      if (provider === "api-openai" && cleanUrl !== null) {
+      if (!cleanUrl || (provider !== "api-openai" && cleanUrl !== row.base_url)) {
+        return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "api_url_invalid")});
+      }
+      if (provider === "api-openai") {
         if (!isValidMockHttpsUrl(cleanUrl)) {
           return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "api_url_invalid") });
         }

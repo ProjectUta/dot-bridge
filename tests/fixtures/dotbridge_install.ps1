@@ -1,6 +1,6 @@
 ﻿param([string]$Fixture, [ValidateSet('install','uninstall','enable','disable','link','processes','review','owns-review','quit')][string]$Action,
       [switch]$FileOnly, [switch]$WithTray, [switch]$WithoutTray, [switch]$Preview, [switch]$FailSetting, [int]$ReviewPid,
-      [switch]$RemoveFiles)
+      [switch]$RemoveFiles, [string]$Language, [string]$UICulture, [switch]$Fresh)
 $ErrorActionPreference = 'Stop'
 $wall = Join-Path $Fixture 'wall'
 $env:DOTBRIDGE_TEST_BASE = Join-Path $Fixture 'base\python.exe'
@@ -26,12 +26,13 @@ function Invoke-FixturePython {
 Set-Alias -Name $env:DOTBRIDGE_TEST_BASE -Value Invoke-FixturePython
 Set-Alias -Name (Join-Path $wall 'venv\Scripts\python.exe') -Value Invoke-FixturePython
 function Get-ScheduledTask($TaskName, $TaskPath) {
+    if ([IO.File]::Exists((Join-Path $Fixture 'denied'))) { throw 'access denied' }
     $file = Join-Path $Fixture "$TaskName.xml"
     if ([IO.File]::Exists($file)) {
         [xml]$xml = [IO.File]::ReadAllText($file)
         $exec = $xml.Task.Actions.Exec
         $state = if ([IO.File]::Exists("$file.running")) { 'Running' } else { 'Ready' }
-        return [pscustomobject]@{State=$state; Actions=@(@{Execute=$exec.Command; Arguments=$exec.Arguments; WorkingDirectory=$exec.WorkingDirectory})}
+        return [pscustomobject]@{Principal=$xml.Task.Principals.Principal; State=$state; Actions=@(@{Execute=$exec.Command; Arguments=$exec.Arguments; WorkingDirectory=$exec.WorkingDirectory})}
     }
 }
 function Register-ScheduledTask($TaskName, $TaskPath, $Xml, [switch]$Force) {
@@ -62,15 +63,27 @@ function Remove-ItemProperty($LiteralPath, $Name) {
     [IO.File]::Delete($location)
 }
 function Get-ItemProperty($LiteralPath) {
+    if ($LiteralPath -eq (Join-Path $Fixture 'apps-entry')) {
+        return @{DisplayName='Dot Bridge'; DotBridgeRoot=[IO.File]::ReadAllText($LiteralPath)}
+    }
     if ($LiteralPath -eq 'HKCU:\Software\ProjectUta\DotBridge' -and [IO.File]::Exists($location)) {
         return @{InstallDir=[IO.File]::ReadAllText($location)}
     }
     [pscustomobject]@{Release=528040; pv='120.0.0.1'; CurrentBuildNumber=22621}
 }
 if ($Action -eq 'install') {
-    & (Join-Path $wall 'install_windows.ps1') -Backend codex -Python $env:DOTBRIDGE_TEST_BASE -DryRun:$Preview -NoTask:$FileOnly -Tray:$WithTray -NoTray:$WithoutTray
+    if ($UICulture) {
+        # Substitute only the native Windows UI language query.
+        $id = [Globalization.CultureInfo]::GetCultureInfo($UICulture).LCID
+        Add-Type -Namespace DotBridge -Name WinLanguage -MemberDefinition "public static ushort GetUserDefaultUILanguage() { return $id; }"
+    }
+    $options = @{}
+    if ($Fresh) { $options.InstallDir = Join-Path $Fixture 'fresh' }
+    if ($Language) { $options.Language = $Language }
+    & (Join-Path $wall 'install_windows.ps1') -Backend codex -Python $env:DOTBRIDGE_TEST_BASE -DryRun:$Preview -NoTask:$FileOnly -Tray:$WithTray -NoTray:$WithoutTray @options
 } elseif ($Action -eq 'uninstall') {
-    & (Join-Path $wall 'uninstall_windows.ps1') -InstallDir $wall -NoNotify -DryRun:$Preview -RemoveFiles:$RemoveFiles -ConfirmPath $wall
+    function Read-Host($Prompt) { Write-Host $Prompt; return $wall }
+    & (Join-Path $wall 'uninstall_windows.ps1') -InstallDir $wall -NoNotify -Language zhCN -DryRun:$Preview -RemoveFiles:$RemoveFiles
 } elseif ($Action -eq 'link') {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:DOTBRIDGE_TEST_PROGRAMS 'Dot Bridge.lnk'))
     @{exe=$link.TargetPath; arguments=$link.Arguments; cwd=$link.WorkingDirectory; icon=$link.IconLocation} | ConvertTo-Json

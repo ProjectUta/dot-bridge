@@ -208,6 +208,11 @@ def warning_rows(store, group, record, lang, *, with_detail=False):
                is_new=True, queue_key=store.key("warning", group, sha))
     if initial:
         row["first_run"] = True
+        if (FIRST_BRIDGE in record.get("pending_warnings", ()) or
+                record.get("scan_inputs", {}).get("scope") == "bridge") and re.fullmatch(
+                    r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", group):
+            row["review_url"] = f"https://github.com/{group}/tree/{sha}/.bridge"
+            row["baseline_notice"] = i18n.t("baseline_review", lang)
         if record.get("first_members"):
             row["members"] = record["first_members"]
             if with_detail:

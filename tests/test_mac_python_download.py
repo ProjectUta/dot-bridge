@@ -84,7 +84,7 @@ trap '[[ -z $python_download ]] || /bin/rm -rf -- "$python_download"' EXIT
 printf 'PYTHON %s\\n' "$python_path"
 printf 'DOWNLOAD %s\\n' "$python_download"
 """, "utf-8")
-        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "TMPDIR": str(self.tmp),
+        env = {"DOTBRIDGE_LANG": "zh", "PATH": "/usr/bin:/bin", "HOME": str(self.home), "TMPDIR": str(self.tmp),
                "TEST_HOME": str(self.home), "TEST_INSTALL": str(self.install),
                "TEST_ARCHIVE": str(self.archive), "TEST_DIGEST": digest or self.digest}
         return subprocess.run(["/bin/bash", str(runner), str(script)], env=env, capture_output=True,
@@ -276,7 +276,7 @@ find_python() { download_python; }
 install_main "$@"
 """, "utf-8")
         target = self.home / "dry"
-        env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home), "TMPDIR": str(self.tmp),
+        env = {"DOTBRIDGE_LANG": "zh", "PATH": "/usr/bin:/bin", "HOME": str(self.home), "TMPDIR": str(self.tmp),
                "TEST_ARCHIVE": str(self.archive), "TEST_DIGEST": self.digest, "TEST_LAUNCHCTL": str(launchctl)}
         result = subprocess.run(["/bin/bash", str(runner), str(release / "install_mac.sh"), "--backend", "claude",
                                  "--no-tray", "--dry-run", "--install-dir", str(target), "--label", "test.dry"],

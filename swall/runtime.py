@@ -22,7 +22,12 @@ from . import toolrun
 from .state import write_json
 
 MANIFEST = json.loads(Path(__file__).with_name("runtime_manifest.json").read_text("utf-8"))
-MINIMUM = {"git": (2, 30), "gh": (2, 40)}
+MINIMUM = {"git": (2, 30)}
+# The effective gh minimum is the first build supporting all of these flags.
+# Probe local help so backports and stripped builds are classified correctly.
+GH_FLAGS = {"status": ("--active", "--hostname", "--json"),
+            "login": ("--hostname", "--git-protocol", "--web"),
+            "logout": ("--hostname", "--user")}
 MAX_DOWNLOAD = 128 * 1024**2
 MAX_EXPANDED = 1024**3
 
@@ -206,8 +211,14 @@ def version(tools, name):
     result = tools.run(name, ["--version"], timeout=10, cwd=tools.root)
     match = re.match(rf"{name} version (\d+\.\d+\.\d+(?:\.windows\.\d+)?)(?:\s|$)",
                      result.stdout.decode("utf-8", "replace"))
-    if result.returncode or not match or tuple(map(int, match[1].split(".")[:2])) < MINIMUM[name]:
+    if result.returncode or not match or tuple(map(int, match[1].split(".")[:2])) < MINIMUM.get(name, (0, 0)):
         raise SetupError(f"{name} 无法运行或版本太旧")
+    if name == "gh":
+        for action, required in GH_FLAGS.items():
+            help_text = tools.run("gh", ["auth", action, "--help"], timeout=10, cwd=tools.root)
+            flags = set(re.findall(rb"--[a-z-]+", help_text.stdout))
+            if help_text.returncode or any(flag.encode() not in flags for flag in required):
+                raise SetupError("gh 缺少必要选项，请安装 2.107.0")
     return match[1]
 
 

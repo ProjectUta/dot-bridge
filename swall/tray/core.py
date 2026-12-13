@@ -181,7 +181,7 @@ class Tray:
 
     def act(self, action):
         if action == "quit":
-            configure_startup(self.data, "disable", leaving=True)
+            return  # Native menu handlers exit their event loop for this session.
         elif action in ("click", "open", "hotkey"):
             blinking = self.blinking
             desktop.open_review(self.data, "menu" if action == "open" else action, blinking=blinking)

@@ -697,7 +697,7 @@
             group: w.group,
             sha: w.sha || "",
             base: w.base || null,
-            first_run: Boolean(w.first_run),
+            first_run: Boolean(w.first_run), review_url: w.review_url, baseline_notice: w.baseline_notice,
             title: w.title || defaultTitle,
             files: files,
             explain_status: w.explain_status || (hasPending ? "pending" : "none"),
@@ -914,6 +914,20 @@
       head.appendChild(shaEl);
     }
     card.appendChild(head);
+
+    if (warning.first_run && warning.review_url) {
+      var baseline = document.createElement("div");
+      baseline.className = "warning-ai-text";
+      baseline.textContent = warning.baseline_notice;
+      var link = document.createElement("input");
+      link.className = "remark-input";
+      link.readOnly = true;
+      link.value = warning.review_url;
+      link.title = warning.review_url;
+      link.addEventListener("click", function () { link.select(); });
+      baseline.appendChild(link);
+      card.appendChild(baseline);
+    }
 
     var explainStatus = warning.explain_status || "none";
     var detailText = typeof warning.detail === "string" ? warning.detail.trim() : "";
@@ -1412,7 +1426,7 @@
       var aiBtn = document.createElement("button");
       aiBtn.className = "btn-soft";
       aiBtn.type = "button";
-      aiBtn.disabled = !msg.risk_level || msg.handoff_ready === false;
+      aiBtn.disabled = msg.format_error || (msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true);
       aiBtn.textContent = aiBtn.disabled ? "分析完成后才能转给 AI" :
         (msg.handed_off ? "再次转到 AI 助手" : "转到 AI 助手");
       aiBtn.addEventListener("click", function (ev) {
@@ -1984,6 +1998,12 @@
         card.appendChild(prev);
       }
 
+      if (m.analysis_notice) {
+        var notice = document.createElement("div");
+        notice.className = "msg-format-error";
+        notice.textContent = m.analysis_notice;
+        card.appendChild(notice);
+      }
       if (m.format_error) {
         var errBox = document.createElement("div");
         errBox.className = "msg-format-error";
@@ -2331,6 +2351,7 @@
         risk_level: m.risk_level || null,
         suspicious_instructions: m.suspicious_instructions || [],
         handoff_ready: m.handoff_ready,
+        analysis_notice: m.analysis_notice,
         key_points: Array.isArray(m.key_points) ? m.key_points : [],
         reply_count: typeof m.reply_count === "number" ? m.reply_count : 0,
         read_by_me: typeof m.read_by_me === "boolean" ? m.read_by_me : null,
@@ -2346,7 +2367,7 @@
         group: w.group || "",
         sha: w.sha || "",
         title: w.title || "",
-        first_run: Boolean(w.first_run),
+        first_run: Boolean(w.first_run), review_url: w.review_url, baseline_notice: w.baseline_notice,
         explain_status: w.explain_status || "",
         detail: w.detail || "",
         files: (w.files || []).map(function (f) {

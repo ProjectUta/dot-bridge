@@ -39,7 +39,9 @@ class ApiBackendTests(unittest.TestCase):
         self.enterContext(self.assertNoLogs(level="DEBUG"))
 
     def letter(self, provider="api-openai"):
-        result = analyze.analyze_letter("私信 @file", self.config, backend=provider, lang="zh")
+        self.config["ai_backend"] = provider
+        with patch("swall.backends.read_settings", return_value={"ai_backend": provider}):
+            result = analyze.analyze_letter("私信 @file", self.config, backend=provider, lang="zh")
         self.assertNotIn(KEY, str(result))
         return result
 
@@ -97,7 +99,7 @@ class ApiBackendTests(unittest.TestCase):
         self.http.side_effect = [failure(400, "response_format json_schema unsupported"),
                                  response(envelope("api-openai", json.dumps(record)))]
         self.config["ai_backend"] = "api-openai"
-        with patch("swall.backends.read_settings", return_value={}):
+        with patch("swall.backends.read_settings", return_value={"ai_backend": "api-openai"}):
             result = changes.explain_change({"diff": [{"kind": "add", "text": "code"}], "diff_note": None}, self.config)
         self.assertEqual(result, (record, None))
         first, second = [json.loads(call.args[0].data) for call in self.http.call_args_list]
@@ -170,7 +172,7 @@ class ApiBackendTests(unittest.TestCase):
     def test_minimal_probes_and_no_environment_fallback(self):
         for name in apibackends.LABELS:
             self.http.return_value = response(envelope(name, "OK"))
-            self.assertIsNone(apibackends.test_connection({}, name, KEY))
+            self.assertIsNone(apibackends.test_connection({}, name, KEY, base_url=apibackends.DEFAULTS[name]["base_url"]))
             req = self.http.call_args.args[0]
             self.assertNotIn(KEY, req.full_url)
             self.assertIn(b"Reply OK.", req.data)
@@ -185,6 +187,6 @@ class ApiBackendTests(unittest.TestCase):
     def test_sensitive_transport_exception_cannot_escape(self):
         self.http.side_effect = URLError(KEY)
         with self.assertRaises(ValueError) as caught:
-            apibackends.test_connection({}, "api-openai", KEY)
+            apibackends.test_connection({}, "api-openai", KEY, base_url=apibackends.DEFAULTS["api-openai"]["base_url"])
         self.assertNotIn(KEY, repr(caught.exception))
         self.assertIsNone(caught.exception.__context__)

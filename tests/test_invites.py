@@ -122,6 +122,8 @@ class FollowupTests(GroupAdminFixture):
 
     def test_announcement_filter_permissions_age_and_id(self):
         from datetime import datetime, timezone
+        from swall import backends
+        backends.update_settings(self.store.data, dict(ai_backend="claude", ai_config_backend=None))
         start = datetime(2026, 12, 10, tzinfo=timezone.utc).timestamp()
         header = f"sage-notice v1\n{KEY}\n\n"
         def comment(i, body, login="Skye", age=0):
@@ -238,11 +240,17 @@ class JoinRequestTests(GroupAdminFixture):
         self.push = False
         self.login = "Nova"
         self.assertFalse(self.add(me="Nova", dry_run=True)["awaiting_write"])
-        self.assertTrue(self.add(me="Nova")["awaiting_write"])
+        self.assertFalse(self.add(me="Nova")["awaiting_write"])
+        self.assertFalse(self.store.read().get("join_requests"))
+        self.assertFalse(any(c.args[0][-1].startswith("body=") for c in self.gh.call_args_list))
         self.add(me="Nova")
         cfg = read_json(self.config)
         repo, = cfg["repos"]
         api = Api(cfg, self.store, config_path=self.config)
+        preview = api.client_write_request(KEY)["preview"]
+        self.assertEqual(preview["login"], "Nova")
+        self.assertFalse(api.client_write_request(KEY, dict(preview, body="changed"), True)["ok"])
+        self.assertTrue(api.client_write_request(KEY, preview, True)["sent"])
         self.assertTrue(api.client_groups()[0]["awaiting_write"])
         with self.store.edit() as state:   # 首次加入的整份 .bridge 已由用户审过；未审时不自动登记
             state["repos"].setdefault(invites.group_key(repo), {}).update(approved_sha=self.tip, last_sha=self.tip, pending_warnings=[])
@@ -261,11 +269,26 @@ class JoinRequestTests(GroupAdminFixture):
         self.assertEqual(notices.pop_notice(self.store), "你已正式加入群 chat")
         self.assertIsNone(notices.pop_notice(self.store))
 
+    def test_failed_request_never_retries_in_background(self):
+        self.push = False
+        self.add()
+        cfg = read_json(self.config)
+        repo, = cfg["repos"]
+        api = Api(cfg, self.store, config_path=self.config)
+        preview = api.client_write_request(KEY)["preview"]
+        with patch.object(invites, "_comment", side_effect=RuntimeError("delivery failed")) as post:
+            self.assertFalse(api.client_write_request(KEY, preview, True)["ok"])
+            self.assertEqual(post.call_count, 1)
+            invites.follow_up(self.config, cfg, repo, self.store, None)
+            self.assertEqual(post.call_count, 1)
+
     def test_request_poll_stops_after_thirty_days(self):
         self.push = False
         self.add()
         cfg = read_json(self.config)
         repo, = cfg["repos"]
+        preview = invites.request_access(cfg, repo, self.store)["preview"]
+        invites.request_access(cfg, repo, self.store, preview, True)
         start = self.store.read()["join_requests"][KEY]["requested_at"]
         invites.follow_up(self.config, cfg, repo, self.store, None,
                           now=start + invites.LIFETIME)

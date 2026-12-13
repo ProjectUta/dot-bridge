@@ -45,7 +45,7 @@ class LoginTests(unittest.TestCase):
             self.assertFalse(ghauth.plaintext())
             hosts.write_bytes(b"github.com:\n    user: sample\n")
             self.assertFalse(ghauth.plaintext())
-            hosts.write_bytes(b"github.com:\n    users:\n        sample:\n            oauth_token: ghp_dummy\n")
+            hosts.write_bytes(b"github.com:\n    users:\n        sample-account:\n            oauth_token: ghp_dummy\n")
             self.assertTrue(ghauth.plaintext())
             tools = Mock()
             tools.run.return_value = subprocess.CompletedProcess([], 0, status(), b"")
@@ -55,9 +55,12 @@ class LoginTests(unittest.TestCase):
             tools.login.assert_not_called()
 
     def test_only_device_fields_surface_and_status_is_rechecked(self):
+        browser_patch = patch.object(ghauth.webbrowser, "open")
+        browser = browser_patch.start()
+        self.addCleanup(browser_patch.stop)
         with TemporaryDirectory() as tmp, patch.object(ghauth, "plaintext", return_value=False):
             tools = Mock(root=Path(tmp))
-            tools.run.side_effect = [subprocess.CompletedProcess([], 1, b"", b""),
+            tools.run.side_effect = [subprocess.CompletedProcess([], 1, b"", b"not logged in"),
                                      subprocess.CompletedProcess([], 0, status(), b"")]
             child = Mock(stdout=io.BytesIO(b"token: ghp_dummy\n! First copy your one-time code: ABCD-1234\n"
                                            b"Bearer github_pat_fake https://example.invalid/path\n"))
@@ -67,10 +70,32 @@ class LoginTests(unittest.TestCase):
             result = ghauth.login(tools, report)
             self.assertEqual(result["login"], "sample-account")
             self.assertEqual(tools.run.call_count, 2)
+            browser.assert_called_once_with("https://github.com/login/device")
             report.assert_any_call(phase="device", code="ABCD-1234", url="https://github.com/login/device")
             self.assertIsNone(report.call_args.kwargs["code"])
             self.assertNotRegex(str([report.call_args_list, result]), r"dummy|fake|example.invalid")
             self.assertIsNone(ghauth.device_code(b"one-time code: ghp_1234-ABCD"))
+
+    def test_offline_and_unrelated_credentials(self):
+        tools = Mock()
+        with TemporaryDirectory() as folder, patch.dict(os.environ, XDG_CONFIG_HOME=folder):
+            hosts = Path(folder) / "gh/hosts.yml"
+            hosts.parent.mkdir()
+            hosts.write_bytes(b"other.example:\n  oauth_token: dummy\ngithub.com:\n  users:\n    other:\n      oauth_token: dummy\n")
+            tools.run.return_value = subprocess.CompletedProcess([], 0, status(), b"")
+            self.assertFalse(ghauth.status(tools)["plaintext"])
+            tools.run.return_value = subprocess.CompletedProcess([], 0, status(tokenSource="unknown"), b"")
+            self.assertIsNone(ghauth.status(tools)["plaintext"])
+            hosts.unlink()
+            for code, raw, err, offline in [(1, b"", b"timeout", True),
+                                             (0, status(state="error", error="connection refused"), b"", True),
+                                             (0, b'{"hosts":{}}', b"", False),
+                                             (1, b"", b"You are not logged in", False)]:
+                tools.run.return_value = subprocess.CompletedProcess([], code, raw, err)
+                self.assertIs(ghauth.status(tools)["offline"], offline)
+                if offline:
+                    self.assertFalse(ghauth.login(tools, Mock())["logged_in"])
+                    tools.login.assert_not_called()
 
     def test_worker_does_not_leak_subprocess_errors(self):
         job = setupapi.Job("login")
@@ -145,7 +170,44 @@ class SetupTests(unittest.TestCase):
             with patch.object(runtime, "detect", return_value={"available": False}):
                 self.assertFalse(setupapi.summary(toolrun.ROOT, {})["ready"])
 
+    def test_missing_git_blocks_login(self):
+        api = setupapi.SetupApi()
+        api._config = {}
+        api._group_config_path = lambda: toolrun.ROOT / "config.json"
+        with patch.object(runtime, "detect", side_effect=lambda r, c, name: dict(available=name == "gh")), \
+                patch.object(ghauth, "login") as login:
+            job = api.client_setup_gh_login(True)["job"]
+            self.assertFalse(wait_for_job(lambda: api.client_setup_gh_poll(job))["ok"])
+            login.assert_not_called()
+
+    def test_cli_requires_verified_login_and_exact_preview(self):
+        api = setupapi.SetupApi()
+        prefix = ["/trusted tools/node", "/trusted tools/codex.js"]
+        with patch.object(setupapi.backends, "command_prefix", return_value=prefix), \
+                patch.object(setupapi.shutil, "which", return_value=None), \
+                patch.object(subprocess, "run") as run, patch.object(subprocess, "Popen") as launch:
+            run.return_value = subprocess.CompletedProcess([], 1, b"not logged in")
+            self.assertFalse(setupapi.backend_ready({}, "codex"))
+            run.return_value = subprocess.CompletedProcess([], 0, b"tool 2.0.0")
+            self.assertFalse(setupapi.backend_ready({}, "agy"))
+            row = setupapi.cli_status({}, "codex")
+            self.assertTrue(row["ready"])
+            self.assertIn("npm", row["missing"])
+            self.assertIn("/trusted tools/codex.js", row["login_command"])
+            self.assertTrue(row["guide"].startswith("https://"))
+            run.reset_mock()
+            self.assertFalse(api.client_setup_open_cli("codex", "install", True, row["install_command"])["ok"])
+            self.assertFalse(api.client_setup_open_cli("codex", "login", True, "codex")["ok"])
+            launch.assert_not_called()
+            run.assert_not_called()
+            if os.name == "nt" or setupapi.sys.platform == "darwin":
+                self.assertTrue(api.client_setup_open_cli("codex", "login", True, row["login_command"])["ok"])
+                self.assertEqual((launch if os.name == "nt" else run).call_args.args[0][-1], row["login_command"])
+
     def test_approved_commands_only(self):
+        dependencies = patch.object(setupapi, "prerequisites", return_value=[])
+        dependencies.start()
+        self.addCleanup(dependencies.stop)
         api = setupapi.SetupApi()
         with patch.object(subprocess, "Popen") as launch, patch.object(subprocess, "run") as run:
             for args in [("codex", "install", 1), ("claude", "login", False),
@@ -154,7 +216,7 @@ class SetupTests(unittest.TestCase):
             launch.assert_not_called()
             run.assert_not_called()
             if os.name == "nt" or setupapi.sys.platform == "darwin":
-                api.client_setup_open_cli("codex", "install", True)
+                api.client_setup_open_cli("codex", "install", True, setupapi.install_command("codex"))
                 call = (launch if os.name == "nt" else run).call_args
                 self.assertEqual(call.args[0][-1], "npm i -g @openai/codex")
                 if os.name == "nt":
@@ -168,6 +230,9 @@ class SetupTests(unittest.TestCase):
         api._config = {}
         api._group_config_path = lambda: toolrun.ROOT / "config.json"
         account = dict(logged_in=True, login="sample-account", plaintext=False)
+        detection = patch.object(runtime, "detect", return_value={"available": True})
+        detection.start()
+        self.addCleanup(detection.stop)
         with patch.object(ghauth, "login", return_value=account), \
                 patch.object(identity, "ensure", return_value=dict(source="github")) as ensure:
             job = api.client_setup_gh_login(True)["job"]

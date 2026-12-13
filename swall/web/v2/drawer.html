@@ -143,12 +143,16 @@
             <div class="sheet-hint">支持 HTTPS 链接、SSH 链接或 owner/name。</div>
           </div>
 
+          <div class="sheet-field">
+            <label class="setting-label" for="add-group-branch">分支（留空使用仓库默认分支）</label>
+            <input class="remark-input" id="add-group-branch" type="text" autocomplete="off">
+          </div>
           <div class="sheet-result is-hidden-el" id="add-group-check-result"></div>
 
           <div class="sheet-field is-hidden-el" id="add-join-workdir-wrap">
             <label class="setting-label" for="add-group-workdir">关联本机工作目录（可选）</label>
             <input class="remark-input" id="add-group-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径">
-            <div class="sheet-hint">关联后该目录里的 AI 会话也能看到群聊提示</div>
+            <div class="sheet-hint">请选择此仓库的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
           </div>
 
           <div class="sheet-error is-hidden-el" id="add-join-error"></div>
@@ -179,7 +183,7 @@
           <div class="sheet-field">
             <label class="setting-label" for="bridge-workdir">关联本机工作目录（可选）</label>
             <input class="remark-input" id="bridge-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径">
-            <div class="sheet-hint">关联后该目录里的 AI 会话也能看到群聊提示</div>
+            <div class="sheet-hint">请选择此仓库的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
           </div>
 
           <div class="sheet-error is-hidden-el" id="bridge-form-error"></div>
@@ -370,7 +374,7 @@
         <div class="setting-toggle-row">
           <div class="setting-toggle-copy">
             <span class="setting-label">开机常驻托盘</span>
-            <span class="setting-sub">登录系统后自动启动 Dot Bridge 托盘</span>
+            <span class="setting-sub">登录系统后自动启动 Dot Bridge 托盘。关闭托盘后扫描继续。</span>
           </div>
           <button class="switch-btn" id="setting-tray-btn" type="button" role="switch" aria-checked="true" aria-label="开机常驻托盘">
             <span class="switch-knob"></span>

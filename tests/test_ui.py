@@ -36,7 +36,14 @@ class ReviewTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.store = Store(Path(tmp.name))
         apps = patch("swall.handoff.app_installed", side_effect=lambda backend: backend in self.apps)
+        webui.backends.update_settings(self.store.data, {"ai_backend": "claude", "ai_config_backend": None})
         self.apps = {"claude", "codex", "agy"}
+        def fake_cli(config, name):
+            option = webui.backends.option(config, name)
+            return dict(id=name, label=option["label"], ready=option["available"], version="1.0.0")
+        cli = patch.object(webui.setupapi, "cli_status", side_effect=fake_cli)
+        cli.start()
+        self.addCleanup(cli.stop)
         apps.start()
         self.addCleanup(apps.stop)
         self.repo = dict(name="chat", me="Me", path=tmp.name, branch="main", github="org/chat")
@@ -409,10 +416,14 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(len(self.store.pending()), 1)
 
     def test_only_local_none_allows_handoff_without_analysis(self):
+        (self.store.data / "settings.json").unlink()
         item = dict(self.item, analysis=None, analysis_pending=True, analysis_backend="none", ai_backend="none")
         self.store.put(item)
         self.assertFalse(self.api.handoff(self.key)["ok"])
-        self.assertTrue(self.api.set_backend("none")["ok"])
+        webui.backends.update_settings(self.store.data, dict(ai_backend="none", ai_choice_pending=True))
+        self.assertFalse(self.api.get_state()["letter"]["handoff_ready"])
+        self.assertFalse(self.api.handoff(self.key)["ok"])
+        self.assertTrue(self.api.client_set_backend("none", True)["ok"])
         with patch.object(webui, "open_handoff", return_value=False) as opened:
             for lang in ("zh", "en", "ja"):
                 self.assertEqual(self.api.set_language(lang)["message"],
@@ -481,6 +492,7 @@ class ReviewTests(unittest.TestCase):
             mark.assert_not_called()
 
     def test_switch_backend_keeps_cached_analysis_and_handoff_source(self):
+        (self.store.data / "settings.json").unlink()
         self.config.update(codex_path=sys.executable, agy_path=str(self.store.data / "missing-agy"),
                            claude_path=str(self.store.data / "missing-claude"))
         self.assertFalse(self.api.set_backend([])["ok"])
@@ -491,7 +503,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(self.api.set_backend("codex"), {"ok": True, "message": "已切换到 Codex，之后的分析都用它"})
         with patch.object(webui.backends, "command_prefix", wraps=webui.backends.command_prefix) as resolve:
             settings = webui.Api(self.config, self.store).get_settings()
-            self.assertCountEqual([call.args[1] for call in resolve.call_args_list], webui.backends.LABELS)
+            self.assertEqual({call.args[1] for call in resolve.call_args_list}, set(webui.backends.LABELS))
         self.assertEqual(settings["backend"], "codex")
         # Backends that are not installed are not listed at all.
         self.assertEqual([o["id"] for o in settings["options"]], ["codex", "none"])
@@ -643,7 +655,7 @@ class ReviewTests(unittest.TestCase):
         platforms.winforms.renderer = "edgechromium"
         window = binding.create_window.return_value
         expected = {
-            "client_preferences", "client_set_preferences", "client_set_backend",
+            "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
             "client_setup_status", "client_setup_install", "client_setup_install_poll",
             "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
             "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
@@ -663,7 +675,15 @@ class ReviewTests(unittest.TestCase):
             self.assertFalse(methods["setup_finish"]()["ok"])
             self.assertFalse(marker.exists())
             window.destroy.assert_not_called()
-            self.assertTrue(methods["setup_finish"]()["ok"])
+            self.assertFalse(methods["setup_finish"]()["ok"])
+            self.assertFalse(marker.exists())
+            self.assertTrue(methods["client_handshake"]()["ok"])
+            self.assertIn("language", webui.backends.read_settings(store.data))
+            self.assertTrue(methods["client_set_backend"]("none", True)["ok"])
+            with patch.object(webui.desktop, "focus_review", return_value=False) as focus, patch.object(webui.desktop, "launch") as launch:
+                self.assertTrue(methods["setup_finish"]()["ok"])
+                focus.assert_called_once_with(store.data, action="show")
+                launch.assert_called_once_with("drawer")
             record = webui.read_json(marker)
             self.assertEqual(record["version"], "36fdf14")
             self.assertIsNotNone(datetime.fromisoformat(record["completed_at"]).tzinfo)
@@ -672,12 +692,12 @@ class ReviewTests(unittest.TestCase):
         binding.start.side_effect = start
         with patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}), \
                 patch.object(webui, "_work_area", return_value=(0, 0, 1280, 752)), \
-                patch.object(webui.setupapi, "required_ready", side_effect=[False, True]), \
+                patch.object(webui.setupapi, "required_ready", side_effect=[False, True, True]), \
                 FileLock(store.data / "ui.lock", None):
             self.assertEqual(main.main(["setup"], config=self.config, store=store), 0)
         binding.create_window.assert_called_once()
         args, kw = binding.create_window.call_args
-        self.assertTrue(args[1].startswith("file:") and args[1].endswith("/v2/setup.html"))
+        self.assertTrue(args[1].startswith("file:") and args[1].endswith("/v2/setup.html#setup-window"))
         self.assertEqual((kw["width"], kw["height"]), (880, 640))
         self.assertTrue(kw["resizable"] and kw["frameless"])
         self.assertFalse(kw["easy_drag"])
@@ -687,6 +707,7 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse((store.data / "setup.lock").exists())
 
     def test_setup_choose_folder(self):
+        (self.store.data / "settings.json").unlink()
         import stat
         from unittest.mock import MagicMock
         binding = MagicMock(screens=[])
@@ -811,8 +832,8 @@ class ReviewTests(unittest.TestCase):
         expected = {"select", "get_state", "send", "mark_read", "handoff", "ignore", "open_letter", "ack",
                     "mark_read_many", "handoff_many", "client_retry_outbox", "client_discard_outbox", "client_outbox_draft",
                     "close", "get_change", "get_settings", "set_backend", "set_handoff", "set_language",
-                    "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
-                    "client_add_group_check", "client_add_group", "client_leave_group_preview", "client_leave_group_confirm",
+                    "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
+                    "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                     "client_setup_status", "client_setup_install", "client_setup_install_poll",
                     "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
                     "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
@@ -992,7 +1013,7 @@ class ReviewTests(unittest.TestCase):
 const assert = require("node:assert/strict");
 const storage = new Map([["sage_v2_theme", '"dark"']]);
 global.window = {
-  location: {search: "?preview=1", hash: ""},
+  location: {protocol: "file:", search: "?preview=1", hash: ""},
   addEventListener() {},
   localStorage: {
     getItem: key => storage.get(key) ?? null,
@@ -1011,6 +1032,26 @@ global.window = {
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_setup_preview_and_native_handshake(self):
+        subprocess.run(["node", "tests/setup_preview.js"], cwd=WEB.parents[1], check=True, timeout=10)
+
+    def test_client_setup_and_review_controls(self):
+        drawer = (WEB / "v2/drawer.js").read_text("utf-8")
+        self.assertIn("!groups.length && window.DotBridgeData.hasBackend()", drawer)
+        self.assertIn('event.kinds.includes("setup") && !data.groups.length', drawer)
+        self.assertIn("writeRequest(res.key, preview, posting)", drawer)
+        self.assertIn(".claude/settings.local.json", drawer)
+        chat = (WEB / "v2/chat.js").read_text("utf-8")
+        self.assertIn("notice.textContent = m.analysis_notice", chat)
+        self.assertIn("msg.handoff_ready !== true", chat)
+        self.assertIn("link.value = warning.review_url", chat)
+        setup = (WEB / "v2/setup.js").read_text("utf-8")
+        self.assertIn("System PATH stays unchanged", setup)
+        self.assertIn("Git コミット作成者", setup)
+        self.assertEqual(sum("config.json" in line and "ai_api_save_ok:" in line
+                             for line in setup.splitlines()), 3)
 
     def test_native_card_uses_the_page_solid_colors_even_without_dwm(self):
         colors = Mock()
@@ -1426,7 +1467,8 @@ class StaticPageTests(unittest.TestCase):
 
     def test_v2_handoff_button_requires_successful_analysis(self):
         script = (WEB / "v2/chat.js").read_text("utf-8")
-        self.assertIn("aiBtn.disabled = !msg.risk_level", script)
+        self.assertIn("msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true", script)
+        self.assertIn("notice.textContent = m.analysis_notice", script)
         self.assertIn('aiBtn.disabled ? "分析完成后才能转给 AI"', script)
 
     def test_v2_records_a_pending_letter_as_shown_only_after_drawing_its_full_text(self):

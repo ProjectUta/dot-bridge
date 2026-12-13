@@ -708,6 +708,9 @@ class ProcessTests(RunCase):
         marker.write_bytes(b"\xff\xfe\x00")
         self.assertIsNone(health.install_code(self.root))
         self.data.mkdir()
+        (self.root / "swall").mkdir(exist_ok=True)
+        (self.root / "swall/VERSION").write_text("0.9.1")
+        self.assertEqual(health.install_code(self.root), "0.9.1")
         value = health.install_hash(self.data)
         self.assertRegex(value, r"^[0-9a-f]{8}$")
         self.assertEqual(health.install_hash(str(self.data)), value)
@@ -767,7 +770,10 @@ class ProcessTests(RunCase):
         self.wait_for(ready, child)
         self.assertIs(health.lock_held(lock), True)
         self.assertIsNone(health.hold(lock))
-        proc.kill_tree(child)   # 像任务管理器的“结束任务”：进程不经过 finally，锁由内核放开
+        # This lock holder has no descendants. Terminate it directly so the test
+        # also exercises abrupt kernel cleanup when taskkill /T is unavailable.
+        child.kill()
+        child.wait(timeout=10)
         self.assertIsNotNone(child.poll())
         deadline = time.monotonic() + 5
         while health.lock_held(lock) is not False and time.monotonic() < deadline:

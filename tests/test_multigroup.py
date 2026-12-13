@@ -18,6 +18,7 @@ from swall.scan import ack, scan
 from swall.state import Store, read_json, write_json
 from swall.webui import Api
 from tests.git_fixture import RepositoryFixture
+from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 
 
@@ -146,6 +147,7 @@ class GroupScanTests(RepositoryFixture):
             repos.append(dict(name="chat", github=key, label="讨论", me="bob", branch="main", path=str(reader.repo)))
         self.config = dict(repos=repos, max_letter_bytes=65536, max_analyses_per_scan=8, analysis_timeout_sec=5,
                            claude_path=sys.executable, gh_path="unused")
+        confirm_backend(self.config, self.store.data)
         validate_config(self.config)
         self.api = Api(self.config, self.store)
 

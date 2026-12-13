@@ -8,6 +8,7 @@ from swall import changes, scan as scan_mod, statuscheck
 from swall.handoff import write_handoff
 from swall.state import FileLock, Store
 from tests.git_fixture import RepositoryFixture
+from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 from tests.test_scan import LETTER, ONE, ROSTER
 
@@ -31,6 +32,7 @@ class P2PrereqTests(RepositoryFixture):
                          me="Me", path=str(self.reader.repo))
         self.config = dict(repos=[self.repo], max_letter_bytes=4096, max_analyses_per_scan=5,
                            claude_path=sys.executable, gh_path="unused")
+        confirm_backend(self.config, self.store.data)
         self.analyzer = Mock(return_value=(VALID, None))
         self.change_analyzer = Mock(return_value=({"summary": "改动", "detail": "解读"}, None))
         self.status_analyzer = Mock(return_value=(

@@ -32,9 +32,11 @@ class LanguageTests(unittest.TestCase):
                 self.assertEqual(i18n.current(data), "zh")
             settings.write_text('{"extra":42}', encoding="utf-8")
             i18n.save(data, "en")
-            self.assertEqual(backends.selection({"ai_backend": "agy"}, data), ("agy", ""))
+            # Without a local, confirmed choice, a config default never enables analysis.
+            self.assertEqual(backends.selection({"ai_backend": "agy"}, data)[0], "none")
             backends.save_selection({"codex_path": sys.executable}, data, "codex")
             self.assertEqual(i18n.current(data), "en")
             i18n.save(data, "ja")
             self.assertEqual(json.loads(settings.read_text("utf-8")),
-                             {"language": "ja", "ai_backend": "codex", "ai_choice_pending": False, "extra": 42})
+                             {"language": "ja", "ai_backend": "codex", "ai_choice_pending": False,
+                              "ai_config_backend": None, "extra": 42})

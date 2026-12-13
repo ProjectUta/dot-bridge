@@ -38,6 +38,7 @@ class TrayTests(unittest.TestCase):
         self.addCleanup(clock.stop)
         self.body = healthy(self.clock())
         self.put("health", self.body)
+        self.put("setup", {"completed_at": "2026-12-01T01:00:00+00:00"})
         self.key = Store.key("chat", "one.md", "original")
 
     def put(self, name, value):
@@ -49,11 +50,25 @@ class TrayTests(unittest.TestCase):
     def tray(self):
         return core.Tray(self.data, 12345)
 
+    def test_open_resumes_setup_and_checks_window(self):
+        for receipt in ({}, {"completed_at": "invalid"}, {"completed_at": None}):
+            self.put("setup", receipt)
+            self.assertFalse(desktop.setup_complete(self.data))
+        with patch.object(desktop, "launch") as launch:
+            launch.return_value.poll.return_value = 1
+            self.assertNotEqual(main.entry(["open"], data=self.data), 0)
+            launch.assert_called_once_with("setup", ready=ANY)
+            def loaded(command, ready):
+                (self.data / ("setup-ready-" + ready)).touch()
+            launch.side_effect = loaded
+            self.assertEqual(main.entry(["open"], data=self.data), 0)
+            self.assertFalse(list(self.data.glob("setup-ready-*")))
+
     def test_open_only_starts_missing_tray_and_opens_client(self):
         self.put("settings", {"tray_enabled": False})
         with patch.object(desktop, "launch") as launch, patch.object(main, "load_config", side_effect=AssertionError):
             self.assertEqual(main.entry(["open"], data=self.data), 0)
-            expected = [call("tray-open")] if sys.platform == "win32" else [call("tray"), call("drawer")]
+            expected = [call("drawer")]
             self.assertEqual(launch.call_args_list, expected)
             launch.reset_mock()
             hold = health.hold(self.data / health.TRAY_LOCK)
@@ -153,7 +168,8 @@ class TrayTests(unittest.TestCase):
                   for line in p.read_text("utf-8").splitlines() if json.loads(line).get("event") == "托盘打开"]
         self.assertEqual(events[-1]["result"], "queued")
 
-    def test_dotbridge_entry_starts_missing_tray_even_when_drawer_already_exists(self):
+    def test_dotbridge_entry_starts_enabled_tray_even_when_drawer_already_exists(self):
+        self.put("settings", {"tray_enabled": True})
         with FileLock(self.data / "ui.lock", None), patch.object(desktop, "launch") as launch, \
                 patch.object(desktop, "focus_review", return_value=True) as focus:
             core.open_dotbridge(self.data)
@@ -276,7 +292,7 @@ class TrayTests(unittest.TestCase):
             app.return_value = None
             self.assertIs(desktop._focus_mac(1234), False)
 
-    def test_cli_uses_installed_control_script_and_only_menu_quit_disables(self):
+    def test_cli_uses_installed_control_script_and_menu_quit_keeps_startup(self):
         root = self.data.parent
         for system in ("darwin", "win32"):
             with self.subTest(system=system), patch.object(core.sys, "platform", system), \
@@ -298,7 +314,7 @@ class TrayTests(unittest.TestCase):
                 native.return_value.run.assert_called_once()
             configure.assert_not_called()
             self.tray().act("quit")
-            configure.assert_called_once_with(self.data, "disable", leaving=True)
+            configure.assert_not_called()
 
     @unittest.skipUnless(sys.platform == "win32", "Win32 event")
     def test_wake_previous_review_window_during_upgrade(self):
@@ -324,7 +340,7 @@ class TrayTests(unittest.TestCase):
         with patch.object(subprocess, "run", side_effect=AssertionError), \
                 patch.object(subprocess, "Popen", side_effect=AssertionError):
             self.tray().act("quit")
-        self.assertEqual(health.read(self.data / "settings.json"), {"language": "ja", "tray_enabled": False})
+        self.assertEqual(health.read(self.data / "settings.json"), {"language": "ja", "tray_enabled": True})
 
     def test_native_startup_error_reaches_caller(self):
         problem = subprocess.CalledProcessError(1, ["helper"], stderr="登录任务已被占用".encode())
@@ -454,6 +470,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertTrue(tray.blinking)
 
     def test_entry_without_config_writes_healthy_compatible_record_under_one_lock(self):
+        (self.data / "setup.json").unlink()
         wall = self.clock.wall
         self.put("tray", {"starts": [wall - health.STARTS_WINDOW, wall - 3, wall + 1],
                           "future_schema_field": 42})
@@ -578,9 +595,9 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
                 self.assertEqual(launch.call_args_list, [call("drawer")] * 4)
             with patch.object(core, "configure_startup") as configure, patch.object(win, "popup", return_value="quit"):
                 proc(hwnd, win.WM_TRAY, 0, win.WM_RBUTTONUP)
-                configure.assert_called_once_with(self.data, "disable", leaving=True)
+                configure.assert_not_called()
                 proc(hwnd, win.WM_DESTROY, 0, 0)
-                self.assertEqual(configure.call_count, 1)
+                configure.assert_not_called()
             return 0
 
         user.GetMessageW.side_effect = messages

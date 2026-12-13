@@ -1,6 +1,7 @@
 """配置 Dot Bridge，在 Windows 上从已审阅的 Git 提交或解压目录安装。"""
 
 import argparse
+from contextlib import nullcontext
 import errno
 import io
 import json
@@ -176,13 +177,11 @@ def warn_if_missing(config, backend, root, search_path, *, resolve_default=False
             fallbacks = (Path.home() / ".local/bin/agy", MAC_AGY_FALLBACK)
         else:
             fallbacks = (Path.home() / ".local/bin/agy",)
-    install = install_command(backend)
     for path in fallbacks:
         if path.is_file() and os.access(path, os.X_OK):
             config[backend + "_path"] = str(path)
             return
-    print(f"警告：找不到 {backend}，安全墙将继续安装。请运行 {install}，"
-          f"然后在终端运行 {backend} 并按提示登录。", file=sys.stderr)
+    print(f"尚未安装 {backend}，请在安装引导中设置。", file=sys.stderr)
 
 
 def prepare_config(root, template, backend, output, search_path=None):
@@ -206,19 +205,20 @@ def prepare_config(root, template, backend, output, search_path=None):
         raise ValueError("repos 必须是仓库配置对象的数组")
     key = backend + "_path"
     old_cli = data.get(key)
-    if (sys.platform == "darwin" and backend == "claude" and
-            (not old_cli or old_cli == example.get(key))):
+    discover_cli = key not in data or old_cli == example.get(key)
+    if sys.platform == "darwin" and backend == "claude" and discover_cli:
         data[key] = "~/.local/bin/claude"
-    if backend in CLI_BACKENDS:
+    if backend in CLI_BACKENDS and discover_cli:
         warn_if_missing(data, backend, root, search_path, resolve_default=old_cli == example.get(key))
+        if not config.exists() and data.get(key) in (example.get(key), "~/.local/bin/claude"):
+            data.pop(key, None)
     folders = [configured_path(root, entry[field]) for entry in repos for field in ("path", "workdir")
                if isinstance(entry.get(field), str) and entry[field]]
     old_tools = {name + "_path": data.get(name + "_path") for name in ("git", "gh")}
     for field, previous in old_tools.items():
         name = field.removesuffix("_path")
-        if not previous or previous == name:
+        if field not in data or previous == name:
             # Pin PATH discoveries for scheduled tasks, LaunchAgent and uninstall.
-            data.pop(field, None)
             path = find_program(name, root, search_path, folders, keep_link=True)
             if path and not (sys.platform == "darwin" and Path(path).resolve() == Path("/usr/bin/git")):
                 data[field] = path
@@ -541,9 +541,9 @@ def unmerge_all(root, drop_identity, preview, aliases=()):
                 folders.add(folder)
 
 
-def report_setup(root, config, *, preview):
+def report_setup(root, config, *, preview, hooks=True, check=True):
     backend = config["ai_backend"]
-    if backend == "claude":
+    if hooks and backend == "claude":
         for entry in config["repos"]:
             folder = hook_folder(root, entry)
             me = entry.get("me")
@@ -553,6 +553,8 @@ def report_setup(root, config, *, preview):
                 print(merge_settings(root, folder, me, preview))
             else:
                 print(f"工作目录不存在，跳过 Claude 设置：{folder}")
+    if not check:
+        return
     ok = True
     if not preview:
         try:
@@ -573,7 +575,7 @@ def report_setup(root, config, *, preview):
     elif backend not in ("none", "claude"):
         print("每次开始新会话时，请对助手说“看看群聊”。")
     if not ok:
-        raise ValueError("安装已完成，但自检未通过，请按上面的提示修正后重跑安装")
+        raise ValueError("自检未通过，请按上面的提示修正后重跑安装")
 
 
 def snapshot_archive(git, sha, *paths):
@@ -735,7 +737,7 @@ def stage_mac_release(repo, sha, source, stage, include, root=None):
         extract_release(archive, files, dirs, stage)
 
 
-def install(source, destination, revision, dry_run, backend="claude", *, desktop=False):
+def install(source, destination, revision, dry_run, backend="none", *, desktop=False, transaction=None):
     source = source.resolve()
     repo = next((p for p in (source, *source.parents) if (p / ".git").exists()), None)
     # Match the path spelling passed by PowerShell to --finish, including junctions.
@@ -807,7 +809,8 @@ def install(source, destination, revision, dry_run, backend="claude", *, desktop
 
         with (
             open(destination / ".install.lock", "xb", opener=open_lock),
-            tempfile.TemporaryDirectory(dir=destination, prefix=STAGING_PREFIX) as temp,
+            (nullcontext(transaction) if transaction else
+             tempfile.TemporaryDirectory(dir=destination, prefix=STAGING_PREFIX)) as temp,
         ):
             stage = Path(temp) / "new"
             backup = Path(temp) / "old"
@@ -839,6 +842,8 @@ def install(source, destination, revision, dry_run, backend="claude", *, desktop
                     # running installer's ownership matcher before publishing any new code.
                     subprocess.run([*powershell, str(Path(__file__).resolve().parent / tray_script),
                                     "-Operation", "close-review", "-Root", str(destination)], check=True)
+                if transaction:
+                    (transaction / "files.json").write_text(json.dumps([p.name for p in stage.iterdir()]))
                 publish(stage, destination, backup, repo, prefix)
             except BaseException:
                 subprocess.run([*provision, "--restore"], check=True)
@@ -846,15 +851,13 @@ def install(source, destination, revision, dry_run, backend="claude", *, desktop
 
 
 def configured_backend(root):
-    # The wizard's local selection takes precedence over the install-time default.
-    try:
-        if _plain_entry(root / "data", stat.S_ISDIR):
-            selected = _backend_from(root / "data/settings.json")
-            if selected:
-                return selected
-    except FileNotFoundError:
-        pass
-    return _backend_from(root / "config.json")
+    if not (root / "data/settings.json").is_file():
+        return None
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from swall import backends
+    config = {"ai_backend": _backend_from(root / "config.json")}
+    value, warning = backends.selection(config, root / "data")
+    return None if warning else value
 
 
 def _backend_from(config):
@@ -868,21 +871,31 @@ def _backend_from(config):
     return backend if backend in BACKENDS else None
 
 
-def apply_install_backend(root, backend):
-    # The runtime intentionally ignores config-only opt-outs. Store "none"
-    # locally, without treating a bootstrap default as wizard confirmation.
+def apply_install_backend(root, backend, pending=None):
     settings = root / "data/settings.json"
     if os.path.lexists(settings.parent) and not _plain_entry(settings.parent, stat.S_ISDIR):
         raise ValueError("本机设置目录不能是链接")
     if os.path.lexists(settings) and not _plain_entry(settings, stat.S_ISREG):
         raise ValueError("本机设置文件不能是链接")
-    previous = _backend_from(settings)
-    if previous == backend or (not previous and backend != "none"):
-        return
     settings.parent.mkdir(exist_ok=True)
-    sys.path.insert(0, str(root.resolve()))
-    from swall.backends import update_settings
-    update_settings(settings.parent, {"ai_backend": backend, "ai_choice_pending": backend == "none" and not previous})
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from swall.backends import read_settings, update_settings
+    previous = read_settings(settings.parent) if settings.exists() else {}
+    if "tray_enabled" in previous and type(previous["tray_enabled"]) is not bool:
+        raise ValueError("settings.json tray_enabled 无效，请备份后修复设置")
+    if pending is None:
+        pending = backend == "none" and (previous.get("ai_backend") != "none"
+                                         or previous.get("ai_choice_pending", False))
+    update_settings(settings.parent, {"ai_backend": backend, "ai_config_backend": backend,
+                                      "ai_choice_pending": pending})
+
+
+def _installer_text(zh, en, ja):
+    import locale
+    lang = (os.environ.get("DOTBRIDGE_LANG") or locale.getlocale()[0] or "en").lower()
+    if lang.startswith(("ja", "japanese")):
+        return ja
+    return zh if lang.startswith(("zh", "chinese")) else en
 
 
 def tray_choice(root, explicit, interactive):
@@ -899,14 +912,18 @@ def tray_choice(root, explicit, interactive):
             raise ValueError("settings.json 的 tray_enabled 必须为布尔值")
         return "on" if settings["tray_enabled"] else "off"
     if not interactive:
-        raise ValueError("非交互安装请让使用者选择是否常驻托盘，再指定 -Tray / -NoTray（macOS：--tray / --no-tray）")
-    print("要常驻托盘并开机自启动吗？[Y/n] ", end="", file=sys.stderr, flush=True)
-    value = input().strip().lower()
-    if value in ("", "y", "yes"):
-        return "on"
-    if value in ("n", "no"):
-        return "off"
-    raise ValueError("请输入 Y 或 n")
+        raise ValueError(_installer_text("非交互安装请让使用者选择是否常驻托盘，再指定 -Tray / -NoTray（macOS：--tray / --no-tray）",
+                                         "Choose -Tray or -NoTray (macOS --tray or --no-tray)",
+                                         "-Tray か -NoTray を指定してください（macOS は --tray か --no-tray）"))
+    while True:
+        print(_installer_text("登录系统时自动启动托盘吗？[Y/n] ", "Start the tray at sign-in? [Y/n] ",
+                              "ログイン時にトレイを起動しますか？ [Y/n] "), end="", file=sys.stderr, flush=True)
+        value = input().strip().lower()
+        if value in ("", "y", "yes"):
+            return "on"
+        if value in ("n", "no"):
+            return "off"
+        print(_installer_text("请输入 Y 或 n", "Enter Y or n", "Y または n を入力してください"), file=sys.stderr)
 
 
 def build_dotbridge_app(root, output):
@@ -945,7 +962,28 @@ def build_dotbridge_app(root, output):
     raise ValueError("app.ico 缺少 256 像素的 PNG")
 
 
+def rollback(root, transaction):
+    if (transaction.parent.resolve() != root.resolve() or not transaction.name.startswith(STAGING_PREFIX)
+            or not _plain_entry(transaction, stat.S_ISDIR)):
+        raise ValueError("Invalid update directory")
+    backup = transaction / "old"
+    for name in json.loads((transaction / "files.json").read_text()):
+        if name not in (*WINDOWS_FILES, "installed_commit.txt", MARKER, "config.json"):
+            raise ValueError("Unexpected release file")
+        (root / name).rename(transaction / "new" / name)
+        if (backup / name).exists():
+            (backup / name).rename(root / name)
+    for item in backup.rglob("*"):
+        if item.is_file():
+            target = root / item.relative_to(backup)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            item.rename(target)
+
+
 def main():
+    if sys.argv[1:2] == ["--rollback"]:
+        rollback(Path(sys.argv[2]), Path(sys.argv[3]))
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     if sys.argv[1:2] == ["--snapshot-head"]:
         parser.add_argument("repo", type=Path)
@@ -998,25 +1036,42 @@ def main():
         args = parser.parse_args(sys.argv[2:])
         build_dotbridge_app(args.root, args.output)
         return
-    if sys.argv[1:2] == ["--finish"]:
+    if sys.argv[1:2] in (["--finish"], ["--activate"], ["--launch"]):
         parser.add_argument("root", type=Path)
         parser.add_argument("--wizard", choices=("fresh", "upgrade"))
+        parser.add_argument("--pending", action="store_true")
+        parser.add_argument("--confirmed", action="store_true")
+        parser.add_argument("--check-only", action="store_true")
         args = parser.parse_args(sys.argv[2:])
-        data = json.loads((args.root / "config.json").read_text("utf-8-sig"))
-        apply_install_backend(args.root, data["ai_backend"])
-        report_setup(args.root, data, preview=False)
+        root = args.root
+        sys.path.insert(0, str(root.resolve()))
+        data = json.loads((root / "config.json").read_text("utf-8-sig"))
+        if sys.argv[1] == "--finish":
+            pending = True if args.pending else False if args.confirmed else None
+            apply_install_backend(root, data["ai_backend"], pending)
+            report_setup(root, data, preview=False, hooks=not args.check_only)
+            if args.check_only:
+                return
+        if sys.argv[1] == "--activate":
+            report_setup(root, data, preview=False, check=False)
         print("可随时从 Dot Bridge 设置重新打开安装引导。")
-        if args.wizard:
-            # Use the published installation, even when invoked from a separate source tree.
-            root = args.root.resolve()
-            sys.path.insert(0, str(root))
-            from swall import desktop, setupapi
+        if args.wizard or sys.argv[1] == "--launch":
+            from swall import desktop
             try:
-                if args.wizard == "fresh" or (not (root / "data/setup.json").exists()
-                                              and not setupapi.required_ready(root, data)):
-                    desktop.launch("setup")
-            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-                print("无法自动打开安装引导，请运行 main.py setup。", file=sys.stderr)
+                if not desktop.setup_complete(root / "data"):
+                    desktop.launch_setup(root / "data")
+                elif sys.argv[1] == "--launch":
+                    subprocess.Popen([str(venv_python(root).with_name("pythonw.exe")), "-I",
+                                      str(root / "main.py"), "open"], cwd=root)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+                message = (f'Dot Bridge installed. {error}\n'
+                           f'"{venv_python(root)}" -I "{root / "main.py"}" setup')
+                if sys.stderr is None and os.name == "nt":
+                    import ctypes
+                    ctypes.windll.user32.MessageBoxW(None, message, "Dot Bridge", 48)
+                else:
+                    print(message, file=sys.stderr)
+                raise SystemExit(2)
         return
     if sys.argv[1:2] == ["--unmerge-settings"]:
         parser.add_argument("root", type=Path)
@@ -1038,11 +1093,12 @@ def main():
     parser.add_argument("destination", type=Path)
     parser.add_argument("revision")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--backend", choices=BACKENDS, default="claude")
+    parser.add_argument("--backend", choices=BACKENDS, default="none")
     parser.add_argument("--desktop", action="store_true")
+    parser.add_argument("--transaction", type=Path)
     args = parser.parse_args()
     install(Path(__file__).resolve().parent, args.destination, args.revision, args.dry_run, args.backend,
-            desktop=args.desktop)
+            desktop=args.desktop, transaction=args.transaction)
 
 
 def utf8_stdio():

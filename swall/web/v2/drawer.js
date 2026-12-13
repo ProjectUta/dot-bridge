@@ -67,6 +67,7 @@
   var addStepCheckEl = document.getElementById("add-step-check");
   var addStepBridgeFormEl = document.getElementById("add-step-bridge-form");
   var addStepBridgePreviewEl = document.getElementById("add-step-bridge-preview");
+  var branchEl = document.getElementById("add-group-branch");
   var addGroupLinkEl = document.getElementById("add-group-link");
   var addGroupCheckBtnEl = document.getElementById("add-group-check-btn");
   var addGroupCheckResultEl = document.getElementById("add-group-check-result");
@@ -2255,7 +2256,7 @@
       var optionEl = document.createElement("option");
       optionEl.value = opt.id;
       optionEl.textContent = opt.available === false ? opt.label + "（不可用）" : opt.label;
-      if (opt.available === false && opt.id !== currentVal) {
+      if (opt.available === false) {
         optionEl.disabled = true;
       }
       selectEl.appendChild(optionEl);
@@ -2280,10 +2281,11 @@
     }
     populateSelect(settingLangEl, settings.languages || [], settings.language);
     populateSelect(settingBackendEl, settings.options || [], settings.backend);
+    if (!settings.backend) settingBackendEl.selectedIndex = -1;
     var handoffOpts = Array.isArray(settings.handoff_options) ? settings.handoff_options : [];
     if (handoffOpts.length) {
       settingHandoffEl.disabled = false;
-      populateSelect(settingHandoffEl, handoffOpts, settings.handoff);
+      populateSelect(settingHandoffEl, handoffOpts.concat([{id: "file", label: J("未设置")}]), settings.handoff);
     } else {
       clearChildren(settingHandoffEl);
       var emptyOpt = document.createElement("option");
@@ -2355,6 +2357,123 @@
     });
   }
 
+  var joinStrings = {
+    "空文件": ["Empty file", "空ファイル"],
+    "（空占位文件）": ["Empty placeholder", "空のプレースホルダー"],
+    "还没有桥": ["No bridge", "ブリッジなし"],
+    "已添加群组，但打开群聊失败": ["Group added, but chat could not open", "追加しましたがチャットを開けません"],
+    "已切换到新群组：": ["Switched to ", "切り替えました · "],
+    "添加群组": ["Add Group", "グループを追加"],
+    "将加入": ["Ready to join", "参加可能"],
+    "只读加入": ["Join read-only", "読み取り専用で参加"],
+    "加入中…": ["Joining…", "参加中…"],
+    "加入": ["Join", "参加"],
+    "在这个仓库建桥": ["Create a bridge here", "ここにブリッジを作成"],
+    "返回": ["Back", "戻る"],
+    "生成预览中…": ["Preparing preview…", "プレビューを作成中…"],
+    "预览": ["Preview", "プレビュー"],
+    "建桥预览": ["Bridge preview", "ブリッジのプレビュー"],
+    "返回修改": ["Edit", "修正"],
+    "推送中…": ["Pushing…", "プッシュ中…"],
+    "确认推送": ["Confirm push", "確認してプッシュ"],
+    "可在此仓库建桥": ["You can create a bridge here", "ここにブリッジを作成できます"],
+    "建桥需要推送权限": ["Creating a bridge requires push permission", "作成にはプッシュ権限が必要です"],
+    "检查失败": ["Check failed", "確認失敗"],
+    "无法读取该仓库，请检查链接或权限。": ["Check the repository URL and permissions.", "URL と権限を確認してください。"],
+    "已添加": ["Already added", "追加済み"],
+    "该仓库已在你的群组列表中，无需重复添加。": ["This repository is in your group list.", "すでに追加されています。"],
+    "打开该群": ["Open group", "グループを開く"],
+    "只读加入不会发布评论。加入后可以查看信件，无法发信、邀请成员或编辑状态。": ["You can read letters. Sending, inviting and editing status are disabled. Joining posts no comment.", "閲覧のみ可能です。送信、招待、状態変更はできません。参加時にコメントは投稿されません。"],
+    "已检测到群聊桥": ["Bridge found", "ブリッジを検出"],
+    "分支 ": ["Branch ", "ブランチ "],
+    "身份 ": ["Account ", "アカウント "],
+    "，确认后即可加入。": [". Confirm to join.", "。確認すると参加します。"],
+    "预览写权限申请": ["Preview write request", "書き込み権限の申請を確認"],
+    "正在发送…": ["Sending…", "送信中…"],
+    "检查中…": ["Checking…", "確認中…"],
+    "申请已送达": ["Request delivered", "申請を送信しました"],
+    "无法确认送达，请检查仓库。不会自动重试。": ["Delivery unconfirmed. Check the repository. No automatic retries.", "配信未確認。リポジトリを確認してください。自動再送しません。"],
+    "以下提交评论对仓库读者可见": ["This commit comment will be visible to repository readers", "次のコミットコメントはリポジトリの閲覧者に公開されます"],
+    "确认发布评论": ["Post comment", "コメントを投稿"],
+    "检查": ["Check", "確認"],
+    "请输入 GitHub HTTPS 链接、SSH 链接或 owner/name": ["Enter a GitHub URL or owner/name", "GitHub URL または owner/name を入力してください"],
+    "无法读取 GitHub 仓库，请检查仓库是否存在及读取权限": ["Check the repository address and read access.", "リポジトリの場所と閲覧権限を確認してください。"],
+    "请群里现有成员把你加进成员名单": ["Ask a member to add you to the roster.", "メンバーに登録を依頼してください。"],
+    "工作目录的 origin 与群组不符": ["The folder’s origin does not match this group.", "フォルダの origin がグループと一致しません。"],
+    "请输入 GitHub 链接或 owner/name": ["Enter a GitHub URL or owner/name", "GitHub URL または owner/name を入力してください"],
+    "检查失败，未收到后端响应": ["No response from the client", "応答がありません"],
+    "正在克隆并登记群组，请稍候…": ["Cloning and registering the group…", "クローンして登録中…"],
+    "加入群组失败": ["Could not join group", "参加できません"],
+    "已只读加入，未发送申请": ["Joined read-only. No request sent.", "読み取り専用で参加しました。申請は未送信です。"],
+    "已加入": ["Joined", "参加しました"],
+    "目标仓库：": ["Repository · ", "リポジトリ · "],
+    "目标仓库": ["Repository", "リポジトリ"],
+    "目标分支": ["Branch", "ブランチ"],
+    "本机平台": ["Platform", "プラットフォーム"],
+    "关联工作目录": ["Linked folder", "関連フォルダー"],
+    "预览哈希": ["Preview hash", "プレビューのハッシュ"],
+    "根目录改动": ["Root file change", "ルートの変更"],
+    "AGENTS.md 将被修改": ["AGENTS.md will change", "AGENTS.md を変更します"],
+    "你勾选了指向桥提示，以下为将写入仓库根目录 AGENTS.md 的完整内容：": ["Review the full contents to be written to AGENTS.md.", "AGENTS.md に書き込む全文を確認してください。"],
+    "将向 ": ["Push to ", "送信先 "],
+    " 推送一个只含以上文件的提交": [" in a commit containing only the files above", " に上のファイルだけを含むコミットをプッシュします"],
+    "生成建桥预览失败": ["Could not prepare the bridge preview", "プレビューを作成できません"],
+    "正在推送建桥提交并登记群组，请稍候…": ["Pushing the bridge and registering the group…", "プッシュして登録中…"],
+    "推送建桥失败，请返回修改或重试": ["Push failed. Review the changes and try again.", "プッシュに失敗しました。修正して再試行してください。"],
+    "已建桥": ["Bridge created", "作成しました"],
+    "GitHub 链接或 owner/name": ["GitHub URL or owner/name", "GitHub URL または owner/name"],
+    "github.com/owner/repo 或 owner/repo": ["github.com/owner/repo", "github.com/owner/repo"],
+    "支持 HTTPS 链接、SSH 链接或 owner/name。": ["HTTPS, SSH or owner/name", "HTTPS、SSH または owner/name"],
+    "分支（留空使用仓库默认分支）": ["Branch (blank for repository default)", "ブランチ（空欄で既定値）"],
+    "关联本机工作目录（可选）": ["Link a local clone (optional)", "ローカルクローンを関連付ける（任意）"],
+    "留空或填写本地仓库路径": ["Local clone root", "クローンのルート"],
+    "请选择此仓库的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。": ["Use the root of a clone of this repository. With Claude, linking writes your identity and a SessionStart hook to .claude/settings.local.json and backs up the existing file.", "このリポジトリのクローンのルートを指定してください。Claude 利用時は既存ファイルをバックアップして .claude/settings.local.json にユーザー情報と SessionStart フックを書き込みます。"],
+    "在 AGENTS.md 加一行指向桥": ["Add a bridge reference to AGENTS.md", "AGENTS.md にブリッジへの参照を追加"],
+    "会改动仓库根目录的 AGENTS.md": ["Changes AGENTS.md in the repository root", "ルートの AGENTS.md を変更します"],
+    "返回上一步": ["Back", "戻る"],
+    "关闭": ["Close", "閉じる"],
+    "没有推送权限": ["No push permission", "プッシュ権限なし"],
+    "该群协议版本较新，请更新 Dot Bridge": ["Newer protocol. Update Dot Bridge.", "新しいプロトコルです。更新してください。"],
+    "语言": ["Language", "言語"],
+    "AI 助手": ["AI backend", "AI バックエンド"],
+    "转到去处": ["Handoff target", "引き継ぎ先"],
+    "重新打开引导": ["Open Setup", "セットアップを開く"],
+    "开机常驻托盘": ["Tray at sign-in", "ログイン時のトレイ"],
+    "登录系统后自动启动 Dot Bridge 托盘。关闭托盘后扫描继续。": ["Start the tray at sign-in. Scanning continues when closed.", "ログイン時に起動します。終了してもスキャンは継続します。"],
+    "设置": ["Settings", "設定"],
+    "快捷键": ["Shortcut", "ショートカット"],
+    "未设置": ["Not set", "未設定"],
+    "操作失败，请检查仓库、分支、克隆目录及权限。": ["Check the repository, branch, clone root and permissions.", "リポジトリ、ブランチ、クローンのルートと権限を確認してください。"]
+  };
+
+  function J(key) {
+    var lang = window.DotBridgeData.language;
+    var pair = joinStrings[key];
+    return pair && (lang === "en" || lang === "ja") ? pair[lang === "en" ? 0 : 1] : key;
+  }
+
+  function joinError(result) {
+    var message = J(result && result.error || "");
+    if (!message || (window.DotBridgeData.language === "en" && /[一-龥]/.test(message))) {
+      return J("操作失败，请检查仓库、分支、克隆目录及权限。");
+    }
+    return message;
+  }
+
+  function translateControls() {
+    document.querySelectorAll("#open-add-group-btn span, #add-group-sheet *, .setting-list *, #add-group-sheet").forEach(function (el) {
+      if (!el.children.length && !el.matches("input, option, pre") && !el.closest(".sheet-result, .preview-files-list, .preview-meta-card")) {
+        if (!el.dataset.label && joinStrings[el.textContent]) el.dataset.label = el.textContent;
+        if (el.dataset.label) el.textContent = J(el.dataset.label);
+      }
+      ["placeholder", "aria-label", "title"].forEach(function (attr) {
+        var key = "data-source-" + attr;
+        if (joinStrings[el.getAttribute(attr)]) el.setAttribute(key, el.getAttribute(attr));
+        if (el.hasAttribute(key)) el.setAttribute(attr, J(el.getAttribute(key)));
+      });
+    });
+  }
+
   function createFileAccordionItem(opts) {
     var path = opts.path;
     var content = typeof opts.content === "string" ? opts.content : "";
@@ -2384,7 +2503,7 @@
     var tagSpan = document.createElement("span");
     tagSpan.className = "preview-file-tag";
     if (isEmpty) {
-      tagSpan.textContent = "空文件";
+      tagSpan.textContent = J("空文件");
     } else {
       tagSpan.textContent = getUtf8ByteLength(content) + " B";
     }
@@ -2392,7 +2511,7 @@
 
     var pre = document.createElement("pre");
     pre.className = "code-preview" + (isOpen ? "" : " is-hidden-el");
-    pre.textContent = isEmpty ? "（空占位文件）" : content;
+    pre.textContent = isEmpty ? J("（空占位文件）") : content;
 
     rowBtn.addEventListener("click", function () {
       var nextOpen = pre.classList.contains("is-hidden-el");
@@ -2426,13 +2545,13 @@
     });
     window.DotBridgeData.openChat(groupKey, null).then(function (openRes) {
       if (openRes && openRes.ok === false) {
-        showToast(openRes.error || "已添加群组，但打开群聊失败");
+        showToast(joinError(openRes));
       }
       state.lastRenderSig = "";
       refresh();
     });
     if (!window.DotBridgeData.hasBackend() && fallbackLabel) {
-      showToast("已切换到新群组：" + fallbackLabel);
+      showToast(J("已切换到新群组：") + fallbackLabel);
     }
   }
 
@@ -2453,10 +2572,11 @@
     addGroupCloseBtnEl.disabled = busy;
 
     if (step === "check") {
-      addGroupTitleEl.textContent = "添加群组";
+      addGroupTitleEl.textContent = J("添加群组");
       addGroupSubEl.textContent = "";
       addGroupSubEl.title = "";
       addGroupSubEl.classList.add("is-hidden-el");
+      branchEl.disabled = busy;
       addGroupLinkEl.disabled = busy;
       addGroupCheckBtnEl.disabled = busy;
       addGroupWorkdirEl.disabled = busy;
@@ -2469,11 +2589,11 @@
       addGroupPrimaryBtnEl.disabled = busy;
       if (joinable) {
         addGroupPrimaryBtnEl.textContent = busy
-          ? "加入中…"
-          : (res.status === "只读加入" ? "只读加入" : "加入");
+          ? J("加入中…")
+          : (res.status === "只读加入" ? J("只读加入") : J("加入"));
       }
     } else if (step === "bridge-form") {
-      addGroupTitleEl.textContent = "在这个仓库建桥";
+      addGroupTitleEl.textContent = J("在这个仓库建桥");
       addGroupSubEl.textContent = flow.link;
       addGroupSubEl.title = flow.link;
       addGroupSubEl.classList.remove("is-hidden-el");
@@ -2483,23 +2603,23 @@
 
       addGroupFooterEl.classList.remove("is-hidden-el");
       addGroupSecondaryBtnEl.classList.remove("is-hidden-el");
-      addGroupSecondaryBtnEl.textContent = "返回";
+      addGroupSecondaryBtnEl.textContent = J("返回");
       addGroupSecondaryBtnEl.disabled = busy;
-      addGroupPrimaryBtnEl.textContent = busy ? "生成预览中…" : "预览";
+      addGroupPrimaryBtnEl.textContent = busy ? J("生成预览中…") : J("预览");
       addGroupPrimaryBtnEl.disabled = busy;
     } else if (step === "bridge-preview") {
       var prev = flow.bridgePreview;
       var subText = (prev && prev.key) || flow.link;
-      addGroupTitleEl.textContent = "建桥预览";
+      addGroupTitleEl.textContent = J("建桥预览");
       addGroupSubEl.textContent = subText;
       addGroupSubEl.title = subText;
       addGroupSubEl.classList.remove("is-hidden-el");
 
       addGroupFooterEl.classList.remove("is-hidden-el");
       addGroupSecondaryBtnEl.classList.remove("is-hidden-el");
-      addGroupSecondaryBtnEl.textContent = "返回修改";
+      addGroupSecondaryBtnEl.textContent = J("返回修改");
       addGroupSecondaryBtnEl.disabled = busy;
-      addGroupPrimaryBtnEl.textContent = busy ? "推送中…" : "确认推送";
+      addGroupPrimaryBtnEl.textContent = busy ? J("推送中…") : J("确认推送");
       addGroupPrimaryBtnEl.disabled = busy;
     }
   }
@@ -2529,33 +2649,33 @@
     if (res.ok === false) {
       if (isNoBridgeError(res)) {
         pill.classList.add("status-pill--warn");
-        pill.textContent = "还没有桥";
+        pill.textContent = J("还没有桥");
         head.appendChild(pill);
         addGroupCheckResultEl.appendChild(head);
 
-        desc.textContent = res.error || "该仓库还没有群聊桥，可以立即初始化建桥。";
+        desc.textContent = J(res.can_create ? "可在此仓库建桥" : "建桥需要推送权限");
         addGroupCheckResultEl.appendChild(desc);
 
         var bridgeBtn = document.createElement("button");
         bridgeBtn.className = "composer-send sheet-primary-btn sheet-result-action";
         bridgeBtn.type = "button";
-        bridgeBtn.textContent = "在这个仓库建桥";
+        bridgeBtn.textContent = J("在这个仓库建桥");
         bridgeBtn.addEventListener("click", function () {
           openBridgeFormStep();
         });
-        addGroupCheckResultEl.appendChild(bridgeBtn);
+        if (res.can_create === true) addGroupCheckResultEl.appendChild(bridgeBtn);
       } else {
         pill.classList.add("status-pill--danger");
-        pill.textContent = "检查失败";
+        pill.textContent = J("检查失败");
         head.appendChild(pill);
         addGroupCheckResultEl.appendChild(head);
 
-        desc.textContent = res.error || "无法读取该仓库，请检查链接或权限。";
+        desc.textContent = joinError(res);
         addGroupCheckResultEl.appendChild(desc);
       }
     } else if (res.status === "已添加") {
       pill.classList.add("status-pill--muted");
-      pill.textContent = "已添加";
+      pill.textContent = J("已添加");
       head.appendChild(pill);
       if (res.key) {
         var existingKey = document.createElement("span");
@@ -2565,14 +2685,14 @@
       }
       addGroupCheckResultEl.appendChild(head);
 
-      desc.textContent = "该仓库已在你的群组列表中，无需重复添加。";
+      desc.textContent = J("该仓库已在你的群组列表中，无需重复添加。");
       addGroupCheckResultEl.appendChild(desc);
 
       if (res.key) {
         var openBtn = document.createElement("button");
         openBtn.className = "btn-soft sheet-result-action";
         openBtn.type = "button";
-        openBtn.textContent = "打开该群";
+        openBtn.textContent = J("打开该群");
         openBtn.addEventListener("click", function () {
           closeAllSheets(true);
           selectAndOpenNewGroup(res.key, getGroupLabel(res.key));
@@ -2581,7 +2701,7 @@
       }
     } else if (res.status === "只读加入") {
       pill.classList.add("status-pill--warn");
-      pill.textContent = "只读加入";
+      pill.textContent = J("只读加入");
       head.appendChild(pill);
       if (res.key) {
         var roKey = document.createElement("span");
@@ -2591,12 +2711,12 @@
       }
       addGroupCheckResultEl.appendChild(head);
 
-      var roReason = res.reason ? "原因：" + res.reason + "。" : "";
-      desc.textContent = roReason + "加入后可以查看信件，无法发信、邀请成员或编辑状态。";
+      var roReason = res.reason ? J(res.reason) + " · " : "";
+      desc.textContent = roReason + J("只读加入不会发布评论。加入后可以查看信件，无法发信、邀请成员或编辑状态。");
       addGroupCheckResultEl.appendChild(desc);
     } else {
       pill.classList.add("status-pill--ok");
-      pill.textContent = res.status || "将加入";
+      pill.textContent = J("将加入");
       head.appendChild(pill);
       if (res.key) {
         var okKey = document.createElement("span");
@@ -2606,13 +2726,47 @@
       }
       addGroupCheckResultEl.appendChild(head);
 
-      var infoParts = ["已检测到群聊桥"];
-      if (res.branch) infoParts.push("分支 " + res.branch);
-      if (res.me) infoParts.push("身份 " + res.me);
-      desc.textContent = infoParts.join(" · ") + "，确认后即可加入。";
+      var infoParts = [J("已检测到群聊桥")];
+      if (res.branch) infoParts.push(J("分支 ") + res.branch);
+      if (res.me) infoParts.push(J("身份 ") + res.me);
+      desc.textContent = infoParts.join(" · ") + J("，确认后即可加入。");
       addGroupCheckResultEl.appendChild(desc);
     }
 
+    if (res.can_request && res.status === "已添加") {
+      var button = document.createElement("button");
+      button.className = "btn-soft sheet-result-action";
+      button.textContent = J("预览写权限申请");
+      var text = document.createElement("pre");
+      text.className = "code-preview is-hidden-el";
+      var preview = null;
+      button.onclick = function () {
+        button.disabled = true;
+        var posting = Boolean(preview);
+        button.textContent = J(posting ? "正在发送…" : "检查中…");
+        window.DotBridgeData.writeRequest(res.key, preview, posting).then(function (result) {
+          text.classList.remove("is-hidden-el");
+          if (result && result.sent) {
+            text.textContent = J("申请已送达");
+            button.remove();
+            refresh();
+            return;
+          }
+          button.disabled = false;
+          preview = result && result.ok && result.preview;
+          if (!preview) {
+            text.textContent = J(posting ? "无法确认送达，请检查仓库。不会自动重试。" : "检查失败")
+              + " " + joinError(result);
+            button.textContent = J("预览写权限申请");
+            return;
+          }
+          text.textContent = "@" + preview.login + " · " + J("以下提交评论对仓库读者可见") + "\n\n" + preview.body;
+          button.textContent = J("确认发布评论");
+        });
+      };
+      addGroupCheckResultEl.appendChild(text);
+      addGroupCheckResultEl.appendChild(button);
+    }
     renderAddGroupSheet();
   }
 
@@ -2626,12 +2780,13 @@
       expandedFiles: {},
       busy: false
     };
+    branchEl.value = "";
     addGroupLinkEl.value = "";
     addGroupWorkdirEl.value = "";
     bridgeWorkdirEl.value = "";
     bridgePlatformEl.value = detectDefaultPlatform();
     bridgeAgentsLineEl.checked = false;
-    addGroupCheckBtnEl.textContent = "检查";
+    addGroupCheckBtnEl.textContent = J("检查");
     setBoxMessage(addJoinErrorEl, "");
     setBoxMessage(addJoinProgressEl, "");
     setBoxMessage(bridgeFormErrorEl, "");
@@ -2648,22 +2803,25 @@
     if (state.addFlow.busy) return;
     var link = addGroupLinkEl.value.trim();
     if (!link) {
-      showToast("请输入 GitHub 链接或 owner/name");
+      showToast(J("请输入 GitHub 链接或 owner/name"));
       focusWithoutScroll(addGroupLinkEl);
       return;
     }
     state.addFlow.link = link;
     state.addFlow.checkResult = null;
     state.addFlow.busy = true;
-    addGroupCheckBtnEl.textContent = "检查中…";
+    addGroupCheckBtnEl.textContent = J("检查中…");
     setBoxMessage(addJoinErrorEl, "");
     setBoxMessage(addJoinProgressEl, "");
     renderAddGroupSheet();
 
-    window.DotBridgeData.addGroupCheck(link).then(function (res) {
+    window.DotBridgeData.addGroupCheck(link, branchEl.value.trim() || null).then(function (res) {
       state.addFlow.busy = false;
-      addGroupCheckBtnEl.textContent = "检查";
-      state.addFlow.checkResult = res || { ok: false, error: "检查失败，未收到后端响应" };
+      addGroupCheckBtnEl.textContent = J("检查");
+      state.addFlow.checkResult = res || { ok: false, error: J("检查失败，未收到后端响应") };
+      addGroupWorkdirEl.value = (res && res.workdir) || "";
+      bridgeWorkdirEl.value = addGroupWorkdirEl.value;
+      if (res && res.branch) branchEl.value = res.branch;
       renderAddGroupCheckResult(state.addFlow.checkResult);
     });
   }
@@ -2676,21 +2834,28 @@
 
     flow.busy = true;
     setBoxMessage(addJoinErrorEl, "");
-    setBoxMessage(addJoinProgressEl, "正在克隆并登记群组，请稍候…");
+    setBoxMessage(addJoinProgressEl, J("正在克隆并登记群组，请稍候…"));
     renderAddGroupSheet();
 
-    window.DotBridgeData.addGroup(link, workdir, true).then(function (res) {
+    window.DotBridgeData.addGroup(link, workdir, true, flow.checkResult.branch, flow.checkResult.status).then(function (res) {
       flow.busy = false;
       setBoxMessage(addJoinProgressEl, "");
       if (!res || res.ok === false) {
-        setBoxMessage(addJoinErrorEl, (res && res.error) || "加入群组失败");
+        setBoxMessage(addJoinErrorEl, joinError(res));
         renderAddGroupSheet();
         return;
       }
       var newKey = res.key || (flow.checkResult && flow.checkResult.key) || link;
       var newLabel = newKey.split("/").pop() || newKey;
+      if (res.can_request) {
+        flow.checkResult = Object.assign({}, res, {status: "已添加"});
+        renderAddGroupCheckResult(flow.checkResult);
+        showToast(J("已只读加入，未发送申请"));
+        refresh();
+        return;
+      }
       closeAllSheets(true);
-      showToast((res.status || "已加入") + "：" + newLabel);
+      showToast(J(res.status || "已加入") + " · " + newLabel);
       selectAndOpenNewGroup(newKey, newLabel);
     });
   }
@@ -2699,7 +2864,7 @@
     var flow = state.addFlow;
     flow.step = "bridge-form";
     flow.bridgePreview = null;
-    bridgeRepoBannerEl.textContent = "目标仓库：" + flow.link;
+    bridgeRepoBannerEl.textContent = J("目标仓库：") + flow.link;
     bridgePlatformEl.value = detectDefaultPlatform();
     bridgeAgentsLineEl.checked = false;
     if (!bridgeWorkdirEl.value.trim() && addGroupWorkdirEl.value.trim()) {
@@ -2715,14 +2880,14 @@
     if (!prev) return;
     var workdir = bridgeWorkdirEl.value.trim();
     var metaRows = [
-      { label: "目标仓库", value: prev.key || state.addFlow.link },
-      { label: "目标分支", value: prev.branch || "main" },
-      { label: "本机平台", value: prev.platform || bridgePlatformEl.value }
+      { label: J("目标仓库"), value: prev.key || state.addFlow.link },
+      { label: J("目标分支"), value: prev.branch || "main" },
+      { label: J("本机平台"), value: prev.platform || bridgePlatformEl.value }
     ];
     if (workdir) {
-      metaRows.push({ label: "关联工作目录", value: workdir });
+      metaRows.push({ label: J("关联工作目录"), value: workdir });
     }
-    metaRows.push({ label: "预览哈希", value: prev.preview_hash || "", isHash: true });
+    metaRows.push({ label: J("预览哈希"), value: prev.preview_hash || "", isHash: true });
     renderPreviewMetaCard(bridgePreviewMetaEl, metaRows);
 
     var filesObj = (prev.files && typeof prev.files === "object") ? prev.files : {};
@@ -2736,16 +2901,16 @@
       agentsHead.className = "preview-agents-head";
       var agentsBadge = document.createElement("span");
       agentsBadge.className = "pill-warn";
-      agentsBadge.textContent = "根目录改动";
+      agentsBadge.textContent = J("根目录改动");
       var agentsTitle = document.createElement("span");
-      agentsTitle.textContent = "AGENTS.md 将被修改";
+      agentsTitle.textContent = J("AGENTS.md 将被修改");
       agentsHead.appendChild(agentsBadge);
       agentsHead.appendChild(agentsTitle);
       bridgeAgentsCalloutEl.appendChild(agentsHead);
 
       var agentsNote = document.createElement("div");
       agentsNote.className = "preview-agents-note";
-      agentsNote.textContent = "你勾选了指向桥提示，以下为将写入仓库根目录 AGENTS.md 的完整内容：";
+      agentsNote.textContent = J("你勾选了指向桥提示，以下为将写入仓库根目录 AGENTS.md 的完整内容：");
       bridgeAgentsCalloutEl.appendChild(agentsNote);
 
       bridgeAgentsCalloutEl.appendChild(createFileAccordionItem({
@@ -2772,7 +2937,7 @@
     });
 
     var repoDisplay = prev.key || state.addFlow.link;
-    bridgePushNoticeEl.textContent = "将向 " + repoDisplay + " 推送一个只含以上文件的提交";
+    bridgePushNoticeEl.textContent = J("将向 ") + repoDisplay + J(" 推送一个只含以上文件的提交");
   }
 
   function requestBridgePreview() {
@@ -2786,10 +2951,10 @@
     setBoxMessage(bridgeFormErrorEl, "");
     renderAddGroupSheet();
 
-    window.DotBridgeData.createBridgePreview(link, platform, agentsLine).then(function (res) {
+    window.DotBridgeData.createBridgePreview(link, platform, agentsLine, branchEl.value.trim() || null, bridgeWorkdirEl.value.trim() || null).then(function (res) {
       flow.busy = false;
       if (!res || res.ok === false) {
-        setBoxMessage(bridgeFormErrorEl, (res && res.error) || "生成建桥预览失败");
+        setBoxMessage(bridgeFormErrorEl, joinError(res));
         renderAddGroupSheet();
         return;
       }
@@ -2813,21 +2978,21 @@
 
     flow.busy = true;
     setBoxMessage(bridgePreviewErrorEl, "");
-    setBoxMessage(bridgePushProgressEl, "正在推送建桥提交并登记群组，请稍候…");
+    setBoxMessage(bridgePushProgressEl, J("正在推送建桥提交并登记群组，请稍候…"));
     renderAddGroupSheet();
 
     window.DotBridgeData.createBridgeConfirm(link, previewHash, true, workdir).then(function (res) {
       flow.busy = false;
       setBoxMessage(bridgePushProgressEl, "");
       if (!res || res.ok === false) {
-        setBoxMessage(bridgePreviewErrorEl, (res && res.error) || "推送建桥失败，请返回修改或重试");
+        setBoxMessage(bridgePreviewErrorEl, joinError(res));
         renderAddGroupSheet();
         return;
       }
       var newKey = res.key || flow.bridgePreview.key || link;
       var newLabel = newKey.split("/").pop() || newKey;
       closeAllSheets(true);
-      showToast((res.status || "已建桥") + "：" + newLabel);
+      showToast(J("已建桥") + " · " + newLabel);
       selectAndOpenNewGroup(newKey, newLabel);
     });
   }
@@ -3911,6 +4076,7 @@
   function applyInitialOpenParam() {
     if (initialOpenHandled) return;
     initialOpenHandled = true;
+    translateControls();
     var openParam = window.DotBridgeData.getQueryParam("open");
     var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
     var firstWritable = groups.find(function (g) { return g && !g.readonly; }) || groups[0] || null;
@@ -3922,7 +4088,7 @@
       openSettingsModal(true);
     } else if (openParam === "remarks") {
       openRemarksModal(true);
-    } else if (openParam === "add-group") {
+    } else if (openParam === "add-group" || (!groups.length && window.DotBridgeData.hasBackend())) {
       openAddGroupSheet(true);
     } else if (openParam === "invite" && firstWritable) {
       openInviteSheet(firstWritable, true);
@@ -4041,6 +4207,7 @@
       if (!state.settings) {
         ensureSettingsLoaded();
       }
+      if (event && event.kinds && event.kinds.includes("setup") && !data.groups.length) openAddGroupSheet(true);
       applyInitialOpenParam();
     });
   }
@@ -4202,6 +4369,8 @@
         return;
       }
       if (state.settings) state.settings.language = next;
+      window.DotBridgeData.language = next;
+      translateControls();
       showToast((res && res.message) || "语言设置已更新");
     });
   });
@@ -4209,7 +4378,11 @@
   settingBackendEl.addEventListener("change", function () {
     var next = settingBackendEl.value;
     var prev = state.settings ? state.settings.backend : next;
-    window.DotBridgeData.setBackend(next).then(function (res) {
+    if (next === "none" && !window.confirm(state.settings.skip_notice)) {
+      settingBackendEl.value = prev || "";
+      return;
+    }
+    window.DotBridgeData.setSetupBackend(next, next === "none").then(function (res) {
       if (res && res.ok === false) {
         settingBackendEl.value = prev;
         showToast(res.error || "切换 AI 助手失败");
@@ -4229,7 +4402,7 @@
   settingHandoffEl.addEventListener("change", function () {
     var next = settingHandoffEl.value;
     var prev = state.settings ? state.settings.handoff : next;
-    window.DotBridgeData.setHandoff(next).then(function (res) {
+    (next === "file" ? window.DotBridgeData.setPreferences({handoff_target: null}) : window.DotBridgeData.setHandoff(next)).then(function (res) {
       if (res && res.ok === false) {
         settingHandoffEl.value = prev;
         showToast(res.error || "切换转到去处失败");
@@ -4372,12 +4545,17 @@
 
   addGroupCheckBtnEl.addEventListener("click", runAddGroupCheck);
 
+  branchEl.addEventListener("input", invalidateCheck);
   addGroupLinkEl.addEventListener("input", function () {
+    if (state.addFlow.checkResult && branchEl.value === state.addFlow.checkResult.branch) branchEl.value = "";
+    invalidateCheck();
+  });
+  function invalidateCheck() {
     if (state.addFlow.checkResult) {
       state.addFlow.checkResult = null;
       renderAddGroupCheckResult(null);
     }
-  });
+  }
 
   addGroupLinkEl.addEventListener("keydown", function (ev) {
     if (ev.key === "Enter") {

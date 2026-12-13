@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from swall.analyze import analyze_letter
 from swall.executable import resolve_executable
+from tests.helpers.backend import confirm_backend
 
 
 class ExecutableTests(unittest.TestCase):
@@ -47,6 +48,7 @@ class ExecutableTests(unittest.TestCase):
             resolve_executable(self.trusted, [self.repo])
         # 原生执行路径也必须在启动进程之前检查位置。
         config = {"claude_path": str(self.repo / self.filename), "repos": [{"path": str(self.repo)}]}
+        confirm_backend(config, self.root)
         with patch("swall.backends.subprocess.run") as run:
             value, error = analyze_letter("正文", config, data=self.root)
         run.assert_not_called()

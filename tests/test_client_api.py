@@ -40,7 +40,10 @@ class ClientApiTests(unittest.TestCase):
             for value in ("claude", "file", "none", "api-openai", [], 1):
                 self.assertFalse(api.client_set_preferences({"handoff_target": value})["ok"])
             targets.return_value = ["codex-cli"]
-            with TemporaryDirectory() as folder:
+            self.assertTrue(api.client_set_preferences(dict(handoff_target=None))["ok"])
+            self.assertIsNone(api.client_preferences()["handoff_target"])
+            self.assertEqual(api.get_settings()["handoff"], "file")
+            with TemporaryDirectory() as folder, patch("swall.groupadmin._workdir", return_value=folder):
                 saved = dict(language="en", default_workdir=folder, handoff_target="codex-cli")
                 self.assertTrue(api.client_set_preferences(saved)["ok"])
                 prefs = api.client_preferences()
@@ -54,7 +57,7 @@ class ClientApiTests(unittest.TestCase):
                 for bad in (None, [], "xx"):
                     self.assertFalse(api.client_set_preferences({"language": bad})["ok"])
                 self.assertEqual(api.client_preferences(), prefs)
-                with patch("swall.groupadmin.add_group", side_effect=lambda *a, **k: dict(ok=True, workdir=k.get("workdir"))), \
+                with patch("swall.groupadmin.add_group", side_effect=lambda *a, **k: dict(ok=True, key="a/b", status="将加入", workdir=k.get("workdir"))), \
                         patch.object(api, "_reload_groups"):
                     self.assertEqual(api.client_add_group_check("a/b")["workdir"], folder)
                     self.assertEqual(api.client_add_group("a/b", "override", True)["workdir"], "override")
@@ -103,6 +106,7 @@ class ClientApiTests(unittest.TestCase):
             row, = [item for item in status["providers"] if item["configured"]]
             self.assertEqual(row["masked_tail"], "尾号 4321")
             self.assertEqual(api.get_settings()["backend"], provider)
+            self.assertIn(provider, [o["id"] for o in api.get_settings()["options"] if o["available"]])
             self.assertFalse(any("api-" in t for t in handoff.available_targets(config)))
             self.assertNotIn(key, repr(status))
             http.side_effect = OSError(key)
@@ -111,14 +115,22 @@ class ClientApiTests(unittest.TestCase):
             http.reset_mock()
             self.assertFalse(api.client_api_test(provider, base_url="https://other.invalid")["ok"])
             http.assert_not_called()
+            for missing in (None, "", " "):
+                self.assertFalse(api.client_api_test(provider, key, "m", missing)["ok"])
+                self.assertFalse(api.client_api_test(provider, base_url=missing)["ok"])
+                self.assertFalse(api.client_api_save(provider, "replacement-9999", "m", missing)["ok"])
+            http.assert_not_called()
             def fail_config(target, value):
                 if target == path:
                     raise OSError("full")
                 write_json(target, value)
 
             with patch("swall.state.write_json", side_effect=fail_config):
-                self.assertFalse(api.client_api_save(provider, "replacement-7890")["ok"])
+                self.assertFalse(api.client_api_save(provider, "replacement-7890", "m", url)["ok"])
             self.assertEqual(credstore.load(provider, url), "尾号 4321")
+            self.assertFalse(api.client_api_delete(provider)["ok"])
+            self.assertFalse(api.set_backend("none")["ok"])
+            self.assertTrue(api.client_set_backend("none", True)["ok"])
             self.assertEqual(api.client_api_delete(provider), {"ok": True})
             self.assertFalse(api.set_backend(provider)["ok"])
             self.assertFalse(any(row["configured"] for row in api.client_api_providers()["providers"]))
@@ -209,6 +221,7 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual(len(self.api.client_notices()["notices"]), 4)
 
     def test_status_maps_one_verdict_and_uses_its_line(self):
+        webui.backends.update_settings(self.store.data, {"ai_backend": "claude", "ai_config_backend": None})
         hint = verdict.Finding("MENTION_FAILED", "hint", facts={"count": 2})
         for result, level in ((verdict.Verdict(), "ok"), (verdict.Verdict(hints=[hint]), "amber"),
                               (verdict.Verdict(state="clock"), "checking"),
@@ -401,6 +414,7 @@ class ClientApiTests(unittest.TestCase):
                          [self.store.key(first, name, "abc")])
 
     def test_v2_snapshots_use_checked_rows_valid_analysis_and_local_stars(self):
+        webui.backends.update_settings(self.store.data, {"ai_backend": "claude", "ai_config_backend": None})
         from swall.analyze import SCHEMA_VERSION
         from tests.test_analyze import VALID
         parent, reply = "20261201-0910-topic.md", "20261202-0930-reply.md"
@@ -458,7 +472,7 @@ class ClientApiTests(unittest.TestCase):
                 self.assertFalse(self.api.star_topic("chat", name, True)["ok"])
                 self.assertFalse(self.api.open_chat("chat", name)["ok"])
             self.assertFalse(self.api.star_topic("chat", parent, 1)["ok"])
-            self.assertTrue(self.api.set_backend("none")["ok"])
+            self.assertTrue(self.api.client_set_backend("none", True)["ok"])
             for row in (self.api.chat_data("chat")["messages"][0], self.api.client_letters("chat")["letters"][0],
                         self.api.drawer_data()["pending"][0]):
                 self.assertEqual(row["analysis_state"], "none")

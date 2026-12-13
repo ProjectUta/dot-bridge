@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import webbrowser
 from threading import Timer
 
 from .runtime import SetupError
@@ -24,13 +25,38 @@ def hosts_file():
     return Path.home() / ".config/gh/hosts.yml"
 
 
-def plaintext():
+def plaintext(login=None):
+    # Inspect only the active github.com user and the legacy host-level field.
+    host = users = False
+    user = None
+    with_user = login.casefold() if login else None
     try:
         with hosts_file().open("rb") as hosts:
-            return any(re.match(rb"""^\s*["']?oauth_token["']?\s*:\s*\S""", line) for line in hosts)
+            for raw in hosts:
+                line = raw.decode("utf-8")
+                if not line.strip() or line.lstrip().startswith("#"):
+                    continue
+                indent = len(line) - len(line.lstrip())
+                key, _, value = line.strip().partition(":")
+                key = key.strip(" '\"").casefold()
+                if not indent:
+                    host = key == "github.com"
+                    users = False
+                    user = None
+                elif host:
+                    if users and indent <= users:
+                        users, user = False, None
+                    if key == "users":
+                        users = indent
+                    elif key == "oauth_token" and value.strip() and (
+                            not users or not with_user or user == with_user):
+                        return True
+                    elif users and not value.strip():
+                        user = key
+        return False
     except FileNotFoundError:
         return False
-    except OSError:
+    except (OSError, UnicodeError):
         return None
 
 
@@ -57,22 +83,39 @@ def parse_status(raw):
 
 def status(tools):
     login = source = None
+    offline = True
     try:
         result = tools.run("gh", STATUS, timeout=20, cwd=tools.root)
-        if result.returncode == 0:
-            account = _active(result.stdout)
-            if account:
-                login, source = account
-    except (OSError, SetupError, subprocess.SubprocessError):
+        account = _active(result.stdout)
+        if result.returncode == 0 and account:
+            login, source = account
+            offline = False
+        else:
+            # gh reports account failures in JSON even with exit code zero.
+            # Unknown/transport failures must never look like a clean logout.
+            signed_out = b"not logged" in result.stderr.lower()
+            if result.stdout:
+                hosts = json.loads(result.stdout).get("hosts")
+                if isinstance(hosts, dict):
+                    rows = hosts.get("github.com", [])
+                    signed_out = not rows or any(
+                        re.search(r"invalid token|token .* invalid|bad credentials|http 401",
+                                  str(r.get("error", "")), re.I) for r in rows if isinstance(r, dict))
+            offline = not signed_out
+    except (OSError, SetupError, subprocess.SubprocessError, ValueError, AttributeError, TypeError):
         pass
-    insecure = plaintext()
+    insecure = plaintext(login)
     if isinstance(source, str) and source.lower().endswith("hosts.yml"):
         insecure = True
-    row = dict(logged_in=bool(login), login=login, plaintext=insecure)
+    elif login and source != "keyring" and not insecure:
+        insecure = None
+    row = dict(logged_in=bool(login), login=login, plaintext=insecure, offline=offline)
     if insecure:
         row["error"] = "gh 已将令牌明文写入 hosts.yml，请修复系统凭据库后重新登录"
     elif insecure is None:
         row["error"] = "无法确认 gh 凭据存储方式，请检查 hosts.yml 权限"
+    elif offline:
+        row["error"] = "无法验证 GitHub 登录，请检查网络后重新检测"
     return row
 
 
@@ -85,7 +128,7 @@ def device_code(line):
 
 def login(tools, report):
     prior = status(tools)
-    if prior["logged_in"] or prior["plaintext"] is not False:
+    if prior["logged_in"] or prior["plaintext"] is not False or prior["offline"]:
         return prior
     data = tools.root / "data"
     data.mkdir(exist_ok=True)
@@ -93,10 +136,17 @@ def login(tools, report):
         timer = Timer(900, child.kill)
         timer.start()
         try:
+            opened = False
             while line := child.stdout.readline(4096):
                 code = device_code(line)
                 if code:
                     report(phase="device", code=code, url=DEVICE_URL)
+                    if not opened:
+                        opened = True
+                        try:
+                            webbrowser.open(DEVICE_URL)
+                        except (OSError, webbrowser.Error):
+                            pass  # The device panel retains the manual URL.
             child.wait()
         finally:
             timer.cancel()

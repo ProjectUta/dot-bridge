@@ -6,6 +6,7 @@ from swall.gitio import Git
 from swall.parser import parse_letter
 from swall.state import Store
 from tests.git_fixture import RepositoryFixture
+from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 
 
@@ -47,7 +48,8 @@ class ClientInboxFixture(RepositoryFixture):
         self.sha = self.reader.pin("main")
         self.store = Store(self.folder / "data")
         repo = dict(name="chat", path=str(self.reader.repo), me="Me", branch="main")
-        self.api = webui.Api(dict(repos=[repo], max_letter_bytes=65536), self.store)
+        self.config = dict(repos=[repo], max_letter_bytes=65536)
+        self.api = webui.Api(self.config, self.store)
         with self.store.edit() as state:
             state["repos"]["chat"] = dict(checked_sha=self.sha)
         self.item = dict(repo="chat", filename=UNREAD, pinned=self.sha, parsed=True,
@@ -157,6 +159,7 @@ class ClientMarkSeenTests(ClientInboxFixture):
 class ClientMarkShownTests(ClientInboxFixture):
     def setUp(self):
         super().setUp()
+        confirm_backend(self.config, self.store.data)
         self.item = dict(self.item, parsed=dict(sender="Alice", to=["Me", "Bob"], type="请求", body="- [ ] Me\n"),
                          format_error=None, analysis_version=SCHEMA_VERSION, analysis_language="zh",
                          analysis_me="Me", analysis=VALID, analysis_error=None, analysis_pending=False)

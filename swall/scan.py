@@ -375,7 +375,7 @@ def maybe_launch_ui(store, repos, launch):
               if backends.reminder_setting(settings, group)[0] != "dnd"}
     # Normal unread mail stays in the drawer/tray. Local format errors and
     # repository warnings still need attention even without analysis.
-    no_ai = backends.selection({}, settings=settings)[0] == "none"
+    no_ai = settings.get("ai_backend") == "none"
     items = [item for item in items if item["repo"] in groups and (not no_ai or item.get("format_error"))]
     letters = [store.item_key(item) for item in items]
     attention = pending_keys(dict(state, tray_repos=groups, tray_letters=letters))
@@ -947,8 +947,7 @@ def install_selftest(config, store):
     except OSError as error:
         # On a clean machine the setup wizard provisions gh after bootstrap.
         # A configured path, refused executable or existing group must still fail.
-        if (isinstance(error, FileNotFoundError) and not config["repos"] and "gh_path" not in config
-                and config.get("ai_backend") == "none"):
+        if (isinstance(error, FileNotFoundError) and not config["repos"] and "gh_path" not in config):
             lines.append("尚未安装 gh，请在安装引导中完成 GitHub CLI 设置。")
         else:
             lines.append(f"gh 检查失败：{error}")
@@ -979,14 +978,31 @@ def install_selftest(config, store):
             lines.append(f"[{key}] 已审名单 {sha}：{status}")
         except (OSError, RuntimeError, ValueError):
             lines.append(f"[{key}] 无法读取已审名单，请在 Dot Bridge 中检查群组")
-    return _runtime_checks(config, store.data, lines, good)
+    return _runtime_checks(config, store.data, lines, good, installing=True)
 
 
-def _runtime_checks(config, data, lines, good):
+def _runtime_checks(config, data, lines, good, *, installing=False):
     backend, _ = backends.selection(config, data)
-    option = backends.option(config, backend, lang=i18n.current(data))
-    exists = option["available"]
-    lines.append(option["label"] if backend == "none" else f"{option['label']} 路径：{option['detail']}")
+    if installing:
+        backend = config.get("ai_backend", backend)
+    if installing and backend in backends.apibackends.LABELS:
+        # API credentials belong to the wizard. Never probe a vault at install time.
+        lines.append(f"{backend} 请在安装引导中设置。")
+    elif installing and backend in backends.LABELS:
+        try:
+            command = backends.command_prefix(config, backend)
+            lines.append(f"{backends.LABELS[backend]} 路径：{' + '.join(command)}")
+        except ValueError as error:
+            if (isinstance(error.__cause__, FileNotFoundError) and not config["repos"]
+                    and backend + "_path" not in config):
+                lines.append(f"{backend} 尚未安装，请在安装引导中设置。")
+            else:
+                lines.append(str(error))
+                good = False
+    else:
+        option = backends.option(config, backend, lang=i18n.current(data))
+        good = good and option["available"]
+        lines.append(option["label"] if backend == "none" else f"{option['label']} 路径：{option['detail']}")
     try:
         import webview
     except (ImportError, OSError) as error:
@@ -994,7 +1010,7 @@ def _runtime_checks(config, data, lines, good):
         good = False
     else:
         lines.append("pywebview 导入通过")
-    return lines, bool(good and exists)
+    return lines, bool(good)
 
 
 # ---- swall.health 的钩子----

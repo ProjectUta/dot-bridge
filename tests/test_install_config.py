@@ -73,6 +73,9 @@ esac
         guard = 'if __name__ == "__main__":'
         prefix = """
     if "--finish" in sys.argv:
+        apply_install_backend(Path(sys.argv[2]), json.loads((Path(sys.argv[2]) / "config.json").read_text())["ai_backend"])
+        sys.exit(0)
+    if "--activate" in sys.argv:
         print("FINISH", *sys.argv[3:])
         sys.exit(0)
 """
@@ -112,7 +115,7 @@ esac
             master, stdin = os.openpty()
             self.addCleanup(os.close, master)
             self.addCleanup(os.close, stdin)
-        result = subprocess.run(command, env=dict(os.environ, HOME=str(self.home), TEST_PYTHON=sys.executable,
+        result = subprocess.run(command, env=dict(os.environ, DOTBRIDGE_LANG="zh", HOME=str(self.home), TEST_PYTHON=sys.executable,
                                 TEST_JOBS=str(self.jobs), TEST_LAUNCHCTL=str(self.scheduler)),
                                 stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
         output = result.stdout.decode("utf-8", errors="replace")
@@ -121,13 +124,14 @@ esac
 
     def test_interactive_mac_install_passes_wizard_mode_only_at_finish(self):
         self.assertNotIn("FINISH", self.invoke("install", "--dry-run", "--tray", interactive=True))
-        self.assertIn("FINISH --wizard fresh", self.invoke("install", "--tray", interactive=True))
         self.assertIn("FINISH --wizard upgrade", self.invoke("install", "--tray", interactive=True))
-        self.assertNotIn("--wizard", self.invoke("install", "--no-tray", interactive=True))
+        self.assertIn("FINISH --wizard upgrade", self.invoke("install", "--tray", interactive=True))
+        self.assertIn("--wizard", self.invoke("install", "--no-tray", interactive=True))
         self.assertNotIn("--wizard", self.invoke("install", "--tray"))
 
     def test_backend_preview_reuses_target_unless_overridden(self):
-        self.wall.mkdir()
+        (self.wall / "data").mkdir(parents=True)
+        self.settings.write_text('{"ai_backend":"agy"}')
         (self.wall / "config.json").write_text('{"ai_backend":"agy"}', "utf-8")
         preview = self.invoke("install", "--dry-run", "--no-tray", backend=None)
         self.assertEqual(preview.splitlines().count("沿用已配置的 AI 后端：agy"), 1)
@@ -140,13 +144,13 @@ esac
         def default(*args, expected=0):
             return self.invoke("install", *args, backend=None, expected=expected, default_dir=True)
 
-        empty = dict(installed=False, dir="", commit="", backend="", tray=False)
+        empty = dict(installed=False, dir="", version="", commit="", backend="", tray=False)
         self.assertEqual(json.loads(default("--detect")), empty)
         self.assertEqual(list(self.home.iterdir()), [])
         self.assertIn("先跳过 AI 分析", self.invoke("install", "--tray", backend=None))
         record = self.agent.with_name(f".safety-wall-{self.label}.record")
         self.assertTrue(record.exists())
-        detected = dict(installed=True, dir=str(self.wall), commit="", backend="none", tray=True)
+        detected = dict(installed=True, dir=str(self.wall), version="", commit="", backend="none", tray=True)
         self.assertEqual(json.loads(default("--detect")), detected)
         self.assertIn("每个用户只能有一份", default("--install-dir", str(self.home / "new"), expected=1))
         self.assertIn("沿用已配置的 AI 后端：none", default("--no-tray"))
@@ -286,6 +290,18 @@ esac
         self.invoke("uninstall")
         self.assertFalse(legacy.exists() or record.exists() or self.app.exists() or self.agent.exists())
 
+    def test_failed_selftest_restores_settings_before_restarting_jobs(self):
+        self.invoke("install", "--tray")
+        snapshot = self.source / "install_snapshot.py"
+        before = self.settings.read_bytes()
+        snapshot.write_text(snapshot.read_text("utf-8").replace(
+            '        sys.exit(0)\n    if "--activate"', '        sys.exit(8)\n    if "--activate"'), "utf-8")
+        output = self.invoke("install", "--no-tray", backend="none", expected=1)
+        self.assertIn("Rolled back", output)
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.assertTrue((self.jobs / self.label).exists())
+        self.assertTrue((self.jobs / (self.label + ".tray")).exists())
+
     def test_upgrade_rollback_restores_previous_bundle(self):
         legacy, record = self.previous_install()
         original = record.read_bytes()
@@ -408,7 +424,7 @@ class WindowsReleaseTests(unittest.TestCase):
             "(env / 'Lib/site-packages/webview.py').touch()\n", "utf-8")
         (source / "swall/tray/startup_windows.ps1").write_text(
             "function Enter-DotBridgeChange {}\n"
-            "function Get-ScheduledTask {\n"
+            "function Get-DotBridgeTask {\n"
             "  if (Test-Path task.txt) { @{Actions=@(@{Arguments=('-I \"' + (Get-Content task.txt) + '\\main.py\" scan')})} }\n"
             "}\n"
             "function New-Item {}\n"
@@ -430,7 +446,7 @@ class WindowsReleaseTests(unittest.TestCase):
     def invoke(self, source, *args, explicit=True, backend="claude", expected=0, default_dir=False, desktop=False):
         backend_args = [] if backend is None else ["-Backend", backend]
         target_args = [] if default_dir else ["-InstallDir", str(self.destination)]
-        env = dict(os.environ, PATH=str(self.commands) + os.pathsep + os.environ["PATH"], SAFETY_WALL_PYTHON="")
+        env = dict(os.environ, DOTBRIDGE_LANG="zh", PATH=str(self.commands) + os.pathsep + os.environ["PATH"], SAFETY_WALL_PYTHON="")
         if default_dir:
             env["LOCALAPPDATA"] = str(self.root)
         result = subprocess.run(
@@ -445,7 +461,8 @@ class WindowsReleaseTests(unittest.TestCase):
 
     def test_backend_preview_reuses_target_unless_overridden(self):
         self.make_release(self.program)
-        self.destination.mkdir()
+        (self.destination / "data").mkdir(parents=True)
+        (self.destination / "data/settings.json").write_text('{"ai_backend":"agy"}')
         (self.destination / "config.json").write_text('{"ai_backend":"agy"}', "utf-8")
         preview = self.invoke(self.program, "-DryRun", backend=None)
         self.assertEqual(preview.splitlines().count("沿用已配置的 AI 后端：agy"), 1)
@@ -467,7 +484,7 @@ function Install-DotBridgeLink {}
 function Set-DotBridgeStartup {}
 """)
         with (self.program / "swall/desktop.py").open("a", encoding="utf-8") as stub:
-            stub.write('\ndef launch(command): print("LAUNCH", command)\n')
+            stub.write('\ndef launch_setup(data): print("LAUNCH setup")\n')
 
     def test_readme_command_upgrades_existing_directory_without_arguments(self):
         self.make_release(self.program)
@@ -501,10 +518,11 @@ function Set-DotBridgeStartup {}
         marker.parent.mkdir(parents=True)
         marker.write_text("{}", "utf-8")
         self.assertEqual(self.invoke(self.program, "-Tray", desktop=True).count("LAUNCH setup"), 1)
+        marker.write_text('{"completed_at":"2026-12-01"}')
         self.assertNotIn("LAUNCH", self.invoke(self.program, "-Tray", desktop=True))
         marker.unlink()
         self.assertEqual(self.invoke(self.program, "-Tray", desktop=True).count("LAUNCH setup"), 1)
-        self.assertNotIn("LAUNCH", self.invoke(self.program, "-NoTray", desktop=True))
+        self.assertIn("LAUNCH setup", self.invoke(self.program, "-NoTray", desktop=True))
         self.assertNotIn("LAUNCH", self.invoke(self.program))
         script.write_text(original, "utf-8-sig")
         self.assertNotIn("LAUNCH", self.invoke(self.program, "-Tray", desktop=True))
@@ -520,33 +538,40 @@ function Set-DotBridgeStartup {}
             self.assertEqual(len(line.splitlines()), 1)
             return json.loads(line)
 
-        empty = dict(installed=False, dir="", commit="", backend="", tray=False)
+        empty = dict(installed=False, dir="", version="", commit="", backend="", tray=False, pending=True)
         self.assertEqual(detect(), empty)
         self.assertFalse(record.exists() or self.destination.exists())
         self.assertIn("先跳过 AI 分析", self.invoke(self.program, backend=None))
-        self.assertEqual(record.read_text("utf-8-sig").strip(), str(self.destination))
+        self.assertFalse(record.exists())  # -NoTask has no OS side effects.
+        record.write_text(str(self.destination), "utf-8-sig")
         settings = self.destination / "data/settings.json"
         for path in (settings, self.destination / "config.json"):
             self.assertEqual(json.loads(path.read_text("utf-8"))["ai_backend"], "none")
         self.assertEqual(detect(), dict(empty, installed=True, dir=str(self.destination), backend="none"))
-        settings.write_text('{"ai_backend":"codex","tray_enabled":true}', "utf-8")
+        settings.write_text('{"ai_backend":"codex","ai_config_backend":"none","tray_enabled":true}', "utf-8")
         (self.destination / "installed_commit.txt").write_text("abc123\n", "ascii")
-        expected = dict(installed=True, dir=str(self.destination), commit="abc123", backend="codex", tray=True)
+        expected = dict(installed=True, dir=str(self.destination), version="", commit="abc123", backend="codex", tray=True, pending=False)
         self.assertEqual(detect(), expected)
-        record.unlink()
-        (self.root / "task.txt").write_text(str(self.destination), "utf-8-sig")
-        self.assertEqual(detect(), expected)
-        old = self.destination
-        self.destination = self.root / "another"
-        record.write_text(str(self.destination), "utf-8-sig")
-        self.assertIn("计划任务与安装记录不一致", self.invoke(self.program, "-Detect", default_dir=True))
-        self.assertIn("每个用户只能有一份", self.invoke(self.program, backend=None, expected=1))
-        self.assertFalse(self.destination.exists())
-        self.assertIn("沿用已配置的 AI 后端：codex", self.invoke(self.program, backend=None, default_dir=True))
-        self.assertFalse((self.root / "GroupchatSafetyWall").exists())
-        self.assertEqual((old / "installed_commit.txt").read_text(), "")
-        (old / MARKER).write_text("bad", "ascii")
-        self.assertEqual(detect(), empty)
+        (self.destination / "swall/VERSION").write_text("1.10.0")
+        self.assertEqual(detect()["version"], "1.10.0")
+        (self.program / "swall/VERSION").write_text("1.9.0")
+        self.assertIn("Downgrade", self.invoke(self.program, expected=1))
+        self.assertIn("沿用已配置的 AI 后端：codex",
+                      self.invoke(self.program, "-AllowDowngrade", backend=None, default_dir=True))
+        (self.destination / MARKER).write_text("bad", "ascii")
+        self.assertIn("安装标记", self.invoke(self.program, "-Detect", expected=1))
+
+    def test_rollback_after_failed_selftest(self):
+        self.make_release(self.program)
+        self.invoke(self.program, backend="none")
+        files = [self.destination / n for n in ("main.py", "config.json", "data/settings.json")]
+        before = [p.read_bytes() for p in files]
+        (self.program / "main.py").write_text("raise SystemExit(17)")
+        self.assertIn("Rolled back", self.invoke(self.program, expected=1))
+        self.assertEqual([p.read_bytes() for p in files], before)
+        files[-1].write_text("{")
+        self.assertIn("settings.json", self.invoke(self.program, expected=1))
+        self.assertEqual(files[-1].read_text(), "{")
 
     def assert_fresh_install(self, sha):
         output = self.invoke(self.program)
@@ -575,12 +600,12 @@ function Set-DotBridgeStartup {}
     def test_extracted_release_copies_only_program_files(self):
         self.make_release(self.program)
         self.assert_fresh_install("")
-        (self.root / "location.txt").unlink()  # No registered location, e.g. after uninstall.
+        self.assertFalse((self.root / "location.txt").exists())
         default = self.root / "GroupchatSafetyWall"
         default.mkdir()
         (default / "config.json").write_text('{"ai_backend":"agy"}', "utf-8")
         preview = self.invoke(self.program, "-DryRun", backend=None, default_dir=True)
-        self.assertIn("沿用已配置的 AI 后端：agy", preview)
+        self.assertIn("先跳过 AI 分析", preview)
         repair = self.invoke(self.destination, "-DryRun", backend=None, default_dir=True)
         self.assertIn("沿用已配置的 AI 后端：claude", repair)
 
@@ -635,6 +660,7 @@ function Set-DotBridgeStartup {}
         before = json.dumps({"repos": {"example/cloud": dict(approved_sha=approved, last_sha=latest),
                                        "example/sky": dict(checked_sha=latest), "example/old": dict(approved_sha=latest)}})
         state.write_text(before, "utf-8")
+        (self.destination / "data/settings.json").write_text('{"ai_backend":"claude"}')
         output = self.invoke(source, backend=None)
         self.assertEqual(output.splitlines().count("沿用已配置的 AI 后端：claude"), 1)
         self.assertEqual(json.loads(config.read_text("utf-8"))["repos"], repos)
@@ -683,9 +709,14 @@ class InstallConfigTests(unittest.TestCase):
         self.assertEqual(set(shlex.split(match.group(1))), set(WINDOWS_FILES) - windows_only)
 
     def test_configured_backend(self):
+        (self.root / "data").mkdir(exist_ok=True)
         for backend in BACKENDS:
             with self.subTest(backend=backend):
                 self.config.write_text(json.dumps({"ai_backend": backend}), "utf-8-sig")
+                settings = self.root / "data/settings.json"
+                settings.unlink(missing_ok=True)
+                self.assertIsNone(configured_backend(self.root))
+                settings.write_text(json.dumps({"ai_backend": backend}))
                 self.assertEqual(configured_backend(self.root), backend)
 
     def test_configured_backend_ignores_missing_or_bad_config(self):
@@ -704,6 +735,10 @@ class InstallConfigTests(unittest.TestCase):
         except OSError as error:
             self.skipTest(str(error))
         self.assertIsNone(configured_backend(self.root))
+
+    def test_invalid_tray_choice_retries(self):
+        with patch("builtins.input", side_effect=["invalid", "n"]):
+            self.assertEqual(tray_choice(self.root, "ask", True), "off")
 
     def test_tray_choice_first_install_legacy_and_update(self):
         data = self.root / "data"
@@ -734,10 +769,10 @@ class InstallConfigTests(unittest.TestCase):
         marker.parent.mkdir(exist_ok=True)
         for mode, completed, ready, launch in (
                 (None, False, False, False), ("fresh", False, True, True),
-                ("upgrade", True, False, False), ("upgrade", False, True, False),
+                ("upgrade", True, False, False), ("upgrade", False, True, True),
                 ("upgrade", False, False, True)):
             if completed:
-                marker.write_text("{}", "utf-8")
+                marker.write_text('{"completed_at":"2026-12-01"}', "utf-8")
             else:
                 marker.unlink(missing_ok=True)
             argv = ["install_snapshot.py", "--finish", str(self.root)]
@@ -745,7 +780,7 @@ class InstallConfigTests(unittest.TestCase):
                 argv += ["--wizard", mode]
             with self.subTest(mode=mode, completed=completed, ready=ready), \
                     patch.object(sys, "argv", argv), patch.object(sys, "path", list(sys.path)), \
-                    patch("install_snapshot.subprocess.run") as check, patch.object(desktop, "launch") as spawn, \
+                    patch("install_snapshot.subprocess.run") as check, patch.object(desktop, "launch_setup") as spawn, \
                     patch.object(setupapi, "required_ready", return_value=ready) as probe:
                 check.return_value.returncode = 1
                 with self.assertRaises(ValueError):
@@ -756,10 +791,10 @@ class InstallConfigTests(unittest.TestCase):
                 main()
                 self.assertEqual(self.output.getvalue()[offset:].count("从 Dot Bridge 设置重新打开安装引导"), 1)
                 if launch:
-                    spawn.assert_called_once_with("setup")
+                    spawn.assert_called_once_with(marker.parent)
                 else:
                     spawn.assert_not_called()
-                self.assertEqual(probe.call_count, int(mode == "upgrade" and not completed))
+                probe.assert_not_called()
 
     def test_pending_none_disables_analysis_but_requires_wizard_choice(self):
         from install_snapshot import apply_install_backend
@@ -829,8 +864,7 @@ class InstallConfigTests(unittest.TestCase):
         error = io.StringIO()
         with patch("install_snapshot.shutil.which", return_value=None), contextlib.redirect_stderr(error):
             prepare_config(self.root, self.template, "codex", staged)
-        self.assertIn("npm i -g @openai/codex", error.getvalue())
-        self.assertIn("登录", error.getvalue())
+        self.assertNotIn("登录", error.getvalue())  # Preserve the explicit path for self-test.
         self.assertEqual(json.loads(staged.read_text("utf-8")), dict(local, ai_backend="codex"))
         self.assertEqual(json.loads(self.config.read_text("utf-8-sig")), local)
 
@@ -919,6 +953,33 @@ class InstallConfigTests(unittest.TestCase):
                 self.assertIn("安装引导", "\n".join(lines))
             with patch("swall.scan.gh_command", side_effect=PermissionError):
                 self.assertFalse(install_selftest(config, store)[1])
+
+    def test_clean_wizard_provisions_all_backends_but_bad_paths_fail(self):
+        from main import validate_config
+        from swall.scan import install_selftest
+        from swall.state import Store
+        store = Store(self.root / "data")
+        with (patch.dict(sys.modules, webview=object()), patch.object(sys, "prefix", str(self.root / "venv")),
+              patch("swall.scan.gh_command", side_effect=FileNotFoundError),
+              patch("install_snapshot.shutil.which", return_value=None),
+              patch("pathlib.Path.home", return_value=self.root),
+              patch.dict(os.environ, LOCALAPPDATA=str(self.root)),
+              patch("swall.backends.resolve_executable", side_effect=FileNotFoundError),
+              patch("swall.backends.locate_codex_shim", side_effect=FileNotFoundError)):
+            for backend in BACKENDS:
+                self.config.unlink(missing_ok=True)
+                self.prepare(backend)
+                config = json.loads(self.config.read_text("utf-8"))
+                validate_config(config)
+                lines, ok = install_selftest(config, store)
+                self.assertTrue(ok, lines)
+                self.assertIn("安装引导", str(lines))
+                if backend in ("claude", "codex", "agy"):
+                    config[backend + "_path"] = "missing"
+                    self.assertFalse(install_selftest(config, store)[1])
+                    config[backend + "_path"] = ""
+                    with self.assertRaises(ValueError):
+                        validate_config(config)
 
     def test_install_selftest_matches_legacy_and_current_keys_without_migrating(self):
         from swall.scan import install_selftest
@@ -1209,7 +1270,7 @@ class InstallConfigTests(unittest.TestCase):
         self.config.write_text(json.dumps(data), "utf-8")
         self.prepare("codex")
         data = json.loads(self.config.read_text("utf-8"))
-        self.assertEqual(Path(data["codex_path"]), default)
+        self.assertEqual(data["codex_path"], "invalid-path")
         self.assertEqual(data["agy_path"], "other-custom")
         self.assertEqual(data["repos"][0]["path"], str(self.root / "missing"))
         data["codex_path"] = str(custom)
@@ -1367,7 +1428,7 @@ class InstallConfigTests(unittest.TestCase):
         self.settings.write_text(json.dumps({"hooks": {"SessionStart": [
             {"hooks": [{"type": "command", "command": command}]}]}}), "utf-8")
         with patch("install_snapshot.warn_if_missing"):
-            install(self.release, alias, "HEAD", True)
+            install(self.release, alias, "HEAD", True, "claude")
         output = self.output.getvalue()
         preview, _ = json.JSONDecoder().raw_decode(output.split(f"Claude 设置合并预览 {self.settings}：\n")[1])
         with (patch("sys.argv", ["install_snapshot.py", "--finish", str(alias)]),
@@ -1637,6 +1698,6 @@ class InstallConfigTests(unittest.TestCase):
         self.finish("codex")
         self.assertNotIn("登记自己", self.output.getvalue())
         self.assertIn("看看群聊", self.output.getvalue())
-        with self.assertRaisesRegex(ValueError, "安装已完成，但自检未通过"):
+        with self.assertRaisesRegex(ValueError, "自检未通过"):
             self.finish("agy", selftest_code=1)
         self.assertFalse(self.settings.parent.exists())

@@ -22,6 +22,7 @@ class BackendTests(unittest.TestCase):
         self.record = self.data / "record.json"
 
     def analyze(self, backend, mode):
+        backends.update_settings(self.data, {"ai_backend": backend})
         prefix = [sys.executable, "-B", str(FIXTURES / f"fake_{backend}.py"), str(self.record), mode]
         return analyze_letter(LETTER, {"ai_backend": backend, "analysis_timeout_sec": 1 if mode == "timeout" else 10},
                               data=self.data, command_prefix=prefix, title="私密标题")
@@ -68,7 +69,7 @@ class BackendTests(unittest.TestCase):
                                  "<<<TITLE_START>>>\n私密标题\n<<<TITLE_END>>>\n")
 
     def test_diff_uses_selected_backend_and_stdin(self):
-        (self.data / "settings.json").write_text('{"ai_backend":"codex"}', encoding="utf-8")
+        (self.data / "settings.json").write_text('{"ai_backend":"codex","ai_config_backend":"agy"}', encoding="utf-8")
         argv = [sys.executable, "-B", str(FIXTURES / "fake_codex.py"), str(self.record), "ok"]
         patch_data = {"diff": [{"kind": "add", "text": LETTER}], "diff_note": None}
         config = {"ai_backend": "agy", "analysis_timeout_sec": 10}
@@ -103,14 +104,14 @@ class BackendTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(main.entry(["set-backend", "none"], data=self.data, config=config), 1)
             self.assertIn("none --yes", out.getvalue())
-            self.assertNotEqual(backends.selection(config, self.data)[0], "none")
+            self.assertFalse((self.data / "settings.json").exists())
             self.assertEqual(main.entry(["set-backend", "none", "--yes"], data=self.data, config=config), 0)
             self.assertEqual(backends.selection(config, self.data)[0], "none")
             self.assertEqual(main.entry(["set-backend", "codex"], data=self.data, config=config), 0)
             self.assertEqual(backends.selection(config, self.data)[0], "codex")
 
     def test_none_is_local_and_never_an_executable(self):
-        self.assertNotEqual(backends.selection({"ai_backend": "none"}, self.data)[0], "none")
+        self.assertEqual(backends.selection({"ai_backend": "none"}, self.data)[0], "none")
         self.assertNotIn("none", backends.LABELS)
         with patch.object(backends, "command_prefix") as resolve, patch("swall.backends.apibackends.analyze") as api:
             backends.save_selection({}, self.data, "none")
@@ -124,20 +125,34 @@ class BackendTests(unittest.TestCase):
         for lang, label in (("zh", "不使用 AI 分析"), ("en", "No AI analysis"), ("ja", "AI 分析なし")):
             self.assertEqual(backends.option({}, "none", lang=lang)["label"], label)
 
+    def test_suspension_is_not_handoff_consent(self):
+        from swall.handoff import require_analysis
+        item = {"parsed": {"sender": "other"}}
+        for record in ({}, {"ai_backend": "none", "ai_choice_pending": True}):
+            (self.data / "settings.json").write_text(json.dumps(record))
+            with self.assertRaises(ValueError):
+                require_analysis(item, "me", "en", data=self.data)
+
     def test_settings_precedence(self):
         settings = self.data / "settings.json"
-        self.assertEqual(backends.selection({}, self.data), ("claude", ""))
+        self.assertEqual(backends.selection({}, self.data)[0], "none")
         config = {"ai_backend": "agy"}
-        self.assertEqual(backends.selection(config, self.data), ("agy", ""))
-        backends.save_selection({"codex_path": sys.executable}, self.data, "codex")
+        self.assertEqual(backends.selection(config, self.data)[0], "none")
+        backends.save_selection(dict(config, codex_path=sys.executable), self.data, "codex")
         self.assertEqual(backends.selection(config, self.data), ("codex", ""))
         for bad in (b"{", b"null", b'{"ai_backend":[]}', b'{"ai_backend":"other"}', b"\xff",
                     b'{"ai_backend":"codex","ai_backend":"agy"}'):
             settings.write_bytes(bad)
             choice, warning = backends.selection(config, self.data)
-            self.assertEqual(choice, "agy")
+            self.assertEqual(choice, "none")
             self.assertIn("settings.json", warning)
-        self.assertEqual(backends.selection({"ai_backend": {}}, self.data)[0], "claude")
+            with self.assertRaises(ValueError):
+                backends.update_setting(self.data, "tray_enabled", False)
+            self.assertEqual(settings.read_bytes(), bad)
+        for record in ({"ai_backend": "agy", "ai_choice_pending": True},
+                       {"ai_backend": "claude"}, {"ai_backend": "none"}):
+            settings.write_text(json.dumps(record))
+            self.assertEqual(backends.selection(config, self.data)[0], "none")
 
     def test_api_selection_requires_config_and_key_and_never_resolves_a_cli(self):
         from swall import apibackends, credstore

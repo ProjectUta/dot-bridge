@@ -22,7 +22,7 @@ from .state import read_json, safe_child, write_json, write_text_atomic
 
 def require_analysis(item, me, lang, *, data=None):
     # Never trust a mode flag on a letter, queued item or client request.
-    if data is not None and backends.selection({}, data)[0] == "none":
+    if data is not None and backends.confirmed_skip(data):
         if item.get("format_error") or not item.get("parsed") or item.get("analysis_me", me) != me:
             raise ValueError(t("bad_letter", lang))
         return None
@@ -280,6 +280,8 @@ def handoff_target(data, analysis_backend, available, *, settings=None):
     fallback = available[0] if available else "file"
     if "handoff_target" in settings:
         saved = settings["handoff_target"]
+        if saved is None:
+            return "file", True
         return (saved, True) if saved in available else (fallback, False)
     for candidate in (analysis_backend, f"{analysis_backend}-cli"):
         if candidate in available:

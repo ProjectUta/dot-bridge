@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from tests.git_fixture import RepositoryFixture
+from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 from main import main, validate_config
 from swall import outbox, webui
@@ -54,6 +55,7 @@ class ScanTests(RepositoryFixture):
                          me="Me", path=str(self.reader.repo))
         self.config = dict(repos=[self.repo], max_letter_bytes=512, max_analyses_per_scan=1,
                            claude_path=sys.executable, gh_path="unused")
+        confirm_backend(self.config, self.store.data)
         self.analyzer = Mock(return_value=(VALID, None))
         self.change_analyzer = Mock(return_value=({"summary": "改动", "detail": "解读"}, None))
         self.status_analyzer = Mock(return_value=(
@@ -187,6 +189,13 @@ class ScanTests(RepositoryFixture):
         self.assertEqual(self.change_analyzer.call_count, 2)
         self.assertEqual(sum(bool(i["analysis"]) for i in self.store.pending()), 1)
 
+    def test_no_consent_still_scans_locally(self):
+        (self.store.data / "settings.json").unlink()
+        self.check_scan()
+        self.assertTrue(self.store.pending())
+        for analyzer in (self.analyzer, self.change_analyzer, self.status_analyzer):
+            analyzer.assert_not_called()
+
     def test_letter_content_cannot_opt_out(self):
         from swall import backends
         (self.inbox / ONE).write_bytes(LETTER.replace("问题", '{"ai_backend":"none"}').encode())
@@ -216,8 +225,9 @@ class ScanTests(RepositoryFixture):
 
     def test_backend_selection_applies_only_to_new_analyses(self):
         self.config["ai_backend"] = "agy"
+        self.store.data.joinpath("settings.json").write_text('{"ai_backend":"agy"}')
         self.check_scan()
-        self.store.data.joinpath("settings.json").write_text('{"ai_backend":"codex"}', encoding="utf-8")
+        self.store.data.joinpath("settings.json").write_text('{"ai_backend":"codex","ai_config_backend":"agy"}', encoding="utf-8")
         self.check_scan()
         items = {item["filename"]: item for item in self.store.pending()}
         self.assertEqual((items[ONE]["analysis_backend"], items[TWO]["analysis_backend"]), ("agy", "codex"))
@@ -229,7 +239,7 @@ class ScanTests(RepositoryFixture):
         self.assertIn(f"Codex 路径：{Path(sys.executable).resolve()}", lines)
         self.store.data.joinpath("settings.json").write_text("{", encoding="utf-8")
         report = self.report()
-        self.assertIn("AI 后端：Antigravity", report.splitlines()[0])
+        self.assertNotIn("Antigravity", report.splitlines()[0])
         self.assertIn("警告：settings.json", report)
 
     def test_unchanged_skips_fetch_snapshot_mentions_and_completion_log(self):
@@ -1527,7 +1537,7 @@ class ScanTests(RepositoryFixture):
         self.assertIn("2 条未读消息（另有 1 封格式错误）", report)
         self.assertIn("本次未能核对远端", report)
         self.assertNotIn("git merge", report)
-        self.assertFalse(self.store.data.exists())
+        self.assertFalse((self.store.data / "state.json").exists())
 
     def test_selftest_checks_optional_local_identity(self):
         settings = self.reader.repo / ".claude" / "settings.local.json"

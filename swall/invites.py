@@ -66,17 +66,36 @@ def _comment(config, repo, store, item, body, runner, save_sha, *, alternatives=
     return json.loads(response) if response else {}
 
 
-def send_request(config, repo, store, runner):
+def request_access(config, repo, store, preview=None, confirmed=False, runner=None):
+    """An explicit user action. Background checks never post join requests."""
     key = group_key(repo)
-    item = store.read().get("join_requests", {}).get(key)
-    if item and not item.get("sent"):
+    with delivery_guard(repo, store):
+        canonical, info, exe, gh = admin._lookup(config, key, runner)
+        if (canonical != key or info["permissions"].get("push") is not False
+                or repo.get("readonly_reason") != "没有推送权限"):
+            raise ValueError("权限已变化，请重新检查")
+        account = gh([exe, "api", "user", "--jq", ".login"]).strip()
+        login = account.decode() if isinstance(account, bytes) else account
+        if login.casefold() != repo["me"].casefold():
+            raise ValueError("GitHub 账号已变化，请重新检查")
         body = f"{REQUEST}\n{key}\n我已安装 Dot Bridge，请求写权限"
+        proposal = dict(key=key, login=login, body=body)
+        item = store.read().get("join_requests", {}).get(key, {})
+        if item.get("sent"):
+            return dict(ok=True, sent=True)
+        if confirmed is not True:
+            return dict(ok=True, preview=proposal)
+        if preview != proposal:
+            raise ValueError("申请内容已变化，请重新检查")
+        with store.edit() as state:
+            state.setdefault("join_requests", {}).setdefault(key, dict(requested_at=time.time(), sent=False))
         _comment(config, repo, store, item, body, runner,
                  lambda state: state["join_requests"][key],
                  alternatives=(body.replace("我已安装 Dot Bridge", "我已安装 Sage"),
                                *(body.replace(REQUEST, h, 1) for h in REQUESTS[1:])))
         with store.edit() as state:
             state["join_requests"][key]["sent"] = True
+        return dict(ok=True, sent=True)
 
 
 def _requested_accounts(comments, key, pending):
@@ -186,7 +205,7 @@ def _permission(path, config, repo, store, push):
                 entry.update(readonly=True, readonly_reason=reason)
             if request or repo.get("readonly_reason") == "没有推送权限":
                 notices.add(store, state, entry, "write_granted", f"你已获得 {group_label(entry)} 的写权限")
-            if enroll:
+            if enroll and request and request.get("sent"):
                 state.setdefault("roster_retry", {})[key] = True
         else:
             entry.update(readonly=True, readonly_reason="没有推送权限")
@@ -256,8 +275,6 @@ def follow_up(path, config, repo, store, runner, *, now=None):
             raise ValueError("目标群组不符")
         push = info["permissions"].get("push") is True
         _permission(path, config, repo, store, push)
-        if request and not push:
-            send_request(config, repo, store, runner)
         if push and store.read().get("roster_retry", {}).get(key) and not repo.get("readonly"):
             auto_enroll(config, repo, store, runner)
         comments = _pages(exe, gh, f"repos/{key}/comments")

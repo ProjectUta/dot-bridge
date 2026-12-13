@@ -6,6 +6,44 @@ WALL = Path(__file__).resolve().parents[1]
 
 
 class InstallDocsTests(unittest.TestCase):
+    def test_move_requires_relinking_and_key_reentry(self):
+        text = (WALL / "README.md").read_text("utf-8")
+        for token in ("不要移动旧目录或复制 config.json", "绝对路径", "重新输入密钥", "关联工作目录", "删除旧安装"):
+            self.assertIn(token, text)
+        script = (WALL / "uninstall_windows.ps1").read_text("utf-8-sig")
+        self.assertNotIn("再复制 config.json", script)
+        self.assertIn("重新输入 API 密钥", script)
+
+    def test_windows_removal_is_bound_and_requires_a_person(self):
+        script = (WALL / "uninstall_windows.ps1").read_text("utf-8-sig")
+        for token in ("$" + "{dir}及本安装的", "$entry.DotBridgeRoot -ieq $dir", "Read-Host $prompt",
+                      "Claude SessionStart hooks", "BRIDGE_ME", "Remove-Item -LiteralPath $apps"):
+            self.assertIn(token, script)
+        self.assertNotIn("ConfirmPath", script)
+
+    def test_download_blocks_check_exact_names_and_clean_up(self):
+        text = (WALL / "README.md").read_text("utf-8")
+        for token in ("DotBridge-Setup-$version.exe", '"$hash  $exe"', "不能证明发布者身份",
+                      "来源不明", "组织策略", '"$hash  $zip"', "if ($LASTEXITCODE)",
+                      "Remove-Item -LiteralPath $dir.FullName", "trap 'rm -rf", "shasum -a 256 -c -"):
+            self.assertIn(token, text)
+        mac = (WALL / "install_mac.sh").read_text("utf-8")
+        self.assertLess(mac.index("输入 YES 下载"), mac.index('fetch_python_archive "$url"'))
+        self.assertIn('while [[ -z $backend ]]', mac)
+        self.assertLess(mac.index('--finish "$install_dir" --check-only'), mac.index("bootstrap_attempted=1"))
+        self.assertLess(mac.index("publish_dotbridge 1"), mac.index("committed=1"))
+        self.assertIn("Downgrade / 降级", mac)
+
+    def test_guide_requires_explicit_upgrade_and_human_control(self):
+        guide = (WALL / "INSTALL-WITH-AI.md").read_text("utf-8")
+        for token in ("SAFETY_WALL_PYTHON", "api-openai", "api-anthropic", "api-gemini"):
+            self.assertEqual(guide.count(token), 3)
+        for token in ("选择保留时从第 5 步的命令中省略", "a pending decision stays pending", "未確定の選択は保留",
+                      "保留当前设置", "Keep current", "現在の設定を維持", "每分钟后台扫描",
+                      "background scans every minute", "毎分バックグラウンド", "wizard choices, sign-in and secrets",
+                      "Stop on unknown", "設定不明", "设置未知"):
+            self.assertIn(token, guide)
+
     def test_hook_docs_cover_extended_stale_commands(self):
         for name in ("README.md", "SPEC.md"):
             with self.subTest(name=name):
@@ -22,6 +60,7 @@ class InstallDocsTests(unittest.TestCase):
     def test_mac_leftovers_include_record_and_cleanup_command(self):
         text = (WALL / "README.md").read_text("utf-8").split("### 卸载后会留下什么", 1)[1]
         self.assertIn("~/Library/LaunchAgents/.safety-wall-<Label>.record", text)
+        self.assertIn(".safety-wall-retained-<设备号>-<inode>", text)
         self.assertIn("--no-notify --remove-files", text)
 
     def test_readme_explains_default_cleanup_and_optional_removal(self):

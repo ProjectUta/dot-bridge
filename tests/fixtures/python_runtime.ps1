@@ -3,7 +3,7 @@
 $env:PROCESSOR_ARCHITECTURE = $env:TEST_ARCH
 $env:PROCESSOR_ARCHITEW6432 = $env:TEST_NATIVE
 function Enter-DotBridgeChange { }
-function Get-ScheduledTask {}
+function Get-DotBridgeTask {}
 function New-Item {}
 function Set-ItemProperty {}
 function Get-ItemProperty($LiteralPath, $Name) {

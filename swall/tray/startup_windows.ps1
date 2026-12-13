@@ -79,14 +79,41 @@ function Remove-LegacyDesktop($Paths, [switch]$Preview) {
     if (-not $Preview) { Remove-Item -LiteralPath $Paths.Record -Force }
 }
 
+function Get-DotBridgeTask([string]$Name) {
+    try {
+        Get-ScheduledTask -TaskPath '\' -TaskName $Name -ErrorAction Stop
+    } catch {
+        if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return }
+        throw "无法核实计划任务 $Name，请检查任务计划程序的权限并修复后重试。$($_.Exception.Message)"
+    }
+}
+
+function Test-DotBridgeOwner($Task) {
+    if (-not $Task.Principal.UserId) { return $false }
+    $owner = $Task.Principal.UserId
+    if ($owner -notmatch '^S-1-') {
+        try { $owner = [Security.Principal.NTAccount]::new($owner).Translate([Security.Principal.SecurityIdentifier]).Value }
+        catch { return $false }
+    }
+    return $owner -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+}
+
+function Test-DotBridgeScanTask($Task, [string]$Directory) {
+    $actions = @($Task.Actions)
+    return $Task -and (Test-DotBridgeOwner $Task) -and $actions.Count -eq 1 -and
+        $actions[0].Execute -ieq (Join-Path $Directory 'venv\Scripts\pythonw.exe') -and
+        $actions[0].WorkingDirectory -ieq $Directory -and
+        $actions[0].Arguments -ieq ('-I "{0}\main.py" scan' -f $Directory)
+}
+
 function Get-DotBridgeObjects($Paths) {
     $record = Get-DotBridgeRecord $Paths
     $legacy = Get-DotBridgeRecord $Paths.Legacy
     $recordPaths = $Paths
-    $task = Get-ScheduledTask -TaskPath '\' -TaskName $Paths.Task -ErrorAction SilentlyContinue
+    $task = Get-DotBridgeTask $Paths.Task
     $link = Get-Item -LiteralPath $Paths.Link -Force -ErrorAction SilentlyContinue
     $actions = @($task.Actions)
-    $taskMatches = $task -and $actions.Count -eq 1 -and
+    $taskMatches = $task -and (Test-DotBridgeOwner $task) -and $actions.Count -eq 1 -and
         $actions[0].Execute -ieq $Paths.Exe -and $actions[0].WorkingDirectory -ieq $Paths.Root -and
         $actions[0].Arguments -ieq ('-I "{0}" tray' -f $Paths.Main)
     # Both generations use the same tray task. A legacy hash can only

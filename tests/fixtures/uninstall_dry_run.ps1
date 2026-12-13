@@ -1,4 +1,5 @@
-function Get-ScheduledTask { [pscustomobject]@{ Actions = @(@{Execute = (Join-Path $env:FIXTURE 'venv\Scripts\pythonw.exe')}) } }
+function Get-ScheduledTask { [pscustomobject]@{ Principal=@{UserId=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value}
+      Actions = @(@{Execute = (Join-Path $env:FIXTURE 'venv\Scripts\pythonw.exe'); WorkingDirectory=$env:FIXTURE; Arguments=('-I "{0}\main.py" scan' -f $env:FIXTURE)}) } }
 function Get-CimInstance { Write-Host 'PROCESS-STUB' }
 function Unregister-ScheduledTask { throw 'unexpected task removal' }
 function Stop-Process { throw 'unexpected process stop' }

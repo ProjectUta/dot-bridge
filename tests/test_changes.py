@@ -58,6 +58,8 @@ class ChangeTests(unittest.TestCase):
             raw = json.dumps({"is_error": False, "structured_output": report}).encode()
             with TemporaryDirectory() as root, patch("swall.backends.subprocess.run",
                                                      return_value=Mock(returncode=0, stdout=raw)):
+                from swall import backends
+                backends.update_settings(Path(root), dict(ai_backend="claude", ai_config_backend=None))
                 actual, _ = run_analysis({"analysis_timeout_sec": 5}, task, system, schema, stdin,
                                          command_prefix=["fake-claude"], data=Path(root))
             self.assertEqual(actual, valid if ok else None)

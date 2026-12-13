@@ -11,11 +11,35 @@
     [string]$Backend,
     [string]$Me,
     [switch]$InstallPython,
+    [switch]$AllowDowngrade,
+    [switch]$PendingChoice,
     # 开发用解释器（完整路径或命令名）。新安装默认只用 Dot Bridge 私有 Python。
-    [string]$Python = $env:SAFETY_WALL_PYTHON
+    [string]$Python = $env:SAFETY_WALL_PYTHON,
+    [string]$Language = $env:DOTBRIDGE_LANG
 )
 
 $ErrorActionPreference = 'Stop'
+$installLanguage = $Language
+function Get-DotBridgeUILanguage {
+    # Get-UICulture can reflect the PowerShell host's language instead of the user's Windows UI.
+    try {
+        if (-not ('DotBridge.WinLanguage' -as [type])) {
+            Add-Type -Namespace DotBridge -Name WinLanguage -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll")]
+public static extern ushort GetUserDefaultUILanguage();
+'@
+        }
+        return [Globalization.CultureInfo]::GetCultureInfo([int][DotBridge.WinLanguage]::GetUserDefaultUILanguage()).Name
+    } catch {
+        return [Globalization.CultureInfo]::InstalledUICulture.Name
+    }
+}
+function Get-DotBridgeText([string]$Chinese, [string]$English, [string]$Japanese) {
+    if (!$installLanguage) { $script:installLanguage = Get-DotBridgeUILanguage }
+    if ($installLanguage -like 'zh*') { return $Chinese }
+    if ($installLanguage -like 'ja*') { return $Japanese }
+    return $English
+}
 # 同卸载脚本：输出被管道接走时（例如 AI 代跑），非中文代码页会把中文变成乱码；临时改用 UTF-8，结束时（含 exit、报错）还原。
 $consoleEncoding = [Console]::OutputEncoding
 if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
@@ -25,27 +49,32 @@ function Exit-Install([int]$Code) {
 }
 trap {
     # 未捕获的错误要等脚本结束、编码还原之后才打印，会变乱码；在这里先用 UTF-8 打印。
-    [Console]::Error.WriteLine("安装没有完成：$($_.Exception.Message)（install_windows.ps1 第 $($_.InvocationInfo.ScriptLineNumber) 行）")
+    [Console]::Error.WriteLine((Get-DotBridgeText "安装没有完成：$($_.Exception.Message)（install_windows.ps1 第 $($_.InvocationInfo.ScriptLineNumber) 行）" "Setup failed. $($_.Exception.Message) (install_windows.ps1 line $($_.InvocationInfo.ScriptLineNumber))" "インストール失敗。$($_.Exception.Message)（install_windows.ps1 $($_.InvocationInfo.ScriptLineNumber) 行）"))
     Exit-Install 1
 }
+function Write-DotBridgePhase([string]$Phase) {
+    Write-Host "PHASE $Phase"
+}
 function Read-SafetyWallBackend {
-    $choice = Read-Host '选择你使用的 AI 助手：1) Claude  2) Codex  3) Antigravity (agy)  4) 先跳过（不做 AI 分析，本地检查照常运行）'
+  while ($true) {
+    $choice = Read-Host (Get-DotBridgeText '选择你使用的 AI 助手：1) Claude  2) Codex  3) Antigravity (agy)  4) 先跳过（不做 AI 分析，本地检查照常运行）' "Choose AI · 1) Claude  2) Codex  3) Antigravity (agy)  4) Skip AI analysis and keep local checks" "AI を選択 · 1) Claude  2) Codex  3) Antigravity (agy)  4) AI 分析をスキップ（ローカル確認は継続）")
     switch ($choice) {
-        '1' { 'claude' }
-        '2' { 'codex' }
-        '3' { 'agy' }
-        '4' { 'none' }
-        default { throw '无效选择，请输入 1、2、3 或 4。' }
+        '1' { return 'claude' }
+        '2' { return 'codex' }
+        '3' { return 'agy' }
+        '4' { return 'none' }
+        default { Write-Warning (Get-DotBridgeText '无效选择，请输入 1、2、3 或 4。' "Enter 1, 2, 3 or 4." "1、2、3、4 のいずれかを入力してください。") }
+    }
     }
 }
 $taskName = 'GroupchatSafetyWall'
-if (-not $NoTask -and $Tray -and $NoTray) { throw '-Tray 和 -NoTray 只能选一个。' }
+if (-not $NoTask -and $Tray -and $NoTray) { throw (Get-DotBridgeText '-Tray 和 -NoTray 只能选一个。' "Choose either -Tray or -NoTray." "-Tray と -NoTray は併用できません。") }
 . (Join-Path $PSScriptRoot 'swall\tray\startup_windows.ps1')
 
 function Get-SafetyWallPython {
     # 开发用显式指定，或旧 venv 记下的解释器。探测只输出 ASCII JSON，避免代码页损坏路径。
     $command = Get-Command -Name $Python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $command) { throw "找不到指定的解释器：$Python" }
+    if (-not $command) { throw (Get-DotBridgeText "找不到指定的解释器：$Python" "Interpreter not found · $Python" "指定のインタープリターが見つかりません · $Python") }
     $probe = @'
 import json
 import sys
@@ -62,22 +91,22 @@ print(json.dumps(str(Path(sys._base_executable).resolve())))
             if (Test-Path -LiteralPath $windowPath -PathType Leaf) { return $path }
         }
     }
-    throw "需要带 pythonw.exe 的 Python 3.11 至 3.14：$Python"
+    throw (Get-DotBridgeText "需要带 pythonw.exe 的 Python 3.11 至 3.14：$Python" "Python 3.11–3.14 with pythonw.exe required · $Python" "pythonw.exe を含む Python 3.11～3.14 が必要です · $Python")
 }
 
 function Get-DotBridgeArchitectureNote([string]$Architecture, [int]$Build) {
     if ($Architecture -in 'AMD64','x86_64') { return '' }
     if ($Architecture -eq 'ARM64') {
-        if ($Build -lt 22000) { throw 'Windows 10 ARM64 不支持 Dot Bridge 所需的 x64 仿真，请升级到 Windows 11。' }
-        return 'Windows 11 ARM64 将通过仿真运行 x64 Python。'
+        if ($Build -lt 22000) { throw (Get-DotBridgeText 'Windows 10 ARM64 不支持 Dot Bridge 所需的 x64 仿真，请升级到 Windows 11。' "Windows 10 ARM64 lacks x64 emulation. Upgrade to Windows 11." "Windows 10 ARM64 には x64 エミュレーションがありません。Windows 11 に更新してください。") }
+        return (Get-DotBridgeText 'Windows 11 ARM64 将通过仿真运行 x64 Python。' "Windows 11 ARM64 will emulate x64 Python." "Windows 11 ARM64 では x64 Python をエミュレートします。")
     }
-    throw "Dot Bridge 需要 x64 Windows 或 Windows 11 ARM64，检测到 $Architecture。"
+    throw (Get-DotBridgeText "Dot Bridge 需要 x64 Windows 或 Windows 11 ARM64，检测到 $Architecture。" "Requires x64 Windows or Windows 11 ARM64. Detected $Architecture." "x64 Windows または Windows 11 ARM64 が必要です。検出結果 $Architecture")
 }
 
 function Get-DotBridgeMissingComponents {
     $net = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full' -Name Release -ErrorAction SilentlyContinue
     if ([int]$net.Release -lt 528040) {
-        '.NET Framework 4.8 或更高版本 https://dotnet.microsoft.com/download/dotnet-framework/net48'
+        (Get-DotBridgeText '.NET Framework 4.8 或更高版本 https://dotnet.microsoft.com/download/dotnet-framework/net48' ".NET Framework 4.8 or later https://dotnet.microsoft.com/download/dotnet-framework/net48" ".NET Framework 4.8 以降 https://dotnet.microsoft.com/download/dotnet-framework/net48")
     }
     # EdgeUpdate 的计算机级记录在 32 位视图，用户级记录在 HKCU。
     $machine = if ([Environment]::Is64BitProcess) { 'HKLM:\SOFTWARE\WOW6432Node' } else { 'HKLM:\SOFTWARE' }
@@ -94,7 +123,7 @@ function Assert-DotBridgeDesktopRuntime([bool]$Interactive) {
     while ($true) {
         $missing = @(Get-DotBridgeMissingComponents)
         if (-not $missing) { return }
-        $message = "请从微软官网下载并安装以下组件：`n$($missing -join "`n")`n完成后请重试以重新检测。"
+        $message = (Get-DotBridgeText "请从微软官网下载并安装以下组件：`n$($missing -join "`n")`n完成后请重试以重新检测。" "Install these components from Microsoft and retry.`n$($missing -join "`n")" "以下を Microsoft からインストールして再試行してください。`n$($missing -join "`n")")
         if ($Interactive) {
             Add-Type -AssemblyName System.Windows.Forms
             if ([Windows.Forms.MessageBox]::Show($message, 'Dot Bridge', 'RetryCancel', 'Warning') -eq 'Retry') { continue }
@@ -106,7 +135,7 @@ function Assert-DotBridgeDesktopRuntime([bool]$Interactive) {
 function Assert-DotBridgePlainPath([string]$Path, [bool]$Directory) {
     $item = Get-Item -LiteralPath $Path -Force
     if ($item.PSIsContainer -ne $Directory -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw "安装目录内不接受链接或类型不符的路径：$Path"
+        throw (Get-DotBridgeText "安装目录内不接受链接或类型不符的路径：$Path" "Link or unexpected path type in installation · $Path" "リンクまたは不正な種類のパスです · $Path")
     }
 }
 
@@ -142,22 +171,22 @@ function Get-DotBridgePythonPin {
     $url = "https://github.com/astral-sh/python-build-standalone/releases/download/$($pin.build)/$($name.Replace('+','%2B'))-install_only.tar.gz"
     if ($pin.version -notmatch '^\d+\.\d+\.\d+$' -or $pin.build -notmatch '^\d{8}$' -or
         $asset.archive -cne "$name-install_only.tar.gz" -or $asset.url -cne $url -or $asset.sha256 -notmatch '^[a-f0-9]{64}$') {
-        throw 'runtime_manifest.json 中的 Windows Python 归档信息有误。'
+        throw (Get-DotBridgeText 'runtime_manifest.json 中的 Windows Python 归档信息有误。' "Invalid Windows Python archive in runtime_manifest.json." "runtime_manifest.json の Windows Python アーカイブが無効です。")
     }
     return [pscustomobject]@{ Name=$name; Version=$pin.version; Asset=$asset }
 }
 
 function Confirm-DotBridgePython($Pin, [string]$Note) {
     Add-Type -AssemblyName System.Windows.Forms
-    $message = "将从 github.com/astral-sh/python-build-standalone 下载 Python $($Pin.Version)（x64，约 $($Pin.Asset.size_mb) MB），放进 Dot Bridge 安装目录，不改 PATH、不写注册表。`n$Note`n继续安装吗？"
+    $message = (Get-DotBridgeText "将从 github.com/astral-sh/python-build-standalone 下载 Python $($Pin.Version)（x64，约 $($Pin.Asset.size_mb) MB），放进 Dot Bridge 安装目录，不改 PATH、不写注册表。`n$Note`n继续安装吗？" "Download Python $($Pin.Version) (x64, about $($Pin.Asset.size_mb) MB) from github.com/astral-sh/python-build-standalone into Dot Bridge? PATH and registry stay unchanged.`n$Note" "github.com/astral-sh/python-build-standalone から Python $($Pin.Version)（x64、約 $($Pin.Asset.size_mb) MB）を Dot Bridge にダウンロードしますか？ PATH とレジストリは変更しません。`n$Note")
     return [Windows.Forms.MessageBox]::Show($message, 'Dot Bridge', 'OKCancel', 'Question') -eq 'OK'
 }
 
 function Save-DotBridgePythonArchive($Asset, [string]$Archive) {
     $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
-    Write-Host "下载 $($Asset.archive)（约 $($Asset.size_mb) MB）"
+    Write-DotBridgePhase (Get-DotBridgeText "Downloading Python / 下载 $($Asset.archive)（约 $($Asset.size_mb) MB）" "Downloading $($Asset.archive) (~$($Asset.size_mb) MB)" "$($Asset.archive) をダウンロード（約 $($Asset.size_mb) MB）")
     & $curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --progress-bar --connect-timeout 20 --output $Archive $Asset.url
-    if ($LASTEXITCODE -ne 0) { throw '下载 Python 失败，请检查网络后重试。' }
+    if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '下载 Python 失败，请检查网络后重试。' "Python download failed. Check the network and retry." "Python のダウンロード失敗。接続を確認して再試行してください。") }
 }
 
 function Assert-DotBridgePythonPackage([string]$Folder, $Pin, [switch]$Staged) {
@@ -171,7 +200,7 @@ function Assert-DotBridgePythonPackage([string]$Folder, $Pin, [switch]$Staged) {
     }
     if (-not $Staged) {
         Assert-DotBridgePlainPath $receipt $false
-        if ([IO.File]::ReadAllText($receipt) -ne ($hashes -join "`n")) { throw "私有 Python 校验不符：$Folder" }
+        if ([IO.File]::ReadAllText($receipt) -ne ($hashes -join "`n")) { throw (Get-DotBridgeText "私有 Python 校验不符：$Folder" "Private Python checksum mismatch · $Folder" "専用 Python のチェックサム不一致 · $Folder") }
     }
     $probe = @'
 import os, sys, sysconfig
@@ -183,7 +212,7 @@ if (sys.implementation.name != 'cpython' or sys.version.split()[0] != sys.argv[1
 '@
     $exe = Join-Path $Folder 'python.exe'
     & $exe -I -B -c $probe $Pin.Version $exe
-    if ($LASTEXITCODE -ne 0) { throw "私有 Python 版本、架构或模块检查失败：$Folder" }
+    if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText "私有 Python 版本、架构或模块检查失败：$Folder" "Python version, architecture or module check failed · $Folder" "Python のバージョン、構成、モジュール確認失敗 · $Folder") }
     if ($Staged) { [IO.File]::WriteAllText($receipt, ($hashes -join "`n")) }
 }
 
@@ -198,18 +227,18 @@ function Install-DotBridgePython($Pin, [string]$Root, [string]$Target, $Changes)
         [IO.Directory]::CreateDirectory($stage) | Out-Null
         $archive = Join-Path $stage 'python.tar.gz'
         Save-DotBridgePythonArchive $Pin.Asset $archive
-        Write-Host '核对 Python 归档的 SHA-256…'
+        Write-Host (Get-DotBridgeText '核对 Python 归档的 SHA-256…' "Checking Python archive SHA-256…" "Python の SHA-256 を検証中…")
         if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $Pin.Asset.sha256) {
-            throw 'Python 归档 SHA-256 校验不符，已拒绝安装。'
+            throw (Get-DotBridgeText 'Python 归档 SHA-256 校验不符，已拒绝安装。' "Python archive SHA-256 mismatch. Installation blocked." "Python の SHA-256 不一致。中止しました。")
         }
         if ($DryRun) {
-            Write-Host 'Python 归档校验通过，干跑不解压、不安装。'
+            Write-Host (Get-DotBridgeText 'Python 归档校验通过，干跑不解压、不安装。' "Archive verified. Dry run skips extraction and installation." "検証完了。プレビューでは展開、インストールしません。")
             return
         }
-        Write-Host '解压并检查私有 Python…'
+        Write-Host (Get-DotBridgeText '解压并检查私有 Python…' "Extracting and checking private Python…" "専用 Python を展開して確認中…")
         $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
         & $tar -xzf $archive -C $stage
-        if ($LASTEXITCODE -ne 0) { throw '解压 Python 失败。' }
+        if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '解压 Python 失败。' "Could not extract Python." "Python を展開できません。") }
         $folder = Join-Path $stage 'python'
         Assert-DotBridgePythonPackage $folder $Pin -Staged
         $runtime = Split-Path -Parent $Target
@@ -247,13 +276,19 @@ function Resolve-DotBridgePython([string]$Root, [bool]$Interactive, [string]$Not
             }
             foreach ($item in Get-ChildItem -LiteralPath $Root -Force) {
                 if ($item.Name -notin $allowed -and -not ($item.PSIsContainer -and $item.Name -like '.install-staging-*')) {
-                    throw "无法确认安装目录归属，请核对 $($item.FullName)。"
+                    throw (Get-DotBridgeText "无法确认安装目录归属，请核对 $($item.FullName)。" "Cannot verify ownership of $($item.FullName)." "所有権を確認できません · $($item.FullName)")
                 }
             }
         }
         if ($existing) {
             $Python = Get-DotBridgeLegacyBase $Root
-            if ($Python) { return Get-SafetyWallPython }
+            if ($Python) {
+                try { return Get-SafetyWallPython }
+                catch {
+                    Write-Warning (Get-DotBridgeText "旧解释器不可用，将检查经校验的私有 Python。$($_.Exception.Message)" "Old interpreter unavailable. Checking private Python. $($_.Exception.Message)" "旧環境を利用できません。専用 Python を確認します。$($_.Exception.Message)")
+                    $Python = ''
+                }
+            }
         }
         if (Test-Path -LiteralPath $runtime) { Assert-DotBridgePlainPath $runtime $true }
     }
@@ -265,48 +300,87 @@ function Resolve-DotBridgePython([string]$Root, [bool]$Interactive, [string]$Not
         return Join-Path $target 'python.exe'
     }
     if ($Interactive) {
-        if (-not (Confirm-DotBridgePython $pin $Note)) { throw '已取消安装 Python。' }
+        if (-not (Confirm-DotBridgePython $pin $Note)) { throw (Get-DotBridgeText '已取消安装 Python。' "Python installation cancelled." "Python の導入をキャンセルしました。") }
     } elseif (-not $InstallPython) {
-        throw '缺少 Dot Bridge 私有 Python，请加 -InstallPython 允许下载，或用 -Python 指定开发用解释器。'
+        throw (Get-DotBridgeText '缺少 Dot Bridge 私有 Python，请加 -InstallPython 允许下载，或用 -Python 指定开发用解释器。' "Private Python missing. Allow download with -InstallPython or specify a developer interpreter with -Python." "専用 Python がありません。-InstallPython でダウンロードを許可するか -Python で開発用環境を指定してください。")
     }
     return Install-DotBridgePython $pin $Root $target $Changes
 }
 
 $locationKey = 'HKCU:\Software\ProjectUta\DotBridge'
 
+function Use-DotBridgeSavedLanguage($Directory) {
+    if ($Language -or $Directory -isnot [string] -or $Directory -notmatch '^[A-Z]:\\') { return }
+    # Read only a marked installation's ordinary files. Leave diagnostics to the regular checks.
+    try {
+        Assert-DotBridgePlainPath $Directory $true
+        if (-not (Test-DotBridgeInstallMarker $Directory)) { return }
+        $data = Join-Path $Directory 'data'
+        Assert-DotBridgePlainPath $data $true
+        $saved = (Read-DotBridgeMetadata (Join-Path $data 'settings.json')).language
+        if ($saved -is [string] -and $saved -cin 'zh','ja','en') { $script:installLanguage = $saved }
+    } catch { return }
+}
+
 function Get-DotBridgeInstallation {
-    $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
-    $registered = (Get-ItemProperty -LiteralPath $locationKey -Name InstallDir -ErrorAction SilentlyContinue).InstallDir
-    $taskDir = $null
-    foreach ($action in $task.Actions) {
-        if ($action.Arguments -match '^\s*(?:-I\s+)?"([^"]+\\main\.py)"\s+scan\s*$') {
-            $taskDir = [IO.Path]::GetDirectoryName($Matches[1])
-            break
+    try {
+        $script:registered = (Get-ItemProperty -LiteralPath $locationKey -ErrorAction Stop).InstallDir
+    } catch [System.Management.Automation.ItemNotFoundException] { $script:registered = $null }
+    Use-DotBridgeSavedLanguage $registered
+    $script:scanTask = Get-DotBridgeTask $taskName
+    $dir = $registered
+    if ($scanTask) {
+        $action = @($scanTask.Actions)[0]
+        if ($action.Arguments -notmatch '^-I "([A-Z]:\\[^"]+)\\main\.py" scan$' -or
+            -not (Test-DotBridgeScanTask $scanTask $Matches[1])) {
+            throw (Get-DotBridgeText "无法核实计划任务 $taskName 的操作、路径或用户。请在任务计划程序中检查并修复，未覆盖任务。" "Cannot verify task $taskName. Repair its action, path and owner in Task Scheduler. Nothing overwritten." "タスク $taskName の操作、パス、所有者を確認できません。タスクスケジューラで修復してください。上書きしていません。")
         }
+        $dir = $action.WorkingDirectory
+        # A stale registry path can coexist with a verified task. Localize the conflict too.
+        if (!$installLanguage -and $dir -ne $registered) { Use-DotBridgeSavedLanguage $dir }
+        if ($registered -and $registered -ne $dir) { throw (Get-DotBridgeText '计划任务与安装记录不一致，请先修复。' "Scheduled task conflicts with installation record. Repair first." "タスクとインストール記録が一致しません。修復してください。") }
     }
-    foreach ($candidate in $taskDir, $registered) {
-        if ($candidate -isnot [string] -or $candidate -notmatch '^[A-Z]:\\' -or
-            -not (Test-Path -LiteralPath $candidate -PathType Container)) { continue }
-        $dir = [IO.Path]::GetFullPath($candidate).TrimEnd('\')
-        Assert-DotBridgePlainPath $dir $true
-        if (-not (Test-DotBridgeInstallMarker $dir)) { continue }
-        if ($taskDir -and $registered -and $taskDir -ne $registered) {
-            [Console]::Error.WriteLine("计划任务与安装记录不一致，使用已验证的目录 $dir。")
-        }
-        return $dir
+    if ($null -eq $dir) { return }
+    if ($dir -isnot [string] -or $dir -notmatch '^[A-Z]:\\' -or
+        [IO.Path]::GetFullPath($dir) -ne $dir -or -not (Test-Path -LiteralPath $dir -PathType Container)) {
+        throw (Get-DotBridgeText "安装记录无法核实，请修复路径 $dir。" "Cannot verify installation record. Repair $dir." "記録を確認できません。$dir を修復してください。")
     }
+    Assert-DotBridgePlainPath $dir $true
+    if (-not (Test-DotBridgeInstallMarker $dir)) { throw (Get-DotBridgeText "无法核实安装标记，请检查并修复 $dir。未覆盖计划任务。" "Cannot verify marker. Repair $dir. Task unchanged." "マーカーを確認できません。$dir を修復してください。タスクは変更していません。") }
+    return $dir
+}
+
+function Get-DotBridgeVersion([string]$Root) {
+    $file = Join-Path $Root 'swall\VERSION'
+    if (Test-Path -LiteralPath $file) {
+        Assert-DotBridgePlainPath $file $false
+        $value = [IO.File]::ReadAllText($file).Trim()
+        if ($value -notmatch '^\d+\.\d+\.\d+([+-][a-z0-9+.-]+)?$') { throw (Get-DotBridgeText "无效的版本文件 $file" "Invalid version file $file" "バージョンファイルが無効です $file") }
+        return $value
+    }
+    return ''
 }
 
 function Read-DotBridgeMetadata([string]$File) {
-    if (Test-Path -LiteralPath $File -PathType Leaf) {
+    if (Test-Path -LiteralPath $File) {
         Assert-DotBridgePlainPath $File $false
-        try { return [IO.File]::ReadAllText($File) | ConvertFrom-Json } catch { return $null }
+        try {
+            $value = [IO.File]::ReadAllText($File) | ConvertFrom-Json
+            if ($value -isnot [pscustomobject] -or ($value.PSObject.Properties['tray_enabled'] -and
+                $value.tray_enabled -isnot [bool]) -or ($value.PSObject.Properties['ai_choice_pending'] -and
+                $value.ai_choice_pending -isnot [bool]) -or ($value.PSObject.Properties['ai_backend'] -and
+                $value.ai_backend -cnotin 'claude','codex','agy','none','api-openai','api-anthropic','api-gemini')) {
+                throw (Get-DotBridgeText '设置类型不正确' "Invalid settings type" "設定の型が無効です")
+            }
+            return $value
+        } catch { throw (Get-DotBridgeText "无法读取 $File，已保留原文件。请先备份，确认后手动改名重设。$_" "Cannot read $File. Original retained. Back up and rename manually to reset. $_" "$File を読み取れません。元のファイルは保持しました。バックアップ後に名前を変更してリセットしてください。$_") }
     }
 }
 
 function Write-DotBridgeDetection([string]$Directory) {
-    $info = [ordered]@{installed=[bool]$Directory; dir=$Directory; commit=''; backend=''; tray=$false}
+    $info = [ordered]@{installed=[bool]$Directory; dir=$Directory; version=''; commit=''; backend=''; tray=$false}
     if ($Directory) {
+        $info.version = Get-DotBridgeVersion $Directory
         $sha = Join-Path $Directory 'installed_commit.txt'
         if (Test-Path -LiteralPath $sha -PathType Leaf) {
             Assert-DotBridgePlainPath $sha $false
@@ -320,13 +394,13 @@ function Write-DotBridgeDetection([string]$Directory) {
         }
         $info.tray = $settings.tray_enabled -is [bool] -and $settings.tray_enabled
         $config = Read-DotBridgeMetadata (Join-Path $Directory 'config.json')
-        foreach ($value in $settings.ai_backend, $config.ai_backend) {
-            if ($value -is [string] -and $value -cin 'claude','codex','agy','none','api-openai','api-anthropic','api-gemini') {
-                $info.backend = $value
-                break
-            }
+        if ($settings.ai_backend -eq 'none') { $info.backend = 'none' }
+        elseif ($settings.ai_backend -and -not $settings.ai_choice_pending) {
+            $base = if ($settings.PSObject.Properties['ai_config_backend']) { $settings.ai_config_backend } else { $settings.ai_backend }
+            if ($base -ceq $config.ai_backend) { $info.backend = $settings.ai_backend }
         }
     }
+    $info.pending = !$info.backend -or [bool]$settings.ai_choice_pending
     $info | ConvertTo-Json -Compress
 }
 
@@ -336,11 +410,65 @@ if ($Detect) {
 }
 
 $helper = Join-Path $PSScriptRoot 'install_snapshot.py'
-if ($PSBoundParameters.ContainsKey('Me')) { Write-Warning '已忽略 -Me，请在添加群组时指定身份。' }
+if ($PSBoundParameters.ContainsKey('Me')) { Write-Warning (Get-DotBridgeText '已忽略 -Me，请在添加群组时指定身份。' "-Me ignored. Select your identity when adding a group." "-Me は無視されます。グループ追加時に指定してください。") }
 $interactive = -not ($DryRun -or $NoTask -or $MyInvocation.ExpectingInput -or [Console]::IsInputRedirected -or
                       -not [Environment]::UserInteractive -or [Environment]::GetCommandLineArgs() -contains '-NonInteractive')
 $lock = if (-not $DryRun) { Enter-DotBridgeChange }
+function Save-DotBridgeState([string]$File) {
+    if (!$File) { return }
+    $bytes = $null
+    if (Test-Path -LiteralPath $File) {
+        Assert-DotBridgePlainPath $File $false
+        $bytes = [IO.File]::ReadAllBytes($File)
+    }
+    $saved[$File] = $bytes
+}
+
+function Restore-DotBridgeState {
+    if ($newTask) {
+        $current = Get-DotBridgeTask $taskName
+        if ($current) {
+            if (-not (Test-DotBridgeScanTask $current $workingDir)) { throw (Get-DotBridgeText '计划任务已改变，无法安全回滚。' "Task changed. Unsafe to roll back." "タスク変更のため復元できません。") }
+            Stop-ScheduledTask -TaskPath '\' -TaskName $taskName
+            Unregister-ScheduledTask -TaskPath '\' -TaskName $taskName -Confirm:$false
+        }
+    }
+    if ($published) {
+        & $python -ISB $helper --rollback $workingDir $transaction
+        if ($LASTEXITCODE) { throw (Get-DotBridgeText '恢复程序文件失败。' "Program restore failed." "プログラムの復元に失敗しました。") }
+    }
+    if (Test-Path -LiteralPath "$transaction\environment\changed") {
+        & $python -IB (Join-Path $PSScriptRoot 'install_venv.py') $workingDir --backup "$transaction\environment" --restore
+        if ($LASTEXITCODE) { throw (Get-DotBridgeText '恢复 venv 失败。' "venv restore failed." "venv の復元に失敗しました。") }
+    }
+    if (!$NoTask -and $paths.Link -and !$objects.OwnLink -and (Test-Path -LiteralPath $paths.Link)) {
+        if (!(Test-DotBridgeLink $paths (Get-DotBridgeRecord $paths))) { throw (Get-DotBridgeText "保留无法核实的快捷方式 $($paths.Link)" "Keeping unverified shortcut $($paths.Link)" "未確認のショートカットを保持します $($paths.Link)") }
+    }
+    foreach ($file in $saved.Keys) {
+        if (Test-Path -LiteralPath $file) {
+            Assert-DotBridgePlainPath $file $false
+            if (($file -eq $paths.Link -and $objects.OwnLink) -or $file -eq $paths.Legacy.Link) { continue }
+        }
+        if ($null -eq $saved[$file]) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+        else { [IO.File]::WriteAllBytes($file, $saved[$file]) }
+    }
+    if ($wroteLocation -and !$registered) { Remove-ItemProperty -LiteralPath $locationKey -Name InstallDir }
+    if ($retiredTask) {
+        Register-ScheduledTask -TaskPath '\' -TaskName $taskName -Xml $oldXml | Out-Null
+    }
+    if ($objects.OwnTask -and $objects.Task.State -eq 'Running') {
+        $current = Get-DotBridgeObjects $paths
+        if ($current.OwnTask -and $current.Task.State -ne 'Running') {
+            Start-ScheduledTask -TaskName $paths.Task -TaskPath '\'
+        }
+    }
+}
+
 $changes = @{}
+$saved = @{}
+$transaction = $null
+$newTask = $retiredTask = $published = $wroteLocation = $committed = $false
+$previousLanguage = $env:DOTBRIDGE_LANG
 try {
 $existingDir = Get-DotBridgeInstallation
 $sourceDir = (Resolve-Path -LiteralPath $PSScriptRoot).ProviderPath
@@ -349,26 +477,34 @@ $deployed = (Test-Path -LiteralPath (Join-Path $sourceDir 'installed_commit.txt'
 if (-not $PSBoundParameters.ContainsKey('InstallDir')) {
     if ($existingDir -or $deployed) {
         $InstallDir = if ($existingDir) { $existingDir } else { $sourceDir }
-        if ($interactive) { [void](Read-Host "将在原位置升级 $InstallDir，回车继续") }
     } elseif ($interactive) {
-        $answer = Read-Host "安装到哪里？回车使用默认位置 $InstallDir"
+        $answer = Read-Host (Get-DotBridgeText "安装到哪里？回车使用默认位置 $InstallDir" "Installation folder (Enter for $InstallDir)" "インストール先（Enter で $InstallDir）")
         if ($answer.Trim()) { $InstallDir = $answer.Trim().Trim('"') }
     }
 }
 $workingDir = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir))
 if ($workingDir -ne [IO.Path]::GetPathRoot($workingDir)) { $workingDir = $workingDir.TrimEnd('\') }
 if ($existingDir -and $workingDir -ne $existingDir) {
-    throw "已安装在 $existingDir，每个用户只能有一份。升级请省略目录或指定 $existingDir；换位置请先卸载。"
+    throw (Get-DotBridgeText "已安装在 $existingDir，每个用户只能有一份。升级请省略目录或指定 $existingDir；换位置请先卸载。" "Already installed in $existingDir. One copy per user. Omit the folder for upgrades. Uninstall before relocating." "$existingDir に導入済みです。ユーザーごとに 1 件のみです。更新時は場所を省略し、移動前にはアンインストールしてください。")
 }
 $inPlace = $deployed -and $workingDir -eq $sourceDir
-$wizardArgs = @()
-if ($OpenWizard -and -not $NoTask) {
-    $wizardArgs = @('--wizard', 'fresh')
-} elseif ($interactive -and -not $NoTray) {
-    $upgrade = (Test-Path -LiteralPath (Join-Path $workingDir 'installed_commit.txt') -PathType Leaf) -and
-               (Test-Path -LiteralPath (Join-Path $workingDir 'main.py') -PathType Leaf)
-    $wizardArgs = @('--wizard', $(if ($upgrade) { 'upgrade' } else { 'fresh' }))
+if (!$existingDir) { Use-DotBridgeSavedLanguage $workingDir }
+if ($interactive -and !$PSBoundParameters.ContainsKey('InstallDir') -and ($existingDir -or $deployed)) {
+    [void](Read-Host (Get-DotBridgeText "将在原位置升级 $InstallDir，回车继续" "Upgrade in place at $InstallDir. Press Enter to continue" "$InstallDir で更新します。Enter で続行"))
 }
+# Keep Python's installer prompts in the same language as this script.
+$env:DOTBRIDGE_LANG = Get-DotBridgeText 'zh' 'en' 'ja'
+$wizardArgs = @()
+if (($OpenWizard -or $interactive) -and -not $NoTask) { $wizardArgs = @('--wizard', 'upgrade') }
+$oldVersion = Get-DotBridgeVersion $workingDir
+$newVersion = Get-DotBridgeVersion $sourceDir
+if ($oldVersion -and $newVersion -and [version]($oldVersion -split '[-+]')[0] -gt [version]($newVersion -split '[-+]')[0]) {
+    Write-Warning (Get-DotBridgeText "Downgrade / 降级 $oldVersion -> $newVersion" "Downgrade $oldVersion -> $newVersion" "ダウングレード $oldVersion -> $newVersion")
+    if (-not ($AllowDowngrade -or $DryRun -or ($interactive -and (Read-Host (Get-DotBridgeText '降级请输入 YES' "Type YES to downgrade" "ダウングレードするには YES を入力")) -ceq 'YES'))) {
+        throw (Get-DotBridgeText '已取消降级。请在使用 -AllowDowngrade 前检查已安装版本。' "Downgrade cancelled. Check the installed version before using -AllowDowngrade." "ダウングレード中止。-AllowDowngrade の前にバージョンを確認してください。")
+    }
+}
+Write-DotBridgePhase (Get-DotBridgeText 'Checking desktop components / 检查桌面组件' "Checking desktop components" "デスクトップ環境を確認中")
 $arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 # x64 仿真下进程环境可能只报告 AMD64。
 $native = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' -Name PROCESSOR_ARCHITECTURE -ErrorAction SilentlyContinue
@@ -377,24 +513,26 @@ $build = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\Cur
 $note = Get-DotBridgeArchitectureNote $arch $build
 if ($note) { Write-Host $note }
 Assert-DotBridgeDesktopRuntime $interactive
+Write-DotBridgePhase (Get-DotBridgeText 'Python / 检查或下载解释器' "Checking or downloading Python" "Python を確認またはダウンロード中")
 $python = Resolve-DotBridgePython $workingDir $interactive $note $changes
 if ($DryRun -and -not $python) { Exit-Install 0 }
 if (-not $PSBoundParameters.ContainsKey('Backend')) {
     $configured = & $python -ISB $helper --configured-backend $workingDir
-    if ($LASTEXITCODE -ne 0) { throw '读取 AI 后端失败。' }
+    if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '读取 AI 后端失败。' "Cannot read AI backend." "AI 設定を読み取れません。") }
     if ($configured) {
         $Backend = $configured
-        Write-Output "沿用已配置的 AI 后端：$Backend"
+        Write-Output (Get-DotBridgeText "沿用已配置的 AI 后端：$Backend" "Keeping AI backend $Backend" "既存の AI を維持します $Backend")
     } elseif ($interactive) {
         $Backend = Read-SafetyWallBackend
     } else {
+        $PendingChoice = $true
         $Backend = 'none'
-        Write-Output '非交互安装未指定后端，先跳过 AI 分析（none），可在安装引导中选择。'
+        Write-Output (Get-DotBridgeText '非交互安装未指定后端，先跳过 AI 分析（none），可在安装引导中选择。' "No backend specified. AI analysis paused until Setup." "AI 未指定。セットアップまで分析を停止します。")
     }
 }
 $Backend = $Backend.ToLowerInvariant()
 if ($NoTask) {
-    Write-Output '-NoTask：跳过托盘选择、开始菜单入口、扫描任务和托盘任务。'
+    Write-Output (Get-DotBridgeText '-NoTask：跳过托盘选择、开始菜单入口、扫描任务和托盘任务。' "-NoTask skips the shortcut, tray and scan tasks." "-NoTask はショートカット、トレイ、スキャンタスクを省略します。")
 } else {
     $paths = Get-DotBridgePaths $workingDir $taskName
     $choice = if ($Tray) { 'on' } elseif ($NoTray) { 'off' } else { 'ask' }
@@ -402,37 +540,64 @@ if ($NoTask) {
     if ($MyInvocation.ExpectingInput -or [Console]::IsInputRedirected -or -not [Environment]::UserInteractive -or
             [Environment]::GetCommandLineArgs() -contains '-NonInteractive') { $choiceArgs += '--non-interactive' }
     $selected = & $python -ISB $helper @choiceArgs
-    if ($LASTEXITCODE -ne 0 -or $selected -notin 'on','off') { throw '请让使用者选择是否常驻托盘，再指定 -Tray 或 -NoTray。' }
+    if ($LASTEXITCODE -ne 0 -or $selected -notin 'on','off') { throw (Get-DotBridgeText '请让使用者选择是否常驻托盘，再指定 -Tray 或 -NoTray。' "Ask the user to choose -Tray or -NoTray." "利用者が -Tray または -NoTray を選択してください。") }
     $objects = Get-DotBridgeObjects $paths
     Assert-DotBridgeObjects $objects -CheckLink
-    Write-Output "Dot Bridge：tray_enabled=$selected；登记开始菜单 $($paths.Link)。"
+    Write-Output (Get-DotBridgeText "Dot Bridge：tray_enabled=$selected；登记开始菜单 $($paths.Link)。" "Dot Bridge tray_enabled=$selected · Start menu $($paths.Link)" "Dot Bridge tray_enabled=$selected · スタートメニュー $($paths.Link)")
     if ($DryRun -and $objects.Legacy) { Remove-LegacyDesktop $paths.Legacy -Preview }
-    if ($DryRun -and $inPlace) { Write-Output "如需更换 venv，先停止本安装的审核窗口和 WebView2：$workingDir" }
-    if ($DryRun -or $inPlace) { Stop-DotBridgeTray $paths $objects -Preview:$DryRun }
+    if ($DryRun -and $inPlace) { Write-Output (Get-DotBridgeText "如需更换 venv，先停止本安装的审核窗口和 WebView2：$workingDir" "Stop this review window and WebView2 before replacing venv · $workingDir" "venv 交換前に確認画面と WebView2 を終了します · $workingDir") }
+    if ($DryRun) { Stop-DotBridgeTray $paths $objects -Preview }
+}
+if (-not $DryRun) {
+    if ($NoTask -and $scanTask) { throw (Get-DotBridgeText '已有扫描任务，请用完整安装命令更新。' "Scan task exists. Use the full update command." "スキャンタスクがあります。通常の更新コマンドを使ってください。") }
+    if (Test-Path -LiteralPath $workingDir) { Assert-DotBridgePlainPath $workingDir $true }
+    else { [IO.Directory]::CreateDirectory($workingDir) | Out-Null; $changes.Root = $workingDir }
+    $data = Join-Path $workingDir 'data'
+    if (Test-Path -LiteralPath $data) { Assert-DotBridgePlainPath $data $true }
+    $settings = Join-Path $data 'settings.json'
+    $null = Read-DotBridgeMetadata $settings
+    Save-DotBridgeState $settings
+    if ($inPlace) { Save-DotBridgeState (Join-Path $workingDir 'config.json') }
+    if (!$NoTask) {
+        foreach ($file in $paths.Record, $paths.Link, $paths.Legacy.Record) { Save-DotBridgeState $file }
+        if ($objects.Legacy -and (Test-DotBridgeLink $paths.Legacy $objects.Legacy)) { Save-DotBridgeState $paths.Legacy.Link }
+    }
+    $transaction = Join-Path $workingDir ('.install-staging-' + [Guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($transaction) | Out-Null
+    if ($scanTask) {
+        $oldXml = Export-ScheduledTask -TaskName $taskName -TaskPath '\'
+        $current = Get-DotBridgeTask $taskName
+        if (!$oldXml -or !(Test-DotBridgeScanTask $current $workingDir) -or $current.State -eq 'Running') {
+            throw (Get-DotBridgeText '扫描任务正在运行或已改变，请稍后重试。' "Scan task busy or changed. Retry later." "スキャン実行中または変更済みです。後ほど再試行してください。")
+        }
+        Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false
+        $retiredTask = $true
+    }
+    if ($inPlace -and !$NoTask) { Stop-DotBridgeTray $paths $objects }
+    Write-DotBridgePhase (Get-DotBridgeText 'Preparing files and UI dependencies / 准备文件和界面依赖' "Preparing files and UI dependencies" "ファイルと画面の依存関係を準備中")
 }
 if (-not $inPlace) {
     $argsCopy = @('--backend', $Backend)
     if (-not $NoTask) { $argsCopy += '--desktop' }
-    if ($DryRun) { $argsCopy += '--dry-run' }
+    if ($DryRun) { $argsCopy += '--dry-run' } else { $argsCopy += @('--transaction', $transaction) }
     & $python -I -S -B $helper @argsCopy -- $workingDir $Commit
-    if ($LASTEXITCODE -ne 0) { throw '安装快照失败。' }
-    $changes.Clear()  # 已发布的 venv 依赖这一份 Python。
+    if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '安装快照失败。' "Snapshot installation failed." "スナップショット導入失敗。") }
+    $published = !$DryRun
 } else {
-    Write-Output "原地安装：$workingDir"
+    Write-Output (Get-DotBridgeText "原地安装：$workingDir" "Installing in place · $workingDir" "現在の場所に導入 · $workingDir")
     if (-not $DryRun) {
         $previousCloseReview = $env:SAFETY_WALL_CLOSE_REVIEW
         try {
             $env:SAFETY_WALL_CLOSE_REVIEW = if ($NoTask) { '0' } else { '1' }
-            & $python -I -B (Join-Path $workingDir 'install_venv.py') $workingDir
-            if ($LASTEXITCODE -ne 0) { throw '安装界面运行环境失败。' }
-            $changes.Clear()
+            & $python -I -B (Join-Path $workingDir 'install_venv.py') $workingDir --backup "$transaction\environment"
+            if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '安装界面运行环境失败。' "UI runtime installation failed." "画面環境の導入失敗。") }
         } finally { $env:SAFETY_WALL_CLOSE_REVIEW = $previousCloseReview }
     }
     $configFile = Join-Path $workingDir 'config.json'
     $configArgs = @($workingDir, (Join-Path $workingDir 'config.example.json'), $Backend)
     if (-not $DryRun) { $configArgs += @('--output', $configFile) }
     & $python -I -B $helper --config-only @configArgs
-    if ($LASTEXITCODE -ne 0) { throw '配置失败。' }
+    if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '配置失败。' "Configuration failed." "設定に失敗しました。") }
 }
 $pythonw = Join-Path $workingDir 'venv\Scripts\pythonw.exe'
 $commandXml = [Security.SecurityElement]::Escape($pythonw)
@@ -466,35 +631,53 @@ $xml = @"
 if ($DryRun -and -not $NoTask) {
     Write-Output $xml
     if ($selected -eq 'on') {
-        Write-Output "注册并立即启动 $($paths.Task)"
+        Write-Output (Get-DotBridgeText "注册并立即启动 $($paths.Task)" "Register and start $($paths.Task)" "登録して起動します $($paths.Task)")
         Write-Output (New-DotBridgeTaskXml $paths)
-    } else { Write-Output "移除本安装的 $($paths.Task)" }
-} elseif (-not $NoTask -and -not $DryRun) {
-    Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Xml $xml -Force | Out-Null
-    Write-Output '已安装计划任务 GroupchatSafetyWall。'
-}
-
-if (-not $DryRun) {
+    } else { Write-Output (Get-DotBridgeText "移除本安装的 $($paths.Task)" "Remove task $($paths.Task)" "タスクを削除します $($paths.Task)") }
+} elseif (-not $DryRun) {
     Assert-DotBridgeDesktopRuntime $interactive
+    Write-DotBridgePhase (Get-DotBridgeText 'Self-test / 检查 Python、venv 和界面' "Checking Python, venv and UI" "Python、venv、画面を確認中")
+    $consent = if ($PendingChoice) { '--pending' }
+               elseif ($PSBoundParameters.ContainsKey('Backend') -or ($interactive -and !$configured)) { '--confirmed' }
+    $checkArgs = @('--finish', $workingDir, '--check-only')
+    if ($consent) { $checkArgs += $consent }
+    & $python -I -B $helper @checkArgs
+    if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText "安装自检失败，请查看上方输出（退出码 $LASTEXITCODE）。" "Self-test failed (exit $LASTEXITCODE). See above." "自己テスト失敗（終了コード $LASTEXITCODE）。上の出力を確認してください。") }
     if (-not $NoTask) {
+        Write-DotBridgePhase (Get-DotBridgeText 'Registering desktop and tasks / 登记桌面入口和任务' "Registering desktop and tasks" "ショートカットとタスクを登録中")
         Install-DotBridgeLink $paths
+        if (-not (Test-Path -LiteralPath $locationKey)) { New-Item -Path $locationKey -Force | Out-Null }
+        Set-ItemProperty -LiteralPath $locationKey -Name InstallDir -Value $workingDir
+        $wroteLocation = $true
+        # Never use -Force. Even a task created between detection and registration must survive.
+        Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Xml $xml | Out-Null
+        $newTask = $true
         Set-DotBridgeStartup $paths ($selected -eq 'on') $python
     }
-    & $python -I -B $helper --finish $workingDir @wizardArgs
-    if ($LASTEXITCODE -ne 0) { throw "安装自检失败，请查看上方输出（退出码 $LASTEXITCODE）。" }
-    if (-not (Test-Path -LiteralPath $locationKey)) { New-Item -Path $locationKey -Force | Out-Null }
-    Set-ItemProperty -LiteralPath $locationKey -Name InstallDir -Value $workingDir
+    $committed = $true
+    $changes.Clear()
+    Write-Output (Get-DotBridgeText "Dot Bridge 已安装 / installed $workingDir" "Installed Dot Bridge in $workingDir" "Dot Bridge 導入完了 $workingDir")
+    & $python -I -B $helper --activate $workingDir @wizardArgs
+    if ($LASTEXITCODE) { Write-Warning (Get-DotBridgeText "已安装，设置未完成。请运行 & '$workingDir\venv\Scripts\python.exe' -I '$workingDir\main.py' setup" "Installed. Setup incomplete. Run & '$workingDir\venv\Scripts\python.exe' -I '$workingDir\main.py' setup" "導入済み。設定未完了。実行してください & '$workingDir\venv\Scripts\python.exe' -I '$workingDir\main.py' setup") }
 }
 } catch {
-    if ($objects.OwnTask -and $objects.Task.State -eq 'Running' -and -not $DryRun) {
-        $current = Get-DotBridgeObjects $paths
-        if ($current.OwnTask -and $current.Task.State -ne 'Running') {
-            Start-ScheduledTask -TaskName $paths.Task -TaskPath '\'
+    $failure = $_
+    if ($transaction -and !$committed) {
+        try {
+            Restore-DotBridgeState
+            [Console]::Error.WriteLine((Get-DotBridgeText '安装已回滚 / Rolled back.' "Rolled back." "復元しました。"))
+        } catch {
+            $changes.Clear()
+            $backup = $transaction
+            $transaction = $null
+            throw (Get-DotBridgeText "$failure 安装恢复未完成 / Rollback incomplete. $backup $_" "$failure Rollback incomplete. $backup $_" "$failure 復元未完了。$backup $_")
         }
     }
-    throw
+    throw $failure
 } finally {
+    $env:DOTBRIDGE_LANG = $previousLanguage
     try {
+        if ($transaction) { Remove-Item -LiteralPath $transaction -Recurse -Force }
         # 快照或 venv 尚未发布时，只撤回本次创建的包和空目录。
         if ($changes.Package) { Remove-Item -LiteralPath $changes.Package -Recurse -Force }
         foreach ($dir in $changes.Runtime, $changes.Root) {

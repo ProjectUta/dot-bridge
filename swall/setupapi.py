@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import shlex
+import shutil
 import sys
 from threading import Event, Lock, Thread
 import uuid
@@ -15,10 +17,30 @@ from . import apibackends, backends, ghauth, identity, runtime, toolrun
 from .state import FileLock, _mutex
 
 
+GUIDES = {"codex": "https://developers.openai.com/codex/cli/",
+          "claude": "https://code.claude.com/docs/en/setup",
+          "agy": "https://antigravity.google/cli"}
+
+
+def prerequisites(name):
+    tools = ("node", "npm") if name == "codex" else (() if os.name == "nt" else ("curl", "bash"))
+    return [tool for tool in tools if not shutil.which(tool)]
+
+
+def login_command(prefix):
+    if not all(part.isprintable() for part in prefix) or (
+            os.name == "nt" and any(re.search("[‘’‚‛]", part) for part in prefix)):
+        raise ValueError("无效的命令路径")
+    if os.name == "nt":
+        return "& " + " ".join("'" + arg.replace("'", "''") + "'" for arg in prefix)
+    return shlex.join(prefix)
+
+
 def cli_status(config, name):
     option = backends.option(config, name)
     row = dict(id=name, label=option["label"], installed=option["available"], version=None,
-               logged_in=None, install_command=install_command(name), login_command=name)
+               logged_in=None, install_command=install_command(name), login_command=None,
+               guide=GUIDES[name], missing=prerequisites(name), ready=False)
     if not row["installed"]:
         return row
     env = {k: os.environ[k] for k in backends.COMMON_ENV | backends.AUTH_ENV[name] if k in os.environ}
@@ -30,12 +52,14 @@ def cli_status(config, name):
 
     try:
         prefix = backends.command_prefix(config, name)
+        row["login_command"] = login_command(prefix)
         result = probe("--version")
         match = re.search(rb"\b\d+\.\d+\.\d+\b", result.stdout)
         if not result.returncode and match:
             row["version"] = match[0].decode("ascii")
         if name == "claude":
-            auth = json.loads(probe("auth", "status", "--json").stdout)
+            status = probe("auth", "status", "--json")
+            auth = json.loads(status.stdout) if status.returncode == 0 else {}
             if isinstance(auth, dict) and isinstance(auth.get("loggedIn"), bool):
                 row["logged_in"] = auth["loggedIn"]
         elif name == "codex":
@@ -44,17 +68,36 @@ def cli_status(config, name):
                 row["logged_in"] = status.returncode == 0
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
+    row["ready"] = row["logged_in"] is True and bool(row["version"])
     return row
 
 
-def open_cli(name, action, confirmed):
+def backend_ready(config, name):
+    if name in backends.LABELS:
+        return cli_status(config, name)["ready"]
+    return name in apibackends.LABELS and apibackends.status(config, name)["configured"]
+
+
+def choice_ready(config, data):
+    name, error = backends.selection(config, data)
+    return not error and (backends.confirmed_skip(data) if name == "none" else backend_ready(config, name))
+
+
+def open_cli(name, action, confirmed, config, expected):
     if confirmed is not True or name not in ("claude", "codex", "agy") or action not in ("install", "login"):
         return dict(ok=False, error="请确认有效的终端命令")
-    command = install_command(name) if action == "install" else name
     try:
+        if action == "install":
+            if prerequisites(name):
+                return dict(ok=False, error="缺少安装依赖")
+            command = install_command(name)
+        else:
+            command = login_command(backends.command_prefix(config, name))
+        if expected != command:
+            return dict(ok=False, error="命令已变化，请重新检测")
         if os.name == "nt":
             shell = Path(toolrun.system_dirs()[0]) / "WindowsPowerShell/v1.0/powershell.exe"
-            subprocess.Popen([str(shell), "-NoExit", "-Command", command], cwd=Path.home(),
+            subprocess.Popen([str(shell), "-NoProfile", "-NoExit", "-Command", command], cwd=Path.home(),
                              creationflags=subprocess.CREATE_NEW_CONSOLE)
         elif sys.platform == "darwin":
             script = 'on run argv\ntell application "Terminal"\nactivate\ndo script (item 1 of argv)\nend tell\nend run'
@@ -62,7 +105,7 @@ def open_cli(name, action, confirmed):
                            stdin=subprocess.DEVNULL, capture_output=True)
         else:
             return dict(ok=False, error="暂不支持此平台")
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         return dict(ok=False, error="无法打开终端，请检查权限")
     return dict(ok=True)
 
@@ -72,8 +115,16 @@ def _required_status(root, config, *, initialize):
     git = runtime.detect(root, config, "git")
     gh = runtime.detect(root, config, "gh")
     tools = toolrun.Tools(config, root=root)
-    login = (ghauth.status(tools) if gh["available"]
+    login = (ghauth.status(tools) if gh["available"] and git["available"]
              else dict(logged_in=False, login=None, plaintext=None))
+    if login.get("plaintext") is True:
+        args = ["auth", "logout", "--hostname", "github.com"]
+        if login.get("login"):
+            args.extend(["--user", login["login"]])
+        try:
+            login["logout"] = login_command([tools.path("gh"), *args])
+        except (OSError, ValueError):
+            pass  # Keep setup blocked if the executable changed during detection.
     account = login["login"] if login["logged_in"] and login["plaintext"] is False else None
     author = identity.MISSING.copy()
     if git["available"]:
@@ -135,7 +186,9 @@ class SetupApi:
     _setup_lock = Lock()
 
     def client_setup_status(self):
-        return summary(self._group_config_path().parent.resolve(), self._config)
+        status = summary(self._group_config_path().parent.resolve(), self._config)
+        status["options"] = backends.analysis_options(self._config, self._store.data, status=status)["options"]
+        return status
 
     def _start_setup(self, kind, worker):
         with self._setup_lock:
@@ -178,7 +231,10 @@ class SetupApi:
             return dict(ok=False, error="请确认使用共享的 GitHub 登录")
 
         def worker(job):
-            tools = toolrun.Tools(self._config, root=self._group_config_path().parent)
+            root = self._group_config_path().parent
+            if not all(runtime.detect(root, self._config, tool)["available"] for tool in ("git", "gh")):
+                raise runtime.SetupError("请先准备 Git 和 gh")
+            tools = toolrun.Tools(self._config, root=root)
             login = ghauth.login(tools, job.report)
             if login.get("error"):
                 return dict(github=login, ok=False, error=login["error"])
@@ -190,5 +246,5 @@ class SetupApi:
     def client_setup_gh_poll(self, job):
         return self._poll_setup("login", job)
 
-    def client_setup_open_cli(self, backend, action, confirmed=False):
-        return open_cli(backend, action, confirmed)
+    def client_setup_open_cli(self, backend, action, confirmed=False, expected=None):
+        return open_cli(backend, action, confirmed, getattr(self, "_config", {}), expected)

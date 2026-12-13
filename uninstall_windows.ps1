@@ -4,7 +4,8 @@
     [switch]$Stay,
     [switch]$NoNotify,
     [switch]$RemoveFiles,
-    [string]$ConfirmPath,
+    [ValidateSet('zhCN','en','ja')][string]$Language,
+    [switch]$FromApps,
     [string]$Note,
     [switch]$DryRun
 )
@@ -53,7 +54,7 @@ try {
         Write-Output '  1) 退出群聊：通知其余成员，名单里你的平台标为“已退出”，你名下的未读统一标为已读'
         Write-Output '  2) 留在群里，只卸载安全墙：通知其余成员'
         Write-Output '  3) 不通知：马上原地重装'
-        Write-Output '换目录时，无标记的旧安装先原地更新一次。先用 -NoNotify 保留文件并释放 Dot Bridge 入口，再复制 config.json 和 data/ 到新目录安装，最后在旧目录用 -NoNotify -RemoveFiles。'
+        Write-Output '换目录时请保留旧文件并在空目录重装，重新关联工作目录、加入群组并重新输入 API 密钥。不要复制 config.json 或 data。核实新安装后再删除原件。'
         $mode = switch (Read-Host '请输入 1、2 或 3') {
             '1' { 'leave' }
             '2' { 'stay' }
@@ -64,18 +65,19 @@ try {
 
     # 要不要删除本机全部文件。
     if ($RemoveFiles -and -not $DryRun) {
-        if ($ConfirmPath) {
-            if ((Get-FullPath $ConfirmPath) -ine $dir) { throw "确认路径与安装目录不一致：$dir。已取消，什么都没有改动。" }
-        } elseif ($interactive) {
-            $typed = Read-Host "将删除 $dir及本安装的 API 密钥（含 runtime 里的私有 Python、venv、配置，以及 data 里的信件副本、交接单、分析结果和日志）。请输入完整路径确认"
-            if (-not $typed -or (Get-FullPath $typed) -ine $dir) { throw '确认未通过，已取消，什么都没有改动。' }
-        } else {
-            throw "非交互删除文件请同时用 -ConfirmPath 写出完整安装路径：$dir"
+        if (-not $interactive) { throw "删除必须由本人在交互终端输入完整安装路径：$dir" }
+    }
+    if ($interactive -and !$DryRun -and $isInstall) {
+        if (!$Language) { $Language = (Get-UICulture).TwoLetterISOLanguageName }
+        $prompt = switch ($Language) {
+            'ja' { "削除するには ${dir} を入力してください。設定、データ、専用 Python と API キーも削除します。" }
+            'en' { "Type ${dir} to delete this folder, settings, data, private Python and API keys." }
+            default { "将删除 ${dir}及本安装的 API 密钥（含 runtime 里的私有 Python、venv、配置，以及 data 里的信件副本、交接单、分析结果和日志）。请输入完整路径确认" }
         }
-    } elseif (-not $RemoveFiles -and -not $DryRun -and $interactive -and $isInstall) {
-        $typed = Read-Host "要同时删除本机全部安全墙文件和本安装的 API 密钥吗？删除请输入完整路径 $dir，直接回车则保留文件"
-        if ($typed) {
-            if ((Get-FullPath $typed) -ine $dir) { throw '路径不一致，已取消，什么都没有改动。' }
+        if (!$RemoveFiles) { $prompt += ' [Enter = Keep / 保留 / 保持]' }
+        $typed = Read-Host $prompt
+        if ($typed -or $RemoveFiles) {
+            if (!$typed -or $typed -ine $dir) { throw '确认未通过 / Cancelled / キャンセル' }
             $RemoveFiles = $true
         }
     }
@@ -94,12 +96,9 @@ try {
                         (Get-FullPath $markerLines[1]) -ieq $dir
         }
     }
-    $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
-    $ownTask = $false
-    if ($task) {
-        $expected = Join-Path $dir 'venv\Scripts\pythonw.exe'
-        $ownTask = [bool](@($task.Actions | Where-Object { $_.Execute -and ((Get-FullPath $_.Execute) -ieq $expected) }).Count)
-    }
+    if ($FromApps -and (!$markerOk -or !$isInstall)) { throw '安装标记与应用记录不符，请先核实安装目录。' }
+    $task = Get-DotBridgeTask $taskName
+    $ownTask = Test-DotBridgeScanTask $task $dir
     $owned = $markerOk -or $ownTask
     if ($RemoveFiles -and -not $owned) {
         throw ("$dir 里没有记着本目录的安装标记（.safety-wall-install），计划任务 $taskName 也不指向这里，" +
@@ -189,7 +188,7 @@ try {
         Write-Output "计划任务 $taskName 不存在。"
     } elseif ($ownTask) {
         Write-Output "删除计划任务 $taskName。"
-        if (-not $DryRun) { Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false }
+        if (-not $DryRun -and (Test-DotBridgeScanTask (Get-DotBridgeTask $taskName) $dir)) { Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false }
     } else {
         Write-Warning "计划任务 $taskName 指向别的安装目录，没有删除。"
     }
@@ -214,11 +213,18 @@ try {
         $key = 'HKCU:\Software\ProjectUta\DotBridge'
         $registered = (Get-ItemProperty -LiteralPath $key -Name InstallDir -ErrorAction SilentlyContinue).InstallDir
         if (-not $DryRun -and $registered -and $registered -ieq $dir) {
+            $apps = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectUta.DotBridge_is1'
+            $entry = Get-ItemProperty -LiteralPath $apps -ErrorAction SilentlyContinue
+            if (!$FromApps -and $entry.DotBridgeRoot -ieq $dir -and $entry.DisplayName -eq 'Dot Bridge') {
+                Remove-Item -LiteralPath $apps -Force
+            }
             Remove-ItemProperty -LiteralPath $key -Name InstallDir
         }
     }
     if (-not $RemoveFiles) {
         Remove-DotBridgeLocation
+        if ($mode -eq 'none') { Write-Output '保留 Claude SessionStart hooks 和 BRIDGE_ME。' }
+        Write-Output '保留凭据管理器中的 API 密钥及外部工作目录。'
         Write-Output "保留 $dir（含 runtime 里的私有 Python、venv、配置和 data 里的信件副本、交接单、日志）。"
         Write-Output "以后要删除安装目录，请运行：powershell -ExecutionPolicy Bypass -File `"$dir\uninstall_windows.ps1`" -NoNotify -RemoveFiles"
         exit 0

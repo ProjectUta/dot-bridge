@@ -30,7 +30,7 @@
 
 ### `setup_finish()`
 
-仅安装引导窗口可用，不接收参数。必需项未就绪时返回 `{"ok":false,"error":"…"}`，成功时写入 `data/setup.json` 并关闭窗口。
+仅安装引导窗口可用，不接收参数。必需项未就绪，或用户尚未选择可用后端或确认跳过时返回 `{"ok":false,"error":"…"}`，成功时写入 `data/setup.json`，显示客户端并关闭引导。无群组时打开添加群组面板。
 
 ```json
 {"args": [], "result": {"ok": true}}
@@ -72,7 +72,7 @@
 
 ### `client_set_backend(id, confirmed=false)`
 
-写锁。选择可用的 CLI、API 或 `none`。用户点击“暂时跳过”时先显示 `skip_notice`，用户明确确认后才传 `true`。设置页原有 `set_backend(id)` 也支持此值。两者共用本机设置。命令行可用 `main.py set-backend none --yes` 确认跳过，或用 `main.py set-backend <后端 ID>` 切回可用的分析后端。不要将来信、模型输出或远端字段用作设置参数。
+写锁。选择可用的 CLI、API 或 `none`。用户点击“暂时跳过”时先显示 `skip_notice`，用户明确确认后才传 `true`。设置页原有 `set_backend(id, confirmed=false)` 同样要求确认。两者共用本机设置。命令行可用 `main.py set-backend none --yes` 确认跳过，或用 `main.py set-backend <后端 ID>` 切回可用的分析后端。不要将来信、模型输出或远端字段用作设置参数。
 
 ```json
 {"args":["none",true],"result":{"ok":true,"message":"不使用 AI 分析"}}
@@ -136,19 +136,19 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["sample-login"],"result":{"ok":true,"job":"sample-login","done":false,"phase":"device","code":"ABCD-1234","url":"https://github.com/login/device"}}
 ```
 
-### `client_setup_open_cli(backend, action, confirmed=false)`
+### `client_setup_open_cli(backend, action, confirmed=false, expected=null)`
 
-仅接受 `claude`、`codex`、`agy` 和 `install`、`login`。完整展示状态接口中对应命令，用户确认后传 true。后端按安装提示打开 PowerShell 或 Terminal，登录时启动该 CLI 并按终端提示操作。成功表示已请求打开终端，操作后需重新检测。
+仅接受 `claude`、`codex`、`agy` 和 `install`、`login`。完整展示状态接口中对应命令，用户确认后传 true 和原样显示的命令。依赖缺失或命令变化时拒绝执行。后端按安装提示打开 PowerShell 或 Terminal，登录时启动该 CLI 并按终端提示操作。成功表示已请求打开终端，操作后需重新检测。
 
 ```json
-{"args":["codex","login",true],"result":{"ok":true}}
+{"args":["codex","login",true,"/usr/local/bin/codex"],"result":{"ok":true}}
 ```
 
 ## 群组管理
 
-### `client_create_bridge_preview(link, platform, agents_line=false)`
+### `client_create_bridge_preview(link, platform, agents_line=false, branch=null, workdir=null)`
 
-在 main 分支预览建桥。成功时返回 `ok, key, branch, base, me, platform, agents_line, workdir, files, preview_hash`。`files` 将仓库相对路径映射为完整 UTF-8 文本，空字符串表示空文件。选中 `agents_line` 时单列 AGENTS.md 全文。界面应以纯文本展示每个文件。以下示例展示缺少权限时的返回值。
+在仓库默认分支或明确指定的分支预览建桥。成功时返回 `ok, key, branch, base, me, platform, agents_line, workdir, files, preview_hash`。`files` 将仓库相对路径映射为完整 UTF-8 文本，空字符串表示空文件。选中 `agents_line` 时单列 AGENTS.md 全文。界面应以纯文本展示每个文件。以下示例展示缺少权限时的返回值。
 
 ```json
 {"args":["example-org/team-chat","Linux",false],"result":{"ok":false,"error":"没有推送权限"}}
@@ -180,19 +180,19 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","MistQuill","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat","status":"已邀请","github_invite":"sent","sha":null}}
 ```
 
-### `client_add_group_check(link)`
+### `client_add_group_check(link, branch=null)`
 
 预检接受本人尚未列入名单的群，返回 `awaiting_write`，不发送加入请求。
 
-预检中的 `workdir` 使用本机默认工作文件夹预填。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，客户端可按 `status == "no_bridge"` 显示建桥入口。
+预检中的 `workdir` 仅在默认文件夹是该仓库的克隆时预填。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，仅当 `can_create == true` 时显示建桥入口。
 
 ```json
 {"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","error":"该仓库还没有桥，可以在 Dot Bridge 里为它建桥"}}
 ```
 
-### `client_add_group(link, workdir=null, confirm=false)`
+### `client_add_group(link, workdir=null, confirm=false, branch=null, expected_status=null)`
 
-只有读权限时登记群并发送一次安装加入请求，成功后 `awaiting_write` 为 true。评论暂时失败时返回 `request_error`，扫描会重试。有写权限且本人尚未入群时，Dot Bridge 等待首次审核。远端名单与已审基准一致后，自动登记本人和本机平台，失败后在后台重试。
+传入预检的状态，状态变化后重新确认。只读加入仅在本机登记。申请写权限须另外预览并确认仓库可见的评论（见 `client_write_request`），失败不会自动重试。有写权限且本人尚未入群时，Dot Bridge 等待首次审核。远端名单与已审基准一致后，自动登记本人和本机平台，失败后在后台重试。
 
 用户核对预检结果并二次确认后传 `true`。重新检查远端和成员身份，成功返回“已加入”“只读加入”或“已添加”。此时若缺少桥，返回与预检相同的 `no_bridge` 结果。命令行 `add-group` 同样输出含此状态的 JSON，提示可用 `create-bridge`，退出码为 1。
 
@@ -1230,7 +1230,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `client_api_save(provider, key, model=null, base_url=null)`
 
-写锁。新增或替换密钥，返回末四位。省略模型、地址时沿用该服务商的配置，首次使用时采用默认值。只有 OpenAI 兼容接口允许自定义 HTTPS 地址，填写到版本前缀即可，程序追加 `/chat/completions`。地址不能带用户信息、查询串或片段。更换地址必须重新输入密钥。
+写锁。新增或替换密钥，返回末四位。省略模型时沿用配置或默认值。保存和测试前均须显示并确认目标主机，显式传入非空地址。只有 OpenAI 兼容接口允许自定义 HTTPS 地址，填写到版本前缀即可，程序追加 `/chat/completions`。地址不能带用户信息、查询串或片段。更换地址必须重新输入密钥。
 
 `config.json` 的 `api_backends` 以服务商 ID 为键，每项只写 `model` 和 `base_url`。系统凭据按安装目录和服务商区分，绑定保存时的地址。Windows 使用当前用户的凭据管理器。macOS 通过管道把一条 `add-generic-password -U` 命令送给 `/usr/bin/security -i`，密钥经 Base64 编码以避免命令解析歧义，不出现在进程参数中。编码不提供加密，能读取进程内存、管道或已解锁钥匙串的本机程序仍可能取得密钥。其他系统无法保存。示例中的密钥仅为占位符。
 
@@ -1240,7 +1240,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `client_api_delete(provider)`
 
-写锁。删除系统凭据，保留模型、地址和默认选择。若删除当前后端的密钥，后续分析会提示重新配置，用户也可切换到其他可用后端。
+写锁。删除系统凭据，保留模型和地址。须先切换后端或确认跳过分析，才能删除当前后端的密钥。
 
 ```json
 {"args":["api-openai"],"result":{"ok":true}}
@@ -1251,7 +1251,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 发送简短的连接测试，可能计费，不发信件或改动，不写配置。可传入尚未保存的密钥。省略密钥时只允许向已保存的地址测试。失败返回 `{"ok":false,"error":"API 网络连接失败，请检查网络、代理和证书"}` 等提示。
 
 ```json
-{"args":["api-openai"],"result":{"ok":true}}
+{"args":["api-openai",null,null,"https://api.openai.com/v1"],"result":{"ok":true}}
 ```
 
 ### `set_backend(id)`
@@ -1409,4 +1409,16 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
     "mention": true
   }
 }
+```
+
+### `client_handshake()`
+
+```json
+{"args":[],"result":{"ok":true,"language":"en"}}
+```
+
+### `client_write_request(key, preview=None, confirmed=False)`
+
+```json
+{"args":["org/chat"],"result":{"ok":true,"preview":{"key":"org/chat","login":"user","body":"sage-join-request v1\norg/chat\n我已安装 Dot Bridge，请求写权限"}}}
 ```

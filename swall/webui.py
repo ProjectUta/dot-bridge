@@ -217,6 +217,7 @@ class Api(ClientApi):
     client_preferences = _read(ClientApi.client_preferences)
     client_set_preferences = _persist(ClientApi.client_set_preferences)
     client_add_group_check = _read(ClientApi.client_add_group_check)
+    client_write_request = _write(ClientApi.client_write_request)
     client_add_group = _write(ClientApi.client_add_group)
     client_notices = _read(ClientApi.client_notices)
     client_notice_history = _read(ClientApi.client_notice_history)
@@ -378,11 +379,8 @@ class Api(ClientApi):
     def get_settings(self, group=None):
         backend, _ = backends.selection(self._config, self._store.data)
         lang = self._lang()
-        # 没装的 AI 不列出来（免得让人觉得还得去装别家的）；只有正在用、却找不到的那个照列，附上原因。
-        options = [backends.option(self._config, k) for k in backends.LABELS]
-        targets = self._available_targets(fresh=True, options=options)
-        options.append(backends.option(self._config, "none", lang=lang))
-        options = [o for o in options if o["available"] or o["id"] == backend]
+        targets = self._available_targets(fresh=True)
+        options = backends.analysis_options(self._config, self._store.data)["options"]
         for option in options:
             if not option["available"]:
                 option["detail"] = i18n.diagnostic(option["detail"], lang)
@@ -406,7 +404,8 @@ class Api(ClientApi):
             if listed["sha"]:
                 remarks = {n: v for n, v in remarks.items() if n in listed["members"]}
         reminder_mode, _ = backends.reminder_setting(saved_settings)
-        return {"backend": backend, "options": options, "language": lang, "tray_enabled": tray_enabled,
+        return {"backend": backend if saved_settings.get("ai_backend") == backend and saved_settings.get("ai_choice_pending", False) is False else None,
+                "skip_notice": t("no_ai_confirm", lang), "options": options, "language": lang, "tray_enabled": tray_enabled,
                 "hotkey": hotkey, "remarks": remarks, "reminder_mode": reminder_mode, **group_settings,
                 "handoff": target, "handoff_saved": saved,
                 "handoff_options": [{"id": k, "label": target_label(k, lang)} for k in targets],
@@ -429,7 +428,12 @@ class Api(ClientApi):
         return {"ok": True, "message": t("handoff_set", self._lang(), label=target_label(id, self._lang()))}
 
     @_persist
-    def set_backend(self, id):
+    def set_backend(self, id, confirmed=False):
+        _string(id, 32, self._lang())
+        if id == "none" and confirmed is not True:
+            raise ValueError(t("no_ai_confirm", self._lang()))
+        if id != "none" and not setupapi.backend_ready(self._config, id):
+            raise ValueError(t("backend_not_ready", self._lang()))
         backends.save_selection(self._config, self._store.data, id)
         lang = self._lang()
         label = backends.label(id, lang)
@@ -1070,11 +1074,47 @@ def _windows_surface(window, api, card=None):
     form.webview.CoreWebView2InitializationCompleted += initialized
 
 
+def _client_result(api, name, operation, *args, **kwargs):
+    result = operation(api, *args, **kwargs)
+    joining = name.startswith(("client_add_group", "client_create_bridge", "client_write_request"))
+    if not isinstance(result, dict) or not (joining or name in SETUP_METHODS or name == "get_settings"):
+        return result
+    lang = api._lang()
+    if lang == "zh":
+        return result
+
+    def translate(row):
+        row = dict(row)
+        if row.get("error"):
+            message = i18n.diagnostic(row["error"], lang)
+            if (message == row["error"] and re.search("[一-龥]", message)
+                    and message not in i18n.CATALOGS[lang].values() and not re.search("[ぁ-ヿ]", message)):
+                message = t("join_failed" if joining else "操作失败，请检查网络、磁盘或权限", lang)
+            row["error"] = message
+        if row.get("id") == "api-openai":
+            row["label"] = t("openai_label", lang)
+        if row.get("masked_tail"):
+            row["masked_tail"] = "•••• " + row["masked_tail"][-4:]
+        if row.get("available") is False and row.get("detail"):
+            row["detail"] = i18n.diagnostic(row["detail"], lang)
+        return row
+
+    # Only presentation fields are translated. Never modify a preview, path or payload.
+    localized = translate(result)
+    for key in ("api", "providers", "options"):
+        if isinstance(result.get(key), list):
+            localized[key] = [translate(row) for row in result[key]]
+    for key in ("git", "gh", "github", "python"):
+        if isinstance(result.get(key), dict):
+            localized[key] = translate(result[key])
+    return localized
+
+
 def _expose(window, api, methods=_METHODS):
     functions = []
     for name in methods:
         method = getattr(api, name)
-        function = partial(_read(getattr(type(api), name)), api)
+        function = partial(_client_result, api, name, _read(getattr(type(api), name)))
         function.__name__ = name
         function.__signature__ = signature(method)
         functions.append(function)
@@ -1157,7 +1197,11 @@ def _watch_ui(api, token, stop, wait_request=None):
                 if request.get("token") == token:
                     if api._write_lock.locked():
                         break
-                    if request.get("action") == "toggle":
+                    if request.get("action") == "show":
+                        if not api.toggle_drawer(True).get("ok"):
+                            break
+                        api._refresh(drawer_only=True, groups=[], kinds=["setup"])
+                    elif request.get("action") == "toggle":
                         if not _toggle_requested(api, request.get("started_ms")).get("ok"):
                             break
                     elif request.get("action") == "scan":
@@ -1380,6 +1424,14 @@ def _run_locked(config, store, token, focus, resident=None, *, config_path=None)
 
 
 class _Wizard(Api):
+    def client_handshake(self):
+        if "language" not in self._settings():
+            i18n.save(self._store.data, i18n.system_language())
+        result = super().client_handshake()
+        if getattr(self, "_acknowledge", None):
+            self._acknowledge()
+        return result
+
     def setup_choose_folder(self):
         import webview
 
@@ -1398,12 +1450,14 @@ class _Wizard(Api):
     @_write
     def setup_finish(self):
         root = self._group_config_path().parent.resolve()
-        if not setupapi.required_ready(root, self._config):
+        if not setupapi.required_ready(root, self._config) or not setupapi.choice_ready(self._config, self._store.data):
             return {"ok": False, "error": t("setup_needed", self._lang())}
         write_json(self._store.data / "setup.json", {
             "completed_at": datetime.now().astimezone().isoformat(),
             "version": health.install_code(root) or "dev",
         })
+        if not desktop.focus_review(self._store.data, action="show"):
+            desktop.launch("drawer")
         self._window.destroy()
         return {"ok": True}
 
@@ -1426,6 +1480,12 @@ def _watch_setup(window, request, token, stop):
 
 
 def run_setup(config, store, *, config_path=None):
+    ready = os.environ.pop("DOTBRIDGE_SETUP_READY", "")
+
+    def acknowledge():
+        if len(ready) == 32 and all(c in "0123456789abcdef" for c in ready):
+            (store.data / ("setup-ready-" + ready)).touch()
+
     lock = FileLock(store.data / "setup.lock", stale_after=None)
     request = store.data / "setup-focus.json"
     try:
@@ -1435,13 +1495,17 @@ def run_setup(config, store, *, config_path=None):
             api._drawer_open = False
             width, height, x, y = _geometry(_work_area(webview), drawer=False, chat_size=[880, 640])
             vibrant = sys.platform == "darwin" and _mac_vibrancy()
-            url = (Path(__file__).with_name("web") / "v2/setup.html").as_uri()
+            url = (Path(__file__).with_name("web") / "v2/setup.html").as_uri() + "#setup-window"
+            version = health.install_code(store.data.parent)
+            title = "Dot Bridge · Setup" + (f" · {version}" if version else "")
             window = webview.create_window(
-                "Dot Bridge · Setup", url, width=width, height=height, x=x, y=y,
+                title, url, width=width, height=height, x=x, y=y,
                 min_size=_CHAT_MIN_SIZE, resizable=True, frameless=True, easy_drag=False,
                 transparent=vibrant, vibrancy=vibrant, shadow=sys.platform != "win32",
                 background_color=_card_color(_dark(api.client_theme())), js_api=_NoBridgeAttributes())
             api._window = window
+            if ready:
+                api._acknowledge = acknowledge
             _expose(window, api, SETUP_METHODS + ("setup_choose_folder", "setup_finish"))
             title_icon, taskbar_icon = _window_icons() if sys.platform == "win32" else (None, None)
             if sys.platform == "win32":
@@ -1464,3 +1528,9 @@ def run_setup(config, store, *, config_path=None):
                     and desktop._canonical_windows_owner(store.data.parent, pid, setup=True)):
                 desktop._focus_windows(pid)
             write_json(request, owner["token"])
+            if ready:
+                for _ in range(50):
+                    if not request.exists():
+                        acknowledge()
+                        break
+                    Event().wait(0.1)

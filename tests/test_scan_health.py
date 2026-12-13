@@ -24,6 +24,7 @@ from swall.gitio import Git, GitError
 from swall.scan import fetch_with_retry, scan
 from swall.state import FileLock, LockBusy, Store, read_json, write_json
 from tests.git_fixture import RepositoryFixture
+from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 from tests.test_health import shifted, stamp
 from tests.test_scan import BROKEN, LETTER, ONE, ROSTER, TWO
@@ -336,6 +337,7 @@ class ScanHealthCase(RepositoryFixture):
         self.repo = dict(name="group", branch="main", github="local/chat", me="Me", path=str(self.reader.repo))
         self.config = dict(repos=[self.repo], max_letter_bytes=512, max_analyses_per_scan=2,
                            analysis_timeout_sec=180, claude_path=sys.executable, gh_path="unused")
+        confirm_backend(self.config, self.store.data)
         self.analyzer = Mock(return_value=(VALID, None))
         self.change_analyzer = Mock(return_value=({"summary": "改动", "detail": "解读"}, None))
         # patch.dict(sys.modules) 停止时会移出测试里第一次导入的模块，health._K32 却留着那时的 ctypes 类型，
@@ -1014,7 +1016,9 @@ class HookFailureTests(ScanHealthCase):
         for name in self.clone_names:
             Git(folder / name).run("remote", "set-url", "origin", str(folder / "origin.git"))
         repos = [dict(r, path=str(folder / Path(r["path"]).name)) for r in self.config["repos"]]
-        return dict(self.config, repos=repos), Store(folder / "data")
+        config, store = dict(self.config, repos=repos), Store(folder / "data")
+        confirm_backend(config, store.data)
+        return config, store
 
     def delivered(self, store):
         state, pending = store.snapshot()

@@ -72,7 +72,12 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.config.read_bytes(), b'{"repos":[],"other":3}')
 
     def test_manifest_uses_research_digests(self):
-        research = (Path(__file__).resolve().parents[1] / "docs/research-setup-runtime.md").read_text("utf-8")
+        fixtures = Path(__file__).resolve().parent / "fixtures"
+        research = (fixtures / "runtime-digests.txt").read_text("utf-8")
+        internal = fixtures.parents[1] / "docs/research-setup-runtime.md"
+        if internal.exists():
+            for line in research.splitlines():
+                self.assertIn(line, internal.read_text("utf-8"))
         for source, count, date in (("mingit", 2, "2026-11-30"), ("dugite-native", 2, "2026-11-10"),
                                     ("gh", 4, "2026-12-10")):
             pin = runtime.MANIFEST[source]
@@ -190,6 +195,20 @@ class RuntimeTests(unittest.TestCase):
             self.assertTrue(path.is_relative_to(self.root / "runtime" / f"{name}-{pin['version']}"))
             self.assertEqual(config["runtime_versions"][name]["release_date"], pin["release_date"])
         self.assertEqual(set(self.root.iterdir()), {self.config, self.root / "runtime"})
+
+    def test_gh_requires_status_login_and_logout_flags(self):
+        from unittest.mock import Mock
+        tools = Mock(root=self.root)
+        version = subprocess.CompletedProcess([], 0, b"gh version 2.107.0")
+        flags = b"--hostname --web --git-protocol --json --active --user"
+        for missing in (b"--active", b"--json", b"--web", b"--user", None):
+            help_text = subprocess.CompletedProcess([], 0, flags.replace(missing, b"") if missing else flags)
+            tools.run.side_effect = [version, help_text, help_text, help_text]
+            if missing:
+                with self.assertRaisesRegex(runtime.SetupError, "2.107.0"):
+                    runtime.version(tools, "gh")
+            else:
+                self.assertEqual(runtime.version(tools, "gh"), "2.107.0")
 
     def test_detect_private_before_path_and_never_bypass_failed_check(self):
         self.attempt(archive("cmd/git.exe"), name="git")
