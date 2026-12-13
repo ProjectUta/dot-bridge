@@ -34,7 +34,7 @@ class CatalogTests(unittest.TestCase):
     def test_preview_scenarios(self):
         script = r"""
 const assert = require('node:assert/strict');
-global.window = { location: {protocol:'file:', search:'?preview=1&upgrade_error=1', hash:''},
+global.window = { location: {protocol:'file:', search:'?preview=1&upgrade_error=moonfen/field-notes', hash:''},
                   addEventListener(){}, localStorage:{getItem(){return null;}} };
 require('./mock.js');
 (async () => {
