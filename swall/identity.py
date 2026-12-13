@@ -26,7 +26,8 @@ def _private(tools, path):
     if not path.exists():
         return {}
     result = tools.run("git", ["config", "--global", "--null", "--get-regexp",
-                               r"^(user\.(name|email)|(dotbridge|sage)\.identitysource)$"], timeout=5, cwd=tools.root)
+                               r"^(user\.(name|email)|(dotbridge|sage)\.identitysource|core\.(attributesfile|excludesfile))$"],
+                       timeout=5, cwd=tools.root)
     if result.returncode not in (0, 1):
         raise ValueError("无法读取私有 Git 配置")
     values = {}
@@ -38,12 +39,14 @@ def _private(tools, path):
             values[field] = value
         elif field == "identitysource" and value == "github":
             values["source"] = "github"
+        elif field in ("attributesfile", "excludesfile"):
+            values[field] = value
     return values
 
 
 def _import(tools, field):
     # The sole exception to global config isolation. No arbitrary keys or inherited Git variables.
-    env = tools.environment()
+    env = tools.environment(import_identity=True)
     del env["GIT_CONFIG_GLOBAL"], env["GIT_CONFIG_NOSYSTEM"]
     result = tools.run("git", ["config", "--global", "--get", "user." + field],
                        env=env, timeout=5, cwd=tools.root)
@@ -64,13 +67,15 @@ def _github(tools, login):
         return dict(name=name, email=f"{number}+{name}@users.noreply.github.com", source="github")
 
 
-def _save(tools, path, row):
+def _save(tools, path, row, empty):
     # Use Git's own escaping, then publish the pair and its provenance together.
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         staged = Path(tmp) / "gitconfig"
         staged.write_bytes(path.read_bytes() if path.exists() else b"")
-        for key, field in (("user.name", "name"), ("user.email", "email"), ("dotbridge.identitySource", "source")):
-            tools.run("git", ["config", "--file", str(staged), "--replace-all", key, row[field]],
+        for key, value in (("user.name", row["name"]), ("user.email", row["email"]),
+                           ("dotbridge.identitySource", row["source"]),
+                           ("core.attributesFile", empty), ("core.excludesFile", empty)):
+            tools.run("git", ["config", "--file", str(staged), "--replace-all", key, value],
                       timeout=5, cwd=tools.root, check=True)
         staged.chmod(0o600)
         os.replace(staged, path)
@@ -83,8 +88,7 @@ def existing(tools):
         if path.resolve() == path:
             row = _private(tools, path)
             if "name" in row and "email" in row:
-                row.setdefault("source", "imported")
-                return row
+                return dict(name=row["name"], email=row["email"], source=row.get("source", "imported"))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         pass  # An unreadable identity cannot be used to commit.
     return MISSING.copy()
@@ -97,20 +101,27 @@ def ensure(tools, login=None):
         if path.resolve() != path:
             return MISSING.copy()
         with _mutex(path.parent / ".identity.guard"):
-            row = _private(tools, path)
-            if "name" in row and "email" in row:
-                row.setdefault("source", "imported")
-                return row
-            name = row.get("name") or _import(tools, "name")
-            email = row.get("email") or _import(tools, "email")
+            current = _private(tools, path)
+            name = current.get("name") or _import(tools, "name")
+            email = current.get("email") or _import(tools, "email")
             if name and email:
-                row = dict(name=name, email=email, source="imported")
+                row = dict(name=name, email=email, source=current.get("source", "imported"))
             elif login:
                 row = _github(tools, login)
             else:
                 row = None
             if row:
-                _save(tools, path, row)
+                empty = path.parent / "git-empty"
+                if empty.resolve() != empty:
+                    raise PermissionError
+                if not empty.exists():
+                    empty.touch(mode=0o600, exist_ok=False)
+                if not empty.is_file() or empty.stat().st_size:
+                    raise ValueError
+                # Migrate older private configurations under the same identity lock.
+                if not ("name" in current and "email" in current and
+                        current.get("attributesfile") == current.get("excludesfile") == empty.as_posix()):
+                    _save(tools, path, row, empty.as_posix())
                 return row
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         # Do not expose command lines, account responses or config contents in errors/logs.

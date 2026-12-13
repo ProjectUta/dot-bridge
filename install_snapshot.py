@@ -802,15 +802,19 @@ def install(source, destination, revision, dry_run, backend="none", *, desktop=F
                            backend, None)
             return
 
-        destination.mkdir(parents=True, exist_ok=True)
+        if __name__ == "__main__" and str(Path(__file__).resolve().parent) not in sys.path:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from swall import private_dir
+        if not destination.exists():
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            private_dir.create(destination)
         # Windows drops this exclusive lock on close, including after process termination.
         def open_lock(path, flags):
             return os.open(path, flags | os.O_TEMPORARY)
 
         with (
             open(destination / ".install.lock", "xb", opener=open_lock),
-            (nullcontext(transaction) if transaction else
-             tempfile.TemporaryDirectory(dir=destination, prefix=STAGING_PREFIX)) as temp,
+            (nullcontext(transaction) if transaction else private_dir.staging(destination, STAGING_PREFIX)) as temp,
         ):
             stage = Path(temp) / "new"
             backup = Path(temp) / "old"

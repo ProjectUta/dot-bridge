@@ -165,6 +165,13 @@ class DotBridgeDesktopTests(unittest.TestCase):
     def test_process_ownership_for_manual_trays_and_venv_children(self):
         self.assertEqual(self.invoke("processes").splitlines(), ["21", "22", "23"])
 
+    def test_remove_stops_private_git_gh_and_children_but_not_sibling(self):
+        self.assertNotIn("KILL", self.invoke("uninstall", "-RemoveFiles", "-Preview"))
+        output = self.invoke("uninstall", "-RemoveFiles")
+        self.assertEqual([line for line in output.splitlines() if line.startswith("KILL")],
+                         ["KILL 51", "KILL 52", "KILL 53", "KILL 55", "KILL 56"])
+        self.assertFalse(self.wall.exists())
+
     def test_stops_only_owned_review_and_its_webview_profile(self):
         self.assertEqual(sorted(map(int, self.invoke("review").splitlines())), [30, 31, 32, 40, 41, 42, 44])
 

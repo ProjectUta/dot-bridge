@@ -21,6 +21,21 @@ def interpreter_identity():
     return os.path.normcase(os.path.realpath(getattr(sys, "_base_executable", sys.executable)))
 
 
+def can_probe_venv(destination, env):
+    # A Windows venv launcher starts the interpreter named in pyvenv.cfg.
+    # During migration, do not run an external (or missing) base even for a probe.
+    if os.name != "nt":
+        return True
+    base = Path(interpreter_identity())
+    if not base.is_relative_to(destination.resolve() / "runtime"):
+        return True
+    for line in (env / "pyvenv.cfg").read_text("utf-8", errors="replace").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip().lower() == "home":
+            return Path(value.strip()) == base.parent
+    return False
+
+
 def restore(destination, backup):
     if (backup / "changed").exists() or (backup / "previous").exists():
         env = destination / "venv"
@@ -55,7 +70,8 @@ def prepare(destination, release, backup, *, close_review=False):
         linked = os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
         if not stat.S_ISDIR(info.st_mode) or linked or not (env / "pyvenv.cfg").is_file():
             raise ValueError(f"需要安装目录内的普通 venv：{env}")
-        if python.is_file() and stamp.is_file() and stamp.read_text("ascii").strip() == digest:
+        if (python.is_file() and stamp.is_file() and stamp.read_text("ascii").strip() == digest
+                and can_probe_venv(destination, env)):
             # Reuse only a venv built on the interpreter running this script: after the pinned
             # runtime changes, the old venv still works but would keep the old Python underneath.
             try:

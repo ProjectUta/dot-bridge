@@ -17,7 +17,7 @@ CODE = re.compile(r"(?i)\bone[- ]time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})\b")
 
 
 def hosts_file():
-    # GH_CONFIG_DIR is deliberately removed by toolrun for every call.
+    # toolrun pins GH_CONFIG_DIR to this location before isolating Git's HOME.
     if os.environ.get("XDG_CONFIG_HOME"):
         return Path(os.environ["XDG_CONFIG_HOME"]) / "gh/hosts.yml"
     if os.name == "nt" and os.environ.get("APPDATA"):

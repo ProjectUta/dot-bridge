@@ -144,14 +144,15 @@ try {
     $prefix = $dir + '\'
     function Get-OwnProcesses {
         # 只认本安装的进程，不碰其他程序，也不碰本卸载脚本自己的 PowerShell：
-        # Python 要么程序本身在安装目录里（venv 的启动器），要么命令行带本安装的 main.py（venv 背后的真解释器）；
+        # 包括 runtime 内的 git、gh 和子进程。只有 Python 还认命令行中的 main.py（旧 venv 背后的真解释器）。
         # WebView2 只认用户数据目录在本安装 data\webview 下的。别的程序只是在命令行里提到这个目录，不算。
         $mainPy = Join-Path $dir 'main.py'
-        Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" | Where-Object {
+        Get-CimInstance Win32_Process | Where-Object {
             $line = if ($_.CommandLine) { $_.CommandLine.Replace('/', '\') } else { '' }
             $_.ProcessId -ne $PID -and (
                 ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) -or
-                $line.IndexOf($mainPy, [StringComparison]::OrdinalIgnoreCase) -ge 0)
+                ($_.Name -in 'python.exe','pythonw.exe' -and
+                    $line.IndexOf($mainPy, [StringComparison]::OrdinalIgnoreCase) -ge 0))
         }
         Get-DotBridgeWebViewProcesses $dir
     }
@@ -236,13 +237,11 @@ try {
         exit 0
     }
 
-    # 4. 停掉本安装正在运行的扫描和审核窗口，否则文件被占用删不掉。
-    $running = @(Get-OwnProcesses)
+    # 4. 核对进程启动时间，防止误停复用同一 PID 的其他程序。
+    $running = @(Get-OwnProcesses | Sort-Object { $_.ProcessId } -Unique)
     foreach ($process in $running) {
-        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
-        Write-Output "已停止 $($process.Name)（$($process.ProcessId)）"
+        Stop-DotBridgeProcess $process
     }
-    foreach ($process in $running) { Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue }
 
     # Use the helper beside this uninstaller so it can also remove keys from older installs.
     if ($hasPython) {

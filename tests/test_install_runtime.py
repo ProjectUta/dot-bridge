@@ -1,5 +1,6 @@
 """Exercise the Windows bootstrap with a local archive, system tar, and no network or desktop."""
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 import os
@@ -10,6 +11,8 @@ import struct
 import subprocess
 import sys
 import tarfile
+import threading
+import time
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -43,6 +46,7 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(asset["sha256"], constants["sha256_" + arch])
             self.assertIn(f"-{arch}-apple-darwin-install_only.tar.gz", asset["archive"])
         windows = pin["artifacts"]["windows-x86_64"]
+        self.assertEqual(windows["size_bytes"], 48669030)
         self.assertEqual(windows["sha256"], "574ba73ee3938dca850fa6962721f4a4fb93b40c837c7fae8ea09e6a35598ee3")
         for asset in pin["artifacts"].values():
             self.assertTrue(asset["archive"].startswith(f"cpython-{pin['version']}+{pin['build']}-"))
@@ -83,6 +87,7 @@ class WindowsPythonTests(unittest.TestCase):
                 member.size = 4
                 archive.addfile(member, io.BytesIO(b"fake"))
         self.asset["sha256"] = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        self.asset["size_bytes"] = self.archive.stat().st_size
         self.manifest.write_text(json.dumps(self.data), "ascii")
 
     def installed(self):
@@ -150,7 +155,7 @@ class WindowsPythonTests(unittest.TestCase):
         self.assertFalse(self.dest.exists())
 
     def test_hash_mismatch_and_failed_transfer_leave_nothing(self):
-        self.archive.write_bytes(b"corrupt")
+        self.archive.write_bytes(b"x" * self.asset["size_bytes"])
         for options, error in (((), "SHA-256 校验不符"), (("-DryRun",), "SHA-256 校验不符")):
             output = self.invoke("-InstallPython", *options, error=error)
             self.assertIn("FETCH " + self.asset["url"], output)
@@ -166,6 +171,105 @@ class WindowsPythonTests(unittest.TestCase):
         self.assertNotIn("PROBE", output)
         self.assertNotIn("RUN ", output)
         self.assertFalse(self.dest.exists())
+
+    def test_archive_locked_until_tar_returns(self):
+        output = self.invoke("-InstallPython", TEST_SWAP="1", error="解压 Python 失败")
+        self.assertIn("SWAP BLOCKED", output)
+        self.assertIn("WRITE BLOCKED", output)
+        self.assertFalse(self.dest.exists())
+
+    def test_short_download_stops_before_hash_failure(self):
+        self.archive.write_bytes(b"short")
+        output = self.invoke("-InstallPython", error="下载不完整")
+        self.assertNotIn("SHA-256 校验不符", output)
+        self.assertFalse(self.dest.exists())
+
+    def test_system_curl_times_out_on_stalled_body(self):
+        # Only the temporary script uses HTTP loopback and a one-second window.
+        stop = threading.Event()
+        started = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                started.append(time.monotonic())
+                stop.wait(12)
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            fixture = self.release / "swall/tray/startup_windows.ps1"
+            fixture.write_text(fixture.read_text("utf-8-sig").replace(
+                "Set-Alias -Name (Join-Path $env:SystemRoot 'System32\\curl.exe')", "# stub"), "utf-8-sig")
+            script = self.script.read_text("utf-8-sig")
+            script = script.replace("--proto '=https'", "--noproxy '*' --proto '=http'").replace(
+                "--speed-time 60", "--speed-time 1").replace(
+                "--output $Archive $Asset.url", f"--output $Archive http://127.0.0.1:{server.server_port}/")
+            self.script.write_text(script, "utf-8-sig")
+            thread = threading.Thread(target=server.handle_request, daemon=True)
+            thread.start()
+            try:
+                self.invoke("-InstallPython", error="下载 Python 失败")
+                self.assertTrue(started)
+                self.assertLess(time.monotonic() - started[0], 7)
+            finally:
+                stop.set()
+                thread.join(2)
+        self.assertFalse(self.dest.exists())
+
+    def test_resume_only_pinned_pbs_before_marker(self):
+        output = self.invoke("-InstallPython")
+        self.assertEqual(output.count("PRIVATE "), 2)
+        self.assertFalse((self.dest / ".safety-wall-install").exists())
+        output = self.invoke()
+        self.assertNotIn("FETCH", output)
+        self.assertIn("PROBE", output)
+        (self.package.parent / ".foreign").touch()
+        self.assertNotIn("PROBE", self.invoke(error="安装目录归属"))
+
+    def test_acl_upgrade_requires_marker_and_protects_runtime(self):
+        self.dest.mkdir()
+        runtime = self.dest / "runtime"
+        runtime.mkdir()
+        def acl(path, grant=False):
+            script = """
+            $p = $env:TEST_DIR
+            $a = Get-Acl -LiteralPath $p
+            if ($env:TEST_GRANT -eq '1') {
+                $a.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                    [Security.Principal.SecurityIdentifier]'S-1-5-11', 'Modify', 'Allow'))
+                Set-Acl -LiteralPath $p -AclObject $a
+            }
+            (Get-Acl -LiteralPath $p).Sddl
+            """
+            return subprocess.check_output(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                                           env=dict(os.environ, TEST_DIR=str(path), TEST_GRANT=str(int(grant))),
+                                           text=True, timeout=15)
+        before = [acl(p, True) for p in (self.dest, runtime)]
+        output = self.invoke("-Python", str(self.system), error="无法安全收紧")
+        self.assertIn("其他账户可修改", output)
+        self.assertEqual(before, [acl(p) for p in (self.dest, runtime)])
+        self.installed()
+        output = self.invoke("-Python", str(self.system))
+        self.assertIn("其他账户可修改", output)
+        for path in self.dest, runtime:
+            security = acl(path)
+            self.assertIn("D:P", security)
+            self.assertNotIn(";;;AU)", security)
+            self.assertEqual(security.count(";FA;"), 3)
+
+    def test_working_system_venv_migrates_without_running_old_base(self):
+        self.installed()
+        cfg = self.dest / "venv/pyvenv.cfg"
+        cfg.parent.mkdir()
+        cfg.write_text(f"home = {self.system.parent}\n", "utf-8")
+        output = self.invoke("-InstallPython")
+        self.assertIn("重建 venv", output)
+        self.assertNotIn("SYSTEM", output)
+        self.assertIn(f"RUN {self.package / 'python.exe'} ", output)
 
     def test_install_then_reinstall_prefers_checked_package(self):
         output = self.invoke("-InstallPython")
@@ -192,7 +296,7 @@ class WindowsPythonTests(unittest.TestCase):
         cfg.write_text(f"home = {self.root / 'missing'}\n")
         self.assertNotIn("FETCH", self.invoke(error="-InstallPython"))
         output = self.invoke("-InstallPython")
-        self.assertIn("旧解释器不可用", output)
+        self.assertIn("重建 venv", output)
         self.assertIn("PROBE", output)
         self.assertIn("SHA-256", output)
 

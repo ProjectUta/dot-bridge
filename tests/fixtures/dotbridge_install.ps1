@@ -82,6 +82,29 @@ if ($Action -eq 'install') {
     if ($Language) { $options.Language = $Language }
     & (Join-Path $wall 'install_windows.ps1') -Backend codex -Python $env:DOTBRIDGE_TEST_BASE -DryRun:$Preview -NoTask:$FileOnly -Tray:$WithTray -NoTray:$WithoutTray @options
 } elseif ($Action -eq 'uninstall') {
+    function Get-CimInstance($Class, $Filter) {
+        if ($Filter) {
+            if ($Filter -match 'msedgewebview2') {
+                @{ProcessId=56; CreationDate=[datetime]'2026-01-01'; CommandLine=('edge --user-data-dir="{0}\data\webview"' -f $wall)}
+            }
+            return
+        }
+        $i = 50
+        foreach ($exe in "$wall\runtime\git\git.exe", "$wall\runtime\gh\gh.exe", "$wall\bin\child.exe",
+                         "$wall-other\git.exe", "$Fixture\base\python.exe") {
+            $i++
+            @{ProcessId=$i; Name=[IO.Path]::GetFileName($exe); ExecutablePath=$exe
+              CommandLine=('program "{0}\main.py"' -f $wall); CreationDate=[datetime]'2026-01-01'}
+        }
+        @{ProcessId=$PID; ExecutablePath="$wall\powershell.exe"}
+    }
+    function Get-Process($Id) {
+        $live = [pscustomobject]@{Id=$Id; StartTime=[datetime]'2026-01-01'; HasExited=$false}
+        $live | Add-Member ScriptMethod Kill { Write-Host "KILL $($this.Id)"; $this.HasExited = $true }
+        $live | Add-Member ScriptMethod WaitForExit { return $this.HasExited }
+        return $live
+    }
+    function Stop-Process { throw 'must verify start time' }
     function Read-Host($Prompt) { Write-Host $Prompt; return $wall }
     & (Join-Path $wall 'uninstall_windows.ps1') -InstallDir $wall -NoNotify -Language zhCN -DryRun:$Preview -RemoveFiles:$RemoveFiles
 } elseif ($Action -eq 'link') {

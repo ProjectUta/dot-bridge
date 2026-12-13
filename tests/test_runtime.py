@@ -1,4 +1,5 @@
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
 import json
 import os
@@ -6,6 +7,8 @@ from pathlib import Path
 import stat
 import subprocess
 import tarfile
+import threading
+import time
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -50,14 +53,16 @@ class RuntimeTests(unittest.TestCase):
         self.config = self.root / "config.json"
         self.config.write_bytes(b'{"repos":[],"other":3}')
 
-    def attempt(self, content, *, name="gh", tar=False, bad_hash=False, version=None, **kwargs):
+    def attempt(self, content, *, name="gh", tar=False, bad_hash=False, version=None,
+                length=None, expected=None, **kwargs):
         target = "macos-aarch64" if tar else "windows-x86_64"
         with patch.object(runtime, "host", return_value=target):
             pin = runtime.package(name)
         if not bad_hash:
             pin["sha256"] = hashlib.sha256(content).hexdigest()
+        pin["size_bytes"] = len(content) if expected is None else expected
         response = io.BytesIO(content)
-        response.headers = {}
+        response.headers = {} if length is None else {"Content-Length": str(length)}
         with patch.object(subprocess, "Popen", side_effect=AssertionError("must not run fixture bytes")), \
                 patch.object(runtime, "package", return_value=pin), patch.object(runtime, "build_opener") as opener, \
                 patch.object(runtime, "version", return_value=version or pin["version"]) as check:
@@ -84,6 +89,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(pin["release_date"], date)
             self.assertEqual(len(pin["artifacts"]), count)
             for asset in pin["artifacts"].values():
+                self.assertTrue(0 < asset["size_bytes"] <= runtime.MAX_DOWNLOAD)
                 line, = [line for line in research.splitlines() if "](" + asset["url"] + ")" in line]
                 self.assertIn(asset["sha256"], line)
                 self.assertTrue(asset["url"].endswith("/" + asset["archive"]))
@@ -94,6 +100,64 @@ class RuntimeTests(unittest.TestCase):
                 self.assertRaisesRegex(runtime.SetupError, "SHA-256"):
             self.attempt(archive("bin/gh.exe"), bad_hash=True)
         self.clean()
+
+    def test_verified_archive_cannot_be_swapped_on_disk(self):
+        def swap(**state):
+            if state["phase"] == "verify":
+                tmp, = self.root.glob(".setup-*")
+                self.assertFalse(list(tmp.iterdir()))
+                (tmp / runtime.package("gh")["archive"]).write_bytes(b"swapped")
+        result = self.attempt(archive("bin/gh.exe"), report=swap)
+        self.assertEqual(Path(result["gh_path"]).read_bytes(), b"target")
+
+    def test_truncation_precedes_hash_with_or_without_content_length(self):
+        for length in (None, 3, 8):
+            with self.subTest(length=length), self.assertRaisesRegex(runtime.SetupError, "download truncated"):
+                self.attempt(b"abc", expected=8, length=length, bad_hash=True)
+            self.clean()
+
+    def test_stalled_and_trickling_server_time_out(self):
+        stop = threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                while not stop.wait(0.02 if self.path == "/slow" else 5):
+                    try:
+                        self.wfile.write(b"x")
+                    except OSError:
+                        return
+
+        for path in ("stalled", "slow"):
+            stop.clear()
+            with HTTPServer(("127.0.0.1", 0), Handler) as server, self.subTest(path=path), \
+                    patch.object(runtime, "_https"), patch.object(runtime, "READ_TIMEOUT", 0.35), \
+                    patch.object(runtime, "SPEED_WINDOW", 0.15), patch.dict(os.environ, no_proxy="127.0.0.1"):
+                thread = threading.Thread(target=server.handle_request, daemon=True)
+                thread.start()
+                pin = dict(size_bytes=100, url=f"http://127.0.0.1:{server.server_port}/{path}")
+                start = time.monotonic()
+                try:
+                    with self.assertRaisesRegex(runtime.SetupError, "下载超时"):
+                        runtime._download(pin, lambda *args, **kwargs: None)
+                    self.assertLess(time.monotonic() - start, 2)
+                finally:
+                    stop.set()
+                    thread.join(2)
+
+    def test_git_minimum_supports_private_global_config(self):
+        tools = runtime.toolrun.Tools({}, root=self.root)
+        with patch.object(tools, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, b"git version 2.31.9")
+            with self.assertRaisesRegex(runtime.SetupError, "版本太旧"):
+                runtime.version(tools, "git")
+            run.return_value = subprocess.CompletedProcess([], 0, b"git version 2.32.0")
+            self.assertEqual(runtime.version(tools, "git"), "2.32.0")
 
     def test_https_including_redirects(self):
         for url in ("http://github.com/file", "https://github.com.example.invalid/", "file:///bad"):
@@ -149,10 +213,8 @@ class RuntimeTests(unittest.TestCase):
         stage = self.root / "stage"
         stage.mkdir()
         (self.root / "outside").touch()
-        path = self.root / "test.tar.gz"
-        path.write_bytes(data)
         with self.assertRaisesRegex(runtime.SetupError, "链接"):
-            runtime._extract(path, stage, lambda *_: None)
+            runtime._extract(io.BytesIO(data), stage, lambda *_: None, zipped=False)
 
     def test_tar_never_writes_through_link(self):
         data = tar_members(("alias", tarfile.SYMTYPE, "bin"), ("alias/file", tarfile.REGTYPE, ""),

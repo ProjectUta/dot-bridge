@@ -531,7 +531,8 @@ function Set-DotBridgeStartup {}
         (self.destination / "data/settings.json").write_text('{"tray_enabled":true}', "utf-8")
         (self.program / "location.txt").write_text(str(self.destination), "utf-8-sig")
         (self.program / "swall/upgrade-sentinel.txt").write_text("new", "ascii")
-        env = dict(os.environ, LOCALAPPDATA=str(self.root), SAFETY_WALL_PYTHON="",
+        # Keep this location-discovery test offline with the explicit developer override.
+        env = dict(os.environ, LOCALAPPDATA=str(self.root), SAFETY_WALL_PYTHON=sys.executable,
                    PATH=str(self.commands) + os.pathsep + os.environ["PATH"])
         result = subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", r".\install_windows.ps1"],
                                 cwd=self.program, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -654,14 +655,16 @@ function Set-DotBridgeStartup {}
         repair = self.invoke(self.destination, "-DryRun", backend=None, default_dir=True)
         self.assertIn("沿用已配置的 AI 后端：claude", repair)
 
-    def test_upgrade_uses_system_base_recorded_in_venv(self):
+    def test_upgrade_requests_private_python_instead_of_reusing_system_base(self):
         self.make_release(self.program)
         self.assert_fresh_install("")
         cfg = self.destination / "venv/pyvenv.cfg"
         before = cfg.read_bytes()
         # Upgrade from a release predating the install marker, without -Python or download consent.
         (self.destination / MARKER).unlink()
-        self.assertIn("venv 检查通过", self.invoke(self.program, explicit=False))
+        output = self.invoke(self.program, explicit=False, expected=1)
+        self.assertIn("重建 venv", output)
+        self.assertIn("-InstallPython", output)
         self.assertEqual(cfg.read_bytes(), before)
         self.assertFalse((self.destination / "runtime").exists())
 
@@ -678,6 +681,35 @@ function Set-DotBridgeStartup {}
             (package.parent / "unrelated").touch()
             with self.assertRaisesRegex(ValueError, "runtime"):
                 check_destination(self.destination)
+
+    def test_standalone_snapshot_protects_root_and_staging_before_extract(self):
+        self.make_release(self.program)
+
+        def inspect(archive, files, dirs, stage):
+            self.assertTrue(stage.parent.name.startswith(STAGING_PREFIX))
+            script = """
+            $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            foreach ($path in $env:TEST_DEST, $env:TEST_STAGE) {
+                $acl = Get-Acl -LiteralPath $path
+                if (!$acl.AreAccessRulesProtected) { throw 'unprotected' }
+                $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+                if ($rules.Count -ne 3) { throw 'unexpected access' }
+                foreach ($sid in $user, 'S-1-5-18', 'S-1-5-32-544') {
+                    if (!$rules.Where({$_.IdentityReference.Value -eq $sid -and
+                        $_.FileSystemRights -eq 'FullControl' -and $_.AccessControlType -eq 'Allow' -and
+                        $_.InheritanceFlags -eq 'ContainerInherit,ObjectInherit'})) { throw 'missing access' }
+                }
+            }
+            """
+            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                           env=dict(os.environ, TEST_DEST=str(self.destination), TEST_STAGE=str(stage.parent)),
+                           check=True, timeout=15)
+            raise InterruptedError
+
+        with patch("install_snapshot.extract_release", side_effect=inspect), \
+                self.assertRaises(InterruptedError), contextlib.redirect_stdout(io.StringIO()):
+            install(self.program, self.destination, "HEAD", False)
+        self.assertEqual(list(self.destination.iterdir()), [])
 
     def test_subdirectory_upgrade_keeps_groups_and_checks_only_reviewed_rosters(self):
         source = self.program / "nested package"

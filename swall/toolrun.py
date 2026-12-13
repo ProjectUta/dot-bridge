@@ -83,10 +83,10 @@ class Tools:
             self._paths[name] = path
         return self._paths[name]
 
-    def environment(self, *, require_git=True):
+    def environment(self, *, require_git=True, import_identity=False):
         env = {k: v for k, v in os.environ.items()
                if not k.upper().startswith(("GIT_", "GH_", "GITHUB_", "GCM_", "DYLD_", "LD_"))
-               and k.upper() not in {"SSH_ASKPASS", "BASH_ENV", "ENV", "CDPATH", "PATH", "BROWSER"}}
+               and k.upper() not in {"SSH_ASKPASS", "BASH_ENV", "ENV", "CDPATH", "PATH", "BROWSER", "NETRC"}}
         paths = system_dirs()
         try:
             git = Path(self.path("git"))
@@ -108,6 +108,20 @@ class Tools:
         private = self.root / "data/gitconfig"
         if private.resolve() != private:
             raise PermissionError("Dot Bridge 的 Git 配置不允许链接")
+        # Only the two local 'git config --global --get user.*' probes need
+        # the original profile. Network commands and their helpers never do.
+        if not import_identity:
+            from .ghauth import hosts_file
+            home = private.parent / "git-home"
+            if home.resolve() != home or any(os.path.lexists(home / f) for f in (".netrc", "_netrc")):
+                raise PermissionError("私有 Git 主目录不允许链接或 netrc")
+            # A snapshot preview can run before the destination exists.
+            if private.parent.is_dir():
+                home.mkdir(mode=0o700, exist_ok=True)
+            env.update(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home),
+                       GH_CONFIG_DIR=str(hosts_file().parent))
+            if os.name == "nt":
+                env["HOMEDRIVE"], env["HOMEPATH"] = os.path.splitdrive(home)
         env.update(PATH=os.pathsep.join(paths), GIT_CONFIG_GLOBAL=str(private),
                    GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never",
                    GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", GH_NO_EXTENSION_UPDATE_NOTIFIER="1",

@@ -29,7 +29,11 @@ Set-Alias -Name Confirm-DotBridgePython -Value Invoke-Cancel
 
 function Invoke-FakeCurl {
     $archive = $args[[Array]::IndexOf($args, '--output') + 1]
+    Assert-FixturePrivate (Split-Path -Parent $archive)
     Write-Host "FETCH $($args[-1])"
+    if ($args[[Array]::IndexOf($args, '--speed-limit') + 1] -ne 1024 -or
+        $args[[Array]::IndexOf($args, '--speed-time') + 1] -ne 60 -or
+        $args[[Array]::IndexOf($args, '--max-filesize') + 1] -ne $Asset.size_bytes) { throw 'missing limits' }
     if ($args -notcontains '--proto' -or $args -notcontains '--proto-redir' -or
         @($args -eq '=https').Count -ne 2) { throw 'HTTPS required' }
     [IO.File]::Copy($env:TEST_ARCHIVE, $archive)
@@ -60,6 +64,9 @@ sysconfig.get_platform = lambda: os.environ['TEST_PLATFORM']
         & $env:TEST_PYTHON -I -B -c ($setup + "`n" + $probe) $args[-2] $args[-1]
         $global:LASTEXITCODE = $LASTEXITCODE
     } else {
+        if ($args -contains '--transaction') {
+            Assert-FixturePrivate $args[[Array]::IndexOf($args, '--transaction') + 1]
+        }
         Write-Host "RUN $exePath $args"
         $global:provisioned = $true
         $global:LASTEXITCODE = [int]$env:TEST_SNAPSHOT_EXIT
@@ -70,3 +77,33 @@ function Invoke-SystemInterpreter { Invoke-FixtureInterpreter $env:TEST_SYSTEM @
 function Invoke-PrivateInterpreter { Invoke-FixtureInterpreter $env:TEST_PRIVATE @args }
 Set-Alias -Name $env:TEST_SYSTEM -Value Invoke-SystemInterpreter
 Set-Alias -Name $env:TEST_PRIVATE -Value Invoke-PrivateInterpreter
+
+function Assert-FixturePrivate($Directory) {
+    $acl = Get-Acl -LiteralPath $Directory
+    $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    $expected = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
+    if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 3) { throw 'unprotected directory' }
+    foreach ($rule in $rules) {
+        if ($rule.IdentityReference.Value -notin $expected -or $rule.AccessControlType -ne 'Allow' -or
+            $rule.FileSystemRights -ne 'FullControl' -or $rule.InheritanceFlags -ne 'ContainerInherit,ObjectInherit') {
+            throw 'unexpected directory permissions'
+        }
+    }
+    Write-Host "PRIVATE $Directory"
+}
+
+if ($env:TEST_SWAP) {
+    function Invoke-SwapAtTar {
+        $file = $args[1]
+        try {
+            [IO.File]::Move($file, "$file.old")
+            throw 'archive was replaceable'
+        } catch [IO.IOException] { Write-Host 'SWAP BLOCKED' }
+        try {
+            [IO.File]::WriteAllText($file, 'changed')
+            throw 'archive was writable'
+        } catch [IO.IOException] { Write-Host 'WRITE BLOCKED' }
+        $global:LASTEXITCODE = 1
+    }
+    Set-Alias -Name (Join-Path $env:SystemRoot 'System32\tar.exe') -Value Invoke-SwapAtTar
+}

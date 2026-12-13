@@ -29,9 +29,9 @@ class LauncherTests(unittest.TestCase):
     def test_process_environment_for_git_gh_login_and_snapshot(self):
         hostile = dict(GIT_CONFIG_COUNT="4", GIT_DIR="bad", GH_HOST="bad", GH_TOKEN="bad",
                        GITHUB_TOKEN="bad", GITHUB_ENTERPRISE_TOKEN="bad", SSH_ASKPASS="bad",
-                       GIT_CONFIG_SYSTEM="bad", GH_CONFIG_DIR="bad", GH_DEBUG="api")
+                       GIT_CONFIG_SYSTEM="bad", GH_CONFIG_DIR="bad", GH_DEBUG="api", NETRC="bad")
         done = subprocess.CompletedProcess([], 0, b"", b"")
-        with patch.dict(os.environ, hostile, PATH="untrusted"), \
+        with patch.dict(os.environ, hostile, PATH="untrusted", XDG_CONFIG_HOME=str(self.root / "xdg")), \
                 patch.object(subprocess, "run", return_value=done) as run, \
                 patch.object(subprocess, "Popen") as popen:
             gitio.Git(self.repo, tools=self.tools).run("rev-parse", "HEAD")
@@ -49,8 +49,13 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(call.args[0][0], str(self.exe))
             self.assertEqual(call.kwargs["stdin"], subprocess.DEVNULL)
             env = call.kwargs["env"]
-            self.assertFalse(hostile.keys() & env.keys())
+            self.assertEqual(hostile.keys() & env.keys(), {"GH_CONFIG_DIR"})
+            self.assertEqual(Path(env["GH_CONFIG_DIR"]), self.root / "xdg/gh")
             root = toolrun.ROOT if "api" in call.args[0] else self.root
+            for key in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME"):
+                self.assertEqual(Path(env[key]), root / "data/git-home")
+            if os.name == "nt":
+                self.assertEqual(env["HOMEDRIVE"] + env["HOMEPATH"], env["HOME"])
             self.assertEqual(env["GIT_CONFIG_GLOBAL"], str(root / "data/gitconfig"))
             self.assertEqual(env["GIT_CONFIG_NOSYSTEM"], "1")
             self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
@@ -217,6 +222,30 @@ class IdentityTests(unittest.TestCase):
         self.private.write_text("[user]\nname = Existing\nemail = user@example.invalid\n"
                                 "[sage]\nidentitySource = github\n", "utf-8")
         self.assertEqual(identity.existing(self.tools)["source"], "github")
+        self.assertEqual(identity.ensure(self.tools)["source"], "github")
+        for key in ("core.attributesFile", "core.excludesFile"):
+            result = self.tools.run("git", ["config", "--global", "--get", key], timeout=5, check=True)
+            path = Path(result.stdout.decode().strip())
+            self.assertEqual(path, self.root / "data/git-empty")
+            self.assertEqual(path.read_bytes(), b"")
+        self.assertEqual(identity.existing(self.tools)["source"], "github")
+
+    def test_git_skips_profile_attributes_ignore_and_netrc(self):
+        xdg = self.root / "xdg/git"
+        xdg.mkdir(parents=True)
+        (xdg / "attributes").write_text("*.txt -text\n", "ascii")
+        (xdg / "ignore").write_text("*.txt\n", "ascii")
+        (self.root / ".netrc").touch()
+        (self.root / "_netrc").touch()
+        self.git.run("init")
+        self.assertIn(b"unspecified", self.git.run("check-attr", "text", "--", "a.txt").stdout)
+        (self.repo / "a.txt").touch()
+        self.assertIn(b"a.txt", self.git.run("ls-files", "--others", "--exclude-standard").stdout)
+        home = Path(self.tools.environment()["HOME"])
+        self.assertEqual(list(home.iterdir()), [])
+        (home / "_netrc").touch()
+        with self.assertRaises(PermissionError):
+            self.tools.environment()
 
     def test_partial_config_keeps_existing_name(self):
         self.private.write_text("[user]\nname = Existing\n", "utf-8")

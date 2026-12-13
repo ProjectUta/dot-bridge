@@ -3,6 +3,8 @@ from contextlib import nullcontext
 from datetime import date
 from functools import lru_cache
 import hashlib
+from http.client import IncompleteRead
+import io
 import json
 import os
 from pathlib import Path
@@ -13,22 +15,25 @@ import stat
 import subprocess
 import sys
 import tarfile
-import tempfile
+import time
+from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler
 import zipfile
 
-from . import toolrun
+from . import private_dir, toolrun
 from .state import write_json
 
 MANIFEST = json.loads(Path(__file__).with_name("runtime_manifest.json").read_text("utf-8"))
-MINIMUM = {"git": (2, 30)}
+MINIMUM = {"git": (2, 32)}
 # The effective gh minimum is the first build supporting all of these flags.
 # Probe local help so backports and stripped builds are classified correctly.
 GH_FLAGS = {"status": ("--active", "--hostname", "--json"),
             "login": ("--hostname", "--git-protocol", "--web"),
             "logout": ("--hostname", "--user")}
 MAX_DOWNLOAD = 128 * 1024**2
+READ_TIMEOUT = 30
+SPEED_WINDOW = 60
 MAX_EXPANDED = 1024**3
 
 
@@ -101,24 +106,47 @@ class _Delivery(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _download(pin, archive, progress):
+def _download(pin, progress):
     _https(pin["url"])
-    digest = hashlib.sha256()
-    size = 0
-    with build_opener(_Delivery()).open(pin["url"], timeout=30) as response, archive.open("xb") as out:
-        total = int(response.headers.get("Content-Length", 0))
-        if total > MAX_DOWNLOAD:
-            raise SetupError("下载超出大小限制")
-        while chunk := response.read(256 * 1024):
-            size += len(chunk)
-            if size > MAX_DOWNLOAD:
-                raise SetupError("下载超出大小限制")
-            digest.update(chunk)
-            out.write(chunk)
-            progress("download", received=size, total=total)
+    total = pin["size_bytes"]
+    if not 0 < total <= MAX_DOWNLOAD:
+        raise SetupError("下载超出大小限制")
+    archive = io.BytesIO()
+    truncated = "下载不完整（download truncated），请重试"
+    try:
+        with build_opener(_Delivery()).open(pin["url"], timeout=READ_TIMEOUT) as response:
+            length = response.headers.get("Content-Length")
+            if length is not None:
+                if not re.fullmatch(r"[0-9]{1,10}", length.strip()) or int(length) > total:
+                    raise SetupError("下载大小与清单不符")
+                if int(length) < total:
+                    raise SetupError(truncated)
+            start, previous = time.monotonic(), 0
+            # read1 returns after one socket read, even if the peer trickles bytes.
+            while chunk := response.read1(256 * 1024):
+                size = archive.tell() + len(chunk)
+                if size > total:
+                    raise SetupError("下载超出大小限制")
+                archive.write(chunk)
+                progress("download", received=size, total=total)
+                elapsed = time.monotonic() - start
+                if elapsed >= SPEED_WINDOW:
+                    if size - previous < 1024 * elapsed:
+                        raise TimeoutError
+                    start, previous = time.monotonic(), size
+    except (IncompleteRead, ConnectionResetError) as error:
+        raise SetupError(truncated) from error
+    except (TimeoutError, URLError) as error:
+        if isinstance(error, URLError) and not isinstance(error.reason, TimeoutError):
+            raise
+        raise SetupError("下载超时，请重试") from error
+    if archive.tell() != total:
+        raise SetupError(truncated)
     progress("verify")
-    if digest.hexdigest() != pin["sha256"]:
+    if hashlib.sha256(archive.getbuffer()).hexdigest() != pin["sha256"]:
         raise SetupError("SHA-256 校验失败，请重试或更新 Dot Bridge")
+    archive.seek(0)
+    return archive
 
 
 def _tar_links(stage, links):
@@ -147,12 +175,11 @@ def _tar_links(stage, links):
         raise SetupError("归档链接无效或越界") from error
 
 
-def _extract(archive, stage, progress):
-    zipped = archive.suffix == ".zip"
+def _extract(archive, stage, progress, *, zipped):
     seen = set()
     links = []
     expanded = 0
-    with (zipfile.ZipFile(archive) if zipped else tarfile.open(archive, "r:gz")) as src:
+    with (zipfile.ZipFile(archive) if zipped else tarfile.open(fileobj=archive, mode="r:gz")) as src:
         for item in (src.infolist() if zipped else src):
             progress("extract")
             if zipped:
@@ -306,19 +333,18 @@ def install(root, name, *, report=lambda **kw: None, cancelled=lambda: False, gu
         if cancelled():
             raise Cancelled()
 
-    with tempfile.TemporaryDirectory(dir=root, prefix=".setup-") as tmp:
-        stage = Path(tmp) / "package"
+    with private_dir.staging(root, ".setup-") as tmp:
+        stage = tmp / "package"
         reuse = dest.exists()
         if reuse:
             if _receipt(dest) != pin["sha256"]:
                 raise SetupError("目标目录已有其他文件")
             stage = dest
         else:
-            archive = Path(tmp) / pin["archive"]
             progress("download")
-            _download(pin, archive, progress)
-            stage.mkdir(mode=0o700)
-            _extract(archive, stage, progress)
+            with _download(pin, progress) as archive:
+                stage.mkdir(mode=0o700)
+                _extract(archive, stage, progress, zipped=pin["archive"].endswith(".zip"))
             with (stage / ".dotbridge-sha256").open("x", encoding="ascii") as receipt:
                 receipt.write(pin["sha256"])
         progress("check")
@@ -337,7 +363,7 @@ def install(root, name, *, report=lambda **kw: None, cancelled=lambda: False, gu
             try:
                 if not reuse:
                     if not runtime.exists():
-                        runtime.mkdir(mode=0o700)
+                        private_dir.create(runtime)
                         created = True
                     if runtime.resolve() != runtime or os.path.lexists(dest):
                         raise SetupError("目标目录已变化")

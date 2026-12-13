@@ -88,6 +88,24 @@ class EnvironmentTests(unittest.TestCase):
         self.assertTrue((backup / "previous" / "old-install").is_file())
         self.assertFalse((self.env / "old-install").exists())
 
+    @unittest.skipUnless(os.name == "nt", "Windows venv launcher")
+    def test_private_upgrade_never_probes_system_venv(self):
+        self.base = str(self.root.resolve() / "runtime/pbs/python.exe")
+        with patch.object(install_venv, "interpreter_identity", return_value=self.base), \
+                patch.object(install_venv.subprocess, "run", side_effect=self.simulate) as run:
+            install_venv.prepare(self.root, self.release, self.root / "initial")
+            cfg = self.env / "pyvenv.cfg"
+            cfg.write_text(f"home = {self.root / 'external'}\n", "utf-8")
+            run.reset_mock()
+            install_venv.prepare(self.root, self.release, self.root / "migration")
+            self.assertEqual(run.call_count, 4)
+            self.assertIn("venv", run.call_args_list[0].args[0])
+            cfg.write_text(f"home = {Path(self.base).parent}\n", "utf-8")
+            run.reset_mock()
+            install_venv.prepare(self.root, self.release, self.root / "reuse")
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0][-1], install_venv.IDENTITY)
+
     def test_identity_probe_survives_narrow_pipe_encoding(self):
         # A real child whose stdout cannot encode the path, as on Windows with an ANSI code page.
         env = dict(os.environ, PYTHONIOENCODING="ascii:strict")

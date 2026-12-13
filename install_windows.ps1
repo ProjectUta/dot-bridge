@@ -74,7 +74,7 @@ if (-not $NoTask -and $Tray -and $NoTray) { throw (Get-DotBridgeText '-Tray 和 
 . (Join-Path $PSScriptRoot 'swall\tray\startup_windows.ps1')
 
 function Get-SafetyWallPython {
-    # 开发用显式指定，或旧 venv 记下的解释器。探测只输出 ASCII JSON，避免代码页损坏路径。
+    # 仅限开发用显式指定。探测只输出 ASCII JSON，避免代码页损坏路径。
     $command = Get-Command -Name $Python -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $command) { throw (Get-DotBridgeText "找不到指定的解释器：$Python" "Interpreter not found · $Python" "指定のインタープリターが見つかりません · $Python") }
     $probe = @'
@@ -148,6 +148,82 @@ function Test-DotBridgeInstallMarker([string]$Root) {
     return [IO.File]::ReadAllText($path).Replace("`r`n","`n") -eq "GroupchatSafetyWall install`n$Root`n"
 }
 
+$installSids = @([Security.Principal.WindowsIdentity]::GetCurrent().User.Value, 'S-1-5-18', 'S-1-5-32-544')
+function New-DotBridgeDirectoryAcl {
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in $installSids) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]$sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    }
+    return $acl
+}
+
+function Assert-DotBridgePrivateAcl([string]$Path) {
+    Assert-DotBridgePlainPath $Path $true
+    $actual = Get-Acl -LiteralPath $Path
+    $rules = $actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+    $full = @($rules | Where-Object {
+        $_.AccessControlType -eq 'Allow' -and $_.FileSystemRights -eq 'FullControl' -and
+            $_.InheritanceFlags -eq 'ContainerInherit,ObjectInherit' -and $_.PropagationFlags -eq 'None'
+    } | ForEach-Object { $_.IdentityReference.Value })
+    if (!$actual.AreAccessRulesProtected -or $rules.Count -ne $installSids.Count -or
+        $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $installSids -or
+        ($installSids | Where-Object { $_ -notin $full })) {
+        throw (Get-DotBridgeText "无法确认目录权限：$Path" "Cannot verify directory permissions · $Path" "フォルダーの権限を確認できません · $Path")
+    }
+}
+
+function New-DotBridgePrivateDirectory([string]$Path) {
+    # Supply the DACL at creation. Never accept a pre-created directory on a shared parent.
+    $acl = New-DotBridgeDirectoryAcl
+    $collision = Get-DotBridgeText "目录已存在：$Path" "Directory already exists · $Path" "フォルダーが既に存在します · $Path"
+    if (Test-Path -LiteralPath $Path) { throw $collision }
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        [IO.FileSystemAclExtensions]::CreateDirectory($acl, $Path) | Out-Null
+    } else {
+        [IO.Directory]::CreateDirectory($Path, $acl) | Out-Null
+    }
+    Assert-DotBridgePrivateAcl $Path
+    if ([IO.Directory]::GetFileSystemEntries($Path).Length) { throw $collision }
+}
+
+function Protect-DotBridgeInstallation([string]$Root, [bool]$Marked) {
+    # Write, delete (including children), change permissions/owner, generic write/all.
+    $writeMask = 0x500D0156
+    $unsafe = @()
+    $owned = $Marked -and $Root -ne [IO.Path]::GetPathRoot($Root)
+    if ($owned) {
+        $markerAcl = Get-Acl -LiteralPath (Join-Path $Root '.safety-wall-install')
+        $owned = $markerAcl.GetOwner([Security.Principal.SecurityIdentifier]).Value -in $installSids
+    }
+    foreach ($path in $Root, (Join-Path $Root 'runtime')) {
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        Assert-DotBridgePlainPath $path $true
+        $acl = Get-Acl -LiteralPath $path
+        $ownerOk = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -in $installSids
+        $owned = $owned -and $ownerOk
+        $writers = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {
+            $_.AccessControlType -eq 'Allow' -and ($_.FileSystemRights -band $writeMask) -and
+                $_.IdentityReference.Value -notin ($installSids + 'S-1-3-4' + 'S-1-3-0')
+        }
+        if (!$ownerOk -or $writers) {
+            Write-Warning (Get-DotBridgeText "其他账户可修改安装目录，可能替换程序：$path" "Other accounts may change installed programs in $path." "他のアカウントがプログラムを変更できます · $path")
+            $unsafe += $path
+        }
+    }
+    if (!$unsafe) { return }
+    if (!$owned -or $DryRun) {
+        throw (Get-DotBridgeText '无法安全收紧目录权限，请先检查目录归属和写入权限。' "Cannot safely restrict access. Check ownership and write permissions." "権限を安全に制限できません。所有者と書き込み権限を確認してください。")
+    }
+    foreach ($path in $unsafe) {
+        Assert-DotBridgePlainPath $path $true
+        $acl = New-DotBridgeDirectoryAcl
+        Set-Acl -LiteralPath $path -AclObject $acl
+        Assert-DotBridgePrivateAcl $path
+    }
+}
+
 function Get-DotBridgeLegacyBase([string]$Root) {
     # 仅从已有安装的 pyvenv.cfg 读取绝对路径。不要启动尚未检查的 venv 或旧私有包。
     $cfg = Join-Path $Root 'venv\pyvenv.cfg'
@@ -162,7 +238,6 @@ function Get-DotBridgeLegacyBase([string]$Root) {
     if ($homePath) { $exe = [IO.Path]::Combine($homePath, 'python.exe') }
     if ($exe -notmatch '^[a-z]:[\\/].*[\\/]python(?:3(?:\.\d+)?)?\.exe$') { return }
     $exe = [IO.Path]::GetFullPath($exe)
-    if ($exe.StartsWith($Root.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return }
     return $exe
 }
 
@@ -172,7 +247,8 @@ function Get-DotBridgePythonPin {
     $name = "cpython-$($pin.version)+$($pin.build)-x86_64-pc-windows-msvc"
     $url = "https://github.com/astral-sh/python-build-standalone/releases/download/$($pin.build)/$($name.Replace('+','%2B'))-install_only.tar.gz"
     if ($pin.version -notmatch '^\d+\.\d+\.\d+$' -or $pin.build -notmatch '^\d{8}$' -or
-        $asset.archive -cne "$name-install_only.tar.gz" -or $asset.url -cne $url -or $asset.sha256 -notmatch '^[a-f0-9]{64}$') {
+        $asset.archive -cne "$name-install_only.tar.gz" -or $asset.url -cne $url -or $asset.sha256 -notmatch '^[a-f0-9]{64}$' -or
+        $asset.size_bytes -notmatch '^[1-9]\d{0,8}$' -or [long]$asset.size_bytes -gt 128MB) {
         throw (Get-DotBridgeText 'runtime_manifest.json 中的 Windows Python 归档信息有误。' "Invalid Windows Python archive in runtime_manifest.json." "runtime_manifest.json の Windows Python アーカイブが無効です。")
     }
     return [pscustomobject]@{ Name=$name; Version=$pin.version; Asset=$asset }
@@ -187,7 +263,9 @@ function Confirm-DotBridgePython($Pin, [string]$Note) {
 function Save-DotBridgePythonArchive($Asset, [string]$Archive) {
     $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
     Write-DotBridgePhase (Get-DotBridgeText "Downloading Python / 下载 $($Asset.archive)（约 $($Asset.size_mb) MB）" "Downloading $($Asset.archive) (~$($Asset.size_mb) MB)" "$($Asset.archive) をダウンロード（約 $($Asset.size_mb) MB）")
-    & $curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --progress-bar --connect-timeout 20 --output $Archive $Asset.url
+    & $curl -q --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --progress-bar --connect-timeout 20 `
+        --speed-limit 1024 --speed-time 60 --max-filesize $Asset.size_bytes --output $Archive $Asset.url
+    if ($LASTEXITCODE -eq 18) { throw (Get-DotBridgeText 'Python 下载不完整，请重试。' "Python download truncated. Retry." "Python のダウンロードが不完全です。再試行してください。") }
     if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '下载 Python 失败，请检查网络后重试。' "Python download failed. Check the network and retry." "Python のダウンロード失敗。接続を確認して再試行してください。") }
 }
 
@@ -222,30 +300,36 @@ function Install-DotBridgePython($Pin, [string]$Root, [string]$Target, $Changes)
     $parent = if ($DryRun) { [IO.Path]::GetTempPath() } else { $Root }
     $stage = Join-Path $parent ('.install-staging-' + [Guid]::NewGuid().ToString('N'))
     if (-not $DryRun -and -not [IO.Directory]::Exists($Root)) {
-        [IO.Directory]::CreateDirectory($Root) | Out-Null
+        New-DotBridgePrivateDirectory $Root
         $Changes.Root = $Root
     }
+    New-DotBridgePrivateDirectory $stage
     try {
-        [IO.Directory]::CreateDirectory($stage) | Out-Null
         $archive = Join-Path $stage 'python.tar.gz'
         Save-DotBridgePythonArchive $Pin.Asset $archive
         Write-Host (Get-DotBridgeText '核对 Python 归档的 SHA-256…' "Checking Python archive SHA-256…" "Python の SHA-256 を検証中…")
-        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $Pin.Asset.sha256) {
-            throw (Get-DotBridgeText 'Python 归档 SHA-256 校验不符，已拒绝安装。' "Python archive SHA-256 mismatch. Installation blocked." "Python の SHA-256 不一致。中止しました。")
-        }
-        if ($DryRun) {
-            Write-Host (Get-DotBridgeText 'Python 归档校验通过，干跑不解压、不安装。' "Archive verified. Dry run skips extraction and installation." "検証完了。プレビューでは展開、インストールしません。")
-            return
-        }
-        Write-Host (Get-DotBridgeText '解压并检查私有 Python…' "Extracting and checking private Python…" "専用 Python を展開して確認中…")
-        $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-        & $tar -xzf $archive -C $stage
-        if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '解压 Python 失败。' "Could not extract Python." "Python を展開できません。") }
+        $stream = [IO.File]::Open($archive, 'Open', 'Read', 'Read')
+        try {
+            if ($stream.Length -ne $Pin.Asset.size_bytes) {
+                throw (Get-DotBridgeText 'Python 下载不完整或大小不符，请重试。' "Python download truncated or wrong size. Retry." "Python のダウンロードサイズが一致しません。")
+            }
+            if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $Pin.Asset.sha256) {
+                throw (Get-DotBridgeText 'Python 归档 SHA-256 校验不符，已拒绝安装。' "Python archive SHA-256 mismatch. Installation blocked." "Python の SHA-256 不一致。中止しました。")
+            }
+            if ($DryRun) {
+                Write-Host (Get-DotBridgeText 'Python 归档校验通过，干跑不解压、不安装。' "Archive verified. Dry run skips extraction and installation." "検証完了。プレビューでは展開、インストールしません。")
+                return
+            }
+            Write-Host (Get-DotBridgeText '解压并检查私有 Python…' "Extracting and checking private Python…" "専用 Python を展開して確認中…")
+            $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+            & $tar -xzf $archive -C $stage
+            if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '解压 Python 失败。' "Could not extract Python." "Python を展開できません。") }
+        } finally { $stream.Dispose() }
         $folder = Join-Path $stage 'python'
         Assert-DotBridgePythonPackage $folder $Pin -Staged
         $runtime = Split-Path -Parent $Target
         if (-not (Test-Path -LiteralPath $runtime)) {
-            [IO.Directory]::CreateDirectory($runtime) | Out-Null
+            New-DotBridgePrivateDirectory $runtime
             $Changes.Runtime = $runtime
         }
         Assert-DotBridgePlainPath $runtime $true
@@ -259,16 +343,19 @@ function Install-DotBridgePython($Pin, [string]$Root, [string]$Target, $Changes)
 }
 
 function Resolve-DotBridgePython([string]$Root, [bool]$Interactive, [string]$Note, $Changes) {
-    if ($Python) { return Get-SafetyWallPython }
-
     $existing = (Test-Path -LiteralPath (Join-Path $Root 'installed_commit.txt') -PathType Leaf) -and
                 (Test-Path -LiteralPath (Join-Path $Root 'main.py') -PathType Leaf)
     $runtime = Join-Path $Root 'runtime'
+    if (!$Python) {
+        $pin = Get-DotBridgePythonPin
+        $target = Join-Path $runtime $pin.Name
+    }
     if (Test-Path -LiteralPath $Root) {
         Assert-DotBridgePlainPath $Root $true
         # Python 尚未就绪，写入前先核对归属。快照安装器还会按实际发行文件再次核对。
         $marked = $existing -and (Test-DotBridgeInstallMarker $Root)
-        if (-not $marked) {
+        Protect-DotBridgeInstallation $Root $marked
+        if (!$marked -and !$Python) {
             $allowed = @('config.json','data','empty-hooks','venv','.install.lock')
             if ($existing) {
                 $allowed += @('installed_commit.txt','.safety-wall-install','main.py','swall','bridge-template',
@@ -276,27 +363,32 @@ function Resolve-DotBridgePython([string]$Root, [bool]$Interactive, [string]$Not
                     'install_mac.sh','uninstall_mac.sh','install_snapshot.py','install_venv.py','requirements-ui.txt',
                     'requirements-ui-build.txt','docs','SPEC.md')
             }
+            # An interrupted bootstrap may have published exactly this PBS package.
+            # Assert-DotBridgePythonPackage checks its receipt and both executables below.
+            if (Test-Path -LiteralPath $target -PathType Container) {
+                Assert-DotBridgePlainPath $target $true
+                $receipt = Join-Path $target '.pbs-sha256'
+                if (@(Get-ChildItem -LiteralPath $runtime -Force).Count -eq 1 -and
+                    (Test-Path -LiteralPath $receipt -PathType Leaf)) {
+                    Assert-DotBridgePlainPath $receipt $false
+                    $allowed += 'runtime'
+                }
+            }
             foreach ($item in Get-ChildItem -LiteralPath $Root -Force) {
                 if ($item.Name -notin $allowed -and -not ($item.PSIsContainer -and $item.Name -like '.install-staging-*')) {
                     throw (Get-DotBridgeText "无法确认安装目录归属，请核对 $($item.FullName)。" "Cannot verify ownership of $($item.FullName)." "所有権を確認できません · $($item.FullName)")
                 }
             }
         }
-        if ($existing) {
-            $Python = Get-DotBridgeLegacyBase $Root
-            if ($Python) {
-                try { return Get-SafetyWallPython }
-                catch {
-                    Write-Warning (Get-DotBridgeText "旧解释器不可用，将检查经校验的私有 Python。$($_.Exception.Message)" "Old interpreter unavailable. Checking private Python. $($_.Exception.Message)" "旧環境を利用できません。専用 Python を確認します。$($_.Exception.Message)")
-                    $Python = ''
-                }
+        if (!$Python -and $existing -and (Test-Path -LiteralPath (Join-Path $Root 'venv\pyvenv.cfg'))) {
+            if ((Get-DotBridgeLegacyBase $Root) -ne (Join-Path $target 'python.exe') -or
+                !(Test-Path -LiteralPath (Join-Path $target 'python.exe') -PathType Leaf)) {
+                Write-Host (Get-DotBridgeText '旧 venv 未使用当前私有 Python，将用私有 Python 重建 venv。' "Rebuilding the old venv with private Python." "専用 Python で古い venv を再作成します。")
             }
         }
-        if (Test-Path -LiteralPath $runtime) { Assert-DotBridgePlainPath $runtime $true }
     }
 
-    $pin = Get-DotBridgePythonPin
-    $target = Join-Path $runtime $pin.Name
+    if ($Python) { return Get-SafetyWallPython }
     if (Test-Path -LiteralPath $target) {
         Assert-DotBridgePythonPackage $target $pin
         return Join-Path $target 'python.exe'
@@ -558,7 +650,7 @@ if ($NoTask) {
 if (-not $DryRun) {
     if ($NoTask -and $scanTask) { throw (Get-DotBridgeText '已有扫描任务，请用完整安装命令更新。' "Scan task exists. Use the full update command." "スキャンタスクがあります。通常の更新コマンドを使ってください。") }
     if (Test-Path -LiteralPath $workingDir) { Assert-DotBridgePlainPath $workingDir $true }
-    else { [IO.Directory]::CreateDirectory($workingDir) | Out-Null; $changes.Root = $workingDir }
+    else { New-DotBridgePrivateDirectory $workingDir; $changes.Root = $workingDir }
     $data = Join-Path $workingDir 'data'
     if (Test-Path -LiteralPath $data) { Assert-DotBridgePlainPath $data $true }
     $settings = Join-Path $data 'settings.json'
@@ -569,8 +661,9 @@ if (-not $DryRun) {
         foreach ($file in $paths.Record, $paths.Link, $paths.Legacy.Record) { Save-DotBridgeState $file }
         if ($objects.Legacy -and (Test-DotBridgeLink $paths.Legacy $objects.Legacy)) { Save-DotBridgeState $paths.Legacy.Link }
     }
-    $transaction = Join-Path $workingDir ('.install-staging-' + [Guid]::NewGuid().ToString('N'))
-    [IO.Directory]::CreateDirectory($transaction) | Out-Null
+    $pending = Join-Path $workingDir ('.install-staging-' + [Guid]::NewGuid().ToString('N'))
+    New-DotBridgePrivateDirectory $pending
+    $transaction = $pending
     if ($scanTask) {
         $oldXml = Export-ScheduledTask -TaskName $taskName -TaskPath '\'
         $current = Get-DotBridgeTask $taskName
