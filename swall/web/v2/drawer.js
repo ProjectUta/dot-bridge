@@ -173,6 +173,7 @@
   var upgradeModalBodyEl = document.getElementById("upgrade-modal-body");
   var upgradeFooterHintEl = document.getElementById("upgrade-footer-hint");
   var upgradeCancelBtnEl = document.getElementById("upgrade-cancel-btn");
+  var upgradeChooseBtnEl = document.getElementById("upgrade-choose-btn");
   var upgradeRetryBtnEl = document.getElementById("upgrade-retry-btn");
   var upgradeConfirmOpenBtnEl = document.getElementById("upgrade-confirm-open-btn");
   var upgradeConfirmBackdropEl = document.getElementById("upgrade-confirm-backdrop");
@@ -188,22 +189,59 @@
   var UPGRADE_STRINGS = {
     zh: {
       banner_region_aria: "协议升级提示",
+      banner_multi_upgrade: "{n} 个群可以升级协议",
       banner_can_upgrade: "{group} 可以升级协议到 {version}",
+      banner_can_upgrade_nover: "{group} 可以升级协议",
       banner_unsupported: "{group} 的协议版本不受当前 Dot Bridge 支持",
+      banner_all_no_push: "需要有写权限的成员升级",
       banner_view_update: "查看更新",
       banner_collapse_aria: "收起提示（下次启动前不再显示）",
       badge_tooltip: "{group} 可以升级协议到 {version}",
+      badge_tooltip_nover: "{group} 可以升级协议",
       badge_upgrade_short: "升级",
       menu_upgrade: "查看协议更新",
       notice_update_label: "更新",
       modal_title: "协议更新内容",
+      modal_sub_count: "{n} 个群组",
+      modal_sub_single: "1 个群组",
+      modal_empty: "当前没有可升级协议的群组。",
       modal_loading: "正在获取协议更新预览…",
       modal_updating: "正在根据你的选择更新预览…",
       modal_close: "关闭",
       modal_done: "完成",
       modal_upgrade_btn: "升级协议",
+      modal_upgrade_all_btn: "全部升级",
+      modal_upgrade_skip_btn: "全部升级（跳过 {skip} 个）",
+      modal_choose_btn: "去选择",
       modal_upgrading_btn: "升级中…",
       modal_repreview_btn: "重新预览",
+      retry_btn: "重试",
+      summary_ready: "可升级 {n} 个",
+      summary_conflict: "需要你选择 {n} 个",
+      summary_no_push: "无写权限 {n} 个",
+      summary_unsupported: "需更新客户端 {n} 个",
+      summary_loading: "检查中 {n} 个",
+      summary_preview_err: "预览失败 {n} 个",
+      summary_no_diff: "无改动 {n} 个",
+      summary_done: "已升级 {n} 个",
+      summary_failed: "失败 {n} 个",
+      batch_result_summary: "成功 {ok} 个，失败 {fail} 个，跳过 {skip} 个",
+      chip_standard: "标准升级",
+      chip_keep: "保留本群改动（{n} 处）",
+      chip_conflict: "需要你选择（{n} 处）",
+      chip_overwrite: "找不到原模板，将整份覆盖",
+      chip_no_push: "需要有写权限的成员升级",
+      chip_unsupported: "协议版本不受支持",
+      chip_loading: "检查中…",
+      chip_preview_err: "预览失败",
+      chip_no_diff: "无改动",
+      chip_upgrading: "升级中…",
+      chip_upgraded: "已升级",
+      chip_upgraded_sha: "已升级 {sha}",
+      chip_failed: "失败：{reason}",
+      no_push_body_title: "需要有写权限的成员升级",
+      no_push_body_desc: "当前账号对该群没有推送权限，批量升级时会自动跳过此群。",
+      unsupported_body_title: "当前 Dot Bridge 不支持该群协议版本",
       version_target: "目标版本 {version}",
       version_base: "原模板 {version}",
       branch_label: "分支 {branch}",
@@ -238,10 +276,23 @@
       footer_need_choose: "还有 {n} 处需要选择后才能升级",
       footer_no_diff: "合并结果与本群现状相同，无需提交",
       footer_need_repreview: "请先重新预览后再确认升级",
-      footer_ready: "核对无误后点击「升级协议」进行二次确认",
+      footer_ready: "核对无误后点击「全部升级」进行二次确认",
+      footer_all_ready: "将升级 {n} 个群，点击「全部升级」后需再次确认",
+      footer_ready_with_ro: "将升级 {n} 个群，其余 {ro} 个不可升级将跳过",
+      footer_skip_conflicts: "有 {c} 个群需要你选择，升级时将跳过这些群",
+      footer_only_conflicts: "有 {c} 个群需要你选择后才能升级",
+      footer_no_eligible: "当前没有可升级的群",
+      footer_all_done: "可升级的群组已全部处理完成",
+      footer_upgrading_group: "正在升级 {group}（{idx}/{total}）…",
       confirm_title: "现在升级吗？",
+      confirm_batch_title: "现在升级这 {n} 个群吗？",
+      confirm_single_title: "现在升级这 1 个群吗？",
       confirm_desc: "将向 {group}（分支 {branch}）推送一个只包含 .bridge/PROTOCOL.md、.bridge/TEMPLATE.md 与 .bridge/VERSION 的提交，升级协议到 {version}。",
+      confirm_batch_desc: "将依次向以上 {n} 个群各自推送一个只包含 .bridge/PROTOCOL.md、.bridge/TEMPLATE.md 与 .bridge/VERSION 的提交。",
+      confirm_batch_skip_note: "另有 {skip} 个群本次将被跳过。",
       confirm_overwrite_note: "注意：当前为整份覆盖模式，本群对协议文件的改动会被覆盖。",
+      confirm_overwrite_groups: "注意：以下群组为整份覆盖模式，本群对协议文件的改动会被覆盖：{groups}",
+      confirm_tag_overwrite: "整份覆盖",
       confirm_cancel: "取消",
       confirm_yes: "是，现在升级",
       progress_pushing: "正在推送协议升级提交，请稍候…",
@@ -254,22 +305,59 @@
     },
     en: {
       banner_region_aria: "Protocol upgrade notice",
+      banner_multi_upgrade: "{n} groups can upgrade protocol",
       banner_can_upgrade: "{group} can upgrade protocol to {version}",
+      banner_can_upgrade_nover: "{group} can upgrade protocol",
       banner_unsupported: "{group} uses an unsupported protocol version",
+      banner_all_no_push: "Requires a member with write permission",
       banner_view_update: "View update",
       banner_collapse_aria: "Collapse banner until next launch",
       badge_tooltip: "{group} can upgrade protocol to {version}",
+      badge_tooltip_nover: "{group} can upgrade protocol",
       badge_upgrade_short: "Update",
       menu_upgrade: "View protocol update",
       notice_update_label: "Update",
       modal_title: "Protocol Update",
+      modal_sub_count: "{n} groups",
+      modal_sub_single: "1 group",
+      modal_empty: "No groups have a protocol upgrade available.",
       modal_loading: "Loading protocol update preview...",
       modal_updating: "Updating preview with your choices...",
       modal_close: "Close",
       modal_done: "Done",
       modal_upgrade_btn: "Upgrade",
+      modal_upgrade_all_btn: "Upgrade all",
+      modal_upgrade_skip_btn: "Upgrade ready (skip {skip})",
+      modal_choose_btn: "Resolve",
       modal_upgrading_btn: "Upgrading...",
       modal_repreview_btn: "Re-preview",
+      retry_btn: "Retry",
+      summary_ready: "{n} ready",
+      summary_conflict: "{n} need choice",
+      summary_no_push: "{n} no write access",
+      summary_unsupported: "{n} unsupported",
+      summary_loading: "{n} checking",
+      summary_preview_err: "{n} preview failed",
+      summary_no_diff: "{n} unchanged",
+      summary_done: "{n} upgraded",
+      summary_failed: "{n} failed",
+      batch_result_summary: "{ok} succeeded, {fail} failed, {skip} skipped",
+      chip_standard: "Standard upgrade",
+      chip_keep: "Keep group changes ({n})",
+      chip_conflict: "Choice needed ({n})",
+      chip_overwrite: "Original missing, full overwrite",
+      chip_no_push: "Requires write permission",
+      chip_unsupported: "Unsupported version",
+      chip_loading: "Checking...",
+      chip_preview_err: "Preview failed",
+      chip_no_diff: "No changes",
+      chip_upgrading: "Upgrading...",
+      chip_upgraded: "Upgraded",
+      chip_upgraded_sha: "Upgraded {sha}",
+      chip_failed: "Failed: {reason}",
+      no_push_body_title: "Requires a member with write permission",
+      no_push_body_desc: "Your account does not have push permission for this group. It will be skipped during upgrade.",
+      unsupported_body_title: "Protocol version unsupported by this Dot Bridge",
       version_target: "Target {version}",
       version_base: "Base {version}",
       branch_label: "Branch {branch}",
@@ -304,10 +392,23 @@
       footer_need_choose: "Resolve {n} remaining conflict(s) to upgrade",
       footer_no_diff: "Merged result matches current group files; nothing to commit",
       footer_need_repreview: "Re-preview before confirming upgrade",
-      footer_ready: "Ready. Click Upgrade to confirm.",
+      footer_ready: "Ready. Click Upgrade all to confirm.",
+      footer_all_ready: "{n} group(s) ready. Click Upgrade all to confirm.",
+      footer_ready_with_ro: "{n} group(s) ready; {ro} ineligible will be skipped.",
+      footer_skip_conflicts: "{c} group(s) need choices and will be skipped.",
+      footer_only_conflicts: "Resolve choices in {c} group(s) to upgrade.",
+      footer_no_eligible: "No groups eligible to upgrade.",
+      footer_all_done: "All eligible groups processed.",
+      footer_upgrading_group: "Upgrading {group} ({idx}/{total})...",
       confirm_title: "Upgrade now?",
+      confirm_batch_title: "Upgrade these {n} groups now?",
+      confirm_single_title: "Upgrade this 1 group now?",
       confirm_desc: "Push a single commit to {group} (branch {branch}) updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION to protocol {version}.",
+      confirm_batch_desc: "Push one commit per group updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION.",
+      confirm_batch_skip_note: "{skip} other group(s) will be skipped.",
       confirm_overwrite_note: "Warning: Overwrite mode will replace this group's customizations to protocol files.",
+      confirm_overwrite_groups: "Warning: Overwrite mode will replace group customizations for: {groups}",
+      confirm_tag_overwrite: "Overwrite",
       confirm_cancel: "Cancel",
       confirm_yes: "Yes, upgrade now",
       progress_pushing: "Pushing protocol upgrade commit...",
@@ -320,22 +421,59 @@
     },
     ja: {
       banner_region_aria: "プロトコル更新のお知らせ",
+      banner_multi_upgrade: "{n} 件のグループでプロトコルを更新できます",
       banner_can_upgrade: "{group} のプロトコルを {version} にアップグレードできます",
+      banner_can_upgrade_nover: "{group} のプロトコルを更新できます",
       banner_unsupported: "{group} のプロトコルバージョンはこの Dot Bridge で未対応です",
+      banner_all_no_push: "書き込み権限のあるメンバーによる更新が必要です",
       banner_view_update: "更新内容を見る",
       banner_collapse_aria: "次回起動までバナーを折りたたむ",
       badge_tooltip: "{group} のプロトコルを {version} にアップグレードできます",
+      badge_tooltip_nover: "{group} のプロトコルを更新できます",
       badge_upgrade_short: "更新",
       menu_upgrade: "プロトコル更新を確認",
       notice_update_label: "更新",
       modal_title: "プロトコル更新内容",
+      modal_sub_count: "{n} 件のグループ",
+      modal_sub_single: "1 件のグループ",
+      modal_empty: "プロトコル更新が可能なグループはありません。",
       modal_loading: "プロトコル更新のプレビューを読み込み中…",
       modal_updating: "選択内容でプレビューを更新中…",
       modal_close: "閉じる",
       modal_done: "完了",
       modal_upgrade_btn: "アップグレード",
+      modal_upgrade_all_btn: "すべてアップグレード",
+      modal_upgrade_skip_btn: "準備済みを更新（{skip} 件スキップ）",
+      modal_choose_btn: "選択へ",
       modal_upgrading_btn: "アップグレード中…",
       modal_repreview_btn: "再プレビュー",
+      retry_btn: "再試行",
+      summary_ready: "更新可能 {n} 件",
+      summary_conflict: "要選択 {n} 件",
+      summary_no_push: "権限なし {n} 件",
+      summary_unsupported: "未対応 {n} 件",
+      summary_loading: "確認中 {n} 件",
+      summary_preview_err: "取得失敗 {n} 件",
+      summary_no_diff: "変更なし {n} 件",
+      summary_done: "更新済み {n} 件",
+      summary_failed: "失敗 {n} 件",
+      batch_result_summary: "成功 {ok} 件、失敗 {fail} 件、スキップ {skip} 件",
+      chip_standard: "標準アップグレード",
+      chip_keep: "独自変更を保持（{n} 件）",
+      chip_conflict: "要選択（{n} 件）",
+      chip_overwrite: "元テンプレートなし、全面上書き",
+      chip_no_push: "書き込み権限のあるメンバーが更新",
+      chip_unsupported: "未対応バージョン",
+      chip_loading: "確認中…",
+      chip_preview_err: "プレビュー失敗",
+      chip_no_diff: "変更なし",
+      chip_upgrading: "更新中…",
+      chip_upgraded: "更新済み",
+      chip_upgraded_sha: "更新済み {sha}",
+      chip_failed: "失敗: {reason}",
+      no_push_body_title: "書き込み権限のあるメンバーが更新する必要があります",
+      no_push_body_desc: "このグループへのプッシュ権限がないため、一括更新では自動的にスキップされます。",
+      unsupported_body_title: "この Dot Bridge はこのプロトコルバージョンに未対応です",
       version_target: "更新先 {version}",
       version_base: "元テンプレート {version}",
       branch_label: "ブランチ {branch}",
@@ -370,10 +508,23 @@
       footer_need_choose: "アップグレードするには残り {n} 件を選択してください",
       footer_no_diff: "マージ結果が現在のファイルと同一のため送信不要です",
       footer_need_repreview: "確認前に再プレビューしてください",
-      footer_ready: "内容を確認し、「アップグレード」から最終確認へ進めます",
+      footer_ready: "内容を確認し、「すべてアップグレード」から最終確認へ進めます",
+      footer_all_ready: "{n} 件のグループを更新できます。クリック後に最終確認します",
+      footer_ready_with_ro: "{n} 件を更新します（権限なし等の {ro} 件はスキップ）",
+      footer_skip_conflicts: "{c} 件のグループは選択が必要なためスキップされます",
+      footer_only_conflicts: "アップグレードするには {c} 件のグループで選択してください",
+      footer_no_eligible: "アップグレード可能なグループはありません",
+      footer_all_done: "対象のグループの処理が完了しました",
+      footer_upgrading_group: "{group} を更新中（{idx}/{total}）…",
       confirm_title: "今すぐアップグレードしますか？",
+      confirm_batch_title: "これら {n} 件のグループを今すぐアップグレードしますか？",
+      confirm_single_title: "この 1 件のグループを今すぐアップグレードしますか？",
       confirm_desc: "{group}（ブランチ {branch}）へ .bridge/PROTOCOL.md、.bridge/TEMPLATE.md、.bridge/VERSION のみを含むコミットをプッシュし、プロトコルを {version} に更新します。",
+      confirm_batch_desc: "上の {n} 件のグループそれぞれに .bridge/PROTOCOL.md、.bridge/TEMPLATE.md、.bridge/VERSION のみを含むコミットを順次プッシュします。",
+      confirm_batch_skip_note: "他の {skip} 件のグループはスキップされます。",
       confirm_overwrite_note: "注意: 全面上書きモードのため、このグループの独自変更は上書きされます。",
+      confirm_overwrite_groups: "注意: 全面上書きモードのため独自変更が上書きされます: {groups}",
+      confirm_tag_overwrite: "全面上書き",
       confirm_cancel: "キャンセル",
       confirm_yes: "はい、アップグレードする",
       progress_pushing: "プロトコル更新コミットをプッシュ中…",
@@ -766,22 +917,18 @@
     },
     upgradeStatusByGroup: {},
     upgradeStatusSeq: {},
-    collapsedUpgradeBanners: new Set(),
+    upgradeBannerCollapsed: false,
     upgradeFlow: {
       open: false,
       confirmOpen: false,
-      group: null,
-      label: "",
-      loading: false,
-      updatingChoice: false,
+      session: 0,
+      statusLoading: false,
+      order: [],
+      entries: {},
       confirming: false,
-      request: 0,
-      preview: null,
-      previewError: "",
-      confirmError: "",
-      confirmSuccess: null,
-      choices: {},
-      fullDiffExpanded: false,
+      confirmProgress: null,
+      confirmTargets: [],
+      batchSummary: null,
       opener: null,
       confirmOpener: null
     },
@@ -1886,7 +2033,7 @@
         label: U("menu_upgrade"),
         sub: upgStatus.target_version ? ("v" + upgStatus.target_version) : "",
         iconId: "icon-upgrade-tpl",
-        disabled: !upgCan,
+        disabled: false,
         title: upgCan
           ? U("badge_tooltip", { group: groupObj.label || groupObj.group, version: upgStatus.target_version || "" })
           : upgReason,
@@ -2074,29 +2221,6 @@
       var indicators = document.createElement("span");
       indicators.className = "group-indicators";
 
-      var upgSt = state.upgradeStatusByGroup[gid];
-      if (upgSt && upgSt.ok !== false && upgSt.available) {
-        var upgBadge = document.createElement("span");
-        var upgCanAct = Boolean(upgSt.can_upgrade);
-        upgBadge.className = "pill-upgrade" + (upgCanAct ? "" : " is-readonly");
-        var upgSvg = cloneTemplateIcon("icon-upgrade-tpl");
-        if (upgSvg) upgBadge.appendChild(upgSvg);
-        var verStr = typeof upgSt.target_version === "string" ? upgSt.target_version.trim() : "";
-        var upgTxt = document.createElement("span");
-        upgTxt.textContent = verStr || U("badge_upgrade_short");
-        upgBadge.appendChild(upgTxt);
-        var upgTip = upgCanAct
-          ? U("badge_tooltip", { group: labelText, version: verStr })
-          : ((typeof upgSt.reason === "string" && upgSt.reason.trim())
-            ? upgSt.reason.trim()
-            : (upgSt.supported === false
-              ? U("reason_unsupported_fallback")
-              : U("badge_tooltip", { group: labelText, version: verStr })));
-        upgBadge.title = upgTip;
-        upgBadge.setAttribute("aria-label", upgTip);
-        indicators.appendChild(upgBadge);
-      }
-
       if (g.error) {
         var errIcon = document.createElement("span");
         errIcon.className = "group-err-icon";
@@ -2149,6 +2273,35 @@
         });
       });
 
+      var upgBadgeBtn = null;
+      var upgSt = state.upgradeStatusByGroup[gid];
+      if (upgSt && upgSt.ok !== false && upgSt.available) {
+        upgBadgeBtn = document.createElement("button");
+        upgBadgeBtn.type = "button";
+        var upgCanAct = Boolean(upgSt.can_upgrade);
+        upgBadgeBtn.className = "pill-upgrade" + (upgCanAct ? "" : " is-readonly");
+        var upgSvg = cloneTemplateIcon("icon-upgrade-tpl");
+        if (upgSvg) upgBadgeBtn.appendChild(upgSvg);
+        var verStr = typeof upgSt.target_version === "string" ? upgSt.target_version.trim() : "";
+        var upgTxt = document.createElement("span");
+        upgTxt.textContent = verStr || U("badge_upgrade_short");
+        upgBadgeBtn.appendChild(upgTxt);
+        var upgTip = upgCanAct
+          ? (verStr ? U("badge_tooltip", { group: labelText, version: verStr }) : U("badge_tooltip_nover", { group: labelText }))
+          : ((typeof upgSt.reason === "string" && upgSt.reason.trim())
+            ? upgSt.reason.trim()
+            : (upgSt.supported === false
+              ? U("reason_unsupported_fallback")
+              : U("chip_no_push")));
+        upgBadgeBtn.title = upgTip;
+        upgBadgeBtn.setAttribute("aria-label", upgTip);
+        upgBadgeBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          closeGroupMenu();
+          openUpgradeModal(gid, false);
+        });
+      }
+
       var moreBtn = document.createElement("button");
       moreBtn.className = "group-more-btn";
       moreBtn.type = "button";
@@ -2172,6 +2325,9 @@
       });
 
       row.appendChild(btn);
+      if (upgBadgeBtn) {
+        row.appendChild(upgBadgeBtn);
+      }
       row.appendChild(moreBtn);
       groupListEl.appendChild(row);
     });
@@ -2440,8 +2596,7 @@
         c: Boolean(u && u.ok !== false && u.can_upgrade),
         v: (u && u.target_version) || "",
         r: (u && u.reason) || "",
-        s: Boolean(u && u.supported === false),
-        col: Boolean(g && state.collapsedUpgradeBanners.has(g.group))
+        s: Boolean(u && u.supported === false)
       };
     });
     var st = data.status || {};
@@ -2451,6 +2606,7 @@
       pending: pending,
       starred: starred,
       upgrade: upgradeSig,
+      upgradeBannerCollapsed: Boolean(state.upgradeBannerCollapsed),
       appUpdate: {
         c: (au && au.current) || "",
         a: (au && au.available) || "",
@@ -4805,22 +4961,21 @@
     }
   }
 
-  function getActiveBannerGroupKey() {
+  function getAvailableUpgradeGroups() {
     var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
-    if (!groups.length) return null;
-    var targetGroup = state.chatTarget && state.chatTarget.group;
-    if (targetGroup && findGroupByKey(targetGroup)) {
-      return targetGroup;
-    }
-    for (var i = 0; i < groups.length; i += 1) {
-      var g = groups[i];
-      if (!g || !g.group) continue;
+    var out = [];
+    groups.forEach(function (g) {
+      if (!g || !g.group) return;
       var st = state.upgradeStatusByGroup[g.group];
-      if (st && st.ok !== false && st.available && !state.collapsedUpgradeBanners.has(g.group)) {
-        return g.group;
+      if (st && st.ok !== false && st.available) {
+        out.push({
+          group: g.group,
+          label: g.label || g.group,
+          status: st
+        });
       }
-    }
-    return null;
+    });
+    return out;
   }
 
   function renderUpgradeBanner() {
@@ -4828,26 +4983,18 @@
     upgradeBannerSlotEl.setAttribute("aria-label", U("banner_region_aria"));
     clearChildren(upgradeBannerSlotEl);
 
-    var activeKey = getActiveBannerGroupKey();
-    if (!activeKey || state.collapsedUpgradeBanners.has(activeKey)) {
-      upgradeBannerSlotEl.classList.add("is-hidden-el");
-      return;
-    }
-    var st = state.upgradeStatusByGroup[activeKey];
-    if (!st || st.ok === false || !st.available) {
+    var available = getAvailableUpgradeGroups();
+    if (!available.length || state.upgradeBannerCollapsed) {
       upgradeBannerSlotEl.classList.add("is-hidden-el");
       return;
     }
 
-    var groupLabel = getGroupLabel(activeKey);
-    var canUpgrade = Boolean(st.can_upgrade);
-    var targetVer = typeof st.target_version === "string" ? st.target_version.trim() : "";
-    var reasonText = (typeof st.reason === "string" && st.reason.trim())
-      ? st.reason.trim()
-      : (st.supported === false ? U("reason_unsupported_fallback") : "");
+    var anyCanUpgrade = available.some(function (item) {
+      return Boolean(item.status && item.status.can_upgrade);
+    });
 
     var banner = document.createElement("div");
-    banner.className = "upgrade-banner" + (canUpgrade ? "" : " is-readonly");
+    banner.className = "upgrade-banner" + (anyCanUpgrade ? "" : " is-readonly");
 
     var topRow = document.createElement("div");
     topRow.className = "upgrade-banner-top";
@@ -4864,17 +5011,36 @@
 
     var titleEl = document.createElement("div");
     titleEl.className = "upgrade-banner-title";
-    if (st.supported === false && !targetVer) {
-      titleEl.textContent = U("banner_unsupported", { group: groupLabel });
+
+    var reasonText = "";
+    if (available.length === 1) {
+      var single = available[0];
+      var st = single.status;
+      var targetVer = typeof st.target_version === "string" ? st.target_version.trim() : "";
+      if (st.supported === false && !targetVer) {
+        titleEl.textContent = U("banner_unsupported", { group: single.label });
+      } else if (targetVer) {
+        titleEl.textContent = U("banner_can_upgrade", {
+          group: single.label,
+          version: targetVer
+        });
+      } else {
+        titleEl.textContent = U("banner_can_upgrade_nover", { group: single.label });
+      }
+      if (!st.can_upgrade) {
+        reasonText = (typeof st.reason === "string" && st.reason.trim())
+          ? st.reason.trim()
+          : (st.supported === false ? U("reason_unsupported_fallback") : U("banner_all_no_push"));
+      }
     } else {
-      titleEl.textContent = U("banner_can_upgrade", {
-        group: groupLabel,
-        version: targetVer
-      });
+      titleEl.textContent = U("banner_multi_upgrade", { n: available.length });
+      if (!anyCanUpgrade) {
+        reasonText = U("banner_all_no_push");
+      }
     }
     copyCol.appendChild(titleEl);
 
-    if (!canUpgrade && reasonText) {
+    if (reasonText) {
       var reasonEl = document.createElement("div");
       reasonEl.className = "upgrade-banner-reason";
       reasonEl.textContent = reasonText;
@@ -4890,7 +5056,7 @@
     collapseBtn.title = U("banner_collapse_aria");
     collapseBtn.setAttribute("aria-label", U("banner_collapse_aria"));
     collapseBtn.addEventListener("click", function () {
-      state.collapsedUpgradeBanners.add(activeKey);
+      state.upgradeBannerCollapsed = true;
       renderUpgradeBanner();
       if (state.data) {
         state.lastRenderSig = computeDrawerSignature(state.data, state.chatTarget);
@@ -4900,19 +5066,17 @@
 
     banner.appendChild(topRow);
 
-    if (canUpgrade) {
-      var actionRow = document.createElement("div");
-      actionRow.className = "upgrade-banner-actions";
-      var viewBtn = document.createElement("button");
-      viewBtn.className = "upgrade-banner-btn";
-      viewBtn.type = "button";
-      viewBtn.textContent = U("banner_view_update");
-      viewBtn.addEventListener("click", function () {
-        openUpgradeModal(activeKey, false);
-      });
-      actionRow.appendChild(viewBtn);
-      banner.appendChild(actionRow);
-    }
+    var actionRow = document.createElement("div");
+    actionRow.className = "upgrade-banner-actions";
+    var viewBtn = document.createElement("button");
+    viewBtn.className = "upgrade-banner-btn";
+    viewBtn.type = "button";
+    viewBtn.textContent = U("banner_view_update");
+    viewBtn.addEventListener("click", function () {
+      openUpgradeModal(null, false);
+    });
+    actionRow.appendChild(viewBtn);
+    banner.appendChild(actionRow);
 
     upgradeBannerSlotEl.appendChild(banner);
     upgradeBannerSlotEl.classList.remove("is-hidden-el");
@@ -4961,11 +5125,6 @@
       if (!valid[k]) {
         delete state.upgradeStatusByGroup[k];
         delete state.upgradeStatusSeq[k];
-      }
-    });
-    state.collapsedUpgradeBanners.forEach(function (k) {
-      if (!valid[k]) {
-        state.collapsedUpgradeBanners.delete(k);
       }
     });
     list.forEach(function (g) {
@@ -5024,44 +5183,224 @@
     return n;
   }
 
-  function canOpenUpgradeConfirm() {
-    var flow = state.upgradeFlow;
-    return Boolean(
-      flow.open &&
-      flow.preview &&
-      flow.preview.ok !== false &&
-      flow.preview.can_confirm === true &&
-      typeof flow.preview.preview_hash === "string" &&
-      flow.preview.preview_hash.length > 0 &&
-      !flow.loading &&
-      !flow.updatingChoice &&
-      !flow.confirming &&
-      !flow.previewError &&
-      !flow.confirmError &&
-      !flow.confirmSuccess
-    );
+  function countChosenGroupConflicts(preview) {
+    var conflicts = (preview && preview.merge && preview.merge.groups && Array.isArray(preview.merge.groups.conflict))
+      ? preview.merge.groups.conflict
+      : [];
+    var n = 0;
+    conflicts.forEach(function (c) {
+      if (c && c.choice === "group") n += 1;
+    });
+    return n;
   }
 
-  function handleConflictChoice(itemId, side) {
+  function getEntryStateInfo(entry) {
+    if (!entry) {
+      return { kind: "loading", chip: U("chip_loading"), tone: "loading", canRetry: false, title: "" };
+    }
+    if (!entry.canUpgrade) {
+      if (entry.supported === false) {
+        var unsupReason = entry.reason || U("reason_unsupported_fallback");
+        return { kind: "unsupported", chip: U("chip_unsupported"), tone: "no-push", canRetry: false, title: unsupReason };
+      }
+      return {
+        kind: "no-push",
+        chip: U("chip_no_push"),
+        tone: "no-push",
+        canRetry: false,
+        title: entry.reason || U("chip_no_push")
+      };
+    }
+    if (entry.confirmState === "upgrading") {
+      return { kind: "upgrading", chip: U("chip_upgrading"), tone: "upgrading", canRetry: false, title: U("progress_pushing") };
+    }
+    if (entry.confirmState === "done") {
+      var fullSha = (entry.confirmSuccess && typeof entry.confirmSuccess.sha === "string") ? entry.confirmSuccess.sha : "";
+      var shortSha = fullSha ? fullSha.slice(0, 7) : "";
+      return {
+        kind: "done",
+        chip: shortSha ? U("chip_upgraded_sha", { sha: shortSha }) : U("chip_upgraded"),
+        tone: "done",
+        canRetry: false,
+        title: fullSha || U("chip_upgraded")
+      };
+    }
+    if (entry.confirmState === "failed") {
+      var failReason = entry.confirmError || U("error_confirm_fallback");
+      return {
+        kind: "failed",
+        chip: U("chip_failed", { reason: failReason }),
+        tone: "failed",
+        canRetry: true,
+        title: failReason
+      };
+    }
+    if (entry.loading && !entry.preview) {
+      return { kind: "loading", chip: U("chip_loading"), tone: "loading", canRetry: false, title: U("modal_loading") };
+    }
+    if (entry.previewError && !entry.preview) {
+      return {
+        kind: "preview-error",
+        chip: U("chip_preview_err"),
+        tone: "failed",
+        canRetry: true,
+        title: entry.previewError
+      };
+    }
+    if (entry.preview) {
+      var prev = entry.preview;
+      var unresolved = countUnresolvedConflicts(prev);
+      var merge = (prev.merge && typeof prev.merge === "object") ? prev.merge : {};
+      var mode = merge.mode || "standard";
+      var keepList = (merge.groups && Array.isArray(merge.groups.keep)) ? merge.groups.keep : [];
+      var keepCount = (merge.counts && typeof merge.counts.keep === "number") ? merge.counts.keep : keepList.length;
+
+      if (unresolved > 0) {
+        return { kind: "conflict", chip: U("chip_conflict", { n: unresolved }), tone: "conflict", canRetry: false, title: "" };
+      }
+      if (mode === "overwrite" || (typeof prev.overwrite_warning === "string" && prev.overwrite_warning.trim())) {
+        return {
+          kind: "overwrite",
+          chip: U("chip_overwrite"),
+          tone: "overwrite",
+          canRetry: false,
+          title: (typeof prev.overwrite_warning === "string" && prev.overwrite_warning.trim()) ? prev.overwrite_warning.trim() : U("overwrite_fallback")
+        };
+      }
+      if (prev.can_confirm !== true) {
+        return { kind: "no-diff", chip: U("chip_no_diff"), tone: "no-push", canRetry: false, title: U("footer_no_diff") };
+      }
+      if (mode === "three-way") {
+        var keptTotal = keepCount + countChosenGroupConflicts(prev);
+        if (keptTotal > 0) {
+          return { kind: "keep", chip: U("chip_keep", { n: keptTotal }), tone: "keep", canRetry: false, title: "" };
+        }
+      }
+      return { kind: "standard", chip: U("chip_standard"), tone: "standard", canRetry: false, title: "" };
+    }
+    return { kind: "loading", chip: U("chip_loading"), tone: "loading", canRetry: false, title: U("modal_loading") };
+  }
+
+  function isEntryEligibleForConfirm(entry) {
+    if (!entry || !entry.canUpgrade) return false;
+    if (entry.status && (entry.status.readonly || entry.status.has_push === false || entry.status.can_upgrade === false)) {
+      return false;
+    }
+    if (entry.confirmState === "done" || entry.confirmState === "upgrading" || entry.confirmState === "failed") {
+      return false;
+    }
+    if (entry.loading || entry.updatingChoice || entry.previewError) return false;
+    var prev = entry.preview;
+    if (!prev || prev.ok === false || prev.can_confirm !== true) return false;
+    if (typeof prev.preview_hash !== "string" || !prev.preview_hash.length) return false;
+    if (countUnresolvedConflicts(prev) > 0) return false;
+    return true;
+  }
+
+  function getEligibleUpgradeKeys() {
     var flow = state.upgradeFlow;
-    if (!flow.open || flow.loading || flow.updatingChoice || flow.confirming || flow.confirmSuccess) return;
-    if (!itemId || (side !== "group" && side !== "template")) return;
-    if (flow.choices[itemId] === side && !flow.confirmError && !flow.previewError) return;
-    var nextChoices = Object.assign({}, flow.choices);
-    nextChoices[itemId] = side;
-    flow.choices = nextChoices;
-    var savedScroll = upgradeModalBodyEl ? upgradeModalBodyEl.scrollTop : 0;
-    requestUpgradePreview(flow.group, nextChoices, {
-      isChoiceUpdate: true,
-      restoreScrollTop: savedScroll,
-      focusChoiceKey: itemId + ":" + side
+    if (!flow.open) return [];
+    return flow.order.filter(function (key) {
+      return isEntryEligibleForConfirm(flow.entries[key]);
     });
   }
 
-  function buildUpgradeItemCard(kind, item) {
+  function getConflictUpgradeKeys() {
     var flow = state.upgradeFlow;
+    if (!flow.open) return [];
+    return flow.order.filter(function (key) {
+      var entry = flow.entries[key];
+      return Boolean(
+        entry &&
+        entry.canUpgrade &&
+        entry.confirmState !== "done" &&
+        entry.preview &&
+        countUnresolvedConflicts(entry.preview) > 0
+      );
+    });
+  }
+
+  function getLoadingUpgradeKeys() {
+    var flow = state.upgradeFlow;
+    if (!flow.open) return [];
+    return flow.order.filter(function (key) {
+      var entry = flow.entries[key];
+      if (!entry || !entry.canUpgrade || entry.confirmState === "done") return false;
+      return Boolean(entry.loading || entry.updatingChoice || (!entry.previewLoaded && !entry.previewError));
+    });
+  }
+
+  function getPreviewErrorUpgradeKeys() {
+    var flow = state.upgradeFlow;
+    if (!flow.open) return [];
+    return flow.order.filter(function (key) {
+      var entry = flow.entries[key];
+      return Boolean(entry && entry.canUpgrade && entry.confirmState !== "done" && entry.previewError && !entry.preview);
+    });
+  }
+
+  function canOpenUpgradeConfirm() {
+    var flow = state.upgradeFlow;
+    if (!flow.open || flow.statusLoading || flow.confirming) return false;
+    if (getLoadingUpgradeKeys().length > 0) return false;
+    return getEligibleUpgradeKeys().length > 0;
+  }
+
+  function choicesDifferFromPreview(entry) {
+    if (!entry || !entry.preview) return true;
+    var prev = entry.preview;
+    var wanted = entry.choices || {};
+    var prevChoices = (prev.choices && typeof prev.choices === "object") ? prev.choices : {};
+    var conflicts = (prev.merge && prev.merge.groups && Array.isArray(prev.merge.groups.conflict))
+      ? prev.merge.groups.conflict
+      : [];
+    var allIds = {};
+    Object.keys(wanted).forEach(function (k) { allIds[k] = true; });
+    Object.keys(prevChoices).forEach(function (k) { allIds[k] = true; });
+    conflicts.forEach(function (c) {
+      if (c && c.id) allIds[c.id] = true;
+    });
+    var ids = Object.keys(allIds);
+    for (var i = 0; i < ids.length; i += 1) {
+      var id = ids[i];
+      var cur = wanted[id] || null;
+      var matchedConflict = null;
+      for (var j = 0; j < conflicts.length; j += 1) {
+        if (conflicts[j] && conflicts[j].id === id) {
+          matchedConflict = conflicts[j];
+          break;
+        }
+      }
+      var fromPrev = (matchedConflict && matchedConflict.choice) || prevChoices[id] || null;
+      if (cur !== fromPrev) return true;
+    }
+    return false;
+  }
+
+  function handleConflictChoice(groupKey, itemId, side) {
+    var flow = state.upgradeFlow;
+    var entry = groupKey && flow.entries[groupKey];
+    if (!flow.open || !entry || !entry.canUpgrade || flow.confirming) return;
+    if (entry.loading || entry.updatingChoice || entry.confirmState === "done" || entry.confirmState === "upgrading") return;
+    if (!itemId || (side !== "group" && side !== "template")) return;
+    if (entry.choices[itemId] === side && !entry.confirmError && !entry.previewError) return;
+    var nextChoices = Object.assign({}, entry.choices);
+    nextChoices[itemId] = side;
+    entry.choices = nextChoices;
+    entry.choiceDirty = true;
+    var savedScroll = upgradeModalBodyEl ? upgradeModalBodyEl.scrollTop : 0;
+    requestUpgradePreview(groupKey, nextChoices, {
+      isChoiceUpdate: true,
+      restoreScrollTop: savedScroll,
+      focusChoiceKey: groupKey + "::" + itemId + ":" + side
+    });
+  }
+
+  function buildUpgradeItemCard(groupKey, kind, item) {
+    var flow = state.upgradeFlow;
+    var entry = flow.entries[groupKey];
     var isConflict = kind === "conflict";
-    var currentChoice = isConflict ? (item.choice || flow.choices[item.id] || null) : null;
+    var currentChoice = isConflict ? (item.choice || (entry && entry.choices[item.id]) || null) : null;
     var isResolved = Boolean(isConflict && (currentChoice === "group" || currentChoice === "template"));
 
     var card = document.createElement("article");
@@ -5168,34 +5507,41 @@
     if (isConflict) {
       var choiceRow = document.createElement("div");
       choiceRow.className = "upgrade-choice-row";
-      var choiceDisabled = Boolean(flow.loading || flow.updatingChoice || flow.confirming || flow.confirmSuccess);
+      var choiceDisabled = Boolean(
+        flow.confirming ||
+        !entry ||
+        entry.loading ||
+        entry.updatingChoice ||
+        entry.confirmState === "done" ||
+        entry.confirmState === "upgrading"
+      );
 
       var keepBtn = document.createElement("button");
       keepBtn.type = "button";
       keepBtn.className = "upgrade-choice-btn" + (currentChoice === "group" ? " is-selected" : "");
-      keepBtn.setAttribute("data-upgrade-choice", String(item.id || "") + ":group");
+      keepBtn.setAttribute("data-upgrade-choice", groupKey + "::" + String(item.id || "") + ":group");
       keepBtn.setAttribute("aria-pressed", currentChoice === "group" ? "true" : "false");
       keepBtn.disabled = choiceDisabled;
       keepBtn.textContent = U("choose_group");
       keepBtn.addEventListener("click", function () {
-        handleConflictChoice(item.id, "group");
+        handleConflictChoice(groupKey, item.id, "group");
       });
 
       var tplBtn = document.createElement("button");
       tplBtn.type = "button";
       tplBtn.className = "upgrade-choice-btn" + (currentChoice === "template" ? " is-selected" : "");
-      tplBtn.setAttribute("data-upgrade-choice", String(item.id || "") + ":template");
+      tplBtn.setAttribute("data-upgrade-choice", groupKey + "::" + String(item.id || "") + ":template");
       tplBtn.setAttribute("aria-pressed", currentChoice === "template" ? "true" : "false");
       tplBtn.disabled = choiceDisabled;
       tplBtn.textContent = U("choose_template");
       tplBtn.addEventListener("click", function () {
-        handleConflictChoice(item.id, "template");
+        handleConflictChoice(groupKey, item.id, "template");
       });
 
       choiceRow.appendChild(keepBtn);
       choiceRow.appendChild(tplBtn);
 
-      if (flow.updatingChoice) {
+      if (entry && entry.updatingChoice) {
         var updNote = document.createElement("span");
         updNote.className = "upgrade-choice-updating";
         updNote.textContent = U("modal_updating");
@@ -5208,434 +5554,694 @@
     return card;
   }
 
-  function renderUpgradeModal() {
-    if (!upgradeModalEl || !upgradeModalBodyEl) return;
+  function buildUpgradeGroupDetailBody(entry) {
     var flow = state.upgradeFlow;
-    var prev = flow.preview;
-    var groupLabel = flow.label || getGroupLabel(flow.group) || flow.group || "";
-
-    upgradeModalTitleEl.textContent = U("modal_title");
-    upgradeModalCloseBtnEl.setAttribute("aria-label", U("modal_close"));
-    upgradeModalCloseBtnEl.disabled = Boolean(flow.confirming);
-
-    var subParts = [groupLabel];
-    if (prev && prev.version) {
-      subParts.push(U("version_target", { version: prev.version }));
-    } else {
-      var cachedSt = flow.group && state.upgradeStatusByGroup[flow.group];
-      if (cachedSt && cachedSt.target_version) {
-        subParts.push(U("version_target", { version: cachedSt.target_version }));
-      }
+    var container = document.createElement("div");
+    container.className = "upgrade-group-body";
+    if (!entry.expanded) {
+      container.classList.add("is-hidden-el");
+      return container;
     }
-    if (prev && prev.branch) {
-      subParts.push(U("branch_label", { branch: prev.branch }));
+
+    if (!entry.canUpgrade) {
+      var roCard = document.createElement("div");
+      roCard.className = "upgrade-readonly-card";
+      var roTitle = document.createElement("div");
+      roTitle.className = "upgrade-readonly-title";
+      roTitle.textContent = entry.supported === false ? U("unsupported_body_title") : U("no_push_body_title");
+      roCard.appendChild(roTitle);
+      var roDesc = document.createElement("div");
+      roDesc.className = "upgrade-readonly-desc";
+      roDesc.textContent = entry.supported === false
+        ? (entry.reason || U("reason_unsupported_fallback"))
+        : (entry.reason && entry.reason !== U("no_push_body_title") ? entry.reason : U("no_push_body_desc"));
+      roCard.appendChild(roDesc);
+      container.appendChild(roCard);
+      return container;
     }
-    var subText = subParts.filter(Boolean).join(" · ");
-    upgradeModalSubEl.textContent = subText;
-    upgradeModalSubEl.title = subText;
 
-    clearChildren(upgradeModalBodyEl);
+    var prev = entry.preview;
+    var groupLabel = entry.label || getGroupLabel(entry.key) || entry.key;
 
-    if (flow.loading && !prev) {
+    if (entry.loading && !prev) {
       var loadingBox = document.createElement("div");
       loadingBox.className = "upgrade-loading-box";
       loadingBox.textContent = U("modal_loading");
-      upgradeModalBodyEl.appendChild(loadingBox);
-    } else if (flow.previewError && !prev) {
+      container.appendChild(loadingBox);
+      return container;
+    }
+
+    if (entry.previewError && !prev) {
       var loadErr = document.createElement("div");
       loadErr.className = "upgrade-error-card";
       var loadErrTxt = document.createElement("div");
       loadErrTxt.className = "upgrade-error-text";
-      loadErrTxt.textContent = flow.previewError;
+      loadErrTxt.textContent = entry.previewError;
       loadErr.appendChild(loadErrTxt);
       var loadErrActions = document.createElement("div");
       loadErrActions.className = "upgrade-error-actions";
       var loadRetryBtn = document.createElement("button");
       loadRetryBtn.type = "button";
       loadRetryBtn.className = "btn-soft";
+      loadRetryBtn.disabled = Boolean(flow.confirming || entry.loading);
       loadRetryBtn.textContent = U("modal_repreview_btn");
       loadRetryBtn.addEventListener("click", function () {
-        requestUpgradePreview(flow.group, flow.choices, { isChoiceUpdate: false });
+        requestUpgradePreview(entry.key, entry.choices, { isChoiceUpdate: false });
       });
       loadErrActions.appendChild(loadRetryBtn);
       loadErr.appendChild(loadErrActions);
-      upgradeModalBodyEl.appendChild(loadErr);
-    } else if (prev) {
-      var merge = (prev.merge && typeof prev.merge === "object") ? prev.merge : {};
-      var mergeGroups = (merge.groups && typeof merge.groups === "object") ? merge.groups : {};
-      var keepList = Array.isArray(mergeGroups.keep) ? mergeGroups.keep : [];
-      var addList = Array.isArray(mergeGroups.add) ? mergeGroups.add : [];
-      var conflictList = Array.isArray(mergeGroups.conflict) ? mergeGroups.conflict : [];
-      var counts = (merge.counts && typeof merge.counts === "object")
-        ? {
-            keep: typeof merge.counts.keep === "number" ? merge.counts.keep : keepList.length,
-            add: typeof merge.counts.add === "number" ? merge.counts.add : addList.length,
-            conflict: typeof merge.counts.conflict === "number" ? merge.counts.conflict : conflictList.length
-          }
-        : { keep: keepList.length, add: addList.length, conflict: conflictList.length };
+      container.appendChild(loadErr);
+      return container;
+    }
 
-      /* Success card at top if upgrade succeeded */
-      if (flow.confirmSuccess) {
-        var succCard = document.createElement("div");
-        succCard.className = "upgrade-success-card";
-        var succIcon = document.createElement("span");
-        succIcon.className = "upgrade-success-icon";
-        succIcon.setAttribute("aria-hidden", "true");
-        succIcon.textContent = "✓";
-        succCard.appendChild(succIcon);
+    if (!prev) {
+      var waitBox = document.createElement("div");
+      waitBox.className = "upgrade-loading-box";
+      waitBox.textContent = U("modal_loading");
+      container.appendChild(waitBox);
+      return container;
+    }
 
-        var succCopy = document.createElement("div");
-        succCopy.className = "upgrade-success-copy";
-        var succTitle = document.createElement("div");
-        succTitle.className = "upgrade-success-title";
-        succTitle.textContent = U("success_title");
-        succCopy.appendChild(succTitle);
-
-        var succDetail = document.createElement("div");
-        succDetail.className = "upgrade-success-detail";
-        succDetail.appendChild(document.createTextNode(U("success_detail", {
-          group: groupLabel,
-          version: flow.confirmSuccess.version || prev.version || ""
-        })));
-        if (flow.confirmSuccess.sha) {
-          var shaBadge = document.createElement("span");
-          shaBadge.className = "upgrade-sha-badge";
-          shaBadge.textContent = U("success_sha_prefix") + " " + String(flow.confirmSuccess.sha).slice(0, 7);
-          shaBadge.title = String(flow.confirmSuccess.sha);
-          succDetail.appendChild(shaBadge);
+    var merge = (prev.merge && typeof prev.merge === "object") ? prev.merge : {};
+    var mergeGroups = (merge.groups && typeof merge.groups === "object") ? merge.groups : {};
+    var keepList = Array.isArray(mergeGroups.keep) ? mergeGroups.keep : [];
+    var addList = Array.isArray(mergeGroups.add) ? mergeGroups.add : [];
+    var conflictList = Array.isArray(mergeGroups.conflict) ? mergeGroups.conflict : [];
+    var counts = (merge.counts && typeof merge.counts === "object")
+      ? {
+          keep: typeof merge.counts.keep === "number" ? merge.counts.keep : keepList.length,
+          add: typeof merge.counts.add === "number" ? merge.counts.add : addList.length,
+          conflict: typeof merge.counts.conflict === "number" ? merge.counts.conflict : conflictList.length
         }
-        succCopy.appendChild(succDetail);
-        succCard.appendChild(succCopy);
-        upgradeModalBodyEl.appendChild(succCard);
-      }
+      : { keep: keepList.length, add: addList.length, conflict: conflictList.length };
 
-      /* Confirm progress box */
-      if (flow.confirming) {
-        var progBox = document.createElement("div");
-        progBox.className = "sheet-progress";
-        progBox.textContent = U("progress_pushing");
-        upgradeModalBodyEl.appendChild(progBox);
-      }
+    /* Success card if this group succeeded */
+    if (entry.confirmState === "done" && entry.confirmSuccess) {
+      var succCard = document.createElement("div");
+      succCard.className = "upgrade-success-card";
+      var succIcon = document.createElement("span");
+      succIcon.className = "upgrade-success-icon";
+      succIcon.setAttribute("aria-hidden", "true");
+      succIcon.textContent = "✓";
+      succCard.appendChild(succIcon);
 
-      /* Confirm error or re-preview error box */
-      var activeErr = flow.confirmError || flow.previewError;
-      if (activeErr) {
-        var errCard = document.createElement("div");
-        errCard.className = "upgrade-error-card";
-        var errTxt = document.createElement("div");
-        errTxt.className = "upgrade-error-text";
-        errTxt.textContent = activeErr;
-        errCard.appendChild(errTxt);
-        var errAct = document.createElement("div");
-        errAct.className = "upgrade-error-actions";
-        var inlineRetryBtn = document.createElement("button");
-        inlineRetryBtn.type = "button";
-        inlineRetryBtn.className = "btn-soft";
-        inlineRetryBtn.disabled = Boolean(flow.loading || flow.updatingChoice || flow.confirming);
-        inlineRetryBtn.textContent = U("modal_repreview_btn");
-        inlineRetryBtn.addEventListener("click", function () {
-          requestUpgradePreview(flow.group, flow.choices, { isChoiceUpdate: false });
-        });
-        errAct.appendChild(inlineRetryBtn);
-        errCard.appendChild(errAct);
-        upgradeModalBodyEl.appendChild(errCard);
-      }
+      var succCopy = document.createElement("div");
+      succCopy.className = "upgrade-success-copy";
+      var succTitle = document.createElement("div");
+      succTitle.className = "upgrade-success-title";
+      succTitle.textContent = U("success_title");
+      succCopy.appendChild(succTitle);
 
-      /* Version + release notes */
-      var notesCard = document.createElement("div");
-      notesCard.className = "upgrade-notes-card";
-      var notesHead = document.createElement("div");
-      notesHead.className = "upgrade-notes-head";
+      var succDetail = document.createElement("div");
+      succDetail.className = "upgrade-success-detail";
+      succDetail.appendChild(document.createTextNode(U("success_detail", {
+        group: groupLabel,
+        version: entry.confirmSuccess.version || prev.version || ""
+      })));
+      if (entry.confirmSuccess.sha) {
+        var shaBadge = document.createElement("span");
+        shaBadge.className = "upgrade-sha-badge";
+        shaBadge.textContent = U("success_sha_prefix") + " " + String(entry.confirmSuccess.sha).slice(0, 7);
+        shaBadge.title = String(entry.confirmSuccess.sha);
+        succDetail.appendChild(shaBadge);
+      }
+      succCopy.appendChild(succDetail);
+      succCard.appendChild(succCopy);
+      container.appendChild(succCard);
+    }
 
-      if (prev.version) {
-        var verPill = document.createElement("span");
-        verPill.className = "upgrade-ver-pill";
-        verPill.textContent = U("version_target", { version: prev.version });
-        notesHead.appendChild(verPill);
-      }
-      if (merge.original_version) {
-        var basePill = document.createElement("span");
-        basePill.className = "upgrade-mode-pill";
-        basePill.textContent = U("version_base", { version: merge.original_version });
-        notesHead.appendChild(basePill);
-      }
-      var modePill = document.createElement("span");
-      modePill.className = "upgrade-mode-pill" + (merge.mode === "overwrite" ? " is-overwrite" : "");
-      if (merge.mode === "three-way") {
-        modePill.textContent = U("mode_three_way");
-      } else if (merge.mode === "overwrite") {
-        modePill.textContent = U("mode_overwrite");
+    /* Confirm progress box for this group */
+    if (entry.confirmState === "upgrading") {
+      var progBox = document.createElement("div");
+      progBox.className = "sheet-progress";
+      progBox.textContent = U("progress_pushing");
+      container.appendChild(progBox);
+    }
+
+    /* Confirm error or re-preview error box */
+    var activeErr = entry.confirmError || entry.previewError;
+    if (activeErr) {
+      var errCard = document.createElement("div");
+      errCard.className = "upgrade-error-card";
+      var errTxt = document.createElement("div");
+      errTxt.className = "upgrade-error-text";
+      errTxt.textContent = activeErr;
+      errCard.appendChild(errTxt);
+      var errAct = document.createElement("div");
+      errAct.className = "upgrade-error-actions";
+      var inlineRetryBtn = document.createElement("button");
+      inlineRetryBtn.type = "button";
+      inlineRetryBtn.className = "btn-soft";
+      inlineRetryBtn.disabled = Boolean(flow.confirming || entry.loading || entry.updatingChoice);
+      inlineRetryBtn.textContent = U("modal_repreview_btn");
+      inlineRetryBtn.addEventListener("click", function () {
+        entry.confirmState = "idle";
+        entry.confirmError = "";
+        requestUpgradePreview(entry.key, entry.choices, { isChoiceUpdate: false });
+      });
+      errAct.appendChild(inlineRetryBtn);
+      errCard.appendChild(errAct);
+      container.appendChild(errCard);
+    }
+
+    /* Version + branch + release notes */
+    var notesCard = document.createElement("div");
+    notesCard.className = "upgrade-notes-card";
+    var notesHead = document.createElement("div");
+    notesHead.className = "upgrade-notes-head";
+
+    if (prev.version) {
+      var verPill = document.createElement("span");
+      verPill.className = "upgrade-ver-pill";
+      verPill.textContent = U("version_target", { version: prev.version });
+      notesHead.appendChild(verPill);
+    }
+    if (merge.original_version) {
+      var basePill = document.createElement("span");
+      basePill.className = "upgrade-mode-pill";
+      basePill.textContent = U("version_base", { version: merge.original_version });
+      notesHead.appendChild(basePill);
+    }
+    if (prev.branch) {
+      var branchPill = document.createElement("span");
+      branchPill.className = "upgrade-mode-pill";
+      branchPill.textContent = U("branch_label", { branch: prev.branch });
+      notesHead.appendChild(branchPill);
+    }
+    var modePill = document.createElement("span");
+    modePill.className = "upgrade-mode-pill" + (merge.mode === "overwrite" ? " is-overwrite" : "");
+    if (merge.mode === "three-way") {
+      modePill.textContent = U("mode_three_way");
+    } else if (merge.mode === "overwrite") {
+      modePill.textContent = U("mode_overwrite");
+    } else {
+      modePill.textContent = U("mode_standard");
+    }
+    notesHead.appendChild(modePill);
+    notesCard.appendChild(notesHead);
+
+    if (typeof prev.notes === "string" && prev.notes.trim()) {
+      var notesTxt = document.createElement("div");
+      notesTxt.className = "upgrade-notes-text";
+      notesTxt.textContent = prev.notes.trim();
+      notesCard.appendChild(notesTxt);
+    }
+    container.appendChild(notesCard);
+
+    /* Per-group merge summary */
+    var sumCard = document.createElement("div");
+    sumCard.className = "upgrade-summary-card";
+    var sumTxt = document.createElement("div");
+    sumTxt.className = "upgrade-summary-text";
+    sumTxt.textContent = U("merge_summary_tpl", {
+      keep: counts.keep, add: counts.add, conflict: countUnresolvedConflicts(prev)
+    });
+    sumCard.appendChild(sumTxt);
+
+    var chipRow = document.createElement("div");
+    chipRow.className = "upgrade-count-chips";
+    [
+      { cls: counts.keep > 0 ? "upgrade-count-chip--keep" : "upgrade-count-chip--zero", text: U("count_keep", { n: counts.keep }) },
+      { cls: counts.add > 0 ? "upgrade-count-chip--add" : "upgrade-count-chip--zero", text: U("count_add", { n: counts.add }) },
+      { cls: counts.conflict > 0 ? "upgrade-count-chip--conflict" : "upgrade-count-chip--zero", text: U("count_conflict", { n: counts.conflict }) }
+    ].forEach(function (c) {
+      var chip = document.createElement("span");
+      chip.className = "upgrade-count-chip " + c.cls;
+      chip.textContent = c.text;
+      chipRow.appendChild(chip);
+    });
+    sumCard.appendChild(chipRow);
+    container.appendChild(sumCard);
+
+    /* Prominent overwrite warning when merge.mode === "overwrite" or overwrite_warning set */
+    var owWarnText = typeof prev.overwrite_warning === "string" ? prev.overwrite_warning.trim() : "";
+    if (merge.mode === "overwrite" || owWarnText) {
+      var owBox = document.createElement("div");
+      owBox.className = "upgrade-overwrite-warn";
+      owBox.setAttribute("role", "alert");
+
+      var owIcon = document.createElement("span");
+      owIcon.className = "upgrade-overwrite-icon";
+      owIcon.setAttribute("aria-hidden", "true");
+      var warnSvg = cloneTemplateIcon("icon-warn-tpl");
+      if (warnSvg) owIcon.appendChild(warnSvg);
+      owBox.appendChild(owIcon);
+
+      var owCopy = document.createElement("div");
+      owCopy.className = "upgrade-overwrite-copy";
+      var owTitle = document.createElement("div");
+      owTitle.className = "upgrade-overwrite-title";
+      owTitle.textContent = U("overwrite_title");
+      owCopy.appendChild(owTitle);
+
+      var owTextEl = document.createElement("div");
+      owTextEl.className = "upgrade-overwrite-text";
+      owTextEl.textContent = owWarnText || U("overwrite_fallback");
+      owCopy.appendChild(owTextEl);
+
+      owBox.appendChild(owCopy);
+      container.appendChild(owBox);
+    }
+
+    /* Three sections in strict order: keep, add, conflict */
+    var sectionDefs = [
+      { kind: "keep", title: U("sec_keep"), count: counts.keep, items: keepList },
+      { kind: "add", title: U("sec_add"), count: counts.add, items: addList },
+      { kind: "conflict", title: U("sec_conflict"), count: counts.conflict, items: conflictList }
+    ];
+
+    sectionDefs.forEach(function (sec) {
+      var sectionEl = document.createElement("section");
+      sectionEl.className = "upgrade-section upgrade-section--" + sec.kind;
+
+      var secHead = document.createElement("div");
+      secHead.className = "upgrade-section-head";
+
+      var secTitleWrap = document.createElement("div");
+      secTitleWrap.className = "upgrade-section-title-wrap";
+      var secDot = document.createElement("span");
+      secDot.className = "upgrade-section-dot";
+      secDot.setAttribute("aria-hidden", "true");
+      secTitleWrap.appendChild(secDot);
+
+      var secTitle = document.createElement("h3");
+      secTitle.className = "upgrade-section-title";
+      secTitle.textContent = sec.title;
+      secTitleWrap.appendChild(secTitle);
+      secHead.appendChild(secTitleWrap);
+
+      var secCount = document.createElement("span");
+      secCount.className = "upgrade-section-count";
+      secCount.textContent = String(sec.count);
+      secHead.appendChild(secCount);
+
+      sectionEl.appendChild(secHead);
+
+      if (!sec.items.length) {
+        var emptyEl = document.createElement("div");
+        emptyEl.className = "upgrade-section-empty";
+        emptyEl.textContent = U("sec_empty");
+        sectionEl.appendChild(emptyEl);
       } else {
-        modePill.textContent = U("mode_standard");
+        sec.items.forEach(function (item) {
+          if (!item) return;
+          sectionEl.appendChild(buildUpgradeItemCard(entry.key, sec.kind, item));
+        });
       }
-      notesHead.appendChild(modePill);
-      notesCard.appendChild(notesHead);
 
-      if (typeof prev.notes === "string" && prev.notes.trim()) {
-        var notesTxt = document.createElement("div");
-        notesTxt.className = "upgrade-notes-text";
-        notesTxt.textContent = prev.notes.trim();
-        notesCard.appendChild(notesTxt);
+      container.appendChild(sectionEl);
+    });
+
+    /* Collapsed full diff section with the three file diffs */
+    var diffsObj = (prev.diffs && typeof prev.diffs === "object") ? prev.diffs : {};
+    var canonicalPaths = [".bridge/PROTOCOL.md", ".bridge/TEMPLATE.md", ".bridge/VERSION"];
+    var diffPaths = [];
+    canonicalPaths.forEach(function (p) {
+      if (Object.prototype.hasOwnProperty.call(diffsObj, p)) {
+        diffPaths.push(p);
       }
-      upgradeModalBodyEl.appendChild(notesCard);
+    });
+    Object.keys(diffsObj).sort().forEach(function (p) {
+      if (diffPaths.indexOf(p) === -1) {
+        diffPaths.push(p);
+      }
+    });
+    if (!diffPaths.length) {
+      diffPaths = canonicalPaths.slice();
+    }
+    var changedFileCount = diffPaths.filter(function (p) {
+      return typeof diffsObj[p] === "string" && diffsObj[p].trim().length > 0;
+    }).length;
 
-      /* merge.summary on top */
-      var sumCard = document.createElement("div");
-      sumCard.className = "upgrade-summary-card";
-      var sumTxt = document.createElement("div");
-      sumTxt.className = "upgrade-summary-text";
-      /* Built locally so it follows the UI language and the conflicts still left to choose. */
-      sumTxt.textContent = U("merge_summary_tpl", {
-        keep: counts.keep, add: counts.add, conflict: countUnresolvedConflicts(prev)
+    var fullDiffWrap = document.createElement("section");
+    fullDiffWrap.className = "upgrade-full-diff-section";
+
+    var fullDiffBtn = document.createElement("button");
+    fullDiffBtn.type = "button";
+    fullDiffBtn.className = "upgrade-collapse-btn";
+    fullDiffBtn.setAttribute("aria-expanded", entry.fullDiffExpanded ? "true" : "false");
+
+    var fullChev = document.createElement("span");
+    fullChev.className = "upgrade-collapse-chev";
+    fullChev.setAttribute("aria-hidden", "true");
+    fullChev.textContent = entry.fullDiffExpanded ? "▾" : "▸";
+    fullDiffBtn.appendChild(fullChev);
+
+    var fullTitle = document.createElement("span");
+    fullTitle.className = "upgrade-collapse-title";
+    fullTitle.textContent = U("full_diff_title");
+    fullDiffBtn.appendChild(fullTitle);
+
+    var fullMeta = document.createElement("span");
+    fullMeta.className = "upgrade-collapse-meta";
+    fullMeta.textContent = U("full_diff_summary", {
+      changed: changedFileCount,
+      total: diffPaths.length
+    });
+    fullDiffBtn.appendChild(fullMeta);
+
+    var fullDiffBody = document.createElement("div");
+    fullDiffBody.className = "upgrade-full-diff-body" + (entry.fullDiffExpanded ? "" : " is-hidden-el");
+
+    diffPaths.forEach(function (filePath) {
+      var diffStr = typeof diffsObj[filePath] === "string" ? diffsObj[filePath] : "";
+      var hasChange = diffStr.trim().length > 0;
+
+      var fCard = document.createElement("div");
+      fCard.className = "upgrade-file-diff-card";
+
+      var fHead = document.createElement("div");
+      fHead.className = "upgrade-file-diff-head";
+
+      var fPath = document.createElement("span");
+      fPath.className = "upgrade-file-diff-path";
+      fPath.textContent = filePath;
+      fHead.appendChild(fPath);
+
+      var fTag = document.createElement("span");
+      fTag.className = "upgrade-file-diff-tag" + (hasChange ? " is-changed" : "");
+      fTag.textContent = hasChange ? U("file_changed") : U("file_unchanged");
+      fHead.appendChild(fTag);
+
+      fCard.appendChild(fHead);
+
+      if (hasChange) {
+        fCard.appendChild(createUnifiedDiffEl(diffStr, true));
+      } else {
+        var noChg = document.createElement("div");
+        noChg.className = "upgrade-file-diff-empty";
+        noChg.textContent = U("file_unchanged");
+        fCard.appendChild(noChg);
+      }
+
+      fullDiffBody.appendChild(fCard);
+    });
+
+    fullDiffBtn.addEventListener("click", function () {
+      entry.fullDiffExpanded = !entry.fullDiffExpanded;
+      fullDiffBody.classList.toggle("is-hidden-el", !entry.fullDiffExpanded);
+      fullChev.textContent = entry.fullDiffExpanded ? "▾" : "▸";
+      fullDiffBtn.setAttribute("aria-expanded", entry.fullDiffExpanded ? "true" : "false");
+    });
+
+    fullDiffWrap.appendChild(fullDiffBtn);
+    fullDiffWrap.appendChild(fullDiffBody);
+    container.appendChild(fullDiffWrap);
+
+    return container;
+  }
+
+  function renderUpgradeModal() {
+    if (!upgradeModalEl || !upgradeModalBodyEl) return;
+    var flow = state.upgradeFlow;
+    var totalCount = flow.order.length;
+
+    upgradeModalTitleEl.textContent = U("modal_title");
+    upgradeModalCloseBtnEl.setAttribute("aria-label", U("modal_close"));
+    upgradeModalCloseBtnEl.disabled = Boolean(flow.confirming);
+
+    var subText = totalCount === 1
+      ? U("modal_sub_single")
+      : (totalCount > 1 ? U("modal_sub_count", { n: totalCount }) : "");
+    upgradeModalSubEl.textContent = subText;
+    upgradeModalSubEl.title = subText;
+
+    clearChildren(upgradeModalBodyEl);
+
+    if (flow.statusLoading && !totalCount) {
+      var initLoading = document.createElement("div");
+      initLoading.className = "upgrade-loading-box";
+      initLoading.textContent = U("modal_loading");
+      upgradeModalBodyEl.appendChild(initLoading);
+    } else if (!totalCount) {
+      var emptyBox = document.createElement("div");
+      emptyBox.className = "upgrade-loading-box";
+      emptyBox.textContent = U("modal_empty");
+      upgradeModalBodyEl.appendChild(emptyBox);
+    } else {
+      /* Tally states across all listed groups */
+      var stats = {
+        ready: 0,
+        conflict: 0,
+        noPush: 0,
+        unsupported: 0,
+        loading: 0,
+        previewErr: 0,
+        noDiff: 0,
+        done: 0,
+        failed: 0
+      };
+      var infoByKey = {};
+      flow.order.forEach(function (key) {
+        var entry = flow.entries[key];
+        var info = getEntryStateInfo(entry);
+        infoByKey[key] = info;
+        if (info.kind === "standard" || info.kind === "keep" || info.kind === "overwrite") {
+          stats.ready += 1;
+        } else if (info.kind === "conflict") {
+          stats.conflict += 1;
+        } else if (info.kind === "no-push") {
+          stats.noPush += 1;
+        } else if (info.kind === "unsupported") {
+          stats.unsupported += 1;
+        } else if (info.kind === "loading") {
+          stats.loading += 1;
+        } else if (info.kind === "preview-error") {
+          stats.previewErr += 1;
+        } else if (info.kind === "no-diff") {
+          stats.noDiff += 1;
+        } else if (info.kind === "done") {
+          stats.done += 1;
+        } else if (info.kind === "failed") {
+          stats.failed += 1;
+        }
       });
-      sumCard.appendChild(sumTxt);
 
-      var chipRow = document.createElement("div");
-      chipRow.className = "upgrade-count-chips";
-      [
-        { cls: counts.keep > 0 ? "upgrade-count-chip--keep" : "upgrade-count-chip--zero", text: U("count_keep", { n: counts.keep }) },
-        { cls: counts.add > 0 ? "upgrade-count-chip--add" : "upgrade-count-chip--zero", text: U("count_add", { n: counts.add }) },
-        { cls: counts.conflict > 0 ? "upgrade-count-chip--conflict" : "upgrade-count-chip--zero", text: U("count_conflict", { n: counts.conflict }) }
-      ].forEach(function (c) {
-        var chip = document.createElement("span");
-        chip.className = "upgrade-count-chip " + c.cls;
-        chip.textContent = c.text;
-        chipRow.appendChild(chip);
-      });
-      sumCard.appendChild(chipRow);
-      upgradeModalBodyEl.appendChild(sumCard);
+      /* Top summary line */
+      var summarySegments = [];
+      if (stats.ready > 0) summarySegments.push({ text: U("summary_ready", { n: stats.ready }), tone: "ready" });
+      if (stats.conflict > 0) summarySegments.push({ text: U("summary_conflict", { n: stats.conflict }), tone: "conflict" });
+      if (stats.done > 0) summarySegments.push({ text: U("summary_done", { n: stats.done }), tone: "done" });
+      if (stats.failed > 0) summarySegments.push({ text: U("summary_failed", { n: stats.failed }), tone: "failed" });
+      if (stats.noPush > 0) summarySegments.push({ text: U("summary_no_push", { n: stats.noPush }), tone: "muted" });
+      if (stats.unsupported > 0) summarySegments.push({ text: U("summary_unsupported", { n: stats.unsupported }), tone: "muted" });
+      if (stats.loading > 0) summarySegments.push({ text: U("summary_loading", { n: stats.loading }), tone: "muted" });
+      if (stats.previewErr > 0) summarySegments.push({ text: U("summary_preview_err", { n: stats.previewErr }), tone: "failed" });
+      if (stats.noDiff > 0) summarySegments.push({ text: U("summary_no_diff", { n: stats.noDiff }), tone: "muted" });
 
-      /* Prominent overwrite warning when merge.mode === "overwrite" or overwrite_warning set */
-      var owWarnText = typeof prev.overwrite_warning === "string" ? prev.overwrite_warning.trim() : "";
-      if (merge.mode === "overwrite" || owWarnText) {
-        var owBox = document.createElement("div");
-        owBox.className = "upgrade-overwrite-warn";
-        owBox.setAttribute("role", "alert");
-
-        var owIcon = document.createElement("span");
-        owIcon.className = "upgrade-overwrite-icon";
-        owIcon.setAttribute("aria-hidden", "true");
-        var warnSvg = cloneTemplateIcon("icon-warn-tpl");
-        if (warnSvg) owIcon.appendChild(warnSvg);
-        owBox.appendChild(owIcon);
-
-        var owCopy = document.createElement("div");
-        owCopy.className = "upgrade-overwrite-copy";
-        var owTitle = document.createElement("div");
-        owTitle.className = "upgrade-overwrite-title";
-        owTitle.textContent = U("overwrite_title");
-        owCopy.appendChild(owTitle);
-
-        var owTextEl = document.createElement("div");
-        owTextEl.className = "upgrade-overwrite-text";
-        owTextEl.textContent = owWarnText || U("overwrite_fallback");
-        owCopy.appendChild(owTextEl);
-
-        owBox.appendChild(owCopy);
-        upgradeModalBodyEl.appendChild(owBox);
+      if (summarySegments.length) {
+        var overviewBar = document.createElement("div");
+        overviewBar.className = "upgrade-overview-bar";
+        var overviewLine = document.createElement("div");
+        overviewLine.className = "upgrade-overview-line";
+        summarySegments.forEach(function (seg, idx) {
+          if (idx > 0) {
+            var sep = document.createElement("span");
+            sep.className = "upgrade-overview-sep";
+            sep.setAttribute("aria-hidden", "true");
+            sep.textContent = " · ";
+            overviewLine.appendChild(sep);
+          }
+          var segEl = document.createElement("span");
+          segEl.className = "upgrade-overview-seg upgrade-overview-seg--" + seg.tone;
+          segEl.textContent = seg.text;
+          overviewLine.appendChild(segEl);
+        });
+        overviewBar.appendChild(overviewLine);
+        upgradeModalBodyEl.appendChild(overviewBar);
       }
 
-      /* Three sections in strict order: keep, add, conflict */
-      var sectionDefs = [
-        { kind: "keep", title: U("sec_keep"), count: counts.keep, items: keepList },
-        { kind: "add", title: U("sec_add"), count: counts.add, items: addList },
-        { kind: "conflict", title: U("sec_conflict"), count: counts.conflict, items: conflictList }
-      ];
+      /* Batch completion summary card ("成功 X 个，失败 Y 个，跳过 Z 个") */
+      if (flow.batchSummary) {
+        var bs = flow.batchSummary;
+        var batchTone = bs.failed === 0 && bs.succeeded > 0
+          ? "is-all-ok"
+          : (bs.succeeded === 0 && bs.failed > 0 ? "is-all-fail" : "is-partial");
+        var batchCard = document.createElement("div");
+        batchCard.className = "upgrade-batch-summary " + batchTone;
+        batchCard.setAttribute("role", "status");
 
-      sectionDefs.forEach(function (sec) {
-        var sectionEl = document.createElement("section");
-        sectionEl.className = "upgrade-section upgrade-section--" + sec.kind;
+        var batchIcon = document.createElement("span");
+        batchIcon.className = "upgrade-batch-summary-icon";
+        batchIcon.setAttribute("aria-hidden", "true");
+        batchIcon.textContent = bs.failed === 0 && bs.succeeded > 0 ? "✓" : (bs.succeeded === 0 && bs.failed > 0 ? "✕" : "!");
+        batchCard.appendChild(batchIcon);
 
-        var secHead = document.createElement("div");
-        secHead.className = "upgrade-section-head";
+        var batchText = document.createElement("div");
+        batchText.className = "upgrade-batch-summary-text";
+        batchText.textContent = U("batch_result_summary", {
+          ok: bs.succeeded,
+          fail: bs.failed,
+          skip: bs.skipped
+        });
+        batchCard.appendChild(batchText);
+        upgradeModalBodyEl.appendChild(batchCard);
+      }
 
-        var secTitleWrap = document.createElement("div");
-        secTitleWrap.className = "upgrade-section-title-wrap";
-        var secDot = document.createElement("span");
-        secDot.className = "upgrade-section-dot";
-        secDot.setAttribute("aria-hidden", "true");
-        secTitleWrap.appendChild(secDot);
+      /* Collapsible per-group sections */
+      var listWrap = document.createElement("div");
+      listWrap.className = "upgrade-group-list";
 
-        var secTitle = document.createElement("h3");
-        secTitle.className = "upgrade-section-title";
-        secTitle.textContent = sec.title;
-        secTitleWrap.appendChild(secTitle);
-        secHead.appendChild(secTitleWrap);
+      flow.order.forEach(function (key) {
+        var entry = flow.entries[key];
+        if (!entry) return;
+        var info = infoByKey[key] || getEntryStateInfo(entry);
 
-        var secCount = document.createElement("span");
-        secCount.className = "upgrade-section-count";
-        secCount.textContent = String(sec.count);
-        secHead.appendChild(secCount);
+        var card = document.createElement("section");
+        card.className = "upgrade-group-card" +
+          (entry.expanded ? " is-expanded" : "") +
+          (info.kind === "done" ? " is-done" : "") +
+          (info.kind === "failed" || info.kind === "preview-error" ? " is-failed" : "") +
+          (info.kind === "upgrading" ? " is-upgrading" : "") +
+          (!entry.canUpgrade ? " is-readonly" : "");
+        card.setAttribute("data-upgrade-group", key);
 
-        sectionEl.appendChild(secHead);
+        var headRow = document.createElement("div");
+        headRow.className = "upgrade-group-head";
 
-        if (!sec.items.length) {
-          var emptyEl = document.createElement("div");
-          emptyEl.className = "upgrade-section-empty";
-          emptyEl.textContent = U("sec_empty");
-          sectionEl.appendChild(emptyEl);
-        } else {
-          sec.items.forEach(function (item) {
-            if (!item) return;
-            sectionEl.appendChild(buildUpgradeItemCard(sec.kind, item));
+        var toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "upgrade-group-toggle";
+        toggleBtn.setAttribute("data-upgrade-toggle", key);
+        toggleBtn.setAttribute("aria-expanded", entry.expanded ? "true" : "false");
+
+        var chev = document.createElement("span");
+        chev.className = "upgrade-collapse-chev";
+        chev.setAttribute("aria-hidden", "true");
+        chev.textContent = entry.expanded ? "▾" : "▸";
+        toggleBtn.appendChild(chev);
+
+        var nameEl = document.createElement("span");
+        nameEl.className = "upgrade-group-name";
+        nameEl.textContent = entry.label || key;
+        nameEl.title = entry.label !== key ? (entry.label + " (" + key + ")") : key;
+        toggleBtn.appendChild(nameEl);
+
+        var verStr = (entry.preview && entry.preview.version) || entry.targetVersion || "";
+        if (verStr) {
+          var verEl = document.createElement("span");
+          verEl.className = "upgrade-group-ver";
+          verEl.textContent = "v" + verStr;
+          toggleBtn.appendChild(verEl);
+        }
+
+        var chipEl = document.createElement("span");
+        chipEl.className = "upgrade-state-chip upgrade-state-chip--" + info.tone;
+        chipEl.textContent = info.chip;
+        if (info.title) {
+          chipEl.title = info.title;
+        }
+        toggleBtn.appendChild(chipEl);
+
+        toggleBtn.addEventListener("click", function () {
+          toggleUpgradeGroup(key);
+        });
+        headRow.appendChild(toggleBtn);
+
+        if (info.canRetry) {
+          var headerRetryBtn = document.createElement("button");
+          headerRetryBtn.type = "button";
+          headerRetryBtn.className = "btn-soft upgrade-header-retry-btn";
+          headerRetryBtn.disabled = Boolean(flow.confirming || entry.loading || entry.updatingChoice);
+          headerRetryBtn.textContent = U("retry_btn");
+          headerRetryBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            retrySingleGroupUpgrade(key);
           });
+          headRow.appendChild(headerRetryBtn);
         }
 
-        upgradeModalBodyEl.appendChild(sectionEl);
+        card.appendChild(headRow);
+        card.appendChild(buildUpgradeGroupDetailBody(entry));
+        listWrap.appendChild(card);
       });
 
-      /* Collapsed "完整改动" section with the three file diffs */
-      var diffsObj = (prev.diffs && typeof prev.diffs === "object") ? prev.diffs : {};
-      var canonicalPaths = [".bridge/PROTOCOL.md", ".bridge/TEMPLATE.md", ".bridge/VERSION"];
-      var diffPaths = [];
-      canonicalPaths.forEach(function (p) {
-        if (Object.prototype.hasOwnProperty.call(diffsObj, p)) {
-          diffPaths.push(p);
-        }
-      });
-      Object.keys(diffsObj).sort().forEach(function (p) {
-        if (diffPaths.indexOf(p) === -1) {
-          diffPaths.push(p);
-        }
-      });
-      if (!diffPaths.length) {
-        diffPaths = canonicalPaths.slice();
-      }
-      var changedFileCount = diffPaths.filter(function (p) {
-        return typeof diffsObj[p] === "string" && diffsObj[p].trim().length > 0;
-      }).length;
-
-      var fullDiffWrap = document.createElement("section");
-      fullDiffWrap.className = "upgrade-full-diff-section";
-
-      var fullDiffBtn = document.createElement("button");
-      fullDiffBtn.type = "button";
-      fullDiffBtn.className = "upgrade-collapse-btn";
-      fullDiffBtn.setAttribute("aria-expanded", flow.fullDiffExpanded ? "true" : "false");
-
-      var fullChev = document.createElement("span");
-      fullChev.className = "upgrade-collapse-chev";
-      fullChev.setAttribute("aria-hidden", "true");
-      fullChev.textContent = flow.fullDiffExpanded ? "▾" : "▸";
-      fullDiffBtn.appendChild(fullChev);
-
-      var fullTitle = document.createElement("span");
-      fullTitle.className = "upgrade-collapse-title";
-      fullTitle.textContent = U("full_diff_title");
-      fullDiffBtn.appendChild(fullTitle);
-
-      var fullMeta = document.createElement("span");
-      fullMeta.className = "upgrade-collapse-meta";
-      fullMeta.textContent = U("full_diff_summary", {
-        changed: changedFileCount,
-        total: diffPaths.length
-      });
-      fullDiffBtn.appendChild(fullMeta);
-
-      var fullDiffBody = document.createElement("div");
-      fullDiffBody.className = "upgrade-full-diff-body" + (flow.fullDiffExpanded ? "" : " is-hidden-el");
-
-      diffPaths.forEach(function (filePath) {
-        var diffStr = typeof diffsObj[filePath] === "string" ? diffsObj[filePath] : "";
-        var hasChange = diffStr.trim().length > 0;
-
-        var fCard = document.createElement("div");
-        fCard.className = "upgrade-file-diff-card";
-
-        var fHead = document.createElement("div");
-        fHead.className = "upgrade-file-diff-head";
-
-        var fPath = document.createElement("span");
-        fPath.className = "upgrade-file-diff-path";
-        fPath.textContent = filePath;
-        fHead.appendChild(fPath);
-
-        var fTag = document.createElement("span");
-        fTag.className = "upgrade-file-diff-tag" + (hasChange ? " is-changed" : "");
-        fTag.textContent = hasChange ? U("file_changed") : U("file_unchanged");
-        fHead.appendChild(fTag);
-
-        fCard.appendChild(fHead);
-
-        if (hasChange) {
-          fCard.appendChild(createUnifiedDiffEl(diffStr, true));
-        } else {
-          var noChg = document.createElement("div");
-          noChg.className = "upgrade-file-diff-empty";
-          noChg.textContent = U("file_unchanged");
-          fCard.appendChild(noChg);
-        }
-
-        fullDiffBody.appendChild(fCard);
-      });
-
-      fullDiffBtn.addEventListener("click", function () {
-        flow.fullDiffExpanded = !flow.fullDiffExpanded;
-        fullDiffBody.classList.toggle("is-hidden-el", !flow.fullDiffExpanded);
-        fullChev.textContent = flow.fullDiffExpanded ? "▾" : "▸";
-        fullDiffBtn.setAttribute("aria-expanded", flow.fullDiffExpanded ? "true" : "false");
-      });
-
-      fullDiffWrap.appendChild(fullDiffBtn);
-      fullDiffWrap.appendChild(fullDiffBody);
-      upgradeModalBodyEl.appendChild(fullDiffWrap);
+      upgradeModalBodyEl.appendChild(listWrap);
     }
 
     /* Footer controls & hints */
-    var unresolved = prev ? countUnresolvedConflicts(prev) : 0;
-    var hasErr = Boolean(flow.confirmError || flow.previewError);
+    var eligibleKeys = getEligibleUpgradeKeys();
+    var conflictKeys = getConflictUpgradeKeys();
+    var loadingKeys = getLoadingUpgradeKeys();
+    var previewErrKeys = getPreviewErrorUpgradeKeys();
     var readyToConfirm = canOpenUpgradeConfirm();
+    var doneCount = flow.order.filter(function (k) {
+      return flow.entries[k] && flow.entries[k].confirmState === "done";
+    }).length;
+    var remainingUpgradable = flow.order.filter(function (k) {
+      var e = flow.entries[k];
+      return e && e.canUpgrade && e.confirmState !== "done";
+    }).length;
+    var allDone = Boolean(totalCount > 0 && doneCount > 0 && remainingUpgradable === 0);
 
-    upgradeCancelBtnEl.textContent = flow.confirmSuccess ? U("modal_done") : U("modal_close");
+    upgradeCancelBtnEl.textContent = allDone ? U("modal_done") : U("modal_close");
     upgradeCancelBtnEl.disabled = Boolean(flow.confirming);
 
-    upgradeRetryBtnEl.textContent = U("modal_repreview_btn");
-    upgradeRetryBtnEl.classList.toggle("is-hidden-el", !hasErr || Boolean(flow.confirmSuccess));
-    upgradeRetryBtnEl.disabled = Boolean(flow.loading || flow.updatingChoice || flow.confirming);
+    if (upgradeChooseBtnEl) {
+      upgradeChooseBtnEl.textContent = U("modal_choose_btn");
+      upgradeChooseBtnEl.classList.toggle("is-hidden-el", flow.confirming || conflictKeys.length === 0);
+      upgradeChooseBtnEl.disabled = Boolean(flow.confirming || flow.statusLoading);
+    }
 
-    upgradeConfirmOpenBtnEl.classList.toggle("is-hidden-el", Boolean(flow.confirmSuccess));
-    upgradeConfirmOpenBtnEl.textContent = flow.confirming ? U("modal_upgrading_btn") : U("modal_upgrade_btn");
+    upgradeRetryBtnEl.textContent = U("modal_repreview_btn");
+    upgradeRetryBtnEl.classList.toggle("is-hidden-el", flow.confirming || previewErrKeys.length === 0);
+    upgradeRetryBtnEl.disabled = Boolean(flow.confirming || flow.statusLoading || loadingKeys.length > 0);
+
+    upgradeConfirmOpenBtnEl.classList.toggle("is-hidden-el", allDone);
+    if (flow.confirming) {
+      upgradeConfirmOpenBtnEl.textContent = U("modal_upgrading_btn");
+    } else if (eligibleKeys.length > 0 && conflictKeys.length > 0) {
+      upgradeConfirmOpenBtnEl.textContent = U("modal_upgrade_skip_btn", { skip: conflictKeys.length });
+    } else {
+      upgradeConfirmOpenBtnEl.textContent = U("modal_upgrade_all_btn");
+    }
     upgradeConfirmOpenBtnEl.disabled = !readyToConfirm;
 
-    if (flow.confirmSuccess) {
-      upgradeFooterHintEl.textContent = U("success_detail", {
-        group: groupLabel,
-        version: flow.confirmSuccess.version || (prev && prev.version) || ""
+    if (flow.confirming && flow.confirmProgress) {
+      var progEntry = flow.entries[flow.confirmProgress.currentKey];
+      upgradeFooterHintEl.textContent = U("footer_upgrading_group", {
+        group: (progEntry && progEntry.label) || flow.confirmProgress.currentKey,
+        idx: flow.confirmProgress.index,
+        total: flow.confirmProgress.total
       });
-    } else if (flow.confirming) {
-      upgradeFooterHintEl.textContent = U("progress_pushing");
-    } else if (flow.loading) {
+    } else if (flow.statusLoading || loadingKeys.length > 0) {
       upgradeFooterHintEl.textContent = U("modal_loading");
-    } else if (flow.updatingChoice) {
-      upgradeFooterHintEl.textContent = U("modal_updating");
-    } else if (hasErr) {
-      upgradeFooterHintEl.textContent = U("footer_need_repreview");
-    } else if (prev && !prev.can_confirm) {
-      upgradeFooterHintEl.textContent = unresolved > 0
-        ? U("footer_need_choose", { n: unresolved })
-        : U("footer_no_diff");
+    } else if (allDone) {
+      upgradeFooterHintEl.textContent = U("footer_all_done");
+    } else if (eligibleKeys.length > 0 && conflictKeys.length > 0) {
+      upgradeFooterHintEl.textContent = U("footer_skip_conflicts", { c: conflictKeys.length });
+    } else if (eligibleKeys.length === 0 && conflictKeys.length > 0) {
+      upgradeFooterHintEl.textContent = U("footer_only_conflicts", { c: conflictKeys.length });
     } else if (readyToConfirm) {
-      upgradeFooterHintEl.textContent = U("footer_ready");
+      var ineligibleCount = flow.order.filter(function (k) {
+        var e = flow.entries[k];
+        return e && e.confirmState !== "done" && eligibleKeys.indexOf(k) === -1;
+      }).length;
+      upgradeFooterHintEl.textContent = ineligibleCount > 0
+        ? U("footer_ready_with_ro", { n: eligibleKeys.length, ro: ineligibleCount })
+        : U("footer_all_ready", { n: eligibleKeys.length });
+    } else if (previewErrKeys.length > 0) {
+      upgradeFooterHintEl.textContent = U("footer_need_repreview");
     } else {
-      upgradeFooterHintEl.textContent = "";
+      upgradeFooterHintEl.textContent = U("footer_no_eligible");
     }
   }
 
   function requestUpgradePreview(groupKey, choices, opts) {
     var flow = state.upgradeFlow;
-    if (!groupKey || !flow.open) return Promise.resolve();
+    var entry = groupKey && flow.entries[groupKey];
+    if (!groupKey || !flow.open || !entry || !entry.canUpgrade) return Promise.resolve(null);
+    var sessionId = flow.session;
     var isChoiceUpdate = Boolean(opts && opts.isChoiceUpdate);
     var restoreScrollTop = (opts && typeof opts.restoreScrollTop === "number") ? opts.restoreScrollTop : null;
     var focusChoiceKey = (opts && typeof opts.focusChoiceKey === "string") ? opts.focusChoiceKey : "";
-    var reqId = ++flow.request;
+    var reqId = ++entry.request;
 
     if (isChoiceUpdate) {
-      flow.updatingChoice = true;
+      entry.updatingChoice = true;
     } else {
-      flow.loading = true;
-      flow.previewError = "";
-      flow.confirmError = "";
-      flow.confirmSuccess = null;
+      entry.loading = true;
+      entry.previewError = "";
     }
     renderUpgradeModal();
 
@@ -5644,22 +6250,30 @@
     return Promise.resolve(
       window.DotBridgeData.upgradeBridgePreview(groupKey, hasChoices ? choiceObj : null)
     ).then(function (res) {
-      if (reqId !== flow.request || !flow.open) return;
-      flow.loading = false;
-      flow.updatingChoice = false;
+      if (sessionId !== flow.session || reqId !== entry.request || !flow.open) return null;
+      entry.loading = false;
+      entry.updatingChoice = false;
+      entry.previewLoaded = true;
       if (!res || res.ok === false) {
-        flow.previewError = (res && typeof res.error === "string" && res.error.trim())
+        entry.previewError = (res && typeof res.error === "string" && res.error.trim())
           ? res.error.trim()
           : U("error_preview_fallback");
         if (!isChoiceUpdate) {
-          flow.preview = null;
+          entry.preview = null;
         }
         renderUpgradeModal();
-        return;
+        return null;
       }
-      flow.preview = res;
-      flow.previewError = "";
-      flow.confirmError = "";
+      entry.preview = res;
+      entry.previewError = "";
+      entry.confirmError = "";
+      if (entry.confirmState === "failed") {
+        entry.confirmState = "idle";
+      }
+      entry.choiceDirty = false;
+      if (typeof res.version === "string" && res.version.trim()) {
+        entry.targetVersion = res.version.trim();
+      }
 
       var syncedChoices = {};
       if (res.choices && typeof res.choices === "object") {
@@ -5677,13 +6291,14 @@
           syncedChoices[c.id] = c.choice;
         }
       });
-      flow.choices = syncedChoices;
+      entry.choices = syncedChoices;
 
+      var preservedScroll = restoreScrollTop !== null
+        ? restoreScrollTop
+        : (upgradeModalBodyEl ? upgradeModalBodyEl.scrollTop : 0);
       renderUpgradeModal();
-      if (restoreScrollTop !== null && upgradeModalBodyEl) {
-        upgradeModalBodyEl.scrollTop = restoreScrollTop;
-      } else if (!isChoiceUpdate && upgradeModalBodyEl) {
-        upgradeModalBodyEl.scrollTop = 0;
+      if (upgradeModalBodyEl) {
+        upgradeModalBodyEl.scrollTop = preservedScroll;
       }
       if (focusChoiceKey && upgradeModalBodyEl) {
         var choiceBtns = upgradeModalBodyEl.querySelectorAll("[data-upgrade-choice]");
@@ -5694,38 +6309,221 @@
           }
         }
       }
+      return res;
     }, function (err) {
-      if (reqId !== flow.request || !flow.open) return;
-      flow.loading = false;
-      flow.updatingChoice = false;
-      flow.previewError = (err && err.message) ? String(err.message) : U("error_preview_fallback");
+      if (sessionId !== flow.session || reqId !== entry.request || !flow.open) return null;
+      entry.loading = false;
+      entry.updatingChoice = false;
+      entry.previewLoaded = true;
+      entry.previewError = (err && err.message) ? String(err.message) : U("error_preview_fallback");
       if (!isChoiceUpdate) {
-        flow.preview = null;
+        entry.preview = null;
       }
       renderUpgradeModal();
+      return null;
     });
   }
 
-  function openUpgradeModal(groupKey, instant) {
-    if (!groupKey || !upgradeModalBackdropEl || !upgradeModalEl) return;
+  function startBackgroundUpgradePreviews(sessionId, priorityKey) {
+    var flow = state.upgradeFlow;
+    if (!flow.open || sessionId !== flow.session) return;
+    var queue = flow.order.filter(function (key) {
+      var e = flow.entries[key];
+      return Boolean(e && e.canUpgrade && !e.previewLoaded && !e.loading);
+    });
+    if (priorityKey) {
+      var pIdx = queue.indexOf(priorityKey);
+      if (pIdx > 0) {
+        queue.splice(pIdx, 1);
+        queue.unshift(priorityKey);
+      }
+    }
+    var concurrency = 2;
+    function pump() {
+      if (!flow.open || sessionId !== flow.session) return;
+      while (queue.length) {
+        var nextKey = queue.shift();
+        var nextEntry = flow.entries[nextKey];
+        if (!nextEntry || !nextEntry.canUpgrade || nextEntry.previewLoaded || nextEntry.loading) {
+          continue;
+        }
+        requestUpgradePreview(nextKey, nextEntry.choices, { isChoiceUpdate: false }).then(pump);
+        return;
+      }
+    }
+    for (var w = 0; w < concurrency; w += 1) {
+      pump();
+    }
+  }
+
+  function scrollUpgradeGroupIntoView(groupKey) {
+    if (!groupKey || !upgradeModalBodyEl) return;
+    var cards = upgradeModalBodyEl.querySelectorAll("[data-upgrade-group]");
+    for (var i = 0; i < cards.length; i += 1) {
+      if (cards[i].getAttribute("data-upgrade-group") === groupKey) {
+        if (typeof cards[i].scrollIntoView === "function") {
+          cards[i].scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+        break;
+      }
+    }
+  }
+
+  function toggleUpgradeGroup(groupKey) {
+    var flow = state.upgradeFlow;
+    var entry = groupKey && flow.entries[groupKey];
+    if (!flow.open || !entry) return;
+    var savedScroll = upgradeModalBodyEl ? upgradeModalBodyEl.scrollTop : 0;
+    entry.expanded = !entry.expanded;
+    renderUpgradeModal();
+    if (upgradeModalBodyEl) {
+      upgradeModalBodyEl.scrollTop = savedScroll;
+    }
+    if (upgradeModalBodyEl) {
+      var toggles = upgradeModalBodyEl.querySelectorAll("[data-upgrade-toggle]");
+      for (var i = 0; i < toggles.length; i += 1) {
+        if (toggles[i].getAttribute("data-upgrade-toggle") === groupKey) {
+          focusWithoutScroll(toggles[i]);
+          break;
+        }
+      }
+    }
+    if (entry.expanded && entry.canUpgrade && !entry.previewLoaded && !entry.loading) {
+      requestUpgradePreview(groupKey, entry.choices, { isChoiceUpdate: false });
+    }
+  }
+
+  function jumpToFirstConflictGroup() {
+    var flow = state.upgradeFlow;
+    if (!flow.open || flow.confirming) return;
+    var conflictKeys = getConflictUpgradeKeys();
+    if (!conflictKeys.length) return;
+    var targetKey = conflictKeys[0];
+    var entry = flow.entries[targetKey];
+    if (!entry) return;
+    entry.expanded = true;
+    renderUpgradeModal();
+    requestAnimationFrame(function () {
+      if (!upgradeModalBodyEl) return;
+      var groupCard = null;
+      var cards = upgradeModalBodyEl.querySelectorAll("[data-upgrade-group]");
+      for (var i = 0; i < cards.length; i += 1) {
+        if (cards[i].getAttribute("data-upgrade-group") === targetKey) {
+          groupCard = cards[i];
+          break;
+        }
+      }
+      if (!groupCard) return;
+      var pendingCard = groupCard.querySelector(".upgrade-item-card--conflict:not(.is-resolved)");
+      var scrollTarget = pendingCard || groupCard;
+      if (typeof scrollTarget.scrollIntoView === "function") {
+        scrollTarget.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+      var firstBtn = scrollTarget.querySelector(".upgrade-choice-btn:not(:disabled)");
+      if (firstBtn) {
+        focusWithoutScroll(firstBtn);
+      }
+    });
+  }
+
+  function retrySingleGroupUpgrade(groupKey) {
+    var flow = state.upgradeFlow;
+    var entry = groupKey && flow.entries[groupKey];
+    if (!flow.open || flow.confirming || !entry || !entry.canUpgrade) return;
+    if (entry.loading || entry.updatingChoice) return;
+    var sessionId = flow.session;
+    var wasConfirmFailed = entry.confirmState === "failed";
+    if (!wasConfirmFailed) {
+      requestUpgradePreview(groupKey, entry.choices, { isChoiceUpdate: false });
+      return;
+    }
+    entry.confirmState = "idle";
+    entry.confirmError = "";
+    requestUpgradePreview(groupKey, entry.choices, { isChoiceUpdate: false }).then(function (res) {
+      if (sessionId !== flow.session || !flow.open) return;
+      if (res && res.ok !== false && isEntryEligibleForConfirm(entry)) {
+        openUpgradeConfirmDialog([groupKey]);
+      } else {
+        entry.expanded = true;
+        renderUpgradeModal();
+        requestAnimationFrame(function () {
+          scrollUpgradeGroupIntoView(groupKey);
+        });
+      }
+    });
+  }
+
+  function populateUpgradeModalEntries(sessionId, expandGroupKey) {
+    var flow = state.upgradeFlow;
+    if (!flow.open || sessionId !== flow.session) return;
+    var available = getAvailableUpgradeGroups();
+    flow.order = [];
+    flow.entries = {};
+
+    available.forEach(function (item) {
+      var st = item.status || {};
+      var canAct = Boolean(st.can_upgrade && st.has_push !== false && !st.readonly);
+      var targetVer = typeof st.target_version === "string" ? st.target_version.trim() : "";
+      var reason = (typeof st.reason === "string" && st.reason.trim())
+        ? st.reason.trim()
+        : (st.supported === false ? U("reason_unsupported_fallback") : U("chip_no_push"));
+      flow.order.push(item.group);
+      flow.entries[item.group] = {
+        key: item.group,
+        label: item.label,
+        status: st,
+        canUpgrade: canAct,
+        targetVersion: targetVer,
+        reason: reason,
+        supported: st.supported !== false,
+        expanded: Boolean(expandGroupKey && item.group === expandGroupKey),
+        previewLoaded: !canAct,
+        loading: false,
+        updatingChoice: false,
+        request: 0,
+        preview: null,
+        previewError: "",
+        choices: {},
+        choiceDirty: false,
+        fullDiffExpanded: false,
+        confirmState: "idle",
+        confirmError: "",
+        confirmSuccess: null
+      };
+    });
+
+    flow.statusLoading = false;
+    renderUpgradeModal();
+
+    if (expandGroupKey && flow.entries[expandGroupKey]) {
+      requestAnimationFrame(function () {
+        scrollUpgradeGroupIntoView(expandGroupKey);
+      });
+    }
+
+    startBackgroundUpgradePreviews(sessionId, expandGroupKey || null);
+  }
+
+  function openUpgradeModal(expandGroupKey, instant) {
+    if (!upgradeModalBackdropEl || !upgradeModalEl) return;
     closeGroupMenu();
     closeContextMenu();
     closeAllCards();
+    if (isAppUpdateModalOpen()) {
+      closeAppUpdateModal(false);
+    }
 
     var flow = state.upgradeFlow;
+    var sessionId = ++flow.session;
     flow.open = true;
     flow.confirmOpen = false;
-    flow.group = groupKey;
-    flow.label = getGroupLabel(groupKey) || groupKey;
-    flow.loading = true;
-    flow.updatingChoice = false;
+    flow.statusLoading = false;
+    flow.order = [];
+    flow.entries = {};
     flow.confirming = false;
-    flow.preview = null;
-    flow.previewError = "";
-    flow.confirmError = "";
-    flow.confirmSuccess = null;
-    flow.choices = {};
-    flow.fullDiffExpanded = false;
+    flow.confirmProgress = null;
+    flow.confirmTargets = [];
+    flow.batchSummary = null;
     flow.opener = document.activeElement;
     flow.confirmOpener = null;
 
@@ -5734,7 +6532,6 @@
     }
     upgradeModalBackdropEl.classList.add("is-open");
     upgradeModalBackdropEl.setAttribute("aria-hidden", "false");
-    renderUpgradeModal();
 
     if (instant) {
       requestAnimationFrame(function () {
@@ -5747,7 +6544,21 @@
       focusWithoutScroll(upgradeModalCloseBtnEl || upgradeModalEl);
     });
 
-    requestUpgradePreview(groupKey, {}, { isChoiceUpdate: false });
+    var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
+    var missingStatus = groups.filter(function (g) {
+      return g && g.group && !state.upgradeStatusByGroup[g.group];
+    });
+    if (missingStatus.length) {
+      flow.statusLoading = true;
+      renderUpgradeModal();
+      Promise.all(missingStatus.map(function (g) {
+        return fetchUpgradeStatusForGroup(g.group, false);
+      })).then(function () {
+        populateUpgradeModalEntries(sessionId, expandGroupKey || null);
+      });
+    } else {
+      populateUpgradeModalEntries(sessionId, expandGroupKey || null);
+    }
   }
 
   function closeUpgradeModal(force) {
@@ -5758,10 +6569,10 @@
       closeUpgradeConfirmDialog(true);
     }
     flow.open = false;
-    flow.request += 1;
-    flow.loading = false;
-    flow.updatingChoice = false;
+    flow.session += 1;
+    flow.statusLoading = false;
     flow.confirming = false;
+    flow.confirmProgress = null;
 
     if (upgradeModalBackdropEl) {
       upgradeModalBackdropEl.classList.remove("is-open");
@@ -5782,39 +6593,91 @@
 
   function renderUpgradeConfirmDialog() {
     var flow = state.upgradeFlow;
-    var prev = flow.preview;
-    if (!upgradeConfirmDialogEl || !prev) return;
-    var groupLabel = flow.label || getGroupLabel(flow.group) || flow.group || "";
+    var targets = Array.isArray(flow.confirmTargets) ? flow.confirmTargets : [];
+    if (!upgradeConfirmDialogEl || !targets.length) return;
 
-    upgradeConfirmTitleEl.textContent = U("confirm_title");
+    upgradeConfirmTitleEl.textContent = targets.length === 1
+      ? U("confirm_single_title")
+      : U("confirm_batch_title", { n: targets.length });
     upgradeConfirmCloseBtnEl.setAttribute("aria-label", U("modal_close"));
     upgradeConfirmNoBtnEl.textContent = U("confirm_cancel");
     upgradeConfirmYesBtnEl.textContent = U("confirm_yes");
 
     clearChildren(upgradeConfirmTargetEl);
-    var lblEl = document.createElement("div");
-    lblEl.className = "leave-group-label";
-    lblEl.textContent = groupLabel;
-    upgradeConfirmTargetEl.appendChild(lblEl);
+    var listEl = document.createElement("div");
+    listEl.className = "upgrade-confirm-list";
 
-    if (flow.group && flow.group !== groupLabel) {
-      var keyEl = document.createElement("div");
-      keyEl.className = "leave-group-key";
-      keyEl.textContent = flow.group;
-      upgradeConfirmTargetEl.appendChild(keyEl);
-    }
+    var overwriteNames = [];
+    targets.forEach(function (key) {
+      var entry = flow.entries[key];
+      if (!entry) return;
+      var prev = entry.preview;
+      var groupLabel = entry.label || getGroupLabel(key) || key;
+      var isOverwrite = Boolean(
+        prev &&
+        ((prev.merge && prev.merge.mode === "overwrite") ||
+          (typeof prev.overwrite_warning === "string" && prev.overwrite_warning.trim()))
+      );
+      if (isOverwrite) {
+        overwriteNames.push(groupLabel);
+      }
 
-    upgradeConfirmDescEl.textContent = U("confirm_desc", {
-      group: groupLabel,
-      branch: prev.branch || "main",
-      version: prev.version || ""
+      var row = document.createElement("div");
+      row.className = "upgrade-confirm-row";
+
+      var nameCol = document.createElement("div");
+      nameCol.className = "upgrade-confirm-row-copy";
+
+      var lblEl = document.createElement("div");
+      lblEl.className = "leave-group-label";
+      lblEl.textContent = groupLabel;
+      nameCol.appendChild(lblEl);
+
+      if (key !== groupLabel) {
+        var keyEl = document.createElement("div");
+        keyEl.className = "leave-group-key";
+        keyEl.textContent = key;
+        nameCol.appendChild(keyEl);
+      }
+      row.appendChild(nameCol);
+
+      var tags = document.createElement("div");
+      tags.className = "upgrade-confirm-row-tags";
+      var ver = (prev && prev.version) || entry.targetVersion || "";
+      if (ver) {
+        var verTag = document.createElement("span");
+        verTag.className = "upgrade-group-ver";
+        verTag.textContent = "v" + ver;
+        tags.appendChild(verTag);
+      }
+      if (isOverwrite) {
+        var owTag = document.createElement("span");
+        owTag.className = "upgrade-confirm-ow-tag";
+        owTag.textContent = U("confirm_tag_overwrite");
+        tags.appendChild(owTag);
+      }
+      if (tags.childNodes.length) {
+        row.appendChild(tags);
+      }
+
+      listEl.appendChild(row);
     });
+    upgradeConfirmTargetEl.appendChild(listEl);
 
-    var isOverwrite = Boolean((prev.merge && prev.merge.mode === "overwrite") || prev.overwrite_warning);
-    if (isOverwrite) {
-      upgradeConfirmWarnEl.textContent = (typeof prev.overwrite_warning === "string" && prev.overwrite_warning.trim())
-        ? prev.overwrite_warning.trim()
-        : U("confirm_overwrite_note");
+    var skippedCount = flow.order.filter(function (k) {
+      var e = flow.entries[k];
+      return e && e.confirmState !== "done" && targets.indexOf(k) === -1;
+    }).length;
+    var descText = U("confirm_batch_desc", { n: targets.length });
+    if (skippedCount > 0) {
+      descText += " " + U("confirm_batch_skip_note", { skip: skippedCount });
+    }
+    upgradeConfirmDescEl.textContent = descText;
+
+    if (overwriteNames.length) {
+      upgradeConfirmWarnEl.textContent = U("confirm_overwrite_groups", {
+        groups: overwriteNames.join(getUiLang() === "en" ? ", " : "、")
+      });
       upgradeConfirmWarnEl.classList.remove("is-hidden-el");
     } else {
       upgradeConfirmWarnEl.textContent = "";
@@ -5822,9 +6685,15 @@
     }
   }
 
-  function openUpgradeConfirmDialog() {
-    if (!canOpenUpgradeConfirm() || !upgradeConfirmBackdropEl || !upgradeConfirmDialogEl) return;
+  function openUpgradeConfirmDialog(targetKeys) {
     var flow = state.upgradeFlow;
+    if (!flow.open || flow.confirming || !upgradeConfirmBackdropEl || !upgradeConfirmDialogEl) return;
+    var keys = Array.isArray(targetKeys) ? targetKeys.filter(function (k) {
+      return isEntryEligibleForConfirm(flow.entries[k]);
+    }) : getEligibleUpgradeKeys();
+    if (!keys.length) return;
+
+    flow.confirmTargets = keys;
     flow.confirmOpen = true;
     flow.confirmOpener = document.activeElement;
     renderUpgradeConfirmDialog();
@@ -5839,6 +6708,7 @@
     var flow = state.upgradeFlow;
     if (!flow.confirmOpen) return;
     flow.confirmOpen = false;
+    flow.confirmTargets = [];
     if (upgradeConfirmBackdropEl) {
       upgradeConfirmBackdropEl.classList.remove("is-open");
       upgradeConfirmBackdropEl.setAttribute("aria-hidden", "true");
@@ -5856,67 +6726,148 @@
 
   function executeUpgradeConfirm() {
     var flow = state.upgradeFlow;
-    if (!canOpenUpgradeConfirm()) return;
-    var groupKey = flow.group;
-    var groupLabel = flow.label || getGroupLabel(groupKey) || groupKey;
-    var previewHash = flow.preview.preview_hash;
-    var targetVersion = flow.preview.version || "";
-    var choicesArg = Object.keys(flow.choices).length ? Object.assign({}, flow.choices) : null;
-
-    closeUpgradeConfirmDialog(true);
-    flow.confirming = true;
-    flow.confirmError = "";
-    flow.confirmSuccess = null;
-    renderUpgradeModal();
-    if (upgradeModalBodyEl) {
-      upgradeModalBodyEl.scrollTop = 0;
+    if (!flow.open || flow.confirming) return;
+    var targets = (Array.isArray(flow.confirmTargets) ? flow.confirmTargets : []).filter(function (k) {
+      return isEntryEligibleForConfirm(flow.entries[k]);
+    });
+    if (!targets.length) {
+      closeUpgradeConfirmDialog(false);
+      return;
     }
 
-    Promise.resolve(
-      window.DotBridgeData.upgradeBridgeConfirm(groupKey, previewHash, true, choicesArg)
-    ).then(function (res) {
-      flow.confirming = false;
-      if (!res || res.ok === false) {
-        flow.confirmError = (res && typeof res.error === "string" && res.error.trim())
-          ? res.error.trim()
-          : U("error_confirm_fallback");
-        if (flow.open) {
-          renderUpgradeModal();
-          if (upgradeModalBodyEl) upgradeModalBodyEl.scrollTop = 0;
-          focusWithoutScroll(upgradeRetryBtnEl || upgradeModalCloseBtnEl);
-        } else {
-          showToast(flow.confirmError, 3600);
-        }
-        return;
-      }
+    var sessionId = flow.session;
+    closeUpgradeConfirmDialog(true);
+    flow.confirming = true;
+    flow.batchSummary = null;
+    renderUpgradeModal();
 
-      var finalVer = (res && res.version) || targetVersion;
-      var finalSha = (res && typeof res.sha === "string") ? res.sha : "";
-      flow.confirmSuccess = { version: finalVer, sha: finalSha };
+    var anySucceeded = false;
+    var chain = Promise.resolve();
+
+    targets.forEach(function (groupKey, idx) {
+      chain = chain.then(function () {
+        if (sessionId !== flow.session || !flow.open) return;
+        var entry = flow.entries[groupKey];
+        if (!entry || !entry.canUpgrade) return;
+        if (entry.status && (entry.status.readonly || entry.status.has_push === false || entry.status.can_upgrade === false)) {
+          return;
+        }
+
+        entry.confirmState = "upgrading";
+        entry.confirmError = "";
+        entry.confirmSuccess = null;
+        flow.confirmProgress = {
+          currentKey: groupKey,
+          index: idx + 1,
+          total: targets.length
+        };
+        renderUpgradeModal();
+
+        var choiceObj = (entry.choices && typeof entry.choices === "object") ? Object.assign({}, entry.choices) : {};
+        var hasChoices = Object.keys(choiceObj).length > 0;
+        var needRepreview = Boolean(
+          entry.choiceDirty ||
+          choicesDifferFromPreview(entry) ||
+          !entry.preview ||
+          typeof entry.preview.preview_hash !== "string" ||
+          !entry.preview.preview_hash.length
+        );
+
+        var readyStep = needRepreview
+          ? Promise.resolve(
+              window.DotBridgeData.upgradeBridgePreview(groupKey, hasChoices ? choiceObj : null)
+            ).then(function (preRes) {
+              if (sessionId !== flow.session) return null;
+              if (!preRes || preRes.ok === false || preRes.can_confirm !== true || !preRes.preview_hash) {
+                var preErr = (preRes && typeof preRes.error === "string" && preRes.error.trim())
+                  ? preRes.error.trim()
+                  : U("error_preview_fallback");
+                entry.confirmState = "failed";
+                entry.confirmError = preErr;
+                renderUpgradeModal();
+                return null;
+              }
+              entry.preview = preRes;
+              entry.choiceDirty = false;
+              return preRes;
+            }, function (err) {
+              if (sessionId !== flow.session) return null;
+              entry.confirmState = "failed";
+              entry.confirmError = (err && err.message) ? String(err.message) : U("error_preview_fallback");
+              renderUpgradeModal();
+              return null;
+            })
+          : Promise.resolve(entry.preview);
+
+        return readyStep.then(function (activePreview) {
+          if (!activePreview || sessionId !== flow.session) return;
+          var previewHash = activePreview.preview_hash;
+          var targetVersion = activePreview.version || entry.targetVersion || "";
+          var choicesArg = Object.keys(choiceObj).length ? choiceObj : null;
+
+          return Promise.resolve(
+            window.DotBridgeData.upgradeBridgeConfirm(groupKey, previewHash, true, choicesArg)
+          ).then(function (res) {
+            if (sessionId !== flow.session) return;
+            if (!res || res.ok === false) {
+              entry.confirmState = "failed";
+              entry.confirmError = (res && typeof res.error === "string" && res.error.trim())
+                ? res.error.trim()
+                : U("error_confirm_fallback");
+              renderUpgradeModal();
+              return;
+            }
+            var finalVer = (res && res.version) || targetVersion;
+            var finalSha = (res && typeof res.sha === "string") ? res.sha : "";
+            entry.confirmState = "done";
+            entry.confirmError = "";
+            entry.confirmSuccess = { version: finalVer, sha: finalSha };
+            anySucceeded = true;
+            fetchUpgradeStatusForGroup(groupKey, true);
+            renderUpgradeModal();
+          }, function (err) {
+            if (sessionId !== flow.session) return;
+            entry.confirmState = "failed";
+            entry.confirmError = (err && err.message) ? String(err.message) : U("error_confirm_fallback");
+            renderUpgradeModal();
+          });
+        });
+      });
+    });
+
+    chain.then(function () {
+      if (sessionId !== flow.session) return;
+      flow.confirming = false;
+      flow.confirmProgress = null;
+
+      var succeeded = 0;
+      var failed = 0;
+      var skipped = 0;
+      flow.order.forEach(function (key) {
+        var entry = flow.entries[key];
+        if (!entry) return;
+        if (entry.confirmState === "done") {
+          succeeded += 1;
+        } else if (entry.confirmState === "failed") {
+          failed += 1;
+        } else {
+          skipped += 1;
+        }
+      });
+      flow.batchSummary = { succeeded: succeeded, failed: failed, skipped: skipped };
+
       if (flow.open) {
         renderUpgradeModal();
-        if (upgradeModalBodyEl) upgradeModalBodyEl.scrollTop = 0;
+        if (upgradeModalBodyEl) {
+          upgradeModalBodyEl.scrollTop = 0;
+        }
         focusWithoutScroll(upgradeCancelBtnEl || upgradeModalCloseBtnEl);
       }
 
-      var toastText = U("success_detail", { group: groupLabel, version: finalVer });
-      if (finalSha) {
-        toastText += " (" + finalSha.slice(0, 7) + ")";
-      }
-      showToast(toastText, 3200);
-      state.collapsedUpgradeBanners.delete(groupKey);
-      fetchUpgradeStatusForGroup(groupKey, true);
-      state.lastRenderSig = "";
-      refresh();
-    }, function (err) {
-      flow.confirming = false;
-      flow.confirmError = (err && err.message) ? String(err.message) : U("error_confirm_fallback");
-      if (flow.open) {
-        renderUpgradeModal();
-        if (upgradeModalBodyEl) upgradeModalBodyEl.scrollTop = 0;
-        focusWithoutScroll(upgradeRetryBtnEl || upgradeModalCloseBtnEl);
-      } else {
-        showToast(flow.confirmError, 3600);
+      showToast(U("batch_result_summary", { ok: succeeded, fail: failed, skip: skipped }), 3600);
+      if (anySucceeded) {
+        state.lastRenderSig = "";
+        refresh();
       }
     });
   }
@@ -6946,10 +7897,8 @@
     } else if (openParam === "update" || openParam === "app-update") {
       openAppUpdateModal(true);
     } else if (openParam === "upgrade") {
-      var upgKey = (state.chatTarget && state.chatTarget.group) || (firstWritable && firstWritable.group) || (groups[0] && groups[0].group);
-      if (upgKey) {
-        openUpgradeModal(upgKey, true);
-      }
+      var qExpandGroup = window.DotBridgeData.getQueryParam("group");
+      openUpgradeModal(qExpandGroup || null, true);
     } else if (openParam === "warning") {
       var pending = (state.data && Array.isArray(state.data.pending)) ? state.data.pending : [];
       var firstWarn = pending.find(function (p) { return p && p.kind === "warning"; });
@@ -7761,16 +8710,27 @@
       closeUpgradeModal(false);
     });
   }
+  if (upgradeChooseBtnEl) {
+    upgradeChooseBtnEl.addEventListener("click", function () {
+      jumpToFirstConflictGroup();
+    });
+  }
   if (upgradeRetryBtnEl) {
     upgradeRetryBtnEl.addEventListener("click", function () {
       var flow = state.upgradeFlow;
-      if (flow.loading || flow.updatingChoice || flow.confirming) return;
-      requestUpgradePreview(flow.group, flow.choices, { isChoiceUpdate: false });
+      if (flow.confirming || flow.statusLoading) return;
+      var failedPreviewKeys = getPreviewErrorUpgradeKeys();
+      failedPreviewKeys.forEach(function (k) {
+        var entry = flow.entries[k];
+        if (entry && !entry.loading && !entry.updatingChoice) {
+          requestUpgradePreview(k, entry.choices, { isChoiceUpdate: false });
+        }
+      });
     });
   }
   if (upgradeConfirmOpenBtnEl) {
     upgradeConfirmOpenBtnEl.addEventListener("click", function () {
-      openUpgradeConfirmDialog();
+      openUpgradeConfirmDialog(getEligibleUpgradeKeys());
     });
   }
   if (upgradeModalBackdropEl) {

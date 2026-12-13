@@ -414,8 +414,140 @@
     return list;
   }
 
+  function isMixedUpgradePreview() {
+    return getQueryParam("upgrade_merge") === "mixed" || getQueryParam("upgrade_mix") === "1";
+  }
+
   function createMockState() {
     var globalReminder = initialReminderMode();
+    var mixedUpgrade = isMixedUpgradePreview();
+    var baseGroups = [
+      {
+        group: "moonfen/field-notes",
+        label: "月沼观测站",
+        me: "mistfin",
+        unread: 2,
+        new: 1,
+        pending: 2,
+        scanned_at: 1965147200,
+        not_scanned: false,
+        last_activity: "2032-04-11T14:20:00Z",
+        scope: "repo",
+        reminder_mode: globalReminder,
+        reminder_follow: true,
+        readonly: false,
+        readonly_reason: null,
+        error: null,
+        awaiting_write: false,
+        members: ["mistfin", "reedfox", "pinesail"],
+        departed_members: ["glowfern"],
+        platforms: { mistfin: "Windows", reedfox: "Mac", pinesail: "Linux", glowfern: "已退出（2032-04-08）" }
+      },
+      {
+        group: "moonfen/trail-map",
+        label: "栈道地图组",
+        me: "mistfin",
+        unread: 2,
+        new: 1,
+        pending: 2,
+        scanned_at: 1965146400,
+        not_scanned: false,
+        last_activity: "2032-04-11T11:05:00Z",
+        scope: "bridge",
+        reminder_mode: "focus",
+        reminder_follow: false,
+        readonly: false,
+        readonly_reason: null,
+        awaiting_write: false,
+        error: null,
+        members: ["mistfin", "reedfox", "snowlark"],
+        platforms: { mistfin: "Windows", reedfox: "Mac", snowlark: "Linux" }
+      },
+      {
+        group: "moonfen/sketchbook",
+        label: "水鸟绘本组",
+        me: "mistfin",
+        unread: 0,
+        new: 0,
+        pending: 0,
+        scanned_at: 1965139200,
+        not_scanned: false,
+        last_activity: "2032-04-11T08:15:00Z",
+        scope: "bridge",
+        reminder_mode: globalReminder,
+        reminder_follow: true,
+        readonly: true,
+        readonly_reason: "已发送加入请求，等待管理员授予写权限",
+        awaiting_write: true,
+        error: null,
+        members: ["mistfin", "amberfig"],
+        platforms: { mistfin: "Windows", amberfig: "Mac" }
+      },
+      {
+        group: "demo/reed-songs",
+        label: "芦苇声库",
+        me: "mistfin",
+        unread: 0,
+        new: 0,
+        pending: 0,
+        scanned_at: 1965117200,
+        not_scanned: false,
+        last_activity: "2032-04-10T18:30:00Z",
+        scope: "bridge",
+        reminder_mode: "dnd",
+        reminder_follow: false,
+        readonly: true,
+        readonly_reason: "没有推送权限",
+        awaiting_write: false,
+        error: "最近一次拉取超时（GitHub 连接中断），其他群组不受影响",
+        members: ["mistfin", "dunewisp"],
+        platforms: { mistfin: "Windows", dunewisp: "Mac" }
+      }
+    ];
+    if (mixedUpgrade) {
+      baseGroups.splice(1, 0,
+        {
+          group: "moonfen/tide-log",
+          label: "潮汐记录组",
+          me: "mistfin",
+          unread: 0,
+          new: 0,
+          pending: 0,
+          scanned_at: 1965146800,
+          not_scanned: false,
+          last_activity: "2032-04-11T12:40:00Z",
+          scope: "bridge",
+          reminder_mode: globalReminder,
+          reminder_follow: true,
+          readonly: false,
+          readonly_reason: null,
+          awaiting_write: false,
+          error: null,
+          members: ["mistfin", "pinesail"],
+          platforms: { mistfin: "Windows", pinesail: "Linux" }
+        },
+        {
+          group: "moonfen/reed-survey",
+          label: "芦苇踏勘组",
+          me: "mistfin",
+          unread: 0,
+          new: 0,
+          pending: 0,
+          scanned_at: 1965146600,
+          not_scanned: false,
+          last_activity: "2032-04-11T12:10:00Z",
+          scope: "bridge",
+          reminder_mode: globalReminder,
+          reminder_follow: true,
+          readonly: false,
+          readonly_reason: null,
+          awaiting_write: false,
+          error: null,
+          members: ["mistfin", "reedfox"],
+          platforms: { mistfin: "Windows", reedfox: "Mac" }
+        }
+      );
+    }
     return {
       theme: initialTheme(),
       reminder_mode: globalReminder,
@@ -460,89 +592,7 @@
         { id: "claude-cli", label: "Claude Code CLI" },
         { id: "codex-cli", label: "Codex CLI" }
       ],
-      groups: [
-        {
-          group: "moonfen/field-notes",
-          label: "月沼观测站",
-          me: "mistfin",
-          unread: 2,
-          new: 1,
-          pending: 2,
-          scanned_at: 1965147200,
-          not_scanned: false,
-          last_activity: "2032-04-11T14:20:00Z",
-          scope: "repo",
-          reminder_mode: globalReminder,
-          reminder_follow: true,
-          readonly: false,
-          readonly_reason: null,
-          error: null,
-          awaiting_write: false,
-          members: ["mistfin", "reedfox", "pinesail"],
-          departed_members: ["glowfern"],
-          platforms: { mistfin: "Windows", reedfox: "Mac", pinesail: "Linux", glowfern: "已退出（2032-04-08）" }
-        },
-        {
-          group: "moonfen/trail-map",
-          label: "栈道地图组",
-          me: "mistfin",
-          unread: 2,
-          new: 1,
-          pending: 2,
-          scanned_at: 1965146400,
-          not_scanned: false,
-          last_activity: "2032-04-11T11:05:00Z",
-          scope: "bridge",
-          reminder_mode: "focus",
-          reminder_follow: false,
-          readonly: false,
-          readonly_reason: null,
-          awaiting_write: false,
-          error: null,
-          members: ["mistfin", "reedfox", "snowlark"],
-          platforms: { mistfin: "Windows", reedfox: "Mac", snowlark: "Linux" }
-        },
-        {
-          group: "moonfen/sketchbook",
-          label: "水鸟绘本组",
-          me: "mistfin",
-          unread: 0,
-          new: 0,
-          pending: 0,
-          scanned_at: 1965139200,
-          not_scanned: false,
-          last_activity: "2032-04-11T08:15:00Z",
-          scope: "bridge",
-          reminder_mode: globalReminder,
-          reminder_follow: true,
-          readonly: true,
-          readonly_reason: "已发送加入请求，等待管理员授予写权限",
-          awaiting_write: true,
-          error: null,
-          members: ["mistfin", "amberfig"],
-          platforms: { mistfin: "Windows", amberfig: "Mac" }
-        },
-        {
-          group: "demo/reed-songs",
-          label: "芦苇声库",
-          me: "mistfin",
-          unread: 0,
-          new: 0,
-          pending: 0,
-          scanned_at: 1965117200,
-          not_scanned: false,
-          last_activity: "2032-04-10T18:30:00Z",
-          scope: "bridge",
-          reminder_mode: "dnd",
-          reminder_follow: false,
-          readonly: true,
-          readonly_reason: "没有推送权限",
-          awaiting_write: false,
-          error: "最近一次拉取超时（GitHub 连接中断），其他群组不受影响",
-          members: ["mistfin", "dunewisp"],
-          platforms: { mistfin: "Windows", dunewisp: "Mac" }
-        }
-      ],
+      groups: baseGroups,
       starred: [
         { group: "moonfen/field-notes", label: "月沼观测站", filename: "m1", title: "北岸水位与观测记录" },
         { group: "moonfen/trail-map", label: "栈道地图组", filename: "b1", title: "栈道分段里程核对" }
@@ -2715,9 +2765,21 @@
       if (isPywebviewPresent()) return callApi("client_upgrade_bridge_status", [key]);
       var group = findMockGroup(key);
       if (!group) return Promise.resolve({ ok: false, error: "群组未添加" });
-      var current = Boolean(group.upgraded);
-      var customized = (!current || group.keptCustom) && key === "moonfen/trail-map";
-      var older = !current && (!customized || ["clean", "conflict"].includes(getQueryParam("upgrade_merge")));
+      var mixed = isMixedUpgradePreview();
+      var singleOnly = getQueryParam("upgrade_single") === "1";
+      var current = Boolean(group.upgraded) ||
+        (singleOnly && key !== "moonfen/field-notes") ||
+        (mixed && key === "demo/reed-songs");
+      var customizedKey = key === "moonfen/trail-map" || key === "moonfen/tide-log" || key === "moonfen/reed-survey";
+      var customized = (!current || group.keptCustom) && customizedKey;
+      var groupPreset = key === "moonfen/tide-log"
+        ? "clean"
+        : (key === "moonfen/reed-survey"
+          ? "conflict"
+          : (mixed && key === "moonfen/trail-map"
+            ? "missing"
+            : (getQueryParam("upgrade_merge") || "missing")));
+      var older = !current && (!customized || ["clean", "conflict"].includes(groupPreset));
       return Promise.resolve({
         ok: true, key: key, target_version: "2.0", major: older ? 1 : 2,
         minor: customized ? null : (current ? 0 : 1), supported: true,
@@ -2732,7 +2794,14 @@
       if (isPywebviewPresent()) return callApi("client_upgrade_bridge_preview", [key, choices || null]);
       var status = await DotBridgeData.upgradeBridgeStatus(key);
       if (!status.can_upgrade) return { ok: false, error: status.error || status.reason || "没有可用的协议升级" };
-      var preset = getQueryParam("upgrade_merge") || "missing";
+      var mixed = isMixedUpgradePreview();
+      var preset = key === "moonfen/tide-log"
+        ? "clean"
+        : (key === "moonfen/reed-survey"
+          ? "conflict"
+          : (mixed && key === "moonfen/trail-map"
+            ? "missing"
+            : (getQueryParam("upgrade_merge") || "missing")));
       var merging = status.customized && (preset === "clean" || preset === "conflict");
       var overwrite = status.customized && !merging;
       var groups = { keep: [], add: [], conflict: [] };
@@ -2753,11 +2822,19 @@
         diffs[path] = compare(ours, files[path]);
       }
       if (merging) {
-        item("keep", "PROTOCOL.md", "交接时记录日期\n", "交接时记录日期和时区\n", "交接时记录日期\n");
-        if (preset === "conflict") {
-          item("conflict", "TEMPLATE.md", "记录进度\n", "写明下一班负责人\n", "写明下一步任务\n");
-        } else {
+        if (key === "moonfen/tide-log") {
+          item("keep", "PROTOCOL.md", "记录涨落潮时间\n", "记录涨落潮时间与风向\n", "记录涨落潮时间\n");
           item("add", "TEMPLATE.md", "记录进度\n", "记录进度\n", "写明下一步任务\n");
+        } else if (key === "moonfen/reed-survey") {
+          item("keep", "PROTOCOL.md", "交接时记录日期\n", "交接时记录日期与样点编号\n", "交接时记录日期\n");
+          item("conflict", "TEMPLATE.md", "记录进度\n", "写明东岸复测人\n", "写明下一步任务\n");
+        } else {
+          item("keep", "PROTOCOL.md", "交接时记录日期\n", "交接时记录日期和时区\n", "交接时记录日期\n");
+          if (preset === "conflict") {
+            item("conflict", "TEMPLATE.md", "记录进度\n", "写明下一班负责人\n", "写明下一步任务\n");
+          } else {
+            item("add", "TEMPLATE.md", "记录进度\n", "记录进度\n", "写明下一步任务\n");
+          }
         }
       } else {
         var before = overwrite ? "本群约定\n" : "旧版交接规则\n";
@@ -2809,12 +2886,15 @@
         return Promise.resolve({ ok: false, error: "合并结果与本群协议相同，无需提交" });
       }
       delete mockState.upgradePreviews[key];
-      if (getQueryParam("upgrade_error") === "1") {
+      var errParam = getQueryParam("upgrade_error");
+      var shouldFail = (errParam === "1" && key === "moonfen/trail-map") || (errParam && errParam !== "1" && errParam === key);
+      if (shouldFail) {
         return Promise.resolve({ ok: false, error: "预览后远端已变化，请重新预览" });
       }
       group.upgraded = true;
       group.keptCustom = p.merge.mode === "three-way";
-      return Promise.resolve({ ok: true, key: key, version: "2.0", sha: "b".repeat(40) });
+      var sha = key === "moonfen/field-notes" ? "b".repeat(40) : mockHexHash("upgrade:" + key + ":" + previewHash).slice(0, 40);
+      return Promise.resolve({ ok: true, key: key, version: "2.0", sha: sha });
     },
 
     invitePreview: function (key, login) {
