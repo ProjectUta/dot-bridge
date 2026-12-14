@@ -194,6 +194,8 @@
       banner_can_upgrade: "{group} 可以升级协议到 {version}",
       banner_can_upgrade_nover: "{group} 可以升级协议",
       banner_unsupported: "{group} 的协议版本不受当前 Dot Bridge 支持",
+      banner_newer: "{group} 使用了较新的协议，请更新 Dot Bridge",
+      banner_multi_newer: "{n} 个群使用了较新的协议，请更新 Dot Bridge",
       banner_all_no_push: "需要有写权限的成员升级",
       banner_view_update: "查看更新",
       banner_collapse_aria: "收起提示（下次启动前不再显示）",
@@ -310,6 +312,8 @@
       banner_can_upgrade: "{group} can upgrade protocol to {version}",
       banner_can_upgrade_nover: "{group} can upgrade protocol",
       banner_unsupported: "{group} uses an unsupported protocol version",
+      banner_newer: "{group} uses a newer protocol. Please update Dot Bridge.",
+      banner_multi_newer: "{n} groups use a newer protocol. Please update Dot Bridge.",
       banner_all_no_push: "Requires a member with write permission",
       banner_view_update: "View update",
       banner_collapse_aria: "Collapse banner until next launch",
@@ -426,6 +430,8 @@
       banner_can_upgrade: "{group} のプロトコルを {version} にアップグレードできます",
       banner_can_upgrade_nover: "{group} のプロトコルを更新できます",
       banner_unsupported: "{group} のプロトコルバージョンはこの Dot Bridge で未対応です",
+      banner_newer: "{group} は新しいプロトコルを使用しています。Dot Bridge を更新してください。",
+      banner_multi_newer: "{n} 件のグループが新しいプロトコルを使用しています。Dot Bridge を更新してください。",
       banner_all_no_push: "書き込み権限のあるメンバーによる更新が必要です",
       banner_view_update: "更新内容を見る",
       banner_collapse_aria: "次回起動までバナーを折りたたむ",
@@ -5016,13 +5022,13 @@
     }
   }
 
-  function getAvailableUpgradeGroups() {
+  function getUpgradeGroups(matches) {
     var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
     var out = [];
     groups.forEach(function (g) {
       if (!g || !g.group) return;
       var st = state.upgradeStatusByGroup[g.group];
-      if (st && st.ok !== false && st.available) {
+      if (st && st.ok !== false && matches(st)) {
         out.push({
           group: g.group,
           label: g.label || g.group,
@@ -5033,13 +5039,18 @@
     return out;
   }
 
+  function getAvailableUpgradeGroups() {
+    return getUpgradeGroups(function (st) { return st.available; });
+  }
+
   function renderUpgradeBanner() {
     if (!upgradeBannerSlotEl) return;
     upgradeBannerSlotEl.setAttribute("aria-label", U("banner_region_aria"));
     clearChildren(upgradeBannerSlotEl);
 
     var available = getAvailableUpgradeGroups();
-    if (!available.length || state.upgradeBannerCollapsed) {
+    var newer = getUpgradeGroups(function (st) { return st.classification === "newer-major"; });
+    if ((!available.length && !newer.length) || state.upgradeBannerCollapsed) {
       upgradeBannerSlotEl.classList.add("is-hidden-el");
       return;
     }
@@ -5067,8 +5078,13 @@
     var titleEl = document.createElement("div");
     titleEl.className = "upgrade-banner-title";
 
+    var newerText = newer.length === 1
+      ? U("banner_newer", { group: newer[0].label })
+      : U("banner_multi_newer", { n: newer.length });
     var reasonText = "";
-    if (available.length === 1) {
+    if (!available.length) {
+      titleEl.textContent = newerText;
+    } else if (available.length === 1) {
       var single = available[0];
       var st = single.status;
       var targetVer = typeof st.target_version === "string" ? st.target_version.trim() : "";
@@ -5095,6 +5111,9 @@
     }
     copyCol.appendChild(titleEl);
 
+    if (available.length && newer.length) {
+      reasonText = (reasonText ? reasonText + " " : "") + newerText;
+    }
     if (reasonText) {
       var reasonEl = document.createElement("div");
       reasonEl.className = "upgrade-banner-reason";
@@ -5121,17 +5140,19 @@
 
     banner.appendChild(topRow);
 
-    var actionRow = document.createElement("div");
-    actionRow.className = "upgrade-banner-actions";
-    var viewBtn = document.createElement("button");
-    viewBtn.className = "upgrade-banner-btn";
-    viewBtn.type = "button";
-    viewBtn.textContent = U("banner_view_update");
-    viewBtn.addEventListener("click", function () {
-      openUpgradeModal(null, false);
-    });
-    actionRow.appendChild(viewBtn);
-    banner.appendChild(actionRow);
+    if (available.length) {
+      var actionRow = document.createElement("div");
+      actionRow.className = "upgrade-banner-actions";
+      var viewBtn = document.createElement("button");
+      viewBtn.className = "upgrade-banner-btn";
+      viewBtn.type = "button";
+      viewBtn.textContent = U("banner_view_update");
+      viewBtn.addEventListener("click", function () {
+        openUpgradeModal(null, false);
+      });
+      actionRow.appendChild(viewBtn);
+      banner.appendChild(actionRow);
+    }
 
     upgradeBannerSlotEl.appendChild(banner);
     upgradeBannerSlotEl.classList.remove("is-hidden-el");
@@ -7400,7 +7421,15 @@
         errCard.appendChild(errAct);
         appUpdateModalBodyEl.appendChild(errCard);
       }
+    }
 
+    // Status already has verified notes while the file comparison and model opinion load.
+    var rawNotes = prev && typeof prev.notes === "string" ? prev.notes : "";
+    if (!rawNotes.trim() && st && st.ok && st.available && (!prev || prev.version === st.available) &&
+        typeof st.notes === "string") {
+      rawNotes = st.notes;
+    }
+    if (prev || rawNotes.trim()) {
       /* Version transition + plain-text release notes (preserving line breaks) */
       var notesCard = document.createElement("div");
       notesCard.className = "upgrade-notes-card";
@@ -7432,7 +7461,6 @@
       notesHeadLabel.textContent = AU("notes_heading");
       notesCard.appendChild(notesHeadLabel);
 
-      var rawNotes = typeof prev.notes === "string" ? prev.notes : "";
       if (rawNotes.trim()) {
         var notesTxt = document.createElement("div");
         notesTxt.className = "upgrade-notes-text";
@@ -7445,7 +7473,9 @@
         notesCard.appendChild(notesEmpty);
       }
       appUpdateModalBodyEl.appendChild(notesCard);
+    }
 
+    if (prev) {
       /* AI interpretation card marked with model opinion label */
       var opinionInfo = resolveAppUpdateOpinion(prev);
       var opinionCard = document.createElement("div");

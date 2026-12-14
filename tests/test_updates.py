@@ -291,6 +291,105 @@ class UpdateTests(unittest.TestCase):
             self.assertFalse(list((self.store.data / "update").iterdir()))
 
 
+@unittest.skipUnless(shutil.which("node"), "Node required for drawer")
+class UpdateDrawerTests(unittest.TestCase):
+    def run_drawer(self, script):
+        dom = r"""
+const assert = require("node:assert/strict");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const elements = new Map();
+function element() {
+  return {
+    children: [], style: {}, classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
+    addEventListener(name, fn) { this["on" + name] = fn; },
+    setAttribute() {}, getAttribute() {}, querySelector() {}, querySelectorAll() { return []; },
+    get childNodes() { return this.children; }, get firstChild() { return this.children[0]; },
+    appendChild(child) { this.children.push(child); },
+    removeChild(child) { this.children.splice(this.children.indexOf(child), 1); }
+  };
+}
+function get(id) {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+}
+global.document = {getElementById: get, createElement: element, documentElement: element(),
+                   querySelectorAll() { return []; }, addEventListener() {}};
+global.requestAnimationFrame = () => {};
+global.window = {addEventListener() {}, DotBridgeData: {
+  language: "en", createRefresher: fn => fn, startCard() {}, applyInitialChrome() {}, getQueryParam() {}
+}};
+"""
+        subprocess.run(["node", "-e", dom + script], cwd=Path(updates.__file__).parent / "web/v2",
+                       timeout=10, check=True)
+
+    def test_release_notes_while_preview_pending_or_failed(self):
+        self.run_drawer(r"""
+const notes = "- First <item>\n- Second";
+let finish;
+Object.assign(window.DotBridgeData, {
+  updateStatus: async () => ({ok: true, available: "0.10.3", notes, can_install: true}),
+  updatePreview: () => new Promise(resolve => { finish = resolve; })
+});
+require("./drawer.js");
+const body = get("app-update-modal-body");
+const rendered = () => body.children.flatMap(card => card.children)
+  .filter(el => el.className === "upgrade-notes-text").map(el => el.textContent);
+const confirm = get("app-update-confirm-open-btn");
+(async () => {
+  get("setting-view-update-btn").onclick();
+  await tick();
+  assert.deepEqual(rendered(), [notes]);
+  assert.equal(confirm.disabled, true);
+  finish({ok: false, error: "Preview failed"});
+  await tick();
+  assert.deepEqual(rendered(), [notes]);
+  assert.equal(confirm.disabled, true);
+  get("app-update-retry-btn").onclick();
+  finish({ok: true, version: "0.10.4", notes: ""});
+  await tick();
+  assert.deepEqual(rendered(), []);
+  get("app-update-retry-btn").onclick();
+  finish({ok: true, version: "0.10.4", notes: "New notes", can_install: true, preview_hash: "example"});
+  await tick();
+  assert.deepEqual(rendered(), ["New notes"]);
+  assert.equal(confirm.disabled, false);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""")
+
+    def test_newer_protocol_prompts_for_app_update_without_offering_downgrade(self):
+        self.run_drawer(r"""
+const api = window.DotBridgeData;
+let statuses;
+Object.assign(api, {
+  language: "zh", chatTarget: async () => null, notices: async () => null, getSettings: async () => ({}),
+  drawer: async () => ({groups: Object.keys(statuses).map(group => ({group})), pending: [], starred: []}),
+  upgradeBridgeStatus: async group => statuses[group]
+});
+require("./drawer.js");
+const banner = get("upgrade-banner-slot");
+const flatten = el => [el, ...el.children.flatMap(flatten)];
+const labels = cls => flatten(banner).filter(el => el.className === cls).map(el => el.textContent);
+async function render(groups) {
+  statuses = groups;
+  await window.DotBridgeV2.refresh({kinds: ["scan"]});
+  await tick();
+}
+(async () => {
+  const newer = {ok: true, classification: "newer-major", supported: false, available: false, target_version: "1.1"};
+  await render({Lake: newer});
+  assert.match(labels("upgrade-banner-title")[0], /Lake.*请更新 Dot Bridge/);
+  assert.deepEqual(labels("upgrade-banner-btn"), []);
+  api.language = "en";
+  await render({Lake: newer, Hill: newer, Bay: {ok: true, available: true, can_upgrade: true, target_version: "1.1"}});
+  assert.deepEqual(labels("upgrade-banner-title"), ["Bay can upgrade protocol to 1.1"]);
+  assert.match(labels("upgrade-banner-reason")[0], /2 groups.*update Dot Bridge/);
+  assert.deepEqual(labels("upgrade-banner-btn"), ["View update"]);
+  await render({Bay: {ok: true, classification: "customized", available: false}});
+  assert.equal(banner.children.length, 0);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""")
+
+
 class SupervisorTests(unittest.TestCase):
     def test_cleanup_after_standin_exits(self):
         with tempfile.TemporaryDirectory() as tmp:
