@@ -2349,7 +2349,9 @@
 
     if (state.shouldScrollFocus && focusedEl && typeof focusedEl.scrollIntoView === "function") {
       state.shouldScrollFocus = false;
-      var blockPos = focusedEl.classList.contains("warning-card") ? "start" : "center";
+      // 告警卡、以及展开后比消息区还高的信都顶部对齐：居中会把顶上写发件人和标题的那一行滚出显示区。
+      var blockPos = (focusedEl.classList.contains("warning-card") ||
+        focusedEl.offsetHeight > chatFeedEl.clientHeight) ? "start" : "center";
       focusedEl.scrollIntoView({ block: blockPos, behavior: "smooth" });
       state.scrollToLatest = false;
     } else if (state.scrollToLatest || (wasAtBottom && savedScrollTop > 0)) {
@@ -2467,7 +2469,7 @@
     });
   }
 
-  function openComposerConfirm() {
+  function openComposerConfirm(ev) {
     if (!state.groupId) {
       showToast("当前没有可用的群组");
       return;
@@ -2480,6 +2482,8 @@
     }
     if (!state.selectedRecipients.length) {
       showToast("请至少选择一位收件人");
+      // 这一下点击别再冒泡到“点外面就关”的监听，否则刚打开的收件人列表立刻又被关上。
+      if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
       setToDropdownOpen(true);
       return;
     }
@@ -2497,6 +2501,15 @@
       replyTitle: isReplying ? state.replyTarget.title : "",
       sourceInput: composerInputEl
     });
+  }
+
+  // 底部输入框的回复发出（或已进发送队列）后退出回复，和点回复条的 ✕ 一样：
+  // 收件人、类型回到回复前的普通写信，光标回到输入框。发送失败时不调用，回复状态和草稿都留着。
+  function endReplyAfterSend(draft) {
+    if (draft.kind !== "message" || !draft.replyTo) return;
+    if (!state.replyTarget || state.replyTarget.filename !== draft.replyTo) return;
+    clearReplyTarget(true);
+    composerInputEl.focus();
   }
 
   function confirmSend() {
@@ -2530,6 +2543,7 @@
           });
         }
         showToast("已确认 · 发送中");
+        endReplyAfterSend(draft);
         return;
       }
       if (draft.kind === "reply") {
@@ -2540,6 +2554,7 @@
         showToast((res && res.message) || "已追加回复");
       } else {
         composerInputEl.value = "";
+        endReplyAfterSend(draft);
         refreshLocal().then(function () {
           chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
           updateJumpLatestVisibility();

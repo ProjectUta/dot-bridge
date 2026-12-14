@@ -1839,7 +1839,9 @@
     renderGroups((state.data && state.data.groups) || []);
   }
 
-  function commitInlineRename(groupObj, rawValue, inputEl) {
+  // fromBlur：点到别处触发的保存。失败时不把焦点拉回改名框（否则每点一次别处就再试一次、再拉回），
+  // 而是退出改名并提示没保存的原因；按 Enter 失败仍留在框里让用户改。
+  function commitInlineRename(groupObj, rawValue, inputEl, fromBlur) {
     if (!groupObj || state.renameBusy) return;
     var nextLabel = String(rawValue || "").trim();
     if (!nextLabel) {
@@ -1857,6 +1859,14 @@
     if (inputEl) inputEl.disabled = true;
     window.DotBridgeData.setGroupLabel(groupObj.group, nextLabel).then(function (res) {
       state.renameBusy = false;
+      if (res && res.ok === false && fromBlur) {
+        if (state.renamingGroup === groupObj.group) {
+          state.renamingGroup = null;
+          renderGroups((state.data && state.data.groups) || []);
+        }
+        showToast("显示名未保存：" + (res.error || "修改显示名失败"));
+        return;
+      }
       if (res && res.ok === false) {
         if (inputEl) {
           inputEl.disabled = false;
@@ -2149,7 +2159,7 @@
         var renameInput = document.createElement("input");
         renameInput.className = "group-rename-input";
         renameInput.type = "text";
-        renameInput.maxLength = 64;
+        renameInput.maxLength = 40; // 与后端 groupadmin.set_group_label 的上限一致
         renameInput.value = labelText;
         renameInput.setAttribute("aria-label", "修改群组显示名");
         renameInput.addEventListener("keydown", function (ev) {
@@ -2163,7 +2173,12 @@
           }
         });
         renameInput.addEventListener("blur", function () {
-          if (!state.renameBusy && state.renamingGroup === gid) {
+          if (state.renameBusy || state.renamingGroup !== gid) return;
+          // 点到别处：改了就和按 Enter 一样保存（保存失败则退出并提示）；没改或清空了才放弃（Esc 仍是放弃）。
+          var typed = renameInput.value.trim();
+          if (typed && typed !== labelText) {
+            commitInlineRename(g, renameInput.value, renameInput, true);
+          } else {
             cancelInlineRename();
           }
         });

@@ -1543,3 +1543,94 @@ class StaticPageTests(unittest.TestCase):
                     self.assertNotRegex(src, FORBIDDEN)
                     self.assertNotIn("mock-api", src)
                     self.assertNotRegex(src, r"\b(?:window\.)?pywebview(?:\.api)?\s*=(?!=)")
+
+    def test_v2_focused_letter_taller_than_the_feed_scrolls_to_its_top(self):
+        # 比消息区还高的信若居中，顶上写发件人和标题的那一行会被滚出去；这种卡片和告警卡一样顶部对齐。
+        script = (WEB / "v2/chat.js").read_text("utf-8")
+        # 算出来的对齐方式要真的交给 scrollIntoView。
+        scroll = script[script.index("var blockPos = "):]
+        self.assertRegex(scroll, r'^var blockPos = [^;]*;\s*focusedEl\.scrollIntoView\(\{ block: blockPos, ')
+        self.assertIn('focusedEl.offsetHeight > chatFeedEl.clientHeight) ? "start" : "center"', script)
+
+    def test_v2_hidden_sheet_field_is_not_shown_by_its_own_display_rule(self):
+        # .sheet-field 自己写了 display:flex，盖过通用的 .is-hidden-el；“关联本机工作目录”要等检查通过才出现。
+        css = (WEB / "v2/dotbridge.css").read_text("utf-8")
+        page = (WEB / "v2/drawer.html").read_text("utf-8")
+        self.assertIn('<div class="sheet-field is-hidden-el" id="add-join-workdir-wrap">', page)
+        self.assertRegex(css, r"\n\.sheet-field \{[^}]*\bdisplay: flex;")
+        self.assertRegex(css, r"\n\.sheet-field\.is-hidden-el \{\s*display: none;\s*\}")
+
+    def test_v2_sent_reply_returns_the_composer_to_a_new_message(self):
+        # 底部输入框的回复发出或进了发送队列就退出回复（同回复条的 ✕），光标回到输入框；发送失败时回复和草稿都留着。
+        script = (WEB / "v2/chat.js").read_text("utf-8")
+        helper = script[script.index("function endReplyAfterSend(draft) {"):script.index("function confirmSend() {")]
+        # 只管底部输入框的回复；发送途中已换了回复对象就不动（卡片里的追加回复、普通消息都不受影响）。
+        self.assertIn('if (draft.kind !== "message" || !draft.replyTo) return;', helper)
+        self.assertIn("if (!state.replyTarget || state.replyTarget.filename !== draft.replyTo) return;", helper)
+        self.assertIn("clearReplyTarget(true);", helper)
+        self.assertIn("composerInputEl.focus();", helper)
+        send = script[script.index("function confirmSend() {"):script.index("function applyInitialOpenParam() {")]
+        failed = send[send.index("if (res && res.ok === false) {"):]
+        failed = failed[:failed.index("}")]
+        queued = send[send.index("if (res && res.queued) {"):]
+        queued = queued[:queued.index("return;")]
+        self.assertNotIn("endReplyAfterSend", failed)
+        self.assertIn("endReplyAfterSend(draft);", queued)
+        self.assertEqual(send.count("endReplyAfterSend(draft);"), 2)
+
+    def test_v2_send_without_recipients_leaves_the_recipient_list_open(self):
+        # 没选收件人就点发送会打开收件人列表；这一下点击不能再冒泡到“点外面就关”的监听把它关掉。
+        script = (WEB / "v2/chat.js").read_text("utf-8")
+        self.assertIn('getElementById("composer-send").addEventListener("click", openComposerConfirm);', script)
+        self.assertIn("!toPickerEl.contains(ev.target)", script)
+        start = script.index("function openComposerConfirm(ev) {")
+        branch = script[script.index("if (!state.selectedRecipients.length) {", start):]
+        branch = branch[:branch.index("return;")]
+        self.assertIn('if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();', branch)
+        self.assertIn("setToDropdownOpen(true);", branch)
+
+    def test_v2_group_rename_takes_the_backend_limit_and_keeps_edits_on_blur(self):
+        from swall import groupadmin
+
+        script = (WEB / "v2/drawer.js").read_text("utf-8")
+        limit = int(re.search(r"renameInput\.maxLength = (\d+);", script).group(1))
+
+        class Validated(Exception):
+            pass
+
+        # 输入框允许的最长显示名，后端正好接受（检查通过、走到加锁那一步）；多一个字就拒绝。
+        # 这里靠 set_group_label 先校验、后加锁；真实 API 的 40/41 边界另见 test_groupadmin 的
+        # test_group_label_validates_persists_and_reloads_drawer。
+        store = Mock(data=Path("unused"))
+        with patch("swall.groupadmin.FileLock", side_effect=Validated):
+            try:
+                with self.assertRaises(Validated):
+                    groupadmin.set_group_label(Path("unused.json"), store, "k", "x" * limit)
+            except ValueError as exc:
+                self.fail(f"the rename input allows {limit} characters but the backend rejects that: {exc}")
+            with self.assertRaises(ValueError):
+                groupadmin.set_group_label(Path("unused.json"), store, "k", "x" * (limit + 1))
+        # 点到别处：改了就和 Enter 一样保存，没改或清空了才放弃；Esc 仍是放弃。
+        # 首行守卫也挡住 Esc：取消时重绘会把仍有焦点的输入框移走，浏览器随之发 blur，不能把它当成保存。
+        blur = script[script.index('renameInput.addEventListener("blur", function () {'):]
+        blur = blur[:blur.index("});")]
+        self.assertIn("if (state.renameBusy || state.renamingGroup !== gid) return;", blur)
+        self.assertRegex(blur, r"if \(typed && typed !== labelText\) \{\s*"
+                               r"commitInlineRename\(g, renameInput\.value, renameInput, true\);\s*"
+                               r"\} else \{\s*cancelInlineRename\(\);\s*\}")
+        keys = script[script.index('renameInput.addEventListener("keydown", function (ev) {'):]
+        keys = keys[:keys.index("});")]
+        self.assertIn("commitInlineRename(g, renameInput.value, renameInput);", keys)
+        self.assertRegex(keys, r'"Escape"\) \{\s*ev\.preventDefault\(\);\s*cancelInlineRename\(\);')
+        # 失焦触发的保存失败：退出改名并提示原因，不把焦点拉回改名框（否则每点一次别处就再试一次）；
+        # Enter 失败仍留在框里、焦点回到框里。
+        commit = script[script.index("function commitInlineRename(groupObj, rawValue, inputEl, fromBlur) {"):]
+        commit = commit[commit.index("setGroupLabel(groupObj.group, nextLabel).then(function (res) {"):]
+        self.assertIn("if (res && res.ok === false && fromBlur) {", commit)
+        blur_failed = commit[commit.index("if (res && res.ok === false && fromBlur) {"):]
+        blur_failed = blur_failed[:blur_failed.index("return;")]
+        self.assertIn("if (state.renamingGroup === groupObj.group) {", blur_failed)
+        self.assertIn("state.renamingGroup = null;", blur_failed)
+        self.assertRegex(blur_failed, r"showToast\([^;]*res\.error")
+        self.assertNotIn("focus()", blur_failed)
+        self.assertLess(commit.index("&& fromBlur) {"), commit.index("inputEl.focus();"))
