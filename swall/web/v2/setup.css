@@ -1547,3 +1547,30 @@ html[data-theme="dark"] .setup-btn--danger {
     grid-template-columns: 1fr;
   }
 }
+
+.setup-devices-reset-row {
+  padding-top: 2px;
+}
+
+.setup-devices-reset-row.is-hidden-el {
+  display: none;
+}
+
+.setup-link-btn {
+  padding: 2px 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  transition: color 0.14s ease;
+}
+
+.setup-link-btn:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.setup-link-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

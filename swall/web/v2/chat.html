@@ -7,6 +7,7 @@
   <title>Dot Bridge · 群聊</title>
   <link rel="stylesheet" href="dotbridge.css">
   <script src="mock.js" defer></script>
+  <script src="devices.js" defer></script>
   <script src="chat.js" defer></script>
 </head>
 <body>
@@ -20,8 +21,8 @@
         </div>
       </div>
       <div class="chat-head-right">
-        <button class="seg-pill is-active" data-filter="all" type="button">全部</button>
-        <button class="seg-pill" data-filter="pending" id="filter-pending-btn" type="button">待审 2</button>
+        <button class="seg-pill is-active group-only-el" data-filter="all" type="button">全部</button>
+        <button class="seg-pill group-only-el" data-filter="pending" id="filter-pending-btn" type="button">待审 2</button>
         <button class="icon-close" id="close-chat-btn" type="button" aria-label="关闭">✕</button>
       </div>
     </header>
@@ -34,13 +35,13 @@
     </div>
 
     <div class="composer">
-      <div class="reply-bar is-hidden-el" id="reply-bar">
+      <div class="reply-bar is-hidden-el group-only-el" id="reply-bar">
         <span class="reply-bar-text" id="reply-bar-text"></span>
         <button class="reply-bar-close" id="reply-bar-close" type="button" aria-label="取消回复" title="取消回复">✕</button>
       </div>
       <div class="composer-top">
-        <button class="mini-chip is-on" id="chip-mention" type="button" aria-pressed="true">@ 提醒</button>
-        <div class="to-picker" id="to-picker">
+        <button class="mini-chip is-on group-only-el" id="chip-mention" type="button" aria-pressed="true">@ 提醒</button>
+        <div class="to-picker group-only-el" id="to-picker">
           <button class="mini-chip is-on to-picker-trigger" id="chip-to" type="button" aria-expanded="false" aria-haspopup="listbox">
             <span id="chip-to-label">发给：全体</span>
             <span class="to-caret" aria-hidden="true">▾</span>
@@ -54,9 +55,20 @@
             <div class="to-option-list" id="to-option-list"></div>
           </div>
         </div>
-        <div class="type-chip-group" id="chip-type-group" role="radiogroup" aria-label="消息类型"></div>
-        <span class="mini-chip is-locked is-hidden-el" id="chip-type-locked">回复</span>
+        <div class="type-chip-group group-only-el" id="chip-type-group" role="radiogroup" aria-label="消息类型"></div>
+        <span class="mini-chip is-locked is-hidden-el group-only-el" id="chip-type-locked">回复</span>
+        <span class="mini-chip is-locked device-only-el" id="device-to-chip"></span>
+        <button class="mini-chip device-only-el" id="device-task-chip" type="button" aria-pressed="false">任务</button>
       </div>
+
+      <div class="device-dir-bar is-hidden-el device-only-el" id="device-dir-bar">
+        <label class="device-dir-label" id="device-dir-label" for="device-dir-input">工作目录说明（不授予访问权限）</label>
+        <div class="device-dir-input-wrap">
+          <input class="device-dir-input" id="device-dir-input" type="text" maxlength="1000" autocomplete="off">
+          <span class="device-dir-count" id="device-dir-count">0 / 1000</span>
+        </div>
+      </div>
+      <div class="device-composer-locked is-hidden-el device-only-el" id="device-composer-locked" role="status"></div>
 
       <div class="send-confirm is-hidden-el" id="send-confirm" role="region" aria-label="发送前确认">
         <div class="send-confirm-head">

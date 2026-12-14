@@ -8,6 +8,7 @@
   var noticeBadgeEl = document.getElementById("drawer-notice-badge");
   var themeBtnEl = document.getElementById("drawer-theme-btn");
   var edgePeekEl = document.getElementById("edge-peek");
+  var devicesSectionEl = document.getElementById("devices-section");
   var groupListEl = document.getElementById("group-nav-list");
   var pendingListEl = document.getElementById("pending-nav-list");
   var starredListEl = document.getElementById("starred-nav-list");
@@ -846,7 +847,8 @@
       chatOpen: false,
       group: null,
       filename: null,
-      warning: null
+      warning: null,
+      device: null
     },
     activeNavKeys: {},
     selectedPendingKeys: new Set(),
@@ -1295,7 +1297,7 @@
 
   function computeActiveNavKeys(data, target) {
     var keys = {};
-    if (!target || !target.chatOpen || !target.group) {
+    if (!target || !target.chatOpen || target.device || !target.group) {
       return keys;
     }
     var grp = target.group;
@@ -1347,10 +1349,12 @@
       chatOpen: Boolean(nextTarget && nextTarget.chatOpen),
       group: (nextTarget && nextTarget.group) || null,
       filename: (nextTarget && nextTarget.filename) || null,
-      warning: (nextTarget && nextTarget.warning) || null
+      warning: (nextTarget && nextTarget.warning) || null,
+      device: (nextTarget && nextTarget.device) || null
     };
     state.lastRenderSig = "";
     renderAll();
+    if (devicesCtrl) devicesCtrl.syncActiveHighlight();
   }
 
   function getVisiblePendingLetters(data, target) {
@@ -2350,7 +2354,7 @@
 
   function renderPending(pending) {
     clearChildren(pendingListEl);
-    var filterGroup = (state.chatTarget && state.chatTarget.chatOpen && state.chatTarget.group)
+    var filterGroup = (state.chatTarget && state.chatTarget.chatOpen && !state.chatTarget.device && state.chatTarget.group)
       ? state.chatTarget.group
       : null;
 
@@ -3282,6 +3286,7 @@
       });
     });
     renderSettingsUpdateSection();
+    if (devicesCtrl) devicesCtrl.onLanguageChange();
   }
 
   function createFileAccordionItem(opts) {
@@ -7928,6 +7933,42 @@
     }
   }
 
+  var devicesCtrl = (window.DotBridgeDevices && devicesSectionEl)
+    ? window.DotBridgeDevices.createDrawerController({
+        sectionEl: devicesSectionEl,
+        getActiveDeviceId: function () {
+          return (state.chatTarget && state.chatTarget.chatOpen && state.chatTarget.device) || null;
+        },
+        getLanguage: getUiLang,
+        onToast: showToast,
+        onOpenDevice: function (dev) {
+          closeGroupMenu();
+          closeContextMenu();
+          clearPendingSelection();
+          closeAllCards();
+          var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
+          var fallbackGroup = (state.chatTarget && state.chatTarget.group) || (groups[0] && groups[0].group) || null;
+          applyOptimisticTarget({
+            chatOpen: true,
+            group: null,
+            filename: null,
+            warning: null,
+            device: dev.id
+          });
+          window.DotBridgeData.openDeviceChat(dev.id, fallbackGroup).then(function (res) {
+            if (res && res.ok === false) {
+              showToast(res.error || window.DotBridgeDevices.t(getUiLang(), "op_failed"), 3600);
+              refresh();
+              return;
+            }
+            if (!window.DotBridgeData.hasBackend()) {
+              showToast(window.DotBridgeDevices.t(getUiLang(), "opened_device_preview", { name: dev.name || dev.id }));
+            }
+          });
+        }
+      })
+    : null;
+
   var refreshVersion = 0;
   function doRefresh(event) {
     var focusEvent = event && event.kinds && event.kinds[0] === "focus";
@@ -7939,10 +7980,12 @@
     var drawerRequest = focusOnly ? state.data : Number.isInteger(version)
       ? window.DotBridgeData.drawer(groups, version)
       : targetRequest.then(function (target) { return window.DotBridgeData.drawer(groups, target && target.version); });
+    var devicesRequest = (devicesCtrl && !focusOnly) ? devicesCtrl.refresh() : Promise.resolve();
     return Promise.all([
       drawerRequest,
       targetRequest,
-      groups && event.kinds.indexOf("notices") === -1 ? null : window.DotBridgeData.notices().catch(function () { return null; })
+      groups && event.kinds.indexOf("notices") === -1 ? null : window.DotBridgeData.notices().catch(function () { return null; }),
+      devicesRequest
     ]).then(function (results) {
       var data = results[0];
       var target = results[1];
@@ -7979,6 +8022,7 @@
       var targetGroup = (validTarget && validTarget.group) || null;
       var targetFilename = (validTarget && validTarget.filename) || null;
       var targetWarning = (validTarget && validTarget.warning) || null;
+      var targetDevice = (validTarget && validTarget.device) || null;
       if (!targetWarning && targetFilename && typeof targetFilename === "string" && targetFilename.indexOf("warning:") === 0) {
         targetWarning = targetFilename.slice(8);
         targetFilename = null;
@@ -7987,8 +8031,10 @@
         chatOpen: chatOpen,
         group: targetGroup,
         filename: targetFilename,
-        warning: targetWarning
+        warning: targetWarning,
+        device: targetDevice
       };
+      if (devicesCtrl) devicesCtrl.syncActiveHighlight();
 
       var qTheme = window.DotBridgeData.getQueryParam("theme");
       if (qTheme === "dark" || qTheme === "light") {
@@ -8867,6 +8913,12 @@
       } else if (isAppUpdateModalOpen()) {
         ev.preventDefault();
         closeAppUpdateModal(false);
+      } else if (devicesCtrl && devicesCtrl.isModalOpen()) {
+        ev.preventDefault();
+        devicesCtrl.closeModal();
+      } else if (devicesCtrl && devicesCtrl.isMenuOpen()) {
+        ev.preventDefault();
+        devicesCtrl.closeMenu();
       } else if (isUpgradeConfirmOpen()) {
         ev.preventDefault();
         closeUpgradeConfirmDialog(false);
@@ -8889,7 +8941,7 @@
       }
       return;
     }
-    if (hotkeyCardEl.classList.contains("is-open") || hasOpenSheet() || isUpgradeModalOpen() || isUpgradeConfirmOpen() || isAppUpdateModalOpen() || isAppUpdateConfirmOpen()) {
+    if (hotkeyCardEl.classList.contains("is-open") || hasOpenSheet() || isUpgradeModalOpen() || isUpgradeConfirmOpen() || isAppUpdateModalOpen() || isAppUpdateConfirmOpen() || (devicesCtrl && devicesCtrl.isModalOpen())) {
       return;
     }
     var activeTag = document.activeElement && document.activeElement.tagName
@@ -8926,6 +8978,9 @@
       } catch (_err) {
         // Ignore malformed storage values
       }
+    }
+    if (!window.DotBridgeData.hasBackend() && ev && ev.key === window.DotBridgeData.DEVICE_TARGET_KEY) {
+      refresh();
     }
   });
 

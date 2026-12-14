@@ -162,6 +162,48 @@
               <div class="setup-meta-grid" id="gh-identity-meta"></div>
               <div class="setup-callout setup-callout--warn is-hidden-el" id="gh-identity-missing-note"></div>
             </div>
+
+            <div class="setup-card is-hidden-el" id="gh-devices-card">
+              <div class="setup-card-head">
+                <div class="setup-card-title-wrap">
+                  <h2 class="setup-card-title" id="gh-devices-title"></h2>
+                </div>
+                <span class="setup-pill setup-pill--info" id="gh-devices-pill"></span>
+              </div>
+              <p class="setup-card-sub" id="gh-devices-desc"></p>
+
+              <div class="setup-field is-hidden-el" id="gh-devices-repo-field">
+                <label class="setup-label" for="gh-devices-repo-select" id="gh-devices-repo-label"></label>
+                <select class="setup-input" id="gh-devices-repo-select"></select>
+              </div>
+
+              <div class="setup-field is-hidden-el" id="gh-devices-name-field">
+                <label class="setup-label" for="gh-devices-name-input" id="gh-devices-name-label"></label>
+                <input class="setup-input" id="gh-devices-name-input" type="text" maxlength="40" autocomplete="off">
+                <span class="setup-hint" id="gh-devices-name-hint"></span>
+              </div>
+
+              <div class="setup-device-box is-hidden-el" id="gh-devices-code-box" aria-live="polite">
+                <div class="setup-callout-title" id="gh-devices-code-heading"></div>
+                <div class="setup-device-code-row">
+                  <span class="setup-device-code" id="gh-devices-code"></span>
+                  <button class="setup-btn setup-btn--primary setup-btn--sm" id="gh-devices-copy-btn" type="button"></button>
+                </div>
+                <div class="setup-hint" id="gh-devices-code-hint"></div>
+              </div>
+
+              <div class="setup-callout setup-callout--ok is-hidden-el" id="gh-devices-done-box" role="status"></div>
+              <div class="setup-callout setup-callout--danger is-hidden-el" id="gh-devices-error" role="alert"></div>
+
+              <div class="setup-btn-row is-hidden-el" id="gh-devices-actions">
+                <button class="setup-btn setup-btn--primary" id="gh-devices-join-btn" type="button"></button>
+                <button class="setup-btn setup-btn--soft" id="gh-devices-skip-btn" type="button"></button>
+              </div>
+
+              <div class="setup-devices-reset-row is-hidden-el" id="gh-devices-reset-row">
+                <button class="setup-link-btn" id="gh-devices-reset-btn" type="button"></button>
+              </div>
+            </div>
           </section>
 
           <!-- Step 4: AI Backend -->

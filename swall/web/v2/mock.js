@@ -9,6 +9,7 @@
   var BACKEND_KEY = "dotbridge_v2_backend";
   var HANDOFF_KEY = "dotbridge_v2_handoff";
   var TRAY_KEY = "dotbridge_v2_tray_enabled";
+  var DEVICE_TARGET_KEY = "dotbridge_v2_device_target";
 
   var VALID_REMINDER_MODES = ["focus", "normal", "dnd"];
   var VALID_THEMES = ["system", "light", "dark"];
@@ -109,6 +110,32 @@
     try {
       if (window.localStorage) {
         window.localStorage.setItem(key, JSON.stringify(val));
+      }
+    } catch (_err) {
+      // Ignore storage errors in restricted environments
+    }
+  }
+
+  function readDeviceTarget() {
+    var val = readStorage(DEVICE_TARGET_KEY, null);
+    if (val && typeof val === "object" && typeof val.peer === "string" && val.peer) {
+      return val.peer;
+    }
+    return null;
+  }
+
+  function writeDeviceTarget(peer) {
+    if (!peer) {
+      clearDeviceTarget();
+      return;
+    }
+    writeStorage(DEVICE_TARGET_KEY, { peer: String(peer), ts: Date.now() });
+  }
+
+  function clearDeviceTarget() {
+    try {
+      if (window.localStorage) {
+        window.localStorage.removeItem(DEVICE_TARGET_KEY);
       }
     } catch (_err) {
       // Ignore storage errors in restricted environments
@@ -1928,6 +1955,55 @@
   }
 
   var DotBridgeData = {
+    DEVICE_TARGET_KEY: DEVICE_TARGET_KEY,
+    getDeviceTarget: function () {
+      if (!isPywebviewPresent()) {
+        var qDev = getQueryParam("device") || getQueryParam("peer");
+        if (qDev) {
+          if (qDev === "1" || qDev === "desk") return desk.id;
+          return qDev;
+        }
+        if (mockState && mockState.active_device) return mockState.active_device;
+      }
+      return readDeviceTarget();
+    },
+    clearDeviceTarget: function () {
+      if (mockState) mockState.active_device = null;
+      clearDeviceTarget();
+    },
+    openDeviceChat: function (peer, fallbackGroup) {
+      if (!peer || typeof peer !== "string") {
+        return Promise.resolve({ ok: false, error: ({ en: "Invalid device ID", ja: "無効な端末 ID です" }[DotBridgeData.language] || "无效的设备标识") });
+      }
+      writeDeviceTarget(peer);
+      if (isPywebviewPresent()) {
+        return waitForPywebviewApi().then(function (api) {
+          if (api && typeof api.open_device_chat === "function") {
+            return callApi("open_device_chat", [peer]);
+          }
+          if (fallbackGroup) {
+            return callApi("open_chat", [fallbackGroup, null]).then(function (res) {
+              if (!res || res.ok === false) return res || { ok: false };
+              return { ok: true, device: peer, chat_open: true };
+            });
+          }
+          clearDeviceTarget();
+          return {
+            ok: false,
+            no_group_bridge: true,
+            error: ({
+              en: "Opening a device chat window requires a configured group or native device chat support",
+              ja: "端末チャットを開くにはグループ設定または専用の端末チャットAPIが必要です"
+            }[DotBridgeData.language] || "打开设备会话窗口需要至少配置一个群组或后端设备窗口接口")
+          };
+        });
+      }
+      if (mockState) {
+        mockState.active_device = peer;
+        mockState.chat_open = true;
+      }
+      return Promise.resolve({ ok: true, device: peer, chat_open: true });
+    },
     devicesStatus: function () {
       return isPywebviewPresent() ? callApi("client_devices_status", []) : Promise.resolve(deviceStatus());
     },
@@ -2112,6 +2188,8 @@
 
     openChat: function (group, focus) {
       var targetFocus = focus || null;
+      clearDeviceTarget();
+      if (mockState) mockState.active_device = null;
       if (isPywebviewPresent()) {
         return callApi("open_chat", [group, targetFocus]);
       }
@@ -2144,6 +2222,8 @@
 
     chatFocus: function (group, focus) {
       var targetFocus = focus || null;
+      clearDeviceTarget();
+      if (mockState) mockState.active_device = null;
       if (isPywebviewPresent()) {
         return callApi("client_chat_focus", [group, targetFocus]);
       }
@@ -2178,7 +2258,19 @@
 
     chatTarget: function () {
       if (isPywebviewPresent()) {
-        return callApi("client_chat_target", [true]);
+        return callApi("client_chat_target", [true]).then(function (res) {
+          if (res && res.ok !== false && !res.device) {
+            var savedPeer = readDeviceTarget();
+            if (savedPeer) {
+              if (res.chat_open) {
+                res.device = savedPeer;
+              } else {
+                clearDeviceTarget();
+              }
+            }
+          }
+          return res;
+        });
       }
       var qGroup = getQueryParam("group");
       var qFocus = getQueryParam("focus");
@@ -2187,11 +2279,13 @@
         effectiveGroup = (mockState.groups[0] && mockState.groups[0].group) || null;
       }
       var rawFocus = qFocus !== null ? qFocus : mockState.active_focus;
+      var devPeer = qGroup ? null : DotBridgeData.getDeviceTarget();
       var result = {
         group: effectiveGroup,
         label: effectiveGroup ? mockGroupLabel(effectiveGroup) : null,
         filename: null,
-        chat_open: Boolean(mockState.chat_open)
+        device: devPeer || null,
+        chat_open: Boolean(mockState.chat_open || devPeer)
       };
       if (rawFocus && typeof rawFocus === "string") {
         if (rawFocus.indexOf("warning:") === 0) {
@@ -2257,6 +2351,8 @@
     },
 
     closeChat: function () {
+      clearDeviceTarget();
+      if (mockState) mockState.active_device = null;
       if (isPywebviewPresent()) {
         return callApi("close_chat", []);
       }
