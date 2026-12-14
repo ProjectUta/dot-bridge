@@ -326,57 +326,76 @@ class MacKeychainTests(unittest.TestCase):
         self.home = self.base / "data/git-home"
         self.home.mkdir(parents=True)
         entry = type("Entry", (), {"pw_dir": str(self.account)})
-        pwd = patch("pwd.getpwuid", return_value=entry) if os.name != "nt" else None
-        if pwd:
+        if os.name != "nt":
+            pwd = patch("pwd.getpwuid", return_value=entry)
             pwd.start()
             self.addCleanup(pwd.stop)
+        tried = patch.object(toolrun, "_keychains_tried", set())
+        tried.start()
+        self.addCleanup(tried.stop)
         self.login = self.account / "Library/Keychains/login.keychain-db"
+        self.outside = self.base / "elsewhere.keychain-db"
+        # What `security` reports for each HOME: (search list, default).
+        self.state = {str(self.account): ([self.login, self.outside], [self.login]), str(self.home): ([], [])}
+        self.writes = []
 
-    def listing(self, *paths):
-        text = "".join(f'    "{p}"\n' for p in paths).encode()
-        return subprocess.CompletedProcess([], 0, text, b"")
+    def security(self, args, *, env, **kwargs):
+        self.assertEqual(args[0], toolrun._SECURITY)
+        self.assertEqual(set(env), {"HOME", "PATH"})
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertLessEqual(kwargs["timeout"], 5)
+        listed, default = self.state[env["HOME"]]
+        if "-s" in args:
+            self.writes.append((env["HOME"], args[1:]))
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+        rows = listed if args[1] == "list-keychains" else default
+        if not rows:
+            return subprocess.CompletedProcess(args, 1, b"", b"")
+        return subprocess.CompletedProcess(args, 0, "".join(f'    "{p}"\n' for p in rows).encode(), b"")
 
-    @unittest.skipIf(os.name == "nt", "macOS keychain search list")
-    def test_copies_the_account_search_list_into_the_private_home(self):
-        outside = self.base / "elsewhere.keychain-db"
-        with patch.object(subprocess, "run", return_value=self.listing(self.login, outside)) as run:
+    def prepare(self):
+        with patch.object(subprocess, "run", side_effect=self.security):
             toolrun._mac_keychains(self.home)
-        self.assertEqual(run.call_count, 2)
-        read, write = run.call_args_list
-        self.assertEqual(read.args[0], [toolrun._SECURITY, "list-keychains", "-d", "user"])
-        self.assertEqual(read.kwargs["env"]["HOME"], str(self.account))
-        # Only keychains of this account are copied.
-        self.assertEqual(write.args[0], [toolrun._SECURITY, "list-keychains", "-d", "user", "-s", str(self.login)])
-        self.assertEqual(write.kwargs["env"]["HOME"], str(self.home))
-        for call in (read, write):
-            self.assertEqual(call.kwargs["stdin"], subprocess.DEVNULL)
-            self.assertEqual(set(call.kwargs["env"]), {"HOME", "PATH"})
+
+    @unittest.skipIf(os.name == "nt", "macOS keychains")
+    def test_mirrors_the_account_list_and_default_into_the_private_home(self):
+        self.prepare()
+        login = str(self.login).removesuffix("-db")
+        # Only keychains of this account are copied, the default included.
+        self.assertEqual(self.writes, [(str(self.home), ["list-keychains", "-d", "user", "-s", login]),
+                                       (str(self.home), ["default-keychain", "-d", "user", "-s", login])])
         self.assertTrue((self.home / "Library/Preferences").is_dir())
 
-    @unittest.skipIf(os.name == "nt", "macOS keychain search list")
-    def test_existing_list_is_left_alone(self):
-        prefs = self.home / "Library/Preferences"
-        prefs.mkdir(parents=True)
-        (prefs / "com.apple.security.plist").write_bytes(b"")
-        with patch.object(subprocess, "run") as run:
-            toolrun._mac_keychains(self.home)
-        run.assert_not_called()
+    @unittest.skipIf(os.name == "nt", "macOS keychains")
+    def test_matching_state_is_left_alone_and_stale_state_is_repaired(self):
+        self.state[str(self.home)] = ([self.login], [self.login])
+        self.prepare()
+        self.assertEqual(self.writes, [])
+        toolrun._keychains_tried.clear()
+        self.state[str(self.home)] = ([self.login], [])
+        self.prepare()
+        self.assertEqual([w[1][0] for w in self.writes], ["list-keychains", "default-keychain"])
 
-    @unittest.skipIf(os.name == "nt", "macOS keychain search list")
-    def test_linked_library_or_failures_change_nothing(self):
+    @unittest.skipIf(os.name == "nt", "macOS keychains")
+    def test_tries_once_per_process_even_after_a_failure(self):
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("security", 5)) as run:
+            toolrun._mac_keychains(self.home)
+            toolrun._mac_keychains(self.home)
+        self.assertEqual(run.call_count, 1)
+
+    @unittest.skipIf(os.name == "nt", "macOS keychains")
+    def test_linked_library_or_missing_source_changes_nothing(self):
         target = self.base / "target"
         target.mkdir()
         (self.home / "Library").symlink_to(target, target_is_directory=True)
-        with patch.object(subprocess, "run", return_value=self.listing(self.login)) as run:
-            toolrun._mac_keychains(self.home)
-        self.assertEqual(run.call_count, 1)
-        self.assertEqual(list(target.iterdir()), [])
+        self.prepare()
+        self.assertEqual((self.writes, list(target.iterdir())), ([], []))
         (self.home / "Library").unlink()
-        for outcome in (subprocess.CompletedProcess([], 1, b"", b""), self.listing(),
-                        subprocess.TimeoutExpired("security", 10), OSError("missing")):
-            with patch.object(subprocess, "run", side_effect=[outcome]) as run:
-                toolrun._mac_keychains(self.home)
-            self.assertEqual(run.call_count, 1)
+        for source in (([], [self.login]), ([self.login], []), ([self.outside], [self.outside])):
+            toolrun._keychains_tried.clear()
+            self.state[str(self.account)] = source
+            self.prepare()
+            self.assertEqual(self.writes, [])
             self.assertFalse(os.path.lexists(self.home / "Library"))
 
     def test_environment_prepares_the_list_only_on_macos(self):

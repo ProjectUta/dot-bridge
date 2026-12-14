@@ -21,37 +21,56 @@ _CHILD_ERROR_MODE = 0x0001 | 0x0002 | 0x8000  # FAILCRITICALERRORS, NOGPFAULTERR
 
 _SECURITY = "/usr/bin/security"
 _KEYCHAIN = re.compile(r'^\s*"(/[^"\x00-\x1f]+\.keychain(?:-db)?)"\s*$')
+_KEYCHAIN_TIMEOUT = 5
+_keychains_tried = set()
+
+
+def _keychain_state(home, account):
+    """Return (search list, default) for HOME, keeping only this account's keychains."""
+    env = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(home))
+
+    def read(*args):
+        done = subprocess.run([_SECURITY, *args, "-d", "user"], env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=_KEYCHAIN_TIMEOUT)
+        if done.returncode:
+            return []
+        own = account / "Library/Keychains"
+        return [m[1].removesuffix("-db") for line in done.stdout.decode("utf-8", "replace").splitlines()
+                if (m := _KEYCHAIN.match(line)) and Path(m[1]).is_relative_to(own)]
+
+    default = read("default-keychain")
+    return read("list-keychains"), default[0] if len(default) == 1 else None
 
 
 def _mac_keychains(home):
-    """macOS reads the user's keychain search list from $HOME/Library/Preferences.
+    """macOS reads the user's keychains from $HOME/Library/Preferences.
 
-    The private HOME starts with an empty list, so gh cannot read the token it
-    stored in the login keychain and reports 401. Copy the account's own list
-    into the private HOME once. Failure leaves gh logged out, as before.
+    In the private HOME the search list and the default keychain are empty, so gh
+    can neither read the token it stored in the login keychain (401) nor store a
+    new one. Mirror the account's own list and default into the private HOME,
+    repairing a stale or partial copy. Try once per process: a failure leaves gh
+    logged out, as before, without delaying every later Git command.
     """
-    prefs = home / "Library" / "Preferences"
-    if os.path.lexists(prefs / "com.apple.security.plist"):
+    key = str(home)
+    if key in _keychains_tried:
         return
+    _keychains_tried.add(key)
     try:
         import pwd
         account = Path(pwd.getpwuid(os.getuid()).pw_dir)
-        base = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin")
-        listed = subprocess.run([_SECURITY, "list-keychains", "-d", "user"], env=dict(base, HOME=str(account)),
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                timeout=10)
-        if listed.returncode:
+        wanted, default = _keychain_state(account, account)
+        if not wanted or default is None:
             return
-        paths = [m[1] for line in listed.stdout.decode("utf-8", "replace").splitlines()
-                 if (m := _KEYCHAIN.match(line)) and Path(m[1]).is_relative_to(account / "Library/Keychains")]
-        if not paths:
+        if _keychain_state(home, account) == (wanted, default):
             return
-        for folder in (home / "Library", prefs):
+        for folder in (home / "Library", home / "Library/Preferences"):
             if os.path.lexists(folder) and (folder.is_symlink() or not folder.is_dir()):
                 return
             folder.mkdir(mode=0o700, exist_ok=True)
-        subprocess.run([_SECURITY, "list-keychains", "-d", "user", "-s", *paths], env=dict(base, HOME=str(home)),
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        env = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=key)
+        for args in (["list-keychains", "-d", "user", "-s", *wanted], ["default-keychain", "-d", "user", "-s", default]):
+            subprocess.run([_SECURITY, *args], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=_KEYCHAIN_TIMEOUT)
     except (OSError, KeyError, subprocess.SubprocessError):
         pass
 
