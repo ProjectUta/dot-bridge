@@ -1491,6 +1491,33 @@ require("./drawer.js");
         self.api._present_chat.assert_called_once_with(False)
         self.assertFalse(self.api._chat_open)
 
+    def test_hotkey_reopens_only_drawer_and_discards_saved_chat(self):
+        self.api._drawer_card, self.api._present_chat = Mock(), Mock()
+        self.assertTrue(self.api.open_chat(self.item["repo"])["ok"])
+
+        def toggle(trigger):
+            webui.desktop.open_review(self.store.data, trigger)
+            stop = Mock()
+            stop.wait.side_effect = [False, True]
+            webui._watch_ui(self.api, lock.token, stop)
+
+        with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                patch.object(webui.desktop, "setup_complete", return_value=True), patch.object(webui.desktop, "launch"):
+            toggle("hotkey")
+            self.api._present_chat.assert_called_with(False)
+            self.assertFalse(self.api._chat_open)
+            toggle("click")
+            self.assertTrue(self.api._chat_open)
+            toggle("click")
+            self.api._present_chat.reset_mock()
+            toggle("hotkey")
+            self.assertTrue(self.api._drawer_open)
+            self.assertFalse(self.api._chat_open)
+            self.assertIsNone(self.api._chat_restore)
+            toggle("click")
+            toggle("click")
+            self.api._present_chat.assert_not_called()
+
     def test_refresh_on_external_changes_and_thirty_second_fallback(self):
         from swall.state import write_json
         now = [100]

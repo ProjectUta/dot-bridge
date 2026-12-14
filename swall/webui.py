@@ -1236,8 +1236,9 @@ def _watch_ui(api, token, stop, wait_request=None):
                         if not api.toggle_drawer(True).get("ok"):
                             break
                         api._refresh(drawer_only=True, groups=[], kinds=["setup"])
-                    elif request.get("action") == "toggle":
-                        if not _toggle_requested(api, request.get("started_ms")).get("ok"):
+                    elif request.get("action") in ("toggle", "hotkey"):
+                        hotkey = request["action"] == "hotkey"
+                        if not _toggle_requested(api, request.get("started_ms"), hotkey=hotkey).get("ok"):
                             break
                     elif request.get("action") == "scan":
                         result = _scan_open(api, request.get("focus"))
@@ -1287,10 +1288,13 @@ def _watch_ui(api, token, stop, wait_request=None):
 
 
 @_write
-def _toggle_requested(api, started_ms):
+def _toggle_requested(api, started_ms, *, hotkey=False):
     api._drawer_open = not api._drawer_open
     api._drawer_card.request(api._drawer_open, started_ms=started_ms if type(started_ms) is int else None)
-    ClientApi._follow_drawer(api, api._drawer_open)  # 托盘图标或快捷键：聊天卡片随侧边栏收起和恢复
+    if hotkey and api._drawer_open:
+        api._chat_restore = None
+    else:
+        ClientApi._follow_drawer(api, api._drawer_open)
     return {"ok": True}
 
 
