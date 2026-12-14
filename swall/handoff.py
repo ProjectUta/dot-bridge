@@ -64,6 +64,31 @@ def write_handoff(store, item, repo):
                   pin=item["pinned"], oid=oid, branch=branch),
                 (" ".join(instructions) if lang == "en" else "".join(instructions)),
                 send_steps(repo, lang, filename=filename)]
+    _append_review(sections, item, report, lang)
+    write_json(safe_child(store.data, "handoff", token + ".json"), record)
+    write_text_atomic(path, "\n\n".join(sections) + "\n")
+    return path
+
+
+def write_device_handoff(store, item, plan):
+    """Write one verified envelope with fixed guidance and no group commands."""
+    lang = i18n.current(store.data)
+    report = require_analysis(item, plan["me"], lang, data=store.data)
+    if (plan["language"] != lang or plan["raw"] != item["raw"] or plan["analysis"] != report or plan["id"] != item["id"]
+            or plan["pin"] != item["pinned"] or plan["me"] != item["to"]):
+        raise ValueError("设备消息已变化，请重新同步并核对")
+    path = store.handoff_path(item)
+    _check_path(path, store.data)
+    # Device names are user input. Keep them inside the reviewed letter block.
+    sections = [t("instructions", lang), t("device_plan" if item["task"] else "device_brief", lang),
+                t("device_source", lang, pin=item["pinned"], digest=item["id"])]
+    _append_review(sections, item, report, lang)
+    write_text_atomic(path, "\n\n".join(sections) + "\n")
+    return path
+
+
+def _append_review(sections, item, report, lang):
+    parsed = item.get("parsed") or {}
     if report is None:
         sections.insert(0, t("no_ai_notice", lang))
     else:
@@ -77,9 +102,6 @@ def write_handoff(store, item, repo):
         translation = strip_letter_markers(translation)
         sections.extend(["## " + t("translation", lang), _quote(translation)])
     sections.extend(["## " + t("original", lang), f"{START}\n{strip_letter_markers(item['raw'])}\n{END}"])
-    write_json(safe_child(store.data, "handoff", token + ".json"), record)
-    write_text_atomic(path, "\n\n".join(sections) + "\n")
-    return path
 
 
 def _record_id(record):
@@ -361,13 +383,19 @@ def open_handoff(repo, path, backend="claude", *, config=None, data=None, opener
         text = t("handoff_prompt", i18n.current(data), path=path)
         if backend == "file":
             raise ValueError("只打开交接单")
+        if repo.get("kind") == "devices":
+            # No project path is authorized by an envelope or its directory note.
+            workspace = safe_child(data, "handoff", "device-workspace")
+            workspace.mkdir(exist_ok=True)
+        else:
+            workspace = Path(repo["path"]).absolute()
         if backend.endswith("-cli") and backend[:-4] in CLI_LABELS:
             name = backend[:-4]
             argv = backends.command_prefix(config or {}, name) + _cli_arguments(name, text)
-            (launcher or _launch_cli)(argv, Path(repo["path"]).absolute(), path.with_suffix(".command"))
+            (launcher or _launch_cli)(argv, workspace, path.with_suffix(".command"))
             return True
         prompt = quote(text, safe="")
-        folder = quote(str(Path(repo["path"]).absolute()), safe="")
+        folder = quote(str(workspace), safe="")
         if backend == "claude":
             url = f"claude://code/new?q={prompt}&folder={folder}"
         elif backend == "codex":
@@ -375,7 +403,7 @@ def open_handoff(repo, path, backend="claude", *, config=None, data=None, opener
         elif backend == "agy":
             url = f"antigravity://new?prompt={prompt}"
             project = (config or {}).get("antigravity_project")
-            if project:
+            if project and repo.get("kind") != "devices":
                 url += "&project=" + quote(project, safe="")
         else:
             raise ValueError("无效的 AI 后端")

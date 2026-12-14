@@ -250,7 +250,30 @@
       footer_finish_blocked: "需先完成全部必需项才能点击完成",
       finish_done_title: "安装引导已完成",
       finish_done_body: "所有必需项均已就绪。现在可以关闭此引导窗口并打开 Dot Bridge 添加群组。",
-      later_toast: "已暂存当前进度；必需项尚未全部就绪，稍后可重新打开引导继续。"
+      later_toast: "已暂存当前进度；必需项尚未全部就绪，稍后可重新打开引导继续。",
+      dev_title: "我的设备",
+      dev_pill_found: "发现已有设备",
+      dev_pill_waiting: "等待批准",
+      dev_pill_reset: "已重置",
+      dev_found_prompt: "发现你已有 {count} 台设备（{names}），要把这台加进去吗？",
+      dev_repo_label: "设备仓库",
+      dev_name_label: "这台电脑的名称",
+      dev_name_hint: "1 至 40 个可显示字符，默认使用本机电脑名。",
+      dev_name_invalid: "请填写 1 至 40 个可显示字符。",
+      dev_join_btn: "加入我的设备",
+      dev_skip_btn: "跳过",
+      dev_reset_link: "旧设备都不在身边？重置设备名单",
+      dev_join_confirm_title: "确认加入「我的设备」",
+      dev_join_confirm_intro: "提交后会生成 6 位配对码，请在另一台已加入的电脑上核对一致后允许：",
+      dev_join_confirm_btn: "提交加入申请",
+      dev_existing_label: "已有设备",
+      dev_code_heading: "去另一台电脑上核对配对码",
+      dev_code_hint: "请在已有设备的「我的设备」中核对这 6 位码一致后再点允许。你可以先继续完成安装引导。",
+      dev_copy_code: "复制配对码",
+      dev_reset_confirm_title: "确认重置设备名单",
+      dev_reset_old_heading: "以下旧设备将全部失效：",
+      dev_reset_confirm_btn: "确认重置设备名单",
+      dev_reset_done: "已重置设备名单，本机已启用「我的设备」。"
     },
     en: {
       page_title: "Dot Bridge · Setup Wizard",
@@ -497,7 +520,30 @@
       footer_finish_blocked: "Complete all required items to enable Finish",
       finish_done_title: "Setup Complete",
       finish_done_body: "All required items are ready. You may now close this window and start using Dot Bridge.",
-      later_toast: "Progress saved. Required items are not all complete yet; you can reopen Setup later."
+      later_toast: "Progress saved. Required items are not all complete yet; you can reopen Setup later.",
+      dev_title: "My Devices",
+      dev_pill_found: "Existing devices found",
+      dev_pill_waiting: "Waiting for approval",
+      dev_pill_reset: "Reset complete",
+      dev_found_prompt: "Found {count} existing device(s) ({names}). Add this computer?",
+      dev_repo_label: "Device repository",
+      dev_name_label: "Name for this computer",
+      dev_name_hint: "1 to 40 printable characters. Defaults to this computer's name.",
+      dev_name_invalid: "Enter 1 to 40 printable characters.",
+      dev_join_btn: "Join My Devices",
+      dev_skip_btn: "Skip",
+      dev_reset_link: "Old devices unavailable? Reset device roster",
+      dev_join_confirm_title: "Confirm joining My Devices",
+      dev_join_confirm_intro: "Submitting generates a 6-digit pairing code to verify on one of your existing computers:",
+      dev_join_confirm_btn: "Send join request",
+      dev_existing_label: "Existing devices",
+      dev_code_heading: "Verify this pairing code on your other computer",
+      dev_code_hint: "Compare this 6-digit code in My Devices on an existing computer and approve only if they match. You can continue setup now.",
+      dev_copy_code: "Copy code",
+      dev_reset_confirm_title: "Confirm resetting device roster",
+      dev_reset_old_heading: "All old devices below will stop working:",
+      dev_reset_confirm_btn: "Confirm reset",
+      dev_reset_done: "Device roster reset. This computer is now active in My Devices."
     },
     ja: {
       page_title: "Dot Bridge · セットアップ",
@@ -744,7 +790,30 @@
       footer_finish_blocked: "必須項目をすべて完了すると「完了」を押せます",
       finish_done_title: "セットアップが完了しました",
       finish_done_body: "必須項目がすべて準備完了です。このウィンドウを閉じて Dot Bridge を使い始められます。",
-      later_toast: "現在の内容を保存しました。必須項目が未完了のため、後でセットアップを再開してください。"
+      later_toast: "現在の内容を保存しました。必須項目が未完了のため、後でセットアップを再開してください。",
+      dev_title: "自分の端末",
+      dev_pill_found: "既存の端末を検出",
+      dev_pill_waiting: "承認待ち",
+      dev_pill_reset: "リセット完了",
+      dev_found_prompt: "すでに {count} 台の端末（{names}）が見つかりました。この端末を追加しますか？",
+      dev_repo_label: "端末リポジトリ",
+      dev_name_label: "この端末の名前",
+      dev_name_hint: "1 から 40 文字の表示可能な文字。既定ではこの PC 名が入ります。",
+      dev_name_invalid: "1 から 40 文字の表示可能な文字を入力してください。",
+      dev_join_btn: "自分の端末に参加",
+      dev_skip_btn: "スキップ",
+      dev_reset_link: "古い端末が手元にありませんか？端末リストをリセット",
+      dev_join_confirm_title: "「自分の端末」への参加確認",
+      dev_join_confirm_intro: "送信すると 6 桁のペアリングコードが表示されます。既存の PC で一致を確認してから許可してください：",
+      dev_join_confirm_btn: "参加申請を送信",
+      dev_existing_label: "既存の端末",
+      dev_code_heading: "もう一方の PC でペアリングコードを確認してください",
+      dev_code_hint: "既存端末の「自分の端末」に同じ 6 桁コードが表示されていることを確認して許可を押してください。このままセットアップを続けられます。",
+      dev_copy_code: "コードをコピー",
+      dev_reset_confirm_title: "端末リストのリセット確認",
+      dev_reset_old_heading: "以下の古い端末はすべて無効になります：",
+      dev_reset_confirm_btn: "リセットを確定",
+      dev_reset_done: "端末リストをリセットし、この端末を有効にしました。"
     }
   };
 
@@ -817,6 +886,29 @@
   var ghIdentityPillEl = document.getElementById("gh-identity-pill");
   var ghIdentityMetaEl = document.getElementById("gh-identity-meta");
   var ghIdentityMissingNoteEl = document.getElementById("gh-identity-missing-note");
+  var ghDevicesCardEl = document.getElementById("gh-devices-card");
+  var ghDevicesTitleEl = document.getElementById("gh-devices-title");
+  var ghDevicesPillEl = document.getElementById("gh-devices-pill");
+  var ghDevicesDescEl = document.getElementById("gh-devices-desc");
+  var ghDevicesRepoFieldEl = document.getElementById("gh-devices-repo-field");
+  var ghDevicesRepoLabelEl = document.getElementById("gh-devices-repo-label");
+  var ghDevicesRepoSelectEl = document.getElementById("gh-devices-repo-select");
+  var ghDevicesNameFieldEl = document.getElementById("gh-devices-name-field");
+  var ghDevicesNameLabelEl = document.getElementById("gh-devices-name-label");
+  var ghDevicesNameInputEl = document.getElementById("gh-devices-name-input");
+  var ghDevicesNameHintEl = document.getElementById("gh-devices-name-hint");
+  var ghDevicesCodeBoxEl = document.getElementById("gh-devices-code-box");
+  var ghDevicesCodeHeadingEl = document.getElementById("gh-devices-code-heading");
+  var ghDevicesCodeEl = document.getElementById("gh-devices-code");
+  var ghDevicesCopyBtnEl = document.getElementById("gh-devices-copy-btn");
+  var ghDevicesCodeHintEl = document.getElementById("gh-devices-code-hint");
+  var ghDevicesDoneBoxEl = document.getElementById("gh-devices-done-box");
+  var ghDevicesErrorEl = document.getElementById("gh-devices-error");
+  var ghDevicesActionsEl = document.getElementById("gh-devices-actions");
+  var ghDevicesJoinBtnEl = document.getElementById("gh-devices-join-btn");
+  var ghDevicesSkipBtnEl = document.getElementById("gh-devices-skip-btn");
+  var ghDevicesResetRowEl = document.getElementById("gh-devices-reset-row");
+  var ghDevicesResetBtnEl = document.getElementById("gh-devices-reset-btn");
 
   /* Step 4 */
   var aiSkipActiveBannerEl = document.getElementById("ai-skip-active-banner");
@@ -930,6 +1022,19 @@
     apiBusy: false,
     apiFeedback: { kind: "", text: "" },
     finished: false,
+    devices: {
+      checkedForLogin: null,
+      loading: false,
+      status: null,
+      repositories: [],
+      selectedRepoIdx: 0,
+      nameDraft: "",
+      nameDirty: false,
+      skipped: false,
+      justReset: false,
+      busy: false,
+      error: ""
+    },
     dialog: {
       open: false,
       busy: false,
@@ -1178,6 +1283,7 @@
       }
 
       renderAll();
+      checkDevicesAfterGithubLogin(Boolean(options.forceDevices));
     }).catch(function () {
       state.loading = false;
       recheckBtnEl.disabled = false;
@@ -2042,6 +2148,263 @@
 
     ghIdentityMissingNoteEl.textContent = t("gh_identity_missing_note");
     ghIdentityMissingNoteEl.classList.toggle("is-hidden-el", idReady);
+
+    renderDevicesCard();
+  }
+
+  function checkDevicesAfterGithubLogin(force) {
+    if (!window.DotBridgeData || typeof window.DotBridgeData.devicesStatus !== "function") return;
+    var ghToolOk = Boolean(state.status && state.status.git && state.status.git.available && state.status.gh && state.status.gh.available);
+    var github = (state.status && state.status.github) || { logged_in: false, login: null, plaintext: false };
+    var cleanGh = Boolean(ghToolOk && github.logged_in && github.plaintext === false && !github.offline);
+    if (!cleanGh) {
+      state.devices.checkedForLogin = null;
+      state.devices.status = null;
+      state.devices.repositories = [];
+      state.devices.loading = false;
+      renderDevicesCard();
+      return;
+    }
+    var loginKey = github.login || "__gh__";
+    if (!force && state.devices.checkedForLogin === loginKey) return;
+    state.devices.checkedForLogin = loginKey;
+    state.devices.loading = true;
+    state.devices.error = "";
+
+    window.DotBridgeData.devicesStatus().then(function (devSt) {
+      if (state.devices.checkedForLogin !== loginKey) return;
+      state.devices.status = (devSt && devSt.ok !== false) ? devSt : null;
+      if (!state.devices.nameDirty && state.devices.status && state.devices.status.default_name) {
+        state.devices.nameDraft = state.devices.status.default_name;
+      }
+      if (state.devices.status && state.devices.status.status === "disabled" &&
+          typeof window.DotBridgeData.devicesDiscover === "function") {
+        return window.DotBridgeData.devicesDiscover().then(function (disc) {
+          if (state.devices.checkedForLogin !== loginKey) return;
+          state.devices.repositories = (disc && disc.ok && Array.isArray(disc.repositories)) ? disc.repositories : [];
+          if (state.devices.selectedRepoIdx >= state.devices.repositories.length) {
+            state.devices.selectedRepoIdx = 0;
+          }
+        });
+      }
+      state.devices.repositories = [];
+    }).catch(function () {
+      if (state.devices.checkedForLogin !== loginKey) return;
+      state.devices.repositories = [];
+    }).finally(function () {
+      if (state.devices.checkedForLogin !== loginKey) return;
+      state.devices.loading = false;
+      renderDevicesCard();
+    });
+  }
+
+  function renderDevicesCard() {
+    if (!ghDevicesCardEl) return;
+    var ghToolOk = Boolean(state.status && state.status.git && state.status.git.available && state.status.gh && state.status.gh.available);
+    var github = (state.status && state.status.github) || { logged_in: false, login: null, plaintext: false };
+    var cleanGh = Boolean(ghToolOk && github.logged_in && github.plaintext === false && !github.offline);
+    var devSt = state.devices.status;
+    var repos = state.devices.repositories || [];
+
+    if (!cleanGh || state.devices.skipped || !devSt) {
+      ghDevicesCardEl.classList.add("is-hidden-el");
+      return;
+    }
+
+    var isWaiting = devSt.status === "waiting";
+    var isJustReset = state.devices.justReset && devSt.status === "active";
+    var isDiscoverable = devSt.status === "disabled" && repos.length > 0;
+
+    if (!isWaiting && !isJustReset && !isDiscoverable) {
+      ghDevicesCardEl.classList.add("is-hidden-el");
+      return;
+    }
+
+    ghDevicesCardEl.classList.remove("is-hidden-el");
+    ghDevicesTitleEl.textContent = t("dev_title");
+    ghDevicesErrorEl.textContent = state.devices.error || "";
+    ghDevicesErrorEl.classList.toggle("is-hidden-el", !state.devices.error);
+
+    if (isWaiting) {
+      ghDevicesPillEl.className = "setup-pill setup-pill--info";
+      ghDevicesPillEl.textContent = t("dev_pill_waiting");
+      ghDevicesDescEl.textContent = "";
+      ghDevicesDescEl.classList.add("is-hidden-el");
+      ghDevicesRepoFieldEl.classList.add("is-hidden-el");
+      ghDevicesNameFieldEl.classList.add("is-hidden-el");
+      ghDevicesDoneBoxEl.classList.add("is-hidden-el");
+      ghDevicesActionsEl.classList.add("is-hidden-el");
+      ghDevicesResetRowEl.classList.add("is-hidden-el");
+
+      ghDevicesCodeHeadingEl.textContent = t("dev_code_heading");
+      ghDevicesCodeEl.textContent = devSt.code || "";
+      ghDevicesCopyBtnEl.textContent = t("dev_copy_code");
+      ghDevicesCodeHintEl.textContent = t("dev_code_hint");
+      ghDevicesCodeBoxEl.classList.remove("is-hidden-el");
+      return;
+    }
+
+    if (isJustReset) {
+      ghDevicesPillEl.className = "setup-pill setup-pill--ok";
+      ghDevicesPillEl.textContent = t("dev_pill_reset");
+      ghDevicesDescEl.textContent = "";
+      ghDevicesDescEl.classList.add("is-hidden-el");
+      ghDevicesRepoFieldEl.classList.add("is-hidden-el");
+      ghDevicesNameFieldEl.classList.add("is-hidden-el");
+      ghDevicesCodeBoxEl.classList.add("is-hidden-el");
+      ghDevicesActionsEl.classList.add("is-hidden-el");
+      ghDevicesResetRowEl.classList.add("is-hidden-el");
+
+      ghDevicesDoneBoxEl.textContent = t("dev_reset_done");
+      ghDevicesDoneBoxEl.classList.remove("is-hidden-el");
+      return;
+    }
+
+    var repo = repos[state.devices.selectedRepoIdx] || repos[0];
+    var devList = Array.isArray(repo.devices) ? repo.devices : [];
+    var sep = state.lang === "zh" ? "、" : ", ";
+    var namesStr = devList.map(function (d) { return (d && (d.name || d.id)) || ""; }).filter(Boolean).join(sep);
+
+    ghDevicesPillEl.className = "setup-pill setup-pill--info";
+    ghDevicesPillEl.textContent = t("dev_pill_found");
+    ghDevicesDescEl.textContent = t("dev_found_prompt")
+      .replace("{count}", String(devList.length))
+      .replace("{names}", namesStr);
+    ghDevicesDescEl.classList.remove("is-hidden-el");
+
+    if (repos.length > 1) {
+      ghDevicesRepoLabelEl.textContent = t("dev_repo_label");
+      clearChildren(ghDevicesRepoSelectEl);
+      repos.forEach(function (r, idx) {
+        var opt = document.createElement("option");
+        opt.value = String(idx);
+        opt.textContent = r.key + " (" + (Array.isArray(r.devices) ? r.devices.length : 0) + ")";
+        ghDevicesRepoSelectEl.appendChild(opt);
+      });
+      ghDevicesRepoSelectEl.value = String(state.devices.selectedRepoIdx);
+      ghDevicesRepoSelectEl.disabled = state.devices.busy;
+      ghDevicesRepoFieldEl.classList.remove("is-hidden-el");
+    } else {
+      ghDevicesRepoFieldEl.classList.add("is-hidden-el");
+    }
+
+    ghDevicesNameLabelEl.textContent = t("dev_name_label");
+    ghDevicesNameHintEl.textContent = t("dev_name_hint");
+    if (document.activeElement !== ghDevicesNameInputEl) {
+      ghDevicesNameInputEl.value = state.devices.nameDraft;
+    }
+    ghDevicesNameInputEl.disabled = state.devices.busy;
+    ghDevicesNameFieldEl.classList.remove("is-hidden-el");
+
+    ghDevicesCodeBoxEl.classList.add("is-hidden-el");
+    ghDevicesDoneBoxEl.classList.add("is-hidden-el");
+
+    ghDevicesJoinBtnEl.textContent = t("dev_join_btn");
+    ghDevicesSkipBtnEl.textContent = t("dev_skip_btn");
+    ghDevicesJoinBtnEl.disabled = state.devices.busy;
+    ghDevicesSkipBtnEl.disabled = state.devices.busy;
+    ghDevicesActionsEl.classList.remove("is-hidden-el");
+
+    ghDevicesResetBtnEl.textContent = t("dev_reset_link");
+    ghDevicesResetBtnEl.disabled = state.devices.busy;
+    ghDevicesResetRowEl.classList.remove("is-hidden-el");
+  }
+
+  function selectedDiscoveredRepo() {
+    var repos = state.devices.repositories || [];
+    if (!repos.length) return null;
+    return repos[state.devices.selectedRepoIdx] || repos[0];
+  }
+
+  function promptDeviceStartAction(action) {
+    var repo = selectedDiscoveredRepo();
+    if (!repo || state.devices.busy) return;
+    var cleanName = (ghDevicesNameInputEl.value || "").trim();
+    if (!cleanName || cleanName.length > 40) {
+      state.devices.error = t("dev_name_invalid");
+      renderDevicesCard();
+      ghDevicesNameInputEl.focus();
+      return;
+    }
+    state.devices.error = "";
+    state.devices.busy = true;
+    renderDevicesCard();
+
+    var values = { name: cleanName, key: repo.key, tail: repo.tail };
+    window.DotBridgeData.devicesStartPreview(action, values).then(function (preview) {
+      state.devices.busy = false;
+      if (!preview || preview.ok === false) {
+        state.devices.error = (preview && preview.error) || t("setup_failed");
+        renderDevicesCard();
+        return;
+      }
+      renderDevicesCard();
+      var isReset = action === "reset";
+      openDialog({
+        title: isReset ? t("dev_reset_confirm_title") : t("dev_join_confirm_title"),
+        confirmLabel: isReset ? t("dev_reset_confirm_btn") : t("dev_join_confirm_btn"),
+        danger: isReset,
+        buildBody: function (body) {
+          if (isReset) {
+            var warnBox = document.createElement("div");
+            warnBox.className = "setup-callout setup-callout--danger";
+            warnBox.textContent = preview.warning || "";
+            body.appendChild(warnBox);
+          } else {
+            var intro = document.createElement("div");
+            intro.textContent = t("dev_join_confirm_intro");
+            body.appendChild(intro);
+          }
+
+          var grid = document.createElement("div");
+          grid.className = "setup-meta-grid";
+          addMetaCell(grid, t("dev_repo_label"), preview.key || repo.key, { mono: true, full: true });
+          addMetaCell(grid, t("dev_name_label"), preview.name || cleanName, { full: true });
+          body.appendChild(grid);
+
+          var oldDevices = Array.isArray(preview.devices) ? preview.devices : (repo.devices || []);
+          if (oldDevices.length) {
+            var heading = document.createElement("div");
+            heading.className = "setup-label";
+            heading.textContent = isReset ? t("dev_reset_old_heading") : t("dev_existing_label");
+            body.appendChild(heading);
+
+            var ul = document.createElement("ul");
+            ul.className = "setup-dialog-list";
+            oldDevices.forEach(function (d) {
+              var li = document.createElement("li");
+              li.textContent = (d.name || d.id) + (d.system ? " (" + d.system + ")" : "");
+              ul.appendChild(li);
+            });
+            body.appendChild(ul);
+          }
+        },
+        onConfirm: function () {
+          setDialogBusy(true);
+          window.DotBridgeData.devicesStartConfirm(action, values, preview.preview_hash, true).then(function (res) {
+            closeDialog(true);
+            if (!res || res.ok === false) {
+              state.devices.error = (res && res.error) || t("setup_failed");
+              renderDevicesCard();
+              return;
+            }
+            state.devices.status = res;
+            state.devices.repositories = [];
+            state.devices.error = "";
+            if (isReset) state.devices.justReset = true;
+            renderDevicesCard();
+          }).catch(function () {
+            closeDialog(true);
+            state.devices.error = t("setup_failed");
+            renderDevicesCard();
+          });
+        }
+      });
+    }).catch(function () {
+      state.devices.busy = false;
+      state.devices.error = t("setup_failed");
+      renderDevicesCard();
+    });
   }
 
   function promptGhLogin() {
@@ -2153,7 +2516,7 @@
       showToast(t("gh_login_done"));
     }
     renderGithubStep();
-    refreshStatusAndProviders();
+    loadAllData({ forceDevices: Boolean(ok) });
   }
 
   /* ====== Render & Logic: Step 4 (AI Backend) ====== */
@@ -3033,6 +3396,16 @@
     state.prefDraft.pickerNoteKey = "";
     state.aiTab = null;
     state.finished = false;
+    state.devices.checkedForLogin = null;
+    state.devices.status = null;
+    state.devices.repositories = [];
+    state.devices.selectedRepoIdx = 0;
+    state.devices.nameDraft = "";
+    state.devices.nameDirty = false;
+    state.devices.skipped = false;
+    state.devices.justReset = false;
+    state.devices.busy = false;
+    state.devices.error = "";
     aiApiKeyInputEl.value = "";
 
     var activePreset = window.DotBridgeData.setSetupMockPreset(presetName);
@@ -3061,7 +3434,7 @@
 
   recheckBtnEl.addEventListener("click", function () {
     if (state.loading) return;
-    refreshStatusAndProviders();
+    loadAllData({ forceDevices: true });
   });
 
   prefWorkdirInputEl.addEventListener("input", function () {
@@ -3104,6 +3477,45 @@
   ghCopyUrlBtnEl.addEventListener("click", function () {
     if (state.ghLogin.url) copyText(state.ghLogin.url);
   });
+
+  if (ghDevicesRepoSelectEl) {
+    ghDevicesRepoSelectEl.addEventListener("change", function () {
+      state.devices.selectedRepoIdx = Number(ghDevicesRepoSelectEl.value) || 0;
+      state.devices.error = "";
+      renderDevicesCard();
+    });
+  }
+  if (ghDevicesNameInputEl) {
+    ghDevicesNameInputEl.addEventListener("input", function () {
+      state.devices.nameDraft = ghDevicesNameInputEl.value;
+      state.devices.nameDirty = true;
+      state.devices.error = "";
+      ghDevicesErrorEl.classList.add("is-hidden-el");
+    });
+  }
+  if (ghDevicesCopyBtnEl) {
+    ghDevicesCopyBtnEl.addEventListener("click", function () {
+      if (state.devices.status && state.devices.status.code) {
+        copyText(state.devices.status.code);
+      }
+    });
+  }
+  if (ghDevicesJoinBtnEl) {
+    ghDevicesJoinBtnEl.addEventListener("click", function () {
+      promptDeviceStartAction("join");
+    });
+  }
+  if (ghDevicesSkipBtnEl) {
+    ghDevicesSkipBtnEl.addEventListener("click", function () {
+      state.devices.skipped = true;
+      renderDevicesCard();
+    });
+  }
+  if (ghDevicesResetBtnEl) {
+    ghDevicesResetBtnEl.addEventListener("click", function () {
+      promptDeviceStartAction("reset");
+    });
+  }
 
   aiModeCliBtnEl.addEventListener("click", function () {
     if (aiApiKeyInputEl) aiApiKeyInputEl.value = "";

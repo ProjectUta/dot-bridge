@@ -20,7 +20,7 @@ from .analyze import SCHEMA_VERSION, analysis_cache_matches, analyze_letter, gat
 from .gitio import Git, GitError, checked_sha
 from .parser import FormatError, parse_absent, parse_departed, parse_roster, parse_letter, same_except_ticks, valid_filename
 from .send import gh_command, letter_timestamp_and_title, owed_mentions, retry_mentions
-from .state import FileLock, LockBusy, pending_keys, read_json
+from .state import FileLock, LockBusy, device_keys, pending_keys, read_json
 
 try:
     from . import health
@@ -815,6 +815,14 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     _hook("repo_error", group, error, behind=partial(_behind, git, repo, record))
                     failures.append(f"{group}：{error}")
                     store.log("扫描失败", group)
+            if store.read().get("devices"):
+                from . import devices
+                try:
+                    devices.sync(config, store, gh_runner, analyzer=analyzer, budget=budget, refresh=lock.refresh)
+                except LockBusy:
+                    pass
+                except Exception:
+                    failures.append("设备同步失败，请检查设备状态")
             _hook("repos_done")
             if migrating and not failures:
                 lock.refresh()
@@ -1174,7 +1182,7 @@ def _summary(store, repos, *, no_ai=False):
         explain = sum(1 for repo in repos
                       for entry in state["repos"].get(group_key(repo), {}).get("warning_changes", {}).values()
                       if entry.get("explain_status") == "error")
-        return {"attention": {"letters": len(pending),
+        return {"attention": {"letters": len(pending) + len(device_keys(state)),
                               "warnings": sum(len(paths) for _, paths, _ in warnings),
                               "handed_off": sum(1 for status in state["handled"].values() if status == "handed_off")},
                 "notes": {"analysis_errors": len(errors),

@@ -711,6 +711,12 @@ def _compose_at_sha(config, repo, git, sha, recipients, letter_type, subject, bo
             suffix += 1
     elif not valid_filename(filename):
         raise ValueError("信件文件名不合格")
+    text, data, parsed = render_letter(config, filename, roster, me, recipients, letter_type, body, mention, reply_to)
+    return filename, text, data, parsed, inbox, archive
+
+
+def render_letter(config, filename, roster, me, recipients, letter_type, body, mention, reply_to):
+    """Use the same checked letter format for group mail and signed device messages."""
     header_lines = [
         "---",
         f"from: {me}",
@@ -733,7 +739,7 @@ def _compose_at_sha(config, repo, git, sha, recipients, letter_type, subject, bo
     data = text.encode("utf-8")
     if len(data) > config["max_letter_bytes"]:
         raise ValueError("信件超过大小上限")
-    return filename, text, data, parsed, inbox, archive
+    return text, data, parsed
 
 
 def _status_cell(text, limit=120):

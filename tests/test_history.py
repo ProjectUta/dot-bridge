@@ -197,9 +197,9 @@ class HistoryTests(RepositoryFixture):
             self.assertEqual((one["truncated"], [r["filename"] for r in one["letters"]]), (4, [BAD]))
             self.assertEqual((two["truncated"], [r["filename"] for r in two["letters"]]), (3, [OWN, BAD]))
             commands = [call.args[1:] for call in calls.call_args_list]
-            self.assertEqual([args for args in commands if args[0] == "cat-file"], [("cat-file", "--batch")])
-            self.assertEqual([args for args in commands if args[0] == "show"],
-                             [("show", self.sha + ":.bridge/contracts.md")])
+            self.assertNotIn("show", [args[0] for args in commands])
+            self.assertEqual([args for args in commands if args[0] == "cat-file"],
+                             [("cat-file", "blob", self.sha + ":.bridge/contracts.md"), ("cat-file", "--batch")])
             calls.reset_mock()
             self.assertEqual(latest(0)["letters"], [])
             calls.assert_not_called()

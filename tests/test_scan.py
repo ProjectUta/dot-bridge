@@ -1191,12 +1191,12 @@ class ScanTests(RepositoryFixture):
         commands = [call.args for call in git_run.call_args_list]
         self.assertNotIn("grep", [args[0] for args in commands])
         pin = items[ONE]["pinned"]
-        reads = {args[1] for args in commands if args[0] == "show"}
-        self.assertEqual(reads, {f"{pin}:.bridge/contracts.md"})
-        # All reads, including the archived context letter, use pinned blob IDs.
+        self.assertNotIn("show", [args[0] for args in commands])
+        # The roster uses a pinned revision and path. All letters use pinned blob IDs.
         blob_reads = {args[2] for args in commands if args[:2] == ("cat-file", "blob")}
         archived_oid = self.reader.objects(pin, ".bridge/archive")[TWO][2]
-        self.assertEqual(blob_reads, {items[name]["blob_id"] for name in items} | {archived_oid})
+        self.assertEqual(blob_reads, {items[name]["blob_id"] for name in items}
+                         | {archived_oid, f"{pin}:.bridge/contracts.md"})
         log = next((self.store.data / "logs").glob("*.log")).read_text("utf-8")
         for name in (BROKEN, "skip.md"):
             self.assertTrue(any(name in line and "字节上限" in line for line in log.splitlines()))

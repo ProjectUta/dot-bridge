@@ -217,6 +217,8 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         git = _clone(stage, key, branch)
         sha = git.pin(branch)
         entries = git.objects(sha, ".bridge")
+        if "DEVICES" in entries:
+            raise ValueError("请从“我的设备”加入")
         if "PROTOCOL.md" not in entries:
             return dict(ok=False, status="no_bridge", key=key, branch=branch,
                         can_create=info["permissions"].get("push") is True, error="该仓库还没有桥")

@@ -241,6 +241,19 @@ class FileLock:
             self._release_if_owned(self.token)
 
 
+def device_keys(state):
+    devices = state.get("devices", {})
+    if devices.get("status") != "active":
+        return set()
+    from .device_protocol import timestamp
+    keys = {Store.key("devices", row["request_hash"]) for row in devices.get("requests", [])
+            if 0 <= time.time() - timestamp(row["at"]) < 86400}
+    me = devices.get("repo", {}).get("me")
+    keys.update(Store.key("devices", item["id"]) for item in devices.get("messages", {}).values()
+                if item["to"] == me and not item["read"])
+    return keys
+
+
 def pending_keys(state):
     """The same letter and warning identities for scan reminders and tray blinking."""
     letters = state.get("tray_letters")

@@ -1,6 +1,7 @@
 (function () {
   "use strict";
 
+  var chatWindowEl = document.getElementById("chat-window");
   var chatBadgeEl = document.getElementById("chat-badge");
   var chatTitleEl = document.getElementById("chat-title");
   var chatMembersEl = document.getElementById("chat-members");
@@ -8,6 +9,16 @@
   var chatFeedEl = document.getElementById("chat-feed");
   var jumpLatestBtnEl = document.getElementById("jump-latest-btn");
   var composerInputEl = document.getElementById("composer-input");
+  var composerSendEl = document.getElementById("composer-send");
+  var sendCancelBtnEl = document.getElementById("send-cancel-btn");
+  var sendConfirmBtnEl = document.getElementById("send-confirm-btn");
+  var deviceToChipEl = document.getElementById("device-to-chip");
+  var deviceTaskChipEl = document.getElementById("device-task-chip");
+  var deviceDirBarEl = document.getElementById("device-dir-bar");
+  var deviceDirLabelEl = document.getElementById("device-dir-label");
+  var deviceDirInputEl = document.getElementById("device-dir-input");
+  var deviceDirCountEl = document.getElementById("device-dir-count");
+  var deviceLockedNoticeEl = document.getElementById("device-composer-locked");
   var chipMentionEl = document.getElementById("chip-mention");
   var toPickerEl = document.getElementById("to-picker");
   var chipToEl = document.getElementById("chip-to");
@@ -113,14 +124,14 @@
     }
   }
 
-  function showToast(text) {
+  function showToast(text, duration) {
     if (!text) return;
     toastEl.textContent = String(text);
     toastEl.classList.add("is-show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
       toastEl.classList.remove("is-show");
-    }, 2400);
+    }, typeof duration === "number" && duration > 0 ? duration : 2400);
   }
 
   function resolveTheme(theme) {
@@ -2006,6 +2017,7 @@
   }
 
   function renderFeed(opts) {
+    if (devicesChat && devicesChat.isActive()) return;
     var preserveAnim = Boolean(opts && opts.preserveAnim);
     var savedScrollTop = chatFeedEl.scrollTop;
     var openBody = preserveAnim && chatFeedEl.querySelector(".msg-full-body");
@@ -2495,6 +2507,10 @@
   }
 
   function openComposerConfirm(ev) {
+    if (devicesChat && devicesChat.isActive()) {
+      devicesChat.openSendPreview();
+      return;
+    }
     if (!state.groupId) {
       showToast("当前没有可用的群组");
       return;
@@ -2750,6 +2766,38 @@
     composerInputEl.value = composerDrafts.get(group) || "";
   }
 
+  var devicesChat = window.DotBridgeDevices
+    ? window.DotBridgeDevices.createChatController({
+        chatWindowEl: chatWindowEl,
+        chatBadgeEl: chatBadgeEl,
+        chatTitleEl: chatTitleEl,
+        chatMembersEl: chatMembersEl,
+        chatFeedEl: chatFeedEl,
+        composerInputEl: composerInputEl,
+        composerSendEl: composerSendEl,
+        sendConfirmEl: sendConfirmEl,
+        sendConfirmTitleEl: sendConfirmTitleEl,
+        sendConfirmMetaEl: sendConfirmMetaEl,
+        sendConfirmWarningsEl: sendConfirmWarningsEl,
+        sendConfirmStatusEl: sendConfirmStatusEl,
+        sendConfirmPreviewEl: sendConfirmPreviewEl,
+        sendCancelBtnEl: sendCancelBtnEl,
+        sendConfirmBtnEl: sendConfirmBtnEl,
+        deviceToChipEl: deviceToChipEl,
+        deviceTaskChipEl: deviceTaskChipEl,
+        deviceDirBarEl: deviceDirBarEl,
+        deviceDirLabelEl: deviceDirLabelEl,
+        deviceDirInputEl: deviceDirInputEl,
+        deviceDirCountEl: deviceDirCountEl,
+        deviceLockedNoticeEl: deviceLockedNoticeEl,
+        onToast: showToast,
+        onUpdateJumpLatest: scheduleJumpLatestUpdate,
+        getLanguage: function () {
+          return (window.DotBridgeData && window.DotBridgeData.language) || "zh";
+        }
+      })
+    : null;
+
   var recentGroups = new Map();
   var refreshVersion = 0;
   function doRefresh(opts) {
@@ -2757,14 +2805,21 @@
     var groups = event && event.version === refreshVersion + 1 ? event.groups : null;
     var version = event && event.version;
     if (version) refreshVersion = version;
-    if (groups && state.initialized && groups.indexOf(state.groupId) === -1) return Promise.resolve();
+    var overrideDevice = opts && opts.device ? opts.device : null;
+    var inDeviceMode = Boolean(devicesChat && devicesChat.isActive());
+    if (groups && state.initialized) {
+      var relevant = inDeviceMode ? event.kinds.includes("devices") : groups.includes(state.groupId);
+      if (!relevant) return Promise.resolve();
+    }
     var overrideGroup = opts && opts.group ? opts.group : null;
     var overrideFocus = opts && opts.focus ? opts.focus : null;
     var hasExplicitFocus = Boolean(overrideFocus);
 
-    var targetPromise = overrideGroup
-      ? Promise.resolve({ group: overrideGroup, filename: overrideFocus })
-      : window.DotBridgeData.chatTarget();
+    var targetPromise = overrideDevice
+      ? Promise.resolve({ device: overrideDevice, chat_open: true })
+      : (overrideGroup
+        ? Promise.resolve({ group: overrideGroup, filename: overrideFocus, device: null })
+        : window.DotBridgeData.chatTarget());
 
     return targetPromise.then(function (target) {
       if (!Number.isInteger(version) && target) version = target.version;
@@ -2772,6 +2827,44 @@
         showToast(target.error || "获取当前群组失败");
         return;
       }
+      var devicePeer = overrideDevice || (target && target.device) || null;
+      if (devicePeer && devicesChat) {
+        if (target && typeof target.chat_open === "boolean") state.chatOpenSeen = target.chat_open;
+        if (!inDeviceMode && state.groupId) {
+          composerDrafts.set(state.groupId, composerInputEl.value);
+          hideSendConfirm(false);
+        }
+        var themePromise = window.DotBridgeData.clientTheme
+          ? Promise.resolve(window.DotBridgeData.clientTheme()).catch(function () { return null; })
+          : Promise.resolve(null);
+        var prefPromise = window.DotBridgeData.preferences
+          ? Promise.resolve(window.DotBridgeData.preferences()).catch(function () { return null; })
+          : Promise.resolve(null);
+        return Promise.all([themePromise, prefPromise]).then(function (metaArr) {
+          var pref = metaArr[1];
+          if (pref && typeof pref.language === "string" && pref.language) {
+            window.DotBridgeData.language = pref.language;
+          }
+          var qTheme = window.DotBridgeData.getQueryParam("theme");
+          if (qTheme === "dark" || qTheme === "light") {
+            applyTheme(qTheme);
+          } else if (typeof metaArr[0] === "string" && metaArr[0]) {
+            applyTheme(metaArr[0]);
+          } else if (pref && typeof pref.theme === "string" && pref.theme) {
+            applyTheme(pref.theme);
+          }
+          return devicesChat.refresh(devicePeer).then(function () {
+            state.initialized = true;
+          });
+        });
+      }
+
+      if (devicesChat && devicesChat.isActive()) {
+        devicesChat.exit();
+        composerInputEl.value = composerDrafts.get(state.groupId) || "";
+        state.lastDataSig = "";
+      }
+
       var groupId = target && target.group ? target.group : null;
       // 卡片关上再打开（群没变、数据也没变，不会重画）时，同样回到最新一封；指定了要看的信则不动。
       var reopened = Boolean(target && target.chat_open) && state.chatOpenSeen === false;
@@ -3040,20 +3133,50 @@
     });
   }
 
-  composerInputEl.addEventListener("input", invalidateComposerDraft);
+  composerInputEl.addEventListener("input", function () {
+    if (devicesChat && devicesChat.isActive()) {
+      devicesChat.invalidateDraft();
+    } else {
+      invalidateComposerDraft();
+    }
+  });
+
+  composerInputEl.addEventListener("keydown", function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter" && devicesChat && devicesChat.isActive()) {
+      ev.preventDefault();
+      devicesChat.openSendPreview();
+    }
+  });
 
   document.getElementById("composer-send").addEventListener("click", openComposerConfirm);
-  document.getElementById("send-cancel-btn").addEventListener("click", function () {
-    hideSendConfirm(true);
+  sendCancelBtnEl.addEventListener("click", function () {
+    if (devicesChat && devicesChat.isActive()) {
+      devicesChat.cancelSendPreview(true);
+    } else {
+      hideSendConfirm(true);
+    }
   });
-  document.getElementById("send-confirm-btn").addEventListener("click", confirmSend);
+  sendConfirmBtnEl.addEventListener("click", function () {
+    if (devicesChat && devicesChat.isActive()) {
+      devicesChat.confirmSend();
+    } else {
+      confirmSend();
+    }
+  });
 
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape") {
-      if (state.toDropdownOpen) {
+      if (devicesChat && devicesChat.isModalOpen()) {
+        ev.preventDefault();
+        devicesChat.closeModal();
+      } else if (state.toDropdownOpen) {
         setToDropdownOpen(false);
       } else if (!sendConfirmEl.classList.contains("is-hidden-el")) {
-        hideSendConfirm(true);
+        if (devicesChat && devicesChat.isActive()) {
+          devicesChat.cancelSendPreview(true);
+        } else {
+          hideSendConfirm(true);
+        }
       }
     }
   });
@@ -3078,7 +3201,7 @@
         jumpLatestBtnEl.classList.remove("is-shielding");
       }, 500);
       // 回到最新消息 = 不再看选中的那封：取消选中（卡片蓝框、回复栏、侧边栏高亮）。
-      if (state.focusId || state.expandedId || state.focusWarningSha) {
+      if (!(devicesChat && devicesChat.isActive()) && (state.focusId || state.expandedId || state.focusWarningSha)) {
         state.expandedId = null;
         state.focusId = null;
         state.focusWarningSha = null;
@@ -3106,6 +3229,17 @@
         // Ignore malformed storage values
       }
     }
+    if (!window.DotBridgeData.hasBackend() && ev && ev.key === "dotbridge_v2_language" && ev.newValue) {
+      try {
+        window.DotBridgeData.language = JSON.parse(ev.newValue);
+        if (devicesChat && devicesChat.isActive()) devicesChat.onLanguageChange();
+      } catch (_err) {
+        // Ignore malformed storage values
+      }
+    }
+    if (window.DotBridgeData.isPreview() && ev && ev.key === window.DotBridgeData.DEVICE_TARGET_KEY) {
+      refresh();
+    }
   });
 
   window.DotBridgeV2 = {
@@ -3113,8 +3247,12 @@
     focus: focusMessage,
     ready: window.DotBridgeData.startCard(refresh),
     prepare: function (target) {
+      if (target.device && devicesChat) {
+        return refreshQueued({ device: target.device, fromExternal: true })
+          .then(function () { return devicesChat.activePeerId() === target.device; });
+      }
       var focus = target.filename || (target.warning ? "warning:" + target.warning : null);
-      if (state.groupId === target.group && !focus) return Promise.resolve(true);
+      if (!(devicesChat && devicesChat.isActive()) && state.groupId === target.group && !focus) return Promise.resolve(true);
       return refreshQueued({group: target.group, focus: focus, useCache: true, fromExternal: true})
         .then(function () { return state.groupId === target.group; });
     }

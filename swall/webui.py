@@ -1,4 +1,5 @@
 """本地审核窗口。JS 传来的标识只用于匹配当前队列或告警。"""
+from contextlib import suppress
 from datetime import date, datetime, timedelta
 from functools import partial, wraps
 from inspect import signature
@@ -108,11 +109,11 @@ def _write(method, *, persist=False):
             if posted:
                 self._refresh(groups=posted, kinds=["notices"])
         elif result.get("ok"):
-            if "groups" in result:
+            if method.__name__ in ("client_devices_confirm", "client_devices_start_confirm"):
+                self._refresh(groups=[], kinds=["devices"])
+            elif "groups" in result:
                 self._refresh(groups=result["groups"], kinds=["pending", "history"])
-                if result.get("queued"):
-                    self._outbox_wake.set()
-            elif method.__name__ in ("client_chat_focus", "open_chat", "close_chat") or (
+            elif method.__name__ in ("client_chat_focus", "open_chat", "open_device_chat", "close_chat") or (
                     method.__name__ == "_scan_open" and "group" in result):
                 self._refresh(drawer_only=True, groups=[], kinds=["focus"])
             elif method.__name__ == "ack":
@@ -121,6 +122,8 @@ def _write(method, *, persist=False):
                 self._refresh(groups=[args[0] if args else kwargs["group"]], kinds=["history", "starred"])
             elif method.__name__ not in ("toggle_drawer", "_scan_open", "_toggle_requested"):
                 self._refresh()
+            if result.get("queued"):
+                self._outbox_wake.set()
         return result
     return operation
 
@@ -207,6 +210,9 @@ def _reply_all(item, repo):
 
 
 class Api(ClientApi):
+    client_devices_status = _read(ClientApi.client_devices_status)
+    client_devices_discover = _read(ClientApi.client_devices_discover)
+    client_devices_messages = _read(ClientApi.client_devices_messages)
     admin_groups = _persist(ClientApi.admin_groups)
     announce_preview = _persist(ClientApi.announce_preview)
     announce_send = _persist(ClientApi.announce_send)
@@ -241,6 +247,7 @@ class Api(ClientApi):
     drawer_data = _read(ClientApi.drawer_data)
     chat_data = _read(ClientApi.chat_data)
     open_chat = _write(ClientApi.open_chat)
+    open_device_chat = _write(ClientApi.open_device_chat)
     client_chat_focus = _write(ClientApi.client_chat_focus)
     close_chat = _write(ClientApi.close_chat)
     toggle_drawer = _write(ClientApi.toggle_drawer)
@@ -288,7 +295,24 @@ class Api(ClientApi):
         self._targets = None
         self._targets_at = 0.0
 
+    def _refresh_device_title(self):
+        # A rename can arrive while the card stays open, without a new presentation.
+        target = self._chat_target
+        if not target or "device" not in target:
+            return
+        try:
+            current = self._device_chat_target(target["device"])
+        except (OSError, ValueError):
+            return
+        if current and current != target and self._chat_target is target:
+            target["label"] = current["label"]
+            if self._chat_open and self._chat_window is not None:
+                with suppress(Exception):
+                    self._chat_window.set_title("Dot Bridge · " + current["label"])
+
     def _refresh(self, *, drawer_only=False, groups=None, kinds=None):
+        if kinds and "devices" in kinds:
+            self._refresh_device_title()
         with self._round_lock:
             if kinds != ["focus"]:
                 self._refresh_version += 1
@@ -399,7 +423,7 @@ class Api(ClientApi):
             hotkey = "Alt+Z"
         group_settings = {}
         if group is None:
-            group = self.client_chat_target()["group"]
+            group = self.client_chat_target().get("group")
         elif group not in self._repos:
             raise ValueError(t("missing_repo", lang))
         else:
@@ -1177,7 +1201,17 @@ def _deliver_outbox(api, stop):
     while not stop.is_set():
         try:
             state = api._store.read()
-            groups = {r["group"] for r in state["outbox"].values() if r["status"] == "pending"}
+            groups = {r["group"] for r in state["outbox"].values()
+                      if r["kind"] != "device" and r["status"] == "pending"}
+            if state.get("devices") and not stop.is_set():
+                from . import devices
+                try:
+                    with api._store.broadcasting():
+                        changed = devices.drain(api._config, api._store)
+                except (OSError, ValueError, RuntimeError):
+                    changed = True  # A failed sync can still record an alarm or a delivery error.
+                if changed:
+                    api._refresh(groups=[], kinds=["devices"])
             check_mentions = time.monotonic() >= last_mentions
             if check_mentions:
                 groups.update(json.loads(k)[0] for k in state["mention_retries"])
@@ -1204,11 +1238,18 @@ def _deliver_outbox(api, stop):
         api._outbox_wake.clear()
 
 
+def _device_snapshot(store):
+    state = store.read()
+    jobs = {key: row for key, row in state["outbox"].items() if row.get("kind") == "device"}
+    return state.get("devices"), jobs
+
+
 def _watch_ui(api, token, stop, wait_request=None):
     data = api._store.data
     directory = data / "ui-requests"
     paths = [data / name for name in ("state.json", "settings.json", "health.json", "queue")]
     previous = None
+    device_snapshot = None
     if api._config_path is not None:
         paths.append(api._config_path)
     previous_dark = None
@@ -1259,6 +1300,11 @@ def _watch_ui(api, token, stop, wait_request=None):
                 finally:
                     api._write_lock.release()
             due = time.monotonic() >= next_refresh
+            devices_changed = False
+            if previous is None or stamp[0] != previous[0]:
+                snapshot = _device_snapshot(api._store)
+                devices_changed = previous is not None and snapshot != device_snapshot
+                device_snapshot = snapshot
             local = (previous and stamp[1:3] == previous[1:3] and stamp[4:] == previous[4:]
                      and api._store.already_broadcast((previous[0], previous[3]), (stamp[0], stamp[3])))
             if local and not due:
@@ -1268,7 +1314,11 @@ def _watch_ui(api, token, stop, wait_request=None):
                     next_theme_check = 0
                 previous = stamp
                 next_refresh = time.monotonic() + 30
-                api._refresh()
+                # A scan can publish group and device changes in the same round.
+                if devices_changed:
+                    api._refresh(kinds=["devices"])
+                else:
+                    api._refresh()
             if sys.platform == "win32" and time.monotonic() >= next_theme_check:
                 next_theme_check = time.monotonic() + 5
                 dark = _dark(api.client_theme())

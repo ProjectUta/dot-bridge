@@ -6,7 +6,7 @@
 
 两窗共享一把非阻塞写锁。标为“写锁”的方法并发时可返回 `{"ok":false,"error":"正在处理上一个操作"}`。读方法可在发送过程中使用。错误说明按所选语言返回，界面判断 `ok === false`。成功的旧查询也可能直接返回数组、字符串或没有 `ok` 的对象。
 
-后端通过 `window.DotBridgeV2.refresh({groups, kinds, version})` 通知可见窗口。焦点通知在同一数据版本内更新选中态。每个页面加载后调用 `window.DotBridgeV2.refresh()` 预读一次。窗口控制接口返回已接受的目标状态。展示预读的内容后再刷新，可见页面在其他写操作、外部扫描变动时收到刷新通知，并有 30 秒兜底。隐藏页保留内存中的内容，暂停刷新。请求进行中收到通知时，合并刷新并保留最后一次。群聊页通过 `client_chat_target()` 确定群组，再调用 `chat_data(group)`。`focus` 为信件文件名时定位信件并展开帮读要点，为字符串 `"warning:<完整 SHA>"` 时定位该群的告警卡片，null 表示无定位目标。
+后端通过 `window.DotBridgeV2.refresh({groups, kinds, version})` 通知可见窗口。焦点通知在同一数据版本内更新选中态。每个页面加载后调用 `window.DotBridgeV2.refresh()` 预读一次。窗口控制接口返回已接受的目标状态。展示预读的内容后再刷新，可见页面在其他写操作、外部扫描变动时收到刷新通知，并有 30 秒兜底。隐藏页保留内存中的内容，暂停刷新。请求进行中收到通知时，合并刷新并保留最后一次。聊天页通过 `client_chat_target()` 确定目标。设备会话调用 `client_devices_messages(device)`，群聊调用 `chat_data(group)`。群聊的 `focus` 为信件文件名时定位信件并展开帮读要点，为字符串 `"warning:<完整 SHA>"` 时定位该群的告警卡片，null 表示无定位目标。
 
 ## 安装引导
 
@@ -747,11 +747,17 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 }
 ```
 
-### `client_chat_target(with_version=false)`
+#### `client_chat_target(with_version=false)`
 
 传入 `true` 时额外返回当前刷新 `version`。首次加载也可用它让 `drawer_data`、`chat_data` 与 `get_state` 共用同一份快照。
 
-`chat_open` 为布尔值，表示群聊卡片的开关状态。关闭后仍保留最近目标，侧边栏在 `chat_open` 为 false 时清除高亮。
+`chat_open` 为布尔值，表示聊天卡片的开关状态。关闭后仍保留最近目标，侧边栏在 `chat_open` 为 false 时清除高亮。
+
+设备会话返回 `device`（对端 ID）和 `label`（设备名），省略 `group`、`filename` 和 `warning`。
+
+```json
+{"args":[true],"result":{"device":"<对端 ID>","label":"Notebook","chat_open":true,"version":7}}
+```
 
 不占用 UI 写锁。信件目标返回群和文件名，告警目标返回群、`filename: null` 及 `warning` 完整提交号。首次访问时返回第一个配置群及 null 文件名，没有配置群时两项均为 null。渲染定位以当前 `chat_data(group).focus` 为准。
 
@@ -1541,3 +1547,101 @@ main.py send-status ID [--json]
 确认后复验缓存清单的原始字节和预览，下载至 `data/update/`，核对大小和 SHA-256。Windows 使用 `/UPDATEFROM=<当前目录> /LANG=<zhCN|en|ja> /SILENT /SUPPRESSMSGBOXES /NORESTART`。安装程序通过 `-Detect` 核实原目录并沿用后端、待确认状态和托盘设置。目录不符或未检测到已有安装即中止。macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac.sh --install-dir <当前目录>`，沿用原设置。启动后仅退出本次托盘。安装器按原设置启动托盘，未启用托盘时辅助进程在成功后重新打开窗口，并负责清理临时文件。
 
 本地浏览器预览（`?preview=1`）可追加 `&update=available`、`&update=error`、`&update=none`。默认无更新。
+
+## 我的设备
+
+设备操作不接受群键作为收发地址。设备名、工作目录说明、模型意见和正文都按不可信纯文本显示。调用失败返回 `{ok:false,error}`。时间用 UTC，哈希用小写十六进制。安装引导和完整客户端都可以调用前四个方法。
+
+| 本地 API | DotBridgeData 方法 | 用途 |
+| --- | --- | --- |
+| `client_devices_status()` | `devicesStatus()` | 读本机已核验的名单、待处理申请和状态 |
+| `client_devices_discover()` | `devicesDiscover()` | GitHub 登录后检查本人私库，包含自定义名称 |
+| `client_devices_start_preview(action, values)` | `devicesStartPreview` | 引导专用操作集，限 enable、join、reset |
+| `client_devices_start_confirm(action, values, preview_hash, confirmed=false)` | `devicesStartConfirm` | 确认引导操作 |
+| `client_devices_preview(action, values)` | `devicesPreview` | 完整客户端预览，含引导操作 |
+| `client_devices_confirm(action, values, preview_hash, confirmed=false)` | `devicesConfirm` | 确认刚核对过的操作 |
+| `open_device_chat(peer)` | `openDeviceChat(peer)` | 在聊天窗口打开设备会话 |
+| `client_devices_messages(peer)` | `devicesMessages(peer)` | 读取与指定设备 ID 的会话和投递状态 |
+
+### 发现、状态和刷新
+
+登录后先查状态。`disabled` 时调用发现接口，展示 `repositories` 各项的设备名和数量。已登记的安装只使用绑定的仓库，发现结果为空列表。设备跟随后台扫描，可由完整客户端用已有的 `client_scan_now()` 触发。
+
+确认设备操作、后台投递或扫描发现设备状态和消息变化时，刷新事件的 `kinds` 包含 `"devices"`。收到此类事件或全量刷新时，侧边栏重新读取设备状态，设备聊天页重新读取状态和当前会话。仅设备变化时可传 `groups: []`，扫描同时影响群聊时保留全量范围。空群组列表本身不表示设备有变化。
+
+#### `client_devices_discover()`
+
+```json
+{"args":[],"result":{"ok":true,"account":"Fern","repositories":[{"key":"Fern/dot-bridge-devices","tail":"<尾哈希>","devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>"}]}]}}
+```
+
+#### `client_devices_status()`
+
+```json
+{"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-devices","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","sig":"<签名>","code":"482 913","request_hash":"<申请哈希>"}]}}
+```
+
+状态的 `devices` 和 `requests` 就是设备列表和有效申请列表。设备 ID 是 32 个十六进制字符。`synced_at` 是本机同步时间，`last_activity` 是对端最近一次可核实的签名活动时间，未知时为 null。不要用它推断在线状态。申请卡显示 `code`，并提醒两台电脑的码一致再允许。新机只显示本机保存的配对码。已移除、拒绝或过期时可重新申请。
+
+仅 `active` 可收发。`waiting` 等待批准，`rejected` 表示申请被拒绝、删除或替换，`expired` 已满 24 小时，`removed` 本机已移除。`reset` 表示别的设备重置，`alarm` 表示无法确认名单或身份，两者都应突出显示 `warning`。告警期间保留上次可信名单供查看。`notices` 在模块内显示，不弹窗。
+
+### 预览和确认
+
+先传 `action` 和下表的 `values`，展示返回的操作内容。用户明确确认后原样传回这两个参数、`preview_hash` 和布尔值 true。每份安装一次保留一个预览，15 分钟内有效，确认成功后不能复用。申请卡必须传回当时显示的申请哈希。重置应单独展示全部旧设备以及 `warning`。开启会展示账号和仓库键、私有状态、可见范围及写入文件。名单操作确认成功返回新状态。
+
+| action | values | 核对要点 |
+| --- | --- | --- |
+| enable | `{name,repository?}` | 新建私库，默认 dot-bridge-devices，已有仓库不会覆盖 |
+| join、reset | `{name,key,tail}` | 用发现或状态结果的仓库和尾哈希，首次操作可省略 name 使用电脑名 |
+| approve、reject | `{id,request_hash}` | 核对预览的 request 及其六位码 |
+| rename | `{id,name}` | 名字可显示、1 至 40 字符、不区分大小写去重 |
+| remove | `{id}` | 对照 target 二次确认，可移除自己 |
+| send | `{to,body,task?,directory?}` | 单个对端 ID。task 为布尔值，任务可带至多 1000 字符的目录说明。展示返回的 `warnings` 本地检查提示 |
+| read | `{id}` | 来信 ID，核对原文后将本机签名回执入队 |
+| handoff | `{id,target}` | 一次只转交一封。目标取 client_preferences 的 handoff_options，或 file。逐封展示 raw、analysis、goal 和目标并由用户确认 |
+
+#### `client_devices_start_preview(action, values)`
+
+```json
+{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-devices","tail":"<尾哈希>"}],"result":{"ok":true,"action":"join","key":"Fern/dot-bridge-devices","repo_id":101,"owner_id":42,"branch":"main","tail":"<尾哈希>","me":null,"name":"Notebook","devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>"}],"preview_hash":"<预览哈希>"}}
+```
+
+#### `client_devices_start_confirm(action, values, preview_hash, confirmed=false)`
+
+```json
+{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-devices","tail":"<尾哈希>"},"<预览哈希>",true],"result":{"ok":true,"status":"waiting","key":"Fern/dot-bridge-devices","me":"<新机 ID>","default_name":"Notebook","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T11:59:00Z","code":"482 913","warning":"","notices":[],"devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":false,"unread":0,"last_activity":null}],"requests":[]}}
+```
+
+#### `client_devices_preview(action, values)`
+
+```json
+{"args":["send",{"to":"<对端 ID>","body":"列出交付清单","task":true,"directory":"果园项目"}],"result":{"ok":true,"action":"send","key":"Fern/dot-bridge-devices","me":"<本机 ID>","tail":"<尾哈希>","warnings":[],"recipient":{"id":"<对端 ID>","name":"Notebook","system":"Darwin","public":"<公钥>"},"envelope":{"from":"<本机 ID>","to":"<对端 ID>","seq":1,"body":"列出交付清单","task":true,"directory":"果园项目"},"preview_hash":"<预览哈希>"}}
+```
+
+#### `client_devices_confirm(action, values, preview_hash, confirmed=false)`
+
+```json
+{"args":["send",{"to":"<对端 ID>","body":"列出交付清单","task":true,"directory":"果园项目"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
+```
+
+`queued` 只代表已入队。
+
+### 会话
+
+#### `open_device_chat(peer)`
+
+写锁。只接受本机处于 `active` 状态时已核验名单中的其他设备 ID，无需配置群组。成功后窗口标题使用设备名，并向可见侧边栏发送 `focus` 通知。无效目标保留原会话。收起侧边栏后再展开时重新核对名单，仍有效才按最新设备名恢复。手动关闭的会话不会自动恢复。
+
+```json
+{"args":["<对端 ID>"],"result":{"ok":true,"device":"<对端 ID>","label":"Notebook"}}
+```
+
+#### `client_devices_messages(peer)`
+
+```json
+{"args":["<对端 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":1,"body":"列出交付清单","task":true,"directory":"果园项目","read":false,"delivery":"published","handoff_ready":false}]}}
+```
+
+会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。任务卡仅在用户点击后进入转交预览，工作目录说明不授予路径权限。任务的固定指引为提议下一步计划（`plan`），普通消息只要求概述（`brief`）。打开 AI 成功时 `launched:true` 并同步回执，手动交接保留未读。
+
+本地浏览器预览可用 `?preview=1&devices=active`，把 active 换成上述任一状态或 disabled。active 含申请、任务、已读消息和丢弃提醒。mock 不访问 GitHub 或启动助手。

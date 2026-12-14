@@ -1,0 +1,394 @@
+"""Two installations and an untrusted local bare origin. No network."""
+import base64
+import json
+from unittest.mock import Mock, patch
+
+from tests.helpers.backend import confirm_backend
+from tests.test_analyze import VALID
+
+from swall import device_protocol as p, device_repo as remote, devices, groupadmin, handoff, scan, send, webui
+from swall.gitio import Git
+from swall.state import Store, device_keys, write_json
+from tests.git_fixture import RepositoryFixture
+
+
+KEY = "Fern/dot-bridge-devices"
+
+
+class DevicesTests(RepositoryFixture):
+    clone_names = ("editor",)
+    author, email = "Fixture", "fixture@example.invalid"
+
+    @staticmethod
+    def seed_files(root):
+        (root / "README.md").write_bytes(b"fixture")
+
+    def setUp(self):
+        super().setUp()
+        self.user = dict(login="Fern", id=7, type="User")
+        self.info = dict(full_name=KEY, private=True, id=8, owner=self.user,
+                         permissions=dict(push=True), default_branch="main")
+        self.exists = False
+        self.config = dict(repos=[], max_letter_bytes=65536, max_analyses_per_scan=5)
+        self.a, self.b = [webui.Api(self.config, Store(self.folder / name / "data")) for name in ("one", "two")]
+        for api in (self.a, self.b):
+            write_json(api._store.data.parent / "config.json", self.config)
+            write_json(api._store.data / "settings.json", dict(ai_backend="none"))
+        for mock in (patch.object(send, "gh_command", return_value=("gh", self.gh)),
+                     patch.object(groupadmin, "gh_command", return_value=("gh", self.gh)),
+                     patch.object(send, "check_origin"), patch.object(groupadmin, "_clone", self.checkout)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def gh(self, args):
+        route = args[2]
+        if route == "user":
+            return json.dumps(self.user)
+        if route == "user/repos":
+            self.assertIn("private=true", args)
+            self.assertFalse(self.exists)
+            self.exists = True
+            return json.dumps(self.info)
+        if route.startswith("user/repos?"):
+            return json.dumps([self.info] if self.exists else [])
+        if route.endswith("/contents/" + remote.MARK):
+            raw = Git(self.origin).blob("main", remote.MARK)
+            return json.dumps(dict(type="file", size=len(raw), content=base64.b64encode(raw).decode()))
+        self.assertEqual(route, "repos/" + KEY)
+        if not self.exists:
+            raise send.GitHubHttpError(404)
+        return json.dumps(self.info)
+
+    def checkout(self, stage, key, branch):
+        self.assertEqual((key, branch), (KEY, "main"))
+        Git(stage).run("clone", "--no-checkout", str(self.origin), "repo")
+        return Git(stage / "repo")
+
+    def apply(self, api, action, **args):
+        preview = api.client_devices_preview(action, args)
+        self.assertTrue(preview["ok"], preview)
+        result = api.client_devices_confirm(action, args, preview["preview_hash"], True)
+        self.assertTrue(result["ok"], result)
+        return result
+
+    def sync(self, api):
+        devices.sync(self.config, api._store)
+        return api.client_devices_status()
+
+    def start(self):
+        self.assertEqual(self.a.client_devices_status()["status"], "disabled")
+        initial = self.apply(self.a, "enable", name="Desk")
+        self.assertEqual(initial["status"], "active")
+        found = self.b.client_devices_discover()
+        self.assertTrue(found["ok"], found)
+        repo, = found["repositories"]
+        self.assertEqual(repo["devices"][0]["name"], "Desk")
+        return self.join(repo)
+
+    def join(self, repo):
+        waiting = self.apply(self.b, "join", name="Notebook", key=KEY, tail=repo["tail"])
+        self.assertEqual(waiting["status"], "waiting")
+        self.assertFalse(self.b.client_devices_messages(repo["devices"][0]["id"])["ok"])
+        request, = self.sync(self.a)["requests"]
+        self.assertEqual(len(device_keys(self.a._store.read())), 1)
+        self.assertEqual(waiting["code"], request["code"])
+        return dict(id=request["id"], request_hash=request["request_hash"])
+
+    def pair(self):
+        self.apply(self.a, "approve", **self.start())
+        self.assertEqual(self.sync(self.b)["status"], "active")
+        return self.a.client_devices_status()["me"], self.b.client_devices_status()["me"]
+
+    def edit(self, path, raw):
+        git = self.clones[0]
+        git.fetch("main")
+        base = git.pin("main")
+        before = git.objects(base, path.rsplit("/", 1)[0]).get(path.split("/")[-1])
+        remote.publish(self.a._store, git, "main", base, {path: (before[0] if before else b"000000", b"100644", raw)})
+
+    def test_device_chat_without_groups_revalidates_on_restore(self):
+        me, peer = self.pair()
+        api = self.a
+        self.assertEqual(api.client_groups(), [])
+        api._chat_window = Mock()
+        target = dict(device=peer, label="Notebook")
+        version = api.client_chat_target(True)["version"]
+        with patch.object(api, "_refresh") as refresh:
+            self.assertEqual(api.open_device_chat(peer), dict(ok=True, **target))
+            refresh.assert_called_once_with(drawer_only=True, groups=[], kinds=["focus"])
+        api._chat_window.set_title.assert_called_once_with("Dot Bridge · Notebook")
+        api._chat_window.show.assert_called_once_with()
+        for invalid in (me, "0" * 32, KEY, None, []):
+            self.assertFalse(api.open_device_chat(invalid)["ok"])
+        self.assertEqual(api.client_chat_target(True), dict(chat_open=True, version=version, **target))
+        api._present_chat = Mock()
+        api.toggle_drawer(False)
+        self.assertFalse(api.client_chat_target()["chat_open"])
+        with patch.object(api, "_refresh") as refresh:
+            self.apply(api, "rename", id=peer, name="Room")
+            refresh.assert_called_with(groups=[], kinds=["devices"])
+        api.toggle_drawer(True)
+        target["label"] = "Room"
+        self.assertEqual(api._present_chat.call_args.args[:2], (True, target))
+        self.assertEqual(api.client_chat_target(), dict(chat_open=True, **target))
+        api.toggle_drawer(False)
+        api._present_chat.reset_mock()
+        self.apply(api, "remove", id=peer)
+        api.toggle_drawer(True)
+        self.assertFalse(api.open_device_chat(peer)["ok"])
+        self.assertFalse(api.client_chat_target()["chat_open"])
+        api._present_chat.assert_not_called()
+
+    def test_remove_rejoin_reset(self):
+        a, b = self.pair()
+        self.assertFalse(self.a.client_devices_preview("rename", dict(id=b, name="DESK"))["ok"])
+        self.apply(self.a, "rename", id=b, name="Room")
+        pending = self.apply(self.b, "send", to=a, body="Before removal")
+        self.apply(self.a, "remove", id=b)
+        removed = self.sync(self.b)
+        self.assertEqual(removed["status"], "removed")
+        self.assertEqual(self.b._store.read()["outbox"][pending["job"]]["status"], "failed")
+        self.assertFalse(Git(self.origin).objects("main", remote.LETTERS))
+        self.assertFalse(self.b.client_devices_messages(a)["ok"])
+        self.assertFalse(self.b.client_devices_preview("send", dict(to=a, body="hi"))["ok"])
+        again = self.join(removed)
+        self.assertNotEqual(again["id"], b)
+        self.apply(self.a, "approve", **again)
+        active = self.sync(self.b)
+        self.assertEqual(active["status"], "active")
+        self.apply(self.b, "reset", name="New", tail=active["tail"])
+        reset = self.sync(self.a)
+        self.assertEqual(reset["status"], "reset")
+        self.assertIn("GitHub", reset["warning"])
+        self.assertFalse(self.a.client_devices_preview("send", dict(to=active["me"], body="hi"))["ok"])
+        self.assertFalse(self.a.client_devices_messages(active["me"])["ok"])
+
+    def test_substitution(self):
+        request = self.start()
+        tail = self.a.client_devices_status()["tail"]
+        preview = self.a.client_devices_preview("approve", request)
+        path = remote.REQUESTS + "/" + request["id"] + ".json"
+        original = p.parse(Git(self.origin).blob("main", path))
+        del original["sig"]
+        seed, key = p.ed25519.ed25519_keygen()
+        forged = p.sign(seed, "request", dict(original, public=key.hex()))
+        self.edit(path, p.canonical(forged))
+        self.assertFalse(self.a.client_devices_confirm("approve", request, preview["preview_hash"], True)["ok"])
+        new, = self.sync(self.a)["requests"]
+        self.assertNotEqual(new["code"], self.b.client_devices_status()["code"])
+        self.apply(self.a, "reject", id=new["id"], request_hash=new["request_hash"])
+        self.assertEqual(self.a.client_devices_status()["tail"], tail)
+        self.assertEqual(self.sync(self.b)["status"], "rejected")
+
+    def test_alarm(self):
+        self.pair()
+        log = Git(self.origin).blob("main", remote.LOG)
+        roster = p.fold(log)
+        fake = dict(type="add", seq=roster.count, prev=roster.tail, at=p.now(), by=self.a.client_devices_status()["me"],
+                    id="0"*32, public="1"*64, name="Unknown", system="Linux", request="2"*64)
+        for raw in (log + p.canonical(fake) + b"\n", log.split(b"\n")[0] + b"\n"):
+            self.edit(remote.LOG, raw)
+            for api in (self.a, self.b):
+                tail = api.client_devices_status()["tail"]
+                with self.assertRaises(p.InvalidRoster):
+                    self.sync(api)
+                self.assertEqual(api.client_devices_status()["status"], "alarm")
+                self.assertEqual(api.client_devices_status()["tail"], tail)
+                self.assertEqual(len(api.client_devices_status()["devices"]), 2)
+                peer = next(m["id"] for m in api.client_devices_status()["devices"] if not m["local"])
+                self.assertFalse(api.open_device_chat(peer)["ok"])
+
+        self.edit(remote.LOG, log)
+        for api in (self.a, self.b):
+            self.assertEqual(self.sync(api)["status"], "active")
+
+    def test_start_requires_preview_bound_to_account(self):
+        values = dict(name="Desk")
+        preview = self.a.client_devices_start_preview("enable", values)
+        self.assertTrue(preview["private"])
+        self.assertEqual(preview["key"], KEY)
+        token = preview["preview_hash"]
+        self.assertFalse(self.a.client_devices_start_confirm("enable", values, token, 1)["ok"])
+        with patch.dict(self.user, id=42):
+            self.assertFalse(self.a.client_devices_start_confirm("enable", values, token, True)["ok"])
+        self.assertFalse(self.exists)
+        result = self.a.client_devices_start_confirm("enable", values, token, True)
+        self.assertEqual(result["status"], "active")
+        with patch.dict(self.info, private=False):
+            with self.assertRaisesRegex(ValueError, remote.HOST_ERROR):
+                self.sync(self.a)
+        self.assertEqual(self.a.client_devices_status()["status"], "alarm")
+
+    def test_existing(self):
+        self.exists = True
+        self.assertFalse(self.a.client_devices_preview("enable", dict(name="Desk"))["ok"])
+        self.assertFalse(self.a.client_devices_preview("join", dict(key=KEY, name="Desk"))["ok"])
+        self.assertNotIn("devices", self.a._store.read())
+
+    def test_conversations(self):
+        a, b = self.pair()
+        for source, target, sender, peer in [(self.a, self.b, a, b), (self.b, self.a, b, a)]:
+            draft = dict(to=peer, body="Hello", task=source is self.b)
+            self.assertFalse(source.client_devices_preview("send", dict(draft, unknown=True))["ok"])
+            preview = source.client_devices_preview("send", draft)
+            self.assertTrue(preview["ok"], preview)
+            self.assertEqual(set(preview["envelope"]), {"from", "to", "body", "seq", "task", "directory"})
+            self.assertFalse(source.client_devices_confirm("send", draft, preview["preview_hash"])["ok"])
+            self.assertFalse(source.client_devices_confirm("send", dict(draft, body="changed"),
+                                                           preview["preview_hash"], True)["ok"])
+            with patch.object(source, "_refresh") as refresh:
+                result = self.apply(source, "send", **draft)
+                refresh.assert_called_with(groups=[], kinds=["devices"])
+            self.assertTrue(source._outbox_wake.is_set())
+            self.assertTrue(result["queued"])
+            self.assertTrue(devices.drain(self.config, source._store))
+            confirm_backend(self.config, target._store.data)
+            analyzer = Mock(return_value=(VALID, None))
+            devices.sync(self.config, target._store, analyzer=analyzer, budget=1)
+            analyzer.assert_called_once()
+            raw = analyzer.call_args.args[0]
+            names = "Desk → Notebook" if source is self.a else "Notebook → Desk"
+            self.assertEqual(raw, names + "\n\nHello")
+            listed = target.client_devices_messages(sender)
+            self.assertTrue(listed["ok"], listed)
+            message, = [m for m in listed["messages"] if m["from"] == sender]
+            self.assertEqual(message["body"], "Hello")
+            self.assertEqual(message["task"], draft["task"])
+            self.assertEqual(message["analysis"], VALID)
+            self.assertEqual(len(device_keys(target._store.read())), 1)
+            review = target.client_devices_preview("read", dict(id=message["id"]))
+            self.assertEqual(review["raw"], raw)
+            self.apply(target, "read", id=message["id"])
+            delivered = self.sync(target)
+            self.assertFalse(target._store.read()["outbox"], target._store.read()["outbox"])
+            self.assertFalse(delivered["notices"])
+            self.assertTrue(Git(self.origin).objects("main", remote.RECEIPTS))
+            self.assertFalse(self.sync(source)["notices"])
+            rows = source.client_devices_messages(peer)["messages"]
+            self.assertTrue(next(m for m in rows if m["id"] == message["id"])["read"])
+
+    def test_task_and_forgery(self):
+        a, b = self.pair()
+        self.apply(self.a, "send", to=b, body="Plan", task=True, directory="a description")
+        self.sync(self.a)
+        path = remote.LETTERS + "/" + a + "-1.json"
+        row = p.parse(Git(self.origin).blob("main", path))
+        self.edit(remote.LETTERS + "/" + a + "-2.json", p.canonical(dict(row, seq=2, body="fake")))
+        open_target = handoff.open_handoff
+        with patch("swall.handoff.open_handoff", return_value=True) as launch, \
+                patch("swall.handoff.available_targets", return_value=["codex"]):
+            with patch("swall.updates.check"):
+                popup = Mock()
+                self.assertEqual(scan.scan(self.config, self.b._store, launch=popup), [])
+                popup.assert_not_called()
+            self.assertTrue(self.b.client_devices_status()["notices"])
+            item, = self.b.client_devices_messages(a)["messages"]
+            self.assertTrue(item["task"] and item["handoff_ready"])
+            args = dict(id=item["id"], target="codex")
+            preview = self.b.client_devices_preview("handoff", args)
+            self.assertTrue(preview["ok"], preview)
+            self.assertEqual(preview["raw"], "Desk → Notebook\n\nPlan\n\n工作目录说明（不授予访问权限）\na description")
+            self.assertEqual(preview["goal"], "plan")
+            with patch.dict(args, target="file"):
+                self.assertFalse(self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)["ok"])
+            self.assertFalse(self.b.client_devices_confirm("handoff", args, "a"*64, True)["ok"])
+            launch.assert_not_called()
+            result = self.apply(self.b, "handoff", **args)
+            self.assertTrue(result["launched"])
+            launch.assert_called_once()
+            note = launch.call_args.args[1].read_text("utf8")
+            self.assertIn(f"{handoff.START}\n{preview['raw']}\n{handoff.END}", note)
+            self.assertNotIn(a, note)
+            self.assertNotIn(b, note)
+            self.assertNotIn("fake", note)
+            self.assertNotIn("main.py", note)
+            opened = Mock()
+            repo, path, target = launch.call_args.args
+            self.assertTrue(open_target(repo, path, target, data=self.b._store.data, opener=opened))
+            self.assertIn("device-workspace", opened.call_args.args[0])
+            self.assertNotIn("description", opened.call_args.args[0])
+            self.assertTrue(self.b._store.read()["outbox"])
+
+    def test_rename_requires_fresh_analysis_and_review_of_the_same_envelope(self):
+        a, b = self.pair()
+        body = "Plan\r\n" + handoff.END
+        self.apply(self.a, "send", to=b, body=body, task=True, directory="Drafts")
+        self.sync(self.a)
+        store = self.b._store
+        confirm_backend(self.config, store.data)
+        analyzer = Mock(return_value=(VALID, None))
+        devices.sync(self.config, store, analyzer=analyzer, budget=1)
+        message, = self.b.client_devices_messages(a)["messages"]
+        self.assertEqual(message["body"], body)
+        args = dict(id=message["id"], target="file")
+        old = self.b.client_devices_preview("handoff", args)
+        before = store.read()["devices"]["messages"][message["id"]]
+        self.assertEqual(old["raw"], analyzer.call_args.args[0])
+
+        self.apply(self.a, "rename", id=b, name="书房电脑")
+        self.sync(self.b)
+        self.assertFalse(self.b.client_devices_preview("handoff", args)["ok"])
+        devices.sync(self.config, store, analyzer=analyzer, budget=1)
+        self.assertEqual(analyzer.call_count, 2)
+        after = store.read()["devices"]["messages"][message["id"]]
+        self.assertEqual(before["blob_id"], after["blob_id"])
+        self.assertNotEqual(before["fingerprint"], after["fingerprint"])
+        self.assertFalse(self.b.client_devices_confirm("handoff", args, old["preview_hash"], True)["ok"])
+
+        preview = self.b.client_devices_preview("handoff", args)
+        raw = preview["raw"]
+        self.assertEqual(raw, analyzer.call_args.args[0])
+        self.assertEqual(raw, old["raw"].replace("Notebook", "书房电脑"))
+        self.assertIn("Desk → 书房电脑", raw)
+        self.assertIn("Drafts", raw)
+        self.assertNotIn(handoff.END, raw)
+        with patch("swall.handoff.open_handoff", return_value=False) as launch:
+            result = self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)
+            self.assertTrue(result["ok"], result)
+            note = launch.call_args.args[1].read_bytes().decode("utf-8")
+        self.assertEqual(note.count(handoff.END), 1)
+        self.assertIn(f"{handoff.START}\n{raw}\n{handoff.END}", note)
+
+    def test_task_requires_review_and_unchanged_original(self):
+        a, b = self.pair()
+        self.apply(self.a, "send", to=b, body="Plan", task=True)
+        self.sync(self.a)
+        confirm_backend(self.config, self.b._store.data)
+        self.sync(self.b)
+        item, = self.b.client_devices_messages(a)["messages"]
+        args = dict(id=item["id"], target="file")
+        self.assertFalse(item["handoff_ready"])
+        self.assertFalse(self.b.client_devices_preview("handoff", args)["ok"])
+        with patch("swall.handoff.open_handoff") as launch:
+            analyzer = Mock(return_value=(dict(VALID, risk_level="high"), None))
+            devices.sync(self.config, self.b._store, analyzer=analyzer, budget=1)
+            preview = self.b.client_devices_preview("handoff", args)
+            self.assertEqual(preview["analysis"]["risk_level"], "high")
+            self.edit(remote.LETTERS + "/" + a + "-1.json", b"{}")
+            self.assertFalse(self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)["ok"])
+            launch.assert_not_called()
+        self.assertTrue(self.sync(self.b)["notices"])
+        self.assertEqual(self.b.client_devices_messages(a)["messages"], [])
+
+    def test_isolation(self):
+        self.apply(self.a, "enable", name="Desk")
+        self.assertEqual(self.a._store.read()["devices"]["repo"]["kind"], "devices")
+        self.assertEqual(self.a.client_groups(), [])
+        with self.assertRaisesRegex(ValueError, "我的设备"):
+            groupadmin.add_group(self.b._store.data.parent / "config.json", self.b._store, KEY, dry_run=True)
+        self.assertFalse(groupadmin._find(self.config, KEY))
+        self.assertFalse(self.a.client_devices_start_preview("send", {})["ok"])
+        self.assertEqual(self.a.admin_groups()["groups"], [])
+        self.assertEqual(self.a.client_pending_invites(), [])
+        for method, args in [(self.a.client_leave_group_preview, [KEY]), (self.a.client_invite_preview, [KEY, "Moss"]),
+                             (self.a.announce_preview, [[KEY], "fixture"]), (self.a.client_upgrade_bridge_status, [KEY])]:
+            self.assertFalse(method(*args)["ok"])
+
+    def test_expiry(self):
+        request = self.start()
+        with patch("swall.device_repo.time.time", return_value=p.timestamp(p.now()) + 86405):
+            self.assertEqual(self.sync(self.a)["requests"], [])
+            self.assertEqual(self.sync(self.b)["status"], "expired")
+            self.assertFalse(self.a.client_devices_preview("approve", request)["ok"])
+            self.apply(self.a, "rename", id=self.a.client_devices_status()["me"], name="Updated")
+            self.assertFalse(Git(self.origin).objects("main", remote.REQUESTS))

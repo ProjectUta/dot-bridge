@@ -9,6 +9,7 @@
   var BACKEND_KEY = "dotbridge_v2_backend";
   var HANDOFF_KEY = "dotbridge_v2_handoff";
   var TRAY_KEY = "dotbridge_v2_tray_enabled";
+  var DEVICE_TARGET_KEY = "dotbridge_v2_device_target";
 
   var VALID_REMINDER_MODES = ["focus", "normal", "dnd"];
   var VALID_THEMES = ["system", "light", "dark"];
@@ -109,6 +110,30 @@
     try {
       if (window.localStorage) {
         window.localStorage.setItem(key, JSON.stringify(val));
+      }
+    } catch (_err) {
+      // Ignore storage errors in restricted environments
+    }
+  }
+
+  function readDeviceTarget() {
+    var val = readStorage(DEVICE_TARGET_KEY, null);
+    if (val && typeof val === "object" && typeof val.peer === "string" && val.peer) {
+      return val.peer;
+    }
+    return null;
+  }
+
+  function writeDeviceTarget(peer) {
+    mockState.active_device = peer;
+    writeStorage(DEVICE_TARGET_KEY, { peer: String(peer), ts: Date.now() });
+  }
+
+  function clearDeviceTarget() {
+    mockState.active_device = null;
+    try {
+      if (window.localStorage) {
+        window.localStorage.removeItem(DEVICE_TARGET_KEY);
       }
     } catch (_err) {
       // Ignore storage errors in restricted environments
@@ -1824,7 +1849,153 @@
     return cardMotion;
   }
 
+  // Device fixtures are isolated from groups and never open an assistant or a file.
+  var deviceMode = getQueryParam("devices") || "disabled";
+  var deviceKey = "Fern/dot-bridge-devices";
+  var desk = {id: "1".repeat(32), name: "书房台式", system: "Windows", public: "a".repeat(64)};
+  var laptop = {id: "2".repeat(32), name: "笔记本", system: "Darwin", public: "b".repeat(64)};
+  var deviceRequest = {id: "3".repeat(32), name: "小电脑", system: "Linux", public: "c".repeat(64),
+    at: new Date().toISOString().split(".")[0] + "Z", code: "482 913", request_hash: "d".repeat(64)};
+  var deviceTail = "e".repeat(64);
+  var deviceMembers = [desk, laptop];
+  var deviceRequests = [deviceRequest];
+  var deviceReceipt = null;
+  var previewCounter = 0;
+  var deviceLetters = [
+    {from: laptop.id, to: desk.id, id: "a".repeat(64), seq: 1, at: "2026-01-02T12:00:00Z",
+      body: "收到了。", read: true, task: false, directory: "", delivery: "published", handoff_ready: false},
+    {from: desk.id, to: laptop.id, id: "b".repeat(64), seq: 1, at: "2026-01-02T12:01:00Z",
+      body: "整理下一步计划", task: true, directory: "果园项目", read: false,
+      delivery: "published", analysis_state: "ready", handoff_ready: true,
+      analysis_error: null, prior_risk: null, analysis_notice: null,
+      analysis: {risk_level: "low", suspicious_instructions: [], said: "整理下一步计划", did: "", situation: "",
+        translated_title: "", translated_body: ""}}
+  ];
+
+  function deviceStatus() {
+    var warnings = {reset: "设备名单已被『新电脑』重置，本机已不在名单内。如果不是你本人操作，请立即检查 GitHub 账号安全",
+      removed: "本机已被移出设备名单", alarm: "设备名单有无法验证的改动",
+      rejected: "申请已被拒绝或删除，请重新申请", expired: "申请已过期，请重新申请"};
+    var active = deviceMode === "active";
+    var list = deviceMode === "disabled" ? [] : active || deviceMode === "alarm" ? deviceMembers : [desk];
+    return {ok: true, status: deviceMode, warning: warnings[deviceMode] || "", default_name: "Notebook",
+      default_repository: "dot-bridge-devices", key: list.length ? deviceKey : null, me: list.length ? laptop.id : null,
+      code: deviceMode === "waiting" ? "482 913" : null, tail: list.length ? deviceTail : null,
+      requests: active ? deviceRequests : [], synced_at: list.length ? deviceRequest.at : null,
+      notices: active ? ["已丢弃未知设备或无法验证的消息"] : [],
+      devices: list.map(function (m) {
+        return Object.assign({}, m, {local: m.id === laptop.id, last_activity: deviceRequest.at, unread: active ? deviceLetters.filter(function (r) {
+          return r.from === m.id && r.to === laptop.id && !r.read;
+        }).length : 0});
+      })};
+  }
+
+  function deviceWrite(start, action, values, hash, confirmed, confirm) {
+    var method = "client_devices_" + (start ? "start_" : "") + (confirm ? "confirm" : "preview");
+    if (isPywebviewPresent()) return callApi(method, confirm ? [action, values, hash, confirmed] : [action, values]);
+    var initial = ["enable", "join", "reset"].includes(action);
+    if (!initial && (start || deviceMode !== "active" ||
+        !["approve", "reject", "rename", "remove", "send", "read", "handoff"].includes(action)))
+      return Promise.resolve({ok: false, error: "无效的设备操作"});
+    var item = deviceLetters.find(function (r) { return r.id === values.id; });
+    var member = deviceMembers.find(function (m) { return m.id === values.id; });
+    var request = deviceRequests.find(function (m) { return m.id === values.id; });
+    if (["approve", "reject"].includes(action) && (!request || request.request_hash !== values.request_hash))
+      return Promise.resolve({ok: false, error: "请重新预览"});
+    var identity = JSON.stringify([action, values]);
+    if (!confirm) {
+      var token = (++previewCounter).toString(16).padStart(64, "0");
+      deviceReceipt = {hash: token, identity: identity};
+      var sender = item && deviceMembers.find(function (m) { return m.id === item.from; });
+      var recipient = item && deviceMembers.find(function (m) { return m.id === item.to; });
+      var result = {ok: true, action: action, key: deviceKey, me: laptop.id, tail: deviceTail,
+        preview_hash: token, name: values.name, target: values.target || member, request: request,
+        devices: deviceMembers, id: values.id, sender: sender, analysis: item && item.analysis,
+        raw: sender && recipient && (sender.name + " → " + recipient.name + "\n\n" + item.body
+          + (item.directory ? "\n\n工作目录说明（不授予访问权限）\n" + item.directory : ""))};
+      if (action === "enable") Object.assign(result, {private: true, visibility: "仅本人及仓库协作者可见",
+        files: [".bridge/DEVICES", ".bridge/devices/log.jsonl"]});
+      if (action === "handoff" && item) result.goal = item.task ? "plan" : "brief";
+      if (action === "reset") result.warning = "所有旧设备都会失效";
+      if (request) result.warning = "两台电脑上的码一致再点允许";
+      if (action === "send") {
+        result.warnings = [];
+        result.recipient = deviceMembers.find(function (m) { return m.id === values.to; });
+        result.envelope = {from: laptop.id, to: values.to, body: values.body, task: values.task || false,
+          directory: values.directory || "", seq: deviceLetters.length + 1};
+      }
+      deviceReceipt.envelope = result.envelope;
+      return Promise.resolve(result);
+    }
+    if (confirmed !== true || !deviceReceipt || hash !== deviceReceipt.hash || identity !== deviceReceipt.identity)
+      return Promise.resolve({ok: false, error: "请重新预览"});
+    var envelope = deviceReceipt.envelope;
+    deviceReceipt = null;
+    if (action === "join") deviceMode = "waiting";
+    if (action === "enable" || action === "reset") {
+      deviceMode = "active";
+      deviceMembers = [laptop];
+      deviceRequests = [];
+      deviceLetters = [];
+    }
+    if (["enable", "join", "reset"].includes(action)) laptop.name = values.name || "Notebook";
+    if (action === "rename" && member) member.name = values.name;
+    if (action === "remove") {
+      deviceMembers = deviceMembers.filter(function (m) { return m !== member; });
+      if (member === laptop) deviceMode = "removed";
+    }
+    if (action === "approve" && request) deviceMembers.push(request);
+    if (["approve", "reject"].includes(action))
+      deviceRequests = deviceRequests.filter(function (m) { return m !== request; });
+    if (action === "read" && item) { item.read = true; item.handoff_ready = false; }
+    if (action === "send") deviceLetters.push(Object.assign({}, envelope, {id: hash, seq: deviceLetters.length + 1,
+      from: laptop.id, at: new Date().toISOString(), delivery: "pending", read: false}));
+    if (["read", "send", "handoff"].includes(action))
+      return Promise.resolve({ok: true, queued: ["send", "read"].includes(action), launched: false});
+    return Promise.resolve(deviceStatus());
+  }
+
+  function mockDeviceTarget(peer) {
+    var member = deviceMembers.find(function (m) { return m.id === peer; });
+    if (deviceMode !== "active" || !member || member === laptop) return null;
+    return { device: peer, label: member.name };
+  }
+
   var DotBridgeData = {
+    DEVICE_TARGET_KEY: DEVICE_TARGET_KEY,
+    openDeviceChat: function (peer) {
+      if (isPywebviewPresent()) return callApi("open_device_chat", [peer]);
+      var target = mockDeviceTarget(peer);
+      if (!target) {
+        return Promise.resolve({ ok: false, error: ({ en: "Invalid device ID", ja: "無効な端末 ID です" }[DotBridgeData.language] || "无效的设备标识") });
+      }
+      writeDeviceTarget(peer);
+      mockState.chat_open = true;
+      return Promise.resolve(Object.assign({ ok: true }, target));
+    },
+    devicesStatus: function () {
+      return isPywebviewPresent() ? callApi("client_devices_status", []) : Promise.resolve(deviceStatus());
+    },
+    devicesDiscover: function () {
+      if (isPywebviewPresent()) return callApi("client_devices_discover", []);
+      if (deviceMode !== "disabled") return Promise.resolve(Object.assign(deviceStatus(), {repositories: []}));
+      return Promise.resolve({ok: true, account: "Fern", repositories: [{key: deviceKey, tail: deviceTail, devices: [desk]}]});
+    },
+    devicesStartPreview: function (action, values) { return deviceWrite(true, action, values); },
+    devicesStartConfirm: function (action, values, hash, confirmed) {
+      return deviceWrite(true, action, values, hash, confirmed, true);
+    },
+    devicesPreview: function (action, values) { return deviceWrite(false, action, values); },
+    devicesConfirm: function (action, values, hash, confirmed) {
+      return deviceWrite(false, action, values, hash, confirmed, true);
+    },
+    devicesMessages: function (peer) {
+      if (isPywebviewPresent()) return callApi("client_devices_messages", [peer]);
+      if (deviceMode !== "active") return Promise.resolve({ok: false, error: "设备未启用"});
+      return Promise.resolve({ok: true, messages: deviceLetters.filter(function (r) {
+        return r.from === peer || r.to === peer;
+      })});
+    },
     language: getQueryParam("lang") || mockState.language || "zh",
     startCard: function (refresh) {
       return new Promise(function (resolve) {
@@ -1989,6 +2160,7 @@
       if (isPywebviewPresent()) {
         return callApi("open_chat", [group, targetFocus]);
       }
+      clearDeviceTarget();
       mockState.active_group = group || mockState.active_group;
       mockState.active_focus = targetFocus;
       mockState.chat_open = true;
@@ -2021,6 +2193,7 @@
       if (isPywebviewPresent()) {
         return callApi("client_chat_focus", [group, targetFocus]);
       }
+      clearDeviceTarget();
       var targetGroup = group || mockState.active_group || (mockState.groups[0] && mockState.groups[0].group) || null;
       if (targetGroup) {
         mockState.active_group = targetGroup;
@@ -2055,6 +2228,11 @@
         return callApi("client_chat_target", [true]);
       }
       var qGroup = getQueryParam("group");
+      if (!qGroup) {
+        var peer = getQueryParam("device") || getQueryParam("peer") || mockState.active_device || readDeviceTarget();
+        var target = mockDeviceTarget(peer === "1" || peer === "desk" ? desk.id : peer);
+        if (target) return Promise.resolve(Object.assign({ chat_open: true }, target));
+      }
       var qFocus = getQueryParam("focus");
       var effectiveGroup = qGroup || mockState.active_group || (mockState.groups[0] && mockState.groups[0].group) || null;
       if (effectiveGroup && !findMockGroup(effectiveGroup)) {
@@ -2134,6 +2312,7 @@
       if (isPywebviewPresent()) {
         return callApi("close_chat", []);
       }
+      clearDeviceTarget();
       mockState.chat_open = false;
       return Promise.resolve({ ok: true, chat_open: false });
     },
