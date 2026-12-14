@@ -30,11 +30,13 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
   const window = { location: {protocol, search, hash, hostname}, addEventListener(name, fn) { events[name] = fn; } };
   const document = {readyState: "complete", createElement: element, getElementById: get, documentElement: element(),
     addEventListener() {}, body: element()};
+  const timers = new Set();
   const context = vm.createContext({window, document, URL, URLSearchParams, TextEncoder,
-    clearTimeout() {}, setTimeout() {}, setInterval() {}, clearInterval() {}});
+    clearTimeout(fn) { timers.delete(fn); }, setTimeout(fn) { timers.add(fn); return fn; },
+    setInterval() {}, clearInterval() {}});
   const run = file => vm.runInContext(fs.readFileSync("swall/web/v2/" + file + ".js", "utf8"), context);
   run("mock");
-  return {get, window, api: window.DotBridgeData, events, run};
+  return {get, window, api: window.DotBridgeData, events, run, timers};
 }
 
 (async function () {
@@ -78,6 +80,34 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
       assert.equal((await blocked.api.setupGhLogin(true)).ok, false);
       if (state === "plaintext") assert.match(blocked.get("gh-plaintext-callout").firstChild.textContent, /--user mistfin/);
     }
+    const login = page(query + "logged-out&step=github");
+    login.run("setup");
+    await tick();
+    const button = login.get("gh-login-btn");
+    const prompt = button.textContent;
+    let attempts = 0;
+    login.api.setupGhLogin = async () => ({ok:true, job:++attempts, phase:"starting"});
+    login.api.setupGhPoll = async () => ({ok:true, phase:"device", code:"ABCD-1234", url:"https://github.com/login/device"});
+    button.onclick();
+    login.get("setup-dialog-confirm").onclick();
+    await tick();
+    for (const poll of [...login.timers]) poll();
+    await tick();
+    assert.equal(login.get("gh-device-code").textContent, "ABCD-1234");
+    assert.equal(button.disabled, true);
+    login.api.setupGhPoll = async () => ({ok:false, done:true, phase:"failed", error:"timeout"});
+    for (const poll of [...login.timers]) poll();
+    await tick();
+    assert.equal(login.get("gh-device-code").textContent, "");
+    assert.equal(login.get("gh-device-url").textContent, "");
+    assert.equal(login.get("gh-login-error").textContent, "timeout");
+    assert.equal(button.disabled, false);
+    assert.notEqual(button.textContent, prompt);
+    button.onclick();
+    login.get("setup-dialog-confirm").onclick();
+    await tick();
+    assert.equal(attempts, 2);
+    assert.equal(login.get("gh-login-error").textContent, "");
     const deps = page(query + "missing-npm&step=ai");
     deps.run("setup");
     await tick();

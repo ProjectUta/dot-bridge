@@ -540,6 +540,14 @@ _DIAGNOSTICS = {
     "{name} 无法运行或版本太旧": ("Cannot run {name} or version too old.", "{name} が起動できないか古いバージョンです。"),
     "无法验证 GitHub 登录，请检查网络后重新检测": ("Cannot verify GitHub sign-in. Check your connection and retry.", "接続を確認して GitHub ログインを再検出してください。"),
     "GitHub 登录未完成，请检查网络或重新登录": ("GitHub sign-in incomplete. Check connection and retry.", "GitHub ログイン未完了。接続を確認して再試行してください。"),
+    "获取 GitHub 验证码超时。请检查网络和代理设置后重新登录。": (
+        "Timed out waiting for a GitHub code. Check your network and proxy settings, then sign in again.",
+        "GitHub の認証コードの取得がタイムアウトしました。接続とプロキシ設定を確認して再度ログインしてください。",
+    ),
+    "等待 GitHub 授权超时。请重新登录，在浏览器中输入新验证码并完成授权。": (
+        "GitHub authorization timed out. Sign in again and enter the new code in your browser to finish.",
+        "GitHub の認証がタイムアウトしました。再度ログインし、ブラウザで新しいコードを入力して認証を完了してください。",
+    ),
     "gh 已将令牌明文写入 hosts.yml，请修复系统凭据库后重新登录": ("Plaintext credentials in hosts.yml. Repair credential storage.", "hosts.yml に平文の認証情報があります。認証情報ストアを修復してください。"),
     "无法确认 gh 凭据存储方式，请检查 hosts.yml 权限": ("Storage unverified. Check hosts.yml permissions.", "認証情報の保存方法が不明です。hosts.yml の権限を確認してください。"),
     "请先确认 CLI 登录状态": ("Verify CLI sign-in.", "CLI ログインを確認してください。"),

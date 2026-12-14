@@ -216,6 +216,10 @@ function Protect-DotBridgeInstallation([string]$Root, [bool]$Marked) {
         }
     }
     if (!$unsafe) { return }
+    if (!$Marked -and $Root -ne [IO.Path]::GetPathRoot($Root) -and
+        !(Test-Path -LiteralPath (Join-Path $Root '.safety-wall-install'))) {
+        throw (Get-DotBridgeText '无法确认现有文件夹属于 Dot Bridge，无法安全收紧权限。请重新运行安装程序，选择尚不存在的新文件夹，或先将原文件夹改名再重试。' "Setup cannot verify that the existing folder belongs to Dot Bridge or safely restrict access. Run Setup again and choose a folder that does not yet exist, or rename the existing folder and retry." "既存のフォルダーが Dot Bridge のものか確認できないため、権限を安全に制限できません。セットアップを再実行して、まだ存在しないフォルダーを指定するか、既存のフォルダーの名前を変更してから再試行してください。")
+    }
     if (!$owned -or $DryRun) {
         throw (Get-DotBridgeText '无法安全收紧目录权限，请先检查目录归属和写入权限。' "Cannot safely restrict access. Check ownership and write permissions." "権限を安全に制限できません。所有者と書き込み権限を確認してください。")
     }

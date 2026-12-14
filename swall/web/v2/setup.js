@@ -128,6 +128,7 @@
       gh_cred_store_label: "凭据存储",
       gh_cred_store_ok: "系统凭据库（安全）",
       gh_login_btn: "登录 GitHub",
+      gh_retry_btn: "重新登录 GitHub",
       gh_logging_in: "授权中…",
       gh_shared_note: "Dot Bridge 要求 gh 使用系统凭据库。此登录与本机其他 gh 共用，卸载后仍会保留。",
       gh_confirm_title: "确认登录 GitHub",
@@ -374,6 +375,7 @@
       gh_cred_store_label: "Credential storage",
       gh_cred_store_ok: "System credential store",
       gh_login_btn: "Sign in to GitHub",
+      gh_retry_btn: "Sign in to GitHub again",
       gh_logging_in: "Signing in...",
       gh_shared_note: "Dot Bridge requires gh to use the system credential store. The login is shared with other gh installations and survives uninstall.",
       gh_confirm_title: "Confirm GitHub Sign-in",
@@ -620,6 +622,7 @@
       gh_cred_store_label: "認証情報の保存先",
       gh_cred_store_ok: "システム認証情報ストア",
       gh_login_btn: "GitHub にログイン",
+      gh_retry_btn: "GitHub に再ログイン",
       gh_logging_in: "認証中…",
       gh_shared_note: "システム認証情報ストアの使用が必要です。ログインは他の gh と共有され、アンインストール後も保持されます。",
       gh_confirm_title: "GitHub ログインの確認",
@@ -1159,6 +1162,7 @@
       var status = results[1];
       state.prefs = prefs && prefs.ok !== false ? prefs : null;
       state.status = status && status.ok !== false ? status : null;
+      if (isStepComplete("github")) state.ghLogin.error = "";
       setGlobalError((prefs && prefs.error) || (status && status.error) || "");
 
       syncDraftsFromLoadedData(Boolean(options.resetDrafts));
@@ -2010,7 +2014,8 @@
       ghLoginBtnEl.classList.add("is-hidden-el");
     } else {
       ghLoginBtnEl.classList.remove("is-hidden-el");
-      ghLoginBtnEl.textContent = state.ghLogin.active ? t("gh_logging_in") : t("gh_login_btn");
+      ghLoginBtnEl.textContent = state.ghLogin.active ? t("gh_logging_in")
+        : t(state.ghLogin.error ? "gh_retry_btn" : "gh_login_btn");
       ghLoginBtnEl.disabled = !ghToolOk || github.offline || plaintextIssue || anyJobBusy;
     }
 

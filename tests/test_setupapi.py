@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from swall import ghauth, identity, runtime, setupapi, toolrun
+from swall import ghauth, i18n, identity, runtime, setupapi, toolrun
 
 
 def status(**updates):
@@ -79,6 +79,47 @@ class LoginTests(unittest.TestCase):
             self.assertEqual(ghauth.device_code(b"! One-time code (WXYZ-9876) copied to clipboard\n"), "WXYZ-9876")
             self.assertIsNone(ghauth.device_code(b"! One-time code (ghp_1234-ABCD) copied to clipboard\n"))
             self.assertIsNone(ghauth.device_code(b"one-time code ABCD-1234"))
+
+    def test_login_timeouts_release_job_and_clear_one_time_code(self):
+        api = setupapi.SetupApi()
+        api._config = {}
+        code_line = b"! One-time code (ABCD-1234) copied to clipboard\n"
+        with TemporaryDirectory() as tmp, patch.object(runtime, "detect", return_value={"available": True}), \
+                patch.object(toolrun.Tools, "run", return_value=subprocess.CompletedProcess([], 1, b"", b"not logged in")), \
+                patch.object(ghauth, "plaintext", return_value=False), patch.object(ghauth.webbrowser, "open") as browser:
+            api._group_config_path = lambda: Path(tmp) / "config.json"
+            # Retry in the same wizard. Repeated output must not renew the authorization deadline.
+            for lines, deadlines, message in [([], [60], "验证码超时"), ([code_line] * 2, [60, 90], "授权超时")]:
+                timers = [Mock() for _ in deadlines]
+                with self.subTest(message=message), patch.object(ghauth, "Timer", side_effect=timers) as timer, \
+                        patch.object(toolrun.Tools, "login") as login:
+                    child = login.return_value.__enter__.return_value
+                    child.poll.side_effect = [None, 1]
+
+                    def read(size):
+                        if lines:
+                            return lines.pop()
+                        timer.call_args.args[1]()  # Fire while readline is waiting.
+                        return b""
+
+                    child.stdout.readline.side_effect = read
+                    job = api.client_setup_gh_login(True)["job"]
+                    result = wait_for_job(lambda: api.client_setup_gh_poll(job))
+                    self.assertFalse(result["ok"])
+                    self.assertIn(message, result["error"])
+                    for lang in ("en", "ja"):
+                        self.assertNotEqual(i18n.diagnostic(result["error"], lang), result["error"])
+                    self.assertIsNone(result["code"])
+                    self.assertIsNone(result["url"])
+                    self.assertNotIn("ABCD", str(result))
+                    self.assertEqual([call.args[0] for call in timer.call_args_list], deadlines)
+                    for deadline in timers:
+                        deadline.cancel.assert_called_once()
+                        deadline.join.assert_called_once()
+                    child.kill.assert_called_once()
+                    child.wait.assert_called_once()
+                    self.assertFalse(list((Path(tmp) / "data").iterdir()))
+            browser.assert_called_once_with(ghauth.DEVICE_URL)
 
     def test_offline_and_unrelated_credentials(self):
         tools = Mock()

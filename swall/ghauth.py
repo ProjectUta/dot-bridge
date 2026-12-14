@@ -6,11 +6,13 @@ import re
 import subprocess
 import tempfile
 import webbrowser
-from threading import Timer
+from threading import Event, Timer
 
 from .runtime import SetupError
 
 DEVICE_URL = "https://github.com/login/device"
+CODE_TIMEOUT = 60
+AUTH_TIMEOUT = 90
 STATUS = ["auth", "status", "--active", "--hostname", "github.com", "--json", "hosts"]
 TOKEN = re.compile(r"(?i)(?:gh[pousr]_|github_pat_)[\w-]+|(?:bearer|oauth_token|token)\s*[:= ]\s*\S+")
 # gh before 2.106: "First copy your one-time code: ABCD-1234"; later: "One-time code (ABCD-1234) copied to clipboard".
@@ -134,26 +136,44 @@ def login(tools, report):
     data = tools.root / "data"
     data.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=data) as cwd, tools.login(cwd) as child:
-        timer = Timer(900, child.kill)
+        expired = Event()
+
+        def expire():
+            if child.poll() is None:
+                expired.set()
+                child.kill()
+
+        timer = Timer(CODE_TIMEOUT, expire)
         timer.start()
         try:
             opened = False
             while line := child.stdout.readline(4096):
                 code = device_code(line)
-                if code:
+                if code and not opened:
+                    # Retire the first deadline before publishing a code or starting the next one.
+                    timer.cancel()
+                    timer.join()
+                    if expired.is_set():
+                        break
+                    opened = True
+                    timer = Timer(AUTH_TIMEOUT, expire)
+                    timer.start()
                     report(phase="device", code=code, url=DEVICE_URL)
-                    if not opened:
-                        opened = True
-                        try:
-                            webbrowser.open(DEVICE_URL)
-                        except (OSError, webbrowser.Error):
-                            pass  # The device panel retains the manual URL.
+                    try:
+                        webbrowser.open(DEVICE_URL)
+                    except (OSError, webbrowser.Error):
+                        pass  # The device panel retains the manual URL.
             child.wait()
         finally:
             timer.cancel()
+            timer.join()
             if child.poll() is None:
                 child.kill()
     report(phase="recheck", code=None, url=None)
+    if expired.is_set():
+        if opened:
+            raise SetupError("等待 GitHub 授权超时。请重新登录，在浏览器中输入新验证码并完成授权。")
+        raise SetupError("获取 GitHub 验证码超时。请检查网络和代理设置后重新登录。")
     final = status(tools)
     if not final["logged_in"] and "error" not in final:
         raise SetupError("GitHub 登录未完成，请检查网络或重新登录")

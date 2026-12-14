@@ -100,6 +100,8 @@ If anything fails, save the terminal output. If installation succeeded but setup
 
 If Windows can't verify GroupchatSafetyWall or GroupchatSafetyWall-Tray, open Task Scheduler. Check which account runs the task, that it has just one action, which Python it runs and the **Start in** folder. Check `.safety-wall-install` in the original folder too. If you can't tell which installation owns the task, stop and ask whoever managed the original installation to fix it. Don't force a replacement of a task with the same name. If the old Python is gone, you can choose to download a private copy verified with SHA-256. If the installer detects a downgrade, check the version and your backup first. It declines downgrades by default.
 
+**GitHub sign-in timed out.** If your browser can reach GitHub but the wizard never shows a code, check the connection used by GitHub CLI (gh). With only a system proxy, gh may still connect directly. Set `HTTPS_PROXY` to the HTTP proxy address supplied by your proxy app in the environment that launches Dot Bridge, or use the app’s TUN mode. Quit Dot Bridge completely, reopen it from the same environment and sign in again for a new code. Enter the code only on GitHub’s device authorization page.
+
 ### 3. Install step by step with AI
 
 Download [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md) and copy the full set of instructions in your preferred language into Claude, Codex or Antigravity. Your assistant will check for an existing installation, ask in turn about the location, AI backend and tray settings, and wait for your confirmation before installing.

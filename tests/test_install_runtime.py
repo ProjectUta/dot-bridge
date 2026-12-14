@@ -236,6 +236,7 @@ class WindowsPythonTests(unittest.TestCase):
         runtime.mkdir()
         def acl(path, grant=False):
             script = """
+            $ErrorActionPreference = "Stop"
             $p = $env:TEST_DIR
             $a = Get-Acl -LiteralPath $p
             if ($env:TEST_GRANT -eq '1') {
@@ -249,10 +250,23 @@ class WindowsPythonTests(unittest.TestCase):
                                            env=dict(os.environ, TEST_DIR=str(path), TEST_GRANT=str(int(grant))),
                                            text=True, timeout=15)
         before = [acl(p, True) for p in (self.dest, runtime)]
-        output = self.invoke("-Python", str(self.system), error="无法安全收紧")
-        self.assertIn("其他账户可修改", output)
+        for lang, message, rename in (("zh", "尚不存在的新文件夹", "原文件夹改名"),
+                                      ("en", "folder that does not yet exist", "rename the existing folder"),
+                                      ("ja", "まだ存在しないフォルダー", "名前を変更")):
+            with self.subTest(lang=lang):
+                output = self.invoke("-InstallPython", error=message, DOTBRIDGE_LANG=lang)
+                self.assertIn(rename, output)
+                self.assertNotIn("FETCH", output)
+                if lang == "zh":
+                    self.assertIn("其他账户可修改", output)
+        # A partial installation with a marker may still contain user data.
+        (self.dest / ".safety-wall-install").write_text(marker_text(self.dest), "utf-8")
+        output = self.invoke("-InstallPython", error="无法安全收紧")
+        self.assertNotIn("新文件夹", output)
         self.assertEqual(before, [acl(p) for p in (self.dest, runtime)])
         self.installed()
+        output = self.invoke("-DryRun", "-Python", str(self.system), error="无法安全收紧")
+        self.assertNotIn("新文件夹", output)
         output = self.invoke("-Python", str(self.system))
         self.assertIn("其他账户可修改", output)
         for path in self.dest, runtime:

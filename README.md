@@ -98,6 +98,8 @@ Dot Bridge 让团队在 GitHub 仓库里用 Markdown 信件协作。每个群把
 
 如果 Windows 报告无法核实 GroupchatSafetyWall 或 GroupchatSafetyWall-Tray，请在任务计划程序中核对运行用户、唯一操作、解释器和起始目录，核对原目录中的 .safety-wall-install。无法确认归属时请停止，请原安装的管理者修复。不要强行覆盖同名任务。旧 Python 已移除时可选择下载经 SHA-256 核验的私有 Python。安装器检测到降级时请先核对版本和备份，默认拒绝降级。
 
+**GitHub 登录超时**　如果浏览器能访问 GitHub，但安装引导一直拿不到验证码，请检查 GitHub CLI（gh）的网络连接。只打开系统代理时，gh 可能仍在直连。可在启动 Dot Bridge 的环境中设置 `HTTPS_PROXY`，填入代理软件提供的 HTTP 代理地址，或使用代理软件的 TUN 模式。完全退出 Dot Bridge 后从同一环境重新启动，点「登录 GitHub」获取新验证码。只在 GitHub 的设备授权页输入验证码。
+
 ### 3. 让 AI 逐步安装
 
 下载 [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md)，把其中一种语言的整段指令复制给 Claude、Codex 或 Antigravity。助手会先检测已有安装，逐项询问位置、后端和托盘偏好，经你确认后才安装。
