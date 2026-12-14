@@ -8,7 +8,7 @@ API 部分沿用 `SPEC-client.md` §7。运行时方案依据[调研](research-s
 - 前置都按"自带一份、只给 Dot Bridge 用"的做法：下载官方固定版本，核对写死的 SHA-256，放进安装目录 `runtime/`，不改系统 PATH、不要管理员、`--remove-files` 卸载时一起删。核对不符即拒装。每个包只用一个官方来源，不加镜像。
 - Windows 没有 Python 时由安装器自动安装。
 - 12-13 按调研改定：两端 Python 都用 python-build-standalone；Git 凭据只在 Dot Bridge 子进程里生效，不改用户全局配置；终端 AI 助手通过 Dot Bridge 的核对命令验信，不直接跑 git；Mac Git 用 GitHub Desktop 项目的 dugite-native；固定版本先做"随发版更新 + 满 90 天提醒"。
-- AI 后端：保留三个 CLI（Claude / Codex / Antigravity），另加三个 API：Anthropic、OpenAI 兼容（可填 base URL，接 OpenAI、DeepSeek、豆包等）、Google Gemini。
+- AI 后端保留三个 CLI（Claude / Codex / Antigravity），另提供一个「模型 API」入口，可接入兼容三种协议的服务。
 
 ## 1. 第一段：Python（安装器内，Dot Bridge 启动前）
 
@@ -59,12 +59,11 @@ Dot Bridge 本身是 Python 程序，这一段只能在安装器里用系统自�
 - 未登录：同样打开终端运行该 CLI 的官方登录命令。
 - 检测方式沿用现有 `backends` 的可用性检查。
 
-**API**：选服务商 → 填 key（输入框为密码框）→ 选模型（给默认值，可改）→ "测试连接"（发一个最小请求，显示成功或错误原因，不显示 key）。
-- Anthropic：Messages API。
-- OpenAI 兼容：base URL（必须 https）+ key + 模型名；Chat Completions 接口。
-- Gemini：generateContent 接口。
+**模型 API** 使用一张表单。在下拉菜单中选择 OpenAI Chat Completions（初始默认）、Anthropic Messages 或 Gemini generateContent，再填写 HTTPS 基础地址、模型名和密钥。
+- 三种协议都允许自定义服务地址。地址填到版本前缀，拒绝已附加操作路径的完整端点。切换协议或更改地址时清空密码框。
+- 测试和保存前分别确认目标主机。测试只发最小请求，显示成功或错误原因。保存配置不会自动切换默认分析后端。
 - key 只存系统凭据库：Windows 凭据管理器（`CredWriteW`/`CredReadW`，ctypes，不新增依赖）、macOS 钥匙串（`/usr/bin/security add-generic-password` / `find-generic-password`）。不写 `config.json`、不进日志、不进交接单、不回显；界面只显示"已保存（尾号 xxxx）"。可删除。
-- 配置只存服务商、模型、base URL。
+- 每种协议保存一份模型和基础地址配置。沿用原协议 ID 和系统凭据，改地址须重新输入密钥。
 - 页面写明：API 按用量计费；信件内容会发给所选服务商。
 
 **暂时跳过（不用 AI 分析）**：给不想装 CLI、也不想配 API 的人。点"暂时跳过"时先说明后果并要用户确认：

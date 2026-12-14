@@ -66,16 +66,7 @@ class ClientApiTests(unittest.TestCase):
                 self.assertIsNone(api.client_preferences()["default_workdir"])
             self.assertEqual(api.client_preferences()["backend"], "none")
 
-    def test_api_lifecycle_and_default(self):
-        from swall import apibackends, credstore, handoff
-        from swall.state import write_json
-        import io
-        key = "canary-secret-4321"
-        provider = "api-openai"
-        url = "https://example.invalid/v1"
-        path = self.store.data / "config.json"
-        path.write_text(json.dumps(dict(self.config, other=9)), encoding="utf-8")
-        api = webui.Api(self.config, self.store, config_path=path)
+    def fake_credentials(self):
         blobs = {}
 
         def access(name, action, blob=None):
@@ -86,8 +77,21 @@ class ClientApiTests(unittest.TestCase):
             if action == "delete":
                 blobs.pop(name, None)
 
-        with (patch.object(credstore, "_access", side_effect=access),
-              patch.object(apibackends, "urlopen") as http, self.assertNoLogs()):
+        self.enterContext(patch("swall.credstore._access", side_effect=access))
+        return blobs
+
+    def test_api_lifecycle_and_default(self):
+        from swall import apibackends, credstore, handoff
+        from swall.state import write_json
+        import io
+        key = "canary-secret-4321"
+        provider = "api-openai"
+        url = "https://example.invalid/v1"
+        path = self.store.data / "config.json"
+        path.write_text(json.dumps(dict(self.config, other=9)), encoding="utf-8")
+        api = webui.Api(self.config, self.store, config_path=path)
+        blobs = self.fake_credentials()
+        with patch.object(apibackends, "urlopen") as http, self.assertNoLogs():
             self.assertFalse(api.set_backend(provider)["ok"])
             self.assertEqual(len(api.client_api_providers()["providers"]), 3)
             http.return_value = io.BytesIO(b'{"choices":[{"message":{"content":"OK"}}]}')
@@ -138,20 +142,62 @@ class ClientApiTests(unittest.TestCase):
                 if file.is_file():
                     self.assertNotIn(key.encode(), file.read_bytes())
 
+    def test_api_credentials_stay_bound_to_protocol_and_address_after_restart(self):
+        from swall import apibackends
+        self.fake_credentials()
+        path = self.store.data / "config.json"
+        path.write_text('{"repos":[]}', encoding="utf-8")
+        url = "https://gateway.invalid/v1"
+        api = webui.Api(self.config, self.store, config_path=path)
+        keys = {name: f"canary-secret-{n:04}" for n, name in enumerate(apibackends.LABELS)}
+        for name, key in keys.items():
+            self.assertTrue(api.client_api_save(name, key, "custom", url + "/")["ok"])
+        saved = path.read_text("utf-8")
+        self.assertNotIn("canary-secret", saved)
+        config = json.loads(saved)
+        self.assertEqual(config["api_backends"], {name: dict(model="custom", base_url=url) for name in keys})
+        api = webui.Api(config, self.store, config_path=path)
+        for name, key in keys.items():
+            with self.subTest(provider=name), patch.object(apibackends, "_call") as call:
+                row = apibackends.status(config, name)
+                self.assertEqual(row["masked_tail"], "尾号 " + key[-4:])
+                self.assertNotIn("canary-secret", str(row))
+                self.assertTrue(api.client_api_test(name, base_url=url)["ok"])
+                self.assertEqual(call.call_args.args[:3], (name, dict(model="custom", base_url=url), key))
+                call.reset_mock()
+                other = "https://gateway.invalid/other"
+                self.assertFalse(api.client_api_test(name, base_url=other)["ok"])
+                self.assertFalse(api.client_api_test(name, "", "custom", other)["ok"])
+                config["api_backends"][name]["base_url"] = other
+                self.assertFalse(api.client_api_test(name, base_url=other)["ok"])
+                self.assertFalse(apibackends.status(config, name)["configured"])
+                call.assert_not_called()
+
     def test_api_rejects_insecure_settings(self):
+        from swall import apibackends, i18n
         key = "canary-secret-1234"
         path = self.store.data / "config.json"
         path.write_text('{"repos":[]}', encoding="utf-8")
         api = webui.Api(self.config, self.store, config_path=path)
         with patch("swall.credstore._access") as store, patch("swall.apibackends.urlopen") as http:
-            for url in ("http://example.invalid", "https://user@example.invalid", "https://example.invalid?key=" + key,
-                        "https://example.invalid#" + key, "https://example.invalid/" + key, "https://[broken", 1):
+            for name in apibackends.LABELS:
+                for url in ("http://example.invalid", "https://user@example.invalid", "https://example.invalid?key=" + key,
+                            "https://example.invalid#" + key, "https://example.invalid/" + key, "https://[broken",
+                            "https://example.invalid:0", "https://example.invalid:65536", "https://example.invalid/a/../b", 1):
+                    for method in (api.client_api_test, api.client_api_save):
+                        result = method(name, key, "m", url)
+                        self.assertFalse(result["ok"])
+                        self.assertNotIn(key, str(result))
+            base = "https://gateway.invalid/v1"
+            for name, endpoint in (("api-openai", "/Chat/Completions/"), ("api-anthropic", "/messages"),
+                                   ("api-gemini", "/models/custom:generateContent"), ("api-gemini", "/models/")):
                 for method in (api.client_api_test, api.client_api_save):
-                    result = method("api-openai", key, "m", url)
+                    result = method(name, key, "custom", base + endpoint)
                     self.assertFalse(result["ok"])
-                    self.assertNotIn(key, str(result))
-            for args in (("api-openai", key, key), ("api-gemini", key, "foo/bar"),
-                         ("api-anthropic", key, "m", "https://other.invalid"), (key, key)):
+                    self.assertIn("Base URL", result["error"])
+                    for lang in ("en", "ja"):
+                        self.assertNotEqual(i18n.diagnostic(result["error"], lang), result["error"])
+            for args in (("api-openai", key, key, base), ("api-gemini", key, "foo/bar", base), (key, key, "m", base)):
                 self.assertFalse(api.client_api_save(*args)["ok"])
             store.assert_not_called()
             http.assert_not_called()

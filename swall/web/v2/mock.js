@@ -1038,7 +1038,7 @@
         plaintext_err: "检测到 gh 将令牌以明文写入了 hosts.yml。请改用系统凭据库后再继续。",
         backend_switched: "已切换到 " + (extra || "") + "，之后的分析都用它",
         api_key_invalid: "API 密钥格式无效（至少 5 个可见字符）",
-        api_url_invalid: "OpenAI 兼容地址必须以 HTTPS 开头，且不能包含查询参数或片段",
+        api_url_invalid: "请填写 HTTPS 基础地址，不含请求端点、账号、查询参数或片段",
         api_need_key_for_url: "修改自定义地址时必须重新输入 API 密钥",
         api_test_fail: "模拟测试失败：API 密钥被拒绝（401）",
         open_wizard_mock: "演示模式：请直接打开 setup.html 查看安装引导"
@@ -1056,7 +1056,7 @@
         plaintext_err: "gh stored a plaintext token in hosts.yml. Switch to the system credential store before continuing.",
         backend_switched: "Switched to " + (extra || "") + " for future analyses",
         api_key_invalid: "Invalid API key format (at least 5 visible characters)",
-        api_url_invalid: "OpenAI-compatible base URL must start with HTTPS and have no query or fragment",
+        api_url_invalid: "Enter an HTTPS base URL without an endpoint, credentials, query or fragment",
         api_need_key_for_url: "Re-enter the API key when changing the base URL",
         api_test_fail: "Mock test failed: API key rejected (401)",
         open_wizard_mock: "Preview mode: open setup.html directly to view the setup wizard"
@@ -1074,7 +1074,7 @@
         plaintext_err: "gh がトークンを hosts.yml に平文で保存しています。システム認証情報ストアに切り替えてから続行してください。",
         backend_switched: "今後の分析に " + (extra || "") + " を使用します",
         api_key_invalid: "APIキーの形式が無効です（5文字以上の表示文字が必要です）",
-        api_url_invalid: "OpenAI互換ベースURLはHTTPSで始まり、クエリやフラグメントを含めないでください",
+        api_url_invalid: "エンドポイント、認証情報、クエリ、フラグメントを含まない HTTPS ベース URL を入力してください",
         api_need_key_for_url: "ベースURLを変更する場合はAPIキーを再入力してください",
         api_test_fail: "モック接続テスト失敗: APIキーが拒否されました（401）",
         open_wizard_mock: "プレビューモード: setup.html を直接開いてセットアップを表示してください"
@@ -1606,16 +1606,38 @@
     );
   }
 
-  function isValidMockHttpsUrl(raw) {
-    if (typeof raw !== "string") return false;
-    var s = raw.trim();
+  // Match the display and credential binding with the address validated by apibackends.
+  function apiBaseUrl(provider, value) {
+    if (!["api-openai", "api-anthropic", "api-gemini"].includes(provider)) return null;
+    var base = typeof value === "string" ? value.trim() : "";
     var prefix = mockHttps("");
-    if (s.toLowerCase().indexOf(prefix) !== 0) return false;
-    var rest = s.slice(prefix.length);
-    if (!rest || /\s/.test(s) || s.indexOf("?") !== -1 || s.indexOf("#") !== -1) return false;
-    var host = rest.split("/")[0];
-    if (!host || host.indexOf("@") !== -1) return false;
-    return true;
+    if (!base.startsWith(prefix) || base.length > 2048) return null;
+    var rest = base.slice(prefix.length);
+    if (!/^(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?(?:\/[a-zA-Z0-9._~/-]*)?$/.test(rest)) return null;
+    var host = rest.split("/")[0].toLowerCase().replace(/:443$/, "");
+    try {
+      var parsed = new URL(base);
+      if (!host || parsed.port === "0" || parsed.host !== host) return null;
+    } catch (_) {
+      return null;
+    }
+    if (/\/\.{1,2}(?:\/|$)/.test(rest)) return null;
+    var path = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+    if ((provider === "api-openai" && path.endsWith("/chat/completions")) ||
+        (provider === "api-anthropic" && path.endsWith("/messages")) ||
+        (provider === "api-gemini" && path.endsWith("/models"))) return null;
+    return base.replace(/\/+$/, "");
+  }
+
+  function mockApiError(row, key, model, base) {
+    if (!base) return "api_url_invalid";
+    if (key === null) {
+      if (!row.configured) return "need_key";
+      if (base !== row.base_url) return "api_need_key_for_url";
+    } else if (!/^[!-~]{5,1800}$/.test(key) || base.includes(key) || (model || row.model).includes(key)) {
+      return "api_key_invalid";
+    }
+    return null;
   }
 
   function clone(obj) {
@@ -4072,6 +4094,8 @@
       return Promise.resolve({ ok: true });
     },
 
+    apiBaseUrl: apiBaseUrl,
+
     apiProviders: function () {
       if (isPywebviewPresent()) {
         return callApi("client_api_providers", []);
@@ -4090,18 +4114,10 @@
         return Promise.resolve({ ok: false, error: "未知服务商" });
       }
       var cleanKey = typeof key === "string" ? key.trim() : "";
-      if (cleanKey.length < 5) {
-        return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "api_key_invalid") });
-      }
-      if (!cleanUrl || (provider !== "api-openai" && cleanUrl !== row.base_url)) {
-        return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "api_url_invalid")});
-      }
-      if (provider === "api-openai") {
-        if (!isValidMockHttpsUrl(cleanUrl)) {
-          return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "api_url_invalid") });
-        }
-        row.base_url = cleanUrl;
-      }
+      cleanUrl = apiBaseUrl(provider, cleanUrl);
+      var error = mockApiError(row, cleanKey, cleanModel, cleanUrl);
+      if (error) return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, error) });
+      row.base_url = cleanUrl;
       if (cleanModel !== null) {
         row.model = cleanModel;
       }
@@ -4143,20 +4159,9 @@
       if (!row) {
         return Promise.resolve({ ok: false, error: "未知服务商" });
       }
-      if (!cleanUrl || (provider !== "api-openai" && cleanUrl !== row.base_url)) {
-        return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "api_url_invalid")});
-      }
-      if (provider === "api-openai") {
-        if (!isValidMockHttpsUrl(cleanUrl)) {
-          return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "api_url_invalid") });
-        }
-        if (!cleanKey && cleanUrl !== row.base_url) {
-          return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "api_need_key_for_url") });
-        }
-      }
-      if (!cleanKey && !row.configured) {
-        return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "need_key") });
-      }
+      cleanUrl = apiBaseUrl(provider, cleanUrl);
+      var error = mockApiError(row, cleanKey, cleanModel, cleanUrl);
+      if (error) return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, error) });
       if (cleanKey && /fail|invalid|401/i.test(cleanKey)) {
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "api_test_fail") });
       }

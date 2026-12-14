@@ -1156,49 +1156,16 @@ html[data-theme="dark"] .setup-btn--danger {
   flex-shrink: 0;
 }
 
-/* API Provider tabs */
-.setup-provider-tabs {
+/* Model API */
+.setup-api-fields {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: minmax(210px, 2fr) minmax(0, 3fr);
+  gap: 12px;
 }
 
-.setup-provider-tab {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 9px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--card-border);
-  background: var(--surface-subtle);
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ink-secondary);
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.setup-provider-tab:hover {
-  background: var(--surface-hover);
-  color: var(--ink);
-}
-
-.setup-provider-tab.is-active {
-  background: var(--multi-sel-bg);
-  border-color: var(--blue);
-  color: var(--ink);
-}
-
-.setup-provider-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--ink-faint);
-  flex-shrink: 0;
-}
-
-.setup-provider-tab.is-configured .setup-provider-dot {
-  background: #22C55E;
+.setup-api-destination {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .setup-api-form {
@@ -1210,13 +1177,16 @@ html[data-theme="dark"] .setup-btn--danger {
 .setup-api-saved-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 9px 12px;
-  border-radius: 10px;
-  background: var(--surface-subtle);
-  border: 1px solid var(--hairline);
+}
+
+.setup-api-saved-bar .setup-btn {
+  margin-left: auto;
+}
+
+.setup-api-test-msg:empty {
+  display: none;
 }
 
 .setup-api-test-msg {
@@ -1542,7 +1512,7 @@ html[data-theme="dark"] .setup-btn--danger {
 
   .setup-choice-grid,
   .setup-lang-grid,
-  .setup-provider-tabs,
+  .setup-api-fields,
   .setup-meta-grid {
     grid-template-columns: 1fr;
   }
@@ -1573,4 +1543,9 @@ html[data-theme="dark"] .setup-btn--danger {
 .setup-link-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* This sheet follows dotbridge.css. Hidden cards and buttons must stay hidden. */
+.setup-page .is-hidden-el {
+  display: none;
 }

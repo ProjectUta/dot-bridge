@@ -564,6 +564,10 @@ _DIAGNOSTICS = {
     "已加入或正在等待": ("Already joined or waiting for approval.", "参加済みまたは承認待ちです。"),
     "本机尚未加入": ("This device has not joined yet.", "このデバイスはまだ参加していません。"),
     "请填写 API 地址": ("Enter the API URL.", "API URL を入力してください。"),
+    "请填写 API 基础地址（Base URL），不含请求端点": (
+        "Enter the API base URL without the request endpoint.",
+        "リクエスト先の末尾を除いた API のベース URL を入力してください。",
+    ),
     "API 地址必须使用 HTTPS，不能含账号、查询串或片段": ("Use HTTPS without credentials, query or fragment.", "認証情報、クエリ、フラグメントを含まない HTTPS を指定してください。"),
     "无效的 HTTPS 地址或端口": ("Invalid HTTPS address or port.", "HTTPS アドレスまたはポートが無効です。"),
     "API 模型名无效": ("Invalid API model name.", "モデル名が無効です。"),

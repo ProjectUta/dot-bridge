@@ -246,33 +246,35 @@
             <!-- API panel -->
             <div class="setup-card is-hidden-el" id="ai-api-panel">
               <div class="setup-callout setup-callout--warn" id="ai-api-billing-note"></div>
-              <div class="setup-provider-tabs" id="ai-api-provider-tabs" role="tablist"></div>
-
-              <div class="setup-api-saved-bar" id="ai-api-saved-bar">
-                <div class="setup-card-title-wrap">
-                  <span class="setup-label" id="ai-api-provider-title"></span>
-                  <span class="setup-pill" id="ai-api-saved-pill"></span>
-                </div>
-                <button class="setup-btn setup-btn--danger setup-btn--sm is-hidden-el" id="ai-api-delete-btn" type="button"></button>
-              </div>
-
               <div class="setup-api-form">
-                <div class="setup-field">
-                  <label class="setup-label" for="ai-api-key-input" id="ai-api-key-label"></label>
-                  <input class="setup-input setup-input--mono" id="ai-api-key-input" type="password" autocomplete="new-password" spellcheck="false">
-                  <span class="setup-hint" id="ai-api-key-hint"></span>
-                </div>
-
-                <div class="setup-field">
-                  <label class="setup-label" for="ai-api-model-input" id="ai-api-model-label"></label>
-                  <input class="setup-input setup-input--mono" id="ai-api-model-input" type="text" autocomplete="off" spellcheck="false">
+                <div class="setup-api-fields">
+                  <div class="setup-field">
+                    <label class="setup-label" for="ai-api-protocol" id="ai-api-protocol-label"></label>
+                    <select class="setup-input" id="ai-api-protocol"></select>
+                  </div>
+                  <div class="setup-field">
+                    <label class="setup-label" for="ai-api-model-input" id="ai-api-model-label"></label>
+                    <input class="setup-input setup-input--mono" id="ai-api-model-input" type="text" autocomplete="off" spellcheck="false">
+                  </div>
                 </div>
 
                 <div class="setup-field" id="ai-api-url-field">
                   <label class="setup-label" for="ai-api-url-input" id="ai-api-url-label"></label>
-                  <input class="setup-input setup-input--mono" id="ai-api-url-input" type="text" autocomplete="off" spellcheck="false">
-                  <button type="button" class="setup-btn setup-btn--soft setup-btn--sm" id="ai-api-reset"></button>
+                  <div class="setup-input-row">
+                    <input class="setup-input setup-input--mono" id="ai-api-url-input" type="text" autocomplete="off" spellcheck="false" aria-describedby="ai-api-url-hint">
+                    <button type="button" class="setup-btn setup-btn--soft setup-btn--sm" id="ai-api-reset"></button>
+                  </div>
                   <span class="setup-hint" id="ai-api-url-hint"></span>
+                </div>
+
+                <div class="setup-field">
+                  <div class="setup-api-saved-bar">
+                    <label class="setup-label" for="ai-api-key-input" id="ai-api-key-label"></label>
+                    <span class="setup-pill setup-pill--muted" id="ai-api-saved-pill"></span>
+                    <button class="setup-btn setup-btn--danger setup-btn--sm is-hidden-el" id="ai-api-delete-btn" type="button"></button>
+                  </div>
+                  <input class="setup-input setup-input--mono" id="ai-api-key-input" type="password" autocomplete="new-password" spellcheck="false" aria-describedby="ai-api-key-hint">
+                  <span class="setup-hint" id="ai-api-key-hint"></span>
                 </div>
 
                 <div class="setup-api-test-msg" id="ai-api-feedback" aria-live="polite"></div>

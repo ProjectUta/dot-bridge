@@ -158,6 +158,12 @@ To update, get the new version from the same application repository, review it a
 
 To check the installation without making changes, run `powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect` or `bash install_mac.sh --detect`. Updates keep your confirmed backend. If settings are missing, damaged or inconsistent with the configuration, AI analysis pauses and local checks continue. Use `-Backend` on Windows or `--backend` on macOS to select `claude`, `codex`, `agy`, `api-openai`, `api-anthropic`, `api-gemini` or `none` (skip AI for now and keep local checks). A fresh unattended install defaults to `none` if you omit the backend. Explicitly choose `-Tray` / `-NoTray` or `--tray` / `--no-tray`. You can change the backend in the wizard or in Settings.
 
+### Configure a model API (optional)
+
+In the wizard’s **Model API** panel, choose the protocol your service supports. OpenAI Chat Completions is the default. Anthropic Messages and Gemini generateContent are also available. Enter the HTTPS base URL (for example, `https://example.invalid/v1`, without a suffix such as `/chat/completions`), the model name and your API key.
+
+Check the destination host before testing or saving. You can save one configuration per protocol. Changing the protocol or address clears the key input field. To use the saved configuration for analysis, select it as your default backend.
+
 ## Add your first group
 
 1. Open Dot Bridge and select **添加群组** (Add group) in the sidebar. Paste the GitHub repository link or group key, such as `example-org/team-chat`. Check the repository, branch and permissions before confirming. The default branch is `main`. You can specify a different one on the command line.

@@ -2,6 +2,11 @@
   "use strict";
 
   var HTTPS_PREFIX = "https:" + "//";
+  var API_FORMATS = {
+    "api-openai": { name: "OpenAI Chat Completions", base: HTTPS_PREFIX + "api.openai.com/v1", path: "/chat/completions" },
+    "api-anthropic": { name: "Anthropic Messages", base: HTTPS_PREFIX + "api.anthropic.com/v1", path: "/messages" },
+    "api-gemini": { name: "Gemini generateContent", base: HTTPS_PREFIX + "generativelanguage.googleapis.com/v1beta", path: "/models/{model}:generateContent" }
+  };
   var STEP_IDS = ["prefs", "tools", "github", "ai", "finish"];
 
   var STRINGS = {
@@ -50,7 +55,7 @@
         "先设置界面语言、默认转交软件与工作文件夹，后续随时可在设置中修改。",
         "Dot Bridge 使用独立的私有 Git 与 GitHub CLI，不修改系统 PATH 与全局 Git 配置。",
         "登录 GitHub 账号以便收发群聊信件，并确认用于提交的署名信息。",
-        "选择使用本地订阅（CLI）、API 服务商，或暂时跳过 AI 分析。",
+        "选择本地订阅（CLI）或模型 API，也可以暂时跳过 AI 分析。",
         "核对全部必需项与内置运行时版本；必需项全部通过后即可完成引导。"
       ],
       step_meta_done: "已完成",
@@ -161,8 +166,8 @@
       /* Step 4 */
       ai_choice_cli_title: "订阅（CLI）",
       ai_choice_cli_desc: "复用本机已订阅的 Claude、Codex 或 Antigravity 命令行工具，无需单独申请 API 密钥。",
-      ai_choice_api_title: "API",
-      ai_choice_api_desc: "使用 Anthropic、OpenAI 兼容接口（如 OpenAI、DeepSeek 等）或 Google Gemini 的 API 密钥。",
+      ai_choice_api_title: "模型 API",
+      ai_choice_api_desc: "填写服务商提供的接口地址、模型名和密钥，支持官方服务和兼容接口。",
       ai_mode_ready_count: " 个可用",
       ai_mode_none_ready: "暂未就绪",
       ai_mode_configured_count: " 个已配置",
@@ -183,31 +188,35 @@
       ai_cli_confirm_intro: "Dot Bridge 不会在后台静默运行远程脚本。确认后将打开一个新的终端窗口并执行以下官方命令：",
       ai_cli_confirm_btn: "打开终端运行",
       ai_cli_opened_toast: "已请求打开终端，完成后请点击“重新检测”",
-      ai_api_billing_note: "提示：API 按用量计费；启用后，收到的信件内容、相关上下文及待分析改动会发送给你选择的服务商。",
+      ai_api_billing_note: "请使用可信的接口。服务商会收到待分析的信件、上下文和改动，可能按用量收费。",
       ai_api_saved_tag: "已保存（{tail}）",
       ai_api_unsaved_tag: "未配置",
       ai_api_delete_btn: "删除密钥",
       ai_api_key_label: "API 密钥",
-      ai_api_key_placeholder: "输入新的 API 密钥（不会回显）",
-      ai_api_key_hint: "仅存入系统凭据库（Windows 凭据管理器 / macOS 钥匙串），不写入配置文件、不进日志，保存后输入框会自动清空。",
+      ai_api_key_placeholder: "输入 API 密钥",
+      ai_api_key_hint: "密钥仅保存在系统凭据库。更换地址或协议后，请重新输入密钥。",
       ai_api_model_label: "模型名称",
-      ai_api_url_label: "Base URL",
-      ai_api_url_hint_openai: "仅 OpenAI 兼容接口可自定义地址，必须使用 HTTPS（填写到版本前缀即可，修改地址需重新输入密钥）。",
-      ai_api_url_hint_fixed: "官方固定接口地址（不可修改）。",
+      ai_api_url_label: "接口地址（Base URL）",
+      ai_api_protocol: "接口格式",
+      ai_api_url_hint: "HTTPS 地址填到版本号即可。程序会自动追加 {path}。",
+      ai_api_model_required: "请填写服务商提供的模型名。",
+      ai_api_no_secret: "请勿在地址或模型名中填写密钥。",
+      ai_api_stored_key: "留空可用已保存的密钥测试连接",
+      ai_api_replace: "保存将替换此格式原有的地址、模型和密钥。",
       ai_api_test_btn: "测试连接",
       ai_api_testing: "测试中…",
       ai_api_save_btn: "保存配置",
       ai_api_saving: "保存中…",
-      ai_api_test_ok: "连接测试成功！",
-      ai_api_save_ok: "密钥已保存到系统凭据库，模型和地址保存在 config.json。",
+      ai_api_test_ok: "连接测试成功",
+      ai_api_save_ok: "密钥已存入系统凭据库，模型和地址已保存到 config.json。",
       api_reset: "恢复官方地址",
       api_destination: "请确认密钥的目标主机",
       ai_api_err_need_key: "请先输入 API 密钥。",
-      ai_api_err_https: "Base URL 必须以 HTTPS 开头，且不能包含空格、查询参数或片段。",
+      ai_api_err_https: "请填写 HTTPS 基础地址，不含账号、查询参数、片段或末尾的接口路径。",
       ai_api_delete_title: "删除已保存的 API 密钥",
-      ai_api_delete_body: "将从系统凭据库删除该服务商的密钥，模型名和地址会保留。确认删除吗？",
+      ai_api_delete_body: "将删除此协议已保存的密钥，保留模型名和地址。确认删除吗？",
       ai_api_delete_confirm: "确认删除",
-      ai_api_deleted_toast: "已删除该服务商的 API 密钥",
+      ai_api_deleted_toast: "已删除该协议的密钥",
       ai_default_title: "默认 AI 分析后端",
       ai_default_desc: "你已配置多个可用的 AI 后端（或需确认默认项），请选择 Dot Bridge 分析来信时默认使用的后端：",
       ai_default_current: "当前默认：",
@@ -320,7 +329,7 @@
         "Choose your interface language, default handoff target, and optional default work folder.",
         "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your system PATH or global Git config.",
         "Sign in to GitHub to send and receive group letters, and verify your Git commit identity.",
-        "Choose a local subscription CLI, an API provider, or skip AI analysis for now.",
+        "Use a subscription CLI or a model API, or skip AI analysis for now.",
         "Review all required checks and bundled runtime versions before finishing setup."
       ],
       step_meta_done: "Done",
@@ -431,8 +440,8 @@
       /* Step 4 */
       ai_choice_cli_title: "Subscription (CLI)",
       ai_choice_cli_desc: "Use your local Claude, Codex, or Antigravity CLI subscription with no separate API key.",
-      ai_choice_api_title: "API",
-      ai_choice_api_desc: "Connect with an Anthropic, OpenAI-compatible, or Google Gemini API key.",
+      ai_choice_api_title: "Model API",
+      ai_choice_api_desc: "Use a provider’s URL, model and key to connect to an official or compatible API.",
       ai_mode_ready_count: " ready",
       ai_mode_none_ready: "None ready",
       ai_mode_configured_count: " configured",
@@ -453,31 +462,35 @@
       ai_cli_confirm_intro: "Dot Bridge never runs remote install scripts silently in the background. Confirm to open a new terminal window running this exact command:",
       ai_cli_confirm_btn: "Open Terminal",
       ai_cli_opened_toast: "Terminal requested. Click Re-check once finished.",
-      ai_api_billing_note: "Note: API usage is billed by the provider. Letter content, related context, and changes to analyze will be sent to your chosen provider.",
+      ai_api_billing_note: "Your endpoint receives messages, context and changes for analysis. Use a trusted service. Usage charges may apply.",
       ai_api_saved_tag: "Saved ({tail})",
       ai_api_unsaved_tag: "Not configured",
       ai_api_delete_btn: "Delete key",
       ai_api_key_label: "API key",
-      ai_api_key_placeholder: "Enter API key (never echoed back)",
-      ai_api_key_hint: "Stored only in your system credential store (Windows Credential Manager / macOS Keychain). Never written to config or logs; input clears after saving.",
+      ai_api_key_placeholder: "Enter API key",
+      ai_api_key_hint: "Keys stay in the system credential store. Re-enter the key after changing the URL or protocol.",
       ai_api_model_label: "Model",
       ai_api_url_label: "Base URL",
-      ai_api_url_hint_openai: "Custom base URL is supported for OpenAI-compatible endpoints only and must use HTTPS. Changing URL requires re-entering the key.",
-      ai_api_url_hint_fixed: "Official provider endpoint (read-only).",
+      ai_api_protocol: "API format",
+      ai_api_url_hint: "Include the version prefix in the HTTPS URL. Dot Bridge adds {path} automatically.",
+      ai_api_model_required: "Enter the model name provided by your service.",
+      ai_api_no_secret: "Keep the key out of the URL and model name.",
+      ai_api_stored_key: "Leave blank to test with the saved key",
+      ai_api_replace: "Saving replaces the URL, model and key saved for this format.",
       ai_api_test_btn: "Test connection",
       ai_api_testing: "Testing...",
       ai_api_save_btn: "Save",
       ai_api_saving: "Saving...",
-      ai_api_test_ok: "Connection test succeeded!",
+      ai_api_test_ok: "Connection successful",
       ai_api_save_ok: "Key saved in the system credential store. Model and endpoint saved in config.json.",
       api_reset: "Reset to official endpoint",
       api_destination: "Confirm destination host for this key",
       ai_api_err_need_key: "Enter an API key first.",
-      ai_api_err_https: "Base URL must start with HTTPS and contain no spaces, query string, or fragment.",
+      ai_api_err_https: "Enter an HTTPS base URL without credentials, query, fragment or the operation path.",
       ai_api_delete_title: "Delete saved API key",
-      ai_api_delete_body: "This removes the saved API credential from your system credential store while keeping the model and base URL. Continue?",
+      ai_api_delete_body: "Delete the saved key for this protocol? The model and URL will be kept.",
       ai_api_delete_confirm: "Delete key",
-      ai_api_deleted_toast: "Saved API key deleted",
+      ai_api_deleted_toast: "Saved key deleted",
       ai_default_title: "Default AI Analysis Backend",
       ai_default_desc: "Choose which configured backend Dot Bridge should use by default for analyzing letters:",
       ai_default_current: "Default: ",
@@ -590,7 +603,7 @@
         "表示言語、引き渡し先ソフト、デフォルト作業フォルダを設定します。後からいつでも変更できます。",
         "Dot Bridge 専用の Git と GitHub CLI を利用します。システム PATH やグローバル Git 設定は変更しません。",
         "グループ書簡の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
-        "ローカルのサブスクリプション（CLI）、API プロバイダー、または AI 分析スキップを選択します。",
+        "サブスクリプション（CLI）かモデル API を選びます。AI 分析を後回しにすることもできます。",
         "必須項目とランタイムのバージョンを確認します。必須項目がすべて揃うと完了できます。"
       ],
       step_meta_done: "完了",
@@ -701,8 +714,8 @@
       /* Step 4 */
       ai_choice_cli_title: "サブスクリプション（CLI）",
       ai_choice_cli_desc: "端末上の Claude・Codex・Antigravity CLI をそのまま利用します。別途 API キーは不要です。",
-      ai_choice_api_title: "API",
-      ai_choice_api_desc: "Anthropic、OpenAI 互換エンドポイント、または Google Gemini の API キーで接続します。",
+      ai_choice_api_title: "モデル API",
+      ai_choice_api_desc: "公式サービスや互換 API の接続先、モデル名、キーを入力します。",
       ai_mode_ready_count: " 件利用可",
       ai_mode_none_ready: "未準備",
       ai_mode_configured_count: " 件設定済み",
@@ -723,31 +736,35 @@
       ai_cli_confirm_intro: "Dot Bridge はバックグラウンドで外部スクリプトを自動実行しません。確認すると新しいターミナルで次の公式コマンドを実行します:",
       ai_cli_confirm_btn: "ターミナルを開く",
       ai_cli_opened_toast: "ターミナルの起動を要求しました。完了後に「再検出」を押してください。",
-      ai_api_billing_note: "注意: API は従量課金されます。有効にすると、書簡内容・関連コンテキスト・分析対象の変更内容が選択したプロバイダーへ送信されます。",
+      ai_api_billing_note: "分析対象のメッセージ、関連情報、変更内容が送信され、従量料金が発生する場合があります。信頼できる接続先を指定してください。",
       ai_api_saved_tag: "保存済み（{tail}）",
       ai_api_unsaved_tag: "未設定",
       ai_api_delete_btn: "キーを削除",
       ai_api_key_label: "API キー",
-      ai_api_key_placeholder: "API キーを入力（再表示されません）",
-      ai_api_key_hint: "システム認証情報ストア（Windows 資格情報マネージャー / macOS キーチェーン）のみに保存され、設定ファイルやログには記録されません。保存後に入力欄は自動消去されます。",
+      ai_api_key_placeholder: "API キーを入力",
+      ai_api_key_hint: "キーは OS の資格情報ストアにのみ保存されます。接続先や形式を変更したら、キーを再入力してください。",
       ai_api_model_label: "モデル名",
-      ai_api_url_label: "ベース URL",
-      ai_api_url_hint_openai: "OpenAI 互換インターフェースのみ HTTPS のカスタム URL を指定できます（URL 変更時は API キーの再入力が必要です）。",
-      ai_api_url_hint_fixed: "公式エンドポイント（編集不可）。",
+      ai_api_url_label: "接続先（ベース URL）",
+      ai_api_protocol: "API 形式",
+      ai_api_url_hint: "バージョン部分までの HTTPS URL を入力します。{path} は自動で追加されます。",
+      ai_api_model_required: "サービスで指定されたモデル名を入力してください。",
+      ai_api_no_secret: "接続先やモデル名にキーを含めないでください。",
+      ai_api_stored_key: "空欄なら保存済みのキーで接続テスト",
+      ai_api_replace: "保存すると、この形式の接続先、モデル、キーが上書きされます。",
       ai_api_test_btn: "接続テスト",
       ai_api_testing: "テスト中…",
       ai_api_save_btn: "保存",
       ai_api_saving: "保存中…",
-      ai_api_test_ok: "接続テストに成功しました！",
+      ai_api_test_ok: "接続に成功しました",
       ai_api_save_ok: "キーはシステム認証情報ストアに、モデルと URL は config.json に保存しました。",
       api_reset: "公式 URL に戻す",
       api_destination: "キーの送信・保存先ホストを確認",
       ai_api_err_need_key: "先に API キーを入力してください。",
-      ai_api_err_https: "ベース URL は HTTPS で始まり、空白・クエリ・フラグメントを含めないでください。",
+      ai_api_err_https: "認証情報、クエリ、フラグメント、末尾の操作パスを除いた HTTPS ベース URL を入力してください。",
       ai_api_delete_title: "保存済み API キーを削除",
-      ai_api_delete_body: "システム認証情報ストアからこのプロバイダーのキーを削除します（モデル名と URL は残ります）。削除しますか？",
+      ai_api_delete_body: "この形式で保存したキーを削除しますか？モデル名と URL は残ります。",
       ai_api_delete_confirm: "削除する",
-      ai_api_deleted_toast: "保存済み API キーを削除しました",
+      ai_api_deleted_toast: "保存したキーを削除しました",
       ai_default_title: "既定の AI 分析バックエンド",
       ai_default_desc: "書簡の分析に使用する既定のバックエンドを選択してください:",
       ai_default_current: "現在: ",
@@ -926,8 +943,9 @@
   var aiCliListEl = document.getElementById("ai-cli-list");
   var aiApiPanelEl = document.getElementById("ai-api-panel");
   var aiApiBillingNoteEl = document.getElementById("ai-api-billing-note");
-  var aiApiProviderTabsEl = document.getElementById("ai-api-provider-tabs");
-  var aiApiProviderTitleEl = document.getElementById("ai-api-provider-title");
+  var aiApiProtocolEl = document.getElementById("ai-api-protocol");
+  var aiApiProtocolLabelEl = document.getElementById("ai-api-protocol-label");
+  var aiApiResetEl = document.getElementById("ai-api-reset");
   var aiApiSavedPillEl = document.getElementById("ai-api-saved-pill");
   var aiApiDeleteBtnEl = document.getElementById("ai-api-delete-btn");
   var aiApiKeyLabelEl = document.getElementById("ai-api-key-label");
@@ -1017,7 +1035,7 @@
       timer: null
     },
     aiTab: null, /* "cli" | "api" | null */
-    selectedProviderId: "api-anthropic",
+    selectedProviderId: "api-openai",
     apiFormDrafts: {}, /* providerId -> { model, base_url } (NEVER stores API key!) */
     apiBusy: false,
     apiFeedback: { kind: "", text: "" },
@@ -1106,17 +1124,6 @@
     if (bytes < 1024) return bytes + " B";
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
     return (bytes / (1024 * 1024)).toFixed(1) + " MB";
-  }
-
-  function isValidHttpsUrl(raw) {
-    if (typeof raw !== "string") return false;
-    var s = raw.trim();
-    if (s.toLowerCase().indexOf(HTTPS_PREFIX) !== 0) return false;
-    var rest = s.slice(HTTPS_PREFIX.length);
-    if (!rest || /\s/.test(s) || s.indexOf("?") !== -1 || s.indexOf("#") !== -1) return false;
-    var host = rest.split("/")[0];
-    if (!host || host.indexOf("@") !== -1) return false;
-    return true;
   }
 
   function applyTheme(next) {
@@ -2687,36 +2694,24 @@
     aiApiPanelEl.classList.toggle("is-hidden-el", state.aiTab !== "api");
     aiApiBillingNoteEl.textContent = t("ai_api_billing_note");
 
-    clearChildren(aiApiProviderTabsEl);
     var selectedProv = getSelectedProvider();
-    providers.forEach(function (p) {
-      var isSel = selectedProv && p.id === selectedProv.id;
-      var tab = document.createElement("button");
-      tab.type = "button";
-      tab.className = "setup-provider-tab" + (isSel ? " is-active" : "") + (p.configured ? " is-configured" : "");
-      tab.setAttribute("role", "tab");
-      tab.setAttribute("aria-selected", isSel ? "true" : "false");
-
-      var dot = document.createElement("span");
-      dot.className = "setup-provider-dot";
-      dot.setAttribute("aria-hidden", "true");
-      var lbl = document.createElement("span");
-      lbl.textContent = p.label || p.id;
-
-      tab.appendChild(dot);
-      tab.appendChild(lbl);
-      tab.addEventListener("click", function () {
-        if (state.selectedProviderId === p.id) return;
-        state.selectedProviderId = p.id;
-        aiApiKeyInputEl.value = ""; /* Clear password input on tab switch */
-        state.apiFeedback = { kind: "", text: "" };
-        renderAiStep();
-      });
-      aiApiProviderTabsEl.appendChild(tab);
+    aiApiProtocolLabelEl.textContent = t("ai_api_protocol");
+    clearChildren(aiApiProtocolEl);
+    Object.keys(API_FORMATS).forEach(function (id) {
+      var provider = providers.find(function (p) { return p.id === id; });
+      if (!provider) return;
+      var option = document.createElement("option");
+      option.value = id;
+      option.textContent = API_FORMATS[id].name + (provider.configured ? " ✓" : "");
+      aiApiProtocolEl.appendChild(option);
     });
-
+    [aiApiProtocolEl, aiApiModelInputEl, aiApiUrlInputEl, aiApiKeyInputEl,
+      aiApiResetEl, aiApiTestBtnEl, aiApiSaveBtnEl].forEach(function (control) {
+      control.disabled = state.apiBusy || !selectedProv;
+    });
     if (selectedProv) {
-      aiApiProviderTitleEl.textContent = selectedProv.label || selectedProv.id;
+      aiApiProtocolEl.value = selectedProv.id;
+      var format = API_FORMATS[selectedProv.id];
       if (selectedProv.configured && selectedProv.masked_tail) {
         aiApiSavedPillEl.className = "setup-pill setup-pill--ok";
         aiApiSavedPillEl.textContent = t("ai_api_saved_tag").replace("{tail}", selectedProv.masked_tail);
@@ -2730,7 +2725,6 @@
       aiApiDeleteBtnEl.disabled = state.apiBusy;
 
       aiApiKeyLabelEl.textContent = t("ai_api_key_label");
-      aiApiKeyInputEl.placeholder = t("ai_api_key_placeholder");
       aiApiKeyHintEl.textContent = t("ai_api_key_hint");
       aiApiModelLabelEl.textContent = t("ai_api_model_label");
       aiApiUrlLabelEl.textContent = t("ai_api_url_label");
@@ -2746,22 +2740,15 @@
       }
       aiApiModelInputEl.placeholder = selectedProv.model || "";
 
-      var isOpenAi = selectedProv.id === "api-openai";
-      aiApiUrlInputEl.readOnly = !isOpenAi;
-      if (document.activeElement !== aiApiUrlInputEl) {
-        aiApiUrlInputEl.value = isOpenAi ? draft.base_url : (selectedProv.base_url || "");
-      }
-      var reset = document.getElementById("ai-api-reset");
-      reset.textContent = t("api_reset");
-      reset.classList.toggle("is-hidden-el", !isOpenAi);
-      reset.disabled = state.apiBusy;
-      reset.onclick = function () {
-        draft.base_url = HTTPS_PREFIX + "api.openai.com/v1";
-        aiApiUrlInputEl.value = draft.base_url;
-        state.apiFeedback = {};
-        renderAiStep();
+      if (document.activeElement !== aiApiUrlInputEl) aiApiUrlInputEl.value = draft.base_url;
+      updateKeyPlaceholder(selectedProv);
+      aiApiUrlInputEl.placeholder = format.base;
+      aiApiResetEl.textContent = t("api_reset");
+      aiApiResetEl.onclick = function () {
+        aiApiUrlInputEl.value = format.base;
+        editApiAddress();
       };
-      aiApiUrlHintEl.textContent = isOpenAi ? t("ai_api_url_hint_openai") : t("ai_api_url_hint_fixed");
+      aiApiUrlHintEl.textContent = t("ai_api_url_hint").replace("{path}", format.path);
 
       aiApiFeedbackEl.textContent = state.apiFeedback.text || "";
       aiApiFeedbackEl.className = "setup-api-test-msg" +
@@ -2769,8 +2756,6 @@
 
       aiApiTestBtnEl.textContent = state.apiBusy ? t("ai_api_testing") : t("ai_api_test_btn");
       aiApiSaveBtnEl.textContent = state.apiBusy ? t("ai_api_saving") : t("ai_api_save_btn");
-      aiApiTestBtnEl.disabled = state.apiBusy;
-      aiApiSaveBtnEl.disabled = state.apiBusy;
     }
 
     /* Default backend chooser (shown whenever >= 1 CLI/API backend is available) */
@@ -2792,7 +2777,13 @@
       }
 
       clearChildren(aiDefaultOptionsEl);
+      var visibleApi = selectedProv && selectedProv.configured ? selectedProv.id : currentBackend;
+      if (!API_FORMATS[visibleApi]) {
+        var firstApi = availBackends.find(function (opt) { return API_FORMATS[opt.id]; });
+        visibleApi = firstApi && firstApi.id;
+      }
       availBackends.forEach(function (opt) {
+        if (API_FORMATS[opt.id] && opt.id !== visibleApi) return;
         var selected = opt.id === currentBackend;
         var btn = document.createElement("button");
         btn.type = "button";
@@ -2928,17 +2919,14 @@
     if (!prov || state.apiBusy) return;
     var key = aiApiKeyInputEl.value.trim();
     var model = aiApiModelInputEl.value.trim();
-    var url = aiApiUrlInputEl.value.trim();
-    var host;
-    try {
-      host = new URL(url).host;
-      if (!isValidHttpsUrl(url) || !host || host !== url.split("/")[2].toLowerCase().replace(/:443$/, "")) throw Error();
-    } catch (_) {
-      state.apiFeedback = { kind: "error", text: t("ai_api_err_https") };
+    var url = window.DotBridgeData.apiBaseUrl(prov.id, aiApiUrlInputEl.value.trim());
+    if (!url || !model || (key && (url.includes(key) || model.includes(key)))) {
+      state.apiFeedback = { kind: "error", text: t(!url ? "ai_api_err_https"
+        : !model ? "ai_api_model_required" : "ai_api_no_secret") };
       renderAiStep();
       return;
     }
-    if (save && !key) {
+    if (!key && (save || !prov.configured || url !== prov.base_url)) {
       state.apiFeedback = { kind: "error", text: t("ai_api_err_need_key") };
       renderAiStep();
       aiApiKeyInputEl.focus();
@@ -2950,8 +2938,17 @@
       buildBody: function (body) {
         var destination = document.createElement("strong");
         destination.style.overflowWrap = "anywhere";
-        destination.textContent = host;
+        destination.textContent = new URL(url).host;
         body.appendChild(destination);
+        var details = document.createElement("div");
+        details.className = "setup-api-destination";
+        details.textContent = API_FORMATS[prov.id].name + " · " + model + "\n" + url;
+        body.appendChild(details);
+        if (save && prov.configured) {
+          var warning = document.createElement("div");
+          warning.textContent = t("ai_api_replace");
+          body.appendChild(warning);
+        }
       },
       onConfirm: function () {
         closeDialog(true);
@@ -3008,6 +3005,7 @@
       }
       /* Immediately clear API key field after successful save */
       aiApiKeyInputEl.value = "";
+      delete state.apiFormDrafts[prov.id];
       state.apiFeedback = { kind: "ok", text: t("ai_api_save_ok") };
       showToast(t("ai_api_save_ok"));
       refreshStatusAndProviders();
@@ -3389,6 +3387,7 @@
     state.ghLogin.job = null;
     state.ghLogin.phase = null;
     state.ghLogin.error = "";
+    state.selectedProviderId = "api-openai";
     state.apiFormDrafts = {};
     state.apiFeedback = { kind: "", text: "" };
     state.prefDraft.picking = false;
@@ -3528,23 +3527,39 @@
     renderAiStep();
   });
 
-  aiApiModelInputEl.addEventListener("input", function () {
+  function clearApiFeedback() {
+    state.apiFeedback = { kind: "", text: "" };
+    aiApiFeedbackEl.textContent = "";
+  }
+
+  function updateKeyPlaceholder(prov) {
+    var saved = prov.configured && window.DotBridgeData.apiBaseUrl(prov.id, aiApiUrlInputEl.value.trim()) === prov.base_url;
+    aiApiKeyInputEl.placeholder = t(saved ? "ai_api_stored_key" : "ai_api_key_placeholder");
+  }
+
+  function editApiAddress() {
     var prov = getSelectedProvider();
     if (!prov) return;
-    if (!state.apiFormDrafts[prov.id]) {
-      state.apiFormDrafts[prov.id] = { model: "", base_url: prov.base_url || "" };
-    }
-    state.apiFormDrafts[prov.id].model = aiApiModelInputEl.value;
-  });
-
-  aiApiUrlInputEl.addEventListener("input", function () {
-    var prov = getSelectedProvider();
-    if (!prov || prov.id !== "api-openai") return;
-    if (!state.apiFormDrafts[prov.id]) {
-      state.apiFormDrafts[prov.id] = { model: prov.model || "", base_url: "" };
-    }
     state.apiFormDrafts[prov.id].base_url = aiApiUrlInputEl.value;
+    aiApiKeyInputEl.value = "";
+    updateKeyPlaceholder(prov);
+    clearApiFeedback();
+  }
+
+  aiApiProtocolEl.addEventListener("change", function () {
+    if (state.apiBusy || state.selectedProviderId === aiApiProtocolEl.value) return;
+    state.selectedProviderId = aiApiProtocolEl.value;
+    aiApiKeyInputEl.value = "";
+    clearApiFeedback();
+    renderAiStep();
   });
+  aiApiModelInputEl.addEventListener("input", function () {
+    var prov = getSelectedProvider();
+    if (prov) state.apiFormDrafts[prov.id].model = aiApiModelInputEl.value;
+    clearApiFeedback();
+  });
+  aiApiUrlInputEl.addEventListener("input", editApiAddress);
+  aiApiKeyInputEl.addEventListener("input", clearApiFeedback);
 
   aiApiTestBtnEl.addEventListener("click", handleApiTest);
   aiApiSaveBtnEl.addEventListener("click", handleApiSave);

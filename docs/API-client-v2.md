@@ -84,7 +84,7 @@
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
-`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。API 三项与 `client_api_providers().providers` 一致。下面只展开一个 CLI，省略下载项和 API 明细。
+`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
 
 ```json
 {
@@ -1276,7 +1276,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `client_api_providers()`
 
-返回当前分析后端和三家 API 的状态。引导和设置页用 `options` 显示可选的 CLI、API 和 `none`，当前后端即使不可用也列出。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处。
+返回当前分析后端和三种 API 协议的状态。引导和设置页用 `options` 显示可选的 CLI、API 和 `none`，当前后端即使不可用也列出。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处。
 
 ```json
 {
@@ -1299,9 +1299,15 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `client_api_save(provider, key, model=null, base_url=null)`
 
-写锁。新增或替换密钥，返回末四位。省略模型时沿用配置或默认值。保存和测试前均须显示并确认目标主机，显式传入非空地址。只有 OpenAI 兼容接口允许自定义 HTTPS 地址，填写到版本前缀即可，程序追加 `/chat/completions`。地址不能带用户信息、查询串或片段。更换地址必须重新输入密钥。
+写锁。新增或替换密钥，返回末四位。省略模型时沿用配置或默认值。保存和测试前均须显示并确认目标主机，显式传入非空地址。三种协议都支持自定义 HTTPS 基础地址，填写到版本前缀即可。拒绝附带操作路径、用户信息、查询串或片段的地址。切换协议或修改地址时清空密钥输入框。新地址必须重新输入密钥。
 
-`config.json` 的 `api_backends` 以服务商 ID 为键，每项只写 `model` 和 `base_url`。系统凭据按安装目录和服务商区分，绑定保存时的地址。Windows 使用当前用户的凭据管理器。macOS 通过管道把一条 `add-generic-password -U` 命令送给 `/usr/bin/security -i`，密钥经 Base64 编码以避免命令解析歧义，不出现在进程参数中。编码不提供加密，能读取进程内存、管道或已解锁钥匙串的本机程序仍可能取得密钥。其他系统无法保存。示例中的密钥仅为占位符。
+| 协议 | `provider` | 程序追加的路径 |
+| --- | --- | --- |
+| OpenAI Chat Completions（默认） | `api-openai` | `/chat/completions` |
+| Anthropic Messages | `api-anthropic` | `/messages` |
+| Gemini generateContent | `api-gemini` | `/models/{model}:generateContent` |
+
+`config.json` 的 `api_backends` 以协议 ID 为键，每种协议保留一份配置，只写 `model` 和 `base_url`。系统凭据按安装目录和协议区分，绑定保存时的地址。Windows 使用当前用户的凭据管理器。macOS 通过管道把一条 `add-generic-password -U` 命令送给 `/usr/bin/security -i`，密钥经 Base64 编码以避免命令解析歧义，不出现在进程参数中。编码不提供加密，能读取进程内存、管道或已解锁钥匙串的本机程序仍可能取得密钥。其他系统无法保存。示例中的密钥仅为占位符。
 
 ```json
 {"args":["api-openai","<输入的密钥>","gpt-5.4-mini","https://api.openai.com/v1"],"result":{"ok":true,"masked_tail":"尾号 1234"}}

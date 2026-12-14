@@ -94,6 +94,34 @@ class ApiBackendTests(unittest.TestCase):
                 self.assertEqual(system, analyze.SYSTEM)
                 self.assertEqual(prompt, analyze.TASK + "\n\n<<<LETTER_START>>>\n私信 ＠file\n<<<LETTER_END>>>\n")
 
+    def test_custom_protocol_endpoints_match_for_probe_and_analysis(self):
+        base = "https://gateway.invalid:8443/proxy/v2"
+        for name, suffix, header, expected in (
+                ("api-openai", "/chat/completions", "Authorization", "Bearer " + KEY),
+                ("api-anthropic", "/messages", "X-api-key", KEY),
+                ("api-gemini", "/models/custom:generateContent", "X-goog-api-key", KEY)):
+            with self.subTest(provider=name):
+                self.config["api_backends"][name] = dict(model="custom", base_url=base)
+                self.http.reset_mock()
+                self.http.side_effect = [response(envelope(name, "OK")), response(envelope(name, json.dumps(REPORT)))]
+                apibackends.test_connection(self.config, name, base_url=base + "/")
+                self.assertEqual(self.letter(name), (REPORT, None))
+                self.assertEqual(self.http.call_count, 2)
+                for call in self.http.call_args_list:
+                    req, = call.args
+                    self.assertEqual(req.full_url, base + suffix)
+                    self.assertEqual(req.unredirected_hdrs[header], expected)
+                    self.assertNotIn(KEY.encode(), req.data)
+                    if name != "api-gemini":
+                        self.assertEqual(json.loads(req.data)["model"], "custom")
+
+    def test_legacy_official_models_keep_the_default_address(self):
+        for name in ("api-anthropic", "api-gemini"):
+            row = apibackends.status({"api_backends": {name: {"model": "legacy"}}}, name)
+            self.assertTrue(row["configured"])
+            self.assertEqual(row["model"], "legacy")
+            self.load.assert_called_with(name, apibackends.DEFAULTS[name]["base_url"])
+
     def test_openai_json_object_fallback_for_diff(self):
         record = dict(summary="change", detail="text")
         self.http.side_effect = [failure(400, "response_format json_schema unsupported"),

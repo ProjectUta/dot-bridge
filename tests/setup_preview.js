@@ -39,6 +39,107 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
   return {get, window, api: window.DotBridgeData, events, run, timers};
 }
 
+async function checkApiForm(query) {
+  const {api, get, run} = page(query + "logged-in&step=ai");
+  const protocols = [
+    ["api-openai", "https://api.openai.com/v1", "/chat/completions"],
+    ["api-anthropic", "https://api.anthropic.com/v1", "/messages"],
+    ["api-gemini", "https://generativelanguage.googleapis.com/v1beta", "/models/sample:generateContent"]
+  ];
+  const sample = "dummy-key";
+  const custom = "https://gateway.invalid:8443/team/v1";
+  for (const [id, , suffix] of protocols) {
+    const saved = page(query + "logged-in&step=ai");
+    assert.equal((await saved.api.apiSave(id, sample, "demo", custom)).ok, true);
+    assert.equal((await saved.api.setSetupBackend(id, false)).ok, true);
+    saved.run("setup");
+    await tick();
+    assert.equal(saved.get("ai-api-protocol").value, id);
+    assert.equal(saved.get("ai-api-url-input").value, custom);
+    assert.equal(saved.get("ai-api-key-input").value, "");
+    for (const url of ["", "http://example.invalid", "https://name@example.invalid", custom + "?tag=1",
+      custom + "#test", custom + "/../v2", custom + "/%2e%2e/", "https://example.invalid:0",
+      "https://127.1", custom + suffix.toUpperCase() + "/"]) {
+      assert.equal(api.apiBaseUrl(id, url), null, url);
+      assert.equal((await api.apiTest(id, sample, "demo", url)).ok, false);
+      assert.equal((await api.apiSave(id, sample, "demo", url)).ok, false);
+    }
+  }
+  assert.equal(api.apiBaseUrl("api-gemini", custom + "/models"), null);
+  run("setup");
+  await tick();
+  get("ai-mode-api-btn").onclick();
+  const select = get("ai-api-protocol");
+  const url = get("ai-api-url-input");
+  const key = get("ai-api-key-input");
+  const model = get("ai-api-model-input");
+  const dialog = get("setup-dialog-backdrop");
+  assert.equal(select.value, "api-openai");
+  assert.deepEqual(select.children.map(p => p.value), protocols.map(([id]) => id));
+  const calls = [];
+  for (const method of ["apiTest", "apiSave"]) {
+    const original = api[method];
+    api[method] = (...args) => { calls.push([method, ...args]); return original(...args); };
+  }
+  for (const [id, official] of protocols) {
+    if (select.value !== id) {
+      key.value = sample;
+      select.value = id;
+      select.onchange({target:select});
+      assert.equal(key.value, "");
+    }
+    assert.equal(url.value, official);
+    assert(!url.readOnly);
+    key.value = sample;
+    url.value = custom;
+    url.oninput();
+    assert.equal(key.value, "");
+    for (const [address, name] of [["", "demo"], [custom, ""], [custom, sample], [custom + "/" + sample, "demo"]]) {
+      url.value = address;
+      url.oninput();
+      key.value = sample;
+      model.value = name;
+      model.oninput();
+      get("ai-api-save-btn").onclick();
+      assert.notEqual(dialog.getAttribute("aria-hidden"), "false");
+    }
+    url.value = custom;
+    url.oninput();
+    model.value = "demo";
+    model.oninput();
+    get("ai-api-test-btn").onclick();
+    assert.notEqual(dialog.getAttribute("aria-hidden"), "false");
+    for (const [button, method] of [["test", "apiTest"], ["save", "apiSave"]]) {
+      key.value = sample;
+      get("ai-api-" + button + "-btn").onclick();
+      assert.equal(calls.length, 0);
+      assert.equal(dialog.getAttribute("aria-hidden"), "false");
+      const body = get("setup-dialog-body");
+      assert.equal(body.firstChild.textContent, "gateway.invalid:8443");
+      assert(body.children[1].textContent.includes(custom));
+      assert(body.children[1].textContent.includes("demo"));
+      assert(!JSON.stringify(body).includes(sample));
+      url.value = "https://changed.invalid";
+      get("setup-dialog-confirm").onclick();
+      assert.deepEqual(calls.pop(), [method, id, sample, "demo", custom]);
+      await tick();
+    }
+    assert.equal(key.value, "");
+    const config = await api.apiProviders();
+    assert(!JSON.stringify(config).includes(sample));
+    assert.equal(config.providers.find(p => p.id === id).base_url, custom);
+    assert.equal((await api.apiTest(id, null, "demo", custom + "/")).ok, true);
+    assert.equal((await api.apiTest(id, null, "demo", custom + "/other")).ok, false);
+    calls.length = 0;
+    key.value = sample;
+    get("ai-api-reset").onclick();
+    assert.equal(url.value, official);
+    assert.equal(key.value, "");
+    get("ai-api-test-btn").onclick();
+    assert.notEqual(dialog.getAttribute("aria-hidden"), "false");
+  }
+}
+
 (async function () {
   for (const args of [[""], ["?preview=1","https:", "", "example.org"], ["?preview=1","file:","#setup-window"],
     ["?preview=1","file:","#drawer"], ["?preview=1","file:","#chat-window"]]) {
@@ -56,6 +157,12 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
     assert.equal((await api.setupFinish()).ok, false);
   }
   assert.equal(page("?preview=1","http:", "", "localhost").api.isPreview(), true);
+  const html = fs.readFileSync("swall/web/v2/setup.html", "utf8");
+  assert.match(html, /<select\b[^>]*id="ai-api-protocol"/);
+  assert(!html.includes('id="ai-api-provider-tabs"'));
+  for (const field of ["url", "key", "model"]) {
+    assert.equal(html.split('id="ai-api-' + field + '-input"').length, 2);
+  }
   for (const lang of ["en","ja","zh"]) {
     const query = "?preview=1&lang=" + lang + "&state=";
     const pending = page(query + "logged-in&step=finish");
@@ -115,32 +222,13 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
     assert.equal(deps.get("setup-dialog-confirm").disabled, true);
     assert.match(deps.get("setup-dialog-body").firstChild.textContent, /npm/);
     assert.match(deps.get("setup-dialog-body").children[1].textContent, /developers.openai.com/);
+    await checkApiForm(query);
     const {api, get, run} = page(query + "active-api&step=ai");
-    assert.equal((await api.apiSave("api-anthropic","dummy-key","m","https://wrong.invalid")).ok, false);
-    assert.equal((await api.apiTest("api-openai",null,"m","https://wrong.invalid")).ok, false);
     assert.equal((await api.apiDelete("api-openai")).ok, false);
-    const calls = [];
-    api.apiSave = api.apiTest = async (...args) => { calls.push(args); return {ok:true}; };
     run("setup");
     await tick();
+    assert.equal(get("ai-api-protocol").value, "api-openai");
     assert.equal(get("ai-api-url-input").value, "https://custom.invalid/v1");
-    for (const action of ["test", "save"]) {
-      const input = get("ai-api-url-input");
-      input.value = "";
-      input.oninput();
-      get("ai-api-key-input").value = "dummy-key";
-      const btn = get("ai-api-" + action + "-btn");
-      btn.onclick();
-      assert.equal(calls.length, 0);
-      get("ai-api-reset").onclick();
-      btn.onclick();
-      assert.equal(calls.length, 0);
-      assert.equal(get("setup-dialog-body").firstChild.textContent, "api.openai.com");
-      input.value = "https://changed.invalid";
-      get("setup-dialog-confirm").onclick();
-      assert.equal(calls.pop()[3], "https://api.openai.com/v1");
-      await tick();
-    }
     const ro = await api.addGroupCheck("github.com/example/readonly");
     assert.equal(ro.branch, "develop");
     const joined = await api.addGroup(ro.key, null, true, ro.branch, ro.status);

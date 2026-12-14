@@ -46,21 +46,25 @@ def settings(provider, model=None, base_url=None):
         raise ValueError("API 模型名无效")
     if provider == "api-gemini" and ("/" in model or ":" in model):
         raise ValueError("请填写 Gemini 模型名，无需 models/ 前缀")
-    if not isinstance(base_url, str) or len(base_url) > 2048 or not re.fullmatch(
-            r"https://[a-zA-Z0-9.\[\]:-]+(?:/[a-zA-Z0-9._~/-]*)?", base_url):
-        raise ValueError("API 地址必须使用 HTTPS，不能含账号、查询串或片段")
+    if not isinstance(base_url, str) or len(base_url) > 2048:
+        raise ValueError("无效的 HTTPS 地址或端口")
     try:
         url = urlsplit(base_url)
         valid = (url.hostname and url.port != 0
                  and re.fullmatch(r"(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?", url.netloc)) and not url.netloc.endswith(":")
     except ValueError:
-        valid = False
+        raise ValueError("无效的 HTTPS 地址或端口") from None
+    # The protocol supplies the final path. Never silently retarget a saved credential.
+    path = url.path.rstrip("/").lower()
+    if ((provider == "api-openai" and path.endswith("/chat/completions"))
+            or (provider == "api-anthropic" and path.endswith("/messages"))
+            or (provider == "api-gemini" and re.search(r"/models(?:/[^/]+:generatecontent)?$", path))):
+        raise ValueError("请填写 API 基础地址（Base URL），不含请求端点")
+    if not re.fullmatch(r"https://[a-zA-Z0-9.\[\]:-]+(?:/[a-zA-Z0-9._~/-]*)?", base_url):
+        raise ValueError("API 地址必须使用 HTTPS，不能含账号、查询串或片段")
     if not valid or set(url.path.split("/")) & {".", ".."}:
         raise ValueError("无效的 HTTPS 地址或端口")
-    base_url = base_url.rstrip("/")
-    if provider != "api-openai" and base_url != defaults["base_url"]:
-        raise ValueError("该服务商的 API 地址不可修改")
-    return dict(model=model, base_url=base_url)
+    return dict(model=model, base_url=base_url.rstrip("/"))
 
 
 def proposed(config, provider, key, model, base_url):
