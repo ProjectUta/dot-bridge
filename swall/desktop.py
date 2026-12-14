@@ -238,7 +238,10 @@ def open_review(data, trigger, *, blinking=False):
             launch("tray")
         if FileLock(data / "ui.lock", None).observed_active(read=health.read):
             result = "focus_failed"
-            focused = focus_review(data, started_ms=started_ms)
+            if trigger == "hotkey":
+                focused = focus_review(data, started_ms=started_ms, action="hotkey")
+            else:
+                focused = focus_review(data, started_ms=started_ms)
             if focused:
                 result = "focused"
             elif focused is None:
