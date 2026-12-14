@@ -228,6 +228,7 @@ class UpgradeTests(GroupAdminFixture):
             self.assertEqual(s["classification"], "newer-major" if number == 3 else "older-major")
             self.assertTrue(s["readonly"])
             self.assertFalse(s["available"] or s["can_upgrade"])
+            self.assertIn("请更新 Dot Bridge", s["reason"])
             self.assertFalse(self.api.client_upgrade_bridge_preview(KEY)["ok"])
         self.assertNotIn(1, groupadmin.readable_versions(3))
 
@@ -521,6 +522,63 @@ class UpgradeTests(GroupAdminFixture):
         self.run_scan()
         self.assertEqual(self.record()["approved_sha"], result["sha"])
         self.assertFalse(self.record()["pending_warnings"])
+
+    def test_unknown_minor_with_no_template_changes_has_no_banner(self):
+        old = (Path(__file__).with_name("fixtures") / "protocol-1.0.md").read_bytes()
+        path = ".bridge/PROTOCOL.md"
+        self.publish(path, old)
+        current = self.publish(path, self.original["PROTOCOL.md"])
+        self.work.fetch("main")
+        self.baseline(current)
+        folder = self.folder / "templates"
+        folder.mkdir()
+        for name, raw in self.original.items():
+            (folder / name).write_bytes(old if name == "PROTOCOL.md" else raw)
+        with patch.object(template, "TEMPLATE", folder), \
+                patch.object(template, "PUBLISHED", template.PUBLISHED[:1]):
+            status = self.status()
+            self.assertEqual(status["target_version"], "1.0")
+            self.assertTrue(status["customized"])
+            self.assertFalse(status["available"] or status["can_upgrade"])
+            self.assertFalse(status["reason"])
+
+    def test_same_base_still_offers_missing_version(self):
+        self.publish(".bridge/TEMPLATE.md", self.original["TEMPLATE.md"] + b"\nlocal\n")
+        custom = self.publish(".bridge/VERSION", None)
+        self.work.fetch("main")
+        self.baseline(custom)
+        self.assertTrue(self.status()["available"])
+        self.assertEqual(self.preview()["merge"]["counts"]["add"], 1)
+
+    def test_customized_1_0_still_offers_1_1(self):
+        old = Path(__file__).with_name("fixtures") / "protocol-1.0.md"
+        self.publish(".bridge/PROTOCOL.md", old.read_bytes())
+        custom = self.publish(".bridge/TEMPLATE.md", self.original["TEMPLATE.md"] + b"\nlocal\n")
+        self.work.fetch("main")
+        self.baseline(custom)
+        status = self.status()
+        self.assertTrue(status["available"] and status["can_upgrade"])
+        self.assertEqual(status["target_version"], "1.1")
+        preview = self.preview()
+        self.assertEqual(preview["merge"]["original_version"], "1.0")
+        self.assertGreater(preview["merge"]["counts"]["add"], 0)
+        self.assertTrue(preview["can_confirm"])
+        self.assertTrue(self.confirm(preview)["ok"])
+        # 已经合入 1.1 后仍带着本群改动，历史中能匹配的原模板仍是 1.0。
+        status = self.status()
+        self.assertTrue(status["customized"])
+        self.assertFalse(status["available"] or status["can_upgrade"])
+
+    def test_conflict_without_additions_still_needs_a_choice(self):
+        self.release()
+        (self.writer.repo / ".bridge/TEMPLATE.md").write_bytes(self.original["TEMPLATE.md"] + b"custom\n")
+        custom = self.publish(".bridge/PROTOCOL.md", self.original["PROTOCOL.md"] + b"custom\n")
+        self.work.fetch("main")
+        self.baseline(custom)
+        self.assertTrue(self.status()["can_upgrade"])
+        preview = self.preview()
+        self.assertEqual(preview["merge"]["counts"], dict(keep=0, add=0, conflict=2))
+        self.assertFalse(preview["can_confirm"])
 
     def test_published_send_protocol_auto_upgrade(self):
         old = Path(__file__).with_name("fixtures") / "protocol-1.0.md"
