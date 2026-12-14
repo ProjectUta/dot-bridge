@@ -174,7 +174,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 `classification` 为 `up-to-date`（已是最新版）、`clean-known`（同大版较旧，后台自动升级）、`customized`（本群改过）、`older-major`、`newer-major` 或 `invalid`。旧大版也可能有 `customized:true`。未知小版本的 `minor` 为 null。缺 VERSION 按 1，格式无效时 `major` 为 null。
 
-仅 `available` 显示手动升级提示，仅 `can_upgrade` 显示操作按钮。无写权限或只读时显示 `reason`，不支持的协议只提示更新 Dot Bridge。横幅可收起到下次启动。自动推送和接收已知小版本在 `client_notices()` 中各用一条 `kind="update"` 通知。
+仅 `available` 显示手动升级提示，仅 `can_upgrade` 显示操作按钮。自定义协议合并后内容不变且没有冲突时，`available` 为 false。无写权限或只读时显示 `reason`。`newer-major` 只提示更新 Dot Bridge，不计入可升级群数。横幅可收起到下次启动。自动推送和接收已知小版本在 `client_notices()` 中各用一条 `kind="update"` 通知。
 
 ### `client_upgrade_bridge_preview(key, choices=null)`
 
@@ -1509,6 +1509,8 @@ main.py send-status ID [--json]
 ### `client_update_status()`
 
 对应 `DotBridgeData.updateStatus()`，读本机状态并复验签名。`current`、`available` 是版本号或 null，开发目录没有 VERSION 时不联网。`last_check` 是 Unix 秒或 null。`error` 是 null、`network`、`invalid` 或 `unverified`。`ok` 表示接口调用成功。仅当 `available` 非空时显示横幅，可收起至下次启动。首次发现新版本时写入一条 `kind="update"`、`key=""` 的通知。
+
+预览加载中或失败时，更新窗口仍显示 `available` 对应的 `notes`。预览成功后优先使用预览说明，版本不一致时不沿用旧说明。确认安装仍需有效预览。
 
 ```json
 {"args":[],"result":{"ok":true,"current":"0.10.0","available":"0.11.0","notes":"改进了群组通知。","can_install":true,"last_check":1800000000,"error":null}}

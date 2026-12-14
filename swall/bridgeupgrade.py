@@ -21,8 +21,11 @@ def _files(git, entries):
 
 def classify(git, approved):
     entries = git.objects(approved, ".bridge")
-    major = admin.protocol_major(git, entries)
-    known = template.identify(major, _files(git, entries))
+    return _classify(admin.protocol_major(git, entries), _files(git, entries))
+
+
+def _classify(major, files):
+    known = template.identify(major, files)
     latest = template.PUBLISHED[-1]
     if major is None:
         kind = "invalid"
@@ -73,11 +76,19 @@ def status(path, store, key, *, gh_runner=None):
         raise ValueError("群组未添加")
     key = group_key(repo)
     approved = _baseline(repo, store)
-    row = classify(Git(admin._configured(repo["path"])), approved)
+    git = Git(admin._configured(repo["path"]))
+    entries = git.objects(approved, ".bridge")
+    source = _files(git, entries)
+    row = _classify(admin.protocol_major(git, entries), source)
     record = store.read()["repos"][key]
     readonly = bool(repo.get("readonly") or record.get("protocol_readonly")
                     or record.get("scan_inputs", {}).get("readonly") or not row["supported"])
     available = row["supported"] and row["classification"] in ("older-major", "customized")
+    if available and row["classification"] == "customized":
+        # 只保留本群改动时不提示。未选的冲突默认保留本群原文，但仍需用户选择。
+        report, parts = _merge(git, approved, source, entries, template.upgrade_template())
+        available = (bool(report["counts"]["conflict"])
+                     or bridgemerge.render(report, parts, {}, require_all=False) != source)
     push = _has_push(config, repo, gh_runner)
     can = available and push and not readonly
     reason = ""
