@@ -1554,9 +1554,13 @@
     });
   }
 
-  function loadFullBody(msg) {
-    var msgKey = msg.filename;
-    var cacheKey = msg.key || (msg.group + "/" + msg.folder + "/" + msg.filename);
+  function bodyCacheKey(msg) {
+    var key = msg.key || [msg.group, msg.folder, msg.filename];
+    return JSON.stringify([key, msg.blob || state.loadedSha, Boolean(msg.format_error)]);
+  }
+
+  function loadFullBody(msg, focusCall, refreshing) {
+    var cacheKey = bodyCacheKey(msg);
     if (typeof msg.local_body === "string") {
       state.bodyCache[cacheKey] = { body: [{ type: "code", text: msg.local_body }], truncated: false };
     }
@@ -1565,19 +1569,23 @@
       renderFeed({ preserveAnim: true });
       return;
     }
-    if (state.bodyLoading[cacheKey]) return;
-    state.bodyLoading[cacheKey] = true;
-    renderFeed({ preserveAnim: true });
+    var loading = state.bodyLoading;
+    var alreadyLoading = loading[cacheKey];
+    loading[cacheKey] = true;
+    if (!refreshing) renderFeed({ preserveAnim: true });
+    if (alreadyLoading) return;
 
     if (msg.format_error && msg.queue_key) {
-      ensureReviewSelected(msg).then(function (letter) {
-        delete state.bodyLoading[cacheKey];
+      Promise.resolve(focusCall).then(function (focused) {
+        return ensureReviewSelected(msg, focused);
+      }).then(function (letter) {
+        if (loading !== state.bodyLoading) return;
+        delete loading[cacheKey];
         if (letter && Array.isArray(letter.body)) {
           state.bodyCache[cacheKey] = { body: letter.body, truncated: false };
           renderFeed({ preserveAnim: true });
           return;
         }
-        state.fullBodyOpen[msgKey] = false;
         showToast("无法读取格式错误信件的原文");
         renderFeed({ preserveAnim: true });
       });
@@ -1587,9 +1595,9 @@
     var group = msg.group || state.groupId;
     var folder = msg.folder || "inbox";
     window.DotBridgeData.clientBody(group, folder, msg.filename).then(function (res) {
-      delete state.bodyLoading[cacheKey];
+      if (loading !== state.bodyLoading) return;
+      delete loading[cacheKey];
       if (!res || res.ok === false) {
-        state.fullBodyOpen[msgKey] = false;
         showToast((res && res.error) || "加载全文失败");
         renderFeed({ preserveAnim: true });
         return;
@@ -1605,10 +1613,9 @@
 
   function buildDigestBox(msg, allMessages, preserveAnim) {
     var msgKey = msg.filename;
-    var cacheKey = msg.key || (msg.group + "/" + msg.folder + "/" + msg.filename);
+    var cacheKey = bodyCacheKey(msg);
     var dig = document.createElement("div");
     dig.className = "ai-digest" + (preserveAnim ? " is-no-anim" : "");
-    dig.addEventListener("click", function (ev) { ev.stopPropagation(); });
 
     var digestGroups = groupKeyPoints(msg);
     var hasDigestGroups = digestGroups.length > 0;
@@ -1755,27 +1762,6 @@
       acts.appendChild(openExtBtn);
     }
 
-    var fullBtn = document.createElement("button");
-    fullBtn.className = "btn-soft";
-    fullBtn.type = "button";
-    if (state.bodyLoading[cacheKey]) {
-      fullBtn.textContent = "加载全文中…";
-      fullBtn.disabled = true;
-    } else {
-      fullBtn.textContent = state.fullBodyOpen[msgKey] ? "收起全文" : "查看全文";
-    }
-    fullBtn.addEventListener("click", function (ev) {
-      ev.stopPropagation();
-      var nextOpen = !state.fullBodyOpen[msgKey];
-      state.fullBodyOpen[msgKey] = nextOpen;
-      if (nextOpen) {
-        loadFullBody(msg);
-      } else {
-        renderFeed({ preserveAnim: true });
-      }
-    });
-    acts.appendChild(fullBtn);
-
     var directReplies = allMessages.filter(function (other) {
       return other.reply_to && other.reply_to === msg.filename;
     });
@@ -1799,10 +1785,13 @@
     if (state.fullBodyOpen[msgKey]) {
       var bodyBox = document.createElement("div");
       bodyBox.className = "msg-full-body";
+      bodyBox.dotBridgeFilename = msgKey;
       if (state.bodyLoading[cacheKey]) {
         bodyBox.textContent = "正在加载正文…";
       } else if (state.bodyCache[cacheKey]) {
         renderSafeBlocks(bodyBox, state.bodyCache[cacheKey].body, state.bodyCache[cacheKey].truncated);
+      } else {
+        bodyBox.textContent = "加载全文失败，请重新展开重试";
       }
       dig.appendChild(bodyBox);
     }
@@ -1853,7 +1842,7 @@
             rHead.appendChild(rTime);
 
             var rText = document.createElement("div");
-            rText.textContent = r.summary || r.title || "";
+            rText.textContent = letterPreview(r) || r.title || "";
 
             rItem.appendChild(rHead);
             rItem.appendChild(rText);
@@ -2003,9 +1992,24 @@
     renderReplyBar();
   }
 
+  function letterPreview(msg) {
+    var summary = (msg.summary || "").trim();
+    var heading = /^#{1,6}(?:\s|$)/;
+    var marker = /^(?:[-+*>]|\d+[.)])\s+/;
+    if (summary && !heading.test(summary) && !marker.test(summary)) return summary;
+    var body = msg.local_body || (typeof msg.body === "string" && msg.body) || summary;
+    for (var line of body.split("\n")) {
+      line = line.trim().replace(marker, "");
+      if (line && !heading.test(line)) return line.slice(0, 200);
+    }
+    return "";
+  }
+
   function renderFeed(opts) {
     var preserveAnim = Boolean(opts && opts.preserveAnim);
     var savedScrollTop = chatFeedEl.scrollTop;
+    var openBody = preserveAnim && chatFeedEl.querySelector(".msg-full-body");
+    var bodyTop = openBody && openBody.getBoundingClientRect().top;
     // 原本就在底部（差不到一行）时，新信进来后继续贴底。
     var wasAtBottom = chatFeedEl.scrollHeight - chatFeedEl.scrollTop - chatFeedEl.clientHeight < 40;
     var savedReplyInputs = {};
@@ -2123,6 +2127,8 @@
 
       var card = document.createElement("article");
       card.className = "msg-card" + (isMine ? " is-mine" : "");
+      card.tabIndex = 0;
+      card.setAttribute("aria-expanded", String(Boolean(state.expandedId === msgKey && state.fullBodyOpen[msgKey])));
       if (state.focusId && state.focusId === msgKey) {
         card.classList.add("is-focused");
         focusedEl = card;
@@ -2266,10 +2272,11 @@
         card.appendChild(ref);
       }
 
-      if (m.summary) {
+      var preview = letterPreview(m);
+      if (preview) {
         var prev = document.createElement("div");
         prev.className = "msg-preview";
-        prev.textContent = m.summary;
+        prev.textContent = preview;
         card.appendChild(prev);
       }
 
@@ -2290,9 +2297,10 @@
         card.appendChild(buildDigestBox(m, allMsgs, preserveAnim));
       }
 
-      card.addEventListener("click", function () {
-        var isCurrentlyOpen = state.expandedId === msgKey;
+      function toggleLetter() {
+        var isCurrentlyOpen = state.expandedId === msgKey && state.fullBodyOpen[msgKey];
         state.focusWarningSha = null;
+        state.fullBodyOpen = {};
         if (isCurrentlyOpen) {
           state.expandedId = null;
           state.focusId = null;
@@ -2304,15 +2312,16 @@
           }
         } else {
           state.expandedId = msgKey;
+          state.fullBodyOpen[msgKey] = true;
           state.focusId = msgKey;
           state.lastAppliedFocus = msgKey;
           activateReplyForMessage(m);
-          renderFeed();
-          markMessageSeen(m);
           var focusCall = state.groupId
             ? window.DotBridgeData.chatFocus(state.groupId, msgKey)
             : Promise.resolve(null);
-          if (m.pending && m.queue_key && !getMatchingReviewLetter(m)) {
+          loadFullBody(m, focusCall);
+          markMessageSeen(m);
+          if (m.pending && m.queue_key && !m.format_error && !getMatchingReviewLetter(m)) {
             focusCall.then(function (focused) {
               return ensureReviewSelected(m, focused);
             }).then(function (letter) {
@@ -2322,12 +2331,24 @@
             });
           }
         }
+      }
+      card.addEventListener("click", function (ev) {
+        if (ev.target.closest("button, a, input, textarea, select, .star-btn, .read-chip, .pill-read")) return;
+        var selection = window.getSelection();
+        if (selection && !selection.isCollapsed) return;
+        toggleLetter();
+      });
+      card.addEventListener("keydown", function (ev) {
+        if (ev.target !== card || ev.key !== "Enter" || ev.repeat) return;
+        ev.preventDefault();
+        toggleLetter();
       });
 
       card.dotBridgeSignature = signature;
       card.dotBridgeKey = key;
       if (existing) existing.replaceWith(card);
       placeCard(card);
+      if (activeEl && activeEl.dotBridgeKey === key) card.focus({ preventScroll: true });
     });
 
     chatFeedEl.querySelectorAll(".reply-inline-input[data-reply-for]").forEach(function (inp) {
@@ -2347,6 +2368,7 @@
       }
     });
 
+    var newBody = openBody && chatFeedEl.querySelector(".msg-full-body");
     if (state.shouldScrollFocus && focusedEl && typeof focusedEl.scrollIntoView === "function") {
       state.shouldScrollFocus = false;
       // 告警卡、以及展开后比消息区还高的信都顶部对齐：居中会把顶上写发件人和标题的那一行滚出显示区。
@@ -2354,7 +2376,10 @@
         focusedEl.offsetHeight > chatFeedEl.clientHeight) ? "start" : "center";
       focusedEl.scrollIntoView({ block: blockPos, behavior: "smooth" });
       state.scrollToLatest = false;
-    } else if (state.scrollToLatest || (wasAtBottom && savedScrollTop > 0)) {
+    } else if (newBody && newBody.dotBridgeFilename === openBody.dotBridgeFilename) {
+      // Keep the same line in view even when cards above the letter change height.
+      chatFeedEl.scrollTop += newBody.getBoundingClientRect().top - bodyTop;
+    } else if (state.scrollToLatest || (wasAtBottom && savedScrollTop > 0 && !state.fullBodyOpen[state.expandedId])) {
       if (state.data && (state.data.messages || []).length) state.scrollToLatest = false;
       chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
     } else {
@@ -2703,6 +2728,7 @@
       : null;
     return JSON.stringify({
       group: chatData.group || "",
+      sha: chatData.sha || "",
       label: chatData.label || "",
       me: chatData.me || "",
       reason: chatData.reason || "",
@@ -2855,12 +2881,6 @@
           state.savedRecipientsBeforeReply = null;
         }
 
-        if (chatData.sha && state.loadedSha && chatData.sha !== state.loadedSha) {
-          state.bodyCache = {};
-          state.seenCalled = {};
-        }
-        state.loadedSha = chatData.sha || null;
-
         state.me = chatData.me || "";
 
         state.reviewState = nextReviewState;
@@ -2905,10 +2925,35 @@
           }
         }
 
+        var expanded = findMessageByFilename(state.expandedId);
+        if (state.expandedId && !expanded) {
+          state.expandedId = null;
+          state.focusId = null;
+          state.shouldScrollFocus = false;
+          clearReplyTarget(true);
+        }
+        var sha = chatData.sha || null;
+        var revisionChanged = groupChanged || sha !== state.loadedSha;
+        state.loadedSha = sha;
+        var openKey = expanded && state.fullBodyOpen[expanded.filename] && bodyCacheKey(expanded);
+        if (!openKey) state.fullBodyOpen = {};
+        if (revisionChanged) {
+          // Only retain the open text if its blob still matches the new scan.
+          var cachedBody = openKey && state.bodyCache[openKey];
+          state.bodyCache = cachedBody ? { [openKey]: cachedBody } : {};
+          state.bodyLoading = {};
+          state.seenCalled = {};
+        }
+
         var wasInitialized = state.initialized;
         state.initialized = true;
-        renderFeed({ preserveAnim: wasInitialized && !groupChanged && !focusDidChange,
-          partial: Boolean(groups && !groupChanged && !focusDidChange) });
+        if (openKey && !state.bodyCache[openKey]) {
+          // Leave the old card in place until the replacement text is ready.
+          loadFullBody(expanded, null, true);
+        } else {
+          renderFeed({ preserveAnim: wasInitialized && !groupChanged && !focusDidChange,
+            partial: Boolean(groups && !groupChanged && !focusDidChange) });
+        }
         if (!(opts && opts.useCache) && state.expandedId) {
           markMessageSeen(findMessageByFilename(state.expandedId));
         }

@@ -3057,12 +3057,12 @@
       }));
     },
 
-    markNoticesRead: function () {
+    markNoticesRead: function (ids) {
       if (isPywebviewPresent()) {
-        return callApi("client_mark_notices_read", []);
+        return callApi("client_mark_notices_read", [ids]);
       }
       (mockState.noticesAll || []).forEach(function (n) {
-        if (n) n.read = true;
+        if (n && (!ids || ids.includes(n.id))) n.read = true;
       });
       return Promise.resolve({ ok: true });
     },
