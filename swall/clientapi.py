@@ -6,17 +6,19 @@ from functools import wraps
 from pathlib import Path
 import time
 
-from . import apibackends, credstore, updates
+from . import apibackends, credstore, device_mail, devices, updates
 from .setupapi import SetupApi
 from .groups import analysis_allowed, group_key, group_label, require_writable
 from .parser import valid_filename
 from . import analyze, announcements, outbox, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
 
 SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
-                  "client_setup_status", "client_setup_install", "client_setup_install_poll",
+                  "client_devices_status", "client_devices_discover", "client_devices_start_preview",
+                  "client_devices_start_confirm", "client_setup_status", "client_setup_install", "client_setup_install_poll",
                   "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
                   "client_api_providers", "client_api_save", "client_api_delete", "client_api_test")
-CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard",
+CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_devices_preview", "client_devices_confirm",
+                  "client_devices_messages",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
                   "client_groups", "client_letters", "client_body", "client_status", "client_theme",
@@ -46,6 +48,37 @@ def _api_write(method):
 
 
 class ClientApi(SetupApi):
+    def client_devices_messages(self, peer):
+        return device_mail.messages(self._store, peer)
+
+    def client_devices_status(self):
+        return devices.status(self._store)
+
+    def client_devices_discover(self):
+        return devices.discover(self._config, self._store)
+
+    @_api_write
+    def client_devices_start_preview(self, action, values):
+        if action not in devices.START:
+            raise ValueError("无效的设备操作")
+        return devices.change(self._config, self._store, action, values)
+
+    @_api_write
+    def client_devices_start_confirm(self, action, values, preview_hash, confirmed=False):
+        if action not in devices.START or confirmed is not True or not preview_hash:
+            raise ValueError(devices.STALE)
+        return devices.change(self._config, self._store, action, values, preview_hash)
+
+    @_api_write
+    def client_devices_preview(self, action, values):
+        return devices.change(self._config, self._store, action, values)
+
+    @_api_write
+    def client_devices_confirm(self, action, values, preview_hash, confirmed=False):
+        if confirmed is not True or not preview_hash:
+            raise ValueError(devices.STALE)
+        return devices.change(self._config, self._store, action, values, preview_hash)
+
     def client_handshake(self):
         return {"ok": True, "language": self._lang()}
 

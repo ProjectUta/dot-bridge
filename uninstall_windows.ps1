@@ -70,9 +70,9 @@ try {
     if ($interactive -and !$DryRun -and $isInstall) {
         if (!$Language) { $Language = (Get-UICulture).TwoLetterISOLanguageName }
         $prompt = switch ($Language) {
-            'ja' { "削除するには ${dir} を入力してください。設定、データ、専用 Python と API キーも削除します。" }
-            'en' { "Type ${dir} to delete this folder, settings, data, private Python and API keys." }
-            default { "将删除 ${dir}及本安装的 API 密钥（含 runtime 里的私有 Python、venv、配置，以及 data 里的信件副本、交接单、分析结果和日志）。请输入完整路径确认" }
+            'ja' { "削除するには ${dir} を入力してください。設定、データ、専用 Python、デバイスの秘密鍵と API キーも削除します。" }
+            'en' { "Type ${dir} to delete this folder, settings, data, private Python, device signing keys and API keys." }
+            default { "将删除 ${dir}及本安装的 API 密钥（含 runtime 里的私有 Python、venv、配置，以及 data 里的设备私钥、信件副本、交接单、分析结果和日志）。请输入完整路径确认" }
         }
         if (!$RemoveFiles) { $prompt += ' [Enter = Keep / 保留 / 保持]' }
         $typed = Read-Host $prompt
@@ -156,7 +156,7 @@ try {
         }
         Get-DotBridgeWebViewProcesses $dir
     }
-    Write-Output '卸载保留共享的 gh 登录。删除安装目录时一并删除 runtime/ 和 data/gitconfig。'
+    Write-Output '卸载保留共享的 gh 登录。删除安装目录时一并删除设备私钥、runtime/ 和 data/gitconfig。'
     if ($DryRun) {
         Write-Output "干跑：安装目录 $dir（$(if ($isInstall) { '已安装' } else { '不是安装目录' })）"
         Write-Output "    归属：$(if ($markerOk) { '安装标记记着本目录' } elseif ($ownTask) { '没有安装标记（旧版安装），计划任务指向本目录' } else { '确认不了' })"
@@ -225,7 +225,7 @@ try {
     if (-not $RemoveFiles) {
         Remove-DotBridgeLocation
         if ($mode -eq 'none') { Write-Output '保留 Claude SessionStart hooks 和 BRIDGE_ME。' }
-        Write-Output '保留凭据管理器中的 API 密钥及外部工作目录。'
+        Write-Output '保留设备私钥、凭据管理器中的 API 密钥及外部工作目录。'
         Write-Output "保留 $dir（含 runtime 里的私有 Python、venv、配置和 data 里的信件副本、交接单、日志）。"
         Write-Output "以后要删除安装目录，请运行：powershell -ExecutionPolicy Bypass -File `"$dir\uninstall_windows.ps1`" -NoNotify -RemoveFiles"
         exit 0

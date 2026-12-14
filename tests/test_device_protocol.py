@@ -1,0 +1,99 @@
+import hashlib
+import json
+import os
+import secrets
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+from swall import device_mail, device_protocol as p, device_repo
+from swall.state import Store
+
+
+class ProtocolTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Store(tmp.name)
+        self.me = p.new_identity(self.store, "Desk")
+        self.seed = p.load_seed(self.store, self.me)
+        self.first = p.Roster().record(self.seed, self.me["id"], "genesis", self.me)
+        self.raw = p.canonical(self.first) + b"\n"
+
+    def test_unknown_markers_and_noncanonical_records(self):
+        self.assertTrue(device_repo.marker(json.dumps(device_repo.MARKER).encode()))
+        for raw in (b'{"kind":"dot-bridge-devices","version":true}',
+                    b'{"kind":"dot-bridge-devices","version":2}',
+                    b'{"kind":"dot-bridge-devices","version":1,"version":1}'):
+            self.assertFalse(device_repo.marker(raw))
+        with self.assertRaises(p.InvalidRoster):
+            p.fold(b" " + self.raw)
+        with self.assertRaises(p.InvalidRoster):
+            p.fold(self.raw.rstrip())
+
+    def test_signed_extra_fields_unknown_sender_and_forged_receipt_are_dropped(self):
+        peer = p.new_identity(self.store, "Notebook")
+        roster = p.fold(self.raw)
+        roster.append(p.canonical(roster.record(self.seed, self.me["id"], "add", dict(peer, request="1"*64))))
+        draft = {"from": self.me["id"], "to": peer["id"], "at": p.now(), "seq": 1,
+                 "body": "Hello", "task": False, "directory": ""}
+        valid = p.sign(self.seed, "letter", draft)
+        message_id = p.digest(p.canonical(valid))
+        # A sender cannot acknowledge its own message on behalf of the recipient.
+        forged = p.sign(self.seed, "receipt", {"from": peer["id"], "to": self.me["id"],
+                                              "at": p.now(), "message": message_id})
+        letters = [valid, p.sign(self.seed, "letter", dict(draft, seq=2, extra=True)),
+                   p.sign(self.seed, "letter", {**draft, "from": "0"*32, "seq": 3}), dict(draft, seq=4)]
+        blobs = {}
+
+        def entry(row):
+            raw = p.canonical(row)
+            oid = p.digest(raw)
+            blobs[oid] = raw
+            return b"100644", len(raw), oid
+
+        trees = {device_repo.LETTERS: {device_mail.filename(row): entry(row) for row in letters},
+                 device_repo.RECEIPTS: {message_id + ".json": entry(forged)}}
+        git = Mock()
+        git.objects.side_effect = lambda pin, directory: trees[directory]
+        git.blobs.return_value = blobs
+        snap = device_repo.Snapshot(git, "revision", b"", roster, status="active")
+        data = dict(repo=dict(me=peer["id"], key="Fern/dot-bridge-devices"))
+        messages = device_mail.collect(dict(max_letter_bytes=65536), data, snap)
+        self.assertEqual(list(messages), [message_id])
+        self.assertFalse(messages[message_id]["read"])
+        self.assertEqual(snap.notices, {device_mail.BAD, "已忽略无法核对的回执"})
+
+    def test_storage(self):
+        path = self.store.data / ("device-key-" + self.me["id"]) / "seed"
+        self.assertEqual(path.read_bytes(), self.seed)
+        if os.name != "nt":
+            for target in [path, path.parent]:
+                self.assertFalse(target.stat().st_mode & 0o077)
+        self.assertNotIn(self.seed.hex(), json.dumps(self.store.read()))
+
+    def test_pair_and_domain(self):
+        request = p.sign(self.seed, "request", dict(self.me, at=p.now(), nonce=secrets.token_hex(16)))
+        raw = json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        number = int.from_bytes(hashlib.sha256(b"dot-bridge-devices/v1/pair\n" + raw).digest()[:8], "big")
+        self.assertEqual(p.pairing_code(request).replace(" ", ""), "%06d" % (number % 1000000))
+        with self.assertRaises(ValueError):
+            p.verify(self.me["public"], "log", request)
+
+    def test_prefix_and_rewrite(self):
+        roster = p.fold(self.raw)
+        fields = dict(id=self.me["id"], name="Room")
+        row = roster.record(self.seed, self.me["id"], "rename", fields)
+        extended = self.raw + p.canonical(row) + b"\n"
+        tail = p.fold(extended, roster.tail).tail
+        with self.assertRaises(p.InvalidRoster) as fork:
+            p.fold(self.raw, tail)
+        self.assertIsNone(fork.exception.prefix)
+        for patch in [dict(seq=True), dict(seq=3), dict(prev=""), dict(sig=""), dict(name="")]:
+            altered = dict(row, **patch)
+            if "sig" not in patch:
+                del altered["sig"]
+                altered = p.sign(self.seed, "log", altered)
+            with self.assertRaises(p.InvalidRoster) as error:
+                p.fold(self.raw + p.canonical(altered) + b"\n", roster.tail)
+            self.assertEqual(error.exception.prefix.members[self.me["id"]], self.me)

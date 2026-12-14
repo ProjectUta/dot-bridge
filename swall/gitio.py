@@ -171,7 +171,9 @@ class Git:
         return result.stdout.decode("ascii").strip() or None
 
     def blob(self, sha, path):
-        return self.run("show", f"{sha}:{path}").stdout
+        # git show also probes the worktree. A signed receipt's revision and
+        # path together can exceed the Windows path limit even without checkout.
+        return self.run("cat-file", "blob", f"{sha}:{path}").stdout
 
     @contextmanager
     def mapped_blob(self, oid):

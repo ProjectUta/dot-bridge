@@ -10,7 +10,7 @@ import time
 import uuid
 
 from .. import desktop, health, i18n, verdict
-from ..state import pending_keys, write_json
+from ..state import device_keys, pending_keys, write_json
 
 ASSETS = Path(__file__).resolve().parents[1] / "web" / "tray"
 CHECK_SECONDS = 60
@@ -151,7 +151,7 @@ class Tray:
             update = state.get("update")
             self.exit_for_update = isinstance(update, dict) and update.get("exit_tray") == self.session
             try:
-                self.current = pending_keys(state)
+                self.current = pending_keys(state) | device_keys(state)
             except (ValueError, TypeError, KeyError, AttributeError):
                 pass  # Keep the last readable set until the next scan.
         elif state is None:

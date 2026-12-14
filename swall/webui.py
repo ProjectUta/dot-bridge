@@ -1,4 +1,5 @@
 """本地审核窗口。JS 传来的标识只用于匹配当前队列或告警。"""
+from contextlib import suppress
 from datetime import date, datetime, timedelta
 from functools import partial, wraps
 from inspect import signature
@@ -207,6 +208,9 @@ def _reply_all(item, repo):
 
 
 class Api(ClientApi):
+    client_devices_status = _read(ClientApi.client_devices_status)
+    client_devices_discover = _read(ClientApi.client_devices_discover)
+    client_devices_messages = _read(ClientApi.client_devices_messages)
     admin_groups = _persist(ClientApi.admin_groups)
     announce_preview = _persist(ClientApi.announce_preview)
     announce_send = _persist(ClientApi.announce_send)
@@ -1177,7 +1181,13 @@ def _deliver_outbox(api, stop):
     while not stop.is_set():
         try:
             state = api._store.read()
-            groups = {r["group"] for r in state["outbox"].values() if r["status"] == "pending"}
+            groups = {r["group"] for r in state["outbox"].values()
+                      if r["kind"] != "device" and r["status"] == "pending"}
+            if state.get("devices") and not stop.is_set():
+                from . import devices
+                with api._store.broadcasting(), suppress(OSError, ValueError, RuntimeError):
+                    if devices.drain(api._config, api._store):
+                        api._refresh()
             check_mentions = time.monotonic() >= last_mentions
             if check_mentions:
                 groups.update(json.loads(k)[0] for k in state["mention_retries"])

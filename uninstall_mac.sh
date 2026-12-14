@@ -68,7 +68,7 @@ uninstall_main() {
 --stay 留在群里，只卸载安全墙：先通知其余成员。
 --no-notify 不通知（例如马上重装）。三者必选其一；在终端运行且未指定时会询问。
 --leave 和 --stay 都会清理本安装的 Claude 钩子；--leave 同时清除关联工作目录设置中的 BRIDGE_ME。
---remove-files 也会清理钩子，并需从终端输入完整安装路径确认删除工具、venv、安装时下载的 Python、配置、数据和本安装的 API 密钥。
+--remove-files 也会清理钩子，并需从终端输入完整安装路径确认删除工具、venv、安装时下载的 Python、配置、数据、设备私钥和本安装的 API 密钥。
 --dry-run 校验目录和安装记录并显示操作（含将推送的通知信全文），无需确认。
 EOF
                 return 0
@@ -139,7 +139,7 @@ EOF
         printf '警告：找不到可用的 Claude 设置清理脚本，请手动核对关联工作目录的 .claude/settings.local.json。\n' >&2
         clean_settings=0
     fi
-    printf '卸载保留共享的 gh 登录。删除安装目录时一并删除 runtime/ 和 data/gitconfig。\n'
+    printf '卸载保留共享的 gh 登录。删除安装目录时一并删除设备私钥、runtime/ 和 data/gitconfig。\n'
     if (( dry_run )); then
         notify_args+=(--dry-run)
         unmerge_args+=(--dry-run)
@@ -155,7 +155,7 @@ EOF
     if (( remove_files && ! dry_run )); then
         (( owned )) || die "删除目录需要与安装记录匹配的安装标记"
         [[ -t 0 ]] || die "删除安装目录需要从终端确认"
-        printf '此操作会删除工具、venv、安装时下载的 Python、配置、数据和本安装的 API 密钥。请输入完整路径 %s 确认：' "$install_dir" >&2
+        printf '此操作会删除工具、venv、安装时下载的 Python、配置、数据、设备私钥和本安装的 API 密钥。请输入完整路径 %s 确认：' "$install_dir" >&2
         if ! IFS= read -r confirmation || [[ $confirmation != "$install_dir" ]]; then
             die "确认未通过，已取消卸载"
         fi

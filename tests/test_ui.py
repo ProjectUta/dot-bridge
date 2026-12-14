@@ -686,6 +686,7 @@ class ReviewTests(unittest.TestCase):
             "client_setup_status", "client_setup_install", "client_setup_install_poll",
             "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
             "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
+            "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
             "setup_choose_folder", "setup_finish",
         }
 
@@ -865,6 +866,8 @@ class ReviewTests(unittest.TestCase):
                     "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
                     "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
+                    "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
+                    "client_devices_messages", "client_devices_preview", "client_devices_confirm",
                     "client_create_bridge_preview", "client_create_bridge_confirm",
                     "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                     "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
@@ -941,6 +944,33 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual([(e["action"], e["mode"]) for e in events if e.get("event") == "审核窗口"],
                          [("open", "drawer"), ("closed", "drawer")])
         self.assertFalse(old.path.exists())
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_device_preview_states_and_confirmation(self):
+        script = r"""
+const assert = require("node:assert/strict");
+(async function () {
+  for (const status of ["disabled", "waiting", "removed", "reset", "alarm", "rejected", "expired", "active"]) {
+    global.window = {location: {protocol: "file:", search: "?preview=1&devices=" + status, hash: ""}, addEventListener() {}};
+    delete require.cache[require.resolve("./mock.js")];
+    require("./mock.js");
+    const api = window.DotBridgeData;
+    const data = await api.devicesStatus();
+    assert.equal(data.status, status);
+    if (status !== "active") continue;
+    const peer = data.devices.find(d => !d.local).id;
+    assert.ok(data.requests.length && data.notices.length);
+    const rows = (await api.devicesMessages(peer)).messages;
+    assert.ok(rows.some(m => m.task && m.handoff_ready));
+    assert.ok(rows.some(m => m.read));
+    const values = {to: peer, body: "hello"};
+    const preview = await api.devicesPreview("send", values);
+    assert.equal((await api.devicesConfirm("send", values, preview.preview_hash, false)).ok, false);
+    assert.equal((await api.devicesConfirm("send", values, preview.preview_hash, true)).queued, true);
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
 
     def test_api_document_has_json_call_and_result_for_each_exposed_method(self):
         import json

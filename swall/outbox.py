@@ -184,6 +184,8 @@ def _error(store, repo, tasks, error, *, readonly_check=False):
                 row["next_attempt"] = now + min(1800, 30 * 2 ** min(6, row["attempts"] - 1))
             else:
                 row["status"] = "failed"
+                if row["kind"] == "device":
+                    continue  # Device errors stay in the peer conversation.
                 title = "已读未同步" if row["kind"] == "read" else "信件未发出"
                 notices.add(store, state, repo, "delivery_failed",
                             f'{row["filename"]}：{row["last_error"]}', title=title)
