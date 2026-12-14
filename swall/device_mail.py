@@ -13,6 +13,14 @@ def filename(row):
     return f'{row["from"]}-{row["seq"]}.json'
 
 
+def _review_text(text):
+    # Escape reserved delimiters before analysis so handoff never strips reviewed text.
+    if "<<<" in text:
+        for marker in analyze.MARKERS:
+            text = text.replace(marker, "\\u003c" + marker[1:])
+    return text.replace("\r\n", "\n")
+
+
 def project(config, members, row):
     sender, to, seq = row["from"], row["to"], row["seq"]
     p.require(sender in members and to in members and sender != to)
@@ -29,8 +37,14 @@ def project(config, members, row):
     p.require("\x00" not in body)
     stamp = row["at"][:16].replace("-", "").replace(":", "").replace("T", "-")
     name = f"{stamp}-{sender}-{seq}.md"
-    raw, _, parsed = send.render_letter(config, name, members, sender, [to], kind, body, False, None)
-    return name, raw, parsed.fingerprint, dict(sender=sender, to=[to], type=kind, body=parsed.body)
+    # Retain the format and size checks, but keep group headers and receipts out of the review.
+    _, _, parsed = send.render_letter(config, name, members, sender, [to], kind, body, False, None)
+    header = _review_text(f"{members[sender]['name']} → {members[to]['name']}")
+    body = _review_text(body)
+    raw = header + "\n\n" + body
+    p.require(len(raw.encode("utf-8")) <= config["max_letter_bytes"], "信件超过大小上限")
+    fingerprint = p.digest(p.canonical([parsed.fingerprint, raw]))
+    return name, raw, fingerprint, dict(sender=sender, to=[to], type=kind, body=body)
 
 
 def original(config, repo, snap, name, entry, raw):

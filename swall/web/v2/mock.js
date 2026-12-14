@@ -1906,10 +1906,13 @@
     if (!confirm) {
       var token = (++previewCounter).toString(16).padStart(64, "0");
       deviceReceipt = {hash: token, identity: identity};
+      var sender = item && deviceMembers.find(function (m) { return m.id === item.from; });
+      var recipient = item && deviceMembers.find(function (m) { return m.id === item.to; });
       var result = {ok: true, action: action, key: deviceKey, me: laptop.id, tail: deviceTail,
         preview_hash: token, name: values.name, target: values.target || member, request: request,
-        devices: deviceMembers, id: values.id, sender: desk, analysis: item && item.analysis,
-        raw: item && (item.body + (item.directory ? "\n\n工作目录说明（不授予访问权限）\n" + item.directory : ""))};
+        devices: deviceMembers, id: values.id, sender: sender, analysis: item && item.analysis,
+        raw: sender && recipient && (sender.name + " → " + recipient.name + "\n\n" + item.body
+          + (item.directory ? "\n\n工作目录说明（不授予访问权限）\n" + item.directory : ""))};
       if (action === "enable") Object.assign(result, {private: true, visibility: "仅本人及仓库协作者可见",
         files: [".bridge/DEVICES", ".bridge/devices/log.jsonl"]});
       if (action === "handoff" && item) result.goal = item.task ? "plan" : "brief";

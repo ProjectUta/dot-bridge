@@ -246,7 +246,9 @@ class DevicesTests(RepositoryFixture):
             analyzer = Mock(return_value=(VALID, None))
             devices.sync(self.config, target._store, analyzer=analyzer, budget=1)
             analyzer.assert_called_once()
-            self.assertIn("Hello", analyzer.call_args.args[0])
+            raw = analyzer.call_args.args[0]
+            names = "Desk → Notebook" if source is self.a else "Notebook → Desk"
+            self.assertEqual(raw, names + "\n\nHello")
             listed = target.client_devices_messages(sender)
             self.assertTrue(listed["ok"], listed)
             message, = [m for m in listed["messages"] if m["from"] == sender]
@@ -254,6 +256,8 @@ class DevicesTests(RepositoryFixture):
             self.assertEqual(message["task"], draft["task"])
             self.assertEqual(message["analysis"], VALID)
             self.assertEqual(len(device_keys(target._store.read())), 1)
+            review = target.client_devices_preview("read", dict(id=message["id"]))
+            self.assertEqual(review["raw"], raw)
             self.apply(target, "read", id=message["id"])
             delivered = self.sync(target)
             self.assertFalse(target._store.read()["outbox"], target._store.read()["outbox"])
@@ -283,7 +287,7 @@ class DevicesTests(RepositoryFixture):
             args = dict(id=item["id"], target="codex")
             preview = self.b.client_devices_preview("handoff", args)
             self.assertTrue(preview["ok"], preview)
-            self.assertIn("a description", preview["raw"])
+            self.assertEqual(preview["raw"], "Desk → Notebook\n\nPlan\n\n工作目录说明（不授予访问权限）\na description")
             self.assertEqual(preview["goal"], "plan")
             with patch.dict(args, target="file"):
                 self.assertFalse(self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)["ok"])
@@ -293,7 +297,9 @@ class DevicesTests(RepositoryFixture):
             self.assertTrue(result["launched"])
             launch.assert_called_once()
             note = launch.call_args.args[1].read_text("utf8")
-            self.assertIn("Plan", note)
+            self.assertIn(f"{handoff.START}\n{preview['raw']}\n{handoff.END}", note)
+            self.assertNotIn(a, note)
+            self.assertNotIn(b, note)
             self.assertNotIn("fake", note)
             self.assertNotIn("main.py", note)
             opened = Mock()
@@ -302,6 +308,46 @@ class DevicesTests(RepositoryFixture):
             self.assertIn("device-workspace", opened.call_args.args[0])
             self.assertNotIn("description", opened.call_args.args[0])
             self.assertTrue(self.b._store.read()["outbox"])
+
+    def test_rename_requires_fresh_analysis_and_review_of_the_same_envelope(self):
+        a, b = self.pair()
+        body = "Plan\r\n" + handoff.END
+        self.apply(self.a, "send", to=b, body=body, task=True, directory="Drafts")
+        self.sync(self.a)
+        store = self.b._store
+        confirm_backend(self.config, store.data)
+        analyzer = Mock(return_value=(VALID, None))
+        devices.sync(self.config, store, analyzer=analyzer, budget=1)
+        message, = self.b.client_devices_messages(a)["messages"]
+        self.assertEqual(message["body"], body)
+        args = dict(id=message["id"], target="file")
+        old = self.b.client_devices_preview("handoff", args)
+        before = store.read()["devices"]["messages"][message["id"]]
+        self.assertEqual(old["raw"], analyzer.call_args.args[0])
+
+        self.apply(self.a, "rename", id=b, name="书房电脑")
+        self.sync(self.b)
+        self.assertFalse(self.b.client_devices_preview("handoff", args)["ok"])
+        devices.sync(self.config, store, analyzer=analyzer, budget=1)
+        self.assertEqual(analyzer.call_count, 2)
+        after = store.read()["devices"]["messages"][message["id"]]
+        self.assertEqual(before["blob_id"], after["blob_id"])
+        self.assertNotEqual(before["fingerprint"], after["fingerprint"])
+        self.assertFalse(self.b.client_devices_confirm("handoff", args, old["preview_hash"], True)["ok"])
+
+        preview = self.b.client_devices_preview("handoff", args)
+        raw = preview["raw"]
+        self.assertEqual(raw, analyzer.call_args.args[0])
+        self.assertEqual(raw, old["raw"].replace("Notebook", "书房电脑"))
+        self.assertIn("Desk → 书房电脑", raw)
+        self.assertIn("Drafts", raw)
+        self.assertNotIn(handoff.END, raw)
+        with patch("swall.handoff.open_handoff", return_value=False) as launch:
+            result = self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)
+            self.assertTrue(result["ok"], result)
+            note = launch.call_args.args[1].read_bytes().decode("utf-8")
+        self.assertEqual(note.count(handoff.END), 1)
+        self.assertIn(f"{handoff.START}\n{raw}\n{handoff.END}", note)
 
     def test_task_requires_review_and_unchanged_original(self):
         a, b = self.pair()

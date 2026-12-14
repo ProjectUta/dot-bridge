@@ -79,8 +79,9 @@ def write_device_handoff(store, item, plan):
         raise ValueError("设备消息已变化，请重新同步并核对")
     path = store.handoff_path(item)
     _check_path(path, store.data)
+    # Device names are user input. Keep them inside the reviewed letter block.
     sections = [t("instructions", lang), t("device_plan" if item["task"] else "device_brief", lang),
-                t("device_source", lang, sender=item["from"], pin=item["pinned"], digest=item["id"])]
+                t("device_source", lang, pin=item["pinned"], digest=item["id"])]
     _append_review(sections, item, report, lang)
     write_text_atomic(path, "\n\n".join(sections) + "\n")
     return path
