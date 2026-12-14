@@ -13,7 +13,8 @@ from .runtime import SetupError
 DEVICE_URL = "https://github.com/login/device"
 STATUS = ["auth", "status", "--active", "--hostname", "github.com", "--json", "hosts"]
 TOKEN = re.compile(r"(?i)(?:gh[pousr]_|github_pat_)[\w-]+|(?:bearer|oauth_token|token)\s*[:= ]\s*\S+")
-CODE = re.compile(r"(?i)\bone[- ]time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})\b")
+# gh before 2.106: "First copy your one-time code: ABCD-1234"; later: "One-time code (ABCD-1234) copied to clipboard".
+CODE = re.compile(r"(?i)\bone[- ]time code(?::\s*|\s*\(\s*)([A-Z0-9]{4}-[A-Z0-9]{4})\b")
 
 
 def hosts_file():

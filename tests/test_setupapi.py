@@ -75,6 +75,10 @@ class LoginTests(unittest.TestCase):
             self.assertIsNone(report.call_args.kwargs["code"])
             self.assertNotRegex(str([report.call_args_list, result]), r"dummy|fake|example.invalid")
             self.assertIsNone(ghauth.device_code(b"one-time code: ghp_1234-ABCD"))
+            # gh 2.106+ prints the code in parentheses and copies it to the clipboard.
+            self.assertEqual(ghauth.device_code(b"! One-time code (WXYZ-9876) copied to clipboard\n"), "WXYZ-9876")
+            self.assertIsNone(ghauth.device_code(b"! One-time code (ghp_1234-ABCD) copied to clipboard\n"))
+            self.assertIsNone(ghauth.device_code(b"one-time code ABCD-1234"))
 
     def test_offline_and_unrelated_credentials(self):
         tools = Mock()
