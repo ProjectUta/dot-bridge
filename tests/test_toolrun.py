@@ -25,6 +25,10 @@ class LauncherTests(unittest.TestCase):
         hooks = patch.object(gitio, "HOOKS", self.root / "hooks")
         hooks.start()
         self.addCleanup(hooks.stop)
+        # The keychain step has its own tests and must not touch this account.
+        keychains = patch.object(toolrun, "_mac_keychains")
+        keychains.start()
+        self.addCleanup(keychains.stop)
 
     def test_process_environment_for_git_gh_login_and_snapshot(self):
         hostile = dict(GIT_CONFIG_COUNT="4", GIT_DIR="bad", GH_HOST="bad", GH_TOKEN="bad",
@@ -311,3 +315,78 @@ class LaunchBoundaryTests(unittest.TestCase):
                 command = ast.unparse(node)
                 self.assertNotRegex(command, r"""(?i)\b(?:git|gh)(?:\.exe)?\b""", f"{path.name}:{node.lineno}")
         self.assertNotIn("/usr/bin/git ", (base / "install_mac.sh").read_text("utf-8"))
+
+
+class MacKeychainTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.account = self.base / "account"
+        self.home = self.base / "data/git-home"
+        self.home.mkdir(parents=True)
+        entry = type("Entry", (), {"pw_dir": str(self.account)})
+        pwd = patch("pwd.getpwuid", return_value=entry) if os.name != "nt" else None
+        if pwd:
+            pwd.start()
+            self.addCleanup(pwd.stop)
+        self.login = self.account / "Library/Keychains/login.keychain-db"
+
+    def listing(self, *paths):
+        text = "".join(f'    "{p}"\n' for p in paths).encode()
+        return subprocess.CompletedProcess([], 0, text, b"")
+
+    @unittest.skipIf(os.name == "nt", "macOS keychain search list")
+    def test_copies_the_account_search_list_into_the_private_home(self):
+        outside = self.base / "elsewhere.keychain-db"
+        with patch.object(subprocess, "run", return_value=self.listing(self.login, outside)) as run:
+            toolrun._mac_keychains(self.home)
+        self.assertEqual(run.call_count, 2)
+        read, write = run.call_args_list
+        self.assertEqual(read.args[0], [toolrun._SECURITY, "list-keychains", "-d", "user"])
+        self.assertEqual(read.kwargs["env"]["HOME"], str(self.account))
+        # Only keychains of this account are copied.
+        self.assertEqual(write.args[0], [toolrun._SECURITY, "list-keychains", "-d", "user", "-s", str(self.login)])
+        self.assertEqual(write.kwargs["env"]["HOME"], str(self.home))
+        for call in (read, write):
+            self.assertEqual(call.kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual(set(call.kwargs["env"]), {"HOME", "PATH"})
+        self.assertTrue((self.home / "Library/Preferences").is_dir())
+
+    @unittest.skipIf(os.name == "nt", "macOS keychain search list")
+    def test_existing_list_is_left_alone(self):
+        prefs = self.home / "Library/Preferences"
+        prefs.mkdir(parents=True)
+        (prefs / "com.apple.security.plist").write_bytes(b"")
+        with patch.object(subprocess, "run") as run:
+            toolrun._mac_keychains(self.home)
+        run.assert_not_called()
+
+    @unittest.skipIf(os.name == "nt", "macOS keychain search list")
+    def test_linked_library_or_failures_change_nothing(self):
+        target = self.base / "target"
+        target.mkdir()
+        (self.home / "Library").symlink_to(target, target_is_directory=True)
+        with patch.object(subprocess, "run", return_value=self.listing(self.login)) as run:
+            toolrun._mac_keychains(self.home)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(list(target.iterdir()), [])
+        (self.home / "Library").unlink()
+        for outcome in (subprocess.CompletedProcess([], 1, b"", b""), self.listing(),
+                        subprocess.TimeoutExpired("security", 10), OSError("missing")):
+            with patch.object(subprocess, "run", side_effect=[outcome]) as run:
+                toolrun._mac_keychains(self.home)
+            self.assertEqual(run.call_count, 1)
+            self.assertFalse(os.path.lexists(self.home / "Library"))
+
+    def test_environment_prepares_the_list_only_on_macos(self):
+        root = self.base / "install"
+        (root / "data").mkdir(parents=True)
+        exe = Path(sys.executable).resolve()
+        tools = toolrun.Tools(dict(git_path=str(exe), gh_path=str(exe), repos=[]), root=root)
+        for platform, expected in (("darwin", 1), ("linux", 0), ("win32", 0)):
+            with patch.object(sys, "platform", platform), patch.object(toolrun, "_mac_keychains") as prepare:
+                tools.environment()
+            self.assertEqual(prepare.call_count, expected, platform)
+            if expected:
+                prepare.assert_called_once_with(root / "data/git-home")

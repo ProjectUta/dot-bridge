@@ -70,6 +70,23 @@ class ReportTests(unittest.TestCase):
     def report(self, *args, **kwargs):
         return run_entry(["session-report", *args], data=self.data, **kwargs)
 
+    def test_health_reads_config_before_reporting_no_ai(self):
+        from swall import backends, i18n
+        config = dict(self.config, ai_backend="claude")
+        backends.save_selection(config, self.data, "claude")
+        self.put(health.HEALTH, healthy(health.now()))
+        label = i18n.t("no_ai", i18n.current(self.data))
+        # Without a readable config.json the choice cannot be confirmed.
+        _, lines, _ = run_entry(["health"], data=self.data)
+        self.assertIn(label, lines)
+        (self.root / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        for argv in (["health"], ["health", "--json"]):
+            _, lines, _ = run_entry(argv, data=self.data)
+            self.assertNotIn(label, "\n".join(lines))
+        (self.root / "config.json").write_text(json.dumps(dict(config, ai_backend="codex")), encoding="utf-8")
+        _, lines, _ = run_entry(["health"], data=self.data)
+        self.assertIn(label, lines)
+
     def test_sr1_broken_config_prints_the_safety_wall_line_first_and_exits_0(self):
         config = self.root / "config.json"
         for label, text, body in (("坏的 JSON", "{", healthy(health.now())), ("没有 config.json", None, healthy(health.now())),

@@ -868,6 +868,13 @@ html[data-theme="dark"] .setup-callout--danger {
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
 }
 
+/* This sheet loads after dotbridge.css, so the display values above would
+   otherwise win over the shared .is-hidden-el rule. */
+.setup-btn-row.is-hidden-el,
+.setup-btn.is-hidden-el {
+  display: none;
+}
+
 .setup-btn:active:not(:disabled) {
   transform: scale(0.97);
 }

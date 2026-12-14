@@ -324,7 +324,16 @@ def health_command(as_json, data):
         result = verdict.one_shot(data, now)
         lines = verdict.cli_lines(data, now, verdict=result)
         from swall import backends, i18n
-        if backends.selection({}, data)[0] == "none":
+        # The choice is valid only against config.json's backend; an empty
+        # stand-in reported every confirmed backend as "no AI analysis".
+        try:
+            with (Path(data).parent / "config.json").open(encoding="utf-8-sig") as f:
+                config = json.load(f)
+            if not isinstance(config, dict):
+                config = {}
+        except (OSError, ValueError):
+            config = {}
+        if backends.selection(config, data)[0] == "none":
             lines.append(i18n.t("no_ai", i18n.current(data)))
         hint = _setup_hint(data)
         if hint:

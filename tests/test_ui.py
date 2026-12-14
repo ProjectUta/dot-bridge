@@ -1753,6 +1753,22 @@ require("./chat.js");
         self.assertRegex(css, r"\n\.sheet-field \{[^}]*\bdisplay: flex;")
         self.assertRegex(css, r"\n\.sheet-field\.is-hidden-el \{\s*display: none;\s*\}")
 
+    def test_v2_setup_buttons_hide_despite_their_own_display_rule(self):
+        # setup.css 在 dotbridge.css 之后加载，.setup-btn / .setup-btn-row 的 display 会盖过通用的 .is-hidden-el：
+        # 装好的工具还留着“一键安装”，最后一步还显示“下一步”，第一步也显示“上一步/稍后再说/完成”。
+        css = (WEB / "v2/setup.css").read_text("utf-8")
+        page = (WEB / "v2/setup.html").read_text("utf-8")
+        script = (WEB / "v2/setup.js").read_text("utf-8")
+        self.assertLess(page.index('href="dotbridge.css"'), page.index('href="setup.css"'))
+        self.assertIn('<button class="setup-btn setup-btn--primary" id="next-btn" type="button">', page)
+        self.assertIn('nextBtnEl.classList.toggle("is-hidden-el", isLast);', script)
+        self.assertIn('refs.btnRow.classList.add("is-hidden-el");', script)
+        for name, value in (("setup-btn", "inline-flex"), ("setup-btn-row", "flex")):
+            self.assertRegex(css, rf"\n\.{name} \{{[^}}]*\bdisplay: {value};")
+            hidden = re.search(r"\n((?:\.[\w-]+\.is-hidden-el,?\s*)+)\{\s*display: none;\s*\}", css[css.index("/* Buttons */"):])
+            self.assertIsNotNone(hidden)
+            self.assertIn(f".{name}.is-hidden-el", [s.strip() for s in hidden[1].split(",")])
+
     def test_v2_sent_reply_returns_the_composer_to_a_new_message(self):
         # 底部输入框的回复发出或进了发送队列就退出回复（同回复条的 ✕），光标回到输入框；发送失败时回复和草稿都留着。
         script = (WEB / "v2/chat.js").read_text("utf-8")

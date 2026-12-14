@@ -429,7 +429,7 @@ download_python() {
     digest=$(/usr/bin/shasum -a 256 < "$archive") || die_local "无法计算下载文件的校验值" "Cannot compute download checksum" "ダウンロードのチェックサムを計算できません"
     digest=${digest%% *}
     [[ $digest == "$expected" ]] ||
-        die_local "下载的 Python 校验值不符（应为 $expected，实为 $digest），已拒绝安装" "Python checksum mismatch. Expected $expected, got $digest. Installation blocked." "Python チェックサム不一致。期待値 $expected 実際 $digest。中止しました"
+        die_local "下载的 Python 校验值不符（应为 ${expected}，实为 ${digest}），已拒绝安装" "Python checksum mismatch. Expected $expected, got $digest. Installation blocked." "Python チェックサム不一致。期待値 $expected 実際 ${digest}。中止しました"
     /bin/mkdir -- "$python_download/extract"
     /usr/bin/tar -xzf "$archive" -C "$python_download/extract" || die_local "无法解压下载的 Python" "Cannot extract Python" "Python を展開できません"
     [[ -d $python_download/extract/python && ! -L $python_download/extract/python ]] ||
@@ -916,9 +916,9 @@ The default installation folder is ~/groupchat-safety-wall and the default label
     if (( detect )); then print_mac_detection; return; fi
     if [[ -n $existing_dir ]]; then
         if [[ -n $requested_dir && ! $requested_dir -ef $existing_dir ]]; then
-            die_local "已安装在 $existing_dir，每个用户只能有一份。升级请省略目录或指定 $existing_dir；换位置请先卸载。" "Already installed in $existing_dir. One copy per user. Omit the folder to upgrade. Uninstall before relocating." "$existing_dir に導入済み。ユーザーごとに 1 件のみです。更新時は場所を省略し、移動前にはアンインストールしてください"
+            die_local "已安装在 ${existing_dir}，每个用户只能有一份。升级请省略目录或指定 ${existing_dir}；换位置请先卸载。" "Already installed in $existing_dir. One copy per user. Omit the folder to upgrade. Uninstall before relocating." "$existing_dir に導入済み。ユーザーごとに 1 件のみです。更新時は場所を省略し、移動前にはアンインストールしてください"
         fi
-        [[ -z $requested_label || $label == "$requested_label" ]] || die_local "已有安装使用 Label $label，请沿用原设置" "Keep the existing label $label" "既存ラベル $label を使用してください"
+        [[ -z $requested_label || $label == "$requested_label" ]] || die_local "已有安装使用 Label ${label}，请沿用原设置" "Keep the existing label $label" "既存ラベル $label を使用してください"
         install_dir=$existing_dir
         if [[ -z $requested_dir && -t 0 && $dry_run == 0 ]]; then
             printf "$(install_text '将在原位置升级 %s，回车继续：' "Upgrade in place at %s. Press Enter to continue. " "%s で更新します。Enter で続行。")" "$install_dir" >&2

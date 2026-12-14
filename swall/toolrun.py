@@ -19,6 +19,43 @@ GITHUB = re.compile(r"https://github\.com/[a-z0-9_-]+/[a-z0-9_.-]+/?", re.I | re
 _CHILD_ERROR_MODE = 0x0001 | 0x0002 | 0x8000  # FAILCRITICALERRORS, NOGPFAULTERRORBOX, NOOPENFILEERRORBOX
 
 
+_SECURITY = "/usr/bin/security"
+_KEYCHAIN = re.compile(r'^\s*"(/[^"\x00-\x1f]+\.keychain(?:-db)?)"\s*$')
+
+
+def _mac_keychains(home):
+    """macOS reads the user's keychain search list from $HOME/Library/Preferences.
+
+    The private HOME starts with an empty list, so gh cannot read the token it
+    stored in the login keychain and reports 401. Copy the account's own list
+    into the private HOME once. Failure leaves gh logged out, as before.
+    """
+    prefs = home / "Library" / "Preferences"
+    if os.path.lexists(prefs / "com.apple.security.plist"):
+        return
+    try:
+        import pwd
+        account = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        base = dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+        listed = subprocess.run([_SECURITY, "list-keychains", "-d", "user"], env=dict(base, HOME=str(account)),
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=10)
+        if listed.returncode:
+            return
+        paths = [m[1] for line in listed.stdout.decode("utf-8", "replace").splitlines()
+                 if (m := _KEYCHAIN.match(line)) and Path(m[1]).is_relative_to(account / "Library/Keychains")]
+        if not paths:
+            return
+        for folder in (home / "Library", prefs):
+            if os.path.lexists(folder) and (folder.is_symlink() or not folder.is_dir()):
+                return
+            folder.mkdir(mode=0o700, exist_ok=True)
+        subprocess.run([_SECURITY, "list-keychains", "-d", "user", "-s", *paths], env=dict(base, HOME=str(home)),
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, KeyError, subprocess.SubprocessError):
+        pass
+
+
 def _suppress_dialogs():
     if os.name == "nt":
         import ctypes
@@ -118,6 +155,8 @@ class Tools:
             # A snapshot preview can run before the destination exists.
             if private.parent.is_dir():
                 home.mkdir(mode=0o700, exist_ok=True)
+                if sys.platform == "darwin":
+                    _mac_keychains(home)
             env.update(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home),
                        GH_CONFIG_DIR=str(hosts_file().parent))
             if os.name == "nt":
