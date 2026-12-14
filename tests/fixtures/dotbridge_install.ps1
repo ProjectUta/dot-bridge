@@ -1,30 +1,91 @@
-﻿param([string]$Fixture, [ValidateSet('install','uninstall','enable','disable','link','processes','review','owns-review','quit')][string]$Action,
-      [switch]$FileOnly, [switch]$WithTray, [switch]$WithoutTray, [switch]$Preview, [switch]$FailSetting, [int]$ReviewPid,
-      [switch]$RemoveFiles, [string]$Language, [string]$UICulture, [switch]$Fresh)
+﻿param([string]$Fixture, [ValidateSet('install','uninstall','enable','disable','link','old-links','processes','review','owns-review','quit')][string]$Action,
+      [switch]$FileOnly, [switch]$WithTray, [switch]$WithoutTray, [switch]$DesktopShortcut, [switch]$NoDesktopShortcut,
+      [switch]$Preview, [switch]$FailSetting, [int]$ReviewPid, [string]$Link, [ValidateSet('None','Read')][string]$HoldDesktop,
+      [switch]$FromSource, [switch]$RemoveFiles, [string]$Language, [string]$UICulture, [switch]$Fresh)
 $ErrorActionPreference = 'Stop'
 $wall = Join-Path $Fixture 'wall'
+$global:DotBridgeTestFixture = $Fixture
+$global:DotBridgeTestWall = $wall
+# The installer's default -InstallDir lives under LOCALAPPDATA: keep it inside the fixture too.
+$env:LOCALAPPDATA = Join-Path $Fixture 'LocalAppData'
 $env:DOTBRIDGE_TEST_BASE = Join-Path $Fixture 'base\python.exe'
 $env:DOTBRIDGE_TEST_FAIL = [int][bool]$FailSetting
 $env:DOTBRIDGE_TEST_PROGRAMS = Join-Path $Fixture 'Programs'
-$helper = Join-Path $wall 'swall\tray\startup_windows.ps1'
-if (-not ([IO.File]::ReadAllText($helper).Contains('$env:DOTBRIDGE_TEST_PROGRAMS'))) {
-    throw 'Test must redirect the Programs folder before running the installer'
+$env:DOTBRIDGE_TEST_DESKTOP = Join-Path $Fixture 'Desktop'
+# Keep the desktop shortcut open until this process exits, sharing nothing (unreadable) or only reading (undeletable).
+if ($HoldDesktop) { $held = [IO.File]::Open((Join-Path $env:DOTBRIDGE_TEST_DESKTOP 'Dot Bridge.lnk'), 'Open', 'Read', $HoldDesktop) }
+# The scripts run from the installation itself (an in-place re-registration) or, with -FromSource, from the program's
+# source in src\, which installs into wall\ through the snapshot stand-in below: how every fresh install and update goes.
+$program = if ($FromSource) { Join-Path $Fixture 'src' } else { $wall }
+$helper = Join-Path $program 'swall\tray\startup_windows.ps1'
+if (-not ([IO.File]::ReadAllText($helper).Contains('$env:DOTBRIDGE_TEST_PROGRAMS')) -or
+        -not ([IO.File]::ReadAllText($helper).Contains('$env:DOTBRIDGE_TEST_DESKTOP'))) {
+    throw 'Test must redirect the Programs and Desktop folders before running the installer'
 }
-function Invoke-FixturePython {
-    $global:LASTEXITCODE = 0
-    if ($args -contains '-c') { return (ConvertTo-Json $env:DOTBRIDGE_TEST_BASE) }
-    if ($args -contains (Join-Path $wall 'install_venv.py')) { Write-Host "PROVISION close_review=$env:SAFETY_WALL_CLOSE_REVIEW" }
-    if ($args -contains '--remove-api-credentials') { Write-Host "CREDENTIALS $args"; return }
-    if ($args -contains '--tray-choice' -or $args -contains '--tray-setting') {
-        Write-Host "PREFERENCE $args"
-        if ($env:DOTBRIDGE_TEST_FAIL -eq '1' -and $args -contains '--tray-setting') { $global:LASTEXITCODE = 1; return }
-        & $env:DOTBRIDGE_TEST_PYTHON @args
-        $global:LASTEXITCODE = $LASTEXITCODE
+foreach ($script in $helper, (Join-Path $program 'install_windows.ps1'), (Join-Path $program 'uninstall_windows.ps1')) {
+    if ([IO.File]::ReadAllText($script).Contains('GetFolderPath')) { throw "Test must redirect every user folder in $script" }
+}
+# Every python.exe under the fixture stands in for the real interpreter, and only while the file exists. Each call of
+# install_snapshot.py is recorded as RAN with the interpreter that ran it. The tray and shortcut choices and settings
+# run in $env:DOTBRIDGE_TEST_PYTHON, and only for a folder inside the fixture. The snapshot refuses a target outside the
+# fixture, previews nothing, and lays out a minimal installation. Any other call does nothing: provisioning, --finish,
+# --config-only, the uninstaller's settings cleanup.
+function global:Invoke-FixturePython {
+    $invoked = $args[0]
+    $rest = @($args | Select-Object -Skip 1)
+    if (-not [IO.File]::Exists($invoked)) {
+        Write-Host "MISSING $invoked"
+        $global:LASTEXITCODE = 9009
+        return
     }
-    # Skip provisioning, git configuration, and the post-install network selftest.
+    $global:LASTEXITCODE = 0
+    # The probe: a venv's python reports its base interpreter, any other python itself.
+    if ($rest -contains '-c') {
+        return (ConvertTo-Json $(if ($invoked -like '*\venv\Scripts\python.exe') { $env:DOTBRIDGE_TEST_BASE } else { $invoked }))
+    }
+    if ($rest -contains (Join-Path $global:DotBridgeTestWall 'install_venv.py')) { Write-Host "PROVISION close_review=$env:SAFETY_WALL_CLOSE_REVIEW" }
+    if ($rest -contains '--remove-api-credentials') { Write-Host "CREDENTIALS $rest"; return }
+    $at = -1
+    for ($i = 0; $i -lt $rest.Count; $i++) { if ("$($rest[$i])" -like '*\install_snapshot.py') { $at = $i; break } }
+    if ($at -lt 0) { return }  # Skip provisioning, git configuration, and the post-install network selftest.
+    Write-Host ('RAN ' + (ConvertTo-Json -Compress -InputObject (@($invoked) + $rest)))
+    $after = @($rest | Select-Object -Skip ($at + 1))
+    if ("$($after[0])" -match '^--(?:tray|shortcut)-(?:choice|setting)$') {
+        Write-Host "PREFERENCE $rest"
+        if (-not "$($after[1])".StartsWith($global:DotBridgeTestFixture + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw "fixture: $($after[0]) would read or write outside the fixture: $($after[1])"
+        }
+        if ($env:DOTBRIDGE_TEST_FAIL -eq '1' -and $after[0] -eq '--tray-setting') { $global:LASTEXITCODE = 1; return }
+        & $env:DOTBRIDGE_TEST_PYTHON @rest
+        $global:LASTEXITCODE = $LASTEXITCODE
+        return
+    }
+    if ("$($after[0])" -ne '--backend') { return }  # Only the snapshot call starts with --backend.
+    $target = [string]$after[-2]
+    if (-not $target.StartsWith($global:DotBridgeTestFixture + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw "fixture: the snapshot would install outside the fixture: $target"
+    }
+    if ($after -contains '--dry-run') { return }
+    # What the installer and the shortcuts use afterwards: the program's files, the marker and a venv.
+    $source = Split-Path -Parent ([string]$rest[$at])
+    $root = [IO.Directory]::CreateDirectory($target).FullName
+    foreach ($name in 'install_windows.ps1', 'uninstall_windows.ps1', 'install_snapshot.py', 'main.py') {
+        [IO.File]::Copy((Join-Path $source $name), (Join-Path $root $name), $true)
+    }
+    if (-not [IO.Directory]::Exists((Join-Path $root 'swall'))) { Copy-Item -LiteralPath (Join-Path $source 'swall') -Destination $root -Recurse }
+    [IO.File]::WriteAllText((Join-Path $root 'installed_commit.txt'), ('0' * 40) + "`n")
+    [IO.File]::WriteAllText((Join-Path $root '.safety-wall-install'), "GroupchatSafetyWall install`n$root`n")
+    $venv = [IO.Directory]::CreateDirectory((Join-Path $root 'venv\Scripts')).FullName
+    foreach ($name in 'python.exe', 'pythonw.exe') { [IO.File]::WriteAllText((Join-Path $venv $name), '') }
+    Write-Host "SNAPSHOT $root"
 }
-Set-Alias -Name $env:DOTBRIDGE_TEST_BASE -Value Invoke-FixturePython
-Set-Alias -Name (Join-Path $wall 'venv\Scripts\python.exe') -Value Invoke-FixturePython
+$ExecutionContext.InvokeCommand.PreCommandLookupAction = {
+    param($name, $eventArgs)
+    if ($name.StartsWith($global:DotBridgeTestFixture + '\', [StringComparison]::OrdinalIgnoreCase) -and $name -like '*\python.exe') {
+        $eventArgs.CommandScriptBlock = { Invoke-FixturePython $name @args }.GetNewClosure()
+        $eventArgs.StopSearch = $true
+    }
+}
 function Get-ScheduledTask($TaskName, $TaskPath) {
     if ([IO.File]::Exists((Join-Path $Fixture 'denied'))) { throw 'access denied' }
     $file = Join-Path $Fixture "$TaskName.xml"
@@ -77,10 +138,11 @@ if ($Action -eq 'install') {
         $id = [Globalization.CultureInfo]::GetCultureInfo($UICulture).LCID
         Add-Type -Namespace DotBridge -Name WinLanguage -MemberDefinition "public static ushort GetUserDefaultUILanguage() { return $id; }"
     }
-    $options = @{}
+    $options = @{InstallDir = $wall}
     if ($Fresh) { $options.InstallDir = Join-Path $Fixture 'fresh' }
     if ($Language) { $options.Language = $Language }
-    & (Join-Path $wall 'install_windows.ps1') -Backend codex -Python $env:DOTBRIDGE_TEST_BASE -DryRun:$Preview -NoTask:$FileOnly -Tray:$WithTray -NoTray:$WithoutTray @options
+    & (Join-Path $program 'install_windows.ps1') -Backend codex -Python $env:DOTBRIDGE_TEST_BASE -DryRun:$Preview -NoTask:$FileOnly -Tray:$WithTray -NoTray:$WithoutTray `
+        -DesktopShortcut:$DesktopShortcut -NoDesktopShortcut:$NoDesktopShortcut @options
 } elseif ($Action -eq 'uninstall') {
     function Get-CimInstance($Class, $Filter) {
         if ($Filter) {
@@ -108,8 +170,19 @@ if ($Action -eq 'install') {
     function Read-Host($Prompt) { Write-Host $Prompt; return $wall }
     & (Join-Path $wall 'uninstall_windows.ps1') -InstallDir $wall -NoNotify -Language zhCN -DryRun:$Preview -RemoveFiles:$RemoveFiles
 } elseif ($Action -eq 'link') {
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $env:DOTBRIDGE_TEST_PROGRAMS 'Dot Bridge.lnk'))
-    @{exe=$link.TargetPath; arguments=$link.Arguments; cwd=$link.WorkingDirectory; icon=$link.IconLocation} | ConvertTo-Json
+    if (-not $Link) { $Link = Join-Path $env:DOTBRIDGE_TEST_PROGRAMS 'Dot Bridge.lnk' }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($Link)
+    # Read the AppUserModelID through the Shell's property system, not the installer's writer.
+    $item = (New-Object -ComObject Shell.Application).NameSpace((Split-Path -Parent $Link)).ParseName((Split-Path -Leaf $Link))
+    @{exe=$shortcut.TargetPath; arguments=$shortcut.Arguments; cwd=$shortcut.WorkingDirectory; icon=$shortcut.IconLocation
+      id=$item.ExtendedProperty('System.AppUserModel.ID')} | ConvertTo-Json
+} elseif ($Action -eq 'old-links') {
+    # Stand in for an installer from before AppUserModelID: refresh both owned links and their record without it.
+    . $helper
+    function Set-DotBridgeAppId { }
+    $paths = Get-DotBridgePaths $wall 'GroupchatSafetyWall'
+    Install-DotBridgeLink $paths
+    Install-DotBridgeLink $paths -Shortcut
 } elseif ($Action -eq 'processes') {
     . $helper
     $paths = Get-DotBridgePaths $wall 'GroupchatSafetyWall'

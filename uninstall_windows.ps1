@@ -165,7 +165,7 @@ try {
     $dotBridgePaths = Get-DotBridgePaths $dir $taskName
     function Get-DesktopForRemoval {
         try { Get-DotBridgeObjects $dotBridgePaths } catch {
-            Write-Warning "无法核对 Dot Bridge 桌面记录，保留开始菜单入口和托盘任务。$($_.Exception.Message)"
+            Write-Warning "无法核对 Dot Bridge 桌面记录，保留开始菜单入口、桌面快捷方式和托盘任务。$($_.Exception.Message)"
         }
     }
     $dotBridgeObjects = Get-DesktopForRemoval

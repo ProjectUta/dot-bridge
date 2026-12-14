@@ -911,19 +911,34 @@ def _installer_text(zh, en, ja):
     return zh if lang.startswith(("zh", "chinese")) else en
 
 
-def tray_choice(root, explicit, interactive):
-    if explicit in ("on", "off"):
-        return explicit
+def saved_choice(root, key):
+    """data/settings.json 里存过的布尔选择；没存过时返回 None。"""
     try:
         settings = json.loads((root / "data/settings.json").read_text("utf-8-sig"))
     except FileNotFoundError:
         settings = {}
     if not isinstance(settings, dict):
         raise ValueError("settings.json 需要 JSON 对象")
-    if "tray_enabled" in settings:
-        if type(settings["tray_enabled"]) is not bool:
-            raise ValueError("settings.json 的 tray_enabled 必须为布尔值")
-        return "on" if settings["tray_enabled"] else "off"
+    if key in settings and type(settings[key]) is not bool:
+        raise ValueError(f"settings.json 的 {key} 必须为布尔值")
+    return settings.get(key)
+
+
+def shortcut_choice(root, explicit, missing):
+    """Windows 桌面快捷方式：显式参数优先；没存过时默认建（交互与否都一样）。
+    存过 true 而本安装放在桌面的那个已不在（missing），当作使用者删了，不再建。"""
+    if explicit in ("on", "off"):
+        return explicit
+    saved = saved_choice(root, "desktop_shortcut")
+    return "on" if saved is None or (saved and not missing) else "off"
+
+
+def tray_choice(root, explicit, interactive):
+    if explicit in ("on", "off"):
+        return explicit
+    saved = saved_choice(root, "tray_enabled")
+    if saved is not None:
+        return "on" if saved else "off"
     if not interactive:
         raise ValueError(_installer_text("非交互安装请让使用者选择是否常驻托盘，再指定 -Tray / -NoTray（macOS：--tray / --no-tray）",
                                          "Choose -Tray or -NoTray (macOS --tray or --no-tray)",
@@ -1035,13 +1050,21 @@ def main():
         from swall.credstore import remove_install_credentials
         remove_install_credentials(args.root)
         return
-    if sys.argv[1:2] == ["--tray-setting"]:
+    if sys.argv[1:2] == ["--shortcut-choice"]:
+        parser.add_argument("root", type=Path)
+        parser.add_argument("choice", choices=("auto", "on", "off"))
+        parser.add_argument("--missing", action="store_true", help="本安装放在桌面的快捷方式已不在")
+        args = parser.parse_args(sys.argv[2:])
+        print(shortcut_choice(args.root, args.choice, args.missing))
+        return
+    if sys.argv[1:2] in (["--tray-setting"], ["--shortcut-setting"]):
         parser.add_argument("root", type=Path)
         parser.add_argument("choice", choices=("on", "off"))
         args = parser.parse_args(sys.argv[2:])
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from swall.backends import update_setting
-        update_setting(args.root / "data", "tray_enabled", args.choice == "on")
+        key = "tray_enabled" if sys.argv[1] == "--tray-setting" else "desktop_shortcut"
+        update_setting(args.root / "data", key, args.choice == "on")
         return
     if sys.argv[1:2] == ["--dotbridge-app"]:
         parser.add_argument("root", type=Path)

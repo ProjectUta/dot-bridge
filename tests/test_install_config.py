@@ -20,7 +20,8 @@ from unittest.mock import patch
 from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, STAGING_PREFIX, WINDOWS_FILES,
                               build_dotbridge_app, check_destination, configured_backend, main,
                               hook_command, install, marker_text, merge_settings, prepare_config, publish, quote_path,
-                              report_setup, stage_mac_release, tray_choice, unmerge_all, unmerge_settings, warn_if_missing)
+                              report_setup, shortcut_choice, stage_mac_release, tray_choice, unmerge_all, unmerge_settings,
+                              warn_if_missing)
 
 
 def check_legacy_upgrade(test, root, detect, upgrade):
@@ -518,6 +519,7 @@ function Assert-DotBridgeObjects {}
 function Stop-DotBridgeTray {}
 function Register-ScheduledTask {}
 function Install-DotBridgeLink {}
+function Set-DotBridgeShortcut {}
 function Set-DotBridgeStartup {}
 """)
         with (self.program / "swall/desktop.py").open("a", encoding="utf-8") as stub:
@@ -908,6 +910,45 @@ class InstallConfigTests(unittest.TestCase):
             self.assertTrue(api.client_set_backend("none", True)["ok"])
             apply_install_backend(self.root, "none")
             self.assertFalse(api.client_preferences()["choice_required"])
+
+    def test_desktop_shortcut_choice_defaults_on_and_respects_a_deleted_shortcut(self):
+        data = self.root / "data"
+        settings = data / "settings.json"
+        for legacy in (False, True):
+            if legacy:
+                data.mkdir()
+                settings.write_text('{"tray_enabled":false}', "utf-8")
+            with self.subTest(legacy=legacy):
+                for missing in (False, True):
+                    self.assertEqual(shortcut_choice(self.root, "auto", missing), "on")
+        for saved, missing, expected in ((True, False, "on"), (True, True, "off"), (False, False, "off"),
+                                         (False, True, "off")):
+            settings.write_text(json.dumps({"desktop_shortcut": saved}), "utf-8")
+            with self.subTest(saved=saved, missing=missing):
+                self.assertEqual(shortcut_choice(self.root, "auto", missing), expected)
+                for explicit in ("on", "off"):
+                    self.assertEqual(shortcut_choice(self.root, explicit, missing), explicit)
+        settings.write_text('{"desktop_shortcut":"yes"}', "utf-8")
+        with self.assertRaisesRegex(ValueError, "desktop_shortcut"):
+            shortcut_choice(self.root, "auto", False)
+        self.assertEqual(shortcut_choice(self.root, "off", False), "off")
+
+    def test_shortcut_helpers_read_missing_flag_and_change_only_their_key(self):
+        settings = self.root / "data/settings.json"
+        settings.parent.mkdir()
+        settings.write_text('{"language":"ja","tray_enabled":false,"desktop_shortcut":true}', "utf-8")
+        for flags, expected in (((), "on"), (("--missing",), "off")):
+            self.output.seek(0)
+            self.output.truncate()
+            with patch.object(sys, "argv", ["install_snapshot.py", "--shortcut-choice", str(self.root), "auto", *flags]):
+                main()
+            self.assertEqual(self.output.getvalue(), expected + "\n")
+        for value in ("off", "on"):
+            with patch.object(sys, "argv", ["install_snapshot.py", "--shortcut-setting", str(self.root), value]), \
+                    patch.object(sys, "path", list(sys.path)):
+                main()
+            self.assertEqual(json.loads(settings.read_text("utf-8")),
+                             {"language": "ja", "tray_enabled": False, "desktop_shortcut": value == "on"})
 
     def test_setting_helper_changes_only_tray_preference(self):
         from install_snapshot import main

@@ -7,6 +7,8 @@
     [switch]$NoTask,
     [switch]$Tray,
     [switch]$NoTray,
+    [switch]$DesktopShortcut,
+    [switch]$NoDesktopShortcut,
     [ValidateSet('claude', 'codex', 'agy', 'none', 'api-openai', 'api-anthropic', 'api-gemini')]
     [string]$Backend,
     [string]$Me,
@@ -71,6 +73,7 @@ function Read-SafetyWallBackend {
 }
 $taskName = 'GroupchatSafetyWall'
 if (-not $NoTask -and $Tray -and $NoTray) { throw (Get-DotBridgeText '-Tray 和 -NoTray 只能选一个。' "Choose either -Tray or -NoTray." "-Tray と -NoTray は併用できません。") }
+if (-not $NoTask -and $DesktopShortcut -and $NoDesktopShortcut) { throw (Get-DotBridgeText '-DesktopShortcut 和 -NoDesktopShortcut 只能选一个。' "Choose either -DesktopShortcut or -NoDesktopShortcut." "-DesktopShortcut と -NoDesktopShortcut は併用できません。") }
 . (Join-Path $PSScriptRoot 'swall\tray\startup_windows.ps1')
 
 function Get-SafetyWallPython {
@@ -546,7 +549,10 @@ function Restore-DotBridgeState {
     foreach ($file in $saved.Keys) {
         if (Test-Path -LiteralPath $file) {
             Assert-DotBridgePlainPath $file $false
-            if (($file -eq $paths.Link -and $objects.OwnLink) -or $file -eq $paths.Legacy.Link) { continue }
+            # An update replaces this installation's entry; unless it is still the recorded one, put the old one back
+            # along with the old record.
+            if (($file -eq $paths.Link -and $objects.OwnLink -and
+                    (Get-FileHash -LiteralPath $file).Hash -ieq $objects.Record.sha256) -or $file -eq $paths.Legacy.Link) { continue }
         }
         if ($null -eq $saved[$file]) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
         else { [IO.File]::WriteAllBytes($file, $saved[$file]) }
@@ -631,7 +637,7 @@ if (-not $PSBoundParameters.ContainsKey('Backend')) {
 }
 $Backend = $Backend.ToLowerInvariant()
 if ($NoTask) {
-    Write-Output (Get-DotBridgeText '-NoTask：跳过托盘选择、开始菜单入口、扫描任务和托盘任务。' "-NoTask skips the shortcut, tray and scan tasks." "-NoTask はショートカット、トレイ、スキャンタスクを省略します。")
+    Write-Output (Get-DotBridgeText '-NoTask：跳过托盘选择、开始菜单入口、桌面快捷方式、扫描任务和托盘任务。' "-NoTask skips the shortcuts, tray and scan tasks." "-NoTask はショートカット、トレイ、スキャンタスクを省略します。")
 } else {
     $paths = Get-DotBridgePaths $workingDir $taskName
     $choice = if ($Tray) { 'on' } elseif ($NoTray) { 'off' } else { 'ask' }
@@ -642,7 +648,13 @@ if ($NoTask) {
     if ($LASTEXITCODE -ne 0 -or $selected -notin 'on','off') { throw (Get-DotBridgeText '请让使用者选择是否常驻托盘，再指定 -Tray 或 -NoTray。' "Ask the user to choose -Tray or -NoTray." "利用者が -Tray または -NoTray を選択してください。") }
     $objects = Get-DotBridgeObjects $paths
     Assert-DotBridgeObjects $objects -CheckLink
+    $shortcutArgs = @('--shortcut-choice', $workingDir, $(if ($DesktopShortcut) { 'on' } elseif ($NoDesktopShortcut) { 'off' } else { 'auto' }))
+    # 记录里有本安装放过的桌面快捷方式，现在却不在了（或已不是那个）：当作使用者删了。读不了的不算。
+    if ($objects.ShortcutGone) { $shortcutArgs += '--missing' }
+    $shortcut = & $python -ISB $helper @shortcutArgs
+    if ($LASTEXITCODE -ne 0 -or $shortcut -notin 'on','off') { throw (Get-DotBridgeText '读取桌面快捷方式的选择失败。' "Cannot read the desktop shortcut choice." "デスクトップショートカットの設定を読み取れません。") }
     Write-Output (Get-DotBridgeText "Dot Bridge：tray_enabled=$selected；登记开始菜单 $($paths.Link)。" "Dot Bridge tray_enabled=$selected · Start menu $($paths.Link)" "Dot Bridge tray_enabled=$selected · スタートメニュー $($paths.Link)")
+    if ($DryRun) { Set-DotBridgeShortcut $paths ($shortcut -eq 'on') $python -Preview }
     if ($DryRun -and $objects.Legacy) { Remove-LegacyDesktop $paths.Legacy -Preview }
     if ($DryRun -and $inPlace) { Write-Output (Get-DotBridgeText "如需更换 venv，先停止本安装的审核窗口和 WebView2：$workingDir" "Stop this review window and WebView2 before replacing venv · $workingDir" "venv 交換前に確認画面と WebView2 を終了します · $workingDir") }
     if ($DryRun) { Stop-DotBridgeTray $paths $objects -Preview }
@@ -767,6 +779,8 @@ if ($DryRun -and -not $NoTask) {
         Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Xml $xml | Out-Null
         $newTask = $true
         Set-DotBridgeStartup $paths ($selected -eq 'on') $python
+        # Last: the desktop shortcut only warns, so no rollback can leave behind one the restored record lacks.
+        Set-DotBridgeShortcut $paths ($shortcut -eq 'on') $python
     }
     $committed = $true
     $changes.Clear()

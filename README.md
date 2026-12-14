@@ -24,7 +24,7 @@ Dot Bridge 让团队在 GitHub 仓库里用 Markdown 信件协作。每个群把
 
 同一发布页上的哈希只能核对文件完整性，不能证明发布者身份。校验不符、来源不明或组织策略阻止时请立即停止，不要绕过限制。
 
-安装仅面向当前用户。首次安装可浏览选择目录，默认登录时启动托盘。完成时勾选「启动 Dot Bridge」打开安装引导。
+安装仅面向当前用户。首次安装可浏览选择目录，默认登录时启动托盘。安装程序在开始菜单和桌面各放一个 Dot Bridge，桌面上的自己删掉后，更新不再放回。完成时勾选「启动 Dot Bridge」打开安装引导。
 
 安装程序未签名。若出现 SmartScreen，确认文件来自上面的官方发布页并且校验通过后，按图中顺序操作 **更多信息 → 仍要运行**。
 
@@ -148,6 +148,8 @@ macOS 可用 `SAFETY_WALL_PYTHON` 或 `--python` 指定解释器。找不到 3.1
 
 按提示选择分析后端和是否登录时启动托盘。先预览可加 `-DryRun` 或 `--dry-run`。安装器准备独立副本和虚拟环境，自检通过后才登记桌面入口和每分钟的后台扫描。关闭托盘不影响定时扫描。记下输出的安装目录。全新安装的 `config.json` 中 `repos` 为空，无需先加入任何群。
 
+Windows 安装器在当前用户的开始菜单放 Dot Bridge，默认也在桌面放一个，不提问；加 `-NoDesktopShortcut` 不放，并删掉本安装放的那个。选择存在 `data/settings.json`，更新沿用；自己删掉桌面上的 Dot Bridge 后，更新也不再放回，要放回时加 `-DesktopShortcut`。桌面上已有不属于本安装的 Dot Bridge.lnk 时不覆盖、不删除，只提示；桌面快捷方式出问题只提示，不让安装失败。两个快捷方式都带 Dot Bridge 窗口的 AppUserModelID，以便任务栏显示 Dot Bridge 的名字和图标，而不是 Python 的。
+
 更新时，从同一程序仓库取得并检查新版本，向原安装目录重跑安装脚本。已有群、身份、审核范围和本机数据会保留。
 
 只读查询可用 `powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect` 或 `bash install_mac.sh --detect`。升级会沿用已确认的后端。设置缺失、损坏或与配置不一致时暂停分析，本地检查继续。Windows 的 `-Backend` 和 macOS 的 `--backend` 可指定 `claude`、`codex`、`agy`、`api-openai`、`api-anthropic`、`api-gemini` 或 `none`（先跳过 AI 分析，保留本地检查）。非交互全新安装未指定后端时使用 `none`，请明确选择 `-Tray` / `-NoTray` 或 `--tray` / `--no-tray`。可在引导或设置中更改后端。
@@ -223,7 +225,7 @@ bash uninstall_mac.sh --stay --dry-run
 | 保留身份 | `-Stay` | `--stay` | 发送卸载通知，保留成员身份 |
 | 跳过通知 | `-NoNotify` | `--no-notify` | 不发送通知，适合重装 |
 
-通知失败时卸载会停止。卸载脚本注销本安装的任务并移除匹配的入口。
+通知失败时卸载会停止。卸载脚本注销本安装的任务并移除匹配的入口，Windows 包括开始菜单和桌面上本安装放的 Dot Bridge。
 
 1. 清理关联目录中本安装的 SessionStart 钩子，命令完全匹配才删，后面接了自己操作的保留。退出群聊时，本安装的 `BRIDGE_ME` 也会删除，其他身份和自定义设置保留。
 2. 默认卸载保留安装目录和数据，包括系统凭据库中本安装的 API 密钥。`-Leave`、`-Stay` 及 macOS 对应选项也执行第 1 步。
@@ -232,6 +234,7 @@ bash uninstall_mac.sh --stay --dry-run
 ### 卸载后会留下什么
 
 - macOS 默认把 `~/Library/LaunchAgents/.safety-wall-<Label>.record` 改名为 `~/Library/LaunchAgents/.safety-wall-retained-<设备号>-<inode>`，具体路径见卸载输出。需要一并删除目录和记录时，使用卸载输出中带 `--no-notify --remove-files` 的命令。
+- Windows 上不属于本安装或内容改过的开始菜单、桌面 Dot Bridge.lnk（卸载会提示保留了哪个），以及自己钉到任务栏的 Dot Bridge。桌面上本安装的 Dot Bridge.lnk 被别的程序占用、读不了或删不掉时，卸载先保留它并提示；保留文件时，关掉占用的程序后重跑卸载即可删掉。保留文件时也保留桌面快捷方式的选择，重装沿用。
 - 用户工作目录、已推送的提交和评论、其他应用保存的 AI 会话及系统日志可能仍在。卸载不会撤销 GitHub 权限。
 
 ## 数据与隐私

@@ -83,7 +83,7 @@
 - **卸载**：先停托盘进程（只认本安装的，规则同停扫描和审核窗口），再删它的计划任务 / LaunchAgent；不加 `-RemoveFiles` 时也删。干跑列出。
 - **托盘进程退出时**：用户点"关闭托盘"→ 设 false、注销启动项后退出 0；其他正常退出（系统注销 / 关机）不改设置。
 - **入口"Dot Bridge"**（不管托盘开没开都装）：点它 = 托盘没在跑就启动托盘（`tray_enabled` 为 false 时只这一次启动，不改设置），然后打开审核窗口（`main.py ui --stay`）；托盘已在跑就只开窗口。用一个命令 `main.py open` 实现，入口只调它。
-  - Windows：当前用户开始菜单 `Programs\Dot Bridge.lnk`，目标 `venv\Scripts\pythonw.exe`，参数 `-I "<安装目录>\main.py" open`，图标 `swall\web\app.ico`。用 PowerShell 的 `WScript.Shell` COM 建。
+  - Windows：当前用户开始菜单 `Programs\Dot Bridge.lnk`，目标 `venv\Scripts\pythonw.exe`，参数 `-I "<安装目录>\main.py" open`，图标 `swall\web\app.ico`。用 PowerShell 的 `WScript.Shell` COM 建。后来另在当前用户桌面放一个相同的 `Dot Bridge.lnk`（可设置，`desktop_shortcut`），两个都写上审核窗口的 AppUserModelID，见 SPEC.md §6。
   - Mac：`~/Applications/Dot Bridge.app`（用户级，不要管理员权限）：最小的 app 包，`Contents/MacOS/Dot Bridge` 是一段 shell 脚本 exec `venv/bin/python -I main.py open`，`Info.plist` 设 `LSUIElement`、图标由 `dotbridge-vase.json` 生成 `.icns`（标准库生成，或安装时用系统自带的 `iconutil`）。
   - 记进安装记录；卸载时删掉（只删本安装建的、内容对得上的）。干跑列出。
 - **测试**：`test_install_config` 一类的安装测试补上：交互默认开、`-NoTray`、非交互不给参数报错、老安装保持原值、干跑不写、卸载删任务和入口；`main.py open` 两种情况；`--enable/--disable` 改设置。Windows 实机：重新运行安装 → 注销再登录后托盘自己出现；"关闭托盘"后再登录不出现。
