@@ -37,7 +37,7 @@ DIRECTORY = "短片项目的分镜草稿"
 @unittest.skipUnless(sync_playwright, "Install Playwright to run the desktop journey")
 class DevicesJourney(unittest.TestCase):
     def setUp(self):
-        stack = ExitStack()
+        self.stack = stack = ExitStack()
         self.addCleanup(stack.close)
         pw = stack.enter_context(sync_playwright())
         try:
@@ -48,6 +48,70 @@ class DevicesJourney(unittest.TestCase):
             raise
         stack.callback(self.browser.close)
 
+    def test_chat_switches(self):
+        # Hold real preview responses until another chat owns the shared window.
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route("https://**", lambda route: route.abort())
+        page.route("http://**", lambda route: route.abort())
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto((ROOT / "swall/web/v2/chat.html").as_uri() + "?preview=1&devices=active&lang=zh&focus=m1")
+        page.evaluate("() => DotBridgeV2.ready")
+        group, peer = page.evaluate("""async () => {
+            const api = DotBridgeData;
+            window.shown = [];
+            api.markShown = async (...args) => shown.push(args);
+            window.release = {};
+            window.hold = name => {
+                const original = api[name];
+                api[name] = (...args) => {
+                    api[name] = original;
+                    const response = original.apply(api, args);
+                    return new Promise(resolve => { release[name] = () => resolve(response); });
+                };
+            };
+            hold("clientBody");
+            hold("composePreview");
+            return [(await api.chatTarget()).group, (await api.devicesStatus()).devices.find(d => !d.local).id];
+        }""")
+
+        def switch(target):
+            self.assertTrue(page.evaluate("target => DotBridgeV2.prepare(target)", target))
+
+        field = page.locator("#composer-input")
+        send = page.locator("#composer-send")
+        page.locator(".msg-card.is-focused").press("Enter")
+        field.fill("群聊草稿")
+        send.click()
+        switch({"device": peer})
+        field.fill(TEXT)
+        send.click()
+        preview = page.locator(".device-confirm-body-text")
+        expect(preview).to_have_text(TEXT)
+        page.evaluate("() => { release.clientBody(); release.composePreview(); }")
+        self.assertEqual(page.evaluate("shown"), [])
+        expect(preview).to_have_text(TEXT)
+        page.locator("#send-cancel-btn").click()
+
+        # An open review must close on exit, and an outstanding one must not reopen it.
+        page.get_by_text("转到 AI", exact=True).click()
+        modal = page.locator(".device-modal")
+        expect(modal).to_be_visible()
+        switch({"group": group})
+        expect(modal).to_have_count(0)
+        expect(field).to_have_value("群聊草稿")
+        switch({"device": peer})
+        expect(field).to_have_value(TEXT)
+        page.evaluate("() => hold('devicesPreview')")
+        page.get_by_text("标为已读", exact=True).click()
+        switch({"group": group})
+        page.evaluate("() => release.devicesPreview()")
+        expect(modal).to_have_count(0)
+        self.assertEqual(errors, [])
+
+    def start_installs(self):
+        stack = self.stack
         # Compose the existing two-install fixture without inheriting its unit tests.
         fixture = test_devices.DevicesTests
         stack.callback(fixture.doClassCleanups)
@@ -411,6 +475,7 @@ class DevicesJourney(unittest.TestCase):
         self.shot(self.a.chat, "27-reset-locked")
 
     def test_my_devices(self):
+        self.start_installs()
         desk = self.enable()
         laptop = self.approve(self.join("05-waiting", first=True), "06-matching-code")
         self.shot(self.b.drawer, "07-active")

@@ -90,6 +90,8 @@
     toDropdownOpen: false,
     mentionOn: true,
     pendingDraft: null,
+    previewRequest: null,
+    groupVisit: 0,
     reviewState: null,
     data: null,
     lastDataSig: "",
@@ -291,6 +293,7 @@
   }
 
   function invalidateComposerDraft() {
+    if (state.previewRequest && state.previewRequest.kind === "message") state.previewRequest = null;
     if (state.pendingDraft && state.pendingDraft.kind === "message") {
       hideSendConfirm(false);
     }
@@ -578,9 +581,10 @@
 
   function restoreOutboxDraft(msg) {
     var group = state.groupId;
+    var visit = state.groupVisit;
     window.DotBridgeData.outboxDraft(msg.outbox_id).then(function (res) {
+      if (visit !== state.groupVisit) return;
       if (!res.ok) return showToast(res.error || "读取草稿失败");
-      if (state.groupId !== group) return;
       if (composerInputEl.value && composerInputEl.value !== res.body) {
         showToast("请先处理输入框中的草稿");
         return;
@@ -1553,6 +1557,7 @@
   // get_state also carries letter.body, prefetched for the analysis; only format errors draw it, and those are never
   // background.
   function noteBodyShown(msg, commit) {
+    if (devicesChat && devicesChat.isActive()) return;
     var msgKey = msg.filename;
     if (!msg.pending || !msg.queue_key || msg.format_error || !commit) return;
     if (state.expandedId !== msgKey || !state.fullBodyOpen[msgKey]) return;
@@ -1738,7 +1743,9 @@
       ignoreBtn.textContent = "忽略";
       ignoreBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
+        var visit = state.groupVisit;
         window.DotBridgeData.ignore(msg.queue_key).then(function (res) {
+          if (visit !== state.groupVisit) return;
           if (res && res.ok === false) {
             showToast(res.error || "忽略失败");
             return;
@@ -2406,6 +2413,7 @@
 
   function hideSendConfirm(restoreFocus) {
     var src = state.pendingDraft && state.pendingDraft.sourceInput;
+    state.previewRequest = null;
     state.pendingDraft = null;
     sendConfirmEl.classList.add("is-hidden-el");
     clearChildren(sendConfirmWarningsEl);
@@ -2437,6 +2445,7 @@
   }
 
   function requestSendConfirm(draftSpec) {
+    state.previewRequest = draftSpec;
     setToDropdownOpen(false);
     var subject = typeof draftSpec.subject === "string" ? draftSpec.subject : "";
     window.DotBridgeData.composePreview(
@@ -2448,7 +2457,8 @@
       Boolean(draftSpec.mention),
       draftSpec.replyTo || null
     ).then(function (preview) {
-      if (state.groupId !== draftSpec.group) return;
+      if (state.previewRequest !== draftSpec) return;
+      state.previewRequest = null;
       if (!preview || preview.ok === false) {
         showToast((preview && preview.error) || "无法生成发送预览");
         return;
@@ -2556,6 +2566,7 @@
   function confirmSend() {
     if (!state.pendingDraft) return;
     var draft = state.pendingDraft;
+    var visit = state.groupVisit;
     hideSendConfirm(false);
     window.DotBridgeData.composeSend(
       draft.group,
@@ -2574,7 +2585,13 @@
         showToast(res.error || (draft.kind === "reply" ? "追加回复失败" : "发送失败"));
         return;
       }
-      if (state.groupId !== draft.group) return;
+      if (visit !== state.groupVisit) {
+        // The input now belongs to another conversation. Only retire the saved copy we sent.
+        if (draft.kind === "message" && (composerDrafts.get(draft.group) || "").trim() === draft.text.trim()) {
+          composerDrafts.delete(draft.group);
+        }
+        return;
+      }
       if (res && res.queued) {
         if (draft.sourceInput && draft.sourceInput.value.trim() === draft.text.trim()) draft.sourceInput.value = "";
         if (state.editingOutbox && state.editingOutbox.id === draft.replaceId) state.editingOutbox = null;
@@ -2759,10 +2776,18 @@
   }
 
   var composerDrafts = new Map();
+  function leaveGroup() {
+    // Device chats share the composer and confirmation panel with the last group.
+    state.groupVisit++;
+    state.bodyLoading = {};
+    if (state.groupId) composerDrafts.set(state.groupId, composerInputEl.value);
+    setToDropdownOpen(false);
+    hideSendConfirm(false);
+  }
+
   function switchComposerGroup(group) {
     if (state.groupId === group) return;
-    if (state.groupId) composerDrafts.set(state.groupId, composerInputEl.value);
-    hideSendConfirm(false);
+    leaveGroup();
     composerInputEl.value = composerDrafts.get(group) || "";
   }
 
@@ -2830,10 +2855,6 @@
       var devicePeer = overrideDevice || (target && target.device) || null;
       if (devicePeer && devicesChat) {
         if (target && typeof target.chat_open === "boolean") state.chatOpenSeen = target.chat_open;
-        if (!inDeviceMode && state.groupId) {
-          composerDrafts.set(state.groupId, composerInputEl.value);
-          hideSendConfirm(false);
-        }
         var themePromise = window.DotBridgeData.clientTheme
           ? Promise.resolve(window.DotBridgeData.clientTheme()).catch(function () { return null; })
           : Promise.resolve(null);
@@ -2852,6 +2873,10 @@
             applyTheme(metaArr[0]);
           } else if (pref && typeof pref.theme === "string" && pref.theme) {
             applyTheme(pref.theme);
+          }
+          if (!inDeviceMode && state.groupId) {
+            leaveGroup();
+            clearChildren(chatFeedEl);
           }
           return devicesChat.refresh(devicePeer).then(function () {
             state.initialized = true;

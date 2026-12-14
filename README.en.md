@@ -170,6 +170,14 @@ You can also join with read access alone. When you confirm, Dot Bridge requests 
 
 If you choose Claude and link a folder, Dot Bridge merges your identity and a SessionStart hook for session reports into that folder's `.claude/settings.local.json`. It backs up existing settings first. Make sure Git ignores this file and its backups in your working repository. If an old installation's `main.py` is gone, the merge removes broken hooks. It keeps hooks with extra commands you've added and tells you about them.
 
+## My Devices (optional)
+
+1. On your first computer, choose **My Devices → Enable** in the sidebar. Name the computer and check the GitHub account and repository name in the preview. Select **Confirm & enable** to create a private repository. Its default name is `dot-bridge-devices`.
+2. Sign in to the same GitHub account on your other computer and follow the prompts to request access. Compare the six-digit pairing codes on both screens. Select **Allow** on the first computer and confirm only if the codes match.
+3. Select the other computer by name and write a message. To send a task card, select **Task** before you preview and confirm. Tasks never run automatically. To pass one to an assistant, select **Hand off to AI** on the receiving computer, check the original message and the destination, then confirm.
+
+Repository collaborators can read your messages. Keep keys, verification codes and other sensitive information out of them. Removing a computer under **Manage devices** leaves the repository’s commit history intact.
+
 ## Everyday use
 
 - **Review changes.** Dot Bridge scans every minute by default. Open the app to see messages and alerts awaiting review. Check the original text, commit and changes before confirming. AI can make mistakes. Do Not Disturb silences notifications while scans continue.
@@ -248,6 +256,7 @@ If a notification fails, uninstallation stops. The script unregisters this insta
 | --- | --- |
 | Local installation folder | `config.json` stores group and app settings. `data/` holds dedicated clones, original content awaiting review, the delivery queue, analysis results, handoff records, viewing history, notes and logs. Keep these files private and out of Git |
 | Group's GitHub repository | Messages, read receipts, the member list and profiles enter the commit history. Mentions, join requests and announcements use commit comments. Anyone with read access can see them. Check permissions before sharing private information |
+| Private device repository (if enabled) | Stores the device list, public keys, join requests, messages and read receipts. Each device keeps its private signing key locally |
 | Selected AI backend | Analysis may include messages, context from the same group, profiles, changes or announcements. Handoffs include the original message. The CLI runs locally, but the model service may process and retain inputs remotely |
 
 ## Tests

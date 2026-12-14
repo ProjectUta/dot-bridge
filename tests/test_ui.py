@@ -1612,6 +1612,24 @@ require("./drawer.js");
             toggle("click")
             self.api._present_chat.assert_not_called()
 
+    def test_hotkey_does_not_restore_device_chat_on_a_later_tray_click(self):
+        peer = "1" * 32
+        with self.store.edit() as state:
+            state["devices"] = dict(status="active", repo=dict(me="2" * 32), messages={},
+                                    members=[dict(id=peer, local=False, name="Desk")])
+        self.api._drawer_card, self.api._present_chat = Mock(), Mock()
+        self.assertTrue(self.api.open_device_chat(peer)["ok"])
+        webui._toggle_requested(self.api, None, hotkey=True)
+        self.assertEqual(self.api._chat_restore["device"], peer)
+        self.api._present_chat.reset_mock()
+        webui._toggle_requested(self.api, None, hotkey=True)
+        self.assertTrue(self.api._drawer_open)
+        self.assertIsNone(self.api._chat_restore)
+        webui._toggle_requested(self.api, None)
+        webui._toggle_requested(self.api, None)
+        self.assertFalse(self.api._chat_open)
+        self.api._present_chat.assert_not_called()
+
     def test_device_outbox_refreshes_only_devices_after_delivery_or_failure(self):
         with self.store.edit() as state:
             state["devices"] = {"status": "active"}

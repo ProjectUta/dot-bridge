@@ -846,6 +846,9 @@
     return {
       open: openModal,
       isOpen: function () { return Boolean(activeModal && activeModal.isOpen()); },
+      dismiss: function () {
+        if (activeModal) activeModal.close();
+      },
       closeIfAllowed: function () {
         if (activeModal && activeModal.isOpen() && !activeModal.isBusy()) {
           activeModal.close();
@@ -1917,7 +1920,9 @@
       dirText: "",
       pendingSend: null,
       sendSerial: 0,
-      sending: false,
+      actionSerial: 0,
+      refreshSerial: 0,
+      sending: new Map(),
       peerDrafts: new Map(),
       lastFeedSig: "",
       scrollToLatest: false
@@ -1948,8 +1953,17 @@
       return Boolean(st.status && st.status.status === "active" && peer && !peer.local);
     }
 
-    function saveDraft() {
+    function isSending() {
+      return st.sending.has(st.activePeerId);
+    }
+
+    function leavePeer() {
       if (!st.activePeerId) return;
+      // A late response must not revive a dialog, even after switching back to this peer.
+      st.actionSerial += 1;
+      st.refreshSerial += 1;
+      modalHost.dismiss();
+      clearChildren(host.chatFeedEl);
       st.peerDrafts.set(st.activePeerId, {
         text: host.composerInputEl.value,
         taskOn: st.taskOn,
@@ -1969,9 +1983,7 @@
     function enter(peerId) {
       if (!peerId) return;
       var changed = st.activePeerId !== peerId;
-      if (changed && st.activePeerId) {
-        saveDraft();
-      }
+      if (changed) leavePeer();
       st.activePeerId = peerId;
       if (host.chatWindowEl) host.chatWindowEl.classList.add("is-device-mode");
       if (changed) {
@@ -1993,9 +2005,8 @@
 
     function exit() {
       if (!st.activePeerId) return;
-      saveDraft();
+      leavePeer();
       st.activePeerId = null;
-      st.pendingSend = null;
       st.lastFeedSig = "";
       hideSendConfirm(false);
       if (host.chatWindowEl) host.chatWindowEl.classList.remove("is-device-mode");
@@ -2020,17 +2031,21 @@
       var target = peerId || st.activePeerId;
       if (!target) return Promise.resolve(false);
       enter(target);
+      var ticket = ++st.refreshSerial;
       return window.DotBridgeData.devicesStatus().then(function (statusRes) {
-        if (st.activePeerId !== target) return false;
+        if (ticket !== st.refreshSerial) return false;
         st.status = statusRes && statusRes.ok !== false ? statusRes : null;
         if (!canSend()) {
+          st.actionSerial += 1;
+          modalHost.dismiss();
+          hideSendConfirm(false);
           st.messages = [];
           st.messagesError = (st.status && st.status.warning) || t("peer_offline_feed");
           renderConversation();
           return true;
         }
         return window.DotBridgeData.devicesMessages(target).then(function (msgRes) {
-          if (st.activePeerId !== target) return false;
+          if (ticket !== st.refreshSerial) return false;
           if (!msgRes || msgRes.ok === false) {
             st.messagesError = (msgRes && msgRes.error) || t("peer_offline_feed");
           } else {
@@ -2041,7 +2056,7 @@
           return true;
         });
       }).catch(function () {
-        if (st.activePeerId === target) {
+        if (ticket === st.refreshSerial) {
           st.messagesError = t("peer_offline_feed");
           renderConversation();
         }
@@ -2063,7 +2078,7 @@
         host.deviceTaskChipEl.title = t("task_toggle_title");
         host.deviceTaskChipEl.classList.toggle("is-on", st.taskOn);
         host.deviceTaskChipEl.setAttribute("aria-pressed", st.taskOn ? "true" : "false");
-        host.deviceTaskChipEl.disabled = !writable || st.sending;
+        host.deviceTaskChipEl.disabled = !writable || isSending();
       }
       if (host.deviceDirBarEl && host.deviceDirLabelEl && host.deviceDirInputEl && host.deviceDirCountEl) {
         host.deviceDirBarEl.classList.toggle("is-hidden-el", !st.taskOn || !writable);
@@ -2072,7 +2087,7 @@
         if (document.activeElement !== host.deviceDirInputEl) {
           host.deviceDirInputEl.value = st.dirText;
         }
-        host.deviceDirInputEl.disabled = !writable || st.sending;
+        host.deviceDirInputEl.disabled = !writable || isSending();
         host.deviceDirCountEl.textContent = st.dirText.length + " / 1000";
       }
       if (host.deviceLockedNoticeEl) {
@@ -2082,13 +2097,13 @@
         }
       }
 
-      host.composerInputEl.disabled = !writable || st.sending;
+      host.composerInputEl.disabled = !writable || isSending();
       host.composerInputEl.placeholder = !writable
         ? t("composer_locked_placeholder")
         : (st.taskOn ? t("composer_task_placeholder", { name: peerName }) : t("composer_placeholder", { name: peerName }));
 
       if (host.composerSendEl) {
-        host.composerSendEl.disabled = !writable || st.sending;
+        host.composerSendEl.disabled = !writable || isSending();
         host.composerSendEl.textContent = t("send_btn");
       }
       if (host.sendCancelBtnEl) host.sendCancelBtnEl.textContent = t("back_to_edit");
@@ -2157,6 +2172,19 @@
       if (typeof host.onUpdateJumpLatest === "function") host.onUpdateJumpLatest();
     }
 
+    function riskLabel(level) {
+      return t(level === "high" || level === "medium" || level === "low" ? "risk_" + level : "risk_unknown");
+    }
+
+    function riskFlags(report) {
+      var flags = report.suspicious_instructions;
+      return Array.isArray(flags) && flags.length ? "\n" + t("suspicious_prefix") + flags.join("; ") : "";
+    }
+
+    function priorRiskNote(report) {
+      return t("prior_risk_note", { risk: riskLabel(report.risk_level) }) + riskFlags(report);
+    }
+
     function buildAnalysisBlock(msg) {
       var aState = msg.analysis_state;
       var analysis = msg.analysis;
@@ -2166,30 +2194,22 @@
       var head = el("div", "ai-digest-head");
       head.appendChild(el("span", "", t("analysis_head")));
 
-      if (aState === "none") {
-        head.appendChild(el("span", "device-manual-badge", t("analysis_manual_badge")));
-        wrap.appendChild(head);
-        wrap.appendChild(el("div", "device-manual-notice", msg.analysis_notice || t("analysis_manual_notice")));
-        return wrap;
-      }
-
-      if (aState === "pending") {
-        head.appendChild(el("span", "safe-tiny is-warn", t("analysis_pending")));
-        wrap.appendChild(head);
-        if (msg.prior_risk) {
-          wrap.appendChild(el("div", "device-manual-notice", t("prior_risk_note", { risk: msg.prior_risk })));
+      if (aState === "none" || aState === "pending" || aState === "error") {
+        if (aState === "none") {
+          head.appendChild(el("span", "device-manual-badge", t("analysis_manual_badge")));
+        } else if (aState === "pending") {
+          head.appendChild(el("span", "safe-tiny is-warn", t("analysis_pending")));
+        } else {
+          head.appendChild(el("span", "safe-tiny is-high", t("analysis_error_title")));
         }
-        return wrap;
-      }
-
-      if (aState === "error") {
-        head.appendChild(el("span", "safe-tiny is-high", t("analysis_error_title")));
         wrap.appendChild(head);
-        if (msg.analysis_error) {
+        if (aState === "none") {
+          wrap.appendChild(el("div", "device-manual-notice", msg.analysis_notice || t("analysis_manual_notice")));
+        } else if (aState === "error" && msg.analysis_error) {
           wrap.appendChild(el("div", "msg-format-error", String(msg.analysis_error)));
         }
         if (msg.prior_risk) {
-          wrap.appendChild(el("div", "device-manual-notice", t("prior_risk_note", { risk: msg.prior_risk })));
+          wrap.appendChild(el("div", "device-manual-notice", priorRiskNote(msg.prior_risk)));
         }
         return wrap;
       }
@@ -2198,7 +2218,7 @@
         var risk = analysis.risk_level;
         if (risk) {
           var riskSpan = el("span", "safe-tiny" + (risk === "high" ? " is-high" : risk === "medium" ? " is-warn" : ""));
-          riskSpan.textContent = risk === "high" ? t("risk_high") : risk === "medium" ? t("risk_medium") : risk === "low" ? t("risk_low") : t("risk_unknown");
+          riskSpan.textContent = riskLabel(risk);
           head.appendChild(riskSpan);
         }
         wrap.appendChild(head);
@@ -2356,10 +2376,13 @@
     /* ====== Incoming Message Actions: Mark Read & Handoff ====== */
 
     function promptMarkRead(msg, btn) {
+      if (msg.from !== st.activePeerId || modalHost.isOpen()) return;
+      var ticket = ++st.actionSerial;
       var values = { id: msg.id };
       btn.disabled = true;
       window.DotBridgeData.devicesPreview("read", values).then(function (preview) {
         btn.disabled = false;
+        if (ticket !== st.actionSerial) return;
         if (!preview || preview.ok === false) {
           toast((preview && preview.error) || t("op_failed"));
           return;
@@ -2375,6 +2398,7 @@
           onConfirm: function (modal) {
             modal.setBusy(true, t("processing"));
             window.DotBridgeData.devicesConfirm("read", values, preview.preview_hash, true).then(function (res) {
+              if (!modal.isOpen()) return;
               modal.close();
               if (!res || res.ok === false) {
                 toast((res && res.error) || t("op_failed"));
@@ -2383,6 +2407,7 @@
               toast(t("read_queued"));
               refresh();
             }).catch(function () {
+              if (!modal.isOpen()) return;
               modal.close();
               toast(t("op_failed"));
             });
@@ -2390,7 +2415,7 @@
         });
       }).catch(function () {
         btn.disabled = false;
-        toast(t("op_failed"));
+        if (ticket === st.actionSerial) toast(t("op_failed"));
       });
     }
 
@@ -2414,12 +2439,19 @@
     }
 
     function openHandoffModal(msg, btn) {
+      if (msg.from !== st.activePeerId || modalHost.isOpen()) return;
+      var ticket = ++st.actionSerial;
       btn.disabled = true;
       fetchHandoffTargets().then(function (cfg) {
+        if (ticket !== st.actionSerial) {
+          btn.disabled = false;
+          return;
+        }
         var currentTarget = cfg.target;
         var currentValues = { id: msg.id, target: currentTarget };
         return window.DotBridgeData.devicesPreview("handoff", currentValues).then(function (firstPreview) {
           btn.disabled = false;
+          if (ticket !== st.actionSerial) return;
           if (!firstPreview || firstPreview.ok === false) {
             toast((firstPreview && firstPreview.error) || t("op_failed"));
             return;
@@ -2446,20 +2478,19 @@
           function paintPreview(p) {
             var goal = p.goal || (msg.task ? "plan" : "brief");
             goalEl.textContent = goal === "plan" ? t("handoff_goal_plan") : t("handoff_goal_brief");
-            var analysis = p.analysis || msg.analysis;
+            // An explicit null in the review means manual review, even if the card still has an old analysis.
+            var analysis = p.analysis === undefined ? msg.analysis : p.analysis;
             if (!analysis) {
               var manualText = t("analysis_manual_notice");
               if (p.prior_risk || msg.prior_risk) {
-                manualText += "\n" + t("prior_risk_note", { risk: p.prior_risk || msg.prior_risk });
+                manualText += "\n" + priorRiskNote(p.prior_risk || msg.prior_risk);
               }
               cautionEl.textContent = manualText;
               cautionEl.classList.remove("is-low");
             } else {
               var risk = analysis.risk_level || "unknown";
-              var riskText = risk === "low" ? t("risk_low") : risk === "high" ? t("risk_high") : risk === "medium" ? t("risk_medium") : t("risk_unknown");
-              var flags = Array.isArray(analysis.suspicious_instructions) && analysis.suspicious_instructions.length
-                ? "\n" + t("suspicious_prefix") + analysis.suspicious_instructions.join("; ") : "";
-              cautionEl.textContent = riskText + flags;
+              var flags = riskFlags(analysis);
+              cautionEl.textContent = riskLabel(risk) + flags;
               cautionEl.classList.toggle("is-low", risk === "low" && !flags);
             }
             rawEl.textContent = p.raw || msg.body || "";
@@ -2488,6 +2519,7 @@
               body.appendChild(errEl);
 
               selectEl.addEventListener("change", function () {
+                if (!modal.isOpen() || selectEl.disabled) return;
                 var nextTarget = selectEl.value;
                 var nextValues = { id: msg.id, target: nextTarget };
                 var ticket = ++reqSeq;
@@ -2516,9 +2548,11 @@
               });
             },
             onConfirm: function (modal) {
-              if (!activePreview || !activePreview.preview_hash) return;
+              if (!activePreview || !activePreview.preview_hash || selectEl.value !== currentTarget) return;
+              selectEl.disabled = true;
               modal.setBusy(true, t("processing"));
               window.DotBridgeData.devicesConfirm("handoff", currentValues, activePreview.preview_hash, true).then(function (res) {
+                if (!modal.isOpen()) return;
                 modal.close();
                 if (!res || res.ok === false) {
                   toast((res && res.error) || t("op_failed"));
@@ -2527,6 +2561,7 @@
                 toast(res.launched ? t("handoff_launched") : t("handoff_manual_done"), 4000);
                 refresh();
               }).catch(function () {
+                if (!modal.isOpen()) return;
                 modal.close();
                 toast(t("op_failed"));
               });
@@ -2535,7 +2570,7 @@
         });
       }).catch(function () {
         btn.disabled = false;
-        toast(t("op_failed"));
+        if (ticket === st.actionSerial) toast(t("op_failed"));
       });
     }
 
@@ -2560,12 +2595,13 @@
     }
 
     function invalidateDraft() {
+      if (st.sending.delete(st.activePeerId)) renderComposer();
       st.sendSerial += 1;
       if (st.pendingSend) hideSendConfirm(false);
     }
 
     function openSendPreview() {
-      if (!st.activePeerId || st.sending) return;
+      if (!st.activePeerId || isSending()) return;
       if (!canSend()) {
         toast((st.status && st.status.warning) || t("sending_paused"));
         return;
@@ -2651,43 +2687,40 @@
     }
 
     function confirmSend() {
-      if (!st.pendingSend || st.sending) return;
+      if (!st.pendingSend || isSending() || !canSend()) return;
       var draft = st.pendingSend;
-      st.sending = true;
+      st.sending.set(draft.peer, draft);
       hideSendConfirm(false);
       renderComposer();
 
-      window.DotBridgeData.devicesConfirm("send", draft.values, draft.preview.preview_hash, true).then(function (res) {
-        st.sending = false;
-        if (!res || res.ok === false) {
+      function finish(res) {
+        if (st.sending.get(draft.peer) !== draft) return;
+        st.sending.delete(draft.peer);
+        var sent = res && res.ok !== false;
+        if (sent) st.peerDrafts.delete(draft.peer);
+        if (st.activePeerId !== draft.peer) return;
+        if (!sent) {
           renderComposer();
           toast((res && res.error) || t("op_failed"));
           return;
         }
-        if (st.activePeerId === draft.peer) {
-          host.composerInputEl.value = "";
-          st.taskOn = false;
-          st.dirText = "";
-          if (host.deviceDirInputEl) host.deviceDirInputEl.value = "";
-          st.peerDrafts.delete(draft.peer);
-          st.scrollToLatest = true;
-          renderComposer();
-          host.composerInputEl.focus();
-        } else {
-          st.peerDrafts.delete(draft.peer);
-        }
+        host.composerInputEl.value = "";
+        st.taskOn = false;
+        st.dirText = "";
+        if (host.deviceDirInputEl) host.deviceDirInputEl.value = "";
+        st.scrollToLatest = true;
+        renderComposer();
+        host.composerInputEl.focus();
         toast(t("send_queued"));
         refresh();
-      }).catch(function () {
-        st.sending = false;
-        renderComposer();
-        toast(t("op_failed"));
-      });
+      }
+      window.DotBridgeData.devicesConfirm("send", draft.values, draft.preview.preview_hash, true)
+        .then(finish, function () { finish(null); });
     }
 
     if (host.deviceTaskChipEl) {
       host.deviceTaskChipEl.addEventListener("click", function () {
-        if (!canSend() || st.sending) return;
+        if (!canSend() || isSending()) return;
         st.taskOn = !st.taskOn;
         invalidateDraft();
         renderComposer();

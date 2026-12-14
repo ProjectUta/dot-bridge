@@ -1857,7 +1857,7 @@
   var deviceRequest = {id: "3".repeat(32), name: "小电脑", system: "Linux", public: "c".repeat(64),
     at: new Date().toISOString().split(".")[0] + "Z", code: "482 913", request_hash: "d".repeat(64)};
   var deviceTail = "e".repeat(64);
-  var deviceMembers = [desk, laptop];
+  var deviceMembers = deviceMode === "active" || deviceMode === "alarm" ? [desk, laptop] : [desk];
   var deviceRequests = [deviceRequest];
   var deviceReceipt = null;
   var previewCounter = 0;
@@ -1877,7 +1877,7 @@
       removed: "本机已被移出设备名单", alarm: "设备名单有无法验证的改动",
       rejected: "申请已被拒绝或删除，请重新申请", expired: "申请已过期，请重新申请"};
     var active = deviceMode === "active";
-    var list = deviceMode === "disabled" ? [] : active || deviceMode === "alarm" ? deviceMembers : [desk];
+    var list = deviceMode === "disabled" ? [] : deviceMembers;
     return {ok: true, status: deviceMode, warning: warnings[deviceMode] || "", default_name: "Notebook",
       default_repository: "dot-bridge-devices", key: list.length ? deviceKey : null, me: list.length ? laptop.id : null,
       code: deviceMode === "waiting" ? "482 913" : null, tail: list.length ? deviceTail : null,
@@ -1979,7 +1979,7 @@
     devicesDiscover: function () {
       if (isPywebviewPresent()) return callApi("client_devices_discover", []);
       if (deviceMode !== "disabled") return Promise.resolve(Object.assign(deviceStatus(), {repositories: []}));
-      return Promise.resolve({ok: true, account: "Fern", repositories: [{key: deviceKey, tail: deviceTail, devices: [desk]}]});
+      return Promise.resolve({ok: true, account: "Fern", repositories: [{key: deviceKey, tail: deviceTail, devices: deviceMembers}]});
     },
     devicesStartPreview: function (action, values) { return deviceWrite(true, action, values); },
     devicesStartConfirm: function (action, values, hash, confirmed) {
