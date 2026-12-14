@@ -865,7 +865,7 @@ def session_report(config, repo, store, *, gh_runner=None):
 
 
 def _snapshot_report(config, repo, store, git, gh_runner):
-    from .handoff import verification_steps
+    from .handoff import send_steps, verification_steps
     lang = i18n.current(store.data)
     backend, warning = backends.selection(config, store.data)
     mode = backends.label(backend, lang)
@@ -927,7 +927,7 @@ def _snapshot_report(config, repo, store, git, gh_runner):
             report += f"\n[bridge] {message}（{issues[reason]} 个，提交 {pin}）。"
     if banner:
         report += "\n[bridge] " + banner
-    return report
+    return report + "\n[bridge] " + send_steps(repo, lang)
 
 
 def _local_identity_warning(repo_path, me):

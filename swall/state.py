@@ -514,6 +514,9 @@ class Store:
         state["outbox"].pop(task["id"])
         published = {k: task[k] for k in ("id", "group", "kind", "filename", "identity", "blob", "draft", "to") if k in task}
         state["published"].setdefault(group, {})[task["filename"]] = dict(published, candidate=candidate)
+        if task["kind"] == "compose":
+            # Scans retire the chat overlay. Keep only the ID and SHA for send-status.
+            state.setdefault("send_receipts", {}).setdefault(group, {})[task["id"]] = candidate
         if task["kind"] == "compose" and task["draft"]["mention"]:
             key = self.key(group, task["filename"], candidate)
             state["mention_retries"][key] = task["to"]

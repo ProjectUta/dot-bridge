@@ -1,0 +1,226 @@
+"""Assistant compose, with only local fixture remotes."""
+from contextlib import redirect_stdout
+from hashlib import sha256
+from io import StringIO
+import json
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from main import entry
+from swall import groups, i18n, outbox, scan, send
+from tests.test_outbox import A, GROUP, OTHER, OutboxFixture
+
+
+class SendCliTests(OutboxFixture):
+    def setUp(self):
+        super().setUp()
+        self.repo.update(label="Orchard", scope="bridge", workdir=str(self.folder))
+        self.gh = Mock(return_value=json.dumps(dict(full_name=GROUP, permissions=dict(push=True))))
+
+    def cli(self, *args, body="Fruit", code=0, human=False, command="send"):
+        argv = [command, *args]
+        if not human:
+            argv.append("--json")
+        output = StringIO()
+        with redirect_stdout(output), patch("sys.stdin", StringIO(body)):
+            actual = entry(argv, store=self.store, config=self.config, gh_runner=self.gh)
+        self.assertEqual(actual, code, output.getvalue())
+        return output.getvalue() if human else json.loads(output.getvalue())
+
+    def status(self, task_id, **kwargs):
+        return self.cli(task_id, command="send-status", **kwargs)
+
+    def preview(self, *args, **kwargs):
+        return self.cli("--group", GROUP, "--body-stdin", *args, **kwargs)
+
+    def test_reply_and_locked_enqueue_match_ui(self):
+        body = "Answer\n--to all\n@Moss"
+        # A working copy edit must not influence the reviewed reply.
+        (self.reader.repo / send.INBOX / A).write_text("invalid", encoding="utf8")
+        p = self.preview("--reply-to", A, body=body)
+        self.assertEqual((p["label"], p["to"], p["subject"], p["type"], p["mention"]),
+                         ("Orchard", ["Fern"], "pears", "回复", True))
+        self.assertIn("Moss", p["excluded"])
+        self.assertRegex(p["preview_hash"], "^[0-9a-f]{64}$")
+        self.assertIn("send --confirm " + p["preview_hash"], p["instructions"])
+        self.assertIn(body, p["text"])
+        self.assertTrue(p["warnings"])
+        self.assertEqual(sha256(p["text"].encode()).hexdigest(), p["sha256"])
+        self.assertIn(p["filename"], p["status_diff"])
+        self.assertFalse(self.store.read()["outbox"])
+        with patch.object(self.api, "_enqueue", return_value={}) as enqueue:
+            self.api.client_compose_send(GROUP, ["Fern"], "回复", "", body, True, p["filename"],
+                                         p["sha256"], A, p["status_sha256"])
+            expected, = enqueue.call_args.args[0]
+        with groups.delivery_guard(self.repo, self.store), patch.object(
+                outbox, "drain_group", wraps=outbox.drain_group) as drain:
+            result = self.cli("--confirm", p["preview_hash"])
+            drain.assert_called_once()
+        self.assertTrue(result["queued"])
+        self.assertEqual(result["mention"], "pending")
+        task, = self.store.read()["outbox"].values()
+        self.assertEqual(result["task_id"], task["id"])
+        self.assertEqual(self.status(result["task_id"])["status"], "queued")
+        for field in ("id", "created_at"):
+            task.pop(field)
+            expected.pop(field)
+        self.assertEqual(task, expected)
+        self.cli("--confirm", p["preview_hash"], code=1)
+
+    def test_defaults_delivery_receipts_and_memory(self):
+        p = self.preview()
+        self.assertEqual((p["type"], p["to"], p["mention"]), ("提问", ["Fern", "Moss"], True))
+        self.gh.reset_mock()
+        result = self.cli("--confirm", p["preview_hash"], "--group", GROUP)
+        self.assertFalse(result["queued"], result)
+        sha = self.remote.text("rev-parse", "main")
+        self.assertEqual(result["sha"], sha)
+        self.assertEqual(result["mention"], "sent")
+        with self.store.edit() as state:
+            scan._retire_published(state, GROUP, state["published"][GROUP].copy())
+        self.assertFalse(self.store.read()["published"][GROUP])
+        task_id = result["task_id"]
+        self.assertEqual(self.status(task_id), dict(ok=True, status="delivered", sha=sha, task_id=task_id))
+        self.assertIn(sha, self.status(task_id, human=True))
+        self.assertEqual(self.remote.blob(sha, send.INBOX + "/" + p["filename"]), p["text"].encode())
+        self.assertEqual(self.remote.blob(sha, p["status_path"]), p["status_new_text"].encode())
+        self.assertIn("- [ ] Moss", p["text"])
+        self.assertIn("@Fern @Moss", self.gh.call_args.args[0][-1])
+
+    def test_offline_and_file_input(self):
+        body = self.folder / "draft.txt"
+        body.write_bytes(b"fruit")
+        p = self.cli("--group", GROUP, "--type", "闲聊", "--body-file", str(body), "--to", "Fern")
+        self.assertTrue(p["mention"])
+        self.assertIsNone(p["status_path"])
+        body.write_bytes(b"other")
+        self.assertIn("预览后内容已变化", self.cli("--confirm", p["preview_hash"], code=1)["error"])
+        self.assertFalse(self.store.read()["outbox"])
+        body.write_bytes(b"fruit")
+        with patch.object(send, "fetch_delivery", side_effect=send.DeliveryOffline("offline")):
+            result = self.cli("--confirm", p["preview_hash"])
+        self.assertTrue(result["queued"])
+        task, = self.store.read()["outbox"].values()
+        self.assertEqual((task["attempts"], task["status"]), (1, "pending"))
+
+    def test_expired_or_changed_permissions_and_identity(self):
+        p = self.preview("--type", "闲聊")
+        created = self.store.read()["send_previews"][GROUP]["created"]
+        with patch("swall.sendcli.time", return_value=created + 900):
+            self.assertIn("过期", self.cli("--confirm", p["preview_hash"], code=1)["error"])
+        with patch("swall.gitio.Git.require_identity", return_value=dict(name="Other")):
+            self.assertIn("预览后内容已变化", self.cli("--confirm", p["preview_hash"], code=1)["error"])
+        self.gh.return_value = json.dumps(dict(full_name=GROUP, permissions=dict(push=False)))
+        self.cli("--confirm", p["preview_hash"], code=1)
+        with self.store.edit() as state:
+            state["repos"][GROUP]["pending_warnings"] = ["contracts.md"]
+        self.assertIn("预览后内容已变化", self.cli("--confirm", p["preview_hash"], code=1)["error"])
+        self.assertFalse(self.store.read()["outbox"])
+
+    def test_unknown_superseded_wrong_group_and_changed(self):
+        self.cli("--confirm", "a" * 64, code=1)
+        first = self.preview("--type", "闲聊")
+        second = self.preview("--type", "闲聊")
+        self.cli("--confirm", first["preview_hash"], code=1)
+        self.cli("--confirm", second["preview_hash"], "--group", OTHER, code=1)
+        with self.store.edit() as state:
+            state["send_previews"][GROUP]["options"]["body"] = "altered"
+        self.assertIn("预览后内容已变化", self.cli("--confirm", second["preview_hash"], code=1)["error"])
+        p = self.preview("--type", "闲聊")
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(approved_sha="a" * 40)
+        self.assertIn("预览后内容已变化", self.cli("--confirm", p["preview_hash"], code=1)["error"])
+        self.assertFalse(self.store.read()["outbox"])
+
+    def test_departure_requires_review_and_changes_reply_default(self):
+        p = self.preview("--reply-to", A)
+        contracts = self.peer.repo / ".bridge" / "contracts.md"
+        contracts.write_text(contracts.read_text(encoding="utf8").replace(
+            "Fern | PC", "Fern | 已退出（2026-12-07）"), encoding="utf8")
+        self.peer.run("commit", "-am", "departure")
+        self.peer.run("push", "origin", "main")
+        self.assertIn("预览后内容已变化", self.cli("--confirm", p["preview_hash"], code=1)["error"])
+        self.assertFalse(self.store.read()["outbox"])
+        self.preview("--reply-to", A, code=1)
+        sha = self.reader.pin("main")
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(approved_sha=sha, checked_sha=sha)
+        p = self.preview("--reply-to", A)
+        self.assertEqual(p["departed"], ["Fern"])
+        self.assertEqual(p["to"], ["Moss"])
+
+    def test_reviewed_archive_and_invalid_reply(self):
+        archive = self.peer.repo / send.ARCHIVE
+        archive.mkdir()
+        self.peer.run("mv", f"{send.INBOX}/{A}", f"{send.ARCHIVE}/{A}")
+        bad = "20261210-1002-broken.md"
+        (archive / bad).write_bytes(b"broken")
+        self.peer.run("add", send.ARCHIVE)
+        self.peer.run("commit", "-m", "archive")
+        self.peer.run("push", "origin", "main")
+        self.reader.fetch("main")
+        sha = self.reader.pin("main")
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(approved_sha=sha, checked_sha=sha)
+        self.preview("--reply-to", bad, "--to", "all", code=1)
+        self.preview("--reply-to", "20261210-1003-missing.md", code=1)
+        p = self.preview("--reply-to", A, "--to", "all", "--mention", "no")
+        self.assertEqual((p["to"], p["type"], p["mention"]), (["Fern", "Moss"], "回复", False))
+        self.assertIn("reply_to: " + A, p["text"])
+
+    def test_foreground_failure_preserves_queued_approval(self):
+        p = self.preview("--type", "闲聊", "--mention", "no")
+        with patch.object(send, "_deliver_compose", side_effect=RuntimeError("error")):
+            result = self.cli("--confirm", p["preview_hash"])
+        self.assertTrue(result["queued"])
+        task, = self.store.read()["outbox"].values()
+        self.assertEqual(task["status"], "pending")
+        self.assertTrue(self.drain())
+        self.assertIn(task["filename"], self.store.read()["published"][GROUP])
+        self.assertEqual(self.status(result["task_id"])["status"], "delivered")
+
+    def test_failed_and_unknown_status_do_not_retry(self):
+        p = self.preview("--type", "闲聊")
+        with groups.delivery_guard(self.repo, self.store):
+            result = self.cli("--confirm", p["preview_hash"])
+        with patch.object(send, "_deliver_compose", side_effect=ValueError("failed")):
+            self.assertTrue(self.drain())
+        with patch.object(outbox, "drain_group", side_effect=AssertionError):
+            self.assertEqual(self.status(result["task_id"])["status"], "failed")
+            self.assertFalse(self.status("a" * 32, code=1)["ok"])
+
+    def test_body_controls_and_size(self):
+        for hidden in ("\x00", "\x1b", "\r", "\u200b", "\u202e", "\u2066"):
+            with self.subTest(hidden=repr(hidden)):
+                self.assertIn("控制字符", self.preview(body="one" + hidden + "two", code=1)["error"])
+        self.config["max_letter_bytes"] = 100
+        self.preview(body="fruit" * 25, code=1)
+        self.assertFalse(self.store.read().get("send_previews"))
+
+    def test_refusals(self):
+        self.repo["readonly"] = True
+        self.assertIn("只读", self.preview(code=1)["error"])
+        self.repo["readonly"] = False
+        self.gh.return_value = json.dumps(dict(full_name=GROUP, permissions=dict(push=False)))
+        self.assertIn("没有推送权限", self.preview(code=1)["error"])
+        self.gh.return_value = json.dumps(dict(full_name=GROUP, permissions=dict(push=True)))
+        self.preview("--reply-to", "../invalid.md", code=1)
+        self.preview(body="x" * 20001, code=1)
+        with self.store.edit() as state:
+            state["repos"][GROUP]["pending_warnings"] = ["contracts.md"]
+        self.assertIn("审核", self.preview(code=1)["error"])
+        self.assertFalse(self.store.read().get("send_previews"))
+
+    def test_workdir_and_localized_preview(self):
+        with patch.object(Path, "cwd", return_value=self.folder):
+            for lang, heading in (("zh", "收件人"), ("ja", "宛先"), ("en", "Recipients")):
+                i18n.save(self.store.data, lang)
+                text = self.cli("--body-stdin", "--type", "闲聊", "--mention", "no", human=True)
+                self.assertIn(heading, text)
+                self.assertIn("mention: 否", text)
+                self.assertIn("send --confirm", text.splitlines()[-1])
+            self.config["repos"].append(dict(self.repo, key=OTHER, github=OTHER))
+            error = self.cli("--body-stdin", code=1)["error"]
+            self.assertIn(GROUP, error)
+            self.assertIn(OTHER, error)
+        self.assertIn(GROUP, self.cli("--body-stdin", code=1)["error"])

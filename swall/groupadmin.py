@@ -370,7 +370,7 @@ def _remove_plan(store, config, entry, *, include_clone=True):
             handoff(item)
     for field in ("repos", "farewells", "join_requests", "pending_invites", "invite_checks", "member_events", "group_notices",
                   "roster_retry", "query_dates", "announcement_ids", "announcement_outbox", "admin_groups",
-                  "joined_members", "departures"):
+                  "joined_members", "departures", "send_previews", "send_receipts"):
         for alias in aliases:
             state.get(field, {}).pop(alias, None)
     for token, task in list(state.get("outbox", {}).items()):

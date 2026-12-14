@@ -351,6 +351,10 @@ class UncheckedTests(RepositoryFixture):
             self.assertIn(label, report)
             self.assertIn(i18n.t("verify", lang), report)
             self.assertIn(i18n.t("ff_step", lang), report)
+            self.assertIn("send --group", report)
+            self.assertIn("--reply-to FILENAME --body-stdin", report)
+            self.assertIn("send --confirm PREVIEW_HASH", report)
+            self.assertIn("send-status TASK_ID", report)
             for argv in (["health"], ["health", "--json"]):
                 _, lines, _ = run_entry(argv, data=self.data)
                 self.assertIn(label, "\n".join(lines))
@@ -1060,7 +1064,8 @@ class ScopeTests(RepositoryFixture):
 
         def escaped(text):
             return text.encode("ascii", "backslashreplace").decode("ascii")
-        limit = 1200
+        # Installed command paths vary. Include enough room for the unescaped report.
+        limit = sum(len(line) + 2 for line in self.report(self.reader.repo)) + 100
         with patch.object(tool, "REPORT_MAX", limit):   # 正对照：UTF-8 的 stdout 上整份放得下，转义之后就放不下了
             whole = self.report(self.reader.repo)
         self.assertFalse([line for line in whole if line.startswith("[bridge] （会话报告太长")], whole)

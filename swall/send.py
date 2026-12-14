@@ -486,6 +486,7 @@ def check_delivery_target(git, repo, base):
     if fetch[0] == "github" and (repo.get("github") or "/" in repo.get("key", "")):
         if fetch[1] != group_key(repo).casefold():
             raise ValueError("origin 指向的 GitHub 仓库与群组不符")
+    return fetch
 
 
 def push_candidate(git, branch, base, candidate):
@@ -901,14 +902,15 @@ def _compose_source(repo, git, store):
 
 
 def compose_preview(config, repo, store, recipients, letter_type, subject, body, mention=True,
-                    *, reply_to=None, filename=None, now=None):
+                    *, reply_to=None, filename=None, now=None, reviewed=None):
     """Build a strict letter preview + SHA-256 hash + local warning hints (+ optional own status update)."""
     require_writable(repo, store)
     _validate_compose_inputs(recipients, letter_type, body, mention, reply_to)
     git = Git(repo["path"])
-    sha = _compose_source(repo, git, store)
+    # The CLI has already fetched and checked its snapshot before selecting recipients.
+    sha = reviewed or _compose_source(repo, git, store)
     status_sha = sha
-    if letter_type != "闲聊":
+    if reviewed is None and letter_type != "闲聊":
         git.check_delivery_refs(repo["branch"])
         git.fetch(repo["branch"])
         status_sha = git.pin(repo["branch"])
@@ -922,7 +924,7 @@ def compose_preview(config, repo, store, recipients, letter_type, subject, body,
     recipients = list(letter.to)
     status_info = _status_update_at_sha(
         repo, git, store, status_sha, recipients, letter_type, name, body, reply_to=reply_to, now=now)
-    return {
+    result = {
         "filename": name,
         "text": text,
         "sha256": _digest(data),
@@ -936,6 +938,9 @@ def compose_preview(config, repo, store, recipients, letter_type, subject, body,
         "status_new_text": status_info[2].decode("utf-8") if status_info and status_info[1] == b"000000" else None,
         "status_sha256": status_info[4] if status_info else None,
     }
+    if reviewed is not None and status_info:
+        result["status_text"] = status_info[2].decode("utf-8")
+    return result
 
 
 def _deliver_compose(config, repo, store, recipients, letter_type, subject, body, mention,

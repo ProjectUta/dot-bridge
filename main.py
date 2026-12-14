@@ -121,6 +121,21 @@ def cli():
     invite.add_argument("key", metavar="群组键")
     invite.add_argument("login", metavar="GitHub用户名")
     invite.add_argument("--confirm", metavar="预览哈希")
+    send = sub.add_parser("send", allow_abbrev=False, help="预览或确认发信")
+    send.add_argument("--group", metavar="KEY")
+    send.add_argument("--reply-to", metavar="FILENAME")
+    send.add_argument("--to", metavar="NAME,NAME|all")
+    send.add_argument("--type", metavar="TYPE")
+    send.add_argument("--subject")
+    send.add_argument("--mention", choices=("yes", "no"))
+    mode = send.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--body-file", metavar="PATH")
+    mode.add_argument("--body-stdin", action="store_true")
+    mode.add_argument("--confirm", metavar="HASH")
+    send.add_argument("--json", action="store_true")
+    status = sub.add_parser("send-status", allow_abbrev=False, help="查询发件箱任务的投递状态")
+    status.add_argument("task_id", metavar="ID")
+    status.add_argument("--json", action="store_true")
     upgrade = sub.add_parser("upgrade-bridge", help="预览或确认群聊协议升级")
     upgrade.add_argument("key", metavar="群组键")
     upgrade.add_argument("--confirm", metavar="预览哈希")
@@ -464,9 +479,9 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
     args = sys.argv[1:] if argv is None else list(argv)
     if data is None:
         data = store.data if store is not None else ROOT / "data"
-    if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["set-backend"]):
+    if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["set-backend"], ["send"], ["send-status"]):
         from swall.state import Store
-        return main(args, config=config, store=store or Store(data))
+        return main(args, config=config, store=store or Store(data), gh_runner=gh_runner)
     if args[:1] == ["health"]:
         try:
             options = cli().parse_args(args)
@@ -553,6 +568,12 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
         from swall.scan import ack, scan, selftest, session_report
         from swall.state import Store
         store = store if store is not None else Store(ROOT / "data")
+        if args.command in ("send", "send-status"):
+            from swall import sendcli
+            cwd_repo = None
+            if args.command == "send" and args.group is None and args.confirm is None:
+                cwd_repo, _ = _report_project(Path.cwd(), config)
+            return sendcli.run(args, config, store, config_path, cwd_repo, gh_runner)
         if args.command == "set-backend":
             from swall import backends, i18n
             lang = i18n.current(store.data)

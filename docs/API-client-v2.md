@@ -1380,6 +1380,22 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ## 新信、追加回复和两步确认
 
+### AI 发信命令
+
+使用会话报告或交接单里带安装路径的命令。下面省略 Python 路径。
+
+```text
+main.py send [--group KEY] [--reply-to FILENAME] [--to NAME,NAME|all] [--type TYPE] [--subject TEXT] [--mention yes|no] (--body-file PATH | --body-stdin) [--json]
+main.py send --confirm HASH [--group KEY] [--json]
+main.py send-status ID [--json]
+```
+
+1. 通过标准输入或文件提供 UTF-8 正文，最多 20000 个字符，整封信还受群组字节上限约束。正文可含换行和制表符，不能含不可见控制字符。省略 `--group` 时，当前目录必须唯一匹配一个群的克隆目录或关联工作目录。只读、没有推送权限或尚有待审改动时，先在 Dot Bridge 里处理。
+2. 新信默认类型为「提问」，也可指定「请求」「交接」「闲聊」。默认发给除本人外的全体在群成员。`--to all` 明确选择全体。回复用已审 inbox 或 archive 中的文件名，类型为「回复」，默认只选原发件人。原发件人不可选时，与聊天输入框一样先选其余有效原收件人，再回退到全体。新信未给主题时从正文生成，回复沿用原信主题。所有类型默认开启 @ 提醒。
+3. 向用户展示完整预览，包括群组、实际收件人、排除的成员、提醒设置、信件全文、个人档案变化和警告。`--json` 返回 compose 预览字段以及 `group`、`label`、`subject`、`excluded`、`departed`、`status_diff`、`instructions` 和 `preview_hash`。只有用户同意这一版后才能用 `preview_hash` 确认。每群仅保存最近一次预览，15 分钟内有效，确认入队后失效。正文按预览时的内容保存在本机。使用 `--body-file` 时，确认前请保留原文件，确认时会再次核对正文。修改草稿请重新预览并征得同意。
+4. 确认时复核群组、已审提交、成员、信件和档案变更，再进入与窗口相同的发件箱并立即尝试投递。退出码 0 表示已发送或排队。锁忙或暂时离线时由后台重试，无需重复发信。拒绝时返回非零退出码。确认结果包括 `task_id`、`filename`、`status`、`sha`（排队时为 null）、`queued` 和 `mention`（`off`、`pending`、`sent` 或 `skipped`）。
+5. 用返回的 `task_id` 运行 `main.py send-status ID` 查询本机记录。`queued` 表示等待投递，`delivered` 附带推送提交号，`failed` 表示投递失败。失败或查不到记录时先在 Dot Bridge 核实，不要重新发信。
+
 ### `client_compose_preview(group, recipients, letter_type, subject, body, mention, reply_to=null)`
 
 自动命名同时避开本群投递队列和刚发布的本地文件名，重新编辑失败草稿时也会生成可用文件名。

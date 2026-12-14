@@ -59,11 +59,11 @@ def write_handoff(store, item, repo):
                   filename=item["filename"], pinned=item["pinned"], blob_id=oid, fingerprint=item["fingerprint"])
     token = _record_id(record)
     instructions = [t("instructions", lang), verification_steps(repo, lang, token), t("reply_approval", lang),
-                    t("receipt_note" if record["scope"] == "bridge" else "receipt_note_repo",
-                      lang, me=repo["me"], branch=branch)]
+                    t("receipt_note", lang, me=repo["me"], branch=branch)]
     sections = [t("handoff_meta", lang, repo=item["repo"], filename=filename, sender=sender,
                   pin=item["pinned"], oid=oid, branch=branch),
-                " ".join(instructions) if lang == "en" else "".join(instructions)]
+                (" ".join(instructions) if lang == "en" else "".join(instructions)),
+                send_steps(repo, lang, filename=filename)]
     if report is None:
         sections.insert(0, t("no_ai_notice", lang))
     else:
@@ -88,17 +88,35 @@ def _record_id(record):
     return hashlib.sha256(payload).hexdigest()[:24]
 
 
-def _command(name, token):
+def _invocation(*args):
     windows = sys.platform == "win32"
     python = ROOT / ("venv/Scripts/python.exe" if windows else "venv/bin/python")
     script = ROOT / "main.py"
     if windows:
         def ps(path):
             return "'" + re.sub(r"['‘’‚‛]", lambda m: "'" + m[0], str(path)) + "'"
-        prefix = f"& {ps(python)} -I {ps(script)}"
-    else:
-        prefix = shlex.join([str(python), "-I", str(script)])
-    return f"{prefix} {name} --id {token}"
+        return f"& {ps(python)} -I {ps(script)} " + " ".join(
+            arg if re.fullmatch(r"[a-zA-Z0-9_/-]+", arg) else ps(arg) for arg in args)
+    return shlex.join([str(python), "-I", str(script), *args])
+
+
+def _command(name, token):
+    return _invocation(name, "--id", token)
+
+
+def send_steps(repo, lang, filename=None):
+    from .parser import valid_filename
+    group = group_key(repo)
+    target = filename if filename and valid_filename(filename) else "FILENAME"
+    lines = [t("send_steps", lang)]
+    if filename is None:
+        lines.append(_invocation("send", "--group", group, "--body-stdin"))
+    lines.extend([_invocation("send", "--group", group, "--reply-to", target, "--body-stdin"),
+                  _invocation("send", "--confirm", "PREVIEW_HASH"),
+                  _invocation("send-status", "TASK_ID")])
+    if filename:
+        return lines[0] + "\n\n    " + "\n    ".join(lines[1:])
+    return "\n".join(lines)
 
 
 def verification_steps(repo, lang, token="HANDOFF_ID"):

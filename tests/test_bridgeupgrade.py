@@ -1,6 +1,7 @@
 """协议升级在本地裸仓库上的端到端测试。"""
 from contextlib import redirect_stdout
 from io import StringIO
+from pathlib import Path
 import hashlib
 import json
 import shutil
@@ -145,7 +146,7 @@ class UpgradeTests(GroupAdminFixture):
         target["VERSION"] = f"{major}\n".encode()
         for name, raw in target.items():
             (folder / name).write_bytes(raw)
-        row = dict(major=major, minor=1 if major == 1 else 0, notes="示例版本",
+        row = dict(major=major, minor=template.PUBLISHED[-1]["minor"] + 1 if major == 1 else 0, notes="示例版本",
                    sha256={n: hashlib.sha256(target[n]).hexdigest() for n in template.MINOR_FILES})
         for obj, name, value in ((template, "TEMPLATE", folder), (template, "PUBLISHED", [*template.PUBLISHED, row]),
                                  (groupadmin, "SUPPORTED_VERSIONS", groupadmin.readable_versions(major))):
@@ -276,7 +277,7 @@ class UpgradeTests(GroupAdminFixture):
         self.release(2)
         (template.TEMPLATE / "PROTOCOL.md").write_bytes(target)
         template.PUBLISHED[-1]["sha256"]["PROTOCOL.md"] = hashlib.sha256(target).hexdigest()
-        template.PUBLISHED.insert(-1, dict(major=1, minor=1, notes="base", sha256={
+        template.PUBLISHED.insert(-1, dict(major=1, minor=2, notes="base", sha256={
             "PROTOCOL.md": hashlib.sha256(base).hexdigest(),
             "TEMPLATE.md": hashlib.sha256(self.original["TEMPLATE.md"]).hexdigest()}))
         return original, custom
@@ -299,7 +300,7 @@ class UpgradeTests(GroupAdminFixture):
             overall.assert_not_called()
         report = p["merge"]
         self.assertEqual((report["mode"], report["original_sha"], report["original_version"]),
-                         ("three-way", original, "1.1"))
+                         ("three-way", original, "1.2"))
         self.assertEqual(report["counts"], dict(keep=1, add=5, conflict=0))
         self.assertIn("保留 1", report["summary"])
         for kind, rows in report["groups"].items():
@@ -380,7 +381,7 @@ class UpgradeTests(GroupAdminFixture):
     def test_no_original_overwrites_only_after_warning_and_confirmation(self):
         target = self.release(2)
         # 旧模板不在本机清单中。不能拿尚未审核的远端历史当作原模板。
-        template.PUBLISHED.pop(0)
+        template.PUBLISHED[:] = template.PUBLISHED[-1:]
         with patch("swall.changes.explain_change") as ai:
             p = self.preview()
             ai.assert_not_called()
@@ -521,6 +522,21 @@ class UpgradeTests(GroupAdminFixture):
         self.assertEqual(self.record()["approved_sha"], result["sha"])
         self.assertFalse(self.record()["pending_warnings"])
 
+    def test_published_send_protocol_auto_upgrade(self):
+        old = Path(__file__).with_name("fixtures") / "protocol-1.0.md"
+        path = ".bridge/PROTOCOL.md"
+        prior = self.publish(path, old.read_bytes())
+        self.work.fetch("main")
+        self.baseline(prior)
+        self.assertEqual(upgrade.classify(self.work, prior)["minor"], 0)
+        self.assertEqual(upgrade.version(template.PUBLISHED[-1]), "1.1")
+        self.run_scan()
+        current = self.head()
+        self.assertEqual(self.record()["approved_sha"], current)
+        self.assertEqual(set(self.remote.diff_modes(prior, current)), {path})
+        self.assertEqual(self.remote.blob(current, path), self.original["PROTOCOL.md"])
+        self.assertIn(b"main.py send --confirm", self.remote.blob(current, path))
+
     def test_minor_automatic_one_lease_attempt_and_success(self):
         expected = self.release()
         self.push = False
@@ -559,7 +575,7 @@ class UpgradeTests(GroupAdminFixture):
         self.assertEqual(self.record()["approved_sha"], sha)
         notice, = self.store.read()["notices"]
         self.assertIn("星图", notice["text"])
-        self.assertIn("自动更新到 1.1", notice["text"])
+        self.assertIn("自动更新到 1.2", notice["text"])
 
     def test_receives_exact_template_and_only_that_range(self):
         target = self.release()
@@ -578,7 +594,7 @@ class UpgradeTests(GroupAdminFixture):
         self.assertFalse(self.record()["pending_warnings"])
         notice, = self.store.read()["notices"]
         self.assertIn("自带模板一致", notice["text"])
-        self.assertIn("1.1", notice["text"])
+        self.assertIn("1.2", notice["text"])
         self.publish(protocol, target["PROTOCOL.md"] + b"\r")
         self.run_scan()
         self.assertIn(protocol, self.record()["pending_warnings"])
@@ -616,7 +632,7 @@ class UpgradeTests(GroupAdminFixture):
         self.run_scan()
         self.assertFalse(self.record()["pending_warnings"])
         self.assertEqual(self.record()["approved_sha"], restored)
-        self.assertIn("1.0", self.store.read()["notices"][0]["text"])
+        self.assertIn("1.1", self.store.read()["notices"][0]["text"])
 
     def test_reject_mixed_range_and_unknown_versions(self):
         target = self.release()

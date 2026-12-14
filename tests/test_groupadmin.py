@@ -178,6 +178,8 @@ class GroupAdminTests(GroupAdminFixture):
             state["invite_checks"] = {KEY: 10, "other/group": 20}
             state["outbox"] = {"one": {"group": KEY}, "two": {"group": "other/group"}}
             state["published"] = {KEY: {}, "other/group": {}}
+            state["send_previews"] = {KEY: {}, "other/group": {}}
+            state["send_receipts"] = {KEY: {}, "other/group": {}}
         write_json(self.store.data / "settings.json", {"starred": {KEY: [LETTER], "other/group": ["keep"]}})
         original = self.settings.read_bytes()
         preview = admin.leave_group(self.config, self.store, KEY)
@@ -186,6 +188,8 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertFalse(self.store.pending() or handoff.exists())
         self.assertEqual(set(self.store.read()["outbox"]), {"two"})
         self.assertEqual(set(self.store.read()["published"]), {"other/group"})
+        self.assertEqual(set(self.store.read()["send_previews"]), {"other/group"})
+        self.assertEqual(set(self.store.read()["send_receipts"]), {"other/group"})
         self.assertFalse(admin.clone_path(self.store, KEY).parent.exists())
         self.assertEqual(self.store.read()["invite_checks"], {"other/group": 20})
         self.assertFalse(self.store.read().get("join_requests"))

@@ -18,7 +18,7 @@ B = "20261210-1001-apples.md"
 ROSTER = "## 成员名单\n| 名字 | 平台 |\n| --- | --- |\n| Fern | PC |\n| Wren | PC |\n| Moss | PC |\n"
 
 
-class OutboxTests(RepositoryFixture):
+class OutboxFixture(RepositoryFixture):
     clone_names = ("writer", "reader")
     author, email = "Fixture", "fixture@example.invalid"
 
@@ -68,6 +68,8 @@ class OutboxTests(RepositoryFixture):
         self.assertEqual(self.store.read()["handled"], dict.fromkeys(keys, "handed_off"))
         return keys
 
+
+class OutboxTests(OutboxFixture):
     def test_handoff_queues_receipt_and_updates_group_immediately(self):
         self.assertEqual(self.api.drawer_data()["groups"][0]["unread"], 2)
         key, = self.handoff(A)

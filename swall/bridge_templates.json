@@ -7,5 +7,14 @@
       "TEMPLATE.md": "e7f93b183ded03c900689eb48d02eb9788e3fbf4d6d1c70fdbfd895dbb15e9fd"
     },
     "notes": "首次发布标准桥模板，规定群聊协作流程和信件格式。"
+  },
+  {
+    "major": 1,
+    "minor": 1,
+    "sha256": {
+      "PROTOCOL.md": "1083cbda043c679bb29fd3c91bce726147b22c035cf3aa539278f3620dd75436",
+      "TEMPLATE.md": "e7f93b183ded03c900689eb48d02eb9788e3fbf4d6d1c70fdbfd895dbb15e9fd"
+    },
+    "notes": "AI 可通过 main.py send 展示完整预览，经用户同意后再确认发信。"
   }
 ]

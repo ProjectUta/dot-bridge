@@ -1,5 +1,6 @@
 *.sh text eol=lf
 *.ps1 text eol=crlf
 bridge-template/* text eol=lf
+tests/fixtures/protocol-1.0.md text eol=lf
 *.ico binary
 *.png binary

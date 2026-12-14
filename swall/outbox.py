@@ -305,19 +305,30 @@ def current_target(config, repo, config_path):
     raise ValueError("群组已移除")
 
 
-def deliver_mentions(config, repo, store, runner=None, *, config_path=None):
+def check_enqueue_target(config, repo, store, config_path):
+    _, current = current_target(config, repo, config_path)
+    if _identity(current) != _identity(repo):
+        raise ValueError("群组配置已变化")
+    require_writable(current, store)
+
+
+def deliver_mentions(config, repo, store, runner=None, *, config_path=None, filename=None):
     try:
         with delivery_guard(repo, store):
             config, current = current_target(config, repo, config_path)
             if _identity(current) != _identity(repo):
                 return False
             require_writable(current, store)
-            before = list(send.owed_mentions(store.read(), store, repo))
+            def owed():
+                return [row for row in send.owed_mentions(store.read(), store, repo)
+                        if filename is None or row[0] == filename]
+
+            before = owed()
             if not before:
                 return False
             git = Git(repo["path"])
             send.retry_mentions(config, repo, store, git, git.pin(repo["branch"]), runner, before)
-            return before != list(send.owed_mentions(store.read(), store, repo))
+            return before != owed()
     except (LockBusy, ValueError):
         return False
 
@@ -361,10 +372,11 @@ def _reconcile_readonly(repo, store, rows, refusal):
     return True
 
 
-def drain_group(config, repo, store, *, config_path=None):
+def drain_group(config, repo, store, *, config_path=None, task_id=None):
     group = group_key(repo)
     def pending():
-        return [r for r in store.read()["outbox"].values() if r["group"] == group and r["status"] == "pending"]
+        return [r for r in store.read()["outbox"].values()
+                if r["group"] == group and r["status"] == "pending" and (task_id is None or r["id"] == task_id)]
     if not pending():
         return False
     try:
@@ -399,7 +411,9 @@ def drain_group(config, repo, store, *, config_path=None):
                 except LockBusy:
                     continue
                 except (ValueError, RuntimeError) as error:
-                    _error(store, repo, batch, error)
+                    # A foreground attempt leaves final failure handling to the regular worker.
+                    if task_id is None or isinstance(error, send.DeliveryOffline):
+                        _error(store, repo, batch, error)
             return bool(batches) or any(r["identity"] != _identity(repo) for r in rows)
     except LockBusy:
         return False
