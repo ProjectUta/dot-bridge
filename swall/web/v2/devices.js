@@ -158,6 +158,10 @@
       /* Manage devices modal */
       manage_title: "管理设备",
       manage_repo: "设备仓库：{repo}",
+      stop_title: "不再使用？如何停用并删除设备仓库",
+      stop_why: "Dot Bridge 不会替你删除仓库，这样就不必向 GitHub 申请删除仓库的权限。",
+      stop_steps: "先在这里把其他设备逐一移除，最后移除本机；再到 GitHub 打开仓库 {repo}，进入 Settings，在页面最底部的 Danger Zone 点 Delete this repository。",
+      stop_effect: "删除后，设备之间的消息和设备名单都会消失，无法恢复。群聊不受影响。以后想再用，重新点「开启」即可。",
       rename_btn: "改名",
       remove_btn: "移除",
       rename_title: "修改设备名称",
@@ -331,6 +335,10 @@
       ],
       manage_title: "Manage devices",
       manage_repo: "Repository: {repo}",
+      stop_title: "Not using it anymore? How to turn off and delete the device repository",
+      stop_why: "Dot Bridge never deletes repositories for you, so it never needs GitHub's permission to delete repositories.",
+      stop_steps: "First remove the other devices here one by one, then remove this computer. Then open the repository {repo} on GitHub, go to Settings, and at the bottom under Danger Zone click Delete this repository.",
+      stop_effect: "After deletion, all messages between devices and the device roster are gone for good. Group chats are not affected. To use it again later, just click Enable.",
       rename_btn: "Rename",
       remove_btn: "Remove",
       rename_title: "Rename device",
@@ -503,6 +511,10 @@
       ],
       manage_title: "端末を管理",
       manage_repo: "端末リポジトリ: {repo}",
+      stop_title: "使わなくなったら：停止して端末リポジトリを削除する方法",
+      stop_why: "Dot Bridge はリポジトリを削除しません。そのため GitHub のリポジトリ削除権限は不要です。",
+      stop_steps: "まずここで他の端末を一台ずつ削除し、最後にこのパソコンを削除します。次に GitHub でリポジトリ {repo} を開き、Settings の一番下の Danger Zone で Delete this repository をクリックします。",
+      stop_effect: "削除すると、端末間のメッセージと端末リストは元に戻せません。グループチャットには影響しません。再び使うときは「有効にする」を押してください。",
       rename_btn: "名前変更",
       remove_btn: "削除",
       rename_title: "端末名を変更",
@@ -1727,6 +1739,14 @@
             list.appendChild(row);
           });
           body.appendChild(list);
+          if (data.key) {
+            var stop = el("details", "device-stop-help");
+            stop.appendChild(el("summary", "device-dialog-label", t("stop_title")));
+            [t("stop_why"), t("stop_steps", { repo: data.key }), t("stop_effect")].forEach(function (line) {
+              stop.appendChild(el("p", "device-dialog-hint", line));
+            });
+            body.appendChild(stop);
+          }
         }
       });
     }

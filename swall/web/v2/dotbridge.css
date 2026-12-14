@@ -7167,3 +7167,15 @@ html[data-theme="dark"] .device-handoff-caution.is-low {
     justify-content: flex-end;
   }
 }
+
+.device-stop-help {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line, rgba(127, 127, 127, 0.2));
+}
+.device-stop-help > summary {
+  cursor: pointer;
+}
+.device-stop-help > p {
+  margin: 8px 0 0;
+}
