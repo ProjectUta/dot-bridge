@@ -6,7 +6,7 @@
 
 两窗共享一把非阻塞写锁。标为“写锁”的方法并发时可返回 `{"ok":false,"error":"正在处理上一个操作"}`。读方法可在发送过程中使用。错误说明按所选语言返回，界面判断 `ok === false`。成功的旧查询也可能直接返回数组、字符串或没有 `ok` 的对象。
 
-后端通过 `window.DotBridgeV2.refresh({groups, kinds, version})` 通知可见窗口。焦点通知在同一数据版本内更新选中态。每个页面加载后调用 `window.DotBridgeV2.refresh()` 预读一次。窗口控制接口返回已接受的目标状态。展示预读的内容后再刷新，可见页面在其他写操作、外部扫描变动时收到刷新通知，并有 30 秒兜底。隐藏页保留内存中的内容，暂停刷新。请求进行中收到通知时，合并刷新并保留最后一次。群聊页通过 `client_chat_target()` 确定群组，再调用 `chat_data(group)`。`focus` 为信件文件名时定位信件并展开帮读要点，为字符串 `"warning:<完整 SHA>"` 时定位该群的告警卡片，null 表示无定位目标。
+后端通过 `window.DotBridgeV2.refresh({groups, kinds, version})` 通知可见窗口。焦点通知在同一数据版本内更新选中态。每个页面加载后调用 `window.DotBridgeV2.refresh()` 预读一次。窗口控制接口返回已接受的目标状态。展示预读的内容后再刷新，可见页面在其他写操作、外部扫描变动时收到刷新通知，并有 30 秒兜底。隐藏页保留内存中的内容，暂停刷新。请求进行中收到通知时，合并刷新并保留最后一次。聊天页通过 `client_chat_target()` 确定目标。设备会话调用 `client_devices_messages(device)`，群聊调用 `chat_data(group)`。群聊的 `focus` 为信件文件名时定位信件并展开帮读要点，为字符串 `"warning:<完整 SHA>"` 时定位该群的告警卡片，null 表示无定位目标。
 
 ## 安装引导
 
@@ -747,11 +747,17 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 }
 ```
 
-### `client_chat_target(with_version=false)`
+#### `client_chat_target(with_version=false)`
 
 传入 `true` 时额外返回当前刷新 `version`。首次加载也可用它让 `drawer_data`、`chat_data` 与 `get_state` 共用同一份快照。
 
-`chat_open` 为布尔值，表示群聊卡片的开关状态。关闭后仍保留最近目标，侧边栏在 `chat_open` 为 false 时清除高亮。
+`chat_open` 为布尔值，表示聊天卡片的开关状态。关闭后仍保留最近目标，侧边栏在 `chat_open` 为 false 时清除高亮。
+
+设备会话返回 `device`（对端 ID）和 `label`（设备名），省略 `group`、`filename` 和 `warning`。
+
+```json
+{"args":[true],"result":{"device":"<对端 ID>","label":"Notebook","chat_open":true,"version":7}}
+```
 
 不占用 UI 写锁。信件目标返回群和文件名，告警目标返回群、`filename: null` 及 `warning` 完整提交号。首次访问时返回第一个配置群及 null 文件名，没有配置群时两项均为 null。渲染定位以当前 `chat_data(group).focus` 为准。
 
@@ -1538,11 +1544,14 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 | `client_devices_start_confirm(action, values, preview_hash, confirmed=false)` | `devicesStartConfirm` | 确认引导操作 |
 | `client_devices_preview(action, values)` | `devicesPreview` | 完整客户端预览，含引导操作 |
 | `client_devices_confirm(action, values, preview_hash, confirmed=false)` | `devicesConfirm` | 确认刚核对过的操作 |
+| `open_device_chat(peer)` | `openDeviceChat(peer)` | 在聊天窗口打开设备会话 |
 | `client_devices_messages(peer)` | `devicesMessages(peer)` | 读取与指定设备 ID 的会话和投递状态 |
 
 ### 发现、状态和刷新
 
-登录后先查状态。`disabled` 时调用发现接口，展示 `repositories` 各项的设备名和数量。已登记的安装只使用绑定的仓库，发现结果为空列表。设备跟随后台扫描，可由完整客户端用已有的 `client_scan_now()` 触发。收到窗口刷新事件后重新读取状态和当前会话。
+登录后先查状态。`disabled` 时调用发现接口，展示 `repositories` 各项的设备名和数量。已登记的安装只使用绑定的仓库，发现结果为空列表。设备跟随后台扫描，可由完整客户端用已有的 `client_scan_now()` 触发。
+
+确认设备操作、后台投递或扫描发现设备状态和消息变化时，刷新事件的 `kinds` 包含 `"devices"`。收到此类事件或全量刷新时，侧边栏重新读取设备状态，设备聊天页重新读取状态和当前会话。仅设备变化时可传 `groups: []`，扫描同时影响群聊时保留全量范围。空群组列表本身不表示设备有变化。
 
 #### `client_devices_discover()`
 
@@ -1602,6 +1611,14 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 `queued` 只代表已入队。
 
 ### 会话
+
+#### `open_device_chat(peer)`
+
+写锁。只接受本机处于 `active` 状态时已核验名单中的其他设备 ID，无需配置群组。成功后窗口标题使用设备名，并向可见侧边栏发送 `focus` 通知。无效目标保留原会话。收起侧边栏后再展开时重新核对名单，仍有效才按最新设备名恢复。手动关闭的会话不会自动恢复。
+
+```json
+{"args":["<对端 ID>"],"result":{"ok":true,"device":"<对端 ID>","label":"Notebook"}}
+```
 
 #### `client_devices_messages(peer)`
 

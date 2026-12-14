@@ -125,14 +125,12 @@
   }
 
   function writeDeviceTarget(peer) {
-    if (!peer) {
-      clearDeviceTarget();
-      return;
-    }
+    mockState.active_device = peer;
     writeStorage(DEVICE_TARGET_KEY, { peer: String(peer), ts: Date.now() });
   }
 
   function clearDeviceTarget() {
+    mockState.active_device = null;
     try {
       if (window.localStorage) {
         window.localStorage.removeItem(DEVICE_TARGET_KEY);
@@ -1954,55 +1952,23 @@
     return Promise.resolve(deviceStatus());
   }
 
+  function mockDeviceTarget(peer) {
+    var member = deviceMembers.find(function (m) { return m.id === peer; });
+    if (deviceMode !== "active" || !member || member === laptop) return null;
+    return { device: peer, label: member.name };
+  }
+
   var DotBridgeData = {
     DEVICE_TARGET_KEY: DEVICE_TARGET_KEY,
-    getDeviceTarget: function () {
-      if (!isPywebviewPresent()) {
-        var qDev = getQueryParam("device") || getQueryParam("peer");
-        if (qDev) {
-          if (qDev === "1" || qDev === "desk") return desk.id;
-          return qDev;
-        }
-        if (mockState && mockState.active_device) return mockState.active_device;
-      }
-      return readDeviceTarget();
-    },
-    clearDeviceTarget: function () {
-      if (mockState) mockState.active_device = null;
-      clearDeviceTarget();
-    },
-    openDeviceChat: function (peer, fallbackGroup) {
-      if (!peer || typeof peer !== "string") {
+    openDeviceChat: function (peer) {
+      if (isPywebviewPresent()) return callApi("open_device_chat", [peer]);
+      var target = mockDeviceTarget(peer);
+      if (!target) {
         return Promise.resolve({ ok: false, error: ({ en: "Invalid device ID", ja: "無効な端末 ID です" }[DotBridgeData.language] || "无效的设备标识") });
       }
       writeDeviceTarget(peer);
-      if (isPywebviewPresent()) {
-        return waitForPywebviewApi().then(function (api) {
-          if (api && typeof api.open_device_chat === "function") {
-            return callApi("open_device_chat", [peer]);
-          }
-          if (fallbackGroup) {
-            return callApi("open_chat", [fallbackGroup, null]).then(function (res) {
-              if (!res || res.ok === false) return res || { ok: false };
-              return { ok: true, device: peer, chat_open: true };
-            });
-          }
-          clearDeviceTarget();
-          return {
-            ok: false,
-            no_group_bridge: true,
-            error: ({
-              en: "Opening a device chat window requires a configured group or native device chat support",
-              ja: "端末チャットを開くにはグループ設定または専用の端末チャットAPIが必要です"
-            }[DotBridgeData.language] || "打开设备会话窗口需要至少配置一个群组或后端设备窗口接口")
-          };
-        });
-      }
-      if (mockState) {
-        mockState.active_device = peer;
-        mockState.chat_open = true;
-      }
-      return Promise.resolve({ ok: true, device: peer, chat_open: true });
+      mockState.chat_open = true;
+      return Promise.resolve(Object.assign({ ok: true }, target));
     },
     devicesStatus: function () {
       return isPywebviewPresent() ? callApi("client_devices_status", []) : Promise.resolve(deviceStatus());
@@ -2188,11 +2154,10 @@
 
     openChat: function (group, focus) {
       var targetFocus = focus || null;
-      clearDeviceTarget();
-      if (mockState) mockState.active_device = null;
       if (isPywebviewPresent()) {
         return callApi("open_chat", [group, targetFocus]);
       }
+      clearDeviceTarget();
       mockState.active_group = group || mockState.active_group;
       mockState.active_focus = targetFocus;
       mockState.chat_open = true;
@@ -2222,11 +2187,10 @@
 
     chatFocus: function (group, focus) {
       var targetFocus = focus || null;
-      clearDeviceTarget();
-      if (mockState) mockState.active_device = null;
       if (isPywebviewPresent()) {
         return callApi("client_chat_focus", [group, targetFocus]);
       }
+      clearDeviceTarget();
       var targetGroup = group || mockState.active_group || (mockState.groups[0] && mockState.groups[0].group) || null;
       if (targetGroup) {
         mockState.active_group = targetGroup;
@@ -2258,34 +2222,25 @@
 
     chatTarget: function () {
       if (isPywebviewPresent()) {
-        return callApi("client_chat_target", [true]).then(function (res) {
-          if (res && res.ok !== false && !res.device) {
-            var savedPeer = readDeviceTarget();
-            if (savedPeer) {
-              if (res.chat_open) {
-                res.device = savedPeer;
-              } else {
-                clearDeviceTarget();
-              }
-            }
-          }
-          return res;
-        });
+        return callApi("client_chat_target", [true]);
       }
       var qGroup = getQueryParam("group");
+      if (!qGroup) {
+        var peer = getQueryParam("device") || getQueryParam("peer") || mockState.active_device || readDeviceTarget();
+        var target = mockDeviceTarget(peer === "1" || peer === "desk" ? desk.id : peer);
+        if (target) return Promise.resolve(Object.assign({ chat_open: true }, target));
+      }
       var qFocus = getQueryParam("focus");
       var effectiveGroup = qGroup || mockState.active_group || (mockState.groups[0] && mockState.groups[0].group) || null;
       if (effectiveGroup && !findMockGroup(effectiveGroup)) {
         effectiveGroup = (mockState.groups[0] && mockState.groups[0].group) || null;
       }
       var rawFocus = qFocus !== null ? qFocus : mockState.active_focus;
-      var devPeer = qGroup ? null : DotBridgeData.getDeviceTarget();
       var result = {
         group: effectiveGroup,
         label: effectiveGroup ? mockGroupLabel(effectiveGroup) : null,
         filename: null,
-        device: devPeer || null,
-        chat_open: Boolean(mockState.chat_open || devPeer)
+        chat_open: Boolean(mockState.chat_open)
       };
       if (rawFocus && typeof rawFocus === "string") {
         if (rawFocus.indexOf("warning:") === 0) {
@@ -2351,11 +2306,10 @@
     },
 
     closeChat: function () {
-      clearDeviceTarget();
-      if (mockState) mockState.active_device = null;
       if (isPywebviewPresent()) {
         return callApi("close_chat", []);
       }
+      clearDeviceTarget();
       mockState.chat_open = false;
       return Promise.resolve({ ok: true, chat_open: false });
     },

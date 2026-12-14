@@ -867,7 +867,7 @@ class ReviewTests(unittest.TestCase):
                     "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
-                    "client_devices_messages", "client_devices_preview", "client_devices_confirm",
+                    "client_devices_messages", "client_devices_preview", "client_devices_confirm", "open_device_chat",
                     "client_create_bridge_preview", "client_create_bridge_confirm",
                     "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                     "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
@@ -957,8 +957,16 @@ const assert = require("node:assert/strict");
     const api = window.DotBridgeData;
     const data = await api.devicesStatus();
     assert.equal(data.status, status);
-    if (status !== "active") continue;
-    const peer = data.devices.find(d => !d.local).id;
+    if (status !== "active") {
+      assert.equal((await api.openDeviceChat("1".repeat(32))).ok, false);
+      continue;
+    }
+    const {id: peer, name: label} = data.devices.find(d => !d.local);
+    assert.equal((await api.openDeviceChat(data.me)).ok, false);
+    assert.deepEqual(await api.openDeviceChat(peer), {ok: true, device: peer, label});
+    assert.deepEqual(await api.chatTarget(), {chat_open: true, device: peer, label});
+    await api.openChat("moonfen/field-notes", null);
+    assert.equal((await api.chatTarget()).device, undefined);
     assert.ok(data.requests.length && data.notices.length);
     const rows = (await api.devicesMessages(peer)).messages;
     assert.ok(rows.some(m => m.task && m.handoff_ready));
@@ -968,6 +976,62 @@ const assert = require("node:assert/strict");
     assert.equal((await api.devicesConfirm("send", values, preview.preview_hash, false)).ok, false);
     assert.equal((await api.devicesConfirm("send", values, preview.preview_hash, true)).queued, true);
   }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_native_device_target_ignores_preview_storage(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const device = "1".repeat(32);
+const storage = [];
+let ready, target = {group: "test", chat_open: true};
+global.window = {
+  location: {protocol: "file:", search: "", hash: "#chat-window"},
+  addEventListener(name, fn) { if (name === "pywebviewready") ready = fn; },
+  localStorage: {
+    getItem(key) { storage.push(key); return JSON.stringify({peer: "stale"}); },
+    setItem(key) { storage.push(key); },
+    removeItem(key) { storage.push(key); }
+  },
+  pywebview: {api: {
+    client_handshake() { return {ok: true, language: "en"}; },
+    client_chat_target(version) { return {...target, version: version ? 9 : null}; },
+    open_device_chat(peer) {
+      target = {device: peer, label: "Desk", chat_open: true};
+      return {ok: true, device: peer, label: "Desk"};
+    }
+  }}
+};
+require("./mock.js");
+(async function () {
+  ready();
+  const api = window.DotBridgeData;
+  assert.deepEqual(await api.chatTarget(), {group: "test", chat_open: true, version: 9});
+  assert.deepEqual(await api.openDeviceChat(device), {ok: true, device, label: "Desk"});
+  assert.deepEqual(await api.chatTarget(), {device, label: "Desk", chat_open: true, version: 9});
+  const refreshed = [];
+  const element = {addEventListener() {}, getAttribute() {}, setAttribute() {}, classList: {toggle() {}}};
+  global.document = {documentElement: element, getElementById: id => id === "chip-type-group" ? null : element,
+    querySelectorAll: () => [], addEventListener() {}};
+  window.DotBridgeDevices = {createChatController: () => ({
+    isActive: () => refreshed.length > 0,
+    activePeerId: () => refreshed.at(-1),
+    refresh: async peer => refreshed.push(peer)
+  })};
+  api.startCard = () => Promise.resolve(true);
+  require("./chat.js");
+  const chat = window.DotBridgeV2;
+  assert.equal(await chat.prepare(target), true);
+  assert.deepEqual(refreshed, [device]);
+  await chat.refresh({groups: [], kinds: ["pending", "history"], version: 1});
+  assert.deepEqual(refreshed, [device]);
+  await chat.refresh({groups: [], kinds: ["devices"], version: 2});
+  assert.deepEqual(refreshed, [device, device]);
+  await chat.refresh({groups: ["test"], kinds: ["history"], version: 4});
+  assert.deepEqual(refreshed, [device, device, device]);
+  assert.ok(!storage.includes("dotbridge_v2_device_target"));
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
@@ -1428,6 +1492,55 @@ global.window = {
         self.api._drawer_card.request.assert_called_with(True, started_ms=None)
         self.api._present_chat.assert_called_once_with(False)
         self.assertFalse(self.api._chat_open)
+
+    def test_device_outbox_refreshes_only_devices_after_delivery_or_failure(self):
+        with self.store.edit() as state:
+            state["devices"] = {"status": "active"}
+        for outcome in (True, RuntimeError("offline"), False):
+            stop = Event()
+            with patch("swall.devices.drain", side_effect=[outcome]), patch.object(self.api, "_refresh") as refresh, \
+                    patch.object(self.api._outbox_wake, "wait", side_effect=lambda timeout: stop.set()):
+                webui._deliver_outbox(self.api, stop)
+            if outcome:
+                refresh.assert_called_once_with(groups=[], kinds=["devices"])
+            else:
+                refresh.assert_not_called()
+
+    def test_external_device_changes_refresh_both_windows_and_preserve_group_scope(self):
+        import json
+        import os
+        peer = "1" * 32
+        with self.store.edit() as state:
+            state["devices"] = dict(status="active", repo=dict(me="2" * 32), messages={},
+                                    members=[dict(id=peer, local=False, name="Desk")])
+        self.assertTrue(self.api.open_device_chat(peer)["ok"])
+        self.api._window, self.api._chat_window = Mock(), Mock()
+
+        def ticks():
+            yield False
+            for version in range(1, 4):
+                with self.store.edit() as state:
+                    if version == 1:
+                        state["devices"]["members"][0]["name"] = "Notebook"
+                    elif version == 2:
+                        state["devices"]["messages"]["letter"] = {"read": True}
+                    state["repos"]["other"]["count"] = version
+                os.utime(self.store.path, (version, version))
+                yield False
+            yield True
+
+        stop = Mock()
+        stop.wait.side_effect = ticks()
+        with patch.object(sys, "platform", "linux"):
+            webui._watch_ui(self.api, "token", stop)
+        self.api._chat_window.set_title.assert_called_once_with("Dot Bridge · Notebook")
+        self.assertEqual(self.api.client_chat_target()["label"], "Notebook")
+        for window in (self.api._window, self.api._chat_window):
+            events = [json.loads(call.args[0].split(".refresh(")[1][:-1]) for call in window.run_js.call_args_list]
+            self.assertEqual([event["kinds"] for event in events], [None, ["devices"], ["devices"], None])
+            self.assertTrue(all(event["groups"] is None for event in events))
+        self.assertTrue(self.api.open_chat("org/chat")["ok"])
+        self.assertNotIn("device", self.api.client_chat_target())
 
     def test_refresh_on_external_changes_and_thirty_second_fallback(self):
         from swall.state import write_json

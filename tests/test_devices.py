@@ -106,6 +106,39 @@ class DevicesTests(RepositoryFixture):
         before = git.objects(base, path.rsplit("/", 1)[0]).get(path.split("/")[-1])
         remote.publish(self.a._store, git, "main", base, {path: (before[0] if before else b"000000", b"100644", raw)})
 
+    def test_device_chat_without_groups_revalidates_on_restore(self):
+        me, peer = self.pair()
+        api = self.a
+        self.assertEqual(api.client_groups(), [])
+        api._chat_window = Mock()
+        target = dict(device=peer, label="Notebook")
+        version = api.client_chat_target(True)["version"]
+        with patch.object(api, "_refresh") as refresh:
+            self.assertEqual(api.open_device_chat(peer), dict(ok=True, **target))
+            refresh.assert_called_once_with(drawer_only=True, groups=[], kinds=["focus"])
+        api._chat_window.set_title.assert_called_once_with("Dot Bridge · Notebook")
+        api._chat_window.show.assert_called_once_with()
+        for invalid in (me, "0" * 32, KEY, None, []):
+            self.assertFalse(api.open_device_chat(invalid)["ok"])
+        self.assertEqual(api.client_chat_target(True), dict(chat_open=True, version=version, **target))
+        api._present_chat = Mock()
+        api.toggle_drawer(False)
+        self.assertFalse(api.client_chat_target()["chat_open"])
+        with patch.object(api, "_refresh") as refresh:
+            self.apply(api, "rename", id=peer, name="Room")
+            refresh.assert_called_with(groups=[], kinds=["devices"])
+        api.toggle_drawer(True)
+        target["label"] = "Room"
+        self.assertEqual(api._present_chat.call_args.args[:2], (True, target))
+        self.assertEqual(api.client_chat_target(), dict(chat_open=True, **target))
+        api.toggle_drawer(False)
+        api._present_chat.reset_mock()
+        self.apply(api, "remove", id=peer)
+        api.toggle_drawer(True)
+        self.assertFalse(api.open_device_chat(peer)["ok"])
+        self.assertFalse(api.client_chat_target()["chat_open"])
+        api._present_chat.assert_not_called()
+
     def test_remove_rejoin_reset(self):
         a, b = self.pair()
         self.assertFalse(self.a.client_devices_preview("rename", dict(id=b, name="DESK"))["ok"])
@@ -162,6 +195,8 @@ class DevicesTests(RepositoryFixture):
                 self.assertEqual(api.client_devices_status()["status"], "alarm")
                 self.assertEqual(api.client_devices_status()["tail"], tail)
                 self.assertEqual(len(api.client_devices_status()["devices"]), 2)
+                peer = next(m["id"] for m in api.client_devices_status()["devices"] if not m["local"])
+                self.assertFalse(api.open_device_chat(peer)["ok"])
 
         self.edit(remote.LOG, log)
         for api in (self.a, self.b):
@@ -201,7 +236,10 @@ class DevicesTests(RepositoryFixture):
             self.assertFalse(source.client_devices_confirm("send", draft, preview["preview_hash"])["ok"])
             self.assertFalse(source.client_devices_confirm("send", dict(draft, body="changed"),
                                                            preview["preview_hash"], True)["ok"])
-            result = self.apply(source, "send", **draft)
+            with patch.object(source, "_refresh") as refresh:
+                result = self.apply(source, "send", **draft)
+                refresh.assert_called_with(groups=[], kinds=["devices"])
+            self.assertTrue(source._outbox_wake.is_set())
             self.assertTrue(result["queued"])
             self.assertTrue(devices.drain(self.config, source._store))
             confirm_backend(self.config, target._store.data)

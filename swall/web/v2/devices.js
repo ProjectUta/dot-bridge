@@ -1,6 +1,6 @@
 /* Dot Bridge v2: My Devices (drawer section, device chat mode, and preview/confirm modals).
  * All device names, bodies, notes, warnings, notices, and analysis fields are
- * untrusted text: render via textContent only, never innerHTML. */
+ * untrusted text and must be rendered with textContent only. */
 (function () {
   "use strict";
 
@@ -1123,6 +1123,7 @@
         (isSelected ? " is-active" : ""));
 
       if (!isLocal) {
+        row.disabled = !isActiveState;
         row.setAttribute("data-device-id", dev.id);
       }
 
@@ -1923,7 +1924,8 @@
     }
 
     function canSend() {
-      return Boolean(st.status && st.status.status === "active" && st.activePeerId && findDevice(st.activePeerId));
+      var peer = findDevice(st.activePeerId);
+      return Boolean(st.status && st.status.status === "active" && peer && !peer.local);
     }
 
     function saveDraft() {
@@ -2000,10 +2002,8 @@
       enter(target);
       return window.DotBridgeData.devicesStatus().then(function (statusRes) {
         if (st.activePeerId !== target) return false;
-        if (statusRes && statusRes.ok !== false) {
-          st.status = statusRes;
-        }
-        if (!st.status || st.status.status !== "active") {
+        st.status = statusRes && statusRes.ok !== false ? statusRes : null;
+        if (!canSend()) {
           st.messages = [];
           st.messagesError = (st.status && st.status.warning) || t("peer_offline_feed");
           renderConversation();

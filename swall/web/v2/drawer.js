@@ -7946,8 +7946,6 @@
           closeContextMenu();
           clearPendingSelection();
           closeAllCards();
-          var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
-          var fallbackGroup = (state.chatTarget && state.chatTarget.group) || (groups[0] && groups[0].group) || null;
           applyOptimisticTarget({
             chatOpen: true,
             group: null,
@@ -7955,7 +7953,7 @@
             warning: null,
             device: dev.id
           });
-          window.DotBridgeData.openDeviceChat(dev.id, fallbackGroup).then(function (res) {
+          window.DotBridgeData.openDeviceChat(dev.id).then(function (res) {
             if (res && res.ok === false) {
               showToast(res.error || window.DotBridgeDevices.t(getUiLang(), "op_failed"), 3600);
               refresh();
@@ -7980,7 +7978,8 @@
     var drawerRequest = focusOnly ? state.data : Number.isInteger(version)
       ? window.DotBridgeData.drawer(groups, version)
       : targetRequest.then(function (target) { return window.DotBridgeData.drawer(groups, target && target.version); });
-    var devicesRequest = (devicesCtrl && !focusOnly) ? devicesCtrl.refresh() : Promise.resolve();
+    var refreshDevices = !groups || event.kinds.includes("devices");
+    var devicesRequest = devicesCtrl && refreshDevices ? devicesCtrl.refresh() : Promise.resolve();
     return Promise.all([
       drawerRequest,
       targetRequest,

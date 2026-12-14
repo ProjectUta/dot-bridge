@@ -18,7 +18,7 @@ SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferenc
                   "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
                   "client_api_providers", "client_api_save", "client_api_delete", "client_api_test")
 CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_devices_preview", "client_devices_confirm",
-                  "client_devices_messages",
+                  "client_devices_messages", "open_device_chat",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
                   "client_groups", "client_letters", "client_body", "client_status", "client_theme",
@@ -690,7 +690,7 @@ class ClientApi(SetupApi):
         result["members"] = [dict(id=n, display_name=remarks.get(n, n), departed=False) for n in result["members"]]
         target = self.client_chat_target()
         focus = None
-        if group == target["group"]:
+        if group == target.get("group"):
             focus = target["filename"]
             if any(w["sha"] == target.get("warning") for w in result["warnings"]):
                 focus = changes.WARNING_FOCUS_PREFIX + target["warning"]
@@ -841,7 +841,7 @@ class ClientApi(SetupApi):
     def client_open_group(self, group, target_filename=None):
         return self.open_chat(group, target_filename)
 
-    def _set_chat_focus(self, group, focus):
+    def _group_chat_target(self, group, focus):
         if not isinstance(group, str) or group not in self._repos:
             raise ValueError(i18n.t("missing_repo", self._lang()))
         item = None
@@ -858,16 +858,35 @@ class ClientApi(SetupApi):
         if item is not None:
             with self._selection:
                 self._current = self._store.item_key(item)
-        self._chat_target = target
         return target
 
+    def _device_chat_target(self, peer):
+        roster = devices.status(self._store)
+        if roster["status"] != "active" or not isinstance(peer, str) or peer == roster["me"]:
+            return None
+        for member in roster["devices"]:
+            if member["id"] == peer and not member["local"]:
+                return {"device": peer, "label": member["name"]}
+        return None
+
     def client_chat_focus(self, group, focus=None):
-        target = self._set_chat_focus(group, focus)
+        target = self._group_chat_target(group, focus)
+        self._chat_target = target
         return {"ok": True, **target}
 
     def open_chat(self, group, focus=None):
         started_ms = time.time_ns() // 1_000_000
-        target = self._set_chat_focus(group, focus)
+        return self._show_chat(self._group_chat_target(group, focus), started_ms)
+
+    def open_device_chat(self, peer):
+        started_ms = time.time_ns() // 1_000_000
+        target = self._device_chat_target(peer)
+        if not target:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        return self._show_chat(target, started_ms)
+
+    def _show_chat(self, target, started_ms):
+        self._chat_target = target
         self._chat_restore = None
         self._chat_open = True
         if self._present_chat is not None:
@@ -908,21 +927,24 @@ class ClientApi(SetupApi):
             return
         target = self._chat_restore
         self._chat_restore = None
-        if not target or target["group"] not in self._repos or self._chat_open:
+        if not target or self._chat_open:
             return
-        self._chat_target = target
-        self._chat_open = True
-        if self._present_chat is not None:
-            self._present_chat(True, target, time.time_ns() // 1_000_000)
-        elif self._chat_window is not None:
-            self._chat_window.show()
+        if "device" in target:
+            target = self._device_chat_target(target["device"])
+            if not target:
+                return
+        elif target["group"] not in self._repos:
+            return
+        self._show_chat(target, time.time_ns() // 1_000_000)
 
     def client_chat_target(self, with_version=False):
-        target = getattr(self, "_chat_target", None)
-        if not target or target["group"] not in self._repos:
-            target = {"group": next(iter(self._repos), None), "filename": None}
-        repo = self._repos.get(target["group"])
-        result = dict(target, label=group_label(repo) if repo else None, chat_open=self._chat_open)
+        target = self._chat_target or {}
+        if "device" not in target:
+            if target.get("group") not in self._repos:
+                target = {"group": next(iter(self._repos), None), "filename": None}
+            repo = self._repos.get(target["group"])
+            target = dict(target, label=group_label(repo) if repo else None)
+        result = dict(target, chat_open=self._chat_open)
         if with_version:
             result["version"] = self._refresh_version
         return result
