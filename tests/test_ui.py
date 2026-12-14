@@ -1063,6 +1063,98 @@ global.window = {
         subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_viewed_notices_stay_read_across_scan(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const elements = new Map();
+function element() {
+  return {
+    style: {}, classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
+    addEventListener(name, fn) { this["on" + name] = fn; },
+    setAttribute() {}, getAttribute() {}, querySelector() {}, querySelectorAll() { return []; },
+    appendChild() {}
+  };
+}
+function get(id) {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+}
+global.setTimeout = () => {};
+global.document = {getElementById: get, createElement: element, documentElement: element(), addEventListener() {}};
+global.window = {location: {protocol: "file:", search: "", hash: "#drawer"},
+  addEventListener(name, fn) { this["on" + name] = fn; }};
+const rows = [{id: "a", kind: "announcement", read: false}, {id: "b", kind: "update", read: false}];
+let busy = false, fail = false, checks = 0;
+window.pywebview = {api: {
+  client_handshake: () => ({ok: true}),
+  client_notices: () => ({ok: true, unread: rows.filter(n => !n.read).length, notices: rows.map(n => ({...n}))}),
+  // Both native writes take the same nonblocking lock.
+  async admin_groups() {
+    checks++;
+    busy = true;
+    await tick();
+    busy = false;
+    return {ok: true, groups: []};
+  },
+  client_mark_notices_read(ids) {
+    if (busy || fail) return {ok: false, error: "busy"};
+    // The next scan delivers another notice between display and write.
+    if (rows.length === 3) rows.push({id: "d", kind: "update", read: false});
+    for (const n of rows) if (!ids || ids.includes(n.id)) n.read = true;
+    return {ok: true};
+  }
+}};
+require("./mock.js");
+window.onpywebviewready();
+const api = window.DotBridgeData;
+api.startCard = () => {};
+api.chatTarget = api.drawer = async () => null;
+require("./drawer.js");
+(async () => {
+  const scan = () => window.DotBridgeV2.refresh({kinds: ["notices"]});
+  const badge = get("drawer-notice-badge");
+  await scan();
+  assert.equal(badge.textContent, "2");
+  const open = () => get("drawer-notice-btn").onclick();
+  const close = () => get("notice-close-btn").onclick();
+  // A refresh can capture unread rows and finish after the sheet closes.
+  let finish;
+  api.drawer = () => new Promise(resolve => { finish = resolve; });
+  const pending = scan();
+  await tick();
+  open();
+  await tick();
+  close();
+  assert.equal(checks, 1);
+  finish(null);
+  await pending;
+  assert.equal(badge.textContent, "");
+  api.drawer = async () => null;
+  await scan();
+  assert.equal(badge.textContent, "");
+  rows.push({id: "c", kind: "announcement", read: false});
+  await scan();
+  assert.equal(badge.textContent, "1");
+  assert.deepEqual(rows.map(n => n.read), [true, true, false]);
+
+  fail = true;
+  open();
+  await tick();
+  close();
+  assert.equal(badge.textContent, "1");
+  fail = false;
+  open();
+  await tick();
+  close();
+  await scan();
+  assert.deepEqual(rows.map(n => n.read), [true, true, true, false]);
+  assert.equal(badge.textContent, "1");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_setup_preview_and_native_handshake(self):
         subprocess.run(["node", "tests/setup_preview.js"], cwd=WEB.parents[1], check=True, timeout=10)
 
@@ -1514,6 +1606,107 @@ class StaticPageTests(unittest.TestCase):
         self.assertIn("msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true", script)
         self.assertIn("notice.textContent = m.analysis_notice", script)
         self.assertIn('aiBtn.disabled ? "分析完成后才能转给 AI"', script)
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_v2_letter_toggle_and_scan_refresh(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+function element() {
+  return {
+    className: "", children: [], classList: {add() {}, remove() {}, toggle() {}},
+    content: {firstElementChild: {cloneNode: element}},
+    addEventListener(name, fn) { this["on" + name] = fn; },
+    setAttribute() {}, getAttribute() {}, contains() { return false; }, focus() {},
+    get firstChild() { return this.children[0]; },
+    appendChild(child) { this.children.push(child); },
+    removeChild(child) { this.children.splice(this.children.indexOf(child), 1); },
+    querySelectorAll() { return []; },
+    querySelector(selector) {
+      for (const child of this.children) {
+        if (child.className === selector.slice(1)) return child;
+        const found = child.querySelector(selector);
+        if (found) return found;
+      }
+    },
+    getBoundingClientRect() { return {top: 500 - feed.scrollTop}; }
+  };
+}
+const feed = Object.assign(element(), {scrollTop: 0, scrollHeight: 900, clientHeight: 400});
+global.document = {getElementById: id => id === "chat-feed" ? feed : element(),
+  createElement: element, createTextNode: element, addEventListener() {}, querySelectorAll: () => []};
+global.requestAnimationFrame = () => 1;
+global.setTimeout = () => {};
+let selected = false, calls = 0, focus = null, finish;
+const letter = {filename: "a.md", folder: "inbox", key: "inbox/a.md", blob: "one",
+  summary: "## 标题\n- 预览"};
+const chat = {group: "chat", messages: [letter], sha: "first"};
+global.window = {addEventListener() {}, getSelection: () => ({isCollapsed: !selected}), DotBridgeData: {
+  startCard() {}, applyInitialChrome() {}, getQueryParam() {}, createRefresher: fn => fn,
+  hasBackend: () => true, getState: () => null, chat: () => JSON.parse(JSON.stringify(chat)),
+  chatTarget: async () => ({group: chat.group, filename: focus}),
+  chatFocus: async (_, name) => { focus = name; },
+  clientBody: async () => {
+    if (++calls === 2) return new Promise(resolve => { finish = resolve; });
+    return {body: [{type: "paragraph", text: "text " + calls}]};
+  }
+}};
+require("./chat.js");
+(async () => {
+  const scan = () => window.DotBridgeV2.refresh();
+  const click = control => feed.firstChild.onclick({target: {closest: s => s.split(", ").includes(control)}});
+  const text = () => feed.querySelector(".msg-full-body")?.firstChild?.textContent;
+  await scan();
+  assert.equal(feed.querySelector(".msg-preview").textContent, "预览");
+  click();
+  await tick();
+  assert.equal(text(), "text 1");
+  for (const control of ["button", "a", "input", ".star-btn", ".read-chip"]) {
+    click(control);
+    assert.equal(text(), "text 1");
+  }
+  selected = true;
+  click();
+  selected = false;
+  assert.equal(text(), "text 1");
+
+  feed.scrollTop = 490;
+  chat.sha = "second";
+  letter.starred = true;
+  await scan();
+  assert.equal(text(), "text 1");
+  assert.equal(feed.scrollTop, 490);
+  letter.blob = "two";
+  chat.sha = "third";
+  await scan();
+  assert.equal(text(), "text 1");
+  Object.assign(letter, {folder: "archive", key: "archive/a.md", blob: null});
+  chat.sha = "fourth";
+  await scan();
+  finish({ok: false});
+  await tick();
+  assert.equal(text(), "text 3");
+  assert.equal(feed.scrollTop, 490);
+  click();
+  assert.equal(feed.querySelector(".msg-full-body"), undefined);
+  const card = feed.firstChild;
+  assert.equal(card.tabIndex, 0);
+  card.onkeydown({target: card, key: "Enter", preventDefault() {}});
+  assert.equal(text(), "text 3");
+  chat.messages = [];
+  await scan();
+  chat.messages = [letter];
+  await scan();
+  assert.equal(feed.querySelector(".msg-full-body"), undefined);
+  click();
+  await tick();
+  assert.equal(text(), "text 3");
+  chat.group = "other";
+  await scan();
+  assert.equal(feed.querySelector(".msg-full-body"), undefined);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
 
     def test_v2_records_a_pending_letter_as_shown_only_after_drawing_its_full_text(self):
         script = (WEB / "v2/chat.js").read_text("utf-8")

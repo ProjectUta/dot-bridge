@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+from unittest import TestCase
 from unittest.mock import patch
 
 from swall import analyze, gitio, history, parser
@@ -16,6 +17,17 @@ BAD = "20261204-1010-bad.md"
 NEXT = "20261205-1010-next.md"
 LOCAL = "20261206-1010-local.md"
 SUMMARY = "## 一句话摘要\n\n**first** `line`\n\nsecond paragraph"
+
+
+class SummaryTests(TestCase):
+    def test_list_summary(self):
+        body = "## 一句话摘要\n\n- **第一**部分\n- 第二`部分`"
+        self.assertEqual(history._summary(body + "\n\n## 正文\n其他内容"), "第一部分；第二部分")
+        self.assertEqual(history._summary(body + "长" * 200), "第一部分；第二部分" + "长" * 191)
+
+    def test_excerpt_skips_headings_and_list_markers(self):
+        self.assertEqual(history._excerpt("## 一句话摘要\n\n### 正文\n- 第一行\n第二行"), "第一行")
+        self.assertEqual(history._excerpt("## 只有标题"), "")
 
 
 class HistoryTests(RepositoryFixture):

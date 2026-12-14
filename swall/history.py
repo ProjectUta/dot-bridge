@@ -11,7 +11,7 @@ from .send import letter_timestamp_and_title
 
 _FOLDERS = ("inbox", "archive")
 _BODY_BYTES = 200 * 1024
-_CACHE_VERSION = 5
+_CACHE_VERSION = 6
 _cache = {}
 _body_cache = {}
 _cache_lock = Lock()
@@ -70,6 +70,17 @@ def _summary(body):
                       "".join(span["text"] for span in block["inlines"]).strip() == "一句话摘要")
         elif inside and block["type"] == "paragraph":
             return "".join(span["text"] for span in block["inlines"]).strip()[:200]
+        elif inside and block["type"] == "list":
+            items = ("".join(span["text"] for span in item).strip() for item in block["items"])
+            return "；".join(filter(None, items))[:200]
+    return ""
+
+
+def _excerpt(body):
+    for line in body.splitlines():
+        line = re.sub(r"^(?:[-+*>]|\d+[.)])\s+", "", line.strip())
+        if line and not re.match(r"^#{1,6}(?:\s|$)", line):
+            return line[:200]
     return ""
 
 
@@ -215,7 +226,7 @@ def _load(repo, sha, max_letter_bytes, previous=None):
                 read = current.get(repo["me"])
                 row.update({"from": letter.sender}, departed=letter.sender in departed, to=letter.to, type=letter.type, mention=letter.mention == "是",
                            reply_to=letter.reply_to, title=title, summary=_summary(letter.body),
-                           excerpt=next((line.strip()[:200] for line in letter.body.splitlines() if line.strip()), ""),
+                           excerpt=_excerpt(letter.body),
                            read_by=[member for member, checked in current.items() if checked],
                            readers=list(current),
                            readers_total=len(current), read_by_me=read, unread=folder == "inbox" and read is False)

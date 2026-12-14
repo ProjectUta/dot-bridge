@@ -4634,6 +4634,13 @@
     }
   }
 
+  // Admin checks and marking notices read share the backend's nonblocking write lock.
+  var noticeWrites = Promise.resolve();
+  function queueNoticeWrite(write) {
+    noticeWrites = noticeWrites.then(write, write);
+    return noticeWrites;
+  }
+
   function loadAdminGroups(refresh, opts) {
     var flow = state.noticeFlow;
     var reqId = ++flow.adminRequest;
@@ -4643,7 +4650,9 @@
       setBoxMessage(noticeComposeErrorEl, "");
       renderNoticeSheet();
     }
-    return window.DotBridgeData.adminGroups(Boolean(refresh)).then(function (res) {
+    return queueNoticeWrite(function () {
+      if (reqId === flow.adminRequest && flow.open) return window.DotBridgeData.adminGroups(Boolean(refresh));
+    }).then(function (res) {
       if (reqId !== flow.adminRequest || !flow.open) return;
       flow.adminLoading = false;
       if (!res || res.ok === false) {
@@ -4664,9 +4673,38 @@
     });
   }
 
+  function cacheNoticeList(res) {
+    state.noticesCache = Array.isArray(res.notices) ? res.notices : [];
+    state.noticesUnread = res.unread;
+    renderNoticeBadge();
+  }
+
+  function markViewedNotices(items) {
+    var unread = items.filter(function (item) { return item.read === false; });
+    var ids = unread.map(function (item) { return item.id; });
+    if (!ids.length) return;
+    return queueNoticeWrite(function () {
+      return window.DotBridgeData.markNoticesRead(ids);
+    }).then(function (res) {
+      if (!res || !res.ok) {
+        showToast((res && res.error) || "标记通知已读失败");
+        return;
+      }
+      unread.forEach(function (item) { item.read = true; });
+      // A scan may have replaced the list or added rows since the sheet rendered.
+      var viewed = new Set(ids);
+      state.noticesCache = state.noticesCache.map(function (item) {
+        return !item.read && viewed.has(item.id) ? Object.assign({}, item, { read: true }) : item;
+      });
+      state.noticesUnread = state.noticesCache.filter(function (item) { return !item.read; }).length;
+      renderNoticeBadge();
+    });
+  }
+
   function refreshNoticeRecentList() {
     var flow = state.noticeFlow;
     var reqId = ++flow.request;
+    var displayed = flow.recentItems;
     flow.recentLoading = true;
     setBoxMessage(noticeRecentErrorEl, "");
     renderNoticeSheet();
@@ -4678,18 +4716,13 @@
           setBoxMessage(noticeRecentErrorEl, (res && res.error) || "加载通知失败");
           renderNoticeSheet();
         } else {
-          var list = Array.isArray(res.notices) ? res.notices : [];
-          flow.recentItems = list;
-          state.noticesCache = list.map(function (item) {
-            return Object.assign({}, item, { read: true });
-          });
+          cacheNoticeList(res);
+          displayed = state.noticesCache;
+          flow.recentItems = displayed;
           renderNoticeSheet();
         }
       }
-      return window.DotBridgeData.markNoticesRead();
-    }).then(function () {
-      state.noticesUnread = 0;
-      renderNoticeBadge();
+      return markViewedNotices(displayed);
     });
   }
 
@@ -4866,11 +4899,11 @@
     setBoxMessage(noticeComposeErrorEl, "");
     setBoxMessage(noticeConfirmErrorEl, "");
 
-    state.noticesUnread = 0;
-    renderNoticeBadge();
     showDrawerSheet(noticeSheetEl, Boolean(instant));
-    refreshNoticeRecentList();
-    loadAdminGroups(false);
+    var adminRequest = flow.adminRequest;
+    refreshNoticeRecentList().then(function () {
+      if (flow.open && adminRequest === flow.adminRequest) loadAdminGroups(false);
+    });
   }
 
   function openNoticeHistory() {
@@ -4898,6 +4931,7 @@
       flow.historyTotal = typeof res.total === "number" ? res.total : items.length;
       flow.historyLoaded = true;
       renderNoticeSheet();
+      markViewedNotices(items);
     });
   }
 
@@ -4925,6 +4959,7 @@
       }
       flow.historyLoaded = true;
       renderNoticeSheet();
+      markViewedNotices(items);
     });
   }
 
@@ -7930,6 +7965,7 @@
 
   var refreshVersion = 0;
   function doRefresh(event) {
+    var noticeCache = state.noticesCache;
     var focusEvent = event && event.kinds && event.kinds[0] === "focus";
     var focusOnly = focusEvent && state.data && event.version === refreshVersion;
     var groups = focusOnly ? [] : event && !focusEvent && event.version === refreshVersion + 1 ? event.groups : null;
@@ -7947,12 +7983,9 @@
       var data = results[0];
       var target = results[1];
       var noticesRes = results[2];
-      if (noticesRes && noticesRes.ok !== false && !state.noticeFlow.open) {
-        state.noticesUnread = typeof noticesRes.unread === "number" ? noticesRes.unread : 0;
-        if (Array.isArray(noticesRes.notices)) {
-          state.noticesCache = noticesRes.notices;
-        }
-        renderNoticeBadge();
+      // Discard a snapshot superseded by the sheet while the other calls were pending.
+      if (noticesRes && noticesRes.ok !== false && noticeCache === state.noticesCache) {
+        cacheNoticeList(noticesRes);
       }
       if (!data) return;
       if (data.ok === false) {
