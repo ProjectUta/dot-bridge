@@ -55,9 +55,8 @@ class ProtocolTests(unittest.TestCase):
         trees = {device_repo.LETTERS: {device_mail.filename(row): entry(row) for row in letters},
                  device_repo.RECEIPTS: {message_id + ".json": entry(forged)}}
         git = Mock()
-        git.objects.side_effect = lambda pin, directory: trees[directory]
         git.blobs.return_value = blobs
-        snap = device_repo.Snapshot(git, "revision", b"", roster, status="active")
+        snap = device_repo.Snapshot(git, "revision", b"", roster, status="active", directories=trees)
         data = dict(repo=dict(me=peer["id"], key="Fern/dot-bridge-devices"))
         messages = device_mail.collect(dict(max_letter_bytes=65536), data, snap)
         self.assertEqual(list(messages), [message_id])
@@ -79,6 +78,31 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(p.pairing_code(request).replace(" ", ""), "%06d" % (number % 1000000))
         with self.assertRaises(ValueError):
             p.verify(self.me["public"], "log", request)
+
+    def test_cached_signature_is_bound_to_exact_bytes_domain_and_signer(self):
+        peer = p.new_identity(self.store, "Notebook")
+        signed = p.sign(self.seed, "letter", {"body": "Check"})
+        for _ in range(2):
+            p.verify(self.me["public"], "letter", signed)
+        for public, kind, row in ((peer["public"], "letter", signed), (self.me["public"], "log", signed),
+                                  (self.me["public"], "letter", dict(signed, body="Changed")),
+                                  (self.me["public"], "letter", dict(signed, sig="0" * 128))):
+            with self.assertRaises(ValueError):
+                p.verify(public, kind, row)
+
+    def test_ref_probe_checks_only_the_bound_branch(self):
+        repo = dict(key="Fern/dot-bridge-devices", branch="shared/notes")
+        previous = dict(repo=repo, pin="a"*40)
+        result = dict(ref="refs/heads/shared/notes", object=dict(type="commit", sha="a"*40))
+        runner = Mock(return_value=json.dumps(result))
+        self.assertFalse(device_repo.changed({}, previous, runner))
+        runner.assert_called_once_with(["gh", "api", "repos/Fern/dot-bridge-devices/git/ref/heads/shared/notes"])
+        result["object"]["sha"] = "b"*40
+        runner.return_value = json.dumps(result)
+        self.assertTrue(device_repo.changed({}, previous, runner))
+        runner.return_value = json.dumps(dict(result, ref="refs/heads/other"))
+        with self.assertRaises(ValueError):
+            device_repo.changed({}, previous, runner)
 
     def test_prefix_and_rewrite(self):
         roster = p.fold(self.raw)

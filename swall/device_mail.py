@@ -60,7 +60,7 @@ def original(config, repo, snap, name, entry, raw):
 
 
 def _batch(snap, directory, limit):
-    entries = snap.git.objects(snap.pin, directory)
+    entries = snap.objects(directory)
     valid = {k: v for k, v in entries.items() if v[0] == b"100644" and v[1] <= limit}
     if len(valid) != len(entries):
         snap.notices.add(BAD)
@@ -111,6 +111,7 @@ def review(config, store, data, messages, analyzer, budget, refresh):
     from .scan import _may_analyze
     me = data["repo"]["me"]
     lang = i18n.current(store.data)
+    backend = None
     for item in messages.values():
         if item["to"] != me:
             continue
@@ -119,7 +120,10 @@ def review(config, store, data, messages, analyzer, budget, refresh):
                 and not old.get("analysis_pending") and old.get("analysis_backend") != "none"):
             item.update({k: v for k, v in old.items() if k.startswith("analysis") or k == "prior_risk"})
             continue
-        backend, _ = backends.selection(config, store.data)
+        # A fast sync only labels mail. Read settings once per batch, but
+        # continue to recheck the user's selection before any actual analysis.
+        if backend is None or (analyzer and budget):
+            backend, _ = backends.selection(config, store.data)
         item.update(analysis_version=analyze.SCHEMA_VERSION, analysis_language=lang, analysis_me=me,
                     analysis_backend=backend, analysis_pending=True, analysis=None, analysis_error=None)
         risk = analyze.prior_risk(old, me)
@@ -139,6 +143,27 @@ def review(config, store, data, messages, analyzer, budget, refresh):
             item["analysis_pending"] = False
             refresh()
     return budget
+
+
+def merge_reviews(store, repo, messages):
+    """Keep any simultaneous receipts, roster changes and newly arrived messages."""
+    with store.edit() as state:
+        live = state.get("devices", {})
+        if live.get("status") != "active" or live.get("repo") != repo:
+            return
+        copy_reviews(live["messages"], messages)
+
+
+def copy_reviews(destination, source):
+    for key, item in source.items():
+        current = destination.get(key)
+        if (item.get("analysis_pending") is not False or not current or current["read"]
+                or not current.get("analysis_pending") or current["raw"] != item["raw"]
+                or any(current.get(k) != item.get(k) for k in ("analysis_backend", "analysis_language",
+                                                              "analysis_version", "analysis_me"))):
+            continue
+        current.pop("prior_risk", None)
+        current.update({k: v for k, v in item.items() if k.startswith("analysis") or k == "prior_risk"})
 
 
 def messages(store, peer):
@@ -180,6 +205,45 @@ def messages(store, peer):
     return dict(ok=True, messages=sorted(rows, key=lambda r: (r["at"], r["seq"])))
 
 
+def _compose(config, data, members, values):
+    me = data["repo"]["me"]
+    row = {"from": me, "to": values.get("to"), "seq": data["seq"] + 1, "body": values.get("body"),
+           "task": values.get("task", False), "directory": values.get("directory", "")}
+    p.require(isinstance(row["to"], str) and isinstance(row["body"], str), STALE)
+    example = dict(row, at=p.now())
+    project(config, members, example)
+    p.require(len(p.canonical(dict(example, sig="0" * 128))) <= config["max_letter_bytes"], "信件超过大小上限")
+    return row
+
+
+def _queue_letter(config, store, state, members, envelope, pin):
+    data = state["devices"]
+    repo = data["repo"]
+    me = repo["me"]
+    p.require(data["status"] == "active" and me == envelope["from"] and me in members
+              and data["public"] == members[me]["public"] and envelope["seq"] == data["seq"] + 1, STALE)
+    seed = p.load_seed(store, members[me])
+    row = p.sign(seed, "letter", dict(envelope, at=p.now()))
+    p.require(len(p.canonical(row)) <= config["max_letter_bytes"], "信件超过大小上限")
+    path = remote.LETTERS + "/" + filename(row)
+    task = outbox._task(repo, "device", path, pin, envelope=row, recipient=p.profile(members[row["to"]]))
+    state["outbox"][task["id"]] = task
+    data["seq"] = row["seq"]
+    return dict(ok=True, queued=True, job=task["id"], launched=False, groups=[])
+
+
+def enqueue(config, store, values):
+    """One local transaction, independent of any in-flight network or AI work."""
+    p.require(isinstance(values, dict) and values.keys() <= {"me", "tail", "to", "body", "task", "directory"}, STALE)
+    with store.edit() as state:
+        data = state.get("devices", {})
+        p.require(data.get("status") == "active" and values.get("me") == data["repo"]["me"]
+                  and values.get("tail") == data["tail"], STALE)
+        members = {m["id"]: m for m in data["members"]}
+        row = _compose(config, data, members, values)
+        return _queue_letter(config, store, state, members, row, data["pin"])
+
+
 def plan(config, store, data, snap, action, values):
     repo = data["repo"]
     me = repo["me"]
@@ -187,11 +251,7 @@ def plan(config, store, data, snap, action, values):
     p.require(snap.status == "active", snap.warning or STALE)
     base = dict(action=action, key=repo["key"], me=me, tail=snap.roster.tail)
     if action == "send":
-        row = {"from": me, "to": values["to"], "seq": data["seq"] + 1, "body": values["body"],
-               "task": values.get("task", False), "directory": values.get("directory", "")}
-        example = dict(row, at=p.now())
-        project(config, members, example)
-        p.require(len(p.canonical(dict(example, sig="0" * 128))) <= config["max_letter_bytes"], "信件超过大小上限")
+        row = _compose(config, data, members, values)
         warnings = send.compose_warnings(row["body"] + "\n" + row["directory"])
         return dict(base, envelope=row, recipient=members[row["to"]], warnings=warnings), None
     p.require(action in ("read", "handoff"))
@@ -213,12 +273,12 @@ def plan(config, store, data, snap, action, values):
 
 def check_original(config, data, snap, item):
     name = filename(item)
-    entry = snap.git.objects(snap.pin, remote.LETTERS).get(name)
+    entry = snap.objects(remote.LETTERS).get(name)
     raw = remote.read_file(snap.git, entry, config["max_letter_bytes"])
     checked = original(config, data["repo"], snap, name, entry, raw)
     p.require(checked and all(item[k] == v for k, v in checked.items() if k != "read"), STALE)
     if not item["read"]:
-        p.require(item["id"] + ".json" not in snap.git.objects(snap.pin, remote.RECEIPTS), STALE)
+        p.require(item["id"] + ".json" not in snap.objects(remote.RECEIPTS), STALE)
 
 
 def check_handoff(store, repo, item):
@@ -233,37 +293,32 @@ def check_handoff(store, repo, item):
 def confirm(config, store, data, snap, plan, item):
     repo, me = data["repo"], plan["me"]
     action = plan["action"]
-    seed = p.load_seed(store, snap.roster.members[me])
     if action == "send":
-        row = p.sign(seed, "letter", dict(plan["envelope"], at=p.now()))
-        p.require(len(p.canonical(row)) <= config["max_letter_bytes"], "信件超过大小上限")
-        path = remote.LETTERS + "/" + filename(row)
-    else:
-        p.require(action in ("read", "handoff"))
-        path = remote.RECEIPTS + "/" + item["id"] + ".json"
-        p.require(not any(t["group"] == repo["key"] and t["filename"] == path
-                          for t in store.read()["outbox"].values()), "回执已在队列")
-        if action == "handoff":
-            check_handoff(store, repo, item)
-            note = handoff.write_device_handoff(store, item, plan)
-            if not handoff.open_handoff(repo, note, plan["target"], config=config, data=store.data):
-                return dict(ok=True, launched=False, queued=False)
-        row = p.sign(seed, "receipt", {"from": me, "to": item["from"], "at": p.now(), "message": item["id"]})
+        with store.edit() as state:
+            return _queue_letter(config, store, state, snap.roster.members, plan["envelope"], snap.pin)
+    p.require(action in ("read", "handoff"))
+    seed = p.load_seed(store, snap.roster.members[me])
+    path = remote.RECEIPTS + "/" + item["id"] + ".json"
+    p.require(not any(t["group"] == repo["key"] and t["filename"] == path
+                      for t in store.read()["outbox"].values()), "回执已在队列")
+    if action == "handoff":
+        check_handoff(store, repo, item)
+        note = handoff.write_device_handoff(store, item, plan)
+        if not handoff.open_handoff(repo, note, plan["target"], config=config, data=store.data):
+            return dict(ok=True, launched=False, queued=False)
+    row = p.sign(seed, "receipt", {"from": me, "to": item["from"], "at": p.now(), "message": item["id"]})
     task = outbox._task(repo, "device", path, snap.pin, envelope=row)
     with store.edit() as state:
         state["outbox"][task["id"]] = task
-        if action == "send":
-            state["devices"]["seq"] = row["seq"]
     return dict(ok=True, queued=True, job=task["id"], launched=action == "handoff", groups=[])
 
 
-def deliver(config, store, data, snap, task, items):
+def _prepare(config, data, snap, task, items):
     repo = data["repo"]
     row = task["envelope"]
     p.require(task["identity"] == outbox._identity(repo) and snap.status == "active"
               and row["from"] == repo["me"] and row["to"] in snap.roster.members, STALE)
     raw = p.canonical(row)
-    changes = snap.expired.copy()
     if "message" in row:
         name = row["message"] + ".json"
         _receipt(row, snap, name)
@@ -277,11 +332,37 @@ def deliver(config, store, data, snap, task, items):
         p.verify(data["public"], "letter", row)
         project(config, snap.roster.members, row)
         p.require(len(raw) <= config["max_letter_bytes"], STALE)
-    existing = snap.git.objects(snap.pin, directory).get(name)
+    existing = snap.objects(directory).get(name)
     if existing:
         p.require(remote.read_file(snap.git, existing, len(raw)) == raw, STALE)
-    else:
-        changes[directory + "/" + name] = (*remote.ADD, raw)
-        remote.publish(store, snap.git, repo["branch"], snap.pin, changes)
-    with store.edit() as state:
-        state["outbox"].pop(task["id"], None)
+        return None, None
+    if "recipient" in task:
+        p.require(task["recipient"] == snap.roster.members[row["to"]], STALE)
+    return directory + "/" + name, (*remote.ADD, raw)
+
+
+def deliver(config, store, data, snap, pending, items):
+    """Publish a burst against one verified head. A bad envelope only fails its own job."""
+    changes, ready = {}, []
+    repo = data["repo"]
+    for task in pending:
+        try:
+            path, change = _prepare(config, data, snap, task, items)
+            if path:
+                p.require(path not in changes or changes[path] == change, STALE)
+                changes[path] = change
+            ready.append(task)
+        except ValueError as error:
+            outbox._error(store, repo, [task], error)
+    if changes:
+        try:
+            remote.publish(store, snap.git, repo["branch"], snap.pin, snap.expired | changes)
+        except ValueError as error:
+            outbox._error(store, repo, ready, error)
+            return []
+        except remote.HeadChanged:
+            raise
+        except (RuntimeError, OSError):
+            outbox._error(store, repo, ready, send.DeliveryOffline("设备投递待重试"))
+            return []
+    return [task["id"] for task in ready]

@@ -10,6 +10,9 @@ import shutil
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
+from queue import Empty, SimpleQueue
+from threading import Event, Thread
+from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -19,7 +22,7 @@ except ImportError:
     sync_playwright = None
 
 from swall import backends, desktop, device_mail, device_protocol as protocol, device_repo
-from swall import handoff, health, i18n, scan, webui
+from swall import devices, handoff, health, i18n, scan, webui
 from swall.gitio import Git
 from swall.state import write_json
 from tests import test_devices
@@ -86,13 +89,24 @@ class DevicesJourney(unittest.TestCase):
         send.click()
         switch({"device": peer})
         field.fill(TEXT)
+        page.evaluate("() => hold('devicesSend')")
         send.click()
-        preview = page.locator(".device-confirm-body-text")
-        expect(preview).to_have_text(TEXT)
+        expect(send).to_be_disabled()
+        expect(page.locator("#send-confirm")).to_be_hidden()
         page.evaluate("() => { release.clientBody(); release.composePreview(); }")
         self.assertEqual(page.evaluate("shown"), [])
-        expect(preview).to_have_text(TEXT)
-        page.locator("#send-cancel-btn").click()
+        expect(page.locator("#send-confirm")).to_be_hidden()
+        switch({"group": group})
+        page.evaluate("() => release.devicesSend()")
+        expect(field).to_have_value("群聊草稿")
+        switch({"device": peer})
+        expect(field).to_have_value("")
+        expect(page.locator(".device-msg-card.is-mine").filter(has_text=TEXT)).to_have_count(1)
+        page.evaluate("() => { DotBridgeData.devicesSend = async () => ({ok:false, error:'Busy'}); }")
+        field.fill(TEXT)
+        field.press("Control+Enter")
+        expect(field).to_be_enabled()
+        expect(field).to_have_value(TEXT)
 
         # An open review must close on exit, and an outstanding one must not reopen it.
         page.get_by_text("转到 AI", exact=True).click()
@@ -109,6 +123,72 @@ class DevicesJourney(unittest.TestCase):
         page.evaluate("() => release.devicesPreview()")
         expect(modal).to_have_count(0)
         self.assertEqual(errors, [])
+
+    def test_partial_refresh_repaints_wall_even_before_full_refresh(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route("https://**", lambda route: route.abort())
+        page.route("http://**", lambda route: route.abort())
+        page.goto((ROOT / "swall/web/v2/drawer.html").as_uri() + "?preview=1&devices=active&lang=zh")
+        page.evaluate("() => DotBridgeV2.ready")
+        page.evaluate("""async () => {
+            const data = await DotBridgeData.drawer();
+            window.statusChanges = [];
+            DotBridgeData.drawer = async (groups, version) => {
+                statusChanges.push(groups);
+                const red = version === 1;
+                return {...data, status: {level: red ? 'red' : 'ok',
+                    line: red ? '安全墙异常' : '安全墙正常', extra: red ? ['旧提示'] : []}};
+            };
+            await DotBridgeV2.refresh({version:1, groups:null, kinds:['scan']});
+        }""")
+        expect(page.locator("#drawer-status-dot.is-red")).to_have_count(1)
+        expect(page.locator("#drawer-status-text")).to_have_text("安全墙异常")
+        page.evaluate("() => DotBridgeV2.refresh({version:2, groups:[], kinds:['devices']})")
+        self.assertEqual(page.evaluate("statusChanges.at(-1)"), [])
+        expect(page.locator("#drawer-status-text")).to_have_text("安全墙正常")
+        expect(page.locator("#drawer-status-dot.is-red")).to_have_count(0)
+        self.assertNotIn("旧提示", page.locator("#drawer-scan-btn").get_attribute("title"))
+        page.evaluate("() => DotBridgeV2.refresh()")
+        expect(page.locator("#drawer-status-text")).to_have_text("安全墙正常")
+
+    def test_setup_stops_showing_the_code_after_approval(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route("https://**", lambda route: route.abort())
+        page.route("http://**", lambda route: route.abort())
+        page.goto((ROOT / "swall/web/v2/setup.html").as_uri()
+                  + "?preview=1&lang=zh&state=logged-in&step=github&devices=disabled")
+        page.locator("#gh-devices-join-btn").click()
+        expect(page.locator("#setup-dialog-confirm")).to_have_text("提交连接申请")
+        page.evaluate("() => { DotBridgeData.hasBackend = () => true; }")
+        page.locator("#setup-dialog-confirm").click()
+        expect(page.locator("#gh-devices-code-box")).to_be_visible()
+        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑扫描")
+        expect(page.locator("#gh-devices-copy-btn")).to_have_count(0)
+        page.evaluate("""async () => {
+            const waiting = await DotBridgeData.devicesStatus();
+            DotBridgeData.devicesStatus = async () => ({...waiting,status:'active',code:null});
+        }""")
+        expect(page.locator("#gh-devices-code-box")).to_be_hidden()
+        expect(page.locator("#gh-devices-code")).to_have_text("")
+
+    def test_setup_reconnects_a_removed_computer(self):
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.route("https://**", lambda route: route.abort())
+        page.route("http://**", lambda route: route.abort())
+        page.goto((ROOT / "swall/web/v2/setup.html").as_uri()
+                  + "?preview=1&lang=zh&state=logged-in&step=github&devices=removed")
+        expect(page.locator("#gh-devices-desc")).to_contain_text("已断开连接")
+        expect(page.locator("#gh-devices-name-input")).to_have_value("Notebook")
+        button = page.locator("#gh-devices-join-btn")
+        expect(button).to_have_text("重新连接")
+        button.click()
+        expect(page.locator("#setup-dialog-confirm")).to_have_text("提交连接申请")
+        page.locator("#setup-dialog-confirm").click()
+        expect(page.locator("#gh-devices-code-heading")).to_contain_text("等待另一台电脑扫描")
+        expect(page.locator("#gh-devices-code")).to_have_text("482 913")
 
     def start_installs(self):
         stack = self.stack
@@ -223,6 +303,20 @@ class DevicesJourney(unittest.TestCase):
                 page.evaluate("() => window.DotBridgeV2.refresh()")
         return state
 
+    def fast_sync(self, side, *, outgoing=False):
+        if outgoing:
+            self.assertTrue(side.api._device_wake.is_set())
+            side.api._device_wake.clear()
+            self.assertTrue(devices.drain(side.api._config, side.store))
+        else:
+            self.assertTrue(devices.poll(side.api._config, side.store, side.store.read()["devices"]))
+        side.api._refresh(kinds=["devices"], groups=[])
+        event = dict(kinds=["devices"], groups=[], version=side.api._refresh_version)
+        for page in (side.drawer, side.chat):
+            if page:
+                page.evaluate("e => window.DotBridgeV2.refresh(e)", event)
+        return self.status(side)
+
     def confirm(self, page, label):
         button = page.locator(".device-modal-confirm")
         expect(button).to_have_text(label, timeout=30000)
@@ -256,17 +350,20 @@ class DevicesJourney(unittest.TestCase):
             expect(page.locator(".device-modal-body")).to_contain_text(
                 "发现你已有 1 台设备（书房台式）", timeout=30000)
         else:
-            page.get_by_text("重新申请", exact=True).click()
+            page.get_by_text("重新连接", exact=True).click()
+            expect(page.locator(".device-modal input")).to_have_value(LAPTOP)
         page.locator(".device-modal input").fill(LAPTOP)
         if first:
             self.shot(page, "04-discovery")
-        self.confirm(page, "申请加入" if first else "预览")
+        self.confirm(page, "连接这台电脑" if first else "预览")
         expect(page.locator(".device-kv-grid")).to_contain_text(test_devices.KEY, timeout=30000)
         expect(page.locator(".device-kv-grid")).to_contain_text(LAPTOP)
-        self.confirm(page, "提交申请")
+        self.confirm(page, "提交连接申请")
         code = page.locator(".device-code-large").inner_text()
         self.assertRegex(code, r"^[0-9]{3} [0-9]{3}$")
-        page.locator(".device-modal-footer").get_by_text("关闭", exact=True).click()
+        expect(page.locator(".device-modal-title")).to_have_text("连接请求已发送")
+        expect(page.locator(".device-modal-body")).to_contain_text("等待另一台电脑扫描")
+        expect(page.get_by_text("复制配对码", exact=True)).to_have_count(0)
         expect(page.locator(".device-banner-code")).to_have_text(code)
         self.assertEqual(self.status(self.b, "waiting")["code"], code)
         self.shot(page, shot)
@@ -274,7 +371,11 @@ class DevicesJourney(unittest.TestCase):
 
     def approve(self, code, shot):
         page = self.a.drawer
-        self.sync(self.a)
+        page.locator(".devices-menu-btn").click()
+        page.get_by_role("menuitem", name="添加设备").click()
+        expect(page.locator(".device-modal")).to_be_visible()
+        self.fast_sync(self.a)
+        expect(page.locator(".device-modal")).to_have_count(0)
         card = page.locator(".device-request-card")
         expect(card).to_contain_text(LAPTOP)
         expect(card).to_contain_text("两台电脑上的码一致再点允许")
@@ -285,7 +386,8 @@ class DevicesJourney(unittest.TestCase):
         self.confirm(page, "确认允许")
         expect(card).to_have_count(0, timeout=30000)
         expect(page.locator(".device-list .device-row-name")).to_have_text([DESK, LAPTOP])
-        state = self.sync(self.b)
+        state = self.fast_sync(self.b)
+        expect(self.b.drawer.locator(".device-modal")).to_have_count(0)
         expect(self.b.drawer.locator(".device-nav-item.is-local")).to_contain_text(LAPTOP)
         expect(self.b.drawer.locator(".device-banner-code")).to_have_count(0)
         return state["me"]
@@ -307,22 +409,21 @@ class DevicesJourney(unittest.TestCase):
             page.locator("#device-dir-input").fill(directory)
         field = page.locator("#composer-input")
         field.fill(text)
-        page.locator("#composer-send").click()
-        expect(page.locator(".device-confirm-body-text")).to_have_text(text, timeout=30000)
-        expect(page.locator("#send-confirm-meta")).to_contain_text(sender.api.client_chat_target()["label"])
         if directory:
-            expect(page.locator("#send-confirm-status")).to_contain_text(directory)
-        self.assertFalse(sender.store.read()["outbox"])
-        self.shot(page, shot)
-        page.locator("#send-confirm-btn").click()
-        expect(field).to_have_value("", timeout=30000)
+            field.press("Control+Enter")
+        else:
+            page.locator("#composer-send").click()
+        expect(field).to_have_value("")
+        expect(page.locator("#send-confirm")).to_be_hidden()
+        expect(page.get_by_text("仅设备仓库成员可见")).to_have_count(0)
         sent = page.locator(".device-msg-card.is-mine").filter(has_text=text)
         expect(sent.locator(".device-delivery-pill")).to_have_text("发送中")
         self.assertEqual(len(sender.store.read()["outbox"]), 1)
-        self.sync(sender)
+        self.shot(page, shot)
+        self.fast_sync(sender, outgoing=True)
         self.assertFalse(sender.store.read()["outbox"])
         expect(sent.locator(".device-delivery-pill")).to_have_text("已发送 · 未读")
-        self.sync(recipient)
+        self.fast_sync(recipient)
         card = recipient.chat.locator(".device-msg-card:not(.is-mine)").filter(has_text=text)
         expect(card.locator(".device-msg-body")).to_have_text(text)
         expect(card.locator(".device-manual-badge")).to_have_text("待人工审核")
@@ -330,7 +431,7 @@ class DevicesJourney(unittest.TestCase):
         return card
 
     def exchange(self):
-        message = self.send(self.a, self.b, TEXT, "08-text-preview")
+        message = self.send(self.a, self.b, TEXT, "08-text-queued")
         self.shot(self.b.chat, "09-manual-review")
         message.get_by_text("标为已读", exact=True).click()
         expect(self.b.chat.locator(".device-raw-pre")).to_contain_text(TEXT, timeout=30000)
@@ -342,7 +443,7 @@ class DevicesJourney(unittest.TestCase):
         expect(self.a.chat.locator(".device-delivery-pill")).to_have_text("已读")
         self.shot(self.a.chat, "10-read-receipt")
 
-        task = self.send(self.b, self.a, TASK, "11-task-preview", DIRECTORY)
+        task = self.send(self.b, self.a, TASK, "11-task-queued", DIRECTORY)
         expect(task.locator(".device-task-banner")).to_contain_text("从『笔记本』发来的任务")
         expect(task.locator(".device-task-dir-val")).to_have_text(DIRECTORY)
         self.launch.assert_not_called()
@@ -449,6 +550,7 @@ class DevicesJourney(unittest.TestCase):
         expect(card).to_have_count(0, timeout=30000)
         self.assertEqual(self.status(self.a)["tail"], pending["tail"])
         self.sync(self.b, "rejected")
+        expect(self.b.drawer.locator(".device-modal")).to_have_count(0)
         expect(self.b.drawer.locator(".device-banner--warn")).to_contain_text("拒绝")
 
     def reset_roster(self, laptop):
@@ -474,6 +576,71 @@ class DevicesJourney(unittest.TestCase):
         self.shot(self.a.drawer, "26-reset-warning")
         self.shot(self.a.chat, "27-reset-locked")
 
+    def test_background_pairing_and_chat_without_a_full_scan(self):
+        self.start_installs()
+        desk = self.enable()
+        scripts = SimpleQueue()
+        stop = Event()
+
+        def window(page):
+            # Marshal the actual native refresh events onto Playwright's thread.
+            ready = Event()
+            ready.set()
+            return SimpleNamespace(events=SimpleNamespace(loaded=ready),
+                                   run_js=lambda script: scripts.put((page, script)))
+
+        def pump(until):
+            deadline = monotonic() + 45
+            while not until():
+                try:
+                    page, script = scripts.get(timeout=max(0, deadline - monotonic()))
+                except Empty:
+                    self.fail("No refresh from the device worker before the deadline")
+                page.evaluate(script)
+
+        threads = []
+        try:
+            for side in (self.a, self.b):
+                side.api._window = window(side.drawer)
+                thread = Thread(target=webui._watch_devices, args=(side.api, stop), daemon=True)
+                thread.start()
+                threads.append(thread)
+            self.a.drawer.locator(".devices-collapse-btn").click()
+            expect(self.a.drawer.locator(".devices-collapse-btn")).to_have_attribute("aria-expanded", "false")
+            code = self.join("28-auto-waiting", first=True)
+            request = self.a.drawer.locator(".device-request-card")
+            pump(request.is_visible)
+            expect(request.locator(".device-request-code")).to_have_text(code)
+            request.get_by_text("允许", exact=True).click()
+            self.confirm(self.a.drawer, "确认允许")
+            expect(request).to_have_count(0, timeout=30000)
+            pump(lambda: self.b.drawer.locator(".device-modal").count() == 0)
+            laptop = self.status(self.b)["me"]
+            for side, peer, name in ((self.a, laptop, LAPTOP), (self.b, desk, DESK)):
+                self.open_chat(side, peer, name)
+                side.api._chat_window = window(side.chat)
+            for side, text in ((self.a, TEXT), (self.b, TASK)):
+                field = side.chat.locator("#composer-input")
+                field.fill(text)
+                field.press("Control+Enter")
+                expect(field).to_have_value("")
+                expect(side.chat.locator("#send-confirm")).to_be_hidden()
+            for side in (self.a, self.b):
+                cards = side.chat.locator(".device-msg-card")
+                sent = side.chat.locator(".is-mine .device-delivery-pill")
+                pump(lambda: cards.count() == 2 and sent.all_text_contents() == ["已发送 · 未读"])
+                self.assertCountEqual(cards.locator(".device-msg-body").all_text_contents(), [TEXT, TASK])
+                self.assertFalse(side.store.read()["outbox"])
+                self.assertFalse((side.store.data / health.HEALTH).exists())
+            self.assertEqual(self.errors, [])
+        finally:
+            stop.set()
+            for side in (self.a, self.b):
+                side.api._device_wake.set()
+            for thread in threads:
+                thread.join(timeout=20)
+                self.assertFalse(thread.is_alive())
+
     def test_my_devices(self):
         self.start_installs()
         desk = self.enable()
@@ -486,15 +653,15 @@ class DevicesJourney(unittest.TestCase):
 
         self.remove_laptop(self.a)
         self.sync(self.b, "removed")
-        expect(self.b.drawer.locator(".device-banner--warn")).to_contain_text("本机已被移出设备名单")
+        expect(self.b.drawer.locator(".device-banner--warn")).to_contain_text("本机已断开连接")
         self.assert_paused(self.b, desk)
         self.shot(self.b.drawer, "17-removed")
         self.shot(self.b.chat, "18-removed-locked")
         self.substitute_request()
-        rejoined = self.approve(self.join("21-reapply"), "22-approve-again")
+        rejoined = self.approve(self.join("21-reconnect"), "22-approve-again")
         self.assertNotEqual(rejoined, laptop)
         self.open_chat(self.a, rejoined, LAPTOP)
-        self.send(self.b, self.a, "重新加入后发来的消息", "23-rejoined-preview")
+        self.send(self.b, self.a, "重新加入后发来的消息", "23-rejoined-queued")
         self.shot(self.a.chat, "24-rejoined-delivery")
         self.reset_roster(rejoined)
         self.launch.assert_not_called()

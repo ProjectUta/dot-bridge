@@ -438,9 +438,15 @@ class DeliveryOffline(RuntimeError):
 
 def _remote_refusal(detail):
     text = detail.casefold()
-    return any(marker in text for marker in ("permission denied", "permission to ", "authentication failed",
-                                             "access denied", "error: 403", "write access to repository",
-                                             "remote rejected", "repository not found", "couldn't find remote ref"))
+    if any(marker in text for marker in ("permission denied", "permission to ", "authentication failed",
+                                         "access denied", "error: 403", "write access to repository",
+                                         "repository not found", "couldn't find remote ref")):
+        return True
+    # A push can lose its lease *after* the ref advertisement. Git calls that
+    # "remote rejected" too. Let the caller fetch and check the actual tip.
+    stale = ("(incorrect old value provided)" in text or
+             re.search(r"cannot lock ref [^\n]+: is at [0-9a-f]+ but expected [0-9a-f]+", text))
+    return "remote rejected" in text and not stale
 
 
 def fetch_delivery(git, branch, *, unresolved=False):

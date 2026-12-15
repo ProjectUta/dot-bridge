@@ -21,6 +21,14 @@ class LanguageTests(unittest.TestCase):
                     self.assertEqual(actual, fields)
                     self.assertTrue(i18n.t(key, lang, **dict.fromkeys(fields, "test")))
 
+    def test_saved_device_notices_use_connection_wording_after_upgrade(self):
+        for old, new in (("本机已被移出设备名单", "本机已断开连接，已停止收发消息"),
+                         ("申请已过期，请重新申请", "连接请求已过期，请重新连接"),
+                         ("申请已被拒绝或删除，请重新申请", "连接请求已被拒绝或删除，请重新连接"),
+                         ("本机申请已被替换，请重新申请", "连接请求已被替换，请重新连接")):
+            for lang in ("zh", "en", "ja"):
+                self.assertEqual(i18n.diagnostic(old, lang), i18n.t(new, lang))
+
     def test_default_and_independent_settings(self):
         with TemporaryDirectory() as tmp:
             data = Path(tmp)

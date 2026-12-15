@@ -8,7 +8,7 @@ from tests.test_analyze import VALID
 
 from swall import device_protocol as p, device_repo as remote, devices, groupadmin, handoff, scan, send, webui
 from swall.gitio import Git
-from swall.state import Store, device_keys, write_json
+from swall.state import FileLock, Store, device_keys, write_json
 from tests.git_fixture import RepositoryFixture
 
 
@@ -51,6 +51,9 @@ class DevicesTests(RepositoryFixture):
             return json.dumps(self.info)
         if route.startswith("user/repos?"):
             return json.dumps([self.info] if self.exists else [])
+        if route == "repos/" + KEY + "/git/ref/heads/main":
+            head = Git(self.origin).text("rev-parse", "refs/heads/main")
+            return json.dumps(dict(ref="refs/heads/main", object=dict(type="commit", sha=head)))
         if route.endswith("/contents/" + remote.MARK):
             raw = Git(self.origin).blob("main", remote.MARK)
             return json.dumps(dict(type="file", size=len(raw), content=base64.b64encode(raw).decode()))
@@ -144,9 +147,13 @@ class DevicesTests(RepositoryFixture):
         self.assertFalse(self.a.client_devices_preview("rename", dict(id=b, name="DESK"))["ok"])
         self.apply(self.a, "rename", id=b, name="Room")
         pending = self.apply(self.b, "send", to=a, body="Before removal")
+        with self.b._store.edit() as state:
+            # Simulate a client upgraded while the other computer was removing it.
+            self.assertEqual(state["devices"].pop("local_name"), "Room")
         self.apply(self.a, "remove", id=b)
         removed = self.sync(self.b)
         self.assertEqual(removed["status"], "removed")
+        self.assertEqual(removed["default_name"], "Room")
         self.assertEqual(self.b._store.read()["outbox"][pending["job"]]["status"], "failed")
         self.assertFalse(Git(self.origin).objects("main", remote.LETTERS))
         self.assertFalse(self.b.client_devices_messages(a)["ok"])
@@ -225,6 +232,114 @@ class DevicesTests(RepositoryFixture):
         self.assertFalse(self.a.client_devices_preview("join", dict(key=KEY, name="Desk"))["ok"])
         self.assertNotIn("devices", self.a._store.read())
 
+    def test_local_send_and_device_poll_without_a_group_scan(self):
+        request = self.start()
+        self.apply(self.a, "approve", **request)
+        waiting = self.b._store.read()["devices"]
+        self.assertTrue(devices.poll(self.config, self.b._store, waiting))
+        self.assertEqual(self.b.client_devices_status()["status"], "active")
+        sender = self.a._store.read()["devices"]
+        peer = waiting["repo"]["me"]
+        me = sender["repo"]["me"]
+        draft = dict(to=peer, me=me, tail=sender["tail"], body="First")
+        self.a._device_wake.clear()
+        with patch.object(remote, "current", side_effect=AssertionError("no fetch during enqueue")), \
+                patch.object(remote, "publish", side_effect=AssertionError("no push during enqueue")), \
+                FileLock(self.a._store.data / "devices.lock", stale_after=None):
+            self.assertFalse(devices.poll(self.config, self.a._store, sender))
+            for bad in (dict(me=peer), dict(tail="0"*64), dict(to=me), dict(to="0"*32),
+                        dict(to=[]), dict(body="  "), dict(extra=True), dict(directory="not a task"),
+                        dict(task=True, directory="x"*1001)):
+                self.assertFalse(self.a.client_devices_send(draft | bad)["ok"], bad)
+            self.assertFalse(self.a._store.read()["outbox"])
+            self.assertTrue(self.a.client_devices_send(draft)["queued"])
+            self.assertTrue(self.a._device_wake.is_set())
+            self.assertTrue(self.a.client_devices_send(dict(draft, body="Second", task=True,
+                                                            directory="Orchard"))["queued"])
+        # A background fetch based on the old snapshot cannot reuse a sequence number.
+        snap = remote.snapshot(Git(sender["repo"]["path"]), sender["repo"], sender)
+        devices.remember(self.a._store, sender, snap)
+        self.assertTrue(self.a.client_devices_send(dict(draft, body="Third"))["queued"])
+        pending = self.a.client_devices_messages(peer)["messages"]
+        self.assertEqual([m["seq"] for m in pending], [1, 2, 3])
+        self.assertEqual([m["delivery"] for m in pending], ["pending"] * 3)
+        with patch.object(remote, "publish", wraps=remote.publish) as publish:
+            self.assertTrue(devices.drain(self.config, self.a._store))
+            self.assertEqual(publish.call_count, 1)
+        self.assertTrue(devices.poll(self.config, self.b._store, self.b._store.read()["devices"]))
+        self.assertFalse(devices.poll(self.config, self.b._store, self.b._store.read()["devices"]))
+        received = self.b.client_devices_messages(me)["messages"]
+        self.assertEqual([m["body"] for m in received], ["First", "Second", "Third"])
+        self.assertTrue(received[1]["task"])
+        self.assertEqual(received[1]["directory"], "Orchard")
+        self.assertFalse(self.a._store.read()["outbox"])
+
+    def test_simultaneous_messages_retry_once_without_waiting_or_duplicates(self):
+        a, b = self.pair()
+        tail = self.a.client_devices_status()["tail"]
+        for sender, me, to, body in ((self.a, a, b, "First"), (self.b, b, a, "Second")):
+            self.assertTrue(sender.client_devices_send(dict(me=me, to=to, tail=tail, body=body))["queued"])
+        original = send.push_candidate
+        pushes = []
+
+        def interleave(git, branch, base, candidate):
+            pushes.append(base)
+            if len(pushes) == 1:
+                # Before the first push reaches the server, B wins the lease.
+                self.assertTrue(devices.drain(self.config, self.b._store))
+            return original(git, branch, base, candidate)
+
+        with patch.object(send, "push_candidate", side_effect=interleave):
+            self.assertTrue(devices.drain(self.config, self.a._store))
+        self.assertEqual(len(pushes), 3)
+        self.assertEqual(pushes[0], pushes[1])
+        self.assertNotEqual(pushes[2], pushes[1])
+        self.sync(self.b)
+        for api, peer in ((self.a, b), (self.b, a)):
+            self.assertFalse(api._store.read()["outbox"])
+            self.assertCountEqual([m["body"] for m in api.client_devices_messages(peer)["messages"]],
+                                  ["First", "Second"])
+
+    def test_direct_send_rechecks_recipient_and_keeps_the_next_message(self):
+        a, b = self.pair()
+        state = self.a.client_devices_status()
+        draft = dict(me=a, to=b, tail=state["tail"], body="Before the rename")
+        self.apply(self.b, "rename", id=b, name="New name")
+        job = self.a.client_devices_send(draft)["job"]
+        self.assertTrue(devices.drain(self.config, self.a._store))
+        self.assertEqual(self.a._store.read()["outbox"][job]["status"], "failed")
+        self.assertFalse(Git(self.origin).objects("main", remote.LETTERS))
+        self.assertFalse(self.a.client_devices_send(draft)["ok"])
+        draft.update(tail=self.a.client_devices_status()["tail"], body="After the rename")
+        self.assertTrue(self.a.client_devices_send(draft)["queued"])
+        self.assertTrue(devices.drain(self.config, self.a._store))
+        self.sync(self.b)
+        received, = self.b.client_devices_messages(a)["messages"]
+        self.assertEqual(received["body"], draft["body"])
+
+    def test_incoming_visible_and_queue_free_during_analysis(self):
+        a, b = self.pair()
+        confirm_backend(self.config, self.b._store.data)
+        tail = self.a.client_devices_status()["tail"]
+        self.assertTrue(self.a.client_devices_send(dict(me=a, to=b, tail=tail, body="Incoming"))["queued"])
+        devices.drain(self.config, self.a._store)
+
+        def analyze(*args, **kwargs):
+            message, = self.b.client_devices_messages(a)["messages"]
+            self.assertEqual(message["analysis_state"], "pending")
+            self.assertFalse(message["handoff_ready"])
+            reply = dict(me=b, to=a, tail=tail, body="Reply")
+            self.assertTrue(self.b.client_devices_send(reply)["queued"])
+            self.assertTrue(devices.drain(self.config, self.b._store))
+            return VALID, None
+
+        self.assertEqual(devices.sync(self.config, self.b._store, analyzer=analyze, budget=1), 0)
+        messages = self.b.client_devices_messages(a)["messages"]
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(next(m for m in messages if m["to"] == b)["analysis"], VALID)
+        self.assertEqual(self.b._store.read()["devices"]["seq"], 1)
+        self.assertFalse(self.b._store.read()["outbox"])
+
     def test_conversations(self):
         a, b = self.pair()
         for source, target, sender, peer in [(self.a, self.b, a, b), (self.b, self.a, b, a)]:
@@ -239,7 +354,7 @@ class DevicesTests(RepositoryFixture):
             with patch.object(source, "_refresh") as refresh:
                 result = self.apply(source, "send", **draft)
                 refresh.assert_called_with(groups=[], kinds=["devices"])
-            self.assertTrue(source._outbox_wake.is_set())
+            self.assertTrue(source._device_wake.is_set())
             self.assertTrue(result["queued"])
             self.assertTrue(devices.drain(self.config, source._store))
             confirm_backend(self.config, target._store.data)

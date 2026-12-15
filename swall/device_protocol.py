@@ -1,6 +1,7 @@
 """Signed device records. No Git, account or UI trust decisions here."""
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -50,12 +51,18 @@ def sign(seed, purpose, value):
     return dict(value, sig=ed25519.ed25519_sign(seed, payload(purpose, value)).hex())
 
 
+# A chat update rechecks the entire signed history. Memoize only small, exact
+# inputs to the pure verifier, never a device's membership or a mutable record.
+_verify_small = lru_cache(maxsize=2048)(ed25519.ed25519_verify)
+
+
 def verify(public, purpose, value):
     unsigned = value.copy()
     signature = unsigned.pop("sig", None)
-    require(isinstance(signature, str) and re.fullmatch("[0-9a-f]{128}", signature)
-            and ed25519.ed25519_verify(bytes.fromhex(public), payload(purpose, unsigned),
-                                       bytes.fromhex(signature)), "无法核对设备签名")
+    require(isinstance(signature, str) and re.fullmatch("[0-9a-f]{128}", signature), "无法核对设备签名")
+    message = payload(purpose, unsigned)
+    check = _verify_small if len(message) <= 2048 else ed25519.ed25519_verify
+    require(check(bytes.fromhex(public), message, bytes.fromhex(signature)), "无法核对设备签名")
 
 
 def pairing_code(request):

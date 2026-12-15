@@ -8120,6 +8120,9 @@
           if (!state.renamingGroup) renderGroups(data.groups);
           renderPending(data.pending);
           if (focusOnly || event.kinds.indexOf("starred") !== -1) renderStarred(data.starred);
+          // Partial snapshots include health too. A later full refresh can have
+          // this same signature and skip painting the footer altogether.
+          renderFooter(data);
         } else {
           renderAll();
         }

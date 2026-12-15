@@ -262,23 +262,25 @@
       later_toast: "已暂存当前进度；必需项尚未全部就绪，稍后可重新打开引导继续。",
       dev_title: "我的设备",
       dev_pill_found: "发现已有设备",
-      dev_pill_waiting: "等待批准",
+      dev_pill_waiting: "等待连接",
       dev_pill_reset: "已重置",
       dev_found_prompt: "发现你已有 {count} 台设备（{names}），要把这台加进去吗？",
       dev_repo_label: "设备仓库",
       dev_name_label: "这台电脑的名称",
-      dev_name_hint: "1 至 40 个可显示字符，默认使用本机电脑名。",
+      dev_name_hint: "1 至 40 个可显示字符，用于区分不同电脑。",
       dev_name_invalid: "请填写 1 至 40 个可显示字符。",
-      dev_join_btn: "加入我的设备",
+      dev_join_btn: "连接这台电脑",
       dev_skip_btn: "跳过",
       dev_reset_link: "旧设备都不在身边？重置设备名单",
-      dev_join_confirm_title: "确认加入「我的设备」",
-      dev_join_confirm_intro: "提交后会生成 6 位配对码，请在另一台已加入的电脑上核对一致后允许：",
-      dev_join_confirm_btn: "提交加入申请",
+      dev_join_confirm_title: "连接这台电脑",
+      dev_join_confirm_intro: "发送连接请求后，两台电脑将显示同一个 6 位配对码。",
+      dev_join_confirm_btn: "提交连接申请",
       dev_existing_label: "已有设备",
-      dev_code_heading: "去另一台电脑上核对配对码",
-      dev_code_hint: "请在已有设备的「我的设备」中核对这 6 位码一致后再点允许。你可以先继续完成安装引导。",
-      dev_copy_code: "复制配对码",
+      dev_code_heading: "连接请求已发送，等待另一台电脑扫描",
+      dev_code_hint: "在另一台电脑的「我的设备」里核对这 6 位数字，一致后点「允许」。你可以继续完成安装。",
+      dev_join_sending: "正在发送连接请求…",
+      dev_connected: "已连接，可以互发消息了",
+      dev_reconnect: "重新连接",
       dev_reset_confirm_title: "确认重置设备名单",
       dev_reset_old_heading: "以下旧设备将全部失效：",
       dev_reset_confirm_btn: "确认重置设备名单",
@@ -536,23 +538,25 @@
       later_toast: "Progress saved. Required items are not all complete yet; you can reopen Setup later.",
       dev_title: "My Devices",
       dev_pill_found: "Existing devices found",
-      dev_pill_waiting: "Waiting for approval",
+      dev_pill_waiting: "Waiting to connect",
       dev_pill_reset: "Reset complete",
       dev_found_prompt: "Found {count} existing device(s) ({names}). Add this computer?",
       dev_repo_label: "Device repository",
       dev_name_label: "Name for this computer",
-      dev_name_hint: "1 to 40 printable characters. Defaults to this computer's name.",
+      dev_name_hint: "Use 1 to 40 printable characters to identify this computer.",
       dev_name_invalid: "Enter 1 to 40 printable characters.",
-      dev_join_btn: "Join My Devices",
+      dev_join_btn: "Connect this computer",
       dev_skip_btn: "Skip",
       dev_reset_link: "Old devices unavailable? Reset device roster",
-      dev_join_confirm_title: "Confirm joining My Devices",
-      dev_join_confirm_intro: "Submitting generates a 6-digit pairing code to verify on one of your existing computers:",
-      dev_join_confirm_btn: "Send join request",
+      dev_join_confirm_title: "Connect this computer",
+      dev_join_confirm_intro: "After you send the request, both computers will show a six-digit pairing code.",
+      dev_join_confirm_btn: "Send connection request",
       dev_existing_label: "Existing devices",
-      dev_code_heading: "Verify this pairing code on your other computer",
-      dev_code_hint: "Compare this 6-digit code in My Devices on an existing computer and approve only if they match. You can continue setup now.",
-      dev_copy_code: "Copy code",
+      dev_code_heading: "Request sent. Waiting for the other computer to scan.",
+      dev_code_hint: "In My Devices on the other computer, compare the six digits and click Allow if they match. You can continue setup.",
+      dev_join_sending: "Sending connection request…",
+      dev_connected: "Connected. You can send messages now.",
+      dev_reconnect: "Reconnect",
       dev_reset_confirm_title: "Confirm resetting device roster",
       dev_reset_old_heading: "All old devices below will stop working:",
       dev_reset_confirm_btn: "Confirm reset",
@@ -810,23 +814,25 @@
       later_toast: "現在の内容を保存しました。必須項目が未完了のため、後でセットアップを再開してください。",
       dev_title: "自分の端末",
       dev_pill_found: "既存の端末を検出",
-      dev_pill_waiting: "承認待ち",
+      dev_pill_waiting: "接続待ち",
       dev_pill_reset: "リセット完了",
       dev_found_prompt: "すでに {count} 台の端末（{names}）が見つかりました。この端末を追加しますか？",
       dev_repo_label: "端末リポジトリ",
       dev_name_label: "この端末の名前",
-      dev_name_hint: "1 から 40 文字の表示可能な文字。既定ではこの PC 名が入ります。",
+      dev_name_hint: "1 から 40 文字の表示可能な文字で端末を区別します。",
       dev_name_invalid: "1 から 40 文字の表示可能な文字を入力してください。",
-      dev_join_btn: "自分の端末に参加",
+      dev_join_btn: "この PC を接続",
       dev_skip_btn: "スキップ",
       dev_reset_link: "古い端末が手元にありませんか？端末リストをリセット",
-      dev_join_confirm_title: "「自分の端末」への参加確認",
-      dev_join_confirm_intro: "送信すると 6 桁のペアリングコードが表示されます。既存の PC で一致を確認してから許可してください：",
-      dev_join_confirm_btn: "参加申請を送信",
+      dev_join_confirm_title: "この PC を接続",
+      dev_join_confirm_intro: "リクエストを送信すると、両方の PC に 6 桁のペアリングコードが表示されます。",
+      dev_join_confirm_btn: "接続リクエストを送信",
       dev_existing_label: "既存の端末",
-      dev_code_heading: "もう一方の PC でペアリングコードを確認してください",
-      dev_code_hint: "既存端末の「自分の端末」に同じ 6 桁コードが表示されていることを確認して許可を押してください。このままセットアップを続けられます。",
-      dev_copy_code: "コードをコピー",
+      dev_code_heading: "接続リクエストを送信しました。もう一方の PC のスキャンを待っています。",
+      dev_code_hint: "もう一方の PC の「自分の端末」で 6 桁のコードが一致したら「許可」を押してください。このままセットアップを続けられます。",
+      dev_join_sending: "接続リクエストを送信中…",
+      dev_connected: "接続しました。メッセージを送信できます。",
+      dev_reconnect: "再接続",
       dev_reset_confirm_title: "端末リストのリセット確認",
       dev_reset_old_heading: "以下の古い端末はすべて無効になります：",
       dev_reset_confirm_btn: "リセットを確定",
@@ -917,7 +923,6 @@
   var ghDevicesCodeBoxEl = document.getElementById("gh-devices-code-box");
   var ghDevicesCodeHeadingEl = document.getElementById("gh-devices-code-heading");
   var ghDevicesCodeEl = document.getElementById("gh-devices-code");
-  var ghDevicesCopyBtnEl = document.getElementById("gh-devices-copy-btn");
   var ghDevicesCodeHintEl = document.getElementById("gh-devices-code-hint");
   var ghDevicesDoneBoxEl = document.getElementById("gh-devices-done-box");
   var ghDevicesErrorEl = document.getElementById("gh-devices-error");
@@ -2205,6 +2210,31 @@
     });
   }
 
+  var pairingTimer = null;
+  function watchPairing() {
+    var waiting = state.devices.status;
+    if (pairingTimer || !waiting || waiting.status !== "waiting" || !window.DotBridgeData.hasBackend()) return;
+    // Only read the local snapshot. The native device worker handles the network.
+    pairingTimer = setTimeout(function () {
+      if (state.devices.status !== waiting) {
+        pairingTimer = null;
+        watchPairing();
+        return;
+      }
+      window.DotBridgeData.devicesStatus().then(function (next) {
+        if (state.devices.status !== waiting || !next || !next.ok) return;
+        if (next.status === "active" && next.me === waiting.me && next.key === waiting.key) {
+          showToast(t("dev_connected"));
+        }
+        state.devices.status = next;
+        if (next.status !== "waiting" || next.code !== waiting.code) renderDevicesCard();
+      }).catch(function () {}).finally(function () {
+        pairingTimer = null;
+        watchPairing();
+      });
+    }, 1000);
+  }
+
   function renderDevicesCard() {
     if (!ghDevicesCardEl) return;
     var ghToolOk = Boolean(state.status && state.status.git && state.status.git.available && state.status.gh && state.status.gh.available);
@@ -2220,7 +2250,13 @@
 
     var isWaiting = devSt.status === "waiting";
     var isJustReset = state.devices.justReset && devSt.status === "active";
-    var isDiscoverable = devSt.status === "disabled" && repos.length > 0;
+    var reconnect = ["removed", "expired", "rejected"].includes(devSt.status);
+    if (reconnect) repos = [devSt];
+    var isDiscoverable = reconnect || (devSt.status === "disabled" && repos.length > 0);
+    if (!isWaiting) {
+      ghDevicesCodeEl.textContent = "";
+      ghDevicesCodeBoxEl.classList.add("is-hidden-el");
+    }
 
     if (!isWaiting && !isJustReset && !isDiscoverable) {
       ghDevicesCardEl.classList.add("is-hidden-el");
@@ -2245,9 +2281,9 @@
 
       ghDevicesCodeHeadingEl.textContent = t("dev_code_heading");
       ghDevicesCodeEl.textContent = devSt.code || "";
-      ghDevicesCopyBtnEl.textContent = t("dev_copy_code");
       ghDevicesCodeHintEl.textContent = t("dev_code_hint");
       ghDevicesCodeBoxEl.classList.remove("is-hidden-el");
+      watchPairing();
       return;
     }
 
@@ -2273,8 +2309,8 @@
     var namesStr = devList.map(function (d) { return (d && (d.name || d.id)) || ""; }).filter(Boolean).join(sep);
 
     ghDevicesPillEl.className = "setup-pill setup-pill--info";
-    ghDevicesPillEl.textContent = t("dev_pill_found");
-    ghDevicesDescEl.textContent = t("dev_found_prompt")
+    ghDevicesPillEl.textContent = t(reconnect ? "dev_reconnect" : "dev_pill_found");
+    ghDevicesDescEl.textContent = reconnect && devSt.warning ? devSt.warning : t("dev_found_prompt")
       .replace("{count}", String(devList.length))
       .replace("{names}", namesStr);
     ghDevicesDescEl.classList.remove("is-hidden-el");
@@ -2306,7 +2342,7 @@
     ghDevicesCodeBoxEl.classList.add("is-hidden-el");
     ghDevicesDoneBoxEl.classList.add("is-hidden-el");
 
-    ghDevicesJoinBtnEl.textContent = t("dev_join_btn");
+    ghDevicesJoinBtnEl.textContent = t(reconnect ? "dev_reconnect" : "dev_join_btn");
     ghDevicesSkipBtnEl.textContent = t("dev_skip_btn");
     ghDevicesJoinBtnEl.disabled = state.devices.busy;
     ghDevicesSkipBtnEl.disabled = state.devices.busy;
@@ -2318,6 +2354,8 @@
   }
 
   function selectedDiscoveredRepo() {
+    var dev = state.devices.status;
+    if (dev && ["removed", "expired", "rejected"].includes(dev.status)) return dev;
     var repos = state.devices.repositories || [];
     if (!repos.length) return null;
     return repos[state.devices.selectedRepoIdx] || repos[0];
@@ -2388,6 +2426,7 @@
         },
         onConfirm: function () {
           setDialogBusy(true);
+          if (!isReset) dialogConfirmBtnEl.textContent = t("dev_join_sending");
           window.DotBridgeData.devicesStartConfirm(action, values, preview.preview_hash, true).then(function (res) {
             closeDialog(true);
             if (!res || res.ok === false) {
@@ -3490,13 +3529,6 @@
       state.devices.nameDirty = true;
       state.devices.error = "";
       ghDevicesErrorEl.classList.add("is-hidden-el");
-    });
-  }
-  if (ghDevicesCopyBtnEl) {
-    ghDevicesCopyBtnEl.addEventListener("click", function () {
-      if (state.devices.status && state.devices.status.code) {
-        copyText(state.devices.status.code);
-      }
     });
   }
   if (ghDevicesJoinBtnEl) {

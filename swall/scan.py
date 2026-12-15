@@ -819,6 +819,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                 from . import devices
                 try:
                     devices.sync(config, store, gh_runner, analyzer=analyzer, budget=budget, refresh=lock.refresh)
+                    _hook("devices_synced")
                 except LockBusy:
                     pass
                 except Exception:

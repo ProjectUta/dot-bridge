@@ -21,10 +21,11 @@ def status(store):
                   me=data.get("repo", {}).get("me"), warning=data.get("warning", ""),
                   notices=data.get("notices", []), devices=data.get("members", []),
                   tail=data.get("tail"), code=data.get("code"), synced_at=data.get("synced_at"),
-                  default_name=platform.node()[:40].strip(), default_repository=remote.DEFAULT)
+                  default_name=data.get("local_name") or platform.node()[:40].strip(),
+                  default_repository=remote.DEFAULT)
     result["requests"] = [r for r in data.get("requests", []) if 0 <= time.time() - p.timestamp(r["at"]) < 86400]
     if result["status"] == "waiting" and time.time() - p.timestamp(data["request_at"]) >= 86400:
-        result.update(status="expired", warning="申请已过期，请重新申请")
+        result.update(status="expired", warning="连接请求已过期，请重新连接")
     if result["status"] != "waiting":
         result["code"] = None
     lang = i18n.current(store.data)
@@ -33,20 +34,43 @@ def status(store):
     return result
 
 
-def remember(store, data, snap, messages=None):
+def _keep_sequence(state, data):
+    # A local send can finish while a slower network operation owns devices.lock.
+    live = state.get("devices", {})
+    if live.get("repo") == data["repo"]:
+        return dict(data, seq=max(live["seq"], data["seq"]))
+    return data
+
+
+def remember(store, data, snap, messages=None, delivered=()):
     active = snap.status == "active"
     if messages is None:
         messages = data.get("messages", {}) if data.get("pin") == snap.pin else {}
     if not active:
         messages = {}
+    # Before local_name was stored, the last active roster held the nickname.
+    # Keep it even if the first sync after an upgrade discovers a removal.
+    if not active and not data.get("local_name"):
+        saved = next((m["name"] for m in data.get("members", []) if m.get("local")), None)
+        if saved:
+            data = dict(data, local_name=saved)
     members = []
     for row in snap.roster.members.values():
         unread = sum(1 for m in messages.values() if m["from"] == row["id"]
                      and m["to"] == data["repo"]["me"] and not m["read"])
         local = row["id"] == data["repo"]["me"]
+        if local:
+            data = dict(data, local_name=row["name"])
         members.append(dict(row, local=local, unread=unread,
                             last_activity=p.now() if local else snap.roster.activity.get(row["id"])))
     with store.edit() as state:
+        for job in delivered:
+            state["outbox"].pop(job, None)
+        data = _keep_sequence(state, data)
+        live = state.get("devices", {})
+        if live.get("repo") == data["repo"]:
+            # An analysis may have finished while this fetch was in flight.
+            device_mail.copy_reviews(messages, live.get("messages", {}))
         state["devices"] = dict(data, pin=snap.pin, tail=snap.roster.tail, members=members,
                                 status=snap.status, warning=snap.warning, synced_at=p.now(),
                                 requests=list(snap.requests.values()) if active else [],
@@ -96,7 +120,7 @@ def _enable(config, store, values, token, runner):
         if error.status != 404:
             raise
     else:
-        raise ValueError("仓库已存在，不会覆盖。请检查设备标记后申请加入或更换仓库名")
+        raise ValueError("仓库已存在，不会覆盖。请检查设备标记后连接或更换仓库名")
     plan = dict(action="enable", key=key, owner_id=user["id"], name=name,
                 private=True, visibility="仅本人及仓库协作者可见", files=[remote.MARK, remote.LOG])
     preview = _preview(store, plan, token)
@@ -119,10 +143,20 @@ def _enable(config, store, values, token, runner):
         return _write(store, {}, repo, remote.Snapshot(git, base, b"", p.Roster()), plan, config)
 
 
+def _base_plan(action, repo, tail):
+    return dict(action=action, key=repo["key"], repo_id=repo["repo_id"], owner_id=repo["owner_id"],
+                branch=repo["branch"], tail=tail, me=repo.get("me"))
+
+
+def _decision(plan, values, request):
+    p.require(request and request["request_hash"] == values.get("request_hash")
+              and 0 <= time.time() - p.timestamp(request["at"]) < 86400, STALE)
+    return dict(plan, request=request, warning="两台电脑上的码一致再点允许")
+
+
 def _plan(action, values, repo, snap):
     roster = snap.roster
-    plan = dict(action=action, key=repo["key"], repo_id=repo["repo_id"], owner_id=repo["owner_id"],
-                branch=repo["branch"], tail=roster.tail, me=repo.get("me"))
+    plan = _base_plan(action, repo, roster.tail)
     if action in ("join", "reset"):
         name = values.get("name", platform.node()[:40].strip())
         p.require(values.get("tail") == roster.tail, STALE)
@@ -137,9 +171,7 @@ def _plan(action, values, repo, snap):
     target = values.get("id")
     p.require(isinstance(target, str) and p.ID.fullmatch(target))
     if action in ("approve", "reject"):
-        request = snap.requests.get(target)
-        p.require(request and request["request_hash"] == values.get("request_hash"), STALE)
-        return dict(plan, request=request, warning="两台电脑上的码一致再点允许")
+        return _decision(plan, values, snap.requests.get(target))
     p.require(action in ("remove", "rename") and target in roster.members)
     if action == "rename":
         p.name_check(values.get("name"), roster.members.values(), target)
@@ -156,7 +188,7 @@ def _write(store, data, repo, snap, plan, config):
     if action in START:
         member = p.new_identity(store, plan["name"])
         repo = dict(repo, me=member["id"])
-        data = dict(repo=repo, public=member["public"], epoch=roster.reset, seq=0)
+        data = dict(repo=repo, public=member["public"], local_name=member["name"], epoch=roster.reset, seq=0)
         fields = member
     else:
         member = roster.members[repo["me"]]
@@ -197,7 +229,8 @@ def _write(store, data, repo, snap, plan, config):
     # The just-signed tail is a trust anchor even if a new push immediately follows.
     data = dict(data, tail=roster.tail)
     with store.edit() as state:
-        state["devices"] = dict(data, status="alarm", warning="请重新同步设备", messages={}, requests=[])
+        state["devices"] = dict(_keep_sequence(state, data), status="alarm", warning="请重新同步设备",
+                                messages={}, requests=[])
     current = remote.snapshot(git, repo, data)
     messages = device_mail.collect(config, data, current)
     device_mail.review(config, store, data, messages, None, 0, None)
@@ -210,42 +243,75 @@ def _due(state):
             and task["status"] == "pending" and task.get("next_attempt", 0) <= time.time()]
 
 
-def drain(config, store):
-    if _due(store.read()):
+def drain(config, store, state=None):
+    if _due(state if state is not None else store.read()):
         sync(config, store)
         return True
     return False
 
 
+def poll(config, store, data, runner=None):
+    """A ref probe holds no device locks. Only a change warrants a verified fetch."""
+    if data.get("status") not in ("active", "waiting") or not remote.changed(config, data, runner):
+        return False
+    live = store.read().get("devices", {})
+    if (live.get("repo") != data["repo"] or live.get("pin") != data["pin"]
+            or live.get("status") != data["status"]):
+        return False
+    sync(config, store, runner)
+    return True
+
+
+def _exchange(config, store, data, runner):
+    repo = data["repo"]
+    for attempt in range(2):
+        try:
+            snap = remote.current(config, store, data, runner)
+        except (RuntimeError, OSError, ValueError):
+            pending = _due(store.read())
+            if pending:
+                outbox._error(store, repo, pending, send.DeliveryOffline("设备暂时无法同步"))
+            raise
+        # Include messages queued during the fetch. Only receipts need the original
+        # mail before publishing. A normal burst reads history once after the push.
+        pending = _due(store.read())
+        receipts = any("message" in task["envelope"] for task in pending)
+        messages = device_mail.collect(config, data, snap) if receipts else None
+        try:
+            delivered = device_mail.deliver(config, store, data, snap, pending, messages) if pending else []
+        except remote.HeadChanged as error:
+            if not attempt:
+                # Revalidate membership and rebuild on the new head. Keep the
+                # same signed envelopes so a lost response cannot duplicate mail.
+                data = dict(data, tail=snap.roster.tail)
+                continue
+            outbox._error(store, repo, pending, error)
+            raise
+        if delivered:
+            snap = remote.snapshot(snap.git, repo, data)
+        if delivered or messages is None:
+            messages = device_mail.collect(config, data, snap)
+        return snap, messages, delivered
+
+
 def sync(config, store, runner=None, *, analyzer=None, budget=0, refresh=lambda: None):
     with FileLock(store.data / "devices.lock", stale_after=None):
-        state = store.read()
-        data = state.get("devices")
+        data = store.read().get("devices")
         if not data:
             return budget
         repo = data["repo"]
-        pending = _due(state)
         with delivery_guard(repo, store):
-            try:
-                snap = remote.current(config, store, data, runner)
-            except (RuntimeError, OSError, ValueError):
-                if pending:
-                    outbox._error(store, repo, pending, send.DeliveryOffline("设备暂时无法同步"))
-                raise
-            messages = device_mail.collect(config, data, snap)
-            for task in pending:
-                try:
-                    device_mail.deliver(config, store, data, snap, task, messages)
-                except ValueError as error:
-                    outbox._error(store, repo, [task], error)
-                except (RuntimeError, OSError):
-                    outbox._error(store, repo, [task], send.DeliveryOffline("设备投递待重试"))
-                    break
-                snap = remote.snapshot(snap.git, repo, data)
-                messages = device_mail.collect(config, data, snap)
-            budget = device_mail.review(config, store, data, messages, analyzer, budget, refresh)
-            remember(store, dict(data, limit=config["max_letter_bytes"]), snap, messages)
-            return budget
+            snap, messages, delivered = _exchange(config, store, data, runner)
+            # Make the verified mail and delivery state visible before slow analysis.
+            device_mail.review(config, store, data, messages, None, 0, None)
+            remember(store, dict(data, limit=config["max_letter_bytes"]), snap, messages, delivered)
+
+    if analyzer and budget and any(m.get("analysis_pending") and not m["read"] for m in messages.values()):
+        left = device_mail.review(config, store, data, messages, analyzer, budget, refresh)
+        if left != budget:
+            device_mail.merge_reviews(store, repo, messages)
+        return left
+    return budget
 
 
 def change(config, store, action, values, token=None, runner=None):
@@ -255,7 +321,15 @@ def change(config, store, action, values, token=None, runner=None):
                "reject": {"id", "request_hash"}, "rename": {"id", "name"}, "remove": {"id"},
                "send": {"to", "body", "task", "directory"}, "read": {"id"}, "handoff": {"id", "target"}}
     p.require(action in allowed and values.keys() <= allowed[action], "无效的设备操作")
-    with FileLock(store.data / "devices.lock", stale_after=None):
+    if token is None and action in ("approve", "reject"):
+        # Preview the card on screen. Confirmation still fetches and checks the
+        # exact request and current roster before making a change.
+        data = store.read().get("devices", {})
+        p.require(data.get("status") == "active", STALE)
+        request = next((r for r in data["requests"] if r["id"] == values.get("id")), None)
+        plan = _base_plan(action, data["repo"], data["tail"])
+        return _preview(store, _decision(plan, values, request), None)
+    with FileLock(store.data / "devices.lock", stale_after=None, wait=3):
         data = store.read().get("devices", {})
         if action == "enable":
             p.require(not data, "设备仓库已登记")

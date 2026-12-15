@@ -868,6 +868,7 @@ class ReviewTests(unittest.TestCase):
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
                     "client_devices_messages", "client_devices_preview", "client_devices_confirm", "open_device_chat",
+                    "client_devices_send",
                     "client_create_bridge_preview", "client_create_bridge_confirm",
                     "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                     "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
@@ -972,6 +973,11 @@ const assert = require("node:assert/strict");
     assert.ok(rows.some(m => m.task && m.handoff_ready));
     assert.ok(rows.some(m => m.read));
     const values = {to: peer, body: "hello"};
+    const direct = {...values, me: data.me, tail: data.tail};
+    assert.equal((await api.devicesSend({...direct, to: data.me})).ok, false);
+    assert.equal((await api.devicesSend({...direct, tail: ""})).ok, false);
+    assert.equal((await api.devicesSend(direct)).queued, true);
+    assert.equal((await api.devicesMessages(peer)).messages.at(-1).body, values.body);
     const preview = await api.devicesPreview("send", values);
     assert.equal((await api.devicesConfirm("send", values, preview.preview_hash, false)).ok, false);
     assert.equal((await api.devicesConfirm("send", values, preview.preview_hash, true)).queued, true);
@@ -1630,18 +1636,63 @@ require("./drawer.js");
         self.assertFalse(self.api._chat_open)
         self.api._present_chat.assert_not_called()
 
-    def test_device_outbox_refreshes_only_devices_after_delivery_or_failure(self):
+    def test_device_worker_refreshes_on_delivery_or_new_mail_only(self):
         with self.store.edit() as state:
             state["devices"] = {"status": "active"}
-        for outcome in (True, RuntimeError("offline"), False):
+        for delivery, incoming in ((True, False), (False, True), (False, False), (False, RuntimeError("offline"))):
             stop = Event()
-            with patch("swall.devices.drain", side_effect=[outcome]), patch.object(self.api, "_refresh") as refresh, \
-                    patch.object(self.api._outbox_wake, "wait", side_effect=lambda timeout: stop.set()):
-                webui._deliver_outbox(self.api, stop)
-            if outcome:
+            with patch("swall.devices.drain", return_value=delivery), \
+                    patch("swall.devices.poll", side_effect=[incoming]) as probe, \
+                    patch.object(self.api, "_refresh") as refresh, patch("swall.health.ring") as ring, \
+                    patch.object(self.api._device_wake, "wait", side_effect=lambda timeout: stop.set()):
+                webui._watch_devices(self.api, stop)
+            self.assertEqual(probe.call_count, int(not delivery))
+            if delivery or incoming is True:
                 refresh.assert_called_once_with(groups=[], kinds=["devices"])
+                ring.assert_called_once_with(self.store.data)
             else:
                 refresh.assert_not_called()
+                ring.assert_not_called()
+
+    def test_device_worker_refreshes_after_a_persisted_error(self):
+        with self.store.edit() as state:
+            state["devices"] = {"status": "active"}
+
+        def fail(*args):
+            with self.store.edit() as current:
+                current["devices"]["status"] = "alarm"
+            raise ValueError("unverified")
+
+        stop = Event()
+        with patch("swall.devices.drain", side_effect=fail), patch.object(self.api, "_refresh") as refresh, \
+                patch.object(self.api._device_wake, "wait", side_effect=lambda timeout: stop.set()):
+            webui._watch_devices(self.api, stop)
+        refresh.assert_called_once_with(groups=[], kinds=["devices"])
+
+    def test_device_poll_pacing_and_wizard_only_during_pairing(self):
+        for status, chat, drawer, setup, delay in (
+                ("waiting", False, False, True, 2), ("waiting", False, False, False, 2),
+                ("active", True, True, False, 2), ("active", False, True, False, 4),
+                ("active", False, False, False, 20), ("active", False, False, True, None),
+                ("removed", False, True, False, None)):
+            with self.store.edit() as state:
+                state["devices"] = dict(status=status, repo=dict(me="1"*32))
+            self.api._drawer_open, self.api._chat_open = drawer, chat
+            self.api._chat_target = {"device": "2"*32}
+            stop = Event()
+            ticks, probes = [0], []
+
+            def wait(seconds):
+                ticks[0] += seconds
+                if ticks[0] > (delay or 5):
+                    stop.set()
+
+            with patch("swall.devices.drain", return_value=False), \
+                    patch("swall.devices.poll", side_effect=lambda *a: probes.append(ticks[0])), \
+                    patch.object(webui.time, "monotonic", side_effect=lambda: ticks[0]), \
+                    patch.object(self.api._device_wake, "wait", side_effect=wait):
+                webui._watch_devices(self.api, stop, setup=setup)
+            self.assertEqual(probes, [0, delay] if delay else [])
 
     def test_external_device_changes_refresh_both_windows_and_preserve_group_scope(self):
         import json

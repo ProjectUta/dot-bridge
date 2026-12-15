@@ -1570,10 +1570,11 @@ main.py send-status ID [--json]
 | `client_devices_confirm(action, values, preview_hash, confirmed=false)` | `devicesConfirm` | 确认刚核对过的操作 |
 | `open_device_chat(peer)` | `openDeviceChat(peer)` | 在聊天窗口打开设备会话 |
 | `client_devices_messages(peer)` | `devicesMessages(peer)` | 读取与指定设备 ID 的会话和投递状态 |
+| `client_devices_send(values)` | `devicesSend(values)` | 从当前设备会话直接发送文字或任务 |
 
 ### 发现、状态和刷新
 
-登录后先查状态。`disabled` 时调用发现接口，展示 `repositories` 各项的设备名和数量。已登记的安装只使用绑定的仓库，发现结果为空列表。设备跟随后台扫描，可由完整客户端用已有的 `client_scan_now()` 触发。
+登录后先查状态。`disabled` 时调用发现接口，展示 `repositories` 各项的设备名和数量。已登记的安装只使用绑定的仓库，发现结果为空列表。配对和设备聊天期间，客户端会额外检查设备分支是否更新，有变化时单独同步。后台完整扫描仍可由 `client_scan_now()` 触发，只有完整扫描更新安全墙的扫描时间。
 
 确认设备操作、后台投递或扫描发现设备状态和消息变化时，刷新事件的 `kinds` 包含 `"devices"`。收到此类事件或全量刷新时，侧边栏重新读取设备状态，设备聊天页重新读取状态和当前会话。仅设备变化时可传 `groups: []`，扫描同时影响群聊时保留全量范围。空群组列表本身不表示设备有变化。
 
@@ -1589,7 +1590,7 @@ main.py send-status ID [--json]
 {"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-devices","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","sig":"<签名>","code":"482 913","request_hash":"<申请哈希>"}]}}
 ```
 
-状态的 `devices` 和 `requests` 就是设备列表和有效申请列表。设备 ID 是 32 个十六进制字符。`synced_at` 是本机同步时间，`last_activity` 是对端最近一次可核实的签名活动时间，未知时为 null。不要用它推断在线状态。申请卡显示 `code`，并提醒两台电脑的码一致再允许。新机只显示本机保存的配对码。已移除、拒绝或过期时可重新申请。
+状态的 `devices` 和 `requests` 就是设备列表和有效申请列表。设备 ID 是 32 个十六进制字符。`synced_at` 是本机同步时间，`last_activity` 是对端最近一次可核实的签名活动时间，未知时为 null。不要用它推断在线状态。申请卡显示 `code`，并提醒两台电脑的码一致再允许。新机显示连接请求已发送、等待另一台电脑扫描的提示和本机保存的配对码。连接后自动关闭配对窗口。已移除、拒绝或过期时可重新连接。
 
 仅 `active` 可收发。`waiting` 等待批准，`rejected` 表示申请被拒绝、删除或替换，`expired` 已满 24 小时，`removed` 本机已移除。`reset` 表示别的设备重置，`alarm` 表示无法确认名单或身份，两者都应突出显示 `warning`。告警期间保留上次可信名单供查看。`notices` 在模块内显示，不弹窗。
 
@@ -1604,7 +1605,7 @@ main.py send-status ID [--json]
 | approve、reject | `{id,request_hash}` | 核对预览的 request 及其六位码 |
 | rename | `{id,name}` | 名字可显示、1 至 40 字符、不区分大小写去重 |
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |
-| send | `{to,body,task?,directory?}` | 单个对端 ID。task 为布尔值，任务可带至多 1000 字符的目录说明。展示返回的 `warnings` 本地检查提示 |
+| send | `{to,body,task?,directory?}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |
 | read | `{id}` | 来信 ID，核对原文后将本机签名回执入队 |
 | handoff | `{id,target}` | 一次只转交一封。目标取 client_preferences 的 handoff_options，或 file。逐封展示 raw、analysis、goal 和目标并由用户确认 |
 
@@ -1642,6 +1643,14 @@ main.py send-status ID [--json]
 
 ```json
 {"args":["<对端 ID>"],"result":{"ok":true,"device":"<对端 ID>","label":"Notebook"}}
+```
+
+#### `client_devices_send(values)`
+
+仅完整客户端提供。点击发送，或在设备会话中按 Ctrl / Cmd + Enter，即可把消息签名并加入本地队列。该操作不联网、不弹确认框，不占用其他操作的预览。传入当前已核验名单中的本机 ID `me`、尾哈希 `tail` 和对端 ID `to`。可选的 `task` 是布尔值，只有任务可带至多 1000 字符的 `directory` 说明。入队失败保留草稿。后台投递时重新核对接收设备和远端名单，发布后才显示已发送。转交 AI 仍需单独确认。
+
+```json
+{"args":[{"me":"<本机 ID>","tail":"<尾哈希>","to":"<对端 ID>","body":"分镜已更新","task":false,"directory":""}],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
 ```
 
 #### `client_devices_messages(peer)`

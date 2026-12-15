@@ -412,7 +412,7 @@ def evaluate(h, now, anchor, *, alive):
     if not end_fresh:
         confirm("no_end", start_age)
         deadline(health.T_STALE - since)
-    elif not repos:
+    elif not repos and not (result == "ok" and end.get("devices_synced") is True):
         confirm("no_repos", start_age)
     v.red.sort(key=lambda f: ORDER.index(f.code))
     v.due = min(deadlines, default=None)

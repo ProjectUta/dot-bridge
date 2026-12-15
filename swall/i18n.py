@@ -519,28 +519,36 @@ _MESSAGES = {
 
 # Shared CLI/scan diagnostics are stored in Chinese, including in existing queues.
 # Translate only recognized messages. Paths, third-party errors and model prose are data.
+# Existing installations may still have the old wording saved from a previous sync.
+_DEVICE_ALIASES = {
+    "本机已被移出设备名单": "本机已断开连接，已停止收发消息",
+    "申请已过期，请重新申请": "连接请求已过期，请重新连接",
+    "申请已被拒绝或删除，请重新申请": "连接请求已被拒绝或删除，请重新连接",
+    "本机申请已被替换，请重新申请": "连接请求已被替换，请重新连接",
+    "已忽略无法验证的设备申请": "已忽略无法验证的连接请求",
+}
 _DIAGNOSTICS = {
     "设备名单有无法验证的改动": ("Unverifiable changes in the device list.", "デバイス一覧に検証できない変更があります。"),
-    "本机已被移出设备名单": ("This computer was removed from the device list.", "このコンピューターはデバイス一覧から削除されました。"),
+    "本机已断开连接，已停止收发消息": ("This computer is disconnected. Messaging is paused.", "この PC の接続が解除され、送受信を停止しました。"),
+    "连接请求已过期，请重新连接": ("The connection request expired. Please reconnect.", "接続リクエストの期限が切れました。再接続してください。"),
+    "连接请求已被拒绝或删除，请重新连接": ("The connection request was declined or removed. Please reconnect.", "接続リクエストが拒否または削除されました。再接続してください。"),
+    "连接请求已被替换，请重新连接": ("The connection request was replaced. Please reconnect.", "接続リクエストが置き換えられました。再接続してください。"),
+    "已忽略无法验证的连接请求": ("Ignored an unverifiable connection request.", "検証できない接続リクエストを無視しました。"),
     "设备名单已被『{name}』重置，本机已不在名单内。如果不是你本人操作，请立即检查 GitHub 账号安全": (
         "‘{name}’ reset the device list. This computer is no longer listed. If you did not do this, check your GitHub account security now.",
         "「{name}」がデバイス一覧をリセットし、この端末は一覧から外れました。心当たりがない場合は、すぐに GitHub アカウントの安全を確認してください。"),
     "所有旧设备都会失效": ("All previous devices will lose access.", "既存のデバイスはすべて無効になります。"),
     "两台电脑上的码一致再点允许": ("Allow only if both computers show the same code.", "両方のコードが一致することを確認してから許可してください。"),
     "仅本人及仓库协作者可见": ("Visible to you and repository collaborators.", "自分とリポジトリの共同作業者に表示されます。"),
-    "申请已过期，请重新申请": ("Request expired. Request access again.", "申請の期限が切れました。再申請してください。"),
-    "申请已被拒绝或删除，请重新申请": ("Request rejected or deleted. Request access again.", "申請が拒否または削除されました。再申請してください。"),
-    "本机申请已被替换，请重新申请": ("Request replaced. Request access again.", "申請が置き換えられました。再申請してください。"),
-    "已忽略无法验证的设备申请": ("Ignored an unverifiable join request.", "検証できない参加申請を無視しました。"),
     "已忽略无法核对的回执": ("Ignored an unverifiable receipt.", "検証できない既読確認を無視しました。"),
     "已丢弃未知设备或无法验证的消息": ("Dropped an unknown or unverifiable device message.", "不明な端末または検証できないメッセージを破棄しました。"),
     "设备预览已过期或内容已变化，请重新预览": ("Preview expired or changed. Preview again.", "期限切れまたは内容変更のため、もう一度プレビューしてください。"),
     "设备消息已变化，请重新同步并核对": ("Device message changed. Sync and review again.", "メッセージが変わりました。同期して再確認してください。"),
     "设备仓库缺少有效标记或版本不支持": ("Missing or unsupported device repository marker.", "デバイスリポジトリのマーカーがないか、未対応です。"),
     "请核对 GitHub 账号、私有状态和设备仓库身份": ("Check the GitHub account, repository identity and privacy.", "GitHub アカウント、リポジトリと非公開設定を確認してください。"),
-    "仓库已存在，不会覆盖。请检查设备标记后申请加入或更换仓库名": (
-        "Repository already exists. Check the device marker and request access or choose another name.",
-        "既存のリポジトリは上書きできません。マーカーを確認して参加申請するか、別の名前を選んでください。"),
+    "仓库已存在，不会覆盖。请检查设备标记后连接或更换仓库名": (
+        "Repository already exists. Check the device marker and connect or choose another name.",
+        "既存のリポジトリは上書きできません。マーカーを確認して接続するか、別の名前を選んでください。"),
     "设备名已使用": ("Device name already in use.", "このデバイス名は使用中です。"),
     "请填写 1 至 40 个可显示字符": ("Use 1–40 printable characters.", "表示できる文字を 1～40 文字入力してください。"),
     "本机密钥与名单不符": ("Local signing key does not match the device list.", "この端末の署名鍵が一覧と一致しません。"),
@@ -1158,6 +1166,7 @@ def diagnostic(message, lang, *, fallback=None, _depth=0):
     """Translate shared diagnostics at the UI boundary; leave opaque values intact."""
     if not message:
         return message
+    message = _DEVICE_ALIASES.get(message, message)
     if message in _DIAGNOSTICS and "{" not in message:
         return t(message, lang)
     for pattern, key in _PATTERNS:

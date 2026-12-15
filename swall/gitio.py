@@ -73,7 +73,7 @@ class Git:
             env["GIT_ALLOW_PROTOCOL"] = "https"
         if index_file is not None:
             env["GIT_INDEX_FILE"] = os.fspath(index_file)
-        if args[0] in ("diff", "fetch", "ls-remote"):
+        if args[0] in ("diff", "fetch", "ls-remote", "push"):
             # Parse Git's binary-file notice and classify network errors independently of the user's locale.
             env["LC_ALL"] = "C"
         command = ["-C", str(self.repo),
@@ -224,18 +224,27 @@ class Git:
             raise GitError("Git cat-file 批量输出含多余数据")
         return blobs
 
-    def objects(self, sha, directory):
-        """直接子项的名称、Git 模式、对象大小和 ID，不跟随符号链接。"""
+    def objects(self, sha, directory, *, recursive=False):
+        """Read modes, sizes and IDs at one commit. Recursive listings include directories."""
         prefix = directory.rstrip("/") + "/"
-        out = self.run("ls-tree", "-z", "-l", sha, "--", prefix).stdout
+        if recursive:
+            limit = 16 * 1024 * 1024
+            out = self.run("ls-tree", "-r", "-t", "-z", "-l", sha, "--", prefix, max_output=limit + 1).stdout
+            if len(out) > limit:
+                raise GitError("Git 目录清单过大")
+        else:
+            out = self.run("ls-tree", "-z", "-l", sha, "--", prefix).stdout
         entries = {}
         for record in out.split(b"\0"):
             if not record:
                 continue
             metadata, path = record.split(b"\t", 1)
             mode, _, oid, size = metadata.split()
-            name = path.decode("utf-8", "surrogateescape").removeprefix(prefix)
-            if "/" not in name:
+            path = path.decode("utf-8", "surrogateescape")
+            if not path.startswith(prefix):
+                continue  # -t may also include the parent directory itself.
+            name = path.removeprefix(prefix)
+            if recursive or "/" not in name:
                 entries[name] = (mode, int(size) if size != b"-" else 0, oid.decode("ascii"))
         return entries
 

@@ -694,6 +694,7 @@ class Run:
         self.active = None         # 正在扫的仓库
         self.legacy_names = {}     # 可唯一归属的旧健康记录
         self.configured = None     # config 里的仓库名；None 表示扫描没走到仓库循环
+        self.devices_synced = False
         self.loop_done = False     # 仓库循环走完了（repos_done）；没走完时最后开始的仓库不算做完
         self.previous = None       # begin 读到的 health.json 的 repos（order_repos 用）
         self.network_used = False  # 本次第一步联网已经放行过
@@ -1130,6 +1131,8 @@ def _finish_locked(run, stamp, result, error, *, fallback=False, owns_scan=False
     streak["interrupted"] = 0
     _open_entries(health).pop(run.id, None)
     health["last_end"] = {"run": run.id, "started": run.started, "at": stamp, "result": result, "error": error}
+    if result == "ok" and run.devices_synced:
+        health["last_end"]["devices_synced"] = True
     return write(path, health)
 
 
@@ -1366,6 +1369,12 @@ def repo_begin(run, group):
     run.started_repos.append(group)
     run.active = group
     return True
+
+
+@_scan_hook(_nothing)
+def devices_synced(run):
+    """Only the scheduled/manual scanner can attest a completed device scan."""
+    run.devices_synced = True
 
 
 @_scan_hook(_nothing)

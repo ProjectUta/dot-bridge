@@ -109,7 +109,11 @@ def _write(method, *, persist=False):
             if posted:
                 self._refresh(groups=posted, kinds=["notices"])
         elif result.get("ok"):
-            if method.__name__ in ("client_devices_confirm", "client_devices_start_confirm"):
+            device_write = method.__name__ in ("client_devices_send", "client_devices_confirm",
+                                               "client_devices_start_confirm")
+            if device_write or method.__name__ in ("open_device_chat", "toggle_drawer", "_toggle_requested"):
+                self._device_wake.set()
+            if device_write:
                 self._refresh(groups=[], kinds=["devices"])
             elif "groups" in result:
                 self._refresh(groups=result["groups"], kinds=["pending", "history"])
@@ -122,7 +126,7 @@ def _write(method, *, persist=False):
                 self._refresh(groups=[args[0] if args else kwargs["group"]], kinds=["history", "starred"])
             elif method.__name__ not in ("toggle_drawer", "_scan_open", "_toggle_requested"):
                 self._refresh()
-            if result.get("queued"):
+            if result.get("queued") and not device_write:
                 self._outbox_wake.set()
         return result
     return operation
@@ -266,6 +270,7 @@ class Api(ClientApi):
         self._history_to_save = {}
         self._seen_heads = {}
         self._outbox_wake = Event()
+        self._device_wake = Event()
         self._refresh_version = 0
         self._round_data = None
         self._round_lock = Lock()
@@ -1203,15 +1208,6 @@ def _deliver_outbox(api, stop):
             state = api._store.read()
             groups = {r["group"] for r in state["outbox"].values()
                       if r["kind"] != "device" and r["status"] == "pending"}
-            if state.get("devices") and not stop.is_set():
-                from . import devices
-                try:
-                    with api._store.broadcasting():
-                        changed = devices.drain(api._config, api._store)
-                except (OSError, ValueError, RuntimeError):
-                    changed = True  # A failed sync can still record an alarm or a delivery error.
-                if changed:
-                    api._refresh(groups=[], kinds=["devices"])
             check_mentions = time.monotonic() >= last_mentions
             if check_mentions:
                 groups.update(json.loads(k)[0] for k in state["mention_retries"])
@@ -1238,8 +1234,69 @@ def _deliver_outbox(api, stop):
         api._outbox_wake.clear()
 
 
-def _device_snapshot(store):
-    state = store.read()
+def _watch_devices(api, stop, *, setup=False):
+    """Keep device mail independent of group deliveries and the full scan schedule."""
+    from . import devices
+    store = api._store
+    wake = api._device_wake
+    shell = FileLock(store.data / "ui.lock", stale_after=None)
+    mode = None
+    next_probe = fast_until = 0
+    failures = 0
+    while not stop.is_set():
+        wake.clear()
+        delay = 5
+        state = None
+        try:
+            state = store.read()
+            data = state.get("devices", {})
+            pairing = data.get("status") == "waiting"
+            if setup and (not pairing or shell.observed_active()):
+                # An existing drawer also watches incoming approvals while hidden.
+                wake.wait(delay)
+                continue
+            chat = api._chat_open and bool((api._chat_target or {}).get("device"))
+            visible = api._drawer_open or chat or setup
+            current = (data.get("status"), visible, chat, data.get("repo", {}).get("me"))
+            now = time.monotonic()
+            if current != mode:
+                mode, next_probe, fast_until, failures = current, now, now + 120, 0
+            due = data.get("status") in ("active", "waiting") and now >= next_probe
+            changed = False
+            if data and not stop.is_set():
+                with store.broadcasting():
+                    if not setup and devices.drain(api._config, store, state):
+                        changed = True
+                    elif due:
+                        changed = devices.poll(api._config, store, data)
+            if changed:
+                api._refresh(groups=[], kinds=["devices"])
+                health.ring(store.data)
+                fast_until = time.monotonic() + 120
+            if changed or due:
+                now = time.monotonic()
+                interval = 2 if pairing or chat else 4
+                if now >= fast_until:
+                    interval = 10
+                if not visible and not pairing:
+                    interval = 20
+                next_probe, failures = now + interval, 0
+            if next_probe > time.monotonic():
+                delay = min(delay, max(0.1, next_probe - time.monotonic()))
+        except LockBusy:
+            delay = 1
+        except Exception:
+            # A failed ref probe does not change verification or wall health.
+            # Delivery and full sync can record an alarm or a retry before failing.
+            failures = min(4, failures + 1)
+            next_probe = time.monotonic() + 5 * 2 ** failures
+            with suppress(Exception):
+                if state is not None and _device_snapshot(store.read()) != _device_snapshot(state):
+                    api._refresh(groups=[], kinds=["devices"])
+        wake.wait(delay)
+
+
+def _device_snapshot(state):
     jobs = {key: row for key, row in state["outbox"].items() if row.get("kind") == "device"}
     return state.get("devices"), jobs
 
@@ -1302,7 +1359,7 @@ def _watch_ui(api, token, stop, wait_request=None):
             due = time.monotonic() >= next_refresh
             devices_changed = False
             if previous is None or stamp[0] != previous[0]:
-                snapshot = _device_snapshot(api._store)
+                snapshot = _device_snapshot(api._store.read())
                 devices_changed = previous is not None and snapshot != device_snapshot
                 device_snapshot = snapshot
             local = (previous and stamp[1:3] == previous[1:3] and stamp[4:] == previous[4:]
@@ -1445,6 +1502,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
 
     def started():
         Thread(target=_deliver_outbox, args=(api, stop), name="dotbridge-outbox", daemon=True).start()
+        Thread(target=_watch_devices, args=(api, stop), name="dotbridge-devices", daemon=True).start()
         if scan_focus is not None:
             try:
                 _scan_open(api, json.loads(scan_focus))
@@ -1465,6 +1523,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
     finally:
         stop.set()
         api._outbox_wake.set()
+        api._device_wake.set()
         api._drawer_card.close()
         api._chat_card.close()
         history.flush_disk_cache(api._store.data, api._history_to_save)
@@ -1604,11 +1663,14 @@ def run_setup(config, store, *, config_path=None):
             stop = Event()
             storage = _webview_storage(store.data, "setup-webview")
             try:
+                Thread(target=_watch_devices, args=(api, stop), kwargs={"setup": True},
+                       name="dotbridge-pairing", daemon=True).start()
                 webview.start(partial(_watch_setup, window, request, lock.token, stop),
                               gui=gui, debug=False, storage_path=str(storage),
                               **({"icon": str(title_icon)} if title_icon else {}))
             finally:
                 stop.set()
+                api._device_wake.set()
     except LockBusy:
         owner = read_json(lock.path)
         if isinstance(owner, dict) and owner.get("token"):

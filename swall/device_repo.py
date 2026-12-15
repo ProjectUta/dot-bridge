@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import time
+from urllib.parse import quote
 
 from . import device_protocol as p, groupadmin, send
 from .gitio import Git
@@ -116,20 +117,35 @@ class Snapshot:
     notices: set = field(default_factory=set)
     status: str = "disabled"
     warning: str = ""
+    directories: dict = field(default_factory=dict)
+
+    def objects(self, directory):
+        return self.directories.get(directory, {})
 
 
 def snapshot(git, repo, previous):
     pin = git.pin(repo["branch"])
-    entries = git.objects(pin, ".bridge")
-    p.require("DEVICES" in entries and marker(read_file(git, entries["DEVICES"], 1024)), INVALID)
+    # On Windows, starting a separate Git process per folder costs more than
+    # reading the device tree. Keep each listing bound to this immutable pin.
+    directories = {}
+    for path, entry in git.objects(pin, ".bridge", recursive=True).items():
+        directory, _, name = (".bridge/" + path).rpartition("/")
+        directories.setdefault(directory, {})[name] = entry
+    entries = directories.get(".bridge", {})
+    mark = entries.get("DEVICES")
+    p.require(mark and mark[0] == b"100644" and mark[1] <= 1024, INVALID)
     p.require(set(entries) == {"DEVICES", "devices"} and entries["devices"][0] == b"040000", p.ALARM)
-    files = git.objects(pin, ROOT)
+    files = directories.get(ROOT, {})
     p.require(all(k == "log.jsonl" or k in ("requests", "letters", "receipts") and v[0] == b"040000"
                   for k, v in files.items()), p.ALARM)
-    raw = read_file(git, files.get("log.jsonl"), 4 * 1024 * 1024)
+    log = files.get("log.jsonl")
+    p.require(log and log[0] == b"100644" and log[1] <= 4 * 1024 * 1024, p.ALARM)
+    blobs = git.blobs([mark[2], log[2]], max_letter_bytes=max(mark[1], log[1]))
+    p.require(marker(blobs[mark[2]]), INVALID)
+    raw = blobs[log[2]]
     roster = p.fold(raw, previous.get("tail", ""))
-    snap = Snapshot(git, pin, raw, roster)
-    for name, entry in git.objects(pin, REQUESTS).items():
+    snap = Snapshot(git, pin, raw, roster, directories=directories)
+    for name, entry in snap.objects(REQUESTS).items():
         try:
             data = read_file(git, entry, 2048)
             request = p.parse(data)
@@ -142,7 +158,7 @@ def snapshot(git, repo, previous):
                 snap.requests[request["id"]] = dict(request, request_hash=p.digest(data),
                                                     code=p.pairing_code(request))
         except (TypeError, ValueError, KeyError):
-            snap.notices.add("已忽略无法验证的设备申请")
+            snap.notices.add("已忽略无法验证的连接请求")
     if not previous:
         return snap
     me = repo["me"]
@@ -154,18 +170,32 @@ def snapshot(git, repo, previous):
                   and roster.requests.get(me) == previous.get("request_hash"), p.ALARM)
         snap.status = "active"
     elif me in roster.known:
-        snap.status, snap.warning = "removed", "本机已被移出设备名单"
+        snap.status, snap.warning = "removed", "本机已断开连接，已停止收发消息"
     else:
         row = snap.requests.get(me)
         if row and row["request_hash"] == previous["request_hash"]:
             snap.status = "waiting"
         elif row:
-            snap.status, snap.warning = "rejected", "本机申请已被替换，请重新申请"
+            snap.status, snap.warning = "rejected", "连接请求已被替换，请重新连接"
         elif time.time() - p.timestamp(previous["request_at"]) >= 86400:
-            snap.status, snap.warning = "expired", "申请已过期，请重新申请"
+            snap.status, snap.warning = "expired", "连接请求已过期，请重新连接"
         else:
-            snap.status, snap.warning = "rejected", "申请已被拒绝或删除，请重新申请"
+            snap.status, snap.warning = "rejected", "连接请求已被拒绝或删除，请重新连接"
     return snap
+
+
+def changed(config, previous, runner=None):
+    """Read a single ref as a wake-up hint. Never trust it for delivery or enrolment."""
+    repo = previous["repo"]
+    key, branch = repo["key"], repo["branch"]
+    p.require(groupadmin.parse_link(key) == key, HOST_ERROR)
+    exe, gh = send.gh_command(config, runner, timeout=5)
+    route = "repos/" + key + "/git/ref/heads/" + quote(branch, safe="/")
+    ref = json.loads(gh([exe, "api", route]))
+    p.require(isinstance(ref, dict) and ref.get("ref") == "refs/heads/" + branch
+              and isinstance(ref.get("object"), dict) and ref["object"].get("type") == "commit"
+              and isinstance(ref["object"].get("sha"), str), HOST_ERROR)
+    return ref["object"]["sha"] != previous["pin"]
 
 
 def current(config, store, previous, runner=None):
@@ -190,12 +220,19 @@ def current(config, store, previous, runner=None):
         raise
 
 
+class HeadChanged(send.DeliveryOffline):
+    """Another device published between fetch and the guarded push."""
+
+
 def publish(store, git, branch, base, changes):
     git.check_delivery_refs(branch)
     candidate = send._build(git, base, changes, "Sync signed device data", store.data)
     send._verify(git, base, candidate, changes)
     if not send.push_candidate(git, branch, base, candidate):
         git.fetch(branch)
-        if not git.is_ancestor(candidate, git.pin(branch)):
+        tip = git.pin(branch)
+        if not git.is_ancestor(candidate, tip):
+            if tip != base:
+                raise HeadChanged("设备仓库有更新，请同步后重试")
             raise send.DeliveryOffline("未确认设备投递结果，请同步后重试")
     return candidate

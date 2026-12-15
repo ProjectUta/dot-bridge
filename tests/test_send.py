@@ -15,7 +15,7 @@ from swall.gitio import Git
 from swall.parser import Letter, parse_letter
 from swall.scan import scan
 from swall.send import (ARCHIVE, INBOX, PreviewExpired, _gh, _reply_subject, deliver, letter_topic,
-                        make_preview, mention_body, mention_file)
+                        make_preview, mention_body, mention_file, push_candidate)
 from swall.state import Store
 
 
@@ -35,6 +35,22 @@ class GhTests(unittest.TestCase):
                 patch("swall.send.subprocess.run", return_value=done) as run:
             self.assertEqual(_gh(["gh", "api"], timeout=5), b"ok")
         self.assertEqual(run.call_args.kwargs["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+class LeaseTests(unittest.TestCase):
+    def test_remote_ref_race_is_rechecked_but_a_denied_push_is_final(self):
+        for error in (b" ! [remote rejected] abc -> main (incorrect old value provided)",
+                      b"remote: error: cannot lock ref 'refs/heads/main': is at abc but expected def\n"
+                      b" ! [remote rejected] abc -> main (failed to update ref)"):
+            with self.subTest(error=error), patch.object(Git, "run") as run:
+                run.return_value = subprocess.CompletedProcess(["git"], 1, b"", error)
+                self.assertFalse(push_candidate(Git(Path(".")), "main", "def", "abc"))
+        for error in (b" ! [remote rejected] abc -> main (pre-receive hook declined)",
+                      b"remote: permission denied"):
+            with self.subTest(error=error), patch.object(Git, "run") as run:
+                run.return_value = subprocess.CompletedProcess(["git"], 1, b"", error)
+                with self.assertRaises(ValueError):
+                    push_candidate(Git(Path(".")), "main", "def", "abc")
 
 
 class ReplySubjectTests(unittest.TestCase):

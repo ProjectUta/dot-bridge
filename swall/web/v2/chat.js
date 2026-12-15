@@ -2518,7 +2518,7 @@
 
   function openComposerConfirm(ev) {
     if (devicesChat && devicesChat.isActive()) {
-      devicesChat.openSendPreview();
+      devicesChat.sendMessage();
       return;
     }
     if (!state.groupId) {
@@ -2777,7 +2777,7 @@
 
   var composerDrafts = new Map();
   function leaveGroup() {
-    // Device chats share the composer and confirmation panel with the last group.
+    // Device chats share the composer. Leave the group's confirmation behind.
     state.groupVisit++;
     state.bodyLoading = {};
     if (state.groupId) composerDrafts.set(state.groupId, composerInputEl.value);
@@ -2800,14 +2800,6 @@
         chatFeedEl: chatFeedEl,
         composerInputEl: composerInputEl,
         composerSendEl: composerSendEl,
-        sendConfirmEl: sendConfirmEl,
-        sendConfirmTitleEl: sendConfirmTitleEl,
-        sendConfirmMetaEl: sendConfirmMetaEl,
-        sendConfirmWarningsEl: sendConfirmWarningsEl,
-        sendConfirmStatusEl: sendConfirmStatusEl,
-        sendConfirmPreviewEl: sendConfirmPreviewEl,
-        sendCancelBtnEl: sendCancelBtnEl,
-        sendConfirmBtnEl: sendConfirmBtnEl,
         deviceToChipEl: deviceToChipEl,
         deviceTaskChipEl: deviceTaskChipEl,
         deviceDirBarEl: deviceDirBarEl,
@@ -2855,6 +2847,10 @@
       var devicePeer = overrideDevice || (target && target.device) || null;
       if (devicePeer && devicesChat) {
         if (target && typeof target.chat_open === "boolean") state.chatOpenSeen = target.chat_open;
+        if (groups && inDeviceMode && devicesChat.activePeerId() === devicePeer && event.kinds.includes("devices")) {
+          // A mail-only update never needs to enumerate installed AI tools.
+          return devicesChat.refresh(devicePeer);
+        }
         var themePromise = window.DotBridgeData.clientTheme
           ? Promise.resolve(window.DotBridgeData.clientTheme()).catch(function () { return null; })
           : Promise.resolve(null);
@@ -3159,34 +3155,22 @@
   }
 
   composerInputEl.addEventListener("input", function () {
-    if (devicesChat && devicesChat.isActive()) {
-      devicesChat.invalidateDraft();
-    } else {
-      invalidateComposerDraft();
-    }
+    if (!(devicesChat && devicesChat.isActive())) invalidateComposerDraft();
   });
 
   composerInputEl.addEventListener("keydown", function (ev) {
     if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter" && devicesChat && devicesChat.isActive()) {
       ev.preventDefault();
-      devicesChat.openSendPreview();
+      if (!ev.repeat && !ev.isComposing) devicesChat.sendMessage();
     }
   });
 
   document.getElementById("composer-send").addEventListener("click", openComposerConfirm);
   sendCancelBtnEl.addEventListener("click", function () {
-    if (devicesChat && devicesChat.isActive()) {
-      devicesChat.cancelSendPreview(true);
-    } else {
-      hideSendConfirm(true);
-    }
+    if (!(devicesChat && devicesChat.isActive())) hideSendConfirm(true);
   });
   sendConfirmBtnEl.addEventListener("click", function () {
-    if (devicesChat && devicesChat.isActive()) {
-      devicesChat.confirmSend();
-    } else {
-      confirmSend();
-    }
+    if (!(devicesChat && devicesChat.isActive())) confirmSend();
   });
 
   document.addEventListener("keydown", function (ev) {
@@ -3197,11 +3181,7 @@
       } else if (state.toDropdownOpen) {
         setToDropdownOpen(false);
       } else if (!sendConfirmEl.classList.contains("is-hidden-el")) {
-        if (devicesChat && devicesChat.isActive()) {
-          devicesChat.cancelSendPreview(true);
-        } else {
-          hideSendConfirm(true);
-        }
+        hideSendConfirm(true);
       }
     }
   });

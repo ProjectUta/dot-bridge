@@ -14,17 +14,17 @@
       menu_add: "添加设备",
       menu_manage: "管理设备",
       collapse_aria: "展开或收起我的设备",
-      req_title: "新设备『{name}』申请加入",
+      req_title: "「{name}」想连接这台电脑",
       req_hint: "两台电脑上的码一致再点允许",
       approve_btn: "允许",
       reject_btn: "拒绝",
-      waiting_title: "等待其他设备批准",
-      waiting_hint: "请在已加入的电脑上核对这个 6 位配对码一致后再点允许。",
-      reapply_btn: "重新申请",
+      waiting_title: "连接请求已发送",
+      waiting_hint: "等待另一台电脑扫描。请在那台电脑的「我的设备」里核对这 6 位数字，一致后点「允许」。",
+      reconnect_btn: "重新连接",
       reset_link: "旧设备都不在身边？重置设备名单",
-      status_rejected: "申请已被拒绝或删除，可以重新申请。",
-      status_expired: "申请已超过 24 小时过期，请重新申请。",
-      status_removed: "本机已被移出设备名单，已停止收发。",
+      status_rejected: "连接请求已被拒绝或删除。",
+      status_expired: "连接请求已超过 24 小时，请重新连接。",
+      status_removed: "本机已断开连接，已停止收发消息。",
       status_reset_title: "设备名单已被重置",
       status_alarm_title: "设备名单状态异常",
       sending_paused: "当前状态已暂停收发消息，仅保留名单供查看。",
@@ -44,10 +44,8 @@
       composer_task_placeholder: "写下要交给「{name}」AI 的任务要求…",
       composer_locked_placeholder: "当前状态已暂停发送消息",
       send_btn: "发送",
-      back_to_edit: "返回修改",
-      confirm_send_btn: "确认发送",
       empty_feed_title: "与「{name}」开始互传",
-      empty_feed_tip: "在下方输入文字，点「发送」核对信封后再发出。打开「任务」可把事项交给对方电脑的 AI。",
+      empty_feed_tip: "输入文字即可发送。打开「任务」，可以把工作交给这台电脑上的 AI。",
       task_card_banner: "这是你自己从『{name}』发来的任务",
       task_sent_tag: "任务",
       handoff_btn: "转到 AI",
@@ -77,15 +75,6 @@
       kp_said: "说了什么：",
       translated_label: "译文：",
       suspicious_prefix: "可疑指令提醒：",
-      /* Send preview */
-      send_preview_title: "发送前确认",
-      send_preview_task_title: "任务 · 发送前确认",
-      send_preview_meta: "发给 {name}（{system}）· 仅设备仓库成员可见",
-      send_preview_envelope: "查看完整消息信封",
-      send_preview_dir_note: "工作目录说明（不授予访问权限）：{dir}",
-      send_warning_prefix: "提醒（{kind}）：{matches}",
-      send_warning_default_kind: "内容检查",
-      send_queued: "已确认 · 发送中",
       send_empty_err: "请输入消息正文",
       send_dir_too_long: "工作目录说明不能超过 1000 个字符",
       /* Modals common */
@@ -94,15 +83,13 @@
       preview_btn: "预览",
       confirm_btn: "确认",
       processing: "处理中…",
-      copy_code: "复制配对码",
-      copied: "已复制",
       op_failed: "操作失败，请重试",
       /* Enable / Discover modal */
       enable_title: "开启「我的设备」",
       enable_checking: "正在检查当前 GitHub 账号下是否已有设备仓库…",
       discover_found: "发现你已有 {count} 台设备（{names}），要把这台加进去吗？",
       discover_repo_label: "设备仓库",
-      discover_join_btn: "申请加入",
+      discover_join_btn: "连接这台电脑",
       discover_or_new: "新建独立设备仓库",
       enable_name_label: "这台电脑的名称",
       enable_name_hint: "1 至 40 个可显示字符，用于在多台电脑间区分。",
@@ -117,7 +104,7 @@
       kv_private_no: "公开仓库",
       kv_visibility: "可见范围",
       kv_files: "写入文件",
-      kv_device_name: "本机名称",
+      kv_device_name: "设备名称",
       kv_system: "系统",
       kv_code: "6 位配对码",
       kv_pubkey: "公钥指纹",
@@ -127,33 +114,33 @@
       enable_confirm_btn: "确认开启",
       enable_done: "已开启「我的设备」",
       /* Join / Reapply / Reset */
-      join_title: "申请加入设备名单",
-      join_preview_title: "确认提交加入申请",
-      join_preview_note: "提交后会生成一个 6 位配对码。请在已加入的电脑上核对一致后允许。",
+      join_title: "重新连接这台电脑",
+      join_preview_title: "连接这台电脑",
+      join_preview_note: "发送连接请求后，两台电脑将显示同一个 6 位配对码。",
       join_existing_devices: "已有设备",
-      join_confirm_btn: "提交申请",
-      join_done_title: "已提交加入申请",
-      join_done_hint: "去另一台电脑上核对配对码，两台电脑上的码一致再点允许。",
+      join_confirm_btn: "提交连接申请",
+      join_sending: "正在发送连接请求…",
+      connected: "已连接，可以互发消息了",
       reset_title: "重置设备名单",
       reset_preview_title: "确认重置设备名单",
       reset_old_devices: "以下旧设备将全部失效",
       reset_confirm_btn: "确认重置",
       reset_done: "设备名单已重置",
       /* Approve / Reject preview */
-      approve_preview_title: "确认允许新设备加入",
-      reject_preview_title: "确认拒绝加入申请",
+      approve_preview_title: "允许这台电脑连接？",
+      reject_preview_title: "拒绝这次连接？",
       approve_confirm_btn: "确认允许",
       reject_confirm_btn: "确认拒绝",
-      approve_done: "已允许新设备加入",
-      reject_done: "已拒绝该申请",
+      approve_done: "已允许连接",
+      reject_done: "已拒绝连接",
       /* Add device guide modal */
       add_title: "添加另一台电脑",
       add_intro: "按照以下步骤把你的另一台电脑加入「我的设备」：",
       add_steps: [
         "在另一台电脑上安装 Dot Bridge。",
         "使用同一个 GitHub 账号登录（设备仓库：{repo}）。",
-        "登录完成后，新电脑会自动发现已有设备并提示加入；也可以在新电脑侧栏的「我的设备」里发起加入。",
-        "回到这台电脑，核对申请卡片上的 6 位配对码与新电脑屏幕一致后，再点击「允许」。"
+        "登录后，按提示连接，或在新电脑侧栏的「我的设备」里选择「连接这台电脑」。",
+        "回到这台电脑，等连接请求出现。核对两边的 6 位配对码，一致后点「允许」。"
       ],
       /* Manage devices modal */
       manage_title: "管理设备",
@@ -169,7 +156,7 @@
       rename_confirm_btn: "确认改名",
       rename_done: "已修改设备名称",
       remove_preview_title: "二次确认：移除设备",
-      remove_warning: "移除后，该设备将无法继续收发消息，需要重新申请并核对配对码才能恢复。",
+      remove_warning: "移除后，这台电脑将停止收发消息。重新连接时需要再次核对配对码。",
       remove_self_warning: "你正在移除本机！确认后本机将立即停止收发消息，并转为「已移出」状态。",
       remove_confirm_btn: "确认移除",
       remove_done: "已移除该设备",
@@ -200,17 +187,17 @@
       menu_add: "Add device",
       menu_manage: "Manage devices",
       collapse_aria: "Toggle My Devices section",
-      req_title: "New device \"{name}\" wants to join",
+      req_title: "\"{name}\" wants to connect",
       req_hint: "Verify both computers show the same code before approving",
       approve_btn: "Allow",
       reject_btn: "Reject",
-      waiting_title: "Waiting for approval from another device",
-      waiting_hint: "Compare this 6-digit code on an existing device and click Allow there.",
-      reapply_btn: "Apply again",
+      waiting_title: "Connection request sent",
+      waiting_hint: "Waiting for the other computer to scan. In My Devices on that computer, compare the six digits and click Allow if they match.",
+      reconnect_btn: "Reconnect",
       reset_link: "Old devices unavailable? Reset device roster",
-      status_rejected: "Your join request was rejected or removed. You can apply again.",
-      status_expired: "Your join request expired after 24 hours. Please apply again.",
-      status_removed: "This device was removed from the roster. Messaging is stopped.",
+      status_rejected: "The connection request was declined or removed.",
+      status_expired: "The connection request expired after 24 hours. Please reconnect.",
+      status_removed: "This computer is disconnected. Messaging is paused.",
       status_reset_title: "Device roster was reset",
       status_alarm_title: "Device roster warning",
       sending_paused: "Messaging is paused in this state. The last verified roster remains viewable.",
@@ -229,10 +216,8 @@
       composer_task_placeholder: "Describe the task for {name}'s AI...",
       composer_locked_placeholder: "Sending is disabled in the current state",
       send_btn: "Send",
-      back_to_edit: "Edit",
-      confirm_send_btn: "Confirm send",
       empty_feed_title: "Start messaging {name}",
-      empty_feed_tip: "Write a message below and click Send to review the envelope before sending. Toggle Task to send work for that computer's AI.",
+      empty_feed_tip: "Send a message, or turn on Task to pass work to the AI on that computer.",
       task_card_banner: "Task sent by you from \"{name}\"",
       task_sent_tag: "Task",
       handoff_btn: "Hand off to AI",
@@ -261,14 +246,6 @@
       kp_said: "Summary: ",
       translated_label: "Translation: ",
       suspicious_prefix: "Suspicious instructions: ",
-      send_preview_title: "Confirm before sending",
-      send_preview_task_title: "Task · Confirm before sending",
-      send_preview_meta: "To {name} ({system}) · Visible to device repo collaborators",
-      send_preview_envelope: "Inspect full envelope",
-      send_preview_dir_note: "Working directory note (does not grant access): {dir}",
-      send_warning_prefix: "Notice ({kind}): {matches}",
-      send_warning_default_kind: "Content check",
-      send_queued: "Confirmed · Sending",
       send_empty_err: "Enter a message first",
       send_dir_too_long: "Working directory note cannot exceed 1000 characters",
       cancel: "Cancel",
@@ -276,14 +253,12 @@
       preview_btn: "Preview",
       confirm_btn: "Confirm",
       processing: "Working...",
-      copy_code: "Copy code",
-      copied: "Copied",
       op_failed: "Operation failed. Please try again.",
       enable_title: "Enable My Devices",
       enable_checking: "Checking your GitHub account for an existing device repository...",
       discover_found: "Found {count} existing device(s) ({names}). Join this computer?",
       discover_repo_label: "Device repository",
-      discover_join_btn: "Request to join",
+      discover_join_btn: "Connect this computer",
       discover_or_new: "Create a new device repository",
       enable_name_label: "Name for this computer",
       enable_name_hint: "1 to 40 printable characters to identify this computer.",
@@ -307,24 +282,24 @@
       kv_sender: "Sender device",
       enable_confirm_btn: "Confirm & enable",
       enable_done: "My Devices enabled",
-      join_title: "Request to join devices",
-      join_preview_title: "Confirm join request",
-      join_preview_note: "A 6-digit pairing code will be generated. Approve it on an existing device only if the codes match.",
+      join_title: "Reconnect this computer",
+      join_preview_title: "Connect this computer",
+      join_preview_note: "After you send the request, both computers will show a six-digit pairing code.",
       join_existing_devices: "Existing devices",
-      join_confirm_btn: "Send request",
-      join_done_title: "Join request sent",
-      join_done_hint: "Check the pairing code on another device and approve if both match.",
+      join_confirm_btn: "Send connection request",
+      join_sending: "Sending connection request…",
+      connected: "Connected. You can send messages now.",
       reset_title: "Reset device roster",
       reset_preview_title: "Confirm roster reset",
       reset_old_devices: "All old devices below will stop working",
       reset_confirm_btn: "Confirm reset",
       reset_done: "Device roster reset",
-      approve_preview_title: "Confirm allowing new device",
-      reject_preview_title: "Confirm rejecting request",
+      approve_preview_title: "Allow this computer to connect?",
+      reject_preview_title: "Decline this connection?",
       approve_confirm_btn: "Confirm allow",
       reject_confirm_btn: "Confirm reject",
-      approve_done: "Device approved",
-      reject_done: "Request rejected",
+      approve_done: "Connection allowed",
+      reject_done: "Connection declined",
       add_title: "Add another computer",
       add_intro: "Follow these steps to add another computer to My Devices:",
       add_steps: [
@@ -346,7 +321,7 @@
       rename_confirm_btn: "Confirm rename",
       rename_done: "Device renamed",
       remove_preview_title: "Confirm removing device",
-      remove_warning: "Once removed, this device can no longer send or receive messages until it applies and is approved again.",
+      remove_warning: "Messaging on this computer will stop. To reconnect, verify a new pairing code.",
       remove_self_warning: "You are removing THIS computer! Messaging on this computer will stop immediately.",
       remove_confirm_btn: "Confirm remove",
       remove_done: "Device removed",
@@ -376,17 +351,17 @@
       menu_add: "端末を追加",
       menu_manage: "端末を管理",
       collapse_aria: "自分の端末セクションを開閉",
-      req_title: "新しい端末『{name}』が参加を申請しています",
+      req_title: "「{name}」から接続リクエストが届きました",
       req_hint: "両方の PC でコードが一致することを確認してから許可してください",
       approve_btn: "許可",
       reject_btn: "拒否",
-      waiting_title: "他の端末の承認待ち",
-      waiting_hint: "既存の端末でこの 6 桁コードが一致することを確認し、許可を押してください。",
-      reapply_btn: "再申請",
+      waiting_title: "接続リクエストを送信しました",
+      waiting_hint: "もう一方の PC のスキャンを待っています。「自分の端末」で 6 桁のコードが一致したら「許可」を押してください。",
+      reconnect_btn: "再接続",
       reset_link: "古い端末が手元にありませんか？端末リストをリセット",
-      status_rejected: "申請が拒否または削除されました。再申請できます。",
-      status_expired: "申請は 24 時間経過して期限切れになりました。再申請してください。",
-      status_removed: "この端末はリストから削除されました。送受信は停止しています。",
+      status_rejected: "接続リクエストが拒否または削除されました。",
+      status_expired: "接続リクエストは 24 時間で期限切れになりました。再接続してください。",
+      status_removed: "この PC の接続が解除され、送受信を停止しました。",
       status_reset_title: "端末リストがリセットされました",
       status_alarm_title: "端末リストの警告",
       sending_paused: "現在の状態では送受信を停止しています。リストの閲覧のみ可能です。",
@@ -405,10 +380,8 @@
       composer_task_placeholder: "「{name}」の AI へのタスク内容を入力…",
       composer_locked_placeholder: "現在の状態では送信できません",
       send_btn: "送信",
-      back_to_edit: "戻って修正",
-      confirm_send_btn: "送信を確定",
       empty_feed_title: "「{name}」とメッセージを開始",
-      empty_feed_tip: "下の入力欄に文章を書き、「送信」で内容を確認してから送ります。「タスク」をオンにすると相手 PC の AI へ依頼できます。",
+      empty_feed_tip: "メッセージをそのまま送信できます。「タスク」をオンにすると、相手の PC の AI に作業を引き継げます。",
       task_card_banner: "『{name}』から自分宛てに送られたタスクです",
       task_sent_tag: "タスク",
       handoff_btn: "AI に渡す",
@@ -437,14 +410,6 @@
       kp_said: "要点: ",
       translated_label: "翻訳: ",
       suspicious_prefix: "不審な指示の警告: ",
-      send_preview_title: "送信前の確認",
-      send_preview_task_title: "タスク · 送信前の確認",
-      send_preview_meta: "宛先: {name}（{system}）· 端末リポジトリのアクセス権者が閲覧可能",
-      send_preview_envelope: "完全なメッセージ内容を確認",
-      send_preview_dir_note: "作業ディレクトリ説明（権限付与なし）: {dir}",
-      send_warning_prefix: "注意（{kind}）: {matches}",
-      send_warning_default_kind: "内容検査",
-      send_queued: "確定しました · 送信中",
       send_empty_err: "メッセージ本文を入力してください",
       send_dir_too_long: "作業ディレクトリ説明は 1000 文字以内で入力してください",
       cancel: "キャンセル",
@@ -452,14 +417,12 @@
       preview_btn: "プレビュー",
       confirm_btn: "確認",
       processing: "処理中…",
-      copy_code: "コードをコピー",
-      copied: "コピーしました",
       op_failed: "操作に失敗しました。再試行してください。",
       enable_title: "「自分の端末」を有効にする",
       enable_checking: "現在の GitHub アカウントで既存の端末リポジトリを確認中…",
       discover_found: "すでに {count} 台の端末（{names}）が見つかりました。この端末を追加しますか？",
       discover_repo_label: "端末リポジトリ",
-      discover_join_btn: "参加を申請",
+      discover_join_btn: "この PC を接続",
       discover_or_new: "新しい端末リポジトリを作成",
       enable_name_label: "この端末の名前",
       enable_name_hint: "1 から 40 文字の表示可能な文字で端末を区別します。",
@@ -474,7 +437,7 @@
       kv_private_no: "公開",
       kv_visibility: "閲覧範囲",
       kv_files: "作成ファイル",
-      kv_device_name: "この端末の名前",
+      kv_device_name: "端末名",
       kv_system: "システム",
       kv_code: "6 桁コード",
       kv_pubkey: "公開鍵",
@@ -483,24 +446,24 @@
       kv_sender: "送信端末",
       enable_confirm_btn: "確認して有効化",
       enable_done: "「自分の端末」を有効にしました",
-      join_title: "端末リストへの参加申請",
-      join_preview_title: "参加申請の確認",
-      join_preview_note: "申請後に 6 桁のペアリングコードが表示されます。既存端末で一致を確認してから許可してください。",
+      join_title: "この PC を再接続",
+      join_preview_title: "この PC を接続",
+      join_preview_note: "リクエストを送信すると、両方の PC に 6 桁のペアリングコードが表示されます。",
       join_existing_devices: "既存の端末",
-      join_confirm_btn: "申請を送信",
-      join_done_title: "参加申請を送信しました",
-      join_done_hint: "もう一方の PC でペアリングコードが一致することを確認して許可してください。",
+      join_confirm_btn: "接続リクエストを送信",
+      join_sending: "接続リクエストを送信中…",
+      connected: "接続しました。メッセージを送信できます。",
       reset_title: "端末リストをリセット",
       reset_preview_title: "端末リストのリセット確認",
       reset_old_devices: "以下の古い端末はすべて無効になります",
       reset_confirm_btn: "リセットを確定",
       reset_done: "端末リストをリセットしました",
-      approve_preview_title: "新しい端末の参加許可を確認",
-      reject_preview_title: "参加申請の拒否を確認",
+      approve_preview_title: "この PC の接続を許可しますか？",
+      reject_preview_title: "接続を拒否しますか？",
       approve_confirm_btn: "許可を確定",
       reject_confirm_btn: "拒否を確定",
-      approve_done: "新しい端末を許可しました",
-      reject_done: "参加申請を拒否しました",
+      approve_done: "接続を許可しました",
+      reject_done: "接続を拒否しました",
       add_title: "別の PC を追加",
       add_intro: "以下の手順で別の PC を「自分の端末」に追加できます：",
       add_steps: [
@@ -522,7 +485,7 @@
       rename_confirm_btn: "変更を確定",
       rename_done: "端末名を変更しました",
       remove_preview_title: "再確認：端末を削除",
-      remove_warning: "削除すると、この端末はメッセージを送受信できなくなります。再開には再申請とコード確認が必要です。",
+      remove_warning: "この端末では送受信が停止します。再接続するときにペアリングコードを再度確認してください。",
       remove_self_warning: "この端末自身を削除しようとしています。確定すると送受信が直ちに停止します。",
       remove_confirm_btn: "削除を確定",
       remove_done: "端末を削除しました",
@@ -687,36 +650,6 @@
     return String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") + " " + hh + ":" + mm;
   }
 
-  function copyText(text, onCopied) {
-    if (!text) return;
-    if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard.writeText(text).then(function () {
-        if (typeof onCopied === "function") onCopied();
-      }).catch(function () {
-        fallbackCopy(text, onCopied);
-      });
-      return;
-    }
-    fallbackCopy(text, onCopied);
-  }
-
-  function fallbackCopy(text, onCopied) {
-    try {
-      var ta = document.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "readonly");
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      var ok = document.execCommand("copy");
-      document.body.removeChild(ta);
-      if (ok && typeof onCopied === "function") onCopied();
-    } catch (_err) {
-      // Ignore copy failure
-    }
-  }
-
   function addKv(grid, label, value, opts) {
     var o = opts || {};
     var item = el("div", "device-kv-item" + (o.full ? " device-kv-item--full" : ""));
@@ -869,6 +802,9 @@
       status: null,
       collapsed: false,
       menuOpen: false,
+      statusSerial: 0,
+      pairing: null,
+      addGuide: null,
       lastSig: ""
     };
 
@@ -896,8 +832,26 @@
 
     function applyStatus(res) {
       if (!res || res.ok === false) return;
+      st.statusSerial += 1;
+      var previous = st.status;
       st.status = res;
-      st.lastSig = "";
+      if (previous && previous.status === "waiting" &&
+          (res.status !== "waiting" || previous.me !== res.me || previous.key !== res.key)) {
+        if (st.pairing) st.pairing.close();
+        if (res.status === "active" && previous.me === res.me && previous.key === res.key) {
+          toast(t("connected"));
+        }
+      }
+      var known = (previous && previous.requests) || [];
+      var incoming = (res.requests || []).some(function (request) {
+        return !known.some(function (old) {
+          return old.id === request.id && old.request_hash === request.request_hash;
+        });
+      });
+      if (incoming) {
+        if (st.addGuide) st.addGuide.close();
+        st.collapsed = false;
+      }
       render();
     }
 
@@ -905,10 +859,9 @@
       if (!window.DotBridgeData || typeof window.DotBridgeData.devicesStatus !== "function") {
         return Promise.resolve();
       }
+      var ticket = ++st.statusSerial;
       return window.DotBridgeData.devicesStatus().then(function (res) {
-        if (!res || res.ok === false) return;
-        st.status = res;
-        render();
+        if (ticket === st.statusSerial) applyStatus(res);
       }).catch(function () {});
     }
 
@@ -1033,16 +986,10 @@
       /* Status banners */
       if (statusKind === "waiting") {
         var waitBox = el("div", "device-banner device-banner--info");
+        waitBox.setAttribute("role", "status");
         waitBox.appendChild(el("div", "device-banner-title", t("waiting_title")));
         if (data.code) {
           waitBox.appendChild(el("div", "device-banner-code", data.code));
-          var waitActs = el("div", "device-banner-actions");
-          var copyBtn = el("button", "btn-soft device-btn-sm", t("copy_code"));
-          copyBtn.addEventListener("click", function () {
-            copyText(data.code, function () { toast(t("copied")); });
-          });
-          waitActs.appendChild(copyBtn);
-          waitBox.appendChild(waitActs);
         }
         waitBox.appendChild(el("div", "device-request-hint", t("waiting_hint")));
         body.appendChild(waitBox);
@@ -1050,11 +997,11 @@
         var warnBox = el("div", "device-banner device-banner--warn");
         warnBox.appendChild(el("div", "device-banner-text", data.warning || t("status_" + statusKind)));
         var actRow = el("div", "device-banner-actions");
-        var reapplyBtn = el("button", "devices-enable-btn", t("reapply_btn"));
-        reapplyBtn.addEventListener("click", function () {
-          openReapplyModal();
+        var reconnectBtn = el("button", "devices-enable-btn", t("reconnect_btn"));
+        reconnectBtn.addEventListener("click", function () {
+          openReconnectModal();
         });
-        actRow.appendChild(reapplyBtn);
+        actRow.appendChild(reconnectBtn);
         warnBox.appendChild(actRow);
         if (data.key && data.tail) {
           var resetLink = el("button", "device-link-btn", t("reset_link"));
@@ -1216,7 +1163,7 @@
             var grid = el("div", "device-kv-grid");
             addKv(grid, t("kv_device_name"), shownReq.name || req.name);
             addKv(grid, t("kv_system"), shownReq.system || req.system);
-            if (shownReq.code) addKv(grid, t("kv_code"), shownReq.code, { mono: true });
+            if (action === "reject" && shownReq.code) addKv(grid, t("kv_code"), shownReq.code, { mono: true });
             if (shownReq.public) addKv(grid, t("kv_pubkey"), shownReq.public.slice(0, 16) + "...", { mono: true, full: true });
             body.appendChild(grid);
           },
@@ -1466,7 +1413,7 @@
       });
     }
 
-    function openReapplyModal() {
+    function openReconnectModal() {
       var data = st.status || {};
       var defaultName = data.default_name || "";
       var nameInput;
@@ -1539,7 +1486,7 @@
           body.appendChild(grid);
         },
         onConfirm: function (modal) {
-          modal.setBusy(true, t("processing"));
+          modal.setBusy(true, t("join_sending"));
           window.DotBridgeData.devicesConfirm("join", values, preview.preview_hash, true).then(function (res) {
             modal.close();
             if (!res || res.ok === false) {
@@ -1548,23 +1495,19 @@
               return;
             }
             applyStatus(res);
-            if (res.code) {
-              modalHost.open({
-                title: t("join_done_title"),
+            if (res.status === "waiting" && res.code) {
+              st.pairing = modalHost.open({
+                title: t("waiting_title"),
                 hideConfirm: true,
                 cancelLabel: t("close"),
+                onClose: function () { st.pairing = null; },
                 build: function (doneBody) {
                   doneBody.appendChild(el("div", "device-code-large", res.code));
-                  var copyWrap = el("div", "device-banner-actions");
-                  var copyBtn = el("button", "btn-soft", t("copy_code"));
-                  copyBtn.addEventListener("click", function () {
-                    copyText(res.code, function () { toast(t("copied")); });
-                  });
-                  copyWrap.appendChild(copyBtn);
-                  doneBody.appendChild(copyWrap);
-                  doneBody.appendChild(el("div", "device-dialog-hint", t("join_done_hint")));
+                  doneBody.appendChild(el("div", "device-dialog-hint", t("waiting_hint")));
                 }
               });
+              // Catch an approval that arrived before the confirm call returned.
+              refresh();
             }
           }).catch(function () {
             modal.close();
@@ -1670,8 +1613,9 @@
 
     function openAddDeviceModal() {
       var repo = (st.status && st.status.key) || (st.status && st.status.default_repository) || "dot-bridge-devices";
-      modalHost.open({
+      st.addGuide = modalHost.open({
         title: t("add_title"),
+        onClose: function () { st.addGuide = null; },
         hideConfirm: true,
         cancelLabel: t("close"),
         build: function (body) {
@@ -1918,8 +1862,6 @@
       messagesError: "",
       taskOn: false,
       dirText: "",
-      pendingSend: null,
-      sendSerial: 0,
       actionSerial: 0,
       refreshSerial: 0,
       sending: new Map(),
@@ -1977,7 +1919,6 @@
       st.taskOn = saved ? Boolean(saved.taskOn) : false;
       st.dirText = saved ? (saved.dirText || "") : "";
       if (host.deviceDirInputEl) host.deviceDirInputEl.value = st.dirText;
-      hideSendConfirm(false);
     }
 
     function enter(peerId) {
@@ -1998,9 +1939,7 @@
 
     var origChrome = {
       placeholder: host.composerInputEl ? host.composerInputEl.placeholder : "",
-      sendBtn: host.composerSendEl ? host.composerSendEl.textContent : "",
-      sendCancel: host.sendCancelBtnEl ? host.sendCancelBtnEl.textContent : "",
-      sendConfirm: host.sendConfirmBtnEl ? host.sendConfirmBtnEl.textContent : ""
+      sendBtn: host.composerSendEl ? host.composerSendEl.textContent : ""
     };
 
     function exit() {
@@ -2008,7 +1947,6 @@
       leavePeer();
       st.activePeerId = null;
       st.lastFeedSig = "";
-      hideSendConfirm(false);
       if (host.chatWindowEl) host.chatWindowEl.classList.remove("is-device-mode");
       if (host.chatBadgeEl) host.chatBadgeEl.classList.remove("device-head-badge");
       if (host.composerInputEl) {
@@ -2018,12 +1956,6 @@
       if (host.composerSendEl) {
         host.composerSendEl.disabled = false;
         host.composerSendEl.textContent = origChrome.sendBtn || "发送";
-      }
-      if (host.sendCancelBtnEl && origChrome.sendCancel) {
-        host.sendCancelBtnEl.textContent = origChrome.sendCancel;
-      }
-      if (host.sendConfirmBtnEl && origChrome.sendConfirm) {
-        host.sendConfirmBtnEl.textContent = origChrome.sendConfirm;
       }
     }
 
@@ -2038,7 +1970,6 @@
         if (!canSend()) {
           st.actionSerial += 1;
           modalHost.dismiss();
-          hideSendConfirm(false);
           st.messages = [];
           st.messagesError = (st.status && st.status.warning) || t("peer_offline_feed");
           renderConversation();
@@ -2104,10 +2035,8 @@
 
       if (host.composerSendEl) {
         host.composerSendEl.disabled = !writable || isSending();
-        host.composerSendEl.textContent = t("send_btn");
+        host.composerSendEl.textContent = t(isSending() ? "delivery_pending" : "send_btn");
       }
-      if (host.sendCancelBtnEl) host.sendCancelBtnEl.textContent = t("back_to_edit");
-      if (host.sendConfirmBtnEl) host.sendConfirmBtnEl.textContent = t("confirm_send_btn");
       if (typeof host.onUpdateJumpLatest === "function") host.onUpdateJumpLatest();
     }
 
@@ -2574,33 +2503,9 @@
       });
     }
 
-    /* ====== Send Preview & Confirm (Reuses #send-confirm) ====== */
+    /* ====== Send directly to the local device queue ====== */
 
-    function hideSendConfirm(restoreFocus) {
-      st.sendSerial += 1;
-      st.pendingSend = null;
-      if (host.sendConfirmEl) host.sendConfirmEl.classList.add("is-hidden-el");
-      if (host.sendConfirmWarningsEl) {
-        clearChildren(host.sendConfirmWarningsEl);
-        host.sendConfirmWarningsEl.classList.add("is-hidden-el");
-      }
-      if (host.sendConfirmStatusEl) {
-        host.sendConfirmStatusEl.textContent = "";
-        host.sendConfirmStatusEl.classList.add("is-hidden-el");
-      }
-      if (restoreFocus && host.composerInputEl && !host.composerInputEl.disabled) {
-        host.composerInputEl.focus();
-      }
-      if (typeof host.onUpdateJumpLatest === "function") host.onUpdateJumpLatest();
-    }
-
-    function invalidateDraft() {
-      if (st.sending.delete(st.activePeerId)) renderComposer();
-      st.sendSerial += 1;
-      if (st.pendingSend) hideSendConfirm(false);
-    }
-
-    function openSendPreview() {
+    function sendMessage() {
       if (!st.activePeerId || isSending()) return;
       if (!canSend()) {
         toast((st.status && st.status.warning) || t("sending_paused"));
@@ -2619,84 +2524,22 @@
         return;
       }
       var values = {
+        me: st.status.me,
+        tail: st.status.tail,
         to: st.activePeerId,
         body: bodyVal,
         task: Boolean(st.taskOn),
         directory: dirVal
       };
 
-      hideSendConfirm(false);
-      var ticket = ++st.sendSerial;
-      var targetPeer = st.activePeerId;
-      window.DotBridgeData.devicesPreview("send", values).then(function (preview) {
-        if (ticket !== st.sendSerial || st.activePeerId !== targetPeer) return;
-        if (!preview || preview.ok === false) {
-          toast((preview && preview.error) || t("op_failed"));
-          return;
-        }
-        st.pendingSend = { peer: targetPeer, values: values, preview: preview };
-
-        var recip = preview.recipient || findDevice(targetPeer) || { name: targetPeer, system: "" };
-        var env = preview.envelope || values;
-        host.sendConfirmTitleEl.textContent = env.task ? t("send_preview_task_title") : t("send_preview_title");
-        host.sendConfirmMetaEl.textContent = t("send_preview_meta", {
-          name: recip.name || targetPeer,
-          system: recip.system || "-"
-        });
-
-        clearChildren(host.sendConfirmWarningsEl);
-        if (Array.isArray(preview.warnings) && preview.warnings.length) {
-          preview.warnings.forEach(function (w) {
-            var matches = Array.isArray(w.matches) ? w.matches.join("、") : "";
-            var item = el("div", "send-confirm-warning-item", t("send_warning_prefix", {
-              kind: w.kind || t("send_warning_default_kind"),
-              matches: matches
-            }));
-            host.sendConfirmWarningsEl.appendChild(item);
-          });
-          host.sendConfirmWarningsEl.classList.remove("is-hidden-el");
-        } else {
-          host.sendConfirmWarningsEl.classList.add("is-hidden-el");
-        }
-
-        if (host.sendConfirmStatusEl) {
-          if (env.task && env.directory) {
-            host.sendConfirmStatusEl.textContent = t("send_preview_dir_note", { dir: env.directory });
-            host.sendConfirmStatusEl.classList.remove("is-hidden-el");
-          } else {
-            host.sendConfirmStatusEl.textContent = "";
-            host.sendConfirmStatusEl.classList.add("is-hidden-el");
-          }
-        }
-
-        clearChildren(host.sendConfirmPreviewEl);
-        host.sendConfirmPreviewEl.appendChild(el("div", "device-confirm-body-text", env.body || bodyVal));
-        var details = el("details", "device-envelope-details");
-        details.appendChild(el("summary", "device-envelope-summary", t("send_preview_envelope")));
-        details.appendChild(el("pre", "device-envelope-pre", JSON.stringify(env, null, 2)));
-        host.sendConfirmPreviewEl.appendChild(details);
-
-        host.sendConfirmEl.classList.remove("is-hidden-el");
-        if (host.sendCancelBtnEl) {
-          try { host.sendCancelBtnEl.focus({ preventScroll: true }); } catch (_e) {}
-        }
-        if (typeof host.onUpdateJumpLatest === "function") host.onUpdateJumpLatest();
-      }).catch(function () {
-        if (ticket === st.sendSerial) toast(t("op_failed"));
-      });
-    }
-
-    function confirmSend() {
-      if (!st.pendingSend || isSending() || !canSend()) return;
-      var draft = st.pendingSend;
+      var draft = { peer: st.activePeerId, values: values };
       st.sending.set(draft.peer, draft);
-      hideSendConfirm(false);
       renderComposer();
 
       function finish(res) {
         if (st.sending.get(draft.peer) !== draft) return;
         st.sending.delete(draft.peer);
-        var sent = res && res.ok !== false;
+        var sent = res && res.ok && res.queued;
         if (sent) st.peerDrafts.delete(draft.peer);
         if (st.activePeerId !== draft.peer) return;
         if (!sent) {
@@ -2711,10 +2554,9 @@
         st.scrollToLatest = true;
         renderComposer();
         host.composerInputEl.focus();
-        toast(t("send_queued"));
         refresh();
       }
-      window.DotBridgeData.devicesConfirm("send", draft.values, draft.preview.preview_hash, true)
+      window.DotBridgeData.devicesSend(draft.values)
         .then(finish, function () { finish(null); });
     }
 
@@ -2722,7 +2564,6 @@
       host.deviceTaskChipEl.addEventListener("click", function () {
         if (!canSend() || isSending()) return;
         st.taskOn = !st.taskOn;
-        invalidateDraft();
         renderComposer();
         if (st.taskOn && host.deviceDirInputEl) host.deviceDirInputEl.focus();
       });
@@ -2737,7 +2578,6 @@
         if (host.deviceDirCountEl) {
           host.deviceDirCountEl.textContent = st.dirText.length + " / 1000";
         }
-        invalidateDraft();
       });
     }
 
@@ -2747,10 +2587,7 @@
       isActive: function () { return Boolean(st.activePeerId); },
       activePeerId: function () { return st.activePeerId; },
       refresh: refresh,
-      openSendPreview: openSendPreview,
-      confirmSend: confirmSend,
-      cancelSendPreview: hideSendConfirm,
-      invalidateDraft: invalidateDraft,
+      sendMessage: sendMessage,
       onLanguageChange: function () {
         st.lastFeedSig = "";
         if (st.activePeerId) renderConversation();

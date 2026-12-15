@@ -1896,8 +1896,8 @@
 
   function deviceStatus() {
     var warnings = {reset: "设备名单已被『新电脑』重置，本机已不在名单内。如果不是你本人操作，请立即检查 GitHub 账号安全",
-      removed: "本机已被移出设备名单", alarm: "设备名单有无法验证的改动",
-      rejected: "申请已被拒绝或删除，请重新申请", expired: "申请已过期，请重新申请"};
+      removed: "本机已断开连接，已停止收发消息", alarm: "设备名单有无法验证的改动",
+      rejected: "连接请求已被拒绝或删除，请重新连接", expired: "连接请求已过期，请重新连接"};
     var active = deviceMode === "active";
     var list = deviceMode === "disabled" ? [] : deviceMembers;
     return {ok: true, status: deviceMode, warning: warnings[deviceMode] || "", default_name: "Notebook",
@@ -2010,6 +2010,17 @@
     devicesPreview: function (action, values) { return deviceWrite(false, action, values); },
     devicesConfirm: function (action, values, hash, confirmed) {
       return deviceWrite(false, action, values, hash, confirmed, true);
+    },
+    devicesSend: function (values) {
+      if (isPywebviewPresent()) return callApi("client_devices_send", [values]);
+      if (!mockDeviceTarget(values.to) || values.me !== laptop.id || values.tail !== deviceTail || !values.body) {
+        return Promise.resolve({ok: false, error: "设备消息已变化，请重新同步并核对"});
+      }
+      var id = (++previewCounter).toString(16).padStart(64, "0");
+      deviceLetters.push({id: id, seq: deviceLetters.length + 1, from: laptop.id, to: values.to,
+        body: values.body, task: Boolean(values.task), directory: values.directory || "",
+        at: new Date().toISOString(), delivery: "pending", read: false});
+      return Promise.resolve({ok: true, queued: true, job: id, launched: false, groups: []});
     },
     devicesMessages: function (peer) {
       if (isPywebviewPresent()) return callApi("client_devices_messages", [peer]);

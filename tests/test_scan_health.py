@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 
 import swall
 from main import main
-from swall import changes, gitio, health
+from swall import changes, gitio, health, verdict
 from swall import scan as scanner
 from swall.gitio import Git, GitError
 from swall.scan import fetch_with_retry, scan
@@ -406,6 +406,26 @@ class ScanHealthCase(RepositoryFixture):
 
 
 class RepoFactTests(ScanHealthCase):
+    def test_successful_device_only_scan_clears_stale_health(self):
+        self.config["repos"] = []
+        with self.store.edit() as state:
+            state["devices"] = dict(status="active", repo=dict(me="1"*32))
+        with patch("swall.devices.sync", side_effect=[RuntimeError("offline")] * health.K_RUN + [0, LockBusy()]):
+            for _ in range(health.K_RUN):
+                errors, report = self.run_scan()
+                self.assertTrue(errors)
+                self.tick(60)
+            self.assertIn("FAILING", verdict.evaluate(report, self.clock, 0, alive=Mock()).codes())
+            errors, report = self.run_scan()
+            self.assertFalse(errors)
+            self.assertFalse(report["repos"])
+            self.assertIs(report["last_end"]["devices_synced"], True)
+            self.assertTrue(verdict.evaluate(report, self.clock, 0, alive=Mock()).ok)
+            self.tick(60)
+            _, busy = self.run_scan()
+            self.assertNotIn("devices_synced", busy["last_end"])
+            self.assertFalse(verdict.evaluate(busy, self.clock, 0, alive=Mock()).ok)
+
     def test_sh2_full_scan_and_fast_path_are_ok(self):
         begun = dict(self.clock)
         self.analyzer.side_effect = lambda *args, **kwargs: (self.tick(10), (VALID, None))[1]
@@ -1215,9 +1235,10 @@ class LocaleTests(ScanHealthCase):
             self.reader.remote_sha("main")
             pin = self.reader.pin("main")
             self.reader.diff_modes(pin, pin)
+            self.reader.run("push", "--dry-run", "origin", f"{pin}:refs/heads/main")
         locales = dict(seen)
-        self.assertEqual({k: locales[k] for k in ("fetch", "ls-remote", "diff", "rev-parse")},
-                         {"fetch": "C", "ls-remote": "C", "diff": "C", "rev-parse": "zh_CN.UTF-8"})
+        self.assertEqual({k: locales[k] for k in ("fetch", "ls-remote", "push", "diff", "rev-parse")},
+                         {"fetch": "C", "ls-remote": "C", "push": "C", "diff": "C", "rev-parse": "zh_CN.UTF-8"})
 
     def chinese_scenario(self, env):
         """第一次扫描并确认后，再推一个提交，然后改写历史（强推）：一封中文名的信和一个中文名的普通文件。

@@ -179,8 +179,10 @@ If you choose Claude and link a folder, Dot Bridge merges your identity and a Se
 ## My Devices (optional)
 
 1. On your first computer, choose **My Devices → Enable** in the sidebar. Name the computer and check the GitHub account and repository name in the preview. Select **Confirm & enable** to create a private repository. Its default name is `dot-bridge-devices`.
-2. Sign in to the same GitHub account on your other computer and follow the prompts to request access. Compare the six-digit pairing codes on both screens. Select **Allow** on the first computer and confirm only if the codes match.
-3. Select the other computer by name and write a message. To send a task card, select **Task** before you preview and confirm. Tasks never run automatically. To pass one to an assistant, select **Hand off to AI** on the receiving computer, check the original message and the destination, then confirm.
+2. Sign in to the same GitHub account on your other computer. Select **Connect this computer**, then **Send connection request**. Check the six digits on both screens. On the first computer, select **Allow** and confirm only if the codes match. The pairing window closes automatically once connected.
+3. Select the other computer by name, write a message and select **Send** or press Ctrl + Enter (Cmd + Enter on Mac). Messages appear as **Sending** until published. To send a task card, first select **Task**. Tasks never run automatically. To pass one to an assistant, select **Hand off to AI** on the receiving computer, check the original message and the destination, then confirm.
+
+While pairing or chatting, the client checks for device updates between scheduled scans. To reconnect a removed computer, select **Reconnect** in **My Devices** and verify a new pairing code.
 
 Repository collaborators can read your messages. Keep keys, verification codes and other sensitive information out of them. Removing a computer under **Manage devices** leaves the repository’s commit history intact.
 
