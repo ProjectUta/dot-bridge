@@ -876,7 +876,8 @@
         currentLang, st.collapsed, st.menuOpen, activeDeviceId,
         data ? {
           status: data.status, key: data.key, me: data.me, code: data.code,
-          warning: data.warning, notices: data.notices, devices: data.devices, requests: data.requests
+          warning: data.warning, notices: data.notices, notice_ids: data.notice_ids,
+          devices: data.devices, requests: data.requests
         } : null
       ]);
       if (st.lastSig === sig) return;
@@ -1024,12 +1025,37 @@
       }
 
       /* Inline notices inside section (never popups) */
-      var notices = Array.isArray(data.notices) ? data.notices.filter(Boolean) : [];
+      var notices = Array.isArray(data.notices) ? data.notices : [];
       if (notices.length) {
         var noticeList = el("div", "device-notices");
         noticeList.setAttribute("role", "status");
-        notices.forEach(function (note) {
-          noticeList.appendChild(el("div", "device-notice-item", String(note)));
+        notices.forEach(function (note, index) {
+          if (!note) return;
+          var item = el("div", "device-notice-item");
+          item.appendChild(el("span", "", note));
+          var id = data.notice_ids && data.notice_ids[index];
+          if (id) {
+            var close = el("button", "icon-close device-notice-close");
+            close.title = t("close");
+            close.setAttribute("aria-label", close.title);
+            close.appendChild(svgIcon(14, null, [["path", { d: "M5 5l14 14M19 5L5 19" }]]));
+            close.addEventListener("click", function () {
+              close.disabled = true;
+              window.DotBridgeData.devicesDismissNotice(id).then(function (res) {
+                if (!res || !res.ok) {
+                  close.disabled = false;
+                  toast((res && res.error) || t("op_failed"));
+                  return;
+                }
+                refresh();
+              }).catch(function () {
+                close.disabled = false;
+                toast(t("op_failed"));
+              });
+            });
+            item.appendChild(close);
+          }
+          noticeList.appendChild(item);
         });
         body.appendChild(noticeList);
       }

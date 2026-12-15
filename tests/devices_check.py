@@ -652,6 +652,12 @@ class DevicesJourney(unittest.TestCase):
         self.attack_remote(desk, laptop)
 
         self.remove_laptop(self.a)
+        notice = self.a.drawer.locator(".device-notice-item").filter(has_text=device_mail.BAD)
+        notice.get_by_role("button", name="关闭").click()
+        expect(notice).to_have_count(0)
+        self.sync(self.a)
+        expect(notice).to_have_count(0)
+        expect(self.a.drawer.locator(".device-list .device-row-name")).to_have_text([DESK])
         self.sync(self.b, "removed")
         expect(self.b.drawer.locator(".device-banner--warn")).to_contain_text("本机已断开连接")
         self.assert_paused(self.b, desk)

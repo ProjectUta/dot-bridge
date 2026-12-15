@@ -18,7 +18,7 @@ SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferenc
                   "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
                   "client_api_providers", "client_api_save", "client_api_delete", "client_api_test")
 CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_devices_preview", "client_devices_confirm",
-                  "client_devices_messages", "client_devices_send", "open_device_chat",
+                  "client_devices_messages", "client_devices_send", "client_devices_dismiss_notice", "open_device_chat",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
                   "client_groups", "client_letters", "client_body", "client_status", "client_theme",
@@ -57,6 +57,10 @@ class ClientApi(SetupApi):
 
     def client_devices_status(self):
         return devices.status(self._store)
+
+    @_api_write
+    def client_devices_dismiss_notice(self, notice_id):
+        return devices.dismiss_notice(self._store, notice_id)
 
     def client_devices_discover(self):
         return devices.discover(self._config, self._store)

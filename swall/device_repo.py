@@ -114,13 +114,23 @@ class Snapshot:
     roster: p.Roster
     requests: dict = field(default_factory=dict)
     expired: dict = field(default_factory=dict)
-    notices: set = field(default_factory=set)
+    notices: dict = field(default_factory=dict)
     status: str = "disabled"
     warning: str = ""
     directories: dict = field(default_factory=dict)
 
     def objects(self, directory):
         return self.directories.get(directory, {})
+
+    def notice(self, text, directory, name):
+        mode, _, oid = self.objects(directory)[name]
+        self.notices.setdefault(text, []).append((directory, name, mode.decode("ascii"), oid))
+
+    def notice_ids(self):
+        # Bind each dismissal to the rejected entries, independent of unrelated commits.
+        # ASCII JSON also handles Git names decoded with surrogateescape.
+        return {text: p.digest(json.dumps([text, sorted(entries)]).encode("ascii"))
+                for text, entries in self.notices.items()}
 
 
 def snapshot(git, repo, previous):
@@ -158,7 +168,7 @@ def snapshot(git, repo, previous):
                 snap.requests[request["id"]] = dict(request, request_hash=p.digest(data),
                                                     code=p.pairing_code(request))
         except (TypeError, ValueError, KeyError):
-            snap.notices.add("已忽略无法验证的连接请求")
+            snap.notice("已忽略无法验证的连接请求", REQUESTS, name)
     if not previous:
         return snap
     me = repo["me"]

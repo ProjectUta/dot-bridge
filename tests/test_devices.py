@@ -170,6 +170,32 @@ class DevicesTests(RepositoryFixture):
         self.assertFalse(self.a.client_devices_preview("send", dict(to=active["me"], body="hi"))["ok"])
         self.assertFalse(self.a.client_devices_messages(active["me"])["ok"])
 
+    def test_dismiss_removed_device_mail_until_rejected_entries_change(self):
+        a, b = self.pair()
+        self.apply(self.b, "send", to=a, body="Before removal")
+        self.sync(self.b)
+        removed = self.apply(self.a, "remove", id=b)
+        notice, = removed["notices"]
+        first, = removed["notice_ids"]
+        self.assertTrue(self.a.client_devices_dismiss_notice(first)["ok"])
+        self.assertFalse(self.sync(self.a)["notices"])
+        self.apply(self.a, "rename", id=a, name="Room")
+        self.assertFalse(devices.status(Store(self.a._store.data))["notices"])
+        self.edit(remote.LETTERS + "/" + b + "-1.json", b"{}")
+        changed = self.sync(self.a)
+        self.assertEqual(changed["notices"], [notice])
+        second, = changed["notice_ids"]
+        self.assertNotEqual(first, second)
+        self.a.client_devices_dismiss_notice(first)
+        self.assertEqual(self.a.client_devices_status()["notice_ids"], [second])
+
+        # A user upgrading from a text-only cache can dismiss before the first scan.
+        with self.a._store.edit() as state:
+            del state["devices"]["notice_ids"]
+        legacy, = self.a.client_devices_status()["notice_ids"]
+        self.a.client_devices_dismiss_notice(legacy)
+        self.assertFalse(self.sync(self.a)["notices"])
+
     def test_substitution(self):
         request = self.start()
         tail = self.a.client_devices_status()["tail"]

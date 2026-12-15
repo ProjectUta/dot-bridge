@@ -15,11 +15,30 @@ STALE = "设备预览已过期或内容已变化，请重新预览"
 START = ("enable", "join", "reset")
 
 
+def _notice_ids(data):
+    if "notice_ids" in data:
+        return data["notice_ids"]
+    # Older installations cached only the text and the last verified revision.
+    return {text: p.digest(p.canonical([text, data.get("pin")])) for text in data.get("notices", [])}
+
+
+def dismiss_notice(store, notice_id):
+    with store.edit() as state:
+        data = state.get("devices", {})
+        for text, current in _notice_ids(data).items():
+            if current == notice_id:
+                data.setdefault("dismissed_notices", {})[text] = current
+                break
+    return {"ok": True}
+
+
 def status(store):
     data = store.read().get("devices", {})
+    ids = _notice_ids(data)
+    visible = [text for text in sorted(ids) if data.get("dismissed_notices", {}).get(text) != ids[text]]
     result = dict(ok=True, status=data.get("status", "disabled"), key=data.get("repo", {}).get("key"),
                   me=data.get("repo", {}).get("me"), warning=data.get("warning", ""),
-                  notices=data.get("notices", []), devices=data.get("members", []),
+                  notice_ids=[ids[text] for text in visible], devices=data.get("members", []),
                   tail=data.get("tail"), code=data.get("code"), synced_at=data.get("synced_at"),
                   default_name=data.get("local_name") or platform.node()[:40].strip(),
                   default_repository=remote.DEFAULT)
@@ -30,7 +49,7 @@ def status(store):
         result["code"] = None
     lang = i18n.current(store.data)
     result["warning"] = i18n.diagnostic(result["warning"], lang)
-    result["notices"] = [i18n.diagnostic(note, lang) for note in result["notices"]]
+    result["notices"] = [i18n.diagnostic(note, lang) for note in visible]
     return result
 
 
@@ -44,6 +63,7 @@ def _keep_sequence(state, data):
 
 def remember(store, data, snap, messages=None, delivered=()):
     active = snap.status == "active"
+    roster_only = active and messages is None
     if messages is None:
         messages = data.get("messages", {}) if data.get("pin") == snap.pin else {}
     if not active:
@@ -63,18 +83,27 @@ def remember(store, data, snap, messages=None, delivered=()):
             data = dict(data, local_name=row["name"])
         members.append(dict(row, local=local, unread=unread,
                             last_activity=p.now() if local else snap.roster.activity.get(row["id"])))
+    ids = snap.notice_ids()
     with store.edit() as state:
         for job in delivered:
             state["outbox"].pop(job, None)
         data = _keep_sequence(state, data)
         live = state.get("devices", {})
+        dismissed = {}
         if live.get("repo") == data["repo"]:
             # An analysis may have finished while this fetch was in flight.
             device_mail.copy_reviews(messages, live.get("messages", {}))
+            # A click may race the fetch. A roster-only preview hasn't checked mail yet.
+            legacy = "notice_ids" not in live and live.get("pin") == snap.pin
+            for text, old in live.get("dismissed_notices", {}).items():
+                if text in ids and (ids[text] == old or legacy):
+                    dismissed[text] = ids[text]
+                elif roster_only and text not in ids:
+                    dismissed[text] = old
         state["devices"] = dict(data, pin=snap.pin, tail=snap.roster.tail, members=members,
                                 status=snap.status, warning=snap.warning, synced_at=p.now(),
                                 requests=list(snap.requests.values()) if active else [],
-                                notices=sorted(snap.notices), messages=messages)
+                                notices=sorted(ids), notice_ids=ids, dismissed_notices=dismissed, messages=messages)
 
 
 def discover(config, store, runner=None):

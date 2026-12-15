@@ -868,7 +868,7 @@ class ReviewTests(unittest.TestCase):
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
                     "client_devices_messages", "client_devices_preview", "client_devices_confirm", "open_device_chat",
-                    "client_devices_send",
+                    "client_devices_send", "client_devices_dismiss_notice",
                     "client_create_bridge_preview", "client_create_bridge_confirm",
                     "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                     "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
@@ -969,6 +969,9 @@ const assert = require("node:assert/strict");
     await api.openChat("moonfen/field-notes", null);
     assert.equal((await api.chatTarget()).device, undefined);
     assert.ok(data.requests.length && data.notices.length);
+    assert.equal(data.notices.length, data.notice_ids.length);
+    assert.equal((await api.devicesDismissNotice(data.notice_ids[0])).ok, true);
+    assert.deepEqual((await api.devicesStatus()).notices, []);
     const rows = (await api.devicesMessages(peer)).messages;
     assert.ok(rows.some(m => m.task && m.handoff_ready));
     assert.ok(rows.some(m => m.read));

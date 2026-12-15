@@ -1563,6 +1563,7 @@ main.py send-status ID [--json]
 | 本地 API | DotBridgeData 方法 | 用途 |
 | --- | --- | --- |
 | `client_devices_status()` | `devicesStatus()` | 读本机已核验的名单、待处理申请和状态 |
+| `client_devices_dismiss_notice(notice_id)` | `devicesDismissNotice(id)` | 仅在本机关闭指定的设备提示 |
 | `client_devices_discover()` | `devicesDiscover()` | GitHub 登录后检查本人私库，包含自定义名称 |
 | `client_devices_start_preview(action, values)` | `devicesStartPreview` | 引导专用操作集，限 enable、join、reset |
 | `client_devices_start_confirm(action, values, preview_hash, confirmed=false)` | `devicesStartConfirm` | 确认引导操作 |
@@ -1587,12 +1588,20 @@ main.py send-status ID [--json]
 #### `client_devices_status()`
 
 ```json
-{"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-devices","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","sig":"<签名>","code":"482 913","request_hash":"<申请哈希>"}]}}
+{"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-devices","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","sig":"<签名>","code":"482 913","request_hash":"<申请哈希>"}]}}
 ```
 
 状态的 `devices` 和 `requests` 就是设备列表和有效申请列表。设备 ID 是 32 个十六进制字符。`synced_at` 是本机同步时间，`last_activity` 是对端最近一次可核实的签名活动时间，未知时为 null。不要用它推断在线状态。申请卡显示 `code`，并提醒两台电脑的码一致再允许。新机显示连接请求已发送、等待另一台电脑扫描的提示和本机保存的配对码。连接后自动关闭配对窗口。已移除、拒绝或过期时可重新连接。
 
 仅 `active` 可收发。`waiting` 等待批准，`rejected` 表示申请被拒绝、删除或替换，`expired` 已满 24 小时，`removed` 本机已移除。`reset` 表示别的设备重置，`alarm` 表示无法确认名单或身份，两者都应突出显示 `warning`。告警期间保留上次可信名单供查看。`notices` 在模块内显示，不弹窗。
+
+#### `client_devices_dismiss_notice(notice_id)`
+
+```json
+{"args":["<提示 ID>"],"result":{"ok":true}}
+```
+
+`client_devices_status()` 返回的 `notice_ids` 与 `notices` 按顺序一一对应。点击右侧关闭按钮后，本机记住该批异常记录。重复扫描和重启不会再次显示同一条提示。异常记录变化时会产生新的 ID，旧 ID 无法关闭新提示。此操作不影响 `warning` 和设备名单。
 
 ### 预览和确认
 
@@ -1618,7 +1627,7 @@ main.py send-status ID [--json]
 #### `client_devices_start_confirm(action, values, preview_hash, confirmed=false)`
 
 ```json
-{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-devices","tail":"<尾哈希>"},"<预览哈希>",true],"result":{"ok":true,"status":"waiting","key":"Fern/dot-bridge-devices","me":"<新机 ID>","default_name":"Notebook","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T11:59:00Z","code":"482 913","warning":"","notices":[],"devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":false,"unread":0,"last_activity":null}],"requests":[]}}
+{"args":["join",{"name":"Notebook","key":"Fern/dot-bridge-devices","tail":"<尾哈希>"},"<预览哈希>",true],"result":{"ok":true,"status":"waiting","key":"Fern/dot-bridge-devices","me":"<新机 ID>","default_name":"Notebook","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T11:59:00Z","code":"482 913","warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<设备 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":false,"unread":0,"last_activity":null}],"requests":[]}}
 ```
 
 #### `client_devices_preview(action, values)`

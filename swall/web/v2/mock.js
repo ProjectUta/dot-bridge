@@ -1873,6 +1873,7 @@
 
   // Device fixtures are isolated from groups and never open an assistant or a file.
   var deviceMode = getQueryParam("devices") || "disabled";
+  var deviceNoticeDismissed = false;
   var deviceKey = "Fern/dot-bridge-devices";
   var desk = {id: "1".repeat(32), name: "书房台式", system: "Windows", public: "a".repeat(64)};
   var laptop = {id: "2".repeat(32), name: "笔记本", system: "Darwin", public: "b".repeat(64)};
@@ -1904,7 +1905,8 @@
       default_repository: "dot-bridge-devices", key: list.length ? deviceKey : null, me: list.length ? laptop.id : null,
       code: deviceMode === "waiting" ? "482 913" : null, tail: list.length ? deviceTail : null,
       requests: active ? deviceRequests : [], synced_at: list.length ? deviceRequest.at : null,
-      notices: active ? ["已丢弃未知设备或无法验证的消息"] : [],
+      notices: active && !deviceNoticeDismissed ? ["已丢弃未知设备或无法验证的消息"] : [],
+      notice_ids: active && !deviceNoticeDismissed ? ["mock-notice"] : [],
       devices: list.map(function (m) {
         return Object.assign({}, m, {local: m.id === laptop.id, last_activity: deviceRequest.at, unread: active ? deviceLetters.filter(function (r) {
           return r.from === m.id && r.to === laptop.id && !r.read;
@@ -1997,6 +1999,11 @@
     },
     devicesStatus: function () {
       return isPywebviewPresent() ? callApi("client_devices_status", []) : Promise.resolve(deviceStatus());
+    },
+    devicesDismissNotice: function (id) {
+      if (isPywebviewPresent()) return callApi("client_devices_dismiss_notice", [id]);
+      if (id === "mock-notice") deviceNoticeDismissed = true;
+      return Promise.resolve({ok: true});
     },
     devicesDiscover: function () {
       if (isPywebviewPresent()) return callApi("client_devices_discover", []);

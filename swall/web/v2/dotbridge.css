@@ -6335,7 +6335,11 @@ html[data-theme="dark"] .device-banner--danger {
 }
 
 .device-notice-item {
-  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 5px 4px 10px;
   border-radius: 9px;
   background: var(--surface-subtle);
   border: 1px solid var(--hairline);
@@ -6343,6 +6347,11 @@ html[data-theme="dark"] .device-banner--danger {
   line-height: 1.45;
   color: var(--ink-secondary);
   overflow-wrap: anywhere;
+}
+
+.device-notice-close {
+  flex: 0 0 24px;
+  height: 24px;
 }
 
 /* Device roster list rows in drawer */

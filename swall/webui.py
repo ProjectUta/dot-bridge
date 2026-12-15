@@ -113,7 +113,9 @@ def _write(method, *, persist=False):
                                                "client_devices_start_confirm")
             if device_write or method.__name__ in ("open_device_chat", "toggle_drawer", "_toggle_requested"):
                 self._device_wake.set()
-            if device_write:
+            if method.__name__ == "client_devices_dismiss_notice":
+                self._refresh(drawer_only=True, groups=[], kinds=["devices"])
+            elif device_write:
                 self._refresh(groups=[], kinds=["devices"])
             elif "groups" in result:
                 self._refresh(groups=result["groups"], kinds=["pending", "history"])

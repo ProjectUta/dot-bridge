@@ -63,7 +63,8 @@ def _batch(snap, directory, limit):
     entries = snap.objects(directory)
     valid = {k: v for k, v in entries.items() if v[0] == b"100644" and v[1] <= limit}
     if len(valid) != len(entries):
-        snap.notices.add(BAD)
+        for name in entries.keys() - valid.keys():
+            snap.notice(BAD, directory, name)
     names = list(valid)
     for offset in range(0, len(names), 64):
         batch = names[offset:offset + 64]
@@ -91,7 +92,7 @@ def collect(config, data, snap):
                 activity = snap.roster.activity
                 activity[item["from"]] = max(activity.get(item["from"], ""), item["at"])
         except (ValueError, KeyError, TypeError):
-            snap.notices.add(BAD)
+            snap.notice(BAD, remote.LETTERS, name)
     for name, _, raw in _batch(snap, remote.RECEIPTS, 1024):
         try:
             row = p.parse(raw)
@@ -103,7 +104,7 @@ def collect(config, data, snap):
                 activity = snap.roster.activity
                 activity[row["from"]] = max(activity.get(row["from"], ""), row["at"])
         except (ValueError, KeyError, TypeError):
-            snap.notices.add("已忽略无法核对的回执")
+            snap.notice("已忽略无法核对的回执", remote.RECEIPTS, name)
     return messages
 
 

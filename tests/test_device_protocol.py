@@ -61,7 +61,7 @@ class ProtocolTests(unittest.TestCase):
         messages = device_mail.collect(dict(max_letter_bytes=65536), data, snap)
         self.assertEqual(list(messages), [message_id])
         self.assertFalse(messages[message_id]["read"])
-        self.assertEqual(snap.notices, {device_mail.BAD, "已忽略无法核对的回执"})
+        self.assertEqual(set(snap.notices), {device_mail.BAD, "已忽略无法核对的回执"})
 
     def test_storage(self):
         path = self.store.data / ("device-key-" + self.me["id"]) / "seed"
