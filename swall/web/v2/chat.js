@@ -5,6 +5,11 @@
   var chatBadgeEl = document.getElementById("chat-badge");
   var chatTitleEl = document.getElementById("chat-title");
   var chatMembersEl = document.getElementById("chat-members");
+  var chatMembersTextEl = document.getElementById("chat-members-text");
+  var membersPanelEl = document.getElementById("chat-members-panel");
+  var membersPanelOpen = false;
+  // 设备私聊时标题下面写设备的信息，不是群成员：另用一行，成员行和面板只在群聊里显示。
+  var deviceChatSubEl = document.getElementById("device-chat-sub");
   var filterPendingBtn = document.getElementById("filter-pending-btn");
   var chatFeedEl = document.getElementById("chat-feed");
   var jumpLatestBtnEl = document.getElementById("jump-latest-btn");
@@ -1987,12 +1992,75 @@
     }
   }
 
+  // 标题下的成员行写“N 位成员：我、甲、乙”，放不下就省略号；点它列出全部成员：“我”排第一，
+  // 其他人写“备注（id）”或 id，还没入群的和已退出的灰色放在后面。
+  function memberRoster() {
+    var me = state.me || "";
+    var active = normalizeMembers(state.data && state.data.members).filter(function (m) { return !m.departed; });
+    var listed = {};
+    active.forEach(function (m) { listed[m.id] = true; });
+    var info = state.data && Array.isArray(state.data.member_info) ? normalizeMembers(state.data.member_info) : [];
+    var rest = info.filter(function (m) { return !listed[m.id]; });
+    return {
+      me: me,
+      active: active.filter(function (m) { return m.id === me; }).concat(active.filter(function (m) { return m.id !== me; })),
+      notJoined: rest.filter(function (m) { return !m.departed; }),
+      departed: rest.filter(function (m) { return m.departed; })
+    };
+  }
+
+  function renderMemberLine() {
+    if (!chatMembersEl || !chatMembersTextEl) return;
+    var roster = state.groupId && state.data ? memberRoster() : null;
+    if (!roster || !roster.active.length) {
+      chatMembersTextEl.textContent = "";
+      chatMembersEl.classList.add("is-hidden-el");
+      setMembersPanelOpen(false);
+      return;
+    }
+    var names = roster.active.map(function (m) { return m.id === roster.me ? "我" : m.shortName; });
+    chatMembersTextEl.textContent = roster.active.length + " 位成员：" + names.join("、");
+    chatMembersEl.classList.remove("is-hidden-el");
+    if (membersPanelOpen) renderMembersPanel(roster);
+  }
+
+  function renderMembersPanel(roster) {
+    clearChildren(membersPanelEl);
+    var title = document.createElement("div");
+    title.className = "members-panel-title";
+    title.textContent = "群成员 " + roster.active.length + " 位";
+    membersPanelEl.appendChild(title);
+    function row(text, extraClass) {
+      var el = document.createElement("div");
+      el.className = "members-panel-row" + (extraClass ? " " + extraClass : "");
+      el.textContent = text;
+      el.title = text;
+      membersPanelEl.appendChild(el);
+    }
+    function named(m) {
+      return m.shortName && m.shortName !== m.id ? m.shortName + "（" + m.id + "）" : m.id;
+    }
+    roster.active.forEach(function (m) {
+      row(m.id === roster.me ? "我（" + m.id + "）" : named(m), m.id === roster.me ? "is-me" : "");
+    });
+    roster.notJoined.forEach(function (m) { row(named(m) + "（未入群）", "is-departed"); });
+    roster.departed.forEach(function (m) { row(named(m) + "（已退出）", "is-departed"); });
+  }
+
+  function setMembersPanelOpen(open) {
+    if (!membersPanelEl || !chatMembersEl) return;
+    membersPanelOpen = Boolean(open) && Boolean(state.groupId && state.data);
+    if (membersPanelOpen) renderMembersPanel(memberRoster());
+    membersPanelEl.classList.toggle("is-hidden-el", !membersPanelOpen);
+    chatMembersEl.setAttribute("aria-expanded", membersPanelOpen ? "true" : "false");
+  }
+
   function renderHeader() {
     if (!state.groupId || !state.data) {
       chatTitleEl.textContent = "暂无群组";
       chatTitleEl.title = "";
       chatBadgeEl.textContent = "--";
-      chatMembersEl.textContent = "";
+      renderMemberLine();
       document.title = "Dot Bridge · 群聊";
       filterPendingBtn.textContent = "待审";
       state.otherMembers = [];
@@ -2008,23 +2076,7 @@
     chatBadgeEl.textContent = label.slice(0, 2).toUpperCase();
     document.title = "Dot Bridge · " + label;
 
-    var allMembers = normalizeMembers(state.data.members);
-    var me = state.me || "";
-    clearChildren(chatMembersEl);
-    allMembers.forEach(function (m, idx) {
-      if (idx > 0) {
-        chatMembersEl.appendChild(document.createTextNode(" · "));
-      }
-      var nameText = m.id === me ? m.id : m.displayName;
-      if (m.departed) {
-        var depEl = document.createElement("span");
-        depEl.className = "is-departed";
-        depEl.textContent = nameText + "（已退出）";
-        chatMembersEl.appendChild(depEl);
-      } else {
-        chatMembersEl.appendChild(document.createTextNode(nameText));
-      }
-    });
+    renderMemberLine();
 
     var msgs = state.data.messages || [];
     var warnings = getActiveWarnings();
@@ -2810,6 +2862,7 @@
     state.bodyLoading = {};
     if (state.groupId) composerDrafts.set(state.groupId, composerInputEl.value);
     setToDropdownOpen(false);
+    setMembersPanelOpen(false);
     hideSendConfirm(false);
   }
 
@@ -2824,7 +2877,7 @@
         chatWindowEl: chatWindowEl,
         chatBadgeEl: chatBadgeEl,
         chatTitleEl: chatTitleEl,
-        chatMembersEl: chatMembersEl,
+        chatMembersEl: deviceChatSubEl,
         chatFeedEl: chatFeedEl,
         composerInputEl: composerInputEl,
         composerSendEl: composerSendEl,
@@ -3156,6 +3209,28 @@
     ev.stopPropagation();
     setToDropdownOpen(!state.toDropdownOpen);
   });
+
+  if (chatMembersEl && membersPanelEl) {
+    // 成员行和面板在可拖动的标题栏（pywebview-drag-region）里：按下时不往外传，免得点它变成拖窗口。
+    [chatMembersEl, membersPanelEl].forEach(function (el) {
+      el.addEventListener("mousedown", function (ev) { ev.stopPropagation(); });
+    });
+    chatMembersEl.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (state.toDropdownOpen) setToDropdownOpen(false);
+      setMembersPanelOpen(!membersPanelOpen);
+    });
+    membersPanelEl.addEventListener("click", function (ev) { ev.stopPropagation(); });
+    // 捕获阶段听：点在会截住冒泡的控件上（例如“发给”小框）也关面板，不和别的弹层同时开着。
+    document.addEventListener("click", function (ev) {
+      if (membersPanelOpen && !chatMembersEl.contains(ev.target) && !membersPanelEl.contains(ev.target)) {
+        setMembersPanelOpen(false);
+      }
+    }, true);
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && membersPanelOpen) setMembersPanelOpen(false);
+    });
+  }
 
   toSelectAllEl.addEventListener("click", function (ev) {
     ev.stopPropagation();

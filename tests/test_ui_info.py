@@ -241,5 +241,102 @@ const assert = require("node:assert/strict");
         subprocess.run(["node", "-e", script], cwd=WEB, check=True, timeout=10)
 
 
+class MemberLineTests(unittest.TestCase):
+    """标题下的成员行：人数加名字，放不下省略号；点开小面板列全部成员。"""
+
+    def test_header_line_is_a_button_with_a_panel(self):
+        page = read("chat.html")
+        self.assertIn('<button class="chat-sub chat-members-btn is-hidden-el group-only-el" id="chat-members" type="button" '
+                      'aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-members-panel"', page)
+        self.assertIn('<span class="chat-members-text" id="chat-members-text"></span>', page)
+        self.assertIn('<div class="members-panel is-hidden-el group-only-el" id="chat-members-panel" role="dialog" '
+                      'aria-label="群成员">', page)
+
+    def test_line_counts_members_and_puts_me_first(self):
+        script = read("chat.js")
+        roster = part(script, "function memberRoster() {", "function renderMemberLine() {")
+        self.assertIn("active: active.filter(function (m) { return m.id === me; }).concat(active.filter(function (m) "
+                      "{ return m.id !== me; }))", roster)
+        self.assertIn("departed: rest.filter(function (m) { return m.departed; })", roster)
+        line = part(script, "function renderMemberLine() {", "function renderMembersPanel(")
+        self.assertIn('return m.id === roster.me ? "我" : m.shortName;', line)
+        self.assertIn('chatMembersTextEl.textContent = roster.active.length + " 位成员：" + names.join("、");', line)
+        # 没有群、或群里没有在群成员时整行藏起来并关上面板；面板开着时随数据刷新重画。
+        self.assertIn('      chatMembersTextEl.textContent = "";\n'
+                      '      chatMembersEl.classList.add("is-hidden-el");\n'
+                      '      setMembersPanelOpen(false);\n'
+                      '      return;\n', line)
+        self.assertIn('    chatMembersEl.classList.remove("is-hidden-el");\n'
+                      '    if (membersPanelOpen) renderMembersPanel(roster);\n', line)
+        header = part(script, "function renderHeader() {", "function renderFeed(")
+        self.assertEqual(header.count("renderMemberLine();"), 2)
+        self.assertNotIn('createTextNode(" · ")', header)
+
+    def test_panel_lists_me_first_and_departed_last_in_grey(self):
+        script = read("chat.js")
+        panel = part(script, "function renderMembersPanel(roster) {", "function setMembersPanelOpen(")
+        self.assertIn('return m.shortName && m.shortName !== m.id ? m.shortName + "（" + m.id + "）" : m.id;', panel)
+        self.assertIn('row(m.id === roster.me ? "我（" + m.id + "）" : named(m)', panel)
+        self.assertLess(panel.index("roster.active.forEach"), panel.index("roster.notJoined.forEach"))
+        self.assertLess(panel.index("roster.notJoined.forEach"), panel.index("roster.departed.forEach"))
+        self.assertIn('row(named(m) + "（未入群）", "is-departed");', panel)
+        self.assertIn('row(named(m) + "（已退出）", "is-departed");', panel)
+        self.assertIn("el.textContent = text;", panel)
+        self.assertRegex(read("dotbridge.css"), r"\n\.members-panel-row\.is-departed \{ color: var\(--ink-muted\); \}")
+
+    def test_panel_opens_without_dragging_the_window_and_closes_like_a_menu(self):
+        script = read("chat.js")
+        wiring = part(script, "if (chatMembersEl && membersPanelEl) {", "toSelectAllEl.addEventListener(")
+        # 标题栏是拖动区（pywebview-drag-region）：按下不往外传。
+        self.assertIn('<header class="chat-head pywebview-drag-region">', read("chat.html"))
+        self.assertIn('el.addEventListener("mousedown", function (ev) { ev.stopPropagation(); });', wiring)
+        self.assertIn("[chatMembersEl, membersPanelEl].forEach", wiring)
+        self.assertIn('chatMembersEl.addEventListener("click", function (ev) {\n'
+                      '      ev.stopPropagation();\n'
+                      '      if (state.toDropdownOpen) setToDropdownOpen(false);\n'
+                      '      setMembersPanelOpen(!membersPanelOpen);\n'
+                      '    });', wiring)
+        self.assertIn('if (ev.key === "Escape" && membersPanelOpen) setMembersPanelOpen(false);', wiring)
+        # 点别处就关：在捕获阶段听，点到会截住冒泡的控件（例如“发给”小框）也关。
+        self.assertIn('document.addEventListener("click", function (ev) {\n'
+                      '      if (membersPanelOpen && !chatMembersEl.contains(ev.target) && !membersPanelEl.contains(ev.target)) {\n'
+                      '        setMembersPanelOpen(false);\n'
+                      '      }\n'
+                      '    }, true);', wiring)
+        opener = part(script, "function setMembersPanelOpen(open) {", "function renderHeader() {")
+        self.assertIn('chatMembersEl.setAttribute("aria-expanded", membersPanelOpen ? "true" : "false");', opener)
+
+    def test_line_shrinks_with_an_ellipsis_and_leaves_the_right_side_alone(self):
+        css = read("dotbridge.css")
+        self.assertRegex(css, r"\n\.chat-members-text \{\s*min-width: 0;\s*overflow: hidden;\s*text-overflow: ellipsis;"
+                              r"\s*white-space: nowrap;\s*\}")
+        # 左边（徽标、群名、成员行）可以缩，右边按钮区（筛选按钮和关闭按钮）不缩，不会被成员行挤掉。
+        self.assertRegex(css, r"\n\.chat-head-left \{[^}]*min-width: 0;")
+        self.assertRegex(css, r"\n\.chat-head-right \{[^}]*flex-shrink: 0;")
+        self.assertIn(".chat-title-col { min-width: 0; position: relative; }", css)
+
+    def test_device_chat_shows_the_device_line_instead_of_the_members(self):
+        # 和另一台设备私聊时没有群成员：成员行和面板只在群聊里显示，设备的信息写在另一行。
+        # 设备的会话往它的标题行整个写文字（textContent），给它成员行就会把成员行里的文字和 ▾ 一起冲掉。
+        page = read("chat.html")
+        self.assertIn('<div class="chat-sub device-only-el" id="device-chat-sub"></div>',
+                      part(page, '<div class="chat-title-col">', '<div class="chat-head-right">'))
+        css = read("dotbridge.css")
+        self.assertIn(".chat-window.is-device-mode .group-only-el {\n  display: none !important;\n}", css)
+        self.assertIn(".chat-window:not(.is-device-mode) .device-only-el {\n  display: none !important;\n}", css)
+        script = read("chat.js")
+        self.assertIn('var deviceChatSubEl = document.getElementById("device-chat-sub");', script)
+        host = part(script, "window.DotBridgeDevices.createChatController({", "})")
+        self.assertIn("chatMembersEl: deviceChatSubEl,", host)
+        self.assertNotIn("chatMembersEl: chatMembersEl", host)
+        self.assertNotIn("chatMembersTextEl", host)
+        # 进设备私聊（以及换群）时离开原来的群：开着的成员面板同“发给”小框一起关上。
+        leave = part(script, "function leaveGroup() {", "function switchComposerGroup(")
+        self.assertIn("    setToDropdownOpen(false);\n    setMembersPanelOpen(false);\n", leave)
+        self.assertIn("leaveGroup();", part(script, "if (!inDeviceMode && state.groupId) {", "}"))
+        self.assertIn("leaveGroup();", part(script, "function switchComposerGroup(group) {", "}"))
+        self.assertIn("host.chatMembersEl.textContent = subParts.join(", read("devices.js"))
+
+
 if __name__ == "__main__":
     unittest.main()

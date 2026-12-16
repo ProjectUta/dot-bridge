@@ -17,7 +17,9 @@
         <span class="group-badge" id="chat-badge">DB</span>
         <div class="chat-title-col">
           <div class="chat-title" id="chat-title">群聊</div>
-          <div class="chat-sub" id="chat-members"></div>
+          <button class="chat-sub chat-members-btn is-hidden-el group-only-el" id="chat-members" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-members-panel" title="点击查看全部成员"><span class="chat-members-text" id="chat-members-text"></span><span class="chat-members-caret" aria-hidden="true">▾</span></button>
+          <div class="members-panel is-hidden-el group-only-el" id="chat-members-panel" role="dialog" aria-label="群成员"></div>
+          <div class="chat-sub device-only-el" id="device-chat-sub"></div>
         </div>
       </div>
       <div class="chat-head-right">
