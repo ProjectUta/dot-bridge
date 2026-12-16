@@ -30,6 +30,7 @@ class Native:
         self.behavior = None
         self._level = 0
         self.log = []
+        self.miniaturized = False
 
     def level(self):
         return self._level
@@ -58,6 +59,13 @@ class Native:
     def setFrame_display_(self, frame, display):
         (self.x, self.y), (self.w, self.h) = frame
         self.log.append(("frame", frame))
+
+    def isMiniaturized(self):
+        return self.miniaturized
+
+    def deminiaturize_(self, sender):
+        self.miniaturized = False
+        self.log.append(("deminiaturize", sender))
 
 
 class Clock:
@@ -190,6 +198,13 @@ class MacWindowMotionTests(unittest.TestCase):
         self.assertEqual(self.motion.bounds(), [1100, 60, 320, 800])       # 900 - 40 - 800
         self.motion.place([200, 50, 320, 700])
         self.assertEqual((self.native.x, self.native.y, self.native.w, self.native.h), (200, 150, 320, 700))
+
+    def test_minimized_window_comes_back_from_the_dock_before_it_is_shown(self):
+        self.motion.deminiaturize()
+        self.assertEqual(self.native.log, [])                 # not minimized: nothing to do
+        self.native.miniaturized = True
+        self.motion.deminiaturize()
+        self.assertEqual((self.native.miniaturized, self.native.log), (False, [("deminiaturize", None)]))
 
     def test_chat_card_rises_from_below_where_it_was_left(self):
         native = Native(300, 200, 640, 720, self.screen)

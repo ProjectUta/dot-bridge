@@ -11,7 +11,7 @@ SPEC-client §8 安全约束照旧：页面只用 `textContent` 写数据（不�
 - **B2 聊天卡片焦点回写**：新方法 `client_chat_focus(group, focus=None)`，不占 UI 写锁以外的东西、不显示 / 不动窗口。`focus` 为信件文件名、`"warning:<完整 sha>"` 或 null。校验同 `open_chat`；更新 `_chat_target`（信件 → `{group, filename}`；告警 → `{group, filename: null, warning}`；null → `{group, filename: null}`）；若是待审信件，同 `open_chat` 设置当前选中项。然后只刷新**侧边栏**窗口（不刷新聊天卡片，避免回环）。返回 `{"ok": true, ...target}`。把它加进 `clientapi.py` 的方法白名单。
 - **B3 聊天是否打开**：`client_chat_target()` 多返回 `chat_open`（布尔）。`close_chat()` 关闭后刷新一次侧边栏；`open_chat()` 打开后也刷新一次侧边栏。
 - **B4 转到去处**：`get_settings().handoff_options` 不再列出 `file`（"只打开交接单所在文件夹"）；`set_handoff("file")` 按非法参数拒绝；已保存为 `file` 或无效时，取第一个可用的 AI 选项作为生效值。仅当本机一个 AI 都不可用时，内部仍可退回写交接单并打开文件夹（不作为可选项出现）。
-- **B5 聊天卡片可调大小**（Windows）：无边框聊天窗口四边、四角都能拖动改变大小，边缘命中宽度约 6 px（按 DPI 缩放），鼠标显示对应的双向箭头；最小 480×520（逻辑像素）。调整后的大小存本机设置，下次打开沿用；开合动画按当前大小走，不得跳回默认尺寸。不影响顶部拖动移动窗口、不影响 DWM 阴影和圆角。侧边栏不加。Mac 先不做，留 TODO。
+- **B5 聊天卡片可调大小**（Windows）：无边框聊天窗口四边、四角都能拖动改变大小，边缘命中宽度约 6 px（按 DPI 缩放），鼠标显示对应的双向箭头；最小 480×520（逻辑像素）。调整后的大小存本机设置，下次打开沿用；开合动画按当前大小走，不得跳回默认尺寸。不影响顶部拖动移动窗口、不影响 DWM 阴影和圆角。侧边栏不加。Mac 先不做，留 TODO。（后续已补：两平台都存位置和大小 `chat_bounds`，旧的 `chat_size` 只读不写；Mac 用系统窗口边缘调整，最小尺寸同为 480×520。见 SPEC-client-v2-rebuild.md。）
 - **B6** 更新 `docs/API-client-v2.md`（新字段、新方法、handoff 选项）。每条配"改回去就失败"的测试；只跑相关测试文件。
 
 ## B. 前端（Antigravity）

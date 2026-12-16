@@ -116,6 +116,13 @@ class MacWindowMotion:
             native.setFrame_display_(((x, top - y - height), (width, height)), True)
         self._dispatch(apply, recovery=True)
 
+    def deminiaturize(self):
+        """Bring the window back from the Dock if it was minimized (a recovery step, before Card shows it)."""
+        def apply(native):
+            if native.isMiniaturized():
+                native.deminiaturize_(None)
+        self._dispatch(apply, recovery=True)
+
     @staticmethod
     def _reduce_motion():
         try:

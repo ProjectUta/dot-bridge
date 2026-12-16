@@ -892,12 +892,14 @@ class ReviewTests(unittest.TestCase):
 
         binding.start.side_effect = start
         with patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}), \
-                patch.object(webui, "_monitors", return_value=displays):
+                patch.object(webui, "_monitors", return_value=displays), \
+                patch.object(webui, "_chat_reveal", wraps=webui._chat_reveal) as reveal:
             for flag in ([], ["--stay"], ["--client"]):
                 drawer, chat = MagicMock(), MagicMock()
                 binding.create_window.side_effect = [drawer, chat]
                 binding.create_window.reset_mock()
                 self.assertEqual(main.main(["ui", *flag], config=self.config, store=self.store), 0)
+                self.assertIs(reveal.call_args.args[0], chat)  # shown by the step that undoes a minimize
                 for (args, kw), name, window in zip(binding.create_window.call_args_list,
                                                     ("drawer", "chat"), (drawer, chat), strict=True):
                     self.assertTrue(args[1].startswith("file:") and args[1].split("#")[0].endswith("/v2/" + name + ".html"))
@@ -905,12 +907,13 @@ class ReviewTests(unittest.TestCase):
                     self.assertEqual(kw["transparent"], kw["vibrancy"])
                     if name == "drawer":  # floating where it was left, on the display to the left
                         self.assertEqual((kw["x"], kw["y"], kw["width"], kw["height"]), (-900, 200, 320, 700))
+                    else:  # beside it, in the size kept before positions were
+                        self.assertEqual((kw["x"], kw["y"], kw["width"], kw["height"], kw["min_size"]),
+                                         (-1822, 113, 810, 654, (480, 520)))
                     if sys.platform == "win32":
                         self.assertEqual(args[1].split("#")[1], "chat-window" if name == "chat" else "drawer")
                         self.assertFalse(kw["shadow"])
-                        if name == "chat":
-                            self.assertEqual((kw["width"], kw["height"], kw["min_size"]), (810, 654, (480, 520)))
-                        else:
+                        if name == "drawer":
                             self.assertEqual((kw["width"], kw["min_size"]), (320, (1, 1)))
                     self.assertEqual(kw["vibrancy"], sys.platform == "darwin" and webui._mac_vibrancy())
                     self.assertFalse(kw["easy_drag"])
@@ -1247,6 +1250,99 @@ require("./mock.js");
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(self.api.client_window_moved("drawer"), {"ok": True})
         card.queue.put.assert_not_called()
+
+    def test_windows_keeps_the_chat_card_where_it_was_moved_or_resized(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import MagicMock
+        form, card = MagicMock(), Mock(motion=Mock(origin=None))
+        form.WindowState = "Normal"
+        form.Bounds = NS(X=219, Y=24, Width=960, Height=1080)
+        self.api._chat_rect = [146, 16, 640, 720]
+        saved = lambda: webui.backends.read_settings(self.store.data).get("chat_bounds")
+        events = form.ResizeBegin, form.ResizeEnd
+        with patch.object(webui, "_form_scale", return_value=1.5):
+            webui._watch_chat_bounds(form, self.api, card)
+            begin, end = (event.__iadd__.call_args.args[0] for event in events)
+            self.api._chat_rect = [0, 0, 640, 720]  # Windows moved it meanwhile; a click on the head
+            begin(form, None)
+            end(form, None)
+            self.assertIsNone(saved())
+            begin(form, None)
+            form.Bounds = NS(X=-900, Y=150, Width=1215, Height=981)  # dragged by the head
+            card.motion.origin = (1, 2)
+            end(form, None)
+            self.assertIsNone(saved())
+            card.motion.origin = None
+            end(form, None)
+            self.assertEqual((saved(), self.api._chat_rect), ([-600, 100, 810, 654], [-600, 100, 810, 654]))
+            begin(form, None)
+            form.Bounds = NS(X=-900, Y=150, Width=1500, Height=981)  # wider by an edge
+            end(form, None)
+            self.assertEqual(saved(), [-600, 100, 1000, 654])
+            begin(form, None)
+            form.WindowState = "Maximized"
+            end(form, None)
+            self.assertEqual(saved(), [-600, 100, 1000, 654])
+
+    def test_mac_keeps_the_chat_card_after_a_page_drag_or_a_resize(self):
+        card = Mock(motion=Mock(origin=None))
+        card.motion.bounds.return_value = [200, 120, 700, 600]
+        self.api._chat_window, self.api._chat_card = Mock(), card
+        self.api._chat_rect = [400, 90, 640, 720]
+        saved = lambda: webui.backends.read_settings(self.store.data).get("chat_bounds")
+        with patch.object(sys, "platform", "darwin"):
+            self.assertEqual(self.api.client_window_moved("chat"), {"ok": True})
+        (task, args), = card.queue.put.call_args.args
+        card.motion.bounds.return_value = [400, 90, 640, 720]  # dropped back where it was
+        task(*args)
+        self.assertIsNone(saved())
+        card.motion.bounds.return_value = [200, 120, 700, 600]
+        card.motion.origin = (0, 0)
+        task(*args)
+        self.assertIsNone(saved())
+        card.motion.origin = None
+        task(*args)
+        self.assertEqual(saved(), [200, 120, 700, 600])
+        card.motion.bounds.return_value = None  # the main thread did not answer
+        task(*args)
+        self.assertEqual(saved(), [200, 120, 700, 600])
+        # A live resize reports every step; the frame is read once, after the steps pause.
+        timers = []
+
+        def timer(delay, function, args):
+            timers.append(Mock(delay=delay, run=lambda: function(*args)))
+            return timers[-1]
+        self.api._chat_resize = None
+        with patch.object(webui, "Timer", side_effect=timer):
+            webui._mac_chat_resized(self.api, card, 700, 610)
+            webui._mac_chat_resized(self.api, card, 700, 640)
+        first, last = timers
+        first.cancel.assert_called_once_with()
+        last.cancel.assert_not_called()
+        self.assertEqual((last.delay, last.daemon, self.api._chat_resize), (0.5, True, last))
+        last.start.assert_called_once_with()
+        card.queue.reset_mock()
+        last.run()
+        card.queue.put.assert_called_once_with((webui._mac_window_moved, (self.api, "chat", card)))
+
+    def test_minimized_chat_card_comes_back_where_it_was_left(self):
+        from unittest.mock import call
+        window, card = Mock(), Mock()
+        self.api._chat_card = card
+        show = webui._chat_reveal(window, self.api)
+        with patch.object(sys, "platform", "win32"):
+            window.native.WindowState = "Minimized"           # Win+D: Show and Activate alone leave it there
+            show()
+            self.assertEqual(window.method_calls, [call.restore(), call.show()])
+            window.reset_mock()
+            window.native.WindowState = "Normal"
+            show()
+            self.assertEqual(window.method_calls, [call.show()])
+        window.reset_mock()
+        with patch.object(sys, "platform", "darwin"):
+            show()
+        card.motion.deminiaturize.assert_called_once_with()
+        self.assertEqual(window.method_calls, [call.show()])
 
     def test_open_docked_sidebar_follows_a_changed_work_area(self):
         from types import SimpleNamespace as NS
@@ -1886,7 +1982,7 @@ require("./drawer.js");
         drawer.run_js.assert_not_called()
         chat.run_js.assert_called_once()
 
-    def test_chat_native_resize_hits_cursors_minimum_and_saved_logical_size(self):
+    def test_chat_native_resize_hits_cursors_and_minimum(self):
         import ctypes
         from types import SimpleNamespace as NS
         from unittest.mock import MagicMock
@@ -1899,15 +1995,16 @@ require("./drawer.js");
         modules = {"System.Windows.Forms": NS(Cursors=cursors, MouseButtons=NS(Left=1), Padding=lambda n: NS(Left=n)),
                    "System.Drawing": NS(Size=lambda w, h: (w, h))}
         move, down, leave = form.MouseMove, form.MouseDown, form.MouseLeave
-        begin, end, dpi = form.ResizeBegin, form.ResizeEnd, form.DpiChanged
+        end, dpi = form.ResizeEnd, form.DpiChanged
         with patch.dict(sys.modules, modules), patch.object(ctypes, "windll", NS(user32=user), create=True):
             wizard = MagicMock()
             wizard.Handle.ToInt64.return_value = 456
             webui._enable_chat_resize(wizard)
             self.assertEqual(wizard.Padding.Left, 9)
             wizard.ResizeEnd.__iadd__.assert_not_called()
-            webui._enable_chat_resize(form, self.store.data)
+            webui._enable_chat_resize(form)
             self.assertEqual((form.Padding.Left, form.MinimumSize), (9, (720, 780)))
+            end.__iadd__.assert_not_called()  # the chat card's place is kept by _watch_chat_bounds
             hover = move.__iadd__.call_args.args[0]
             press = down.__iadd__.call_args.args[0]
             cases = ((8, 8, 13, "nwse"), (500, 8, 12, "ns"), (951, 8, 14, "nesw"), (8, 500, 10, "ew"),
@@ -1925,11 +2022,6 @@ require("./drawer.js");
             leave.__iadd__.call_args.args[0](form, None)
             self.assertEqual(form.Cursor, cursors.Default)
 
-            form.Width, form.Height = 960, 1080
-            begin.__iadd__.call_args.args[0](form, None)
-            form.Width, form.Height = 1215, 981
-            end.__iadd__.call_args.args[0](form, None)
-            self.assertEqual(webui.backends.read_settings(self.store.data)["chat_size"], [810, 654])
             dpi.__iadd__.call_args.args[0](form, NS(DeviceDpiNew=192))
             self.assertEqual((form.Padding.Left, form.MinimumSize), (12, (960, 1040)))
 
@@ -1966,11 +2058,13 @@ require("./drawer.js");
 
             with patch("swall.win_card_motion.WindowMotion"), patch.object(webui, "_prime_windows"), \
                     patch.object(webui, "_enable_chat_resize") as resize, \
+                    patch.object(webui, "_watch_chat_bounds") as bounds, \
                     patch.object(webui, "_watch_drawer_drop") as drop:
                 card = Mock()
                 card.name = "drawer"
                 webui._windows_surface(window, self.api, card)
                 resize.assert_not_called()
+                bounds.assert_not_called()
                 drop.assert_called_once_with(window.native, self.api, card)
                 self.api._drawer_dock = None
                 self.assertFalse(card.motion.docked())
@@ -1978,7 +2072,9 @@ require("./drawer.js");
                 self.assertTrue(card.motion.docked())
                 card.name = "chat"
                 webui._windows_surface(window, self.api, card)
-                resize.assert_called_once_with(window.native, self.store.data)
+                resize.assert_called_once_with(window.native)
+                bounds.assert_called_once_with(window.native, self.api, card)
+                drop.assert_called_once()
 
     def test_dwm_clips_card_corners_and_disables_system_backdrop_and_border(self):
         import ctypes
@@ -2327,7 +2423,7 @@ const letter = {filename: "a.md", folder: "inbox", key: "inbox/a.md", blob: "one
   summary: "## 标题\n- 预览"};
 const chat = {group: "chat", messages: [letter], sha: "first"};
 global.window = {addEventListener() {}, getSelection: () => ({isCollapsed: !selected}), DotBridgeData: {
-  startCard() {}, applyInitialChrome() {}, getQueryParam() {}, createRefresher: fn => fn,
+  startCard() {}, applyInitialChrome() {}, bindWindowDrag() {}, getQueryParam() {}, createRefresher: fn => fn,
   hasBackend: () => true, getState: () => null, chat: () => JSON.parse(JSON.stringify(chat)),
   chatTarget: async () => ({group: chat.group, filename: focus}),
   chatFocus: async (_, name) => { focus = name; },

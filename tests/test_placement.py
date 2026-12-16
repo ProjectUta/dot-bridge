@@ -8,6 +8,7 @@ from swall import placement
 PRIMARY = ((0, 0, 1280, 800), (0, 0, 1280, 752))
 LEFT = ((-1920, -100, 0, 980), (-1920, -100, -60, 980))
 DISPLAYS = [PRIMARY, LEFT]
+MINIMUM = (480, 520)
 
 
 class PlacementTests(unittest.TestCase):
@@ -86,6 +87,39 @@ class PlacementTests(unittest.TestCase):
         for value in (True, None, "right", {"monitor": "x"}):
             self.assertEqual(placement.sidebar({"drawer_docked": value, "drawer_bounds": [-900, 200, 320, 700]},
                                                DISPLAYS)[1], [0, 0, 1280, 800])
+
+    def test_chat_card_opens_where_it_was_left(self):
+        docked = [946, 14, 320, 724]
+        kept = {"chat_bounds": [-1500, 300, 900, 600], "chat_size": [810, 654]}
+        self.assertEqual(placement.chat(kept, DISPLAYS, docked, MINIMUM), [-1500, 300, 900, 600])
+        large = {"chat_bounds": [100, 40, 1600, 900]}                     # its display became smaller
+        self.assertEqual(placement.chat(large, DISPLAYS, docked, MINIMUM), [0, 0, 1280, 752])
+        lost = {"chat_bounds": [3000, 300, 900, 600], "chat_size": [810, 654]}   # that display is gone
+        self.assertEqual(placement.chat(lost, DISPLAYS, docked, MINIMUM), [16, 76, 900, 600])  # its size kept
+        for bad in ([1, 2, 3], [0, 0, 0, 600], "[0, 0, 640, 720]", [0.5, 0, 640, 720]):
+            self.assertEqual(placement.chat({"chat_bounds": bad}, DISPLAYS, docked, MINIMUM), [146, 16, 640, 720])
+
+    def test_chat_card_first_opens_beside_the_sidebar_on_its_display(self):
+        self.assertEqual(placement.chat({}, DISPLAYS, [946, 14, 320, 724], MINIMUM), [146, 16, 640, 720])
+        self.assertEqual(placement.chat({}, DISPLAYS, [14, 14, 320, 724], MINIMUM), [494, 16, 640, 720])
+        self.assertEqual(placement.chat({}, DISPLAYS, [-900, 200, 320, 700], MINIMUM), [-1737, 80, 640, 720])
+        # The size kept before positions were: cut to the free span beside the sidebar.
+        self.assertEqual(placement.chat({"chat_size": [810, 654]}, DISPLAYS, [946, 14, 320, 724], MINIMUM),
+                         [61, 49, 810, 654])
+        self.assertEqual(placement.chat({"chat_size": [810, 654]}, DISPLAYS, [700, 14, 320, 724], MINIMUM),
+                         [0, 49, 686, 654])
+        for bad in ([810], [True, 654], [810, 0], "810x654", None):
+            self.assertEqual(placement.chat({"chat_size": bad}, DISPLAYS, [946, 14, 320, 724], MINIMUM),
+                             [146, 16, 640, 720])
+        # No room for the minimum on either side: the minimum width against the edge of the wider side,
+        # so the close button (22 to 52 px from the card's right end) stays clear of the sidebar.
+        self.assertEqual(placement.chat({}, DISPLAYS, [480, 100, 320, 600], MINIMUM), [0, 16, 480, 720])
+        for work, sidebar, card in (((0, 0, 800, 500), [466, 14, 320, 472], [0, 0, 480, 520]),
+                                    ((0, 0, 819, 566), [485, 14, 320, 538], [0, 0, 480, 566]),
+                                    ((0, 0, 800, 500), [14, 14, 320, 472], [320, 0, 480, 520])):
+            self.assertEqual(placement.chat({}, [(work, work)], sidebar, MINIMUM), card)
+            close = card[0] + card[2] - 52, card[0] + card[2] - 22
+            self.assertTrue(close[1] <= sidebar[0] or close[0] >= sidebar[0] + sidebar[2], (card, sidebar))
 
 
 if __name__ == "__main__":

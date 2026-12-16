@@ -10,7 +10,7 @@ import re
 import shutil
 import struct
 import sys
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, Timer
 import time
 import uuid
 import webbrowser
@@ -283,6 +283,8 @@ class Api(ClientApi):
         self._drawer_open = True
         self._drawer_rect = None  # where the sidebar rests, logical [x, y, width, height]
         self._drawer_dock = None  # bounds of the display it is docked to; None while it floats
+        self._chat_rect = None    # the chat card's last known place, logical [x, y, width, height]
+        self._chat_resize = None  # macOS: timer that keeps the frame once a live resize pauses
         self._chat_open = False
         self._slide_drawer = None
         self._present_chat = None
@@ -924,6 +926,19 @@ def _drawer_reveal(window, webview, api):
     return show
 
 
+def _chat_reveal(window, api):
+    """The chat card's show step. Showing and activating leave a minimized card where it is (on the
+    taskbar, in the Dock): bring it back first, to where it was left."""
+    def show():
+        card = api._chat_card
+        if sys.platform == "win32" and str(window.native.WindowState) == "Minimized":
+            window.restore()
+        elif sys.platform == "darwin" and card is not None and card.motion is not None:
+            card.motion.deminiaturize()
+        window.show()
+    return show
+
+
 def _fit_drawer(api, window, monitors):
     """Before the sidebar shows: docked, it follows its display's current work area; floating, it
     stays unless its top bar has left every work area, then it docks on the primary display.
@@ -1047,13 +1062,50 @@ def _watch_drawer_drop(form, api, card):
     form.ResizeEnd += end
 
 
+def _chat_left(api, rect):
+    """The user moved or resized the chat card: keep its place for the next start."""
+    if rect is None or rect == api._chat_rect:
+        return
+    api._chat_rect = rect
+    _save_window(api._store.data, chat_bounds=rect)
+
+
+def _watch_chat_bounds(form, api, card):
+    """Windows: the system move and size loops (page drag area, frame edges) end in ResizeEnd."""
+    start = None
+
+    def begin(sender, event):
+        nonlocal start
+        start = _form_rect(form)
+
+    def end(sender, event):
+        rect = _form_rect(form)
+        if rect != start and not _animating(card):
+            _chat_left(api, rect)
+
+    form.ResizeBegin += begin
+    form.ResizeEnd += end
+
+
 def _mac_window_moved(api, name, card):
-    """On the card's worker, after a page drag on macOS: keep where the window was left."""
+    """On the card's worker, after a page drag or a resize on macOS: keep where the window was left."""
     if _animating(card):
         return
     rect = card.motion.bounds()
     if rect is not None and name == "drawer":
         _drawer_dropped(api, rect, card.motion.place, _monitors())
+    elif name == "chat":
+        _chat_left(api, rect)
+
+
+def _mac_chat_resized(api, card, width, height):
+    """macOS reports every step of a live resize; look at the frame once the steps pause."""
+    timer = api._chat_resize
+    if timer is not None:
+        timer.cancel()
+    timer = api._chat_resize = Timer(0.5, card.queue.put, ((_mac_window_moved, (api, "chat", card)),))
+    timer.daemon = True
+    timer.start()
 
 
 def _drawer_on_top(settings):
@@ -1289,7 +1341,7 @@ def _surface(form, dark):
         pass  # Older DWM versions can still present the opaque card.
 
 
-def _enable_chat_resize(form, data=None):
+def _enable_chat_resize(form):
     """Give WinForms the outer six logical pixels. WebView2 owns the interior."""
     import ctypes
     from System.Drawing import Size
@@ -1330,30 +1382,11 @@ def _enable_chat_resize(form, data=None):
             user.ReleaseCapture()
             user.SendMessageW(hwnd, 0xA1, hit[0], position)
 
-    initial_size = None
-
-    def begin_resize(sender, event):
-        nonlocal initial_size
-        initial_size = form.Width, form.Height
-
-    def save_size(sender, event):
-        if initial_size == (form.Width, form.Height):
-            return  # WinForms also sends ResizeEnd after moving the card.
-        dpi = user.GetDpiForWindow(hwnd) or 96
-        size = [round(n * 96 / dpi) for n in (form.Width, form.Height)]
-        try:
-            backends.update_setting(data, "chat_size", size)
-        except OSError:
-            pass  # The window remains usable if its local settings are read-only.
-
     scale_frame(user.GetDpiForWindow(hwnd) or 96)
     form.DpiChanged += lambda sender, event: scale_frame(event.DeviceDpiNew)
     form.MouseMove += hover
     form.MouseLeave += leave
     form.MouseDown += press
-    if data is not None:
-        form.ResizeBegin += begin_resize
-        form.ResizeEnd += save_size
 
 
 def _windows_surface(window, api, card=None):
@@ -1371,13 +1404,14 @@ def _windows_surface(window, api, card=None):
         from .win_card_motion import WindowMotion
         card.motion = WindowMotion(form.Handle.ToInt64(), card.name)
         if card.name == "chat":
-            _enable_chat_resize(form, api._store.data)
+            _enable_chat_resize(form)
+            _watch_chat_bounds(form, api, card)
         else:
             card.motion.docked = lambda: api._drawer_dock is not None
             _watch_drawer_drop(form, api, card)
         _prime_windows(window, card)
     else:
-        _enable_chat_resize(form)  # The wizard must not overwrite the saved chat size.
+        _enable_chat_resize(form)  # The wizard keeps no place of its own.
     failure = Label()
     failure.Text = "Dot Bridge · 正在打开…"
     failure.Dock = DockStyle.Fill
@@ -1687,9 +1721,9 @@ def _toggle_requested(api, started_ms, *, hotkey=False):
 
 def _start_shell(webview, api, token, gui, scan_focus):
     monitors = _monitors(webview)
-    area = monitors[0][1]
     settings = api._settings()
     api._drawer_rect, api._drawer_dock = placement.sidebar(settings, monitors)
+    api._chat_rect = placement.chat(settings, monitors, api._drawer_rect, _CHAT_MIN_SIZE)
     pages = Path(__file__).with_name("web") / "v2"
     theme = api.client_theme()
     color = _card_color(_dark(theme))
@@ -1697,21 +1731,13 @@ def _start_shell(webview, api, token, gui, scan_focus):
     vibrant = sys.platform == "darwin" and _mac_vibrancy()
     api._drawer_open = scan_focus is None and (not api._resident or api._resident.open_on_start)
     for chat in (False, True):
-        windows_chat = chat and sys.platform == "win32"
-        if chat:
-            size = settings.get("chat_size") if windows_chat else None
-            width, height, x, y = _geometry(area, drawer=False, chat_size=size)
-        else:
-            x, y, width, height = api._drawer_rect
+        x, y, width, height = api._chat_rect if chat else api._drawer_rect
         name = "chat" if chat else "drawer"
         options = dict(width=width, height=height, x=x, y=y, hidden=True,
-                       min_size=(min(320, width), min(280, height)) if chat else (1, 1),
+                       min_size=_CHAT_MIN_SIZE if chat else (1, 1),
                        resizable=chat, on_top=not chat and _drawer_on_top(settings), frameless=True, easy_drag=False,
                        transparent=vibrant, background_color=color,
                        vibrancy=vibrant, shadow=sys.platform != "win32", js_api=_NoBridgeAttributes())
-        if windows_chat:
-            options["min_size"] = _CHAT_MIN_SIZE
-        # TODO(macOS): persist user resize and use the same logical minimum.
         if sys.platform == "darwin" and webview.screens:
             options["screen"] = webview.screens[0]
         url = (pages / (name + ".html")).as_uri()
@@ -1726,13 +1752,15 @@ def _start_shell(webview, api, token, gui, scan_focus):
             api._window = win
         _expose(win, api)
         windows = sys.platform == "win32"
-        card = Card(win, name, api._store, win.show if chat else _drawer_reveal(win, webview, api),
+        card = Card(win, name, api._store, _chat_reveal(win, api) if chat else _drawer_reveal(win, webview, api),
                     partial(_cloak, win) if windows else None, partial(_paint_frame, win) if windows else None)
         if sys.platform == "darwin":
             # 原生移动整个 NSWindow（毛玻璃和阴影一起动）。在页面载入前接上，JS 的卡片动画就不会启用。
             from .mac_card_motion import MacWindowMotion
             card.motion = MacWindowMotion(win, name)
-            if not chat:
+            if chat:
+                win.events.resized += partial(_mac_chat_resized, api, card)
+            else:
                 card.motion.docked = lambda: api._drawer_dock is not None
         if chat:
             api._chat_card = card

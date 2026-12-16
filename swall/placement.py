@@ -126,3 +126,30 @@ def sidebar(settings, monitors):
             return rect, None
     monitor = find(dock.get("monitor") if isinstance(dock, dict) else None, monitors)
     return docked(monitor[1]), list(monitor[0])
+
+
+def chat(settings, monitors, beside, minimum):
+    """Where the chat card opens: where it was left, else on the display of the sidebar at beside,
+    centred in the wider free span next to it (cut to that span, not below minimum). Without room for
+    the minimum width there, it takes that width against the work area's edge on the wider side, which
+    keeps the close button at the right end of its head clear of the sidebar as far as the room allows.
+    The size is the kept one when only the kept place no longer fits, else the old size-only setting's."""
+    kept = settings.get("chat_bounds")
+    rect = restore(kept, monitors, minimum)
+    if rect is not None:
+        return rect
+    size = kept[2:] if valid(kept) else settings.get("chat_size")
+    width, height = size if isinstance(size, list) and valid([0, 0, *size]) else CHAT_SIZE
+    left, top, right, bottom = monitor_of(beside, monitors)[1]
+    width = max(minimum[0], min(width, right - left))
+    height = max(minimum[1], min(height, bottom - top))
+    x, _, right_of, _ = _edges(beside)
+    spans = [(left, min(right, x - CHAT_GAP)), (max(left, right_of + CHAT_GAP), right)]
+    start, end = max(spans, key=lambda span: span[1] - span[0])
+    if end - start >= minimum[0]:
+        width = min(width, end - start)
+        x = start + (end - start - width) // 2
+    else:
+        width = minimum[0]
+        x = left if (start, end) == spans[0] else max(left, right - width)
+    return [x, top + max(0, bottom - top - height) // 2, width, height]

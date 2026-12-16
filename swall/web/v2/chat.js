@@ -3247,6 +3247,8 @@
     }
   });
 
+  window.DotBridgeData.bindWindowDrag(document.getElementById("chat-head"), "chat");
+
   window.DotBridgeV2 = {
     refresh: refresh,
     focus: focusMessage,
