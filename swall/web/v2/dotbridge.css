@@ -604,6 +604,30 @@ body.is-pending-dragging .nav-item:active {
   color: var(--ink-faint);
 }
 
+/* Group name above that group's items in 待审. */
+.nav-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 6px 2px 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+.nav-subhead:first-child { padding-top: 0; }
+.nav-subhead-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-subhead-count {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--ink-faint);
+}
+
 .pill-new {
   flex-shrink: 0;
   padding: 2px 7px;

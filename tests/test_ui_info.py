@@ -338,5 +338,62 @@ class MemberLineTests(unittest.TestCase):
         self.assertIn("host.chatMembersEl.textContent = subParts.join(", read("devices.js"))
 
 
+class PendingGroupsTests(unittest.TestCase):
+    """侧边栏待审：聊天窗口开着也列出所有群，按群分小标题，当前打开的群排第一，每条只写“发件人 · 标题”。"""
+
+    def test_every_group_is_listed_even_while_the_chat_is_open(self):
+        script = read("drawer.js")
+        self.assertNotIn("filterGroup", script)
+        render = part(script, "function renderPending(pending) {", "function renderStarred(")
+        self.assertIn("var buckets = orderPendingByGroup(pending, groups, state.chatTarget);", render)
+        # 聊天窗口开着也不筛掉别的群：打开的群只用来排序。
+        self.assertEqual(render.count("state.chatTarget"), 1)
+        self.assertNotIn("buckets = buckets", render)
+        self.assertNotIn("buckets.filter(", render)
+        self.assertIn('sorted.push({ kind: "group-head", count: bucket.items.length,\n'
+                      '                      label: getGroupLabel(bucket.group) || first.label || bucket.group });', render)
+        head = part(read("drawer.js"), "function createPendingGroupHead(head) {", "function renderPending(")
+        self.assertIn("count.textContent = String(head.count);\n    el.appendChild(label);\n    el.appendChild(count);", head)
+        self.assertIn("var showHeads = groups.length > 1 || buckets.length > 1;", render)
+        self.assertIn("pendingListEl.appendChild(createPendingGroupHead(p));", render)
+        # 群名只在小标题里写一次，条目里不再带群名。
+        self.assertNotIn("getGroupLabel(p.group)", render)
+        self.assertIn("label: warnTitle,", render)
+        self.assertIn('labelParts.push({ text: " · " + title });', render)
+
+    def test_the_open_chat_group_comes_first_and_changes_lead_each_group(self):
+        order = part(read("drawer.js"), "function orderPendingByGroup(list, groups, target) {",
+                     "function getVisiblePendingLetters(")
+        # 和自己的设备私聊时聊天窗口里没有群，哪个群都不提到最前。
+        self.assertIn("var current = (target && target.chatOpen && !target.device && target.group) ? target.group : null;",
+                      order)
+        # 其余的群从 1 起按群组列表排，当前打开的群是 0，排第一。
+        self.assertIn("if (g && g.group && !Object.prototype.hasOwnProperty.call(rank, g.group)) rank[g.group] = i + 1;",
+                      order)
+        self.assertIn("if (current) rank[current] = 0;", order)
+        self.assertIn("buckets.sort(function (a, b) { return rankOf(a.group) - rankOf(b.group); });", order)
+        self.assertIn('return (a.kind === "warning" ? 0 : 1) - (b.kind === "warning" ? 0 : 1);', order)
+
+    def test_selection_and_batch_order_follow_the_shown_order(self):
+        visible = part(read("drawer.js"), "function getVisiblePendingLetters(data, target) {",
+                       "function prunePendingSelection(")
+        self.assertIn("orderPendingByGroup(list, groups, target).forEach(function (bucket) {", visible)
+        # 多选、拖选只收信，不收告警。
+        self.assertIn('if (p.kind === "warning" || !p.queue_key) return;', visible)
+        self.assertNotIn("target.group", visible)
+        self.assertRegex(read("dotbridge.css"), r"\n\.nav-subhead \{[^}]*justify-content: space-between;")
+
+    def test_a_double_click_opens_only_the_item_clicked_first(self):
+        # 点开一项会让它的群排到最上面、列表随即重排；双击的第二下落在挪过来的别的项上，不能把那一项打开，
+        # 也不能顺手清掉它的 New。待审的信和告警都只认第一下（按键触发的点击 detail 是 0，照常打开）。
+        render = part(read("drawer.js"), "function renderPending(pending) {", "function renderStarred(")
+        guard = "if (ev && ev.detail > 1) return;"
+        self.assertEqual(render.count(guard), 2)
+        for start, end in (('if (p.kind === "warning") {', "pendingListEl.appendChild(warnItem);"),
+                           ('var navKey = "pending:" + p.group + "/" + p.filename;', "pendingListEl.appendChild(item);")):
+            click = part(part(render, start, end), "onClick: function (ev) {", "onContextMenu:")
+            self.assertLess(click.index(guard), click.index("applyOptimisticTarget("), start)
+
+
 if __name__ == "__main__":
     unittest.main()

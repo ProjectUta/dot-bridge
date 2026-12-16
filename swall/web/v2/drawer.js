@@ -1363,14 +1363,47 @@
     if (devicesCtrl) devicesCtrl.syncActiveHighlight();
   }
 
+  // 待审列出所有群（聊天窗口开着也一样），按群分组：聊天窗口当前打开的群排第一，其余照群组列表的顺序；
+  // 聊天窗口开的是和设备的私聊时没有当前群。每组里改动在前、信在后。多选、拖选和批量操作的顺序都跟显示的顺序一致。
+  function orderPendingByGroup(list, groups, target) {
+    var current = (target && target.chatOpen && !target.device && target.group) ? target.group : null;
+    var rank = {};
+    (groups || []).forEach(function (g, i) {
+      if (g && g.group && !Object.prototype.hasOwnProperty.call(rank, g.group)) rank[g.group] = i + 1;
+    });
+    if (current) rank[current] = 0;
+    var buckets = [];
+    var byGroup = {};
+    (Array.isArray(list) ? list : []).forEach(function (p) {
+      if (!p) return;
+      var key = p.group || "";
+      if (!byGroup[key]) {
+        byGroup[key] = { group: key, items: [] };
+        buckets.push(byGroup[key]);
+      }
+      byGroup[key].items.push(p);
+    });
+    function rankOf(key) {
+      return Object.prototype.hasOwnProperty.call(rank, key) ? rank[key] : Number.MAX_SAFE_INTEGER;
+    }
+    buckets.sort(function (a, b) { return rankOf(a.group) - rankOf(b.group); });
+    buckets.forEach(function (bucket) {
+      bucket.items.sort(function (a, b) {
+        return (a.kind === "warning" ? 0 : 1) - (b.kind === "warning" ? 0 : 1);
+      });
+    });
+    return buckets;
+  }
+
   function getVisiblePendingLetters(data, target) {
-    var filterGroup = (target && target.chatOpen && target.group) ? target.group : null;
     var list = (data && Array.isArray(data.pending)) ? data.pending : [];
+    var groups = (data && Array.isArray(data.groups)) ? data.groups : [];
     var out = [];
-    list.forEach(function (p) {
-      if (!p || p.kind === "warning" || !p.queue_key) return;
-      if (filterGroup && p.group !== filterGroup) return;
-      out.push(p);
+    orderPendingByGroup(list, groups, target).forEach(function (bucket) {
+      bucket.items.forEach(function (p) {
+        if (p.kind === "warning" || !p.queue_key) return;
+        out.push(p);
+      });
     });
     return out;
   }
@@ -2371,20 +2404,27 @@
     });
   }
 
+  function createPendingGroupHead(head) {
+    var el = document.createElement("div");
+    el.className = "nav-subhead";
+    var label = document.createElement("span");
+    label.className = "nav-subhead-label";
+    label.textContent = head.label;
+    label.title = head.label;
+    var count = document.createElement("span");
+    count.className = "nav-subhead-count";
+    count.textContent = String(head.count);
+    el.appendChild(label);
+    el.appendChild(count);
+    return el;
+  }
+
   function renderPending(pending) {
     clearChildren(pendingListEl);
-    var filterGroup = (state.chatTarget && state.chatTarget.chatOpen && !state.chatTarget.device && state.chatTarget.group)
-      ? state.chatTarget.group
-      : null;
+    var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
+    var buckets = orderPendingByGroup(pending, groups, state.chatTarget);
 
-    var list = Array.isArray(pending) ? pending : [];
-    if (filterGroup) {
-      list = list.filter(function (p) {
-        return p && p.group === filterGroup;
-      });
-    }
-
-    if (!list.length) {
+    if (!buckets.length) {
       var empty = document.createElement("div");
       empty.className = "nav-empty";
       empty.textContent = "暂无待审消息";
@@ -2392,26 +2432,34 @@
       return;
     }
 
-    var sorted = list.slice().sort(function (a, b) {
-      var aw = a && a.kind === "warning" ? 0 : 1;
-      var bw = b && b.kind === "warning" ? 0 : 1;
-      return aw - bw;
+    // 有不止一个群时每组前面写群名小标题；条目里就不再重复群名。
+    var showHeads = groups.length > 1 || buckets.length > 1;
+    var sorted = [];
+    buckets.forEach(function (bucket) {
+      if (showHeads) {
+        var first = bucket.items[0];
+        sorted.push({ kind: "group-head", count: bucket.items.length,
+                      label: getGroupLabel(bucket.group) || first.label || bucket.group });
+      }
+      sorted = sorted.concat(bucket.items);
     });
 
     sorted.forEach(function (p) {
       if (!p) return;
+      if (p.kind === "group-head") {
+        pendingListEl.appendChild(createPendingGroupHead(p));
+        return;
+      }
       if (p.kind === "warning") {
         var sha = p.sha || "";
         var warnNavKey = "warning:" + p.group + "/" + sha;
         var warnTitle = p.title || "仓库改动";
-        var warnGroupLabel = p.label || getGroupLabel(p.group) || p.group || "";
-        var warnLabel = filterGroup ? warnTitle : (warnGroupLabel ? warnGroupLabel + " · " + warnTitle : warnTitle);
         var warnGroup = findGroupByKey(p.group);
         var warnBy = window.DotBridgeData.formatCommitters(p.committers, warnGroup ? warnGroup.me : "");
         var warnItem = createNavItem({
           tag: "改动",
           tagClass: "pill-warn",
-          label: warnLabel,
+          label: warnTitle,
           sub: warnBy ? warnBy.text : "",
           title: warnBy ? warnBy.title : "",
           badge: p.is_new ? "New" : "",
@@ -2421,6 +2469,8 @@
               ev.preventDefault();
               return;
             }
+            // 打开会让这个群排到最上面、列表随即重排：双击的第二下会落到挪过来的另一项上，只认第一下。
+            if (ev && ev.detail > 1) return;
             closeContextMenu();
             clearPendingSelection();
             applyOptimisticTarget({
@@ -2456,11 +2506,7 @@
       var who = p.display_name || p.sender || "";
       var isDeparted = Boolean(p.departed);
       var title = p.title || p.filename || "";
-      var letterGroupLabel = p.label || getGroupLabel(p.group) || p.group || "";
       var labelParts = [];
-      if (!filterGroup && letterGroupLabel) {
-        labelParts.push({ text: letterGroupLabel + " · " });
-      }
       if (who) {
         if (isDeparted) {
           labelParts.push({ text: who + "（已退出）", className: "is-departed" });
@@ -2484,6 +2530,8 @@
             ev.preventDefault();
             return;
           }
+          // 打开会让这个群排到最上面、列表随即重排：双击的第二下会落到挪过来的另一项上，只认第一下。
+          if (ev && ev.detail > 1) return;
           closeContextMenu();
           clearPendingSelection();
           applyOptimisticTarget({
