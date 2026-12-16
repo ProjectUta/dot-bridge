@@ -388,7 +388,9 @@ class ScanTests(RepositoryFixture):
         self.assertTrue(webui._scan_open(api, focus)["ok"])
         chat = api.chat_data("local/chat")
         self.assertEqual(chat["focus"], focus[1])
-        self.assertEqual(chat["warnings"][0]["files"], [{"path": "notes.txt", "status": "A"}])
+        committer = {"name": self.author, "git": f"{self.author} <{self.email}>", "login": None, "member": None}
+        self.assertEqual(chat["warnings"][0]["files"], [{"path": "notes.txt", "status": "A", "committers": [committer]}])
+        self.assertEqual(chat["warnings"][0]["committers"], [committer])
         self.assertIn("解读", chat["warnings"][0]["detail"])
         self.assertIn({"kind": "add", "text": "new contents"}, api.get_change("local/chat", sha, "notes.txt")["diff"])
 

@@ -975,7 +975,7 @@
     }
   }
 
-  function buildWarningFileItem(f, wGroup, wSha) {
+  function buildWarningFileItem(f, wGroup, wSha, showCommitters) {
     var openKey = wSha + "/" + f.path;
     var cacheKey = wGroup + "/" + wSha + "/" + f.path;
     var isOpen = Boolean(state.warningFileOpen[openKey]);
@@ -1046,6 +1046,15 @@
       }
     });
     itemEl.appendChild(rowBtn);
+
+    var fileBy = showCommitters ? window.DotBridgeData.formatCommitters(f.committers, state.me) : null;
+    if (fileBy) {
+      var fileByEl = document.createElement("div");
+      fileByEl.className = "warning-file-committers";
+      fileByEl.textContent = fileBy.text;
+      fileByEl.title = fileBy.title;
+      itemEl.appendChild(fileByEl);
+    }
 
     if (f.summary) {
       var sumEl = document.createElement("div");
@@ -1137,6 +1146,20 @@
     }
     card.appendChild(head);
 
+    // 谁提交的：Git 记录里的名字，没有验证（formatCommitters 只出纯文字）。
+    var committedBy = window.DotBridgeData.formatCommitters(warning.committers, state.me);
+    if (committedBy) {
+      var byEl = document.createElement("div");
+      byEl.className = "warning-committers";
+      byEl.title = committedBy.title;
+      byEl.appendChild(document.createTextNode(committedBy.text));
+      var byNote = document.createElement("span");
+      byNote.className = "warning-committers-note";
+      byNote.textContent = "Git 记录，未验证";
+      byEl.appendChild(byNote);
+      card.appendChild(byEl);
+    }
+
     if (warning.first_run && warning.review_url) {
       var baseline = document.createElement("div");
       baseline.className = "warning-ai-text";
@@ -1195,13 +1218,16 @@
     }
 
     var validFiles = files.filter(function (f) { return Boolean(f && f.path); });
+    // 不止一个文件、不止一人时，每个文件下面再写是谁改的；按文件夹分组时写在展开后的文件项里，
+    // 收起时看上面整个改动的那一行。
+    var perFileCommitters = validFiles.length > 1 && Array.isArray(warning.committers) && warning.committers.length > 1;
     if (validFiles.length) {
       var fileList = document.createElement("div");
       fileList.className = "warning-files";
 
       if (validFiles.length <= WARNING_GROUP_THRESHOLD) {
         validFiles.forEach(function (f) {
-          fileList.appendChild(buildWarningFileItem(f, wGroup, wSha));
+          fileList.appendChild(buildWarningFileItem(f, wGroup, wSha, perFileCommitters));
         });
       } else {
         var groups = groupWarningFiles(validFiles);
@@ -1342,7 +1368,7 @@
             grpBody.className = "warning-group-body";
             grpBody.id = bodyId;
             grp.files.forEach(function (f) {
-              grpBody.appendChild(buildWarningFileItem(f, wGroup, wSha));
+              grpBody.appendChild(buildWarningFileItem(f, wGroup, wSha, perFileCommitters));
             });
             grpEl.appendChild(grpBody);
           }
@@ -2732,12 +2758,14 @@
         first_run: Boolean(w.first_run), review_url: w.review_url, baseline_notice: w.baseline_notice,
         explain_status: w.explain_status || "",
         detail: w.detail || "",
+        committers: w.committers || null,
         files: (w.files || []).map(function (f) {
           return {
             path: f.path || "",
             status: f.status || "",
             summary: f.summary || "",
-            explain_status: f.explain_status || ""
+            explain_status: f.explain_status || "",
+            committers: f.committers || null
           };
         })
       };

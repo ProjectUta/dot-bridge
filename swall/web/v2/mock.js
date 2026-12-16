@@ -248,6 +248,42 @@
     return bytes;
   }
 
+  // 仓库改动的提交人（告警及其 files[] 的 committers）。名字和邮箱取自 Git 记录，谁都能随便填，没有验证：
+  // 只当纯文字显示并截短。member 是后端按 GitHub 账号对上的群成员，写成员名时带上与它不同的 Git 名字；对不上就只写
+  // Git 名字，不猜。GitHub 账号本身也是按提交里的邮箱对上的，邮箱同样能冒填，所以对上成员也不等于核实过。
+  var COMMITTER_NAME_CHARS = 24;
+  function clipText(text, limit) {
+    // 按字符（码点）数截：表情这类占两个 UTF-16 单元的字符不会被切成半个。
+    var chars = Array.from(String(text || ""));
+    return chars.length > limit ? chars.slice(0, limit - 1).join("") + "…" : chars.join("");
+  }
+
+  function formatCommitters(list, me) {
+    var people = (Array.isArray(list) ? list : []).filter(function (c) { return c && typeof c === "object"; });
+    if (!people.length) return null;
+    var names = people.map(function (c) {
+      var gitName = clipText(typeof c.name === "string" && c.name ? c.name : "（未署名）", COMMITTER_NAME_CHARS);
+      var member = typeof c.member === "string" ? c.member : "";
+      if (!member) return gitName;
+      var shown = member === me ? "我" : clipText(member, COMMITTER_NAME_CHARS);
+      return gitName.toLowerCase() !== member.toLowerCase() ? shown + "（Git：" + gitName + "）" : shown;
+    });
+    var short = names.length > 2 ? names[0] + " 等 " + names.length + " 人" : names.join("、");
+    var lines = people.map(function (c) {
+      var line = "· " + clipText(c.git || c.name || "（未署名）", 96);
+      if (typeof c.member === "string" && c.member) {
+        line += "（GitHub 按提交里的邮箱对到账号 " + clipText(c.login, 48) + "，即成员 " +
+          (c.member === me ? "我" : clipText(c.member, 48)) + "；邮箱同样可以冒填）";
+      }
+      return line;
+    });
+    return {
+      names: short,
+      text: "提交人：" + short,
+      title: "提交人取自 Git 记录，名字和邮箱谁都能随便填，没有验证：\n" + lines.join("\n")
+    };
+  }
+
   function mockHexHash(seed) {
     var src = String(seed || "");
     var h1 = 0x811c9dc5;
@@ -588,7 +624,7 @@
       chat_open: getQueryParam("chat_open") !== "0",
       status: {
         level: "amber",
-        line: "有 1 处仓库改动待确认。",
+        line: "有 2 处仓库改动待确认。",
         extra: []
       },
       active_group: "moonfen/field-notes",
@@ -647,18 +683,55 @@
           detail: "检测到 .bridge/ 以外的仓库改动：gauge.py 调整了水位采样间隔并记录采样单位；scripts/plot-levels.sh 为新增脚本（分析中）。未发现读取凭据或外传行为。",
           is_new: true,
           queue_key: '["warning","moonfen/field-notes","fa8d87425cdc28eb66bc701d62257e15cc2a335d"]',
+          committers: [
+            { name: "Reed Fox", git: "Reed Fox <reedfox.local>", login: "reedfox", member: "reedfox" },
+            { name: "tidemint", git: "tidemint <tidemint.local>", login: null, member: null }
+          ],
           files: [
             {
               path: "wetland/gauge.py",
               status: "M",
               summary: "调整水位采样间隔并记录采样单位",
-              explain_status: "done"
+              explain_status: "done",
+              committers: [{ name: "Reed Fox", git: "Reed Fox <reedfox.local>", login: "reedfox", member: "reedfox" }]
             },
             {
               path: "scripts/plot-levels.sh",
               status: "A",
               summary: "",
-              explain_status: "pending"
+              explain_status: "pending",
+              committers: [{ name: "tidemint", git: "tidemint <tidemint.local>", login: null, member: null }]
+            }
+          ]
+        },
+        {
+          kind: "warning",
+          group: "moonfen/trail-map",
+          label: "栈道地图组",
+          sha: "ee44a94ede62acdfec7121cfba3c10d83f062380",
+          base: "da2bcb4150c77eef3c8d06dc8a63e28df6383f31",
+          first_run: false,
+          title: "仓库改动：1 个文件",
+          explain_status: "done",
+          detail: "改了 .bridge/PROTOCOL.md 里的回复格式说明，没有脚本或权限变化。",
+          is_new: true,
+          queue_key: '["warning","moonfen/trail-map","ee44a94ede62acdfec7121cfba3c10d83f062380"]',
+          committers: [
+            { name: "snowlark", git: "snowlark <snowlark.local>", login: "snowlark", member: "snowlark" },
+            { name: "Bay Finch", git: "Bay Finch <bayfinch.local>", login: null, member: null },
+            { name: "a-very-long-git-name-that-someone-typed-in", git: "a-very-long-git-name-that-someone-typed-in <x.local>", login: null, member: null }
+          ],
+          files: [
+            {
+              path: ".bridge/PROTOCOL.md",
+              status: "M",
+              summary: "回复格式说明改了措辞",
+              explain_status: "done",
+              committers: [
+                { name: "snowlark", git: "snowlark <snowlark.local>", login: "snowlark", member: "snowlark" },
+                { name: "Bay Finch", git: "Bay Finch <bayfinch.local>", login: null, member: null },
+                { name: "a-very-long-git-name-that-someone-typed-in", git: "a-very-long-git-name-that-someone-typed-in <x.local>", login: null, member: null }
+              ]
             }
           ]
         }
@@ -690,6 +763,16 @@
             { kind: "add", text: "python plot.py levels.csv" }
           ],
           diff_note: "新增脚本文件，请确认内容与权限符合预期"
+        },
+        "moonfen/trail-map/ee44a94ede62acdfec7121cfba3c10d83f062380/.bridge/PROTOCOL.md": {
+          explain_status: "done",
+          detail: "回复格式说明改了措辞。",
+          diff: [
+            { kind: "hunk", text: "@@ -12,3 +12,3 @@" },
+            { kind: "del", text: "回复写在原信的下面。" },
+            { kind: "add", text: "回复另起一封信，reply_to 写原信文件名。" }
+          ],
+          diff_note: null
         }
       },
       messagesByGroup: {
@@ -1484,6 +1567,16 @@
         explain_status: spec[3]
       };
     });
+    // 文件也各带提交人，按文件夹分组展开后看得到每个文件是谁改的：scripts/ 和 docs/ 是 committers[1]，
+    // tests/ 两人都改过，其余是 committers[0]。整个改动的那一行照旧取 manyWarn.committers。
+    if (Array.isArray(manyWarn.committers) && manyWarn.committers.length > 1) {
+      manyWarn.files.forEach(function (file) {
+        var top = file.path.split("/")[0];
+        var people = top === "scripts" || top === "docs" ? [manyWarn.committers[1]]
+          : (top === "tests" ? manyWarn.committers.slice(0, 2) : [manyWarn.committers[0]]);
+        file.committers = clone(people);
+      });
+    }
     manyWarn.title = "仓库改动：" + manyWarn.files.length + " 个文件";
     manyWarn.explain_status = "pending";
     manyWarn.detail = "检测到仓库大范围改动（共 " + manyWarn.files.length + " 个文件），主要集中在 wetland/ 监测前端、传感器与导出模块，另有 5 个文件仍在分析中。已完成分析的改动未发现凭据读取或异常外传。";
@@ -1703,7 +1796,7 @@
   function computeMockPending() {
     var out = [];
     (mockState.warnings || []).forEach(function (w) {
-      out.push({
+      var row = {
         kind: "warning",
         group: w.group,
         label: mockGroupLabel(w.group),
@@ -1713,7 +1806,9 @@
         explain_status: w.explain_status || "none",
         is_new: Boolean(w.is_new),
         queue_key: w.queue_key || ("warning:" + w.group + ":" + w.sha)
-      });
+      };
+      if (w.committers) row.committers = clone(w.committers);
+      out.push(row);
     });
     Object.keys(mockState.messagesByGroup).forEach(function (groupName) {
       if (!findMockGroup(groupName)) return;
@@ -2089,6 +2184,8 @@
     parseHotkey: parseHotkey,
 
     utf8ByteLength: utf8ByteLength,
+
+    formatCommitters: formatCommitters,
 
     hasBackend: function () {
       return isPywebviewPresent();

@@ -1812,7 +1812,20 @@
     } else {
       label.textContent = opts.label;
     }
-    btn.appendChild(label);
+    if (opts.sub) {
+      // 第二行浅色小字（例如仓库改动的提交人）；纯文字，放不下就省略号。
+      var stack = document.createElement("span");
+      stack.className = "nav-item-stack";
+      var sub = document.createElement("span");
+      sub.className = "nav-item-sub";
+      sub.textContent = opts.sub;
+      stack.appendChild(label);
+      stack.appendChild(sub);
+      btn.appendChild(stack);
+    } else {
+      btn.appendChild(label);
+    }
+    if (opts.title) btn.title = opts.title;
 
     if (opts.badge) {
       var pill = document.createElement("span");
@@ -2393,10 +2406,14 @@
         var warnTitle = p.title || "仓库改动";
         var warnGroupLabel = p.label || getGroupLabel(p.group) || p.group || "";
         var warnLabel = filterGroup ? warnTitle : (warnGroupLabel ? warnGroupLabel + " · " + warnTitle : warnTitle);
+        var warnGroup = findGroupByKey(p.group);
+        var warnBy = window.DotBridgeData.formatCommitters(p.committers, warnGroup ? warnGroup.me : "");
         var warnItem = createNavItem({
           tag: "改动",
           tagClass: "pill-warn",
           label: warnLabel,
+          sub: warnBy ? warnBy.text : "",
+          title: warnBy ? warnBy.title : "",
           badge: p.is_new ? "New" : "",
           active: Boolean(state.activeNavKeys[warnNavKey]),
           onClick: function (ev) {
@@ -2602,7 +2619,8 @@
         departed: Boolean(p.departed),
         queue_key: p.queue_key || "",
         blob: p.blob || "",
-        is_new: Boolean(p.is_new)
+        is_new: Boolean(p.is_new),
+        committers: p.committers || null
       };
     });
     var starred = (data.starred || []).map(function (s) {
