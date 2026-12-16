@@ -248,6 +248,61 @@ class DotBridgeDesktopTests(unittest.TestCase):
         for path in (self.link, self.desktop, self.record):
             self.assertFalse(path.exists(), path)
 
+    def detect(self, *options):
+        return json.loads(self.invoke("detect", *options))["desktop_shortcut"]
+
+    def test_setup_keeps_the_desktop_choice_and_never_adds_or_removes_one_unasked(self):
+        # Setup preselects what -Detect reports and passes that on as -DesktopShortcut or -NoDesktopShortcut. A silent
+        # in-app update shows no pages, so it passes exactly this.
+        self.invoke("install", "-WithoutTray")
+        self.assertEqual(json.loads(self.invoke("detect"))["dir"], str(self.wall))
+        self.assertIs(self.detect(), True)
+        # Unreadable: its owner cannot be checked, so the saved choice stands and the update leaves it alone.
+        self.assertIs(self.detect("-HoldDesktop", "None"), True)
+        # Changed or deleted by the user: no longer chosen, so nothing is put back.
+        self.desktop.write_bytes(b"user edited")
+        self.assertIs(self.detect(), False)
+        self.desktop.unlink()
+        self.assertIs(self.detect(), False)
+        self.invoke("install", "-NoDesktopShortcut")
+        self.assertFalse(self.desktop.exists())
+        self.assertIs(self.saved("desktop_shortcut"), False)
+        self.assertIs(self.detect(), False)
+        # Checking the box again places it.
+        self.invoke("install", "-DesktopShortcut")
+        self.assertTrue(self.desktop.exists())
+        self.assertIs(self.detect(), True)
+        # No saved choice (as when it could not be written) while this installation's shortcut is still there: it
+        # counts as chosen, so an update does not remove it either. Changed, it is no longer this installation's.
+        settings = json.loads(self.settings.read_text("utf-8"))
+        del settings["desktop_shortcut"]
+        self.settings.write_text(json.dumps(settings), "utf-8")
+        self.assertIs(self.detect(), True)
+        original = self.desktop.read_bytes()
+        self.desktop.write_bytes(b"user edited")
+        self.assertIs(self.detect(), False)
+        self.desktop.write_bytes(original)
+        # An installation from before the option: no saved choice, no desktop shortcut, no digest in the record. It
+        # counts as not chosen, so an update does not place one (the command line without options still does).
+        record = json.loads(self.record.read_text("utf-8"))
+        del record["shortcut_sha256"]
+        self.record.write_text(json.dumps(record), "utf-8")
+        self.assertIs(self.detect(), False)
+        self.desktop.unlink()
+        self.assertIs(self.detect(), False)
+        self.assertIn("desktop_shortcut=false；不建桌面快捷方式", self.invoke("install", "-NoDesktopShortcut"))
+        self.assertFalse(self.desktop.exists())
+        self.assertIs(self.saved("desktop_shortcut"), False)
+        # Uninstalled with the files kept: the choice stays, but -Detect finds no installation, so Setup asks again
+        # as for a new one, checked. The command line keeps the saved choice.
+        self.invoke("uninstall")
+        self.assertIs(self.saved("desktop_shortcut"), False)
+        info = json.loads(self.invoke("detect"))
+        self.assertEqual((info["installed"], info["desktop_shortcut"]), (False, False))
+        self.invoke("install")
+        self.assertFalse(self.desktop.exists())
+        self.assertIs(self.saved("desktop_shortcut"), False)
+
     def test_changed_or_restored_desktop_shortcut_is_the_users(self):
         self.invoke("install", "-WithoutTray")
         original = self.desktop.read_bytes()

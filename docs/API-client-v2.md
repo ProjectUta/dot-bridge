@@ -1552,7 +1552,7 @@ main.py send-status ID [--json]
 {"args":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"result":"launched","version":"0.11.0"}}
 ```
 
-确认后复验缓存清单的原始字节和预览，下载至 `data/update/`，核对大小和 SHA-256。Windows 使用 `/UPDATEFROM=<当前目录> /LANG=<zhCN|en|ja> /SILENT /SUPPRESSMSGBOXES /NORESTART`。安装程序通过 `-Detect` 核实原目录并沿用后端、待确认状态和托盘设置。目录不符或未检测到已有安装即中止。macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac.sh --install-dir <当前目录>`，沿用原设置。启动后仅退出本次托盘。安装器按原设置启动托盘，未启用托盘时辅助进程在成功后重新打开窗口，并负责清理临时文件。
+确认后复验缓存清单的原始字节和预览，下载至 `data/update/`，核对大小和 SHA-256。Windows 使用 `/UPDATEFROM=<当前目录> /LANG=<zhCN|en|ja> /SILENT /SUPPRESSMSGBOXES /NORESTART`。安装程序通过 `-Detect` 核实原目录并沿用后端、待确认状态、托盘设置和桌面快捷方式的选择。目录不符或未检测到已有安装即中止。macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac.sh --install-dir <当前目录>`，沿用原设置。启动后仅退出本次托盘。安装器按原设置启动托盘，未启用托盘时辅助进程在成功后重新打开窗口，并负责清理临时文件。
 
 本地浏览器预览（`?preview=1`）可追加 `&update=available`、`&update=error`、`&update=none`。默认无更新。
 

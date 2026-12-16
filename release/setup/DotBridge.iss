@@ -48,6 +48,9 @@ ja.Runtime=必要に応じて専用の Python をダウンロードして検証�
 zhCN.Tray=登录时启动托盘
 en.Tray=Start the tray icon at sign-in
 ja.Tray=ログイン時にタスクトレイに常駐する
+zhCN.DesktopShortcut=在桌面放快捷方式
+en.DesktopShortcut=Create a desktop shortcut
+ja.DesktopShortcut=デスクトップにショートカットを作成する
 zhCN.Wait=正在安装 Dot Bridge，可能需要几分钟。
 en.Wait=Installing Dot Bridge. This may take a few minutes.
 ja.Wait=Dot Bridge をインストールしています。数分かかることがあります。
@@ -168,7 +171,7 @@ begin
   ExtractTemporaryFile('release.zip');
   Error := RunInstaller('-Detect', Lines);
   if Error <> '' then RaiseException(Error);
-  if GetArrayLength(Lines) < 7 then
+  if GetArrayLength(Lines) < 9 then
     RaiseException(FmtMessage(CustomMessage('Failed'), ['-Detect', LogFile]));
   if GetArrayLength(Lines) > 4 then
     if Lines[4] <> '' then MsgBox(Lines[4], mbInformation, MB_OK);
@@ -198,7 +201,12 @@ begin
   Options := CreateInputOptionPage(Location.ID, CustomMessage('Options'), 'Dot Bridge',
     CustomMessage('Runtime') + #13#10 + Lines[5], False, False);
   Options.Add(CustomMessage('Tray'));
+  Options.Add(CustomMessage('DesktopShortcut'));
   Options.Values[0] := (not Upgrade) or (Lines[3] = '1');
+  { A silent in-app update keeps these initial values. An upgrade keeps the desktop shortcut only where
+    -Detect reports it as still chosen; installations from before the desktop shortcut (0.10.1 and
+    earlier) never had one. }
+  Options.Values[1] := (not Upgrade) or (Lines[8] = '1');
   Progress := CreateOutputProgressPage('Dot Bridge', CustomMessage('Wait'));
 end;
 
@@ -228,6 +236,7 @@ begin
   end;
   if AllowDowngrade then Args := Args + ' -AllowDowngrade';
   if Options.Values[0] then Args := Args + ' -Tray' else Args := Args + ' -NoTray';
+  if Options.Values[1] then Args := Args + ' -DesktopShortcut' else Args := Args + ' -NoDesktopShortcut';
   Progress.Show;
   try
     Progress.SetText(InstallPath(''), '');

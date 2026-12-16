@@ -24,7 +24,7 @@ Under **Assets** on the [latest release](https://github.com/ProjectUta/dot-bridg
 
 A hash from the same release page can tell you whether the file is intact. It cannot verify the publisher's identity. Stop if the hash differs, you're unsure where the file came from or your organization's policy blocks it. Don't bypass restrictions.
 
-The installer sets up Dot Bridge for your user account only. On first install, you can browse for a folder. By default the tray app starts when you sign in. The installer puts Dot Bridge in your Start menu and on your desktop. If you delete the desktop shortcut, updates won't put it back. At the end, select **Launch Dot Bridge** to open the setup wizard.
+The installer sets up Dot Bridge for your user account only. On first install, you can browse for a folder. By default the tray app starts when you sign in. The installer puts Dot Bridge in your Start menu. On the **Installation options** page, **Create a desktop shortcut** is selected on first install. Upgrades and in-app updates keep your last choice, which starts unselected if an older version never placed one. If you delete the desktop shortcut, updates won't put it back. At the end, select **Launch Dot Bridge** to open the setup wizard.
 
 The installer is unsigned. If SmartScreen appears, first confirm that the file came from the official release page above and passed the check. Then follow the two steps shown below, **More info** (更多信息) → **Run anyway** (仍要运行).
 
@@ -255,7 +255,7 @@ If a notification fails, uninstallation stops. The script unregisters this insta
 ### What remains after uninstalling
 
 - By default, macOS renames `~/Library/LaunchAgents/.safety-wall-<Label>.record` to `~/Library/LaunchAgents/.safety-wall-retained-<设备号>-<inode>`, where 设备号 is the device number. The uninstaller prints the exact path. To remove both the folder and the record, use the command it prints with `--no-notify --remove-files`.
-- On Windows, a Dot Bridge.lnk in the Start menu or on the desktop that doesn't belong to this installation or has been changed (the uninstaller says which one it kept), and any Dot Bridge you pinned to the taskbar yourself. If this installation's Dot Bridge.lnk on the desktop is in use by another program, can't be read or can't be deleted, the uninstaller keeps it for now and tells you. If you kept the files, close that program and run the uninstaller again to remove it. Keeping the files also keeps your desktop shortcut choice, and a reinstall uses it.
+- On Windows, a Dot Bridge.lnk in the Start menu or on the desktop that doesn't belong to this installation or has been changed (the uninstaller says which one it kept), and any Dot Bridge you pinned to the taskbar yourself. If this installation's Dot Bridge.lnk on the desktop is in use by another program, can't be read or can't be deleted, the uninstaller keeps it for now and tells you. If you kept the files, close that program and run the uninstaller again to remove it. Keeping the files also keeps your desktop shortcut choice, and a reinstall from the command line uses it. The installer treats a reinstall as a first install, so **Create a desktop shortcut** is selected again. You can clear it.
 - Working folders, commits and comments already on GitHub, AI sessions saved by other apps and system logs may remain. Uninstalling leaves GitHub permissions in place.
 
 ## Data and privacy

@@ -479,8 +479,20 @@ function Read-DotBridgeMetadata([string]$File) {
     }
 }
 
+# 安装程序按这一项预选桌面快捷方式，应用内静默更新不显示选项页，照它传参数，所以不能不问就添或删。
+# 记着 true：本安装放的那个被删或被改了（ShortcutGone）就当不要了，同 --shortcut-choice --missing；核对不了
+# （记录坏了、任务查不了）时照记的算，由安装时的同一项检查报错。没存过：多是有这个选择以前的安装，没放过，
+# 按不放算；只有本安装放的那个还在桌面上（摘要相符，例如当时没写上选择）才算要。
+function Get-DotBridgeShortcutChoice([string]$Directory, $Saved) {
+    if ($Saved -is [bool] -and -not $Saved) { return $false }
+    try { $objects = Get-DotBridgeObjects (Get-DotBridgePaths $Directory $taskName) } catch { return $Saved -is [bool] }
+    if ($Saved -is [bool]) { return -not $objects.ShortcutGone }
+    return [bool]$objects.OwnShortcut
+}
+
 function Write-DotBridgeDetection([string]$Directory) {
-    $info = [ordered]@{installed=[bool]$Directory; dir=$Directory; version=''; commit=''; backend=''; tray=$false}
+    $info = [ordered]@{installed=[bool]$Directory; dir=$Directory; version=''; commit=''; backend=''; tray=$false
+                       desktop_shortcut=$false}
     if ($Directory) {
         $info.version = Get-DotBridgeVersion $Directory
         $sha = Join-Path $Directory 'installed_commit.txt'
@@ -495,6 +507,11 @@ function Write-DotBridgeDetection([string]$Directory) {
             $settings = Read-DotBridgeMetadata (Join-Path $data 'settings.json')
         }
         $info.tray = $settings.tray_enabled -is [bool] -and $settings.tray_enabled
+        # 存的值坏了就停（同 --shortcut-choice），不替使用者改。
+        if ($settings -and $settings.PSObject.Properties['desktop_shortcut'] -and $settings.desktop_shortcut -isnot [bool]) {
+            throw (Get-DotBridgeText 'settings.json 的 desktop_shortcut 必须为布尔值，请备份后修复设置。' "desktop_shortcut in settings.json must be true or false. Back up and repair the settings." "settings.json の desktop_shortcut は true か false にしてください。バックアップしてから設定を修復してください。")
+        }
+        $info.desktop_shortcut = Get-DotBridgeShortcutChoice $Directory $settings.desktop_shortcut
         $config = Read-DotBridgeMetadata (Join-Path $Directory 'config.json')
         if ($settings.ai_backend -eq 'none') { $info.backend = 'none' }
         elseif (!$settings.ai_choice_pending -and (!$settings -or !$settings.PSObject.Properties['ai_backend'])) {

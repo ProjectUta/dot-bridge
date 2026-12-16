@@ -1,4 +1,4 @@
-﻿param([string]$Fixture, [ValidateSet('install','uninstall','enable','disable','link','old-links','processes','review','owns-review','quit')][string]$Action,
+﻿param([string]$Fixture, [ValidateSet('install','detect','uninstall','enable','disable','link','old-links','processes','review','owns-review','quit')][string]$Action,
       [switch]$FileOnly, [switch]$WithTray, [switch]$WithoutTray, [switch]$DesktopShortcut, [switch]$NoDesktopShortcut,
       [switch]$Preview, [switch]$FailSetting, [int]$ReviewPid, [string]$Link, [ValidateSet('None','Read')][string]$HoldDesktop,
       [switch]$FromSource, [switch]$RemoveFiles, [string]$Language, [string]$UICulture, [switch]$Fresh)
@@ -169,6 +169,9 @@ if ($Action -eq 'install') {
     function Stop-Process { throw 'must verify start time' }
     function Read-Host($Prompt) { Write-Host $Prompt; return $wall }
     & (Join-Path $wall 'uninstall_windows.ps1') -InstallDir $wall -NoNotify -Language zhCN -DryRun:$Preview -RemoveFiles:$RemoveFiles
+} elseif ($Action -eq 'detect') {
+    # What Setup reads before it shows its pages, from the location record and the scan task above.
+    & (Join-Path $program 'install_windows.ps1') -Detect
 } elseif ($Action -eq 'link') {
     if (-not $Link) { $Link = Join-Path $env:DOTBRIDGE_TEST_PROGRAMS 'Dot Bridge.lnk' }
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($Link)

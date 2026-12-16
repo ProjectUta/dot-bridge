@@ -281,6 +281,22 @@ class ReleaseTests(unittest.TestCase):
         for token in ("install_windows.ps1", "-Detect", "-InstallDir", "-Backend", "-Tray", "-NoTray",
                       "-InstallPython", "-NonInteractive", "StandardOutput", "StandardError"):
             self.assertIn(token, wrapper)
+        # The desktop shortcut option: checked for a new installation, otherwise what -Detect reports. A silent
+        # in-app update shows no pages and passes these initial values, so it never adds one unasked.
+        self.assertIn("Options.Add(CustomMessage('DesktopShortcut'));", iss)
+        self.assertIn("if GetArrayLength(Lines) < 9 then", iss)
+        self.assertIn("Options.Values[1] := (not Upgrade) or (Lines[8] = '1');", iss)
+        self.assertIn("if Options.Values[1] then Args := Args + ' -DesktopShortcut' else "
+                      "Args := Args + ' -NoDesktopShortcut';", iss)
+        # Every option and message has its Chinese, English and Japanese text.
+        messages = iss.split("[CustomMessages]", 1)[1].split("\n[", 1)[0]
+        names = {}
+        for language, name in re.findall(r"^(\w+)\.(\w+)=.+$", messages, re.M):
+            names.setdefault(language, set()).add(name)
+        self.assertEqual(sorted(names), ["en", "ja", "zhCN"])
+        self.assertEqual(names["en"], names["zhCN"])
+        self.assertEqual(names["en"], names["ja"])
+        self.assertIn("DesktopShortcut", names["en"])
         self.assertIn("SPDX-License-Identifier", (setup / "ChineseSimplified.isl").read_text("utf-8-sig"))
         self.assertFalse(any(p.endswith((".isl", ".iss", "run-setup.ps1")) for p in self.selected))
 
@@ -336,22 +352,27 @@ assert bundle.startswith('/DBundle=') and output.startswith('/O') and name.start
             bundle.writestr("swall/VERSION", "1.9.0")
             bundle.writestr("swall/runtime_manifest.json", (public_check.REPO / "swall/runtime_manifest.json").read_bytes())
             bundle.writestr("install_windows.ps1", r"""
-param([switch]$Detect, $InstallDir, $Backend, [switch]$Tray, [switch]$NoTray, [switch]$InstallPython, [switch]$PendingChoice)
+param([switch]$Detect, $InstallDir, $Backend, [switch]$Tray, [switch]$NoTray, [switch]$DesktopShortcut,
+      [switch]$NoDesktopShortcut, [switch]$InstallPython, [switch]$PendingChoice)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 if ($Detect) {
-    @{version="1.10.0";installed=($env:TEST_FRESH -ne '1');dir='C:\中文 folder';commit='';
-      backend=$env:TEST_BACKEND;pending=(!$env:TEST_BACKEND);tray=$false} | ConvertTo-Json -Compress
+    $info = @{version="1.10.0";installed=($env:TEST_FRESH -ne '1');dir='C:\中文 folder';commit='';
+              backend=$env:TEST_BACKEND;pending=(!$env:TEST_BACKEND);tray=$false}
+    if ($env:TEST_DESKTOP) { $info.desktop_shortcut = $env:TEST_DESKTOP -eq '1' }
+    $info | ConvertTo-Json -Compress
     exit 0
 }
 Write-Output "$InstallDir $Backend $Tray $NoTray $InstallPython"
 Write-Output "Bound=$($PSBoundParameters.ContainsKey('Backend')) Backend=[$Backend] Pending=$PendingChoice"
+Write-Output "Desktop=$DesktopShortcut NoDesktop=$NoDesktopShortcut"
 if ($NoTray) { [Console]::Error.WriteLine('测试失败'); [Console]::Error.WriteLine('https://example.invalid/help'); exit 9 }
 """.encode("utf-8-sig"))
 
-        def run(*args, backend="none", fresh=False):
+        def run(*args, backend="none", fresh=False, desktop="0"):
             return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
                                    "Bypass", "-File", str(folder / wrapper.name), "-LogFile", str(log), *args],
-                                  env=dict(os.environ, TEST_BACKEND=backend, TEST_FRESH=str(int(fresh))),
+                                  env=dict(os.environ, TEST_BACKEND=backend, TEST_FRESH=str(int(fresh)),
+                                           TEST_DESKTOP=desktop),
                                   capture_output=True, timeout=30).returncode
 
         self.assertEqual(run("-Detect"), 0)
@@ -359,6 +380,17 @@ if ($NoTray) { [Console]::Error.WriteLine('测试失败'); [Console]::Error.Writ
         self.assertIn("1.10.0 -> 1.9.0", reply.read_text("utf-8-sig"))
         self.assertIn("github.com/astral-sh/python-build-standalone", reply.read_text("utf-8-sig"))
         self.assertEqual(reply.read_text("utf-8-sig").splitlines()[:4], ["1", r"C:\中文 folder", "none", "0"])
+        # The desktop shortcut choice comes last, after the downgrade line, which may be empty.
+        for desktop in ("1", "0"):
+            self.assertEqual(run("-Detect", desktop=desktop), 0)
+            self.assertEqual(reply.read_text("utf-8-sig").splitlines()[7:], ["1.10.0 -> 1.9.0", desktop])
+        version = folder / "payload/swall/VERSION"
+        version.write_text("1.10.0", "ascii")
+        self.assertEqual(run("-Detect", desktop="1"), 0)
+        self.assertEqual(reply.read_text("utf-8-sig").splitlines()[7:], ["", "1"])
+        version.write_text("1.9.0", "ascii")
+        self.assertEqual(run("-Detect", desktop=""), 1)  # A -Detect without the choice is from another build.
+        self.assertIn("Invalid -Detect result", reply.read_text("utf-8-sig"))
         for fresh, backend, reported, flags, expected in (
                 (False, "claude", "claude", ["-Backend", "claude"], "Bound=True Backend=[claude] Pending=False"),
                 (False, "", "", [], "Bound=False Backend=[] Pending=False"),
@@ -367,11 +399,20 @@ if ($NoTray) { [Console]::Error.WriteLine('测试失败'); [Console]::Error.Writ
                 self.assertEqual(run("-Detect", backend=backend, fresh=fresh), 0)
                 lines = reply.read_text("utf-8-sig").splitlines()
                 self.assertEqual((lines[0], lines[2], lines[6]), (str(int(not fresh)), reported, str(int(not backend))))
-                self.assertEqual(run("-InstallDir", str(target), *flags, "-Tray"), 0)
+                self.assertEqual(run("-InstallDir", str(target), *flags, "-Tray", "-DesktopShortcut"), 0)
                 self.assertIn(expected, log.read_text("utf-8-sig"))
         args = ["-InstallDir", str(target), "-Backend", "none"]
-        self.assertEqual(run(*args, "-Tray"), 0)
-        self.assertEqual(run(*args, "-NoTray"), 1)
+        self.assertEqual(run(*args, "-Tray", "-NoDesktopShortcut"), 0)
+        self.assertIn("Desktop=False NoDesktop=True", log.read_text("utf-8-sig"))
+        self.assertEqual(run(*args, "-Tray", "-DesktopShortcut"), 0)
+        self.assertIn("Desktop=True NoDesktop=False", log.read_text("utf-8-sig"))
+        # Setup always states the desktop choice, exactly once, like the tray choice.
+        for flags in ((), ("-DesktopShortcut", "-NoDesktopShortcut")):
+            started = log.read_text("utf-8-sig").count("Desktop=")
+            self.assertEqual(run(*args, "-Tray", *flags), 1)
+            self.assertIn("Invalid installer arguments", reply.read_text("utf-8-sig"))
+            self.assertEqual(log.read_text("utf-8-sig").count("Desktop="), started)
+        self.assertEqual(run(*args, "-NoTray", "-NoDesktopShortcut"), 1)
         self.assertIn("测试失败", reply.read_text("utf-8-sig"))
         self.assertIn("https://example.invalid/help", reply.read_text("utf-8-sig"))
         output = log.read_text("utf-8-sig")
