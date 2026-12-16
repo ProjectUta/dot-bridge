@@ -373,6 +373,21 @@ class PendingGroupsTests(unittest.TestCase):
         self.assertIn("if (current) rank[current] = 0;", order)
         self.assertIn("buckets.sort(function (a, b) { return rankOf(a.group) - rankOf(b.group); });", order)
         self.assertIn('return (a.kind === "warning" ? 0 : 1) - (b.kind === "warning" ? 0 : 1);', order)
+        # 聊天窗口开着时也列出所有群：这里只排先后，不按当前群把别的群筛掉。分组的循环整段钉住；
+        # 打开的群（参数 target 和由它得出的 current）只在算排名时用到，也不另读 state.chatTarget。
+        self.assertIn('    (Array.isArray(list) ? list : []).forEach(function (p) {\n'
+                      '      if (!p) return;\n'
+                      '      var key = p.group || "";\n'
+                      '      if (!byGroup[key]) {\n'
+                      '        byGroup[key] = { group: key, items: [] };\n'
+                      '        buckets.push(byGroup[key]);\n'
+                      '      }\n'
+                      '      byGroup[key].items.push(p);\n'
+                      '    });\n', order)
+        self.assertNotRegex(order, r"!==?\s*current\b|\bcurrent\s*!==?")
+        self.assertEqual((order.count("current"), order.count("target")), (3, 6))
+        self.assertNotIn("chatTarget", order)
+        self.assertNotIn(".filter(", order)
 
     def test_selection_and_batch_order_follow_the_shown_order(self):
         visible = part(read("drawer.js"), "function getVisiblePendingLetters(data, target) {",
@@ -399,7 +414,8 @@ class StarredGroupTests(unittest.TestCase):
     def test_starred_topic_names_its_group_in_grey_when_there_are_several_groups(self):
         script = read("drawer.js")
         starred = part(script, "function renderStarred(starred) {", "function renderFooter(")
-        self.assertIn("state.data.groups.length > 1", starred)
+        self.assertIn("var manyGroups = Boolean(state.data && Array.isArray(state.data.groups) && "
+                      "state.data.groups.length > 1);", starred)
         self.assertIn('[{ text: title }, { text: " · " + starGroupLabel, className: "nav-item-group" }]', starred)
         self.assertIn('title: starGroupLabel ? title + " · " + starGroupLabel : "",', starred)
         # 只有一个群时照旧只写标题。
