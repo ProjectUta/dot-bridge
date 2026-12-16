@@ -8,6 +8,8 @@
   var noticeBadgeEl = document.getElementById("drawer-notice-badge");
   var themeBtnEl = document.getElementById("drawer-theme-btn");
   var pinBtnEl = document.getElementById("drawer-pin-btn");
+  var minimizeBtnEl = document.getElementById("drawer-minimize-btn");
+  var closeBtnEl = document.getElementById("drawer-close-btn");
   var edgePeekEl = document.getElementById("edge-peek");
   var devicesSectionEl = document.getElementById("devices-section");
   var groupListEl = document.getElementById("group-nav-list");
@@ -1036,6 +1038,44 @@
     pinBtnEl.setAttribute("aria-checked", drawerOnTop ? "true" : "false");
     pinBtnEl.setAttribute("aria-label", P("label"));
     pinBtnEl.title = P(drawerOnTop ? "on" : "off");
+  }
+
+  // The window buttons at the right end of the top bar. Close puts both windows away while the tray hosts
+  // them and otherwise ends this window process (the backend decides).
+  var WINDOW_STRINGS = {
+    zh: {
+      minimize: "最小化侧边栏",
+      close: "关闭侧边栏和聊天卡片",
+      minimize_failed: "最小化失败",
+      close_failed: "关闭失败"
+    },
+    en: {
+      minimize: "Minimize sidebar",
+      close: "Close the sidebar and the chat card",
+      minimize_failed: "Could not minimize the sidebar",
+      close_failed: "Could not close"
+    },
+    ja: {
+      minimize: "サイドバーを最小化",
+      close: "サイドバーとチャットカードを閉じる",
+      minimize_failed: "サイドバーを最小化できませんでした",
+      close_failed: "閉じられませんでした"
+    }
+  };
+
+  function WS(key) {
+    return (WINDOW_STRINGS[getUiLang()] || WINDOW_STRINGS.zh)[key];
+  }
+
+  function renderWindowButtons() {
+    if (minimizeBtnEl) {
+      minimizeBtnEl.setAttribute("aria-label", WS("minimize"));
+      minimizeBtnEl.title = WS("minimize");
+    }
+    if (closeBtnEl) {
+      closeBtnEl.setAttribute("aria-label", WS("close"));
+      closeBtnEl.title = WS("close");
+    }
   }
 
   function resolveTheme(theme) {
@@ -3328,6 +3368,7 @@
       });
     });
     renderPin();
+    renderWindowButtons();
     renderSettingsUpdateSection();
     if (devicesCtrl) devicesCtrl.onLanguageChange();
   }
@@ -8460,6 +8501,26 @@
     });
   }
 
+  if (minimizeBtnEl) {
+    minimizeBtnEl.addEventListener("click", function () {
+      window.DotBridgeData.minimizeDrawer().then(function (res) {
+        if (!res || res.ok === false) showToast((res && res.error) || WS("minimize_failed"));
+      });
+    });
+  }
+
+  if (closeBtnEl) {
+    closeBtnEl.addEventListener("click", function () {
+      window.DotBridgeData.closeDrawer().then(function (res) {
+        if (!res || res.ok === false) {
+          showToast((res && res.error) || WS("close_failed"));
+        } else if (!window.DotBridgeData.hasBackend()) {
+          setDrawerOpen(false);
+        }
+      });
+    });
+  }
+
   remindBtnEl.addEventListener("click", function () {
     setRemindExpanded(!state.remindExpanded);
   });
@@ -9103,6 +9164,7 @@
 
   window.DotBridgeData.bindWindowDrag(drawerEl.querySelector(".drawer-top"), "drawer");
   window.DotBridgeData.onReady(function () {
+    renderWindowButtons();
     window.DotBridgeData.drawerOnTop().then(function (res) {
       if (res && res.ok !== false) renderPin(res.on_top);
     });

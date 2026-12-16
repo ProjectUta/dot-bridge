@@ -67,6 +67,10 @@ class Native:
         self.miniaturized = False
         self.log.append(("deminiaturize", sender))
 
+    def miniaturize_(self, sender):
+        self.miniaturized = True
+        self.log.append(("miniaturize", sender))
+
 
 class Clock:
     def __init__(self):
@@ -205,6 +209,22 @@ class MacWindowMotionTests(unittest.TestCase):
         self.native.miniaturized = True
         self.motion.deminiaturize()
         self.assertEqual((self.native.miniaturized, self.native.log), (False, [("deminiaturize", None)]))
+
+    def test_minimize_button_sends_the_window_to_the_dock_on_the_main_thread(self):
+        ran = []
+        motion = MacWindowMotion(types.SimpleNamespace(native=self.native), "drawer",
+                                 call_after=lambda fn: (ran.append(fn), fn()), clock=self.clock, sleep=self.clock.sleep)
+        self.assertIs(motion.miniaturized(), False)
+        motion.miniaturize()
+        self.assertEqual((self.native.miniaturized, self.native.log), (True, [("miniaturize", None)]))
+        motion.miniaturize()                                  # already in the Dock: nothing more
+        self.assertEqual(self.native.log, [("miniaturize", None)])
+        self.assertIs(motion.miniaturized(), True)
+        self.assertEqual(len(ran), 4)                         # each step went through the main queue
+        stalled = MacWindowMotion(types.SimpleNamespace(native=self.native), "drawer", call_after=lambda fn: None,
+                                  clock=self.clock, sleep=self.clock.sleep)
+        with patch.object(mac_card_motion, "STEP_TIMEOUT", 0.01):
+            self.assertIsNone(stalled.miniaturized())         # unknown, not "in the Dock"
 
     def test_chat_card_rises_from_below_where_it_was_left(self):
         native = Native(300, 200, 640, 720, self.screen)

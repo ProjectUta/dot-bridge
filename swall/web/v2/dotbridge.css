@@ -349,6 +349,37 @@ html[data-theme="dark"] .drawer-collapse-handle:focus-visible {
 .pin-btn.is-pinned .pin-body {
   fill: currentColor;
 }
+
+/* Minimize and close at the right end of the top bar, a little into its padding like window buttons. */
+.window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -10px;
+  flex-shrink: 0;
+}
+.window-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.window-btn:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.window-btn:active {
+  transform: scale(0.94);
+}
+.window-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--surface-solid), 0 0 0 4px var(--blue);
+}
 .notice-badge {
   position: absolute;
   top: -3px;

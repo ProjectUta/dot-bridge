@@ -879,7 +879,8 @@ class ReviewTests(unittest.TestCase):
                     "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                     "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
-                    "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top"}
+                    "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
+                    "client_drawer_minimize", "client_drawer_close"}
 
         def start(worker, **options):
             self.assertTrue(FileLock(self.store.data / "ui.lock", None).active())
@@ -1360,6 +1361,9 @@ require("./mock.js");
             for state in (dict(visible=False), dict(closing=True), dict(motion=Mock(origin=(0, 0)))):
                 with patch.multiple(card, **state):
                     webui._redock(self.api)
+            window.native.WindowState = "Minimized"  # placed when it shows again
+            webui._redock(self.api)
+            window.native.WindowState = "Normal"
             self.api._drawer_open = False
             webui._redock(self.api)
             self.api._drawer_open = True
@@ -1631,6 +1635,212 @@ require("./drawer.js");
     await tick();
     assert.equal(pin.attrs["aria-label"], label);
     assert.match(pin.title, title);
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_top_bar_ends_with_minimize_and_close(self):
+        page = (WEB / "v2/drawer.html").read_text("utf-8")
+        bar = page[page.index('<div class="drawer-top">'):page.index('<div class="app-update-banner-slot')]
+        self.assertEqual(re.findall(r'<button[^>]* id="([^"]+)"', bar),
+                         ["drawer-pin-btn", "drawer-notice-btn", "drawer-theme-btn", "drawer-minimize-btn",
+                          "drawer-close-btn"])
+        self.assertIn('id="drawer-close-btn" type="button" aria-label="关闭侧边栏和聊天卡片" title="关闭侧边栏和聊天卡片"', bar)
+        # Styled like the other icon buttons, and shown: a rule hiding them would leave no visible way to close.
+        css = (WEB / "v2/dotbridge.css").read_text("utf-8")
+        self.assertRegex(css, r"\n\.window-controls \{[^}]*\bdisplay: inline-flex;")
+        self.assertRegex(css, r"\n\.window-btn \{[^}]*\bdisplay: inline-flex;[^}]*\bwidth: 28px;\s*height: 28px;")
+        self.assertRegex(css, r"\n\.window-btn:hover \{[^}]*\bbackground: var\(--surface-hover\);")
+        self.assertRegex(css, r"\n\.window-btn:focus-visible \{[^}]*\bbox-shadow: ")
+        self.assertNotRegex(css, r"\.window-(?:btn|controls)\b[^{]*\{[^}]*\bdisplay: none")
+
+    def test_minimize_button_minimizes_only_the_settled_sidebar(self):
+        from types import SimpleNamespace as NS
+        self.assertFalse(self.api.client_drawer_minimize()["ok"])  # no window yet
+        seen = []
+        form = Mock(WindowState="Normal")
+        form.Invoke.side_effect = lambda action: seen.append((form.WindowState, action(), form.WindowState))
+        card = Mock(visible=True, closing=False, motion=Mock(origin=None))
+        self.api._window, self.api._drawer_card, self.api._present_chat = Mock(native=form), card, Mock()
+        self.api._chat_open = True
+        winforms = NS(FormWindowState=NS(Minimized="Minimized"))
+        with patch.object(sys, "platform", "win32"), \
+                patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn), "System.Windows.Forms": winforms}):
+            for state in (dict(visible=False), dict(closing=True), dict(motion=Mock(origin=(0, 0)))):
+                with patch.multiple(card, **state):
+                    self.assertEqual(self.api.client_drawer_minimize(), {"ok": True, "minimizing": False})
+            card.queue.put.assert_not_called()
+            self.api._drawer_raised = webui.time.monotonic()      # the tray raised it a moment ago
+            self.assertEqual(self.api.client_drawer_minimize(), {"ok": True, "minimizing": True})
+            (task, args), = card.queue.put.call_args.args  # run on the card worker, after earlier steps
+            with patch.object(card, "motion", Mock(origin=(0, 0))):
+                task(*args)                                 # it began to open or close meanwhile
+            self.assertEqual(seen, [])
+            task(*args)
+        self.assertEqual(seen, [("Normal", None, "Minimized")])  # set by the action run on the UI thread
+        card.motion.miniaturize.assert_not_called()
+        self.api._present_chat.assert_not_called()             # the chat card stays as it is
+        self.assertTrue(self.api._drawer_open and self.api._chat_open)
+        with patch.object(webui, "_drawer_buried", return_value=True):  # on the taskbar now: a tray click
+            webui._toggle_requested(self.api, None)
+        card.request.assert_called_once_with(True, started_ms=None)    # brings it back, does not put it away
+        self.assertTrue(self.api._drawer_open and self.api._chat_open)
+        with patch.object(sys, "platform", "darwin"):
+            self.assertTrue(self.api.client_drawer_minimize()["minimizing"])
+            (task, args), = card.queue.put.call_args.args
+            task(*args)
+        card.motion.miniaturize.assert_called_once_with()      # the animator, on the main thread
+        self.assertEqual(len(seen), 1)
+        with patch.object(sys, "platform", "linux"):
+            self.assertEqual(self.api.client_drawer_minimize(), {"ok": True, "minimizing": False})
+
+    def test_minimized_sidebar_comes_back_before_it_is_placed(self):
+        from unittest.mock import call
+        window, card = Mock(), Mock()
+        self.api._drawer_card = card
+        work = [((0, 0, 1280, 800), (0, 40, 1280, 800))]  # the taskbar moved while it was minimized
+        # A minimized window keeps its place for later and ignores a move: bring it back, place it, show it.
+        for system in ("win32", "darwin"):
+            window.reset_mock()
+            window.native.WindowState = "Minimized"
+            self.api._drawer_rect, self.api._drawer_dock = [946, 14, 320, 724], [0, 0, 1280, 800]
+            with patch.object(webui, "_monitors", return_value=work), patch.object(sys, "platform", system):
+                webui._drawer_reveal(window, Mock(), self.api)()
+            if system == "win32":
+                self.assertEqual(window.method_calls,
+                                 [call.restore(), call.resize(320, 732), call.move(946, 54), call.show()])
+            else:
+                self.assertEqual(card.motion.method_calls, [call.deminiaturize(), call.place([946, 54, 320, 732])])
+                self.assertEqual(window.method_calls, [call.show()])
+
+    def test_close_button_puts_away_with_the_tray_or_ends_the_window_process(self):
+        from unittest.mock import MagicMock
+        from swall.state import read_json
+        self.assertFalse(self.api.client_drawer_close()["ok"])  # no windows yet
+        self.assertFalse(webui._tray_carried(self.api))
+        binding = Mock(screens=[])
+        drawer, chat = MagicMock(), MagicMock()
+        binding.create_window.side_effect = [drawer, chat]
+        closing = drawer.events.closing  # "+=" replaces the attribute with what __iadd__ returns
+        resident = Mock(stopped=Event())
+        started, let_go = [], []
+
+        class Now:  # a thread whose work is done by start(): what it began is known when the call returns
+            def __init__(self, target, args=(), name=None, daemon=None):
+                self.run = lambda: target(*args)
+                started.append((target, daemon))
+
+            def start(self):
+                self.run()
+
+        def start(worker, **options):
+            close_window = closing.__iadd__.call_args.args[0]  # what closing the window (Alt+F4) runs
+            drawer.destroy.side_effect = lambda: let_go.append(close_window())  # Windows: Close raises closing
+            self.api._resident = resident                       # the running tray hosts both windows
+            self.assertTrue(webui._tray_carried(self.api))
+            self.assertTrue(self.api.open_chat(self.item["repo"])["ok"])
+            with self.api._write_lock:                          # a write in progress: nothing is put away
+                self.assertEqual(self.api.client_drawer_close(), {"ok": False, "error": webui.t("busy", self.api._lang())})
+            self.assertTrue(self.api._drawer_open and self.api._chat_open)
+            self.assertEqual(self.api.client_drawer_close(), {"ok": True, "quit": False})
+            self.assertFalse(self.api._drawer_open or self.api._chat_open)  # put away together, as a tray click
+            self.assertEqual(self.api._chat_restore["group"], self.item["repo"])
+            self.assertIs(close_window(), False)                # the same as closing the window there
+            resident.stopped.set()                              # the tray quit and left the windows
+            self.assertFalse(webui._tray_carried(self.api))
+            with self.api._write_lock:                          # a write in progress: nothing closes
+                self.assertEqual(self.api.client_drawer_close(), {"ok": False, "error": webui.t("busy", self.api._lang())})
+            self.assertFalse(self.api._closing or drawer.destroy.called or chat.destroy.called)
+            self.assertEqual(self.api.client_drawer_close(), {"ok": True, "quit": True})
+            self.assertIn((chat.destroy, True), started)        # both windows close, off the bridge thread
+            self.assertIn((drawer.destroy, True), started)
+            self.assertEqual(let_go, [True])                    # its own closing then lets the sidebar go
+            self.assertTrue(self.api._closing)
+            self.assertIs(read_json(lock.path)["closing"], True)
+            closed_at = self.api._closed_at
+            self.assertEqual(self.api.client_drawer_close(), {"ok": True, "quit": True})  # a second click
+            self.assertEqual((drawer.destroy.call_count, chat.destroy.call_count, self.api._closed_at),
+                             (1, 1, closed_at))
+
+        binding.start.side_effect = start
+        with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                patch.object(webui, "Thread", Now), \
+                patch.object(webui, "_monitors", return_value=[((0, 0, 1280, 800), (0, 0, 1280, 752))]):
+            webui._start_shell(binding, self.api, lock.token, None, None)
+        binding.start.assert_called_once()
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_window_buttons_minimize_or_close_the_sidebar_in_three_languages(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const elements = new Map();
+function element() {
+  const classes = new Set();
+  return {
+    style: {}, attrs: {}, classes,
+    classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
+                toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
+    addEventListener(name, fn) { this["on" + name] = fn; },
+    setAttribute(name, value) { this.attrs[name] = value; }, getAttribute(name) { return this.attrs[name]; },
+    querySelector() {}, querySelectorAll() { return []; }, appendChild() {}
+  };
+}
+function get(id) {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+}
+global.setTimeout = () => {};
+global.document = {getElementById: get, createElement: element, documentElement: element(), addEventListener() {},
+  querySelectorAll: () => []};
+global.window = {location: {protocol: "file:", search: "", hash: "#drawer"},
+  addEventListener(name, fn) { this["on" + name] = fn; }};
+let fail = false;
+const calls = [];
+window.pywebview = {api: {
+  client_handshake: () => ({ok: true, language: "ja"}),
+  client_drawer_on_top: () => ({ok: true, on_top: true}),
+  set_language: () => ({ok: true}),
+  client_drawer_minimize() { calls.push("minimize"); return fail ? {ok: false, error: "busy"} : {ok: true, minimizing: true}; },
+  client_drawer_close() { calls.push("close"); return fail ? {ok: false} : {ok: true, quit: false}; }
+}};
+get("drawer").classList.add("is-open");
+require("./mock.js");
+window.onpywebviewready();
+window.DotBridgeData.startCard = () => {};
+require("./drawer.js");
+(async () => {
+  await tick();
+  const minimize = get("drawer-minimize-btn"), close = get("drawer-close-btn");
+  assert.equal(minimize.attrs["aria-label"], "サイドバーを最小化");
+  assert.equal(minimize.title, "サイドバーを最小化");
+  assert.equal(close.attrs["aria-label"], "サイドバーとチャットカードを閉じる");  // what closes, not only "close"
+  assert.equal(close.title, "サイドバーとチャットカードを閉じる");
+  minimize.onclick();
+  close.onclick();
+  await tick();
+  assert.deepEqual(calls, ["minimize", "close"]);
+  assert.equal(get("drawer").classes.has("is-open"), true);   // the backend hides or closes the window
+  fail = true;
+  minimize.onclick();
+  await tick();
+  assert.equal(get("toast").textContent, "busy");
+  close.onclick();
+  await tick();
+  assert.equal(get("toast").textContent, "閉じられませんでした");
+  assert.deepEqual(calls, ["minimize", "close", "minimize", "close"]);
+  const language = get("setting-language");                  // the settings panel's language switch
+  for (const [lang, small, shut] of [["en", "Minimize sidebar", "Close the sidebar and the chat card"],
+                                     ["zh", "最小化侧边栏", "关闭侧边栏和聊天卡片"]]) {
+    language.value = lang;
+    language.onchange();
+    await tick();
+    assert.equal(minimize.attrs["aria-label"], small);
+    assert.equal(minimize.title, small);
+    assert.equal(close.attrs["aria-label"], shut);
+    assert.equal(close.title, shut);
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
@@ -2313,6 +2523,26 @@ require("./drawer.js");
             self.api._drawer_card.request.assert_called_with(True, started_ms=7)
             self.assertTrue(self.api._drawer_open)
 
+    def test_shortcut_without_a_tray_brings_back_a_minimized_sidebar(self):
+        # Start menu or desktop shortcut while this window process runs and no tray does: the same toggle
+        # request as the tray, so a sidebar minimized with its button (buried) is brought back, not put away.
+        card = Mock(visible=True, closing=False, motion=Mock(origin=None))
+        self.api._drawer_card, self.api._present_chat = card, Mock()
+        self.api._drawer_open = True
+        with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                patch.object(webui.desktop, "setup_complete", return_value=True), \
+                patch.object(webui.desktop, "launch") as launch, \
+                patch.object(webui, "_drawer_buried", return_value=True) as buried:
+            webui.desktop.open_review(self.store.data, "open")
+            stop = Mock()
+            stop.wait.side_effect = [False, True]
+            webui._watch_ui(self.api, lock.token, stop)
+        launch.assert_not_called()                  # no tray to start, no second window process
+        buried.assert_called_once_with(self.api)
+        self.assertEqual(card.request.call_args.args, (True,))
+        self.assertTrue(self.api._drawer_open)
+        self.api._present_chat.assert_not_called()
+
     def test_a_sidebar_still_covered_just_after_a_raise_is_put_away(self):
         # Windows can refuse the foreground (a full-screen or elevated window in front): the raise does not
         # take, and a second request soon after puts the sidebar away instead of raising it again and again.
@@ -2337,7 +2567,7 @@ require("./drawer.js");
             self.api._drawer_card.request.assert_called_with(True, started_ms=9)
             self.assertTrue(self.api._drawer_open)
 
-    def test_only_a_settled_open_sidebar_on_windows_can_be_buried(self):
+    def test_only_a_settled_open_sidebar_can_be_buried(self):
         card = Mock(visible=True, closing=False, motion=Mock(origin=None, hwnd=77))
         self.api._drawer_card = card
         with patch.object(webui, "_win_buried", return_value=True) as buried:
@@ -2352,6 +2582,16 @@ require("./drawer.js");
                 self.assertFalse(webui._drawer_buried(self.api))
                 buried.side_effect = None
             with patch.object(sys, "platform", "darwin"):
+                card.motion.miniaturized.return_value = False
+                self.assertFalse(webui._drawer_buried(self.api))
+                card.motion.miniaturized.return_value = True   # in the Dock: brought back before put away
+                self.assertTrue(webui._drawer_buried(self.api))
+                card.motion.miniaturized.return_value = None   # the main thread did not answer
+                self.assertFalse(webui._drawer_buried(self.api))
+                card.motion.miniaturized.return_value = True
+                with patch.object(card, "motion", Mock(origin=(0, 0))):
+                    self.assertFalse(webui._drawer_buried(self.api))
+            with patch.object(sys, "platform", "linux"):
                 self.assertFalse(webui._drawer_buried(self.api))
             self.api._drawer_card = None
             with patch.object(sys, "platform", "win32"):

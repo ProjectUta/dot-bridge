@@ -34,7 +34,8 @@ from .state import FileLock, LockBusy, _plain_directory, read_json, write_json
 
 _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff", "handoff_many", "ignore", "open_letter",
             "ack", "close", "get_change", "get_settings", "set_backend", "set_handoff", "set_language",
-            "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top") + CLIENT_METHODS
+            "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
+            "client_drawer_minimize", "client_drawer_close") + CLIENT_METHODS
 _ICON = Path(__file__).with_name("web") / "app.ico"
 _ICON_DARK = _ICON.with_name("app-dark.ico")  # 深色任务栏用：描边换成浅色，不然看着小一圈
 # Windows 11 任务栏在 100% 缩放下画 24 像素（其余缩放按比例）；.ico 里有手绘的 24 像素一档。
@@ -304,6 +305,7 @@ class Api(ClientApi):
         self._chat_target = None
         self._chat_restore = None
         self._closing = False
+        self._close_shell = None  # what closing the sidebar window does, set once the windows exist
         self._closed_at = None
         self._targets = None
         self._targets_at = 0.0
@@ -770,6 +772,36 @@ class Api(ClientApi):
         _apply_on_top(self, on_top)
         return {"ok": True, "on_top": on_top}
 
+    @_read
+    def client_drawer_minimize(self):
+        """The minimize button in the sidebar's top bar: only the sidebar goes to the taskbar or the Dock,
+        the chat card stays as it is. A sidebar that is opening or closing is left alone."""
+        window, card = self._named_window("drawer")
+        minimizing = sys.platform in ("win32", "darwin") and card.visible and not card.closing and not _animating(card)
+        if minimizing:
+            # Out of sight on purpose: the tray, the hotkey and the Start menu entry bring it back, even in the
+            # moment after a raise in which a sidebar still covered is put away instead.
+            self._drawer_raised = None
+            card.queue.put((_minimize_drawer, (window, card)))
+        return {"ok": True, "minimizing": minimizing}
+
+    @_read
+    def client_drawer_close(self):
+        """The close button in the sidebar's top bar does what closing the sidebar window does. While the
+        tray process hosts the windows it puts both away, as a click on the tray icon does; otherwise
+        this window process ends and both windows close."""
+        if self._close_shell is None:
+            raise ValueError(t("arg_invalid", self._lang()))
+        if _tray_carried(self):
+            result = self.toggle_drawer(False)
+            return {"ok": True, "quit": False} if result.get("ok") else result
+        closing = self._closing
+        if not self._close_shell():
+            return {"ok": False, "error": t("busy", self._lang())}
+        if not closing:
+            Thread(target=self._window.destroy, name="dotbridge-close", daemon=True).start()
+        return {"ok": True, "quit": True}
+
 
 def _log_window(store, action, mode, **fields):
     try:
@@ -925,10 +957,15 @@ def _geometry(area, drawer=True, chat_size=None):
 
 
 def _drawer_reveal(window, webview, api):
+    """The sidebar's show step. A minimized sidebar (taskbar, Dock) is brought back first, so that it
+    is placed where it then shows: a minimized window keeps its place for later and ignores a move."""
     def show():
-        _fit_drawer(api, window, _monitors(webview))
+        card = api._drawer_card
         if sys.platform == "win32" and str(window.native.WindowState) == "Minimized":
             window.restore()
+        elif sys.platform == "darwin" and card is not None and card.motion is not None:
+            card.motion.deminiaturize()
+        _fit_drawer(api, window, _monitors(webview))
         window.show()
     return show
 
@@ -999,10 +1036,12 @@ def _drawer_dropped(api, rect, place, monitors):
 
 
 def _redock(api):
-    """Windows: an open, docked sidebar follows taskbar and display changes on its display."""
+    """Windows: an open, docked sidebar follows taskbar and display changes on its display. A minimized
+    one is placed when it shows again."""
     card, window = api._drawer_card, api._window
     if (api._drawer_dock is None or not api._drawer_open or card is None or window is None
-            or not card.visible or card.closing or _animating(card)):
+            or not card.visible or card.closing or _animating(card)
+            or str(window.native.WindowState) == "Minimized"):
         return
     try:
         monitors = _win_monitors()
@@ -1113,6 +1152,21 @@ def _mac_chat_resized(api, card, width, height):
     timer = api._chat_resize = Timer(0.5, card.queue.put, ((_mac_window_moved, (api, "chat", card)),))
     timer.daemon = True
     timer.start()
+
+
+def _minimize_drawer(window, card):
+    """On the sidebar's card worker, between presentation steps: a sidebar that has begun to open or close
+    since the click stays as it is. Windows sets WindowState on the form's UI thread, the taskbar button
+    stays; macOS miniaturizes the NSWindow on the main thread, into the Dock."""
+    if not card.visible or card.closing or _animating(card):
+        return
+    if sys.platform == "win32":
+        from System import Action
+        from System.Windows.Forms import FormWindowState
+        form = window.native
+        form.Invoke(Action(lambda: setattr(form, "WindowState", FormWindowState.Minimized)))
+    elif sys.platform == "darwin" and card.motion is not None:
+        card.motion.miniaturize()
 
 
 def _drawer_on_top(settings):
@@ -1768,15 +1822,24 @@ def _win_buried(hwnd):
 
 
 def _drawer_buried(api):
-    """Windows: the sidebar is open and settled, but minimized or behind another application."""
+    """The sidebar is open and settled, but out of sight: on Windows minimized or behind another
+    application, on macOS minimized into the Dock."""
     card = api._drawer_card
-    if (sys.platform != "win32" or card is None or card.motion is None or not card.visible
+    if (sys.platform not in ("win32", "darwin") or card is None or card.motion is None or not card.visible
             or card.closing or _animating(card)):
         return False
     try:
+        if sys.platform == "darwin":
+            return card.motion.miniaturized() is True
         return _win_buried(card.motion.hwnd)
     except (AttributeError, OSError):
         return False
+
+
+def _tray_carried(api):
+    """Windows: the running tray process hosts these windows. Closing them only puts them away there;
+    the tray menu's Quit ends the process."""
+    return bool(api._resident) and not api._resident.stopped.is_set()
 
 
 _RAISE_AGAIN = 1.5  # seconds: asked again this soon after a raise and still covered, the sidebar is put away
@@ -1874,7 +1937,9 @@ def _start_shell(webview, api, token, gui, scan_focus):
         return False
 
     def close_shell():
-        if api._resident and not api._resident.stopped.is_set():
+        if api._closing:
+            return True  # Already ending (the close button in the top bar began it): let the window go.
+        if _tray_carried(api):
             Thread(target=api.toggle_drawer, args=(False,), daemon=True).start()
             return False
         if not api._write_lock.acquire(False):
@@ -1899,6 +1964,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
 
     chat.events.closing += close_card
     drawer.events.closing += close_shell
+    api._close_shell = close_shell
 
     def started():
         Thread(target=_deliver_outbox, args=(api, stop), name="dotbridge-outbox", daemon=True).start()

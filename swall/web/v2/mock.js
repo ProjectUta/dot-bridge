@@ -2751,6 +2751,23 @@
       return Promise.resolve({ ok: true, on_top: flag });
     },
 
+    // The sidebar's window buttons: minimize only the sidebar; close it (the backend puts both windows away
+    // while the tray hosts them, otherwise the window process ends). A preview page only collapses.
+    minimizeDrawer: function () {
+      if (isPywebviewPresent()) {
+        return callApi("client_drawer_minimize", []);
+      }
+      return Promise.resolve({ ok: true, minimizing: false });
+    },
+
+    closeDrawer: function () {
+      if (isPywebviewPresent()) {
+        return callApi("client_drawer_close", []);
+      }
+      mockState.drawer_open = false;
+      return Promise.resolve({ ok: true, quit: false });
+    },
+
     setReminderMode: function (mode, group) {
       var hasGroup = typeof group === "string" && Boolean(group);
       var allowed = hasGroup ? VALID_REMINDER_MODES.concat(["follow"]) : VALID_REMINDER_MODES;

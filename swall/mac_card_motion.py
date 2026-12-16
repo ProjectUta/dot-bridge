@@ -123,6 +123,17 @@ class MacWindowMotion:
                 native.deminiaturize_(None)
         self._dispatch(apply, recovery=True)
 
+    def miniaturize(self):
+        """Minimize the window into the Dock (the sidebar's minimize button; a recovery step)."""
+        def apply(native):
+            if not native.isMiniaturized():
+                native.miniaturize_(None)
+        self._dispatch(apply, recovery=True)
+
+    def miniaturized(self):
+        """Whether the window is in the Dock; None if the main thread did not answer."""
+        return self._dispatch(lambda native: bool(native.isMiniaturized()), recovery=True)
+
     @staticmethod
     def _reduce_motion():
         try:
