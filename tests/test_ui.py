@@ -1297,6 +1297,39 @@ require("./drawer.js");
         self.assertNotRegex(script, r"setProperty\(|\.style\.cssText|\.style\.display|\.style\s*(?:=(?!=)|\[)"
                                     r"|setAttribute\(\s*[\"']style")
 
+    def test_setup_save_preferences_follows_all_preference_cards(self):
+        # “保存偏好”一次保存转交目标和工作文件夹（语言点了就存），原先写死在最后一张“默认工作文件夹”卡里，
+        # 看上去只管那一项。它和保存出错的提示都放在三张卡之后，作为整页的操作行。
+        class Tree(HTMLParser):
+            VOID = {"meta", "link", "input", "br", "img", "hr"}
+
+            def __init__(self):
+                super().__init__()
+                self.stack, self.parents, self.children = [], {}, {}
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if self.stack:
+                    self.children.setdefault(self.stack[-1].get("id"), []).append(attrs.get("id") or attrs.get("class"))
+                if "id" in attrs:
+                    self.parents[attrs["id"]] = self.stack[:]
+                if tag not in self.VOID:
+                    self.stack.append(attrs)
+
+            def handle_endtag(self, tag):
+                if tag not in self.VOID:
+                    self.stack.pop()
+
+        tree = Tree()
+        tree.feed((WEB / "v2/setup.html").read_text("utf-8"))
+        self.assertEqual(tree.stack, [])
+        self.assertEqual(tree.children["pane-prefs"],
+                         ["setup-card", "setup-card", "setup-card", "pref-error-box", "setup-btn-row"])
+        save = tree.parents["pref-save-btn"]
+        self.assertEqual([save[-1]["class"], save[-2].get("id")], ["setup-btn-row", "pane-prefs"])
+        self.assertFalse(any("setup-card" in node.get("class", "") for node in save))
+        self.assertEqual(tree.parents["pref-save-status"], save)
+
     def test_client_setup_and_review_controls(self):
         drawer = (WEB / "v2/drawer.js").read_text("utf-8")
         upgrade = drawer[drawer.index("function buildUpgradeItemCard"):drawer.index("function requestUpgradePreview")]
