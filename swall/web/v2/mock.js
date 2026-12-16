@@ -2367,15 +2367,17 @@
     },
 
     // Make region move the native window ("drawer" or "chat"). Only the left button on the region
-    // itself drags: its buttons, links and fields keep their clicks. Windows hands the press to the
-    // system move loop and keeps the place on release. macOS lets pywebview's drag-region script move
-    // the window and reports the release. Preview pages are not windows and do nothing.
+    // itself drags: its buttons, links, fields and popups (dialogs, lists, menus) keep their presses.
+    // Windows hands the press to the system move loop and keeps the place on release. macOS lets
+    // pywebview's drag-region script move the window and reports the release. Preview pages are not
+    // windows and do nothing.
     bindWindowDrag: function (region, name) {
       var hash = window.location.hash;
       var mode = hash === "#dotbridge-native" ? "page"
         : (hash === "#drawer" || hash === "#chat-window") ? "system" : null;
       if (!region || !mode) return;
-      var exempt = "button, a, input, select, textarea, label, [role='button'], [role='switch'], [contenteditable='true']";
+      var exempt = "button, a, input, select, textarea, label, [role='button'], [role='switch'], [contenteditable='true'], " +
+        "[role='dialog'], [role='listbox'], [role='menu']";
       var pressed = null;
       region.addEventListener("mousedown", function (ev) {
         var control = ev.target && ev.target.closest ? ev.target.closest(exempt) : null;

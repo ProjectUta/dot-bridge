@@ -38,7 +38,7 @@
 - Windows 揭开窗口前将 HWND 整体透明度设为零。网页卡片保持静止，由窗口线程以外的工作线程按 DWM 刷新节奏调用 `SetWindowPos` 和 `SetLayeredWindowAttributes`。贴边的抽屉从所在显示器右边缘外滑入（右边紧挨另一块显示器时只滑 48 逻辑像素），浮动的抽屉原地淡入并横移 24 逻辑像素，群聊从原位下方 24 逻辑像素升起。完整打开为 500 ms（`cubic-bezier(.2,.8,.2,1)`），收起为 300 ms（`cubic-bezier(.4,0,.8,.4)`），位移和透明度共用同一进度。反向操作从当前帧继续，收起至全透明后隐藏并还原坐标。关闭系统动画时直接到达终点。
 - Windows 窗口日志的「窗口动效」记录 `reveal_ms`（从请求到揭开窗口）、`first_frame_ms`（从请求到首次提交原生动画帧）、提交帧数及平均、最长提交间隔，时间单位为毫秒。
 - 群聊卡片拖动：头部空白处是拖动区，做法与下一条抽屉拖动相同（后端 `easy_drag=False`），但不吸附。拖完或从边缘调整大小后，位置和大小有变化才存本机设置 `chat_bounds`（macOS 调整大小时在停下约 0.5 秒后存）。启动时校验：所在显示器不在、头部不在任何工作区里时回到默认位置，比工作区大时缩进去（不小于 480×520）。没存过时放在侧边栏所在显示器上、侧边栏旁边较宽的空处居中（相隔 14 逻辑像素；两边都放不下最小宽度时以最小宽度贴着较宽一侧的工作区边缘，尽量不让侧边栏盖住关闭键），大小沿用存过的 `chat_bounds`（只是位置不能用时）或旧版存的 `chat_size`，都没有则 640×720。被最小化（例如 Win+D）后再打开时先还原，回到原处。关闭只是隐藏窗口。
-- 抽屉拖动：顶栏空白处是拖动区，按钮、链接和输入框不触发，只认左键。Windows 按下时交给系统的移动循环（`ReleaseCapture` 加 `WM_NCLBUTTONDOWN`/`HTCAPTION`），松手由 WinForms 的 `ResizeEnd` 判断吸附并保存；macOS 用 pywebview 的拖动区，松手后页面调 `client_window_moved` 再保存。只存拖完的位置，开合动效中途、最小化和最大化的坐标都不存；Windows 上动效进行中按下不开始拖动，macOS 的拖动区不看动效，动效结束前松手的位置不保存、窗口回到动效的终点。
+- 抽屉拖动：顶栏空白处是拖动区，按钮、链接、输入框和从顶栏弹出的面板（对话框、列表、菜单）不触发，只认左键。Windows 按下时交给系统的移动循环（`ReleaseCapture` 加 `WM_NCLBUTTONDOWN`/`HTCAPTION`），松手由 WinForms 的 `ResizeEnd` 判断吸附并保存；macOS 用 pywebview 的拖动区，松手后页面调 `client_window_moved` 再保存。只存拖完的位置，开合动效中途、最小化和最大化的坐标都不存；Windows 上动效进行中按下不开始拖动，macOS 的拖动区不看动效，动效结束前松手的位置不保存、窗口回到动效的终点。
 - 两个窗口同一进程、同一 `ui.lock`；`desktop.focus_review`、托盘点击、扫描自动打开按 §1 打开规则改；删掉 `window_mode`、`ui --client/--stay` 的旧分支（保留命令行兼容：旧参数等同于打开抽屉）。
 - 删掉旧前端文件：`web/index.html, app.js, app.css, client.js, client.css, chat.html` 及只为它们服务的测试；新前端放 `web/v2/`（见 §3）。**前端文件由 Antigravity 写**，Codex 只放占位页让窗口能起来，并保证静态安全检查（`tests/test_ui.py`）覆盖新目录。
 

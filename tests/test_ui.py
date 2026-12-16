@@ -1451,10 +1451,15 @@ require("./mock.js");
     def test_drag_area_moves_the_window_but_not_from_its_buttons(self):
         script = r"""
 const assert = require("node:assert/strict");
-function element(tag, parent) {
-  const el = {tag, parent, listeners: {}, classes: new Set(),
+function element(tag, parent, role) {
+  const el = {tag, parent, role, listeners: {}, classes: new Set(),
     addEventListener(type, fn, capture) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
-    closest(selector) { for (let n = this; n; n = n.parent) if (n.tag === "button" && selector.includes("button")) return n; return null; },
+    closest(selector) {
+      for (let n = this; n; n = n.parent) {
+        if ((n.tag === "button" && selector.includes("button")) || (n.role && selector.includes(`[role='${n.role}']`))) return n;
+      }
+      return null;
+    },
     contains(node) { for (let n = node; n; n = n.parent) if (n === this) return true; return false; }};
   el.classList = {toggle: (name, on) => on ? el.classes.add(name) : el.classes.delete(name),
                   remove: name => el.classes.delete(name)};
@@ -1475,6 +1480,10 @@ function run(hash) {
   const region = element("div", null);
   const button = element("button", region);
   const icon = element("svg", button);
+  // A popup opened from the bar (the chat card's member list) sits inside the region.
+  const popup = element("div", region, "dialog");
+  const line = element("span", popup);
+  const menu = element("div", region, "menu");
   data.bindWindowDrag(region, "drawer");
   const fire = (target, button, extra = {}) => {
     const ev = Object.assign({target, button, screenX: 10, screenY: 10, prevented: false,
@@ -1482,7 +1491,7 @@ function run(hash) {
     (region.listeners.mousedown || []).forEach(fn => fn(ev));
     return ev;
   };
-  return {calls, region, button, icon, fire, up: ev => (winListeners.mouseup || []).forEach(fn => fn(ev)),
+  return {calls, region, button, icon, popup, line, menu, fire, up: ev => (winListeners.mouseup || []).forEach(fn => fn(ev)),
           ready: () => (winListeners.pywebviewready || []).forEach(fn => fn())};
 }
 (async () => {
@@ -1494,6 +1503,9 @@ function run(hash) {
   win.fire(win.button, 0);
   win.fire(win.region, 2);
   win.fire(win.region, 1);
+  win.fire(win.popup, 0);
+  win.fire(win.line, 0);
+  win.fire(win.menu, 0);
   await new Promise(r => setTimeout(r, 20));
   assert.deepEqual(win.calls.filter(c => c[0].startsWith("client_window")), [["client_window_drag", "drawer"]]);
   assert.equal(win.region.classes.size, 0);
@@ -1505,6 +1517,8 @@ function run(hash) {
   mac.fire(mac.region, 2);
   assert.equal(mac.region.classes.has("pywebview-drag-region"), false);
   mac.fire(mac.region, 1);
+  assert.equal(mac.region.classes.has("pywebview-drag-region"), false);
+  mac.fire(mac.line, 0);
   assert.equal(mac.region.classes.has("pywebview-drag-region"), false);
   mac.fire(mac.region, 0);
   assert.equal(mac.region.classes.has("pywebview-drag-region"), true);
