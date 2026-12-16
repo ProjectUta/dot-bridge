@@ -879,7 +879,7 @@ class ReviewTests(unittest.TestCase):
                     "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                     "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
-                    "client_window_drag", "client_window_moved"}
+                    "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top"}
 
         def start(worker, **options):
             self.assertTrue(FileLock(self.store.data / "ui.lock", None).active())
@@ -921,7 +921,12 @@ class ReviewTests(unittest.TestCase):
                     methods = {f.__name__: getfullargspec(f).args for f in window.expose.call_args.args}
                     self.assertEqual(set(methods), expected)
                     self.assertEqual(methods["send"], ["key", "body", "reply_all", "mention"])
-            self.assertEqual(binding.start.call_count, 3)
+            webui.backends.update_setting(self.store.data, "drawer_on_top", False)  # unpinned last time
+            binding.create_window.side_effect = [MagicMock(), MagicMock()]
+            binding.create_window.reset_mock()
+            self.assertEqual(main.main(["ui"], config=self.config, store=self.store), 0)
+            self.assertEqual([kw["on_top"] for _, kw in binding.create_window.call_args_list], [False, False])
+            self.assertEqual(binding.start.call_count, 4)
 
     def test_wait_launch_uses_one_lock_and_logs_lifecycle(self):
         import json
@@ -1421,6 +1426,105 @@ function run(hash) {
 """
         web = Path(webui.__file__).with_name("web") / "v2"
         result = subprocess.run(["node", "-e", script], cwd=web, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_pin_switches_the_open_sidebar_in_place_and_is_kept(self):
+        from types import SimpleNamespace as NS
+        self.assertEqual(self.api.client_drawer_on_top(), {"ok": True, "on_top": True})   # on by default
+        self.assertEqual(self.api.set_drawer_on_top(False), {"ok": True, "on_top": False})  # no window yet
+        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_on_top"], False)
+        self.assertEqual(self.api.client_drawer_on_top(), {"ok": True, "on_top": False})
+        for bad in ("false", 0, None):
+            self.assertFalse(self.api.set_drawer_on_top(bad)["ok"])
+        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_on_top"], False)
+        form = Mock(TopMost=False)
+        form.Invoke.side_effect = lambda action: action()
+        self.api._window, self.api._drawer_card = Mock(native=form), Mock()
+        with patch.object(sys, "platform", "win32"), patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
+            self.assertTrue(self.api.set_drawer_on_top(True)["ok"])
+        self.assertIs(form.TopMost, True)  # on the form's UI thread, the window is not recreated
+        form.Invoke.assert_called_once()
+        card = self.api._drawer_card
+        with patch.object(sys, "platform", "darwin"):
+            self.assertTrue(self.api.set_drawer_on_top(False)["ok"])
+        card.queue.put.assert_called_once_with((card.motion.pin, (False,)))
+        self.assertIs(form.TopMost, True)
+        self.assertEqual(self.api.client_drawer_on_top(), {"ok": True, "on_top": False})
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_pin_button_shows_the_saved_state_and_reverts_a_failed_switch(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const elements = new Map();
+function element() {
+  const classes = new Set();
+  return {
+    style: {}, attrs: {}, classes,
+    classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
+                toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
+    addEventListener(name, fn) { this["on" + name] = fn; },
+    setAttribute(name, value) { this.attrs[name] = value; }, getAttribute(name) { return this.attrs[name]; },
+    querySelector() {}, querySelectorAll() { return []; }, appendChild() {}
+  };
+}
+function get(id) {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+}
+global.setTimeout = () => {};
+global.document = {getElementById: get, createElement: element, documentElement: element(), addEventListener() {},
+  querySelectorAll: () => []};
+global.window = {location: {protocol: "file:", search: "", hash: "#drawer"},
+  addEventListener(name, fn) { this["on" + name] = fn; }};
+let onTop = false, fail = false;
+const calls = [];
+window.pywebview = {api: {
+  client_handshake: () => ({ok: true, language: "ja"}),
+  client_drawer_on_top: () => ({ok: true, on_top: onTop}),
+  set_language: () => ({ok: true}),
+  set_drawer_on_top(value) {
+    calls.push(value);
+    if (fail) return {ok: false, error: "busy"};
+    onTop = value;
+    return {ok: true, on_top: value};
+  }
+}};
+require("./mock.js");
+window.onpywebviewready();
+window.DotBridgeData.startCard = () => {};
+require("./drawer.js");
+(async () => {
+  await tick();
+  const pin = get("drawer-pin-btn");
+  assert.equal(pin.classes.has("is-pinned"), false);       // the saved state, not the page default
+  assert.equal(pin.attrs["aria-checked"], "false");
+  assert.equal(pin.attrs["aria-label"], "サイドバーを最前面に固定");
+  assert.match(pin.title, /^固定していません/);
+  pin.onclick();
+  assert.equal(pin.attrs["aria-checked"], "true");           // at once, before the answer
+  await tick();
+  assert.deepEqual(calls, [true]);
+  assert.equal(pin.classes.has("is-pinned"), true);
+  assert.match(pin.title, /^固定中/);
+  fail = true;
+  pin.onclick();
+  await tick();
+  assert.deepEqual(calls, [true, false]);
+  assert.equal(pin.classes.has("is-pinned"), true);          // a failed switch goes back
+  assert.equal(pin.attrs["aria-checked"], "true");
+  assert.equal(get("toast").textContent, "busy");
+  const language = get("setting-language");                  // the settings panel's language switch
+  for (const [lang, label, title] of [["en", "Keep sidebar on top", /^Pinned: /], ["zh", "置顶侧边栏", /^已置顶：/]]) {
+    language.value = lang;
+    language.onchange();
+    await tick();
+    assert.equal(pin.attrs["aria-label"], label);
+    assert.match(pin.title, title);
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_card_requires_data_and_a_current_frame_before_reveal(self):

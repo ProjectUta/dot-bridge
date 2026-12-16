@@ -628,6 +628,36 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 }
 ```
 
+### `client_drawer_on_top()`
+
+不占用 UI 写锁。侧边栏是否置顶（总在其他窗口上面），即顶栏图钉键的状态。本机 `settings.json` 的 `drawer_on_top` 不是 false 时为 true，默认置顶。
+
+```json
+{
+  "args": [],
+  "result": {
+    "ok": true,
+    "on_top": true
+  }
+}
+```
+
+### `set_drawer_on_top(on_top)`
+
+不占用 UI 写锁。`on_top` 是布尔值，存入 `drawer_on_top` 并立即作用于开着的侧边栏，不重建窗口：Windows 在窗口线程设置 TopMost，macOS 改窗口层级（打开动效进行中时由动效结束后换上新层级）。贴边和浮动共用这一个状态，只管层级，不锁位置。
+
+```json
+{
+  "args": [
+    false
+  ],
+  "result": {
+    "ok": true,
+    "on_top": false
+  }
+}
+```
+
 ## 已扫描的历史、审核及告警
 
 ### `client_groups()`

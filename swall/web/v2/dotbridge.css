@@ -311,6 +311,44 @@ html[data-theme="dark"] .drawer-collapse-handle:focus-visible {
   align-items: center;
   justify-content: center;
 }
+
+/* Pin: whether the sidebar stays above other windows. Pinned is filled and upright. */
+.pin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.pin-btn:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.pin-btn:active {
+  transform: scale(0.94);
+}
+.pin-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--surface-solid), 0 0 0 4px var(--blue);
+}
+.pin-btn.is-pinned {
+  color: var(--blue);
+}
+.pin-icon {
+  display: inline-flex;
+  transform: rotate(45deg);
+  transition: transform 0.18s ease;
+}
+.pin-btn.is-pinned .pin-icon {
+  transform: none;
+}
+.pin-btn.is-pinned .pin-body {
+  fill: currentColor;
+}
 .notice-badge {
   position: absolute;
   top: -3px;

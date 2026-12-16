@@ -34,7 +34,7 @@ from .state import FileLock, LockBusy, _plain_directory, read_json, write_json
 
 _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff", "handoff_many", "ignore", "open_letter",
             "ack", "close", "get_change", "get_settings", "set_backend", "set_handoff", "set_language",
-            "client_window_drag", "client_window_moved") + CLIENT_METHODS
+            "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top") + CLIENT_METHODS
 _ICON = Path(__file__).with_name("web") / "app.ico"
 _ICON_DARK = _ICON.with_name("app-dark.ico")  # 深色任务栏用：描边换成浅色，不然看着小一圈
 # Windows 11 任务栏在 100% 缩放下画 24 像素（其余缩放按比例）；.ico 里有手绘的 24 像素一档。
@@ -753,6 +753,20 @@ class Api(ClientApi):
             card.queue.put((_mac_window_moved, (self, name, card)))
         return {"ok": True}
 
+    @_read
+    def client_drawer_on_top(self):
+        """Whether the sidebar stays above other windows (the pin in its top bar; on by default)."""
+        return {"ok": True, "on_top": _drawer_on_top(self._settings())}
+
+    @_read
+    def set_drawer_on_top(self, on_top):
+        """Pin or unpin the sidebar: kept for the next start and applied to the open window in place."""
+        if type(on_top) is not bool:
+            raise ValueError(t("arg_invalid", self._lang()))
+        backends.update_setting(self._store.data, "drawer_on_top", on_top)
+        _apply_on_top(self, on_top)
+        return {"ok": True, "on_top": on_top}
+
 
 def _log_window(store, action, mode, **fields):
     try:
@@ -1040,6 +1054,25 @@ def _mac_window_moved(api, name, card):
     rect = card.motion.bounds()
     if rect is not None and name == "drawer":
         _drawer_dropped(api, rect, card.motion.place, _monitors())
+
+
+def _drawer_on_top(settings):
+    return settings.get("drawer_on_top") is not False
+
+
+def _apply_on_top(api, on_top):
+    """Change the open sidebar's level without recreating it. WinForms sets TopMost (SetWindowPos with
+    HWND_TOPMOST or HWND_NOTOPMOST) on its UI thread. On macOS the card worker asks the animator, which
+    knows whether an open has lowered the window for a moment and must put back the new level later."""
+    window, card = api._window, api._drawer_card
+    if window is None or window.native is None:
+        return  # Not created yet: the window starts with the saved value.
+    if sys.platform == "win32":
+        from System import Action
+        form = window.native
+        form.Invoke(Action(lambda: setattr(form, "TopMost", on_top)))
+    elif sys.platform == "darwin" and card is not None and card.motion is not None:
+        card.queue.put((card.motion.pin, (on_top,)))
 
 
 def _window_icons():
@@ -1673,7 +1706,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
         name = "chat" if chat else "drawer"
         options = dict(width=width, height=height, x=x, y=y, hidden=True,
                        min_size=(min(320, width), min(280, height)) if chat else (1, 1),
-                       resizable=chat, on_top=not chat, frameless=True, easy_drag=False,
+                       resizable=chat, on_top=not chat and _drawer_on_top(settings), frameless=True, easy_drag=False,
                        transparent=vibrant, background_color=color,
                        vibrancy=vibrant, shadow=sys.platform != "win32", js_api=_NoBridgeAttributes())
         if windows_chat:

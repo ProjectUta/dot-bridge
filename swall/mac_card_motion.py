@@ -19,6 +19,7 @@ NEIGHBOUR_TRAVEL = 48       # drawer travel when another display sits to the rig
 FLOAT_TRAVEL = 24           # a floating drawer fades in place with this short slide
 NSWindowAnimationBehaviorNone = 2
 NORMAL_LEVEL = 0
+PINNED_LEVEL = 25           # NSStatusWindowLevel, the level of pywebview's on_top windows
 SPACE_SWITCH = 0.5          # seconds before a raised window may go back to its own level
 
 
@@ -29,6 +30,7 @@ class MacWindowMotion:
         self._call_after = call_after
         self._call_later = call_later
         self._level = None              # level to restore after an open that started at the normal level
+        self._rise = None               # level a deferred rise (after the space switch) will set
         self._shown_at = None
         self._clock = clock
         self._sleep = sleep
@@ -203,9 +205,33 @@ class MacWindowMotion:
             if self._call_later is None:
                 from PyObjCTools import AppHelper
                 self._call_later = AppHelper.callLater
-            self._call_later(wait, lambda: self.window.native.setLevel_(level))
+            self._rise = level
+            self._call_later(wait, self._rise_now)
         else:
             self._dispatch(lambda native: native.setLevel_(level), recovery=True)
+
+    def _rise_now(self):
+        """Main thread, after the space switch: the level wanted now, if the pin changed meanwhile."""
+        level, self._rise = self._rise, None
+        if level is not None:
+            self.window.native.setLevel_(level)
+
+    def pin(self, on_top):
+        """The drawer's pin changed (card worker). While an open has the window at the normal level for
+        the space switch, or any open or close is in flight, settle puts back the new level instead of
+        the old one (a rise no sooner than SPACE_SWITCH after the open began); otherwise now. A rise
+        already waiting for the space switch is changed on the main thread, where it runs."""
+        level = PINNED_LEVEL if on_top else NORMAL_LEVEL
+        if self._level is not None or (self.origin is not None and level > NORMAL_LEVEL):
+            self._level = level if level > NORMAL_LEVEL else None
+            return
+
+        def apply(native):
+            if self._rise is not None:
+                self._rise = level
+            else:
+                native.setLevel_(level)
+        self._dispatch(apply, recovery=True)
 
     def cancel(self):
         """Recover an opaque, stationary window at its own level if a step failed."""

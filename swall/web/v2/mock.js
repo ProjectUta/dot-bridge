@@ -2732,6 +2732,23 @@
       return Promise.resolve({ ok: true });
     },
 
+    // The sidebar's pin: whether it stays above other windows (on unless switched off).
+    drawerOnTop: function () {
+      if (isPywebviewPresent()) {
+        return callApi("client_drawer_on_top", []);
+      }
+      return Promise.resolve({ ok: true, on_top: mockState.drawer_on_top !== false });
+    },
+
+    setDrawerOnTop: function (onTop) {
+      var flag = onTop === true;
+      if (isPywebviewPresent()) {
+        return callApi("set_drawer_on_top", [flag]);
+      }
+      mockState.drawer_on_top = flag;
+      return Promise.resolve({ ok: true, on_top: flag });
+    },
+
     setReminderMode: function (mode, group) {
       var hasGroup = typeof group === "string" && Boolean(group);
       var allowed = hasGroup ? VALID_REMINDER_MODES.concat(["follow"]) : VALID_REMINDER_MODES;

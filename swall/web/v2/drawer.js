@@ -7,6 +7,7 @@
   var noticeBtnEl = document.getElementById("drawer-notice-btn");
   var noticeBadgeEl = document.getElementById("drawer-notice-badge");
   var themeBtnEl = document.getElementById("drawer-theme-btn");
+  var pinBtnEl = document.getElementById("drawer-pin-btn");
   var edgePeekEl = document.getElementById("edge-peek");
   var devicesSectionEl = document.getElementById("devices-section");
   var groupListEl = document.getElementById("group-nav-list");
@@ -1000,6 +1001,41 @@
     toastTimer = setTimeout(function () {
       toastEl.classList.remove("is-show");
     }, typeof duration === "number" && duration > 0 ? duration : 2400);
+  }
+
+  var PIN_STRINGS = {
+    zh: {
+      label: "置顶侧边栏",
+      on: "已置顶：侧边栏总在其他窗口上面。点击取消置顶",
+      off: "未置顶：点击让侧边栏总在其他窗口上面",
+      failed: "切换置顶失败"
+    },
+    en: {
+      label: "Keep sidebar on top",
+      on: "Pinned: the sidebar stays above other windows. Click to unpin",
+      off: "Not pinned: click to keep the sidebar above other windows",
+      failed: "Could not change pinning"
+    },
+    ja: {
+      label: "サイドバーを最前面に固定",
+      on: "固定中：サイドバーは常にほかのウィンドウより手前に表示されます。クリックで解除",
+      off: "固定していません。クリックするとサイドバーを常に手前に表示します",
+      failed: "固定を切り替えられませんでした"
+    }
+  };
+  var drawerOnTop = true;
+
+  function P(key) {
+    return (PIN_STRINGS[getUiLang()] || PIN_STRINGS.zh)[key];
+  }
+
+  function renderPin(onTop) {
+    if (typeof onTop === "boolean") drawerOnTop = onTop;
+    if (!pinBtnEl) return;
+    pinBtnEl.classList.toggle("is-pinned", drawerOnTop);
+    pinBtnEl.setAttribute("aria-checked", drawerOnTop ? "true" : "false");
+    pinBtnEl.setAttribute("aria-label", P("label"));
+    pinBtnEl.title = P(drawerOnTop ? "on" : "off");
   }
 
   function resolveTheme(theme) {
@@ -3291,6 +3327,7 @@
         if (el.hasAttribute(key)) el.setAttribute(attr, J(el.getAttribute(key)));
       });
     });
+    renderPin();
     renderSettingsUpdateSection();
     if (devicesCtrl) devicesCtrl.onLanguageChange();
   }
@@ -8408,6 +8445,21 @@
     });
   });
 
+  if (pinBtnEl) {
+    pinBtnEl.addEventListener("click", function () {
+      var previous = drawerOnTop;
+      renderPin(!previous);
+      window.DotBridgeData.setDrawerOnTop(!previous).then(function (res) {
+        if (!res || res.ok === false) {
+          renderPin(previous);
+          showToast((res && res.error) || P("failed"));
+        } else if (typeof res.on_top === "boolean") {
+          renderPin(res.on_top);
+        }
+      });
+    });
+  }
+
   remindBtnEl.addEventListener("click", function () {
     setRemindExpanded(!state.remindExpanded);
   });
@@ -9050,6 +9102,11 @@
   });
 
   window.DotBridgeData.bindWindowDrag(drawerEl.querySelector(".drawer-top"), "drawer");
+  window.DotBridgeData.onReady(function () {
+    window.DotBridgeData.drawerOnTop().then(function (res) {
+      if (res && res.ok !== false) renderPin(res.on_top);
+    });
+  });
 
   window.DotBridgeV2 = {
     refresh: refresh,

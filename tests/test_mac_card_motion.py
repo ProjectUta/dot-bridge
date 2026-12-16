@@ -169,6 +169,23 @@ class MacWindowMotionTests(unittest.TestCase):
         self.run_frames(self.motion, True)
         self.assertEqual(next(v for k, v in self.native.log if k == "origin"), (1440, 40))
 
+    def test_pin_changes_the_level_at_once_when_no_open_is_in_flight(self):
+        self.motion.pin(True)
+        self.assertEqual(self.native.level(), mac_card_motion.PINNED_LEVEL)
+        self.motion.pin(False)
+        self.assertEqual(self.native.level(), 0)
+
+    def test_pinning_during_an_open_waits_for_the_space_switch(self):
+        self.motion.conceal()                                 # unpinned: it opens at its own, normal level
+        self.run_frames(self.motion, True, stop_after=3)
+        self.motion.pin(True)
+        self.assertEqual(self.native.level(), 0)              # not raised in the middle of the open
+        self.run_frames(self.motion, True)
+        self.motion.settle()
+        for delay, rise in self.later:
+            rise()
+        self.assertEqual(self.native.level(), mac_card_motion.PINNED_LEVEL)
+
     def test_resting_frame_uses_top_left_coordinates_of_the_primary_display(self):
         self.assertEqual(self.motion.bounds(), [1100, 60, 320, 800])       # 900 - 40 - 800
         self.motion.place([200, 50, 320, 700])
@@ -237,6 +254,35 @@ class FullScreenSpaceTests(MacWindowMotionTests.__bases__[0]):
         self.assertAlmostEqual(delay, mac_card_motion.SPACE_SWITCH - 0.1)
         rise()
         self.assertEqual((self.native.level(), self.native.alpha), (25, 1.))
+
+    def test_unpinning_during_an_open_keeps_the_normal_level(self):
+        self.motion.conceal()                                 # lowered for the space switch
+        self.motion.pin(False)
+        self.run_frames(self.motion, True)
+        self.motion.settle()
+        self.assertEqual((self.native.level(), self.later), (0, []))
+
+    def test_pin_change_reaches_a_rise_that_waits_for_the_space_switch(self):
+        self.motion.conceal()
+        self.clock.now += 0.1
+        self.motion.cancel()                                  # an early settle defers the rise
+        self.motion.pin(False)
+        (delay, rise), = self.later
+        rise()
+        self.assertEqual(self.native.level(), 0)              # not the level from before the open
+        self.motion.pin(True)                                 # nothing in flight now: at once
+        self.assertEqual(self.native.level(), mac_card_motion.PINNED_LEVEL)
+
+    def test_pin_and_a_waiting_rise_decide_on_the_main_thread(self):
+        self.motion.conceal()
+        self.clock.now += 0.1
+        self.motion.cancel()                                  # the rise waits for the space switch
+        (delay, rise), = self.later
+        # The main thread reaches the waiting rise first, then the pin change: the new level wins and
+        # nothing is left waiting.
+        self.motion._call_after = lambda step: (rise(), step())
+        self.motion.pin(False)
+        self.assertEqual((self.native.level(), self.motion._rise), (0, None))
 
     def test_stalled_queue_still_recovers_pose_opacity_and_level(self):
         # GPT review: conceal ran, then the main queue stalled through a frame and the restore.
