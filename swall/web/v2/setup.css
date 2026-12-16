@@ -1004,6 +1004,11 @@ html[data-theme="dark"] .setup-btn--danger {
   gap: 12px;
 }
 
+/* With no AI command-line tool on this computer only the API card is left; it takes the row. */
+.setup-choice-card.is-hidden-el + .setup-choice-card {
+  grid-column: 1 / -1;
+}
+
 .setup-choice-card {
   display: flex;
   flex-direction: column;

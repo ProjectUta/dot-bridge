@@ -92,7 +92,7 @@
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
-`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
+`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导只列 `installed` 为真的 CLI，没装的不显示、不提供安装；一个都没有时只显示一句不点名产品的说明。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
 
 ```json
 {
@@ -146,7 +146,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_setup_open_cli(backend, action, confirmed=false, expected=null)`
 
-仅接受 `claude`、`codex`、`agy` 和 `install`、`login`。完整展示状态接口中对应命令，用户确认后传 true 和原样显示的命令。依赖缺失或命令变化时拒绝执行。后端按安装提示打开 PowerShell 或 Terminal，登录时启动该 CLI 并按终端提示操作。成功表示已请求打开终端，操作后需重新检测。
+仅接受 `claude`、`codex`、`agy` 和 `install`、`login`。引导界面只对已安装但未登录的 CLI 使用 `login`。完整展示状态接口中对应命令，用户确认后传 true 和原样显示的命令。依赖缺失或命令变化时拒绝执行。后端按安装提示打开 PowerShell 或 Terminal，登录时启动该 CLI 并按终端提示操作。成功表示已请求打开终端，操作后需重新检测。
 
 ```json
 {"args":["codex","login",true,"/usr/local/bin/codex"],"result":{"ok":true}}

@@ -35,8 +35,7 @@
       req_badge: "必需",
       opt_badge: "可选",
       active_key: "请先选择其他后端或确认跳过，再删除当前密钥。",
-      cli_missing: "缺少依赖",
-      cli_restart: "安装后重新检测。若 PATH 已变更，请完全退出并重启 Dot Bridge。",
+      cli_restart: "完成后请点击“重新检测”。",
       gh_offline: "无法验证 GitHub 登录。请检查网络后重新检测。",
       gh_fix: "请修复系统凭据库。在终端退出此共享账号，再重新检测、登录并复查。不要展示令牌或 hosts.yml 内容。",
       setup_failed: "操作失败，请重新检测后重试。",
@@ -55,7 +54,7 @@
         "先设置界面语言、默认转交软件与工作文件夹，后续随时可在设置中修改。",
         "Dot Bridge 使用独立的私有 Git 与 GitHub CLI，不修改系统 PATH 与全局 Git 配置。",
         "登录 GitHub 账号以便收发群聊信件，并确认用于提交的署名信息。",
-        "选择本地订阅（CLI）或模型 API，也可以暂时跳过 AI 分析。",
+        "选择本机已有的 AI 命令行工具或模型 API，也可以暂时跳过 AI 分析。",
         "核对全部必需项与内置运行时版本；必需项全部通过后即可完成引导。"
       ],
       step_meta_done: "已完成",
@@ -165,7 +164,7 @@
       gh_identity_missing_note: "尚未获取到有效的 Git 提交姓名与邮箱。完成 GitHub 登录后点击右上角“重新检测”即可自动补全。",
       /* Step 4 */
       ai_choice_cli_title: "订阅（CLI）",
-      ai_choice_cli_desc: "复用本机已订阅的 Claude、Codex 或 Antigravity 命令行工具，无需单独申请 API 密钥。",
+      ai_choice_cli_desc: "使用本机已有的 AI 命令行工具和你的订阅登录，无需单独的 API 密钥。",
       ai_choice_api_title: "模型 API",
       ai_choice_api_desc: "填写服务商提供的接口地址、模型名和密钥，支持官方服务和兼容接口。",
       ai_mode_ready_count: " 个可用",
@@ -173,19 +172,16 @@
       ai_mode_configured_count: " 个已配置",
       ai_mode_none_configured: "暂未配置",
       ai_cli_heading: "命令行 AI 工具",
-      ai_cli_recheck_hint: "在终端完成安装或登录后，请点击右上角“重新检测”。",
-      ai_cli_installed: "已安装",
-      ai_cli_not_installed: "未安装",
+      ai_cli_recheck_hint: "已在终端登录？请点击右上角“重新检测”。",
+      ai_cli_none_found: "本机没有检测到可用的 AI 命令行工具。可以使用 API 密钥，或先跳过，以后在设置里修改。",
       ai_cli_logged_in: "已登录",
       ai_cli_not_logged_in: "未登录",
       ai_cli_login_unknown: "登录状态需确认",
-      ai_cli_install_btn: "在终端中安装",
       ai_cli_login_btn: "在终端中登录",
       ai_cli_use_btn: "设为默认",
       ai_cli_current_tag: "当前默认",
-      ai_cli_confirm_install_title: "确认在终端中安装 ",
       ai_cli_confirm_login_title: "确认在终端中登录 ",
-      ai_cli_confirm_intro: "Dot Bridge 不会在后台静默运行远程脚本。确认后将打开一个新的终端窗口并执行以下官方命令：",
+      ai_cli_confirm_intro: "Dot Bridge 不会在后台静默运行命令。确认后将打开一个新的终端窗口并执行以下命令：",
       ai_cli_confirm_btn: "打开终端运行",
       ai_cli_opened_toast: "已请求打开终端，完成后请点击“重新检测”",
       ai_api_billing_note: "请使用可信的接口。服务商会收到待分析的信件、上下文和改动，可能按用量收费。",
@@ -221,10 +217,10 @@
       ai_default_desc: "你已配置多个可用的 AI 后端（或需确认默认项），请选择 Dot Bridge 分析来信时默认使用的后端：",
       ai_default_current: "当前默认：",
       ai_backend_switched: "默认 AI 后端已更新",
-      ai_skip_desc: "暂时不想安装 CLI 或配置 API？也可以先不使用 AI 分析，稍后随时在设置中开启。",
+      ai_skip_desc: "也可以先不用 AI 分析，之后随时在设置中开启。",
       ai_skip_btn: "暂时跳过（不用 AI 分析）",
       ai_skip_active_title: "当前已选择：不使用 AI 分析",
-      ai_skip_active_body: "本地安全检查仍会照常执行并拦截，转交信件将标注“未经 AI 分析”。你随时可以在上方选择 CLI 或 API 启用分析。",
+      ai_skip_active_body: "本地安全检查仍会照常执行并拦截，转交信件将标注“未经 AI 分析”。你随时可以在下方或设置中启用 AI 分析。",
       ai_skip_dialog_title: "确认暂时跳过 AI 分析？",
       ai_skip_dialog_points: [
         "不进行 AI 分析，也不会弹出分析结果卡片。",
@@ -252,7 +248,7 @@
       sum_identity: "Git 提交身份",
       sum_ai: "AI 分析后端",
       sum_prefs: "使用偏好",
-      sum_ai_unselected: "尚未选择（可在 AI 后端步骤选择 CLI、API 或暂时跳过）",
+      sum_ai_unselected: "尚未选择（可在 AI 后端步骤选择或暂时跳过）",
       sum_ai_skipped: "不使用 AI 分析（已跳过，可随时在设置中更改）",
       sum_prefs_detail: "语言：{lang} · 转交：{handoff} · 默认目录：{workdir}",
       sum_workdir_empty: "未设置",
@@ -311,8 +307,7 @@
       req_badge: "Required",
       opt_badge: "Optional",
       active_key: "Choose another backend or confirm Skip before deleting the active key.",
-      cli_missing: "Missing prerequisites",
-      cli_restart: "Re-check after installation. If PATH changed, quit and restart Dot Bridge.",
+      cli_restart: "Click Re-check when done.",
       gh_offline: "Cannot verify GitHub sign-in. Check your connection and re-check.",
       gh_fix: "Repair or unlock the system credential store. Sign out of this shared account in a terminal, re-check, sign in and re-check. Never display tokens or hosts.yml contents.",
       setup_failed: "Operation failed. Re-check and try again.",
@@ -331,7 +326,7 @@
         "Choose your interface language, default handoff target, and optional default work folder.",
         "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your system PATH or global Git config.",
         "Sign in to GitHub to send and receive group letters, and verify your Git commit identity.",
-        "Use a subscription CLI or a model API, or skip AI analysis for now.",
+        "Choose an AI command-line tool already on this computer or a model API, or skip AI analysis for now.",
         "Review all required checks and bundled runtime versions before finishing setup."
       ],
       step_meta_done: "Done",
@@ -441,7 +436,7 @@
       gh_identity_missing_note: "Commit name and email are not set yet. Sign in to GitHub and click Re-check to populate them.",
       /* Step 4 */
       ai_choice_cli_title: "Subscription (CLI)",
-      ai_choice_cli_desc: "Use your local Claude, Codex, or Antigravity CLI subscription with no separate API key.",
+      ai_choice_cli_desc: "Use an AI command-line tool already on this computer with your subscription sign-in. No separate API key.",
       ai_choice_api_title: "Model API",
       ai_choice_api_desc: "Use a provider’s URL, model and key to connect to an official or compatible API.",
       ai_mode_ready_count: " ready",
@@ -449,19 +444,16 @@
       ai_mode_configured_count: " configured",
       ai_mode_none_configured: "Not configured",
       ai_cli_heading: "CLI AI Assistants",
-      ai_cli_recheck_hint: "After installing or signing in via terminal, click Re-check.",
-      ai_cli_installed: "Installed",
-      ai_cli_not_installed: "Not installed",
+      ai_cli_recheck_hint: "Signed in via terminal? Click Re-check.",
+      ai_cli_none_found: "No AI command-line tool was found on this computer. You can use an API key, or skip for now and change this later in Settings.",
       ai_cli_logged_in: "Signed in",
       ai_cli_not_logged_in: "Not signed in",
       ai_cli_login_unknown: "Sign-in status unknown",
-      ai_cli_install_btn: "Install in terminal",
       ai_cli_login_btn: "Sign in in terminal",
       ai_cli_use_btn: "Set as default",
       ai_cli_current_tag: "Default",
-      ai_cli_confirm_install_title: "Install in terminal: ",
       ai_cli_confirm_login_title: "Sign in in terminal: ",
-      ai_cli_confirm_intro: "Dot Bridge never runs remote install scripts silently in the background. Confirm to open a new terminal window running this exact command:",
+      ai_cli_confirm_intro: "Dot Bridge never runs commands silently in the background. Confirm to open a new terminal window running this exact command:",
       ai_cli_confirm_btn: "Open Terminal",
       ai_cli_opened_toast: "Terminal requested. Click Re-check once finished.",
       ai_api_billing_note: "Your endpoint receives messages, context and changes for analysis. Use a trusted service. Usage charges may apply.",
@@ -497,10 +489,10 @@
       ai_default_desc: "Choose which configured backend Dot Bridge should use by default for analyzing letters:",
       ai_default_current: "Default: ",
       ai_backend_switched: "Default AI backend updated",
-      ai_skip_desc: "Prefer not to set up a CLI or API right now? You can skip AI analysis and enable it anytime in Settings.",
+      ai_skip_desc: "You can also skip AI analysis for now and turn it on anytime in Settings.",
       ai_skip_btn: "Skip for now (no AI analysis)",
       ai_skip_active_title: "Currently selected: No AI analysis",
-      ai_skip_active_body: "Local safety checks still run and block as usual. Handed-off letters are marked as not analyzed by AI. You can choose CLI or API above anytime.",
+      ai_skip_active_body: "Local safety checks still run and block as usual. Handed-off letters are marked as not analyzed by AI. You can turn AI analysis on below or in Settings anytime.",
       ai_skip_dialog_title: "Skip AI analysis for now?",
       ai_skip_dialog_points: [
         "No AI analysis will run and no AI analysis cards will be shown.",
@@ -528,7 +520,7 @@
       sum_identity: "Git Commit Identity",
       sum_ai: "AI Backend",
       sum_prefs: "Preferences",
-      sum_ai_unselected: "Not chosen yet (select CLI, API, or skip in AI Backend)",
+      sum_ai_unselected: "Not chosen yet (choose or skip in the AI Backend step)",
       sum_ai_skipped: "No AI analysis (skipped; changeable anytime in Settings)",
       sum_prefs_detail: "Language: {lang} · Handoff: {handoff} · Work folder: {workdir}",
       sum_workdir_empty: "Not set",
@@ -587,8 +579,7 @@
       req_badge: "必須",
       opt_badge: "任意",
       active_key: "別のバックエンドを選択するかスキップを確定してからキーを削除してください。",
-      cli_missing: "必要なツールがありません",
-      cli_restart: "導入後に再検出してください。PATH が変更されたら Dot Bridge を終了して再起動してください。",
+      cli_restart: "完了したら「再検出」を押してください。",
       gh_offline: "GitHub のログイン状態を確認できません。接続を確認し再検出してください。",
       gh_fix: "認証情報ストアを修復または解除し、端末で共有アカウントからログアウトして再検出、ログイン、再確認してください。トークンや hosts.yml の内容は表示しないでください。",
       setup_failed: "操作に失敗しました。再検出してから再試行してください。",
@@ -607,7 +598,7 @@
         "表示言語、引き渡し先ソフト、デフォルト作業フォルダを設定します。後からいつでも変更できます。",
         "Dot Bridge 専用の Git と GitHub CLI を利用します。システム PATH やグローバル Git 設定は変更しません。",
         "グループ書簡の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
-        "サブスクリプション（CLI）かモデル API を選びます。AI 分析を後回しにすることもできます。",
+        "この端末にある AI のコマンドラインツールかモデル API を選びます。AI 分析を今はスキップすることもできます。",
         "必須項目とランタイムのバージョンを確認します。必須項目がすべて揃うと完了できます。"
       ],
       step_meta_done: "完了",
@@ -717,7 +708,7 @@
       gh_identity_missing_note: "有効なコミット作成者（名前・メール）が未設定です。GitHub ログイン後に右上の「再検出」を押してください。",
       /* Step 4 */
       ai_choice_cli_title: "サブスクリプション（CLI）",
-      ai_choice_cli_desc: "端末上の Claude・Codex・Antigravity CLI をそのまま利用します。別途 API キーは不要です。",
+      ai_choice_cli_desc: "この端末にある AI のコマンドラインツールを、サブスクリプションのログインで使います。別途 API キーは不要です。",
       ai_choice_api_title: "モデル API",
       ai_choice_api_desc: "公式サービスや互換 API の接続先、モデル名、キーを入力します。",
       ai_mode_ready_count: " 件利用可",
@@ -725,19 +716,16 @@
       ai_mode_configured_count: " 件設定済み",
       ai_mode_none_configured: "未設定",
       ai_cli_heading: "CLI AI ツール",
-      ai_cli_recheck_hint: "ターミナルでの導入・ログイン完了後に右上の「再検出」を押してください。",
-      ai_cli_installed: "インストール済み",
-      ai_cli_not_installed: "未インストール",
+      ai_cli_recheck_hint: "ターミナルでログインしたら、右上の「再検出」を押してください。",
+      ai_cli_none_found: "この端末では AI のコマンドラインツールが見つかりませんでした。API キーを使うか、今はスキップして後で設定から変更できます。",
       ai_cli_logged_in: "ログイン済み",
       ai_cli_not_logged_in: "未ログイン",
       ai_cli_login_unknown: "ログイン状態未確認",
-      ai_cli_install_btn: "ターミナルで導入",
       ai_cli_login_btn: "ターミナルでログイン",
       ai_cli_use_btn: "既定に設定",
       ai_cli_current_tag: "既定",
-      ai_cli_confirm_install_title: "ターミナルで導入: ",
       ai_cli_confirm_login_title: "ターミナルでログイン: ",
-      ai_cli_confirm_intro: "Dot Bridge はバックグラウンドで外部スクリプトを自動実行しません。確認すると新しいターミナルで次の公式コマンドを実行します:",
+      ai_cli_confirm_intro: "Dot Bridge はバックグラウンドでコマンドを自動実行しません。確認すると新しいターミナルで次のコマンドを実行します:",
       ai_cli_confirm_btn: "ターミナルを開く",
       ai_cli_opened_toast: "ターミナルの起動を要求しました。完了後に「再検出」を押してください。",
       ai_api_billing_note: "分析対象のメッセージ、関連情報、変更内容が送信され、従量料金が発生する場合があります。信頼できる接続先を指定してください。",
@@ -773,10 +761,10 @@
       ai_default_desc: "書簡の分析に使用する既定のバックエンドを選択してください:",
       ai_default_current: "現在: ",
       ai_backend_switched: "既定の AI バックエンドを更新しました",
-      ai_skip_desc: "今は CLI や API を用意しない場合、AI 分析をスキップして後で設定から有効にすることもできます。",
+      ai_skip_desc: "AI 分析を今はスキップして、後で設定からいつでも有効にすることもできます。",
       ai_skip_btn: "今はスキップ（AI 分析なし）",
       ai_skip_active_title: "現在の選択: AI 分析なし",
-      ai_skip_active_body: "ローカル安全検査は通常どおり動作しブロックします。引き渡す書簡には「AI分析なし」と明記されます。上からいつでも CLI や API に切り替えられます。",
+      ai_skip_active_body: "ローカル安全検査は通常どおり動作しブロックします。引き渡す書簡には「AI分析なし」と明記されます。下の選択肢や設定から、いつでも AI 分析を有効にできます。",
       ai_skip_dialog_title: "AI 分析をスキップしますか？",
       ai_skip_dialog_points: [
         "AI 分析は実行されず、分析結果カードも表示されません。",
@@ -804,7 +792,7 @@
       sum_identity: "Git コミット作成者",
       sum_ai: "AI バックエンド",
       sum_prefs: "基本設定",
-      sum_ai_unselected: "未選択（AI バックエンド画面で CLI・API・スキップのいずれかを選択できます）",
+      sum_ai_unselected: "未選択（AI バックエンド画面で選択またはスキップできます）",
       sum_ai_skipped: "AI 分析なし（スキップ済み・設定からいつでも変更可能）",
       sum_prefs_detail: "言語: {lang} · 引き渡し: {handoff} · 作業フォルダ: {workdir}",
       sum_workdir_empty: "未設定",
@@ -934,6 +922,7 @@
 
   /* Step 4 */
   var aiSkipActiveBannerEl = document.getElementById("ai-skip-active-banner");
+  var aiCliNoneNoteEl = document.getElementById("ai-cli-none-note");
   var aiModeCliBtnEl = document.getElementById("ai-mode-cli-btn");
   var aiModeCliPillEl = document.getElementById("ai-mode-cli-pill");
   var aiModeCliTitleEl = document.getElementById("ai-mode-cli-title");
@@ -2633,7 +2622,11 @@
   }
 
   function renderAiStep() {
-    var cliList = (state.status && Array.isArray(state.status.cli)) ? state.status.cli : [];
+    /* Only AI command-line tools found on this computer are listed. Missing ones get no row, no
+       grey label and no install button, and the copy names no product. */
+    var cliList = ((state.status && Array.isArray(state.status.cli)) ? state.status.cli : [])
+      .filter(function (c) { return c && c.installed === true; });
+    var cliTab = cliList.length > 0 && state.aiTab === "cli";
     var providers = getProviderList();
     var currentBackend = getCurrentBackendId();
     var isSkipped = Boolean(currentBackend === "none");
@@ -2657,12 +2650,15 @@
     var readyCliCount = cliList.filter(function (c) { return c && c.ready === true; }).length;
     var configuredApiCount = providers.filter(function (p) { return p && p.configured; }).length;
 
+    aiCliNoneNoteEl.textContent = t("ai_cli_none_found");
+    aiCliNoneNoteEl.classList.toggle("is-hidden-el", cliList.length > 0);
+    aiModeCliBtnEl.classList.toggle("is-hidden-el", !cliList.length);
     aiModeCliTitleEl.textContent = t("ai_choice_cli_title");
     aiModeCliDescEl.textContent = t("ai_choice_cli_desc");
     aiModeCliPillEl.textContent = readyCliCount > 0 ? (readyCliCount + t("ai_mode_ready_count")) : t("ai_mode_none_ready");
     aiModeCliPillEl.className = "setup-pill " + (readyCliCount > 0 ? "setup-pill--ok" : "setup-pill--muted");
-    aiModeCliBtnEl.classList.toggle("is-active", state.aiTab === "cli");
-    aiModeCliBtnEl.setAttribute("aria-selected", state.aiTab === "cli" ? "true" : "false");
+    aiModeCliBtnEl.classList.toggle("is-active", cliTab);
+    aiModeCliBtnEl.setAttribute("aria-selected", cliTab ? "true" : "false");
 
     aiModeApiTitleEl.textContent = t("ai_choice_api_title");
     aiModeApiDescEl.textContent = t("ai_choice_api_desc");
@@ -2672,7 +2668,7 @@
     aiModeApiBtnEl.setAttribute("aria-selected", state.aiTab === "api" ? "true" : "false");
 
     /* CLI Panel */
-    aiCliPanelEl.classList.toggle("is-hidden-el", state.aiTab !== "cli");
+    aiCliPanelEl.classList.toggle("is-hidden-el", !cliTab);
     aiCliHeadingEl.textContent = t("ai_cli_heading");
     aiCliRecheckHintEl.textContent = t("ai_cli_recheck_hint");
     clearChildren(aiCliListEl);
@@ -2699,25 +2695,18 @@
         topLine.appendChild(verEl);
       }
 
-      var instPill = document.createElement("span");
-      instPill.className = "setup-pill " + (cli.installed ? "setup-pill--ok" : "setup-pill--muted");
-      instPill.textContent = cli.installed ? t("ai_cli_installed") : t("ai_cli_not_installed");
-      topLine.appendChild(instPill);
-
-      if (cli.installed) {
-        var loginPill = document.createElement("span");
-        if (cli.logged_in === true) {
-          loginPill.className = "setup-pill setup-pill--ok";
-          loginPill.textContent = t("ai_cli_logged_in");
-        } else if (cli.logged_in === false) {
-          loginPill.className = "setup-pill setup-pill--warn";
-          loginPill.textContent = t("ai_cli_not_logged_in");
-        } else {
-          loginPill.className = "setup-pill setup-pill--muted";
-          loginPill.textContent = t("ai_cli_login_unknown");
-        }
-        topLine.appendChild(loginPill);
+      var loginPill = document.createElement("span");
+      if (cli.logged_in === true) {
+        loginPill.className = "setup-pill setup-pill--ok";
+        loginPill.textContent = t("ai_cli_logged_in");
+      } else if (cli.logged_in === false) {
+        loginPill.className = "setup-pill setup-pill--warn";
+        loginPill.textContent = t("ai_cli_not_logged_in");
+      } else {
+        loginPill.className = "setup-pill setup-pill--muted";
+        loginPill.textContent = t("ai_cli_login_unknown");
       }
+      topLine.appendChild(loginPill);
 
       if (currentBackend === cli.id && cli.ready) {
         var defPill = document.createElement("span");
@@ -2732,36 +2721,25 @@
       var actionsCol = document.createElement("div");
       actionsCol.className = "setup-cli-actions";
 
-      if (!cli.installed) {
-        var instBtn = document.createElement("button");
-        instBtn.type = "button";
-        instBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
-        instBtn.textContent = t("ai_cli_install_btn");
-        instBtn.addEventListener("click", function () {
-          promptOpenCli(cli, "install");
+      if (cli.logged_in !== true) {
+        var loginBtn = document.createElement("button");
+        loginBtn.type = "button";
+        loginBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+        loginBtn.textContent = t("ai_cli_login_btn");
+        loginBtn.addEventListener("click", function () {
+          promptCliLogin(cli);
         });
-        actionsCol.appendChild(instBtn);
-      } else {
-        if (cli.logged_in !== true) {
-          var loginBtn = document.createElement("button");
-          loginBtn.type = "button";
-          loginBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
-          loginBtn.textContent = t("ai_cli_login_btn");
-          loginBtn.addEventListener("click", function () {
-            promptOpenCli(cli, "login");
-          });
-          actionsCol.appendChild(loginBtn);
-        }
-        if (cli.ready === true && currentBackend !== cli.id) {
-          var useBtn = document.createElement("button");
-          useBtn.type = "button";
-          useBtn.className = "setup-btn setup-btn--primary setup-btn--sm";
-          useBtn.textContent = t("ai_cli_use_btn");
-          useBtn.addEventListener("click", function () {
-            chooseBackend(cli.id);
-          });
-          actionsCol.appendChild(useBtn);
-        }
+        actionsCol.appendChild(loginBtn);
+      }
+      if (cli.ready === true && currentBackend !== cli.id) {
+        var useBtn = document.createElement("button");
+        useBtn.type = "button";
+        useBtn.className = "setup-btn setup-btn--primary setup-btn--sm";
+        useBtn.textContent = t("ai_cli_use_btn");
+        useBtn.addEventListener("click", function () {
+          chooseBackend(cli.id);
+        });
+        actionsCol.appendChild(useBtn);
       }
 
       row.appendChild(actionsCol);
@@ -2891,28 +2869,19 @@
     aiSkipRowEl.classList.toggle("is-hidden-el", isSkipped);
   }
 
-  function promptOpenCli(cli, action) {
-    var cmd = action === "install" ? cli.install_command : cli.login_command;
-    var titlePrefix = action === "install" ? t("ai_cli_confirm_install_title") : t("ai_cli_confirm_login_title");
+  function promptCliLogin(cli) {
+    var cmd = cli.login_command;
 
     openDialog({
-      title: titlePrefix + (cli.label || cli.id),
+      title: t("ai_cli_confirm_login_title") + (cli.label || cli.id),
       confirmLabel: t("ai_cli_confirm_btn"),
       buildBody: function (body) {
         var intro = document.createElement("div");
-        var missing = action === "install" && cli.missing && cli.missing.length;
-        intro.textContent = (missing ? t("cli_missing") + " · " + cli.missing.join(", ") : t("ai_cli_confirm_intro"))
-          + " " + t("cli_restart");
+        intro.textContent = t("ai_cli_confirm_intro");
         body.appendChild(intro);
 
         var pre = document.createElement("pre");
         pre.className = "setup-dialog-cmd";
-        if (cli.guide) {
-          var guide = document.createElement("div");
-          guide.className = "setup-dialog-cmd";
-          guide.textContent = cli.guide;
-          body.appendChild(guide);
-        }
         pre.textContent = cmd || "";
         body.appendChild(pre);
 
@@ -2927,10 +2896,15 @@
         });
         copyRow.appendChild(copyBtn);
         body.appendChild(copyRow);
+
+        /* The intro ends with a colon that leads into the command; what to do afterwards follows it. */
+        var after = document.createElement("div");
+        after.textContent = t("cli_restart");
+        body.appendChild(after);
       },
       onConfirm: function () {
         setDialogBusy(true);
-        window.DotBridgeData.setupOpenCli(cli.id, action, true, cmd).then(function (res) {
+        window.DotBridgeData.setupOpenCli(cli.id, "login", true, cmd).then(function (res) {
           closeDialog(true);
           if (!res || res.ok === false) {
             showToast((res && res.error) || t("setup_failed"), 3600);
@@ -2943,7 +2917,7 @@
         });
       }
     });
-    dialogConfirmBtnEl.disabled = !cmd || Boolean(action === "install" && cli.missing && cli.missing.length);
+    dialogConfirmBtnEl.disabled = !cmd;
   }
 
   function chooseBackend(backendId) {

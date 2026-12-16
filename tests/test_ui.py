@@ -1272,6 +1272,43 @@ require("./drawer.js");
 """
         subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
 
+    def test_setup_ai_copy_is_neutral_in_every_language(self):
+        # AI 这一步只列本机已有的命令行工具（逐个状态由 tests/setup_preview.js 走一遍），文字不点名产品、不劝装，
+        # 三种语言的键一一对应。查的是这一步和完成页摘要用到的全部文字（ai_*、sum_ai*、cli_* 和这一步的说明），
+        # 一条也不例外：模型 API 表单里的协议名只出现在下拉菜单的选项里（API_FORMATS），不在文字表中。
+        script = (WEB / "v2/setup.js").read_text("utf-8")
+        start = [script.index("\n    " + lang + ": {\n") for lang in ("zh", "en", "ja")]
+        blocks = [script[a:b] for a, b in zip(start, start[1:] + [script.index("\n  };\n", start[-1])])]
+        catalogs = [dict(re.findall(r'(?m)^      (\w+): ("(?:[^"\\]|\\.)*"|\[(?:"(?:[^"\\]|\\.)*"|[^]"])*\])', block))
+                    for block in blocks]
+        keys = [set(re.findall(r"(?m)^      (\w+):", block)) for block in blocks]
+        self.assertEqual(keys[0], keys[1])
+        self.assertEqual(keys[0], keys[2])
+        self.assertEqual(set(catalogs[0]), keys[0])
+        products = re.compile(r"Claude|Codex|Antigravity|Anthropic|OpenAI|Gemini|DeepSeek")
+        install = re.compile(r"(?i)install|安装|インストール|導入")
+        for catalog in catalogs:
+            shown = {key: value for key, value in catalog.items() if key.startswith(("ai_", "sum_ai", "cli_"))}
+            shown["step_descs[3]"] = re.findall(r'"((?:[^"\\]|\\.)*)"', catalog["step_descs"])[3]
+            self.assertGreater(len(shown), 50)
+            for key in ("ai_choice_cli_desc", "ai_choice_api_desc", "ai_cli_recheck_hint", "ai_cli_none_found",
+                        "ai_skip_desc", "ai_cli_confirm_intro", "cli_restart"):
+                self.assertTrue(catalog[key].strip('"'), key)
+            for key, value in shown.items():
+                self.assertNotRegex(value, products, key)
+                self.assertNotRegex(value, install, key)
+            # Shown also when no command-line tool is on this computer, so they do not point at a CLI choice.
+            for key in ("ai_skip_active_body", "sum_ai_unselected", "step_descs[3]"):
+                self.assertNotIn("CLI", shown[key], key)
+        for gone in ("ai_cli_install_btn", "ai_cli_not_installed", "ai_cli_confirm_install_title", "cli_missing"):
+            self.assertNotIn(gone, keys[0])
+        self.assertNotIn('"install"', script)
+        # With no CLI found its choice card is hidden and the API card, which follows it, takes the whole row.
+        page = (WEB / "v2/setup.html").read_text("utf-8")
+        self.assertLess(page.index('id="ai-mode-cli-btn"'), page.index('id="ai-mode-api-btn"'))
+        self.assertRegex((WEB / "v2/setup.css").read_text("utf-8"),
+                         r"\n\.setup-choice-card\.is-hidden-el \+ \.setup-choice-card \{\s*grid-column: 1 / -1;\s*\}")
+
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_setup_preview_and_native_handshake(self):
         subprocess.run(["node", "tests/setup_preview.js"], cwd=WEB.parents[1], check=True, timeout=10)

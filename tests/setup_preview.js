@@ -250,13 +250,61 @@ async function checkApiForm(query) {
     await tick();
     assert.equal(attempts, 2);
     assert.equal(login.get("gh-login-error").textContent, "");
-    const deps = page(query + "missing-npm&step=ai");
-    deps.run("setup");
+    // AI step: only command-line tools found on this computer get a row (no "not installed" label, no install
+    // button); with none found the CLI choice is gone and a neutral note remains. Outside the model API form
+    // (which names protocols, with their default address and model) and the default card (which lists available
+    // backends), the only product names on the step are those of the rows, each in its own row.
+    const products = /Claude|Codex|Antigravity|Anthropic|OpenAI|Gemini|DeepSeek/;
+    const textOf = el => [el.textContent, ...el.children.map(textOf)].join(" ");
+    const stepIds = [...fs.readFileSync("swall/web/v2/setup.html", "utf8").matchAll(/id="(ai-[\w-]+)"/g)]
+      .map(match => match[1]).filter(id => !/^ai-(api-|default-|cli-list$)/.test(id));
+    assert.ok(stepIds.length > 12 && stepIds.includes("ai-skip-active-banner"));
+    for (const [preset, names] of [["missing", []], ["skip", []], ["logged-out", ["Claude"]],
+      ["logged-in", ["Claude", "Codex"]], ["missing-npm", ["Claude", "Antigravity"]],
+      ["mixed", ["Claude", "Codex", "Antigravity"]]]) {
+      const ai = page(query + preset + "&step=ai");
+      ai.run("setup");
+      await tick();
+      const rows = ai.get("ai-cli-list").children;
+      assert.deepEqual(rows.map(row => row.children[0].children[0].children[0].textContent), names, preset);
+      assert.equal(ai.get("ai-mode-cli-btn").classList.contains("is-hidden-el"), !names.length, preset);
+      assert.equal(ai.get("ai-cli-none-note").classList.contains("is-hidden-el"), names.length > 0, preset);
+      if (!names.length) {
+        ai.get("ai-mode-cli-btn").onclick();
+        assert.equal(ai.get("ai-cli-panel").classList.contains("is-hidden-el"), true);
+      }
+      for (const id of ["step-subheading", "ai-mode-cli-desc", "ai-mode-api-desc", "ai-cli-recheck-hint",
+        "ai-cli-none-note", "ai-skip-desc"]) {
+        assert.ok(ai.get(id).textContent && !products.test(ai.get(id).textContent), preset + " " + id);
+      }
+      for (const id of ["step-subheading", ...stepIds]) {
+        assert.ok(!products.test(textOf(ai.get(id))), preset + " " + id + ": " + textOf(ai.get(id)));
+      }
+      if (preset === "skip") assert.ok(textOf(ai.get("ai-skip-active-banner")).trim(), preset);
+      for (const [index, row] of rows.entries()) {
+        // name, version, sign-in state and maybe "Default"; actions only sign in or make default
+        assert.ok(row.children[0].children[0].children.length <= 4, preset);
+        assert.ok(row.children[1].children.length <= 2, preset);
+        assert.ok(!products.test(textOf(row).split(names[index]).join("")), preset + " " + textOf(row));
+      }
+    }
+    // A CLI that is installed but signed out still offers its own sign-in command in a terminal.
+    const signin = page(query + "logged-in&step=ai");
+    signin.run("setup");
     await tick();
-    deps.get("ai-cli-list").children[1].children[1].firstChild.onclick();
-    assert.equal(deps.get("setup-dialog-confirm").disabled, true);
-    assert.match(deps.get("setup-dialog-body").firstChild.textContent, /npm/);
-    assert.match(deps.get("setup-dialog-body").children[1].textContent, /developers.openai.com/);
+    const codex = signin.get("ai-cli-list").children[1];
+    assert.equal(codex.children[1].children.length, 1);
+    codex.children[1].children[0].onclick();
+    // intro ending in a colon, the command, its copy button, then what to do once signed in
+    const dialog = signin.get("setup-dialog-body").children;
+    assert.equal(dialog.length, 4);
+    assert.match(dialog[0].textContent, /[:：]$/);
+    assert.equal(dialog[1].textContent, "/demo/bin/codex");
+    assert.ok(dialog[3].textContent && !dialog[0].textContent.includes(dialog[3].textContent));
+    assert.equal(signin.get("setup-dialog-confirm").disabled, false);
+    signin.get("setup-dialog-confirm").onclick();
+    await tick();
+    assert.equal((await signin.api.setupStatus()).cli[1].logged_in, true);
     await checkApiForm(query);
     const {api, get, run} = page(query + "active-api&step=ai");
     assert.equal((await api.apiDelete("api-openai")).ok, false);
