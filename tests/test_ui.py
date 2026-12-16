@@ -880,7 +880,7 @@ class ReviewTests(unittest.TestCase):
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                     "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
                     "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
-                    "client_drawer_minimize", "client_drawer_close"}
+                    "client_drawer_minimize", "client_drawer_close", "client_chat_minimize"}
 
         def start(worker, **options):
             self.assertTrue(FileLock(self.store.data / "ui.lock", None).active())
@@ -1334,7 +1334,8 @@ require("./mock.js");
         with patch.object(sys, "platform", "win32"):
             window.native.WindowState = "Minimized"           # Win+D: Show and Activate alone leave it there
             show()
-            self.assertEqual(window.method_calls, [call.restore(), call.show()])
+            # Shown first: a card put away while minimized is hidden, and a hidden form only records a state.
+            self.assertEqual(window.method_calls, [call.show(), call.restore()])
             window.reset_mock()
             window.native.WindowState = "Normal"
             show()
@@ -1842,6 +1843,458 @@ require("./drawer.js");
     assert.equal(close.attrs["aria-label"], shut);
     assert.equal(close.title, shut);
   }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_chat_head_ends_with_the_sidebars_minimize_and_close(self):
+        page = (WEB / "v2/chat.html").read_text("utf-8")
+        css = (WEB / "v2/dotbridge.css").read_text("utf-8")
+        # A device chat hides what only a group chat has, the two filters too, but never the window buttons:
+        # the card keeps its minimize and close buttons in both modes.
+        self.assertRegex(css, r"\n\.chat-window\.is-device-mode \.group-only-el \{\s*display: none")
+        self.assertRegex(css, r"\n\.chat-window:not\(\.is-device-mode\) \.device-only-el \{\s*display: none")
+
+        class Head(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.open, self.buttons = [], {}
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                self.open.append(set((attrs.get("class") or "").split()))
+                if tag == "button":  # its own classes and those of every element around it
+                    self.buttons[attrs.get("data-filter") or attrs["id"]] = set().union(*self.open)
+
+            def handle_endtag(self, tag):
+                self.open.pop()
+        head = Head()
+        head.feed(page[page.index("<main"):page.index("</header>")])
+        self.assertEqual({name: ("chat-window" in classes, "group-only-el" in classes, "device-only-el" in classes)
+                          for name, classes in head.buttons.items()},
+                         {"all": (True, True, False), "pending": (True, True, False),
+                          "chat-minimize-btn": (True, False, False), "close-chat-btn": (True, False, False)})
+        right = page[page.index('<div class="chat-head-right">'):page.index("</header>")]
+        controls = right[right.index('<div class="window-controls">'):]
+        self.assertEqual(right.count("<button"), 4)  # the two filters, then the window buttons
+        self.assertEqual(re.findall(r'<button class="window-btn" id="([^"]+)"', controls),
+                         ["chat-minimize-btn", "close-chat-btn"])
+        self.assertIn('id="chat-minimize-btn" type="button" aria-label="最小化聊天卡片" title="最小化聊天卡片"', controls)
+        self.assertIn('id="close-chat-btn" type="button" aria-label="关闭聊天卡片" title="关闭聊天卡片"', controls)
+        drawer = (WEB / "v2/drawer.html").read_text("utf-8")
+
+        def icon(text, button):
+            return re.search(r'id="%s"[^>]*>\s*(<svg.*?</svg>)' % button, text, re.S).group(1)
+        self.assertEqual(icon(page, "chat-minimize-btn"), icon(drawer, "drawer-minimize-btn"))
+        self.assertEqual(icon(page, "close-chat-btn"), icon(drawer, "drawer-close-btn"))
+        # The sidebar's button rules, nothing of the chat card's own: the same size, hover and focus ring. They
+        # end as far from the card's right edge (the bar's right padding less the pull of the controls).
+        self.assertNotRegex(css, r"\.chat-head[^{]*\.window-btn")
+
+        def px(selector, prop):
+            rule = re.search(r"\n%s \{([^}]*)\}" % re.escape(selector), css).group(1)
+            return [float(v) for v in re.search(r"\b%s: ([^;]+);" % prop, rule).group(1).replace("px", "").split()]
+        sidebar = px(".drawer-top", "padding")[1] + px(".window-controls", "margin-right")[0]
+        chat = px(".chat-head", "padding")[1] + px(".chat-head .window-controls", "margin-right")[0]
+        self.assertEqual((sidebar, chat), (16, 16))
+
+    def test_chat_minimize_button_minimizes_only_the_settled_chat_card(self):
+        from types import SimpleNamespace as NS
+        self.assertFalse(self.api.client_chat_minimize()["ok"])  # no window yet
+        seen = []
+        form = Mock(WindowState="Normal")
+        form.Invoke.side_effect = lambda action: seen.append((form.WindowState, action(), form.WindowState))
+        card = Mock(visible=True, closing=False, motion=Mock(origin=None))
+        drawer = Mock(visible=True, closing=False, motion=Mock(origin=None))
+        self.api._chat_window, self.api._chat_card = Mock(native=form), card
+        self.api._window, self.api._drawer_card, self.api._slide_drawer = Mock(), drawer, Mock()
+        self.api._drawer_open = self.api._chat_open = True
+        winforms = NS(FormWindowState=NS(Minimized="Minimized"))
+        with patch.object(sys, "platform", "win32"), \
+                patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn), "System.Windows.Forms": winforms}):
+            for state in (dict(visible=False), dict(closing=True), dict(motion=Mock(origin=(0, 0)))):
+                with patch.multiple(card, **state):
+                    self.assertEqual(self.api.client_chat_minimize(), {"ok": True, "minimizing": False})
+            card.queue.put.assert_not_called()
+            self.assertEqual(self.api.client_chat_minimize(), {"ok": True, "minimizing": True})
+            (task, args), = card.queue.put.call_args.args  # run on the card's worker, after earlier steps
+            with patch.object(card, "motion", Mock(origin=(0, 0))):
+                task(*args)                                 # it began to open or close meanwhile
+            self.assertEqual(seen, [])
+            task(*args)
+        self.assertEqual(seen, [("Normal", None, "Minimized")])  # set by the action run on the UI thread
+        card.motion.miniaturize.assert_not_called()
+        drawer.queue.put.assert_not_called()                     # the sidebar stays as it is
+        self.api._slide_drawer.assert_not_called()
+        self.api._window.native.Invoke.assert_not_called()
+        self.assertTrue(self.api._drawer_open and self.api._chat_open)  # still open: opening it brings it back
+        with patch.object(sys, "platform", "darwin"):
+            self.assertTrue(self.api.client_chat_minimize()["minimizing"])
+            (task, args), = card.queue.put.call_args.args
+            task(*args)
+        card.motion.miniaturize.assert_called_once_with()        # the animator, on the main thread
+        drawer.motion.miniaturize.assert_not_called()
+        self.assertEqual(len(seen), 1)
+        with patch.object(sys, "platform", "linux"):
+            self.assertEqual(self.api.client_chat_minimize(), {"ok": True, "minimizing": False})
+
+    def test_minimized_chat_card_comes_back_from_the_sidebar_and_after_it_was_put_away(self):
+        # Windows, with a form that behaves as WinForms does: a WindowState set on a hidden form is only
+        # recorded (ShowWindow needs it visible), and Show uses SW_SHOWMINIMIZED for a recorded Minimized
+        # but SW_SHOW for Normal, which leaves a minimized window on the taskbar. Once as a bare Card, once
+        # on the real card's route: with an animator and a cloak a hidden card is shown cloaked, painted,
+        # uncloaked, then animated from where the animator finds it (GetWindowRect: -32000 if minimized).
+        from types import SimpleNamespace as NS
+        from swall.presentation import Card
+
+        class Form:
+            def __init__(self):
+                self.state, self.Visible, self.iconic = "Normal", False, False
+
+            @property
+            def WindowState(self):
+                return self.state
+
+            @WindowState.setter
+            def WindowState(self, value):
+                self.state = value
+                if self.Visible:
+                    self.iconic = value == "Minimized"
+
+            def Invoke(self, action):
+                action()
+
+            def Show(self):
+                self.Visible = True
+                self.iconic = self.iconic or self.state == "Minimized"
+
+        class Window:  # pywebview's window around that form
+            def __init__(self, form):
+                self.native, self.scripts = form, []
+
+            def show(self):
+                self.native.Show()
+
+            def hide(self):
+                self.native.Visible = False
+
+            def restore(self):
+                self.native.WindowState = "Normal"
+
+            def evaluate_js(self, script, done):
+                done(True if script.startswith("window.DotBridgeV2.prepare(") else {})
+
+            def run_js(self, script):
+                self.scripts.append(script)
+
+            def set_title(self, title):
+                pass
+
+        group, peer = self.item["repo"], "1" * 32
+        with self.store.edit() as state:  # a device chat opens in the same card
+            state["devices"] = dict(status="active", repo=dict(me="2" * 32), messages={},
+                                    members=[dict(id=peer, local=False, name="Desk")])
+        winforms = NS(FormWindowState=NS(Minimized="Minimized"))
+        for staged in (False, True):
+            form, steps = Form(), []
+            window = Window(form)
+            seen = lambda: (form.Visible, form.iconic, form.WindowState)
+            card = Card(window, "chat", self.store, webui._chat_reveal(window, self.api))
+            self.addCleanup(card.close)
+            if staged:  # as on Windows: an animator, a cloak and a paint before the reveal
+                card.motion, card.cloak = Mock(origin=None), lambda on: steps.append(("cloak", on)) or True
+                card.paint = lambda done: (steps.append(("paint",) + seen()), done(True))
+                card.motion.frames.side_effect = lambda opened: steps.append(("frames", opened) + seen()) or iter(())
+            self.api._chat_window, self.api._chat_card, self.api._present_chat = window, card, card.request
+            self.api._drawer_card, self.api._slide_drawer = Mock(), Mock()
+
+            def drain():  # until no step is left, also those a step queues behind this mark
+                done = Event()
+
+                def mark():
+                    if card.queue.empty():
+                        done.set()
+                    else:
+                        card.queue.put((mark, ()))
+                card.queue.put((mark, ()))
+                self.assertTrue(done.wait(2))
+            with self.subTest(staged=staged), patch.object(sys, "platform", "win32"), \
+                    patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn), "System.Windows.Forms": winforms}):
+                card.loaded()
+                self.assertTrue(self.api.open_chat(group)["ok"])
+                drain()
+                self.assertEqual(seen(), (True, False, "Normal"))
+                self.assertTrue(self.api.client_chat_minimize()["minimizing"])
+                drain()
+                self.assertEqual(seen(), (True, True, "Minimized"))     # on the taskbar
+                self.assertTrue(self.api.open_chat(group)["ok"])          # its group clicked in the sidebar
+                drain()
+                self.assertEqual(seen(), (True, False, "Normal"))        # back where it was
+                self.assertTrue(self.api.client_chat_minimize()["minimizing"])
+                drain()
+                self.assertTrue(self.api.open_device_chat(peer)["ok"])   # or a device in My Devices
+                drain()
+                self.assertEqual(seen(), (True, False, "Normal"))
+                self.assertTrue(self.api.client_chat_minimize()["minimizing"])
+                drain()
+                self.assertTrue(self.api.toggle_drawer(False)["ok"])     # the tray puts both away
+                drain()
+                self.assertEqual(seen(), (False, True, "Minimized"))
+                self.assertFalse(self.api._chat_open)
+                self.assertTrue(self.api.toggle_drawer(True)["ok"])      # and brings both back
+                drain()
+                self.assertEqual(seen(), (True, False, "Normal"))        # shown, not left on the taskbar
+                self.assertTrue(self.api._chat_open)
+                self.assertIn("window.DotBridgeV2.refresh(true)", window.scripts)
+                reveal = [("cloak", True), ("paint", True, False, "Normal"), ("cloak", False),
+                          ("frames", True, True, False, "Normal")]
+                # Staged: back from the taskbar while still cloaked, so the page paints and the animator starts
+                # from the card's own place. Putting it away animates the minimized form (a real device check).
+                put_away = [("frames", False, True, True, "Minimized")]
+                self.assertEqual(steps, reveal + put_away + reveal if staged else [])
+        self.assertIsNone(webui.backends.read_settings(self.store.data).get("chat_bounds"))
+
+    def test_a_minimized_chat_card_keeps_its_saved_place(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import MagicMock
+        saved = lambda: webui.backends.read_settings(self.store.data).get("chat_bounds")
+        self.api._chat_rect = [146, 16, 640, 720]
+        # Windows: a minimized form sits at -32000; a move or size loop that ends then keeps nothing.
+        form, card = MagicMock(), Mock(motion=Mock(origin=None))
+        form.WindowState = "Normal"
+        form.Bounds = NS(X=146, Y=16, Width=640, Height=720)
+        events = form.ResizeBegin, form.ResizeEnd  # "+=" replaces the attribute with what __iadd__ returns
+        with patch.object(webui, "_form_scale", return_value=1.0):
+            webui._watch_chat_bounds(form, self.api, card)
+            begin, end = (event.__iadd__.call_args.args[0] for event in events)
+            begin(form, None)                            # a move begins on the card in its normal state
+            form.WindowState = "Minimized"               # and ends with it minimized
+            form.Bounds = NS(X=-32000, Y=-32000, Width=240, Height=40)
+            end(form, None)
+            self.assertIsNone(saved())
+            form.WindowState = "Normal"                  # the same end on a form in its normal state is kept
+            form.Bounds = NS(X=200, Y=100, Width=700, Height=600)
+            end(form, None)
+        self.assertEqual(saved(), [200, 100, 700, 600])
+        # macOS: a frame read after a resize step is not kept while the window is in the Dock.
+        card = Mock(motion=Mock(origin=None))
+        card.motion.bounds.return_value = [0, 900, 160, 90]
+        card.motion.miniaturized.return_value = True
+        webui._mac_window_moved(self.api, "chat", card)
+        self.assertEqual(saved(), [200, 100, 700, 600])
+        card.motion.miniaturized.return_value = None     # the main thread did not answer: kept as before
+        webui._mac_window_moved(self.api, "chat", card)
+        self.assertEqual(saved(), [0, 900, 160, 90])
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_chat_window_buttons_minimize_or_close_the_card_in_three_languages(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
+const elements = new Map();
+function element() {
+  const classes = new Set();
+  return {
+    style: {}, attrs: {}, classes, children: [], dataset: {}, textContent: "", className: "",
+    content: {firstElementChild: {cloneNode: element}},
+    classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
+                toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
+    addEventListener(name, fn) { this["on" + name] = fn; },
+    setAttribute(name, value) { this.attrs[name] = value; }, getAttribute(name) { return this.attrs[name]; },
+    removeAttribute(name) { delete this.attrs[name]; },
+    appendChild(child) { this.children.push(child); return child; },
+    removeChild(child) { this.children.splice(this.children.indexOf(child), 1); },
+    get firstChild() { return this.children[0]; },
+    contains() { return false; }, focus() {}, querySelector() {}, querySelectorAll() { return []; },
+    getBoundingClientRect() { return {top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0}; }
+  };
+}
+function get(id) {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+}
+global.setTimeout = () => 0;
+global.clearTimeout = () => {};
+global.setInterval = () => 0;
+global.clearInterval = () => {};
+global.requestAnimationFrame = () => 1;
+global.document = {getElementById: get, createElement: element, createTextNode: element, documentElement: element(),
+  addEventListener() {}, querySelectorAll: () => []};
+global.window = {location: {protocol: "file:", search: "", hash: "#chat-window"},
+  addEventListener(name, fn) { this["on" + name] = fn; }, getSelection: () => ({isCollapsed: true})};
+let fail = false, answer;
+const calls = [];
+window.pywebview = {api: {
+  client_handshake: () => ({ok: true, language: "ja"}),
+  client_chat_target: () => ({ok: true, group: "team", label: "Team", filename: null, chat_open: true, version: 1}),
+  chat_data: () => ({ok: true, group: "team", label: "Team", me: "me", members: [], messages: [], warnings: []}),
+  get_state: () => new Promise(resolve => { answer = resolve; }),
+  client_chat_minimize() { calls.push("minimize"); return fail ? {ok: false, error: "busy"} : {ok: true, minimizing: true}; },
+  close_chat() { calls.push("close"); return fail ? {ok: false} : {ok: true, chat_open: false}; }
+}};
+require("./mock.js");
+window.onpywebviewready();
+require("./chat.js");
+const minimize = get("chat-minimize-btn"), close = get("close-chat-btn");
+const labels = () => [minimize.attrs["aria-label"], minimize.title, close.attrs["aria-label"], close.title];
+(async () => {
+  assert.deepEqual(labels(), ["最小化聊天卡片", "最小化聊天卡片", "关闭聊天卡片", "关闭聊天卡片"]);  // before connecting
+  await settle();
+  assert.deepEqual(labels(), ["チャットカードを最小化", "チャットカードを最小化", "チャットカードを閉じる",
+                              "チャットカードを閉じる"]);       // the language the handshake gave
+  answer({ok: true, language: "en", letters: [], warnings: []});  // switched in the sidebar since
+  await settle();
+  assert.deepEqual(labels(), ["Minimize chat card", "Minimize chat card", "Close chat card", "Close chat card"]);
+  minimize.onclick();
+  await settle();
+  assert.deepEqual(calls, ["minimize"]);
+  assert.equal(get("toast").textContent, "");                   // the backend minimizes the window
+  fail = true;
+  minimize.onclick();
+  await settle();
+  assert.equal(get("toast").textContent, "busy");
+  close.onclick();
+  await settle();
+  assert.equal(get("toast").textContent, "Could not close the chat card");
+  assert.deepEqual(calls, ["minimize", "minimize", "close"]);
+  window.pywebview.api.client_chat_minimize = () => ({ok: false});
+  window.pywebview.api.get_state = () => ({ok: true, language: "zh", letters: [], warnings: []});
+  await window.DotBridgeV2.refresh();
+  await settle();
+  assert.deepEqual(labels(), ["最小化聊天卡片", "最小化聊天卡片", "关闭聊天卡片", "关闭聊天卡片"]);
+  minimize.onclick();
+  await settle();
+  assert.equal(get("toast").textContent, "最小化失败");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_chat_window_buttons_on_a_preview_page(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
+const elements = new Map();
+function element() {
+  const classes = new Set();
+  return {
+    style: {}, attrs: {}, classes, children: [], dataset: {}, textContent: "", className: "",
+    content: {firstElementChild: {cloneNode: element}},
+    classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
+                toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
+    addEventListener(name, fn) { this["on" + name] = fn; },
+    setAttribute(name, value) { this.attrs[name] = value; }, getAttribute(name) { return this.attrs[name]; },
+    removeAttribute(name) { delete this.attrs[name]; },
+    appendChild(child) { this.children.push(child); return child; },
+    removeChild(child) { this.children.splice(this.children.indexOf(child), 1); },
+    get firstChild() { return this.children[0]; },
+    contains() { return false; }, focus() {}, querySelector() {}, querySelectorAll() { return []; },
+    getBoundingClientRect() { return {top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0}; }
+  };
+}
+function get(id) {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+}
+global.setTimeout = () => 0;
+global.clearTimeout = () => {};
+global.setInterval = () => 0;
+global.clearInterval = () => {};
+global.requestAnimationFrame = () => 1;
+global.document = {getElementById: get, createElement: element, createTextNode: element, documentElement: element(),
+  addEventListener() {}, querySelectorAll: () => []};
+// chat.html?preview=1 opened in a browser: there is no window behind the page.
+global.window = {location: {protocol: "file:", search: "?preview=1&lang=ja", hash: ""},
+  addEventListener(name, fn) { this["on" + name] = fn; }, getSelection: () => ({isCollapsed: true})};
+require("./mock.js");
+require("./chat.js");
+const minimize = get("chat-minimize-btn"), close = get("close-chat-btn"), toast = get("toast");
+(async () => {
+  await settle();
+  assert.equal(window.DotBridgeData.hasBackend(), false);
+  assert.deepEqual([minimize.title, close.title], ["チャットカードを最小化", "チャットカードを閉じる"]);
+  minimize.onclick();
+  await settle();
+  assert.equal(toast.textContent, "");                        // nothing to minimize and nothing to report
+  close.onclick();
+  await settle();
+  assert.equal(toast.textContent, "チャットカードを閉じるよう要求しました");  // in the page's language
+  window.onstorage({key: "dotbridge_v2_language", newValue: JSON.stringify("en")});  // the preview sidebar
+  assert.deepEqual([minimize.title, close.title], ["Minimize chat card", "Close chat card"]);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_chat_window_buttons_follow_the_language_in_a_device_chat(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const settle = async () => { for (let i = 0; i < 20; i++) await tick(); };
+const elements = new Map();
+function element() {
+  const classes = new Set();
+  return {
+    style: {}, attrs: {}, classes, children: [], dataset: {}, textContent: "", className: "",
+    content: {firstElementChild: {cloneNode: element}},
+    classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
+                toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
+    addEventListener(name, fn) { this["on" + name] = fn; },
+    setAttribute(name, value) { this.attrs[name] = value; }, getAttribute(name) { return this.attrs[name]; },
+    removeAttribute(name) { delete this.attrs[name]; },
+    appendChild(child) { this.children.push(child); return child; },
+    removeChild(child) { this.children.splice(this.children.indexOf(child), 1); },
+    get firstChild() { return this.children[0]; },
+    contains() { return false; }, focus() {}, querySelector() {}, querySelectorAll() { return []; },
+    getBoundingClientRect() { return {top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0}; }
+  };
+}
+function get(id) {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+}
+global.setTimeout = () => 0;
+global.clearTimeout = () => {};
+global.setInterval = () => 0;
+global.clearInterval = () => {};
+global.requestAnimationFrame = () => 1;
+global.document = {getElementById: get, createElement: element, createTextNode: element, documentElement: element(),
+  addEventListener() {}, querySelectorAll: () => []};
+global.window = {location: {protocol: "file:", search: "", hash: "#chat-window"},
+  addEventListener(name, fn) { this["on" + name] = fn; }, getSelection: () => ({isCollapsed: true})};
+const peer = "1".repeat(32), refreshed = [];
+let language = "ja";
+window.pywebview = {api: {
+  client_handshake: () => ({ok: true, language: "ja"}),
+  client_chat_target: () => ({ok: true, device: peer, label: "Desk", chat_open: true, version: 1}),
+  client_theme: () => "light",
+  client_preferences: () => ({ok: true, language})
+}};
+// A device chat fills the card through its own controller; the head and its window buttons stay chat.js's.
+window.DotBridgeDevices = {createChatController: () => ({
+  isActive: () => refreshed.length > 0, activePeerId: () => refreshed.at(-1),
+  refresh: async id => { refreshed.push(id); }, exit() {}, onLanguageChange() {}, isModalOpen: () => false
+})};
+require("./mock.js");
+window.onpywebviewready();
+require("./chat.js");
+const minimize = get("chat-minimize-btn"), close = get("close-chat-btn");
+const labels = () => [minimize.attrs["aria-label"], minimize.title, close.attrs["aria-label"], close.title];
+(async () => {
+  await settle();
+  assert.deepEqual(refreshed, [peer]);
+  assert.deepEqual(labels(), ["チャットカードを最小化", "チャットカードを最小化", "チャットカードを閉じる",
+                              "チャットカードを閉じる"]);
+  language = "en";                                             // switched in the sidebar since
+  await window.DotBridgeV2.refresh();
+  await settle();
+  assert.deepEqual(refreshed, [peer, peer]);
+  assert.deepEqual(labels(), ["Minimize chat card", "Minimize chat card", "Close chat card", "Close chat card"]);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)

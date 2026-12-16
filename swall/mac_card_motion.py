@@ -124,7 +124,8 @@ class MacWindowMotion:
         self._dispatch(apply, recovery=True)
 
     def miniaturize(self):
-        """Minimize the window into the Dock (the sidebar's minimize button; a recovery step)."""
+        """Minimize the window into the Dock (the minimize button of the sidebar or the chat card; a
+        recovery step)."""
         def apply(native):
             if not native.isMiniaturized():
                 native.miniaturize_(None)

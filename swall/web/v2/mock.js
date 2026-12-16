@@ -2769,6 +2769,15 @@
       return Promise.resolve({ ok: true, quit: false });
     },
 
+    // The chat card's minimize button: only the card goes to the taskbar or the Dock. A preview page has no
+    // window to minimize.
+    minimizeChat: function () {
+      if (isPywebviewPresent()) {
+        return callApi("client_chat_minimize", []);
+      }
+      return Promise.resolve({ ok: true, minimizing: false });
+    },
+
     setReminderMode: function (mode, group) {
       var hasGroup = typeof group === "string" && Boolean(group);
       var allowed = hasGroup ? VALID_REMINDER_MODES.concat(["follow"]) : VALID_REMINDER_MODES;

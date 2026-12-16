@@ -23,7 +23,14 @@
       <div class="chat-head-right">
         <button class="seg-pill is-active group-only-el" data-filter="all" type="button">全部</button>
         <button class="seg-pill group-only-el" data-filter="pending" id="filter-pending-btn" type="button">待审 2</button>
-        <button class="icon-close" id="close-chat-btn" type="button" aria-label="关闭">✕</button>
+        <div class="window-controls">
+          <button class="window-btn" id="chat-minimize-btn" type="button" aria-label="最小化聊天卡片" title="最小化聊天卡片">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12h12"/></svg>
+          </button>
+          <button class="window-btn" id="close-chat-btn" type="button" aria-label="关闭聊天卡片" title="关闭聊天卡片">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+          </button>
+        </div>
       </div>
     </header>
 

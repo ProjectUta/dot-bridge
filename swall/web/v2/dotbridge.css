@@ -980,6 +980,10 @@ html:not([data-preview="1"]) .edge-peek { display: none; }
   gap: 6px;
   flex-shrink: 0;
 }
+/* The window buttons end 16px from the card's right edge, as in the sidebar's top bar (26px - 10px). */
+.chat-head .window-controls {
+  margin-right: -6px;
+}
 
 .seg-pill {
   padding: 5px 11px;

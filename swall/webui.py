@@ -35,7 +35,7 @@ from .state import FileLock, LockBusy, _plain_directory, read_json, write_json
 _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff", "handoff_many", "ignore", "open_letter",
             "ack", "close", "get_change", "get_settings", "set_backend", "set_handoff", "set_language",
             "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
-            "client_drawer_minimize", "client_drawer_close") + CLIENT_METHODS
+            "client_drawer_minimize", "client_drawer_close", "client_chat_minimize") + CLIENT_METHODS
 _ICON = Path(__file__).with_name("web") / "app.ico"
 _ICON_DARK = _ICON.with_name("app-dark.ico")  # 深色任务栏用：描边换成浅色，不然看着小一圈
 # Windows 11 任务栏在 100% 缩放下画 24 像素（其余缩放按比例）；.ico 里有手绘的 24 像素一档。
@@ -782,7 +782,7 @@ class Api(ClientApi):
             # Out of sight on purpose: the tray, the hotkey and the Start menu entry bring it back, even in the
             # moment after a raise in which a sidebar still covered is put away instead.
             self._drawer_raised = None
-            card.queue.put((_minimize_drawer, (window, card)))
+            card.queue.put((_minimize_card, (window, card)))
         return {"ok": True, "minimizing": minimizing}
 
     @_read
@@ -801,6 +801,17 @@ class Api(ClientApi):
         if not closing:
             Thread(target=self._window.destroy, name="dotbridge-close", daemon=True).start()
         return {"ok": True, "quit": True}
+
+    @_read
+    def client_chat_minimize(self):
+        """The minimize button in the chat card's head: only the chat card goes to the taskbar or the Dock,
+        the sidebar stays as it is. A card that is opening or closing is left alone. It stays open: what
+        opens it (a group or a letter in the sidebar, a scan) brings it back where it was."""
+        window, card = self._named_window("chat")
+        minimizing = sys.platform in ("win32", "darwin") and card.visible and not card.closing and not _animating(card)
+        if minimizing:
+            card.queue.put((_minimize_card, (window, card)))
+        return {"ok": True, "minimizing": minimizing}
 
 
 def _log_window(store, action, mode, **fields):
@@ -972,12 +983,16 @@ def _drawer_reveal(window, webview, api):
 
 def _chat_reveal(window, api):
     """The chat card's show step. Showing and activating leave a minimized card where it is (on the
-    taskbar, in the Dock): bring it back first, to where it was left."""
+    taskbar, in the Dock): bring it back to where it was left. On Windows it is shown before it is
+    restored: a card put away while minimized is hidden, and WinForms only records a WindowState set on
+    a hidden form, so the form would show again on the taskbar."""
     def show():
         card = api._chat_card
         if sys.platform == "win32" and str(window.native.WindowState) == "Minimized":
+            window.show()
             window.restore()
-        elif sys.platform == "darwin" and card is not None and card.motion is not None:
+            return
+        if sys.platform == "darwin" and card is not None and card.motion is not None:
             card.motion.deminiaturize()
         window.show()
     return show
@@ -1134,8 +1149,9 @@ def _watch_chat_bounds(form, api, card):
 
 
 def _mac_window_moved(api, name, card):
-    """On the card's worker, after a page drag or a resize on macOS: keep where the window was left."""
-    if _animating(card):
+    """On the card's worker, after a page drag or a resize on macOS: keep where the window was left. A
+    window in the Dock keeps the place it had."""
+    if _animating(card) or card.motion.miniaturized() is True:
         return
     rect = card.motion.bounds()
     if rect is not None and name == "drawer":
@@ -1154,10 +1170,10 @@ def _mac_chat_resized(api, card, width, height):
     timer.start()
 
 
-def _minimize_drawer(window, card):
-    """On the sidebar's card worker, between presentation steps: a sidebar that has begun to open or close
-    since the click stays as it is. Windows sets WindowState on the form's UI thread, the taskbar button
-    stays; macOS miniaturizes the NSWindow on the main thread, into the Dock."""
+def _minimize_card(window, card):
+    """On the worker of the sidebar or the chat card, between presentation steps: a window that has begun
+    to open or close since the click stays as it is. Windows sets WindowState on the form's UI thread, the
+    taskbar button stays; macOS miniaturizes the NSWindow on the main thread, into the Dock."""
     if not card.visible or card.closing or _animating(card):
         return
     if sys.platform == "win32":
