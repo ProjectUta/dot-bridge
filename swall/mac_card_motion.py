@@ -16,6 +16,7 @@ STEP_TIMEOUT = 0.5          # seconds the worker waits for one main-thread step
 FRAME = 1 / 60
 CHAT_RISE = 24              # points the chat card rises while it fades in
 NEIGHBOUR_TRAVEL = 48       # drawer travel when another display sits to the right
+FLOAT_TRAVEL = 24           # a floating drawer fades in place with this short slide
 NSWindowAnimationBehaviorNone = 2
 NORMAL_LEVEL = 0
 SPACE_SWITCH = 0.5          # seconds before a raised window may go back to its own level
@@ -32,6 +33,7 @@ class MacWindowMotion:
         self._clock = clock
         self._sleep = sleep
         self._token = 0
+        self.docked = None              # the drawer: callable, False while it floats
         self.origin = None              # resting origin while a transition is in flight
         self.travel = (0., 0.)
         self.progress = 1.
@@ -73,7 +75,9 @@ class MacWindowMotion:
         native.setAnimationBehavior_(NSWindowAnimationBehaviorNone)
         frame = native.frame()
         x, y = frame.origin.x, frame.origin.y
-        if self.name == "drawer":
+        if self.name == "drawer" and self.docked is not None and not self.docked():
+            travel = (float(FLOAT_TRAVEL), 0.)
+        elif self.name == "drawer":
             screen = native.screen() or AppKit.NSScreen.mainScreen()
             bounds = screen.frame()
             edge = bounds.origin.x + bounds.size.width
@@ -88,6 +92,27 @@ class MacWindowMotion:
         else:
             travel = (0., -CHAT_RISE)   # AppKit y grows upwards: enter from below
         return (x, y), travel
+
+    # -- resting frame in pywebview's coordinates ------------------------------
+    # x and y from the primary display's top-left corner, y downwards, as pywebview's move() takes them.
+    def bounds(self):
+        """The window's frame as [x, y, width, height]; None if the main thread did not answer."""
+        def read(native):
+            import AppKit
+            height = AppKit.NSScreen.screens()[0].frame().size.height
+            f = native.frame()
+            return [round(f.origin.x), round(height - f.origin.y - f.size.height),
+                    round(f.size.width), round(f.size.height)]
+        return self._dispatch(read, recovery=True)
+
+    def place(self, rect):
+        x, y, width, height = rect
+
+        def apply(native):
+            import AppKit
+            top = AppKit.NSScreen.screens()[0].frame().size.height
+            native.setFrame_display_(((x, top - y - height), (width, height)), True)
+        self._dispatch(apply, recovery=True)
 
     @staticmethod
     def _reduce_motion():

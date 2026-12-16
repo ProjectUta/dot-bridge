@@ -9049,6 +9049,8 @@
     }
   });
 
+  window.DotBridgeData.bindWindowDrag(drawerEl.querySelector(".drawer-top"), "drawer");
+
   window.DotBridgeV2 = {
     refresh: refresh,
     ready: window.DotBridgeData.startCard(refresh)

@@ -878,18 +878,21 @@ class ReviewTests(unittest.TestCase):
                     "set_theme", "set_tray_enabled", "set_hotkey", "set_remarks", "set_reminder_mode", "set_group_label",
                     "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
-                    "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic"}
+                    "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
+                    "client_window_drag", "client_window_moved"}
 
         def start(worker, **options):
             self.assertTrue(FileLock(self.store.data / "ui.lock", None).active())
             self.assertEqual(Path(options["storage_path"]).parent, self.store.data / "webview")
             self.assertFalse(options["debug"])
 
-        webui.backends.update_setting(self.store.data, "chat_size", [810, 654])
+        webui.backends.update_settings(self.store.data, {"chat_size": [810, 654], "drawer_docked": False,
+                                                          "drawer_bounds": [-900, 200, 320, 700]})
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752)), ((-1920, -100, 0, 980), (-1920, -100, -60, 980))]
 
         binding.start.side_effect = start
         with patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}), \
-                patch.object(webui, "_work_area", return_value=(0, 0, 1280, 752)):
+                patch.object(webui, "_monitors", return_value=displays):
             for flag in ([], ["--stay"], ["--client"]):
                 drawer, chat = MagicMock(), MagicMock()
                 binding.create_window.side_effect = [drawer, chat]
@@ -900,6 +903,8 @@ class ReviewTests(unittest.TestCase):
                     self.assertTrue(args[1].startswith("file:") and args[1].split("#")[0].endswith("/v2/" + name + ".html"))
                     self.assertTrue(kw["frameless"])
                     self.assertEqual(kw["transparent"], kw["vibrancy"])
+                    if name == "drawer":  # floating where it was left, on the display to the left
+                        self.assertEqual((kw["x"], kw["y"], kw["width"], kw["height"]), (-900, 200, 320, 700))
                     if sys.platform == "win32":
                         self.assertEqual(args[1].split("#")[1], "chat-window" if name == "chat" else "drawer")
                         self.assertFalse(kw["shadow"])
@@ -935,7 +940,7 @@ class ReviewTests(unittest.TestCase):
         release.start()
         try:
             with patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}), \
-                    patch.object(webui, "_work_area", return_value=(0, 0, 1200, 800)):
+                    patch.object(webui, "_monitors", return_value=[((0, 0, 1200, 800), (0, 0, 1200, 800))]):
                 webui.run_ui(self.config, self.store, wait=True)
         finally:
             release.join()
@@ -1090,16 +1095,333 @@ require("./mock.js");
         with patch.object(sys, "platform", "linux"):
             self.assertEqual(webui._work_area(Mock(screens=[other, primary])), (0, 0, 1280, 800))
 
-    def test_reopen_only_repositions_when_work_area_changes(self):
+    def test_reopen_redocks_on_its_display_only_when_the_work_area_changes(self):
         from unittest.mock import call
         drawer = Mock()
-        with patch.object(webui, "_work_area", return_value=(0, 40, 1280, 800)):
-            reveal = webui._drawer_reveal(drawer, Mock(), (0, 0, 800, 600))
+        left = ((-1920, -100, 0, 980), (-1920, -100, -60, 980))
+        self.api._drawer_rect, self.api._drawer_dock = [946, 14, 320, 724], [-1920, -100, 0, 980]
+        with patch.object(webui, "_monitors", return_value=[((0, 0, 1280, 800), (0, 40, 1280, 800)), left]):
+            reveal = webui._drawer_reveal(drawer, Mock(), self.api)
             reveal()
-            self.assertEqual(drawer.method_calls[-3:], [call.resize(320, 732), call.move(946, 54), call.show()])
+            self.assertEqual(drawer.method_calls[-3:], [call.resize(320, 1052), call.move(-394, -86), call.show()])
             drawer.reset_mock()
             reveal()
             self.assertEqual(drawer.method_calls, [call.show()])
+        with patch.object(webui, "_monitors", return_value=[((0, 0, 1280, 800), (0, 40, 1280, 800))]):
+            reveal()  # its display is gone: dock on the primary one
+        self.assertEqual(drawer.method_calls[-3:], [call.resize(320, 732), call.move(946, 54), call.show()])
+
+    def test_reopen_leaves_a_floating_sidebar_unless_its_top_bar_is_off_every_work_area(self):
+        from unittest.mock import call
+        drawer = Mock()
+        primary = ((0, 0, 1280, 800), (0, 0, 1280, 752))
+        self.api._drawer_rect, self.api._drawer_dock = [400, 300, 320, 724], None
+        with patch.object(webui, "_monitors", return_value=[primary]):
+            reveal = webui._drawer_reveal(drawer, Mock(), self.api)
+            reveal()
+            self.assertEqual(drawer.method_calls, [call.show()])
+            self.api._drawer_rect = [-900, 200, 320, 700]  # was on a display now unplugged
+            reveal()
+        self.assertEqual(drawer.method_calls[-3:], [call.resize(320, 724), call.move(946, 14), call.show()])
+        self.assertEqual(self.api._drawer_dock, [0, 0, 1280, 800])
+
+    def test_released_sidebar_docks_at_the_outer_right_edge_or_floats_and_is_saved(self):
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752)), ((1280, 0, 2560, 1024), (1280, 0, 2560, 976))]
+        place = Mock()
+        webui._drawer_dropped(self.api, [2234, 300, 320, 724], place, displays)  # 6 px from the edge
+        place.assert_called_once_with([2226, 14, 320, 948])
+        saved = webui.backends.read_settings(self.store.data)
+        self.assertEqual((saved["drawer_bounds"], saved["drawer_docked"]),
+                         ([2226, 14, 320, 948], {"monitor": [1280, 0, 2560, 1024]}))
+        self.assertEqual(self.api._drawer_dock, [1280, 0, 2560, 1024])
+        place.reset_mock()
+        webui._drawer_dropped(self.api, [955, 300, 320, 948], place, displays)  # inner edge: floats
+        place.assert_called_once_with([955, 300, 320, 752])                    # cut to its work area
+        saved = webui.backends.read_settings(self.store.data)
+        self.assertEqual((saved["drawer_bounds"], saved["drawer_docked"]), ([955, 300, 320, 752], False))
+        self.assertIsNone(self.api._drawer_dock)
+        place.reset_mock()
+        webui._drawer_dropped(self.api, [600, 100, 320, 600], place, displays)
+        place.assert_not_called()
+        self.assertEqual(webui.backends.read_settings(self.store.data)["drawer_bounds"], [600, 100, 320, 600])
+        webui._drawer_dropped(self.api, [945, 15, 320, 724], place, displays[:1])  # a docked one nudged by a pixel
+        place.assert_called_once_with([946, 14, 320, 724])
+        self.assertEqual(self.api._drawer_dock, [0, 0, 1280, 800])
+
+    def test_windows_keeps_the_sidebar_where_the_move_loop_released_it(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import MagicMock
+        form, card = MagicMock(), Mock(motion=Mock(origin=None))
+        form.WindowState = "Normal"
+        form.Bounds = NS(X=1419, Y=21, Width=480, Height=1086)
+        user = Mock()
+        user.GetDpiForWindow.return_value = 144
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        events = form.ResizeBegin, form.ResizeEnd  # `+=` rebinds the attributes to its result
+        with patch.object(webui, "_user32", return_value=user), patch.object(webui, "_monitors", return_value=displays), \
+                patch.object(webui, "_drawer_dropped") as dropped:
+            webui._watch_drawer_drop(form, self.api, card)
+            begin, end = (event.__iadd__.call_args.args[0] for event in events)
+            begin(form, None)
+            end(form, None)  # pressed without moving
+            dropped.assert_not_called()
+            begin(form, None)
+            form.Bounds = NS(X=600, Y=150, Width=480, Height=1086)
+            card.motion.origin = (1, 2)  # an open animation would put it back
+            end(form, None)
+            dropped.assert_not_called()
+            card.motion.origin = None
+            end(form, None)
+            (api, rect, place, monitors), _ = dropped.call_args
+            self.assertEqual((api, rect, monitors), (self.api, [400, 100, 320, 724], displays))
+            place([946, 14, 320, 724])
+            form.SetBounds.assert_called_once_with(1419, 21, 480, 1086)
+            dropped.reset_mock()
+            begin(form, None)
+            form.WindowState = "Minimized"
+            end(form, None)
+            dropped.assert_not_called()
+
+    def test_drag_area_press_starts_the_system_move_loop_on_windows_only(self):
+        window, card = Mock(), Mock(visible=True, closing=False, motion=Mock(origin=None))
+        self.api._window, self.api._drawer_card = window, card
+        with patch.object(webui, "_win_drag") as drag, patch.object(sys, "platform", "win32"):
+            self.assertEqual(self.api.client_window_drag("drawer"), {"ok": True, "moving": True})
+            drag.assert_called_once_with(window.native)
+            for state in (dict(visible=False), dict(closing=True), dict(motion=Mock(origin=(0, 0)))):
+                with patch.multiple(card, **state):
+                    self.assertEqual(self.api.client_window_drag("drawer"), {"ok": True, "moving": False})
+            self.assertFalse(self.api.client_window_drag("chat")["ok"])     # no chat window yet
+            self.assertFalse(self.api.client_window_drag("setup")["ok"])
+            self.assertFalse(self.api.client_window_drag()["ok"])
+            drag.assert_called_once()
+        with patch.object(webui, "_win_drag") as drag, patch.object(sys, "platform", "darwin"):
+            self.assertEqual(self.api.client_window_drag("drawer"), {"ok": True, "moving": False})
+            drag.assert_not_called()
+
+    def test_system_move_loop_starts_from_the_cursor_while_the_primary_button_is_down(self):
+        from types import SimpleNamespace as NS
+        form, user = Mock(), Mock()
+        form.Handle.ToInt64.return_value = 0x7FFF00001234  # a 64-bit handle stays whole
+        form.BeginInvoke.side_effect = lambda action: action()
+
+        def cursor(point):
+            point._obj.x, point._obj.y = -300, 20
+            return True
+        user.GetCursorPos.side_effect = cursor
+        with patch.object(webui, "_user32", return_value=user), \
+                patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
+            for swapped, down, expected in ((0, {1}, True), (1, {2}, True), (0, {2}, False), (1, {1}, False)):
+                user.reset_mock()
+                user.GetSystemMetrics.return_value = swapped
+                user.GetAsyncKeyState.side_effect = lambda key: -32768 if key in down else 0
+                webui._win_drag(form)
+                if expected:
+                    user.ReleaseCapture.assert_called_once_with()
+                    user.SendMessageW.assert_called_once_with(0x7FFF00001234, 0xA1, 2, (-300 & 0xffff) | (20 << 16))
+                else:
+                    user.SendMessageW.assert_not_called()
+                    user.ReleaseCapture.assert_not_called()
+
+    def test_mac_page_drag_release_is_kept_on_the_card_worker(self):
+        card = Mock(motion=Mock(origin=None))
+        card.motion.bounds.return_value = [1150, 40, 320, 800]
+        self.api._window, self.api._drawer_card = Mock(), card
+        with patch.object(sys, "platform", "darwin"):
+            self.assertEqual(self.api.client_window_moved("drawer"), {"ok": True})
+        (task, args), = card.queue.put.call_args.args
+        displays = [((0, 0, 1440, 900), (0, 25, 1440, 900))]
+        with patch.object(webui, "_monitors", return_value=displays), patch.object(webui, "_drawer_dropped") as dropped:
+            card.motion.origin = (0, 0)
+            task(*args)
+            dropped.assert_not_called()
+            card.motion.origin = None
+            task(*args)
+        dropped.assert_called_once_with(self.api, [1150, 40, 320, 800], card.motion.place, displays)
+        card.queue.reset_mock()
+        with patch.object(sys, "platform", "win32"):
+            self.assertEqual(self.api.client_window_moved("drawer"), {"ok": True})
+        card.queue.put.assert_not_called()
+
+    def test_open_docked_sidebar_follows_a_changed_work_area(self):
+        from types import SimpleNamespace as NS
+        window, card = Mock(), Mock(visible=True, closing=False, motion=Mock(origin=None))
+        window.native.Invoke.side_effect = lambda action: action()
+        self.api._window, self.api._drawer_card = window, card
+        self.api._drawer_rect, self.api._drawer_dock = [946, 14, 320, 724], [0, 0, 1280, 800]
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        with patch.object(webui, "_win_monitors", return_value=displays), \
+                patch.object(webui, "_set_form_rect") as place, \
+                patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
+            webui._redock(self.api)
+            place.assert_not_called()
+            displays[0] = ((0, 0, 1280, 800), (0, 40, 1280, 800))  # the taskbar moved to the top
+            for state in (dict(visible=False), dict(closing=True), dict(motion=Mock(origin=(0, 0)))):
+                with patch.multiple(card, **state):
+                    webui._redock(self.api)
+            self.api._drawer_open = False
+            webui._redock(self.api)
+            self.api._drawer_open = True
+            self.api._drawer_dock = None
+            webui._redock(self.api)
+            place.assert_not_called()
+            self.api._drawer_dock = [0, 0, 1280, 800]
+            webui._redock(self.api)
+            place.assert_called_once_with(window.native, [946, 54, 320, 732])
+            self.assertEqual(self.api._drawer_rect, [946, 54, 320, 732])
+
+    @unittest.skipUnless(sys.platform == "win32", "Win32 display enumeration")
+    def test_windows_lists_displays_in_logical_pixels_primary_first(self):
+        import ctypes
+        user = Mock()
+        user.GetDpiForSystem.return_value = 144
+        rows = {1: ((-2880, 0, 0, 1620), (-2880, 0, -90, 1620), 0), 2: ((0, 0, 1920, 1200), (0, 0, 1920, 1128), 1)}
+
+        structures, visitors = [], []
+
+        def info(monitor, ptr):
+            structures.append(type(ptr._obj))
+            bounds, work, flags = rows[monitor]
+            ptr._obj.rcMonitor.left, ptr._obj.rcMonitor.top, ptr._obj.rcMonitor.right, ptr._obj.rcMonitor.bottom = bounds
+            ptr._obj.rcWork.left, ptr._obj.rcWork.top, ptr._obj.rcWork.right, ptr._obj.rcWork.bottom = work
+            ptr._obj.dwFlags = flags
+            return 1
+        user.GetMonitorInfoW.side_effect = info
+
+        def enumerate_displays(dc, clip, visit, data):
+            visitors.append(type(visit))
+            return all(visit(m, None, None, 0) for m in (1, 2))
+        user.EnumDisplayMonitors.side_effect = enumerate_displays
+        with patch.object(webui, "_user32", return_value=user):
+            for _ in range(2):
+                self.assertEqual(webui._win_monitors(), [((0, 0, 1280, 800), (0, 0, 1280, 752)),
+                                                         ((-1920, 0, 0, 1080), (-1920, 0, -60, 1080))])
+            self.assertEqual(user.SetProcessDPIAware.call_count, 2)
+            user.EnumDisplayMonitors.return_value, user.EnumDisplayMonitors.side_effect = 0, None
+            with self.assertRaises(OSError):
+                webui._win_monitors()
+        # Python 3.13 keeps every ctypes pointer type for good, and an open docked sidebar lists the displays
+        # every two seconds: the structure, the callback type and the function table are made once.
+        self.assertEqual((len(structures), len(set(structures)), len(set(visitors))), (4, 1, 1))
+        table = webui._user32()
+        self.assertIs(table, webui._user32())
+        self.assertIs(table.GetMonitorInfoW.argtypes[1], ctypes.POINTER(structures[0]))
+        self.assertIs(table.EnumDisplayMonitors.argtypes[2], visitors[0])
+
+    def test_mac_lists_displays_from_the_top_left_corner_of_the_primary_one(self):
+        from types import SimpleNamespace as NS
+
+        def rect(x, y, width, height):
+            return NS(origin=NS(x=x, y=y), size=NS(width=width, height=height))
+
+        def screen(frame, visible):
+            return NS(frame=lambda: rect(*frame), visibleFrame=lambda: rect(*visible))
+        # AppKit: origin at the primary display's bottom-left corner, y upwards. The primary display has the
+        # menu bar (25) and the Dock (70); one display sits above it, one to its left and lower down.
+        appkit = NS(NSScreen=NS(screens=lambda: [screen((0, 0, 1440, 900), (0, 70, 1440, 805)),
+                                                 screen((0, 900, 1920, 1080), (0, 900, 1920, 1055)),
+                                                 screen((-1280, -200, 1280, 1024), (-1200, -200, 1200, 999))]))
+        card = Mock(motion=Mock(origin=None))
+        card.motion.bounds.return_value = [1590, -900, 320, 600]  # released near the upper display's right edge
+        with patch.dict(sys.modules, {"AppKit": appkit}), patch.object(sys, "platform", "darwin"):
+            self.assertEqual(webui._monitors(), [((0, 0, 1440, 900), (0, 25, 1440, 830)),
+                                                 ((0, -1080, 1920, 0), (0, -1055, 1920, 0)),
+                                                 ((-1280, 76, 0, 1100), (-1200, 101, 0, 1100))])
+            webui._mac_window_moved(self.api, "drawer", card)
+        card.motion.place.assert_called_once_with([1586, -1041, 320, 1027])
+        saved = webui.backends.read_settings(self.store.data)
+        self.assertEqual((saved["drawer_bounds"], saved["drawer_docked"]),
+                         ([1586, -1041, 320, 1027], {"monitor": [0, -1080, 1920, 0]}))
+
+    def test_mac_reopen_places_the_sidebar_through_its_animator(self):
+        from unittest.mock import call
+        drawer, card = Mock(), Mock()
+        self.api._drawer_card = card
+        self.api._drawer_rect, self.api._drawer_dock = [1106, 39, 320, 822], [0, 0, 1440, 900]
+        with patch.object(webui, "_monitors", return_value=[((0, 0, 1440, 900), (0, 25, 1440, 900))]), \
+                patch.object(sys, "platform", "darwin"):
+            webui._drawer_reveal(drawer, Mock(), self.api)()
+        # pywebview's move would flip y with the primary display it saw when the window was made.
+        card.motion.place.assert_called_once_with([1106, 39, 320, 847])
+        self.assertEqual(drawer.method_calls, [call.show()])
+        self.assertEqual(self.api._drawer_rect, [1106, 39, 320, 847])
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_drag_area_moves_the_window_but_not_from_its_buttons(self):
+        script = r"""
+const assert = require("node:assert/strict");
+function element(tag, parent) {
+  const el = {tag, parent, listeners: {}, classes: new Set(),
+    addEventListener(type, fn, capture) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+    closest(selector) { for (let n = this; n; n = n.parent) if (n.tag === "button" && selector.includes("button")) return n; return null; },
+    contains(node) { for (let n = node; n; n = n.parent) if (n === this) return true; return false; }};
+  el.classList = {toggle: (name, on) => on ? el.classes.add(name) : el.classes.delete(name),
+                  remove: name => el.classes.delete(name)};
+  return el;
+}
+function run(hash) {
+  const calls = [];
+  const winListeners = {};
+  global.window = {location: {protocol: "file:", search: "", hash}, addEventListener(type, fn) {
+    (winListeners[type] = winListeners[type] || []).push(fn); }};
+  global.document = {readyState: "loading", documentElement: {setAttribute() {}}, querySelector() { return null; },
+                     addEventListener() {}};
+  global.window.pywebview = {api: new Proxy({}, {get: (t, name) => name === "then" ? undefined : (...args) => {
+    calls.push([name, ...args]); return name === "client_handshake" ? {ok: true, language: "zh"} : {ok: true}; }})};
+  delete require.cache[require.resolve("./mock.js")];
+  require("./mock.js");
+  const data = global.window.DotBridgeData;
+  const region = element("div", null);
+  const button = element("button", region);
+  const icon = element("svg", button);
+  data.bindWindowDrag(region, "drawer");
+  const fire = (target, button, extra = {}) => {
+    const ev = Object.assign({target, button, screenX: 10, screenY: 10, prevented: false,
+                              preventDefault() { this.prevented = true; }}, extra);
+    (region.listeners.mousedown || []).forEach(fn => fn(ev));
+    return ev;
+  };
+  return {calls, region, button, icon, fire, up: ev => (winListeners.mouseup || []).forEach(fn => fn(ev)),
+          ready: () => (winListeners.pywebviewready || []).forEach(fn => fn())};
+}
+(async () => {
+  const win = run("#drawer");
+  win.ready();
+  const pressed = win.fire(win.region, 0);
+  assert.equal(pressed.prevented, true);
+  win.fire(win.icon, 0);
+  win.fire(win.button, 0);
+  win.fire(win.region, 2);
+  win.fire(win.region, 1);
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(win.calls.filter(c => c[0].startsWith("client_window")), [["client_window_drag", "drawer"]]);
+  assert.equal(win.region.classes.size, 0);
+
+  const mac = run("#dotbridge-native");
+  mac.ready();
+  mac.fire(mac.button, 0);
+  assert.equal(mac.region.classes.has("pywebview-drag-region"), false);
+  mac.fire(mac.region, 2);
+  assert.equal(mac.region.classes.has("pywebview-drag-region"), false);
+  mac.fire(mac.region, 1);
+  assert.equal(mac.region.classes.has("pywebview-drag-region"), false);
+  mac.fire(mac.region, 0);
+  assert.equal(mac.region.classes.has("pywebview-drag-region"), true);
+  mac.up({screenX: 11, screenY: 11});  // a click: nothing to keep
+  assert.equal(mac.region.classes.has("pywebview-drag-region"), false);
+  mac.fire(mac.region, 0);
+  mac.up({screenX: 200, screenY: 90});
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(mac.calls.filter(c => c[0].startsWith("client_window")), [["client_window_moved", "drawer"]]);
+
+  const preview = run("");
+  preview.fire(preview.region, 0);
+  assert.equal(preview.region.listeners.mousedown, undefined);
+})().catch(error => { console.error(error); process.exit(1); });
+"""
+        web = Path(webui.__file__).with_name("web") / "v2"
+        result = subprocess.run(["node", "-e", script], cwd=web, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_card_requires_data_and_a_current_frame_before_reveal(self):
         from queue import Queue
@@ -1342,16 +1664,24 @@ require("./drawer.js");
     @unittest.skipUnless(sys.platform == "win32", "Win32 HWND motion")
     def test_native_frames_move_and_fade_one_hwnd_and_reverse_at_150_percent(self):
         from swall import win_card_motion as native
-        for name, offset in (("drawer", (501, 0)), ("chat", (0, 36))):
+        for name, docked, neighbour, offset in (("drawer", True, None, (501, 0)), ("drawer", True, 8, (72, 0)),
+                                                ("drawer", False, None, (36, 0)), ("chat", None, None, (0, 36))):
             motion = native.WindowMotion(123, name)
             user = motion.user = Mock()
             user.GetWindowLongW.return_value = 0x80
             user.GetDpiForWindow.return_value = 144
-            user.GetSystemMetrics.return_value = 1920
+            user.MonitorFromRect.return_value = 7
+            user.MonitorFromPoint.return_value = neighbour  # a display continuing past the right edge
+            if docked is not None:
+                motion.docked = lambda: docked
             def rect(hwnd, ptr):
-                ptr._obj.left, ptr._obj.top = 1419, 21
+                ptr._obj.left, ptr._obj.top, ptr._obj.right, ptr._obj.bottom = 1419, 21, 1899, 1107
                 return True
+            def monitor(handle, ptr):
+                ptr._obj.rcMonitor.right = 1920
+                return handle == 7
             user.GetWindowRect.side_effect = rect
+            user.GetMonitorInfoW.side_effect = monitor
             motion.flush = Mock(return_value=0)
             motion.conceal()
             self.assertEqual(user.SetWindowLongW.call_args.args[2], 0x80080)
@@ -1365,6 +1695,9 @@ require("./drawer.js");
                 opening = motion.frames(True)
                 next(opening)
                 self.assertEqual(pose(), (1419 + dx, 21 + dy, 0))
+                if neighbour:  # looked up just past the display's right edge, beside the sidebar's top
+                    point, flags = user.MonitorFromPoint.call_args.args
+                    self.assertEqual((point.x, point.y, flags), (1920, 21, 0))
                 clock.perf_counter.return_value = .25
                 next(opening)
                 midpoint = pose()
@@ -1528,11 +1861,17 @@ require("./drawer.js");
             surface.assert_called_with(window.native, webui._dark(self.api.client_theme()))
 
             with patch("swall.win_card_motion.WindowMotion"), patch.object(webui, "_prime_windows"), \
-                    patch.object(webui, "_enable_chat_resize") as resize:
+                    patch.object(webui, "_enable_chat_resize") as resize, \
+                    patch.object(webui, "_watch_drawer_drop") as drop:
                 card = Mock()
                 card.name = "drawer"
                 webui._windows_surface(window, self.api, card)
                 resize.assert_not_called()
+                drop.assert_called_once_with(window.native, self.api, card)
+                self.api._drawer_dock = None
+                self.assertFalse(card.motion.docked())
+                self.api._drawer_dock = [0, 0, 1280, 800]
+                self.assertTrue(card.motion.docked())
                 card.name = "chat"
                 webui._windows_surface(window, self.api, card)
                 resize.assert_called_once_with(window.native, self.store.data)

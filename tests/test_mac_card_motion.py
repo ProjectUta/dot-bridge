@@ -55,6 +55,10 @@ class Native:
     def setAnimationBehavior_(self, value):
         self.behavior = value
 
+    def setFrame_display_(self, frame, display):
+        (self.x, self.y), (self.w, self.h) = frame
+        self.log.append(("frame", frame))
+
 
 class Clock:
     def __init__(self):
@@ -151,6 +155,24 @@ class MacWindowMotionTests(unittest.TestCase):
         self.run_frames(self.motion, True)
         first = next(v for k, v in self.native.log if k == "origin")
         self.assertEqual(first, (1100 + mac_card_motion.NEIGHBOUR_TRAVEL, 40))
+
+    def test_floating_drawer_fades_in_place_with_a_short_slide(self):
+        self.motion.docked = lambda: False
+        self.motion.conceal()
+        self.run_frames(self.motion, True)
+        first = next(v for k, v in self.native.log if k == "origin")
+        self.assertEqual(first, (1100 + mac_card_motion.FLOAT_TRAVEL, 40))
+        self.motion.settle()
+        self.motion.docked = lambda: True                     # docked again: past the display edge
+        self.native.log.clear()
+        self.motion.conceal()
+        self.run_frames(self.motion, True)
+        self.assertEqual(next(v for k, v in self.native.log if k == "origin"), (1440, 40))
+
+    def test_resting_frame_uses_top_left_coordinates_of_the_primary_display(self):
+        self.assertEqual(self.motion.bounds(), [1100, 60, 320, 800])       # 900 - 40 - 800
+        self.motion.place([200, 50, 320, 700])
+        self.assertEqual((self.native.x, self.native.y, self.native.w, self.native.h), (200, 150, 320, 700))
 
     def test_chat_card_rises_from_below_where_it_was_left(self):
         native = Native(300, 200, 640, 720, self.screen)

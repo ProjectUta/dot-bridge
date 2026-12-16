@@ -2366,6 +2366,40 @@
       return Promise.resolve({ ok: true, drawer_open: mockState.drawer_open });
     },
 
+    // Make region move the native window ("drawer" or "chat"). Only the left button on the region
+    // itself drags: its buttons, links and fields keep their clicks. Windows hands the press to the
+    // system move loop and keeps the place on release. macOS lets pywebview's drag-region script move
+    // the window and reports the release. Preview pages are not windows and do nothing.
+    bindWindowDrag: function (region, name) {
+      var hash = window.location.hash;
+      var mode = hash === "#dotbridge-native" ? "page"
+        : (hash === "#drawer" || hash === "#chat-window") ? "system" : null;
+      if (!region || !mode) return;
+      var exempt = "button, a, input, select, textarea, label, [role='button'], [role='switch'], [contenteditable='true']";
+      var pressed = null;
+      region.addEventListener("mousedown", function (ev) {
+        var control = ev.target && ev.target.closest ? ev.target.closest(exempt) : null;
+        var grab = ev.button === 0 && !(control && region.contains(control));
+        // pywebview looks for its class on each press, after this capturing listener ran.
+        region.classList.toggle("pywebview-drag-region", grab && mode === "page");
+        if (!grab) return;
+        if (mode === "system") {
+          ev.preventDefault();
+          callApi("client_window_drag", [name]);
+        } else {
+          pressed = { x: ev.screenX, y: ev.screenY };
+        }
+      }, true);
+      if (mode !== "page") return;
+      window.addEventListener("mouseup", function (ev) {
+        if (!pressed) return;
+        var moved = Math.abs(ev.screenX - pressed.x) + Math.abs(ev.screenY - pressed.y) > 2;
+        pressed = null;
+        region.classList.remove("pywebview-drag-region");
+        if (moved) callApi("client_window_moved", [name]);
+      }, true);
+    },
+
     starTopic: function (group, filename, on) {
       var flag = Boolean(on);
       if (isPywebviewPresent()) {
