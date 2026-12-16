@@ -17,8 +17,10 @@ html.setup-page[data-preview="1"] body {
   background: var(--desktop-bg);
 }
 
+/* Absolute, not fixed: a fixed box is a stacking context of its own, and the window buttons inside it could
+   not rise above a dialog's backdrop. Both fill the window alike. */
 .setup-stage {
-  position: fixed;
+  position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
@@ -289,7 +291,7 @@ html.setup-page[data-preview="1"] .setup-shell {
 }
 
 .setup-head {
-  padding: 22px 28px 16px;
+  padding: 22px 90px 16px 28px; /* on the right, room for the window buttons in the corner */
   border-bottom: 1px solid var(--hairline);
   display: flex;
   align-items: flex-start;
@@ -363,6 +365,65 @@ html.setup-page[data-preview="1"] .setup-shell {
 @keyframes setupSpin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+/* Minimize and close: the same look as the window buttons in the sidebar's top bar, under names of this
+   page so that neither page's rules reach the other. */
+.setup-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: -10px;
+  flex-shrink: 0;
+}
+.setup-window-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;
+}
+.setup-window-btn:hover {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+.setup-window-btn:active {
+  transform: scale(0.94);
+}
+.setup-window-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--surface-solid), 0 0 0 4px var(--blue);
+}
+/* Close is Later: disabled while Later is (a download, a GitHub sign-in or a preference save running). */
+.setup-window-btn:disabled {
+  opacity: 0.48;
+  cursor: default;
+  background: none;
+  color: var(--ink-muted);
+  transform: none;
+}
+/* In the window's top right corner, 16 px from the top and from the right edge like the sidebar's (there
+   26 px of padding less the 10 px the buttons reach into it). The title row keeps room for them, and so
+   does the brand row once the rail is on top. They stay above a dialog's backdrop (z-index 200), so the
+   window can be minimized while a dialog is open; the drag areas stay under it. */
+.setup-head .setup-window-controls {
+  position: absolute;
+  top: 16px;
+  right: 26px;
+  z-index: 201;
+}
+/* The two drag areas select no text. pywebview turns selection off with an inline style, which this page's
+   content security policy blocks. A press on selected text there (a double-click selects a word) would start
+   a text drag instead; the page would never see the button come up, so pywebview would go on moving the
+   window with the mouse until the next click. The -webkit- form is for macOS. */
+.setup-head,
+.setup-brand {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .setup-body {
@@ -1480,6 +1541,12 @@ html[data-theme="dark"] .setup-btn--danger {
     padding: 0;
     margin-bottom: 0;
     border-bottom: none;
+  }
+
+  /* The rail is on top now: its first row reaches the window buttons in the corner (level with the brand
+     mark) and keeps clear of them. */
+  .setup-brand {
+    padding-right: 66px;
   }
 
   .setup-steps {

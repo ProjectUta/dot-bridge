@@ -255,7 +255,10 @@
       footer_finish_blocked: "需先完成全部必需项才能点击完成",
       finish_done_title: "安装引导已完成",
       finish_done_body: "所有必需项均已就绪。现在可以关闭此引导窗口并打开 Dot Bridge 添加群组。",
-      later_unsaved_hint: "点“稍后再说”将不保存这些更改，直接关闭引导。",
+      later_unsaved_hint: "点“稍后再说”或右上角的关闭键将不保存这些更改，直接关闭引导。",
+      window_minimize: "最小化安装引导",
+      window_close: "关闭安装引导，稍后再继续",
+      window_minimize_failed: "无法最小化安装引导",
       dev_title: "我的设备",
       dev_pill_found: "发现已有设备",
       dev_pill_waiting: "等待连接",
@@ -527,7 +530,10 @@
       footer_finish_blocked: "Complete all required items to enable Finish",
       finish_done_title: "Setup Complete",
       finish_done_body: "All required items are ready. You may now close this window and start using Dot Bridge.",
-      later_unsaved_hint: "Later closes Setup without saving these changes.",
+      later_unsaved_hint: "Later or the close button at the top right closes Setup without saving these changes.",
+      window_minimize: "Minimize Setup",
+      window_close: "Close Setup and continue later",
+      window_minimize_failed: "Could not minimize Setup",
       dev_title: "My Devices",
       dev_pill_found: "Existing devices found",
       dev_pill_waiting: "Waiting to connect",
@@ -799,7 +805,10 @@
       footer_finish_blocked: "必須項目をすべて完了すると「完了」を押せます",
       finish_done_title: "セットアップが完了しました",
       finish_done_body: "必須項目がすべて準備完了です。このウィンドウを閉じて Dot Bridge を使い始められます。",
-      later_unsaved_hint: "「後で行う」を押すと、この変更を保存せずにセットアップを閉じます。",
+      later_unsaved_hint: "「後で行う」か右上の閉じるボタンを押すと、この変更を保存せずにセットアップを閉じます。",
+      window_minimize: "セットアップを最小化",
+      window_close: "セットアップを閉じて後で続ける",
+      window_minimize_failed: "セットアップを最小化できませんでした",
       dev_title: "自分の端末",
       dev_pill_found: "既存の端末を検出",
       dev_pill_waiting: "接続待ち",
@@ -841,6 +850,8 @@
   var stepSubheadingEl = document.getElementById("step-subheading");
   var recheckBtnEl = document.getElementById("recheck-btn");
   var recheckBtnLabelEl = document.getElementById("recheck-btn-label");
+  var minimizeBtnEl = document.getElementById("setup-minimize-btn");
+  var closeBtnEl = document.getElementById("setup-close-btn");
   var globalErrorBoxEl = document.getElementById("global-error-box");
 
   var panes = {
@@ -1164,6 +1175,7 @@
 
     dialogBackdropEl.classList.add("is-open");
     dialogBackdropEl.setAttribute("aria-hidden", "false");
+    renderWindowButtons();
     dialogConfirmBtnEl.focus();
   }
 
@@ -1175,6 +1187,7 @@
     state.dialog.onConfirm = null;
     dialogBackdropEl.classList.remove("is-open");
     dialogBackdropEl.setAttribute("aria-hidden", "true");
+    renderWindowButtons();
     var opener = state.dialog.opener;
     state.dialog.opener = null;
     if (opener && typeof opener.focus === "function") {
@@ -1426,7 +1439,7 @@
     backBtnEl.textContent = t("back");
     backBtnEl.classList.toggle("is-hidden-el", isFirst);
 
-    /* Later stays on every step: the wizard window has no title bar or close button. */
+    /* Later stays on every step: the frameless wizard window has no title bar of its own. */
     renderLaterButton();
 
     nextBtnEl.textContent = t("next");
@@ -1454,6 +1467,45 @@
        only be refused as busy. */
     laterBtnEl.disabled = state.leaving || state.prefDraft.saving || state.installJob.active || state.ghLogin.active ||
       state.devices.busy;
+    renderWindowButtons();
+  }
+
+  /* Minimize and close at the top right, in place of the title bar the frameless window lacks. Close is
+     Later under another name: the same handler, disabled whenever Later is. Minimize only hides the window,
+     so it stays available while a download or a sign-in runs. Both stay above a dialog's backdrop, which
+     covers Later: minimize still works there, close waits until the dialog is closed. */
+  function renderWindowButtons() {
+    minimizeBtnEl.setAttribute("aria-label", t("window_minimize"));
+    minimizeBtnEl.title = t("window_minimize");
+    closeBtnEl.setAttribute("aria-label", t("window_close"));
+    closeBtnEl.title = t("window_close");
+    closeBtnEl.disabled = laterBtnEl.disabled || state.dialog.open;
+  }
+
+  function handleMinimize() {
+    window.DotBridgeData.setupMinimize().then(function (res) {
+      if (!res || res.ok === false) showToast((res && res.error) || t("window_minimize_failed"), 3400);
+    }, function () {
+      showToast(t("window_minimize_failed"), 3400);
+    });
+  }
+
+  /* The window moves by the title area and the brand at the top of the rail: pywebview's drag region, which
+     works with easy_drag off and looks for its class on each press, after this capturing listener. Only a
+     left press outside the controls keeps the class, so buttons, fields and popups keep their presses. */
+  var DRAG_EXEMPT = "button, a, input, select, textarea, label, [role='button'], [role='switch'], " +
+    "[contenteditable='true'], [role='dialog'], [role='listbox'], [role='menu']";
+
+  function bindWindowDragRegion(region) {
+    if (!region) return;
+    region.addEventListener("mousedown", function (ev) {
+      var control = ev.target && ev.target.closest ? ev.target.closest(DRAG_EXEMPT) : null;
+      region.classList.toggle("pywebview-drag-region", ev.button === 0 && !(control && region.contains(control)));
+    }, true);
+    /* pywebview stops moving the window when the button comes up, and a text drag hides that from the page:
+       the window would go on following the mouse. The text here cannot be selected (setup.css), but a
+       selection made elsewhere can still cover it (select all), so no drag starts here at all. */
+    region.addEventListener("dragstart", function (ev) { ev.preventDefault(); });
   }
 
   /* ====== Render: Step 1 (Preferences) ====== */
@@ -3392,11 +3444,12 @@
   }
 
   function handleLater() {
-    /* Close without finishing. Every other choice is saved when it is made; an unsaved
-       handoff or work folder on step 1 is saved first. If that save fails, the window stays:
-       the reason is scrolled into view with a line that Later now closes without saving, and
-       the next click does so (no toast, it would cover the footer). The page cannot close its
-       own window, so the backend does it; no toast on the way out, the window is gone at once. */
+    /* Later, and the close button at the top right: close without finishing. Every other choice
+       is saved when it is made; an unsaved handoff or work folder on step 1 is saved first. If
+       that save fails, the window stays: the reason is scrolled into view with a line that Later
+       now closes without saving, and the next click does so (no toast, it would cover the
+       footer). The page cannot close its own window, so the backend does it; no toast on the way
+       out, the window is gone at once. */
     if (laterBtnEl.disabled) return;
     state.leaving = true;
     renderLaterButton();
@@ -3635,6 +3688,10 @@
 
   finishBtnEl.addEventListener("click", handleFinish);
   laterBtnEl.addEventListener("click", handleLater);
+  closeBtnEl.addEventListener("click", handleLater);
+  minimizeBtnEl.addEventListener("click", handleMinimize);
+  bindWindowDragRegion(document.getElementById("setup-head"));
+  bindWindowDragRegion(document.getElementById("setup-brand"));
 
   dialogCloseBtnEl.addEventListener("click", function () { closeDialog(false); });
   dialogCancelBtnEl.addEventListener("click", function () { closeDialog(false); });

@@ -30,7 +30,10 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
         },
         contains(name) { return classes.has(name); }
       },
-      addEventListener(name, fn) { this["on" + name] = fn; },
+      addEventListener(name, fn, options) {
+        this["on" + name] = fn;
+        this["capture" + name] = options === true || Boolean(options && options.capture);
+      },
       scrollIntoView(options) { this.scrolledIntoView = options || true; },
       focus() {}
     };
@@ -187,9 +190,15 @@ async function checkApiForm(query) {
     await tick();
     assert.equal(skip.get("finish-btn").disabled, false);
     assert.equal((await skip.api.setupFinish()).ok, true);
-    // Footer: Back from step 2, Later on every step (the wizard window has no close button), Next until the
-    // last step, Finish only there. Ready tools and a signed-in account keep their buttons hidden, labelled
-    // and disabled, so they never show up as blank blocks that still act.
+    // Footer: Back from step 2, Later on every step (the frameless wizard window has no title bar of its own),
+    // Next until the last step, Finish only there. Ready tools and a signed-in account keep their buttons hidden,
+    // labelled and disabled, so they never show up as blank blocks that still act. Minimize and close at the top
+    // right are there on every step too, labelled in the page's language; close says Setup can go on later.
+    const windowLabels = {
+      zh: ["最小化安装引导", "关闭安装引导，稍后再继续"],
+      en: ["Minimize Setup", "Close Setup and continue later"],
+      ja: ["セットアップを最小化", "セットアップを閉じて後で続ける"]
+    }[lang];
     for (const [index, step] of ["prefs", "tools", "github", "ai", "finish"].entries()) {
       const wizard = page(query + "logged-in&step=" + step);
       wizard.run("setup");
@@ -198,6 +207,10 @@ async function checkApiForm(query) {
       assert.deepEqual([hidden("back-btn"), hidden("later-btn"), hidden("next-btn"), hidden("finish-btn")],
         [index === 0, false, index === 4, index !== 4], step);
       assert.ok(wizard.get("later-btn").textContent && !wizard.get("later-btn").disabled, step);
+      const controls = ["setup-minimize-btn", "setup-close-btn"].map(id => wizard.get(id));
+      assert.deepEqual(controls.map(btn => [btn.getAttribute("aria-label"), btn.title, btn.disabled === true]),
+        windowLabels.map(label => [label, label, false]), step);
+      assert.ok(controls.every(btn => !btn.classList.contains("is-hidden-el")), step);
       if (step === "tools") {
         assert.equal(wizard.get("tools-cards-root").children.length, 2);
         for (const card of wizard.get("tools-cards-root").children) {
@@ -237,6 +250,9 @@ async function checkApiForm(query) {
     await tick();
     assert.equal(login.get("gh-device-code").textContent, "ABCD-1234");
     assert.equal(button.disabled, true);
+    // While the sign-in waits for the device code, Later and the close button wait too; minimize does not.
+    const exits = () => ["later-btn", "setup-close-btn", "setup-minimize-btn"].map(id => login.get(id).disabled === true);
+    assert.deepEqual(exits(), [true, true, false]);
     login.api.setupGhPoll = async () => ({ok:false, done:true, phase:"failed", error:"timeout"});
     for (const poll of [...login.timers]) poll();
     await tick();
@@ -245,6 +261,8 @@ async function checkApiForm(query) {
     assert.equal(login.get("gh-login-error").textContent, "timeout");
     assert.equal(button.disabled, false);
     assert.notEqual(button.textContent, prompt);
+    // A sign-in that timed out is over: the way out is open again.
+    assert.deepEqual(exits(), [false, false, false]);
     button.onclick();
     login.get("setup-dialog-confirm").onclick();
     await tick();
@@ -336,7 +354,8 @@ async function checkApiForm(query) {
         cli: [], api: [], options: []}),
       client_set_preferences: values => { calls.push(["save", values]); return {ok: true}; },
       client_setup_install: (tool, confirmed) => { calls.push(["install", tool, confirmed]); return {ok: true, job: "j1", phase: "starting"}; },
-      setup_later: () => { calls.push(["later"]); return {ok: true}; }
+      setup_later: () => { calls.push(["later"]); return {ok: true}; },
+      setup_minimize: () => { calls.push(["minimize"]); return {ok: true, minimizing: true}; }
     }, overrides)};
     wizard.events.pywebviewready();
     return wizard;
@@ -366,6 +385,14 @@ async function checkApiForm(query) {
   busy.get("later-btn").onclick();
   await tick();
   assert.deepEqual(installing, [["install", "git", true]]);
+  // The close button is Later: disabled as well and does nothing. Minimize stays: it only hides the window and
+  // the download goes on.
+  assert.deepEqual([busy.get("setup-close-btn").disabled, busy.get("setup-minimize-btn").disabled === true],
+    [true, false]);
+  busy.get("setup-close-btn").onclick();
+  busy.get("setup-minimize-btn").onclick();
+  await tick();
+  assert.deepEqual(installing, [["install", "git", true], ["minimize"]]);
   const signing = [];
   const login = nativeWizard(signing, {
     client_setup_status: () => ({ok: true, ready: false, git: {available: true}, gh: {available: true},
@@ -380,13 +407,20 @@ async function checkApiForm(query) {
   login.get("next-btn").onclick();
   assert.equal(login.get("gh-login-btn").disabled, false);
   assert.equal(login.get("later-btn").disabled, false);
+  assert.equal(login.get("setup-close-btn").disabled, false);
   login.get("gh-login-btn").onclick();
   login.get("setup-dialog-confirm").onclick();
   await tick();
   assert.equal(login.get("later-btn").disabled, true);
+  assert.deepEqual([login.get("setup-close-btn").disabled, login.get("setup-minimize-btn").disabled === true],
+    [true, false]);
   login.get("later-btn").onclick();
+  login.get("setup-close-btn").onclick();
   await tick();
   assert.deepEqual(signing, [["login", true]]);
+  login.get("setup-minimize-btn").onclick();
+  await tick();
+  assert.deepEqual(signing, [["login", true], ["minimize"]]);
   const inflight = [];
   const saving = nativeWizard(inflight, {
     client_set_preferences: values => { inflight.push(["save", values]); return new Promise(() => {}); }
@@ -398,30 +432,57 @@ async function checkApiForm(query) {
   saving.get("pref-save-btn").onclick();
   await tick();
   assert.equal(saving.get("later-btn").disabled, true);
+  assert.equal(saving.get("setup-close-btn").disabled, true);
   saving.get("later-btn").onclick();
+  saving.get("setup-close-btn").onclick();
   await tick();
   assert.deepEqual(inflight.map(call => call[0]), ["save"]);
   // Connecting this computer on the My Devices card holds the backend's write lock until the preview is back
-  // (setup_later() would only answer busy), so Later waits as well and comes back with the answer.
+  // (setup_later() would only answer busy), so Later and the close button wait as well and come back with the
+  // answer; minimize does not wait.
   const joining = page("?preview=1&lang=en&state=logged-in&step=github");
   joining.run("setup");
   await tick();
   const previews = [];
+  const ways = () => ["later-btn", "setup-close-btn", "setup-minimize-btn"].map(id => joining.get(id).disabled === true);
   joining.api.devicesStartPreview = () => new Promise((resolve, reject) => previews.push({resolve, reject}));
   joining.get("gh-devices-name-input").value = "Field laptop";
   joining.get("gh-devices-join-btn").onclick();
   assert.equal(previews.length, 1);
-  assert.equal(joining.get("later-btn").disabled, true);
+  assert.deepEqual(ways(), [true, true, false]);
   previews[0].resolve({ok: false, error: "Offline"});
   await tick();
   assert.equal(joining.get("gh-devices-error").textContent, "Offline");
-  assert.equal(joining.get("later-btn").disabled, false);
+  assert.deepEqual(ways(), [false, false, false]);
   joining.get("gh-devices-join-btn").onclick();
-  assert.equal(joining.get("later-btn").disabled, true);
+  assert.deepEqual(ways(), [true, true, false]);
   previews[1].reject(new Error("no answer"));
   await tick();
   assert.equal(joining.get("gh-devices-error").textContent, "Operation failed. Re-check and try again.");
-  assert.equal(joining.get("later-btn").disabled, false);
+  assert.deepEqual(ways(), [false, false, false]);
+  // A dialog's backdrop covers the page, Later and the drag areas included, but not the two buttons at the top
+  // right (setup.css): minimize stays available, close waits until the dialog is closed by its own buttons. A
+  // confirmed connection keeps the dialog open and busy until the backend is done, which can take a while.
+  const dialogOpen = () => joining.get("setup-dialog-backdrop").getAttribute("aria-hidden") === "false";
+  const confirms = [];
+  joining.api.devicesStartConfirm = () => new Promise(resolve => confirms.push(resolve));
+  const offer = {ok: true, preview_hash: "f".repeat(64), name: "Field laptop", devices: []};
+  joining.get("gh-devices-join-btn").onclick();
+  previews[2].resolve(offer);
+  await tick();
+  assert.deepEqual([dialogOpen(), ...ways()], [true, false, true, false]);
+  joining.get("setup-dialog-cancel").onclick();
+  assert.deepEqual([dialogOpen(), ...ways()], [false, false, false, false]);
+  joining.get("gh-devices-join-btn").onclick();
+  previews[3].resolve(offer);
+  await tick();
+  joining.get("setup-dialog-confirm").onclick();
+  assert.equal(confirms.length, 1);
+  joining.get("setup-dialog-cancel").onclick();
+  assert.deepEqual([dialogOpen(), ...ways()], [true, false, true, false]);
+  confirms[0]({ok: false, error: "Offline"});
+  await tick();
+  assert.deepEqual([dialogOpen(), ...ways()], [false, false, false, false]);
   // A failed save on step 1 stops the first click of Later: the reason is scrolled into view (the error box is
   // below the first screen) with a line that Later now closes without saving; no toast, it would cover the
   // footer. The next click closes and does not retry.
@@ -441,10 +502,111 @@ async function checkApiForm(query) {
   const box = unsaved.get("pref-error-box");
   assert.equal(box.textContent, "Folder not usable");
   assert.ok(!box.classList.contains("is-hidden-el") && box.scrolledIntoView);
-  assert.deepEqual(box.children.map(line => line.textContent), ["Later closes Setup without saving these changes."]);
+  assert.deepEqual(box.children.map(line => line.textContent),
+    ["Later or the close button at the top right closes Setup without saving these changes."]);
   assert.equal(unsaved.get("toast").textContent, "");
   assert.equal(unsaved.get("later-btn").disabled, false);
   unsaved.get("later-btn").onclick();
   await tick();
   assert.deepEqual(failing.map(call => call[0]), ["save", "later"]);
+  // The close button at the top right takes the same way out: an unsaved choice on step 1 is saved first, then
+  // the backend closes the window, with no toast; a failed save keeps the window open with the reason in view,
+  // and the next click closes without trying again.
+  const closing = [];
+  const viaClose = nativeWizard(closing);
+  await tick();
+  viaClose.run("setup");
+  await tick();
+  viaClose.get("pref-handoff-list").children[0].onclick();
+  viaClose.get("setup-close-btn").onclick();
+  assert.deepEqual([viaClose.get("setup-close-btn").disabled, viaClose.get("later-btn").disabled], [true, true]);
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(closing)),
+    [["save", {language: "en", default_workdir: null, handoff_target: "codex-cli"}], ["later"]]);
+  assert.equal(viaClose.get("toast").textContent, "");
+  const refused = [];
+  const closeUnsaved = nativeWizard(refused, {
+    client_set_preferences: values => {
+      refused.push(["save", values]);
+      return {ok: false, error: "Folder not usable"};
+    }
+  });
+  await tick();
+  closeUnsaved.run("setup");
+  await tick();
+  closeUnsaved.get("pref-workdir-input").value = "/demo/missing";
+  closeUnsaved.get("pref-workdir-input").oninput();
+  closeUnsaved.get("setup-close-btn").onclick();
+  await tick();
+  assert.deepEqual(refused.map(call => call[0]), ["save"]);
+  const reason = closeUnsaved.get("pref-error-box");
+  assert.ok(!reason.classList.contains("is-hidden-el") && reason.scrolledIntoView);
+  assert.equal(reason.children.length, 1);
+  assert.deepEqual([closeUnsaved.get("setup-close-btn").disabled, closeUnsaved.get("toast").textContent], [false, ""]);
+  closeUnsaved.get("setup-close-btn").onclick();
+  await tick();
+  assert.deepEqual(refused.map(call => call[0]), ["save", "later"]);
+  // Minimize asks the backend to hide the window and changes nothing on the page; when it cannot, a toast says so.
+  const hiding = [];
+  const small = nativeWizard(hiding);
+  await tick();
+  small.run("setup");
+  await tick();
+  small.get("setup-minimize-btn").onclick();
+  await tick();
+  assert.deepEqual(hiding, [["minimize"]]);
+  assert.equal(small.get("toast").textContent, "");
+  assert.deepEqual([small.get("later-btn").disabled, small.get("setup-close-btn").disabled], [false, false]);
+  for (const [answer, shown] of [[{ok: false, error: "Busy"}, "Busy"], [{ok: false}, "Could not minimize Setup"]]) {
+    const stuck = nativeWizard([], {setup_minimize: () => answer});
+    await tick();
+    stuck.run("setup");
+    await tick();
+    stuck.get("setup-minimize-btn").onclick();
+    await tick();
+    assert.equal(stuck.get("toast").textContent, shown);
+  }
+  // A preview page is not a window: minimize leaves it as it is, without an error. Switching the language relabels
+  // both buttons at once.
+  const preview = page("?preview=1&lang=en&state=logged-in&step=prefs");
+  preview.run("setup");
+  await tick();
+  preview.get("setup-minimize-btn").onclick();
+  await tick();
+  assert.equal(preview.get("toast").textContent, "");
+  preview.get("pref-lang-grid").children.find(btn => btn.children[1].textContent === "ja").onclick();
+  assert.deepEqual(["setup-minimize-btn", "setup-close-btn"].map(id => [preview.get(id).getAttribute("aria-label"),
+    preview.get(id).title]), [["セットアップを最小化", "セットアップを最小化"],
+    ["セットアップを閉じて後で続ける", "セットアップを閉じて後で続ける"]]);
+  // Dragging: the title area and the brand at the top of the rail are pywebview's drag region, which looks for its
+  // class on each press. Listening first (capture), a left press on blank space keeps the class; a press on a
+  // control in the region, or with another button, takes it away for that press.
+  for (const id of ["setup-head", "setup-brand"]) {
+    const region = preview.get(id);
+    const control = {name: "a button in the region"};
+    let asked = "";
+    region.contains = node => node === control;
+    const press = (button, hit) => region.onmousedown({button, target: {
+      closest(selector) { asked = selector; return hit; }
+    }});
+    const dragging = () => region.classList.contains("pywebview-drag-region");
+    assert.equal(region.capturemousedown, true, id);
+    press(0, null);
+    assert.equal(dragging(), true, id);
+    assert.deepEqual(asked.split(/,\s*/), ["button", "a", "input", "select", "textarea", "label", "[role='button']",
+      "[role='switch']", "[contenteditable='true']", "[role='dialog']", "[role='listbox']", "[role='menu']"]);
+    press(0, control);
+    assert.equal(dragging(), false, id);
+    press(0, null);
+    assert.equal(dragging(), true, id);
+    press(2, null);
+    assert.equal(dragging(), false, id);
+    press(0, {name: "a control around the region"});
+    assert.equal(dragging(), true, id);
+    // No text drag starts in the region (its text is not selectable, but select all still covers it): a text drag
+    // hides the button coming up from pywebview, and the window would keep following the mouse.
+    let prevented = false;
+    region.ondragstart({preventDefault() { prevented = true; }});
+    assert.equal(prevented, true, id);
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });

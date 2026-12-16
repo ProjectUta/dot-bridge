@@ -14,7 +14,7 @@
   <div class="setup-stage">
     <div class="setup-shell" id="setup-shell">
       <aside class="setup-rail" aria-label="Setup steps">
-        <div class="setup-brand">
+        <div class="setup-brand pywebview-drag-region" id="setup-brand">
           <span class="setup-brand-mark" aria-hidden="true">DB</span>
           <div class="setup-brand-copy">
             <span class="setup-brand-title">Dot Bridge</span>
@@ -50,7 +50,8 @@
       </aside>
 
       <main class="setup-main">
-        <header class="setup-head">
+        <!-- Title area: the frameless window is dragged by it (and by the brand in the rail), not by its buttons -->
+        <header class="setup-head pywebview-drag-region" id="setup-head">
           <div class="setup-head-copy">
             <h1 class="setup-title" id="step-heading"></h1>
             <p class="setup-desc" id="step-subheading"></p>
@@ -59,6 +60,14 @@
             <svg class="setup-recheck-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
             <span id="recheck-btn-label">重新检测</span>
           </button>
+          <div class="setup-window-controls">
+            <button class="setup-window-btn" id="setup-minimize-btn" type="button" aria-label="最小化安装引导" title="最小化安装引导">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12h12"/></svg>
+            </button>
+            <button class="setup-window-btn" id="setup-close-btn" type="button" aria-label="关闭安装引导，稍后再继续" title="关闭安装引导，稍后再继续">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+            </button>
+          </div>
         </header>
 
         <div class="setup-body" id="setup-body">

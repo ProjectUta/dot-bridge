@@ -1613,15 +1613,43 @@ class _Wizard(Api):
 
     @_write
     def setup_later(self):
-        # The frameless wizard has no close button, and pages cannot close their own window.
+        # Later and the close button at the top right of the frameless wizard: a page cannot close its own window.
         job = self._setup_job
         if job and not job.poll()["done"]:
             return {"ok": False, "error": t("已有引导操作正在进行", self._lang())}
         self._window.destroy()
         return {"ok": True}
 
+    @_read
+    def setup_minimize(self):
+        """The minimize button at the top right of the frameless wizard. A running download or sign-in goes
+        on; the taskbar button or the Dock brings the window back, and so does running setup again."""
+        minimizing = sys.platform in ("win32", "darwin")
+        if minimizing:
+            _minimize_setup(self._window)
+        return {"ok": True, "minimizing": minimizing}
+
+
+def _minimize_setup(window):
+    """Windows sets WindowState on the form's UI thread, the taskbar button stays; macOS miniaturizes the
+    NSWindow on the main thread, into the Dock."""
+    if sys.platform == "win32":
+        from System import Action
+        from System.Windows.Forms import FormWindowState
+        form = window.native
+        form.Invoke(Action(lambda: setattr(form, "WindowState", FormWindowState.Minimized)))
+    elif sys.platform == "darwin":
+        from PyObjCTools import AppHelper
+        native = window.native
+
+        def apply():
+            if not native.isMiniaturized():
+                native.miniaturize_(None)
+        AppHelper.callAfter(apply)
+
 
 def _watch_setup(window, request, token, stop):
+    # Running setup again while the wizard is open: bring it back if minimized, show it and bring it to the front.
     while not stop.wait(0.25):
         try:
             if read_json(request) != token:
@@ -1665,7 +1693,8 @@ def run_setup(config, store, *, config_path=None):
             api._window = window
             if ready:
                 api._acknowledge = acknowledge
-            _expose(window, api, SETUP_METHODS + ("setup_choose_folder", "setup_finish", "setup_later"))
+            _expose(window, api, SETUP_METHODS + ("setup_choose_folder", "setup_finish", "setup_later",
+                                                  "setup_minimize"))
             title_icon, taskbar_icon = _window_icons() if sys.platform == "win32" else (None, None)
             if sys.platform == "win32":
                 window.events.before_show += partial(_windows_surface, window, api)
