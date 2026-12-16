@@ -10,6 +10,7 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
   function element() {
     const attrs = {};
     const children = [];
+    const classes = new Set();
     return {
       children, style: {}, dataset: {}, value: "", textContent: "",
       get firstChild() { return children[0]; },
@@ -18,8 +19,19 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
       setAttribute(key, val) { attrs[key] = val; },
       removeAttribute(key) { delete attrs[key]; },
       getAttribute(key) { return attrs[key]; },
-      classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
+      // Tracks only what scripts add or toggle; classes written into className or the HTML are not seen.
+      classList: {
+        add(...names) { names.forEach(name => classes.add(name)); },
+        remove(...names) { names.forEach(name => classes.delete(name)); },
+        toggle(name, force) {
+          const on = force === undefined ? !classes.has(name) : Boolean(force);
+          if (on) classes.add(name); else classes.delete(name);
+          return on;
+        },
+        contains(name) { return classes.has(name); }
+      },
       addEventListener(name, fn) { this["on" + name] = fn; },
+      scrollIntoView(options) { this.scrolledIntoView = options || true; },
       focus() {}
     };
   }
@@ -175,6 +187,29 @@ async function checkApiForm(query) {
     await tick();
     assert.equal(skip.get("finish-btn").disabled, false);
     assert.equal((await skip.api.setupFinish()).ok, true);
+    // Footer: Back from step 2, Later on every step (the wizard window has no close button), Next until the
+    // last step, Finish only there. Ready tools and a signed-in account keep their buttons hidden, labelled
+    // and disabled, so they never show up as blank blocks that still act.
+    for (const [index, step] of ["prefs", "tools", "github", "ai", "finish"].entries()) {
+      const wizard = page(query + "logged-in&step=" + step);
+      wizard.run("setup");
+      await tick();
+      const hidden = id => wizard.get(id).classList.contains("is-hidden-el");
+      assert.deepEqual([hidden("back-btn"), hidden("later-btn"), hidden("next-btn"), hidden("finish-btn")],
+        [index === 0, false, index === 4, index !== 4], step);
+      assert.ok(wizard.get("later-btn").textContent && !wizard.get("later-btn").disabled, step);
+      if (step === "tools") {
+        assert.equal(wizard.get("tools-cards-root").children.length, 2);
+        for (const card of wizard.get("tools-cards-root").children) {
+          const row = card.children[card.children.length - 1];
+          assert.ok(row.classList.contains("is-hidden-el") && row.children[0].textContent && row.children[0].disabled);
+        }
+      }
+      if (step === "github") {
+        const login = wizard.get("gh-login-btn");
+        assert.ok(login.classList.contains("is-hidden-el") && login.textContent && login.disabled);
+      }
+    }
     const letters = (await skip.api.chat("moonfen/field-notes")).messages;
     assert(letters.some(m => m.analysis_notice && !m.risk_level && m.handoff_ready));
     const review = await page(query + "first-review").api.chat("moonfen/field-notes");
@@ -239,4 +274,129 @@ async function checkApiForm(query) {
     assert.equal((await api.addGroupCheck("example/readonly-nobridge")).can_create, false);
     assert.equal((await api.setSetupBackend("agy", false)).ok, false);
   }
+  // Later in the native window: an unsaved handoff choice on step 1 is saved first, then the backend closes
+  // the window (a page cannot close its own window). While a download or a GitHub sign-in runs, or a preference
+  // save is still on its way, Later is disabled and does nothing.
+  function nativeWizard(calls, overrides = {}) {
+    const wizard = page("", "file:", "#setup-window");
+    wizard.window.pywebview = {api: Object.assign({
+      client_handshake: () => ({ok: true, language: "en"}),
+      client_preferences: () => ({ok: true, language: "en", languages: [], default_workdir: null, backend: null,
+        choice_required: true, handoff_options: [{id: "codex-cli", label: "Codex CLI"}], handoff_target: null}),
+      client_setup_status: () => ({ok: true, ready: false, git: {available: false, download: {version: "2.0"}},
+        gh: {available: true}, github: {logged_in: false, plaintext: false}, identity: {source: "missing"},
+        cli: [], api: [], options: []}),
+      client_set_preferences: values => { calls.push(["save", values]); return {ok: true}; },
+      client_setup_install: (tool, confirmed) => { calls.push(["install", tool, confirmed]); return {ok: true, job: "j1", phase: "starting"}; },
+      setup_later: () => { calls.push(["later"]); return {ok: true}; }
+    }, overrides)};
+    wizard.events.pywebviewready();
+    return wizard;
+  }
+  const leaving = [];
+  const first = nativeWizard(leaving);
+  await tick();
+  first.run("setup");
+  await tick();
+  assert.equal(first.get("later-btn").classList.contains("is-hidden-el"), false);
+  first.get("pref-handoff-list").children[0].onclick();
+  first.get("later-btn").onclick();
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(leaving)),
+    [["save", {language: "en", default_workdir: null, handoff_target: "codex-cli"}], ["later"]]);
+  assert.equal(first.get("toast").textContent, "");  // no toast on the way out: the window closes at once
+  const installing = [];
+  const busy = nativeWizard(installing);
+  await tick();
+  busy.run("setup");
+  await tick();
+  busy.get("next-btn").onclick();
+  busy.get("tools-cards-root").children[0].children[6].children[0].onclick();
+  busy.get("setup-dialog-confirm").onclick();
+  await tick();
+  assert.equal(busy.get("later-btn").disabled, true);
+  busy.get("later-btn").onclick();
+  await tick();
+  assert.deepEqual(installing, [["install", "git", true]]);
+  const signing = [];
+  const login = nativeWizard(signing, {
+    client_setup_status: () => ({ok: true, ready: false, git: {available: true}, gh: {available: true},
+      github: {logged_in: false, plaintext: false}, identity: {source: "missing"}, cli: [], api: [], options: []}),
+    client_setup_gh_login: confirmed => { signing.push(["login", confirmed]); return {ok: true, job: "g1", phase: "starting"}; },
+    client_setup_gh_poll: () => ({ok: true, done: false, phase: "device", code: "ABCD-1234", url: "https://github.com/login/device"})
+  });
+  await tick();
+  login.run("setup");
+  await tick();
+  login.get("next-btn").onclick();
+  login.get("next-btn").onclick();
+  assert.equal(login.get("gh-login-btn").disabled, false);
+  assert.equal(login.get("later-btn").disabled, false);
+  login.get("gh-login-btn").onclick();
+  login.get("setup-dialog-confirm").onclick();
+  await tick();
+  assert.equal(login.get("later-btn").disabled, true);
+  login.get("later-btn").onclick();
+  await tick();
+  assert.deepEqual(signing, [["login", true]]);
+  const inflight = [];
+  const saving = nativeWizard(inflight, {
+    client_set_preferences: values => { inflight.push(["save", values]); return new Promise(() => {}); }
+  });
+  await tick();
+  saving.run("setup");
+  await tick();
+  saving.get("pref-handoff-list").children[0].onclick();
+  saving.get("pref-save-btn").onclick();
+  await tick();
+  assert.equal(saving.get("later-btn").disabled, true);
+  saving.get("later-btn").onclick();
+  await tick();
+  assert.deepEqual(inflight.map(call => call[0]), ["save"]);
+  // Connecting this computer on the My Devices card holds the backend's write lock until the preview is back
+  // (setup_later() would only answer busy), so Later waits as well and comes back with the answer.
+  const joining = page("?preview=1&lang=en&state=logged-in&step=github");
+  joining.run("setup");
+  await tick();
+  const previews = [];
+  joining.api.devicesStartPreview = () => new Promise((resolve, reject) => previews.push({resolve, reject}));
+  joining.get("gh-devices-name-input").value = "Field laptop";
+  joining.get("gh-devices-join-btn").onclick();
+  assert.equal(previews.length, 1);
+  assert.equal(joining.get("later-btn").disabled, true);
+  previews[0].resolve({ok: false, error: "Offline"});
+  await tick();
+  assert.equal(joining.get("gh-devices-error").textContent, "Offline");
+  assert.equal(joining.get("later-btn").disabled, false);
+  joining.get("gh-devices-join-btn").onclick();
+  assert.equal(joining.get("later-btn").disabled, true);
+  previews[1].reject(new Error("no answer"));
+  await tick();
+  assert.equal(joining.get("gh-devices-error").textContent, "Operation failed. Re-check and try again.");
+  assert.equal(joining.get("later-btn").disabled, false);
+  // A failed save on step 1 stops the first click of Later: the reason is scrolled into view (the error box is
+  // below the first screen) with a line that Later now closes without saving; no toast, it would cover the
+  // footer. The next click closes and does not retry.
+  const failing = [];
+  const unsaved = nativeWizard(failing, {
+    client_set_preferences: values => { failing.push(["save", values]); return {ok: false, error: "Folder not usable"}; }
+  });
+  await tick();
+  unsaved.run("setup");
+  await tick();
+  unsaved.get("pref-workdir-input").value = "/demo/missing";
+  unsaved.get("pref-workdir-input").oninput();
+  unsaved.get("later-btn").onclick();
+  await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(failing)),
+    [["save", {language: "en", default_workdir: "/demo/missing", handoff_target: null}]]);
+  const box = unsaved.get("pref-error-box");
+  assert.equal(box.textContent, "Folder not usable");
+  assert.ok(!box.classList.contains("is-hidden-el") && box.scrolledIntoView);
+  assert.deepEqual(box.children.map(line => line.textContent), ["Later closes Setup without saving these changes."]);
+  assert.equal(unsaved.get("toast").textContent, "");
+  assert.equal(unsaved.get("later-btn").disabled, false);
+  unsaved.get("later-btn").onclick();
+  await tick();
+  assert.deepEqual(failing.map(call => call[0]), ["save", "later"]);
 })().catch(error => { console.error(error); process.exitCode = 1; });

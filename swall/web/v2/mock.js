@@ -3733,6 +3733,18 @@
       return Promise.resolve({ ok: true });
     },
 
+    setupLater: function () {
+      if (isPywebviewPresent()) {
+        return waitForPywebviewApi().then(function (api) {
+          if (api && typeof api.setup_later === "function") {
+            return callApi("setup_later", []);
+          }
+          return { ok: false };
+        });
+      }
+      return Promise.resolve({ ok: false });
+    },
+
     listSetupMockPresets: function () {
       return SETUP_PRESETS.slice();
     },

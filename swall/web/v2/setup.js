@@ -259,7 +259,7 @@
       footer_finish_blocked: "需先完成全部必需项才能点击完成",
       finish_done_title: "安装引导已完成",
       finish_done_body: "所有必需项均已就绪。现在可以关闭此引导窗口并打开 Dot Bridge 添加群组。",
-      later_toast: "已暂存当前进度；必需项尚未全部就绪，稍后可重新打开引导继续。",
+      later_unsaved_hint: "点“稍后再说”将不保存这些更改，直接关闭引导。",
       dev_title: "我的设备",
       dev_pill_found: "发现已有设备",
       dev_pill_waiting: "等待连接",
@@ -535,7 +535,7 @@
       footer_finish_blocked: "Complete all required items to enable Finish",
       finish_done_title: "Setup Complete",
       finish_done_body: "All required items are ready. You may now close this window and start using Dot Bridge.",
-      later_toast: "Progress saved. Required items are not all complete yet; you can reopen Setup later.",
+      later_unsaved_hint: "Later closes Setup without saving these changes.",
       dev_title: "My Devices",
       dev_pill_found: "Existing devices found",
       dev_pill_waiting: "Waiting to connect",
@@ -811,7 +811,7 @@
       footer_finish_blocked: "必須項目をすべて完了すると「完了」を押せます",
       finish_done_title: "セットアップが完了しました",
       finish_done_body: "必須項目がすべて準備完了です。このウィンドウを閉じて Dot Bridge を使い始められます。",
-      later_toast: "現在の内容を保存しました。必須項目が未完了のため、後でセットアップを再開してください。",
+      later_unsaved_hint: "「後で行う」を押すと、この変更を保存せずにセットアップを閉じます。",
       dev_title: "自分の端末",
       dev_pill_found: "既存の端末を検出",
       dev_pill_waiting: "接続待ち",
@@ -1045,6 +1045,7 @@
     apiBusy: false,
     apiFeedback: { kind: "", text: "" },
     finished: false,
+    leaving: false,
     devices: {
       checkedForLogin: null,
       loading: false,
@@ -1436,8 +1437,8 @@
     backBtnEl.textContent = t("back");
     backBtnEl.classList.toggle("is-hidden-el", isFirst);
 
-    laterBtnEl.textContent = t("later");
-    laterBtnEl.classList.toggle("is-hidden-el", !isLast);
+    /* Later stays on every step: the wizard window has no title bar or close button. */
+    renderLaterButton();
 
     nextBtnEl.textContent = t("next");
     nextBtnEl.classList.toggle("is-hidden-el", isLast);
@@ -1453,6 +1454,17 @@
     } else {
       footerNoteEl.textContent = "";
     }
+  }
+
+  function renderLaterButton() {
+    laterBtnEl.textContent = t("later");
+    laterBtnEl.classList.remove("is-hidden-el");
+    /* Closing would cut off a running download or GitHub sign-in; a preference save that is
+       still running has to finish first, or Later could not tell whether it worked. While the
+       devices card connects this computer, the backend's write lock is taken and closing would
+       only be refused as busy. */
+    laterBtnEl.disabled = state.leaving || state.prefDraft.saving || state.installJob.active || state.ghLogin.active ||
+      state.devices.busy;
   }
 
   /* ====== Render: Step 1 (Preferences) ====== */
@@ -1483,8 +1495,16 @@
     prefSaveBtnEl.disabled = state.prefDraft.saving || state.prefDraft.picking;
     prefSaveStatusEl.textContent = state.prefDraft.savedHint || "";
 
+    /* With a failed save on screen, Later does not retry it: say so under the reason. */
+    clearChildren(prefErrorBoxEl);
     prefErrorBoxEl.textContent = state.prefDraft.error || "";
+    if (state.prefDraft.error) {
+      var laterHint = document.createElement("div");
+      laterHint.textContent = t("later_unsaved_hint");
+      prefErrorBoxEl.appendChild(laterHint);
+    }
     prefErrorBoxEl.classList.toggle("is-hidden-el", !state.prefDraft.error);
+    renderLaterButton();
 
     /* Languages */
     clearChildren(prefLangGridEl);
@@ -1666,6 +1686,7 @@
       if (!res || res.ok === false) {
         state.prefDraft.error = (res && res.error) || t("pref_save_fail");
         renderPrefsStep();
+        revealPrefError();
         return false;
       }
       state.prefDraft.dirty = false;
@@ -1679,8 +1700,17 @@
       state.prefDraft.saving = false;
       state.prefDraft.error = t("pref_save_fail");
       renderPrefsStep();
+      revealPrefError();
       return false;
     });
+  }
+
+  /* The error box is at the bottom of the page, below the first screen of an 880x640 window;
+     Next and Later save without a click on Save, so bring the reason into view. */
+  function revealPrefError() {
+    if (state.prefDraft.error && typeof prefErrorBoxEl.scrollIntoView === "function") {
+      prefErrorBoxEl.scrollIntoView({ block: "nearest" });
+    }
   }
 
   /* ====== Render & Logic: Step 2 (Git & GitHub CLI) ====== */
@@ -1912,10 +1942,12 @@
     refs.okBanner.textContent = okText;
     refs.okBanner.classList.toggle("is-hidden-el", !okText);
 
-    if (!avail && dl && !isThisInstalling) {
+    /* Label and state are set on every render so the button is never a blank block. */
+    var offerInstall = Boolean(!avail && dl && !isThisInstalling);
+    refs.installBtn.textContent = t("tool_install_btn");
+    refs.installBtn.disabled = !offerInstall || anyJobBusy;
+    if (offerInstall) {
       refs.btnRow.classList.remove("is-hidden-el");
-      refs.installBtn.textContent = t("tool_install_btn");
-      refs.installBtn.disabled = anyJobBusy;
     } else {
       refs.btnRow.classList.add("is-hidden-el");
     }
@@ -1927,6 +1959,7 @@
     var ghInfo = (state.status && state.status.gh) || null;
     renderToolCard("git", gitInfo);
     renderToolCard("gh", ghInfo);
+    renderLaterButton();
   }
 
   function promptToolInstall(toolId) {
@@ -2128,14 +2161,17 @@
     ghLoginErrorEl.classList.toggle("is-hidden-el", !state.ghLogin.error);
 
     var anyJobBusy = state.installJob.active || state.ghLogin.active;
+    /* Label and state are set on every render so the button is never a blank block. */
+    ghLoginBtnEl.textContent = state.ghLogin.active ? t("gh_logging_in")
+      : t(state.ghLogin.error ? "gh_retry_btn" : "gh_login_btn");
     if (github.logged_in && !plaintextIssue && !state.ghLogin.active) {
       ghLoginBtnEl.classList.add("is-hidden-el");
+      ghLoginBtnEl.disabled = true;
     } else {
       ghLoginBtnEl.classList.remove("is-hidden-el");
-      ghLoginBtnEl.textContent = state.ghLogin.active ? t("gh_logging_in")
-        : t(state.ghLogin.error ? "gh_retry_btn" : "gh_login_btn");
       ghLoginBtnEl.disabled = !ghToolOk || github.offline || plaintextIssue || anyJobBusy;
     }
+    renderLaterButton();
 
     if (state.ghLogin.active) {
       var pKey = "gh_phase_" + (state.ghLogin.phase || "starting");
@@ -2374,10 +2410,12 @@
     state.devices.error = "";
     state.devices.busy = true;
     renderDevicesCard();
+    renderLaterButton();
 
     var values = { name: cleanName, key: repo.key, tail: repo.tail };
     window.DotBridgeData.devicesStartPreview(action, values).then(function (preview) {
       state.devices.busy = false;
+      renderLaterButton();
       if (!preview || preview.ok === false) {
         state.devices.error = (preview && preview.error) || t("setup_failed");
         renderDevicesCard();
@@ -2448,6 +2486,7 @@
       });
     }).catch(function () {
       state.devices.busy = false;
+      renderLaterButton();
       state.devices.error = t("setup_failed");
       renderDevicesCard();
     });
@@ -3379,14 +3418,28 @@
   }
 
   function handleLater() {
-    showToast(t("later_toast"), 3400);
-    if (window.DotBridgeData.hasBackend()) {
-      try {
-        window.close();
-      } catch (_err) {
-        // Ignore if host intercepts closing
-      }
-    }
+    /* Close without finishing. Every other choice is saved when it is made; an unsaved
+       handoff or work folder on step 1 is saved first. If that save fails, the window stays:
+       the reason is scrolled into view with a line that Later now closes without saving, and
+       the next click does so (no toast, it would cover the footer). The page cannot close its
+       own window, so the backend does it; no toast on the way out, the window is gone at once. */
+    if (laterBtnEl.disabled) return;
+    state.leaving = true;
+    renderLaterButton();
+    var mustSave = state.stepIndex === 0 && state.prefDraft.dirty && !state.prefDraft.error;
+    (mustSave ? savePreferences(true) : Promise.resolve(true)).then(function (saved) {
+      if (!saved) return { ok: false };
+      return window.DotBridgeData.hasBackend() ? window.DotBridgeData.setupLater() : { ok: false };
+    }).then(function (res) {
+      if (res && res.ok === true) return;
+      state.leaving = false;
+      renderLaterButton();
+      if (res && res.error) showToast(res.error, 3400);
+    }, function () {
+      state.leaving = false;
+      renderLaterButton();
+      showToast(t("setup_failed"), 3400);
+    });
   }
 
   /* ====== Preview-only Mock State Switcher ====== */

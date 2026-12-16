@@ -1611,6 +1611,15 @@ class _Wizard(Api):
         self._window.destroy()
         return {"ok": True}
 
+    @_write
+    def setup_later(self):
+        # The frameless wizard has no close button, and pages cannot close their own window.
+        job = self._setup_job
+        if job and not job.poll()["done"]:
+            return {"ok": False, "error": t("已有引导操作正在进行", self._lang())}
+        self._window.destroy()
+        return {"ok": True}
+
 
 def _watch_setup(window, request, token, stop):
     while not stop.wait(0.25):
@@ -1656,7 +1665,7 @@ def run_setup(config, store, *, config_path=None):
             api._window = window
             if ready:
                 api._acknowledge = acknowledge
-            _expose(window, api, SETUP_METHODS + ("setup_choose_folder", "setup_finish"))
+            _expose(window, api, SETUP_METHODS + ("setup_choose_folder", "setup_finish", "setup_later"))
             title_icon, taskbar_icon = _window_icons() if sys.platform == "win32" else (None, None)
             if sys.platform == "win32":
                 window.events.before_show += partial(_windows_surface, window, api)

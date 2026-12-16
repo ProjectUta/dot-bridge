@@ -687,7 +687,7 @@ class ReviewTests(unittest.TestCase):
             "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
             "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
             "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
-            "setup_choose_folder", "setup_finish",
+            "setup_choose_folder", "setup_finish", "setup_later",
         }
 
         def start(worker, **options):
@@ -781,6 +781,21 @@ class ReviewTests(unittest.TestCase):
                 junction = Mock(st_mode=stat.S_IFDIR, st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
                 with patch.object(Path, "lstat", return_value=junction):
                     self.assertFalse(choose()["ok"])
+
+    def test_setup_later_closes_the_wizard_unless_a_task_is_running(self):
+        # “稍后再说”是无边框引导窗口唯一的出口；页面自己关不掉窗口，由后端关。下载或登录进行中不关，免得中途打断。
+        wizard = webui._Wizard(self.config, self.store)
+        wizard._window = Mock()
+        self.assertFalse(wizard.setup_later(True)["ok"])
+        wizard._setup_job = Mock()
+        wizard._setup_job.poll.return_value = {"done": False}
+        busy = wizard.setup_later()
+        self.assertEqual(busy, {"ok": False, "error": webui.t("已有引导操作正在进行", wizard._lang())})
+        wizard._window.destroy.assert_not_called()
+        wizard._setup_job.poll.return_value = {"done": True}
+        self.assertEqual(wizard.setup_later(), {"ok": True})
+        wizard._window.destroy.assert_called_once_with()
+        self.assertFalse((self.store.data / "setup.json").exists())
 
     def test_second_setup_invocation_restores_the_existing_window(self):
         from unittest.mock import MagicMock
@@ -1051,7 +1066,7 @@ require("./mock.js");
         docs = Path(__file__).resolve().parents[1] / "docs"
         doc = "\n".join((docs / name).read_text("utf8") for name in ("API-client-v2.md", "multigroup.md"))
         wizard = webui._Wizard(self.config, self.store)
-        wizard_only = {"setup_choose_folder", "setup_finish"}
+        wizard_only = {"setup_choose_folder", "setup_finish", "setup_later"}
         self.assertTrue(wizard_only.isdisjoint(webui._METHODS))
         methods = {}
         for part in re.split(r"(?m)^#{3,4} (?=`\w+\()", doc)[1:]:
@@ -1260,6 +1275,27 @@ require("./drawer.js");
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_setup_preview_and_native_handshake(self):
         subprocess.run(["node", "tests/setup_preview.js"], cwd=WEB.parents[1], check=True, timeout=10)
+
+    def test_setup_page_keeps_every_hidden_element_hidden(self):
+        # setup.css 在 dotbridge.css 之后加载，许多组件自带 display（单类或组合类），会盖过通用的 .is-hidden-el：
+        # 露出没有文字的蓝按钮、每一步的上一步/稍后再说/完成、同时摊开的 CLI 与 API 面板。
+        # 页面末尾这条 !important 压过所有普通声明，与优先级和先后无关；两张样式表里别的 !important 的 display
+        # 只能是 none（dotbridge.css 里聊天页按群聊/设备会话藏元素的规则），只会多藏、不会把元素放出来；
+        # 脚本也不写行内的 display（.style.display、整段 style、setAttribute("style") 都算），所以任何带 is-hidden-el
+        # 的元素都藏得住。
+        page = (WEB / "v2/setup.html").read_text("utf-8")
+        css = (WEB / "v2/setup.css").read_text("utf-8")
+        shared = (WEB / "v2/dotbridge.css").read_text("utf-8")
+        script = (WEB / "v2/setup.js").read_text("utf-8")
+        self.assertIn('<html lang="zh-CN" class="setup-page"', page)
+        self.assertEqual(re.findall(r'<link rel="stylesheet" href="([\w.]+)">', page), ["dotbridge.css", "setup.css"])
+        self.assertRegex(css, r"\n\.setup-page \.is-hidden-el \{\s*display: none !important;\s*\}\s*$")
+        self.assertEqual(len(re.findall(r"display\s*:[^;{}]*!\s*important", css)), 1)
+        important = re.findall(r"display\s*:([^;{}]*)!\s*important", css + shared)
+        self.assertEqual({value.strip() for value in important}, {"none"})
+        self.assertNotIn("important", page)
+        self.assertNotRegex(script, r"setProperty\(|\.style\.cssText|\.style\.display|\.style\s*(?:=(?!=)|\[)"
+                                    r"|setAttribute\(\s*[\"']style")
 
     def test_client_setup_and_review_controls(self):
         drawer = (WEB / "v2/drawer.js").read_text("utf-8")
