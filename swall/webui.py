@@ -287,6 +287,7 @@ class Api(ClientApi):
         self._chat_resize = None  # macOS: timer that keeps the frame once a live resize pauses
         self._chat_open = False
         self._slide_drawer = None
+        self._drawer_raised = None  # Windows: when the tray or hotkey last brought a covered sidebar forward
         self._present_chat = None
         self._drawer_card = self._chat_card = None
         self._resident = None
@@ -849,7 +850,13 @@ def _user32():
             ("SendMessageW", (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM), wintypes.LPARAM),
             ("GetCursorPos", (ctypes.POINTER(wintypes.POINT),), wintypes.BOOL),
             ("GetAsyncKeyState", (ctypes.c_int,), ctypes.c_short),
-            ("GetSystemMetrics", (ctypes.c_int,), ctypes.c_int)):
+            ("GetSystemMetrics", (ctypes.c_int,), ctypes.c_int),
+            ("GetWindow", (wintypes.HWND, wintypes.UINT), wintypes.HWND),
+            ("GetWindowLongW", (wintypes.HWND, ctypes.c_int), wintypes.LONG),
+            ("GetWindowRect", (wintypes.HWND, ctypes.POINTER(wintypes.RECT)), wintypes.BOOL),
+            ("GetWindowThreadProcessId", (wintypes.HWND, ctypes.POINTER(wintypes.DWORD)), wintypes.DWORD),
+            ("IsIconic", (wintypes.HWND,), wintypes.BOOL),
+            ("IsWindowVisible", (wintypes.HWND,), wintypes.BOOL)):
         function = getattr(user, name)
         function.argtypes, function.restype = args, result
     return user
@@ -1708,8 +1715,85 @@ def _watch_ui(api, token, stop, wait_request=None):
                 wait_request(0.12 if api._write_lock.locked() else 1)
 
 
+def _win_buried(hwnd):
+    """Whether a window is minimized or partly covered by another application's window. Windows that
+    could not be below it anyway are skipped: hidden, minimized, cloaked, click-through ones, those
+    always on top, and this process's own. A window that is itself always on top is never buried."""
+    import ctypes
+    from ctypes import wintypes
+    user, dwm = _user32(), ctypes.WinDLL("dwmapi")
+    dwm.DwmGetWindowAttribute.argtypes = (wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
+    dwm.DwmGetWindowAttribute.restype = ctypes.c_long
+
+    def frame(window, extended):
+        # DWMWA_EXTENDED_FRAME_BOUNDS leaves out invisible resize borders and, unlike GetWindowRect in this
+        # system DPI aware process, is never DPI-virtualized: frames are compared only with their own kind.
+        rect = wintypes.RECT()
+        if extended:
+            failed = dwm.DwmGetWindowAttribute(window, 9, ctypes.byref(rect), ctypes.sizeof(rect))
+        else:
+            failed = not user.GetWindowRect(window, ctypes.byref(rect))
+        return None if failed else (rect.left, rect.top, rect.right, rect.bottom)
+
+    def cloaked(window):
+        value = wintypes.DWORD()
+        return not dwm.DwmGetWindowAttribute(window, 14, ctypes.byref(value), ctypes.sizeof(value)) and value.value
+
+    def process(window):
+        value = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(value))
+        return value.value
+
+    if user.IsIconic(hwnd):
+        return True
+    extended = True
+    mine = frame(hwnd, extended)
+    if mine is None:
+        extended = False
+        mine = frame(hwnd, extended)
+    if mine is None or user.GetWindowLongW(hwnd, -20) & 0x8:  # WS_EX_TOPMOST: pinned
+        return False
+    own, other = process(hwnd), hwnd
+    for _ in range(1024):
+        other = user.GetWindow(other, 3)  # GW_HWNDPREV: the next window above
+        if not other:
+            return False
+        if (not user.IsWindowVisible(other) or user.IsIconic(other) or cloaked(other) or process(other) == own
+                or user.GetWindowLongW(other, -20) & 0x28):  # WS_EX_TOPMOST | WS_EX_TRANSPARENT
+            continue
+        box = frame(other, extended)  # None: no frame of the same kind, not compared
+        if box and min(mine[2], box[2]) > max(mine[0], box[0]) and min(mine[3], box[3]) > max(mine[1], box[1]):
+            return True
+    return False
+
+
+def _drawer_buried(api):
+    """Windows: the sidebar is open and settled, but minimized or behind another application."""
+    card = api._drawer_card
+    if (sys.platform != "win32" or card is None or card.motion is None or not card.visible
+            or card.closing or _animating(card)):
+        return False
+    try:
+        return _win_buried(card.motion.hwnd)
+    except (AttributeError, OSError):
+        return False
+
+
+_RAISE_AGAIN = 1.5  # seconds: asked again this soon after a raise and still covered, the sidebar is put away
+
+
 @_write
 def _toggle_requested(api, started_ms, *, hotkey=False):
+    if api._drawer_open and _drawer_buried(api):
+        now = time.monotonic()
+        if api._drawer_raised is None or now - api._drawer_raised >= _RAISE_AGAIN:
+            # Tray, hotkey and Start menu bring a sidebar that is open but out of sight to the front first;
+            # only one already in front is put away. The chat card stays as it is.
+            api._drawer_raised = now
+            api._drawer_card.request(True, started_ms=started_ms if type(started_ms) is int else None)
+            return {"ok": True}
+        # Raised a moment ago and still covered: Windows may have kept it from the foreground. Put it away.
+    api._drawer_raised = None
     api._drawer_open = not api._drawer_open
     api._drawer_card.request(api._drawer_open, started_ms=started_ms if type(started_ms) is int else None)
     if hotkey and api._drawer_open:

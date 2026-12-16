@@ -2272,6 +2272,144 @@ require("./drawer.js");
         self.assertTrue(self.api.open_chat("org/chat")["ok"])
         self.assertNotIn("device", self.api.client_chat_target())
 
+    def test_tray_or_hotkey_brings_a_buried_sidebar_to_the_front_before_putting_it_away(self):
+        self.api._drawer_card, self.api._present_chat = Mock(), Mock()
+        self.api._drawer_open, self.api._chat_open = True, True
+        self.api._chat_restore = {"group": "x", "filename": None}
+        now = [100.]
+        with patch.object(webui, "_drawer_buried", return_value=True) as buried, \
+                patch.object(webui.time, "monotonic", side_effect=lambda: now[0]):
+            for hotkey in (False, True):
+                now[0] += 2                                   # not a quick repeat (see the next test)
+                self.assertTrue(webui._toggle_requested(self.api, 5, hotkey=hotkey)["ok"])
+                self.api._drawer_card.request.assert_called_with(True, started_ms=5)
+                self.assertTrue(self.api._drawer_open)
+                self.assertTrue(self.api._chat_open)  # the chat card is neither put away nor brought back
+                self.assertEqual(self.api._chat_restore, {"group": "x", "filename": None})
+            self.api._present_chat.assert_not_called()
+            buried.return_value = False  # in front now: put away, the chat card with it
+            webui._toggle_requested(self.api, 6)
+            self.api._drawer_card.request.assert_called_with(False, started_ms=6)
+            self.assertFalse(self.api._drawer_open)
+            self.api._present_chat.assert_called_once_with(False)
+            buried.reset_mock()
+            buried.return_value = True
+            webui._toggle_requested(self.api, 7, hotkey=True)  # closed: it opens without asking
+            buried.assert_not_called()
+            self.api._drawer_card.request.assert_called_with(True, started_ms=7)
+            self.assertTrue(self.api._drawer_open)
+
+    def test_a_sidebar_still_covered_just_after_a_raise_is_put_away(self):
+        # Windows can refuse the foreground (a full-screen or elevated window in front): the raise does not
+        # take, and a second request soon after puts the sidebar away instead of raising it again and again.
+        self.api._drawer_card, self.api._present_chat = Mock(), Mock()
+        self.api._drawer_open, self.api._chat_open = True, True
+        now = [100.]
+        with patch.object(webui, "_drawer_buried", return_value=True), \
+                patch.object(webui.time, "monotonic", side_effect=lambda: now[0]):
+            webui._toggle_requested(self.api, 5)
+            self.api._drawer_card.request.assert_called_with(True, started_ms=5)
+            now[0] += 1.25
+            webui._toggle_requested(self.api, 6)
+            self.api._drawer_card.request.assert_called_with(False, started_ms=6)
+            self.assertFalse(self.api._drawer_open)
+            self.api._present_chat.assert_called_once_with(False)
+            webui._toggle_requested(self.api, 7, hotkey=True)  # put away: the next request opens it
+            self.api._drawer_card.request.assert_called_with(True, started_ms=7)
+            webui._toggle_requested(self.api, 8)              # covered at once: raised, not a quick repeat
+            self.api._drawer_card.request.assert_called_with(True, started_ms=8)
+            now[0] += 1.5
+            webui._toggle_requested(self.api, 9)              # 1.5 s on: a raise again
+            self.api._drawer_card.request.assert_called_with(True, started_ms=9)
+            self.assertTrue(self.api._drawer_open)
+
+    def test_only_a_settled_open_sidebar_on_windows_can_be_buried(self):
+        card = Mock(visible=True, closing=False, motion=Mock(origin=None, hwnd=77))
+        self.api._drawer_card = card
+        with patch.object(webui, "_win_buried", return_value=True) as buried:
+            with patch.object(sys, "platform", "win32"):
+                self.assertTrue(webui._drawer_buried(self.api))
+                buried.assert_called_once_with(77)
+                for state in (dict(visible=False), dict(closing=True), dict(motion=Mock(origin=(0, 0))),
+                              dict(motion=None)):
+                    with patch.multiple(card, **state):
+                        self.assertFalse(webui._drawer_buried(self.api))
+                buried.side_effect = OSError
+                self.assertFalse(webui._drawer_buried(self.api))
+                buried.side_effect = None
+            with patch.object(sys, "platform", "darwin"):
+                self.assertFalse(webui._drawer_buried(self.api))
+            self.api._drawer_card = None
+            with patch.object(sys, "platform", "win32"):
+                self.assertFalse(webui._drawer_buried(self.api))
+            self.assertEqual(buried.call_count, 2)  # the first check and the one that raised
+
+    def test_buried_means_minimized_or_partly_covered_by_another_application(self):
+        import ctypes
+        order = [1, 2, 3, 4, 5, 6, 7, 8, 100, 9]  # z-order from the top; the sidebar is 100
+        windows = {}
+
+        def reset():
+            windows.clear()
+            windows.update({
+                1: dict(rect=(900, 100, 1000, 200), visible=False),
+                2: dict(rect=(900, 100, 1000, 200), ex=0x8),               # always on top: taskbar, widgets
+                3: dict(rect=(900, 100, 1000, 200), pid=7),                # this process: the chat card
+                4: dict(rect=(900, 100, 1000, 200), cloaked=2),            # on another virtual desktop
+                5: dict(rect=(900, 100, 1000, 200), ex=0x80020),           # click-through overlay
+                6: dict(rect=(900, 100, 1000, 200), iconic=True),
+                7: dict(rect=(0, 0, 946, 752)),                            # edge to edge beside it
+                8: dict(rect=(946, 738, 1280, 800)),                       # edge to edge below it
+                100: dict(rect=(946, 14, 1266, 738), pid=7),
+                9: dict(rect=(0, 0, 1280, 800))})                          # under it
+
+        def info(hwnd):
+            return dict(dict(visible=True, ex=0, pid=9, cloaked=0, iconic=False), **windows[hwnd])
+
+        def pid(hwnd, out):
+            out._obj.value = info(hwnd)["pid"]
+            return 1
+
+        def box(rect, out):
+            r = out._obj
+            r.left, r.top, r.right, r.bottom = rect
+            return 1
+
+        def attribute(hwnd, key, out, size):
+            if key == 9:
+                return -1 if info(hwnd).get("nodwm") else 1 - box(info(hwnd)["rect"], out)
+            self.assertEqual(key, 14)
+            out._obj.value = info(hwnd)["cloaked"]
+            return 0
+        user, dwm = Mock(), Mock()
+        user.GetWindow.side_effect = lambda hwnd, relation: order[order.index(hwnd) - 1] if order.index(hwnd) else None
+        user.IsIconic.side_effect = lambda hwnd: info(hwnd)["iconic"]
+        user.IsWindowVisible.side_effect = lambda hwnd: info(hwnd)["visible"]
+        user.GetWindowLongW.side_effect = lambda hwnd, index: info(hwnd)["ex"]
+        user.GetWindowThreadProcessId.side_effect = pid
+        user.GetWindowRect.side_effect = lambda hwnd, out: box(info(hwnd).get("window", info(hwnd)["rect"]), out)
+        dwm.DwmGetWindowAttribute.side_effect = attribute
+        with patch.object(webui, "_user32", return_value=user), patch.object(ctypes, "WinDLL", return_value=dwm):
+            reset()
+            self.assertFalse(webui._win_buried(100))
+            self.assertEqual({call.args[1] for call in user.GetWindow.call_args_list}, {3})  # GW_HWNDPREV
+            windows[7]["rect"] = (0, 0, 947, 752)  # one pixel over it
+            self.assertTrue(webui._win_buried(100))
+            windows[100]["ex"] = 0x8               # pinned: nothing but other pinned windows can cover it
+            self.assertFalse(webui._win_buried(100))
+            reset()
+            windows[100]["iconic"] = True
+            self.assertTrue(webui._win_buried(100))
+            reset()
+            windows[8].update(nodwm=True, window=(939, 731, 1287, 807))  # no DWM frame: not compared
+            self.assertFalse(webui._win_buried(100))
+            reset()  # no DWM frame for the sidebar itself: window rectangles for every window
+            windows[100].update(nodwm=True, window=(939, 7, 1273, 745))
+            windows[7].update(rect=(0, 0, 939, 752), window=(0, 0, 939, 752))
+            windows[8].update(rect=(946, 745, 1280, 800), window=(939, 738, 1287, 807))
+            self.assertTrue(webui._win_buried(100))
+        self.assertEqual(user.GetWindow.call_args_list[-1].args[0], 100)  # stopped at the first window above
+
     def test_refresh_on_external_changes_and_thirty_second_fallback(self):
         from swall.state import write_json
         now = [100]
