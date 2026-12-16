@@ -3,11 +3,14 @@
 
 # Shared by install, uninstall and main.py tray. Always derive OS targets from
 # the current installation and user. The record is evidence, never a command.
+# 提示经 Get-DotBridgeText 按语言只显示一种：点源时随调用的脚本，独立运行时见文末。
+. (Join-Path $PSScriptRoot 'text_windows.ps1')
+
 function Enter-DotBridgeChange {
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
     $mutex = [Threading.Mutex]::new($false, "Local\GroupchatSafetyWall-DotBridge-$sid")
     try {
-        if (-not $mutex.WaitOne(0)) { throw '另一个 Dot Bridge 安装或设置操作正在进行。' }
+        if (-not $mutex.WaitOne(0)) { throw (Get-DotBridgeText '另一个 Dot Bridge 安装或设置操作正在进行。' "Another Dot Bridge installation or settings change is in progress." "別の Dot Bridge のインストールまたは設定変更が実行中です。") }
     } catch [Threading.AbandonedMutexException] { } # previous owner exited
     return $mutex
 }
@@ -15,7 +18,7 @@ function Enter-DotBridgeChange {
 function Get-DotBridgePaths([string]$Directory, [string]$ScanTask) {
     $directory = [IO.Path]::GetFullPath($Directory).TrimEnd('\')
     $programs = [Environment]::GetFolderPath('Programs')
-    if (-not $programs) { throw '找不到当前用户的开始菜单。' }
+    if (-not $programs) { throw (Get-DotBridgeText '找不到当前用户的开始菜单。' "Cannot find the Start menu of the current user." "現在のユーザーのスタートメニューが見つかりません。") }
     # Windows 桌面（跟随 OneDrive 等重定向）；找不到时跳过桌面快捷方式。
     $desktop = [Environment]::GetFolderPath('Desktop')
     # 开始菜单和桌面快捷方式共用的显示名，只在这里定义。改名不止改这一处：已有安装的记录里 link 是旧名字的路径，
@@ -51,15 +54,15 @@ function Test-DotBridgePlainFile([string]$Path) {
 function Get-DotBridgeRecord($Paths) {
     $dataDir = Get-Item -Force -LiteralPath (Split-Path -Parent $Paths.Record) -ErrorAction SilentlyContinue
     if ($dataDir -and (-not $dataDir.PSIsContainer -or $dataDir.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-        throw 'Dot Bridge 安装记录需要本安装的普通 data 目录。'
+        throw (Get-DotBridgeText 'Dot Bridge 安装记录需要本安装的普通 data 目录。' "The Dot Bridge record needs a regular data folder in this installation." "Dot Bridge の記録には、このインストールの通常の data フォルダーが必要です。")
     }
     if (-not (Get-Item -Force -LiteralPath $Paths.Record -ErrorAction SilentlyContinue)) { return }
-    if (-not (Test-DotBridgePlainFile $Paths.Record)) { throw 'Dot Bridge 安装记录不是普通文件。' }
+    if (-not (Test-DotBridgePlainFile $Paths.Record)) { throw (Get-DotBridgeText 'Dot Bridge 安装记录不是普通文件。' "The Dot Bridge record is not a regular file." "Dot Bridge の記録が通常のファイルではありません。") }
     $record = [IO.File]::ReadAllText($Paths.Record) | ConvertFrom-Json
     if ($record.root -ine $Paths.Root -or $record.task -ine $Paths.Task -or $record.link -ine $Paths.Link -or
             $record.registered -isnot [bool] -or $record.sha256 -notmatch '^(?:-|[a-f0-9]{64})$' -or
             ($null -ne $record.shortcut_sha256 -and $record.shortcut_sha256 -notmatch '^(?:-|[a-f0-9]{64})$')) {
-        throw 'Dot Bridge 安装记录与本目录或当前用户不匹配。'
+        throw (Get-DotBridgeText 'Dot Bridge 安装记录与本目录或当前用户不匹配。' "The Dot Bridge record does not match this folder or the current user." "Dot Bridge の記録がこのフォルダーまたは現在のユーザーと一致しません。")
     }
     return $record
 }
@@ -85,10 +88,10 @@ function Remove-LegacyDesktop($Paths, [switch]$Preview) {
     $record = Get-DotBridgeRecord $Paths
     if (-not $record) { return }
     if (Test-DotBridgeLink $Paths $record) {
-        Write-Output "清理旧版开始菜单入口 $($Paths.Link)"
+        Write-Output (Get-DotBridgeText "清理旧版开始菜单入口 $($Paths.Link)" "Removing the old Start menu entry $($Paths.Link)" "旧版のスタートメニュー項目を削除します $($Paths.Link)")
         if (-not $Preview) { Remove-Item -LiteralPath $Paths.Link -Force }
     } elseif (Get-Item -LiteralPath $Paths.Link -Force -ErrorAction SilentlyContinue) {
-        Write-Warning "保留无法确认归属或内容已改的入口 $($Paths.Link)。"
+        Write-Warning (Get-DotBridgeText "保留无法确认归属或内容已改的入口 $($Paths.Link)。" "Keeping an unverified or changed entry $($Paths.Link)." "所有者を確認できないか変更された項目を保持します $($Paths.Link)")
     }
     if (-not $Preview) { Remove-Item -LiteralPath $Paths.Record -Force }
 }
@@ -98,7 +101,7 @@ function Get-DotBridgeTask([string]$Name) {
         Get-ScheduledTask -TaskPath '\' -TaskName $Name -ErrorAction Stop
     } catch {
         if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return }
-        throw "无法核实计划任务 $Name，请检查任务计划程序的权限并修复后重试。$($_.Exception.Message)"
+        throw (Get-DotBridgeText "无法核实计划任务 $Name，请检查任务计划程序的权限并修复后重试。$($_.Exception.Message)" "Cannot verify task $Name. Check Task Scheduler permissions, repair and retry. $($_.Exception.Message)" "タスク $Name を確認できません。タスクスケジューラの権限を確認し、修復してから再試行してください。$($_.Exception.Message)")
     }
 }
 
@@ -158,8 +161,8 @@ function Get-DotBridgeObjects($Paths) {
 }
 
 function Assert-DotBridgeObjects($Objects, [switch]$CheckLink) {
-    if ($Objects.Task -and -not $Objects.OwnTask) { throw '同名托盘任务不属于本安装。' }
-    if ($CheckLink -and $Objects.Link -and -not $Objects.OwnLink) { throw "开始菜单中的 $($Objects.Link.FullName) 与本安装记录不匹配。" }
+    if ($Objects.Task -and -not $Objects.OwnTask) { throw (Get-DotBridgeText '同名托盘任务不属于本安装。' "The tray task of the same name does not belong to this installation." "同名のトレイタスクはこのインストールのものではありません。") }
+    if ($CheckLink -and $Objects.Link -and -not $Objects.OwnLink) { throw (Get-DotBridgeText "开始菜单中的 $($Objects.Link.FullName) 与本安装记录不匹配。" "$($Objects.Link.FullName) in the Start menu does not match this installation's record." "スタートメニューの $($Objects.Link.FullName) がこのインストールの記録と一致しません。") }
 }
 
 function New-DotBridgeTaskXml($Paths) {
@@ -238,11 +241,11 @@ function Stop-DotBridgeProcess($Process) {
     $started = $live.StartTime
     if (-not $started) {
         if ($live.HasExited) { return }
-        throw "无法核对进程 $($Process.ProcessId) 的启动时间。"
+        throw (Get-DotBridgeText "无法核对进程 $($Process.ProcessId) 的启动时间。" "Cannot check the start time of process $($Process.ProcessId)." "プロセス $($Process.ProcessId) の開始時刻を確認できません。")
     }
     if ([Math]::Abs(($started - $Process.CreationDate).TotalMilliseconds) -ge 1) { return }
     try { $live.Kill() } catch [InvalidOperationException] { if (-not $live.HasExited) { throw } }
-    if (-not $live.WaitForExit(10000)) { throw "进程 $($Process.ProcessId) 未能停止。" }
+    if (-not $live.WaitForExit(10000)) { throw (Get-DotBridgeText "进程 $($Process.ProcessId) 未能停止。" "Process $($Process.ProcessId) did not stop." "プロセス $($Process.ProcessId) を終了できませんでした。") }
 }
 
 function Stop-DotBridgeReview([string]$Directory) {
@@ -260,7 +263,7 @@ function Stop-DotBridgeReview([string]$Directory) {
 }
 
 function Stop-DotBridgeTray($Paths, $Objects, [switch]$Preview) {
-    Write-Output "停止本安装的托盘：$($Paths.Root)"
+    Write-Output (Get-DotBridgeText "停止本安装的托盘：$($Paths.Root)" "Stopping this installation's tray · $($Paths.Root)" "このインストールのトレイを終了します · $($Paths.Root)")
     if ($Preview) { return }
     if ($Objects.OwnTask -and $Objects.Task.State -eq 'Running') {
         Stop-ScheduledTask -TaskName $Paths.Task -TaskPath '\'
@@ -322,7 +325,7 @@ function Save-DotBridgeLink($Paths, [string]$Path) {
     $shortcut.Save()
     # 只影响任务栏显示，写不上不让安装失败。
     try { Set-DotBridgeAppId $Path $Paths.AppId } catch {
-        Write-Warning "没能给快捷方式写上 AppUserModelID，任务栏可能仍显示 Python：$($_.Exception.Message)"
+        Write-Warning (Get-DotBridgeText "没能给快捷方式写上 AppUserModelID，任务栏可能仍显示 Python：$($_.Exception.Message)" "Could not set the shortcut's AppUserModelID. The taskbar may still show Python. $($_.Exception.Message)" "ショートカットに AppUserModelID を設定できませんでした。タスクバーに Python と表示されることがあります。$($_.Exception.Message)")
     }
 }
 
@@ -349,7 +352,7 @@ function Install-DotBridgeLink($Paths, [switch]$Shortcut) {
             $failure = $_
             if ($current) { Write-DotBridgeRecord $Paths $current.sha256 $current.registered $current.shortcut_sha256 }
             if (-not $own) { throw $failure }
-            Write-Warning "没能换新 $path，保留原来的：$($failure.Exception.Message)"
+            Write-Warning (Get-DotBridgeText "没能换新 $path，保留原来的：$($failure.Exception.Message)" "Could not replace $path. Keeping the existing one. $($failure.Exception.Message)" "$path を置き換えられなかったため、既存のものを使います。$($failure.Exception.Message)")
         }
         if (-not $Shortcut) { Remove-LegacyDesktop $Paths.Legacy }
     } finally {
@@ -362,19 +365,20 @@ function Install-DotBridgeLink($Paths, [switch]$Shortcut) {
 # 安装记录的 shortcut_sha256 存本安装放了哪个。只提示，不让安装因桌面图标失败。
 function Set-DotBridgeShortcut($Paths, [bool]$Enabled, [string]$Interpreter, [switch]$Preview) {
     try {
-        if (-not $Paths.Shortcut) { Write-Output '找不到当前用户的桌面，跳过桌面快捷方式。'; return }
+        if (-not $Paths.Shortcut) { Write-Output (Get-DotBridgeText '找不到当前用户的桌面，跳过桌面快捷方式。' "Cannot find the desktop of the current user. Skipping the desktop shortcut." "現在のユーザーのデスクトップが見つからないため、デスクトップのショートカットを省略します。"); return }
         $objects = Get-DotBridgeObjects $Paths
         if ($objects.ShortcutError) {
-            Write-Warning "读不了桌面上的 $($Paths.Shortcut)，确认不了归属，这次不改动它，也不改 desktop_shortcut：$($objects.ShortcutError)"
+            Write-Warning (Get-DotBridgeText "读不了桌面上的 $($Paths.Shortcut)，确认不了归属，这次不改动它，也不改 desktop_shortcut：$($objects.ShortcutError)" "Cannot read $($Paths.Shortcut) on the desktop to verify its owner. Leaving it and desktop_shortcut unchanged this time. $($objects.ShortcutError)" "デスクトップの $($Paths.Shortcut) を読み取れず所有者を確認できないため、今回はそれも desktop_shortcut も変更しません。$($objects.ShortcutError)")
             return
         }
         $foreign = $objects.Shortcut -and -not $objects.OwnShortcut
-        $plan = if ($foreign) { "桌面上的 $($Paths.Shortcut) 不属于本安装，不改动它" }
-                elseif ($Enabled -and $objects.OwnShortcut) { "刷新桌面快捷方式 $($Paths.Shortcut)" }
-                elseif ($Enabled) { "在桌面建快捷方式 $($Paths.Shortcut)" }
-                elseif ($objects.OwnShortcut) { "删除本安装的桌面快捷方式 $($Paths.Shortcut)" }
-                else { '不建桌面快捷方式' }
-        Write-Output "$($Paths.Name)：desktop_shortcut=$($Enabled.ToString().ToLowerInvariant())；$plan。"
+        $plan = if ($foreign) { Get-DotBridgeText "桌面上的 $($Paths.Shortcut) 不属于本安装，不改动它" "$($Paths.Shortcut) on the desktop does not belong to this installation. Leaving it unchanged" "デスクトップの $($Paths.Shortcut) はこのインストールのものではないため変更しません" }
+                elseif ($Enabled -and $objects.OwnShortcut) { Get-DotBridgeText "刷新桌面快捷方式 $($Paths.Shortcut)" "Refreshing the desktop shortcut $($Paths.Shortcut)" "デスクトップのショートカットを更新します $($Paths.Shortcut)" }
+                elseif ($Enabled) { Get-DotBridgeText "在桌面建快捷方式 $($Paths.Shortcut)" "Creating a desktop shortcut $($Paths.Shortcut)" "デスクトップにショートカットを作成します $($Paths.Shortcut)" }
+                elseif ($objects.OwnShortcut) { Get-DotBridgeText "删除本安装的桌面快捷方式 $($Paths.Shortcut)" "Removing this installation's desktop shortcut $($Paths.Shortcut)" "このインストールのデスクトップのショートカットを削除します $($Paths.Shortcut)" }
+                else { Get-DotBridgeText '不建桌面快捷方式' "No desktop shortcut" "デスクトップのショートカットは作成しません" }
+        $value = $Enabled.ToString().ToLowerInvariant()
+        Write-Output (Get-DotBridgeText "$($Paths.Name)：desktop_shortcut=$value；$plan。" "$($Paths.Name) desktop_shortcut=$value · $plan" "$($Paths.Name) desktop_shortcut=$value · $plan")
         if ($Preview) { return }
         if ($Enabled -and -not $foreign) {
             Install-DotBridgeLink $Paths -Shortcut
@@ -386,22 +390,22 @@ function Set-DotBridgeShortcut($Paths, [bool]$Enabled, [string]$Interpreter, [sw
         }
         $choice = if ($Enabled) { 'on' } else { 'off' }
         & $Interpreter -IB (Join-Path $Paths.Root 'install_snapshot.py') --shortcut-setting $Paths.Root $choice
-        if ($LASTEXITCODE -ne 0) { throw '写 desktop_shortcut 失败。' }
+        if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '写 desktop_shortcut 失败。' "Could not save desktop_shortcut." "desktop_shortcut を保存できませんでした。") }
     } catch {
-        Write-Warning "桌面快捷方式没有设好，安装照常继续：$($_.Exception.Message)"
+        Write-Warning (Get-DotBridgeText "桌面快捷方式没有设好，安装照常继续：$($_.Exception.Message)" "The desktop shortcut was not set up. Installation continues. $($_.Exception.Message)" "デスクトップのショートカットを設定できませんでしたが、インストールは続行します。$($_.Exception.Message)")
     }
 }
 
 function Set-DotBridgePreference($Paths, [bool]$Enabled, [string]$Interpreter) {
     $choice = if ($Enabled) { 'on' } else { 'off' }
     & $Interpreter -IB (Join-Path $Paths.Root 'install_snapshot.py') --tray-setting $Paths.Root $choice
-    if ($LASTEXITCODE -ne 0) { throw '写 tray_enabled 失败。' }
+    if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '写 tray_enabled 失败。' "Could not save tray_enabled." "tray_enabled を保存できませんでした。") }
 }
 
 function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter) {
     $objects = Get-DotBridgeObjects $Paths
     Assert-DotBridgeObjects $objects
-    if ($Enabled -and -not $objects.Record) { throw '请先运行新版安装命令，登记 Dot Bridge 入口。' }
+    if ($Enabled -and -not $objects.Record) { throw (Get-DotBridgeText '请先运行新版安装命令，登记 Dot Bridge 入口。' "Run the current installer first to register the Dot Bridge entry." "先に新しいインストーラーを実行して Dot Bridge の項目を登録してください。") }
     $oldXml = if ($objects.OwnTask) { Export-ScheduledTask -TaskName $Paths.Task -TaskPath '\' }
     $registeredHere = $false
     try {
@@ -435,13 +439,13 @@ function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter) {
 
 function Remove-DotBridgeDesktop($Paths, $Objects, [switch]$Preview) {
     Stop-DotBridgeTray $Paths $objects -Preview:$Preview
-    Write-Output "清理本安装的托盘任务 $($Paths.Task)、开始菜单入口 $($Paths.Link) 和桌面快捷方式 $($Paths.Shortcut)"
-    if ($objects.Task -and -not $objects.OwnTask) { Write-Warning "保留无法确认归属的托盘任务 $($Paths.Task)。" }
-    if ($objects.Link -and -not $objects.OwnLink) { Write-Warning "保留无法确认归属或内容已改的入口 $($Paths.Link)。" }
+    Write-Output (Get-DotBridgeText "清理本安装的托盘任务 $($Paths.Task)、开始菜单入口 $($Paths.Link) 和桌面快捷方式 $($Paths.Shortcut)" "Removing this installation's tray task $($Paths.Task), Start menu entry $($Paths.Link) and desktop shortcut $($Paths.Shortcut)" "このインストールのトレイタスク $($Paths.Task)、スタートメニュー項目 $($Paths.Link)、デスクトップのショートカット $($Paths.Shortcut) を削除します")
+    if ($objects.Task -and -not $objects.OwnTask) { Write-Warning (Get-DotBridgeText "保留无法确认归属的托盘任务 $($Paths.Task)。" "Keeping the unverified tray task $($Paths.Task)." "所有者を確認できないトレイタスクを保持します $($Paths.Task)") }
+    if ($objects.Link -and -not $objects.OwnLink) { Write-Warning (Get-DotBridgeText "保留无法确认归属或内容已改的入口 $($Paths.Link)。" "Keeping an unverified or changed entry $($Paths.Link)." "所有者を確認できないか変更された項目を保持します $($Paths.Link)") }
     if ($objects.ShortcutError) {
-        Write-Warning "读不了桌面快捷方式 $($Paths.Shortcut)，确认不了归属，先保留它：$($objects.ShortcutError)"
+        Write-Warning (Get-DotBridgeText "读不了桌面快捷方式 $($Paths.Shortcut)，确认不了归属，先保留它：$($objects.ShortcutError)" "Cannot read the desktop shortcut $($Paths.Shortcut) to verify its owner. Keeping it for now. $($objects.ShortcutError)" "デスクトップのショートカット $($Paths.Shortcut) を読み取れず所有者を確認できないため、いったん保持します。$($objects.ShortcutError)")
     } elseif ($objects.Shortcut -and -not $objects.OwnShortcut) {
-        Write-Warning "保留不属于本安装或内容已改的桌面快捷方式 $($Paths.Shortcut)。"
+        Write-Warning (Get-DotBridgeText "保留不属于本安装或内容已改的桌面快捷方式 $($Paths.Shortcut)。" "Keeping the desktop shortcut $($Paths.Shortcut). It is not this installation's or was changed." "このインストールのものではないか変更されたデスクトップのショートカットを保持します $($Paths.Shortcut)")
     }
     if ($objects.Legacy) { Remove-LegacyDesktop $Paths.Legacy -Preview:$Preview }
     if ($Preview) { return }
@@ -452,7 +456,7 @@ function Remove-DotBridgeDesktop($Paths, $Objects, [switch]$Preview) {
     $kept = if ($objects.ShortcutError) { $objects.Record.shortcut_sha256 }
     if ($objects.OwnShortcut) {
         try { Remove-Item -LiteralPath $Paths.Shortcut -Force -ErrorAction Stop } catch {
-            Write-Warning "没能删除桌面快捷方式 $($Paths.Shortcut)，先保留它：$($_.Exception.Message)"
+            Write-Warning (Get-DotBridgeText "没能删除桌面快捷方式 $($Paths.Shortcut)，先保留它：$($_.Exception.Message)" "Could not delete the desktop shortcut $($Paths.Shortcut). Keeping it for now. $($_.Exception.Message)" "デスクトップのショートカット $($Paths.Shortcut) を削除できなかったため、いったん保持します。$($_.Exception.Message)")
             $kept = $objects.Record.shortcut_sha256
         }
     }
@@ -462,6 +466,9 @@ function Remove-DotBridgeDesktop($Paths, $Objects, [switch]$Preview) {
 
 if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
+    # 看 DOTBRIDGE_LANG：安装脚本给 install_snapshot、install_venv 等辅助进程设的，命令行安装拉起的应用也继承它
+    # （从这样拉起的应用里开关自启时随安装的语言）；没有就按 Windows 显示语言。
+    $installLanguage = $env:DOTBRIDGE_LANG
     if ($Operation -eq 'close-review') {
         Stop-DotBridgeReview $Root
         exit 0
@@ -492,7 +499,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             $marker = Join-Path $paths.Root '.safety-wall-install'
             if (-not (Test-DotBridgePlainFile $marker) -or
                     ([IO.File]::ReadAllText($marker).TrimEnd() -replace '\r\n', "`n") -ine
-                    ("GroupchatSafetyWall install`n" + $paths.Root)) { throw '无法确认安装目录。' }
+                    ("GroupchatSafetyWall install`n" + $paths.Root)) { throw (Get-DotBridgeText '无法确认安装目录。' "Cannot verify the installation folder." "インストール先を確認できません。") }
             [IO.Directory]::CreateDirectory((Split-Path -Parent $paths.Record)) | Out-Null
             Write-DotBridgeRecord $paths '-' $false
         }

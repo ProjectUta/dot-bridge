@@ -17,6 +17,8 @@ try {
     if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
 
     $taskName = 'GroupchatSafetyWall'
+    # 托盘脚本的提示（清理桌面入口等）用 -Language（应用里卸载时由安装程序按所选语言传）；没给就按 Windows 显示语言。
+    $installLanguage = $Language
     . (Join-Path $PSScriptRoot 'swall\tray\startup_windows.ps1')
     $interactive = -not ($MyInvocation.ExpectingInput -or [Console]::IsInputRedirected -or -not [Environment]::UserInteractive -or
                           [Environment]::GetCommandLineArgs() -contains '-NonInteractive')

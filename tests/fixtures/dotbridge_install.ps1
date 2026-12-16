@@ -12,6 +12,8 @@ $env:DOTBRIDGE_TEST_BASE = Join-Path $Fixture 'base\python.exe'
 $env:DOTBRIDGE_TEST_FAIL = [int][bool]$FailSetting
 $env:DOTBRIDGE_TEST_PROGRAMS = Join-Path $Fixture 'Programs'
 $env:DOTBRIDGE_TEST_DESKTOP = Join-Path $Fixture 'Desktop'
+# The tests read UTF-8, which the installer switches to itself; the tray script run on its own writes the console's.
+if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
 # Keep the desktop shortcut open until this process exits, sharing nothing (unreadable) or only reading (undeletable).
 if ($HoldDesktop) { $held = [IO.File]::Open((Join-Path $env:DOTBRIDGE_TEST_DESKTOP 'Dot Bridge.lnk'), 'Open', 'Read', $HoldDesktop) }
 # The scripts run from the installation itself (an in-place re-registration) or, with -FromSource, from the program's
@@ -132,12 +134,12 @@ function Get-ItemProperty($LiteralPath) {
     }
     [pscustomobject]@{Release=528040; pv='120.0.0.1'; CurrentBuildNumber=22621}
 }
+if ($UICulture) {
+    # Substitute only the native Windows UI language query, for the installer and the scripts run on their own alike.
+    $id = [Globalization.CultureInfo]::GetCultureInfo($UICulture).LCID
+    Add-Type -Namespace DotBridge -Name WinLanguage -MemberDefinition "public static ushort GetUserDefaultUILanguage() { return $id; }"
+}
 if ($Action -eq 'install') {
-    if ($UICulture) {
-        # Substitute only the native Windows UI language query.
-        $id = [Globalization.CultureInfo]::GetCultureInfo($UICulture).LCID
-        Add-Type -Namespace DotBridge -Name WinLanguage -MemberDefinition "public static ushort GetUserDefaultUILanguage() { return $id; }"
-    }
     $options = @{InstallDir = $wall}
     if ($Fresh) { $options.InstallDir = Join-Path $Fixture 'fresh' }
     if ($Language) { $options.Language = $Language }

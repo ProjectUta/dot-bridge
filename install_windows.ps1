@@ -24,26 +24,8 @@ $ErrorActionPreference = 'Stop'
 # How long an update waits for a scan that is already running (it usually takes well under a minute).
 $ScanWaitSeconds = 180
 $installLanguage = $Language
-function Get-DotBridgeUILanguage {
-    # Get-UICulture can reflect the PowerShell host's language instead of the user's Windows UI.
-    try {
-        if (-not ('DotBridge.WinLanguage' -as [type])) {
-            Add-Type -Namespace DotBridge -Name WinLanguage -MemberDefinition @'
-[System.Runtime.InteropServices.DllImport("kernel32.dll")]
-public static extern ushort GetUserDefaultUILanguage();
-'@
-        }
-        return [Globalization.CultureInfo]::GetCultureInfo([int][DotBridge.WinLanguage]::GetUserDefaultUILanguage()).Name
-    } catch {
-        return [Globalization.CultureInfo]::InstalledUICulture.Name
-    }
-}
-function Get-DotBridgeText([string]$Chinese, [string]$English, [string]$Japanese) {
-    if (!$installLanguage) { $script:installLanguage = Get-DotBridgeUILanguage }
-    if ($installLanguage -like 'zh*') { return $Chinese }
-    if ($installLanguage -like 'ja*') { return $Japanese }
-    return $English
-}
+# Get-DotBridgeText：三语提示，按 $installLanguage 选一种。与卸载、托盘脚本共用，下面的一切（含出错提示）都要用。
+. (Join-Path $PSScriptRoot 'swall\tray\text_windows.ps1')
 # 同卸载脚本：输出被管道接走时（例如 AI 代跑），非中文代码页会把中文变成乱码；临时改用 UTF-8，结束时（含 exit、报错）还原。
 $consoleEncoding = [Console]::OutputEncoding
 if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
