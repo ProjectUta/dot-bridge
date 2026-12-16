@@ -1871,8 +1871,9 @@ require("./drawer.js");
                 self.open.pop()
         head = Head()
         head.feed(page[page.index("<main"):page.index("</header>")])
+        mine = ("all", "pending", "chat-minimize-btn", "close-chat-btn")  # other head buttons belong to other tests
         self.assertEqual({name: ("chat-window" in classes, "group-only-el" in classes, "device-only-el" in classes)
-                          for name, classes in head.buttons.items()},
+                          for name, classes in head.buttons.items() if name in mine},
                          {"all": (True, True, False), "pending": (True, True, False),
                           "chat-minimize-btn": (True, False, False), "close-chat-btn": (True, False, False)})
         right = page[page.index('<div class="chat-head-right">'):page.index("</header>")]

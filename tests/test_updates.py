@@ -316,7 +316,8 @@ global.document = {getElementById: get, createElement: element, documentElement:
                    querySelectorAll() { return []; }, addEventListener() {}};
 global.requestAnimationFrame = () => {};
 global.window = {addEventListener() {}, DotBridgeData: {
-  language: "en", createRefresher: fn => fn, startCard() {}, applyInitialChrome() {}, getQueryParam() {}
+  language: "en", createRefresher: fn => fn, startCard() {}, applyInitialChrome() {}, getQueryParam() {},
+  bindWindowDrag() {}, onReady() {}
 }};
 """
         subprocess.run(["node", "-e", dom + script], cwd=Path(updates.__file__).parent / "web/v2",
