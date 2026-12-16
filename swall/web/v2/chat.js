@@ -271,6 +271,29 @@
     return "未知发件人";
   }
 
+  // 卡片上发件人后面用浅色小字写发给谁：“→ 我”“→ 全体”“→ 我、pinesail”。发给除发件人以外的
+  // 全部在群成员（至少两人）时写“全体”；人多时写“甲、乙 等 N 人”。只显示，不影响回复给谁。
+  function formatRecipients(msg) {
+    var to = Array.isArray(msg.to) ? msg.to.filter(function (id) { return typeof id === "string" && id; }) : [];
+    if (!to.length) return "";
+    var me = state.me || "";
+    var senderId = msg.sender || msg.from || "";
+    var everyone = normalizeMembers(state.data && state.data.members).filter(function (m) {
+      return !m.departed && m.id !== senderId;
+    });
+    if (everyone.length > 1 && everyone.every(function (m) { return to.indexOf(m.id) !== -1; })) return "→ 全体";
+    var ordered = to.filter(function (id) { return id === me; }).concat(to.filter(function (id) { return id !== me; }));
+    var names = ordered.map(function (id) { return id === me ? "我" : shortDisplayName(id); });
+    if (names.length > 3) return "→ " + names.slice(0, 2).join("、") + " 等 " + names.length + " 人";
+    return "→ " + names.join("、");
+  }
+
+  function mentionsMe(msg) {
+    var me = state.me || "";
+    var senderId = msg.sender || msg.from || "";
+    return Boolean(msg.mention === true && me && senderId !== me && Array.isArray(msg.to) && msg.to.indexOf(me) !== -1);
+  }
+
   function setToDropdownOpen(open) {
     state.toDropdownOpen = Boolean(open);
     toDropdownEl.classList.toggle("is-hidden-el", !state.toDropdownOpen);
@@ -478,7 +501,11 @@
   function renderReplyBar() {
     if (!replyBarEl || !replyBarTextEl) return;
     if (state.replyTarget) {
-      var label = "回复：" + (state.replyTarget.title || state.replyTarget.filename || "");
+      // “回复 reedfox：标题”：写出回的是谁（只是文字，收件人仍看“发给”）。
+      var replyTo = state.replyTarget.sender;
+      var replyWho = replyTo ? (replyTo === state.me ? "我" : shortDisplayName(replyTo)) : "";
+      var label = (replyWho ? "回复 " + replyWho + "：" : "回复：") +
+        (state.replyTarget.title || state.replyTarget.filename || "");
       replyBarTextEl.textContent = label;
       replyBarTextEl.title = label;
       replyBarEl.classList.remove("is-hidden-el");
@@ -2249,6 +2276,28 @@
         who.appendChild(senderSpan);
       } else {
         who.appendChild(document.createTextNode(formatMessageSender(m, isMine)));
+      }
+      if (!m.format_error) {
+        var toText = formatRecipients(m);
+        if (toText) {
+          var toEl = document.createElement("span");
+          toEl.className = "msg-to";
+          toEl.textContent = toText;
+          who.appendChild(toEl);
+        }
+        if (m.type) {
+          var typeTag = document.createElement("span");
+          typeTag.className = "msg-type-tag";
+          typeTag.textContent = m.type;
+          who.appendChild(typeTag);
+        }
+        if (mentionsMe(m)) {
+          var mentionTag = document.createElement("span");
+          mentionTag.className = "msg-mention-tag";
+          mentionTag.textContent = "@我";
+          mentionTag.title = "这封信开了 @ 提醒（在 GitHub 上 @ 收件人），收件人里有你";
+          who.appendChild(mentionTag);
+        }
       }
       if (m.delivery_failed) {
         var retry = document.createElement("button");

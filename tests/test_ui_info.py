@@ -411,5 +411,84 @@ class StarredGroupTests(unittest.TestCase):
                                            r"color: var\(--ink-faint\);")
 
 
+class RecipientsTests(unittest.TestCase):
+    """卡片发件人后面写发给谁、类型和“@我”；回复条写“回复 reedfox：标题”。只是显示。"""
+
+    def test_card_says_who_the_letter_went_to(self):
+        script = read("chat.js")
+        to = part(script, "function formatRecipients(msg) {", "function mentionsMe(msg) {")
+        self.assertIn('var senderId = msg.sender || msg.from || "";', to)
+        self.assertIn("return !m.departed && m.id !== senderId;", to)
+        self.assertIn('if (everyone.length > 1 && everyone.every(function (m) { return to.indexOf(m.id) !== -1; })) '
+                      'return "→ 全体";', to)
+        self.assertIn('return id === me ? "我" : shortDisplayName(id);', to)
+        # “我”排第一；超过三人时折叠。
+        self.assertIn("var ordered = to.filter(function (id) { return id === me; }).concat(to.filter(function (id) "
+                      "{ return id !== me; }));", to)
+        self.assertIn('if (names.length > 3) return "→ " + names.slice(0, 2).join("、") + " 等 " + names.length + " 人";', to)
+        self.assertIn('return "→ " + names.join("、");', to)
+
+    def test_card_meta_adds_type_and_mention_after_the_sender(self):
+        script = read("chat.js")
+        meta = part(script, 'who.className = "msg-who";', "meta.appendChild(who);")
+        sender = meta.index("formatMessageSender(m, isMine)")
+        for needle in ('toEl.className = "msg-to";', 'typeTag.className = "msg-type-tag";',
+                       'mentionTag.className = "msg-mention-tag";'):
+            self.assertGreater(meta.index(needle), sender, needle)
+            self.assertLess(meta.index(needle), meta.index("if (m.delivery_failed) {"), needle)
+        # 三样都挂到发件人那一行上（格式错误的信不挂）。
+        self.assertIn('      if (!m.format_error) {\n'
+                      '        var toText = formatRecipients(m);\n'
+                      '        if (toText) {\n'
+                      '          var toEl = document.createElement("span");\n'
+                      '          toEl.className = "msg-to";\n'
+                      '          toEl.textContent = toText;\n'
+                      '          who.appendChild(toEl);\n'
+                      '        }\n'
+                      '        if (m.type) {\n'
+                      '          var typeTag = document.createElement("span");\n'
+                      '          typeTag.className = "msg-type-tag";\n'
+                      '          typeTag.textContent = m.type;\n'
+                      '          who.appendChild(typeTag);\n'
+                      '        }\n'
+                      '        if (mentionsMe(m)) {\n'
+                      '          var mentionTag = document.createElement("span");\n'
+                      '          mentionTag.className = "msg-mention-tag";\n'
+                      '          mentionTag.textContent = "@我";\n', meta)
+        self.assertIn('          who.appendChild(mentionTag);\n        }\n      }\n', meta)
+        mention = part(script, "function mentionsMe(msg) {", "function setToDropdownOpen(")
+        self.assertIn("msg.mention === true && me && senderId !== me && Array.isArray(msg.to) && "
+                      "msg.to.indexOf(me) !== -1", mention)
+        css = read("dotbridge.css")
+        self.assertRegex(css, r"\n\.msg-to \{[^}]*font-size: 11\.5px;[^}]*color: var\(--ink-muted\);")
+        self.assertRegex(css, r"\n\.msg-mention-tag \{\s*color: var\(--blue\);")
+        self.assertLess(css.index("\n.msg-to {"), css.index("\n.msg-time {"))
+
+    def test_reply_bar_names_the_sender_and_nothing_else_changes(self):
+        script = read("chat.js")
+        bar = part(script, "function renderReplyBar() {", "function activateReplyForMessage(")
+        self.assertIn("var replyTo = state.replyTarget.sender;", bar)
+        self.assertIn('var replyWho = replyTo ? (replyTo === state.me ? "我" : shortDisplayName(replyTo)) : "";', bar)
+        self.assertIn('var label = (replyWho ? "回复 " + replyWho + "：" : "回复：") +', bar)
+        activate = part(script, "function activateReplyForMessage(msg) {", "function clearReplyTarget(")
+        # 回复逻辑不动：仍按原来的方式定回复对象和默认收件人。
+        self.assertIn('sender: msg.sender || msg.from || ""', activate)
+        self.assertIn("state.selectedRecipients = resolveDefaultReplySender(msg);", activate)
+        # 点卡片进入回复、再点退出回复，和从侧边栏点信进入回复，这三处照原样。
+        click = part(script, "function toggleLetter() {", 'card.addEventListener("click", function (ev) {')
+        self.assertIn('        if (isCurrentlyOpen) {\n'
+                      '          state.expandedId = null;\n'
+                      '          state.focusId = null;\n'
+                      '          state.lastAppliedFocus = null;\n'
+                      '          clearReplyTarget(true);\n', click)
+        self.assertIn('          state.lastAppliedFocus = msgKey;\n'
+                      '          activateReplyForMessage(m);\n', click)
+        self.assertIn('          loadFullBody(m, focusCall);\n'
+                      '          markMessageSeen(m);\n', click)
+        self.assertIn('              if (focusMsg) {\n'
+                      '                activateReplyForMessage(focusMsg);\n'
+                      '              }\n', script)
+
+
 if __name__ == "__main__":
     unittest.main()
