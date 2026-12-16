@@ -2578,11 +2578,18 @@
       return;
     }
 
+    // 有不止一个群时，标题后面用浅灰写“· 群名”。
+    var manyGroups = Boolean(state.data && Array.isArray(state.data.groups) && state.data.groups.length > 1);
     starred.forEach(function (s) {
       var navKey = "star:" + s.group + "/" + s.filename;
       var title = s.title || s.filename || "未命名话题";
+      var starGroupLabel = manyGroups ? (getGroupLabel(s.group) || s.label || s.group || "") : "";
       var item = createNavItem({
         label: title,
+        labelParts: starGroupLabel
+          ? [{ text: title }, { text: " · " + starGroupLabel, className: "nav-item-group" }]
+          : null,
+        title: starGroupLabel ? title + " · " + starGroupLabel : "",
         badge: "",
         active: Boolean(state.activeNavKeys[navKey]),
         onClick: function () {

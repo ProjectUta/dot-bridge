@@ -395,5 +395,21 @@ class PendingGroupsTests(unittest.TestCase):
             self.assertLess(click.index(guard), click.index("applyOptimisticTarget("), start)
 
 
+class StarredGroupTests(unittest.TestCase):
+    def test_starred_topic_names_its_group_in_grey_when_there_are_several_groups(self):
+        script = read("drawer.js")
+        starred = part(script, "function renderStarred(starred) {", "function renderFooter(")
+        self.assertIn("state.data.groups.length > 1", starred)
+        self.assertIn('[{ text: title }, { text: " · " + starGroupLabel, className: "nav-item-group" }]', starred)
+        self.assertIn('title: starGroupLabel ? title + " · " + starGroupLabel : "",', starred)
+        # 只有一个群时照旧只写标题。
+        self.assertIn('var starGroupLabel = manyGroups ? (getGroupLabel(s.group) || s.label || s.group || "") : "";',
+                      starred)
+        nav = part(script, "function createNavItem(opts) {", "function startInlineRename(")
+        self.assertIn("partEl.textContent = part.text;", nav)
+        self.assertRegex(read("dotbridge.css"), r"\.nav-item:hover \.nav-item-label \.nav-item-group \{\s*"
+                                           r"color: var\(--ink-faint\);")
+
+
 if __name__ == "__main__":
     unittest.main()

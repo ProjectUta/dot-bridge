@@ -1190,6 +1190,12 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 .nav-item:hover .nav-item-label .is-departed {
   color: var(--ink-muted);
 }
+/* "· 群名" after a starred topic when there is more than one group. */
+.nav-item-label .nav-item-group,
+.nav-item:hover .nav-item-label .nav-item-group {
+  color: var(--ink-faint);
+  font-weight: 450;
+}
 
 .msg-time {
   font-size: 11.5px;
