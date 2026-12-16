@@ -45,7 +45,7 @@
 
 ### 2.2 接口契约（Codex 写 `docs/API-client-v2.md`）
 - 列出前端能调的每个方法（`window.pywebview.api.<name>`）：参数、返回 JSON 的**完整示例**、错误格式（`{"ok": false, "error": "..."}`）、哪些走写锁。以现有 `_METHODS` / `CLIENT_METHODS` 为准，补齐原型需要而现在没有的：
-  - `drawer_data()`：一次返回抽屉要的全部（群组及未读数、待审列表[发件人显示名、标题、是否新]、星标话题、提醒模式、快捷键、安全墙一行状态、主题）。
+  - `drawer_data()`：一次返回抽屉要的全部（群组及未读数、待审列表[发件人显示名、标题、是否新]、星标话题、提醒模式、快捷键及其此刻是否可用、安全墙一行状态、主题）。
   - `open_chat(group, focus=None)` / `close_chat()` / `toggle_drawer(force=None)`：窗口控制。
   - `chat_data(group)`：群聊卡片要的（成员及备注名、消息流：每条含发件人、时间、标题、摘要、是否待审、帮读要点 key_points 分行、风险等级、历史回复数）。
   - `star_topic(group, filename, on)`：星标话题，存 `data/settings.json` 的 `starred`（仅本机）。

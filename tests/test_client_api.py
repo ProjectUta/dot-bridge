@@ -571,6 +571,22 @@ class ClientApiTests(unittest.TestCase):
         self.addCleanup(listing.stop)
         return sha
 
+    def test_drawer_data_offers_the_hotkey_only_while_the_tray_registers_it(self):
+        from swall import health
+        with patch.object(sys, "platform", "win32"):
+            self.assertIs(self.api.drawer_data()["hotkey_ready"], False)       # no tray running
+            tray = health.hold(self.store.data / health.TRAY_LOCK)            # the tray holds this while it runs
+            self.assertIsNotNone(tray)
+            try:
+                self.assertIs(self.api.drawer_data()["hotkey_ready"], True)
+                with patch.object(sys, "platform", "darwin"):                   # macOS registers no global hotkey
+                    self.assertIs(self.api.drawer_data()["hotkey_ready"], False)
+                with patch.object(health, "lock_held", return_value=None):      # cannot tell: no promise
+                    self.assertIs(self.api.drawer_data()["hotkey_ready"], False)
+            finally:
+                tray.close()
+            self.assertIs(self.api.drawer_data()["hotkey_ready"], False)       # the tray quit
+
     def test_drawer_lists_checked_warnings_before_letters_across_groups(self):
         sha = self.warning_api()
         rows = self.api.drawer_data()["pending"]

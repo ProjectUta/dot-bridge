@@ -345,6 +345,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 每个群含布尔字段 `awaiting_write`（只读且已发送加入请求）。待审信件也带有发信人的 `departed`。
 
+`hotkey` 是设置里的全局快捷键（空串表示关闭）。`hotkey_ready` 表示它此刻能用：只有 Windows 上正在运行的托盘注册它，所以托盘没在运行时、以及 macOS 上为 false，页面底栏这时不显示快捷键提示，边缘呼出条的提示只写点击。
+
 群列表按 `last_activity` 倒序，同一时间按 `label` 升序，无时间的群排在最后。时间取已检查快照中收件箱和归档的最新信件文件名，以不含时区的 ISO 字符串返回，无可用时间时为 null。`scope` 为 repo 或 bridge。`reminder_mode` 为群的生效模式，`reminder_follow` 表示是否跟随全局。只读群包含 `readonly: true` 和 `readonly_reason`，旧配置缺少原因时显示通用只读提示。
 
 不占用 UI 写锁。`groups[].unread` 统计已检查提交的 inbox 中本人回执未勾选的信件，扣除本机正在同步或已同步的同一版本回执。`groups[].new` 统计其中本机尚未打开当前 blob 的信件，包括已离开待审队列的信件。`groups[].pending` 是该群待审信件数。`pending` 数组先列所有群的未确认告警（`kind: "warning"`），再列信件（`kind: "letter"`）。每群当前已检查的完整提交至多对应一条告警，跨文件累计。单群扫描失败时，该群的 `error` 字段给出原因，其他群的结果照常返回。待确认期间告警的 `is_new` 为 true。待审信件的 `is_new` 表示本机尚未打开当前 blob，与转到状态无关。
@@ -408,6 +410,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
     ],
     "reminder_mode": "normal",
     "hotkey": "Alt+Z",
+    "hotkey_ready": true,
     "status": {
       "level": "amber",
       "line": "有 1 封待审信",

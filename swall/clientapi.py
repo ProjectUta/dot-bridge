@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
 from pathlib import Path
+import sys
 import time
 
 from . import apibackends, credstore, device_mail, devices, updates
@@ -313,6 +314,8 @@ class ClientApi(SetupApi):
         return dict(ok=True, groups=groups, pending=warnings + pending, starred=starred,
                     reminder_mode=backends.reminder_setting(settings)[0],
                     hotkey=hotkey if isinstance(hotkey, str) else "Alt+Z",
+                    # Only the running Windows tray registers the global hotkey; macOS has none.
+                    hotkey_ready=sys.platform == "win32" and health.lock_held(self._store.data / health.TRAY_LOCK) is True,
                     status=self.client_status(), theme=self.client_theme(),
                     drawer_open=self._drawer_open, chat_open=self._chat_open)
 

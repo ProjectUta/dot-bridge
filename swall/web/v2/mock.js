@@ -2188,6 +2188,7 @@
         starred: mockState.starred,
         reminder_mode: mockState.reminder_mode,
         hotkey: mockState.hotkey,
+        hotkey_ready: mockState.tray_enabled,
         status: mockState.status,
         theme: mockState.theme,
         drawer_open: mockState.drawer_open,

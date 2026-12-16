@@ -1847,6 +1847,83 @@ require("./drawer.js");
         result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_footer_offers_the_hotkey_only_when_it_works(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const elements = new Map();
+function element() {
+  const classes = new Set();
+  return {
+    style: {}, attrs: {}, classes, children: [],
+    classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
+                toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
+    addEventListener(name, fn) { this["on" + name] = fn; },
+    setAttribute(name, value) { this.attrs[name] = value; }, getAttribute(name) { return this.attrs[name]; },
+    querySelector() {}, querySelectorAll() { return []; }, appendChild(child) { this.children.push(child); },
+    removeChild() {}, insertBefore() {}, contains() { return false; }
+  };
+}
+function get(id) {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+}
+global.setTimeout = () => {};
+global.requestAnimationFrame = () => 1;
+global.document = {getElementById: get, createElement: element, createTextNode: element, documentElement: element(),
+  addEventListener() {}, querySelectorAll: () => []};
+global.window = {location: {protocol: "file:", search: "", hash: "#drawer"},
+  addEventListener(name, fn) { this["on" + name] = fn; }};
+window.pywebview = {api: {client_handshake: () => ({ok: true})}};
+require("./mock.js");
+window.onpywebviewready();
+const api = window.DotBridgeData;
+let data = {ok: true, groups: [], pending: [], starred: [], reminder_mode: "normal", hotkey: "Alt+Z",
+  status: {level: "ok", line: "ok", extra: []}, theme: "light", drawer_open: true, chat_open: false};
+api.startCard = () => {};
+api.drawer = async () => JSON.parse(JSON.stringify(data));
+api.chatTarget = async () => null;
+require("./drawer.js");
+(async () => {
+  const hint = get("drawer-shortcut"), edge = get("edge-peek"), setting = get("hotkey-setting-val");
+  const scan = () => window.DotBridgeV2.refresh();
+  await scan();                                     // an older backend without the field: as before
+  assert.equal(hint.textContent, "Alt+Z");
+  assert.equal(hint.classes.has("is-hidden-el"), false);
+  assert.equal(edge.attrs.title, "点击或按 Alt+Z 呼出 Dot Bridge");
+  assert.equal(setting.textContent, "Alt+Z");
+  data.hotkey_ready = false;                        // no tray: nothing registers the hotkey
+  await scan();
+  assert.equal(hint.classes.has("is-hidden-el"), true);
+  assert.equal(hint.textContent, "");
+  assert.equal(edge.attrs.title, "点击呼出 Dot Bridge");
+  assert.equal(setting.textContent, "Alt+Z");       // the setting still shows the configured key
+  data.hotkey_ready = true;                         // the tray started
+  await scan();
+  assert.equal(hint.classes.has("is-hidden-el"), false);
+  assert.equal(hint.textContent, "Alt+Z");
+  data.hotkey_ready = false;                        // a partial refresh carries it too and repaints the footer
+  await window.DotBridgeV2.refresh({version: 1, groups: [], kinds: ["pending"]});
+  assert.equal(hint.classes.has("is-hidden-el"), true);
+  assert.equal(edge.attrs.title, "点击呼出 Dot Bridge");
+  data.hotkey_ready = true;                         // back with the next full refresh
+  await scan();
+  assert.equal(hint.classes.has("is-hidden-el"), false);
+  assert.equal(edge.attrs.title, "点击或按 Alt+Z 呼出 Dot Bridge");
+  data.hotkey = "";                                 // switched off in the settings
+  await scan();
+  assert.equal(hint.textContent, "快捷键已关闭");
+  assert.equal(edge.attrs.title, "点击呼出 Dot Bridge");
+  assert.equal(setting.textContent, "已关闭");
+  data.hotkey_ready = false;                        // switched off, and no tray either
+  await scan();
+  assert.equal(hint.classes.has("is-hidden-el"), true);
+  assert.equal(setting.textContent, "已关闭");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_card_requires_data_and_a_current_frame_before_reveal(self):
         from queue import Queue
         from swall.presentation import Card

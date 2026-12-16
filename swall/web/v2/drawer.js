@@ -870,6 +870,7 @@
     reminderMode: "normal",
     remindExpanded: false,
     hotkey: "Alt+Z",
+    hotkeyReady: true,
     remarks: {},
     remarksGroup: null,
     remarksRenderedGroup: null,
@@ -1365,14 +1366,17 @@
   }
 
   function renderHotkeyChrome() {
-    var hk = typeof state.hotkey === "string" ? state.hotkey : "";
+    var configured = typeof state.hotkey === "string" ? state.hotkey : "";
+    // The global hotkey exists only while the tray runs (it registers it): no hint that would not work.
+    var ready = state.hotkeyReady !== false;
+    var hk = ready ? configured : "";
+    if (hotkeySettingValEl) hotkeySettingValEl.textContent = configured || "已关闭";
+    shortcutEl.classList.toggle("is-hidden-el", !ready);
     if (hk) {
       shortcutEl.textContent = hk;
-      if (hotkeySettingValEl) hotkeySettingValEl.textContent = hk;
       edgePeekEl.setAttribute("title", "点击或按 " + hk + " 呼出 Dot Bridge");
     } else {
-      shortcutEl.textContent = "快捷键已关闭";
-      if (hotkeySettingValEl) hotkeySettingValEl.textContent = "已关闭";
+      shortcutEl.textContent = ready ? "快捷键已关闭" : "";
       edgePeekEl.setAttribute("title", "点击呼出 Dot Bridge");
     }
   }
@@ -2718,6 +2722,7 @@
       selectedPending: getSortedSelectedPendingKeys(),
       reminder_mode: state.reminderMode,
       hotkey: state.hotkey,
+      hotkeyReady: state.hotkeyReady,
       status: {
         level: st.level || "ok",
         line: st.line || "",
@@ -8154,6 +8159,7 @@
       if (typeof data.hotkey === "string") {
         state.hotkey = data.hotkey;
       }
+      if (typeof data.hotkey_ready === "boolean") state.hotkeyReady = data.hotkey_ready;
 
       var validTarget = target && target.ok !== false ? target : null;
       var chatOpen = (validTarget && typeof validTarget.chat_open === "boolean")
