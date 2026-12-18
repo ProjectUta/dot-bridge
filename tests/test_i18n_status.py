@@ -228,7 +228,8 @@ print("after", "swall.i18n" in sys.modules)
         self.assertEqual(verdict._orig("星图：扫描提前退出", "en"), "星图: The scan exited early")
         # A GitHub key before an unknown error: only the separator is in the reader's language.
         self.assertEqual(verdict._orig("acme/one：没有登记的错误", "en"), "acme/one: 没有登记的错误")
-        # The other lines scan.py writes whole (scan.py 516 and 862) read in each language, the log error too.
+        # The other lines scan.py writes whole (a handoff file not removed, a group and its log both failing)
+        # read in each language, the log error too.
         lock = "等了 30 秒仍拿不到锁：scan.lock"
         whole = (f"清理交接单 a.md 失败：{lock}",
                  f"acme/one：群组查询失败：Git 操作超时（fetch，60 秒）；日志写入失败：{lock}")

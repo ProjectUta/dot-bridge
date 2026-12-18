@@ -73,7 +73,7 @@
 {"args": [["example-org/team-chat"], "周五开会", "<组合哈希>"], "result": {"ok": true, "results": [{"group": "example-org/team-chat", "ok": true}]}}
 ```
 
-部分失败时顶层 `ok` 为 `false`，`results` 中失败群带有 `error`。整批校验失败时返回顶层 `error`。
+部分失败时顶层 `ok` 为 `false`，`results` 中失败群带有 `error`。整批校验失败时返回顶层 `error`。预览后公告或群的状态有变化时另带 `code: "preview_changed"`（单群失败时在 `results` 的那一项里），需要重新预览。
 
 ## 退出与成员状态
 

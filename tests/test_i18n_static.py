@@ -1,13 +1,13 @@
 """Static checks for the v2 interface languages (sidebar, chat card, setup).
 
 Two kinds of findings:
-- errors: a catalog that is not complete in zh/en/ja, a key that is used but missing or built by joining
-  strings, HTML whose default text differs from the catalog's zh value, a page that does not load every
-  catalog, an exemption marker that is unknown or not paired. Always fail.
+- errors: a catalog or a named table that is not complete in zh/en/ja, a key that is used but missing or built
+  by joining strings, HTML whose default text differs from the catalog's zh value, a page that does not load
+  every catalog, an exemption marker that is unknown or not paired. Always fail.
 - violations: CJK text in page scripts or HTML outside the catalogs, the named tables, wire values and marked
-  exemptions. Listed by the report mode; a range given with --range must have none.
+  exemptions. The suite holds the whole tree to the strict mode: there are none.
 
-Run as a script for the report:
+Run as a script while working on a part:
   python tests/test_i18n_static.py                       list every violation, exit 0 unless there are errors
   python tests/test_i18n_static.py --range drawer.js:"/* ====== 邀请成员面板"..."/* ====== 退出群二次确认卡"
   python tests/test_i18n_static.py --range chat.js:120-480 --range chat.html:1-200
@@ -19,11 +19,14 @@ Exemptions in page scripts, read from comments only:
 - a line with the comment "// i18n: <reason>": "preview" (sample content of the browser preview) and "model"
   (model output or a prompt) let the whole line through; "wire" lets through only the wire values of i18n.js's
   WIRE table and "lang-name" only the names 中文 and 日本語, so other text on the same line is still reported;
-- a block between "/* i18n-exempt-begin: <reason> ... */" and "/* i18n-exempt-end */", with the same reasons.
+- a block between "/* i18n-exempt-begin: <reason> ... */" and "/* i18n-exempt-end */", with the same reasons;
+  it lets all of its text through, whatever the reason.
   A begin without its end, an end without a begin, a begin inside a block or an unknown reason is an error.
 In HTML: data-i18n, data-i18n-attr, data-i18n-js (the page script rewrites the element) or
-data-i18n-exempt="<reason>" (the element itself, not its children).
+data-i18n-exempt="<reason>" (the element itself, not its children; a reason lets through what it does on a line
+of a script, and an unknown or missing one is an error).
 """
+import ast
 import contextlib
 import html.parser
 import io
@@ -53,7 +56,7 @@ LANG_NAMES = frozenset({"中文", "日本語"})
 KEY_LITERAL = re.compile(r"^([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)$")
 KEY_START = re.compile(r"^([a-z][a-z0-9_]*)\.([a-z0-9_]*)$")
 FILE_SUFFIXES = {"js", "html", "css", "json", "md", "png", "svg", "ico", "txt", "py"}
-# Tables that already carry zh/en/ja (kept in place).
+# Tables that already carry zh/en/ja (kept in place, and checked like the catalogs: check_tables).
 NAMED_TABLES = {
     "drawer.js": ("var UPGRADE_STRINGS = {", "var APP_UPDATE_STRINGS = {", "var PIN_STRINGS = {",
                   "var WINDOW_STRINGS = {"),
@@ -62,6 +65,12 @@ NAMED_TABLES = {
     "devices.js": ("var STRINGS = {",),
     "mock.js": ("var dict = {",),
 }
+# Texts of these tables that are right in two languages: Japanese like the Chinese, or like the English.
+TABLE_SAME_OK = frozenset({"更新", "更新中…", "新版 v{version}", "（空）", "保存中…",
+                           "v{version}", "Git", "GitHub CLI (gh)"})
+TABLE_TOKEN = re.compile(r"""\s+|//[^\n]*|/\*.*?\*/|(?P<text>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')"""
+                         r"""|(?P<name>[A-Za-z_$][\w$]*)|(?P<mark>.)""", re.DOTALL)
+JS_ESCAPE = re.compile(r"\\(?:u\{([0-9a-fA-F]{1,6})\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|.)", re.DOTALL)
 KEY_CALL = re.compile(r"""\b(?:T|TN|parts|has)\(\s*["']([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)["']"""
                       r"""|\bfill\([^,()]+,\s*["']([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)["']""")
 TEXT_ATTRS = ("title", "aria-label", "placeholder", "alt", "label", "aria-description", "aria-roledescription",
@@ -217,6 +226,11 @@ def balanced_end(src, start):
     raise ValueError("unbalanced object literal")
 
 
+def unescaped(text):
+    """The text of a string or template with its \\u and \\x escapes read; other escapes stay as written."""
+    return JS_ESCAPE.sub(lambda m: chr(int(m[m.lastindex], 16)) if m.lastindex else m[0], text)
+
+
 def line_spans(src, markers):
     """(first, last) line numbers of each named table."""
     spans = []
@@ -262,6 +276,15 @@ def exemptions(src):
     return blocks, marks, errors
 
 
+def lets_through(reason, text, wire):
+    """True when a marker with this reason covers the text."""
+    if reason == "wire":
+        return text in wire
+    if reason == "lang-name":
+        return text in LANG_NAMES
+    return reason in REASONS
+
+
 def wire_values(src=None):
     """The wire values the WIRE table of i18n.js knows: the only text "// i18n: wire" lets through."""
     src = (WEB / "i18n.js").read_text("utf-8") if src is None else src
@@ -280,6 +303,8 @@ def scan_js(name, src, wire=None):
     blocks, marks, _errors = exemptions(src)
     found = []
     for kind, text, start, end, _a, _b in js_tokens(src):
+        if kind in ("string", "template"):
+            text = unescaped(text)
         if kind == "comment" or not CJK.search(text):
             continue
         if any(a <= start and end <= b for a, b in tables):
@@ -287,10 +312,9 @@ def scan_js(name, src, wire=None):
         lines = range(start, end + 1)
         if any(number in blocks for number in lines):
             continue
-        reasons = {marks[number] for number in lines if number in marks}
-        if reasons & {"preview", "model"}:
-            continue
-        if kind == "string" and (("wire" in reasons and text in wire) or ("lang-name" in reasons and text in LANG_NAMES)):
+        # wire and lang-name cover a whole string, not a template or a regex
+        value = text if kind == "string" else None
+        if any(lets_through(marks[number], value, wire) for number in lines if number in marks):
             continue
         found.append((start, kind, text))
     return found
@@ -389,15 +413,18 @@ def _attr_keys(spec):
     return out
 
 
-def scan_html(name, src, catalogs):
-    """(violations, errors, used keys) of one page."""
+def scan_html(name, src, catalogs, wire=None):
+    """(violations, errors, used keys, scripts) of one page. wire: as in scan_js."""
+    wire = wire_values() if wire is None else wire
     page = parse_page(src)
     violations, errors, used = [], [], set()
     for el in _walk(page.root):
         if el.tag in ("script", "style"):
             continue
         owned = "data-i18n-js" in el.attrs
-        exempt = "data-i18n-exempt" in el.attrs
+        reason = el.attrs.get("data-i18n-exempt") or ""
+        if "data-i18n-exempt" in el.attrs and reason not in REASONS:
+            errors.append((el.line, f"data-i18n-exempt reason {reason!r} is not one of {', '.join(REASONS)}"))
         key = el.attrs.get("data-i18n")
         attr_keys = _attr_keys(el.attrs.get("data-i18n-attr"))
         if owned and (key or attr_keys):
@@ -412,7 +439,7 @@ def scan_html(name, src, catalogs):
                 errors.append((el.line, f"data-i18n key {key} is not in the catalogs"))
             elif text != zh:
                 errors.append((el.line, f"default text {text!r} differs from {key} zh {zh!r}"))
-        elif text and CJK.search(text) and not owned and not exempt:
+        elif text and CJK.search(text) and not owned and not lets_through(reason, text, wire):
             violations.append((el.texts[0][0], "text", text))
         for attr, attr_key in attr_keys.items():
             used.add(attr_key)
@@ -424,7 +451,7 @@ def scan_html(name, src, catalogs):
         shown_value = el.tag == "input" and (el.attrs.get("type") or "text").lower() != "hidden"
         for attr in TEXT_ATTRS + (("value",) if shown_value else ()):
             value = el.attrs.get(attr) or ""
-            if CJK.search(value) and attr not in attr_keys and not owned and not exempt:
+            if CJK.search(value) and attr not in attr_keys and not owned and not lets_through(reason, value, wire):
                 violations.append((el.line, attr, value))
     return violations, errors, used, page.scripts
 
@@ -490,6 +517,8 @@ def check_catalog(ns, data):
             if lang == "en" and any(CJK.search(v) for v in forms):
                 errors.append(f"{ns}.{key} en: contains Chinese or Japanese characters or full-width punctuation")
         ja = data["ja"].get(key)
+        if ja is None:   # missing, as said above
+            continue
         ja_text = " ".join(str(v) for v in _forms(ja))
         if ja == data["zh"].get(key) and key not in same_ok and KANA_HAN.search(ja_text):
             errors.append(f"{ns}.{key}: ja equals zh; list the key in same_ok if that is right")
@@ -516,6 +545,68 @@ def read_catalogs(texts=None):
     return catalogs, errors
 
 
+def read_table(src, marker):
+    """{language: {key: text}} of a named table. The entries of a list are key_0, key_1 and so on, and a name that
+    is joined into a text reads as {name}. ValueError or IndexError when the table is written in another way."""
+    start = src.index("{", src.index(marker))
+    tokens = [(m.lastgroup, m.group()) for m in TABLE_TOKEN.finditer(src[start:balanced_end(src, start)]) if m.lastgroup]
+    at = 0
+
+    def mark(*marks):
+        return tokens[at][0] == "mark" and tokens[at][1] in marks
+
+    def value():
+        nonlocal at
+        if not mark("{", "["):
+            text = ""
+            while not mark(",", "}", "]"):
+                kind, token = tokens[at]
+                if kind == "mark" and token not in "+()|":
+                    raise ValueError(f"{token!r} in a value")
+                text += unescaped(token[1:-1]) if kind == "text" else "{" + token + "}" if kind == "name" else ""
+                at += 1
+            return text
+        closing, named, entries = "}" if mark("{") else "]", mark("{"), {}
+        at += 1
+        while not mark(closing):
+            key = str(len(entries))
+            if named:
+                key, colon = tokens[at][1].strip("\"'"), tokens[at + 1]
+                if colon != ("mark", ":"):
+                    raise ValueError(f"no value for {key!r}")
+                at += 2
+            entries[key] = value()
+            if mark(","):
+                at += 1
+        at += 1
+        return entries
+
+    def flat(entries, prefix=""):
+        texts = {}
+        for key, entry in entries.items():
+            texts.update(flat(entry, f"{prefix}{key}_") if isinstance(entry, dict) else {prefix + key: entry})
+        return texts
+
+    return {lang: flat(texts) for lang, texts in value().items()}
+
+
+def check_tables(name, src):
+    """Errors of the named tables of one page script: the rules of check_catalog."""
+    errors = []
+    for marker in NAMED_TABLES.get(name, ()):
+        label = f"{name} {marker.split()[1]}"
+        try:
+            table = read_table(src, marker)
+        except (ValueError, IndexError, AttributeError) as error:
+            errors.append(f"{label}: cannot be read: {error}")
+            continue
+        table["same_ok"] = [key for key, text in table.get("zh", {}).items()
+                            if table.get("ja", {}).get(key) in TABLE_SAME_OK]
+        errors.extend(error.replace("list the key in same_ok", "add the text to TABLE_SAME_OK")
+                      for error in check_catalog(label, table))
+    return errors
+
+
 # ---------------------------------------------------------------- whole tree
 
 
@@ -532,25 +623,26 @@ def page_script_errors(name, scripts, namespaces):
 
 
 def run(sources=None):
-    """Scans the tree (or {file name: text}); returns (violations {file: [...]}, errors [...], catalogs)."""
+    """Scans the tree, with sources {file name: text} in place of those files; returns (violations {file: [...]},
+    errors [...], catalogs)."""
     sources = dict(sources or {})
     def text(name):
         return sources[name] if name in sources else (WEB / name).read_text("utf-8")
-    catalog_texts = {k[len("i18n/"):-3]: v for k, v in sources.items() if k.startswith("i18n/")} or None
-    catalogs, errors = read_catalogs(catalog_texts)
+    catalogs, errors = read_catalogs({p.stem: text(f"i18n/{p.name}") for p in sorted(CATALOG_DIR.glob("*.js"))})
     namespaces = set(catalogs)
     wire = wire_values(text("i18n.js"))
     violations, used = {}, set()
     for name in SCRIPTS:
         src = text(name)
         violations[name] = scan_js(name, src, wire)
+        errors.extend(check_tables(name, src))
         errors.extend(f"{name}:{line}: {message}" for line, message in exemptions(src)[2])
         joined = joined_keys(src, namespaces)
         errors.extend(f"{name}:{line}: catalog key {key!r} is joined to more text; write every key in full"
                       for line, key in joined)
         used |= used_keys_js(src, namespaces) - {key for _line, key in joined}
     for name in PAGES:
-        found, page_errors, page_used, scripts = scan_html(name, text(name), catalogs)
+        found, page_errors, page_used, scripts = scan_html(name, text(name), catalogs, wire)
         violations[name] = found
         errors.extend(f"{name}:{line}: {message}" for line, message in page_errors)
         errors.extend(page_script_errors(name, scripts, sorted(catalogs)))
@@ -633,15 +725,45 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
     def test_the_whole_front_end_passes_the_strict_mode(self):
-        # Every part has been migrated: the whole tree is held to what a --range demands of its part.
         violations, errors, _catalogs = run()
         self.assertEqual({name: hits for name, hits in violations.items() if hits}, {})
         self.assertEqual(errors, [])
-        planted = (WEB / "drawer.js").read_text("utf-8").replace("(function () {", '(function () {\n  var planted = "写死";', 1)
-        with contextlib.redirect_stdout(io.StringIO()) as out:
+        with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(["--strict"]), 0)
-            self.assertEqual(main(["--strict"], {"drawer.js": planted}), 1)
-        self.assertIn("drawer.js:2: string: 写死", out.getvalue())
+
+    def test_the_strict_mode_catches_each_kind_of_mistake(self):
+        # One mistake at a time in the real files. Each fails the strict run, with that one finding.
+        def strict(name, old, new):
+            source = (WEB / name).read_text("utf-8")
+            self.assertEqual(source.count(old), 1, old)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = main(["--strict"], {name: source.replace(old, new)})
+            return code, [line for line in out.getvalue().splitlines() if not line.startswith("== ")]
+
+        common = load_catalog_text("common", (CATALOG_DIR / "common.js").read_text("utf-8"))
+        close = f'"close": {json.dumps(common["ja"]["close"], ensure_ascii=False)},'
+        title = '<span data-i18n="shell.groups_title">'
+        cases = {
+            "a text written into a script": (
+                ("chat.js", "  function memberRoster() {", '  function memberRoster() {  var planted = "写死";'),
+                "string: 写死"),
+            "a text written as escapes": (
+                ("chat.js", "  function memberRoster() {",
+                 '  function memberRoster() {  var planted = "\\u5199\\u6b7b";'), "string: 写死"),
+            "a key with no Japanese text": (
+                ("i18n/common.js", close, ""), "common.ja: missing ['close'] surplus []"),
+            "a key with no English text in a named table": (
+                ("devices.js", '      section_title: "My Devices",\n', ""),
+                "devices.js STRINGS.en: missing ['section_title'] surplus []"),
+            "HTML text other than the catalog's": (
+                ("drawer.html", title, title + "旧"), "differs from shell.groups_title zh"),
+        }
+        for what, (change, finding) in cases.items():
+            with self.subTest(what):
+                code, found = strict(*change)
+                self.assertEqual((code, len(found)), (1, 1), found)
+                self.assertIn(finding, found[0])
+        self.assertEqual(strict("chat.js", "  function memberRoster() {", "  function  memberRoster() {"), (0, []))
 
     def test_report_mode_lists_violations_without_failing(self):
         violations, _errors, _catalogs = run()
@@ -704,6 +826,52 @@ class PositiveControls(unittest.TestCase):
                          [(1, "string", "设置失败")])
         # a multi-line literal ending on the marked line
         self.assertEqual(scan_js("x.js", 'var t = `第一行\n第二行`; // i18n: model\n'), [])
+
+    def test_escaped_text_is_read(self):
+        self.assertEqual(scan_js("x.js", r'var a = "\u5199\u6b7b";' + "\n"), [(1, "string", "写死")])
+        self.assertEqual(scan_js("x.js", r"var a = `${n} \u{5C01}`;" + "\n"), [(1, "template", " 封")])
+        self.assertEqual(scan_js("x.js", r'if (s === "\u63d0\u95ee") go();  // i18n: wire' + "\n"), [])
+        # a backslash of its own, an escape that is not CJK, and a regex, which is not shown
+        self.assertEqual(scan_js("x.js", r'var a = "\\u5199 \u00e9 \xe9", r = /[\u3002.]+$/;' + "\n"), [])
+
+    def test_named_tables_are_checked_like_the_catalogs(self):
+        def plant(src, marker, **texts):   # one row more in each language given
+            for lang, text in texts.items():
+                row = re.compile(rf"\b{lang}: \{{").search(src, src.index(marker)).end()
+                src = f"{src[:row]} planted: {json.dumps(text, ensure_ascii=False)},{src[row:]}"
+            return src
+
+        good = dict(zh="写了 {n} 句", en="Wrote {n}", ja="{n} 文を書きました")
+        cases = [(good, []),
+                 (dict(zh="写死"), ["en: missing ['planted'] surplus []", "ja: missing ['planted'] surplus []"]),
+                 (dict(good, en="写了 {n} 句"),
+                  ["planted en: contains Chinese or Japanese characters or full-width punctuation"]),
+                 (dict(good, ja="{count} 文を書きました"), ["planted ja: placeholders ['count'] differ from ['n']"]),
+                 (dict(good, ja=good["zh"]), ["planted: ja equals zh; add the text to TABLE_SAME_OK if that is right"]),
+                 (dict(good, ja=good["en"]), ["planted: ja equals en; add the text to TABLE_SAME_OK if that is right"])]
+        for name, markers in NAMED_TABLES.items():
+            src = (WEB / name).read_text("utf-8")
+            self.assertEqual(check_tables(name, src), [])
+            for marker in markers:
+                for texts, want in cases:
+                    with self.subTest(file=name, table=marker, texts=texts):
+                        self.assertEqual(check_tables(name, plant(src, marker, **texts)),
+                                         [f"{name} {marker.split()[1]}.{error}" for error in want])
+        # an entry of a list
+        steps = (WEB / "setup.js").read_text("utf-8")
+        self.assertEqual(steps.count('"AI Backend", "Finish"]'), 1)
+        self.assertEqual(check_tables("setup.js", steps.replace('"AI Backend", "Finish"]', '"AI Backend"]')),
+                         ["setup.js STRINGS.en: missing ['step_names_4'] surplus []"])
+        # how the values are read; a table that is gone or written in another way is an error, not a pass
+        marker = NAMED_TABLES["mock.js"][0]
+        table = ('var dict = {\n zh: {a: "\\u4e00", /* "b" */ b: ["x", \'y\'], // "c"\n'
+                 '      c: "切换到 " + (extra || "") + "。"}};')
+        self.assertEqual(read_table(table, marker), {"zh": {"a": "一", "b_0": "x", "b_1": "y", "c": "切换到 {extra}。"}})
+        for broken in ("", 'var dict = {zh: {a: n ? "x" : "y"}};', 'var dict = {zh: {a: f("x", "y")}};', "var dict = {zh};"):
+            with self.subTest(broken=broken):
+                errors = check_tables("mock.js", broken)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("mock.js dict: cannot be read", errors[0])
 
     def test_chinese_inside_a_template_expression_is_reported(self):
         self.assertEqual(scan_js("x.js", 'var t = `${a ? "已加入" : "x"}`;\n'), [(1, "string", "已加入")])
@@ -821,6 +989,16 @@ class PositiveControls(unittest.TestCase):
         # data-i18n-exempt covers the element itself, not its children
         self.assertEqual(scan_html("x.html", '<div data-i18n-exempt="lang-name">中文<span>中文</span></div>', catalogs)[0],
                          [(1, "text", "中文")])
+        # and only what its reason names, like the markers in a script
+        reasons = ('<i data-i18n-exempt="lang-name">写死</i><i data-i18n-exempt="wire" title="写死">提问</i>'
+                   '<i data-i18n-exempt="preview" title="样例">样例</i>')
+        self.assertEqual(scan_html("x.html", reasons, catalogs)[:2], ([(1, "text", "写死"), (1, "title", "写死")], []))
+        for reason in ("data-i18n-exempt", 'data-i18n-exempt="becuase"'):
+            with self.subTest(reason):
+                violations, errors, _used, _scripts = scan_html("x.html", f"<i {reason}>写死</i>", catalogs)
+                self.assertEqual(violations, [(1, "text", "写死")])
+                self.assertEqual(len(errors), 1)
+                self.assertIn("is not one of wire, lang-name, preview, model", errors[0][1])
 
     def test_a_page_that_skips_a_catalog_is_an_error(self):
         page = (WEB / "chat.html").read_text("utf-8")
@@ -828,6 +1006,36 @@ class PositiveControls(unittest.TestCase):
         trimmed = page.replace('<script src="i18n/common.js" defer></script>', "", 1)
         _violations, errors, _catalogs = run({"chat.html": trimmed})
         self.assertTrue(any(e.startswith("chat.html: load ") for e in errors), errors)
+
+
+def node_calls(source):
+    """[(line, has a timeout)] of the calls in a test module that are given a command line starting with node. The
+    command must be a list written in the call itself, as in every test here: one kept in a name first is not seen."""
+    found = []
+    for call in ast.walk(ast.parse(source)):
+        if not isinstance(call, ast.Call):
+            continue
+        commands = [arg for arg in call.args + [k.value for k in call.keywords] if isinstance(arg, (ast.List, ast.Tuple))]
+        if any(command.elts and any(isinstance(part, ast.Constant) and part.value == "node"
+                                    for part in ast.walk(command.elts[0])) for command in commands):
+            limit = next((k.value for k in call.keywords if k.arg == "timeout"), None)
+            found.append((call.lineno, limit is not None and not (isinstance(limit, ast.Constant) and limit.value is None)))
+    return sorted(found)
+
+
+class NodeTests(unittest.TestCase):
+    def test_every_node_a_test_starts_has_a_timeout(self):
+        # A page script that never stops (a redraw that asks for another one) would otherwise run on and grow.
+        found = {f"{path.name}:{line}": limited for path in sorted((ROOT / "tests").rglob("*.py"))
+                 for line, limited in node_calls(path.read_text("utf-8-sig"))}
+        self.assertGreater(len(found), 20)
+        self.assertEqual([where for where, limited in found.items() if not limited], [])
+        planted = ('subprocess.run(["node", "-e", script], cwd=WEB)\n'
+                   'subprocess.run(["node", "-e", script], timeout=None)\n'
+                   'subprocess.Popen(args=[shutil.which("node"), "-e", script])\n'
+                   'subprocess.run(["node", "-e", script], timeout=60)\n'
+                   'shutil.which("node")\n')
+        self.assertEqual(node_calls(planted), [(1, False), (2, False), (3, False), (4, True)])
 
 
 if __name__ == "__main__":

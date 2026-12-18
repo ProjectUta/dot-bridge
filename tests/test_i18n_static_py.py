@@ -7,11 +7,15 @@ A string literal with Chinese or Japanese text must be one of these:
   the AI, letter format, values other code or members compare, log events); for a literal over
   several lines, the marker goes on one of its lines;
 - a Chinese original in the merged DIAGNOSTICS, or a literal or f-string that fits one of its
-  templates. diagnostic() can translate these; whether they pass through it on the way to the UI is
-  for each area's own tests to show.
+  templates and leaves no Chinese of its own in a field ("信件分析失败：…" with a reason that is
+  not in the catalogs would be half translated). diagnostic() can translate these; whether they
+  pass through it on the way to the UI is for each area's own tests to show.
 A MESSAGES value is not allowed: the code says t(key, lang) instead.
 
+The suite runs the strict mode on every module. While working on one:
+
     python tests/test_i18n_static_py.py                    report every violation; exit 0
+    python tests/test_i18n_static_py.py --strict           the same; any violation gives exit 1
     python tests/test_i18n_static_py.py --range swall/clientapi.py[:120-300] [--range ...]
                                                            strict for these files or lines; exit 1
 """
@@ -33,7 +37,6 @@ if str(ROOT) not in sys.path:   # also run as a script
 
 from swall import i18n  # noqa: E402
 
-STRICT = True   # Every module is clean: new untranslated texts fail the suite.
 CJK = re.compile("[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
 MARK = re.compile(r"#\s*i18n:\s*(\w+)")
 MARKS = ("cli", "letter", "wire", "log")
@@ -64,12 +67,13 @@ TEMPLATE_PARTS = {_parts(key) for key in i18n._DIAGNOSTICS if "{" in key} - {Non
 
 
 def allowed_text(text, parts=None):
-    """True when diagnostic() can translate this literal (parts: literal pieces of an f-string)."""
+    """True when diagnostic() can translate all of this literal (parts: literal pieces of an f-string)."""
     if parts is not None:
         return parts in TEMPLATE_PARTS
-    if text in EXACT or any(pattern.fullmatch(text) for pattern, _ in i18n._PATTERNS):
+    if text in EXACT or "{" in text and _parts(text) in TEMPLATE_PARTS:
         return True
-    return "{" in text and _parts(text) in TEMPLATE_PARTS
+    return (any(pattern.fullmatch(text) for pattern, _ in i18n._PATTERNS)
+            and not CJK.search(i18n.diagnostic(text, "en")))
 
 
 def scan_source(source, rel):
@@ -145,6 +149,7 @@ def _range(spec, root):
 def main(argv=None, root=ROOT, out=None):
     out = out or sys.stdout
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--strict", action="store_true")
     parser.add_argument("--range", action="append", default=[], metavar="FILE[:FIRST-LAST]")
     args = parser.parse_args(argv)
     if args.range:
@@ -163,8 +168,9 @@ def main(argv=None, root=ROOT, out=None):
         total += len(hits)
         for line, _, text in hits:
             print(f"{path}:{line}: {text[:80]!r}", file=out)
-    print(f"report: {total} violation(s) in {len(modules(root))} modules (report mode, not a failure)", file=out)
-    return 0
+    mode = "strict mode" if args.strict else "report mode, not a failure"
+    print(f"report: {total} violation(s) in {len(modules(root))} modules ({mode})", file=out)
+    return 1 if args.strict and total else 0
 
 
 class PythonStaticTests(unittest.TestCase):
@@ -208,8 +214,11 @@ class PythonStaticTests(unittest.TestCase):
             '        "条件里的字符串不是说明"',                          # 19: caught
             f'    r = {fstring(ending)}',                              # a template that ends with a field
             f'    s = {message!r}',                                   # 21: caught; a MESSAGES value needs t(key)
+            '    t = "信件分析失败：写死的原因"',                       # 22: caught; the reason stays Chinese in English
+            f'    u = "信件分析失败：{exact}"',                        # a reason that is translated too
         ])
-        self.assertEqual([hit[0] for hit in scan_source(source, "swall/x.py")], [4, 5, 7, 13, 16, 19, 21])
+        self.assertIn("信件分析失败：{detail}", i18n._DIAGNOSTICS)
+        self.assertEqual([hit[0] for hit in scan_source(source, "swall/x.py")], [4, 5, 7, 13, 16, 19, 21, 22])
         self.assertEqual(scan_source('"""说明。"""\nclass A:\n    """类说明。"""\n', "swall/x.py"), [])
         self.assertEqual([_parts("前{a}{b}"), _parts("前{a}"), _parts("{{前}}{a}后"), _parts("前")],
                          [("前", "", ""), ("前", ""), ("{前}", "后"), ("前",)])
@@ -240,6 +249,7 @@ class PythonStaticTests(unittest.TestCase):
             self.assertEqual(main(["--range", "swall/bom.py"], root=root, out=sink), 1)
             self.assertEqual(main([], root=root, out=sink), 0)
             self.assertIn("report: 2 violation(s)", sink.getvalue())
+            self.assertEqual(main(["--strict"], root=root, out=sink), 1)
             for spec in ("swall/missing.py", "swall/bad.py:4-3", "swall/bad.py:0-3", "swall/bad.py:abc"):
                 with self.subTest(spec=spec), self.assertRaises(SystemExit):
                     main(["--range", spec], root=root, out=sink)
@@ -251,9 +261,40 @@ class PythonStaticTests(unittest.TestCase):
             path = line.split(":", 1)[0]
             self.assertIn(path, modules(ROOT))
 
-    @unittest.skipUnless(STRICT, "report mode until every unit has moved its texts")
-    def test_every_module_is_clean(self):
-        self.assertEqual({path: scan(ROOT, path) for path in modules(ROOT) if scan(ROOT, path)}, {})
+    def test_every_module_passes_the_strict_mode(self):
+        sink = io.StringIO()
+        self.assertEqual(main(["--strict"], out=sink), 0, sink.getvalue())
+
+    def test_the_strict_mode_catches_each_kind_of_mistake(self):
+        # One mistake at a time in a copy of a real module. Each fails the strict run, with that one finding.
+        source = (ROOT / "swall/notices.py").read_text("utf-8")
+        wire = next(line for line in source.splitlines() if line.startswith("TITLES = ") and "# i18n: wire" in line)
+        message = i18n.CATALOGS["zh"]["notice_title_joined_group"]
+        cases = {
+            "a text written into the code": (source + '\nPLANTED = "写死的中文"\n', "写死的中文"),
+            "a sentence put together from pieces": (source + '\ndef planted(x):\n    return f"共 {x} 个写死的"\n', "共 {} 个写死的"),
+            "a catalog message without t()": (source + f"\nPLANTED = {message!r}\n", message),
+            "a reason that is not translated": (
+                source + '\ndef planted():\n    raise ValueError("信件分析失败：写死的原因")\n', "信件分析失败：写死的原因"),
+        }
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "swall").mkdir()
+
+            def strict(text):
+                (root / "swall/notices.py").write_text(text, encoding="utf-8")
+                sink = io.StringIO()
+                return main(["--strict"], root=root, out=sink), sink.getvalue().splitlines()[:-1]
+
+            self.assertEqual(strict(source), (0, []))
+            for what, (text, finding) in cases.items():
+                with self.subTest(what):
+                    code, found = strict(text)
+                    self.assertEqual((code, len(found)), (1, 1), found)
+                    self.assertIn(finding, found[0])
+            # The marker is what lets a line of wire values through.
+            code, found = strict(source.replace(wire, wire.replace("# i18n: wire", ""), 1))
+            self.assertEqual((code, len(found)), (1, wire.count('="')), found)
 
 
 if __name__ == "__main__":

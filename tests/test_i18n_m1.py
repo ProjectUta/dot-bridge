@@ -1,4 +1,4 @@
-"""M1: the first half of mock.js (up to mockHttps) in every interface language.
+"""The first half of mock.js (up to mockHttps) and its catalog, mock, in every interface language.
 
 callApi, parseHotkey and formatCommitters run in the app itself, so their words come from the mock catalog in the
 page's language. The preview's sample data keeps the texts the backend would write in the reader's language
@@ -95,12 +95,12 @@ def mock_catalog():
 
 def m1_only_runs():
     """Runs of Han and kana (3 or more) in the zh values of the mock catalog that no other page script or page
-    writes: if one shows up on an en or ja page, it came from M1 and was left in Chinese."""
+    writes: if one shows up on an en or ja page, it came from this catalog and was left in Chinese."""
     others = "".join((WEB / name).read_text("utf-8") for name in
                      ("drawer.js", "chat.js", "devices.js", "setup.js", "drawer.html", "chat.html", "setup.html"))
     others += "".join(p.read_text("utf-8") for p in (WEB / "i18n").glob("*.js") if p.stem != "mock")
     mock = (WEB / "mock.js").read_text("utf-8")
-    others += mock[mock.index("  function mockHttps(rest) {"):]          # M2's half of mock.js
+    others += mock[mock.index("  function mockHttps(rest) {"):]          # its second half has the preview catalog
     data = mock_catalog()
     runs = set()
     for key, value in data["zh"].items():
@@ -284,8 +284,8 @@ run(async () => {
 
     def test_preview_pages_with_sample_data_switch_in_place_and_leave_no_chinese(self):
         # Sidebar (groups, changes with their committers), notices (with an update) and the chat card on a change:
-        # none of M1's Chinese is left on the en and ja pages, and a switched sidebar reads like the sidebar opened
-        # in the language (its switch fetches the data again). The open notice sheet repaints the notices it
+        # none of the mock catalog's Chinese is left on the en and ja pages, and a switched sidebar reads like the
+        # sidebar opened in the language (its switch fetches the data again). The open notice sheet repaints the notices it
         # already has, and the chat card only takes the language on a preview switch, until its next refresh:
         # both are checked opened in the language only.
         runs = m1_only_runs()
@@ -305,7 +305,7 @@ run(async () => {
                 order += [("en", "switch"), ("ja", "switch")]
             dumps = page_dumps(page, query, order)
             with self.subTest(page=page, query=query):
-                # the page does show M1 text in zh, so the check below can see it
+                # the page does show the catalog's text in zh, so the check below can see it
                 self.assertTrue([run for run in runs if any(run in s for s in shown(dumps["zh", "direct"]))])
             for lang in ("en", "ja"):
                 with self.subTest(page=page, query=query, lang=lang):

@@ -3389,7 +3389,7 @@
       var counts = { keep: groups.keep.length, add: groups.add.length, conflict: groups.conflict.length };
       var result = {
         ok: true, key: key, branch: "main", me: mockState.me, version: status.target_version,
-        base: "a".repeat(40), approved: "a".repeat(40), notes: "补充交接步骤，统一信件格式。",  // i18n: preview (template notes)
+        base: "a".repeat(40), approved: "a".repeat(40), notes: previewText("preview.upgrade_notes"),
         customized: status.customized, choices: choices, merged_files: files, diffs: diffs,
         overwrite_warning: overwrite ? previewText("preview.upgrade_overwrite_warning") : "",
         can_confirm: groups.conflict.every(function (c) { return c.choice; }) && Object.values(diffs).some(Boolean),

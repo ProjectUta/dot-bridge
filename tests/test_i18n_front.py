@@ -22,7 +22,7 @@ const titles = (...ids) => ids.map(id => document.getElementById(id).title);
 """
 
 # Preview states (mock.js query parameters) whose switched page must read like the page opened in the language.
-# Units check the states they migrate in their own test file with assert_switch_matches_direct (tests/i18n_node).
+# The panels' own states are in their test files, also with assert_switch_matches_direct (tests/i18n_node).
 SWITCH_CASES = [("drawer.html", ""), ("drawer.html", "devices=active"), ("chat.html", ""),
                 ("chat.html", "devices=active&device=1"), ("setup.html", ""), ("setup.html", "step=ai")]
 

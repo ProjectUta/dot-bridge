@@ -1,6 +1,6 @@
 # 安全墙：界面语言与信件翻译（中文 / English / 日本語）
 
-状态：初始设计稿。
+状态：§0–§4 是初始设计稿，写的是旧审核窗口（`app.js`）。v2 界面的现行做法见 §5，两处不同时以 §5 为准。
 分工：后端交给 Codex（第 2 节），前端交给 agy（第 3 节）。接口在第 1 节冻结，两边可以同时开工。
 
 ## 0. 目标
@@ -112,3 +112,170 @@
 2. 真机测试：把语言设为 English，在 Claude 和 Codex 两个后端下各分析一封中文信，确认得到英文分析、英文译文，原文开关可用。
 3. 英文下点"转到"，交接单和预填提示词都是英文，并且附有原文。
 4. 切回中文后，界面和新分析都恢复中文。
+
+## 5. v2 界面的做法
+
+适用于侧边栏、聊天卡片、安装引导、我的设备、托盘、系统通知、报错，以及安装和卸载时的提示。选了哪种语言，这些地方就用哪种语言，切换后不用重开窗口。
+
+### 5.1 用哪种语言
+
+- 语言存在 `data/settings.json` 的 `language`（zh、en、ja）。`i18n.language(settings)` 读它，没存或不认识时为 zh。后端写句子、命令行和扫描都用这个规则。
+- 还没有存过语言时，托盘和第一个窗口用系统显示语言（`i18n.ui_language(settings)`）。Windows 取 `GetUserDefaultUILanguage`，macOS 取 `NSLocale.preferredLanguages` 里第一个本应用提供的语言，认不出时为英文。页面握手（`client_handshake`）时把它存下来，之后各处读到的都一样。此时已经有人存过语言的，以存的为准。
+- `settings.json` 读不出、写不进或语言值不认识时，窗口用中文，与后端之后写句子用的语言一致，不替换原文件。
+- 在设置或安装引导里切换后，后端给托盘发通知，托盘按新语言重画提示，窗口标题随之更换。其他窗口从 `drawer_data`、`get_state` 返回的 `language` 跟上。
+- 安装时的提示依次看 `-Language`（macOS 为 `--language`）、`DOTBRIDGE_LANG`、已有安装存的语言，都没有时看系统：Windows 看显示语言，macOS 看环境变量 `LC_ALL`、`LC_MESSAGES`、`LANG`，不看显示语言。认不出的按英文，所以在没有设这几个变量的环境里运行 macOS 脚本，提示是英文。Windows 安装程序和应用内更新都会传这个参数。只有全新安装把明确给出的语言存为界面语言，升级只用它写这次的提示。
+- 卸载时的提示先看本安装存的界面语言，再看参数、`DOTBRIDGE_LANG`，最后看系统，看法与安装时相同。卸载脚本把定好的语言经 `DOTBRIDGE_LANG` 交给 `main.py farewell`，控制台文字用它写。发到群里的信、提交说明和日志仍是中文。
+
+### 5.2 不翻译的
+
+- 信件格式：信头的值、`## 已读确认`、成员名单的单元格（如“待填”“已退出（日期）”）、@ 提醒评论、提交说明。
+- 用户内容：信件、群名、成员名、备注、公告正文、模型的输出。
+- 只给命令行或 AI 看的输出：`main.py` 的各命令（卸载脚本调用的 `farewell` 除外）、会话报告（`verdict` 的 `lang=None`）。交接单按 §2.4。
+- 日志和事件名，以及线上值（§5.6）。线上值只在显示时换成当前语言。
+- 语言自己的名字：中文、English、日本語。
+
+### 5.3 文字放在哪
+
+**前端**（`swall/web/v2/`）
+
+| 位置 | 内容 |
+| --- | --- |
+| `i18n.js` | 取字、切换、线上值映射。三个页面都最先加载它 |
+| `i18n/common.js` | 各处共用的词：确定、取消、时间、列表分隔符、线上值的显示文字 |
+| `i18n/shell.js` | 侧边栏主体：群组、待审、星标、备注、快捷键、设置、托盘开关、状态行 |
+| `i18n/groupadmin.js` | 添加群组、建桥、邀请、退出群 |
+| `i18n/notices.js` | 通知信箱、发公告、协议升级与软件更新的其余文字 |
+| `i18n/chat.js` | 聊天卡片 |
+| `i18n/mock.js`、`i18n/preview.js` | `mock.js` 的文字：接口调用出错、快捷键解析、提交人说明，以及浏览器预览里模仿后端的回答 |
+| 具名表 | `drawer.js` 的 `UPGRADE_STRINGS`、`APP_UPDATE_STRINGS`、`PIN_STRINGS`、`WINDOW_STRINGS`，`chat.js` 的 `WINDOW_STRINGS`，`setup.js` 和 `devices.js` 的 `STRINGS`，`mock.js` 的 `dict`。三种语言已齐全，留在原处，静态检查按目录的规则核对。新文字放进目录，安装引导和我的设备除外，它们继续加在自己的 `STRINGS` 里 |
+
+**后端**（`swall/`）
+
+| 位置 | 内容 |
+| --- | --- |
+| `i18n.py` | `t()`、`tn()`、`diagnostic()`、`coded()` 和公共文字 |
+| `catalog/groups.py` | 加群、建桥、邀请、退出、协议升级、卸载通知 |
+| `catalog/notices.py` | 通知、公告、托盘提示 |
+| `catalog/verdict.py` | 安全墙状态行 |
+| `catalog/setup.py` | 安装引导、AI 后端、私有运行时、软件更新 |
+| `catalog/devices.py` | 我的设备 |
+| `catalog/api.py` | 窗口接口、信件、历史、仓库改动 |
+
+**安装与卸载脚本**把三种语言写在同一处：PowerShell 用 `Get-DotBridgeText '中文' 'English' '日本語'`，macOS 脚本用 `install_text`，`install_snapshot.py` 用 `_installer_text`，Windows 安装程序写在 `DotBridge.iss` 的 `[CustomMessages]`。
+
+### 5.4 加一句新文字
+
+**前端**
+
+1. 在对应的目录文件里给 zh、en、ja 各加一行。文件是一句 `DotBridgeI18n.add("shell", {…});`，括号里是严格的 JSON。键用 snake_case，整句一个键，标点写在值里，变量写成 `{name}`。英文要分单复数时，值写成 `{"one": "{n} unread letter", "other": "{n} unread letters"}`。
+2. 固定在 HTML 里的文字，在元素上加 `data-i18n="shell.settings_title"`，`title`、`aria-label`、`placeholder` 用 `data-i18n-attr="title:shell.a;aria-label:shell.b"`。HTML 里保留与目录 zh 值相同的中文。有子元素的元素不能加 `data-i18n`，把文字放进自己的 `<span>`。
+3. 脚本里用 `T("shell.settings_title")`、`T("shell.x", {name: value})`，带数量的用 `TN("shell.group_unread_tip", n)`，句子中间要放加粗名字或链接时用 `DotBridgeI18n.fill(el, key, {name: node})`。由脚本改写的元素在 HTML 里标 `data-i18n-js`，切换时由脚本自己重写。
+4. 目录值是纯文本，只经 `textContent` 或 `setAttribute` 放到页面上。状态和常量里存键，不存翻好的文字。键写完整，不用变量拼接。
+5. 日文与中文或英文恰好相同时，把键列进该文件的 `same_ok`。具名表里的这类文字加进 `tests/test_i18n_static.py` 的 `TABLE_SAME_OK`。新增目录文件时，三个 HTML 都要在 `mock.js` 之前加载它。
+
+**后端**
+
+1. 直接返回给界面的句子放进 `MESSAGES`（`"键": (中文, 英文, 日文)`），用 `i18n.t(键, 语言, …)` 取，带数量的用 `i18n.tn(键, n, 语言)`。
+2. 报错照旧用中文抛出，把原句放进 `DIAGNOSTICS`（`"中文原句": (英文, 日文)`）。窗口接口在返回前统一用 `i18n.diagnostic()` 翻译。原句里可变的部分写成 `{字段}`，字段的格式在 `i18n._FIELDS` 或该目录的 `FIELDS` 里。不经过这些出口的返回值要自己调用 `t()` 或 `diagnostic()`。
+3. 界面要按原因做不同处理时，用 `raise i18n.coded(ValueError("中文原句"), "代码")`，或在返回的字典里加 `code`，再补进[失败代码](../API-client-v2.md#失败代码)的表。前端只比较代码，不比较句子。
+4. 先存后显示的文字（通知、`health.json` 的错误、投递失败的原因）存中文原文，显示时再翻译。通知用 `notices.add(…, 中文原文, text_key=键, params={…})`，标题不是该类通知的固定标题时再给 `title_key`，读取时由 `notices.render` 按当时的语言写。
+5. 每个键和每条中文原句在 `i18n.py` 和各目录里只能出现一次，重复时导入就报错。状态行的中文同时写在 `verdict.py` 的 `_ZH` 里，两处须逐字相同。
+
+### 5.5 切换后怎么重画
+
+`DotBridgeI18n.setLang(语言)` 依次更新 `DotBridgeData.language`、`<html lang>`、带 `data-i18n` 的静态文字，再按注册顺序调用各面板的 `DotBridgeI18n.onChange(fn)`。语言没有变时不调用。
+
+- 每个面板在自己的渲染函数旁边注册 `onChange`，只重画已经显示的部分。用户输入的内容、选择、光标、展开的文件和进行中的请求都要保留。
+- 后端写的句子（选项标签、通知、状态行、预览说明、改动备注）要重新取数据才会换语言。切换后侧边栏的下一次刷新总是取完整数据并整页重画。聊天卡片的重画签名含语言。
+- 切换之前发出的请求，回来时可能带着旧语言。发出时记下 `DotBridgeI18n.changeCount()`，回来时数不同就不用它的 `language`，需要时再取一次。
+- 协议升级、邀请和退出群的预览哈希按中文原文计算，切换语言后仍然有效。软件更新的预览哈希含语言，切换后要重新预览。
+- 日文页面用日文字体在前的字体栈（`dotbridge.css` 的 `:root:lang(ja)`），免得汉字显示成中文字形。
+
+### 5.6 线上值
+
+有些中文值会写进信件、存进配置，或被后端和其他客户端拿去比较，翻译后会出错。它们在接口里保持原样，前端照原值判断，显示时用 `DotBridgeI18n.wire(类别, 值)` 换成当前语言，认不出的值原样显示。
+
+| 类别 | 值 |
+| --- | --- |
+| `letter_type` | 提问、请求、交接、回复、闲聊 |
+| `join_status` | 将加入、只读加入、已添加、已加入 |
+| `api_status` | 已建桥、已邀请、已退出 |
+| `readonly_reason` | 没有推送权限；该群协议版本较新，请更新 Dot Bridge；该群为只读；该群协议版本不受支持，请更新 Dot Bridge |
+| `risk` | 低、中、高，也认 low、medium、high |
+| `file_status` | Git 的文件状态 A、D、M、R，也认 added、deleted、modified、renamed |
+
+增加一个值时，在 `i18n.js` 的 `WIRE` 表里加上它对应的键，再在 `i18n/common.js` 里写三种语言的显示文字。代码里比较或发送线上值的那一行，行尾标 `// i18n: wire`，后端标 `# i18n: wire`。
+
+### 5.7 静态检查
+
+两份检查都在主套件里，以严格模式检查范围内的全部文件，有一处下表里的问题就失败。
+
+| 检查 | 范围 | 会报的问题 |
+| --- | --- | --- |
+| `tests/test_i18n_static.py` | `swall/web/v2/` 的页面、脚本和目录 | 目录和具名表以外的中日文文字，写成 `\u` 转义的也算；目录和具名表里三种语言的键或占位不一致、空值、英文里有中日文或全角标点、日文与中文或英文相同而没有登记；用到的键不存在，或写了 `"shell."` 这样的开头再拼接变量；HTML 默认文字与目录不符；页面少加载目录；豁免标记没写理由、理由写错或不成对 |
+| `tests/test_i18n_static_py.py` | `swall/` 下的 Python 模块 | 既不在目录里、也没有标记的中日文文字。能被 `diagnostic()` 整句翻译的报错原句放行，套进句式后还剩中文的（如 `信件分析失败：` 后面接一句目录里没有的原因）照报 |
+
+改一个部分时可以只查那一段，有问题时退出码为 1：
+
+```text
+python tests/test_i18n_static.py --strict
+python tests/test_i18n_static.py --range chat.js:120-480
+python tests/test_i18n_static_py.py --strict
+python tests/test_i18n_static_py.py --range swall/clientapi.py
+```
+
+确实不该翻译的文字用标记说明理由。
+
+| 位置 | 写法 | 理由 |
+| --- | --- | --- |
+| 脚本行尾 | `// i18n: <理由>` | `wire` 线上值，只放行 `WIRE` 表里有的；`lang-name` 语言自己的名字，只放行“中文”“日本語”；`preview` 浏览器预览的样例内容，`model` 模型的输出或提示，这两种放行整行 |
+| 脚本整段 | `/* i18n-exempt-begin: <理由> 说明 */` 到 `/* i18n-exempt-end */` | 同上，冒号后先写理由，再写这一段是什么。不论哪种理由都放行整段 |
+| HTML 元素 | `data-i18n-exempt="lang-name"` | 理由和放行的内容同脚本行尾。只管元素自己的文字和属性，不管子元素 |
+| Python 行尾 | `# i18n: <理由>` | `wire` 会被比较或存下的值；`letter` 信件、评论和提交说明；`cli` 只给命令行或 AI 看；`log` 日志 |
+
+这两份检查查不出下面这些，改到时要自己看：
+
+- 写死的英文，以及译文好坏。
+- 句子是否真的经过翻译的出口。出口由各部分自己的测试在三种语言下核对。
+- 开头也是变量的键，例如 `T(ns + ".title")`，以及存在常量或状态里、命名空间写错的键。键不存在时界面上直接显示键名。
+- 标了 `preview` 或 `model` 的行里其他的文字、标了 `data-i18n-js` 而脚本没有改写的元素、没有经过 `wire()` 就显示的线上值。
+- CSS 的 `content`，HTML 里内联的 `<style>`、`<script>`，自定义属性。
+- 安装和卸载用的脚本，以及 `swall/` 以外的 Python 文件。`install_snapshot.py`（`test_install_config.py`）、卸载与托盘的 PowerShell 脚本（`test_uninstall_windows.py`）、`DotBridge.iss`（`release/tests/test_release.py`）另有测试核对三种文字是否齐全，`install_windows.ps1`、`install_venv.py` 和 macOS 的安装、卸载脚本没有。
+
+### 5.8 测试
+
+- `tests/fake_dom.js` 在 node 里按真实页面加载 HTML 和全部脚本。`tests/i18n_node.py` 的 `assert_switch_matches_direct(self, [("drawer.html", "open=settings")])` 核对一个预览状态“从中文切过去”和“直接用该语言打开”完全一样。新面板至少加一条这样的测试，再加一条打开着、已经输入了内容时切换的测试。
+- 起 node 的测试都要写 `timeout`，`test_i18n_static.py` 会检查。
+- 后端新加的出口在三种语言下各测一次：中文与原句相同，英文里没有中日文，代码和原有字段都在。
+- 宽度由截图核对。英文和日文常比中文长，侧边栏宽 320 像素，按钮和标题要在三种语言、深浅主题下都放得下。
+
+### 5.9 术语
+
+同一个概念在各处用同一个词。测试会查其中一部分弃用的说法（`test_i18n_m2.py`、`test_i18n_z1.py`、`test_i18n_z2.py`）。
+
+| 中文 | English | 日本語 | 说明 |
+| --- | --- | --- | --- |
+| 群组 / 群聊 | group / group chat | グループ / グループチャット | |
+| 成员名单 | member list | メンバーリスト | 不用 roster、名簿 |
+| 群友备注 | member nicknames | メンバーのニックネーム | |
+| 桥 | bridge | ブリッジ | |
+| 安全墙 | safety wall | 安全ウォール | |
+| 待审 | to review | レビュー待ち | |
+| 仓库改动 | repository changes | リポジトリの変更 | |
+| 告警 | warning | 警告 | |
+| 模型意见 | model opinion | モデルの意見 | |
+| 转交、转到 / 交接单 | hand off / handoff file | 引き継ぐ / 引き継ぎファイル | |
+| 已读确认、回执 | read receipt | 既読確認 | |
+| 公告 | announcement | お知らせ | |
+| 提醒模式：集中、日常、免打扰 | alert mode: Focus, Normal, Quiet | 通知モード：集中、通常、応答不可 | |
+| 协议升级 | protocol upgrade | プロトコル更新 | 日文不用アップグレード |
+| 软件更新 | software update | ソフトウェア更新 | |
+| 我的设备 / 设备 | My Devices / device | 自分の端末 / 端末 | GitHub 登录的「デバイス認証」照旧 |
+| 本机 | this device | この端末 | |
+| 电脑、这台电脑 | computer, this computer | PC、この PC | 指机器本身 |
+| 工作目录、工作文件夹 | working folder | 作業フォルダー | |
+| 克隆目录 | clone folder | クローン先フォルダー | 专用克隆的目录写クローンフォルダー |
+| Git 工作树 | Git worktree | Git ワークツリー | |
+| 写权限 / 推送权限 / 读权限 | write access / push access / read access | 書き込み権限 / プッシュ権限 / 読み取り権限 | |
+| 登录时启动托盘 | Windows：sign-in；macOS：login | Windows：サインイン；macOS：ログイン | 中文不分平台 |
+| 安装引导 | setup | セットアップ | |

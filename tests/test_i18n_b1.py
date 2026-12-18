@@ -142,7 +142,7 @@ class CatalogTextTests(TextChecks, unittest.TestCase):
                 self.assert_language(i18n.diagnostic(row["notes"], lang), lang, row["notes"])
 
     def test_group_modules_have_no_untranslatable_text(self):
-        """The static check for these modules, until the whole-tree strict check is switched on."""
+        """The static check for these modules alone, with their lines in the failure."""
         found = {path: static_py.scan(static_py.ROOT, path) for path in GROUP_MODULES}
         self.assertEqual({path: hits for path, hits in found.items() if hits}, {})
 

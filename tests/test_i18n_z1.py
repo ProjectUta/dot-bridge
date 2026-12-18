@@ -1,4 +1,4 @@
-"""The front end after all its parts were joined: wire values, platform words, lines that keep their key,
+"""The front end as a whole: wire values, platform words, lines that keep their key,
 reasons shown by code, and the device chat handing the composer back in the language of the moment."""
 import json
 import re
@@ -79,7 +79,7 @@ class JoinedFrontTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_each_page_script_declares_its_shorthands_once(self):
-        # The units' parts of a script were joined into one function: T and TN are declared once, at its top.
+        # Each page script is one function: T and TN are declared once, at its top.
         for name in ("drawer.js", "chat.js", "mock.js", "setup.js", "devices.js"):
             source = (WEB / name).read_text("utf-8")
             for short in ("T", "TN"):

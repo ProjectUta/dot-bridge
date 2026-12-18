@@ -417,7 +417,7 @@
       confirm_batch_title: "Upgrade these {n} groups now?",
       confirm_single_title: "Upgrade this 1 group now?",
       confirm_desc: "Push a single commit to {group} (branch {branch}) updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION to protocol {version}.",
-      confirm_batch_desc: "Push one commit per group updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION.",
+      confirm_batch_desc: "Push one commit to each group above ({n}), updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION.",
       confirm_batch_skip_note: "{skip} other group(s) will be skipped.",
       confirm_overwrite_note: "Warning: Overwrite mode will replace this group's customizations to protocol files.",
       confirm_overwrite_groups: "Warning: Overwrite mode will replace group customizations for: {groups}",
@@ -8863,7 +8863,7 @@
 
   // The sidebar's part of a language change, whoever made it (the select below, drawer_data.language, the
   // handshake): redraw what is on screen; the next refresh fetches and paints everything.
-  // Panels owned by one unit add their own DotBridgeI18n.onChange next to their render function.
+  // Panels with words of their own add a DotBridgeI18n.onChange next to their render function.
   DotBridgeI18n.onChange(function () {
     fullRefreshDue = true;
     renderAppUpdateBanner();

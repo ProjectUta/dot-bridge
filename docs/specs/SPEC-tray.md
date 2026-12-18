@@ -34,7 +34,7 @@
   2. **琥珀点**：`attention.letters + attention.warnings > 0`（来自 health.json，判定给出的数字；数字是旧的也照样显示）。
   3. **正常**：其余情况，包括"正在确认"和只有提示。
 - **闪烁**：待审集合里出现了托盘上次"看过"之后的新项时，**整个图标**亮灭交替：琥珀点图标和空白（全透明）图标每 0.5 s 交替（已定）。待审集合 = `state.json` 里各仓库队列的 (仓库, 文件名, 指纹) 加告警路径（读法照 scan.py 第 6 步记录"上次启动时待审集合"的那段代码，抽一个只读函数共用，不复制）。左键点击、待审清空时停止闪烁并把当前集合记为"看过"（存在 `tray.json` 的 `seen`）。红色时不闪。
-- **悬停文字**：`verdict.first_line(...)` 去掉 `[bridge] ` 前缀；有待审时后面接"；待审 N 封"。Windows 截到 127 字符。
+- **悬停文字**：`verdict.first_line(...)` 去掉 `[bridge] ` 前缀，按界面语言写；有待审时后面接"；待审 N 封"。Windows 的提示最多 127 个 UTF-16 单元，放不下时待审封数移到最前（"待审 N 封；"），后面的状态行截断并以"…"结尾，保证封数总能看到，中文也一样。macOS 没有这个上限，不截断。
 - 图标文件：新写 `docs/icon/make_tray_icons.py`（只用标准库，复用 `make_icon.py` 的函数），由 `dotbridge-vase.json` 生成：Windows `swall/web/tray/{normal,amber,red}{,-dark}.ico`（16/20/24/32/40/48 档；角标是右下角实心圆点，红色时整个图标染红）；Mac `swall/web/tray/mac-{normal,amber,red}.png` 和 `@2x`（单色模板图，叶子挖空；琥珀加实心点；红色由代码设 `contentTintColor = systemRed`，模板图本身不变）。生成的文件提交进仓库，`tests/test_icon.py` 照现有做法核对和源稿一致。
 - 深浅色：这一版 Windows 启动时按注册表 `SystemUsesLightTheme` 选一套就行，Mac 模板图自动跟。
 - 闪烁的灭相在 Windows 使用两套主题共用的全透明 `blank.ico`，在 Mac 清空固定宽度状态项的图像。两端都保留点击区域。
@@ -43,13 +43,14 @@
 
 - 托盘绑 `127.0.0.1` 上的 UDP 随机端口，写进 `tray.json` 的 `port`。后台线程 `recvfrom`；收到任何数据报（内容忽略、不解析）都只是"去重读一次状态"，转到 UI 主线程执行（Windows `PostMessage` 自定义消息；Mac `performSelectorOnMainThread`）。1 秒内多次门铃合并成一次。
 - 实现 `swall.health.ring(data)`（现在是空函数，`finish()` 已经在调）：读 `tray.json` 的 `port`，向 `127.0.0.1:port` 发 1 字节，超时 0.2 s；任何异常都吞掉，绝不影响扫描。只用标准库。
+- 切换界面语言、第一次存下界面语言时也敲门铃，托盘马上用新语言重画提示。
 - 除门铃外只有一个 60 s 定时器（重判、写 `last_check`）。另外：Windows `WM_POWERBROADCAST`（`PBT_APMRESUMEAUTOMATIC`）、Mac `NSWorkspaceDidWakeNotification` 时立刻重判。
 
 ## 5. 点击与菜单
 
 - **左键**：停止闪烁 → 启动 `main.py ui --stay`（同一个解释器；Windows 用 pythonw，`DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`；Mac `start_new_session=True`，参数和环境照扫描启动 ui 的那段代码，抽成共用函数）。`ui.lock` 已被持有（窗口开着）时这一版什么都不做（"跳到最前面"留到 P1）。
 - `main.py ui --stay`：只有一点改动——没有待审时**不自动关窗**，空状态的副标题换成安全墙状态那一行（`verdict.first_line` 去前缀）。后端在 `get_state`（或现有的初始数据接口）里多给 `stay: true` 和 `status_line`；`app.js` 只改逻辑（`stay` 为真时跳过自动关闭、副标题用 `status_line`），**不改样式和布局**。不带 `--stay` 时行为完全不变。
-- **右键菜单**（文字走 `swall.i18n`，中 / 英 / 日三套，语言取 `settings.json` 的设置，同审核窗口）：
+- **右键菜单**（文字走 `swall.i18n`，中 / 英 / 日三套，语言取 `settings.json` 的设置，没存过时用系统显示语言，同审核窗口）：
   - 打开审核窗口（同左键）
   - 立即扫描：启动 `main.py scan`（同上的分离方式）；扫描自己的锁会挡住重复。
   - 关闭托盘：删掉图标、放锁、以 0 退出；第二步起同时把 `tray_enabled` 设为 false 并注销自己的启动项（§8）。

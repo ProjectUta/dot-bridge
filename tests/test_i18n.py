@@ -13,7 +13,7 @@ from unittest.mock import patch
 from swall import backends, i18n
 
 CATALOG_DIR = Path(i18n.__file__).with_name("catalog")
-# Chinese wire values that English values in i18n.py quote on purpose. A unit module lists its own in EN_CJK_OK.
+# Chinese wire values that English values in i18n.py quote on purpose. A catalog module lists its own in EN_CJK_OK.
 I18N_EN_CJK_OK = {
     "announcement_system": ("\u4f4e", "\u4e2d", "\u9ad8"),
     "analysis_system": ("\uff20",),
@@ -48,7 +48,7 @@ def _stray_cjk(en, zh, allowed=()):
 
 
 def _catalog_problems(module):
-    """[(problem, key)] for one unit catalog module (see swall/catalog and i18n._merge)."""
+    """[(problem, key)] for one catalog module (see swall/catalog and i18n._merge)."""
     problems = []
     rows = []
     for key, values in getattr(module, "MESSAGES", {}).items():
@@ -92,7 +92,7 @@ def _unit_module(name, **tables):
 
 
 def _fresh_i18n(units):
-    """Run swall/i18n.py again as a new module whose unit catalogs are the given modules; swall.i18n is untouched."""
+    """Run swall/i18n.py again as a new module whose catalog modules are the given ones; swall.i18n is untouched."""
     spec = importlib.util.spec_from_file_location("swall._i18n_copy", i18n.__file__)
     module = importlib.util.module_from_spec(spec)
     with patch.dict(sys.modules, {f"swall.catalog.{name}": unit for name, unit in units.items()}):

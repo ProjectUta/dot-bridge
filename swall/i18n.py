@@ -1138,13 +1138,13 @@ _DIAGNOSTICS = {
     ),
 }
 
-# Patterns for template fields in _DIAGNOSTICS keys. A unit catalog may add fields. The messages in
+# Patterns for template fields in _DIAGNOSTICS keys. A catalog module may add fields. The messages in
 # _NESTED fields are themselves translated (two levels deep).
 _NESTED = ("detail", "log_error")
 _FIELDS = {"backend": "Claude|Codex|Antigravity", "number": r"-?[0-9]+",
            "field": r"[a-z_0-9-]+", "login": r"[^（）]+", "identity": ".+", "detail": ".*", "name": ".+"}
 
-# Unit catalogs in swall/catalog/<name>.py are pure data: MESSAGES {key: (zh, en, ja)},
+# The modules swall/catalog/<name>.py are pure data: MESSAGES {key: (zh, en, ja)},
 # DIAGNOSTICS {Chinese original: (en, ja)}, optional FIELDS {field: regex}, optional
 # SAME_OK (keys whose ja value copies the Chinese on purpose) and optional EN_CJK_OK
 # {key: (Chinese wire values the en value quotes)}. A message value may be

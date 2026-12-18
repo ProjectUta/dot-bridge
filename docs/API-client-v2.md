@@ -4,7 +4,18 @@
 
 `group` 是配置中的群组键，通常为保留大小写的 `owner/name`，缺少 `github` 的旧群沿用原 `name`。客户端原样传回此键，使用同一行的 `label` 显示群名。多个群可以使用相同的显示名。`filename` 是扫描快照内的信件文件名。`queue_key` 是本机待审项的不透明标识。信件操作原样传回该信的 `queue_key`，告警操作使用该行的 `group` 和 `sha`。布尔参数使用 JSON 的 `true` / `false`。正文块、成员名、标题、错误说明和模型输出都作为文本显示。状态颜色和文案直接使用 `status.level` 和 `status.line`。
 
-两窗共享一把非阻塞写锁。标为“写锁”的方法并发时可返回 `{"ok":false,"error":"正在处理上一个操作"}`。读方法可在发送过程中使用。错误说明按所选语言返回，界面判断 `ok === false`。成功的旧查询也可能直接返回数组、字符串或没有 `ok` 的对象。
+两窗共享一把非阻塞写锁。标为“写锁”的方法并发时可返回 `{"ok":false,"error":"正在处理上一个操作"}`。读方法可在发送过程中使用。错误说明按所选语言返回，界面判断 `ok === false`，要分清是哪种失败时看[失败代码](#失败代码)，不比较句子。成功的旧查询也可能直接返回数组、字符串或没有 `ok` 的对象。
+
+后端写给界面看的句子（`error`、`message`、`status.line`、通知的标题和正文、预览里的说明等）用 `settings.json` 的 `language` 写。`client_handshake`、`drawer_data`、`get_state`、`get_settings` 和 `client_preferences` 的结果都带 `language`，页面按它切换。切换之后要重新取数据，才能拿到新语言的句子。做法见[界面语言](specs/SPEC-i18n.md#5-v2-界面的做法)。
+
+下列字段的值是固定的中文，后端、信件格式或其他客户端会拿它作比较，不随语言变。页面照原值判断，只在显示时换成当前语言（`DotBridgeI18n.wire(类别, 值)`，认不出的值原样显示）。
+
+| 字段 | 值 |
+| --- | --- |
+| 加群、建桥、邀请、退群结果的 `status` | 将加入、只读加入、已添加、已加入、已建桥、已邀请、已退出 |
+| `readonly_reason`，加群预检的 `reason` | 没有推送权限；该群协议版本较新，请更新 Dot Bridge；该群为只读；该群协议版本不受支持，请更新 Dot Bridge |
+| 信件的 `type`、`letter_type` | 提问、请求、交接、回复、闲聊 |
+| 公告通知的 `risk` | 低、中、高 |
 
 后端通过 `window.DotBridgeV2.refresh({groups, kinds, version})` 通知可见窗口。焦点通知在同一数据版本内更新选中态。每个页面加载后调用 `window.DotBridgeV2.refresh()` 预读一次。窗口控制接口返回已接受的目标状态。展示预读的内容后再刷新，可见页面在其他写操作、外部扫描变动时收到刷新通知，并有 30 秒兜底。隐藏页保留内存中的内容，暂停刷新。请求进行中收到通知时，合并刷新并保留最后一次。聊天页通过 `client_chat_target()` 确定目标。设备会话调用 `client_devices_messages(device)`，群聊调用 `chat_data(group)`。群聊的 `focus` 为信件文件名时定位信件并展开帮读要点，为字符串 `"warning:<完整 SHA>"` 时定位该群的告警卡片，null 表示无定位目标。
 
@@ -56,7 +67,7 @@
 
 ### `client_preferences()`
 
-读取本机引导偏好，不写文件。首次打开时按系统语言预选，无法识别时用中文。没有可用的桌面应用或 CLI 时，`handoff_options` 为空，`handoff_target` 为 null，显示“暂不设置”。`handoff_saved` 区分已保存的目标和自动推荐。
+读取本机引导偏好，不写文件。没有存过语言时，`language` 是系统显示语言，认不出时为英文（`client_handshake` 会把它存下来）。没有可用的桌面应用或 CLI 时，`handoff_options` 为空，`handoff_target` 为 null，显示“暂不设置”。`handoff_saved` 区分已保存的目标和自动推荐。
 
 引导以 `choice_required` 判断是否仍需用户选择分析方式。新安装时 `backend` 为 null，停留在选择页。工具检测的 `ready` 和旧配置的默认后端均不能代替这一步。
 
@@ -78,7 +89,7 @@
 
 写锁。传入一个非空对象，可单独或一起修改下列字段。全部通过校验后一次保存，其他字段保持原值。
 
-- `language` 允许 zh、en、ja，保存后立即生效。
+- `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
 - `handoff_target` 必须是此时本机检测到的目标 ID，传 null 清除选择。
 - `default_workdir` 为已存在的文件夹绝对路径，传 null 清除。仅保存路径，不创建文件夹或修改其中的内容。添加群组时用它预填关联目录，用户仍可修改或清空。
 
@@ -98,7 +109,7 @@
 
 ### `client_setup_status()`
 
-仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
+仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.32 以上。gh 不看版本号，要求 `gh auth` 的 status、login、logout 支持 Dot Bridge 用到的选项。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
 `git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导只列 `installed` 为真的 CLI，没装的不显示、不提供安装；一个都没有时只显示一句不点名产品的说明。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
 
@@ -185,12 +196,12 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 按群键查询横幅。版本只取本机已审基准，推送权限向 GitHub 查询。尚无基准或查询失败返回 `{ok:false,error}`。以下示例使用虚构的 2.0。
 
 ```json
-{"args":["example-org/team-chat"],"result":{"ok":true,"key":"example-org/team-chat","classification":"older-major","major":1,"minor":1,"customized":false,"supported":true,"target_version":"2.0","available":true,"has_push":true,"readonly":false,"can_upgrade":true,"reason":""}}
+{"args":["example-org/team-chat"],"result":{"ok":true,"key":"example-org/team-chat","classification":"older-major","major":1,"minor":1,"customized":false,"supported":true,"target_version":"2.0","available":true,"has_push":true,"readonly":false,"can_upgrade":true,"reason":"","reason_code":""}}
 ```
 
 `classification` 为 `up-to-date`（已是最新版）、`clean-known`（同大版较旧，后台自动升级）、`customized`（本群改过）、`older-major`、`newer-major` 或 `invalid`。旧大版也可能有 `customized:true`。未知小版本的 `minor` 为 null。缺 VERSION 按 1，格式无效时 `major` 为 null。
 
-仅 `available` 显示手动升级提示，仅 `can_upgrade` 显示操作按钮。自定义协议合并后内容不变且没有冲突时，`available` 为 false。无写权限或只读时显示 `reason`。`newer-major` 只提示更新 Dot Bridge，不计入可升级群数。横幅可收起到下次启动。自动推送和接收已知小版本在 `client_notices()` 中各用一条 `kind="update"` 通知。
+仅 `available` 显示手动升级提示，仅 `can_upgrade` 显示操作按钮。自定义协议合并后内容不变且没有冲突时，`available` 为 false。不能升级的原因看 `reason_code`：`no_push` 是无写权限或只读，需要有写权限的成员升级；`unsupported` 是本机不支持该群的协议版本，需要更新 Dot Bridge；空串表示没有原因。`reason` 是同一原因按界面语言写的句子。页面按 `reason_code` 显示自己的句子，遇到不认识的代码才显示 `reason`。`newer-major` 只提示更新 Dot Bridge，不计入可升级群数。横幅可收起到下次启动。自动推送和接收已知小版本在 `client_notices()` 中各用一条 `kind="update"` 通知。
 
 ### `client_upgrade_bridge_preview(key, choices=null)`
 
@@ -198,7 +209,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 先显示 `merge.summary` 和 `counts`，再按 `groups.keep`（本群自己改过、会保留的）、`add`（新版本带来的、会加入的）、`conflict`（两边都改了同一处、需要你选的）逐条展示。每条并排或上下显示 `original`、`group`、`template`。`line` 从原模板第 1 行起算。`group_diff` 和 `template_diff` 用 +/- 标明相对原文的增删。所有内容按纯文本展示。客户端和命令行的协议升级预览都不调用 AI，不返回解读字段，也无需轮询。
 
-`choices` 是冲突编号到 `"group"`（保留本群的）或 `"template"`（用新模板的）的映射。可传部分选择再次预览。`merged_files` 为合并后全文，`diffs` 为相对本群现状的三份统一格式 diff，空串表示无变化。未选的冲突暂时显示本群原文，不能直接确认。选完后建议带完整选择重新预览，使用最新的 `preview_hash`。全部选完且确有变动才有 `can_confirm:true`。
+`choices` 是冲突编号到 `"group"`（保留本群的）或 `"template"`（用新模板的）的映射。可传部分选择再次预览。`merged_files` 为合并后全文，`diffs` 为相对本群现状的三份统一格式 diff，空串表示无变化。未选的冲突暂时显示本群原文，不能直接确认。选完后建议带完整选择重新预览，使用最新的 `preview_hash`。全部选完且确有变动才有 `can_confirm:true`。`notes`、`merge.summary` 和 `overwrite_warning` 按界面语言写，切换语言后重新预览即可换掉。哈希按中文原文计算，不随语言变。
 
 ```json
 {
@@ -247,27 +258,27 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_invite_confirm(key, login, preview_hash, confirm=true)`
 
-写锁。复核预览与权限后，组织仓库发送 `permission=pull`，个人仓库 PUT 省略权限参数，成功时登记本机待办。此操作没有 Git 提交。CLI 为 `main.py invite <键> <login> [--confirm 哈希]`。
+写锁。复核预览与权限后，组织仓库发送 `permission=pull`，个人仓库 PUT 省略权限参数，成功时登记本机待办。此操作没有 Git 提交。成功后显示 `message`（按界面语言写），`status` 固定为“已邀请”。CLI 为 `main.py invite <键> <login> [--confirm 哈希]`。
 
 ```json
-{"args":["example-org/team-chat","MistQuill","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat","status":"已邀请","github_invite":"sent","sha":null}}
+{"args":["example-org/team-chat","MistQuill","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat","status":"已邀请","github_invite":"sent","sha":null,"message":"已邀请：MistQuill"}}
 ```
 
 ### `client_add_group_check(link, branch=null)`
 
 预检接受本人尚未列入名单的群，返回 `awaiting_write`，不发送加入请求。
 
-预检中的 `workdir` 仅在默认文件夹是该仓库的克隆时预填。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，仅当 `can_create == true` 时显示建桥入口。
+预检中的 `workdir` 仅在默认文件夹是该仓库的克隆时预填。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，`code` 与 `status` 都是 `no_bridge`，仅当 `can_create == true` 时显示建桥入口。
 
 ```json
-{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","error":"该仓库还没有桥，可以在 Dot Bridge 里为它建桥"}}
+{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","code":"no_bridge","key":"example-org/team-chat","branch":"main","can_create":true,"error":"该仓库还没有桥"}}
 ```
 
 ### `client_add_group(link, workdir=null, confirm=false, branch=null, expected_status=null)`
 
 传入预检的状态，状态变化后重新确认。只读加入仅在本机登记。申请写权限须另外预览并确认仓库可见的评论（见 `client_write_request`），失败不会自动重试。有写权限且本人尚未入群时，Dot Bridge 等待首次审核。远端名单与已审基准一致后，自动登记本人和本机平台，失败后在后台重试。
 
-用户核对预检结果并二次确认后传 `true`。重新检查远端和成员身份，成功返回“已加入”“只读加入”或“已添加”。此时若缺少桥，返回与预检相同的 `no_bridge` 结果。命令行 `add-group` 同样输出含此状态的 JSON，提示可用 `create-bridge`，退出码为 1。
+用户核对预检结果并二次确认后传 `true`。重新检查远端和成员身份，成功返回“已加入”“只读加入”或“已添加”。此时若缺少桥，返回与预检相同的 `no_bridge` 结果。`.bridge/PROTOCOL.md` 不是普通文件时，失败代码为 `create_bridge`。命令行 `add-group` 同样输出含此状态的 JSON，提示可用 `create-bridge`，退出码为 1。
 
 ```json
 {"args":["example-org/team-chat",null,true],"result":{"ok":true,"key":"example-org/team-chat","status":"已加入","reason":"","path":"data/groups/<摘要>/repo","workdir":null}}
@@ -299,17 +310,28 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_notices()`
 
-读取本地全群通知信箱，按时间倒序返回最近 30 天的记录。只有其中 `read=false` 的条目计入 `unread`。打开信箱只读本机状态。
+读取本地全群通知信箱，按时间倒序返回最近 30 天的记录。`title` 和 `text` 已按界面语言写好，直接显示。只有其中 `read=false` 的条目计入 `unread`。打开信箱只读本机状态。
 
 ```json
 {"args":[],"result":{"ok":true,"unread":1,"notices":[{"id":"n1","key":"example-org/team-chat","label":"讨论组","kind":"announcement","title":"管理员公告","text":"下周例会改为周四。","at":3600,"read":false,"sender":"MistQuill"}]}}
 ```
 
+Dot Bridge 自己写的通知另带下列字段，存的是怎么写这句话，读取时按当时的界面语言写进 `title` 和 `text`。页面不用自己查这些键。
+
+| 字段 | 含义 |
+| --- | --- |
+| `title_key` | 标题的文案键。没有时，`title` 是该类通知的固定中文标题，或是“已读未同步”“信件未发出”的，按界面语言写，其余原样返回 |
+| `text_key` | 正文的文案键，例如 `grp_notice_joined_group`。公告没有此键，正文是管理员的原话，不翻译 |
+| `params` | 正文和标题用到的值，例如 `{"group": "讨论组"}`。其中 `detail` 是中文的失败原因，读取时一并翻译 |
+| `summary_key` | 公告的固定摘要（未使用 AI、分析失败）的文案键 |
+
+这样的通知存进 `data/state.json` 的 `title` 和 `text` 是中文原文，供旧版本读取。没有这些键的旧通知按原文对照固定句式翻译，对不上的照原样返回。
+
 `at` 为 Unix 秒，公告的 `sender` 为 GitHub login，正文按纯文本显示。类型为 `invite_accepted`、`invite_declined`、`member_joined`、`member_left`、`write_granted`、`joined_group`、`announcement`、`delivery_failed`、`update`（客户端或桥更新）。投递失败标题为“已读未同步”或“信件未发出”，text 含文件名和原因。管理员可在通知面板[预览并发送公告](multigroup.md#管理员公告)，也可使用 CLI `main.py announce <群组键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
 
 ### `client_notice_history(offset=0, limit=50)`
 
-全群记录按时间倒序分页，包含超过 30 天的通知，合计最多 500 条。分页参数为非负整数。
+全群记录按时间倒序分页，包含超过 30 天的通知，合计最多 500 条。各条的字段与 `client_notices()` 相同。分页参数为非负整数。
 
 ```json
 {"args":[50,50],"result":{"ok":true,"total":12,"notices":[]}}
@@ -355,6 +377,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `drawer_data(groups=null, version=null)`
 
+`language` 是当前界面语言（zh、en 或 ja）。别的窗口或安装引导改了语言时，侧边栏在下一次刷新时看到它变了，就切换页面。这份数据只重新计算了部分群时，再取一次完整的。
+
 传入群键数组时重新计算所列群，其他群使用上次结果，返回完整视图。首次调用或群配置变动后重建缓存。回执入队后该信移出 pending，未读与 New 计数同步减少。待审信带有当前 blob。
 
 信箱通知和待办邀请通过独立 API 获取，信件历史、未读、待审、pending、提醒弹窗及 AI 交接均不计入这两类记录。
@@ -363,11 +387,11 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 `hotkey` 是设置里的全局快捷键（空串表示关闭）。`hotkey_ready` 表示它此刻能用：只有 Windows 上正在运行的托盘注册它，所以托盘没在运行时、以及 macOS 上为 false，页面底栏这时不显示快捷键提示，边缘呼出条的提示只写点击。
 
-群列表按 `last_activity` 倒序，同一时间按 `label` 升序，无时间的群排在最后。时间取已检查快照中收件箱和归档的最新信件文件名，以不含时区的 ISO 字符串返回，无可用时间时为 null。`scope` 为 repo 或 bridge。`reminder_mode` 为群的生效模式，`reminder_follow` 表示是否跟随全局。只读群包含 `readonly: true` 和 `readonly_reason`，旧配置缺少原因时显示通用只读提示。
+群列表按 `last_activity` 倒序，同一时间按 `label` 升序，无时间的群排在最后。时间取已检查快照中收件箱和归档的最新信件文件名，以不含时区的 ISO 字符串返回，无可用时间时为 null。`scope` 为 repo 或 bridge。`reminder_mode` 为群的生效模式，`reminder_follow` 表示是否跟随全局。只读群包含 `readonly: true` 和 `readonly_reason`（固定的中文值，见开头的表），旧配置没有存原因时为“该群为只读”。
 
 不占用 UI 写锁。`groups[].unread` 统计已检查提交的 inbox 中本人回执未勾选的信件，扣除本机正在同步或已同步的同一版本回执。`groups[].new` 统计其中本机尚未打开当前 blob 的信件，包括已离开待审队列的信件。`groups[].pending` 是该群待审信件数。`pending` 数组先列所有群的未确认告警（`kind: "warning"`），再列信件（`kind: "letter"`）。每群当前已检查的完整提交至多对应一条告警，跨文件累计。单群扫描失败时，该群的 `error` 字段给出原因，其他群的结果照常返回。待确认期间告警的 `is_new` 为 true。待审信件的 `is_new` 表示本机尚未打开当前 blob，与转到状态无关。
 
-`files[].status` 描述该路径在累计区间两个端点的变化。`A` 为新增，`M` 为修改，`D` 为删除，`reverted` 表示两端相同。旧缓存或无法比较时为 `unknown`。首次扫描按配置的 `scope` 提示审核整个仓库或整个 `.bridge/`，首次提示的 `files` 为空。后续扫描在 `bridge` 范围内只返回该目录下的改动。`explain_status` 汇总各文件的解读状态，优先级依次为 `pending`、`error`、`done`、`none`。
+`files[].status` 描述该路径在累计区间两个端点的变化。`A` 为新增，`M` 为修改，`D` 为删除，`reverted` 表示两端相同。旧缓存或无法比较时为 `unknown`。无法比较改动时，列表里会有一项不是文件而是说明，它另带 `label`（按界面语言写），界面显示 `label`，调用 `get_change` 和 `ack` 时仍传 `path`。首次扫描按配置的 `scope` 提示审核整个仓库或整个 `.bridge/`，首次提示的 `files` 为空。后续扫描在 `bridge` 范围内只返回该目录下的改动。`explain_status` 汇总各文件的解读状态，优先级依次为 `pending`、`error`、`done`、`none`。
 
 有提交人记录时，告警和它的 `files[]` 各带 `committers` 数组，没有记录时省略。提交人就是扫描记下的提交作者（Git author），与 `get_state` 告警文件的 `authors` 同源。告警上的数组按首次出现的顺序去重，汇总各文件的提交人。每项含 `name`、`git`、`login` 和 `member`。`name` 是 Git 名字，没有名字时用邮箱。`git` 是完整的“名字 <邮箱>”。`login` 是 GitHub 按提交邮箱对应的账号，没查到时为 null。`login` 与该群名单上的成员 ID（含已退出的）在忽略大小写后相同时，`member` 为该成员 ID，否则为 null。后端不按 Git 名字猜成员。名字和邮箱是自报的，没有验证；`login` 也是按这个自报的邮箱对上的，同样不能证明是谁提交的。后端已去掉看不见的字符并截短：`name` 最多 64 字，`git` 最多 128 字。页面只按纯文字显示它们。
 
@@ -437,6 +461,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
       "extra": []
     },
     "theme": "system",
+    "language": "zh",
     "drawer_open": true,
     "chat_open": false
   }
@@ -1493,7 +1518,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `set_language(id)`
 
-写锁。`id` 取 zh、en、ja。返回提示使用新语言。
+写锁。`id` 取 zh、en、ja。返回提示使用新语言。窗口标题随之更换，托盘收到通知后重画提示。页面自己切换已显示的文字，再刷新一次，取回后端用新语言写的句子。
 
 ```json
 {
@@ -1618,6 +1643,31 @@ main.py send-status ID [--json]
 {"ok": false, "error": "参数无效"}
 ```
 
+### 失败代码
+
+有些失败结果在 `error` 旁边另带 `code`，例如 `{"ok": false, "error": "已有操作正在运行", "code": "busy"}`。`code` 是固定的英文名，不随语言变。`error` 是给人看的句子，措辞和语言都会变。界面需要按失败原因做不同处理时只看 `code`。不在下表里的失败没有 `code`，直接显示 `error`。
+
+| `code` | 出现在 | 含义 |
+| --- | --- | --- |
+| `no_bridge` | `client_add_group_check`、`client_add_group` | 仓库里还没有桥。按 `can_create` 决定是否给出建桥入口 |
+| `create_bridge` | 同上 | 仓库里的 `.bridge/PROTOCOL.md` 不是普通文件，不能加入。界面与 `no_bridge` 同样处理 |
+| `join_failed` | 名字以 `client_add_group`、`client_create_bridge`、`client_write_request` 开头的方法 | 没有对应译文的失败。英文和日文界面的 `error` 已换成一句通用提示，中文界面仍是原句。照常显示 `error` |
+| `preview_changed` | `announce_send`、`client_update_preview`、`client_update_install` | 公告或更新与预览时不同，或没有可安装的更新。需要重新预览。更新预览的哈希含界面语言，切换语言后也要重新预览 |
+| `confirm_required` | `client_update_install` | 没有传入明确的确认 |
+| `unverified` | `client_update_preview`、`client_update_install` | 更新缺少签名或验签失败 |
+| `invalid` | 四个 `client_update_*` 方法 | `update_source`、更新清单、安装记录或安装包的内容无效 |
+| `download_failed` | `client_update_install` | 下载失败，或下载地址、更新目录不可用 |
+| `size_mismatch` | 同上 | 安装包大小与更新清单不符 |
+| `sha_mismatch` | 同上 | 安装包的 SHA-256 与更新清单不符 |
+| `launch_failed` | 同上 | 安装程序没有启动 |
+| `busy` | 同上 | 另一次安装正在进行。更新本身没有问题，稍后再试 |
+
+`announce_send` 部分失败时，`code` 在 `results` 的对应项里。写锁被占用时返回的“正在处理上一个操作”没有 `code`。
+
+成功的结果不用 `code`，需要区分的状态用各自的字段：`client_upgrade_bridge_status` 的 `reason_code`，`client_update_status` 的 `error_code`，`client_update_preview` 的 `analysis_code`。我的设备和 GitHub 登录结果里的 `code` 是配对码和一次性验证码，与失败无关。
+
+### 恢复输入
+
 一次回复需要恢复先前确认的输入时，前端回填以下字段，让用户再次确认。
 
 ```json
@@ -1638,6 +1688,8 @@ main.py send-status ID [--json]
 {"args":[],"result":{"ok":true,"language":"en"}}
 ```
 
+每个页面加载后先调用一次，按返回的 `language` 显示。还没有存过语言时，取系统显示语言（认不出时为英文）存进 `settings.json` 再返回，与托盘此前显示的语言相同。`settings.json` 读不出或写不进时不替换它，返回 zh，与后端之后写句子用的语言一致。
+
 ### `client_write_request(key, preview=None, confirmed=False)`
 
 ```json
@@ -1650,12 +1702,12 @@ main.py send-status ID [--json]
 
 ### `client_update_status()`
 
-对应 `DotBridgeData.updateStatus()`，读本机状态并复验签名。`current`、`available` 是版本号或 null，开发目录没有 VERSION 时不联网。`last_check` 是 Unix 秒或 null。`error` 是 null、`network`、`invalid` 或 `unverified`。`ok` 表示接口调用成功。仅当 `available` 非空时显示横幅，可收起至下次启动。首次发现新版本时写入一条 `kind="update"`、`key=""` 的通知。
+对应 `DotBridgeData.updateStatus()`，读本机状态并复验签名。`current`、`available` 是版本号或 null，开发目录没有 VERSION 时不联网。`last_check` 是 Unix 秒或 null。`error` 是上次检查的结果，为 null、`network`、`invalid` 或 `unverified`。`error_code` 与它相同，但旧版本留下的其他文字不放进去，此时为 null，界面按 `error_code` 显示。`ok` 表示接口调用成功。仅当 `available` 非空时显示横幅，可收起至下次启动。首次发现新版本时写入一条 `kind="update"`、`key=""` 的通知。
 
 预览加载中或失败时，更新窗口仍显示 `available` 对应的 `notes`。预览成功后优先使用预览说明，版本不一致时不沿用旧说明。确认安装仍需有效预览。
 
 ```json
-{"args":[],"result":{"ok":true,"current":"0.10.0","available":"0.11.0","notes":"改进了群组通知。","can_install":true,"last_check":1800000000,"error":null}}
+{"args":[],"result":{"ok":true,"current":"0.10.0","available":"0.11.0","notes":"改进了群组通知。","can_install":true,"last_check":1800000000,"error":null,"error_code":null}}
 ```
 
 ### `client_update_check_now()`
@@ -1663,26 +1715,26 @@ main.py send-status ID [--json]
 对应 `updateCheckNow()`，忽略日期立即检查，返回同样的状态。托盘“检查更新”也会刷新状态。
 
 ```json
-{"args":[],"result":{"ok":true,"current":"0.10.0","available":null,"notes":"","can_install":false,"last_check":1800000000,"error":"unverified"}}
+{"args":[],"result":{"ok":true,"current":"0.10.0","available":null,"notes":"","can_install":false,"last_check":1800000000,"error":"unverified","error_code":"unverified"}}
 ```
 
 ### `client_update_preview()`
 
-对应 `updatePreview()`，取当前语言说明，比较安装包记录中的文件哈希，按路径排序。模型解读走无工具预分析通道，单独标注 `opinion_label`。未启用 AI 或解读失败时 `model_opinion` 为 null，`analysis_error` 给出原因，不影响确认。说明、路径和模型输出均按纯文本显示，禁止作为 HTML、Markdown 或命令处理。
+对应 `updatePreview()`，取当前语言说明，比较安装包记录中的文件哈希，按路径排序。模型解读走无工具预分析通道，单独标注 `opinion_label`。未启用 AI 或解读失败时 `model_opinion` 为 null，`analysis_error` 给出原因，不影响确认。因为没有选用 AI 后端而没有解读时，`analysis_code` 为 `no_ai`，界面不把它当作失败。其他情况 `analysis_code` 为 null。说明、路径和模型输出均按纯文本显示，禁止作为 HTML、Markdown 或命令处理。
 
 ```json
-{"args":[],"result":{"ok":true,"version":"0.11.0","notes":"改进了群组通知。","files":{"added":[],"modified":["swall/notices.py"],"removed":[]},"model_opinion":"通知显示可能有变化。","opinion_label":"模型意见","analysis_error":null,"can_install":true,"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+{"args":[],"result":{"ok":true,"version":"0.11.0","notes":"改进了群组通知。","files":{"added":[],"modified":["swall/notices.py"],"removed":[]},"model_opinion":"通知显示可能有变化。","opinion_label":"模型意见","analysis_error":null,"analysis_code":null,"can_install":true,"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
 ```
 
 ### `client_update_install(preview_hash, confirm=false)`
 
-对应 `updateInstall(previewHash, true)`。仅在 `can_install` 为真且用户明确回答“现在更新吗？”后调用。缺少确认、预览过期、版本低于 `min_upgrade_from`、签名或下载校验失败都不会启动安装。失败返回 `{ok:false, error:string}`，可重新检查、预览和重试。成功返回 `{ok:true, result:"launched", version:string}`，表示已启动安装程序，尚未确认安装完成。
+对应 `updateInstall(previewHash, true)`。仅在 `can_install` 为真且用户明确回答“现在更新吗？”后调用。缺少确认、预览过期、版本低于 `min_upgrade_from`、签名或下载校验失败都不会启动安装。失败返回 `{ok:false, error:string, code:string}`，`code` 见[失败代码](#失败代码)，可重新检查、预览和重试。成功返回 `{ok:true, result:"launched", version:string}`，表示已启动安装程序，尚未确认安装完成。
 
 ```json
 {"args":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"result":"launched","version":"0.11.0"}}
 ```
 
-确认后复验缓存清单的原始字节和预览，下载至 `data/update/`，核对大小和 SHA-256。Windows 使用 `/UPDATEFROM=<当前目录> /LANG=<zhCN|en|ja> /SILENT /SUPPRESSMSGBOXES /NORESTART`。安装程序通过 `-Detect` 核实原目录并沿用后端、待确认状态、托盘设置和桌面快捷方式的选择。目录不符或未检测到已有安装即中止。macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac.sh --install-dir <当前目录>`，沿用原设置。启动后仅退出本次托盘。安装器按原设置启动托盘，未启用托盘时辅助进程在成功后重新打开窗口，并负责清理临时文件。
+确认后复验缓存清单的原始字节和预览，下载至 `data/update/`，核对大小和 SHA-256。Windows 使用 `/UPDATEFROM=<当前目录> /LANG=<zhCN|en|ja> /SILENT /SUPPRESSMSGBOXES /NORESTART`。安装程序通过 `-Detect` 核实原目录并沿用后端、待确认状态、托盘设置和桌面快捷方式的选择。目录不符或未检测到已有安装即中止。macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac.sh --install-dir <当前目录> --language <zh|en|ja>`，沿用原设置。启动后仅退出本次托盘。安装器按原设置启动托盘，未启用托盘时辅助进程在成功后重新打开窗口，并负责清理临时文件。
 
 本地浏览器预览（`?preview=1`）可追加 `&update=available`、`&update=error`、`&update=none`。默认无更新。
 
