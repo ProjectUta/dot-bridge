@@ -224,7 +224,7 @@ run(async () => {
   assert.equal(en.groups["moonfen/sketchbook"].readonly_reason, "Join request sent. Waiting for an admin to grant write access.");
   assert.equal(en.groups["demo/reed-songs"].error,
                "The last pull timed out (the GitHub connection dropped). Other groups are not affected.");
-  assert.deepEqual(en.warnings, ["Repository changes (2)", "Repository changes (1)"]);
+  assert.deepEqual(en.warnings, ["Repository changes (2)", "Repository change (1)"]);
   assert.equal(en.note, "New script file. Check that its content and permissions are as expected.");
   assert.equal(en.read, "The original letter has changed. Scan again.");
   assert.equal(en.handoff, "Analysis is not finished yet.");
@@ -239,7 +239,7 @@ run(async () => {
   const ja = await fetchAll();
   assert.equal(ja.notices["notice-2"].title, "招待が承諾されました");
   assert.equal(ja.history["notice-hist-3"].text, "「水鸟绘本组」のプッシュ権限を取得しました。（記録 #3）");
-  assert.deepEqual(ja.warnings, ["リポジトリの変更（2 ファイル）", "リポジトリの変更（1 ファイル）"]);
+  assert.deepEqual(ja.warnings, ["リポジトリの変更（2）", "リポジトリの変更（1）"]);
   assert.equal(ja.read, "元の手紙が変更されました。再スキャンしてください。");
   assert.equal(ja.handoff, "分析がまだ完了していません。");
 

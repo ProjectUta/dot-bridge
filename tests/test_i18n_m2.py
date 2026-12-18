@@ -188,7 +188,7 @@ run(async () => {
   }
   let page = openPage("chat.html", {search: "?preview=1&lang=ja&warn_files=many", hash: ""});
   await page.ready;
-  assert.ok(visibleTexts().includes("リポジトリの変更（60 ファイル）"));
+  assert.ok(visibleTexts().includes("リポジトリの変更（60）"));
   await page.settle();
   for (const lang of ["en", "ja"]) {
     page = openPage("chat.html", {search: "?preview=1&lang=" + lang + "&warn_files=many", hash: ""});

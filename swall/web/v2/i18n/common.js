@@ -26,7 +26,14 @@ DotBridgeI18n.add("common", {
     "file_status_added": "新增",
     "file_status_deleted": "删除",
     "file_status_modified": "修改",
-    "file_status_renamed": "重命名"
+    "file_status_renamed": "重命名",
+    "readonly_reason_no_push": "没有推送权限",
+    "readonly_reason_newer_protocol": "该群协议版本较新，请更新 Dot Bridge",
+    "readonly_reason_read_only": "该群为只读",
+    "readonly_reason_unsupported_protocol": "该群协议版本不受支持，请更新 Dot Bridge",
+    "api_status_bridge_created": "已建桥",
+    "api_status_invited": "已邀请",
+    "api_status_left": "已退出"
   },
   "en": {
     "ok": "OK",
@@ -55,7 +62,14 @@ DotBridgeI18n.add("common", {
     "file_status_added": "Added",
     "file_status_deleted": "Deleted",
     "file_status_modified": "Modified",
-    "file_status_renamed": "Renamed"
+    "file_status_renamed": "Renamed",
+    "readonly_reason_no_push": "No push access",
+    "readonly_reason_newer_protocol": "This group uses a newer protocol. Update Dot Bridge.",
+    "readonly_reason_read_only": "This group is read-only.",
+    "readonly_reason_unsupported_protocol": "This group's protocol version is not supported. Update Dot Bridge.",
+    "api_status_bridge_created": "Bridge created",
+    "api_status_invited": "Invited",
+    "api_status_left": "Left"
   },
   "ja": {
     "ok": "OK",
@@ -84,7 +98,14 @@ DotBridgeI18n.add("common", {
     "file_status_added": "追加",
     "file_status_deleted": "削除",
     "file_status_modified": "変更",
-    "file_status_renamed": "名前変更"
+    "file_status_renamed": "名前変更",
+    "readonly_reason_no_push": "プッシュ権限がありません",
+    "readonly_reason_newer_protocol": "このグループは新しいプロトコルを使っています。Dot Bridge を更新してください。",
+    "readonly_reason_read_only": "このグループは読み取り専用です。",
+    "readonly_reason_unsupported_protocol": "このグループのプロトコルのバージョンには対応していません。Dot Bridge を更新してください。",
+    "api_status_bridge_created": "ブリッジを作成しました",
+    "api_status_invited": "招待しました",
+    "api_status_left": "退出しました"
   },
   "same_ok": ["ok", "risk_low", "risk_medium", "risk_high"]
 });

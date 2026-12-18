@@ -30,13 +30,14 @@ SWITCH_CASES = [("drawer.html", ""), ("drawer.html", "devices=active"), ("chat.h
 class FontTests(unittest.TestCase):
     def test_japanese_pages_put_japanese_fonts_first(self):
         # Kanji in Microsoft YaHei or PingFang SC take their Chinese forms: a Japanese page lists Japanese fonts
-        # first. Every page loads dotbridge.css first, and setup.css takes the same variable.
+        # first, and the Chinese fonts only at the end, as the fallback for simplified characters in user content.
+        # Every page loads dotbridge.css first, and setup.css takes the same variable.
         css = (WEB / "dotbridge.css").read_text("utf-8")
         stack = re.search(r"\n:root:lang\(ja\) \{\s*--font-sans: ([^;]+);", css).group(1)
-        self.assertEqual([font.strip().strip('"') for font in stack.split(",")][:3],
-                         ["Yu Gothic UI", "Meiryo UI", "Hiragino Sans"])
-        self.assertNotIn("YaHei", stack)
-        self.assertNotIn("PingFang", stack)
+        fonts = [font.strip().strip('"') for font in stack.split(",")]
+        self.assertEqual(fonts[:3], ["Yu Gothic UI", "Meiryo UI", "Hiragino Sans"])
+        self.assertEqual(fonts[-3:], ["Microsoft YaHei", "PingFang SC", "sans-serif"])
+        self.assertEqual([f for f in fonts if "YaHei" in f or "PingFang" in f], ["Microsoft YaHei", "PingFang SC"])
         self.assertRegex((WEB / "setup.css").read_text("utf-8"), r"html\.setup-page body \{[^}]*font-family: var\(--font-sans\);")
         for page in ("drawer.html", "chat.html", "setup.html"):
             links = re.findall(r'<link rel="stylesheet" href="([^"]+)">', (WEB / page).read_text("utf-8"))
@@ -384,9 +385,14 @@ run(async () => {
 });
 """)
 
-    def test_join_string_translation_leaves_marked_elements_alone(self):
-        # translateControls (joinStrings, removed by Z) still runs on a switch; an element a unit has marked takes
-        # its text from the catalog, or from the script that owns it, both when switched and when opened.
+    def test_the_join_string_table_is_gone(self):
+        # Every element joinStrings translated is marked now: the table, J() and translateControls are removed
+        # and nothing calls them; a marked element takes its text from the catalog, or from the script that owns
+        # it, both when switched and when opened.
+        for name in ("drawer.js", "chat.js", "mock.js", "setup.js", "devices.js", "i18n.js"):
+            source = (WEB / name).read_text("utf-8")
+            for word in ("joinStrings", "translateControls", "function J(", " J("):
+                self.assertNotIn(word, source, name)
         self.node(r"""
 const page = openPage("drawer.html", {search: "?preview=1&lang=zh&open=settings", hash: ""});
 run(async () => {

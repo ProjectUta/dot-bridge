@@ -2776,7 +2776,7 @@ require("./drawer.js");
         self.assertIn("!groups.length && window.DotBridgeData.hasBackend()", drawer)
         self.assertIn('event.kinds.includes("setup") && !data.groups.length', drawer)
         self.assertIn("writeRequest(res.key, preview, posting)", drawer)
-        self.assertIn(".claude/settings.local.json", drawer)
+        self.assertIn(".claude/settings.local.json", (WEB / "v2/i18n/groupadmin.js").read_text("utf-8"))
         chat = (WEB / "v2/chat.js").read_text("utf-8")
         self.assertIn("notice.textContent = m.analysis_notice", chat)
         self.assertIn("msg.handoff_ready !== true", chat)

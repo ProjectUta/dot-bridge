@@ -89,6 +89,9 @@ DotBridgeI18n.add("notices", {
     "tray_failed": "设置开机托盘失败",
     "tray_on": "已开启开机常驻托盘",
     "tray_off": "已关闭开机常驻托盘",
+    "tray_failed_mac": "设置开机托盘失败",
+    "tray_on_mac": "已开启开机常驻托盘",
+    "tray_off_mac": "已关闭开机常驻托盘",
     "theme_failed": "切换主题失败"
   },
   "en": {
@@ -106,7 +109,7 @@ DotBridgeI18n.add("notices", {
     "empty": "No notifications",
     "kind_invite": "Invite",
     "kind_member": "Member",
-    "kind_permission": "Permission",
+    "kind_permission": "Access",
     "kind_joined_group": "Joined",
     "kind_announcement": "Announcement",
     "kind_other": "Notice",
@@ -181,6 +184,9 @@ DotBridgeI18n.add("notices", {
     "tray_failed": "Could not change Tray at sign-in",
     "tray_on": "Tray at sign-in is on",
     "tray_off": "Tray at sign-in is off",
+    "tray_failed_mac": "Could not change Tray at login",
+    "tray_on_mac": "Tray at login is on",
+    "tray_off_mac": "Tray at login is off",
     "theme_failed": "Could not change the theme"
   },
   "ja": {
@@ -270,9 +276,12 @@ DotBridgeI18n.add("notices", {
     "settings_refresh_failed": "設定を再読み込みできませんでした",
     "handoff_failed": "引き継ぎ先を切り替えられませんでした",
     "handoff_updated": "引き継ぎ先を変更しました",
-    "tray_failed": "ログイン時のトレイを変更できませんでした",
-    "tray_on": "ログイン時のトレイをオンにしました",
-    "tray_off": "ログイン時のトレイをオフにしました",
+    "tray_failed": "サインイン時のトレイを変更できませんでした",
+    "tray_on": "サインイン時のトレイをオンにしました",
+    "tray_off": "サインイン時のトレイをオフにしました",
+    "tray_failed_mac": "ログイン時のトレイを変更できませんでした",
+    "tray_on_mac": "ログイン時のトレイをオンにしました",
+    "tray_off_mac": "ログイン時のトレイをオフにしました",
     "theme_failed": "テーマを切り替えられませんでした"
   },
   "same_ok": ["kind_other", "title"]

@@ -332,10 +332,10 @@
         "Summary & Finish"
       ],
       step_descs: [
-        "Choose your interface language, default handoff target, and optional default work folder.",
+        "Choose your interface language, default handoff target, and optional default working folder.",
         "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your system PATH or global Git config.",
         "Sign in to GitHub to send and receive group letters, and verify your Git commit identity.",
-        "Choose an AI command-line tool already on this computer or a model API, or skip AI analysis for now.",
+        "Choose an AI command-line tool already on this device or a model API, or skip AI analysis for now.",
         "Review all required checks and bundled runtime versions before finishing setup."
       ],
       step_meta_done: "Done",
@@ -347,12 +347,12 @@
       pref_lang_label: "Interface language",
       pref_lang_hint: "Applies immediately across this wizard and Dot Bridge.",
       pref_handoff_label: "Handoff target",
-      pref_handoff_hint: "Only desktop apps and CLIs detected on this computer are listed. You can change this later in Settings.",
+      pref_handoff_hint: "Only desktop apps and CLIs detected on this device are listed. You can change this later in Settings.",
       pref_handoff_none: "Not set",
       pref_handoff_none_hint: "No available desktop app or CLI was detected yet. Leaving unset for now; you can change this in Settings later.",
       pref_handoff_saved: "Saved",
       pref_handoff_auto: "Recommended",
-      pref_workdir_label: "Default work folder (optional)",
+      pref_workdir_label: "Default working folder (optional)",
       pref_workdir_placeholder: "Leave empty, or enter an existing absolute folder path",
       pref_workdir_hint: "Choose a local GitHub clone folder. Only matching groups use this editable suggestion. No files change here.",
       pref_workdir_choose: "Choose folder…",
@@ -445,7 +445,7 @@
       gh_identity_missing_note: "Commit name and email are not set yet. Sign in to GitHub and click Re-check to populate them.",
       /* Step 4 */
       ai_choice_cli_title: "Subscription (CLI)",
-      ai_choice_cli_desc: "Use an AI command-line tool already on this computer with your subscription sign-in. No separate API key.",
+      ai_choice_cli_desc: "Use an AI command-line tool already on this device with your subscription sign-in. No separate API key.",
       ai_choice_api_title: "Model API",
       ai_choice_api_desc: "Use a provider’s URL, model and key to connect to an official or compatible API.",
       ai_mode_ready_count: " ready",
@@ -454,7 +454,7 @@
       ai_mode_none_configured: "Not configured",
       ai_cli_heading: "CLI AI Assistants",
       ai_cli_recheck_hint: "Signed in via terminal? Click Re-check.",
-      ai_cli_none_found: "No AI command-line tool was found on this computer. You can use an API key, or skip for now and change this later in Settings.",
+      ai_cli_none_found: "No AI command-line tool was found on this device. You can use an API key, or skip for now and change this later in Settings.",
       ai_cli_logged_in: "Signed in",
       ai_cli_not_logged_in: "Not signed in",
       ai_cli_login_unknown: "Sign-in status unknown",
@@ -505,7 +505,7 @@
       ai_skip_dialog_title: "Skip AI analysis for now?",
       ai_skip_dialog_points: [
         "No AI analysis will run and no AI analysis cards will be shown.",
-        "Local checks (member roster, change scope, repository warnings, protocol version, receipt restore) still run and still block.",
+        "Local checks (member list, change scope, repository warnings, protocol version, receipt restore) still run and still block.",
         "Letters and handoff files will be clearly marked: Not analyzed by AI, please verify content yourself.",
         "You can switch to a CLI or API backend anytime later in Settings."
       ],
@@ -531,7 +531,7 @@
       sum_prefs: "Preferences",
       sum_ai_unselected: "Not chosen yet (choose or skip in the AI Backend step)",
       sum_ai_skipped: "No AI analysis (skipped; changeable anytime in Settings)",
-      sum_prefs_detail: "Language: {lang} · Handoff: {handoff} · Work folder: {workdir}",
+      sum_prefs_detail: "Language: {lang} · Handoff: {handoff} · Working folder: {workdir}",
       sum_workdir_empty: "Not set",
       footer_finish_blocked: "Complete all required items to enable Finish",
       finish_done_title: "Setup Complete",
@@ -551,7 +551,7 @@
       dev_name_invalid: "Enter 1 to 40 printable characters.",
       dev_join_btn: "Connect this computer",
       dev_skip_btn: "Skip",
-      dev_reset_link: "Old devices unavailable? Reset device roster",
+      dev_reset_link: "Old devices unavailable? Reset device list",
       dev_join_confirm_title: "Connect this computer",
       dev_join_confirm_intro: "After you send the request, both computers will show a six-digit pairing code.",
       dev_join_confirm_btn: "Send connection request",
@@ -561,10 +561,10 @@
       dev_join_sending: "Sending connection request…",
       dev_connected: "Connected. You can send messages now.",
       dev_reconnect: "Reconnect",
-      dev_reset_confirm_title: "Confirm resetting device roster",
+      dev_reset_confirm_title: "Confirm resetting device list",
       dev_reset_old_heading: "All old devices below will stop working:",
       dev_reset_confirm_btn: "Confirm reset",
-      dev_reset_done: "Device roster reset. This computer is now active in My Devices."
+      dev_reset_done: "Device list reset. This device is now active in My Devices."
     },
     ja: {
       page_title: "Dot Bridge · セットアップ",
@@ -685,7 +685,7 @@
       gh_logged_in: "ログイン済み",
       gh_logged_out: "未ログイン",
       gh_need_attention: "要確認",
-      gh_auth_desc_in: "本機の GitHub CLI ログインを再利用しています。グループ追加時のデフォルト ID になります。",
+      gh_auth_desc_in: "この端末の GitHub CLI ログインを再利用しています。グループ追加時のデフォルト ID になります。",
       gh_auth_desc_out: "下のボタンからブラウザのデバイス認証を開始します。認証完了後に自動で再検出します。",
       gh_account_label: "GitHub アカウント（デフォルト ID）",
       gh_cred_store_label: "認証情報の保存先",
@@ -693,7 +693,7 @@
       gh_login_btn: "GitHub にログイン",
       gh_retry_btn: "GitHub に再ログイン",
       gh_logging_in: "認証中…",
-      gh_shared_note: "システム認証情報ストアの使用が必要です。ログインは他の gh と共有され、アンインストール後も保持されます。",
+      gh_shared_note: "システム認証情報ストアの使用が必要です。ログインは他の gh と共有され、アンインストール後も残ります。",
       gh_confirm_title: "GitHub ログインの確認",
       gh_confirm_body: "GitHub CLI によるブラウザデバイス認証を開始します。以下をご確認ください:",
       gh_confirm_points: [
@@ -783,7 +783,7 @@
       ai_skip_dialog_title: "AI 分析をスキップしますか？",
       ai_skip_dialog_points: [
         "AI 分析は実行されず、分析結果カードも表示されません。",
-        "AI を使わないローカル検査（メンバー名簿・変更範囲・リポジトリ警告・プロトコル版・既読復元）は通常どおり実行・ブロックされます。",
+        "AI を使わないローカル検査（メンバーリスト・変更範囲・リポジトリ警告・プロトコル版・既読復元）は通常どおり実行・ブロックされます。",
         "引き継ぐ手紙と引き継ぎファイルの冒頭に「AI 分析なし・内容はご自身で確認してください」と明記されます。",
         "後からいつでも Dot Bridge の設定で CLI または API に切り替えられます。"
       ],
@@ -824,7 +824,7 @@
       dev_pill_reset: "リセット完了",
       dev_found_prompt: "すでに {count} 台の端末（{names}）が見つかりました。この端末を追加しますか？",
       dev_repo_label: "端末リポジトリ",
-      dev_name_label: "この端末の名前",
+      dev_name_label: "この PC の名前",
       dev_name_hint: "1 から 40 文字の表示可能な文字で端末を区別します。",
       dev_name_invalid: "1 から 40 文字の表示可能な文字を入力してください。",
       dev_join_btn: "この PC を接続",

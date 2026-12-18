@@ -275,7 +275,7 @@ run(async () => {
 """)
 
     def test_codes_and_wire_values_decide_not_the_backends_sentences(self):
-        # contract-back §4: no_bridge and create_bridge are codes (no_bridge also the check's status); a failed
+        # no_bridge and create_bridge are codes (no_bridge also the check's status); a failed
         # call's error is shown as the backend gave it, whatever its language; readonly_reason is a wire value.
         self.node(r"""
 let answer = null;
@@ -525,6 +525,137 @@ run(async () => {
   assert.ok(!byId("invite-sheet").classList.contains("is-open"));
 });
 """)
+    def test_previews_out_at_a_switch_end_in_the_language_shown(self):
+        # The leave description and the invitation note are the backend's, worded in the language of the request. The
+        # backend runs one operation on a group at a time: nothing is asked for while a request is out.
+        self.node(r"""
+let language = "zh", holding = false, failing = "", serial = 0;
+const held = [], busy = new Set(), refused = [], asked = [], confirmed = [], receipts = {};
+function operate(key, work) {
+  if (busy.has(key)) { refused.push(key); return {ok: false, error: "Another operation is running"}; }
+  const answer = key === failing ? {ok: false, error: "Not now"} : work(language);
+  if (!holding) return answer;
+  busy.add(key);
+  return new Promise(resolve => held.push(() => { busy.delete(key); resolve(answer); }));
+}
+const receipt = key => (receipts[key] = "hash-" + (++serial));
+const confirm = (key, hash) => operate(key, () => {
+  confirmed.push([key, hash === receipts[key]]);
+  return hash === receipts[key] ? {ok: true, key, version: "2.0", sha: "b".repeat(40)} : {ok: false, error: "Preview again"};
+});
+const turn = lang => { language = lang; DotBridgeI18n.setLang(lang); };
+async function release(page, until) {       // answers one at a time, in the order they were asked for
+  while (held.length && !(until && until())) { held.shift()(); await page.settle(); }
+}
+
+const DESC = {zh: "退出后会通知其他成员", en: "The others will be told.", ja: "他のメンバーに通知されます。"};
+const open = search => sidebar({
+  client_handshake: () => ({ok: true, language}),
+  drawer_data: () => ({ok: true, language, pending: [], groups: [{group: "o/g", label: "G", me: "ann", members: ["ann"]}]}),
+  client_leave_group_preview: key => operate(key, lang => ({ok: true, key, local_only: false, description: DESC[lang],
+                                                            preview_hash: receipt(key)})),
+  client_leave_group_confirm: confirm,
+  client_invite_preview: (key, login) => operate(key, lang => ({ok: true, key, login, owner_type: "User", files: {},
+    github_invite_note: "note-" + login + "-" + lang, preview_hash: receipt(key)})),
+  client_invite_confirm: (key, login, hash) => confirm(key, hash)
+}, search);
+const type = (page, value) => { byId("invite-login-input").value = value; page.fire(byId("invite-login-input"), "input"); };
+run(async () => {
+  // Leave: switched while the card is loading. If the request in the new language fails, the first answer is shown.
+  holding = true;
+  let page = open("?open=leave");
+  await page.ready;
+  turn("en");
+  failing = "o/g";
+  await release(page);
+  assert.deepEqual([text("leave-group-desc"), byId("confirm-leave-group-btn").disabled, shown("leave-group-error")],
+                   [DESC.zh, false, false]);
+  failing = "";
+  language = "zh";
+
+  // Otherwise the answer is the one in the new language; then twice while the words are out, and a failure.
+  page = open("?open=leave");
+  await page.ready;
+  turn("en");
+  await page.settle();
+  assert.equal(text("leave-group-desc"), "Loading leave details…");
+  await release(page);
+  assert.equal(text("leave-group-desc"), DESC.en);
+  turn("zh");
+  await page.settle();
+  turn("ja");
+  await page.settle();
+  await release(page);
+  assert.equal(text("leave-group-desc"), DESC.ja);
+  holding = false;
+  failing = "o/g";
+  turn("en");
+  await page.settle();
+  assert.deepEqual([text("leave-group-desc"), byId("confirm-leave-group-btn").disabled, shown("leave-group-error")],
+                   [DESC.ja, false, false]);
+  failing = "";
+  // Confirmed while the words are out: the answer's hash is confirmed, after it.
+  holding = true;
+  turn("zh");
+  await page.settle();
+  page.fire(byId("confirm-leave-group-btn"), "click");
+  await page.settle();
+  assert.deepEqual(confirmed, []);
+  held.shift()();                        // the words are here, the confirmation goes out
+  await page.settle();
+  assert.equal(confirmed.length, 1);
+  turn("en");                            // nothing else is asked for meanwhile
+  await page.settle();
+  await release(page);
+  assert.deepEqual([confirmed, refused], [[["o/g", true]], []]);
+  assert.ok(!byId("leave-group-card").classList.contains("is-open"));
+
+  // Invite: the same, and back to the form while the words are out.
+  confirmed.length = 0;
+  holding = true;
+  page = open("?open=invite");
+  await page.ready;
+  type(page, "bob");
+  page.fire(byId("invite-primary-btn"), "click");
+  await page.settle();
+  turn("en");
+  await page.settle();
+  await release(page);
+  assert.equal(text("invite-push-notice"), "note-bob-en");
+  turn("zh");
+  await page.settle();
+  turn("ja");
+  await page.settle();
+  await release(page);
+  assert.equal(text("invite-push-notice"), "note-bob-ja");
+  turn("en");
+  await page.settle();
+  page.fire(byId("invite-secondary-btn"), "click");       // back to edit
+  type(page, "carol");
+  page.fire(byId("invite-primary-btn"), "click");
+  await page.settle();
+  assert.equal(held.length, 1);                           // the request about carol waits for the answer about bob
+  held.shift()();
+  await page.settle();
+  assert.ok(shown("invite-step-form") && !shown("invite-step-preview"), "bob's late answer opens nothing");
+  assert.equal(text("invite-push-notice"), "note-bob-ja");
+  await release(page);
+  assert.equal(text("invite-push-notice"), "note-carol-en");
+  turn("ja");
+  await page.settle();
+  page.fire(byId("invite-primary-btn"), "click");
+  await page.settle();
+  held.shift()();
+  await page.settle();
+  assert.equal(confirmed.length, 1);
+  turn("en");
+  await page.settle();
+  await release(page);
+  assert.deepEqual([confirmed, refused], [[["o/g", true]], []]);
+  await page.settle();
+});
+""")
+
 
 if __name__ == "__main__":
     unittest.main()

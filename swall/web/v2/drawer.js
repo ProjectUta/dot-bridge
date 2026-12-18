@@ -46,6 +46,8 @@
   var settingBackendEl = document.getElementById("setting-backend");
   var settingHandoffEl = document.getElementById("setting-handoff");
   var settingTrayBtnEl = document.getElementById("setting-tray-btn");
+  var settingTrayLabelEl = document.getElementById("setting-tray-label");
+  var settingTrayHintEl = document.getElementById("setting-tray-hint");
   var settingUpdateTitleEl = document.getElementById("setting-update-title");
   var settingUpdateVersionEl = document.getElementById("setting-update-version");
   var settingUpdateLastCheckEl = document.getElementById("setting-update-last-check");
@@ -247,7 +249,6 @@
       chip_upgrading: "升级中…",
       chip_upgraded: "已升级",
       chip_upgraded_sha: "已升级 {sha}",
-      chip_failed: "失败：{reason}",
       no_push_body_title: "需要有写权限的成员升级",
       no_push_body_desc: "当前账号对该群没有推送权限，批量升级时会自动跳过此群。",
       unsupported_body_title: "当前 Dot Bridge 不支持该群协议版本",
@@ -310,7 +311,9 @@
       success_sha_prefix: "提交",
       error_preview_fallback: "获取协议更新预览失败，请重试。",
       error_confirm_fallback: "协议升级失败，请重新预览后再试。",
-      reason_unsupported_fallback: "该群协议版本较新，请更新 Dot Bridge"
+      reason_unsupported_fallback: "该群协议版本较新，请更新 Dot Bridge",
+      reason_unsupported: "该群协议版本不受支持，请更新 Dot Bridge",
+      reason_no_push: "需要有写权限的成员升级"
     },
     en: {
       banner_region_aria: "Protocol upgrade notice",
@@ -320,7 +323,7 @@
       banner_unsupported: "{group} uses an unsupported protocol version",
       banner_newer: "{group} uses a newer protocol. Please update Dot Bridge.",
       banner_multi_newer: "{n} groups use a newer protocol. Please update Dot Bridge.",
-      banner_all_no_push: "Requires a member with write permission",
+      banner_all_no_push: "Requires a member with write access",
       banner_view_update: "View update",
       banner_collapse_aria: "Collapse banner until next launch",
       badge_tooltip: "{group} can upgrade protocol to {version}",
@@ -328,7 +331,7 @@
       badge_upgrade_short: "Update",
       menu_upgrade: "View protocol update",
       notice_update_label: "Update",
-      modal_title: "Protocol Update",
+      modal_title: "Protocol update",
       modal_sub_count: "{n} groups",
       modal_sub_single: "1 group",
       modal_empty: "No groups have a protocol upgrade available.",
@@ -341,7 +344,7 @@
       modal_upgrade_skip_btn: "Upgrade ready (skip {skip})",
       modal_choose_btn: "Resolve",
       modal_upgrading_btn: "Upgrading...",
-      modal_repreview_btn: "Re-preview",
+      modal_repreview_btn: "Preview again",
       retry_btn: "Retry",
       summary_ready: "{n} ready",
       summary_conflict: "{n} need choice",
@@ -357,7 +360,7 @@
       chip_keep: "Keep group changes ({n})",
       chip_conflict: "Choice needed ({n})",
       chip_overwrite: "Original missing, full overwrite",
-      chip_no_push: "Requires write permission",
+      chip_no_push: "Requires write access",
       chip_unsupported: "Unsupported version",
       chip_loading: "Checking...",
       chip_preview_err: "Preview failed",
@@ -365,9 +368,8 @@
       chip_upgrading: "Upgrading...",
       chip_upgraded: "Upgraded",
       chip_upgraded_sha: "Upgraded {sha}",
-      chip_failed: "Failed: {reason}",
-      no_push_body_title: "Requires a member with write permission",
-      no_push_body_desc: "Your account does not have push permission for this group. It will be skipped during upgrade.",
+      no_push_body_title: "Requires a member with write access",
+      no_push_body_desc: "Your account does not have push access for this group. It will be skipped during upgrade.",
       unsupported_body_title: "Protocol version unsupported by this Dot Bridge",
       version_target: "Target {version}",
       version_base: "Base {version}",
@@ -402,7 +404,7 @@
       file_unchanged: "No changes",
       footer_need_choose: "Resolve {n} remaining conflict(s) to upgrade",
       footer_no_diff: "Merged result matches current group files; nothing to commit",
-      footer_need_repreview: "Re-preview before confirming upgrade",
+      footer_need_repreview: "Preview again before confirming the upgrade",
       footer_ready: "Ready. Click Upgrade all to confirm.",
       footer_all_ready: "{n} group(s) ready. Click Upgrade all to confirm.",
       footer_ready_with_ro: "{n} group(s) ready; {ro} ineligible will be skipped.",
@@ -427,13 +429,15 @@
       success_detail: "{group} upgraded to protocol {version}",
       success_sha_prefix: "Commit",
       error_preview_fallback: "Could not load protocol update preview.",
-      error_confirm_fallback: "Protocol upgrade failed. Re-preview and try again.",
-      reason_unsupported_fallback: "Newer protocol version. Please update Dot Bridge."
+      error_confirm_fallback: "Protocol upgrade failed. Preview again, then retry.",
+      reason_unsupported_fallback: "Newer protocol version. Please update Dot Bridge.",
+      reason_unsupported: "This group's protocol version is not supported. Update Dot Bridge.",
+      reason_no_push: "A member with write access must upgrade this group."
     },
     ja: {
       banner_region_aria: "プロトコル更新のお知らせ",
       banner_multi_upgrade: "{n} 件のグループでプロトコルを更新できます",
-      banner_can_upgrade: "{group} のプロトコルを {version} にアップグレードできます",
+      banner_can_upgrade: "{group} のプロトコルを {version} に更新できます",
       banner_can_upgrade_nover: "{group} のプロトコルを更新できます",
       banner_unsupported: "{group} のプロトコルバージョンはこの Dot Bridge で未対応です",
       banner_newer: "{group} は新しいプロトコルを使用しています。Dot Bridge を更新してください。",
@@ -441,7 +445,7 @@
       banner_all_no_push: "書き込み権限のあるメンバーによる更新が必要です",
       banner_view_update: "更新内容を見る",
       banner_collapse_aria: "次回起動までバナーを折りたたむ",
-      badge_tooltip: "{group} のプロトコルを {version} にアップグレードできます",
+      badge_tooltip: "{group} のプロトコルを {version} に更新できます",
       badge_tooltip_nover: "{group} のプロトコルを更新できます",
       badge_upgrade_short: "更新",
       menu_upgrade: "プロトコル更新を確認",
@@ -454,11 +458,11 @@
       modal_updating: "選択内容でプレビューを更新中…",
       modal_close: "閉じる",
       modal_done: "完了",
-      modal_upgrade_btn: "アップグレード",
-      modal_upgrade_all_btn: "すべてアップグレード",
+      modal_upgrade_btn: "プロトコルを更新",
+      modal_upgrade_all_btn: "すべて更新",
       modal_upgrade_skip_btn: "準備済みを更新（{skip} 件スキップ）",
       modal_choose_btn: "選択へ",
-      modal_upgrading_btn: "アップグレード中…",
+      modal_upgrading_btn: "更新中…",
       modal_repreview_btn: "再プレビュー",
       retry_btn: "再試行",
       summary_ready: "更新可能 {n} 件",
@@ -471,7 +475,7 @@
       summary_done: "更新済み {n} 件",
       summary_failed: "失敗 {n} 件",
       batch_result_summary: "成功 {ok} 件、失敗 {fail} 件、スキップ {skip} 件",
-      chip_standard: "標準アップグレード",
+      chip_standard: "標準の更新",
       chip_keep: "独自変更を保持（{n} 件）",
       chip_conflict: "要選択（{n} 件）",
       chip_overwrite: "元テンプレートなし、全面上書き",
@@ -483,14 +487,13 @@
       chip_upgrading: "更新中…",
       chip_upgraded: "更新済み",
       chip_upgraded_sha: "更新済み {sha}",
-      chip_failed: "失敗: {reason}",
       no_push_body_title: "書き込み権限のあるメンバーが更新する必要があります",
       no_push_body_desc: "このグループへのプッシュ権限がないため、一括更新では自動的にスキップされます。",
       unsupported_body_title: "この Dot Bridge はこのプロトコルバージョンに未対応です",
       version_target: "更新先 {version}",
       version_base: "元テンプレート {version}",
       branch_label: "ブランチ {branch}",
-      mode_standard: "標準アップグレード",
+      mode_standard: "標準の更新",
       mode_three_way: "3方向マージ（独自変更を保持）",
       mode_overwrite: "全面上書き",
       merge_summary_tpl: "グループの独自変更を {keep} 件保持、新しい変更を {add} 件追加、選択が必要な競合が {conflict} 件あります。",
@@ -498,7 +501,7 @@
       count_add: "追加 {n}",
       count_conflict: "要選択 {n}",
       overwrite_title: "グループの独自変更が上書きされます",
-      overwrite_fallback: "元のテンプレートが見つからないため、アップグレードすると本グループのプロトコル変更が上書きされます。",
+      overwrite_fallback: "元のテンプレートが見つからないため、更新すると本グループのプロトコル変更が上書きされます。",
       sec_keep: "このグループで変更し、保持される内容",
       sec_add: "新バージョンから追加される内容",
       sec_conflict: "双方で変更され、選択が必要な箇所",
@@ -518,20 +521,20 @@
       full_diff_summary: "{total} 件中 {changed} 件のファイルに変更あり",
       file_changed: "変更あり",
       file_unchanged: "変更なし",
-      footer_need_choose: "アップグレードするには残り {n} 件を選択してください",
+      footer_need_choose: "更新するには残り {n} 件を選択してください",
       footer_no_diff: "マージ結果が現在のファイルと同一のため送信不要です",
       footer_need_repreview: "確認前に再プレビューしてください",
-      footer_ready: "内容を確認し、「すべてアップグレード」から最終確認へ進めます",
+      footer_ready: "内容を確認し、「すべて更新」から最終確認へ進めます",
       footer_all_ready: "{n} 件のグループを更新できます。クリック後に最終確認します",
       footer_ready_with_ro: "{n} 件を更新します（権限なし等の {ro} 件はスキップ）",
       footer_skip_conflicts: "{c} 件のグループは選択が必要なためスキップされます",
-      footer_only_conflicts: "アップグレードするには {c} 件のグループで選択してください",
-      footer_no_eligible: "アップグレード可能なグループはありません",
+      footer_only_conflicts: "更新するには {c} 件のグループで選択してください",
+      footer_no_eligible: "プロトコルを更新できるグループはありません",
       footer_all_done: "対象のグループの処理が完了しました",
       footer_upgrading_group: "{group} を更新中（{idx}/{total}）…",
-      confirm_title: "今すぐアップグレードしますか？",
-      confirm_batch_title: "これら {n} 件のグループを今すぐアップグレードしますか？",
-      confirm_single_title: "この 1 件のグループを今すぐアップグレードしますか？",
+      confirm_title: "今すぐ更新しますか？",
+      confirm_batch_title: "これら {n} 件のグループのプロトコルを今すぐ更新しますか？",
+      confirm_single_title: "この 1 件のグループのプロトコルを今すぐ更新しますか？",
       confirm_desc: "{group}（ブランチ {branch}）へ .bridge/PROTOCOL.md、.bridge/TEMPLATE.md、.bridge/VERSION のみを含むコミットをプッシュし、プロトコルを {version} に更新します。",
       confirm_batch_desc: "上の {n} 件のグループそれぞれに .bridge/PROTOCOL.md、.bridge/TEMPLATE.md、.bridge/VERSION のみを含むコミットを順次プッシュします。",
       confirm_batch_skip_note: "他の {skip} 件のグループはスキップされます。",
@@ -539,14 +542,16 @@
       confirm_overwrite_groups: "注意: 全面上書きモードのため独自変更が上書きされます: {groups}",
       confirm_tag_overwrite: "全面上書き",
       confirm_cancel: "キャンセル",
-      confirm_yes: "はい、アップグレードする",
+      confirm_yes: "はい、更新する",
       progress_pushing: "プロトコル更新コミットをプッシュ中…",
       success_title: "プロトコルを更新しました",
       success_detail: "{group} のプロトコルを {version} に更新しました",
       success_sha_prefix: "コミット",
       error_preview_fallback: "プロトコル更新プレビューを取得できませんでした。",
-      error_confirm_fallback: "アップグレードに失敗しました。再プレビューしてやり直してください。",
-      reason_unsupported_fallback: "新しいプロトコルです。Dot Bridge を更新してください。"
+      error_confirm_fallback: "プロトコルの更新に失敗しました。再プレビューしてやり直してください。",
+      reason_unsupported_fallback: "新しいプロトコルです。Dot Bridge を更新してください。",
+      reason_unsupported: "このグループのプロトコルのバージョンには対応していません。Dot Bridge を更新してください。",
+      reason_no_push: "書き込み権限のあるメンバーが更新する必要があります。"
     }
   };
 
@@ -589,10 +594,6 @@
       settings_check_btn: "检查更新",
       settings_checking_btn: "检查中…",
       settings_view_btn: "查看更新",
-      time_just_now: "刚刚",
-      time_min_ago: "{n} 分钟前",
-      time_hour_ago: "{n} 小时前",
-      time_day_ago: "{n} 天前",
       err_unverified: "更新签名校验失败，已拒绝本次更新。",
       err_network: "无法连接更新服务器，请检查网络后重试。",
       err_invalid: "更新清单格式无效，已跳过。",
@@ -602,6 +603,7 @@
       err_launch_failed: "启动安装程序失败，请重试。",
       err_preview_changed: "更新预览已过期或当前版本暂不可安装，请重试。",
       err_confirm_required: "需要再次确认后才能开始安装。",
+      err_busy: "已有操作正在运行，请稍后再试。",
       modal_title: "Dot Bridge 更新",
       modal_loading: "正在获取更新预览与改动清单…",
       modal_close: "关闭",
@@ -670,10 +672,6 @@
       settings_check_btn: "Check for updates",
       settings_checking_btn: "Checking...",
       settings_view_btn: "View update",
-      time_just_now: "Just now",
-      time_min_ago: "{n}m ago",
-      time_hour_ago: "{n}h ago",
-      time_day_ago: "{n}d ago",
       err_unverified: "Update signature verification failed. The update was rejected.",
       err_network: "Could not reach the update server. Check your connection and try again.",
       err_invalid: "The update manifest is invalid.",
@@ -683,7 +681,8 @@
       err_launch_failed: "Could not launch the installer. Please retry.",
       err_preview_changed: "Update preview changed or cannot be installed. Please retry.",
       err_confirm_required: "Explicit confirmation is required before installing.",
-      modal_title: "Dot Bridge Update",
+      err_busy: "Another operation is running. Try again later.",
+      modal_title: "Dot Bridge update",
       modal_loading: "Loading update preview and file changes...",
       modal_close: "Close",
       modal_done: "Done",
@@ -705,10 +704,10 @@
       files_none: "No file changes listed for this update.",
       files_added: "Added",
       files_modified: "Modified",
-      files_removed: "Removed",
+      files_removed: "Deleted",
       count_added: "Added {n}",
       count_modified: "Modified {n}",
-      count_removed: "Removed {n}",
+      count_removed: "Deleted {n}",
       group_empty: "None",
       verify_line: "The package signature and file SHA-256 hashes are checked automatically before launching the installer.",
       footer_ready: "Ready. Click Update to confirm.",
@@ -751,10 +750,6 @@
       settings_check_btn: "更新を確認",
       settings_checking_btn: "確認中…",
       settings_view_btn: "更新内容を見る",
-      time_just_now: "たった今",
-      time_min_ago: "{n}分前",
-      time_hour_ago: "{n}時間前",
-      time_day_ago: "{n}日前",
       err_unverified: "更新の署名検証に失敗したため拒否されました。",
       err_network: "更新サーバーに接続できませんでした。ネットワークを確認して再試行してください。",
       err_invalid: "更新マニフェストの形式が無効です。",
@@ -764,6 +759,7 @@
       err_launch_failed: "インストーラーを起動できませんでした。再試行してください。",
       err_preview_changed: "更新プレビューが変更されたか、インストールできません。再試行してください。",
       err_confirm_required: "インストールを開始するには再確認が必要です。",
+      err_busy: "別の操作を実行中です。しばらくしてから再試行してください。",
       modal_title: "Dot Bridge の更新",
       modal_loading: "更新プレビューと変更ファイルを読み込み中…",
       modal_close: "閉じる",
@@ -815,6 +811,18 @@
     }
   };
 
+  // Why a group cannot upgrade its protocol: by reason_code in the page's language (the backend's reason is a
+  // sentence in the language of the moment it answered); a reason without a known code is shown as written.
+  var UPGRADE_REASON_KEYS = { unsupported: "reason_unsupported", no_push: "reason_no_push" };
+  function isKnownUpgradeReason(code) {
+    return typeof code === "string" && Object.prototype.hasOwnProperty.call(UPGRADE_REASON_KEYS, code);
+  }
+
+  function upgradeReasonText(reason, code) {
+    if (isKnownUpgradeReason(code)) return U(UPGRADE_REASON_KEYS[code]);
+    return typeof reason === "string" ? reason.trim() : "";
+  }
+
   function AU(key, vars) {
     var lang = getUiLang();
     var dict = APP_UPDATE_STRINGS[lang] || APP_UPDATE_STRINGS.zh;
@@ -831,19 +839,16 @@
 
   var NOTICE_HISTORY_LIMIT = 50;
   var ANNOUNCE_MAX_CHARS = 2000;
-  // A kind's label is read when a notice is drawn, so it is always in the current language.
-  function noticeKind(labelKey, tone) {
-    return { tone: tone, get label() { return T(labelKey); } };
-  }
+  // The tone of each notice kind; its words are in NOTICE_KIND_LABEL_KEYS (the notices panel).
   var NOTICE_KIND_META = {
-    invite_accepted: noticeKind("shell.notice_kind_invite", "invite"),
-    invite_declined: noticeKind("shell.notice_kind_invite", "invite"),
-    member_joined: noticeKind("shell.notice_kind_member", "member"),
-    member_left: noticeKind("shell.notice_kind_member", "member"),
-    write_granted: noticeKind("shell.notice_kind_permission", "perm"),
-    joined_group: noticeKind("shell.notice_kind_joined", "group"),
-    announcement: noticeKind("shell.notice_kind_announcement", "announce"),
-    update: noticeKind("shell.notice_kind_update", "update")
+    invite_accepted: { tone: "invite" },
+    invite_declined: { tone: "invite" },
+    member_joined: { tone: "member" },
+    member_left: { tone: "member" },
+    write_granted: { tone: "perm" },
+    joined_group: { tone: "group" },
+    announcement: { tone: "announce" },
+    update: { tone: "update" }
   };
 
   var REMIND_MODES = ["focus", "normal", "dnd"];
@@ -2211,14 +2216,13 @@
     addMenuDivider(groupContextMenuEl);
 
     var isReadonly = Boolean(groupObj.readonly);
-    var roHint = groupObj.readonly_reason || T("shell.menu_readonly_hint");
+    var roHint = DotBridgeI18n.wire("readonly_reason", groupObj.readonly_reason) || T("shell.menu_readonly_hint");
     var upgStatus = state.upgradeStatusByGroup[groupObj.group];
 
     if (upgStatus && upgStatus.ok !== false && upgStatus.available) {
       var upgCan = Boolean(upgStatus.can_upgrade);
-      var upgReason = (typeof upgStatus.reason === "string" && upgStatus.reason.trim())
-        ? upgStatus.reason.trim()
-        : (upgStatus.supported === false ? U("reason_unsupported_fallback") : roHint);
+      var upgReason = upgradeReasonText(upgStatus.reason, upgStatus.reason_code)
+        || (upgStatus.supported === false ? U("reason_unsupported_fallback") : roHint);
       groupContextMenuEl.appendChild(createMenuItem({
         label: U("menu_upgrade"),
         sub: upgStatus.target_version ? ("v" + upgStatus.target_version) : "",
@@ -2339,10 +2343,11 @@
   // these in place (words with a catalog key alone follow through apply()).
   var groupRowRedraws = [];
 
-  // Draws now and keeps the drawing for a language switch.
-  function drawGroupRowWords(draw) {
-    draw();
-    groupRowRedraws.push(draw);
+  // Draws now and keeps the drawing for a language switch. Drawn again, it gets the group's values from the
+  // latest snapshot (a row kept through a rename shows the backend's words of that snapshot).
+  function drawGroupRowWords(g, draw) {
+    draw(g);
+    groupRowRedraws.push(function () { draw(findGroupByKey(g.group) || g); });
   }
 
   function renderGroups(groups) {
@@ -2426,7 +2431,13 @@
         var awaitingTag = document.createElement("span");
         awaitingTag.className = "group-sub-tag pill-awaiting";
         setKeyText(awaitingTag, "shell.group_awaiting");
-        if (g.readonly_reason) awaitingTag.title = g.readonly_reason; else setKeyAttr(awaitingTag, "title", "shell.group_awaiting_tip");
+        if (g.readonly_reason) {
+          drawGroupRowWords(g, function (cur) {
+            awaitingTag.title = DotBridgeI18n.wire("readonly_reason", cur.readonly_reason || g.readonly_reason);
+          });
+        } else {
+          setKeyAttr(awaitingTag, "title", "shell.group_awaiting_tip");
+        }
         awaitingRow.appendChild(awaitingTag);
         labelCol.appendChild(awaitingRow);
       } else if (g.readonly) {
@@ -2435,7 +2446,13 @@
         var roTag = document.createElement("span");
         roTag.className = "group-sub-tag pill-readonly";
         setKeyText(roTag, "shell.group_readonly");
-        if (g.readonly_reason) roTag.title = g.readonly_reason; else setKeyAttr(roTag, "title", "shell.group_readonly_tip");
+        if (g.readonly_reason) {
+          drawGroupRowWords(g, function (cur) {
+            roTag.title = DotBridgeI18n.wire("readonly_reason", cur.readonly_reason || g.readonly_reason);
+          });
+        } else {
+          setKeyAttr(roTag, "title", "shell.group_readonly_tip");
+        }
         roRow.appendChild(roTag);
         labelCol.appendChild(roRow);
       }
@@ -2449,8 +2466,10 @@
         var errIcon = document.createElement("span");
         errIcon.className = "group-err-icon";
         errIcon.title = String(g.error);
-        drawGroupRowWords(function () {
-          errIcon.setAttribute("aria-label", T("shell.group_error_aria", { error: String(g.error) }));
+        drawGroupRowWords(g, function (cur) {
+          var error = String(cur.error || g.error);
+          errIcon.title = error;
+          errIcon.setAttribute("aria-label", T("shell.group_error_aria", { error: error }));
         });
         var warnSvg = cloneTemplateIcon("icon-warn-tpl");
         if (warnSvg) errIcon.appendChild(warnSvg);
@@ -2461,7 +2480,7 @@
         var unreadEl = document.createElement("span");
         unreadEl.className = "pill-unread" + (newCount > 0 ? " is-new" : "");
         unreadEl.textContent = String(unreadCount);
-        drawGroupRowWords(function () {
+        drawGroupRowWords(g, function () {
           unreadEl.title = newCount > 0
             ? TN("shell.group_unread_new_tip", unreadCount, { new: newCount })
             : TN("shell.group_unread_tip", unreadCount);
@@ -2513,13 +2532,12 @@
         var verStr = typeof upgSt.target_version === "string" ? upgSt.target_version.trim() : "";
         var upgTxt = document.createElement("span");
         upgBadgeBtn.appendChild(upgTxt);
-        drawGroupRowWords(function () {
+        drawGroupRowWords(g, function () {
           upgTxt.textContent = verStr || U("badge_upgrade_short");
           var upgTip = upgCanAct
             ? (verStr ? U("badge_tooltip", { group: labelText, version: verStr }) : U("badge_tooltip_nover", { group: labelText }))
-            : ((typeof upgSt.reason === "string" && upgSt.reason.trim())
-              ? upgSt.reason.trim()
-              : (upgSt.supported === false
+            : (upgradeReasonText(upgSt.reason, upgSt.reason_code)
+              || (upgSt.supported === false
                 ? U("reason_unsupported_fallback")
                 : U("chip_no_push")));
           upgBadgeBtn.title = upgTip;
@@ -2537,7 +2555,7 @@
       moreBtn.type = "button";
       moreBtn.textContent = "⋯";
       setKeyAttr(moreBtn, "title", "shell.group_more_tip");
-      drawGroupRowWords(function () {
+      drawGroupRowWords(g, function () {
         moreBtn.setAttribute("aria-label", T("shell.group_more_aria", { name: labelText }));
       });
       moreBtn.addEventListener("click", function (ev) {
@@ -2897,6 +2915,9 @@
     if (!renamingStillExists) {
       state.renamingGroup = null;
       renderGroups(state.data.groups);
+    } else {
+      // The list stays for the rename; the words of its rows follow this snapshot.
+      groupRowRedraws.forEach(function (draw) { draw(); });
     }
     renderPending(state.data.pending);
     renderStarred(state.data.starred);
@@ -2905,6 +2926,26 @@
     if (drawerScrollEl) {
       drawerScrollEl.scrollTop = savedScroll;
     }
+  }
+
+  // The tray setting says sign-in on Windows (and elsewhere) and login on macOS: [other, macOS] keys.
+  var TRAY_WORDS = {
+    label: ["shell.settings_tray_label", "shell.settings_tray_label_mac"],
+    hint: ["shell.settings_tray_hint", "shell.settings_tray_hint_mac"],
+    failed: ["notices.tray_failed", "notices.tray_failed_mac"],
+    on: ["notices.tray_on", "notices.tray_on_mac"],
+    off: ["notices.tray_off", "notices.tray_off_mac"]
+  };
+
+  function trayWord(name) {
+    var mac = typeof navigator !== "undefined" && detectDefaultPlatform() === "Mac";
+    return T(TRAY_WORDS[name][mac ? 1 : 0]);
+  }
+
+  function renderTrayWords() {
+    if (settingTrayLabelEl) settingTrayLabelEl.textContent = trayWord("label");
+    if (settingTrayHintEl) settingTrayHintEl.textContent = trayWord("hint");
+    if (settingTrayBtnEl) settingTrayBtnEl.setAttribute("aria-label", trayWord("label"));
   }
 
   // What this script writes into the sidebar's frame without waiting for data: the top bar's buttons, the edge
@@ -2919,6 +2960,7 @@
     renderHotkeyChrome();
     renderRemindMode();
     if (remarkTitleEl) remarkTitleEl.textContent = T("shell.remarks_title");
+    renderTrayWords();
     if (!state.data) {
       statusTextEl.textContent = T("shell.loading");
       if (scanBtnEl) scanBtnEl.title = T("shell.scan_tip");
@@ -3326,7 +3368,11 @@
     var raw = hotkeyInputEl.value.trim();
     var parsed = window.DotBridgeData.parseHotkey(raw);
     if (!parsed.ok) {
-      setHotkeyFeedback(parsed.error, true);
+      if (typeof parsed.error_key === "string" && DotBridgeI18n.has(parsed.error_key)) {
+        setHotkeyHint(parsed.error_key, null, true);
+      } else {
+        setHotkeyFeedback(parsed.error, true);
+      }
       showToast(parsed.error);
       return;
     }
@@ -3431,12 +3477,10 @@
 
   /* ====== 预览通用组件（全部使用 textContent，不拼接 HTML） ====== */
 
-  var T = DotBridgeI18n.T;
-
   // The group panels (add a group, create a bridge, invite, leave) keep what they write from the catalogs as the
   // way to write it (a key, or a function for text built around a wire value or a backend message), never as the
-  // text (decisions 1.6). A language switch writes each one again in place: nothing is rebuilt, so typed input
-  // and a request in flight stay (decisions 1.7). An element that has shown other text since (a backend message
+  // text. A language switch writes each one again in place: nothing is rebuilt, so typed input
+  // and a request in flight stay. An element that has shown other text since (a backend message
   // written over it, a box cleared elsewhere) is left alone.
   var panelTexts = [];
 
@@ -3475,6 +3519,21 @@
     });
   }
 
+  // Asks for a preview whose sentences the backend writes in the interface language. If the language is switched
+  // while the request is out, it is asked again once the answer is here, not before: the backend refuses a second
+  // operation on a group while one runs. wanted() says whether the answer is still needed. If the new request
+  // fails, the answer already here stands.
+  function askInPageLanguage(ask, wanted) {
+    var asked = DotBridgeI18n.changeCount();
+    return Promise.resolve(ask()).then(function (res) {
+      if (asked === DotBridgeI18n.changeCount() || !wanted()) return res;
+      return askInPageLanguage(ask, wanted).catch(function () { return null; }).then(function (again) {
+        var usable = Boolean(res && res.ok !== false);
+        return again && (again.ok !== false || !usable) ? again : res;
+      });
+    });
+  }
+
   function renderPreviewMetaCard(container, rows) {
     clearChildren(container);
     (rows || []).forEach(function (item) {
@@ -3499,126 +3558,12 @@
     });
   }
 
-  var joinStrings = {
-    "空文件": ["Empty file", "空ファイル"],
-    "（空占位文件）": ["Empty placeholder", "空のプレースホルダー"],
-    "还没有桥": ["No bridge", "ブリッジなし"],
-    "已添加群组，但打开群聊失败": ["Group added, but chat could not open", "追加しましたがチャットを開けません"],
-    "已切换到新群组：": ["Switched to ", "切り替えました · "],
-    "添加群组": ["Add Group", "グループを追加"],
-    "将加入": ["Ready to join", "参加可能"],
-    "只读加入": ["Join read-only", "読み取り専用で参加"],
-    "加入中…": ["Joining…", "参加中…"],
-    "加入": ["Join", "参加"],
-    "在这个仓库建桥": ["Create a bridge here", "ここにブリッジを作成"],
-    "返回": ["Back", "戻る"],
-    "生成预览中…": ["Preparing preview…", "プレビューを作成中…"],
-    "预览": ["Preview", "プレビュー"],
-    "建桥预览": ["Bridge preview", "ブリッジのプレビュー"],
-    "返回修改": ["Edit", "修正"],
-    "推送中…": ["Pushing…", "プッシュ中…"],
-    "确认推送": ["Confirm push", "確認してプッシュ"],
-    "可在此仓库建桥": ["You can create a bridge here", "ここにブリッジを作成できます"],
-    "建桥需要推送权限": ["Creating a bridge requires push permission", "作成にはプッシュ権限が必要です"],
-    "检查失败": ["Check failed", "確認失敗"],
-    "无法读取该仓库，请检查链接或权限。": ["Check the repository URL and permissions.", "URL と権限を確認してください。"],
-    "已添加": ["Already added", "追加済み"],
-    "该仓库已在你的群组列表中，无需重复添加。": ["This repository is in your group list.", "すでに追加されています。"],
-    "打开该群": ["Open group", "グループを開く"],
-    "只读加入不会发布评论。加入后可以查看信件，无法发信、邀请成员或编辑状态。": ["You can read letters. Sending, inviting and editing status are disabled. Joining posts no comment.", "閲覧のみ可能です。送信、招待、状態変更はできません。参加時にコメントは投稿されません。"],
-    "已检测到群聊桥": ["Bridge found", "ブリッジを検出"],
-    "分支 ": ["Branch ", "ブランチ "],
-    "身份 ": ["Account ", "アカウント "],
-    "，确认后即可加入。": [". Confirm to join.", "。確認すると参加します。"],
-    "预览写权限申请": ["Preview write request", "書き込み権限の申請を確認"],
-    "正在发送…": ["Sending…", "送信中…"],
-    "检查中…": ["Checking…", "確認中…"],
-    "申请已送达": ["Request delivered", "申請を送信しました"],
-    "无法确认送达，请检查仓库。不会自动重试。": ["Delivery unconfirmed. Check the repository. No automatic retries.", "配信未確認。リポジトリを確認してください。自動再送しません。"],
-    "以下提交评论对仓库读者可见": ["This commit comment will be visible to repository readers", "次のコミットコメントはリポジトリの閲覧者に公開されます"],
-    "确认发布评论": ["Post comment", "コメントを投稿"],
-    "检查": ["Check", "確認"],
-    "请输入 GitHub HTTPS 链接、SSH 链接或 owner/name": ["Enter a GitHub URL or owner/name", "GitHub URL または owner/name を入力してください"],
-    "无法读取 GitHub 仓库，请检查仓库是否存在及读取权限": ["Check the repository address and read access.", "リポジトリの場所と閲覧権限を確認してください。"],
-    "请群里现有成员把你加进成员名单": ["Ask a member to add you to the roster.", "メンバーに登録を依頼してください。"],
-    "工作目录的 origin 与群组不符": ["The folder’s origin does not match this group.", "フォルダの origin がグループと一致しません。"],
-    "请输入 GitHub 链接或 owner/name": ["Enter a GitHub URL or owner/name", "GitHub URL または owner/name を入力してください"],
-    "检查失败，未收到后端响应": ["No response from the client", "応答がありません"],
-    "正在克隆并登记群组，请稍候…": ["Cloning and registering the group…", "クローンして登録中…"],
-    "加入群组失败": ["Could not join group", "参加できません"],
-    "已只读加入，未发送申请": ["Joined read-only. No request sent.", "読み取り専用で参加しました。申請は未送信です。"],
-    "已加入": ["Joined", "参加しました"],
-    "目标仓库：": ["Repository · ", "リポジトリ · "],
-    "目标仓库": ["Repository", "リポジトリ"],
-    "目标分支": ["Branch", "ブランチ"],
-    "本机平台": ["Platform", "プラットフォーム"],
-    "关联工作目录": ["Linked folder", "関連フォルダー"],
-    "预览哈希": ["Preview hash", "プレビューのハッシュ"],
-    "根目录改动": ["Root file change", "ルートの変更"],
-    "AGENTS.md 将被修改": ["AGENTS.md will change", "AGENTS.md を変更します"],
-    "你勾选了指向桥提示，以下为将写入仓库根目录 AGENTS.md 的完整内容：": ["Review the full contents to be written to AGENTS.md.", "AGENTS.md に書き込む全文を確認してください。"],
-    "将向 ": ["Push to ", "送信先 "],
-    " 推送一个只含以上文件的提交": [" in a commit containing only the files above", " に上のファイルだけを含むコミットをプッシュします"],
-    "生成建桥预览失败": ["Could not prepare the bridge preview", "プレビューを作成できません"],
-    "正在推送建桥提交并登记群组，请稍候…": ["Pushing the bridge and registering the group…", "プッシュして登録中…"],
-    "推送建桥失败，请返回修改或重试": ["Push failed. Review the changes and try again.", "プッシュに失敗しました。修正して再試行してください。"],
-    "已建桥": ["Bridge created", "作成しました"],
-    "GitHub 链接或 owner/name": ["GitHub URL or owner/name", "GitHub URL または owner/name"],
-    "github.com/owner/repo 或 owner/repo": ["github.com/owner/repo", "github.com/owner/repo"],
-    "支持 HTTPS 链接、SSH 链接或 owner/name。": ["HTTPS, SSH or owner/name", "HTTPS、SSH または owner/name"],
-    "分支（留空使用仓库默认分支）": ["Branch (blank for repository default)", "ブランチ（空欄で既定値）"],
-    "关联本机工作目录（可选）": ["Link a local clone (optional)", "ローカルクローンを関連付ける（任意）"],
-    "留空或填写本地仓库路径": ["Local clone root", "クローンのルート"],
-    "请选择此仓库的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。": ["Use the root of a clone of this repository. With Claude, linking writes your identity and a SessionStart hook to .claude/settings.local.json and backs up the existing file.", "このリポジトリのクローンのルートを指定してください。Claude 利用時は既存ファイルをバックアップして .claude/settings.local.json にユーザー情報と SessionStart フックを書き込みます。"],
-    "在 AGENTS.md 加一行指向桥": ["Add a bridge reference to AGENTS.md", "AGENTS.md にブリッジへの参照を追加"],
-    "会改动仓库根目录的 AGENTS.md": ["Changes AGENTS.md in the repository root", "ルートの AGENTS.md を変更します"],
-    "返回上一步": ["Back", "戻る"],
-    "关闭": ["Close", "閉じる"],
-    "没有推送权限": ["No push permission", "プッシュ権限なし"],
-    "该群协议版本较新，请更新 Dot Bridge": ["Newer protocol. Update Dot Bridge.", "新しいプロトコルです。更新してください。"],
-    "语言": ["Language", "言語"],
-    "AI 助手": ["AI backend", "AI バックエンド"],
-    "转到去处": ["Handoff target", "引き継ぎ先"],
-    "重新打开引导": ["Open Setup", "セットアップを開く"],
-    "开机常驻托盘": ["Tray at sign-in", "ログイン時のトレイ"],
-    "登录系统后自动启动 Dot Bridge 托盘。关闭托盘后扫描继续。": ["Start the tray at sign-in. Scanning continues when closed.", "ログイン時に起動します。終了してもスキャンは継続します。"],
-    "设置": ["Settings", "設定"],
-    "快捷键": ["Shortcut", "ショートカット"],
-    "未设置": ["Not set", "未設定"],
-    "操作失败，请检查仓库、分支、克隆目录及权限。": ["Check the repository, branch, clone root and permissions.", "リポジトリ、ブランチ、クローンのルートと権限を確認してください。"]
-  };
-
-  function J(key) {
-    var lang = window.DotBridgeData.language;
-    var pair = joinStrings[key];
-    return pair && (lang === "en" || lang === "ja") ? pair[lang === "en" ? 0 : 1] : key;
-  }
-
-  // A failed call's message: the backend's own text as it is (contract-back §4, 3: in en/ja the backend has
+  // A failed call's message: the backend's own text as it is (in en/ja the backend has
   // already put its general sentence there; code join_failed only says it did and changes nothing here), or,
   // when there is no text at all, the panel's own sentence for the step.
   function joinError(result, fallbackKey) {
     var message = result && typeof result.error === "string" ? result.error.trim() : "";
     return message || T(fallbackKey || (result && result.fallbackKey) || "groupadmin.join_failed_fallback");
-  }
-
-  function translateControls() {
-    document.querySelectorAll("#open-add-group-btn span, #add-group-sheet *, .setting-list *, #add-group-sheet").forEach(function (el) {
-      // Marked elements take their text from the catalogs (apply) or from the script that owns them.
-      if (el.matches("[data-i18n], [data-i18n-attr]") || el.closest("[data-i18n-js]")) return;
-      if (!el.children.length && !el.matches("input, option, pre") && !el.closest(".sheet-result, .preview-files-list, .preview-meta-card, .setting-update-box")) {
-        if (!el.dataset.label && joinStrings[el.textContent]) el.dataset.label = el.textContent;
-        if (el.dataset.label) el.textContent = J(el.dataset.label);
-      }
-      ["placeholder", "aria-label", "title"].forEach(function (attr) {
-        var key = "data-source-" + attr;
-        if (joinStrings[el.getAttribute(attr)]) el.setAttribute(key, el.getAttribute(attr));
-        if (el.hasAttribute(key)) el.setAttribute(attr, J(el.getAttribute(key)));
-      });
-    });
-    renderPin();
-    renderWindowButtons();
-    renderSettingsUpdateSection();
   }
 
   function createFileAccordionItem(opts) {
@@ -3675,29 +3620,22 @@
     return item;
   }
 
-  // contract-back §4, 1 and 2: the check answers no_bridge (also as its status), joining answers create_bridge.
+  // The check answers no_bridge (also as its status), joining answers create_bridge.
   // The backend's sentence is not looked at.
   function isNoBridgeError(res) {
     if (!res || res.ok !== false) return false;
     return res.status === "no_bridge" || res.code === "no_bridge" || res.code === "create_bridge";
   }
 
-  // Wire values: readonly_reason as the backend stores and compares it (groupadmin, invites), and the platform
-  // cell of a member who has not joined yet (parser.NOT_JOINED). Shown through a key, never changed in place.
-  // They are not in i18n.js's WIRE table yet (contract-front §4.3): this table can move there.
-  /* i18n-exempt-begin: wire readonly_reason values and the roster cell of a member not joined yet */
-  var READONLY_REASON_KEYS = {
-    "没有推送权限": "groupadmin.reason_no_push",
-    "该群协议版本较新，请更新 Dot Bridge": "groupadmin.reason_newer_protocol"
-  };
+  // A wire value: the platform cell of a member who has not joined yet (parser.NOT_JOINED), shown as it is.
+  /* i18n-exempt-begin: wire roster cell of a member not joined yet */
   var ROSTER_NOT_JOINED = "待填";
   /* i18n-exempt-end */
 
-  // A readonly_reason to show: a wire value in the current language; anything else (a reason the backend has
-  // already written in the language) as it is.
+  // A readonly_reason to show: a wire value (the backend stores and compares it) in the current language;
+  // anything else (a reason the backend has already written in the language) as it is.
   function readonlyReasonText(reason) {
-    var raw = reason === null || reason === undefined ? "" : String(reason).trim();
-    return Object.prototype.hasOwnProperty.call(READONLY_REASON_KEYS, raw) ? T(READONLY_REASON_KEYS[raw]) : raw;
+    return DotBridgeI18n.wire("readonly_reason", reason);
   }
 
   function selectAndOpenNewGroup(groupKey, fallbackLabel) {
@@ -4274,7 +4212,11 @@
     setBoxMessage(inviteFormErrorEl, "");
     renderInviteSheet();
 
-    window.DotBridgeData.invitePreview(flow.group, login).then(function (res) {
+    // After a reload for a language switch that is still out (the user went back to the form meanwhile).
+    Promise.resolve(flow.reload).then(function () {
+      return askInPageLanguage(function () { return window.DotBridgeData.invitePreview(flow.group, login); },
+        function () { return flow.open; });
+    }).then(function (res) {
       flow.busy = false;
       if (!res || res.ok === false) {
         sayBox(inviteFormErrorEl, function () { return joinError(res, "groupadmin.invite_preview_failed"); });
@@ -4383,14 +4325,16 @@
     if (flow.busy || !flow.preview) return;
     var key = flow.group;
     var login = flow.preview.login || inviteLoginInputEl.value.trim();
-    var hash = flow.preview.preview_hash;
 
     flow.busy = true;
     setBoxMessage(invitePreviewErrorEl, "");
     sayBox(invitePushProgressEl, "groupadmin.sending_invite_progress");
     renderInviteSheet();
 
-    window.DotBridgeData.inviteConfirm(key, login, hash, true).then(function (res) {
+    // A reload for a language switch finishes first: its answer carries the hash to confirm.
+    Promise.resolve(flow.reload).then(function () {
+      return window.DotBridgeData.inviteConfirm(key, login, flow.preview.preview_hash, true);
+    }).then(function (res) {
       flow.busy = false;
       setBoxMessage(invitePushProgressEl, "");
       if (!res || res.ok === false) {
@@ -4447,7 +4391,9 @@
     closeLeaveGroupBtnEl.disabled = false;
     showFloatingCard(leaveGroupCardEl, Boolean(instant));
 
-    window.DotBridgeData.leaveGroupPreview(groupObj.group).then(function (res) {
+    askInPageLanguage(function () { return window.DotBridgeData.leaveGroupPreview(groupObj.group); }, function () {
+      return reqId === state.leaveRequest && Boolean(state.leaveTarget);
+    }).then(function (res) {
       if (reqId !== state.leaveRequest || !state.leaveTarget) return;
       state.leaveLoading = false;
       if (!res || res.ok === false) {
@@ -4483,7 +4429,10 @@
     cancelLeaveGroupBtnEl.disabled = true;
     closeLeaveGroupBtnEl.disabled = true;
 
-    window.DotBridgeData.leaveGroupConfirm(target.group, target.previewHash, true).then(function (res) {
+    // A reload for a language switch finishes first: its answer carries the hash to confirm.
+    Promise.resolve(target.reload).then(function () {
+      return window.DotBridgeData.leaveGroupConfirm(target.group, target.previewHash, true);
+    }).then(function (res) {
       state.leaveBusy = false;
       if (!res || res.ok === false) {
         confirmLeaveGroupBtnEl.disabled = false;
@@ -4500,10 +4449,46 @@
     });
   }
 
+  // The previews of a leave and of an invitation carry sentences the backend wrote in the language of the
+  // request (the leave description, the invitation note): a switch asks for them again and draws them in
+  // place. The step, what was typed and the files opened stay; a request that fails keeps what is shown. The
+  // request is kept as .reload while it is out: one at a time, and a confirmation waits for it.
+  function reloadLeavePreview() {
+    var target = state.leaveTarget;
+    if (!target || state.leaveBusy || state.leaveLoading || target.reload || !target.previewHash) return;
+    target.reload = askInPageLanguage(function () { return window.DotBridgeData.leaveGroupPreview(target.group); },
+      function () { return state.leaveTarget === target; }).catch(function () { return null; }).then(function (res) {
+      target.reload = null;
+      if (state.leaveTarget !== target) return;
+      if (!res || res.ok === false || typeof res.preview_hash !== "string" || !res.preview_hash) return;
+      target.previewHash = res.preview_hash;
+      target.localOnly = Boolean(res.local_only);
+      var description = (typeof res.description === "string" && res.description.trim()) ? res.description.trim() : "";
+      sayText(leaveGroupDescEl, function () {
+        return description || T(target.localOnly ? "groupadmin.leave_local_only_desc" : "groupadmin.leave_desc");
+      });
+    });
+  }
+
+  function reloadInvitePreview() {
+    var flow = state.inviteFlow;
+    if (!flow.open || flow.busy || flow.reload || flow.step !== "preview" || !flow.preview) return;
+    var login = flow.preview.login || inviteLoginInputEl.value.trim();
+    var wanted = function () { return flow.open && flow.step === "preview"; };
+    flow.reload = askInPageLanguage(function () { return window.DotBridgeData.invitePreview(flow.group, login); },
+      wanted).catch(function () { return null; }).then(function (res) {
+      flow.reload = null;
+      if (!wanted() || !res || res.ok === false) return;
+      flow.preview = res;
+      renderInvitePreviewContent();
+    });
+  }
+
   // A language switch: text kept as keys is written again; panels drawn from state are drawn again. Input, the
   // files opened in a preview and requests in flight stay as they are.
   DotBridgeI18n.onChange(function () {
     resayPanelTexts();
+    reloadLeavePreview();
     if (state.addFlow.open) {
       renderAddGroupSheet();
       if (state.addFlow.step === "bridge-preview" && state.addFlow.bridgePreview) renderBridgePreviewContent();
@@ -4511,13 +4496,11 @@
     if (state.inviteFlow.open) {
       renderInviteSheet();
       if (state.inviteFlow.step === "preview" && state.inviteFlow.preview) renderInvitePreviewContent();
+      reloadInvitePreview();
     }
   });
 
   /* ====== 通知信箱面板 ====== */
-
-  var T = DotBridgeI18n.T;
-  var TN = DotBridgeI18n.TN;
 
   // The tag of each notice kind; the tone stays in NOTICE_KIND_META, an update notice takes U("notice_update_label").
   var NOTICE_KIND_LABEL_KEYS = {
@@ -5577,9 +5560,8 @@
         titleEl.textContent = U("banner_can_upgrade_nover", { group: single.label });
       }
       if (!st.can_upgrade) {
-        reasonText = (typeof st.reason === "string" && st.reason.trim())
-          ? st.reason.trim()
-          : (st.supported === false ? U("reason_unsupported_fallback") : U("banner_all_no_push"));
+        reasonText = upgradeReasonText(st.reason, st.reason_code)
+          || (st.supported === false ? U("reason_unsupported_fallback") : U("banner_all_no_push"));
       }
     } else {
       titleEl.textContent = U("banner_multi_upgrade", { n: available.length });
@@ -5690,14 +5672,16 @@
   }
 
   // The backend writes a group's reason in the language of the moment: a switch fetches again the statuses that
-  // carry one, for the banner and for an open modal, whose entries keep the reason they were opened with.
+  // carry one, for the banner and for an open modal, whose entries keep the reason they were opened with. A
+  // reason with a known code is worded by this page and needs no request.
   DotBridgeI18n.onChange(function () {
     if (!state.data) return;
     var flow = state.upgradeFlow;
     var session = flow.session;
+    reloadUpgradePreviews();
     var keys = Object.keys(state.upgradeStatusByGroup).filter(function (key) {
       var st = state.upgradeStatusByGroup[key];
-      return Boolean(st && typeof st.reason === "string" && st.reason.trim());
+      return Boolean(st && typeof st.reason === "string" && st.reason.trim() && !isKnownUpgradeReason(st.reason_code));
     });
     if (!keys.length) return;
     Promise.all(keys.map(function (key) { return fetchUpgradeStatusForGroup(key, true); })).then(function () {
@@ -5784,7 +5768,7 @@
     }
     if (!entry.canUpgrade) {
       if (entry.supported === false) {
-        var unsupReason = entry.reason || U("reason_unsupported_fallback");
+        var unsupReason = upgradeReasonText(entry.reason, entry.reasonCode) || U("reason_unsupported_fallback");
         return { kind: "unsupported", chip: U("chip_unsupported"), tone: "no-push", canRetry: false, title: unsupReason };
       }
       return {
@@ -5792,7 +5776,7 @@
         chip: U("chip_no_push"),
         tone: "no-push",
         canRetry: false,
-        title: entry.reason || U("chip_no_push")
+        title: upgradeReasonText(entry.reason, entry.reasonCode) || U("chip_no_push")
       };
     }
     if (entry.confirmState === "upgrading") {
@@ -6160,8 +6144,8 @@
       roDesc.className = "upgrade-readonly-desc";
       // reason_code "no_push" says the backend's reason is the title above; then the description explains it.
       roDesc.textContent = entry.supported === false
-        ? (entry.reason || U("reason_unsupported_fallback"))
-        : (entry.reason && entry.reasonCode !== "no_push" ? entry.reason : U("no_push_body_desc"));
+        ? (upgradeReasonText(entry.reason, entry.reasonCode) || U("reason_unsupported_fallback"))
+        : (entry.reason && entry.reasonCode !== "no_push" ? upgradeReasonText(entry.reason, entry.reasonCode) : U("no_push_body_desc"));
       roCard.appendChild(roDesc);
       container.appendChild(roCard);
       return container;
@@ -6834,9 +6818,11 @@
 
     var choiceObj = (choices && typeof choices === "object") ? choices : {};
     var hasChoices = Object.keys(choiceObj).length > 0;
-    return Promise.resolve(
-      window.DotBridgeData.upgradeBridgePreview(groupKey, hasChoices ? choiceObj : null)
-    ).then(function (res) {
+    return Promise.resolve(entry.reload).then(function () {
+      return askInPageLanguage(function () {
+        return window.DotBridgeData.upgradeBridgePreview(groupKey, hasChoices ? choiceObj : null);
+      }, function () { return sessionId === flow.session && reqId === entry.request && flow.open; });
+    }).then(function (res) {
       if (sessionId !== flow.session || reqId !== entry.request || !flow.open) return null;
       entry.loading = false;
       entry.updatingChoice = false;
@@ -6852,6 +6838,7 @@
         return null;
       }
       entry.preview = res;
+      entry.previewWords = DotBridgeI18n.changeCount();
       entry.previewError = "";
       entry.confirmError = "";
       if (entry.confirmState === "failed") {
@@ -6909,6 +6896,43 @@
       renderUpgradeModal();
       return null;
     });
+  }
+
+  // A preview's merge summary, overwrite warning and notes are the backend's sentences of the moment too. After a
+  // switch the previews on screen are asked for again with the same choices, two groups at a time like the first
+  // ones. Only the words are at stake: meanwhile a group stays as it is and can be upgraded, and it also stays
+  // as it is when the request fails. entry.previewWords is the changeCount() of the words it shows; entry.reload
+  // is the request while it is out, and any other request for the group waits for it.
+  var upgradeReloads = 0;
+
+  function reloadUpgradePreviews() {
+    var flow = state.upgradeFlow;
+    if (!flow.open || upgradeReloads >= 2) return;
+    var key = flow.order.find(function (k) {
+      var e = flow.entries[k];
+      return Boolean(e && e.preview && e.previewWords !== DotBridgeI18n.changeCount() && !e.reload &&
+        !e.loading && !e.updatingChoice && !e.choiceDirty && e.confirmState !== "upgrading" && e.confirmState !== "done");
+    });
+    if (!key) return;
+    var entry = flow.entries[key];
+    var reqId = entry.request;
+    var current = function () { return flow.open && flow.entries[key] === entry && entry.request === reqId; };
+    upgradeReloads += 1;
+    entry.reload = askInPageLanguage(function () {
+      return window.DotBridgeData.upgradeBridgePreview(key, Object.keys(entry.choices).length ? entry.choices : null);
+    }, current).catch(function () { return null; }).then(function (res) {
+      upgradeReloads -= 1;
+      entry.reload = null;
+      entry.previewWords = DotBridgeI18n.changeCount();
+      if (current() && res && res.ok !== false) {
+        entry.preview = res;
+        var scrollTop = upgradeModalBodyEl ? upgradeModalBodyEl.scrollTop : 0;
+        renderUpgradeModal();
+        if (upgradeModalBodyEl) upgradeModalBodyEl.scrollTop = scrollTop;
+      }
+      reloadUpgradePreviews();
+    });
+    reloadUpgradePreviews();
   }
 
   function startBackgroundUpgradePreviews(sessionId, priorityKey) {
@@ -7065,6 +7089,8 @@
         supported: st.supported !== false,
         expanded: Boolean(expandGroupKey && item.group === expandGroupKey),
         previewLoaded: !canAct,
+        previewWords: 0,
+        reload: null,
         loading: false,
         updatingChoice: false,
         request: 0,
@@ -7333,9 +7359,13 @@
 
     targets.forEach(function (groupKey, idx) {
       chain = chain.then(function () {
+        // A reload for a language switch finishes first; its answer carries the hash to confirm.
+        var waiting = flow.entries[groupKey];
+        return waiting && waiting.reload;
+      }).then(function () {
         if (sessionId !== flow.session || !flow.open) return;
         var entry = flow.entries[groupKey];
-        if (!entry || !entry.canUpgrade) return;
+        if (!entry || !isEntryEligibleForConfirm(entry)) return;
         if (entry.status && (entry.status.readonly || entry.status.has_push === false || entry.status.can_upgrade === false)) {
           return;
         }
@@ -7481,7 +7511,8 @@
     size_mismatch: "err_size_mismatch",
     launch_failed: "err_launch_failed",
     preview_changed: "err_preview_changed",
-    confirm_required: "err_confirm_required"
+    confirm_required: "err_confirm_required",
+    busy: "err_busy"
   };
 
   function appUpdateFailure(res, fallback) {
@@ -8458,7 +8489,9 @@
   function applyInitialOpenParam() {
     if (initialOpenHandled) return;
     initialOpenHandled = true;
-    translateControls();
+    renderPin();
+    renderWindowButtons();
+    renderSettingsUpdateSection();
     var openParam = window.DotBridgeData.getQueryParam("open");
     var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
     var firstWritable = groups.find(function (g) { return g && !g.readonly; }) || groups[0] || null;
@@ -8747,12 +8780,12 @@
   document.getElementById("close-hotkey-btn").addEventListener("click", closeAllCards);
   document.getElementById("clear-hotkey-btn").addEventListener("click", function () {
     hotkeyInputEl.value = "";
-    setHotkeyFeedback(T("notices.hotkey_cleared_hint"), false);
+    setHotkeyHint("notices.hotkey_cleared_hint", null, false);
     focusWithoutScroll(hotkeyInputEl);
   });
   document.getElementById("reset-hotkey-btn").addEventListener("click", function () {
     hotkeyInputEl.value = "Alt+Z";
-    setHotkeyFeedback(T("notices.hotkey_reset_hint"), false);
+    setHotkeyHint("notices.hotkey_reset_hint", null, false);
   });
   document.getElementById("save-hotkey-btn").addEventListener("click", saveHotkey);
 
@@ -8768,7 +8801,7 @@
     if ((ev.key === "Backspace" || ev.key === "Delete") && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) {
       ev.preventDefault();
       hotkeyInputEl.value = "";
-      setHotkeyFeedback(T("notices.hotkey_cleared_hint"), false);
+      setHotkeyHint("notices.hotkey_cleared_hint", null, false);
       return;
     }
     ev.preventDefault();
@@ -8781,24 +8814,24 @@
 
     if (isPureModifier) {
       if (mods.length) {
-        setHotkeyFeedback(T("notices.hotkey_recording_hint", { keys: mods.join("+") }), false);
+        setHotkeyHint("notices.hotkey_recording_hint", { keys: mods.join("+") }, false);
       } else {
-        setHotkeyFeedback(T("notices.hotkey_modifier_error"), true);
+        setHotkeyHint("notices.hotkey_modifier_error", null, true);
       }
       return;
     }
     if (ev.metaKey) {
-      setHotkeyFeedback(T("notices.hotkey_meta_error"), true);
+      setHotkeyHint("notices.hotkey_meta_error", null, true);
       return;
     }
     var mainKey = extractMainKey(ev);
     if (!mods.length || !mainKey) {
-      setHotkeyFeedback(T("notices.hotkey_invalid_error"), true);
+      setHotkeyHint("notices.hotkey_invalid_error", null, true);
       return;
     }
     var combo = mods.concat([mainKey]).join("+");
     hotkeyInputEl.value = combo;
-    setHotkeyFeedback(T("notices.hotkey_recorded_hint", { keys: combo }), false);
+    setHotkeyHint("notices.hotkey_recorded_hint", { keys: combo }, false);
   });
 
   document.getElementById("open-settings-btn").addEventListener("click", function () {
@@ -8833,7 +8866,6 @@
   // Panels owned by one unit add their own DotBridgeI18n.onChange next to their render function.
   DotBridgeI18n.onChange(function () {
     fullRefreshDue = true;
-    translateControls();
     renderAppUpdateBanner();
     renderUpgradeBanner();
     renderSettingsUpdateSection();
@@ -8921,11 +8953,11 @@
     window.DotBridgeData.setTray(next).then(function (res) {
       if (res && res.ok === false) {
         renderTraySwitch(prev);
-        showToast(res.error || T("notices.tray_failed"));
+        showToast(res.error || trayWord("failed"));
         return;
       }
       if (state.settings) state.settings.tray_enabled = next;
-      showToast(T(next ? "notices.tray_on" : "notices.tray_off"));
+      showToast(trayWord(next ? "on" : "off"));
     });
   });
 

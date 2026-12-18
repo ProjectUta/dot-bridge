@@ -1194,9 +1194,8 @@
     return obj;
   }
 
-  // readonly_reason is a wire value: the backend sends it as it is and the page maps it for
-  // display. i18n.js's WIRE table does not list it yet, so its one literal is kept here as preview sample data.
-  var NO_PUSH_REASON = "没有推送权限";  // i18n: preview
+  // readonly_reason is a wire value: the backend sends it as it is and the page maps it for display.
+  var NO_PUSH_REASON = "没有推送权限";  // i18n: wire
 
   var SETUP_PRESETS = ["missing", "downloading", "logged-out", "logged-in", "mixed", "skip", "plaintext", "offline", "old-gh", "active-api", "missing-npm", "missing-git", "first-review"];
 
@@ -1235,7 +1234,7 @@
         job_busy: "Another install or login job is already running",
         need_confirm: "Confirmation is required before continuing",
         invalid_backend: "Selected AI backend is not currently available",
-        invalid_workdir: "Default work folder must be a valid absolute path",
+        invalid_workdir: "Default working folder must be a valid absolute path",
         plaintext_err: "gh stored a plaintext token in hosts.yml. Switch to the system credential store before continuing.",
         backend_switched: "Switched to " + (extra || "") + " for future analyses",
         api_key_invalid: "Invalid API key format (at least 5 visible characters)",
@@ -3287,7 +3286,7 @@
       return Promise.resolve({
         ok: true,
         key: key,
-        status: previewText("preview.bridge_created"),
+        status: "已建桥",  // i18n: wire
         sha: "53fd53bd14c31afdd7aa5f605bdc9f22c7ea669e"
       });
     },
@@ -3317,12 +3316,10 @@
         classification: older ? "older-major" : (customized ? "customized" : "up-to-date"),
         customized: customized, available: !current, can_upgrade: !current && !group.readonly,
         has_push: !group.readonly, readonly: Boolean(group.readonly),
-        reason: "", reason_code: group.readonly ? "no_push" : ""
+        // Written once, in the language of this answer, as by the app's backend; the page words reason_code.
+        reason: group.readonly ? previewText("preview.upgrade_needs_write") : "",
+        reason_code: group.readonly ? "no_push" : ""
       };
-      // The sidebar keeps this answer and reads reason again whenever it redraws, so the stand-in gives it in the
-      // language of the moment. The app's backend writes it once, in the language at the time: after a switch the
-      // page should show its own text for reason_code or ask again.
-      if (group.readonly) localized(result, "reason", "preview.upgrade_needs_write");
       return Promise.resolve(result);
     },
 
@@ -3506,7 +3503,8 @@
       return Promise.resolve({
         ok: true,
         key: groupObj.group,
-        status: previewText("preview.invite_sent"),
+        status: "已邀请",  // i18n: wire
+        message: previewText("preview.invite_sent_to", { name: login }),
         github_invite: "sent",
         sha: null
       });
@@ -3571,7 +3569,7 @@
       return Promise.resolve({
         ok: true,
         key: key,
-        status: previewText("preview.left_status"),
+        status: "已退出",  // i18n: wire
         local_only: Boolean(saved.local_only)
       });
     },

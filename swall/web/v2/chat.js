@@ -773,7 +773,7 @@
           var hasPending = files.some(function (f) { return f && f.explain_status === "pending"; });
           var defaultTitle = w.first_run
             ? T("chat.warning_first_run_title")
-            : T("chat.warning_files_title", { n: files.length });
+            : TN("chat.warning_files_title", files.length);
           return {
             kind: "warning",
             group: w.group,
@@ -1093,8 +1093,8 @@
 
     var pathEl = document.createElement("span");
     pathEl.className = "warning-file-path";
-    pathEl.textContent = f.path;
-    pathEl.title = f.path;
+    pathEl.textContent = f.label || f.path;
+    pathEl.title = f.label || f.path;
     rowBtn.appendChild(pathEl);
 
     if (f.explain_status === "pending") {
@@ -3571,6 +3571,7 @@
     if (!window.DotBridgeData.hasBackend() && ev && ev.key === "dotbridge_v2_language" && ev.newValue) {
       try {
         DotBridgeI18n.setLang(JSON.parse(ev.newValue));
+        if (!(devicesChat && devicesChat.isActive())) refresh();  // sample texts follow the language: fetch again
       } catch (_err) {
         // Ignore malformed storage values
       }

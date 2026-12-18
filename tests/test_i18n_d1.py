@@ -38,9 +38,10 @@ class ShellSwitchTests(unittest.TestCase):
 
     def test_sidebar_states_read_like_the_page_opened_in_the_language(self):
         # The sidebar, the alert mode panel, the shortcut card and the member nicknames card of the preview.
-        # The settings card is below with a fake backend: the preview's settings do not follow a switch yet.
+        # The settings card is checked below with a fake backend too, for what the backend writes into it.
         assert_switch_matches_direct(self, [("drawer.html", ""), ("drawer.html", "open=remind"),
-                                            ("drawer.html", "open=hotkey"), ("drawer.html", "open=remarks")])
+                                            ("drawer.html", "open=hotkey"), ("drawer.html", "open=remarks"),
+                                            ("drawer.html", "open=settings")])
 
     def test_sidebar_frame_has_no_chinese_left_in_english(self):
         # Every text of the frame itself (not the group names, letters and topics of the preview data).
@@ -133,7 +134,7 @@ run(async () => {
 """)
 
     def test_settings_card_switches_with_its_backend_written_options(self):
-        # The labels are the catalog's (decisions §5: translateControls no longer writes them); the options are
+        # The labels are the catalog's; the options are
         # written by the backend in the language and fetched again; "Not set", "(unavailable)" and the empty
         # handoff list are the sidebar's own. Switched from zh, the card reads like the card opened in en.
         self.node(r"""
@@ -231,7 +232,8 @@ run(async () => {
     const out = {};
     document.querySelectorAll("#group-nav-list .group-row").forEach(row => {
       out[text(row.querySelector(".nav-item-label"))] = [".pill-unread", ".group-err-icon", ".pill-upgrade", ".group-more-btn"]
-        .map(sel => row.querySelector(sel)).filter(Boolean).map(el => [el.title, el.getAttribute("aria-label"), text(el)]);
+        .map(sel => [sel, row.querySelector(sel)]).filter(([, el]) => el)
+        .map(([sel, el]) => [sel, el.title, el.getAttribute("aria-label"), text(el)]);
     });
     return out;
   };
@@ -242,22 +244,26 @@ run(async () => {
   rename.focus();
   const renaming = () => [document.querySelector(".group-rename-input") === rename, rename.value,
     document.activeElement === rename, rename.getAttribute("aria-label")];
-  const zhWords = rowWords();
+  // all of them but the group's error, which is the backend's text and waits for the next snapshot
+  const ownWords = words => Object.fromEntries(Object.entries(words).map(([label, row]) =>
+    [label, row.filter(words => words[0] !== ".group-err-icon")]));
   DotBridgeI18n.setLang("ja");
   assert.deepEqual(renaming(), [true, "Renamed", true, "グループの表示名を編集"]);
   // the group list is not drawn again while a group is renamed; its own words follow in place
   const tags = () => [".pill-awaiting", ".pill-readonly"].map(sel => text(document.querySelector("#group-nav-list " + sel)))
     .concat([document.querySelector("#group-nav-list .group-more-btn").title]);
   assert.deepEqual(tags(), ["書き込み権限待ち", "読み取り専用", "グループの操作"]);
-  const jaWords = rowWords();
-  assert.notDeepEqual(jaWords, zhWords);
+  const atSwitch = ownWords(rowWords());
   await window.DotBridgeV2.refresh();
   await page.settle();
+  // the snapshot after the switch is in ja, the backend's words in the rows (a group's error) too
+  const jaWords = rowWords();
+  assert.ok(!jaWords["芦苇声库"].some(words => words.some(w => /[一-龥]{4}/.test(w) && !/[ぁ-ヿ]/.test(w))), "no zh error left");
   assert.deepEqual(renaming(), [true, "Renamed", true, "グループの表示名を編集"]);
   // the rest of the sidebar was drawn again around it
   assert.equal(text(document.querySelector("#pending-nav-list .pill-warn")), "変更");
   assert.deepEqual(tags(), ["書き込み権限待ち", "読み取り専用", "グループの操作"]);
-  assert.deepEqual(rowWords(), jaWords);
+  assert.deepEqual(ownWords(jaWords), atSwitch);
   // the same words as the list drawn anew in ja once the rename is given up
   page.fire(rename, "keydown", {key: "Escape"});
   await page.settle();
@@ -352,8 +358,8 @@ run(async () => {
 """)
 
     def test_notice_kind_labels_follow_the_language(self):
-        # The kind labels of the notifications live with the sidebar's frame (NOTICE_KIND_META); they are read
-        # when a notice is drawn, so an open notification list shows them in the new language.
+        # The kind labels of the notifications (NOTICE_KIND_LABEL_KEYS) are read when a notice is drawn, so an open
+        # notification list shows them in the new language.
         self.node(r"""
 const page = openPage("drawer.html", {search: "?preview=1&lang=zh&open=notices", hash: ""});
 const WANT = {en: {invite: "Invite", member: "Member", perm: "Access", group: "Joined", announce: "Announcement",

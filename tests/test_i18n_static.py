@@ -53,10 +53,10 @@ LANG_NAMES = frozenset({"中文", "日本語"})
 KEY_LITERAL = re.compile(r"^([a-z][a-z0-9_]*)\.([a-z][a-z0-9_]*)$")
 KEY_START = re.compile(r"^([a-z][a-z0-9_]*)\.([a-z0-9_]*)$")
 FILE_SUFFIXES = {"js", "html", "css", "json", "md", "png", "svg", "ico", "txt", "py"}
-# Tables that already carry zh/en/ja (kept in place, decisions §1.2). joinStrings goes when Z removes it.
+# Tables that already carry zh/en/ja (kept in place).
 NAMED_TABLES = {
     "drawer.js": ("var UPGRADE_STRINGS = {", "var APP_UPDATE_STRINGS = {", "var PIN_STRINGS = {",
-                  "var WINDOW_STRINGS = {", "var joinStrings = {"),
+                  "var WINDOW_STRINGS = {"),
     "chat.js": ("var WINDOW_STRINGS = {",),
     "setup.js": ("var STRINGS = {",),
     "devices.js": ("var STRINGS = {",),
@@ -631,6 +631,17 @@ class CatalogTests(unittest.TestCase):
         _violations, errors, catalogs = run()
         self.assertIn("common", catalogs)
         self.assertEqual(errors, [])
+
+    def test_the_whole_front_end_passes_the_strict_mode(self):
+        # Every part has been migrated: the whole tree is held to what a --range demands of its part.
+        violations, errors, _catalogs = run()
+        self.assertEqual({name: hits for name, hits in violations.items() if hits}, {})
+        self.assertEqual(errors, [])
+        planted = (WEB / "drawer.js").read_text("utf-8").replace("(function () {", '(function () {\n  var planted = "写死";', 1)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main(["--strict"]), 0)
+            self.assertEqual(main(["--strict"], {"drawer.js": planted}), 1)
+        self.assertIn("drawer.js:2: string: 写死", out.getvalue())
 
     def test_report_mode_lists_violations_without_failing(self):
         violations, _errors, _catalogs = run()

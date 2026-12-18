@@ -1,8 +1,8 @@
-"""Notices and updates (unit D3) in every interface language, and what a language switch does to them.
+"""Notices and updates in every interface language, and what a language switch does to them.
 
 Node runs drawer.html in tests/fake_dom.js, with the preview data of mock.js or with a fake backend whose data
 has no Chinese: then no Chinese may show in English, and no Chinese text of the same view in Japanese. The fake
-backend also answers with the codes of contract-back §4 (code, reason_code, analysis_code), which decide
+backend also answers with codes (code, reason_code, analysis_code), which decide
 instead of the backend's sentences.
 """
 import shutil
@@ -125,7 +125,7 @@ run(async () => {
   assert.equal($("toast").textContent, "Language updated");
   assert.equal($("notice-sheet-title").textContent, "Notifications");
   assert.deepEqual(textsOf(".notice-kind-tag"),
-    ["Invite", "Member", "Permission", "Joined", "Announcement", "Announcement", "Announcement", "Notice"]);
+    ["Invite", "Member", "Access", "Joined", "Announcement", "Announcement", "Announcement", "Notice"]);
   assert.deepEqual(textsOf(".notice-risk-pill"), ["Risk: High"]);
   assert.ok(textsOf(".notice-item-sender").includes("From mallory (admin)"));
   assert.deepEqual(textsOf(".notice-safe-tag"), ["Passed the safety wall"]);
@@ -381,7 +381,7 @@ run(async () => {
 });
 """
 
-# The backend writes notices and upgrade reasons in the interface language (contract-back §6, B1): a switch while
+# The backend writes notices and upgrade reasons in the interface language: a switch while
 # they are on screen fetches them again. Also: the notices button has our tip even when the notices cannot load.
 BACKEND_TEXT_SCRIPT = HEAD + r"""
 const fails = openPage("drawer.html", {search: "?lang=en", api: {
@@ -451,6 +451,169 @@ run(async () => {
 });
 """
 
+# The backend's sentences in the upgrade previews are asked for again on a switch. Only the words are at stake: two
+# groups at a time, never two requests for one group, and every group stays ready meanwhile and after a failure.
+RELOAD_SCRIPT = HEAD + r"""
+let language = "zh", holding = false, failing = "", changed = "", serial = 0;
+const held = [], busy = new Set(), refused = [], asked = [], confirmed = [], receipts = {};
+function operate(key, work) {
+  if (busy.has(key)) { refused.push(key); return {ok: false, error: "Another operation is running"}; }
+  const answer = key === failing ? {ok: false, error: "Not now"} : work(language);
+  if (!holding) return answer;
+  busy.add(key);
+  return new Promise(resolve => held.push(Object.assign(() => { busy.delete(key); resolve(answer); }, {key})));
+}
+const receipt = key => (receipts[key] = "hash-" + (++serial));
+const confirm = (key, hash) => operate(key, () => {
+  confirmed.push([key, hash === receipts[key]]);
+  return hash === receipts[key] ? {ok: true, key, version: "2.0", sha: "b".repeat(40)} : {ok: false, error: "Preview again"};
+});
+const turn = lang => { language = lang; DotBridgeI18n.setLang(lang); };
+async function release(page, until) {       // answers one at a time, in the order they were asked for
+  while (held.length && !(until && until())) { held.shift()(); await page.settle(); }
+}
+
+const KEYS = ["o/a", "o/b", "o/c", "o/d"];
+const open = () => {
+  const page = openPage("drawer.html", {search: "?open=upgrade", api: {
+    client_handshake: () => ({ok: true, language}),
+    drawer_data: () => ({ok: true, language, pending: [], groups: KEYS.map(group => ({group, label: group}))}),
+    get_settings: () => ({ok: true, language, theme: "light", backend: "claude", options: [{id: "claude", label: "Claude"}],
+      languages: LANGS}),
+    client_upgrade_bridge_status: key => ({ok: true, key, target_version: "2.0", major: 1, minor: 1, supported: true,
+      classification: "older-major", customized: false, available: true, can_upgrade: true, has_push: true, readonly: false,
+      reason: "", reason_code: ""}),
+    client_upgrade_bridge_preview: (key, choices) => operate(key, lang => {
+      asked.push([key, lang, (choices || {}).x || ""]);
+      const choice = (choices || {}).x || "";
+      const conflict = key === "o/c" ? [{id: "x", path: "PROTOCOL.md", line: 3, original: "a", group: "b", template: "c", choice}] : [];
+      return {ok: true, key, version: "2.0", notes: "notes-" + lang, diffs: {}, merged_files: {}, overwrite_warning: "",
+        merge: {mode: "three-way", summary: "", counts: {keep: 0, add: 0, conflict: conflict.length},
+                groups: {keep: [], add: [], conflict}},
+        can_confirm: key !== changed && (key !== "o/c" || Boolean(choice)), preview_hash: receipt(key), choices: choices || {}};
+    }),
+    client_upgrade_bridge_confirm: confirm
+  }});
+  document.contains = node => Boolean(node && node.isConnected);   // fake_dom has no document.contains
+  return page;
+};
+const card = key => document.querySelectorAll("[data-upgrade-group]").find(el => el.getAttribute("data-upgrade-group") === key);
+const toggle = key => document.querySelectorAll("[data-upgrade-toggle]").find(el => el.getAttribute("data-upgrade-toggle") === key);
+const notes = () => KEYS.map(key => (card(key).textContent.match(/notes-(zh|en|ja)/) || [])[1]);
+const choice = side => document.querySelectorAll("[data-upgrade-choice]")
+  .find(el => el.getAttribute("data-upgrade-choice") === "o/c::x:" + side);
+const ready = lang => [$("upgrade-footer-hint").textContent === U[lang].footer_all_ready.replace("{n}", "4"),
+                       $("upgrade-confirm-open-btn").disabled, textsOf("#upgrade-modal .upgrade-error-text")];
+const READY = [true, false, []];
+const expandAll = async page => { for (const key of KEYS) { page.fire(toggle(key), "click"); await page.settle(); } };
+run(async () => {
+  let page = open();
+  await page.ready;
+  await page.settle();
+  await expandAll(page);
+  page.fire(choice("template"), "click");
+  await page.settle();
+  assert.deepEqual([notes(), ready("zh")], [["zh", "zh", "zh", "zh"], READY]);
+
+  // Two switches while the answers are still out: the groups stay ready, the last language wins.
+  holding = true;
+  asked.length = 0;
+  turn("en");
+  await page.settle();
+  assert.deepEqual([asked.map(a => a[0]), notes(), ready("en")], [["o/a", "o/b"], ["zh", "zh", "zh", "zh"], READY]);
+  turn("ja");
+  await page.settle();
+  assert.equal(held.length, 2);
+  while (held.length) {
+    held.shift()();
+    await page.settle();
+    assert.ok(busy.size <= 2, "two groups at a time");
+    assert.deepEqual(ready("ja"), READY);
+  }
+  assert.deepEqual([notes(), refused], [["ja", "ja", "ja", "ja"], []]);
+  // the choice the user made went with the request and still stands
+  assert.deepEqual(asked.filter(a => a[0] === "o/c"), [["o/c", "ja", "template"]]);
+  assert.deepEqual(["group", "template"].map(side => choice(side).getAttribute("aria-pressed")), ["false", "true"]);
+
+  // A group whose request fails stays as it was, can still be upgraded, and is asked once.
+  holding = false;
+  failing = "o/b";
+  turn("en");
+  await page.settle();
+  assert.deepEqual([notes(), ready("en")], [["en", "ja", "en", "en"], READY]);
+  failing = "";
+
+  // A choice made while the group's words are out waits for them, and is what is shown in the end.
+  holding = true;
+  turn("zh");
+  await page.settle();
+  await release(page, () => busy.has("o/c"));
+  page.fire(choice("group"), "click");
+  await page.settle();
+  await release(page);
+  assert.deepEqual([notes(), refused, ready("zh")], [["zh", "zh", "zh", "zh"], [], READY]);
+  assert.deepEqual(["group", "template"].map(side => choice(side).getAttribute("aria-pressed")), ["true", "false"]);
+
+  // Switched while the request of a choice is out: asked again after its answer, with that choice.
+  page.fire(choice("template"), "click");
+  await page.settle();
+  turn("en");
+  await page.settle();
+  await release(page);
+  assert.deepEqual([notes(), refused, ready("en")], [["en", "en", "en", "en"], [], READY]);
+  assert.deepEqual(["group", "template"].map(side => choice(side).getAttribute("aria-pressed")), ["false", "true"]);
+
+  // "Upgrade now" pressed while the words are out: every group is upgraded, with the hash of its latest preview.
+  page.fire($("upgrade-confirm-open-btn"), "click");
+  await page.settle();
+  turn("ja");
+  await page.settle();
+  page.fire($("upgrade-confirm-yes-btn"), "click");
+  await page.settle();
+  await release(page, () => confirmed.length === 1);
+  for (let at; (at = held.findIndex(answer => answer.key !== "o/a")) !== -1;) {     // the words of the others
+    held.splice(at, 1)[0]();
+    await page.settle();
+  }
+  turn("zh");                        // while the first group is upgraded: not asked for, the others are
+  await page.settle();
+  await release(page);
+  assert.deepEqual([confirmed, refused], [KEYS.map(key => [key, true]), []]);
+  assert.equal($("upgrade-footer-hint").textContent, U.zh.footer_all_done);
+  asked.length = 0;
+  holding = false;
+  turn("en");                        // nothing is asked for a group already upgraded
+  await page.settle();
+  assert.deepEqual(asked, []);
+
+  // Switched while the first previews are loading: the answer shown is asked for after the switch.
+  language = "zh";
+  holding = true;
+  page = open();
+  await page.ready;
+  await page.settle();
+  assert.deepEqual(asked.map(a => a.slice(0, 2)), [["o/a", "zh"], ["o/b", "zh"]]);
+  turn("en");
+  await page.settle();
+  assert.equal(held.length, 2);
+  await release(page);
+  await expandAll(page);
+  assert.deepEqual([notes(), refused, asked.length], [["en", "en", "en", "en"], [], 6]);
+
+  // Confirmed while the words are out, and the answer says that a group can no longer be upgraded: it is left out.
+  confirmed.length = 0;
+  page.fire($("upgrade-confirm-open-btn"), "click");         // o/c still waits for a choice
+  await page.settle();
+  changed = "o/b";
+  turn("ja");
+  await page.settle();
+  page.fire($("upgrade-confirm-yes-btn"), "click");
+  await page.settle();
+  await release(page);
+  assert.deepEqual([confirmed, refused], [[["o/a", true], ["o/d", true]], []]);
+});
+"""
+
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
 class D3SwitchTests(unittest.TestCase):
@@ -467,6 +630,9 @@ class D3SwitchTests(unittest.TestCase):
 
     def test_upgrades_and_app_updates_decide_by_code_and_follow_a_switch(self):
         self.node(UPDATE_SCRIPT)
+
+    def test_a_switch_changes_only_the_words_of_the_upgrade_previews(self):
+        self.node(RELOAD_SCRIPT)
 
     def test_text_the_backend_writes_is_fetched_again_on_a_switch(self):
         self.node(BACKEND_TEXT_SCRIPT)

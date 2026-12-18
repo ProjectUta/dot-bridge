@@ -15,7 +15,7 @@
   var changes = 0;
 
   // Wire values stay as the backend and the letter format write them; only their display goes through a key.
-  /* i18n-exempt-begin: wire values (letter types, join status, announcement risk) */
+  /* i18n-exempt-begin: wire values (letter types, join status, announcement risk, API status, read-only reasons) */
   var WIRE = {
     letter_type: { "提问": "common.letter_type_question", "请求": "common.letter_type_request",
       "交接": "common.letter_type_handoff", "回复": "common.letter_type_reply", "闲聊": "common.letter_type_chat" },
@@ -26,7 +26,14 @@
     file_status: { a: "common.file_status_added", added: "common.file_status_added",
       d: "common.file_status_deleted", deleted: "common.file_status_deleted",
       m: "common.file_status_modified", modified: "common.file_status_modified",
-      r: "common.file_status_renamed", renamed: "common.file_status_renamed" }
+      r: "common.file_status_renamed", renamed: "common.file_status_renamed" },
+    // No page shows these today; the preview answers with them as the backend does.
+    api_status: { "已建桥": "common.api_status_bridge_created", "已邀请": "common.api_status_invited",
+      "已退出": "common.api_status_left" },
+    readonly_reason: { "没有推送权限": "common.readonly_reason_no_push",
+      "该群协议版本较新，请更新 Dot Bridge": "common.readonly_reason_newer_protocol",
+      "该群为只读": "common.readonly_reason_read_only",
+      "该群协议版本不受支持，请更新 Dot Bridge": "common.readonly_reason_unsupported_protocol" }
   };
   /* i18n-exempt-end */
 
@@ -131,9 +138,10 @@
   // wire("risk", "高"): the display text of a wire value (surrounding spaces ignored); an unknown value is
   // shown as it is, trimmed.
   function wire(kind, value) {
-    var table = WIRE[kind];
+    var table = hasOwn(WIRE, kind) ? WIRE[kind] : null;
     var raw = value === null || value === undefined ? "" : String(value).trim();
-    var key = table && (hasOwn(table, raw) ? table[raw] : table[raw.toLowerCase()]);
+    var lower = raw.toLowerCase();
+    var key = table && (hasOwn(table, raw) ? table[raw] : (hasOwn(table, lower) ? table[lower] : null));
     return key ? T(key) : raw;
   }
 

@@ -82,7 +82,7 @@ DotBridgeI18n.add("mock", {
     "notice_history_entry": "{text} (record #{number})",
     "readonly_awaiting_write": "Join request sent. Waiting for an admin to grant write access.",
     "group_error_pull_timeout": "The last pull timed out (the GitHub connection dropped). Other groups are not affected.",
-    "warning_title": "Repository changes ({n})",
+    "warning_title": {"one": "Repository change ({n})", "other": "Repository changes ({n})"},
     "diff_note_new_script": "New script file. Check that its content and permissions are as expected.",
     "letter_changed_error": "The original letter has changed. Scan again.",
     "not_analyzed_error": "Analysis is not finished yet."
@@ -126,7 +126,7 @@ DotBridgeI18n.add("mock", {
     "notice_history_entry": "{text}（記録 #{number}）",
     "readonly_awaiting_write": "参加リクエストを送信しました。管理者が書き込み権限を付与するのを待っています。",
     "group_error_pull_timeout": "前回のプルがタイムアウトしました（GitHub との接続が切れました）。ほかのグループには影響しません。",
-    "warning_title": "リポジトリの変更（{n} ファイル）",
+    "warning_title": "リポジトリの変更（{n}）",
     "diff_note_new_script": "新しいスクリプトファイルです。内容と権限が想定どおりか確認してください。",
     "letter_changed_error": "元の手紙が変更されました。再スキャンしてください。",
     "not_analyzed_error": "分析がまだ完了していません。"
