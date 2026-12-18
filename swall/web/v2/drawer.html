@@ -147,50 +147,50 @@
     </div>
 
     <!-- 侧边栏内滑出面板：添加群组与建桥 -->
-    <section class="drawer-sheet" id="add-group-sheet" role="dialog" aria-label="添加群组" aria-hidden="true">
+    <section class="drawer-sheet" id="add-group-sheet" role="dialog" aria-label="添加群组" aria-hidden="true" data-i18n-attr="aria-label:groupadmin.add_group_title">
       <div class="sheet-head">
-        <button class="sheet-back-btn is-hidden-el" id="add-group-back-btn" type="button" aria-label="返回上一步" title="返回上一步">‹</button>
+        <button class="sheet-back-btn is-hidden-el" id="add-group-back-btn" type="button" aria-label="返回上一步" title="返回上一步" data-i18n-attr="aria-label:groupadmin.back_step_aria;title:groupadmin.back_step_aria">‹</button>
         <div class="sheet-title-col">
-          <strong class="sheet-title" id="add-group-sheet-title">添加群组</strong>
-          <div class="sheet-sub is-hidden-el" id="add-group-sheet-sub"></div>
+          <strong class="sheet-title" id="add-group-sheet-title" data-i18n-js>添加群组</strong>
+          <div class="sheet-sub is-hidden-el" id="add-group-sheet-sub" data-i18n-js></div>
         </div>
-        <button class="icon-close" id="add-group-close-btn" type="button" aria-label="关闭">✕</button>
+        <button class="icon-close" id="add-group-close-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
       </div>
 
       <div class="sheet-body" id="add-group-body">
         <!-- 第一步：输入链接并检查 -->
         <div class="sheet-step" id="add-step-check">
           <div class="sheet-field">
-            <label class="setting-label" for="add-group-link">GitHub 链接或 owner/name</label>
+            <label class="setting-label" for="add-group-link" data-i18n="groupadmin.link_label">GitHub 链接或 owner/name</label>
             <div class="sheet-input-row">
-              <input class="remark-input" id="add-group-link" type="text" autocomplete="off" placeholder="github.com/owner/repo 或 owner/repo">
-              <button class="btn-soft sheet-inline-btn" id="add-group-check-btn" type="button">检查</button>
+              <input class="remark-input" id="add-group-link" type="text" autocomplete="off" placeholder="github.com/owner/repo 或 owner/repo" data-i18n-attr="placeholder:groupadmin.link_placeholder">
+              <button class="btn-soft sheet-inline-btn" id="add-group-check-btn" type="button" data-i18n-js>检查</button>
             </div>
-            <div class="sheet-hint">支持 HTTPS 链接、SSH 链接或 owner/name。</div>
+            <div class="sheet-hint" data-i18n="groupadmin.link_hint">支持 HTTPS 链接、SSH 链接或 owner/name。</div>
           </div>
 
           <div class="sheet-field">
-            <label class="setting-label" for="add-group-branch">分支（留空使用仓库默认分支）</label>
+            <label class="setting-label" for="add-group-branch" data-i18n="groupadmin.branch_label">分支（留空使用仓库默认分支）</label>
             <input class="remark-input" id="add-group-branch" type="text" autocomplete="off">
           </div>
           <div class="sheet-result is-hidden-el" id="add-group-check-result"></div>
 
           <div class="sheet-field is-hidden-el" id="add-join-workdir-wrap">
-            <label class="setting-label" for="add-group-workdir">关联本机工作目录（可选）</label>
-            <input class="remark-input" id="add-group-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径">
-            <div class="sheet-hint">请选择此仓库的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
+            <label class="setting-label" for="add-group-workdir" data-i18n="groupadmin.workdir_label">关联本机工作目录（可选）</label>
+            <input class="remark-input" id="add-group-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径" data-i18n-attr="placeholder:groupadmin.workdir_placeholder">
+            <div class="sheet-hint" data-i18n="groupadmin.workdir_hint">请选择此仓库的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
           </div>
 
-          <div class="sheet-error is-hidden-el" id="add-join-error"></div>
-          <div class="sheet-progress is-hidden-el" id="add-join-progress"></div>
+          <div class="sheet-error is-hidden-el" id="add-join-error" data-i18n-js></div>
+          <div class="sheet-progress is-hidden-el" id="add-join-progress" data-i18n-js></div>
         </div>
 
         <!-- 第二步：建桥选项 -->
         <div class="sheet-step is-hidden-el" id="add-step-bridge-form">
-          <div class="sheet-info-box" id="bridge-repo-banner"></div>
+          <div class="sheet-info-box" id="bridge-repo-banner" data-i18n-js></div>
 
           <div class="sheet-field">
-            <label class="setting-label" for="bridge-platform">本机平台</label>
+            <label class="setting-label" for="bridge-platform" data-i18n="groupadmin.platform_label">本机平台</label>
             <select class="remark-input setting-select" id="bridge-platform">
               <option value="Windows">Windows</option>
               <option value="Mac">Mac</option>
@@ -201,54 +201,54 @@
           <label class="sheet-check-row" for="bridge-agents-line">
             <input class="sheet-checkbox" id="bridge-agents-line" type="checkbox">
             <span class="sheet-check-copy">
-              <span class="setting-label">在 AGENTS.md 加一行指向桥</span>
-              <span class="sheet-hint">会改动仓库根目录的 AGENTS.md</span>
+              <span class="setting-label" data-i18n="groupadmin.agents_line_label">在 AGENTS.md 加一行指向桥</span>
+              <span class="sheet-hint" data-i18n="groupadmin.agents_line_hint">会改动仓库根目录的 AGENTS.md</span>
             </span>
           </label>
 
           <div class="sheet-field">
-            <label class="setting-label" for="bridge-workdir">关联本机工作目录（可选）</label>
-            <input class="remark-input" id="bridge-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径">
-            <div class="sheet-hint">请选择此仓库的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
+            <label class="setting-label" for="bridge-workdir" data-i18n="groupadmin.workdir_label">关联本机工作目录（可选）</label>
+            <input class="remark-input" id="bridge-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径" data-i18n-attr="placeholder:groupadmin.workdir_placeholder">
+            <div class="sheet-hint" data-i18n="groupadmin.workdir_hint">请选择此仓库的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
           </div>
 
-          <div class="sheet-error is-hidden-el" id="bridge-form-error"></div>
+          <div class="sheet-error is-hidden-el" id="bridge-form-error" data-i18n-js></div>
         </div>
 
         <!-- 第三步：建桥预览与推送确认 -->
         <div class="sheet-step is-hidden-el" id="add-step-bridge-preview">
           <div class="preview-meta-card" id="bridge-preview-meta"></div>
-          <div class="preview-agents-callout is-hidden-el" id="bridge-agents-callout"></div>
+          <div class="preview-agents-callout is-hidden-el" id="bridge-agents-callout" data-i18n-js></div>
           <div class="preview-files-list" id="bridge-preview-files"></div>
-          <div class="preview-push-notice" id="bridge-push-notice"></div>
-          <div class="sheet-progress is-hidden-el" id="bridge-push-progress"></div>
-          <div class="sheet-error is-hidden-el" id="bridge-preview-error"></div>
+          <div class="preview-push-notice" id="bridge-push-notice" data-i18n-js></div>
+          <div class="sheet-progress is-hidden-el" id="bridge-push-progress" data-i18n-js></div>
+          <div class="sheet-error is-hidden-el" id="bridge-preview-error" data-i18n-js></div>
         </div>
       </div>
 
       <div class="sheet-footer is-hidden-el" id="add-group-footer">
-        <button class="btn-soft is-hidden-el" id="add-group-secondary-btn" type="button">返回</button>
-        <button class="composer-send sheet-primary-btn" id="add-group-primary-btn" type="button">加入</button>
+        <button class="btn-soft is-hidden-el" id="add-group-secondary-btn" type="button" data-i18n-js>返回</button>
+        <button class="composer-send sheet-primary-btn" id="add-group-primary-btn" type="button" data-i18n-js>加入</button>
       </div>
     </section>
 
     <!-- 侧边栏内滑出面板：邀请成员 -->
-    <section class="drawer-sheet" id="invite-sheet" role="dialog" aria-label="邀请成员" aria-hidden="true">
+    <section class="drawer-sheet" id="invite-sheet" role="dialog" aria-label="邀请成员" aria-hidden="true" data-i18n-attr="aria-label:groupadmin.invite_title">
       <div class="sheet-head">
-        <button class="sheet-back-btn is-hidden-el" id="invite-back-btn" type="button" aria-label="返回修改" title="返回修改">‹</button>
+        <button class="sheet-back-btn is-hidden-el" id="invite-back-btn" type="button" aria-label="返回修改" title="返回修改" data-i18n-attr="aria-label:groupadmin.back_edit_btn;title:groupadmin.back_edit_btn">‹</button>
         <div class="sheet-title-col">
-          <strong class="sheet-title" id="invite-sheet-title">邀请成员</strong>
+          <strong class="sheet-title" id="invite-sheet-title" data-i18n-js>邀请成员</strong>
           <div class="sheet-sub" id="invite-sheet-sub"></div>
         </div>
-        <button class="icon-close" id="invite-close-btn" type="button" aria-label="关闭">✕</button>
+        <button class="icon-close" id="invite-close-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
       </div>
 
       <div class="sheet-body">
         <div class="sheet-step" id="invite-step-form">
           <div class="sheet-field">
-            <label class="setting-label" for="invite-login-input">GitHub 用户名</label>
-            <input class="remark-input" id="invite-login-input" type="text" autocomplete="off" placeholder="例如 bob">
-            <div class="sheet-hint">将验证该 GitHub 账号与仓库权限并生成邀请说明，确认后才会发送邀请。</div>
+            <label class="setting-label" for="invite-login-input" data-i18n="groupadmin.invite_login_label">GitHub 用户名</label>
+            <input class="remark-input" id="invite-login-input" type="text" autocomplete="off" placeholder="例如 bob" data-i18n-attr="placeholder:groupadmin.invite_login_placeholder">
+            <div class="sheet-hint" data-i18n="groupadmin.invite_hint">将验证该 GitHub 账号与仓库权限并生成邀请说明，确认后才会发送邀请。</div>
           </div>
           <div class="sheet-error is-hidden-el" id="invite-form-error"></div>
         </div>
@@ -257,7 +257,7 @@
           <div class="preview-meta-card" id="invite-preview-meta"></div>
           <div class="preview-push-notice" id="invite-push-notice"></div>
           <div class="invite-added-card is-hidden-el" id="invite-added-card">
-            <div class="invite-added-head">contracts.md 新增行</div>
+            <div class="invite-added-head" data-i18n="groupadmin.invite_added_head">contracts.md 新增行</div>
             <pre class="code-preview code-preview--added" id="invite-added-row"></pre>
           </div>
           <div class="preview-files-list is-hidden-el" id="invite-full-file"></div>
@@ -267,8 +267,8 @@
       </div>
 
       <div class="sheet-footer" id="invite-footer">
-        <button class="btn-soft" id="invite-secondary-btn" type="button">取消</button>
-        <button class="composer-send sheet-primary-btn" id="invite-primary-btn" type="button">预览</button>
+        <button class="btn-soft" id="invite-secondary-btn" type="button" data-i18n-js>取消</button>
+        <button class="composer-send sheet-primary-btn" id="invite-primary-btn" type="button" data-i18n-js>预览</button>
       </div>
     </section>
 
@@ -421,17 +421,17 @@
       </div>
     </div>
 
-    <div class="remark-card" id="leave-group-card" role="dialog" aria-label="退出群">
+    <div class="remark-card" id="leave-group-card" role="dialog" aria-label="退出群" data-i18n-attr="aria-label:groupadmin.leave_title">
       <div class="remark-head">
-        <strong class="remark-title">退出群</strong>
-        <button class="icon-close" id="close-leave-group-btn" type="button" aria-label="关闭">✕</button>
+        <strong class="remark-title" data-i18n="groupadmin.leave_title">退出群</strong>
+        <button class="icon-close" id="close-leave-group-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
       </div>
       <div class="leave-group-target" id="leave-group-target"></div>
-      <p class="remark-desc leave-group-note" id="leave-group-desc">正在获取退出说明…</p>
+      <p class="remark-desc leave-group-note" id="leave-group-desc" data-i18n-js>正在获取退出说明…</p>
       <div class="sheet-error is-hidden-el" id="leave-group-error"></div>
       <div class="remark-actions remark-actions--split">
-        <button class="btn-soft" id="cancel-leave-group-btn" type="button">取消</button>
-        <button class="btn-danger" id="confirm-leave-group-btn" type="button" disabled>退出群</button>
+        <button class="btn-soft" id="cancel-leave-group-btn" type="button" data-i18n="common.cancel">取消</button>
+        <button class="btn-danger" id="confirm-leave-group-btn" type="button" disabled data-i18n-js>退出群</button>
       </div>
     </div>
 
