@@ -18,6 +18,32 @@ BLINK_SECONDS = 0.5
 DEFAULT_HOTKEY = "Alt+Z"
 _MOD_ORDER = ("Ctrl", "Alt", "Shift")
 _MOD_ALIASES = {"ctrl": "Ctrl", "control": "Ctrl", "alt": "Alt", "shift": "Shift"}
+TOOLTIP_LIMIT = 127   # NOTIFYICONDATAW.szTip holds 128 UTF-16 units with the terminating NUL
+
+
+def _units(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def tooltip(line, pending, lang, limit=TOOLTIP_LIMIT):
+    """The status line with the pending count, within limit UTF-16 units (None: no limit).
+
+    The count follows the line when both fit (the Chinese tooltip is unchanged); otherwise it goes first
+    and the line is cut with an ellipsis, so the count is never the part that is lost."""
+    text = line + i18n.t("notice_tray_pending_suffix", lang, n=pending) if pending else line
+    if limit is None or _units(text) <= limit:
+        return text
+    if not pending:
+        return _clip(line, limit)
+    return _clip(i18n.t("notice_tray_pending_prefix", lang, n=pending) + line, limit)
+
+
+def _clip(text, limit):
+    if _units(text) <= limit:
+        return text
+    while _units(text) > limit - 1:
+        text = text[:-1]
+    return text + "…"
 
 
 def parse_hotkey(spec):
@@ -108,15 +134,22 @@ class Tray:
         self.refresh(now)
 
     def _lang(self):
-        return i18n.language(health.read(self.data / "settings.json"))
+        """The saved language; before one is saved (first run), the system language like the first window.
+
+        An unreadable settings.json gives Chinese, as in the review window."""
+        settings = health.read(self.data / "settings.json")
+        if settings is None or isinstance(settings, dict) and "language" not in settings:
+            return i18n.system_language()
+        return i18n.language(settings)
 
     def group_notice(self, lang=None):
         from ..notices import pop_notice, render
         from ..state import Store
         try:
+            lang = lang or self._lang()
             row = pop_notice(Store(self.data), full=True)
-            message = render(row, lang or self._lang())["text"] if row else None
-            return ("Dot Bridge 通知", message) if message else None
+            message = render(row, lang)["text"] if row else None
+            return (i18n.t("notice_tray_title", lang), message) if message else None
         except (OSError, RuntimeError, ValueError):
             return None
 
@@ -169,9 +202,10 @@ class Tray:
         if not blinking or not self.blinking:
             self.show_icon = True
         self.blinking = blinking
-        self.tooltip = verdict.first_line(result, now, lang=lang or self._lang()).removeprefix("[bridge] ")
-        if result.pending:
-            self.tooltip += f"；待审 {result.pending} 封"
+        lang = lang or self._lang()
+        # Only the Windows notification area has a length limit; the macOS menu bar shows the whole text.
+        self.tooltip = tooltip(verdict.first_line(result, now, lang=lang).removeprefix("[bridge] "),
+                               result.pending, lang, TOOLTIP_LIMIT if sys.platform == "win32" else None)
         self._save(now)
 
     @property

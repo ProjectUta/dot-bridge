@@ -248,6 +248,7 @@ class ClientApiTests(unittest.TestCase):
         repo, = self.config["repos"]
         tray = core.Tray.__new__(core.Tray)
         tray.data = self.store.data
+        webui.backends.update_setting(tray.data, "language", "zh")
 
         def record(message):
             with self.store.edit() as state:
@@ -280,11 +281,11 @@ class ClientApiTests(unittest.TestCase):
 
         record("Rin 已接受邀请")
         with patch("swall.notices.render", side_effect=lambda row, lang: dict(row, text=lang + ":" + row["text"])) as render:
-            self.assertEqual(tray.group_notice(), ("Dot Bridge 通知", "ja:Rin 已接受邀请"))
+            self.assertEqual(tray.group_notice(), ("Dot Bridge の通知", "ja:Rin 已接受邀请"))
             row, lang = render.call_args.args
             self.assertEqual((row["kind"], row["title"], row["text"], lang), ("invite_accepted", "邀请已接受", "Rin 已接受邀请", "ja"))
             record("Kai 已接受邀请")
-            self.assertEqual(tray.group_notice("en"), ("Dot Bridge 通知", "en:Kai 已接受邀请"))
+            self.assertEqual(tray.group_notice("en"), ("Dot Bridge notification", "en:Kai 已接受邀请"))
             self.assertIsNone(tray.group_notice())
         self.assertEqual([row["text"] for row in self.store.read()["notices"]], ["Rin 已接受邀请", "Kai 已接受邀请"])
 
@@ -315,11 +316,14 @@ class ClientApiTests(unittest.TestCase):
                 patch.object(verdict, "reason", wraps=verdict.reason) as reason, \
                 patch.object(verdict, "hint_text", wraps=verdict.hint_text) as hint_text:
             status = self.api.client_status()
-        for mock in (line, reason, hint_text):
-            self.assertEqual([c.kwargs.get("lang") for c in mock.call_args_list if "lang" in c.kwargs], ["ja"])
-        # The language is accepted but does not change the Chinese status line yet.
-        self.assertEqual(status["line"], verdict.first_line(result, {}).removeprefix("[bridge] "))
-        self.assertEqual(status["extra"], [verdict.reason(result.red[1], {}), verdict.hint_text(hint, {})])
+        for mock in (line, reason, hint_text):   # first_line also passes it to the reason in its own sentence
+            langs = [c.kwargs.get("lang") for c in mock.call_args_list if "lang" in c.kwargs]
+            self.assertTrue(langs)
+            self.assertEqual(set(langs), {"ja"})
+        self.assertEqual(status["line"], verdict.first_line(result, {}, lang="ja").removeprefix("[bridge] "))
+        self.assertEqual(status["extra"], [verdict.reason(result.red[1], {}, lang="ja"),
+                                           verdict.hint_text(hint, {}, lang="ja")])
+        self.assertNotEqual(status["line"], verdict.first_line(result, {}).removeprefix("[bridge] "))
 
     def test_drawer_data_reports_the_saved_language(self):
         self.assertEqual(self.api.drawer_data()["language"], "zh")

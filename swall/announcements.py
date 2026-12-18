@@ -14,7 +14,7 @@ HEADERS = (HEADER, "dotbridge-notice v1", "dot-bridge-notice v1")
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["risk", "summary", "suspicious"],
     "properties": {
-        "risk": {"type": "string", "enum": ["低", "中", "高"]},
+        "risk": {"type": "string", "enum": ["低", "中", "高"]},  # i18n: wire
         "summary": {"type": "string", "maxLength": 80},
         "suspicious": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 500}},
     },
@@ -22,20 +22,21 @@ SCHEMA = {
 
 
 def _assess(config, store, key, row, body, author):
-    lang = i18n.current(store.data)
+    lang = i18n.current(store.data)   # 模型用这种语言写摘要；固定摘要存中文原文 + 键，显示时按读者的语言
     if backends.selection(config, store.data)[0] == "none":
-        return dict(summary=i18n.t("no_ai_notice", lang), warn=True)
+        return dict(summary=i18n.t("no_ai_notice", "zh"), summary_key="no_ai_notice", warn=True)
     try:
         report, error = analyze.run_analysis(
             config, i18n.t("announcement_task", lang, language=i18n.LANGS[lang]),
             i18n.t("announcement_system", lang), SCHEMA,
             analyze.data_block("ANNOUNCEMENT", body) + analyze.data_block("SENDER", author), data=store.data)
         if report is not None:
-            return dict(report, warn=report["risk"] in ("中", "高"))
+            return dict(report, warn=report["risk"] in ("中", "高"))  # i18n: wire
     except Exception as exc:
         error = str(exc) or type(exc).__name__
-    store.log(f"公告 {row['id']} 分析失败：{error}", key)
-    return dict(analysis_error=error or "分析失败", summary=i18n.t("announcement_unanalyzed", lang), warn=True)
+    store.log(f"公告 {row['id']} 分析失败：{error}", key)  # i18n: log
+    return dict(analysis_error=error or "分析失败", summary=i18n.t("announcement_unanalyzed", "zh"),
+                summary_key="announcement_unanalyzed", warn=True)
 
 
 def _created(row):
@@ -81,7 +82,7 @@ def receive(config, store, repo, exe, gh, comments, now):
             if isinstance(account, bytes):
                 account = account.decode()
         if not accepted:
-            store.log(f"忽略非管理员 {author} 的公告评论 {row['id']}", key)
+            store.log(f"忽略非管理员 {author} 的公告评论 {row['id']}", key)  # i18n: log
         own = accepted and author.casefold() == account.casefold()
         assessment = {}
         if accepted and not own:
@@ -106,7 +107,7 @@ def is_admin(config, key, gh_runner=None):
 def saved_hash(store, key, body):
     saved = read_json(bridgeadmin._receipt(store, "announce", key), {})
     if not saved.get("nonce") or saved.get("preview_hash") != bridgeadmin._hash([key, body, saved["nonce"]]):
-        raise ValueError("公告预览已变化，请重新预览")
+        raise i18n.coded(ValueError("公告预览已变化，请重新预览"), "preview_changed")
     return saved["preview_hash"]
 
 
@@ -133,7 +134,7 @@ def announce(path, store, key, body, *, preview_hash=None, gh_runner=None):
             write_json(receipt, dict(nonce=nonce, preview_hash=digest))
             return dict(ok=True, key=key, description=body, preview_hash=digest)
         if saved_hash(store, key, body) != preview_hash:
-            raise ValueError("公告预览已变化，请重新预览")
+            raise i18n.coded(ValueError("公告预览已变化，请重新预览"), "preview_changed")
         with store.edit() as state:
             outbox = state.setdefault("announcement_outbox", {})
             if outbox.get(key, {}).get("preview_hash") != preview_hash:

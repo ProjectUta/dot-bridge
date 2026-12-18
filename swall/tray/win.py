@@ -201,7 +201,7 @@ def _run_icon(tray, bell):
                 error = C.get_last_error()
                 if registration_failure != (name, error):
                     try:
-                        Store(tray.data).log_event("快捷键注册失败", hotkey=name, winerror=error)
+                        Store(tray.data).log_event("快捷键注册失败", hotkey=name, winerror=error)  # i18n: log
                         registration_failure = (name, error)
                     except OSError:
                         pass  # Retry registration even when the log is unavailable.

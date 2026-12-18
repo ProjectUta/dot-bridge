@@ -1,16 +1,37 @@
 """本机通知信箱。调用者在 state 事务内发布或消费通知。"""
 import re
+from string import Formatter
 import time
 import uuid
 
-from . import backends
+from . import backends, i18n
 from .groups import group_key, group_label
 from .parser import parse_absent, roster_table
 
 LIFETIME = 30 * 86400
-TITLES = dict(invite_accepted="邀请已接受", invite_declined="邀请已结束", member_joined="成员加入",
-              member_left="成员退出", write_granted="已获得写权限", joined_group="已加入群组",
-              announcement="管理员公告", update="更新", delivery_failed="投递失败")
+# 存进行里的中文标题（旧版本也读）；显示时 render() 按 kind 换成读者的语言。
+TITLES = dict(invite_accepted="邀请已接受", invite_declined="邀请已结束", member_joined="成员加入",  # i18n: wire
+              member_left="成员退出", write_granted="已获得写权限", joined_group="已加入群组",  # i18n: wire
+              announcement="管理员公告", update="更新", delivery_failed="投递失败")  # i18n: wire
+TITLE_KEYS = dict(invite_accepted="notice_title_invite_accepted", invite_declined="notice_title_invite_declined",
+                  member_joined="notice_title_member_joined", member_left="notice_title_member_left",
+                  write_granted="notice_title_write_granted", joined_group="notice_title_joined_group",
+                  announcement="notice_title_announcement", update="notice_title_update",
+                  delivery_failed="notice_title_delivery_failed")
+# 写入方自己定的标题（没有 title_key 的旧行）：中文原文 → 键。
+OTHER_TITLES = ("notice_title_read_unsynced", "notice_title_letter_unsent")
+# 没有 text_key 的旧行：按 kind 只试这几句的中文模板，认出来就按键显示；公告的正文是用户内容，从不翻。
+# update_available 的旧行按当时的语言存，三种语言都认。
+OLD_TEXTS = dict(invite_accepted=("notice_invite_accepted",),
+                 invite_declined=("notice_invite_not_found", "notice_invite_not_accepted", "notice_invite_access_lost",
+                                  "notice_invite_expired"),
+                 member_joined=("notice_member_joined",), member_left=("notice_member_left",),
+                 write_granted=("notice_write_granted",), joined_group=("notice_joined_group",),
+                 update=("notice_protocol_auto_updated", "notice_protocol_updated", "update_available"),
+                 delivery_failed=("notice_delivery_failed",))
+OLD_IN_ANY_LANGUAGE = ("update_available",)
+# 公告的固定摘要（没用 AI、分析失败）：旧行按当时的语言存，三种语言都认。
+SUMMARY_KEYS = ("no_ai_notice", "announcement_unanalyzed")
 
 
 def _settings(store):
@@ -51,16 +72,19 @@ def migrate(state):
 
 def add(store, state, repo, kind, text, *, at=None, read=False, sender=None, title=None,
         risk=None, summary=None, suspicious=None, analysis_error=None, warn=None,
-        title_key=None, text_key=None, params=None):
+        title_key=None, text_key=None, params=None, summary_key=None):
     """text and title stay the Chinese originals for older readers; title_key, text_key and params, when
-    given, are stored with them so that render() can show the notice in the reader's language."""
+    given, are stored with them so that render() can show the notice in the reader's language. A param
+    named detail holds a Chinese message that render() passes through i18n.diagnostic(). summary_key
+    does the same for a fixed summary (the summary itself stays the Chinese original)."""
     key = group_key(repo)
     row = dict(id=uuid.uuid4().hex, key=key, label=group_label(repo), kind=kind, title=title or TITLES[kind],
                text=text, at=time.time() if at is None else at, read=read)
     if sender is not None:
         row["sender"] = sender
     fields = dict(risk=risk, summary=summary, suspicious=suspicious, analysis_error=analysis_error, warn=warn,
-                  title_key=title_key, text_key=text_key, params=None if params is None else dict(params))
+                  title_key=title_key, text_key=text_key, params=None if params is None else dict(params),
+                  summary_key=summary_key)
     row.update((k, v) for k, v in fields.items() if v is not None)
     state.setdefault("notices", []).append(row)
     if not read and not _muted(_settings(store), key):
@@ -68,11 +92,83 @@ def add(store, state, repo, kind, text, *, at=None, read=False, sender=None, tit
     _retain(state)
 
 
+def _text(key, lang, params):
+    """t()/tn() with the row's params; a detail param is a Chinese message translated at this boundary."""
+    if not isinstance(params, dict) or not all(isinstance(name, str) for name in params):
+        raise ValueError("params")
+    values = dict(params)
+    if isinstance(values.get("detail"), str):
+        values["detail"] = i18n.diagnostic(values["detail"], lang)
+    if isinstance(i18n.CATALOGS[lang][key], dict):
+        return i18n.tn(key, values.pop("n"), lang, **values)
+    return i18n.t(key, lang, **values)
+
+
+_PATTERNS = {}
+
+
+def _pattern(template):
+    """The stored Chinese template as a regex; each field matches any text (the shortest that fits)."""
+    if template not in _PATTERNS:
+        _PATTERNS[template] = re.compile("".join(re.escape(literal) + (f"(?P<{name}>.+?)" if name else "")
+                                                 for literal, name, _, _ in Formatter().parse(template)), re.DOTALL)
+    return _PATTERNS[template]
+
+
+def _old_text(row, lang):
+    """The text of a row written without text_key, in lang when it fits a known template of its kind."""
+    text = row["text"]
+    for key in OLD_TEXTS.get(row["kind"], ()):
+        for source in (i18n.LANGS if key in OLD_IN_ANY_LANGUAGE else ("zh",)):
+            match = _pattern(i18n.CATALOGS[source][key]).fullmatch(text)
+            if match:
+                return _text(key, lang, match.groupdict())
+    return text
+
+
+def _title(row, lang):
+    if "title_key" in row:
+        return _text(row["title_key"], lang, row.get("params", {}))
+    title = row.get("title")
+    if row["kind"] in TITLES and title == TITLES[row["kind"]]:
+        return i18n.t(TITLE_KEYS[row["kind"]], lang)
+    for key in OTHER_TITLES:
+        if title == i18n.CATALOGS["zh"][key]:
+            return i18n.t(key, lang)
+    return title
+
+
+def _summary(row, lang):
+    summary = row.get("summary")
+    if "summary_key" in row:
+        return i18n.t(row["summary_key"], lang)
+    if row["kind"] == "announcement" and isinstance(summary, str):
+        for key in SUMMARY_KEYS:
+            if any(summary == i18n.CATALOGS[source][key] for source in i18n.LANGS):
+                return i18n.t(key, lang)
+    return summary
+
+
 def render(row, lang):
     """The row as shown in lang. Returns a new dict when it changes anything; never edits the stored row.
 
-    Never raises: a row it cannot read (old data, missing fields) comes back as stored."""
-    return row
+    text: text_key with params when the row has them, else an old Chinese text of a known kind, else as
+    stored (an announcement's text is the admin's own words and never changes). title: title_key, else the
+    kind's title when the stored one is the standard Chinese, else as stored. summary: summary_key, else a
+    fixed announcement summary in any language. Never raises: a row it cannot read (unknown key, bad or
+    missing params, old data without fields) comes back as stored."""
+    try:
+        shown = {"title": _title(row, lang),
+                 "text": _text(row["text_key"], lang, row.get("params", {})) if "text_key" in row
+                 else _old_text(row, lang)}
+        if "summary" in row or "summary_key" in row:
+            shown["summary"] = _summary(row, lang)
+        if isinstance(row.get("analysis_error"), str):
+            shown["analysis_error"] = i18n.diagnostic(row["analysis_error"], lang)
+        changed = {k: v for k, v in shown.items() if row.get(k) != v}
+    except Exception:   # 托盘气泡和通知中心都靠它：坏行原样显示，绝不抛出
+        return row
+    return dict(row, **changed) if changed else row
 
 
 def pop_notice(store, *, full=False):
@@ -100,7 +196,9 @@ def joined(store, state, repo, name):
     names = state.setdefault("joined_members", {}).setdefault(group_key(repo), [])
     if name.casefold() not in names:
         names.append(name.casefold())
-        add(store, state, repo, "member_joined", f"{name} 已加入群 {group_label(repo)}")
+        params = dict(name=name, label=group_label(repo))
+        add(store, state, repo, "member_joined", i18n.t("notice_member_joined", "zh", **params),
+            text_key="notice_member_joined", params=params)
 
 
 def reviewed(store, state, repo, before, after):
@@ -116,7 +214,7 @@ def reviewed(store, state, repo, before, after):
             continue
         if name.casefold() in active - old:
             joined(store, state, repo, name)
-        match = re.fullmatch(r"已退出[（(](\d{4}-\d{2}-\d{2})[）)]", cells[0])
+        match = re.fullmatch(r"已退出[（(](\d{4}-\d{2}-\d{2})[）)]", cells[0])  # i18n: wire
         if match and previous.get(name, ("",))[0] != cells[0]:
             if name.casefold() in names:
                 names.remove(name.casefold())
@@ -124,4 +222,6 @@ def reviewed(store, state, repo, before, after):
             seen = state.setdefault("departures", {}).setdefault(key, [])
             if token not in seen:
                 seen.append(token)
-                add(store, state, repo, "member_left", f"{name} 于 {match[1]} 退出群聊")
+                params = dict(name=name, date=match[1])
+                add(store, state, repo, "member_left", i18n.t("notice_member_left", "zh", **params),
+                    text_key="notice_member_left", params=params)

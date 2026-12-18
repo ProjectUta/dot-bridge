@@ -1,8 +1,9 @@
 """安全墙的判定：托盘、会话开头的报告和 main.py health 共用。
 
-只用标准库和 swall.health，不导入别的 swall 模块（也不导入 i18n：它会带进 backends、state），别的模块坏了，
-会话开头那一行照样算得出来。只读文件：health.json、tray.json、settings.json 都经 health.read 读（带
-FILE_SHARE_DELETE，不挡写者），锁只用 health.lock_held 试探。文字只有中文（命令行和会话报告一直只有中文）。
+只用标准库和 swall.health，不导入别的 swall 模块，别的模块坏了，会话开头那一行照样算得出来。只读文件：
+health.json、tray.json、settings.json 都经 health.read 读（带 FILE_SHARE_DELETE，不挡写者），锁只用
+health.lock_held 试探。命令行和会话报告的文字只有中文（lang=None，用本模块的 _ZH，不碰 i18n）；界面（侧边栏底栏、
+托盘）传 lang 时才载入 i18n（它会带进 backends、state；这些调用方自己早已载入它），按同一个键取那种语言的整句。
 
 拿不准的时候说拿不准（正在确认、状态读不出），绝不说“正常”：只有本体按时在跑、跑完了、仓库都没到门槛时才正常。
 
@@ -13,6 +14,7 @@ FILE_SHARE_DELETE，不挡写者），锁只用 health.lock_held 试探。文字
 import copy
 import dataclasses
 from dataclasses import replace as _copied   # 复制 Finding 换显示名；别名免得只读检查当成写文件
+import importlib
 import json
 import time
 from pathlib import Path
@@ -30,33 +32,34 @@ HINTS = ("OFFLINE", "ATTEMPT_FAILED", "AI_FAILED", "AI_WAITING", "STATUS_FAILED"
 TRAY = ("JUST_EXITED", "NOT_RUNNING", "STUCK", "IMPORT_ERROR", "NO_ICON", "OLD_VERSION", "RESTARTS")
 
 CLASS_TEXT = health.CLASS_TEXT
-RESULT_TEXT = {"ok": "正常", "repo_errors": "有仓库失败", "failed": "出错", "config": "config.json 有错",
-               "crash": "程序出错", "busy": "scan.lock 被占，没扫", "lock_lost": "中途丢了 scan.lock",
-               "terminated": "被结束"}
+# 以下中文是命令行和会话报告（lang=None）的写法；界面按 _ZH 的键从 i18n 目录取字。
+RESULT_TEXT = {"ok": "正常", "repo_errors": "有仓库失败", "failed": "出错", "config": "config.json 有错",  # i18n: cli
+               "crash": "程序出错", "busy": "scan.lock 被占，没扫", "lock_lost": "中途丢了 scan.lock",  # i18n: cli
+               "terminated": "被结束"}  # i18n: cli
 DONE = ("ok", "repo_errors")      # 整次跑完了（仓库失败只记在仓库上）
 SKIPPED = ("busy", "lock_lost")   # 没拿到或丢了 scan.lock：别的扫描在跑，这一次不算成败
-STATUS_TEXT = {"ok": "正常", "partial": "做了一部分", "error": "拉取失败", "skipped": "被时间预算跳过",
-               "unfinished": "没扫完", "not_run": "没轮到", "unknown": "记录不可信"}
-CUT_TEXT = {"analysis": "AI 预检", "analysis_count": "AI 预检", "changes": "改动解读", "mention": "@ 提醒重试",
-            "authors": "核实修改人"}
+STATUS_TEXT = {"ok": "正常", "partial": "做了一部分", "error": "拉取失败", "skipped": "被时间预算跳过",  # i18n: cli
+               "unfinished": "没扫完", "not_run": "没轮到", "unknown": "记录不可信"}  # i18n: cli
+CUT_TEXT = {"analysis": "AI 预检", "analysis_count": "AI 预检", "changes": "改动解读",  # i18n: cli
+            "mention": "@ 提醒重试", "authors": "核实修改人"}  # i18n: cli
 # 会话那一行的修法（E 之前统一这一句：原因探查、修法按钮在 E）。
-SESSION_FIX = "运行 main.py health 查看原因；常见修法是重新运行安装命令"
+SESSION_FIX = "运行 main.py health 查看原因；常见修法是重新运行安装命令"  # i18n: cli
 FIXES = {
-    "NO_FILE": "重新运行安装命令（README 里那一行）",
-    "STOPPED": "看任务计划程序里的 GroupchatSafetyWall（macOS：LaunchAgent）是否被停用或删除；常见修法是重新运行安装命令",
-    "HUNG": "在任务计划程序里结束 GroupchatSafetyWall 再运行它；不是计划任务启动的（例如在终端里手动运行），请在那里结束它",
-    "FAILING": "按上面的原文修好；config.json 有错时改正它或重新运行安装命令，程序出错时把这段话发到群里（发之前删掉"
+    "NO_FILE": "重新运行安装命令（README 里那一行）",  # i18n: cli
+    "STOPPED": "看任务计划程序里的 GroupchatSafetyWall（macOS：LaunchAgent）是否被停用或删除；常见修法是重新运行安装命令",  # i18n: cli
+    "HUNG": "在任务计划程序里结束 GroupchatSafetyWall 再运行它；不是计划任务启动的（例如在终端里手动运行），请在那里结束它",  # i18n: cli
+    "FAILING": "按上面的原文修好；config.json 有错时改正它或重新运行安装命令，程序出错时把这段话发到群里（发之前删掉"  # i18n: cli
                "里面的本机路径和用户名）",
-    "INTERRUPTED": "打开 data/logs，把这段话和 scan-hang.log 发到群里（发之前删掉里面的本机路径和用户名）",
-    "BEHIND": "看错误原因；常见的是安全墙运行时没有你终端里的代理设置",
-    "REPO_FAIL": "auth：在终端运行 git fetch，看是否要重新登录；roster：检查 config.json 的 me；disk：腾出空间或检查权限",
-    "UI_BROKEN": "按原文修好后再打开审核窗口（main.py ui）；刚打开就退出时把 data/logs 里的日志发到群里（发之前删掉里面的"
+    "INTERRUPTED": "打开 data/logs，把这段话和 scan-hang.log 发到群里（发之前删掉里面的本机路径和用户名）",  # i18n: cli
+    "BEHIND": "看错误原因；常见的是安全墙运行时没有你终端里的代理设置",  # i18n: cli
+    "REPO_FAIL": "auth：在终端运行 git fetch，看是否要重新登录；roster：检查 config.json 的 me；disk：腾出空间或检查权限",  # i18n: cli
+    "UI_BROKEN": "按原文修好后再打开审核窗口（main.py ui）；刚打开就退出时把 data/logs 里的日志发到群里（发之前删掉里面的"  # i18n: cli
                  "本机路径和用户名）",
-    "NO_SUCCESS": "打开 data/logs 看最近的错误",
+    "NO_SUCCESS": "打开 data/logs 看最近的错误",  # i18n: cli
 }
 STALE_SPLIT = 120 * 60   # 不到这么久用“N 分钟”，再久用“N 小时”
 # 认不出这个文件夹是哪个登记项目时，会话那一行在说“正常”的地方说这句（verdict 不知道是哪个项目，不能说正常）。
-UNSCOPED_TEXT = ("安全墙：本体在正常运行；没认出这个文件夹是哪个登记项目（或 config.json 读不出），"
+UNSCOPED_TEXT = ("安全墙：本体在正常运行；没认出这个文件夹是哪个登记项目（或 config.json 读不出），"  # i18n: cli
                  "项目的状态运行 main.py health 查看。")
 
 
@@ -630,22 +633,217 @@ def pause_until(data, now):
 
 
 # ---- 文字 ----
+#
+# 每句话一个键、整句一个模板。lang=None（会话报告、main.py health）用下面的 _ZH，输出和以前逐字相同，也不载入 i18n；
+# 界面传 zh/en/ja，按同一个键从 i18n 目录（swall/catalog/verdict.py）取那种语言的整句。两边的中文必须逐字相同
+# （tests/test_i18n_status.py 核对）。
 
-def _hm(wall, now, localtime=time.localtime):
+_ZH = {
+    "vd_time_unknown": "时间不明",  # i18n: cli
+    "vd_dur_under_minute": "不到 1 分钟",  # i18n: cli
+    "vd_dur_minutes": "{n} 分钟",  # i18n: cli
+    "vd_dur_hours": "{n} 小时",  # i18n: cli
+    "vd_original_missing": "原文没有记下",  # i18n: cli
+    "vd_not_recorded": "没有记下",  # i18n: cli
+    "vd_where_unknown": "位置不明",  # i18n: cli
+    "vd_error_where": "{text}（{where}）",  # i18n: cli
+    "vd_scoped_error": "{group}：{text}",  # i18n: cli
+    "vd_last_success": "上次成功 {hm}",  # i18n: cli
+    "vd_never_succeeded": "还没有成功过",  # i18n: cli
+    "vd_list_sep": "、",  # i18n: cli
+    "vd_claude_signed_out": "Claude 没登录？",  # i18n: cli
+    "vd_class_network": CLASS_TEXT["network"],
+    "vd_class_auth": CLASS_TEXT["auth"],
+    "vd_class_roster": CLASS_TEXT["roster"],
+    "vd_class_disk": CLASS_TEXT["disk"],
+    "vd_class_other": CLASS_TEXT["other"],
+    "vd_result_ok": RESULT_TEXT["ok"],
+    "vd_result_repo_errors": RESULT_TEXT["repo_errors"],
+    "vd_result_failed": RESULT_TEXT["failed"],
+    "vd_result_config": RESULT_TEXT["config"],
+    "vd_result_crash": RESULT_TEXT["crash"],
+    "vd_result_busy": RESULT_TEXT["busy"],
+    "vd_result_lock_lost": RESULT_TEXT["lock_lost"],
+    "vd_result_terminated": RESULT_TEXT["terminated"],
+    "vd_result_unknown": "未知结果",  # i18n: cli
+    "vd_result_unrecognized": "不认识的结果 {result}",  # i18n: cli
+    "vd_status_ok": STATUS_TEXT["ok"],
+    "vd_status_partial": STATUS_TEXT["partial"],
+    "vd_status_error": STATUS_TEXT["error"],
+    "vd_status_skipped": STATUS_TEXT["skipped"],
+    "vd_status_unfinished": STATUS_TEXT["unfinished"],
+    "vd_status_not_run": STATUS_TEXT["not_run"],
+    "vd_status_unknown": STATUS_TEXT["unknown"],
+    "vd_group_migration_plain": "群键迁移失败，请查看 health 详情",  # i18n: cli
+    "vd_group_migration": "群键迁移失败：{text}",  # i18n: cli
+    "vd_no_file_missing": "还没有任何扫描记录（data/health.json 不存在）：安装后的第一次扫描还没跑，或者扫描一开始就失败了",  # i18n: cli
+    "vd_no_file_unreadable": "状态文件 data/health.json 读不出",  # i18n: cli
+    "vd_no_file_schema": "状态文件 data/health.json 版本不一致，请重新运行安装命令",  # i18n: cli
+    "vd_no_file_incomplete": "状态文件 data/health.json 内容不完整",  # i18n: cli
+    "vd_no_file_other": "状态文件读不出",  # i18n: cli
+    "vd_stopped_after_end": "扫描已经 {dur}没有运行（上次结束 {hm}）",  # i18n: cli
+    "vd_stopped_after_start": "扫描已经 {dur}没有运行（上次开始 {hm}）",  # i18n: cli
+    "vd_hung": "一次扫描从 {hm} 开始，已经 {dur}还没结束，它自己的 14 分钟上限也没生效（进程可能被挂起了）",  # i18n: cli
+    "vd_failing_config_plain": "config.json 有错，已连续 {n} 次",  # i18n: cli
+    "vd_failing_crash_plain": "程序出错，已连续 {n} 次",  # i18n: cli
+    "vd_failing_scan_plain": "扫描出错，已连续 {n} 次",  # i18n: cli
+    "vd_failing_config": "config.json 有错，已连续 {n} 次：{error}",  # i18n: cli
+    "vd_failing_crash": "程序出错，已连续 {n} 次：{error}",  # i18n: cli
+    "vd_failing_scan": "扫描出错，已连续 {n} 次：{error}",  # i18n: cli
+    "vd_interrupted_plain": "最近 {n} 次扫描都没跑完",  # i18n: cli
+    "vd_interrupted": "最近 {n} 次扫描都没跑完，最后停在：{where}",  # i18n: cli
+    "vd_behind_plain": "{repo}：本机拉到了安全墙还没检查过的提交（{cls}，连续 {n} 次）",  # i18n: cli
+    "vd_behind": "{repo}：这台电脑已经拉到了新提交（可能有新信），但安全墙拉不到，没法检查它们（安全墙这边的错误：{text}）",  # i18n: cli
+    "vd_repo_fail_auth": "{repo}：GitHub 拒绝了安全墙的拉取（登录失效？），已连续 {n} 次",  # i18n: cli
+    "vd_repo_fail_roster": "{repo}：config 里的你（me）不在成员名单里",  # i18n: cli
+    "vd_repo_fail_disk": "{repo}：写不进磁盘（满了或没有权限）",  # i18n: cli
+    "vd_ui_crashed_plain": "审核窗口刚打开就退出了",  # i18n: cli
+    "vd_ui_broken_plain": "审核窗口打不开",  # i18n: cli
+    "vd_ui_crashed": "有 {n} 封待审，审核窗口刚打开就退出了",  # i18n: cli
+    "vd_ui_crashed_unknown": "可能有待审（待审数不明），审核窗口刚打开就退出了",  # i18n: cli
+    "vd_ui_broken": "有 {n} 封待审，但审核窗口打不开：{text}",  # i18n: cli
+    "vd_ui_broken_unknown": "可能有待审（待审数不明），但审核窗口打不开：{text}",  # i18n: cli
+    "vd_no_success_busy": "扫描一直被别的操作占着（scan.lock），{repo} 已经 {dur}没有扫描成功",  # i18n: cli
+    "vd_no_success_skipped": "{repo}：已经 {dur}没有扫描成功（时间预算一直没轮到它）",  # i18n: cli
+    "vd_no_success_class": "{repo}：已经 {dur}没有扫描成功（{cls}）",  # i18n: cli
+    "vd_no_success_plain": "{repo}：已经 {dur}没有扫描成功",  # i18n: cli
+    "vd_no_success_error": "{repo}：已经 {dur}没有扫描成功（最近的错误：{text}）",  # i18n: cli
+    "vd_no_success_status": "{repo}：已经 {dur}没有扫描成功（上次的状态：{status}）",  # i18n: cli
+    "vd_update_unverified": "Dot Bridge 更新签名验证失败，已忽略此版本",  # i18n: cli
+    "vd_missing_github": "{repo} 缺少 github，请在配置中补全所有者/仓库名",  # i18n: cli
+    "vd_offline": "{repo} 离线 {dur}（{seen}；联网后自动恢复）",  # i18n: cli
+    "vd_fetch_status_unreadable": "{repo} 的仓库状态读不出",  # i18n: cli
+    "vd_fetch_failed_plain": "{repo} 最近一次拉取失败（{cls}，{seen}）",  # i18n: cli
+    "vd_record_unreadable": "{repo} 的记录看不懂（状态 {status}；{seen}）",  # i18n: cli
+    "vd_fetch_failed": "{repo} 最近一次拉取失败（{cls}，已连续 {n} 次，{seen}）：{text}",  # i18n: cli
+    "vd_ai_failed_plain": "AI 预检有失败的信",  # i18n: cli
+    "vd_ai_failed": "AI 预检失败 {n} 封（{text}）",  # i18n: cli
+    "vd_ai_waiting_count": "还有 {n} 封信在等 AI 预检（每次扫描只做一部分）",  # i18n: cli
+    "vd_ai_waiting_repos": "{repos} 的 AI 预检或改动解读留给了下一次扫描（每次扫描只做一部分）",  # i18n: cli
+    "vd_ai_waiting_budget": "上一次扫描因为时间预算把一部分活留给了下一次",  # i18n: cli
+    "vd_status_failed": "状态文件检查失败，先不要读（{n} 个）",  # i18n: cli
+    "vd_explain_failed": "改动说明生成失败 {n} 处",  # i18n: cli
+    "vd_mention_failed_count": "@ 提醒发不出去 {n} 条（gh 没登录？）",  # i18n: cli
+    "vd_mention_retry": "@ 提醒重试留给了下一次扫描",  # i18n: cli
+    "vd_interrupted_last_plain": "上一次扫描没跑完",  # i18n: cli
+    "vd_interrupted_last": "上一次扫描没跑完（{when}，停在：{where}）",  # i18n: cli
+    "vd_last_failed": "上一次扫描没成功（{result}）",  # i18n: cli
+    "vd_last_failed_before": "上一次扫描没成功（{result}；再上一次出错）",  # i18n: cli
+    "vd_last_failed_error": "上一次扫描没成功（{result}）：{error}",  # i18n: cli
+    "vd_tray_just_exited": "托盘刚退出。启用托盘时，下次登录会启动；任务异常退出时系统会尝试重启。",  # i18n: cli
+    "vd_tray_not_running_for": "托盘没在运行（已经 {dur}）。请重新运行安装命令",  # i18n: cli
+    "vd_tray_not_running": "托盘没在运行。请重新运行安装命令",  # i18n: cli
+    "vd_tray_stuck": "托盘没有响应（卡住了？）。结束 main.py tray 进程，它会自动重启",  # i18n: cli
+    "vd_tray_start_failed_plain": "托盘启动失败",  # i18n: cli
+    "vd_tray_start_failed": "托盘启动失败：{text}",  # i18n: cli
+    "vd_tray_no_icon": "托盘在运行，但图标没显示（被拖出菜单栏 / 没能加到通知区域）",  # i18n: cli
+    "vd_tray_old_version": "托盘还是旧版本，正在等它重启",  # i18n: cli
+    "vd_tray_restarts_plain": "托盘 1 小时内重启了 {n} 次",  # i18n: cli
+    "vd_tray_restarts": "托盘 1 小时内重启了 {n} 次，最后的错误：{text}",  # i18n: cli
+    "vd_confirm_no_end": "还没有看到新的扫描跑完；刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
+    "vd_confirm_no_repos": "还没有仓库的扫描记录",  # i18n: cli
+    "vd_confirm_unfinished": "上次扫描没跑完",  # i18n: cli
+    "vd_confirm_run_clock": "扫描开始时的计时记录不完整，运行时长无法确认",  # i18n: cli
+    "vd_confirm_no_repo_record": "还没有这个项目的扫描记录（刚加入时会这样）",  # i18n: cli
+    "vd_confirm_no_repo_success": "还没有成功核对过这个项目",  # i18n: cli
+    "vd_confirm_liveness": "一次扫描已经 {dur}没有新记录，查不到它的进程还在不在",  # i18n: cli
+    "vd_confirm_quiet": "已经 {dur}没有扫描记录；刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
+    "vd_line_clock": "安全墙：状态读不出（本机的时钟读不出，没法判断扫描是否按时）。",  # i18n: cli
+    "vd_line_red": "安全墙异常：{reason}。运行 main.py health 查看原因；常见修法是重新运行安装命令。修好之前，新信没有经过安全墙。",  # i18n: cli
+    "vd_line_checking": "安全墙：正在确认（{why}）。",  # i18n: cli
+    "vd_line_offline": "安全墙：{repo} 已离线 {dur}（{seen}）；这期间拉到的新信没有经过安全墙。",  # i18n: cli
+    "vd_line_last_failed": "安全墙：在运行，但上一次扫描没成功（{result}）。",  # i18n: cli
+    "vd_line_last_failed_before": "安全墙：在运行，但上一次扫描没成功（{result}；再上一次出错）。",  # i18n: cli
+    "vd_line_interrupted": "安全墙：在运行，但上一次扫描没跑完。",  # i18n: cli
+    "vd_line_repo_unreadable": "安全墙：在运行，但 {repo} 的仓库状态读不出。",  # i18n: cli
+    "vd_line_fetch_failed": "安全墙：在运行，但 {repo} 最近一次拉取失败（{cls}，{seen}）。",  # i18n: cli
+    "vd_line_incomplete": "安全墙：状态读不出（判定不完整）。",  # i18n: cli
+    "vd_line_unscoped": UNSCOPED_TEXT,
+    "vd_line_ok": "安全墙：正常，上次扫描 {hm}。",  # i18n: cli
+    "vd_line_ok_slept": "安全墙：正常，上次扫描 {hm}（睡眠前）。",  # i18n: cli
+    "vd_line_ok_running": "安全墙：正常，上次扫描 {hm}；这一次扫描已经进行了 {dur}。",  # i18n: cli
+    "vd_line_ok_slept_running": "安全墙：正常，上次扫描 {hm}（睡眠前）；这一次扫描已经进行了 {dur}。",  # i18n: cli
+}
+
+_CLASS_KEYS = {"network": "vd_class_network", "auth": "vd_class_auth", "roster": "vd_class_roster",
+               "disk": "vd_class_disk", "other": "vd_class_other"}
+_RESULT_KEYS = {"ok": "vd_result_ok", "repo_errors": "vd_result_repo_errors", "failed": "vd_result_failed",
+                "config": "vd_result_config", "crash": "vd_result_crash", "busy": "vd_result_busy",
+                "lock_lost": "vd_result_lock_lost", "terminated": "vd_result_terminated"}
+_STATUS_KEYS = {"ok": "vd_status_ok", "partial": "vd_status_partial", "error": "vd_status_error",
+                "skipped": "vd_status_skipped", "unfinished": "vd_status_unfinished", "not_run": "vd_status_not_run",
+                "unknown": "vd_status_unknown"}
+
+
+def _i18n():
+    """界面要按语言出字时才载入 i18n。调用方（clientapi、托盘）自己早已载入它；会话和命令行（lang=None）从不走到这里。"""
+    return importlib.import_module(__package__ + ".i18n")
+
+
+def _say(lang, key, n=None, **fields):
+    """整句：lang=None 时是会话和命令行的中文（_ZH），否则是目录里那种语言的写法。n 是要按单复数选句的数。"""
+    if lang is None:
+        return _ZH[key].format(**fields) if n is None else _ZH[key].format(n=n, **fields)
+    i18n = _i18n()
+    return i18n.t(key, lang, **fields) if n is None else i18n.tn(key, n, lang, **fields)
+
+
+def _orig(text, lang):
+    """记下的原文（health.json 的 error.text 等）：界面按语言翻目录认得的中文，别的原样；lang=None 原样。
+
+    整次扫描失败时，原文是几条错误用换行接起来的（health._result），每条前面可能带“群键：”（scan.py）：
+    en/ja 逐行翻，群键原样留着、冒号按那种语言写。"""
+    if lang is None or not isinstance(text, str):
+        return text
+    i18n = _i18n()
+    if lang == "zh":
+        return i18n.diagnostic(text, lang)
+    return "\n".join(_orig_line(i18n, line, lang) for line in text.split("\n"))
+
+
+# 原文里的两个标点，是存进 health.json 的中文原文的一部分：scan.py 写在群键后的冒号、health.py 连钩子名的顿号
+_STORED_COLON, _STORED_SEP = "：", "、"  # i18n: wire
+
+
+def _orig_line(i18n, line, lang):
+    """一条原文。整句认不出、但“前缀：其余”里的其余认得出时，前缀（群键，不带空白）原样；认不出的原样。
+    翻出来的句子里还留着的顿号是原文里的列表（几个钩子名），按那种语言的分隔符写。"""
+    shown, prefix = i18n.diagnostic(line, lang), None
+    if shown == line:
+        prefix, colon, rest = line.partition(_STORED_COLON)
+        if not colon or not prefix or not rest or any(c.isspace() for c in prefix):
+            return line
+        shown = i18n.diagnostic(rest, lang)
+        if shown == rest:
+            return line
+    shown = _say(lang, "vd_list_sep").join(shown.split(_STORED_SEP))
+    return shown if prefix is None else _say(lang, "vd_scoped_error", group=prefix, text=shown)
+
+
+def _class(cls, lang):
+    return _say(lang, _CLASS_KEYS.get(cls, "vd_class_other"))
+
+
+def _result(result, lang, missing):
+    """结果词；不认识的结果用 missing（一个键）。"""
+    return _say(lang, _RESULT_KEYS[result] if result in _RESULT_KEYS else missing)
+
+
+def _hm(wall, now, localtime=time.localtime, lang=None):
     """本地时间 15:42；不是今天时 12-06 15:42。"""
     try:
         moment, today = localtime(wall), localtime(now["wall"])
         return time.strftime("%H:%M" if moment[:3] == today[:3] else "%m-%d %H:%M", moment)
     except Exception:
-        return "时间不明"
+        return _say(lang, "vd_time_unknown")
 
 
-def _dur(seconds):
+def _dur(seconds, lang=None):
     if not _number(seconds) or seconds < 60:
-        return "不到 1 分钟"
+        return _say(lang, "vd_dur_under_minute")
     if seconds < STALE_SPLIT:
-        return f"{int(seconds // 60)} 分钟"
-    return f"{int(seconds // 3600)} 小时"
+        return _say(lang, "vd_dur_minutes", int(seconds // 60))
+    return _say(lang, "vd_dur_hours", int(seconds // 3600))
 
 
 def _clip(text, limit=200):
@@ -654,78 +852,89 @@ def _clip(text, limit=200):
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
-def _error_text(error):
+def _error_text(error, lang=None):
     if not isinstance(error, dict):
-        return _clip(error) if _text(error) else "原文没有记下"
-    text = _text(error) or "原文没有记下"
+        return _clip(_orig(error, lang)) if _text(error) else _say(lang, "vd_original_missing")
+    text = _orig(_text(error), lang) or _say(lang, "vd_original_missing")
     if error.get("type"):
         text = f"{error['type']} {text}"
     if error.get("where"):
-        text = f"{text}（{error['where']}）"
+        text = _say(lang, "vd_error_where", text=text, where=error["where"])
     return _clip(text)
 
 
-def _seen(facts, now, localtime):
+def _seen(facts, now, localtime, lang=None):
     seen = facts.get("seen")
-    return f"上次成功 {_hm(seen, now, localtime)}" if _number(seen) else "还没有成功过"
+    if _number(seen):
+        return _say(lang, "vd_last_success", hm=_hm(seen, now, localtime, lang))
+    return _say(lang, "vd_never_succeeded")
+
+
+def _detail(text, lang, limit, missing="vd_original_missing"):
+    """原文（界面里翻成那种语言），截到 limit 字；没有时用 missing 那句。"""
+    return _clip(_orig(text, lang) or _say(lang, missing), limit)
 
 
 def reason(f, now, *, localtime=time.localtime, plain=False, lang=None):
     """红色代码的原因（不带句号）。plain：会话里的写法，只有固定类别、时间和次数，不带原文（原文在 main.py health）。"""
     x = f.facts
     if f.code == "GROUP_MIGRATION":
-        return "群键迁移失败，请查看 health 详情" if plain else "群键迁移失败：" + _clip(x.get("text"), 300)
+        if plain:
+            return _say(lang, "vd_group_migration_plain")
+        return _say(lang, "vd_group_migration", text=_clip(_orig(x.get("text"), lang), 300))
     if f.code == "NO_FILE":
-        return {"missing": "还没有任何扫描记录（data/health.json 不存在）：安装后的第一次扫描还没跑，或者扫描一开始就失败了",
-                "unreadable": "状态文件 data/health.json 读不出",
-                "schema": "状态文件 data/health.json 版本不一致，请重新运行安装命令",
-                "incomplete": "状态文件 data/health.json 内容不完整"}.get(x.get("state"), "状态文件读不出")
+        return _say(lang, {"missing": "vd_no_file_missing", "unreadable": "vd_no_file_unreadable",
+                           "schema": "vd_no_file_schema",
+                           "incomplete": "vd_no_file_incomplete"}.get(x.get("state"), "vd_no_file_other"))
     if f.code == "STOPPED":
-        what = "结束" if x.get("ended") else "开始"
-        return f"扫描已经 {_dur(x['seconds'])}没有运行（上次{what} {_hm(x['since'], now, localtime)}）"
+        return _say(lang, "vd_stopped_after_end" if x.get("ended") else "vd_stopped_after_start",
+                    dur=_dur(x["seconds"], lang), hm=_hm(x["since"], now, localtime, lang))
     if f.code == "HUNG":
-        return (f"一次扫描从 {_hm(x['since'], now, localtime)} 开始，已经 {_dur(x['seconds'])}还没结束，"
-                "它自己的 14 分钟上限也没生效（进程可能被挂起了）")
+        return _say(lang, "vd_hung", hm=_hm(x["since"], now, localtime, lang), dur=_dur(x["seconds"], lang))
     if f.code == "FAILING":
         # 次数是连续整次失败的次数；最近一次可能只是 scan.lock 被占（busy）或被结束，不拿它的结果词配这个次数
-        label = {"config": "config.json 有错", "crash": "程序出错"}.get(x.get("result"), "扫描出错")
+        plain_key, key = {"config": ("vd_failing_config_plain", "vd_failing_config"),
+                          "crash": ("vd_failing_crash_plain", "vd_failing_crash")}.get(
+            x.get("result"), ("vd_failing_scan_plain", "vd_failing_scan"))
         if plain:
-            return f"{label}，已连续 {x['count']} 次"
-        return f"{label}，已连续 {x['count']} 次：{_error_text(x.get('error'))}"
+            return _say(lang, plain_key, x["count"])
+        return _say(lang, key, x["count"], error=_error_text(x.get("error"), lang))
     if f.code == "INTERRUPTED":
         if plain:
-            return f"最近 {x['count']} 次扫描都没跑完"
-        return f"最近 {x['count']} 次扫描都没跑完，最后停在：{x.get('where') or '位置不明'}"
+            return _say(lang, "vd_interrupted_plain", x["count"])
+        return _say(lang, "vd_interrupted", x["count"], where=x.get("where") or _say(lang, "vd_where_unknown"))
     if f.code == "BEHIND":
         if plain:
-            return (f"{f.repo}：本机拉到了安全墙还没检查过的提交"
-                    f"（{CLASS_TEXT.get(x.get('class'), '其他错误')}，连续 {x['count']} 次）")
-        return (f"{f.repo}：这台电脑已经拉到了新提交（可能有新信），但安全墙拉不到，没法检查它们"
-                f"（安全墙这边的错误：{_clip(x.get('text') or '没有记下', 120)}）")
+            return _say(lang, "vd_behind_plain", x["count"], repo=f.repo, cls=_class(x.get("class"), lang))
+        return _say(lang, "vd_behind", repo=f.repo, text=_detail(x.get("text"), lang, 120, "vd_not_recorded"))
     if f.code == "REPO_FAIL":
-        return {"auth": f"{f.repo}：GitHub 拒绝了安全墙的拉取（登录失效？），已连续 {x['count']} 次",
-                "roster": f"{f.repo}：config 里的你（me）不在成员名单里",
-                "disk": f"{f.repo}：写不进磁盘（满了或没有权限）"}[x["class"]]
+        key = {"auth": "vd_repo_fail_auth", "roster": "vd_repo_fail_roster", "disk": "vd_repo_fail_disk"}[x["class"]]
+        return _say(lang, key, x["count"], repo=f.repo)
     if f.code == "UI_BROKEN":
+        crashed = x.get("result") == "crashed"
         if plain:   # 原文是整机的；letters 也是整机的待审数
-            return "审核窗口刚打开就退出了" if x.get("result") == "crashed" else "审核窗口打不开"
-        letters = f"有 {x['letters']} 封待审" if _int(x.get("letters")) else "可能有待审（待审数不明）"
-        if x.get("result") == "crashed":
-            return f"{letters}，审核窗口刚打开就退出了"
-        return f"{letters}，但审核窗口打不开：{_clip(x.get('text') or '原文没有记下', 120)}"
+            return _say(lang, "vd_ui_crashed_plain" if crashed else "vd_ui_broken_plain")
+        letters = x["letters"] if _int(x.get("letters")) else None
+        if crashed:
+            return _say(lang, "vd_ui_crashed" if letters is not None else "vd_ui_crashed_unknown", letters)
+        return _say(lang, "vd_ui_broken" if letters is not None else "vd_ui_broken_unknown", letters,
+                    text=_detail(x.get("text"), lang, 120))
     if f.code == "NO_SUCCESS":
+        dur = _dur(x["seconds"], lang)
         # 一直被占、一直没轮到：这两句本来就只有固定原因，会话里也照说（不然两种情况说法完全一样）
         if x.get("busy"):
-            return f"扫描一直被别的操作占着（scan.lock），{f.repo} 已经 {_dur(x['seconds'])}没有扫描成功"
+            return _say(lang, "vd_no_success_busy", repo=f.repo, dur=dur)
         if x.get("status") == "skipped":
-            return f"{f.repo}：已经 {_dur(x['seconds'])}没有扫描成功（时间预算一直没轮到它）"
+            return _say(lang, "vd_no_success_skipped", repo=f.repo, dur=dur)
         if plain:
-            suffix = f"（{CLASS_TEXT.get(x.get('class'), '其他错误')}）" if x.get("text") else ""
-            return f"{f.repo}：已经 {_dur(x['seconds'])}没有扫描成功{suffix}"
+            if x.get("text"):
+                return _say(lang, "vd_no_success_class", repo=f.repo, dur=dur, cls=_class(x.get("class"), lang))
+            return _say(lang, "vd_no_success_plain", repo=f.repo, dur=dur)
         if x.get("text"):
-            return f"{f.repo}：已经 {_dur(x['seconds'])}没有扫描成功（最近的错误：{_clip(x['text'], 120)}）"
-        return (f"{f.repo}：已经 {_dur(x['seconds'])}没有扫描成功"
-                f"（上次的状态：{STATUS_TEXT.get(x.get('status'), x.get('status'))}）")
+            return _say(lang, "vd_no_success_error", repo=f.repo, dur=dur, text=_clip(_orig(x["text"], lang), 120))
+        status = x.get("status")
+        return _say(lang, "vd_no_success_status", repo=f.repo, dur=dur,
+                    status=_say(lang, _STATUS_KEYS[status]) if status in _STATUS_KEYS else status)
     return f.code
 
 
@@ -733,56 +942,62 @@ def hint_text(f, now, *, localtime=time.localtime, plain=False, lang=None):
     """提示的文字（不带句号）。plain：会话里的写法，只有固定类别、时间和次数，不带原文（原文在 main.py health）。"""
     x = f.facts
     if f.code == "UPDATE_UNVERIFIED":
-        return "Dot Bridge 更新签名验证失败，已忽略此版本"
+        return _say(lang, "vd_update_unverified")
     if f.code == "MISSING_GITHUB":
-        return f"{f.repo} 缺少 github，请在配置中补全所有者/仓库名"
+        return _say(lang, "vd_missing_github", repo=f.repo)
     if f.code == "OFFLINE":
-        return f"{f.repo} 离线 {_dur(x['seconds'])}（{_seen(x, now, localtime)}；联网后自动恢复）"
+        return _say(lang, "vd_offline", repo=f.repo, dur=_dur(x["seconds"], lang), seen=_seen(x, now, localtime, lang))
     if f.code == "ATTEMPT_FAILED":
-        cls = CLASS_TEXT.get(x.get("class"), "其他错误")
+        cls = _class(x.get("class"), lang)
+        seen = _seen(x, now, localtime, lang)
         if plain:   # first_line 用的就是这两句（facts 可以是空的：只知道 attempt_failed 里有这个仓库）
             if x.get("status"):
-                return f"{f.repo} 的仓库状态读不出"
-            return f"{f.repo} 最近一次拉取失败（{cls}，{_seen(x, now, localtime)}）"
+                return _say(lang, "vd_fetch_status_unreadable", repo=f.repo)
+            return _say(lang, "vd_fetch_failed_plain", repo=f.repo, cls=cls, seen=seen)
         if x.get("status"):
-            return f"{f.repo} 的记录看不懂（状态 {_clip(x['status'], 40)}；{_seen(x, now, localtime)}）"
-        return (f"{f.repo} 最近一次拉取失败（{cls}，已连续 {x['count']} 次，{_seen(x, now, localtime)}）："
-                f"{_clip(x.get('text') or '原文没有记下', 120)}")
+            return _say(lang, "vd_record_unreadable", repo=f.repo, status=_clip(x["status"], 40), seen=seen)
+        return _say(lang, "vd_fetch_failed", x["count"], repo=f.repo, cls=cls, seen=seen,
+                    text=_detail(x.get("text"), lang, 120))
     if f.code == "AI_FAILED":
         if plain:   # 原文是别的项目的信的分析错误（for_repo 已经去掉这条；防以后有人直接打印）
-            return "AI 预检有失败的信"
-        return f"AI 预检失败 {x['count']} 封（{_clip(x.get('text') or 'Claude 没登录？', 80)}）"
+            return _say(lang, "vd_ai_failed_plain")
+        return _say(lang, "vd_ai_failed", x["count"], text=_detail(x.get("text"), lang, 80, "vd_claude_signed_out"))
     if f.code == "AI_WAITING":
         if x.get("count"):
-            return f"还有 {x['count']} 封信在等 AI 预检（每次扫描只做一部分）"
+            return _say(lang, "vd_ai_waiting_count", x["count"])
         if x.get("repos"):
-            return f"{'、'.join(x['repos'])} 的 AI 预检或改动解读留给了下一次扫描（每次扫描只做一部分）"
-        return "上一次扫描因为时间预算把一部分活留给了下一次"
+            return _say(lang, "vd_ai_waiting_repos", repos=_say(lang, "vd_list_sep").join(x["repos"]))
+        return _say(lang, "vd_ai_waiting_budget")
     if f.code == "STATUS_FAILED":
-        return f"状态文件检查失败，先不要读（{x['count']} 个）"
+        return _say(lang, "vd_status_failed", x["count"])
     if f.code == "EXPLAIN_FAILED":
-        return f"改动说明生成失败 {x['count']} 处"
+        return _say(lang, "vd_explain_failed", x["count"])
     if f.code == "MENTION_FAILED":
         if x.get("count"):
-            return f"@ 提醒发不出去 {x['count']} 条（gh 没登录？）"
-        return "@ 提醒重试留给了下一次扫描"
+            return _say(lang, "vd_mention_failed_count", x["count"])
+        return _say(lang, "vd_mention_retry")
     if f.code == "LAST_INTERRUPTED":
         since = x.get("since")
         if plain:   # 停在哪里是整机的（可能带别的项目和本机路径）
-            return "上一次扫描没跑完"
-        when = _hm(since, now, localtime) if _number(since) else "时间不明"
-        return f"上一次扫描没跑完（{when}，停在：{x.get('where') or '位置不明'}）"
+            return _say(lang, "vd_interrupted_last_plain")
+        when = _hm(since, now, localtime, lang) if _number(since) else _say(lang, "vd_time_unknown")
+        return _say(lang, "vd_interrupted_last", when=when, where=x.get("where") or _say(lang, "vd_where_unknown"))
     if f.code == "LAST_FAILED":
         result = x.get("result")
         if plain:   # 原文是整次扫描的所有错误拼起来的，带别的项目和本机路径；结果不认识时也不给原词
-            before = "；再上一次出错" if x.get("before") else ""
-            return f"上一次扫描没成功（{RESULT_TEXT.get(result, '未知结果')}{before}）"
-        label = RESULT_TEXT.get(result) or (f"不认识的结果 {_clip(result, 40)}" if isinstance(result, str) else "出错")
+            label = _result(result, lang, "vd_result_unknown")
+            return _say(lang, "vd_last_failed_before" if x.get("before") else "vd_last_failed", result=label)
+        if result in _RESULT_KEYS:
+            label = _result(result, lang, "vd_result_failed")
+        elif isinstance(result, str):
+            label = _say(lang, "vd_result_unrecognized", result=_clip(result, 40))
+        else:
+            label = _say(lang, "vd_result_failed")
         if x.get("before"):   # scan.lock 被占的那一次没有原文；再上一次失败了
-            return f"上一次扫描没成功（{label}；再上一次出错）"
+            return _say(lang, "vd_last_failed_before", result=label)
         if x.get("error") is None and x.get("result") == "terminated":
-            return f"上一次扫描没成功（{label}）"
-        return f"上一次扫描没成功（{label}）：{_error_text(x.get('error'))}"
+            return _say(lang, "vd_last_failed", result=label)
+        return _say(lang, "vd_last_failed_error", result=label, error=_error_text(x.get("error"), lang))
     return f.code
 
 
@@ -790,85 +1005,92 @@ def tray_text(f, plain=False, *, lang=None):
     """托盘那几行（不带句号）。plain：会话里的写法，托盘进程的原文换成固定文案（原文在 main.py health）。"""
     x = f.facts
     if f.code == "JUST_EXITED":
-        return "托盘刚退出。启用托盘时，下次登录会启动；任务异常退出时系统会尝试重启。"
+        return _say(lang, "vd_tray_just_exited")
     if f.code == "NOT_RUNNING":
-        since = f"（已经 {_dur(x['seconds'])}）" if _number(x.get("seconds")) else ""
-        return f"托盘没在运行{since}。请重新运行安装命令"
+        if _number(x.get("seconds")):
+            return _say(lang, "vd_tray_not_running_for", dur=_dur(x["seconds"], lang))
+        return _say(lang, "vd_tray_not_running")
     if f.code == "STUCK":
-        return "托盘没有响应（卡住了？）。结束 main.py tray 进程，它会自动重启"
+        return _say(lang, "vd_tray_stuck")
     if f.code == "IMPORT_ERROR":
         if plain:
-            return "托盘启动失败"
-        return f"托盘启动失败：{_clip(x.get('text') or '原文没有记下', 120)}"
+            return _say(lang, "vd_tray_start_failed_plain")
+        return _say(lang, "vd_tray_start_failed", text=_detail(x.get("text"), lang, 120))
     if f.code == "NO_ICON":
-        return "托盘在运行，但图标没显示（被拖出菜单栏 / 没能加到通知区域）"
+        return _say(lang, "vd_tray_no_icon")
     if f.code == "OLD_VERSION":
-        return "托盘还是旧版本，正在等它重启"
+        return _say(lang, "vd_tray_old_version")
     if f.code == "RESTARTS":
         if plain:
-            return f"托盘 1 小时内重启了 {x['count']} 次"
-        return f"托盘 1 小时内重启了 {x['count']} 次，最后的错误：{_clip(x.get('text') or '没有记下', 120)}"
+            return _say(lang, "vd_tray_restarts_plain", x["count"])
+        return _say(lang, "vd_tray_restarts", x["count"], text=_detail(x.get("text"), lang, 120, "vd_not_recorded"))
     return f.code
 
 
 def _confirm_text(confirming, *, lang=None):
     why, seconds = confirming.get("why"), confirming.get("seconds")
     if why == "no_end":
-        return "还没有看到新的扫描跑完；刚开机、刚登录或刚唤醒时会这样"
+        return _say(lang, "vd_confirm_no_end")
     if why == "no_repos":
-        return "还没有仓库的扫描记录"
+        return _say(lang, "vd_confirm_no_repos")
     if why == "unfinished":
-        return "上次扫描没跑完"
+        return _say(lang, "vd_confirm_unfinished")
     if why == "run_clock":
-        return "扫描开始时的计时记录不完整，运行时长无法确认"
+        return _say(lang, "vd_confirm_run_clock")
     if why == "no_repo_record":   # for_repo：health.json 里还没有这个项目
-        return "还没有这个项目的扫描记录（刚加入时会这样）"
+        return _say(lang, "vd_confirm_no_repo_record")
     if why == "no_repo_success":
-        return "还没有成功核对过这个项目"
+        return _say(lang, "vd_confirm_no_repo_success")
     if why == "liveness":
-        return f"一次扫描已经 {_dur(seconds)}没有新记录，查不到它的进程还在不在"
-    return f"已经 {_dur(seconds)}没有扫描记录；刚开机、刚登录或刚唤醒时会这样"
+        return _say(lang, "vd_confirm_liveness", dur=_dur(seconds, lang))
+    return _say(lang, "vd_confirm_quiet", dur=_dur(seconds, lang))
 
 
 def first_line(v, now, *, localtime=time.localtime, lang=None):
     """会话那一行的正文（不带 [bridge] 前缀）：异常、正在确认、离线、在运行但拉取失败、正常，只有一种。原因都是
     会话里的写法（plain：固定类别、时间和次数，原文在 main.py health 的详情行）；v.unscoped 时不说“正常”。"""
     if v.state == "clock":
-        return "安全墙：状态读不出（本机的时钟读不出，没法判断扫描是否按时）。"
+        return _say(lang, "vd_line_clock")
     if v.red:
-        return (f"安全墙异常：{reason(v.red[0], now, localtime=localtime, plain=True)}。{SESSION_FIX}。"
-                "修好之前，新信没有经过安全墙。")
+        return _say(lang, "vd_line_red", reason=reason(v.red[0], now, localtime=localtime, plain=True, lang=lang))
     if v.confirming:
-        return f"安全墙：正在确认（{_confirm_text(v.confirming)}）。"
+        return _say(lang, "vd_line_checking", why=_confirm_text(v.confirming, lang=lang))
     hint = {f.code: f for f in reversed(v.hints)}   # 每种取第一条
     offline = hint.get("OFFLINE")
     if offline is not None:
-        return (f"安全墙：{offline.repo} 已离线 {_dur(offline.facts['seconds'])}"
-                f"（{_seen(offline.facts, now, localtime)}）；这期间拉到的新信没有经过安全墙。")
-    # 最近一次运行或拉取没成功：绝不说“正常”
+        return _say(lang, "vd_line_offline", repo=offline.repo, dur=_dur(offline.facts["seconds"], lang),
+                    seen=_seen(offline.facts, now, localtime, lang))
+    # 最近一次运行或拉取没成功：绝不说“正常”（和 hint_text 的会话写法同一句，只是整句写在一个模板里）
     if "LAST_FAILED" in hint:
-        return f"安全墙：在运行，但{hint_text(hint['LAST_FAILED'], now, localtime=localtime, plain=True)}。"
+        x = hint["LAST_FAILED"].facts
+        return _say(lang, "vd_line_last_failed_before" if x.get("before") else "vd_line_last_failed",
+                    result=_result(x.get("result"), lang, "vd_result_unknown"))
     interrupted = hint.get("LAST_INTERRUPTED")
     if interrupted is not None and interrupted.facts.get("current"):
-        return f"安全墙：在运行，但{hint_text(interrupted, now, localtime=localtime, plain=True)}。"
+        return _say(lang, "vd_line_interrupted")
     failed = hint.get("ATTEMPT_FAILED")
     if failed is None and v.attempt_failed:   # 只知道这个仓库最近一次拉取失败，没有提示：事实是空的
         failed = Finding("ATTEMPT_FAILED", "hint", v.attempt_failed[0])
     if failed is not None:
-        return f"安全墙：在运行，但 {hint_text(failed, now, localtime=localtime, plain=True)}。"
+        x = failed.facts
+        if x.get("status"):
+            return _say(lang, "vd_line_repo_unreadable", repo=failed.repo)
+        return _say(lang, "vd_line_fetch_failed", repo=failed.repo, cls=_class(x.get("class"), lang),
+                    seen=_seen(x, now, localtime, lang))
     if not v.ok or not isinstance(v.last, dict):
-        return "安全墙：状态读不出（判定不完整）。"
+        return _say(lang, "vd_line_incomplete")
     if v.unscoped:   # 本体好好的，但不知道是哪个项目：项目的状态没看，不能说正常
-        return UNSCOPED_TEXT
+        return _say(lang, "vd_line_unscoped")
     at = v.last["at"]
     slept = health.slept(at, now)
-    suffix = "（睡眠前）" if slept is not None and slept > health.SLEPT_MIN else ""
-    running = ""
+    before_sleep = slept is not None and slept > health.SLEPT_MIN
+    hm = _hm(at["wall"], now, localtime, lang)
     if v.alive_run is not None:
         seconds = health.run_age(v.alive_run["at"], now) or 0
         if seconds >= health.T_STALE:
-            running = f"；这一次扫描已经进行了 {_dur(seconds)}"
-    return f"安全墙：正常，上次扫描 {_hm(at['wall'], now, localtime)}{suffix}{running}。"
+            return _say(lang, "vd_line_ok_slept_running" if before_sleep else "vd_line_ok_running", hm=hm,
+                        dur=_dur(seconds, lang))
+    return _say(lang, "vd_line_ok_slept" if before_sleep else "vd_line_ok", hm=hm)
 
 
 def _extras(data, now, localtime, *, plain=False):
@@ -876,10 +1098,10 @@ def _extras(data, now, localtime, *, plain=False):
     lines = []
     settings = health.read(data / "settings.json")
     for f in tray_status(data, now, settings if isinstance(settings, dict) else {}):
-        lines.append(tray_text(f, plain) + "。")
+        lines.append(tray_text(f, plain) + "。")  # i18n: cli
     until = pause_until(data, now)
     if until is not None:
-        lines.append(f"提醒暂停到 {_hm(until, now, localtime)}（托盘里设的）。")
+        lines.append(f"提醒暂停到 {_hm(until, now, localtime)}（托盘里设的）。")  # i18n: cli
     return lines
 
 
@@ -899,11 +1121,11 @@ def report_lines(data, now, *, repo=None, display_repo=None, localtime=time.loca
             if v.attempt_failed:
                 v.attempt_failed = [display_repo]
     lines = [first_line(v, now, localtime=localtime)]
-    lines += [f"安全墙还有：{reason(f, now, localtime=localtime, plain=True)}。" for f in v.red[1:]]
+    lines += [f"安全墙还有：{reason(f, now, localtime=localtime, plain=True)}。" for f in v.red[1:]]  # i18n: cli
     try:
         lines += _extras(data, now, localtime, plain=True)
     except Exception:   # 那一行已经算出来了，别因为托盘那几行丢掉它
-        lines.append("托盘状态读不出。")
+        lines.append("托盘状态读不出。")  # i18n: cli
     return ["[bridge] " + line for line in lines]
 
 
@@ -915,36 +1137,36 @@ def cli_lines(data, now, *, verdict=None, localtime=time.localtime):
     h = v.source if isinstance(v.source, dict) else None
     if h is not None:
         start, end = h["last_start"], h.get("last_end")
-        text = f"扫描：上次开始 {_hm(start['at']['wall'], now, localtime)}"
+        text = f"扫描：上次开始 {_hm(start['at']['wall'], now, localtime)}"  # i18n: cli
         if end is not None:
-            text += (f"，上次结束 {_hm(end['at']['wall'], now, localtime)}，"
-                     f"结果：{RESULT_TEXT.get(end['result'], end['result'])}")
-        lines.append(text + ("，正在运行" if v.alive_run else "") + "。")
+            text += (f"，上次结束 {_hm(end['at']['wall'], now, localtime)}，"  # i18n: cli
+                     f"结果：{RESULT_TEXT.get(end['result'], end['result'])}")  # i18n: cli
+        lines.append(text + ("，正在运行" if v.alive_run else "") + "。")  # i18n: cli
         for name, record in h.get("repos", {}).items():
             status = record["status"]
             seen = record.get("last_seen") or record.get("last_ok")
             facts = {"seen": seen.get("wall") if isinstance(seen, dict) else None}
-            text = STATUS_TEXT.get(status, f"状态 {status}")
+            text = STATUS_TEXT.get(status, f"状态 {status}")  # i18n: cli
             if status == "error":
-                text = f"{CLASS_TEXT.get(record['error']['class'], '其他错误')}，已连续 {record['fail_streak']} 次"
+                text = f"{CLASS_TEXT.get(record['error']['class'], '其他错误')}，已连续 {record['fail_streak']} 次"  # i18n: cli
             elif status == "partial":
-                left = "、".join(dict.fromkeys(CUT_TEXT.get(c, c) for c in record.get("cut") or []))
-                text = f"做了一部分（{left}留给下一次）"
+                left = "、".join(dict.fromkeys(CUT_TEXT.get(c, c) for c in record.get("cut") or []))  # i18n: cli
+                text = f"做了一部分（{left}留给下一次）"  # i18n: cli
             elif record["fail_streak"] >= 1:   # 被跳过、没轮到、没扫完：之前的拉取失败还没恢复
-                text += (f"；之前的拉取失败还没恢复（{CLASS_TEXT.get(record['error']['class'], '其他错误')}，"
-                         f"已连续 {record['fail_streak']} 次）")
-            lines.append(f"仓库 {name}：{text}（{_seen(facts, now, localtime)}）。")
+                text += (f"；之前的拉取失败还没恢复（{CLASS_TEXT.get(record['error']['class'], '其他错误')}，"  # i18n: cli
+                         f"已连续 {record['fail_streak']} 次）")  # i18n: cli
+            lines.append(f"仓库 {name}：{text}（{_seen(facts, now, localtime)}）。")  # i18n: cli
     for f in v.red:
-        lines.append(f"原因：{reason(f, now, localtime=localtime)}。修法：{FIXES.get(f.code, SESSION_FIX)}。")
-    lines += [f"提示：{hint_text(f, now, localtime=localtime)}。" for f in v.hints]
+        lines.append(f"原因：{reason(f, now, localtime=localtime)}。修法：{FIXES.get(f.code, SESSION_FIX)}。")  # i18n: cli
+    lines += [f"提示：{hint_text(f, now, localtime=localtime)}。" for f in v.hints]  # i18n: cli
     if h is not None and isinstance(h.get("attention"), dict) and v.pending is not None:
         handed = h["attention"].get("handed_off")
-        lines.append(f"待审 {v.pending} 封（含告警）" + (f"，交给 AI 助手还没处理完 {handed} 封" if _int(handed) and handed
-                                                     else "") + "。")
+        lines.append(f"待审 {v.pending} 封（含告警）" + (f"，交给 AI 助手还没处理完 {handed} 封" if _int(handed) and handed  # i18n: cli
+                                                     else "") + "。")  # i18n: cli
     try:
         lines += _extras(data, now, localtime)
     except Exception as e:
-        lines.append(f"托盘状态读不出（{type(e).__name__}：{_clip(e, 120)}）。")
+        lines.append(f"托盘状态读不出（{type(e).__name__}：{_clip(e, 120)}）。")  # i18n: cli
     return lines
 
 

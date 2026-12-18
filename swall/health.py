@@ -85,7 +85,7 @@ ENDED = b"SWALL-END"                 # finish 写不进 health.json 时写进自
 
 def _forbid(name):
     if TEST_MODE:
-        raise ForbiddenInTests(f"测试里必须注入 {name}，不能用真的")
+        raise ForbiddenInTests(f"测试里必须注入 {name}，不能用真的")  # i18n: cli
 
 
 def _arm(seconds, file):
@@ -1115,7 +1115,7 @@ def _finish_locked(run, stamp, result, error, *, fallback=False, owns_scan=False
         _hook_failed(run, "finish")
         facts = None
     if run.hook_errors and result in ("ok", "repo_errors"):
-        result, error = "failed", _error(f"安全墙状态记录出错（{'、'.join(run.hook_errors)}），这次的结果不可信")
+        result, error = "failed", _error(f"安全墙状态记录出错（{'、'.join(run.hook_errors)}），这次的结果不可信")  # i18n: wire
     if facts is not None:
         if run.ui is not None:
             health["ui"] = run.ui
@@ -1207,11 +1207,11 @@ NETWORK = ("Could not resolve host", "Could not resolve hostname", "Failed to co
            "Connection refused")
 AUTH = ("Authentication failed", "could not read Username", "Permission denied (publickey)",
         "Repository not found", "returned error: 401", "returned error: 403")
-TIMEOUTS = ("Git 操作超时（fetch", "Git 操作超时（ls-remote")   # swall/gitio.py 的超时原文
-ROSTER = "配置中的本机用户不在成员名单"                          # swall/scan.py 的原文
+TIMEOUTS = ("Git 操作超时（fetch", "Git 操作超时（ls-remote")   # swall/gitio.py 的超时原文  # i18n: wire
+ROSTER = "配置中的本机用户不在成员名单"                          # swall/scan.py 的原文  # i18n: wire
 
 
-CLASS_TEXT = {"network": "网络问题", "auth": "登录被拒", "roster": "名单不符", "disk": "磁盘写不进", "other": "其他错误"}
+CLASS_TEXT = {"network": "网络问题", "auth": "登录被拒", "roster": "名单不符", "disk": "磁盘写不进", "other": "其他错误"}  # i18n: cli
 
 
 def classify(exc):

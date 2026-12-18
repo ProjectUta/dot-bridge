@@ -36,6 +36,10 @@ class TrayTests(unittest.TestCase):
         clock = patch.object(health, "now", self.clock)
         clock.start()
         self.addCleanup(clock.stop)
+        # Without a saved language the tray follows the system language; these tests read the Chinese texts.
+        system = patch("swall.i18n.system_language", return_value="zh")
+        system.start()
+        self.addCleanup(system.stop)
         self.body = healthy(self.clock())
         self.put("health", self.body)
         self.put("setup", {"completed_at": "2026-12-01T01:00:00+00:00"})
@@ -410,23 +414,40 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertIn("正在确认", tray.tooltip)
         self.assertEqual(tray.visible_icon, "normal")
 
-    def test_tooltip_passes_the_saved_language_and_keeps_its_text(self):
+    def test_tooltip_passes_the_saved_language_to_its_text(self):
         self.body["attention"].update(letters=1, warnings=2, run="older")
         self.put("health", self.body)
         self.put("settings", {"language": "ja"})
         tray = self.tray()
         now = self.clock()
-        line = verdict.first_line(verdict.one_shot(self.data, now), now)
+        result = verdict.one_shot(self.data, now)
         with patch.object(verdict, "first_line", wraps=verdict.first_line) as first:
             tray.refresh()
             self.assertEqual(first.call_args.kwargs["lang"], "ja")
-            self.assertEqual(tray.tooltip, line + "；待审 3 封")
+            self.assertEqual(tray.tooltip, verdict.first_line(result, now, lang="ja") + "レビュー待ち 3 件。")
             tray.refresh(lang="en")
             self.assertEqual(first.call_args.kwargs["lang"], "en")
+            self.assertEqual(tray.tooltip, verdict.first_line(result, now, lang="en") + " 3 to review.")
             self.put("settings", {"language": "fr"})
             tray.refresh()
             self.assertEqual(first.call_args.kwargs["lang"], "zh")
-        self.assertEqual(tray.tooltip, line + "；待审 3 封")
+        self.assertEqual(tray.tooltip, verdict.first_line(result, now) + "；待审 3 封")
+
+    def test_tooltip_is_cut_only_in_the_windows_notification_area(self):
+        self.body["attention"].update(letters=1, warnings=2, run="older")
+        self.put("health", self.body)
+        self.put("settings", {"language": "en"})
+        tray = self.tray()
+        line = "Safety wall: " + "x" * 200
+        cut = "3 to review. " + line[:core.TOOLTIP_LIMIT - len("3 to review. ") - 1] + "…"
+        with patch.object(verdict, "first_line", return_value=line):
+            for platform, expected in (("darwin", line + " 3 to review."), ("win32", cut)):
+                with self.subTest(platform=platform), patch.object(core, "sys", SimpleNamespace(platform=platform)):
+                    tray.refresh()
+                    self.assertEqual(tray.tooltip, expected)
+        self.assertEqual(len(cut), core.TOOLTIP_LIMIT)
+        self.assertEqual(core.tooltip(line, 3, "en", None), line + " 3 to review.")
+        self.assertEqual(core.tooltip(line, 0, "en", None), line)
 
     def test_blinking_follows_identities_click_clear_and_restart(self):
         self.body["attention"].update(letters=1)

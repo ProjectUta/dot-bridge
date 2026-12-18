@@ -38,8 +38,10 @@ class UpgradeNoticeTests(unittest.TestCase):
             for text in ("Nova 已接受邀请", "Sky 已接受邀请"):
                 notices.add(self.store, state, self.repo, "invite_accepted", text)
         first, second = self.store.read()["notices"]
-        for lang in ("zh", "en", "ja"):
-            self.assertIs(notices.render(first, lang), first)
+        self.assertIs(notices.render(first, "zh"), first)
+        for lang, text in (("en", "Nova accepted the invitation"), ("ja", "Nova が招待を承諾しました")):
+            self.assertEqual(notices.render(first, lang)["text"], text)
+        self.assertEqual(first["text"], "Nova 已接受邀请")
         popped = notices.pop_notice(self.store, full=True)
         self.assertEqual(popped, first)
         popped["text"] = "changed"
