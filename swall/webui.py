@@ -68,6 +68,15 @@ def _write_error(error, lang):
     return message or t("failed", lang)
 
 
+def _failure(error, message):
+    """A failed call's result. An error raised as i18n.coded(error, code) also gives the client its code."""
+    result = {"ok": False, "error": message}
+    code = getattr(error, "ui_code", None)
+    if isinstance(code, str):
+        result["code"] = code
+    return result
+
+
 def _valid_keys(keys):
     return (isinstance(keys, list) and 1 <= len(keys) <= 50
             and all(isinstance(key, str) and key for key in keys) and len(set(keys)) == len(keys))
@@ -101,7 +110,7 @@ def _write(method, *, persist=False):
             with self._store.broadcasting():
                 result = method(self, *args, **kwargs) or {"ok": True}
         except Exception as error:
-            return {"ok": False, "error": _write_error(error, self._lang())}
+            return _failure(error, _write_error(error, self._lang()))
         finally:
             self._write_lock.release()
         if method.__name__ in ("admin_groups", "announce_preview"):
@@ -153,7 +162,7 @@ def _read(method):
         try:
             return method(self, *args, **kwargs)
         except Exception as error:
-            return {"ok": False, "error": i18n.diagnostic(str(error), self._lang()) or t("failed", self._lang())}
+            return _failure(error, i18n.diagnostic(str(error), self._lang()) or t("failed", self._lang()))
     return operation
 
 
@@ -459,7 +468,10 @@ class Api(ClientApi):
 
     @_persist
     def set_language(self, id):
+        before = self._lang()
         i18n.save(self._store.data, id)
+        if id != before:
+            health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
         if self._set_title:
             self._set_title(t("window_title", id))
         mode, _ = backends.selection(self._config, self._store.data)

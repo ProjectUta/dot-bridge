@@ -107,11 +107,15 @@ class Tray:
         self.starts.append(now["wall"])
         self.refresh(now)
 
-    def group_notice(self):
-        from ..notices import pop_notice
+    def _lang(self):
+        return i18n.language(health.read(self.data / "settings.json"))
+
+    def group_notice(self, lang=None):
+        from ..notices import pop_notice, render
         from ..state import Store
         try:
-            message = pop_notice(Store(self.data))
+            row = pop_notice(Store(self.data), full=True)
+            message = render(row, lang or self._lang())["text"] if row else None
             return ("Dot Bridge 通知", message) if message else None
         except (OSError, RuntimeError, ValueError):
             return None
@@ -141,7 +145,7 @@ class Tray:
             self.icon_ok = ok
             self._save(health.now())
 
-    def refresh(self, now=None, *, acknowledge=False):
+    def refresh(self, now=None, *, acknowledge=False, lang=None):
         now = now or health.now()
         # TODO(B1): tray-owned wake anchors, confirmation and hysteresis.
         result = verdict.one_shot(self.data, now)
@@ -165,7 +169,7 @@ class Tray:
         if not blinking or not self.blinking:
             self.show_icon = True
         self.blinking = blinking
-        self.tooltip = verdict.first_line(result, now).removeprefix("[bridge] ")
+        self.tooltip = verdict.first_line(result, now, lang=lang or self._lang()).removeprefix("[bridge] ")
         if result.pending:
             self.tooltip += f"；待审 {result.pending} 封"
         self._save(now)
@@ -181,7 +185,7 @@ class Tray:
             self.show_icon = not self.show_icon
 
     def menu(self):
-        lang = i18n.language(health.read(self.data / "settings.json"))
+        lang = self._lang()
         return [(key, i18n.t("tray_" + key, lang)) for key in ("open", "scan", "update", "quit")]
 
     def act(self, action):

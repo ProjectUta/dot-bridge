@@ -410,6 +410,24 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertIn("正在确认", tray.tooltip)
         self.assertEqual(tray.visible_icon, "normal")
 
+    def test_tooltip_passes_the_saved_language_and_keeps_its_text(self):
+        self.body["attention"].update(letters=1, warnings=2, run="older")
+        self.put("health", self.body)
+        self.put("settings", {"language": "ja"})
+        tray = self.tray()
+        now = self.clock()
+        line = verdict.first_line(verdict.one_shot(self.data, now), now)
+        with patch.object(verdict, "first_line", wraps=verdict.first_line) as first:
+            tray.refresh()
+            self.assertEqual(first.call_args.kwargs["lang"], "ja")
+            self.assertEqual(tray.tooltip, line + "；待审 3 封")
+            tray.refresh(lang="en")
+            self.assertEqual(first.call_args.kwargs["lang"], "en")
+            self.put("settings", {"language": "fr"})
+            tray.refresh()
+            self.assertEqual(first.call_args.kwargs["lang"], "zh")
+        self.assertEqual(tray.tooltip, line + "；待审 3 封")
+
     def test_blinking_follows_identities_click_clear_and_restart(self):
         self.body["attention"].update(letters=1)
         self.put("health", self.body)

@@ -1,8 +1,10 @@
 """UI catalogs. Language IDs and wire-format values are independent."""
 
+import importlib
 import locale
 import re
 from string import Formatter
+import sys
 
 from .backends import read_settings, update_setting
 
@@ -1113,6 +1115,36 @@ _DIAGNOSTICS = {
     ),
 }
 
+# Patterns for template fields in _DIAGNOSTICS keys. A unit catalog may add fields.
+_FIELDS = {"backend": "Claude|Codex|Antigravity", "number": r"-?[0-9]+",
+           "field": r"[a-z_0-9-]+", "login": r"[^（）]+", "identity": ".+", "detail": ".*", "name": ".+"}
+
+# Unit catalogs in swall/catalog/<name>.py are pure data: MESSAGES {key: (zh, en, ja)},
+# DIAGNOSTICS {Chinese original: (en, ja)}, optional FIELDS {field: regex}, optional
+# SAME_OK (keys whose ja value copies the Chinese on purpose) and optional EN_CJK_OK
+# {key: (Chinese wire values the en value quotes)}. A message value may be
+# {"one": ..., "other": ...} for tn(). Each key has exactly one source.
+_CATALOG_MODULES = ("groups", "notices", "verdict", "setup", "devices", "api")
+
+
+def _merge(sources, messages, diagnostics, fields):
+    owners = dict.fromkeys(messages.keys() | diagnostics.keys(), "i18n")
+    for name, module in sources:
+        for table, target in ((getattr(module, "MESSAGES", {}), messages),
+                              (getattr(module, "DIAGNOSTICS", {}), diagnostics)):
+            for key, value in table.items():
+                if key in owners:
+                    raise ValueError(f"Catalog key {key!r} is defined in both {owners[key]} and {name}")
+                owners[key] = name
+                target[key] = value
+        for field, pattern in getattr(module, "FIELDS", {}).items():
+            if fields.setdefault(field, pattern) != pattern:
+                raise ValueError(f"Template field {field!r} in {name} conflicts with an existing pattern")
+
+
+_merge([(name, importlib.import_module(f".catalog.{name}", __package__)) for name in _CATALOG_MODULES],
+       _MESSAGES, _DIAGNOSTICS, _FIELDS)
+
 CATALOGS = {
     lang: {key: values[index] for key, values in _MESSAGES.items()}
     for index, lang in enumerate(LANGS)
@@ -1122,12 +1154,53 @@ for key, (en, ja) in _DIAGNOSTICS.items():
         CATALOGS[lang][key] = value
 
 
-def system_language():
+_LANGIDS = {0x04: "zh", 0x09: "en", 0x11: "ja"}   # PRIMARYLANGID of a Windows LANGID
+_ui_language = None
+
+
+def _windows_ui_language():
+    global _ui_language
+    if _ui_language is None:
+        import ctypes
+        from ctypes import wintypes
+        function = ctypes.WinDLL("kernel32").GetUserDefaultUILanguage
+        function.argtypes = ()
+        function.restype = wintypes.WORD   # LANGID; the function has no failure value
+        _ui_language = function
+    return _ui_language()
+
+
+def _mac_preferred_languages():
+    from Foundation import NSLocale
+    return [str(tag) for tag in NSLocale.preferredLanguages() or ()]
+
+
+def _os_language():
+    """The display language as a LANGS id, "" for another language, None when it cannot be read."""
     try:
-        code = (locale.getlocale()[0] or "").lower().split("_")[0]
-    except (ValueError, TypeError):
-        return "zh"
-    return {"chinese": "zh", "english": "en", "japanese": "ja"}.get(code, code if code in LANGS else "zh")
+        if sys.platform == "win32":
+            langid = _windows_ui_language()
+            return _LANGIDS.get(langid & 0x3FF, "") if langid else None
+        if sys.platform == "darwin":
+            # Like macOS itself, use the first preferred language that the app provides.
+            tags = [tag.lower().replace("_", "-").split("-")[0] for tag in _mac_preferred_languages()]
+            return next((tag for tag in tags if tag in LANGS), "") if tags else None
+    except Exception:   # Reading the language must never stop the first window.
+        return None
+    return None
+
+
+def system_language():
+    """The first-run language: the system display language, else the locale. English if unrecognized."""
+    code = _os_language()
+    if code is None:
+        try:
+            name = (locale.getlocale()[0] or "").lower()
+        except (ValueError, TypeError):
+            name = ""
+        word = re.match("[a-z]*", name)[0]
+        code = {"chinese": "zh", "english": "en", "japanese": "ja"}.get(word, word)
+    return code if code in LANGS else "en"
 
 
 def language(settings):
@@ -1152,10 +1225,16 @@ def t(key, lang, **kw):
     return CATALOGS[lang][key].format(**kw)
 
 
+def tn(key, n, lang, **kw):
+    """t() for a count, also passed as {n}. A {"one", "other"} value uses "one" only when n == 1."""
+    value = CATALOGS[lang][key]
+    if isinstance(value, dict):
+        value = value["one" if n == 1 else "other"]
+    return value.format(n=n, **kw)
+
+
 def _pattern(template):
-    fields = {"backend": "Claude|Codex|Antigravity", "number": r"-?[0-9]+",
-              "field": r"[a-z_0-9-]+", "login": r"[^（）]+", "identity": ".+", "detail": ".*", "name": ".+"}
-    return re.compile("".join(re.escape(literal) + (f"(?P<{name}>{fields[name]})" if name else "")
+    return re.compile("".join(re.escape(literal) + (f"(?P<{name}>{_FIELDS[name]})" if name else "")
                               for literal, name, _, _ in Formatter().parse(template)), re.DOTALL)
 
 
@@ -1179,3 +1258,12 @@ def diagnostic(message, lang, *, fallback=None, _depth=0):
     if fallback and lang != "zh":
         return t(fallback, lang, detail=message)
     return message
+
+
+def coded(error, code):
+    """The error, marked so that a failed client call also returns {"code": code} next to its message.
+
+    raise i18n.coded(ValueError("…"), "no_bridge"): the client compares the code, never the sentence.
+    """
+    error.ui_code = code
+    return error

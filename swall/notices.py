@@ -50,13 +50,17 @@ def migrate(state):
 
 
 def add(store, state, repo, kind, text, *, at=None, read=False, sender=None, title=None,
-        risk=None, summary=None, suspicious=None, analysis_error=None, warn=None):
+        risk=None, summary=None, suspicious=None, analysis_error=None, warn=None,
+        title_key=None, text_key=None, params=None):
+    """text and title stay the Chinese originals for older readers; title_key, text_key and params, when
+    given, are stored with them so that render() can show the notice in the reader's language."""
     key = group_key(repo)
     row = dict(id=uuid.uuid4().hex, key=key, label=group_label(repo), kind=kind, title=title or TITLES[kind],
                text=text, at=time.time() if at is None else at, read=read)
     if sender is not None:
         row["sender"] = sender
-    fields = dict(risk=risk, summary=summary, suspicious=suspicious, analysis_error=analysis_error, warn=warn)
+    fields = dict(risk=risk, summary=summary, suspicious=suspicious, analysis_error=analysis_error, warn=warn,
+                  title_key=title_key, text_key=text_key, params=None if params is None else dict(params))
     row.update((k, v) for k, v in fields.items() if v is not None)
     state.setdefault("notices", []).append(row)
     if not read and not _muted(_settings(store), key):
@@ -64,7 +68,15 @@ def add(store, state, repo, kind, text, *, at=None, read=False, sender=None, tit
     _retain(state)
 
 
-def pop_notice(store):
+def render(row, lang):
+    """The row as shown in lang. Returns a new dict when it changes anything; never edits the stored row.
+
+    Never raises: a row it cannot read (old data, missing fields) comes back as stored."""
+    return row
+
+
+def pop_notice(store, *, full=False):
+    """Text of the next notice for the tray balloon, or its whole row when full."""
     if not store.read().get("notice_tray"):
         return None
     settings = _settings(store)
@@ -77,7 +89,7 @@ def pop_notice(store):
             if row["id"] not in pending or row["read"] or row["at"] < cutoff or _muted(settings, row["key"]):
                 continue
             if message is None:
-                message = row["text"]
+                message = row if full else row["text"]
             else:
                 waiting.append(row["id"])
         state["notice_tray"] = waiting

@@ -22,6 +22,7 @@ class ClientApiTests(unittest.TestCase):
     def test_wizard_choice_and_preferences(self):
         api = self.api
         with patch.object(api, "_available_targets", return_value=[]) as targets, \
+                patch("swall.i18n._os_language", return_value=None), \
                 patch("swall.i18n.locale.getlocale", return_value=("Japanese_Japan", "932")):
             fresh = api.client_preferences()
             self.assertTrue(fresh["choice_required"])
@@ -266,6 +267,27 @@ class ClientApiTests(unittest.TestCase):
         self.assertIsNone(tray.group_notice())
         self.assertEqual(len(self.api.client_notices()["notices"]), 4)
 
+    def test_tray_balloon_renders_the_whole_row_in_the_saved_language(self):
+        from swall import notices
+        repo, = self.config["repos"]
+        tray = core.Tray.__new__(core.Tray)
+        tray.data = self.store.data
+        webui.backends.update_setting(tray.data, "language", "ja")
+
+        def record(message):
+            with self.store.edit() as state:
+                notices.add(self.store, state, repo, "invite_accepted", message)
+
+        record("Rin 已接受邀请")
+        with patch("swall.notices.render", side_effect=lambda row, lang: dict(row, text=lang + ":" + row["text"])) as render:
+            self.assertEqual(tray.group_notice(), ("Dot Bridge 通知", "ja:Rin 已接受邀请"))
+            row, lang = render.call_args.args
+            self.assertEqual((row["kind"], row["title"], row["text"], lang), ("invite_accepted", "邀请已接受", "Rin 已接受邀请", "ja"))
+            record("Kai 已接受邀请")
+            self.assertEqual(tray.group_notice("en"), ("Dot Bridge 通知", "en:Kai 已接受邀请"))
+            self.assertIsNone(tray.group_notice())
+        self.assertEqual([row["text"] for row in self.store.read()["notices"]], ["Rin 已接受邀请", "Kai 已接受邀请"])
+
     def test_status_maps_one_verdict_and_uses_its_line(self):
         webui.backends.update_settings(self.store.data, {"ai_backend": "claude", "ai_config_backend": None})
         hint = verdict.Finding("MENTION_FAILED", "hint", facts={"count": 2})
@@ -280,7 +302,87 @@ class ClientApiTests(unittest.TestCase):
                 self.assertEqual(status, {"level": level, "line": "original",
                                           "extra": [verdict.hint_text(hint, {})] if result.hints else []})
                 evaluate.assert_called_once_with(self.store.data, {})
-                line.assert_called_once_with(result, {})
+                line.assert_called_once_with(result, {}, lang="zh")
+
+    def test_status_passes_the_saved_language_to_every_verdict_text(self):
+        webui.backends.update_settings(self.store.data, {"ai_backend": "claude", "ai_config_backend": None,
+                                                         "language": "ja"})
+        hint = verdict.Finding("MENTION_FAILED", "hint", facts={"count": 2})
+        result = verdict.Verdict(red=[verdict.Finding("NO_FILE", "red"),
+                                      verdict.Finding("NO_FILE", "red", facts={"state": "unreadable"})], hints=[hint])
+        with patch("swall.health.now", return_value={}), patch.object(verdict, "one_shot", return_value=result), \
+                patch.object(verdict, "first_line", wraps=verdict.first_line) as line, \
+                patch.object(verdict, "reason", wraps=verdict.reason) as reason, \
+                patch.object(verdict, "hint_text", wraps=verdict.hint_text) as hint_text:
+            status = self.api.client_status()
+        for mock in (line, reason, hint_text):
+            self.assertEqual([c.kwargs.get("lang") for c in mock.call_args_list if "lang" in c.kwargs], ["ja"])
+        # The language is accepted but does not change the Chinese status line yet.
+        self.assertEqual(status["line"], verdict.first_line(result, {}).removeprefix("[bridge] "))
+        self.assertEqual(status["extra"], [verdict.reason(result.red[1], {}), verdict.hint_text(hint, {})])
+
+    def test_drawer_data_reports_the_saved_language(self):
+        self.assertEqual(self.api.drawer_data()["language"], "zh")
+        for lang in ("en", "ja", "zh"):
+            self.api.set_language(lang)
+            self.assertEqual(self.api.drawer_data()["language"], lang)
+        (self.store.data / "settings.json").write_text('{"language": "fr"}', encoding="utf-8")
+        self.assertEqual(self.api.drawer_data()["language"], "zh")
+
+    def test_language_changes_ring_the_tray(self):
+        with patch("swall.health.ring") as ring:
+            self.assertTrue(self.api.set_language("en")["ok"])
+            ring.assert_called_once_with(self.store.data)
+            ring.reset_mock()
+            self.assertFalse(self.api.set_language("fr")["ok"])
+            self.assertTrue(self.api.set_language("en")["ok"])   # the same language again
+            ring.assert_not_called()
+            with patch.object(self.api, "_available_targets", return_value=[]):
+                self.assertTrue(self.api.client_set_preferences({"language": "ja"})["ok"])
+                ring.assert_called_once_with(self.store.data)
+                ring.reset_mock()
+                self.assertTrue(self.api.client_set_preferences({"language": "ja"})["ok"])
+                with TemporaryDirectory() as folder, patch("swall.groupadmin._workdir", return_value=folder):
+                    self.assertTrue(self.api.client_set_preferences({"default_workdir": folder})["ok"])
+            ring.assert_not_called()
+        self.assertEqual(self.api.drawer_data()["language"], "ja")
+
+    def test_notice_lists_render_each_row_in_the_current_language(self):
+        from swall import notices
+        repo, = self.config["repos"]
+        with self.store.edit() as state:
+            for i in range(3):
+                notices.add(self.store, state, repo, "invite_accepted", f"成员 {i} 已接受邀请")
+        stored = [dict(row) for row in reversed(self.store.read()["notices"])]
+        self.assertEqual(self.api.client_notices()["notices"], stored)
+        self.assertEqual(self.api.client_notice_history(1, 1)["notices"], stored[1:2])
+        self.api.set_language("ja")
+        with patch("swall.notices.render", side_effect=lambda row, lang: dict(row, text=lang + ":" + row["text"])):
+            self.assertEqual([row["text"] for row in self.api.client_notices()["notices"]],
+                             ["ja:" + row["text"] for row in stored])
+            self.assertEqual([row["text"] for row in self.api.client_notice_history(0, 2)["notices"]],
+                             ["ja:" + row["text"] for row in stored[:2]])
+        self.assertEqual(self.store.read()["notices"][::-1], stored)
+
+    def test_a_coded_error_gives_the_client_its_code_next_to_the_message(self):
+        from swall import i18n
+        original = "成员名单表格不存在或为空"
+        error = i18n.coded(ValueError(original), "roster_missing")
+        self.assertEqual((str(error), error.ui_code), (original, "roster_missing"))
+        for lang, message in (("zh", original), ("en", "Roster table is missing or empty.")):
+            webui.backends.update_setting(self.store.data, "language", lang)
+            with patch("swall.i18n.save", side_effect=error):   # a write call
+                self.assertEqual(self.api.set_language("ja"), {"ok": False, "error": message, "code": "roster_missing"})
+            with patch("swall.backends.update_setting", side_effect=error):   # a read call
+                self.assertEqual(self.api.set_drawer_on_top(True),
+                                 {"ok": False, "error": message, "code": "roster_missing"})
+        other = ValueError(original)
+        other.ui_code = 7   # only a string is a client code
+        for plain in (ValueError(original), other):
+            with patch("swall.i18n.save", side_effect=plain):
+                self.assertEqual(self.api.set_language("ja"), {"ok": False, "error": message})
+            with patch("swall.backends.update_setting", side_effect=plain):
+                self.assertEqual(self.api.set_drawer_on_top(True), {"ok": False, "error": message})
 
     def test_theme_persistence_validation_and_shared_lock(self):
         self.assertEqual(self.api.client_theme(), "system")

@@ -33,6 +33,34 @@ class UpgradeNoticeTests(unittest.TestCase):
         self.assertEqual(self.api.client_notices()["unread"], 0)
         self.assertTrue(self.api.client_notice_history()["notices"][0]["read"])
 
+    def test_render_keeps_rows_and_pop_can_return_the_whole_row(self):
+        with self.store.edit() as state:
+            for text in ("Nova 已接受邀请", "Sky 已接受邀请"):
+                notices.add(self.store, state, self.repo, "invite_accepted", text)
+        first, second = self.store.read()["notices"]
+        for lang in ("zh", "en", "ja"):
+            self.assertIs(notices.render(first, lang), first)
+        popped = notices.pop_notice(self.store, full=True)
+        self.assertEqual(popped, first)
+        popped["text"] = "changed"
+        self.assertEqual(self.store.read()["notices"][0]["text"], first["text"])
+        self.assertEqual(notices.pop_notice(self.store), second["text"])
+        self.assertIsNone(notices.pop_notice(self.store, full=True))
+
+    def test_add_stores_text_keys_only_when_given(self):
+        params = {"name": "Sky"}
+        with self.store.edit() as state:
+            notices.add(self.store, state, self.repo, "invite_accepted", "Nova 已接受邀请", at=1)
+            notices.add(self.store, state, self.repo, "invite_accepted", "Sky 已接受邀请", at=2,
+                        title_key="notice_invite_title", text_key="notice_invite_accepted", params=params)
+            params["name"] = "changed"   # the row keeps its own copy
+        plain, keyed = self.store.read()["notices"]
+        self.assertFalse({"title_key", "text_key", "params"} & plain.keys())
+        self.assertEqual({k: v for k, v in keyed.items() if k not in ("id", "at")},
+                         {"key": "example/sky", "label": "星图", "kind": "invite_accepted", "title": "邀请已接受",
+                          "text": "Sky 已接受邀请", "read": False, "title_key": "notice_invite_title",
+                          "text_key": "notice_invite_accepted", "params": {"name": "Sky"}})
+
     def test_dnd_keeps_update_in_center(self):
         backends.update_setting(self.store.data, "reminder_mode", "dnd")
         self.publish()

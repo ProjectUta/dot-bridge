@@ -143,8 +143,11 @@ class ClientApi(SetupApi):
             except (OSError, RuntimeError, ValueError, gitio.GitError):
                 raise ValueError(i18n.t("clone_needed", lang)) from None
         backends.update_settings(self._store.data, values)
-        if "language" in values and self._set_title:
-            self._set_title(i18n.t("window_title", language))
+        if "language" in values:
+            if language != lang:
+                health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
+            if self._set_title:
+                self._set_title(i18n.t("window_title", language))
         return {"ok": True}
 
     def client_set_backend(self, id, confirmed=False):
@@ -322,7 +325,7 @@ class ClientApi(SetupApi):
                     hotkey=hotkey if isinstance(hotkey, str) else "Alt+Z",
                     # Only the running Windows tray registers the global hotkey; macOS has none.
                     hotkey_ready=sys.platform == "win32" and health.lock_held(self._store.data / health.TRAY_LOCK) is True,
-                    status=self.client_status(), theme=self.client_theme(),
+                    status=self.client_status(), theme=self.client_theme(), language=i18n.language(settings),
                     drawer_open=self._drawer_open, chat_open=self._chat_open)
 
     @staticmethod
@@ -443,16 +446,19 @@ class ClientApi(SetupApi):
         return dict(ok=all(row["ok"] for row in results), results=results)
 
     def client_notices(self):
-        from .notices import LIFETIME
+        from .notices import LIFETIME, render
         cutoff = time.time() - LIFETIME
-        rows = [row for row in reversed(self._store.read().get("notices", [])) if row["at"] >= cutoff]
+        lang = self._lang()
+        rows = [render(row, lang) for row in reversed(self._store.read().get("notices", [])) if row["at"] >= cutoff]
         return dict(ok=True, unread=sum(not row["read"] for row in rows), notices=rows)
 
     def client_notice_history(self, offset=0, limit=50):
+        from .notices import render
         if type(offset) is not int or type(limit) is not int or min(offset, limit) < 0:
             raise ValueError("分页参数须为非负整数")
         rows = self._store.read().get("notices", [])[::-1]
-        return dict(ok=True, total=len(rows), notices=rows[offset:offset + limit])
+        lang = self._lang()
+        return dict(ok=True, total=len(rows), notices=[render(row, lang) for row in rows[offset:offset + limit]])
 
     def client_mark_notices_read(self, ids=None):
         if ids is not None and (not isinstance(ids, list) or not all(isinstance(i, str) for i in ids)):
@@ -767,11 +773,12 @@ class ClientApi(SetupApi):
         else:
             level = "ok"
         extra = []
+        lang = self._lang()
         if backends.selection(self._config, settings=self._settings())[0] == "none":
-            extra.append(i18n.t("no_ai", self._lang()))
-        return {"level": level, "line": verdict.first_line(result, now).removeprefix("[bridge] "),
-                "extra": extra + [verdict.reason(f, now) for f in result.red[1:]] +
-                         [verdict.hint_text(f, now) for f in result.hints]}
+            extra.append(i18n.t("no_ai", lang))
+        return {"level": level, "line": verdict.first_line(result, now, lang=lang).removeprefix("[bridge] "),
+                "extra": extra + [verdict.reason(f, now, lang=lang) for f in result.red[1:]] +
+                         [verdict.hint_text(f, now, lang=lang) for f in result.hints]}
 
     def client_theme(self):
         theme = self._settings().get("theme")

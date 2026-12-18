@@ -670,7 +670,7 @@ def _seen(facts, now, localtime):
     return f"上次成功 {_hm(seen, now, localtime)}" if _number(seen) else "还没有成功过"
 
 
-def reason(f, now, *, localtime=time.localtime, plain=False):
+def reason(f, now, *, localtime=time.localtime, plain=False, lang=None):
     """红色代码的原因（不带句号）。plain：会话里的写法，只有固定类别、时间和次数，不带原文（原文在 main.py health）。"""
     x = f.facts
     if f.code == "GROUP_MIGRATION":
@@ -729,7 +729,7 @@ def reason(f, now, *, localtime=time.localtime, plain=False):
     return f.code
 
 
-def hint_text(f, now, *, localtime=time.localtime, plain=False):
+def hint_text(f, now, *, localtime=time.localtime, plain=False, lang=None):
     """提示的文字（不带句号）。plain：会话里的写法，只有固定类别、时间和次数，不带原文（原文在 main.py health）。"""
     x = f.facts
     if f.code == "UPDATE_UNVERIFIED":
@@ -786,7 +786,7 @@ def hint_text(f, now, *, localtime=time.localtime, plain=False):
     return f.code
 
 
-def tray_text(f, plain=False):
+def tray_text(f, plain=False, *, lang=None):
     """托盘那几行（不带句号）。plain：会话里的写法，托盘进程的原文换成固定文案（原文在 main.py health）。"""
     x = f.facts
     if f.code == "JUST_EXITED":
@@ -811,7 +811,7 @@ def tray_text(f, plain=False):
     return f.code
 
 
-def _confirm_text(confirming):
+def _confirm_text(confirming, *, lang=None):
     why, seconds = confirming.get("why"), confirming.get("seconds")
     if why == "no_end":
         return "还没有看到新的扫描跑完；刚开机、刚登录或刚唤醒时会这样"
@@ -830,7 +830,7 @@ def _confirm_text(confirming):
     return f"已经 {_dur(seconds)}没有扫描记录；刚开机、刚登录或刚唤醒时会这样"
 
 
-def first_line(v, now, *, localtime=time.localtime):
+def first_line(v, now, *, localtime=time.localtime, lang=None):
     """会话那一行的正文（不带 [bridge] 前缀）：异常、正在确认、离线、在运行但拉取失败、正常，只有一种。原因都是
     会话里的写法（plain：固定类别、时间和次数，原文在 main.py health 的详情行）；v.unscoped 时不说“正常”。"""
     if v.state == "clock":
