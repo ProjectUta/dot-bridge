@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
-  <title>Dot Bridge · 群聊</title>
+  <title data-i18n-js>Dot Bridge · 群聊</title>
   <link rel="stylesheet" href="dotbridge.css">
   <script src="i18n.js" defer></script>
   <script src="i18n/chat.js" defer></script>
@@ -24,20 +24,20 @@
       <div class="chat-head-left">
         <span class="group-badge" id="chat-badge">DB</span>
         <div class="chat-title-col">
-          <div class="chat-title" id="chat-title">群聊</div>
-          <button class="chat-sub chat-members-btn is-hidden-el group-only-el" id="chat-members" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-members-panel" title="点击查看全部成员"><span class="chat-members-text" id="chat-members-text"></span><span class="chat-members-caret" aria-hidden="true">▾</span></button>
-          <div class="members-panel is-hidden-el group-only-el" id="chat-members-panel" role="dialog" aria-label="群成员"></div>
+          <div class="chat-title" id="chat-title" data-i18n-js>群聊</div>
+          <button class="chat-sub chat-members-btn is-hidden-el group-only-el" id="chat-members" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-members-panel" title="点击查看全部成员" data-i18n-attr="title:chat.members_tip"><span class="chat-members-text" id="chat-members-text"></span><span class="chat-members-caret" aria-hidden="true">▾</span></button>
+          <div class="members-panel is-hidden-el group-only-el" id="chat-members-panel" role="dialog" aria-label="群成员" data-i18n-attr="aria-label:chat.members_panel_aria"></div>
           <div class="chat-sub device-only-el" id="device-chat-sub"></div>
         </div>
       </div>
       <div class="chat-head-right">
-        <button class="seg-pill is-active group-only-el" data-filter="all" type="button">全部</button>
-        <button class="seg-pill group-only-el" data-filter="pending" id="filter-pending-btn" type="button">待审 2</button>
+        <button class="seg-pill is-active group-only-el" data-filter="all" type="button" data-i18n="chat.filter_all">全部</button>
+        <button class="seg-pill group-only-el" data-filter="pending" id="filter-pending-btn" type="button" data-i18n-js>待审 2</button>
         <div class="window-controls">
-          <button class="window-btn" id="chat-minimize-btn" type="button" aria-label="最小化聊天卡片" title="最小化聊天卡片">
+          <button class="window-btn" id="chat-minimize-btn" type="button" aria-label="最小化聊天卡片" title="最小化聊天卡片" data-i18n-js>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12h12"/></svg>
           </button>
-          <button class="window-btn" id="close-chat-btn" type="button" aria-label="关闭聊天卡片" title="关闭聊天卡片">
+          <button class="window-btn" id="close-chat-btn" type="button" aria-label="关闭聊天卡片" title="关闭聊天卡片" data-i18n-js>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
           </button>
         </div>
@@ -46,7 +46,7 @@
 
     <div class="chat-feed-wrap">
       <div class="chat-feed" id="chat-feed"></div>
-      <button class="jump-latest-btn" id="jump-latest-btn" type="button" aria-label="回到最新消息" title="回到最新消息" aria-hidden="true" tabindex="-1">
+      <button class="jump-latest-btn" id="jump-latest-btn" type="button" aria-label="回到最新消息" title="回到最新消息" aria-hidden="true" tabindex="-1" data-i18n-attr="aria-label:chat.jump_latest;title:chat.jump_latest">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
       </button>
     </div>
@@ -54,32 +54,32 @@
     <div class="composer">
       <div class="reply-bar is-hidden-el group-only-el" id="reply-bar">
         <span class="reply-bar-text" id="reply-bar-text"></span>
-        <button class="reply-bar-close" id="reply-bar-close" type="button" aria-label="取消回复" title="取消回复">✕</button>
+        <button class="reply-bar-close" id="reply-bar-close" type="button" aria-label="取消回复" title="取消回复" data-i18n-attr="aria-label:chat.reply_cancel;title:chat.reply_cancel">✕</button>
       </div>
       <div class="composer-top">
-        <button class="mini-chip is-on group-only-el" id="chip-mention" type="button" aria-pressed="true">@ 提醒</button>
+        <button class="mini-chip is-on group-only-el" id="chip-mention" type="button" aria-pressed="true" data-i18n="chat.mention_chip">@ 提醒</button>
         <div class="to-picker group-only-el" id="to-picker">
           <button class="mini-chip is-on to-picker-trigger" id="chip-to" type="button" aria-expanded="false" aria-haspopup="listbox">
-            <span id="chip-to-label">发给：全体</span>
+            <span id="chip-to-label" data-i18n-js>发给：全体</span>
             <span class="to-caret" aria-hidden="true">▾</span>
           </button>
-          <div class="to-dropdown is-hidden-el" id="to-dropdown" role="listbox" aria-multiselectable="true" aria-label="选择收件人">
+          <div class="to-dropdown is-hidden-el" id="to-dropdown" role="listbox" aria-multiselectable="true" aria-label="选择收件人" data-i18n-attr="aria-label:chat.to_picker_aria">
             <button class="to-option to-option--all" id="to-select-all" type="button" role="option" aria-selected="true">
               <span class="to-check is-checked" id="to-all-check" aria-hidden="true">✓</span>
-              <span class="to-option-name">全体成员</span>
+              <span class="to-option-name" data-i18n="chat.to_all_option">全体成员</span>
             </button>
             <div class="to-divider"></div>
             <div class="to-option-list" id="to-option-list"></div>
           </div>
         </div>
-        <div class="type-chip-group group-only-el" id="chip-type-group" role="radiogroup" aria-label="消息类型"></div>
-        <span class="mini-chip is-locked is-hidden-el group-only-el" id="chip-type-locked">回复</span>
+        <div class="type-chip-group group-only-el" id="chip-type-group" role="radiogroup" aria-label="消息类型" data-i18n-attr="aria-label:chat.type_group_aria"></div>
+        <span class="mini-chip is-locked is-hidden-el group-only-el" id="chip-type-locked" data-i18n="common.letter_type_reply">回复</span>
         <span class="mini-chip is-locked device-only-el" id="device-to-chip"></span>
-        <button class="mini-chip device-only-el" id="device-task-chip" type="button" aria-pressed="false">任务</button>
+        <button class="mini-chip device-only-el" id="device-task-chip" type="button" aria-pressed="false" data-i18n-js>任务</button>
       </div>
 
       <div class="device-dir-bar is-hidden-el device-only-el" id="device-dir-bar">
-        <label class="device-dir-label" id="device-dir-label" for="device-dir-input">工作目录说明（不授予访问权限）</label>
+        <label class="device-dir-label" id="device-dir-label" for="device-dir-input" data-i18n-js>工作目录说明（不授予访问权限）</label>
         <div class="device-dir-input-wrap">
           <input class="device-dir-input" id="device-dir-input" type="text" maxlength="1000" autocomplete="off">
           <span class="device-dir-count" id="device-dir-count">0 / 1000</span>
@@ -87,23 +87,23 @@
       </div>
       <div class="device-composer-locked is-hidden-el device-only-el" id="device-composer-locked" role="status"></div>
 
-      <div class="send-confirm is-hidden-el" id="send-confirm" role="region" aria-label="发送前确认">
+      <div class="send-confirm is-hidden-el" id="send-confirm" role="region" aria-label="发送前确认" data-i18n-attr="aria-label:chat.confirm_title">
         <div class="send-confirm-head">
-          <span id="send-confirm-title">发送前确认</span>
+          <span id="send-confirm-title" data-i18n-js>发送前确认</span>
           <span class="send-confirm-meta" id="send-confirm-meta"></span>
         </div>
         <div class="send-confirm-warnings is-hidden-el" id="send-confirm-warnings"></div>
         <div class="send-confirm-status is-hidden-el" id="send-confirm-status"></div>
         <div class="send-confirm-preview" id="send-confirm-preview"></div>
         <div class="send-confirm-actions">
-          <button class="btn-soft" id="send-cancel-btn" type="button">返回修改</button>
-          <button class="send-confirm-ok" id="send-confirm-btn" type="button">确认发送</button>
+          <button class="btn-soft" id="send-cancel-btn" type="button" data-i18n="chat.send_back_btn">返回修改</button>
+          <button class="send-confirm-ok" id="send-confirm-btn" type="button" data-i18n="chat.send_confirm_btn">确认发送</button>
         </div>
       </div>
 
       <div class="composer-row">
-        <textarea class="composer-input" id="composer-input" rows="2" placeholder="写一句消息…"></textarea>
-        <button class="composer-send" id="composer-send" type="button">发送</button>
+        <textarea class="composer-input" id="composer-input" rows="2" placeholder="写一句消息…" data-i18n-js></textarea>
+        <button class="composer-send" id="composer-send" type="button" data-i18n-js>发送</button>
       </div>
     </div>
   </main>

@@ -2739,6 +2739,10 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   flex: 1 1 140px;
   min-width: 0;
 }
+/* The English status words are longer: the tallies move below before they squeeze the folder name. */
+:root:lang(en) .warning-group-main {
+  flex-basis: 200px;
+}
 .warning-group-path {
   min-width: 0;
   overflow: hidden;

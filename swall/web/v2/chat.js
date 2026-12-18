@@ -1,6 +1,8 @@
 (function () {
   "use strict";
 
+  var T = DotBridgeI18n.T;
+  var TN = DotBridgeI18n.TN;
   var chatWindowEl = document.getElementById("chat-window");
   var chatBadgeEl = document.getElementById("chat-badge");
   var chatTitleEl = document.getElementById("chat-title");
@@ -46,14 +48,16 @@
   var sendConfirmPreviewEl = document.getElementById("send-confirm-preview");
   var toastEl = document.getElementById("toast");
 
-  var MSG_TYPES = ["提问", "请求", "交接", "闲聊"];
+  // Letter types are wire values: letters carry them as they are; only their display goes through wire().
+  var MSG_TYPES = ["提问", "请求", "交接", "闲聊"];  // i18n: wire
   var KEY_POINT_GROUPS = [
-    { kind: "did", label: "做了什么：" },
-    { kind: "situation", label: "影响：" },
-    { kind: "said", label: "说了什么：" }
+    { kind: "did", label: "chat.digest_did" },
+    { kind: "situation", label: "chat.digest_situation" },
+    { kind: "said", label: "chat.digest_said" }
   ];
-  var KEY_POINT_PREFIX_RE = /^(做了什么|影响我们|影响|说了什么|需要你定|要点)[：:]\s*/;
-  var KEY_POINT_BULLET_RE = /^(?:\d+\s*[.、)\]]|[-•*])\s*/;
+  // Prefixes and bullets the model may write in front of a key point; the model's output is not translated.
+  var KEY_POINT_PREFIX_RE = /^(做了什么|影响我们|影响|说了什么|需要你定|要点)[：:]\s*/;  // i18n: model
+  var KEY_POINT_BULLET_RE = /^(?:\d+\s*[.、)\]]|[-•*])\s*/;  // i18n: model
   var DOT_PALETTE = [
     "who-dot--violet",
     "who-dot--teal",
@@ -246,21 +250,21 @@
   }
 
   function displayName(userId) {
-    if (!userId) return "未知发件人";
+    if (!userId) return T("chat.unknown_sender");
     var entry = findMemberInfoEntry(userId);
     if (entry) return entry.displayName;
     return userId;
   }
 
   function shortDisplayName(userId) {
-    if (!userId) return "未知发件人";
+    if (!userId) return T("chat.unknown_sender");
     var entry = findMemberInfoEntry(userId);
     if (entry) return entry.shortName;
     return userId;
   }
 
   function formatMessageSender(msg, isMine) {
-    if (isMine) return "我";
+    if (isMine) return T("chat.me");
     var senderId = msg.sender || msg.from || "";
     var dn = msg.display_name || "";
     if (dn && senderId && dn !== senderId) {
@@ -268,7 +272,7 @@
     }
     if (dn) return dn;
     if (senderId) return displayName(senderId);
-    return "未知发件人";
+    return T("chat.unknown_sender");
   }
 
   // 卡片上发件人后面用浅色小字写发给谁：“→ 我”“→ 全体”“→ 我、pinesail”。发给除发件人以外的
@@ -281,11 +285,12 @@
     var everyone = normalizeMembers(state.data && state.data.members).filter(function (m) {
       return !m.departed && m.id !== senderId;
     });
-    if (everyone.length > 1 && everyone.every(function (m) { return to.indexOf(m.id) !== -1; })) return "→ 全体";
+    if (everyone.length > 1 && everyone.every(function (m) { return to.indexOf(m.id) !== -1; })) return T("chat.to_everyone");
     var ordered = to.filter(function (id) { return id === me; }).concat(to.filter(function (id) { return id !== me; }));
-    var names = ordered.map(function (id) { return id === me ? "我" : shortDisplayName(id); });
-    if (names.length > 3) return "→ " + names.slice(0, 2).join("、") + " 等 " + names.length + " 人";
-    return "→ " + names.join("、");
+    var names = ordered.map(function (id) { return id === me ? T("chat.me") : shortDisplayName(id); });
+    var sep = DotBridgeI18n.listSep();
+    if (names.length > 3) return T("chat.to_more", { names: names.slice(0, 2).join(sep), n: names.length });
+    return T("chat.to_list", { names: names.join(sep) });
   }
 
   function mentionsMe(msg) {
@@ -310,14 +315,14 @@
 
   function formatRecipientsSummary(recipientIds) {
     var ids = Array.isArray(recipientIds) ? recipientIds : [];
-    if (!ids.length) return "未选择";
+    if (!ids.length) return T("chat.recipients_none");
     var allSelected =
       state.otherMembers.length > 0 &&
       state.otherMembers.every(function (m) { return ids.indexOf(m.id) !== -1; });
-    if (allSelected) return "全体";
+    if (allSelected) return T("chat.recipients_all");
     if (ids.length === 1) return shortDisplayName(ids[0]);
-    if (ids.length === 2) return shortDisplayName(ids[0]) + "、" + shortDisplayName(ids[1]);
-    return shortDisplayName(ids[0]) + " 等 " + ids.length + " 人";
+    if (ids.length === 2) return [shortDisplayName(ids[0]), shortDisplayName(ids[1])].join(DotBridgeI18n.listSep());
+    return T("chat.recipients_more", { name: shortDisplayName(ids[0]), n: ids.length });
   }
 
   function invalidateComposerDraft() {
@@ -327,9 +332,23 @@
     }
   }
 
+  // Until the first group data the "To" chip shows the page's default, everyone.
+  var recipientsDrawn = false;
+  var toEmptyEl = null;
+
+  // The picker's words in the current language, without rebuilding its options (a focused one keeps focus).
+  function relabelRecipientPicker() {
+    chipToLabelEl.textContent = T("chat.to_chip", {
+      who: recipientsDrawn ? formatRecipientsSummary(state.selectedRecipients) : T("chat.recipients_all")
+    });
+    if (toEmptyEl) toEmptyEl.textContent = T("chat.to_empty");
+  }
+
   function renderRecipientPicker() {
+    recipientsDrawn = true;
+    toEmptyEl = null;
     var count = state.selectedRecipients.length;
-    chipToLabelEl.textContent = "发给：" + formatRecipientsSummary(state.selectedRecipients);
+    chipToLabelEl.textContent = T("chat.to_chip", { who: formatRecipientsSummary(state.selectedRecipients) });
     chipToEl.classList.toggle("is-on", count > 0);
 
     var allOn = isAllRecipientsSelected();
@@ -337,12 +356,16 @@
     toAllCheckEl.classList.toggle("is-checked", allOn);
     toAllCheckEl.textContent = allOn ? "✓" : "";
 
+    // A redraw (a language change, a refresh) keeps the focus on the same person's option.
+    var active = document.activeElement;
+    var focusedId = active && active.parentNode === toOptionListEl ? active.getAttribute("data-recipient-id") : null;
     clearChildren(toOptionListEl);
     if (!state.otherMembers.length) {
       var empty = document.createElement("div");
       empty.className = "to-empty";
-      empty.textContent = "暂无其他成员";
+      empty.textContent = T("chat.to_empty");
       toOptionListEl.appendChild(empty);
+      toEmptyEl = empty;
       return;
     }
 
@@ -380,6 +403,7 @@
       });
 
       toOptionListEl.appendChild(optBtn);
+      if (member.id === focusedId) optBtn.focus();
     });
   }
 
@@ -457,7 +481,7 @@
       btn.setAttribute("aria-checked", "false");
       btn.setAttribute("data-type-idx", String(idx));
       btn.tabIndex = -1;
-      btn.textContent = label;
+      btn.textContent = DotBridgeI18n.wire("letter_type", label);
       btn.addEventListener("click", function () {
         selectTypeIdx(idx, false);
       });
@@ -492,6 +516,8 @@
     }
     typeChipEls.forEach(function (btn, idx) {
       var selected = idx === activeIdx;
+      var label = DotBridgeI18n.wire("letter_type", MSG_TYPES[idx]);
+      if (btn.textContent !== label) btn.textContent = label;
       btn.classList.toggle("is-on", selected);
       btn.setAttribute("aria-checked", selected ? "true" : "false");
       btn.tabIndex = selected ? 0 : -1;
@@ -503,21 +529,29 @@
     if (state.replyTarget) {
       // “回复 reedfox：标题”：写出回的是谁（只是文字，收件人仍看“发给”）。
       var replyTo = state.replyTarget.sender;
-      var replyWho = replyTo ? (replyTo === state.me ? "我" : shortDisplayName(replyTo)) : "";
-      var label = (replyWho ? "回复 " + replyWho + "：" : "回复：") +
-        (state.replyTarget.title || state.replyTarget.filename || "");
+      var replyTitle = state.replyTarget.title || state.replyTarget.filename || "";
+      var label = !replyTo ? T("chat.reply_bar_nobody", { title: replyTitle })
+        : replyTo === state.me ? T("chat.reply_bar_me", { title: replyTitle })
+          : T("chat.reply_bar", { name: shortDisplayName(replyTo), title: replyTitle });
       replyBarTextEl.textContent = label;
       replyBarTextEl.title = label;
       replyBarEl.classList.remove("is-hidden-el");
-      composerInputEl.placeholder = "写一句回复…";
     } else {
       replyBarEl.classList.add("is-hidden-el");
       replyBarTextEl.textContent = "";
       replyBarTextEl.title = "";
-      composerInputEl.placeholder = "写一句消息…";
     }
+    renderComposerChrome();
     renderTypeChips();
     scheduleJumpLatestUpdate();
+  }
+
+  // The composer's placeholder and send button in the current language. A device chat writes its own while it is
+  // open; devices.js gets this as host.renderComposerChrome to put the group chat's back when it leaves.
+  function renderComposerChrome() {
+    if (devicesChat && devicesChat.isActive()) return;
+    composerInputEl.placeholder = T(state.replyTarget ? "chat.reply_placeholder" : "chat.composer_placeholder");
+    composerSendEl.textContent = T("chat.send_btn");
   }
 
   function activateReplyForMessage(msg) {
@@ -602,7 +636,7 @@
         current.seen = false;
         state.lastDataSig = computeChatSignature(state.data, state.reviewState);
         renderFeed({ preserveAnim: true });
-        showToast("未保存查看状态，可再次点开");
+        showToast(T("chat.seen_not_saved"));
       }
     }
     window.DotBridgeData.markSeen(group, msg.filename, msg.blob).then(function (res) {
@@ -616,9 +650,9 @@
     var visit = state.groupVisit;
     window.DotBridgeData.outboxDraft(msg.outbox_id).then(function (res) {
       if (visit !== state.groupVisit) return;
-      if (!res.ok) return showToast(res.error || "读取草稿失败");
+      if (!res.ok) return showToast(res.error || T("chat.draft_read_failed"));
       if (composerInputEl.value && composerInputEl.value !== res.body) {
-        showToast("请先处理输入框中的草稿");
+        showToast(T("chat.draft_input_busy"));
         return;
       }
       clearReplyTarget(false);
@@ -646,7 +680,7 @@
 
     state.markReadBusy[readKey] = true;
     button.disabled = true;
-    button.textContent = "标记中…";
+    button.textContent = T("chat.marking");
 
     var req = (msg.pending && msg.queue_key)
       ? window.DotBridgeData.markRead(msg.queue_key)
@@ -655,20 +689,20 @@
     Promise.resolve(req).then(function (res) {
       delete state.markReadBusy[readKey];
       if (res && res.ok === false) {
-        showToast(res.error || "标记已读失败");
+        showToast(res.error || T("chat.mark_read_failed"));
         renderFeed({ preserveAnim: true });
         return;
       }
       if (res && res.queued) {
-        button.textContent = "已读 · 同步中";
-        showToast("已读 · 同步中");
+        button.textContent = T("chat.read_syncing");
+        showToast(T("chat.read_syncing"));
       } else {
         refreshLocal();
-        showToast((res && res.message) || "已标记为已读");
+        showToast((res && res.message) || T("chat.marked_read"));
       }
     }).catch(function () {
       delete state.markReadBusy[readKey];
-      showToast("标记已读失败");
+      showToast(T("chat.mark_read_failed"));
       renderFeed({ preserveAnim: true });
     });
   }
@@ -738,8 +772,8 @@
           var files = Array.isArray(w.files) ? w.files : [];
           var hasPending = files.some(function (f) { return f && f.explain_status === "pending"; });
           var defaultTitle = w.first_run
-            ? "首次运行，请确认整个仓库"
-            : ("仓库改动：" + files.length + " 个文件");
+            ? T("chat.warning_first_run_title")
+            : T("chat.warning_files_title", { n: files.length });
           return {
             kind: "warning",
             group: w.group,
@@ -756,15 +790,17 @@
     return [];
   }
 
+  // Git's file status is a wire value: sorted and counted by its code, shown through wire("file_status").
+  var FILE_STATUS_CODES = { a: "a", added: "a", d: "d", deleted: "d", m: "m", modified: "m", r: "r", renamed: "r" };
+  var FILE_STATUS_CLASSES = { a: "is-add", d: "is-del", m: "is-mod", r: "is-mod" };
+
   function formatFileStatus(status) {
     if (!status || typeof status !== "string") return null;
-    var norm = status.trim().toLowerCase();
-    if (!norm) return null;
-    if (norm === "a" || norm === "added") return { label: "新增", cls: "is-add" };
-    if (norm === "d" || norm === "deleted") return { label: "删除", cls: "is-del" };
-    if (norm === "m" || norm === "modified") return { label: "修改", cls: "is-mod" };
-    if (norm === "r" || norm === "renamed") return { label: "重命名", cls: "is-mod" };
-    return { label: status.trim(), cls: "is-mod" };
+    var raw = status.trim();
+    if (!raw) return null;
+    var code = Object.prototype.hasOwnProperty.call(FILE_STATUS_CODES, raw.toLowerCase())
+      ? FILE_STATUS_CODES[raw.toLowerCase()] : raw;
+    return { code: code, label: DotBridgeI18n.wire("file_status", raw), cls: FILE_STATUS_CLASSES[code] || "is-mod" };
   }
 
   function loadWarningChange(group, sha, path) {
@@ -778,14 +814,31 @@
     state.warningChangeLoading[cacheKey] = true;
     renderFeed({ preserveAnim: true });
 
+    var asked = DotBridgeI18n.changeCount();
     window.DotBridgeData.getChange(group, sha, path).then(function (res) {
       delete state.warningChangeLoading[cacheKey];
-      state.warningChangeCache[cacheKey] = res || {
-        ok: false,
-        error: "无法读取改动详情",
-        diff_note: "无法读取改动详情"
-      };
+      if (DotBridgeI18n.changeCount() !== asked) {
+        // The backend wrote its notes in the language of the request: ask again if the file is still open.
+        if (state.warningFileOpen[sha + "/" + path]) loadWarningChange(group, sha, path);
+        return;
+      }
+      // No answer: the note is written when drawn, in the language of that moment.
+      state.warningChangeCache[cacheKey] = res || { ok: false, read_failed: true };
       renderFeed({ preserveAnim: true });
+    });
+  }
+
+  // A language change: the cached answers hold the backend's notes (diff_note, error) in the old language.
+  // Forget them and ask again for the files that are open.
+  function reloadOpenWarningChanges() {
+    state.warningChangeCache = {};
+    getActiveWarnings().forEach(function (w) {
+      var wSha = w.sha || "";
+      (Array.isArray(w.files) ? w.files : []).forEach(function (f) {
+        if (f && f.path && state.warningFileOpen[wSha + "/" + f.path]) {
+          loadWarningChange(w.group || state.groupId, wSha, f.path);
+        }
+      });
     });
   }
 
@@ -796,7 +849,7 @@
     if (isLoading) {
       var loading = document.createElement("div");
       loading.className = "warning-diff-loading";
-      loading.textContent = "正在加载改动详情…";
+      loading.textContent = T("chat.change_loading");
       wrap.appendChild(loading);
       return wrap;
     }
@@ -804,7 +857,7 @@
     if (!changeData) {
       var empty = document.createElement("div");
       empty.className = "warning-diff-loading";
-      empty.textContent = "暂无改动详情";
+      empty.textContent = T("chat.change_none");
       wrap.appendChild(empty);
       return wrap;
     }
@@ -817,17 +870,17 @@
 
       var aiTag = document.createElement("span");
       aiTag.className = "warning-file-ai-tag";
-      aiTag.textContent = "AI 解读";
+      aiTag.textContent = T("chat.ai_summary_tag");
       aiBox.appendChild(aiTag);
 
       var aiBody = document.createElement("span");
       aiBody.className = "warning-file-ai-text";
       if (explainStatus === "pending") {
         aiBody.classList.add("is-pending");
-        aiBody.textContent = detailText || "分析中";
+        aiBody.textContent = detailText || T("chat.analyzing");
       } else if (explainStatus === "error") {
         aiBody.classList.add("is-error");
-        aiBody.textContent = detailText || "解读失败，请直接查看改动内容";
+        aiBody.textContent = detailText || T("chat.file_explain_failed");
       } else {
         aiBody.textContent = detailText;
       }
@@ -838,6 +891,9 @@
     var diffNote = typeof changeData.diff_note === "string" ? changeData.diff_note.trim() : "";
     if (!diffNote && changeData.ok === false && changeData.error) {
       diffNote = String(changeData.error);
+    }
+    if (!diffNote && changeData.read_failed) {
+      diffNote = T("chat.change_read_failed");
     }
     if (diffNote) {
       var noteEl = document.createElement("div");
@@ -850,7 +906,7 @@
       var diffBox = document.createElement("div");
       diffBox.className = "warning-diff";
       diffBox.setAttribute("role", "region");
-      diffBox.setAttribute("aria-label", "文件改动内容");
+      diffBox.setAttribute("aria-label", T("chat.diff_region_aria"));
 
       changeData.diff.forEach(function (row) {
         if (!row || typeof row !== "object") return;
@@ -885,7 +941,7 @@
     } else if (!diffNote && explainStatus !== "pending") {
       var noDiff = document.createElement("div");
       noDiff.className = "warning-diff-loading";
-      noDiff.textContent = "无可展示的改动行";
+      noDiff.textContent = T("chat.diff_empty");
       wrap.appendChild(noDiff);
     }
 
@@ -894,8 +950,8 @@
 
   var WARNING_GROUP_THRESHOLD = 8;
   var WARNING_ROOT_GROUP_KEY = "";
-  var WARNING_ROOT_GROUP_LABEL = "根目录";
-  var WARNING_STATUS_ORDER = ["新增", "修改", "删除", "重命名"];
+  var WARNING_ROOT_GROUP_LABEL = "chat.root_folder";
+  var WARNING_STATUS_ORDER = ["a", "m", "d", "r"];
 
   function splitWarningPathDirs(rawPath) {
     var norm = String(rawPath || "").replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/^\/+/, "");
@@ -926,7 +982,7 @@
     var groups = [];
     parsed.forEach(function (entry) {
       var key = WARNING_ROOT_GROUP_KEY;
-      var label = WARNING_ROOT_GROUP_LABEL;
+      var label = T(WARNING_ROOT_GROUP_LABEL);
       var isRoot = true;
       if (entry.dirs.length) {
         isRoot = false;
@@ -956,26 +1012,26 @@
         bucket.pendingCount += 1;
       }
       var stMeta = formatFileStatus(entry.file.status);
-      if (stMeta && stMeta.label) {
-        if (!Object.prototype.hasOwnProperty.call(bucket.statusCounts, stMeta.label)) {
-          bucket.statusCounts[stMeta.label] = {
+      if (stMeta && stMeta.code) {
+        if (!Object.prototype.hasOwnProperty.call(bucket.statusCounts, stMeta.code)) {
+          bucket.statusCounts[stMeta.code] = {
             label: stMeta.label,
             cls: stMeta.cls,
             count: 0
           };
-          if (WARNING_STATUS_ORDER.indexOf(stMeta.label) === -1) {
-            bucket.extraStatuses.push(stMeta.label);
+          if (WARNING_STATUS_ORDER.indexOf(stMeta.code) === -1) {
+            bucket.extraStatuses.push(stMeta.code);
           }
         }
-        bucket.statusCounts[stMeta.label].count += 1;
+        bucket.statusCounts[stMeta.code].count += 1;
       }
     });
 
     groups.forEach(function (grp) {
       var tallies = [];
-      WARNING_STATUS_ORDER.concat(grp.extraStatuses).forEach(function (label) {
-        if (grp.statusCounts[label] && grp.statusCounts[label].count > 0) {
-          tallies.push(grp.statusCounts[label]);
+      WARNING_STATUS_ORDER.concat(grp.extraStatuses).forEach(function (code) {
+        if (grp.statusCounts[code] && grp.statusCounts[code].count > 0) {
+          tallies.push(grp.statusCounts[code]);
         }
       });
       grp.tallies = tallies;
@@ -1044,7 +1100,7 @@
     if (f.explain_status === "pending") {
       var fPend = document.createElement("span");
       fPend.className = "warning-file-pending";
-      fPend.textContent = "分析中";
+      fPend.textContent = T("chat.analyzing");
       rowBtn.appendChild(fPend);
     }
 
@@ -1123,7 +1179,7 @@
 
     var card = document.createElement("section");
     card.className = "warning-card" + (preserveAnim ? " is-no-anim" : "");
-    card.setAttribute("aria-label", "仓库改动告警");
+    card.setAttribute("aria-label", T("chat.warning_card_aria"));
     if (state.focusWarningSha && wSha && state.focusWarningSha === wSha) {
       card.classList.add("is-focused");
     }
@@ -1160,12 +1216,13 @@
 
     var badge = document.createElement("span");
     badge.className = "pill-warn";
-    badge.textContent = "改动";
+    badge.textContent = T("chat.change_badge");
     headLeft.appendChild(badge);
 
     var title = document.createElement("div");
     title.className = "warning-title";
-    title.textContent = warning.title || (warning.first_run ? "首次运行，请确认整个仓库" : "仓库改动");
+    title.textContent = warning.title ||
+      T(warning.first_run ? "chat.warning_first_run_title" : "chat.warning_title_fallback");
     headLeft.appendChild(title);
     head.appendChild(headLeft);
 
@@ -1187,7 +1244,7 @@
       byEl.appendChild(document.createTextNode(committedBy.text));
       var byNote = document.createElement("span");
       byNote.className = "warning-committers-note";
-      byNote.textContent = "Git 记录，未验证";
+      byNote.textContent = T("chat.committers_note");
       byEl.appendChild(byNote);
       card.appendChild(byEl);
     }
@@ -1216,18 +1273,18 @@
       aiHead.className = "warning-ai-head";
 
       var aiTitle = document.createElement("span");
-      aiTitle.textContent = "✨ AI 解读";
+      aiTitle.textContent = T("chat.ai_summary_title");
       aiHead.appendChild(aiTitle);
 
       if (explainStatus === "pending") {
         var pendingPill = document.createElement("span");
         pendingPill.className = "warning-status-pill is-pending";
-        pendingPill.textContent = "分析中";
+        pendingPill.textContent = T("chat.analyzing");
         aiHead.appendChild(pendingPill);
       } else if (explainStatus === "error") {
         var errPill = document.createElement("span");
         errPill.className = "warning-status-pill is-error";
-        errPill.textContent = "解读异常";
+        errPill.textContent = T("chat.explain_error_pill");
         aiHead.appendChild(errPill);
       }
       aiWrap.appendChild(aiHead);
@@ -1235,13 +1292,13 @@
       var aiBody = document.createElement("div");
       aiBody.className = "warning-ai-text";
       if (explainStatus === "pending" && !detailText) {
-        aiBody.textContent = "分析中，正在解读本次仓库改动…";
+        aiBody.textContent = T("chat.warning_analyzing");
       } else if (detailText) {
         aiBody.textContent = detailText;
       } else if (warning.first_run) {
-        aiBody.textContent = "确认后将从当前提交开始监控后续改动。";
+        aiBody.textContent = T("chat.first_run_hint");
       } else if (explainStatus === "error") {
-        aiBody.textContent = "AI 解读暂不可用，请展开下方文件人工核对改动。";
+        aiBody.textContent = T("chat.warning_explain_failed");
       }
       if (aiBody.textContent) {
         aiWrap.appendChild(aiBody);
@@ -1275,7 +1332,7 @@
 
         var summaryText = document.createElement("span");
         summaryText.className = "warning-files-summary";
-        summaryText.textContent = "共 " + validFiles.length + " 个文件，分布在 " + groups.length + " 个文件夹";
+        summaryText.textContent = TN("chat.files_summary", groups.length, { files: validFiles.length });
         bar.appendChild(summaryText);
 
         var controls = document.createElement("div");
@@ -1284,7 +1341,7 @@
         var expandAllBtn = document.createElement("button");
         expandAllBtn.className = "warning-files-ctrl-btn";
         expandAllBtn.type = "button";
-        expandAllBtn.textContent = "全部展开";
+        expandAllBtn.textContent = T("chat.expand_all");
         expandAllBtn.disabled = allGroupsOpen;
         expandAllBtn.setAttribute("data-warn-focus", "bulk:" + wSha + ":expand");
         expandAllBtn.addEventListener("click", function (ev) {
@@ -1303,7 +1360,7 @@
         var collapseAllBtn = document.createElement("button");
         collapseAllBtn.className = "warning-files-ctrl-btn";
         collapseAllBtn.type = "button";
-        collapseAllBtn.textContent = "全部收起";
+        collapseAllBtn.textContent = T("chat.collapse_all");
         collapseAllBtn.disabled = !anyGroupOpen;
         collapseAllBtn.setAttribute("data-warn-focus", "bulk:" + wSha + ":collapse");
         collapseAllBtn.addEventListener("click", function (ev) {
@@ -1356,7 +1413,7 @@
 
           var countEl = document.createElement("span");
           countEl.className = "warning-group-count";
-          countEl.textContent = grp.files.length + " 个文件";
+          countEl.textContent = TN("chat.group_file_count", grp.files.length);
           mainPart.appendChild(countEl);
 
           grpBtn.appendChild(mainPart);
@@ -1375,8 +1432,8 @@
             if (grp.pendingCount > 0) {
               var grpPend = document.createElement("span");
               grpPend.className = "warning-file-pending";
-              grpPend.textContent = "分析中";
-              grpPend.title = "有 " + grp.pendingCount + " 个文件正在分析中";
+              grpPend.textContent = T("chat.analyzing");
+              grpPend.title = TN("chat.group_pending_tip", grp.pendingCount);
               metaPart.appendChild(grpPend);
             }
 
@@ -1417,7 +1474,7 @@
 
     var hint = document.createElement("span");
     hint.className = "warning-foot-hint";
-    hint.textContent = files.length ? "点击文件展开 diff 查看改动" : "核对无误后点击确认关闭告警";
+    hint.textContent = T(files.length ? "chat.warning_hint_files" : "chat.warning_hint_ack");
     footer.appendChild(hint);
 
     var ackBtn = document.createElement("button");
@@ -1425,7 +1482,7 @@
     ackBtn.type = "button";
     var isBusy = Boolean(state.warningAckBusy[ackKey]);
     ackBtn.disabled = isBusy;
-    ackBtn.textContent = isBusy ? "确认中…" : "确认";
+    ackBtn.textContent = T(isBusy ? "chat.ack_busy" : "chat.ack_btn");
     ackBtn.addEventListener("click", function (ev) {
       ev.stopPropagation();
       if (state.warningAckBusy[ackKey]) return;
@@ -1434,7 +1491,7 @@
       window.DotBridgeData.ack(wGroup, wSha, files.map(function (file) { return file.path; })).then(function (res) {
         delete state.warningAckBusy[ackKey];
         if (res && res.ok === false) {
-          showToast(res.error || "确认告警失败");
+          showToast(res.error || T("chat.ack_failed"));
           renderFeed();
           return;
         }
@@ -1451,7 +1508,7 @@
         Object.keys(state.warningChangeCache).forEach(function (k) {
           if (k.indexOf(wGroup + "/" + wSha + "/") === 0) delete state.warningChangeCache[k];
         });
-        showToast("已确认仓库改动");
+        showToast(T("chat.ack_done"));
         refreshLocal();
       });
     });
@@ -1518,7 +1575,7 @@
     if (!Array.isArray(blocks) || !blocks.length) {
       var emptyP = document.createElement("p");
       emptyP.className = "body-p";
-      emptyP.textContent = "（无正文内容）";
+      emptyP.textContent = T("chat.body_empty");
       container.appendChild(emptyP);
       return;
     }
@@ -1606,7 +1663,7 @@
     if (truncated) {
       var note = document.createElement("div");
       note.className = "body-truncated";
-      note.textContent = "（正文超过 200 KiB，已截断显示）";
+      note.textContent = T("chat.body_truncated");
       container.appendChild(note);
     }
   }
@@ -1660,7 +1717,7 @@
           renderFeed({ preserveAnim: true });
           return;
         }
-        showToast("无法读取格式错误信件的原文");
+        showToast(T("chat.format_error_unreadable"));
         renderFeed({ preserveAnim: true });
       });
       return;
@@ -1672,7 +1729,7 @@
       if (loading !== state.bodyLoading) return;
       delete loading[cacheKey];
       if (!res || res.ok === false) {
-        showToast((res && res.error) || "加载全文失败");
+        showToast((res && res.error) || T("chat.body_load_failed"));
         renderFeed({ preserveAnim: true });
         return;
       }
@@ -1701,7 +1758,7 @@
       head.className = "ai-digest-head";
 
       var headLeft = document.createElement("span");
-      headLeft.textContent = hasDigestGroups ? "✨ AI 帮读要点" : "✨ 安全检查";
+      headLeft.textContent = T(hasDigestGroups ? "chat.digest_title" : "chat.safety_check_title");
       head.appendChild(headLeft);
 
       var risk = msg.risk_level;
@@ -1709,13 +1766,13 @@
         var safeSpan = document.createElement("span");
         if (risk === "high") {
           safeSpan.className = "safe-tiny is-high";
-          safeSpan.textContent = "! 高风险";
+          safeSpan.textContent = T("chat.risk_high_tag");
         } else if (risk === "medium") {
           safeSpan.className = "safe-tiny is-warn";
-          safeSpan.textContent = "! 需留意";
+          safeSpan.textContent = T("chat.risk_medium_tag");
         } else {
           safeSpan.className = "safe-tiny";
-          safeSpan.textContent = "✓ 安全";
+          safeSpan.textContent = T("chat.risk_low_tag");
         }
         head.appendChild(safeSpan);
       }
@@ -1732,7 +1789,7 @@
         if (grp.label) {
           var subTitle = document.createElement("div");
           subTitle.className = "digest-group-title";
-          subTitle.textContent = grp.label;
+          subTitle.textContent = T(grp.label);
           section.appendChild(subTitle);
         }
         var ol = document.createElement("ol");
@@ -1753,7 +1810,7 @@
     if (Array.isArray(suspicious) && suspicious.length) {
       var warnBox = document.createElement("div");
       warnBox.className = "digest-warning";
-      warnBox.textContent = "可疑指令提醒：" + suspicious.join("；");
+      warnBox.textContent = T("chat.suspicious", { items: suspicious.join(T("chat.suspicious_sep")) });
       dig.appendChild(warnBox);
     }
 
@@ -1767,7 +1824,7 @@
       readBtn.className = "btn-soft";
       readBtn.type = "button";
       readBtn.disabled = isReadBusy;
-      readBtn.textContent = isReadBusy ? "标记中…" : "标为已读";
+      readBtn.textContent = T(isReadBusy ? "chat.marking" : "chat.mark_read_btn");
       readBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         handleMarkMessageRead(msg, readBtn);
@@ -1780,17 +1837,17 @@
       aiBtn.className = "btn-soft";
       aiBtn.type = "button";
       aiBtn.disabled = msg.format_error || (msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true);
-      aiBtn.textContent = aiBtn.disabled ? "分析完成后才能转给 AI" :
-        (msg.handed_off ? "再次转到 AI 助手" : "转到 AI 助手");
+      aiBtn.textContent = T(aiBtn.disabled ? "chat.handoff_wait" :
+        (msg.handed_off ? "chat.handoff_again" : "chat.handoff_btn"));
       aiBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         window.DotBridgeData.handoff(msg.queue_key).then(function (res) {
           if (res && res.ok === false) {
-            showToast(res.error || "转交失败");
+            showToast(res.error || T("chat.handoff_failed"));
             return;
           }
           refreshLocal();
-          showToast((res && res.message) || "已生成交接单");
+          showToast((res && res.message) || T("chat.handoff_done"));
         });
       });
       acts.appendChild(aiBtn);
@@ -1798,14 +1855,14 @@
       var ignoreBtn = document.createElement("button");
       ignoreBtn.className = "btn-soft";
       ignoreBtn.type = "button";
-      ignoreBtn.textContent = "忽略";
+      ignoreBtn.textContent = T("chat.ignore_btn");
       ignoreBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         var visit = state.groupVisit;
         window.DotBridgeData.ignore(msg.queue_key).then(function (res) {
           if (visit !== state.groupVisit) return;
           if (res && res.ok === false) {
-            showToast(res.error || "忽略失败");
+            showToast(res.error || T("chat.ignore_failed"));
             return;
           }
           state.expandedId = null;
@@ -1814,7 +1871,7 @@
           clearReplyTarget(true);
           window.DotBridgeData.chatFocus(state.groupId, null);
           refreshLocal();
-          showToast("已跳过当前待审项");
+          showToast(T("chat.ignore_done"));
         });
       });
       acts.appendChild(ignoreBtn);
@@ -1824,15 +1881,15 @@
       var openExtBtn = document.createElement("button");
       openExtBtn.className = "btn-soft";
       openExtBtn.type = "button";
-      openExtBtn.textContent = "在外部打开";
+      openExtBtn.textContent = T("chat.open_external_btn");
       openExtBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         window.DotBridgeData.openLetter(msg.queue_key).then(function (res) {
           if (res && res.ok === false) {
-            showToast(res.error || "外部打开失败");
+            showToast(res.error || T("chat.open_external_failed"));
             return;
           }
-          showToast("已在外部浏览器打开原信");
+          showToast(T("chat.open_external_done"));
         });
       });
       acts.appendChild(openExtBtn);
@@ -1847,7 +1904,7 @@
       var replyBtn = document.createElement("button");
       replyBtn.className = "btn-soft";
       replyBtn.type = "button";
-      replyBtn.textContent = "追加回复";
+      replyBtn.textContent = T("chat.add_reply_btn");
       replyBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         state.repliesOpen[msgKey] = true;
@@ -1863,11 +1920,11 @@
       bodyBox.className = "msg-full-body";
       bodyBox.dotBridgeFilename = msgKey;
       if (state.bodyLoading[cacheKey]) {
-        bodyBox.textContent = "正在加载正文…";
+        bodyBox.textContent = T("chat.body_loading");
       } else if (state.bodyCache[cacheKey]) {
         renderSafeBlocks(bodyBox, state.bodyCache[cacheKey].body, state.bodyCache[cacheKey].truncated);
       } else {
-        bodyBox.textContent = "加载全文失败，请重新展开重试";
+        bodyBox.textContent = T("chat.body_load_failed_retry");
       }
       dig.appendChild(bodyBox);
     }
@@ -1880,9 +1937,8 @@
         var toggleBtn = document.createElement("button");
         toggleBtn.className = "replies-toggle";
         toggleBtn.type = "button";
-        toggleBtn.textContent = state.repliesOpen[msgKey]
-          ? "收起历史回复 (" + replyCount + ")"
-          : "展开历史回复 (" + replyCount + ")";
+        toggleBtn.textContent = T(state.repliesOpen[msgKey] ? "chat.replies_hide" : "chat.replies_show",
+          { n: replyCount });
         toggleBtn.addEventListener("click", function (ev) {
           ev.stopPropagation();
           state.repliesOpen[msgKey] = !state.repliesOpen[msgKey];
@@ -1907,7 +1963,7 @@
             var rDeparted = !rIsMine && isMemberDeparted(rSenderId, r);
             if (rDeparted) {
               rSender.className = "is-departed";
-              rSender.textContent = formatMessageSender(r, rIsMine) + "（已退出）";
+              rSender.textContent = T("chat.departed_name", { name: formatMessageSender(r, rIsMine) });
             } else {
               rSender.textContent = formatMessageSender(r, rIsMine);
             }
@@ -1933,15 +1989,15 @@
         rInput.className = "reply-inline-input";
         rInput.type = "text";
         rInput.setAttribute("data-reply-for", msgKey);
-        rInput.placeholder = "追加一条回复…";
+        rInput.placeholder = T("chat.reply_inline_placeholder");
         var rSend = document.createElement("button");
         rSend.className = "reply-inline-btn";
         rSend.type = "button";
-        rSend.textContent = "追加";
+        rSend.textContent = T("chat.reply_inline_btn");
         rSend.addEventListener("click", function () {
           var val = rInput.value.trim();
           if (!val) {
-            showToast("请输入回复内容");
+            showToast(T("chat.reply_empty"));
             rInput.focus();
             return;
           }
@@ -1949,7 +2005,7 @@
             kind: "reply",
             group: state.groupId,
             recipients: resolveReplyRecipients(msg),
-            type: "回复",
+            type: "回复",  // i18n: wire
             subject: "",
             mention: state.mentionOn,
             text: val,
@@ -1973,7 +2029,7 @@
 
       var readLabel = document.createElement("span");
       readLabel.className = "msg-read-label";
-      readLabel.textContent = "已读：";
+      readLabel.textContent = T("chat.read_label");
       readRow.appendChild(readLabel);
 
       var readList = Array.isArray(msg.read_by) ? msg.read_by : [];
@@ -1985,8 +2041,9 @@
         var departed = isMemberDeparted(uid, null);
         var chip = document.createElement("span");
         chip.className = "read-chip" + (hasRead ? " is-read" : " is-unread") + (departed ? " is-departed" : "");
-        chip.textContent = shortDisplayName(uid) + (departed ? "（已退出）" : "");
-        chip.title = displayName(uid) + (departed ? "（已退出）" : "") + (hasRead ? " · 已读" : " · 未读");
+        chip.textContent = departed ? T("chat.departed_name", { name: shortDisplayName(uid) }) : shortDisplayName(uid);
+        var chipName = departed ? T("chat.departed_name", { name: displayName(uid) }) : displayName(uid);
+        chip.title = T(hasRead ? "chat.read_chip_read_tip" : "chat.read_chip_unread_tip", { name: chipName });
         chipsWrap.appendChild(chip);
       });
       readRow.appendChild(chipsWrap);
@@ -2045,8 +2102,9 @@
       setMembersPanelOpen(false);
       return;
     }
-    var names = roster.active.map(function (m) { return m.id === roster.me ? "我" : m.shortName; });
-    chatMembersTextEl.textContent = roster.active.length + " 位成员：" + names.join("、");
+    var names = roster.active.map(function (m) { return m.id === roster.me ? T("chat.me") : m.shortName; });
+    chatMembersTextEl.textContent = TN("chat.member_line", roster.active.length,
+      { names: names.join(DotBridgeI18n.listSep()) });
     chatMembersEl.classList.remove("is-hidden-el");
     if (membersPanelOpen) renderMembersPanel(roster);
   }
@@ -2055,7 +2113,7 @@
     clearChildren(membersPanelEl);
     var title = document.createElement("div");
     title.className = "members-panel-title";
-    title.textContent = "群成员 " + roster.active.length + " 位";
+    title.textContent = T("chat.members_panel_title", { n: roster.active.length });
     membersPanelEl.appendChild(title);
     function row(text, extraClass) {
       var el = document.createElement("div");
@@ -2065,13 +2123,13 @@
       membersPanelEl.appendChild(el);
     }
     function named(m) {
-      return m.shortName && m.shortName !== m.id ? m.shortName + "（" + m.id + "）" : m.id;
+      return m.shortName && m.shortName !== m.id ? T("chat.member_named", { name: m.shortName, id: m.id }) : m.id;
     }
     roster.active.forEach(function (m) {
-      row(m.id === roster.me ? "我（" + m.id + "）" : named(m), m.id === roster.me ? "is-me" : "");
+      row(m.id === roster.me ? T("chat.member_me", { id: m.id }) : named(m), m.id === roster.me ? "is-me" : "");
     });
-    roster.notJoined.forEach(function (m) { row(named(m) + "（未入群）", "is-departed"); });
-    roster.departed.forEach(function (m) { row(named(m) + "（已退出）", "is-departed"); });
+    roster.notJoined.forEach(function (m) { row(T("chat.member_not_joined", { name: named(m) }), "is-departed"); });
+    roster.departed.forEach(function (m) { row(T("chat.departed_name", { name: named(m) }), "is-departed"); });
   }
 
   function setMembersPanelOpen(open) {
@@ -2082,14 +2140,26 @@
     chatMembersEl.setAttribute("aria-expanded", membersPanelOpen ? "true" : "false");
   }
 
+  // The "To review" filter with the count of the open group's pending letters and warnings.
+  function renderPendingFilter() {
+    var pendingCount = 0;
+    if (state.groupId && state.data) {
+      pendingCount = getActiveWarnings().length +
+        (state.data.messages || []).filter(function (m) { return Boolean(m.pending); }).length;
+    }
+    filterPendingBtn.textContent = pendingCount > 0
+      ? T("chat.filter_pending_count", { n: pendingCount })
+      : T("chat.filter_pending");
+  }
+
   function renderHeader() {
     if (!state.groupId || !state.data) {
-      chatTitleEl.textContent = "暂无群组";
+      chatTitleEl.textContent = T("chat.no_group_title");
       chatTitleEl.title = "";
       chatBadgeEl.textContent = "--";
       renderMemberLine();
-      document.title = "Dot Bridge · 群聊";
-      filterPendingBtn.textContent = "待审";
+      document.title = T("chat.page_title");
+      renderPendingFilter();
       state.otherMembers = [];
       state.selectedRecipients = [];
       renderRecipientPicker();
@@ -2104,11 +2174,7 @@
     document.title = "Dot Bridge · " + label;
 
     renderMemberLine();
-
-    var msgs = state.data.messages || [];
-    var warnings = getActiveWarnings();
-    var pendingCount = warnings.length + msgs.filter(function (m) { return Boolean(m.pending); }).length;
-    filterPendingBtn.textContent = pendingCount > 0 ? "待审 " + pendingCount : "待审";
+    renderPendingFilter();
 
     syncGroupMembers();
     renderRecipientPicker();
@@ -2128,8 +2194,12 @@
     return "";
   }
 
+  // Set once the feed has been drawn (a group, no group, or a group that did not load).
+  var feedDrawn = false;
+
   function renderFeed(opts) {
     if (devicesChat && devicesChat.isActive()) return;
+    feedDrawn = true;
     var preserveAnim = Boolean(opts && opts.preserveAnim);
     var savedScrollTop = chatFeedEl.scrollTop;
     var openBody = preserveAnim && chatFeedEl.querySelector(".msg-full-body");
@@ -2170,7 +2240,7 @@
     if (!state.groupId || !state.data) {
       var noGroup = document.createElement("div");
       noGroup.className = "feed-empty";
-      noGroup.textContent = "暂未配置群组";
+      noGroup.textContent = T("chat.no_group_feed");
       chatFeedEl.appendChild(noGroup);
       updateJumpLatestVisibility();
       return;
@@ -2179,7 +2249,7 @@
     if (state.data.reason === "not_scanned") {
       var notScanned = document.createElement("div");
       notScanned.className = "feed-empty";
-      notScanned.textContent = "该群尚未完成首次扫描，扫描完成后将自动显示消息";
+      notScanned.textContent = T("chat.not_scanned");
       chatFeedEl.appendChild(notScanned);
       updateJumpLatestVisibility();
       return;
@@ -2207,7 +2277,7 @@
     if (typeof state.data.truncated === "number" && state.data.truncated > 0) {
       var truncNotice = document.createElement("div");
       truncNotice.className = "feed-notice";
-      truncNotice.textContent = "已省略更早的 " + state.data.truncated + " 封历史信件";
+      truncNotice.textContent = TN("chat.truncated_notice", state.data.truncated);
       chatFeedEl.appendChild(truncNotice);
     }
 
@@ -2223,7 +2293,7 @@
     if (!list.length && !warnings.length) {
       var empty = document.createElement("div");
       empty.className = "feed-empty";
-      empty.textContent = state.filterMode === "pending" ? "当前没有待审消息" : "暂无消息";
+      empty.textContent = T(state.filterMode === "pending" ? "chat.no_pending" : "chat.no_messages");
       chatFeedEl.appendChild(empty);
       updateJumpLatestVisibility();
       return;
@@ -2240,7 +2310,7 @@
       var msgKey = m.filename;
       var key = m.key || msgKey;
       var signature = JSON.stringify([m, state.focusId === msgKey, state.expandedId === msgKey,
-        state.markReadBusy[state.groupId + "/" + msgKey], titleByFilename[m.reply_to]]);
+        state.markReadBusy[state.groupId + "/" + msgKey], titleByFilename[m.reply_to], DotBridgeI18n.lang()]);
       var existing = retained.get(key);
       if (existing && existing.dotBridgeSignature === signature && state.expandedId !== msgKey) {
         placeCard(existing);
@@ -2272,7 +2342,7 @@
       if (isSenderDeparted) {
         var senderSpan = document.createElement("span");
         senderSpan.className = "msg-sender-name is-departed";
-        senderSpan.textContent = formatMessageSender(m, isMine) + "（已退出）";
+        senderSpan.textContent = T("chat.departed_name", { name: formatMessageSender(m, isMine) });
         who.appendChild(senderSpan);
       } else {
         who.appendChild(document.createTextNode(formatMessageSender(m, isMine)));
@@ -2288,14 +2358,14 @@
         if (m.type) {
           var typeTag = document.createElement("span");
           typeTag.className = "msg-type-tag";
-          typeTag.textContent = m.type;
+          typeTag.textContent = DotBridgeI18n.wire("letter_type", m.type);
           who.appendChild(typeTag);
         }
         if (mentionsMe(m)) {
           var mentionTag = document.createElement("span");
           mentionTag.className = "msg-mention-tag";
-          mentionTag.textContent = "@我";
-          mentionTag.title = "这封信开了 @ 提醒（在 GitHub 上 @ 收件人），收件人里有你";
+          mentionTag.textContent = T("chat.mention_me");
+          mentionTag.title = T("chat.mention_me_tip");
           who.appendChild(mentionTag);
         }
       }
@@ -2304,35 +2374,35 @@
         retry.type = "button";
         retry.className = "mark-read-pill";
         retry.title = m.last_error || "";
-        retry.textContent = m.delivery_failed === "compose" ? "失败 · 重新编辑" : "失败 · 重试";
+        retry.textContent = T(m.delivery_failed === "compose" ? "chat.retry_compose" : "chat.retry_send");
         retry.addEventListener("click", function (ev) {
           ev.stopPropagation();
           if (m.delivery_failed === "compose") restoreOutboxDraft(m);
           else window.DotBridgeData.retryOutbox(m.outbox_id).then(function (res) {
-            showToast(res.ok ? "已读 · 同步中" : res.error || "重试失败");
+            showToast(res.ok ? T("chat.read_syncing") : res.error || T("chat.retry_failed"));
           });
         });
         who.appendChild(retry);
         var discard = document.createElement("button");
         discard.type = "button";
         discard.className = "mark-read-pill";
-        discard.textContent = "丢弃";
+        discard.textContent = T("chat.discard_btn");
         discard.addEventListener("click", function (ev) {
           ev.stopPropagation();
           window.DotBridgeData.discardOutbox(m.outbox_id).then(function (res) {
-            if (!res.ok) showToast(res.error || "丢弃失败");
+            if (!res.ok) showToast(res.error || T("chat.discard_failed"));
           });
         });
         who.appendChild(discard);
       } else if (m.read_pending || m.send_pending || m.mention_pending) {
         var sync = document.createElement("span");
         sync.className = "pill-read";
-        sync.textContent = m.read_pending ? "已读 · 同步中" : m.send_pending ? "发送中" : "提醒待发送";
+        sync.textContent = T(m.read_pending ? "chat.read_syncing" : m.send_pending ? "chat.sending" : "chat.mention_pending");
         who.appendChild(sync);
       } else if (m.pending) {
         var badge = document.createElement("span");
         badge.className = "pill-new";
-        badge.textContent = "待审";
+        badge.textContent = T("chat.pending_badge");
         who.appendChild(badge);
       } else if (!m.format_error) {
         var readBy = Array.isArray(m.read_by) ? m.read_by : [];
@@ -2340,12 +2410,12 @@
         if (readersTotal > 0 && readBy.length >= readersTotal) {
           var allReadBadge = document.createElement("span");
           allReadBadge.className = "pill-read is-all";
-          allReadBadge.textContent = "全员已读";
+          allReadBadge.textContent = T("chat.all_read");
           who.appendChild(allReadBadge);
         } else if (m.read_by_me === true) {
           var myReadBadge = document.createElement("span");
           myReadBadge.className = "pill-read";
-          myReadBadge.textContent = "已读";
+          myReadBadge.textContent = T("chat.read_badge");
           who.appendChild(myReadBadge);
         }
       }
@@ -2353,7 +2423,7 @@
         var newBadge = document.createElement("span");
         newBadge.className = "pill-new";
         newBadge.setAttribute("data-new-for", msgKey);
-        newBadge.textContent = "New";
+        newBadge.textContent = T("chat.new_badge");
         who.appendChild(newBadge);
       }
       meta.appendChild(who);
@@ -2368,7 +2438,7 @@
         quickReadBtn.className = "mark-read-pill";
         quickReadBtn.type = "button";
         quickReadBtn.disabled = quickReadBusy;
-        quickReadBtn.textContent = quickReadBusy ? "标记中…" : "标为已读";
+        quickReadBtn.textContent = T(quickReadBusy ? "chat.marking" : "chat.mark_read_btn");
         quickReadBtn.addEventListener("click", function (ev) {
           ev.stopPropagation();
           handleMarkMessageRead(m, quickReadBtn);
@@ -2379,7 +2449,7 @@
       var starBtn = document.createElement("button");
       starBtn.className = "star-btn" + (m.starred ? " is-starred" : "");
       starBtn.type = "button";
-      var starLabel = m.starred ? "取消星标" : "加入星标话题";
+      var starLabel = T(m.starred ? "chat.unstar" : "chat.star");
       starBtn.title = starLabel;
       starBtn.setAttribute("aria-label", starLabel);
       starBtn.setAttribute("aria-pressed", m.starred ? "true" : "false");
@@ -2389,10 +2459,10 @@
         var nextStar = !m.starred;
         window.DotBridgeData.starTopic(state.groupId, msgKey, nextStar).then(function (res) {
           if (res && res.ok === false) {
-            showToast(res.error || "更新星标失败");
+            showToast(res.error || T("chat.star_failed"));
             return;
           }
-          showToast(nextStar ? "已加入星标话题" : "已取消星标");
+          showToast(T(nextStar ? "chat.star_added" : "chat.star_removed"));
           refreshLocal();
         });
       });
@@ -2408,13 +2478,13 @@
 
       var title = document.createElement("div");
       title.className = "msg-title";
-      title.textContent = m.title || m.filename || "无标题";
+      title.textContent = m.title || m.filename || T("chat.untitled");
       card.appendChild(title);
 
       if (m.reply_to) {
         var ref = document.createElement("div");
         ref.className = "msg-reply-ref";
-        ref.textContent = "回复：" + (titleByFilename[m.reply_to] || m.reply_to);
+        ref.textContent = T("chat.reply_ref", { title: titleByFilename[m.reply_to] || m.reply_to });
         card.appendChild(ref);
       }
 
@@ -2435,7 +2505,7 @@
       if (m.format_error) {
         var errBox = document.createElement("div");
         errBox.className = "msg-format-error";
-        errBox.textContent = m.error || "信件格式错误";
+        errBox.textContent = m.error || T("chat.format_error");
         card.appendChild(errBox);
       }
 
@@ -2555,6 +2625,14 @@
     scheduleJumpLatestUpdate();
   }
 
+  // The kinds of the backend's local check before sending (send.compose_warnings).
+  var WARNING_KIND_KEYS = {
+    local_path: "chat.warning_kind_local_path",
+    email: "chat.warning_kind_email",
+    mention: "chat.warning_kind_mention",
+    ai_instruction: "chat.warning_kind_ai_instruction"
+  };
+
   function renderConfirmWarnings(warnings) {
     clearChildren(sendConfirmWarningsEl);
     if (!Array.isArray(warnings) || !warnings.length) {
@@ -2564,11 +2642,51 @@
     warnings.forEach(function (w) {
       var item = document.createElement("div");
       item.className = "send-confirm-warning-item";
-      var matches = Array.isArray(w.matches) ? w.matches.join("、") : "";
-      item.textContent = "提醒（" + (w.kind || "内容检查") + "）：" + matches;
+      var matches = Array.isArray(w.matches) ? w.matches.join(DotBridgeI18n.listSep()) : "";
+      var kind = !w.kind ? T("chat.warning_kind_default")
+        : Object.prototype.hasOwnProperty.call(WARNING_KIND_KEYS, w.kind) ? T(WARNING_KIND_KEYS[w.kind]) : String(w.kind);
+      item.textContent = T("chat.confirm_warning", { kind: kind, matches: matches });
       sendConfirmWarningsEl.appendChild(item);
     });
     sendConfirmWarningsEl.classList.remove("is-hidden-el");
+  }
+
+  // The confirmation's title, summary, warnings and status file line, from the pending draft and its preview;
+  // drawn again when the language changes (the letter's text below stays as it is).
+  function renderSendConfirm() {
+    var draft = state.pendingDraft;
+    if (!draft) return;
+    var preview = draft.preview;
+    sendConfirmTitleEl.textContent = T(draft.replyTo ? "chat.confirm_title_reply" : "chat.confirm_title");
+    var shownTo = Array.isArray(preview.to) && preview.to.length ? preview.to : draft.recipients;
+    var shownType = preview.type || draft.type;
+    var shownMention = typeof preview.mention === "boolean" ? preview.mention : Boolean(draft.mention);
+    var metaParts = [DotBridgeI18n.wire("letter_type", shownType),
+      T("chat.confirm_to", { who: formatRecipientsSummary(shownTo) })];
+    if (shownMention) metaParts.push(T("chat.confirm_mention"));
+    if (draft.replyTitle) metaParts.push(T("chat.confirm_reply_to", { title: draft.replyTitle }));
+    sendConfirmMetaEl.textContent = metaParts.join(" · ");
+    renderConfirmWarnings(preview.warnings);
+
+    if (sendConfirmStatusEl) {
+      if (preview.status_path || preview.status_line) {
+        var statusParts = [];
+        if (preview.status_path) statusParts.push(preview.status_path);
+        if (preview.status_new_text) {
+          sendConfirmStatusEl.textContent = T("chat.status_new_profile", { path: preview.status_path });
+          var profilePreview = document.createElement("pre");
+          profilePreview.textContent = preview.status_new_text;
+          sendConfirmStatusEl.appendChild(profilePreview);
+        } else {
+          if (preview.status_line) statusParts.push(preview.status_line);
+          sendConfirmStatusEl.textContent = T("chat.status_update", { detail: statusParts.join(" · ") });
+        }
+        sendConfirmStatusEl.classList.remove("is-hidden-el");
+      } else {
+        sendConfirmStatusEl.textContent = "";
+        sendConfirmStatusEl.classList.add("is-hidden-el");
+      }
+    }
   }
 
   function requestSendConfirm(draftSpec) {
@@ -2587,7 +2705,7 @@
       if (state.previewRequest !== draftSpec) return;
       state.previewRequest = null;
       if (!preview || preview.ok === false) {
-        showToast((preview && preview.error) || "无法生成发送预览");
+        showToast((preview && preview.error) || T("chat.preview_failed"));
         return;
       }
       state.pendingDraft = {
@@ -2604,36 +2722,7 @@
         replaceId: draftSpec.replaceId || null,
         preview: preview
       };
-      sendConfirmTitleEl.textContent =
-        draftSpec.replyTo ? "回复 · 发送前确认" : "发送前确认";
-      var shownTo = Array.isArray(preview.to) && preview.to.length ? preview.to : draftSpec.recipients;
-      var shownType = preview.type || draftSpec.type;
-      var shownMention = typeof preview.mention === "boolean" ? preview.mention : Boolean(draftSpec.mention);
-      var metaParts = [shownType, "发给 " + formatRecipientsSummary(shownTo)];
-      if (shownMention) metaParts.push("@提醒");
-      if (draftSpec.replyTitle) metaParts.push("回复《" + draftSpec.replyTitle + "》");
-      sendConfirmMetaEl.textContent = metaParts.join(" · ");
-      renderConfirmWarnings(preview.warnings);
-
-      if (sendConfirmStatusEl) {
-        if (preview.status_path || preview.status_line) {
-          var statusParts = [];
-          if (preview.status_path) statusParts.push(preview.status_path);
-          if (preview.status_new_text) {
-            sendConfirmStatusEl.textContent = "新建个人档案：" + preview.status_path;
-            var profilePreview = document.createElement("pre");
-            profilePreview.textContent = preview.status_new_text;
-            sendConfirmStatusEl.appendChild(profilePreview);
-          } else {
-            if (preview.status_line) statusParts.push(preview.status_line);
-            sendConfirmStatusEl.textContent = "状态文件更新：" + statusParts.join(" · ");
-          }
-          sendConfirmStatusEl.classList.remove("is-hidden-el");
-        } else {
-          sendConfirmStatusEl.textContent = "";
-          sendConfirmStatusEl.classList.add("is-hidden-el");
-        }
-      }
+      renderSendConfirm();
 
       sendConfirmPreviewEl.textContent = typeof preview.text === "string" && preview.text
         ? preview.text
@@ -2649,17 +2738,17 @@
       return;
     }
     if (!state.groupId) {
-      showToast("当前没有可用的群组");
+      showToast(T("chat.no_group_toast"));
       return;
     }
     var val = composerInputEl.value.trim();
     if (!val) {
-      showToast("请输入消息正文");
+      showToast(T("chat.body_required"));
       composerInputEl.focus();
       return;
     }
     if (!state.selectedRecipients.length) {
-      showToast("请至少选择一位收件人");
+      showToast(T("chat.recipients_required"));
       // 这一下点击别再冒泡到“点外面就关”的监听，否则刚打开的收件人列表立刻又被关上。
       if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
       setToDropdownOpen(true);
@@ -2670,7 +2759,7 @@
       kind: "message",
       group: state.groupId,
       recipients: state.selectedRecipients.slice(),
-      type: isReplying ? "回复" : MSG_TYPES[state.typeIdx],
+      type: isReplying ? "回复" : MSG_TYPES[state.typeIdx],  // i18n: wire
       subject: state.editingOutbox && state.editingOutbox.group === state.groupId ? state.editingOutbox.subject : "",
       mention: state.mentionOn,
       text: val,
@@ -2709,7 +2798,7 @@
       draft.replaceId
     ).then(function (res) {
       if (res && res.ok === false) {
-        showToast(res.error || (draft.kind === "reply" ? "追加回复失败" : "发送失败"));
+        showToast(res.error || T(draft.kind === "reply" ? "chat.reply_send_failed" : "chat.send_failed"));
         return;
       }
       if (visit !== state.groupVisit) {
@@ -2727,7 +2816,7 @@
             if (field.getAttribute("data-reply-for") === draft.replyTo && field.value.trim() === draft.text.trim()) field.value = "";
           });
         }
-        showToast("已确认 · 发送中");
+        showToast(T("chat.send_queued"));
         endReplyAfterSend(draft);
         return;
       }
@@ -2736,7 +2825,7 @@
           draft.sourceInput.value = "";
         }
         refreshLocal();
-        showToast((res && res.message) || "已追加回复");
+        showToast((res && res.message) || T("chat.reply_added"));
       } else {
         composerInputEl.value = "";
         endReplyAfterSend(draft);
@@ -2744,7 +2833,7 @@
           chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
           updateJumpLatestVisibility();
         });
-        showToast((res && res.message) || "已发送");
+        showToast((res && res.message) || T("chat.sent"));
       }
     });
   }
@@ -2757,7 +2846,7 @@
       setToDropdownOpen(true);
     } else if (openParam === "confirm") {
       if (!composerInputEl.value.trim()) {
-        composerInputEl.value = "收到！我会再核对一遍观测记录。";
+        composerInputEl.value = "收到！我会再核对一遍观测记录。";  // i18n: preview
       }
       openComposerConfirm();
     } else if (openParam === "reply-confirm") {
@@ -2772,10 +2861,10 @@
           kind: "reply",
           group: state.groupId,
           recipients: resolveReplyRecipients(targetMsg),
-          type: "回复",
+          type: "回复",  // i18n: wire
           subject: "",
           mention: state.mentionOn,
-          text: "北岸旧水尺的照片也请一并附上。",
+          text: "北岸旧水尺的照片也请一并附上。",  // i18n: preview
           replyTo: targetMsg.filename,
           replyTitle: targetMsg.title || targetMsg.filename,
           sourceInput: null
@@ -2940,6 +3029,7 @@
         deviceLockedNoticeEl: deviceLockedNoticeEl,
         onToast: showToast,
         onUpdateJumpLatest: scheduleJumpLatestUpdate,
+        renderComposerChrome: renderComposerChrome,
         getLanguage: function () {
           return (window.DotBridgeData && window.DotBridgeData.language) || "zh";
         }
@@ -2972,7 +3062,7 @@
     return targetPromise.then(function (target) {
       if (!Number.isInteger(version) && target) version = target.version;
       if (target && target.ok === false) {
-        showToast(target.error || "获取当前群组失败");
+        showToast(target.error || T("chat.chat_target_failed"));
         return;
       }
       var devicePeer = overrideDevice || (target && target.device) || null;
@@ -3013,6 +3103,7 @@
 
       if (devicesChat && devicesChat.isActive()) {
         devicesChat.exit();
+        renderComposerChrome();
         composerInputEl.value = composerDrafts.get(state.groupId) || "";
         state.lastDataSig = "";
       }
@@ -3065,7 +3156,7 @@
             clearReplyTarget(false);
             renderFeed();
           }
-          showToast(chatData.error || "加载群聊失败");
+          showToast(chatData.error || T("chat.chat_load_failed"));
           return;
         }
 
@@ -3275,6 +3366,36 @@
   // The card's part of a language change; the feed follows through the language in its signature.
   DotBridgeI18n.onChange(renderWindowButtons);
 
+  // The group chat's controls outside the feed, relabelled in place. Under a device chat they stay hidden
+  // underneath it, and devices.js writes the composer itself.
+  function renderCardChrome() {
+    renderTypeChips();
+    renderPendingFilter();
+    relabelRecipientPicker();
+    renderComposerChrome();
+  }
+
+  // The head before the first chat target has been drawn.
+  function renderIdleHead() {
+    chatTitleEl.textContent = T("chat.title_default");
+    document.title = T("chat.page_title");
+  }
+
+  // A language change redraws the card in place: the head, the composer, the letters and an open send
+  // confirmation, and asks the backend again for the open warning files. What was typed, the selection and the
+  // caret stay (renderFeed keeps the inline replies).
+  DotBridgeI18n.onChange(function () {
+    renderCardChrome();
+    reloadOpenWarningChanges();
+    if (devicesChat && devicesChat.isActive()) return;
+    if (!feedDrawn) {
+      renderIdleHead();
+      return;
+    }
+    renderFeed({ preserveAnim: true });
+    if (state.pendingDraft) renderSendConfirm();
+  });
+
   if (minimizeBtnEl) {
     minimizeBtnEl.addEventListener("click", function () {
       window.DotBridgeData.minimizeChat().then(function (res) {
@@ -3358,7 +3479,8 @@
     }
   });
 
-  renderTypeChips();
+  renderCardChrome();
+  renderIdleHead();
 
   if (replyBarCloseEl) {
     replyBarCloseEl.addEventListener("click", function () {
