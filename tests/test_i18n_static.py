@@ -859,8 +859,8 @@ class PositiveControls(unittest.TestCase):
                                          [f"{name} {marker.split()[1]}.{error}" for error in want])
         # an entry of a list
         steps = (WEB / "setup.js").read_text("utf-8")
-        self.assertEqual(steps.count('"AI Backend", "Finish"]'), 1)
-        self.assertEqual(check_tables("setup.js", steps.replace('"AI Backend", "Finish"]', '"AI Backend"]')),
+        self.assertEqual(steps.count('"AI backend", "Finish"]'), 1)
+        self.assertEqual(check_tables("setup.js", steps.replace('"AI backend", "Finish"]', '"AI backend"]')),
                          ["setup.js STRINGS.en: missing ['step_names_4'] surplus []"])
         # how the values are read; a table that is gone or written in another way is an error, not a pass
         marker = NAMED_TABLES["mock.js"][0]
