@@ -1,6 +1,9 @@
 (function () {
   "use strict";
 
+  var T = DotBridgeI18n.T;
+  var TN = DotBridgeI18n.TN;
+
   var drawerEl = document.getElementById("drawer");
   var collapseHandleEl = document.getElementById("drawer-collapse-handle");
   var drawerScrollEl = document.getElementById("drawer-scroll");
@@ -828,28 +831,38 @@
 
   var NOTICE_HISTORY_LIMIT = 50;
   var ANNOUNCE_MAX_CHARS = 2000;
+  // A kind's label is read when a notice is drawn, so it is always in the current language.
+  function noticeKind(labelKey, tone) {
+    return { tone: tone, get label() { return T(labelKey); } };
+  }
   var NOTICE_KIND_META = {
-    invite_accepted: { label: "邀请", tone: "invite" },
-    invite_declined: { label: "邀请", tone: "invite" },
-    member_joined: { label: "成员", tone: "member" },
-    member_left: { label: "成员", tone: "member" },
-    write_granted: { label: "权限", tone: "perm" },
-    joined_group: { label: "加群", tone: "group" },
-    announcement: { label: "公告", tone: "announce" },
-    update: { label: "更新", tone: "update" }
+    invite_accepted: noticeKind("shell.notice_kind_invite", "invite"),
+    invite_declined: noticeKind("shell.notice_kind_invite", "invite"),
+    member_joined: noticeKind("shell.notice_kind_member", "member"),
+    member_left: noticeKind("shell.notice_kind_member", "member"),
+    write_granted: noticeKind("shell.notice_kind_permission", "perm"),
+    joined_group: noticeKind("shell.notice_kind_joined", "group"),
+    announcement: noticeKind("shell.notice_kind_announcement", "announce"),
+    update: noticeKind("shell.notice_kind_update", "update")
   };
 
   var REMIND_MODES = ["focus", "normal", "dnd"];
+  // Catalog keys; the text is taken when it is drawn.
   var REMIND_LABELS = {
-    focus: "集中",
-    normal: "日常",
-    dnd: "免打扰"
+    focus: "shell.remind_focus",
+    normal: "shell.remind_normal",
+    dnd: "shell.remind_dnd"
   };
   var REMIND_DESCS = {
-    focus: "每 10 秒加速扫描，有新信立即提醒",
-    normal: "每分钟扫描，有新信正常提醒",
-    dnd: "后台照常扫描入队，不自动弹窗"
+    focus: "shell.remind_focus_desc",
+    normal: "shell.remind_normal_desc",
+    dnd: "shell.remind_dnd_desc"
   };
+
+  // The name of a reminder mode in the current language; an unknown mode is shown as it is.
+  function remindLabel(mode) {
+    return REMIND_LABELS[mode] ? T(REMIND_LABELS[mode]) : String(mode || "");
+  }
 
   var state = {
     chatTarget: {
@@ -1098,8 +1111,14 @@
       var isDark = next === "dark";
       themeBtnEl.classList.toggle("is-dark", isDark);
       themeBtnEl.setAttribute("aria-checked", isDark ? "true" : "false");
-      themeBtnEl.title = isDark ? "当前深色主题，点击切换浅色" : "当前浅色主题，点击切换深色";
     }
+    renderThemeButtonText();
+  }
+
+  function renderThemeButtonText() {
+    if (!themeBtnEl) return;
+    themeBtnEl.setAttribute("aria-label", T("shell.theme_aria"));
+    themeBtnEl.title = T(state.theme === "dark" ? "shell.theme_dark_tip" : "shell.theme_light_tip");
   }
 
   function syncEdgePeek() {
@@ -1181,6 +1200,22 @@
   function getGroupLabel(groupKey) {
     var g = findGroupByKey(groupKey);
     return (g && g.label) || groupKey || "";
+  }
+
+  // Text from a catalog key, kept on the element (data-i18n): a language switch redraws it in place, also
+  // where the list is not drawn again then (the group list while a group is being renamed).
+  function setKeyText(el, key) {
+    el.setAttribute("data-i18n", key);
+    el.textContent = T(key);
+    return el;
+  }
+
+  // The same for an attribute (data-i18n-attr).
+  function setKeyAttr(el, attr, key) {
+    var marks = el.getAttribute("data-i18n-attr");
+    el.setAttribute("data-i18n-attr", (marks ? marks + ";" : "") + attr + ":" + key);
+    el.setAttribute(attr, T(key));
+    return el;
   }
 
   function setBoxMessage(el, text) {
@@ -1330,13 +1365,13 @@
       btn.classList.toggle("is-active", isMatch);
       btn.setAttribute("aria-checked", isMatch ? "true" : "false");
     });
-    remindDescEl.textContent = REMIND_DESCS[activeMode] || REMIND_DESCS.normal;
+    remindDescEl.textContent = T(REMIND_DESCS[activeMode] || REMIND_DESCS.normal);
   }
 
   function renderRemindMode() {
     var mode = REMIND_MODES.indexOf(state.reminderMode) !== -1 ? state.reminderMode : "normal";
     var idx = REMIND_MODES.indexOf(mode);
-    remindLabelEl.textContent = "当前模式：" + (REMIND_LABELS[mode] || "日常");
+    remindLabelEl.textContent = T("shell.remind_current", { mode: remindLabel(mode) });
     renderRemindTrackIndex(idx);
   }
 
@@ -1353,13 +1388,13 @@
       if (res && res.ok === false) {
         state.reminderMode = prev;
         renderRemindMode();
-        showToast(res.error || "切换提醒模式失败");
+        showToast(res.error || T("shell.remind_failed"));
         return;
       }
       var finalMode = (res && REMIND_MODES.indexOf(res.reminder_mode) !== -1) ? res.reminder_mode : mode;
       state.reminderMode = finalMode;
       renderRemindMode();
-      showToast("提醒模式：" + (REMIND_LABELS[finalMode] || finalMode));
+      showToast(T("shell.remind_set_toast", { mode: remindLabel(finalMode) }));
       state.lastRenderSig = "";
       refresh();
     });
@@ -1370,14 +1405,14 @@
     // The global hotkey exists only while the tray runs (it registers it): no hint that would not work.
     var ready = state.hotkeyReady !== false;
     var hk = ready ? configured : "";
-    if (hotkeySettingValEl) hotkeySettingValEl.textContent = configured || "已关闭";
+    if (hotkeySettingValEl) hotkeySettingValEl.textContent = configured || T("shell.hotkey_off_value");
     shortcutEl.classList.toggle("is-hidden-el", !ready);
     if (hk) {
       shortcutEl.textContent = hk;
-      edgePeekEl.setAttribute("title", "点击或按 " + hk + " 呼出 Dot Bridge");
+      edgePeekEl.setAttribute("title", T("shell.edge_peek_hotkey_tip", { hotkey: hk }));
     } else {
-      shortcutEl.textContent = ready ? "快捷键已关闭" : "";
-      edgePeekEl.setAttribute("title", "点击呼出 Dot Bridge");
+      shortcutEl.textContent = ready ? T("shell.hotkey_off_footer") : "";
+      edgePeekEl.setAttribute("title", T("shell.edge_peek_tip"));
     }
   }
 
@@ -1759,11 +1794,13 @@
   function updateContextMenuLabels() {
     if (!ctxMarkReadLabelEl || !ctxHandoffLabelEl) return;
     var count = getOrderedSelectedPendingKeys().length || state.selectedPendingKeys.size;
-    var prefix = count === 1 ? "" : "全部";
-    var readText = prefix + "已读（" + count + "）";
+    var one = count === 1;
+    var readText = T(one ? "shell.batch_read_one" : "shell.batch_read_all", { n: count });
     var handoffTargetLabel = getCurrentHandoffLabel();
-    var handoffBase = handoffTargetLabel ? (prefix + "转到 " + handoffTargetLabel) : (prefix + "转到");
-    var handoffText = handoffBase + "（" + count + "）";
+    var handoffKey = handoffTargetLabel
+      ? (one ? "shell.batch_handoff_one_to" : "shell.batch_handoff_all_to")
+      : (one ? "shell.batch_handoff_one" : "shell.batch_handoff_all");
+    var handoffText = T(handoffKey, { n: count, target: handoffTargetLabel });
     ctxMarkReadLabelEl.textContent = readText;
     ctxHandoffLabelEl.textContent = handoffText;
     if (ctxMarkReadBtnEl) ctxMarkReadBtnEl.title = readText;
@@ -1827,32 +1864,35 @@
   }
 
   function formatBatchToast(action, res, requestedCount) {
+    var failedText = T(action === "markRead" ? "shell.batch_read_failed" : "shell.batch_handoff_failed");
     if (!res || typeof res !== "object") {
-      return action === "markRead" ? "批量已读失败" : "批量转到失败";
+      return failedText;
     }
     var failed = Array.isArray(res.failed) ? res.failed : [];
     var done = typeof res.done === "number" ? res.done : (res.ok ? requestedCount : 0);
     var firstErr = (failed.length && failed[0] && failed[0].error) ? String(failed[0].error) : "";
 
     if (failed.length > 0 && done > 0) {
-      return done + " 封成功，" + failed.length + " 封失败" + (firstErr ? "：" + firstErr : "");
+      return firstErr
+        ? T("shell.batch_partial_error", { done: done, failed: failed.length, error: firstErr })
+        : T("shell.batch_partial", { done: done, failed: failed.length });
     }
     if (failed.length > 0 && done === 0) {
       if (failed.length === 1 && firstErr) {
         return firstErr;
       }
       if (firstErr) {
-        return failed.length + " 封失败：" + firstErr;
+        return T("shell.batch_failed_error", { n: failed.length, error: firstErr });
       }
-      return res.error || res.message || (action === "markRead" ? "批量已读失败" : "批量转到失败");
+      return res.error || res.message || failedText;
     }
     if (res.ok === false) {
-      return res.error || res.message || (action === "markRead" ? "批量已读失败" : "批量转到失败");
+      return res.error || res.message || failedText;
     }
     if (done > 0) {
-      return (action === "markRead" ? "已读 " : "已转到 ") + done + " 封";
+      return TN(action === "markRead" ? "shell.batch_read_done" : "shell.batch_handoff_done", done);
     }
-    return res.message || (action === "markRead" ? "已标记已读" : "已生成交接单");
+    return res.message || T(action === "markRead" ? "shell.batch_read_marked" : "shell.batch_handoff_created");
   }
 
   function runPendingBatchAction(action) {
@@ -1879,14 +1919,14 @@
         (Array.isArray(res.failed) && res.failed.length > 0)
       );
       var message = formatBatchToast(action, res, keys.length);
-      showToast(message + (res && res.queued ? " · 同步中" : ""), hasFailure ? 3800 : 2400);
+      showToast(res && res.queued ? T("shell.batch_queued", { message: message }) : message, hasFailure ? 3800 : 2400);
       clearPendingSelection();
       if (!res || !res.queued) refresh();
     }).catch(function () {
       state.batchBusy = false;
       setContextMenuBusy(false);
       closeContextMenu();
-      showToast(action === "markRead" ? "批量已读失败" : "批量转到失败", 3800);
+      showToast(T(action === "markRead" ? "shell.batch_read_failed" : "shell.batch_handoff_failed"), 3800);
       clearPendingSelection();
       refresh();
     });
@@ -1981,7 +2021,7 @@
     if (!groupObj || state.renameBusy) return;
     var nextLabel = String(rawValue || "").trim();
     if (!nextLabel) {
-      showToast("显示名不能为空");
+      showToast(T("shell.rename_empty"));
       if (inputEl) inputEl.focus();
       return;
     }
@@ -2000,7 +2040,7 @@
           state.renamingGroup = null;
           renderGroups((state.data && state.data.groups) || []);
         }
-        showToast("显示名未保存：" + (res.error || "修改显示名失败"));
+        showToast(T("shell.rename_not_saved", { error: res.error || T("shell.rename_failed") }));
         return;
       }
       if (res && res.ok === false) {
@@ -2008,15 +2048,18 @@
           inputEl.disabled = false;
           inputEl.focus();
         }
-        showToast(res.error || "修改显示名失败");
+        showToast(res.error || T("shell.rename_failed"));
         return;
       }
       state.renamingGroup = null;
-      showToast("已将显示名改为：" + ((res && res.label) || nextLabel));
+      showToast(T("shell.rename_done", { name: (res && res.label) || nextLabel }));
       state.lastRenderSig = "";
       refresh();
     });
   }
+
+  // Where the open group menu was opened, so that a language switch can draw it again in place.
+  var groupMenuAnchor = null;
 
   function closeGroupMenu() {
     if (!groupContextMenuEl) return;
@@ -2093,14 +2136,14 @@
     closeGroupMenu();
     window.DotBridgeData.setReminderMode(mode, gid).then(function (res) {
       if (res && res.ok === false) {
-        showToast(res.error || "设置群组提醒模式失败");
+        showToast(res.error || T("shell.group_remind_failed"));
         return;
       }
       if (mode === "follow" || (res && res.follow)) {
-        showToast("「" + label + "」已设为跟随全局");
+        showToast(T("shell.group_remind_follow_toast", { group: label }));
       } else {
         var finalMode = (res && res.reminder_mode) || mode;
-        showToast("「" + label + "」提醒模式：" + (REMIND_LABELS[finalMode] || finalMode));
+        showToast(T("shell.group_remind_toast", { group: label, mode: remindLabel(finalMode) }));
       }
       state.lastRenderSig = "";
       refresh();
@@ -2112,6 +2155,7 @@
     closeGroupMenu();
     closeContextMenu();
     state.menuGroup = groupObj.group;
+    groupMenuAnchor = { x: x, y: y, opts: opts };
     if (rowEl) {
       rowEl.classList.add("is-menu-open");
     }
@@ -2119,7 +2163,7 @@
     clearChildren(groupContextMenuEl);
 
     groupContextMenuEl.appendChild(createMenuItem({
-      label: "改显示名",
+      label: T("shell.menu_rename"),
       onClick: function () {
         startInlineRename(groupObj);
       }
@@ -2129,16 +2173,16 @@
 
     var remindTitle = document.createElement("div");
     remindTitle.className = "group-menu-section";
-    remindTitle.textContent = "提醒模式";
+    remindTitle.textContent = T("shell.remind_mode");
     groupContextMenuEl.appendChild(remindTitle);
 
     var isFollow = groupObj.reminder_follow !== false;
     var activeGroupMode = groupObj.reminder_mode || state.reminderMode;
-    var globalModeLabel = REMIND_LABELS[state.reminderMode] || "日常";
+    var globalModeLabel = remindLabel(REMIND_LABELS[state.reminderMode] ? state.reminderMode : "normal");
 
     groupContextMenuEl.appendChild(createMenuItem({
-      label: "跟随全局",
-      sub: "（" + globalModeLabel + "）",
+      label: T("shell.menu_follow_global"),
+      sub: T("shell.menu_follow_global_sub", { mode: globalModeLabel }),
       iconId: "icon-remind-follow-tpl",
       role: "menuitemradio",
       checked: isFollow,
@@ -2148,9 +2192,9 @@
     }));
 
     var modeEntries = [
-      { id: "focus", label: "集中", iconId: "icon-remind-focus-tpl" },
-      { id: "normal", label: "日常", iconId: "icon-remind-normal-tpl" },
-      { id: "dnd", label: "免打扰", iconId: "icon-remind-dnd-tpl" }
+      { id: "focus", label: remindLabel("focus"), iconId: "icon-remind-focus-tpl" },
+      { id: "normal", label: remindLabel("normal"), iconId: "icon-remind-normal-tpl" },
+      { id: "dnd", label: remindLabel("dnd"), iconId: "icon-remind-dnd-tpl" }
     ];
     modeEntries.forEach(function (entry) {
       groupContextMenuEl.appendChild(createMenuItem({
@@ -2167,7 +2211,7 @@
     addMenuDivider(groupContextMenuEl);
 
     var isReadonly = Boolean(groupObj.readonly);
-    var roHint = groupObj.readonly_reason || "只读群组不可执行此操作";
+    var roHint = groupObj.readonly_reason || T("shell.menu_readonly_hint");
     var upgStatus = state.upgradeStatusByGroup[groupObj.group];
 
     if (upgStatus && upgStatus.ok !== false && upgStatus.available) {
@@ -2191,9 +2235,9 @@
     }
 
     groupContextMenuEl.appendChild(createMenuItem({
-      label: "邀请成员",
+      label: T("shell.menu_invite"),
       disabled: isReadonly,
-      title: isReadonly ? roHint : "邀请 GitHub 成员加入本群",
+      title: isReadonly ? roHint : T("shell.menu_invite_tip"),
       onClick: function () {
         closeGroupMenu();
         openInviteSheet(groupObj, false);
@@ -2203,7 +2247,7 @@
     addMenuDivider(groupContextMenuEl);
 
     groupContextMenuEl.appendChild(createMenuItem({
-      label: "退出群",
+      label: T("shell.menu_leave"),
       danger: true,
       onClick: function () {
         closeGroupMenu();
@@ -2274,12 +2318,40 @@
     groupContextMenuEl.style.top = Math.round(top) + "px";
   }
 
+  // A language switch while the group menu is open, after the lists were drawn again: the menu is drawn in the
+  // new language. Opened from a row's "⋯" button, it goes under that button where it is now (a banner above may
+  // have grown or shrunk); opened with the right button, it stays where it was.
+  function reopenGroupMenu() {
+    var groupObj = state.menuGroup ? findGroupByKey(state.menuGroup) : null;
+    if (!groupObj || !groupMenuAnchor) return;
+    var rowEl = groupListEl.querySelector(".group-row.is-menu-open");
+    var moreEl = rowEl ? rowEl.querySelector(".group-more-btn") : null;
+    if (groupMenuAnchor.opts && groupMenuAnchor.opts.anchorRect && moreEl) {
+      var rect = moreEl.getBoundingClientRect();
+      openGroupMenu(groupObj, rect.right, rect.bottom + 4, rowEl, { anchorRect: rect });
+    } else {
+      openGroupMenu(groupObj, groupMenuAnchor.x, groupMenuAnchor.y, rowEl, groupMenuAnchor.opts);
+    }
+  }
+
+  // The group rows' words that come with the group's own values (name, error, counts, upgrade): how to draw
+  // each again. The list is not drawn again while a group is being renamed, so a language switch then redraws
+  // these in place (words with a catalog key alone follow through apply()).
+  var groupRowRedraws = [];
+
+  // Draws now and keeps the drawing for a language switch.
+  function drawGroupRowWords(draw) {
+    draw();
+    groupRowRedraws.push(draw);
+  }
+
   function renderGroups(groups) {
+    groupRowRedraws = [];
     clearChildren(groupListEl);
     if (!groups || !groups.length) {
       var empty = document.createElement("div");
       empty.className = "nav-empty";
-      empty.textContent = "暂无群组";
+      empty.textContent = T("shell.no_groups");
       groupListEl.appendChild(empty);
       return;
     }
@@ -2297,7 +2369,8 @@
         renameInput.type = "text";
         renameInput.maxLength = 40; // 与后端 groupadmin.set_group_label 的上限一致
         renameInput.value = labelText;
-        renameInput.setAttribute("aria-label", "修改群组显示名");
+        renameInput.setAttribute("aria-label", T("shell.rename_aria"));
+        renameInput.setAttribute("data-i18n-attr", "aria-label:shell.rename_aria");
         renameInput.addEventListener("keydown", function (ev) {
           ev.stopPropagation();
           if (ev.key === "Enter") {
@@ -2352,8 +2425,8 @@
         awaitingRow.className = "group-sub-row";
         var awaitingTag = document.createElement("span");
         awaitingTag.className = "group-sub-tag pill-awaiting";
-        awaitingTag.textContent = "等待写权限";
-        awaitingTag.title = g.readonly_reason || "已发送加入请求，等待管理员授予写权限";
+        setKeyText(awaitingTag, "shell.group_awaiting");
+        if (g.readonly_reason) awaitingTag.title = g.readonly_reason; else setKeyAttr(awaitingTag, "title", "shell.group_awaiting_tip");
         awaitingRow.appendChild(awaitingTag);
         labelCol.appendChild(awaitingRow);
       } else if (g.readonly) {
@@ -2361,8 +2434,8 @@
         roRow.className = "group-sub-row";
         var roTag = document.createElement("span");
         roTag.className = "group-sub-tag pill-readonly";
-        roTag.textContent = "只读";
-        roTag.title = g.readonly_reason || "只读群组";
+        setKeyText(roTag, "shell.group_readonly");
+        if (g.readonly_reason) roTag.title = g.readonly_reason; else setKeyAttr(roTag, "title", "shell.group_readonly_tip");
         roRow.appendChild(roTag);
         labelCol.appendChild(roRow);
       }
@@ -2376,7 +2449,9 @@
         var errIcon = document.createElement("span");
         errIcon.className = "group-err-icon";
         errIcon.title = String(g.error);
-        errIcon.setAttribute("aria-label", "群组错误：" + String(g.error));
+        drawGroupRowWords(function () {
+          errIcon.setAttribute("aria-label", T("shell.group_error_aria", { error: String(g.error) }));
+        });
         var warnSvg = cloneTemplateIcon("icon-warn-tpl");
         if (warnSvg) errIcon.appendChild(warnSvg);
         indicators.appendChild(errIcon);
@@ -2386,14 +2461,16 @@
         var unreadEl = document.createElement("span");
         unreadEl.className = "pill-unread" + (newCount > 0 ? " is-new" : "");
         unreadEl.textContent = String(unreadCount);
-        unreadEl.title = newCount > 0
-          ? "未读 " + unreadCount + " 封（" + newCount + " 封新信）"
-          : "未读 " + unreadCount + " 封";
+        drawGroupRowWords(function () {
+          unreadEl.title = newCount > 0
+            ? TN("shell.group_unread_new_tip", unreadCount, { new: newCount })
+            : TN("shell.group_unread_tip", unreadCount);
+        });
         indicators.appendChild(unreadEl);
       } else if (g.not_scanned) {
         var notScannedEl = document.createElement("span");
         notScannedEl.className = "nav-item-meta";
-        notScannedEl.textContent = "未扫描";
+        setKeyText(notScannedEl, "shell.group_not_scanned");
         indicators.appendChild(notScannedEl);
       }
 
@@ -2414,12 +2491,12 @@
         closeAllCards();
         window.DotBridgeData.openChat(gid, null).then(function (res) {
           if (res && res.ok === false) {
-            showToast(res.error || "打开群聊失败");
+            showToast(res.error || T("shell.open_chat_failed"));
             refresh();
             return;
           }
           if (!window.DotBridgeData.hasBackend()) {
-            showToast("已打开群聊：" + labelText);
+            showToast(T("shell.open_chat_done", { name: labelText }));
           }
         });
       });
@@ -2435,17 +2512,19 @@
         if (upgSvg) upgBadgeBtn.appendChild(upgSvg);
         var verStr = typeof upgSt.target_version === "string" ? upgSt.target_version.trim() : "";
         var upgTxt = document.createElement("span");
-        upgTxt.textContent = verStr || U("badge_upgrade_short");
         upgBadgeBtn.appendChild(upgTxt);
-        var upgTip = upgCanAct
-          ? (verStr ? U("badge_tooltip", { group: labelText, version: verStr }) : U("badge_tooltip_nover", { group: labelText }))
-          : ((typeof upgSt.reason === "string" && upgSt.reason.trim())
-            ? upgSt.reason.trim()
-            : (upgSt.supported === false
-              ? U("reason_unsupported_fallback")
-              : U("chip_no_push")));
-        upgBadgeBtn.title = upgTip;
-        upgBadgeBtn.setAttribute("aria-label", upgTip);
+        drawGroupRowWords(function () {
+          upgTxt.textContent = verStr || U("badge_upgrade_short");
+          var upgTip = upgCanAct
+            ? (verStr ? U("badge_tooltip", { group: labelText, version: verStr }) : U("badge_tooltip_nover", { group: labelText }))
+            : ((typeof upgSt.reason === "string" && upgSt.reason.trim())
+              ? upgSt.reason.trim()
+              : (upgSt.supported === false
+                ? U("reason_unsupported_fallback")
+                : U("chip_no_push")));
+          upgBadgeBtn.title = upgTip;
+          upgBadgeBtn.setAttribute("aria-label", upgTip);
+        });
         upgBadgeBtn.addEventListener("click", function (ev) {
           ev.stopPropagation();
           closeGroupMenu();
@@ -2457,8 +2536,10 @@
       moreBtn.className = "group-more-btn";
       moreBtn.type = "button";
       moreBtn.textContent = "⋯";
-      moreBtn.title = "群组操作";
-      moreBtn.setAttribute("aria-label", "更多群组操作：" + labelText);
+      setKeyAttr(moreBtn, "title", "shell.group_more_tip");
+      drawGroupRowWords(function () {
+        moreBtn.setAttribute("aria-label", T("shell.group_more_aria", { name: labelText }));
+      });
       moreBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         if (state.menuGroup === gid && !groupContextMenuEl.classList.contains("is-hidden-el")) {
@@ -2507,7 +2588,7 @@
     if (!buckets.length) {
       var empty = document.createElement("div");
       empty.className = "nav-empty";
-      empty.textContent = "暂无待审消息";
+      empty.textContent = T("shell.no_pending");
       pendingListEl.appendChild(empty);
       return;
     }
@@ -2533,16 +2614,16 @@
       if (p.kind === "warning") {
         var sha = p.sha || "";
         var warnNavKey = "warning:" + p.group + "/" + sha;
-        var warnTitle = p.title || "仓库改动";
+        var warnTitle = p.title || T("shell.warning_default_title");
         var warnGroup = findGroupByKey(p.group);
         var warnBy = window.DotBridgeData.formatCommitters(p.committers, warnGroup ? warnGroup.me : "");
         var warnItem = createNavItem({
-          tag: "改动",
+          tag: T("shell.warning_tag"),
           tagClass: "pill-warn",
           label: warnTitle,
           sub: warnBy ? warnBy.text : "",
           title: warnBy ? warnBy.title : "",
-          badge: p.is_new ? "New" : "",
+          badge: p.is_new ? T("shell.new_badge") : "",
           active: Boolean(state.activeNavKeys[warnNavKey]),
           onClick: function (ev) {
             if (ev && (ev.ctrlKey || ev.metaKey)) {
@@ -2562,12 +2643,12 @@
             closeAllCards();
             window.DotBridgeData.openChat(p.group, "warning:" + sha).then(function (res) {
               if (res && res.ok === false) {
-                showToast(res.error || "打开仓库改动告警失败");
+                showToast(res.error || T("shell.open_warning_failed"));
                 refresh();
                 return;
               }
               if (!window.DotBridgeData.hasBackend()) {
-                showToast("已定位仓库改动：" + warnTitle);
+                showToast(T("shell.open_warning_done", { title: warnTitle }));
               }
             });
           },
@@ -2589,7 +2670,7 @@
       var labelParts = [];
       if (who) {
         if (isDeparted) {
-          labelParts.push({ text: who + "（已退出）", className: "is-departed" });
+          labelParts.push({ text: T("shell.sender_departed", { name: who }), className: "is-departed" });
         } else {
           labelParts.push({ text: who });
         }
@@ -2601,7 +2682,7 @@
       }
       var item = createNavItem({
         labelParts: labelParts,
-        badge: p.is_new ? "New" : "",
+        badge: p.is_new ? T("shell.new_badge") : "",
         active: Boolean(state.activeNavKeys[navKey]),
         selected: Boolean(queueKey && state.selectedPendingKeys.has(queueKey)),
         queueKey: queueKey,
@@ -2623,12 +2704,12 @@
           closeAllCards();
           window.DotBridgeData.openChat(p.group, p.filename).then(function (res) {
             if (res && res.ok === false) {
-              showToast(res.error || "打开待审信失败");
+              showToast(res.error || T("shell.open_letter_failed"));
               refresh();
               return;
             }
             if (!window.DotBridgeData.hasBackend()) {
-              showToast("已定位待审消息：" + title);
+              showToast(T("shell.open_letter_done", { title: title }));
             }
           });
         },
@@ -2653,7 +2734,7 @@
     if (!starred || !starred.length) {
       var empty = document.createElement("div");
       empty.className = "nav-empty";
-      empty.textContent = "暂无星标话题";
+      empty.textContent = T("shell.no_starred");
       starredListEl.appendChild(empty);
       return;
     }
@@ -2662,7 +2743,7 @@
     var manyGroups = Boolean(state.data && Array.isArray(state.data.groups) && state.data.groups.length > 1);
     starred.forEach(function (s) {
       var navKey = "star:" + s.group + "/" + s.filename;
-      var title = s.title || s.filename || "未命名话题";
+      var title = s.title || s.filename || T("shell.untitled_topic");
       var starGroupLabel = manyGroups ? (getGroupLabel(s.group) || s.label || s.group || "") : "";
       var item = createNavItem({
         label: title,
@@ -2684,12 +2765,12 @@
           closeAllCards();
           window.DotBridgeData.openChat(s.group, s.filename).then(function (res) {
             if (res && res.ok === false) {
-              showToast(res.error || "打开星标话题失败");
+              showToast(res.error || T("shell.open_topic_failed"));
               refresh();
               return;
             }
             if (!window.DotBridgeData.hasBackend()) {
-              showToast("已打开话题：" + title);
+              showToast(T("shell.open_topic_done", { title: title }));
             }
           });
         }
@@ -2701,8 +2782,8 @@
   function renderFooter(data) {
     var status = data.status || {};
     var level = status.level || "ok";
-    var rawLine = status.line || "安全墙正常";
-    var line = String(rawLine).trim().replace(/[。.]+$/, "");
+    var rawLine = status.line || T("shell.status_ok");
+    var line = String(rawLine).trim().replace(/[\u3002.]+$/, "");
     statusTextEl.textContent = line;
     statusTextEl.title = line;
     statusDotEl.classList.toggle("is-warn", level === "amber");
@@ -2715,7 +2796,7 @@
       if (extra.length) {
         titleParts.push(extra.join("\n"));
       }
-      titleParts.push("点击立即扫描");
+      titleParts.push(T("shell.scan_tip"));
       scanBtnEl.title = titleParts.join("\n");
     }
     renderHotkeyChrome();
@@ -2826,6 +2907,39 @@
     }
   }
 
+  // What this script writes into the sidebar's frame without waiting for data: the top bar's buttons, the edge
+  // hint, the reminder mode, the remarks card's title, and the footer until the first snapshot gives its line.
+  // Drawn in the page's language now and on every switch.
+  function renderShellChrome() {
+    renderPin();
+    renderWindowButtons();
+    renderThemeButtonText();
+    if (noticeBtnEl) noticeBtnEl.setAttribute("aria-label", T("shell.notices_aria"));
+    renderNoticeBadge();
+    renderHotkeyChrome();
+    renderRemindMode();
+    if (remarkTitleEl) remarkTitleEl.textContent = T("shell.remarks_title");
+    if (!state.data) {
+      statusTextEl.textContent = T("shell.loading");
+      if (scanBtnEl) scanBtnEl.title = T("shell.scan_tip");
+    }
+  }
+  renderShellChrome();
+
+  // A language switch, whoever made it: redraw in place what is on screen. Inputs keep what was typed (the
+  // remarks, the shortcut field and a rename are not rebuilt; their labels follow through apply()).
+  DotBridgeI18n.onChange(function () {
+    renderShellChrome();
+    if (hotkeyHint) setHotkeyHint(hotkeyHint.key, hotkeyHint.vars, hotkeyHint.isError);
+    groupRowRedraws.forEach(function (draw) { draw(); });
+    renderAll();
+    reopenGroupMenu();
+    if (state.contextMenuOpen) {
+      updateContextMenuLabels();
+      positionContextMenu(state.contextMenuPos.x, state.contextMenuPos.y);
+    }
+  });
+
   function normalizeRemarksMap(source) {
     var out = {};
     Object.keys(source || {}).forEach(function (k) {
@@ -2889,7 +3003,7 @@
     if (!list.length) {
       var emptyOpt = document.createElement("option");
       emptyOpt.value = "";
-      emptyOpt.textContent = "暂无群组";
+      setKeyText(emptyOpt, "shell.no_groups");
       emptyOpt.disabled = true;
       emptyOpt.selected = true;
       remarkGroupSelectEl.appendChild(emptyOpt);
@@ -2946,7 +3060,7 @@
     clearChildren(remarkRowsEl);
     var loading = document.createElement("div");
     loading.className = "nav-empty";
-    loading.textContent = "加载中…";
+    setKeyText(loading, "shell.loading");
     remarkRowsEl.appendChild(loading);
 
     return Promise.all([
@@ -2960,9 +3074,9 @@
         clearChildren(remarkRowsEl);
         var errEl = document.createElement("div");
         errEl.className = "nav-empty";
-        errEl.textContent = settings.error || "加载备注失败";
+        if (settings.error) errEl.textContent = settings.error; else setKeyText(errEl, "shell.remarks_load_failed");
         remarkRowsEl.appendChild(errEl);
-        showToast(settings.error || "加载备注失败");
+        showToast(settings.error || T("shell.remarks_load_failed"));
         return;
       }
 
@@ -3007,7 +3121,7 @@
       if (!keys.length) {
         var empty = document.createElement("div");
         empty.className = "nav-empty";
-        empty.textContent = "当前群组暂无可设置备注的成员";
+        setKeyText(empty, "shell.remarks_no_members");
         remarkRowsEl.appendChild(empty);
       } else {
         keys.forEach(function (memberId) {
@@ -3026,7 +3140,8 @@
           input.setAttribute("data-remark-id", memberId);
           var hasDraft = Boolean(draft && Object.prototype.hasOwnProperty.call(draft, memberId));
           input.value = hasDraft ? draft[memberId] : (normalizedBase[memberId] || "");
-          input.placeholder = "输入本机备注";
+          input.placeholder = T("shell.remarks_placeholder");
+          input.setAttribute("data-i18n-attr", "placeholder:shell.remarks_placeholder");
           input.addEventListener("input", function () {
             if (!state.remarksDrafts[group]) {
               state.remarksDrafts[group] = {};
@@ -3042,13 +3157,13 @@
       state.remarksRenderedGroup = group;
     }, function (err) {
       if (request !== state.remarksRequest) return;
-      var msg = (err && err.message) || "加载备注失败";
+      var msg = (err && err.message) || "";
       clearChildren(remarkRowsEl);
       var errEl = document.createElement("div");
       errEl.className = "nav-empty";
-      errEl.textContent = msg;
+      if (msg) errEl.textContent = msg; else setKeyText(errEl, "shell.remarks_load_failed");
       remarkRowsEl.appendChild(errEl);
-      showToast(msg);
+      showToast(msg || T("shell.remarks_load_failed"));
     });
   }
 
@@ -3056,12 +3171,12 @@
     closeAllCards();
     var request = ++state.remarksRequest;
     if (remarkTitleEl) {
-      remarkTitleEl.textContent = "群友备注";
+      remarkTitleEl.textContent = T("shell.remarks_title");
     }
     clearChildren(remarkRowsEl);
     var loading = document.createElement("div");
     loading.className = "nav-empty";
-    loading.textContent = "加载中…";
+    setKeyText(loading, "shell.loading");
     remarkRowsEl.appendChild(loading);
 
     var initialGroups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
@@ -3084,7 +3199,7 @@
         clearChildren(remarkRowsEl);
         var empty = document.createElement("div");
         empty.className = "nav-empty";
-        empty.textContent = "当前群组暂无可设置备注的成员";
+        setKeyText(empty, "shell.remarks_no_members");
         remarkRowsEl.appendChild(empty);
         return;
       }
@@ -3118,7 +3233,7 @@
     if (!editedEntries.length) {
       closeAllCards();
       refresh();
-      showToast("备注已更新（仅存本机）");
+      showToast(T("shell.remarks_saved"));
       return;
     }
 
@@ -3136,7 +3251,7 @@
             return { ok: false, aborted: true };
           }
           if (res && res.ok === false) {
-            return { ok: false, error: res.error || "保存备注失败" };
+            return { ok: false, error: res.error || T("shell.remarks_save_failed") };
           }
           var saved = (res && res.remarks && typeof res.remarks === "object")
             ? res.remarks
@@ -3148,7 +3263,7 @@
           }
           return { ok: true };
         }, function (err) {
-          var msg = (err && err.message) || "保存备注失败";
+          var msg = (err && err.message) || T("shell.remarks_save_failed");
           return { ok: false, error: msg };
         });
       });
@@ -3159,19 +3274,29 @@
       setRemarksSavingUi(false);
       if (!result || result.ok === false) {
         if (!result || !result.aborted) {
-          showToast((result && result.error) || "保存备注失败");
+          showToast((result && result.error) || T("shell.remarks_save_failed"));
         }
         return;
       }
       closeAllCards();
       refresh();
-      showToast("备注已更新（仅存本机）");
+      showToast(T("shell.remarks_saved"));
     });
   }
 
+  // The catalog key (and values) of the line under the shortcut field, so that a language switch can draw it
+  // again; null while the line shows text from elsewhere (an error the backend wrote).
+  var hotkeyHint = null;
+
   function setHotkeyFeedback(message, isError) {
+    hotkeyHint = null;
     hotkeyFeedbackEl.textContent = message;
     hotkeyFeedbackEl.classList.toggle("is-error", Boolean(isError));
+  }
+
+  function setHotkeyHint(key, vars, isError) {
+    setHotkeyFeedback(T(key, vars), isError);
+    hotkeyHint = { key: key, vars: vars || null, isError: Boolean(isError) };
   }
 
   function extractMainKey(ev) {
@@ -3189,9 +3314,9 @@
     closeAllCards();
     hotkeyInputEl.value = typeof state.hotkey === "string" ? state.hotkey : "Alt+Z";
     if (hotkeyInputEl.value) {
-      setHotkeyFeedback("当前组合：" + hotkeyInputEl.value + "，直接按键可重新录入。", false);
+      setHotkeyHint("shell.hotkey_current", { hotkey: hotkeyInputEl.value }, false);
     } else {
-      setHotkeyFeedback("当前已关闭全局快捷键，按下组合键可重新开启。", false);
+      setHotkeyHint("shell.hotkey_off_hint", null, false);
     }
     showFloatingCard(hotkeyCardEl, Boolean(instant));
     focusWithoutScroll(hotkeyInputEl);
@@ -3207,7 +3332,7 @@
     }
     window.DotBridgeData.setHotkey(parsed.canonical).then(function (res) {
       if (res && res.ok === false) {
-        var errMsg = res.error || "快捷键保存失败";
+        var errMsg = res.error || T("shell.hotkey_save_failed");
         setHotkeyFeedback(errMsg, true);
         showToast(errMsg);
         return;
@@ -3216,7 +3341,7 @@
       state.hotkey = finalKey;
       renderHotkeyChrome();
       closeAllCards();
-      showToast(finalKey ? "全局快捷键已设为 " + finalKey : "全局快捷键已关闭");
+      showToast(finalKey ? T("shell.hotkey_set", { hotkey: finalKey }) : T("shell.hotkey_turned_off"));
     });
   }
 
@@ -3225,7 +3350,7 @@
     (options || []).forEach(function (opt) {
       var optionEl = document.createElement("option");
       optionEl.value = opt.id;
-      optionEl.textContent = opt.available === false ? opt.label + "（不可用）" : opt.label;
+      optionEl.textContent = opt.available === false ? T("shell.option_unavailable", { label: opt.label }) : opt.label;
       if (opt.available === false) {
         optionEl.disabled = true;
       }
@@ -3255,12 +3380,12 @@
     var handoffOpts = Array.isArray(settings.handoff_options) ? settings.handoff_options : [];
     if (handoffOpts.length) {
       settingHandoffEl.disabled = false;
-      populateSelect(settingHandoffEl, handoffOpts.concat([{id: "file", label: J("未设置")}]), settings.handoff);
+      populateSelect(settingHandoffEl, handoffOpts.concat([{id: "file", label: T("shell.handoff_unset")}]), settings.handoff);
     } else {
       clearChildren(settingHandoffEl);
       var emptyOpt = document.createElement("option");
       emptyOpt.value = "";
-      emptyOpt.textContent = "未检测到可用 AI 工具";
+      setKeyText(emptyOpt, "shell.handoff_none");
       emptyOpt.disabled = true;
       emptyOpt.selected = true;
       settingHandoffEl.appendChild(emptyOpt);
@@ -3278,7 +3403,7 @@
     }
     window.DotBridgeData.getSettings().then(function (settings) {
       if (settings && settings.ok === false) {
-        showToast(settings.error || "加载设置失败");
+        showToast(settings.error || T("shell.settings_load_failed"));
         if (instant) closeAllCards();
         return;
       }

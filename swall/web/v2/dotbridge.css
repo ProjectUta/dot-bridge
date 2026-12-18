@@ -820,6 +820,7 @@ body.is-pending-dragging .nav-item:active {
   font-weight: 500;
   color: var(--ink-muted);
   text-align: center;
+  text-wrap: balance;
   transition: color 0.16s ease;
 }
 .remind-opt-icon {
@@ -842,6 +843,11 @@ body.is-pending-dragging .nav-item:active {
   font-size: 11px;
   line-height: 1.4;
   color: var(--ink-muted);
+  text-wrap: balance;
+}
+/* Japanese wraps between phrases, not inside a word such as 追加. */
+.remind-desc:lang(ja) {
+  word-break: auto-phrase;
 }
 
 .nav-item-meta {
@@ -2162,6 +2168,11 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+/* Japanese wraps between phrases, and no line starts with ー or a small kana. */
+.remark-desc:lang(ja) {
+  line-break: strict;
+  word-break: auto-phrase;
+}
 .remark-row {
   display: flex;
   align-items: center;
@@ -2320,6 +2331,16 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   opacity: 0.65;
   cursor: default;
 }
+/* Titles longer than the Chinese one (en, ja): the group picker goes under the title, so neither is cut short. */
+.remark-head--group:not(:lang(zh)) {
+  flex-wrap: wrap;
+}
+.remark-head--group:not(:lang(zh)) .remark-group-select {
+  order: 1;
+  flex-basis: 100%;
+  max-width: none;
+  margin-right: 0;
+}
 .setting-action-row {
   display: flex;
   align-items: center;
@@ -2402,7 +2423,7 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   z-index: 250;
   isolation: isolate;
   min-width: 176px;
-  max-width: min(272px, calc(100vw - 16px));
+  max-width: min(300px, calc(100vw - 16px));
   padding: 5px;
   border-radius: 13px;
   background-color: var(--surface-card);
@@ -2490,6 +2511,7 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   left: 50%;
   transform: translateX(-50%) translateY(12px);
   z-index: 300;
+  width: max-content;
   max-width: calc(100vw - 24px);
   padding: 8px 16px;
   border-radius: 18px;
@@ -2506,6 +2528,7 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast:lang(ja) { line-break: strict; word-break: auto-phrase; overflow-wrap: anywhere; }
 
 .feed-empty {
   margin: auto;

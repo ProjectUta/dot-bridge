@@ -19,25 +19,25 @@
   <script src="drawer.js" defer></script>
 </head>
 <body>
-  <div class="edge-peek is-hidden" id="edge-peek" title="点击或按 Alt+Z 呼出 Dot Bridge"></div>
+  <div class="edge-peek is-hidden" id="edge-peek" title="点击或按 Alt+Z 呼出 Dot Bridge" data-i18n-js></div>
 
   <aside class="drawer is-open" id="drawer">
-    <button class="drawer-collapse-handle" id="drawer-collapse-handle" type="button" aria-label="收起侧边栏" title="收起侧边栏">
+    <button class="drawer-collapse-handle" id="drawer-collapse-handle" type="button" aria-label="收起侧边栏" title="收起侧边栏" data-i18n-attr="aria-label:shell.collapse_aria;title:shell.collapse_aria">
       <svg class="drawer-collapse-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 17 11 12 6 7"/><polyline points="13 17 18 12 13 7"/></svg>
     </button>
     <div class="drawer-top">
-      <button class="pin-btn is-pinned" id="drawer-pin-btn" type="button" role="switch" aria-checked="true" aria-label="置顶侧边栏" title="已置顶：侧边栏总在其他窗口上面。点击取消置顶">
+      <button class="pin-btn is-pinned" id="drawer-pin-btn" type="button" role="switch" aria-checked="true" aria-label="置顶侧边栏" title="已置顶：侧边栏总在其他窗口上面。点击取消置顶" data-i18n-js>
         <span class="pin-icon" aria-hidden="true">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 3h7"/><path class="pin-body" d="M10 3v5.5L7 13h10l-3-4.5V3z"/><path d="M12 13v8"/></svg>
         </span>
       </button>
-      <button class="notice-btn" id="drawer-notice-btn" type="button" aria-label="通知" title="通知">
+      <button class="notice-btn" id="drawer-notice-btn" type="button" aria-label="通知" title="通知" data-i18n-js>
         <span class="notice-icon" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
         </span>
         <span class="notice-badge is-hidden-el" id="drawer-notice-badge" aria-hidden="true"></span>
       </button>
-      <button class="theme-switch" id="drawer-theme-btn" type="button" role="switch" aria-checked="false" aria-label="切换深浅主题" title="切换深浅主题">
+      <button class="theme-switch" id="drawer-theme-btn" type="button" role="switch" aria-checked="false" aria-label="切换深浅主题" title="切换深浅主题" data-i18n-js>
         <span class="theme-icon theme-icon--sun" aria-hidden="true">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
         </span>
@@ -49,16 +49,16 @@
         </span>
       </button>
       <div class="window-controls">
-        <button class="window-btn" id="drawer-minimize-btn" type="button" aria-label="最小化侧边栏" title="最小化侧边栏">
+        <button class="window-btn" id="drawer-minimize-btn" type="button" aria-label="最小化侧边栏" title="最小化侧边栏" data-i18n-js>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12h12"/></svg>
         </button>
-        <button class="window-btn" id="drawer-close-btn" type="button" aria-label="关闭侧边栏和聊天卡片" title="关闭侧边栏和聊天卡片">
+        <button class="window-btn" id="drawer-close-btn" type="button" aria-label="关闭侧边栏和聊天卡片" title="关闭侧边栏和聊天卡片" data-i18n-js>
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
         </button>
       </div>
     </div>
-    <div class="app-update-banner-slot is-hidden-el" id="app-update-banner-slot" role="region" aria-label="软件更新提示"></div>
-    <div class="upgrade-banner-slot is-hidden-el" id="upgrade-banner-slot" role="region" aria-label="协议升级提示"></div>
+    <div class="app-update-banner-slot is-hidden-el" id="app-update-banner-slot" role="region" aria-label="软件更新提示" data-i18n-js></div>
+    <div class="upgrade-banner-slot is-hidden-el" id="upgrade-banner-slot" role="region" aria-label="协议升级提示" data-i18n-js></div>
     <div class="drawer-scroll" id="drawer-scroll">
 
       <section class="nav-group nav-group--blue">
@@ -66,12 +66,12 @@
           <span class="cat-icon">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           </span>
-          <span>群组</span>
+          <span data-i18n="shell.groups_title">群组</span>
         </div>
         <div class="nav-list" id="group-nav-list"></div>
         <button class="nav-add-btn" id="open-add-group-btn" type="button">
-          <span class="nav-add-plus" aria-hidden="true">＋</span>
-          <span>添加群组</span>
+          <span class="nav-add-plus" aria-hidden="true">+</span>
+          <span data-i18n="shell.add_group_btn">添加群组</span>
         </button>
       </section>
 
@@ -80,19 +80,19 @@
           <span class="cat-icon">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l2.5 1.5"/></svg>
           </span>
-          <span>待审</span>
+          <span data-i18n="shell.pending_title">待审</span>
         </div>
         <div class="nav-list" id="pending-nav-list"></div>
       </section>
 
-      <section class="nav-group nav-group--teal devices-section" id="devices-section" aria-label="我的设备"></section>
+      <section class="nav-group nav-group--teal devices-section" id="devices-section" aria-label="我的设备" data-i18n-js></section>
 
       <section class="nav-group nav-group--pink">
         <div class="nav-group-head">
           <span class="cat-icon">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
           </span>
-          <span>星标话题</span>
+          <span data-i18n="shell.starred_title">星标话题</span>
         </div>
         <div class="nav-list" id="starred-nav-list"></div>
       </section>
@@ -102,46 +102,46 @@
           <span class="cat-icon">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           </span>
-          <span>个性化</span>
+          <span data-i18n="shell.personal_title">个性化</span>
         </div>
         <div class="nav-list">
           <button class="nav-item" id="remind-mode-btn" type="button" aria-expanded="false">
-            <span class="nav-item-label" id="remind-mode-label">当前模式：日常</span>
+            <span class="nav-item-label" id="remind-mode-label" data-i18n-js>当前模式：日常</span>
             <span class="nav-item-meta remind-chevron" id="remind-mode-chevron">▾</span>
           </button>
           <div class="remind-panel" id="remind-panel" aria-hidden="true">
-            <div class="remind-track" id="remind-track" role="radiogroup" aria-label="提醒模式" data-index="1">
+            <div class="remind-track" id="remind-track" role="radiogroup" aria-label="提醒模式" data-index="1" data-i18n-attr="aria-label:shell.remind_mode">
               <span class="remind-thumb" id="remind-thumb" aria-hidden="true"></span>
               <button class="remind-opt" data-remind="focus" role="radio" aria-checked="false" type="button">
                 <svg class="remind-opt-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                <span>集中</span>
+                <span data-i18n="shell.remind_focus">集中</span>
               </button>
               <button class="remind-opt is-active" data-remind="normal" role="radio" aria-checked="true" type="button">
                 <svg class="remind-opt-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-                <span>日常</span>
+                <span data-i18n="shell.remind_normal">日常</span>
               </button>
               <button class="remind-opt" data-remind="dnd" role="radio" aria-checked="false" type="button">
                 <svg class="remind-opt-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-                <span>免打扰</span>
+                <span data-i18n="shell.remind_dnd">免打扰</span>
               </button>
             </div>
-            <div class="remind-desc" id="remind-mode-desc">每分钟扫描，有新信正常提醒</div>
+            <div class="remind-desc" id="remind-mode-desc" data-i18n-js>每分钟扫描，有新信正常提醒</div>
           </div>
 
           <button class="nav-item" id="open-remarks-btn" type="button">
-            <span class="nav-item-label">群友备注</span>
+            <span class="nav-item-label" data-i18n="shell.remarks_title">群友备注</span>
           </button>
           <button class="nav-item" id="open-settings-btn" type="button">
-            <span class="nav-item-label">更多设置</span>
+            <span class="nav-item-label" data-i18n="shell.settings_title">更多设置</span>
           </button>
         </div>
       </section>
 
     </div>
     <div class="drawer-footer">
-      <button class="status-live" id="drawer-scan-btn" type="button" title="点击立即扫描">
+      <button class="status-live" id="drawer-scan-btn" type="button" title="点击立即扫描" data-i18n-js>
         <span class="status-dot" id="drawer-status-dot"></span>
-        <span id="drawer-status-text">安全墙正常 · 13:36</span>
+        <span id="drawer-status-text" data-i18n-js>安全墙正常 · 13:36</span>
       </button>
       <span id="drawer-shortcut">Alt+Z</span>
     </div>
@@ -335,87 +335,87 @@
 
     <div class="card-backdrop" id="card-backdrop" aria-hidden="true"></div>
 
-    <div class="remark-card" id="remark-card" role="dialog" aria-label="群友备注">
+    <div class="remark-card" id="remark-card" role="dialog" aria-label="群友备注" data-i18n-attr="aria-label:shell.remarks_title">
       <div class="remark-head remark-head--group">
-        <strong class="remark-title" id="remark-title">群友备注</strong>
-        <select class="remark-input setting-select remark-group-select" id="remark-group-select" aria-label="选择群组"></select>
-        <button class="icon-close" id="close-remark-btn" type="button" aria-label="关闭">✕</button>
+        <strong class="remark-title" id="remark-title" data-i18n-js>群友备注</strong>
+        <select class="remark-input setting-select remark-group-select" id="remark-group-select" aria-label="选择群组" data-i18n-attr="aria-label:shell.remarks_group_aria"></select>
+        <button class="icon-close" id="close-remark-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
       </div>
-      <p class="remark-desc">只保存在本机，不影响仓库里的真实用户名。</p>
+      <p class="remark-desc" data-i18n="shell.remarks_desc">只保存在本机，不影响仓库里的真实用户名。</p>
       <div id="remark-rows"></div>
       <div class="remark-actions">
-        <button class="composer-send remark-save-btn" id="save-remark-btn" type="button">保存备注</button>
+        <button class="composer-send remark-save-btn" id="save-remark-btn" type="button" data-i18n="shell.remarks_save_btn">保存备注</button>
       </div>
     </div>
 
-    <div class="remark-card" id="hotkey-card" role="dialog" aria-label="快捷键设置">
+    <div class="remark-card" id="hotkey-card" role="dialog" aria-label="快捷键设置" data-i18n-attr="aria-label:shell.hotkey_title">
       <div class="remark-head">
-        <strong class="remark-title">快捷键设置</strong>
-        <button class="icon-close" id="close-hotkey-btn" type="button" aria-label="关闭">✕</button>
+        <strong class="remark-title" data-i18n="shell.hotkey_title">快捷键设置</strong>
+        <button class="icon-close" id="close-hotkey-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
       </div>
-      <p class="remark-desc">点击下方输入框并按下组合键（Alt / Ctrl / Shift + 字母或数字）；清空保存可关闭快捷键。</p>
+      <p class="remark-desc" data-i18n="shell.hotkey_desc">点击下方输入框并按下组合键（Alt / Ctrl / Shift + 字母或数字）；清空保存可关闭快捷键。</p>
       <div class="hotkey-input-row">
-        <input class="remark-input hotkey-input" id="hotkey-input" type="text" autocomplete="off" placeholder="未设置（已关闭）" aria-label="全局快捷键组合">
-        <button class="btn-soft hotkey-clear-btn" id="clear-hotkey-btn" type="button">清空</button>
+        <input class="remark-input hotkey-input" id="hotkey-input" type="text" autocomplete="off" placeholder="未设置（已关闭）" aria-label="全局快捷键组合" data-i18n-attr="placeholder:shell.hotkey_placeholder;aria-label:shell.hotkey_input_aria">
+        <button class="btn-soft hotkey-clear-btn" id="clear-hotkey-btn" type="button" data-i18n="shell.hotkey_clear_btn">清空</button>
       </div>
-      <div class="hotkey-feedback" id="hotkey-feedback">默认 Alt+Z，支持托盘常驻时全局呼出。</div>
+      <div class="hotkey-feedback" id="hotkey-feedback" data-i18n-js>默认 Alt+Z，支持托盘常驻时全局呼出。</div>
       <div class="remark-actions remark-actions--split">
-        <button class="btn-soft" id="reset-hotkey-btn" type="button">恢复默认</button>
-        <button class="composer-send remark-save-btn" id="save-hotkey-btn" type="button">保存快捷键</button>
+        <button class="btn-soft" id="reset-hotkey-btn" type="button" data-i18n="shell.hotkey_reset_btn">恢复默认</button>
+        <button class="composer-send remark-save-btn" id="save-hotkey-btn" type="button" data-i18n="shell.hotkey_save_btn">保存快捷键</button>
       </div>
     </div>
 
-    <div class="remark-card" id="settings-card" role="dialog" aria-label="更多设置">
+    <div class="remark-card" id="settings-card" role="dialog" aria-label="更多设置" data-i18n-attr="aria-label:shell.settings_title">
       <div class="remark-head">
-        <strong class="remark-title">更多设置</strong>
-        <button class="icon-close" id="close-settings-btn" type="button" aria-label="关闭">✕</button>
+        <strong class="remark-title" data-i18n="shell.settings_title">更多设置</strong>
+        <button class="icon-close" id="close-settings-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
       </div>
 
       <div class="setting-list">
         <div class="setting-field">
-          <label class="setting-label" for="setting-language">语言</label>
+          <label class="setting-label" for="setting-language" data-i18n="shell.settings_language_label">语言</label>
           <select class="remark-input setting-select" id="setting-language"></select>
         </div>
         <div class="setting-field">
-          <label class="setting-label" for="setting-backend">AI 助手</label>
+          <label class="setting-label" for="setting-backend" data-i18n="shell.settings_backend_label">AI 助手</label>
           <select class="remark-input setting-select" id="setting-backend"></select>
         </div>
         <div class="setting-field">
-          <label class="setting-label" for="setting-handoff">转到去处</label>
+          <label class="setting-label" for="setting-handoff" data-i18n="shell.settings_handoff_label">转到去处</label>
           <select class="remark-input setting-select" id="setting-handoff"></select>
         </div>
         <button class="setting-action-row" id="open-hotkey-btn" type="button">
-          <span class="setting-label">快捷键</span>
+          <span class="setting-label" data-i18n="shell.settings_hotkey_label">快捷键</span>
           <span class="setting-action-val">
             <span id="hotkey-setting-val">Alt+Z</span>
             <span class="setting-chevron" aria-hidden="true">›</span>
           </span>
         </button>
         <button class="setting-action-row" id="open-setup-wizard-btn" type="button">
-          <span class="setting-label">重新打开引导</span>
+          <span class="setting-label" data-i18n="shell.settings_setup_btn">重新打开引导</span>
           <span class="setting-action-val">
             <span class="setting-chevron" aria-hidden="true">›</span>
           </span>
         </button>
         <div class="setting-toggle-row">
           <div class="setting-toggle-copy">
-            <span class="setting-label">开机常驻托盘</span>
-            <span class="setting-sub">登录系统后自动启动 Dot Bridge 托盘。关闭托盘后扫描继续。</span>
+            <span class="setting-label" data-i18n="shell.settings_tray_label">开机常驻托盘</span>
+            <span class="setting-sub" data-i18n="shell.settings_tray_hint">登录系统后自动启动 Dot Bridge 托盘。关闭托盘后扫描继续。</span>
           </div>
-          <button class="switch-btn" id="setting-tray-btn" type="button" role="switch" aria-checked="true" aria-label="开机常驻托盘">
+          <button class="switch-btn" id="setting-tray-btn" type="button" role="switch" aria-checked="true" aria-label="开机常驻托盘" data-i18n-attr="aria-label:shell.settings_tray_label">
             <span class="switch-knob"></span>
           </button>
         </div>
         <div class="setting-update-box" id="setting-update-box">
           <div class="setting-update-head">
-            <span class="setting-label" id="setting-update-title">软件更新</span>
+            <span class="setting-label" id="setting-update-title" data-i18n-js>软件更新</span>
             <span class="setting-update-ver" id="setting-update-version"></span>
           </div>
           <div class="setting-sub setting-update-meta" id="setting-update-last-check"></div>
           <div class="setting-update-status is-hidden-el" id="setting-update-status"></div>
           <div class="setting-update-actions">
-            <button class="btn-soft setting-update-btn" id="setting-check-update-btn" type="button">检查更新</button>
-            <button class="upgrade-banner-btn setting-update-view-btn is-hidden-el" id="setting-view-update-btn" type="button">查看更新</button>
+            <button class="btn-soft setting-update-btn" id="setting-check-update-btn" type="button" data-i18n-js>检查更新</button>
+            <button class="upgrade-banner-btn setting-update-view-btn is-hidden-el" id="setting-view-update-btn" type="button" data-i18n-js>查看更新</button>
           </div>
         </div>
       </div>
@@ -435,21 +435,21 @@
       </div>
     </div>
 
-    <div class="group-menu is-hidden-el" id="group-context-menu" role="menu" aria-label="群组操作菜单"></div>
+    <div class="group-menu is-hidden-el" id="group-context-menu" role="menu" aria-label="群组操作菜单" data-i18n-attr="aria-label:shell.group_menu_aria"></div>
   </aside>
 
-  <div class="context-menu" id="pending-context-menu" role="menu" aria-label="待审批量操作" aria-hidden="true">
+  <div class="context-menu" id="pending-context-menu" role="menu" aria-label="待审批量操作" aria-hidden="true" data-i18n-attr="aria-label:shell.pending_menu_aria">
     <button class="context-menu-item" id="ctx-mark-read-btn" type="button" role="menuitem">
       <span class="context-menu-icon" aria-hidden="true">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
       </span>
-      <span class="context-menu-label" id="ctx-mark-read-label">全部已读</span>
+      <span class="context-menu-label" id="ctx-mark-read-label" data-i18n-js>全部已读</span>
     </button>
     <button class="context-menu-item" id="ctx-handoff-btn" type="button" role="menuitem">
       <span class="context-menu-icon" aria-hidden="true">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 5 7 7-7 7"/></svg>
       </span>
-      <span class="context-menu-label" id="ctx-handoff-label">全部转到</span>
+      <span class="context-menu-label" id="ctx-handoff-label" data-i18n-js>全部转到</span>
     </button>
   </div>
 
