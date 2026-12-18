@@ -7,7 +7,7 @@
   var STRINGS = {
     zh: {
       section_title: "我的设备",
-      disabled_hint: "在其他电脑间互传消息",
+      disabled_hint: "在自己的电脑之间互传消息",
       enable_btn: "开启",
       local_tag: "本机",
       menu_aria: "我的设备操作菜单",
@@ -19,7 +19,7 @@
       approve_btn: "允许",
       reject_btn: "拒绝",
       waiting_title: "连接请求已发送",
-      waiting_hint: "等待另一台电脑扫描。请在那台电脑的「我的设备」里核对这 6 位数字，一致后点「允许」。",
+      waiting_hint: "等待另一台电脑收到请求。请在那台电脑的「我的设备」里核对这 6 位数字，一致后点「允许」。",
       reconnect_btn: "重新连接",
       reset_link: "旧设备都不在身边？重置设备名单",
       status_rejected: "连接请求已被拒绝或删除。",
@@ -39,14 +39,14 @@
       task_toggle: "任务",
       task_toggle_title: "作为任务交给对方电脑上的 AI（收件方绝不会自动执行）",
       dir_label: "工作目录说明（不授予访问权限）",
-      dir_placeholder: "可选：填写希望对方 AI 关注的项目或目录说明（最多 1000 字，不会授予路径权限）",
+      dir_placeholder: "可选：想让对方 AI 看的项目或目录",
       composer_placeholder: "给「{name}」写消息…",
       composer_task_placeholder: "写下要交给「{name}」AI 的任务要求…",
       composer_locked_placeholder: "当前状态已暂停发送消息",
       send_btn: "发送",
       empty_feed_title: "与「{name}」开始互传",
-      empty_feed_tip: "输入文字即可发送。打开「任务」，可以把工作交给这台电脑上的 AI。",
-      task_card_banner: "这是你自己从『{name}』发来的任务",
+      empty_feed_tip: "输入文字即可发送。打开「任务」，可以把工作交给那台电脑上的 AI。",
+      task_card_banner: "这是你自己从「{name}」发来的任务",
       task_sent_tag: "任务",
       handoff_btn: "转到 AI",
       handoff_wait_analysis: "等待分析完成",
@@ -80,19 +80,18 @@
       /* Modals common */
       cancel: "取消",
       close: "关闭",
-      preview_btn: "预览",
+      next_btn: "下一步",
       confirm_btn: "确认",
       processing: "处理中…",
       op_failed: "操作失败，请重试",
       /* Enable / Discover modal */
       enable_title: "开启「我的设备」",
       enable_checking: "正在检查当前 GitHub 账号下是否已有设备仓库…",
-      discover_found: "发现你已有 {count} 台设备（{names}），要把这台加进去吗？",
       discover_repo_label: "设备仓库",
       discover_join_btn: "连接这台电脑",
       discover_or_new: "新建独立设备仓库",
       enable_name_label: "这台电脑的名称",
-      enable_name_hint: "1 至 40 个可显示字符，用于在多台电脑间区分。",
+      enable_name_hint: "1 至 40 个可显示字符，用于区分不同电脑。",
       enable_repo_label: "私有仓库名称（可选）",
       enable_repo_hint: "留空使用默认名称：{repo}。已有同名仓库不会被覆盖。",
       enable_preview_title: "确认开启「我的设备」",
@@ -107,7 +106,7 @@
       kv_device_name: "设备名称",
       kv_system: "系统",
       kv_code: "6 位配对码",
-      kv_pubkey: "公钥指纹",
+      kv_pubkey: "公钥（开头）",
       kv_old_name: "原名称",
       kv_new_name: "新名称",
       kv_sender: "发送设备",
@@ -118,17 +117,19 @@
       join_preview_title: "连接这台电脑",
       join_preview_note: "发送连接请求后，两台电脑将显示同一个 6 位配对码。",
       join_existing_devices: "已有设备",
-      join_confirm_btn: "提交连接申请",
+      join_confirm_btn: "发送连接请求",
       join_sending: "正在发送连接请求…",
       connected: "已连接，可以互发消息了",
       reset_title: "重置设备名单",
+      reset_intro: "重置后，所有旧设备都会失效，需要重新连接。",
       reset_preview_title: "确认重置设备名单",
       reset_old_devices: "以下旧设备将全部失效",
       reset_confirm_btn: "确认重置",
       reset_done: "设备名单已重置",
       /* Approve / Reject preview */
-      approve_preview_title: "允许这台电脑连接？",
-      reject_preview_title: "拒绝这次连接？",
+      approve_preview_title: "允许「{name}」连接？",
+      reject_preview_title: "拒绝「{name}」连接？",
+      reject_note: "拒绝后，对方要重新发起连接请求。",
       approve_confirm_btn: "确认允许",
       reject_confirm_btn: "确认拒绝",
       approve_done: "已允许连接",
@@ -155,9 +156,9 @@
       rename_preview_title: "确认修改设备名称",
       rename_confirm_btn: "确认改名",
       rename_done: "已修改设备名称",
-      remove_preview_title: "二次确认：移除设备",
-      remove_warning: "移除后，这台电脑将停止收发消息。重新连接时需要再次核对配对码。",
-      remove_self_warning: "你正在移除本机！确认后本机将立即停止收发消息，并转为「已移出」状态。",
+      remove_preview_title: "移除「{name}」？",
+      remove_warning: "移除后，「{name}」将停止收发消息。重新连接时需要再次核对配对码。",
+      remove_self_warning: "你正在移除本机！确认后本机将立即停止收发消息。",
       remove_confirm_btn: "确认移除",
       remove_done: "已移除该设备",
       /* Read & Handoff modals */
@@ -176,6 +177,7 @@
       handoff_manual_done: "已生成交接单（消息保持未读）",
       name_invalid: "请填写 1 至 40 个可显示字符",
       peer_offline_feed: "设备当前未处于可用状态，无法加载或发送消息。",
+      messages_load_failed: "消息读取失败。",
       opened_device_preview: "已打开设备会话：{name}"
     },
     en: {
@@ -187,15 +189,15 @@
       menu_add: "Add device",
       menu_manage: "Manage devices",
       collapse_aria: "Toggle My Devices section",
-      req_title: "\"{name}\" wants to connect",
-      req_hint: "Verify both computers show the same code before approving",
+      req_title: "“{name}” wants to connect",
+      req_hint: "Allow only if both computers show the same code",
       approve_btn: "Allow",
       reject_btn: "Reject",
       waiting_title: "Connection request sent",
-      waiting_hint: "Waiting for the other computer to scan. In My Devices on that computer, compare the six digits and click Allow if they match.",
+      waiting_hint: "Waiting for the other computer to receive the request. In My Devices on that computer, compare the six digits and click Allow if they match.",
       reconnect_btn: "Reconnect",
       reset_link: "Old devices unavailable? Reset device list",
-      status_rejected: "The connection request was declined or removed.",
+      status_rejected: "The connection request was rejected or removed.",
       status_expired: "The connection request expired after 24 hours. Please reconnect.",
       status_removed: "This device is disconnected. Messaging is paused.",
       status_reset_title: "Device list was reset",
@@ -211,14 +213,14 @@
       task_toggle: "Task",
       task_toggle_title: "Send as a task for the other computer's AI (never runs automatically)",
       dir_label: "Working folder note (does not grant access)",
-      dir_placeholder: "Optional note describing the project or folder (max 1000 chars, grants no path access)",
-      composer_placeholder: "Message {name}...",
-      composer_task_placeholder: "Describe the task for {name}'s AI...",
+      dir_placeholder: "Optional: the project or folder to look at",
+      composer_placeholder: "Message {name}…",
+      composer_task_placeholder: "Describe the task for {name}'s AI…",
       composer_locked_placeholder: "Sending is disabled in the current state",
       send_btn: "Send",
       empty_feed_title: "Start messaging {name}",
       empty_feed_tip: "Send a message, or turn on Task to pass work to the AI on that computer.",
-      task_card_banner: "Task sent by you from \"{name}\"",
+      task_card_banner: "Task sent by you from “{name}”",
       task_sent_tag: "Task",
       handoff_btn: "Hand off to AI",
       handoff_wait_analysis: "Waiting for analysis",
@@ -232,39 +234,38 @@
       receipt_failed: "Receipt failed",
       unread_badge: "Unread",
       analysis_head: "Safety wall analysis",
-      analysis_pending: "Analyzing...",
+      analysis_pending: "Analyzing…",
       analysis_error_title: "AI analysis unavailable",
       analysis_manual_badge: "Manual review",
       analysis_manual_notice: "Not analyzed by AI. Please verify the full text yourself before handoff.",
       risk_low: "AI check · Low risk",
-      risk_medium: "Caution",
+      risk_medium: "Needs attention",
       risk_high: "High risk",
       risk_unknown: "Unknown risk",
       prior_risk_note: "Prior scan risk: {risk}",
-      kp_did: "Done: ",
-      kp_situation: "Impact: ",
-      kp_said: "Summary: ",
+      kp_did: "What they did:",
+      kp_situation: "Impact:",
+      kp_said: "What they said:",
       translated_label: "Translation: ",
       suspicious_prefix: "Suspicious instructions: ",
       send_empty_err: "Enter a message first",
       send_dir_too_long: "Working folder note cannot exceed 1000 characters",
       cancel: "Cancel",
       close: "Close",
-      preview_btn: "Preview",
+      next_btn: "Next",
       confirm_btn: "Confirm",
-      processing: "Working...",
+      processing: "Working…",
       op_failed: "Operation failed. Please try again.",
       enable_title: "Enable My Devices",
-      enable_checking: "Checking your GitHub account for an existing device repository...",
-      discover_found: "Found {count} existing device(s) ({names}). Join this computer?",
+      enable_checking: "Checking your GitHub account for an existing device repository…",
       discover_repo_label: "Device repository",
       discover_join_btn: "Connect this computer",
       discover_or_new: "Create a new device repository",
       enable_name_label: "Name for this computer",
-      enable_name_hint: "1 to 40 printable characters to identify this computer.",
+      enable_name_hint: "1 to 40 printable characters, to tell your computers apart.",
       enable_repo_label: "Private repository name (optional)",
       enable_repo_hint: "Leave blank for default: {repo}. Existing repositories will not be overwritten.",
-      enable_preview_title: "Confirm enabling My Devices",
+      enable_preview_title: "Enable My Devices?",
       enable_preview_note: "Dot Bridge will create a private repository under your GitHub account and write these initial files.",
       kv_account: "GitHub account",
       kv_repo: "Repository",
@@ -276,11 +277,11 @@
       kv_device_name: "Device name",
       kv_system: "System",
       kv_code: "Pairing code",
-      kv_pubkey: "Public key",
+      kv_pubkey: "Public key (start)",
       kv_old_name: "Current name",
       kv_new_name: "New name",
       kv_sender: "Sender device",
-      enable_confirm_btn: "Confirm & enable",
+      enable_confirm_btn: "Enable",
       enable_done: "My Devices enabled",
       join_title: "Reconnect this computer",
       join_preview_title: "Connect this computer",
@@ -290,23 +291,25 @@
       join_sending: "Sending connection request…",
       connected: "Connected. You can send messages now.",
       reset_title: "Reset device list",
-      reset_preview_title: "Confirm device list reset",
+      reset_intro: "After a reset every old device stops working and has to be connected again.",
+      reset_preview_title: "Reset the device list?",
       reset_old_devices: "All old devices below will stop working",
-      reset_confirm_btn: "Confirm reset",
+      reset_confirm_btn: "Reset list",
       reset_done: "Device list reset",
-      approve_preview_title: "Allow this computer to connect?",
-      reject_preview_title: "Decline this connection?",
-      approve_confirm_btn: "Confirm allow",
-      reject_confirm_btn: "Confirm reject",
+      approve_preview_title: "Allow “{name}” to connect?",
+      reject_preview_title: "Reject the connection from “{name}”?",
+      reject_note: "After you reject it, that computer has to send a new connection request.",
+      approve_confirm_btn: "Allow",
+      reject_confirm_btn: "Reject",
       approve_done: "Connection allowed",
-      reject_done: "Connection declined",
+      reject_done: "Connection rejected",
       add_title: "Add another computer",
       add_intro: "Follow these steps to add another computer to My Devices:",
       add_steps: [
         "Install Dot Bridge on the other computer.",
         "Sign in with the same GitHub account (device repository: {repo}).",
-        "Dot Bridge will detect your existing devices and offer to join, or start from My Devices in the sidebar.",
-        "Return here, compare the 6-digit pairing code with the other computer, and click Allow only if they match."
+        "After you sign in, follow the prompt to connect, or choose Connect this computer under My Devices in the new computer's sidebar.",
+        "Come back to this computer and wait for the connection request. Compare the 6-digit pairing codes, and click Allow if they match."
       ],
       manage_title: "Manage devices",
       manage_repo: "Repository: {repo}",
@@ -317,17 +320,17 @@
       rename_btn: "Rename",
       remove_btn: "Remove",
       rename_title: "Rename device",
-      rename_preview_title: "Confirm rename",
-      rename_confirm_btn: "Confirm rename",
+      rename_preview_title: "Rename device?",
+      rename_confirm_btn: "Rename",
       rename_done: "Device renamed",
-      remove_preview_title: "Confirm removing device",
-      remove_warning: "Messaging on this computer will stop. To reconnect, verify a new pairing code.",
-      remove_self_warning: "You are removing THIS device! Messaging on this device will stop immediately.",
-      remove_confirm_btn: "Confirm remove",
+      remove_preview_title: "Remove “{name}”?",
+      remove_warning: "“{name}” will stop sending and receiving messages. To connect it again, you will need to check a new pairing code.",
+      remove_self_warning: "You are removing this device. Once you confirm, messaging on it stops immediately.",
+      remove_confirm_btn: "Remove",
       remove_done: "Device removed",
-      read_preview_title: "Review message & mark read",
+      read_preview_title: "Check the message and mark it as read",
       read_preview_note: "Confirming will sign a read receipt and queue it for sync.",
-      read_confirm_btn: "Confirm mark read",
+      read_confirm_btn: "Mark as read",
       read_queued: "Read receipt queued",
       handoff_title: "Review message before AI handoff",
       handoff_target_label: "Handoff target",
@@ -335,11 +338,12 @@
       handoff_goal_plan: "Goal: plan next steps (task)",
       handoff_goal_brief: "Goal: summarize key points",
       handoff_note: "Review the full text and risk check below. Any working folder note is plain text and grants no path permissions.",
-      handoff_confirm_btn: "Reviewed, confirm handoff",
+      handoff_confirm_btn: "Checked, hand off",
       handoff_launched: "Handed off to AI and queued read receipt",
       handoff_manual_done: "Handoff file generated (message remains unread)",
       name_invalid: "Enter 1 to 40 printable characters",
       peer_offline_feed: "Messaging is unavailable in the current device state.",
+      messages_load_failed: "Could not load the messages.",
       opened_device_preview: "Opened device conversation: {name}"
     },
     ja: {
@@ -356,7 +360,7 @@
       approve_btn: "許可",
       reject_btn: "拒否",
       waiting_title: "接続リクエストを送信しました",
-      waiting_hint: "もう一方の PC のスキャンを待っています。「自分の端末」で 6 桁のコードが一致したら「許可」を押してください。",
+      waiting_hint: "もう一方の PC がリクエストを受け取るのを待っています。その PC の「自分の端末」で 6 桁のコードを確認し、一致したら「許可」を押してください。",
       reconnect_btn: "再接続",
       reset_link: "古い端末が手元にありませんか？端末リストをリセット",
       status_rejected: "接続リクエストが拒否または削除されました。",
@@ -369,20 +373,20 @@
       activity_min: "{n}分前",
       activity_hour: "{n}時間前",
       activity_day: "{n}日前",
-      activity_tooltip: "最終確認アクティビティ: {time}",
+      activity_tooltip: "最終確認アクティビティ：{time}",
       activity_none: "アクティビティ記録なし",
-      to_prefix: "宛先: ",
+      to_prefix: "宛先：",
       task_toggle: "タスク",
       task_toggle_title: "相手の PC の AI 向けタスクとして送信（自動実行はされません）",
       dir_label: "作業フォルダー説明（アクセス権限は付与されません）",
-      dir_placeholder: "任意：対象プロジェクトやフォルダーの説明（最大 1000 文字、権限は付与されません）",
+      dir_placeholder: "任意：対象のプロジェクトやフォルダー",
       composer_placeholder: "「{name}」へメッセージ…",
       composer_task_placeholder: "「{name}」の AI へのタスク内容を入力…",
       composer_locked_placeholder: "現在の状態では送信できません",
       send_btn: "送信",
       empty_feed_title: "「{name}」とメッセージを開始",
       empty_feed_tip: "メッセージをそのまま送信できます。「タスク」をオンにすると、相手の PC の AI に作業を引き継げます。",
-      task_card_banner: "『{name}』から自分宛てに送られたタスクです",
+      task_card_banner: "「{name}」から自分宛てに送られたタスクです",
       task_sent_tag: "タスク",
       handoff_btn: "AI に引き継ぐ",
       handoff_wait_analysis: "分析完了待ち",
@@ -401,31 +405,30 @@
       analysis_manual_badge: "手動確認",
       analysis_manual_notice: "AI 分析なし。引き継ぐ前に原文を直接確認してください。",
       risk_low: "AI 判定 · 低リスク",
-      risk_medium: "注意が必要",
+      risk_medium: "要注意",
       risk_high: "高リスク",
       risk_unknown: "リスク不明",
-      prior_risk_note: "前回のリスク判定: {risk}",
-      kp_did: "実施内容: ",
-      kp_situation: "影響: ",
-      kp_said: "要点: ",
-      translated_label: "翻訳: ",
-      suspicious_prefix: "不審な指示の警告: ",
+      prior_risk_note: "前回のリスク判定：{risk}",
+      kp_did: "相手がしたこと：",
+      kp_situation: "影響：",
+      kp_said: "相手が言ったこと：",
+      translated_label: "翻訳：",
+      suspicious_prefix: "不審な指示：",
       send_empty_err: "メッセージ本文を入力してください",
       send_dir_too_long: "作業フォルダー説明は 1000 文字以内で入力してください",
       cancel: "キャンセル",
       close: "閉じる",
-      preview_btn: "プレビュー",
+      next_btn: "次へ",
       confirm_btn: "確認",
       processing: "処理中…",
       op_failed: "操作に失敗しました。再試行してください。",
       enable_title: "「自分の端末」を有効にする",
       enable_checking: "現在の GitHub アカウントで既存の端末リポジトリを確認中…",
-      discover_found: "すでに {count} 台の端末（{names}）が見つかりました。この端末を追加しますか？",
       discover_repo_label: "端末リポジトリ",
       discover_join_btn: "この PC を接続",
       discover_or_new: "新しい端末リポジトリを作成",
       enable_name_label: "この PC の名前",
-      enable_name_hint: "1 から 40 文字の表示可能な文字で端末を区別します。",
+      enable_name_hint: "端末を見分けるための名前（表示できる文字で 1～40 文字）",
       enable_repo_label: "非公開リポジトリ名（任意）",
       enable_repo_hint: "空欄時は既定名（{repo}）を使用。既存リポジトリは上書きされません。",
       enable_preview_title: "「自分の端末」有効化の確認",
@@ -440,11 +443,11 @@
       kv_device_name: "端末名",
       kv_system: "システム",
       kv_code: "6 桁コード",
-      kv_pubkey: "公開鍵",
+      kv_pubkey: "公開鍵（先頭）",
       kv_old_name: "現在の名前",
       kv_new_name: "新しい名前",
       kv_sender: "送信端末",
-      enable_confirm_btn: "確認して有効化",
+      enable_confirm_btn: "有効にする",
       enable_done: "「自分の端末」を有効にしました",
       join_title: "この PC を再接続",
       join_preview_title: "この PC を接続",
@@ -454,14 +457,16 @@
       join_sending: "接続リクエストを送信中…",
       connected: "接続しました。メッセージを送信できます。",
       reset_title: "端末リストをリセット",
+      reset_intro: "リセットすると、古い端末はすべて使えなくなり、接続し直す必要があります。",
       reset_preview_title: "端末リストのリセット確認",
       reset_old_devices: "以下の古い端末はすべて無効になります",
-      reset_confirm_btn: "リセットを確定",
+      reset_confirm_btn: "リセットする",
       reset_done: "端末リストをリセットしました",
-      approve_preview_title: "この PC の接続を許可しますか？",
-      reject_preview_title: "接続を拒否しますか？",
-      approve_confirm_btn: "許可を確定",
-      reject_confirm_btn: "拒否を確定",
+      approve_preview_title: "「{name}」の接続を許可しますか？",
+      reject_preview_title: "「{name}」の接続を拒否しますか？",
+      reject_note: "拒否すると、相手の PC は接続リクエストを送り直す必要があります。",
+      approve_confirm_btn: "許可する",
+      reject_confirm_btn: "拒否する",
       approve_done: "接続を許可しました",
       reject_done: "接続を拒否しました",
       add_title: "別の PC を追加",
@@ -469,11 +474,11 @@
       add_steps: [
         "別の PC に Dot Bridge をインストールします。",
         "同じ GitHub アカウントでログインします（端末リポジトリ：{repo}）。",
-        "ログイン後、既存の端末が検出され参加が提案されます。サイドバーの「自分の端末」からも開始できます。",
-        "この PC に戻り、申請カードの 6 桁コードが別の PC の画面と一致することを確認してから「許可」を押してください。"
+        "ログイン後、表示に従って接続するか、新しい PC のサイドバーの「自分の端末」で「この PC を接続」を選びます。",
+        "この PC に戻り、接続リクエストが届くのを待ちます。両方の 6 桁のペアリングコードが一致したら「許可」を押します。"
       ],
       manage_title: "端末を管理",
-      manage_repo: "端末リポジトリ: {repo}",
+      manage_repo: "端末リポジトリ：{repo}",
       stop_title: "使わなくなったら：停止して端末リポジトリを削除する方法",
       stop_why: "Dot Bridge はリポジトリを削除しません。そのため GitHub のリポジトリ削除権限は不要です。",
       stop_steps: "まずここで他の端末を一台ずつ削除し、最後にこの端末を削除します。次に GitHub でリポジトリ {repo} を開き、Settings の一番下の Danger Zone で Delete this repository をクリックします。",
@@ -482,29 +487,30 @@
       remove_btn: "削除",
       rename_title: "端末名を変更",
       rename_preview_title: "端末名変更の確認",
-      rename_confirm_btn: "変更を確定",
+      rename_confirm_btn: "変更する",
       rename_done: "端末名を変更しました",
-      remove_preview_title: "再確認：端末を削除",
-      remove_warning: "この PC では送受信が停止します。再接続するときにペアリングコードを再度確認してください。",
+      remove_preview_title: "「{name}」を削除しますか？",
+      remove_warning: "削除すると、「{name}」は送受信できなくなります。再接続するときは、ペアリングコードをもう一度確認する必要があります。",
       remove_self_warning: "この端末自身を削除しようとしています。確定すると送受信が直ちに停止します。",
-      remove_confirm_btn: "削除を確定",
+      remove_confirm_btn: "削除する",
       remove_done: "端末を削除しました",
       read_preview_title: "原文を確認して既読にする",
       read_preview_note: "確定すると署名付きの既読確認を同期キューに追加します。",
-      read_confirm_btn: "既読を確定",
+      read_confirm_btn: "既読にする",
       read_queued: "既読確認をキューに追加しました",
       handoff_title: "原文を確認して AI に引き継ぐ",
       handoff_target_label: "引き継ぎ先",
       handoff_target_file: "引き継ぎファイルのみ生成",
-      handoff_goal_plan: "目的: 次の手順を整理（タスク）",
-      handoff_goal_brief: "目的: メッセージの要点を整理",
+      handoff_goal_plan: "目的：次の手順を整理（タスク）",
+      handoff_goal_brief: "目的：メッセージの要点を整理",
       handoff_note: "下の原文とリスク表示を確認してください。作業フォルダー説明はテキストであり、パス権限は付与されません。",
       handoff_confirm_btn: "確認済み、引き継ぎを確定",
       handoff_launched: "AI に引き継ぎ、既読確認をキューに追加しました",
       handoff_manual_done: "引き継ぎファイルを生成しました（未読のまま保持されます）",
       name_invalid: "1 から 40 文字の表示可能な文字を入力してください",
       peer_offline_feed: "現在の端末状態ではメッセージを読み込みまたは送信できません。",
-      opened_device_preview: "端末会話を開きました: {name}"
+      messages_load_failed: "メッセージを読み込めませんでした。",
+      opened_device_preview: "端末会話を開きました：{name}"
     }
   };
 
@@ -563,6 +569,11 @@
       svg.appendChild(child);
     });
     return svg;
+  }
+
+  // Python calls macOS "Darwin"; nobody else does.
+  function systemLabel(name) {
+    return /^darwin$/i.test(String(name || "").trim()) ? "macOS" : name;
   }
 
   function sectionDevicesIcon() {
@@ -727,6 +738,7 @@
         dialog: dialog,
         titleEl: titleEl,
         body: body,
+        footer: footer,
         controls: controls,
         cancelBtn: cancelBtn,
         confirmBtn: confirmBtn,
@@ -779,6 +791,7 @@
     return {
       open: openModal,
       isOpen: function () { return Boolean(activeModal && activeModal.isOpen()); },
+      footer: function () { return activeModal ? activeModal.footer : null; },
       dismiss: function () {
         if (activeModal) activeModal.close();
       },
@@ -1129,7 +1142,7 @@
 
       var rel = formatRelativeTime(getLang(), dev.last_activity);
       var subParts = [];
-      if (dev.system) subParts.push(dev.system);
+      if (dev.system) subParts.push(systemLabel(dev.system));
       if (rel) subParts.push(rel);
       var subEl = el("span", "device-row-sub", subParts.join(" · "));
       if (dev.last_activity) {
@@ -1174,7 +1187,7 @@
         }
         var shownReq = preview.request || req;
         modalHost.open({
-          title: action === "approve" ? t("approve_preview_title") : t("reject_preview_title"),
+          title: t(action === "approve" ? "approve_preview_title" : "reject_preview_title", { name: shownReq.name || req.name || "" }),
           confirmLabel: action === "approve" ? t("approve_confirm_btn") : t("reject_confirm_btn"),
           danger: action === "reject",
           blockEnter: true,
@@ -1182,15 +1195,16 @@
             if (action === "approve") {
               body.appendChild(el("div", "device-code-large", shownReq.code || req.code || ""));
             }
-            var warnText = preview.warning || t("req_hint");
+            // The backend's warning tells how to check the codes before allowing: not what rejecting means.
+            var warnText = action === "approve" ? (preview.warning || t("req_hint")) : t("reject_note");
             if (warnText) {
               body.appendChild(el("div", "device-banner " + (action === "approve" ? "device-banner--warn" : "device-banner--info"), warnText));
             }
             var grid = el("div", "device-kv-grid");
             addKv(grid, t("kv_device_name"), shownReq.name || req.name);
-            addKv(grid, t("kv_system"), shownReq.system || req.system);
+            addKv(grid, t("kv_system"), systemLabel(shownReq.system || req.system));
             if (action === "reject" && shownReq.code) addKv(grid, t("kv_code"), shownReq.code, { mono: true });
-            if (shownReq.public) addKv(grid, t("kv_pubkey"), shownReq.public.slice(0, 16) + "...", { mono: true, full: true });
+            if (shownReq.public) addKv(grid, t("kv_pubkey"), shownReq.public.slice(0, 16) + "…", { mono: true, full: true });
             body.appendChild(grid);
           },
           onConfirm: function (modal) {
@@ -1253,7 +1267,7 @@
       var names = (repo.devices || []).map(function (d) { return d.name || d.id; }).join(sep);
 
       var callout = el("div", "device-banner device-banner--info",
-        t("discover_found", { count: (repo.devices || []).length, names: names }));
+        DotBridgeI18n.TN("shell.devices_found", (repo.devices || []).length, { names: names }));
       modal.body.appendChild(callout);
 
       if (repos.length > 1) {
@@ -1263,14 +1277,14 @@
         repos.forEach(function (r, idx) {
           var opt = document.createElement("option");
           opt.value = String(idx);
-          opt.textContent = r.key + " (" + (r.devices || []).length + ")";
+          opt.textContent = DotBridgeI18n.TN("shell.devices_repo_option", (r.devices || []).length, { key: r.key });
           sel.appendChild(opt);
         });
         sel.addEventListener("change", function () {
           selectedIdx = Number(sel.value) || 0;
           repo = repos[selectedIdx];
           var nextNames = (repo.devices || []).map(function (d) { return d.name || d.id; }).join(sep);
-          callout.textContent = t("discover_found", { count: (repo.devices || []).length, names: nextNames });
+          callout.textContent = DotBridgeI18n.TN("shell.devices_found", (repo.devices || []).length, { names: nextNames });
         });
         repoField.appendChild(sel);
         modal.body.appendChild(repoField);
@@ -1367,7 +1381,7 @@
       clearChildren(modal.controls);
       modal.controls.appendChild(modal.cancelBtn);
 
-      var previewBtn = el("button", "composer-send sheet-primary-btn device-modal-confirm", t("preview_btn"));
+      var previewBtn = el("button", "composer-send sheet-primary-btn device-modal-confirm", t("next_btn"));
       previewBtn.addEventListener("click", function () {
         var cleanName = nameInput.value.trim();
         var cleanRepo = repoInput.value.trim();
@@ -1383,7 +1397,7 @@
         var values = cleanRepo ? { name: cleanName, repository: cleanRepo } : { name: cleanName };
         window.DotBridgeData.devicesPreview("enable", values).then(function (preview) {
           previewBtn.disabled = false;
-          previewBtn.textContent = t("preview_btn");
+          previewBtn.textContent = t("next_btn");
           if (!preview || preview.ok === false) {
             errBox.textContent = (preview && preview.error) || t("op_failed");
             errBox.classList.remove("is-hidden-el");
@@ -1393,7 +1407,7 @@
           openEnablePreviewModal(values, preview);
         }).catch(function () {
           previewBtn.disabled = false;
-          previewBtn.textContent = t("preview_btn");
+          previewBtn.textContent = t("next_btn");
           errBox.textContent = t("op_failed");
           errBox.classList.remove("is-hidden-el");
         });
@@ -1446,7 +1460,7 @@
       var errBox;
       modalHost.open({
         title: t("join_title"),
-        confirmLabel: t("preview_btn"),
+        confirmLabel: t("next_btn"),
         build: function (body) {
           var field = el("div", "device-dialog-field");
           nameInput = el("input", "remark-input");
@@ -1475,7 +1489,7 @@
           modal.setBusy(true, t("processing"));
           window.DotBridgeData.devicesPreview("join", values).then(function (preview) {
             if (!preview || preview.ok === false) {
-              modal.setBusy(false, t("preview_btn"));
+              modal.setBusy(false, t("next_btn"));
               errBox.textContent = (preview && preview.error) || t("op_failed");
               errBox.classList.remove("is-hidden-el");
               refresh();
@@ -1484,7 +1498,7 @@
             modal.close();
             openJoinPreviewModal(values, preview);
           }).catch(function () {
-            modal.setBusy(false, t("preview_btn"));
+            modal.setBusy(false, t("next_btn"));
             errBox.textContent = t("op_failed");
             errBox.classList.remove("is-hidden-el");
           });
@@ -1506,7 +1520,7 @@
           var existing = Array.isArray(preview.devices) ? preview.devices : [];
           if (existing.length) {
             addKv(grid, t("join_existing_devices"), existing.map(function (d) {
-              return (d.name || d.id) + (d.system ? " (" + d.system + ")" : "");
+              return (d.name || d.id) + (d.system ? " (" + systemLabel(d.system) + ")" : "");
             }).join(", "), { full: true });
           }
           body.appendChild(grid);
@@ -1549,9 +1563,9 @@
       var errBox;
       modalHost.open({
         title: t("reset_title"),
-        confirmLabel: t("preview_btn"),
-        danger: true,
+        confirmLabel: t("next_btn"),
         build: function (body) {
+          body.appendChild(el("div", "device-dialog-hint", t("reset_intro")));
           var field = el("div", "device-dialog-field");
           nameInput = el("input", "remark-input");
           nameInput.type = "text";
@@ -1576,7 +1590,7 @@
           modal.setBusy(true, t("processing"));
           window.DotBridgeData.devicesPreview("reset", values).then(function (preview) {
             if (!preview || preview.ok === false) {
-              modal.setBusy(false, t("preview_btn"));
+              modal.setBusy(false, t("next_btn"));
               errBox.textContent = (preview && preview.error) || t("op_failed");
               errBox.classList.remove("is-hidden-el");
               refresh();
@@ -1603,7 +1617,7 @@
                   pBody.appendChild(el("div", "device-dialog-label", t("reset_old_devices")));
                   var ul = el("ul", "device-steps-list");
                   oldList.forEach(function (d) {
-                    ul.appendChild(el("li", "", (d.name || d.id) + (d.system ? " (" + d.system + ")" : "")));
+                    ul.appendChild(el("li", "", (d.name || d.id) + (d.system ? " (" + systemLabel(d.system) + ")" : "")));
                   });
                   pBody.appendChild(ul);
                 }
@@ -1626,7 +1640,7 @@
               }
             });
           }).catch(function () {
-            modal.setBusy(false, t("preview_btn"));
+            modal.setBusy(false, t("next_btn"));
             errBox.textContent = t("op_failed");
             errBox.classList.remove("is-hidden-el");
           });
@@ -1686,7 +1700,7 @@
             if (dev.local) top.appendChild(el("span", "device-local-tag", t("local_tag")));
 
             var rel = formatRelativeTime(getLang(), dev.last_activity);
-            var meta = [dev.system, rel || t("activity_none")].filter(Boolean).join(" · ");
+            var meta = [systemLabel(dev.system), rel || t("activity_none")].filter(Boolean).join(" · ");
             copy.appendChild(top);
             copy.appendChild(el("span", "device-row-sub", meta));
             info.appendChild(icon);
@@ -1729,7 +1743,7 @@
       var errBox;
       modalHost.open({
         title: t("rename_title"),
-        confirmLabel: t("preview_btn"),
+        confirmLabel: t("next_btn"),
         build: function (body) {
           var field = el("div", "device-dialog-field");
           input = el("input", "remark-input");
@@ -1756,7 +1770,7 @@
           modal.setBusy(true, t("processing"));
           window.DotBridgeData.devicesPreview("rename", values).then(function (preview) {
             if (!preview || preview.ok === false) {
-              modal.setBusy(false, t("preview_btn"));
+              modal.setBusy(false, t("next_btn"));
               errBox.textContent = (preview && preview.error) || t("op_failed");
               errBox.classList.remove("is-hidden-el");
               return;
@@ -1789,7 +1803,7 @@
               }
             });
           }).catch(function () {
-            modal.setBusy(false, t("preview_btn"));
+            modal.setBusy(false, t("next_btn"));
             errBox.textContent = t("op_failed");
             errBox.classList.remove("is-hidden-el");
           });
@@ -1811,20 +1825,20 @@
         var target = preview.target || dev;
         var isSelf = Boolean(dev.local || (st.status && target.id === st.status.me));
         modalHost.open({
-          title: t("remove_preview_title"),
+          title: t("remove_preview_title", { name: target.name || dev.name || "" }),
           confirmLabel: t("remove_confirm_btn"),
           danger: true,
           blockEnter: true,
           build: function (body) {
             var warn = el("div", "device-banner device-banner--danger",
-              isSelf ? t("remove_self_warning") : t("remove_warning"));
+              isSelf ? t("remove_self_warning") : t("remove_warning", { name: target.name || dev.name || "" }));
             warn.setAttribute("role", "alert");
             body.appendChild(warn);
 
             var grid = el("div", "device-kv-grid");
             addKv(grid, t("kv_device_name"), target.name || dev.name);
-            addKv(grid, t("kv_system"), target.system || dev.system);
-            if (target.public) addKv(grid, t("kv_pubkey"), target.public.slice(0, 16) + "...", { mono: true, full: true });
+            addKv(grid, t("kv_system"), systemLabel(target.system || dev.system));
+            if (target.public) addKv(grid, t("kv_pubkey"), target.public.slice(0, 16) + "…", { mono: true, full: true });
             body.appendChild(grid);
           },
           onConfirm: function (modal) {
@@ -1878,6 +1892,7 @@
       },
       isMenuOpen: function () { return st.menuOpen; },
       isModalOpen: function () { return modalHost.isOpen(); },
+      modalFooter: function () { return modalHost.footer(); },
       closeModal: function () { return modalHost.closeIfAllowed(); },
       getStatus: function () { return st.status; }
     };
@@ -1996,14 +2011,14 @@
           st.actionSerial += 1;
           modalHost.dismiss();
           st.messages = [];
-          st.messagesError = (st.status && st.status.warning) || t("peer_offline_feed");
+          st.messagesError = (st.status && st.status.warning) || { key: "peer_offline_feed" };
           renderConversation();
           return true;
         }
         return window.DotBridgeData.devicesMessages(target).then(function (msgRes) {
           if (ticket !== st.refreshSerial) return false;
           if (!msgRes || msgRes.ok === false) {
-            st.messagesError = (msgRes && msgRes.error) || t("peer_offline_feed");
+            st.messagesError = (msgRes && msgRes.error) || { key: "messages_load_failed" };
           } else {
             st.messagesError = "";
             st.messages = Array.isArray(msgRes.messages) ? msgRes.messages : [];
@@ -2013,7 +2028,7 @@
         });
       }).catch(function () {
         if (ticket === st.refreshSerial) {
-          st.messagesError = t("peer_offline_feed");
+          st.messagesError = { key: "messages_load_failed" };
           renderConversation();
         }
         return false;
@@ -2065,6 +2080,11 @@
       if (typeof host.onUpdateJumpLatest === "function") host.onUpdateJumpLatest();
     }
 
+    // messagesError is the backend's text, or {key} for a sentence of ours, worded when it is drawn.
+    function messagesErrorText() {
+      return st.messagesError && st.messagesError.key ? t(st.messagesError.key) : st.messagesError;
+    }
+
     function renderConversation() {
       if (!st.activePeerId) return;
       var dev = findDevice(st.activePeerId);
@@ -2079,7 +2099,7 @@
       document.title = "Dot Bridge · " + peerName;
 
       var subParts = [t("section_title")];
-      if (dev && dev.system) subParts.push(dev.system);
+      if (dev && dev.system) subParts.push(systemLabel(dev.system));
       var rel = dev && formatRelativeTime(getLang(), dev.last_activity);
       if (rel) subParts.push(rel);
       host.chatMembersEl.textContent = subParts.join(" · ");
@@ -2097,16 +2117,22 @@
 
       if (statusKind !== "active") {
         var warnBanner = el("div", "device-feed-banner device-feed-banner--danger",
-          (st.status && st.status.warning) || st.messagesError || t("sending_paused"));
+          (st.status && st.status.warning) || messagesErrorText() || t("sending_paused"));
         warnBanner.setAttribute("role", "alert");
         feed.appendChild(warnBanner);
       } else if (st.messagesError) {
-        var errBanner = el("div", "device-feed-banner device-feed-banner--danger", st.messagesError);
+        var errBanner = el("div", "device-feed-banner device-feed-banner--danger", messagesErrorText());
         errBanner.setAttribute("role", "alert");
         feed.appendChild(errBanner);
+        var retryRow = el("div", "msg-actions");
+        var retryBtn = el("button", "btn-soft", DotBridgeI18n.T("common.retry"));
+        retryBtn.addEventListener("click", function () { refresh(); });
+        retryRow.appendChild(retryBtn);
+        feed.appendChild(retryRow);
       }
 
-      if (!st.messages.length && statusKind === "active") {
+      // "Start messaging" only when there really is nothing yet.
+      if (!st.messages.length && statusKind === "active" && !st.messagesError) {
         var empty = el("div", "feed-empty device-feed-empty");
         empty.appendChild(el("strong", "device-empty-title", t("empty_feed_title", { name: peerName })));
         empty.appendChild(el("p", "device-empty-tip", t("empty_feed_tip")));
@@ -2329,6 +2355,21 @@
 
     /* ====== Incoming Message Actions: Mark Read & Handoff ====== */
 
+    // The text to check, as the AI will get it. The heading the backend puts over the folder note is shown in the
+    // page's language; only here, the confirmation is bound to the original.
+    /* i18n-exempt-begin: wire the heading of the folder note in a device letter (device_mail.project) */
+    var DIR_HEADING = "\n\n工作目录说明（不授予访问权限）\n";
+    /* i18n-exempt-end */
+    function shownRaw(raw, directory) {
+      var text = String(raw || "");
+      if (!directory) return text;
+      var tail = DIR_HEADING + String(directory).replace(/\r\n/g, "\n");
+      // The note ends the text. If it was written differently there (a reserved marker), look for the heading.
+      var at = text.slice(-tail.length) === tail ? text.length - tail.length : text.lastIndexOf(DIR_HEADING);
+      if (at < 0) return text;
+      return text.slice(0, at) + "\n\n" + t("dir_label") + "\n" + text.slice(at + DIR_HEADING.length);
+    }
+
     function promptMarkRead(msg, btn) {
       if (msg.from !== st.activePeerId || modalHost.isOpen()) return;
       var ticket = ++st.actionSerial;
@@ -2347,7 +2388,7 @@
           blockEnter: true,
           build: function (body) {
             body.appendChild(el("div", "device-dialog-hint", t("read_preview_note")));
-            body.appendChild(el("pre", "device-raw-pre", preview.raw || msg.body || ""));
+            body.appendChild(el("pre", "device-raw-pre", shownRaw(preview.raw, msg.directory) || msg.body || ""));
           },
           onConfirm: function (modal) {
             modal.setBusy(true, t("processing"));
@@ -2447,7 +2488,7 @@
               cautionEl.textContent = riskLabel(risk) + flags;
               cautionEl.classList.toggle("is-low", risk === "low" && !flags);
             }
-            rawEl.textContent = p.raw || msg.body || "";
+            rawEl.textContent = shownRaw(p.raw, msg.directory) || msg.body || "";
           }
           paintPreview(activePreview);
 
@@ -2467,9 +2508,9 @@
               row.appendChild(selectEl);
               body.appendChild(row);
               body.appendChild(goalEl);
+              body.appendChild(el("div", "device-dialog-hint", t("handoff_note")));
               body.appendChild(cautionEl);
               body.appendChild(rawEl);
-              body.appendChild(el("div", "device-dialog-hint", t("handoff_note")));
               body.appendChild(errEl);
 
               selectEl.addEventListener("change", function () {
@@ -2621,6 +2662,7 @@
       sendMessage: sendMessage,
       onLanguageChange: onLanguageChange,
       isModalOpen: function () { return modalHost.isOpen(); },
+      modalFooter: function () { return modalHost.footer(); },
       closeModal: function () { return modalHost.closeIfAllowed(); }
     };
   }

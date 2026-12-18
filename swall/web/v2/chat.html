@@ -51,7 +51,7 @@
       </button>
     </div>
 
-    <div class="composer">
+    <div class="composer" id="composer">
       <div class="reply-bar is-hidden-el group-only-el" id="reply-bar">
         <span class="reply-bar-text" id="reply-bar-text"></span>
         <button class="reply-bar-close" id="reply-bar-close" type="button" aria-label="取消回复" title="取消回复" data-i18n-attr="aria-label:chat.reply_cancel;title:chat.reply_cancel">✕</button>
@@ -87,14 +87,16 @@
       </div>
       <div class="device-composer-locked is-hidden-el device-only-el" id="device-composer-locked" role="status"></div>
 
-      <div class="send-confirm is-hidden-el" id="send-confirm" role="region" aria-label="发送前确认" data-i18n-attr="aria-label:chat.confirm_title">
+      <div class="send-confirm is-hidden-el" id="send-confirm" role="region" tabindex="-1" aria-label="发送前确认" data-i18n-attr="aria-label:chat.confirm_title">
         <div class="send-confirm-head">
           <span id="send-confirm-title" data-i18n-js>发送前确认</span>
           <span class="send-confirm-meta" id="send-confirm-meta"></span>
         </div>
-        <div class="send-confirm-warnings is-hidden-el" id="send-confirm-warnings"></div>
-        <div class="send-confirm-status is-hidden-el" id="send-confirm-status"></div>
-        <div class="send-confirm-preview" id="send-confirm-preview"></div>
+        <div class="send-confirm-body">
+          <div class="send-confirm-warnings is-hidden-el" id="send-confirm-warnings"></div>
+          <div class="send-confirm-status is-hidden-el" id="send-confirm-status"></div>
+          <div class="send-confirm-preview" id="send-confirm-preview"></div>
+        </div>
         <div class="send-confirm-actions">
           <button class="btn-soft" id="send-cancel-btn" type="button" data-i18n="chat.send_back_btn">返回修改</button>
           <button class="send-confirm-ok" id="send-confirm-btn" type="button" data-i18n="chat.send_confirm_btn">确认发送</button>

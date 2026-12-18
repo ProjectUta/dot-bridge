@@ -315,16 +315,16 @@ MESSAGES = {
                          "(or config.json cannot be read). Run main.py health to see the project's status.",
                          "安全ウォール：本体は正常に動作しています。このフォルダーは登録済みのプロジェクトとして認識できません"
                          "（または config.json を読み取れません）。プロジェクトの状態は main.py health で確認してください。"),
-    "vd_line_ok": ("安全墙：正常，上次扫描 {hm}。", "Safety wall: OK, last scan at {hm}.", "安全ウォール：正常です。前回のスキャン {hm}。"),
+    "vd_line_ok": ("安全墙：正常，上次扫描 {hm}。", "Safety wall: OK, last scan at {hm}.", "安全ウォール：正常（前回 {hm}）。"),
     "vd_line_ok_slept": ("安全墙：正常，上次扫描 {hm}（睡眠前）。", "Safety wall: OK, last scan at {hm} (before sleep).",
-                         "安全ウォール：正常です。前回のスキャン {hm}（スリープ前）。"),
+                         "安全ウォール：正常（前回 {hm}、スリープ前）。"),
     "vd_line_ok_running": ("安全墙：正常，上次扫描 {hm}；这一次扫描已经进行了 {dur}。",
                            "Safety wall: OK, last scan at {hm}; the current scan has been running for {dur}.",
-                           "安全ウォール：正常です。前回のスキャン {hm}。現在のスキャンは {dur}続いています。"),
+                           "安全ウォール：正常（前回 {hm}）。現在のスキャンは {dur}続いています。"),
     "vd_line_ok_slept_running": ("安全墙：正常，上次扫描 {hm}（睡眠前）；这一次扫描已经进行了 {dur}。",
                                  "Safety wall: OK, last scan at {hm} (before sleep); the current scan has been running "
                                  "for {dur}.",
-                                 "安全ウォール：正常です。前回のスキャン {hm}（スリープ前）。現在のスキャンは {dur}続いています。"),
+                                 "安全ウォール：正常（前回 {hm}、スリープ前）。現在のスキャンは {dur}続いています。"),
 }
 
 # Chinese texts that health.py stores in health.json (error.text) and that verdict shows after diagnostic().

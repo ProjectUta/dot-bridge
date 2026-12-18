@@ -365,6 +365,7 @@ function install(opts = {}) {
     addEventListener(type, fn) { (doc.listeners[type] = doc.listeners[type] || []).push(fn); },
     removeEventListener(type, fn) { doc.listeners[type] = (doc.listeners[type] || []).filter(f => f !== fn); },
     dispatchEvent(event) { (doc.listeners[event.type] || []).slice().forEach(fn => fn(event)); return true; },
+    contains: node => doc.documentElement.contains(node),
     get childNodes() { return [doc.documentElement]; },
     get title() { const t = doc.head.querySelector("title"); return t ? t.textContent : ""; },
     set title(value) {

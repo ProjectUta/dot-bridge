@@ -184,7 +184,7 @@ class UpdateTests(unittest.TestCase):
                 self.keys.clear()
                 self.failed(self.api.client_update_install(token, True), "unverified", "更新签名校验失败", lang)
                 # The failed install forgot the release: a raised, coded error through the read wrapper.
-                self.failed(self.api.client_update_preview(), "preview_changed", "没有已验证的更新", lang)
+                self.failed(self.api.client_update_preview(), "no_update", "没有已验证的更新", lang)
                 status = self.api.client_update_status()
                 self.assertEqual((status["ok"], status["error"], status["error_code"]), (True, "unverified", "unverified"))
                 self.assertEqual(self._launch.call_count, 1)   # only the launch that failed got that far
@@ -252,7 +252,7 @@ class UpdateTests(unittest.TestCase):
 
     def test_updates_raises_coded_chinese_originals_and_returns_codes(self):
         codes = {"unverified", "network", "invalid", "download_failed", "sha_mismatch", "size_mismatch",
-                 "launch_failed", "preview_changed", "confirm_required",
+                 "launch_failed", "preview_changed", "no_update", "confirm_required",
                  "busy"}   # the codes the sidebar's update card knows; busy: another install holds the lock
         raised = 0
         for node in ast.walk(ast.parse((ROOT / "swall/updates.py").read_text("utf-8"))):

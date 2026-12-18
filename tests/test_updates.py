@@ -319,7 +319,7 @@ global.document = {getElementById: get, createElement: element, documentElement:
 global.requestAnimationFrame = () => {};
 global.window = {addEventListener() {}, DotBridgeData: {
   language: "en", createRefresher: fn => fn, startCard() {}, applyInitialChrome() {}, getQueryParam() {},
-  bindWindowDrag() {}, onReady() {}
+  bindWindowDrag() {}, onReady() {}, onConnectFailed() {}, placeToast() {}, startLanguage: () => "en"
 }};
 """
         subprocess.run(["node", "-e", i18n_prelude() + dom + script], cwd=Path(updates.__file__).parent / "web/v2",

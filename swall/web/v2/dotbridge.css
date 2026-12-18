@@ -1,5 +1,6 @@
 :root {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Microsoft YaHei", "PingFang SC", monospace;
   --surface: rgba(252, 252, 253, 0.96);
   --surface-solid: #FCFCFD;
   --surface-card: #FFFFFF;
@@ -17,8 +18,8 @@
   --multi-sel-border: rgba(37, 99, 235, 0.22);
   --multi-sel-accent: #2563EB;
   --ink-secondary: #525252;
-  --ink-muted: #8A8F98;
-  --ink-faint: #B4B8C0;
+  --ink-muted: #686E79;
+  --ink-faint: #767C87;
   --shadow-drawer: -12px 0 42px rgba(15, 23, 42, 0.12), -2px 0 10px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.04);
   --shadow-window: 0 28px 70px rgba(15, 23, 42, 0.18), 0 6px 20px rgba(15, 23, 42, 0.07), 0 0 0 1px rgba(15, 23, 42, 0.05);
   --shadow-card: 0 2px 8px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.045);
@@ -37,6 +38,7 @@
   --amber-surface: rgba(254, 243, 199, 0.45);
   --amber-btn-bg: #B45309;
   --amber-btn-text: #FFFFFF;
+  --switch-off: rgba(15, 23, 42, 0.20);
   --diff-add-bg: rgba(22, 163, 74, 0.11);
   --diff-add-text: #166534;
   --diff-del-bg: rgba(220, 38, 38, 0.10);
@@ -44,6 +46,7 @@
   --diff-hunk-bg: rgba(37, 99, 235, 0.08);
   --diff-hunk-text: #1D4ED8;
   --blue: #2563EB;
+  --blue-fill: #2563EB;  /* behind white text, the same in both themes: the dark theme's --blue is too light for it */
   --pink: #E11D48;
   --amber: #D97706;
   --violet: #7C3AED;
@@ -55,11 +58,29 @@
     radial-gradient(ellipse 70% 55% at 78% 18%, rgba(147, 197, 253, 0.55), transparent 60%),
     radial-gradient(ellipse 60% 50% at 52% 48%, rgba(254, 226, 200, 0.45), transparent 70%),
     linear-gradient(155deg, #DDE6F2 0%, #ECE9E6 52%, #E8DDD3 100%);
+  /* The bar at the top of the sidebar and of the chat card: overlays start below it, so the window can be
+     moved, minimized and closed while one is open. --under-top-bar is measured from the window's edge. */
+  --top-bar: 48px;
+  --chat-bar: 68px;
+  --under-top-bar: calc(14px + var(--top-bar));
+}
+html:not([data-preview="1"]) {
+  --under-top-bar: calc(8px + var(--top-bar));
 }
 
 /* Japanese pages: Japanese fonts first, so kanji do not take the Chinese forms of Microsoft YaHei. */
 :root:lang(ja) {
   --font-sans: "Yu Gothic UI", "Meiryo UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Yu Gothic UI", "Meiryo UI", "Hiragino Sans", "Microsoft YaHei", "PingFang SC", monospace;
+}
+
+/* Native scrollbars and list popups follow the theme. On the body, not the root: the root's scheme would also
+   colour the canvas behind the page, which stays transparent for the frameless windows. */
+body {
+  color-scheme: light;
+}
+html[data-theme="dark"] body {
+  color-scheme: dark;
 }
 
 html[data-theme="dark"] {
@@ -80,8 +101,8 @@ html[data-theme="dark"] {
   --multi-sel-border: rgba(96, 165, 250, 0.28);
   --multi-sel-accent: #60A5FA;
   --ink-secondary: #B5BAC4;
-  --ink-muted: #7C828E;
-  --ink-faint: #525763;
+  --ink-muted: #969CA8;
+  --ink-faint: #7F8591;
   --shadow-drawer: -16px 0 48px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.07);
   --shadow-window: 0 32px 80px rgba(0, 0, 0, 0.60), 0 0 0 1px rgba(255, 255, 255, 0.08);
   --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.06);
@@ -100,6 +121,7 @@ html[data-theme="dark"] {
   --amber-surface: rgba(251, 191, 36, 0.08);
   --amber-btn-bg: #FBBF24;
   --amber-btn-text: #16181D;
+  --switch-off: rgba(255, 255, 255, 0.24);
   --diff-add-bg: rgba(34, 197, 94, 0.15);
   --diff-add-text: #86EFAC;
   --diff-del-bg: rgba(248, 113, 113, 0.15);
@@ -279,6 +301,7 @@ html[data-theme="dark"] .drawer-collapse-handle:focus-visible {
 }
 
 .drawer-top {
+  height: var(--top-bar);
   padding: 16px 26px 4px 26px;
   display: flex;
   align-items: center;
@@ -435,7 +458,7 @@ html[data-theme="dark"] .drawer-collapse-handle:focus-visible {
 }
 .theme-switch.is-dark .theme-icon--sun {
   color: var(--ink-muted);
-  opacity: 0.35;
+  opacity: 0.6;
 }
 .theme-switch.is-dark .theme-icon--moon {
   color: var(--amber);
@@ -474,9 +497,10 @@ html[data-theme="dark"] .drawer-collapse-handle:focus-visible {
   min-height: 0;
   overflow-y: auto;
   padding: 16px 26px 34px 36px;
-  /* Scroll Fades from reference */
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 4%, #000 92%, transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0%, #000 4%, #000 92%, transparent 100%);
+  /* Rows fade as they leave at either end. The fades are no longer than the padding there, so the first and
+     the last row are never faded while they rest in place. */
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 14px, #000 calc(100% - 28px), transparent 100%);
   scrollbar-width: none;
 }
 .drawer-scroll::-webkit-scrollbar { display: none; }
@@ -675,7 +699,16 @@ body.is-pending-dragging .nav-item:active {
 .nav-empty {
   padding: 5px 0;
   font-size: 12.5px;
-  color: var(--ink-faint);
+  color: var(--ink-muted);
+}
+.nav-failed {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 12.5px;
+  color: var(--danger);
 }
 
 /* Group name above that group's items in 待审. */
@@ -733,8 +766,8 @@ body.is-pending-dragging .nav-item:active {
 
 /* Reminder 3-step rounded track inside Personalization */
 .remind-chevron {
-  display: inline-block;
-  font-size: 11px;
+  display: inline-flex;
+  color: var(--ink-muted);
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), color 0.18s ease;
 }
 
@@ -860,7 +893,7 @@ body.is-pending-dragging .nav-item:active {
 .drawer-footer {
   padding: 14px 20px 16px 26px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   font-size: 12px;
@@ -870,7 +903,7 @@ body.is-pending-dragging .nav-item:active {
 
 .status-live {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 7px;
   font-size: inherit;
   color: inherit;
@@ -878,16 +911,22 @@ body.is-pending-dragging .nav-item:active {
   min-width: 0;
   text-align: left;
 }
+/* Never cut: what is wrong, what was not checked and how to fix it have to be readable without hovering. A line
+   that does not fit takes several. */
 #drawer-status-text {
   display: block;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  line-height: 1.45;
+}
+.status-live .status-dot {
+  margin-top: 5px;
 }
 #drawer-shortcut {
   flex-shrink: 0;
   white-space: nowrap;
+  line-height: 1.45;
 }
 .status-live:hover {
   color: var(--ink);
@@ -978,6 +1017,7 @@ html:not([data-preview="1"]) :is(.drawer, .chat-window):target {
 html:not([data-preview="1"]) .edge-peek { display: none; }
 
 .chat-head {
+  height: var(--chat-bar);
   padding: 18px 22px 14px;
   display: flex;
   align-items: center;
@@ -1150,7 +1190,7 @@ html:not([data-preview="1"]) .edge-peek { display: none; }
 
 .jump-latest-btn {
   position: absolute;
-  left: 50%;
+  right: 22px; /* at the side: letters' text runs along the middle */
   bottom: 14px;
   z-index: 15;
   width: 36px;
@@ -1164,7 +1204,7 @@ html:not([data-preview="1"]) .edge-peek { display: none; }
   color: var(--ink-secondary);
   box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12), 0 1px 3px rgba(15, 23, 42, 0.06);
   opacity: 0;
-  transform: translate(-50%, 8px);
+  transform: translateY(8px);
   pointer-events: none;
   transition:
     opacity 0.2s ease,
@@ -1178,13 +1218,13 @@ html[data-theme="dark"] .jump-latest-btn {
 }
 .jump-latest-btn.is-visible {
   opacity: 1;
-  transform: translate(-50%, 0);
+  transform: none;
   pointer-events: auto;
 }
 .jump-latest-btn.is-visible:hover {
   background: var(--surface-solid);
   color: var(--ink);
-  transform: translate(-50%, -1px);
+  transform: translateY(-1px);
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.16), 0 2px 5px rgba(15, 23, 42, 0.08);
 }
 html[data-theme="dark"] .jump-latest-btn.is-visible:hover {
@@ -1195,7 +1235,7 @@ html[data-theme="dark"] .jump-latest-btn.is-visible:hover {
   pointer-events: auto;
 }
 .jump-latest-btn.is-visible:active {
-  transform: translate(-50%, 0) scale(0.93);
+  transform: scale(0.93);
 }
 .jump-latest-btn:focus-visible,
 html[data-theme="dark"] .jump-latest-btn:focus-visible {
@@ -1425,7 +1465,7 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   padding: 6px 9px;
   border-radius: 8px;
   background: rgba(217, 119, 6, 0.12);
-  color: var(--amber);
+  color: var(--amber-text);
   font-size: 12px;
   line-height: 1.45;
 }
@@ -1464,7 +1504,7 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   font-weight: 600;
 }
 .safe-tiny.is-warn {
-  color: var(--amber);
+  color: var(--amber-text);
 }
 .safe-tiny.is-high {
   color: var(--danger);
@@ -1647,7 +1687,7 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   border-radius: 8px;
   background: var(--surface-subtle);
   overflow-x: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.5;
   color: var(--ink);
@@ -1656,7 +1696,7 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   padding: 1px 4px;
   border-radius: 4px;
   background: var(--surface-subtle);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
 }
 .body-hr {
@@ -1945,11 +1985,11 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   font-weight: 700;
   background: var(--surface-subtle);
   color: transparent;
-  box-shadow: inset 0 0 0 1px var(--hairline);
+  box-shadow: inset 0 0 0 1px var(--ink-faint);  /* an empty box has to be seen in the dark theme too */
   transition: background-color 0.14s ease, color 0.14s ease;
 }
 .to-check.is-checked {
-  background: var(--blue);
+  background: var(--blue-fill);
   color: #FFFFFF;
   box-shadow: none;
 }
@@ -2008,6 +2048,11 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 }
 .composer-send:hover { opacity: 0.9; }
 .composer-send:active { transform: scale(0.94); }
+.composer-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+  transform: none;
+}
 
 /* P2 Send Preview Confirmation */
 .send-confirm {
@@ -2022,6 +2067,26 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 }
 .send-confirm.is-hidden-el {
   display: none;
+}
+/* While a message waits for its confirmation the composer holds only the confirmation: the same Send button
+   and recipients below it would be a second way past it, and on a small card they push it out of the window. */
+.composer.is-confirming > :not(.send-confirm) {
+  display: none;
+}
+.send-confirm:focus {
+  outline: none;
+}
+/* The warnings and the letter scroll; the two buttons below them stay in the window. */
+.send-confirm-body {
+  min-height: 0;
+  max-height: min(300px, 40vh);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.send-confirm-body > * {
+  flex-shrink: 0;
 }
 .send-confirm-head {
   display: flex;
@@ -2050,7 +2115,7 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   padding: 5px 8px;
   border-radius: 8px;
   background: rgba(217, 119, 6, 0.12);
-  color: var(--amber);
+  color: var(--amber-text);
   font-size: 11.5px;
   line-height: 1.4;
 }
@@ -2071,8 +2136,7 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   line-height: 1.5;
   color: var(--ink-secondary);
   white-space: pre-wrap;
-  max-height: min(110px, 22vh);
-  overflow-y: auto;
+  overflow-wrap: anywhere;
 }
 .send-confirm-actions {
   display: flex;
@@ -2093,9 +2157,11 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 /* Floating modal backdrop & fully opaque cards anchored inside drawer */
 .card-backdrop {
   position: absolute;
-  inset: 0;
+  inset: var(--top-bar) 0 0;
   z-index: 40;
   border-radius: inherit;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
   background: var(--card-scrim);
   opacity: 0;
   visibility: hidden;
@@ -2113,11 +2179,11 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 
 .remark-card {
   position: absolute;
-  top: 50%;
+  top: calc(50% + var(--top-bar) / 2);
   left: 50%;
   width: min(276px, calc(100% - 24px));
   max-width: calc(100% - 24px);
-  max-height: calc(100% - 24px);
+  max-height: calc(100% - var(--top-bar) - 24px);
   overflow-y: auto;
   overflow-x: hidden;
   z-index: 50;
@@ -2217,6 +2283,12 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   height: 34px;
   padding: 0 14px;
 }
+.remark-failure {
+  margin-top: 12px;
+}
+.remark-retry-btn {
+  margin-top: 8px;
+}
 .remark-save-btn:disabled {
   opacity: 0.55;
   cursor: default;
@@ -2252,6 +2324,9 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 }
 .hotkey-feedback.is-error {
   color: var(--danger);
+}
+.hotkey-tray-note {
+  margin-top: 8px;
 }
 
 .setting-list {
@@ -2392,8 +2467,7 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   height: 22px;
   flex-shrink: 0;
   border-radius: 999px;
-  background: var(--surface-input);
-  box-shadow: inset 0 0 0 1px var(--card-border);
+  background: var(--switch-off);
   transition: background-color 0.2s ease;
 }
 .switch-btn.is-on {
@@ -2529,6 +2603,44 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
 }
 .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
 .toast:lang(ja) { line-break: strict; word-break: auto-phrase; overflow-wrap: anywhere; }
+.device-banner:lang(ja),
+.device-modal-body:lang(ja),
+.device-request-hint:lang(ja),
+.device-link-btn:lang(ja),
+.devices-disabled-copy:lang(ja),
+.device-dialog-hint:lang(ja),
+.feed-empty:lang(ja),
+.warning-committers-note:lang(ja),
+#drawer-status-text:lang(ja),
+.sheet-hint:lang(ja),
+.sheet-error:lang(ja) {
+  line-break: strict;
+  word-break: auto-phrase;
+  overflow-wrap: anywhere;
+}
+
+/* The page cannot reach Dot Bridge: what says so stands above the card, whose empty lists and buttons would
+   look as if there were nothing there. */
+.connect-failed {
+  position: fixed;
+  top: calc(var(--under-top-bar) + 10px);
+  left: 50%;
+  z-index: 320;
+  width: min(420px, calc(100vw - 40px));
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--amber-border);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card-hover);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  transform: translateX(-50%);
+}
+html[data-connect="failed"] :is(.drawer-scroll, .chat-feed, .jump-latest-btn) {
+  visibility: hidden;
+}
 
 .feed-empty {
   margin: auto;
@@ -2536,6 +2648,14 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   font-size: 13px;
   color: var(--ink-muted);
   padding: 32px 16px;
+}
+
+.feed-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: var(--danger);
 }
 
 /* Pinned Repo-Change Warning Card */
@@ -2572,13 +2692,13 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   min-width: 0;
 }
 .warning-title {
+  min-width: 0;
   font-size: 14.5px;
   font-weight: 650;
+  line-height: 1.35;
   letter-spacing: -0.01em;
   color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .warning-sha {
   flex-shrink: 0;
@@ -2586,7 +2706,7 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   border-radius: 7px;
   background: var(--surface-subtle);
   color: var(--ink-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
 }
 .warning-committers {
@@ -2748,7 +2868,7 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
@@ -2846,7 +2966,7 @@ html[data-theme="dark"] .warning-file-status.is-del {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   color: var(--ink);
 }
@@ -2926,7 +3046,7 @@ html[data-theme="dark"] .warning-file-status.is-del {
   max-height: 220px;
   overflow: auto;
   padding: 4px 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.55;
 }
@@ -3285,14 +3405,16 @@ html[data-theme="dark"] .group-menu-item.is-danger:hover:not(:disabled) {
   text-align: center;
 }
 
-/* 侧边栏内滑出面板（添加群组 / 建桥 / 邀请） */
+/* 侧边栏内滑出面板（添加群组 / 建桥 / 邀请）：从顶栏下面开始，窗口照样能拖动、最小化和关闭 */
 .drawer-sheet {
   position: absolute;
-  inset: 0;
+  inset: var(--top-bar) 0 0;
   width: 100%;
   max-width: 100%;
   min-width: 0;
   border-radius: inherit;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
   overflow: hidden;
   overflow: clip;
   z-index: 30;
@@ -3517,7 +3639,7 @@ html[data-theme="dark"] .sheet-progress {
 }
 .sheet-result-key {
   min-width: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 600;
   color: var(--ink);
@@ -3633,7 +3755,7 @@ html[data-theme="dark"] .status-pill--danger {
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.45;
   color: var(--ink-secondary);
@@ -3721,7 +3843,7 @@ html[data-theme="dark"] .status-pill--danger {
 .preview-file-path {
   flex: 1;
   min-width: 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 550;
   line-height: 1.4;
@@ -3743,7 +3865,7 @@ html[data-theme="dark"] .status-pill--danger {
   border-top: 1px solid var(--hairline);
   background: var(--surface-input);
   color: var(--ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -3796,6 +3918,17 @@ html[data-theme="dark"] .status-pill--danger {
   word-break: break-word;
 }
 
+/* Progress and failure of the sheet's own button: above the footer, outside the scrolled part, so that neither
+   has to be scrolled to. */
+.sheet-status {
+  flex-shrink: 0;
+  max-height: 34%;
+  overflow-y: auto;
+  padding: 0 16px;
+}
+.sheet-status > * {
+  margin: 10px 0;
+}
 .sheet-footer {
   padding: 11px 16px 14px;
   border-top: 1px solid var(--hairline);
@@ -3844,11 +3977,14 @@ html[data-theme="dark"] .status-pill--danger {
   word-break: break-word;
 }
 .leave-group-key {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--ink-muted);
   overflow-wrap: anywhere;
   word-break: break-all;
+}
+.remark-card > .sheet-error {
+  margin-top: 10px;
 }
 .leave-group-note {
   margin-top: 10px;
@@ -4388,6 +4524,9 @@ html[data-theme="dark"] .btn-danger {
   opacity: 0.55;
   cursor: default;
 }
+.btn-danger.is-hidden-el {
+  display: none;
+}
 
 /* ====== Bridge Protocol Upgrade: Banner, Group Badge & Modals ====== */
 
@@ -4583,9 +4722,22 @@ html[data-theme="dark"] .pill-upgrade.is-readonly:hover {
 }
 
 /* Update-content modal overlay */
+/* The sidebar fills the window (Windows), or leaves a margin around itself (macOS) or a preview's desktop. */
+.drawer:target ~ * {
+  --under-top-bar: var(--top-bar);
+}
+.chat-window ~ * {
+  --under-top-bar: calc(12px + var(--chat-bar));
+}
+html[data-preview="1"] .chat-window ~ * {
+  --under-top-bar: calc(24px + var(--chat-bar));
+}
+html:not([data-preview="1"]) .chat-window:target ~ * {
+  --under-top-bar: var(--chat-bar);
+}
 .upgrade-modal-backdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--under-top-bar) 0 0;
   z-index: 120;
   background: var(--card-scrim);
   display: flex;
@@ -4608,7 +4760,7 @@ html[data-theme="dark"] .pill-upgrade.is-readonly:hover {
 
 .upgrade-modal {
   width: min(820px, calc(100vw - 24px));
-  max-height: min(740px, calc(100vh - 28px));
+  max-height: min(740px, calc(100vh - var(--under-top-bar) - 28px));
   display: flex;
   flex-direction: column;
   border-radius: 18px;
@@ -4641,7 +4793,7 @@ html[data-theme="dark"] .pill-upgrade.is-readonly:hover {
   }
   .upgrade-modal {
     width: calc(100vw - 16px);
-    max-height: calc(100vh - 16px);
+    max-height: calc(100vh - var(--under-top-bar) - 16px);
     border-radius: 16px;
   }
 }
@@ -5006,7 +5158,7 @@ html[data-theme="dark"] .upgrade-item-card--add {
   min-width: 0;
 }
 .upgrade-item-path {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ink);
@@ -5107,7 +5259,7 @@ html[data-theme="dark"] .upgrade-model-tag {
   background: var(--surface-input);
   border: 1px solid var(--hairline);
   color: var(--ink);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -5129,7 +5281,7 @@ html[data-theme="dark"] .upgrade-model-tag {
   max-height: 170px;
   overflow: auto;
   padding: 4px 0;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 1.5;
   user-select: text;
@@ -5179,14 +5331,14 @@ html[data-theme="dark"] .upgrade-model-tag {
   transform: scale(0.97);
 }
 .upgrade-choice-btn.is-selected {
-  background: var(--blue);
-  border-color: var(--blue);
+  background: var(--blue-fill);
+  border-color: var(--blue-fill);
   color: #FFFFFF;
 }
 .upgrade-choice-btn.is-selected:hover:not(:disabled) {
   opacity: 0.92;
-  background: var(--blue);
-  border-color: var(--blue);
+  background: var(--blue-fill);
+  border-color: var(--blue-fill);
   color: #FFFFFF;
 }
 .upgrade-choice-btn:disabled {
@@ -5229,7 +5381,7 @@ html[data-theme="dark"] .upgrade-model-tag {
   gap: 8px;
 }
 .upgrade-file-diff-path {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   font-weight: 600;
   color: var(--ink);
@@ -5307,7 +5459,7 @@ html[data-theme="dark"] .upgrade-success-card {
   border-radius: 6px;
   background: var(--surface-solid);
   border: 1px solid var(--hairline);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--ink-secondary);
   margin-left: 4px;
@@ -5478,6 +5630,10 @@ html[data-theme="dark"] .upgrade-group-card.is-failed {
   text-align: left;
   transition: background-color 0.14s ease;
 }
+.upgrade-modal .upgrade-group-toggle:focus-visible {
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 2px var(--blue); /* inside: the card cuts off what is drawn around it */
+}
 .upgrade-group-toggle:hover {
   background: var(--surface-hover);
 }
@@ -5497,7 +5653,7 @@ html[data-theme="dark"] .upgrade-group-card.is-failed {
   border-radius: 999px;
   background: var(--surface-subtle);
   border: 1px solid var(--hairline);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
   color: var(--ink-secondary);
@@ -5555,15 +5711,15 @@ html[data-theme="dark"] .upgrade-state-chip--overwrite {
   color: var(--ink-muted);
 }
 .upgrade-state-chip--upgrading {
-  background: var(--blue);
-  border-color: var(--blue);
+  background: var(--blue-fill);
+  border-color: var(--blue-fill);
   color: #FFFFFF;
 }
 .upgrade-state-chip--done {
   background: var(--mint-bg);
   border-color: rgba(21, 128, 61, 0.28);
   color: var(--mint-text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 html[data-theme="dark"] .upgrade-state-chip--done {
   border-color: rgba(74, 222, 128, 0.32);
@@ -5695,7 +5851,7 @@ html[data-theme="dark"] .upgrade-modal .upgrade-choose-btn:hover:not(:disabled) 
 /* Second explicit confirmation dialog ("现在升级吗？") */
 .upgrade-confirm-backdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--under-top-bar) 0 0;
   z-index: 160;
   background: var(--card-scrim);
   display: flex;
@@ -5714,7 +5870,7 @@ html[data-theme="dark"] .upgrade-modal .upgrade-choose-btn:hover:not(:disabled) 
 }
 .upgrade-confirm-dialog {
   width: min(410px, calc(100vw - 24px));
-  max-height: calc(100vh - 32px);
+  max-height: calc(100vh - var(--under-top-bar) - 32px);
   overflow-y: auto;
   padding: 18px 18px;
   border-radius: 18px;
@@ -5785,6 +5941,10 @@ html[data-theme="dark"] .upgrade-confirm-ow-tag {
   background: rgba(248, 113, 113, 0.15);
   border-color: rgba(248, 113, 113, 0.30);
 }
+/* Three long file names in a row: wrapping by phrase leaves half-empty lines. */
+.upgrade-confirm-desc:lang(ja) {
+  word-break: normal;
+}
 .upgrade-confirm-desc {
   margin-top: 10px;
   line-height: 1.55;
@@ -5854,7 +6014,7 @@ html[data-theme="dark"] .upgrade-confirm-dialog .btn-soft:hover:not(:disabled) {
   border-radius: 999px;
   background: var(--surface-subtle);
   border: 1px solid var(--hairline);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
   color: var(--ink-secondary);
@@ -6019,8 +6179,8 @@ html[data-theme="dark"] .setting-update-status.is-error {
   color: var(--ink-muted);
 }
 .app-update-step.is-active {
-  background: var(--blue);
-  border-color: var(--blue);
+  background: var(--blue-fill);
+  border-color: var(--blue-fill);
   color: #FFFFFF;
   font-weight: 650;
 }
@@ -6132,7 +6292,7 @@ html[data-theme="dark"] .upgrade-count-chip--remove {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
@@ -6175,7 +6335,7 @@ html[data-theme="dark"] .app-update-file-badge--removed {
   display: none;
 }
 .app-update-file-path {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--ink);
@@ -6430,7 +6590,7 @@ html[data-theme="dark"] .devices-head-badge.is-alert {
 }
 
 .device-request-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 22px;
   font-weight: 750;
   letter-spacing: 0.14em;
@@ -6446,7 +6606,7 @@ html[data-theme="dark"] .devices-head-badge.is-alert {
 .device-request-hint {
   font-size: 11.5px;
   line-height: 1.45;
-  color: var(--ink-muted);
+  color: var(--ink-secondary);
 }
 
 .device-request-actions {
@@ -6561,7 +6721,7 @@ html[data-theme="dark"] .device-banner--danger {
 }
 
 .device-banner-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 21px;
   font-weight: 750;
   letter-spacing: 0.14em;
@@ -6898,6 +7058,10 @@ html[data-theme="dark"] .device-feed-banner--danger {
   transform: none;
 }
 
+.device-msg-card .msg-actions {
+  margin-top: 10px;
+}
+
 .device-task-card {
   border: 1px solid rgba(13, 148, 136, 0.32);
   box-shadow: 0 3px 14px rgba(13, 148, 136, 0.08), 0 0 0 1px rgba(13, 148, 136, 0.08);
@@ -7004,8 +7168,8 @@ html[data-theme="dark"] .device-delivery-pill--failed {
 }
 
 .device-delivery-pill--read {
-  background: var(--mint-bg);
-  color: var(--mint-text);
+  background: var(--surface-hover);
+  color: var(--ink-muted);
 }
 
 .device-delivery-pill--sent {
@@ -7032,6 +7196,7 @@ html[data-theme="dark"] .device-delivery-pill--failed {
   font-size: 12px;
   line-height: 1.5;
   color: var(--ink-secondary);
+  white-space: pre-wrap; /* the prior risk and the suspicious instructions are lines of their own */
 }
 
 .device-handoff-btn {
@@ -7065,7 +7230,7 @@ html[data-theme="dark"] .device-handoff-btn {
 
 .device-modal-backdrop {
   position: fixed;
-  inset: 0;
+  inset: var(--under-top-bar) 0 0;
   z-index: 180;
   display: flex;
   align-items: center;
@@ -7082,7 +7247,7 @@ html[data-theme="dark"] .device-handoff-btn {
 
 .device-modal {
   width: min(440px, calc(100vw - 20px));
-  max-height: calc(100vh - 24px);
+  max-height: calc(100vh - var(--under-top-bar) - 24px);
   display: flex;
   flex-direction: column;
   border-radius: 16px;
@@ -7110,13 +7275,13 @@ html[data-theme="dark"] .device-handoff-btn {
 
 .device-modal-title {
   margin: 0;
+  min-width: 0;
   font-size: 14.5px;
   font-weight: 650;
+  line-height: 1.35;
   letter-spacing: -0.01em;
   color: var(--ink);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .device-modal-body {
@@ -7246,12 +7411,12 @@ html[data-theme="dark"] .device-dialog-error {
 }
 
 .device-kv-v--mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 11.5px;
 }
 
 .device-code-large {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 26px;
   font-weight: 750;
   letter-spacing: 0.16em;
@@ -7349,6 +7514,7 @@ html[data-theme="dark"] .device-btn-danger {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 34vh;
+  flex-shrink: 0; /* the dialog's body scrolls: squeezed, the text to check would be gone in a small window */
   overflow-y: auto;
   unicode-bidi: plaintext;
   user-select: text;

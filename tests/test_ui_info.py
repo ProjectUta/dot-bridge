@@ -199,7 +199,7 @@ assert.ok(cut.slice(0, -1).every(c => c === "😀"));
         self.assertIn("if (opts.title) btn.title = opts.title;", nav)
         warn = part(script, 'if (p.kind === "warning") {', "pendingListEl.appendChild(warnItem);")
         self.assertIn("window.DotBridgeData.formatCommitters(p.committers, warnGroup ? warnGroup.me : \"\")", warn)
-        self.assertIn('sub: warnBy ? warnBy.text : ""', warn)
+        self.assertIn('sub: warnBy ? warnBy.brief : ""', warn)
         self.assertIn('title: warnBy ? warnBy.title : ""', warn)
         # 提交人有变化（例如后来查到了 GitHub 账号）时要重画。
         self.assertIn("committers: p.committers || null", part(script, "function computeDrawerSignature(", "function renderAll("))
@@ -227,7 +227,8 @@ run(async () => {
   const stack = two.querySelector(".nav-item-stack");
   assert.equal(stack.parentNode, two);
   assert.deepEqual(stack.children.map(c => [c.className, page.text(c)]),
-                   [["nav-item-label", "改了两处"], ["nav-item-sub", by.text]]);
+                   [["nav-item-label", "改了两处"], ["nav-item-sub", by.brief]]);  // short in the list, whole in the tip
+  assert.equal(by.brief, "提交人：我 和另外 1 人");
   assert.equal(two.title, by.title);
   const one = item("又改了一处");
   assert.equal(one.querySelector(".nav-item-stack"), null);

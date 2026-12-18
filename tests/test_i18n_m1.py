@@ -216,7 +216,7 @@ run(async () => {
   assert.equal(en.notices["notice-bridge-minor"].title, "Update");
   assert.equal(en.notices["notice-bridge-minor"].text, "Updated the protocol of 月沼观测站 to 1.1 automatically");
   assert.equal(en.notices["notice-2"].title, "Invitation accepted");
-  assert.equal(en.notices["notice-5"].text, 'glowfern left "月沼观测站".');
+  assert.equal(en.notices["notice-5"].text, 'glowfern left “月沼观测站”.');
   assert.equal(en.notices["notice-update"].text, "Update to 0.11.0 available");
   assert.equal(en.history["notice-hist-1"].title, "New member joined");
   assert.equal(en.history["notice-hist-1"].text, "pinesail joined the group chat. (record #1)");
@@ -224,7 +224,7 @@ run(async () => {
   assert.equal(en.groups["moonfen/sketchbook"].readonly_reason, "Join request sent. Waiting for an admin to grant write access.");
   assert.equal(en.groups["demo/reed-songs"].error,
                "The last pull timed out (the GitHub connection dropped). Other groups are not affected.");
-  assert.deepEqual(en.warnings, ["Repository changes (2)", "Repository change (1)"]);
+  assert.deepEqual(en.warnings, ["Repo changes (2)", "Repo change (1)"]);
   assert.equal(en.note, "New script file. Check that its content and permissions are as expected.");
   assert.equal(en.read, "The original letter has changed. Scan again.");
   assert.equal(en.handoff, "Analysis is not finished yet.");
@@ -251,7 +251,7 @@ run(async () => {
   const many = openPage("drawer.html", {search: "?preview=1&lang=en&warn_files=many", hash: ""});
   await many.ready;
   const first = (await window.DotBridgeData.drawer()).pending.find(p => p.kind === "warning");
-  assert.notEqual(first.title, "Repository changes (2)");
+  assert.notEqual(first.title, "Repo changes (2)");
   assert.ok(first.title.includes(String(first.files.length)) && first.files.length > 2, first.title);
   await many.settle();
 });
@@ -291,7 +291,8 @@ run(async () => {
         runs = m1_only_runs()
         committers = {"en": "Committers: reedfox (Git: Reed Fox), tidemint",
                       "ja": "コミット作成者：reedfox（Git：Reed Fox）、tidemint"}
-        cases = [("drawer.html", "", True, committers),
+        brief = {"en": "Committers: reedfox +1", "ja": "コミット：reedfox ほか 1 人"}   # the sidebar is narrow
+        cases = [("drawer.html", "", True, brief),
                  ("drawer.html", "update=available&open=notices", False,
                   {"en": "Invitation accepted", "ja": "招待が承諾されました"}),
                  ("chat.html", "focus=warning:" + WARNING_SHA, False, committers)]

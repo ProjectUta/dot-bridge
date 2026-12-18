@@ -298,6 +298,7 @@ def detect(root, config, name):
         folder = _folder(root, name, pin) if pin else None
         tools = toolrun.Tools(config, root=root)
         path = Path(tools.path(name))
+        result["found"] = True  # there is a program; without "available" it cannot be used as it is
         private = path.is_relative_to(root / "runtime")
         actual = version(tools, name)
         release = None
@@ -314,6 +315,7 @@ def detect(root, config, name):
     except (OSError, ValueError, subprocess.SubprocessError, SetupError) as error:
         result["error"] = str(error) if isinstance(error, SetupError) else f"找不到可用的 {name}"
         if pin and pin["source"] == "dugite-native" and folder.exists():
+            result["found"] = True
             result["error"] += "，请检查 dugite-native 签名、Gatekeeper 和隔离属性"
     return result
 

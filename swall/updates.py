@@ -318,7 +318,7 @@ def _plan(store, config, lang):
     record = store.read().get("update", {})
     m = _cached(record, config, current)
     if not m:
-        raise i18n.coded(ValueError("没有已验证的更新"), "preview_changed")
+        raise i18n.coded(ValueError("没有已验证的更新"), "no_update")
     files = changed_files(_installed(store.data.parent), m["files"])
     binding = [source(config), current, sys.platform, lang, record["raw"], files]
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()

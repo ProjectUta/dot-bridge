@@ -22,6 +22,7 @@
   var statusDotEl = document.getElementById("drawer-status-dot");
   var statusTextEl = document.getElementById("drawer-status-text");
   var shortcutEl = document.getElementById("drawer-shortcut");
+  var footerEl = document.getElementById("drawer-footer");
 
   var remindBtnEl = document.getElementById("remind-mode-btn");
   var remindLabelEl = document.getElementById("remind-mode-label");
@@ -40,6 +41,7 @@
   var hotkeyCardEl = document.getElementById("hotkey-card");
   var hotkeyInputEl = document.getElementById("hotkey-input");
   var hotkeyFeedbackEl = document.getElementById("hotkey-feedback");
+  var hotkeyTrayNoteEl = document.getElementById("hotkey-tray-note");
 
   var settingsCardEl = document.getElementById("settings-card");
   var settingLangEl = document.getElementById("setting-language");
@@ -71,6 +73,7 @@
   var leaveGroupDescEl = document.getElementById("leave-group-desc");
   var leaveGroupErrorEl = document.getElementById("leave-group-error");
   var confirmLeaveGroupBtnEl = document.getElementById("confirm-leave-group-btn");
+  var retryLeaveGroupBtnEl = document.getElementById("retry-leave-group-btn");
   var cancelLeaveGroupBtnEl = document.getElementById("cancel-leave-group-btn");
   var closeLeaveGroupBtnEl = document.getElementById("close-leave-group-btn");
 
@@ -88,6 +91,7 @@
   var addGroupCheckResultEl = document.getElementById("add-group-check-result");
   var addJoinWorkdirWrapEl = document.getElementById("add-join-workdir-wrap");
   var addGroupWorkdirEl = document.getElementById("add-group-workdir");
+  var addLinkErrorEl = document.getElementById("add-link-error");
   var addJoinErrorEl = document.getElementById("add-join-error");
   var addJoinProgressEl = document.getElementById("add-join-progress");
   var bridgeRepoBannerEl = document.getElementById("bridge-repo-banner");
@@ -210,6 +214,8 @@
       badge_tooltip: "{group} 可以升级协议到 {version}",
       badge_tooltip_nover: "{group} 可以升级协议",
       badge_upgrade_short: "升级",
+      badge_unsupported: "不支持",
+      banner_update_app: "请更新 Dot Bridge。",
       menu_upgrade: "查看协议更新",
       notice_update_label: "更新",
       modal_title: "协议更新内容",
@@ -222,13 +228,12 @@
       modal_done: "完成",
       modal_upgrade_btn: "升级协议",
       modal_upgrade_all_btn: "全部升级",
-      modal_upgrade_skip_btn: "全部升级（跳过 {skip} 个）",
+      modal_upgrade_rest_btn: "升级其余",
       modal_choose_btn: "去选择",
       modal_upgrading_btn: "升级中…",
       modal_repreview_btn: "重新预览",
       retry_btn: "重试",
       summary_ready: "可升级 {n} 个",
-      summary_conflict: "需要你选择 {n} 个",
       summary_no_push: "无写权限 {n} 个",
       summary_unsupported: "需更新客户端 {n} 个",
       summary_loading: "检查中 {n} 个",
@@ -258,7 +263,6 @@
       mode_standard: "标准升级",
       mode_three_way: "三方合并（保留本群改动）",
       mode_overwrite: "整份覆盖",
-      merge_summary_tpl: "保留 {keep} 处本群改动，加入 {add} 处新内容，有 {conflict} 处需要你选。",
       count_keep: "保留 {n}",
       count_add: "加入 {n}",
       count_conflict: "需选择 {n}",
@@ -283,14 +287,9 @@
       full_diff_summary: "{changed} / {total} 个文件有改动",
       file_changed: "有改动",
       file_unchanged: "无变化",
-      footer_need_choose: "还有 {n} 处需要选择后才能升级",
       footer_no_diff: "合并结果与本群现状相同，无需提交",
       footer_need_repreview: "请先重新预览后再确认升级",
       footer_ready: "核对无误后点击「全部升级」进行二次确认",
-      footer_all_ready: "将升级 {n} 个群，点击「全部升级」后需再次确认",
-      footer_ready_with_ro: "将升级 {n} 个群，其余 {ro} 个不可升级将跳过",
-      footer_skip_conflicts: "有 {c} 个群需要你选择，升级时将跳过这些群",
-      footer_only_conflicts: "有 {c} 个群需要你选择后才能升级",
       footer_no_eligible: "当前没有可升级的群",
       footer_all_done: "可升级的群组已全部处理完成",
       footer_upgrading_group: "正在升级 {group}（{idx}/{total}）…",
@@ -299,7 +298,7 @@
       confirm_single_title: "现在升级这 1 个群吗？",
       confirm_desc: "将向 {group}（分支 {branch}）推送一个只包含 .bridge/PROTOCOL.md、.bridge/TEMPLATE.md 与 .bridge/VERSION 的提交，升级协议到 {version}。",
       confirm_batch_desc: "将依次向以上 {n} 个群各自推送一个只包含 .bridge/PROTOCOL.md、.bridge/TEMPLATE.md 与 .bridge/VERSION 的提交。",
-      confirm_batch_skip_note: "另有 {skip} 个群本次将被跳过。",
+      confirm_single_desc: "将向这个群推送一个只包含 .bridge/PROTOCOL.md、.bridge/TEMPLATE.md 与 .bridge/VERSION 的提交。",
       confirm_overwrite_note: "注意：当前为整份覆盖模式，本群对协议文件的改动会被覆盖。",
       confirm_overwrite_groups: "注意：以下群组为整份覆盖模式，本群对协议文件的改动会被覆盖：{groups}",
       confirm_tag_overwrite: "整份覆盖",
@@ -329,29 +328,30 @@
       badge_tooltip: "{group} can upgrade protocol to {version}",
       badge_tooltip_nover: "{group} can upgrade protocol",
       badge_upgrade_short: "Update",
+      badge_unsupported: "Unsupported",
+      banner_update_app: "Update Dot Bridge to use it.",
       menu_upgrade: "View protocol update",
       notice_update_label: "Update",
       modal_title: "Protocol update",
       modal_sub_count: "{n} groups",
       modal_sub_single: "1 group",
       modal_empty: "No groups have a protocol upgrade available.",
-      modal_loading: "Loading protocol update preview...",
-      modal_updating: "Updating preview with your choices...",
+      modal_loading: "Loading protocol update preview…",
+      modal_updating: "Updating preview with your choices…",
       modal_close: "Close",
       modal_done: "Done",
       modal_upgrade_btn: "Upgrade",
       modal_upgrade_all_btn: "Upgrade all",
-      modal_upgrade_skip_btn: "Upgrade ready (skip {skip})",
+      modal_upgrade_rest_btn: "Upgrade the rest",
       modal_choose_btn: "Resolve",
-      modal_upgrading_btn: "Upgrading...",
+      modal_upgrading_btn: "Upgrading…",
       modal_repreview_btn: "Preview again",
       retry_btn: "Retry",
       summary_ready: "{n} ready",
-      summary_conflict: "{n} need choice",
-      summary_no_push: "{n} no write access",
+      summary_no_push: "{n} without write access",
       summary_unsupported: "{n} unsupported",
       summary_loading: "{n} checking",
-      summary_preview_err: "{n} preview failed",
+      summary_preview_err: "{n} failed to preview",
       summary_no_diff: "{n} unchanged",
       summary_done: "{n} upgraded",
       summary_failed: "{n} failed",
@@ -362,22 +362,21 @@
       chip_overwrite: "Original missing, full overwrite",
       chip_no_push: "Requires write access",
       chip_unsupported: "Unsupported version",
-      chip_loading: "Checking...",
+      chip_loading: "Checking…",
       chip_preview_err: "Preview failed",
       chip_no_diff: "No changes",
-      chip_upgrading: "Upgrading...",
+      chip_upgrading: "Upgrading…",
       chip_upgraded: "Upgraded",
       chip_upgraded_sha: "Upgraded {sha}",
       no_push_body_title: "Requires a member with write access",
       no_push_body_desc: "Your account does not have push access for this group. It will be skipped during upgrade.",
       unsupported_body_title: "Protocol version unsupported by this Dot Bridge",
       version_target: "Target {version}",
-      version_base: "Base {version}",
+      version_base: "Original {version}",
       branch_label: "Branch {branch}",
       mode_standard: "Standard upgrade",
-      mode_three_way: "Three-way merge (keeps customizations)",
+      mode_three_way: "Merge, keeps group changes",
       mode_overwrite: "Full overwrite",
-      merge_summary_tpl: "Keep {keep} group customization(s), add {add} new change(s), {conflict} conflict(s) to choose.",
       count_keep: "Keep {n}",
       count_add: "Add {n}",
       count_conflict: "Choose {n}",
@@ -402,29 +401,24 @@
       full_diff_summary: "{changed} / {total} files changed",
       file_changed: "Changed",
       file_unchanged: "No changes",
-      footer_need_choose: "Resolve {n} remaining conflict(s) to upgrade",
       footer_no_diff: "Merged result matches current group files; nothing to commit",
       footer_need_repreview: "Preview again before confirming the upgrade",
       footer_ready: "Ready. Click Upgrade all to confirm.",
-      footer_all_ready: "{n} group(s) ready. Click Upgrade all to confirm.",
-      footer_ready_with_ro: "{n} group(s) ready; {ro} ineligible will be skipped.",
-      footer_skip_conflicts: "{c} group(s) need choices and will be skipped.",
-      footer_only_conflicts: "Resolve choices in {c} group(s) to upgrade.",
       footer_no_eligible: "No groups eligible to upgrade.",
       footer_all_done: "All eligible groups processed.",
-      footer_upgrading_group: "Upgrading {group} ({idx}/{total})...",
+      footer_upgrading_group: "Upgrading {group} ({idx}/{total})…",
       confirm_title: "Upgrade now?",
       confirm_batch_title: "Upgrade these {n} groups now?",
       confirm_single_title: "Upgrade this 1 group now?",
       confirm_desc: "Push a single commit to {group} (branch {branch}) updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION to protocol {version}.",
       confirm_batch_desc: "Push one commit to each group above ({n}), updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION.",
-      confirm_batch_skip_note: "{skip} other group(s) will be skipped.",
+      confirm_single_desc: "Push one commit to this group, updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION.",
       confirm_overwrite_note: "Warning: Overwrite mode will replace this group's customizations to protocol files.",
       confirm_overwrite_groups: "Warning: Overwrite mode will replace group customizations for: {groups}",
       confirm_tag_overwrite: "Overwrite",
       confirm_cancel: "Cancel",
       confirm_yes: "Yes, upgrade now",
-      progress_pushing: "Pushing protocol upgrade commit...",
+      progress_pushing: "Pushing protocol upgrade commit…",
       success_title: "Protocol upgraded",
       success_detail: "{group} upgraded to protocol {version}",
       success_sha_prefix: "Commit",
@@ -435,6 +429,8 @@
       reason_no_push: "A member with write access must upgrade this group."
     },
     ja: {
+      badge_unsupported: "未対応",
+      banner_update_app: "Dot Bridge を更新してください。",
       banner_region_aria: "プロトコル更新のお知らせ",
       banner_multi_upgrade: "{n} 件のグループでプロトコルを更新できます",
       banner_can_upgrade: "{group} のプロトコルを {version} に更新できます",
@@ -460,17 +456,16 @@
       modal_done: "完了",
       modal_upgrade_btn: "プロトコルを更新",
       modal_upgrade_all_btn: "すべて更新",
-      modal_upgrade_skip_btn: "準備済みを更新（{skip} 件スキップ）",
+      modal_upgrade_rest_btn: "残りを更新",
       modal_choose_btn: "選択へ",
       modal_upgrading_btn: "更新中…",
       modal_repreview_btn: "再プレビュー",
       retry_btn: "再試行",
       summary_ready: "更新可能 {n} 件",
-      summary_conflict: "要選択 {n} 件",
       summary_no_push: "権限なし {n} 件",
       summary_unsupported: "未対応 {n} 件",
       summary_loading: "確認中 {n} 件",
-      summary_preview_err: "取得失敗 {n} 件",
+      summary_preview_err: "プレビュー失敗 {n} 件",
       summary_no_diff: "変更なし {n} 件",
       summary_done: "更新済み {n} 件",
       summary_failed: "失敗 {n} 件",
@@ -496,7 +491,6 @@
       mode_standard: "標準の更新",
       mode_three_way: "3方向マージ（独自変更を保持）",
       mode_overwrite: "全面上書き",
-      merge_summary_tpl: "グループの独自変更を {keep} 件保持、新しい変更を {add} 件追加、選択が必要な競合が {conflict} 件あります。",
       count_keep: "保持 {n}",
       count_add: "追加 {n}",
       count_conflict: "要選択 {n}",
@@ -515,20 +509,15 @@
       choose_group: "グループの版を残す",
       choose_template: "新テンプレートを使う",
       conflict_pending: "選択が必要",
-      conflict_chosen_group: "選択済み: グループ版",
-      conflict_chosen_template: "選択済み: 新テンプレート",
+      conflict_chosen_group: "選択済み：グループ版",
+      conflict_chosen_template: "選択済み：新テンプレート",
       full_diff_title: "変更内容の全文",
-      full_diff_summary: "{total} 件中 {changed} 件のファイルに変更あり",
+      full_diff_summary: "{changed}/{total} 件に変更あり",
       file_changed: "変更あり",
       file_unchanged: "変更なし",
-      footer_need_choose: "更新するには残り {n} 件を選択してください",
       footer_no_diff: "マージ結果が現在のファイルと同一のため送信不要です",
       footer_need_repreview: "確認前に再プレビューしてください",
       footer_ready: "内容を確認し、「すべて更新」から最終確認へ進めます",
-      footer_all_ready: "{n} 件のグループを更新できます。クリック後に最終確認します",
-      footer_ready_with_ro: "{n} 件を更新します（権限なし等の {ro} 件はスキップ）",
-      footer_skip_conflicts: "{c} 件のグループは選択が必要なためスキップされます",
-      footer_only_conflicts: "更新するには {c} 件のグループで選択してください",
       footer_no_eligible: "プロトコルを更新できるグループはありません",
       footer_all_done: "対象のグループの処理が完了しました",
       footer_upgrading_group: "{group} を更新中（{idx}/{total}）…",
@@ -536,10 +525,10 @@
       confirm_batch_title: "これら {n} 件のグループのプロトコルを今すぐ更新しますか？",
       confirm_single_title: "この 1 件のグループのプロトコルを今すぐ更新しますか？",
       confirm_desc: "{group}（ブランチ {branch}）へ .bridge/PROTOCOL.md、.bridge/TEMPLATE.md、.bridge/VERSION のみを含むコミットをプッシュし、プロトコルを {version} に更新します。",
-      confirm_batch_desc: "上の {n} 件のグループそれぞれに .bridge/PROTOCOL.md、.bridge/TEMPLATE.md、.bridge/VERSION のみを含むコミットを順次プッシュします。",
-      confirm_batch_skip_note: "他の {skip} 件のグループはスキップされます。",
-      confirm_overwrite_note: "注意: 全面上書きモードのため、このグループの独自変更は上書きされます。",
-      confirm_overwrite_groups: "注意: 全面上書きモードのため独自変更が上書きされます: {groups}",
+      confirm_batch_desc: "上の {n} 件のグループそれぞれに、.bridge/ の PROTOCOL.md、TEMPLATE.md、VERSION だけを更新するコミットを順次プッシュします。",
+      confirm_single_desc: "このグループに、.bridge/ の PROTOCOL.md、TEMPLATE.md、VERSION だけを更新するコミットをプッシュします。",
+      confirm_overwrite_note: "注意：全面上書きモードのため、このグループの独自変更は上書きされます。",
+      confirm_overwrite_groups: "注意：全面上書きモードのため独自変更が上書きされます：{groups}",
       confirm_tag_overwrite: "全面上書き",
       confirm_cancel: "キャンセル",
       confirm_yes: "はい、更新する",
@@ -558,6 +547,11 @@
   function getUiLang() {
     var lang = window.DotBridgeData && window.DotBridgeData.language;
     return (lang === "en" || lang === "ja") ? lang : "zh";
+  }
+
+  // Sentences that stand one after another: a space between them only where the script uses one.
+  function joinSentences(list) {
+    return list.filter(Boolean).join(getUiLang() === "en" ? " " : "");
   }
 
   function U(key, vars) {
@@ -602,6 +596,7 @@
       err_size_mismatch: "安装包大小校验未通过，已中止安装。",
       err_launch_failed: "启动安装程序失败，请重试。",
       err_preview_changed: "更新预览已过期或当前版本暂不可安装，请重试。",
+      err_no_update: "当前没有可安装的更新。",
       err_confirm_required: "需要再次确认后才能开始安装。",
       err_busy: "已有操作正在运行，请稍后再试。",
       modal_title: "Dot Bridge 更新",
@@ -622,7 +617,6 @@
       opinion_error_prefix: "未能生成模型意见（不影响更新）：",
       opinion_error_fallback: "未能生成模型意见，不影响更新。",
       files_heading: "改动文件",
-      files_total: "共 {n} 个文件",
       files_none: "本次更新未列出文件改动。",
       files_added: "新增",
       files_modified: "修改",
@@ -644,6 +638,8 @@
       confirm_yes: "是，现在更新",
       phase_downloading: "下载中",
       phase_verifying: "校验中",
+      phase_done_downloading: "已下载",
+      phase_done_verifying: "已校验",
       phase_launching: "启动安装程序",
       progress_downloading: "正在下载安装包…",
       progress_verifying: "正在校验安装包签名与文件哈希…",
@@ -663,14 +659,14 @@
       settings_title: "Software update",
       settings_ver_prefix: "v{version}",
       settings_ver_dev: "Dev",
-      settings_last_check: "Last checked: {time}",
+      settings_last_check: "Last check: {time}",
       settings_never_checked: "Not checked yet",
-      settings_checking: "Checking for updates...",
+      settings_checking: "Checking for updates…",
       settings_up_to_date: "Up to date",
       settings_found: "Update found: {version}",
       settings_dev_note: "In-app updates are disabled in a development checkout",
       settings_check_btn: "Check for updates",
-      settings_checking_btn: "Checking...",
+      settings_checking_btn: "Checking…",
       settings_view_btn: "View update",
       err_unverified: "Update signature verification failed. The update was rejected.",
       err_network: "Could not reach the update server. Check your connection and try again.",
@@ -680,14 +676,15 @@
       err_size_mismatch: "Package size check failed. Installation was aborted.",
       err_launch_failed: "Could not launch the installer. Please retry.",
       err_preview_changed: "Update preview changed or cannot be installed. Please retry.",
+      err_no_update: "There is no update to install right now.",
       err_confirm_required: "Explicit confirmation is required before installing.",
       err_busy: "Another operation is running. Try again later.",
       modal_title: "Dot Bridge update",
-      modal_loading: "Loading update preview and file changes...",
+      modal_loading: "Loading update preview and file changes…",
       modal_close: "Close",
       modal_done: "Done",
       modal_update_btn: "Update",
-      modal_updating_btn: "Updating...",
+      modal_updating_btn: "Updating…",
       modal_retry_btn: "Retry",
       ver_current: "Current v{version}",
       ver_new: "New v{version}",
@@ -700,7 +697,6 @@
       opinion_error_prefix: "Could not generate model opinion (update unaffected): ",
       opinion_error_fallback: "Could not generate model opinion. You can still update.",
       files_heading: "Changed files",
-      files_total: "{n} file(s)",
       files_none: "No file changes listed for this update.",
       files_added: "Added",
       files_modified: "Modified",
@@ -712,7 +708,7 @@
       verify_line: "The package signature and file SHA-256 hashes are checked automatically before launching the installer.",
       footer_ready: "Ready. Click Update to confirm.",
       footer_cannot_install: "Automatic in-app install is unavailable for this version or platform. Please update manually from the release page.",
-      footer_loading: "Loading update preview...",
+      footer_loading: "Loading update preview…",
       footer_preview_error: "Could not load update preview. Click Retry.",
       footer_install_error: "Update did not complete. Click Retry to re-check and install.",
       footer_success: "Installer launched. Dot Bridge will close now.",
@@ -722,10 +718,12 @@
       confirm_yes: "Yes, update now",
       phase_downloading: "Downloading",
       phase_verifying: "Verifying",
+      phase_done_downloading: "Downloaded",
+      phase_done_verifying: "Verified",
       phase_launching: "Launching installer",
-      progress_downloading: "Downloading update package...",
-      progress_verifying: "Verifying signature and file hashes...",
-      progress_launching: "Launching installer...",
+      progress_downloading: "Downloading update package…",
+      progress_verifying: "Verifying signature and file hashes…",
+      progress_launching: "Launching installer…",
       success_title: "Installer launched",
       success_detail: "Dot Bridge will close now and reopen after updating to {version}.",
       error_preview_fallback: "Could not load update preview. Please retry.",
@@ -741,7 +739,7 @@
       settings_title: "ソフトウェア更新",
       settings_ver_prefix: "v{version}",
       settings_ver_dev: "開発版",
-      settings_last_check: "最終確認: {time}",
+      settings_last_check: "最終確認：{time}",
       settings_never_checked: "未確認",
       settings_checking: "更新を確認中…",
       settings_up_to_date: "最新バージョンです",
@@ -758,6 +756,7 @@
       err_size_mismatch: "パッケージサイズの検証に失敗したため中止しました。",
       err_launch_failed: "インストーラーを起動できませんでした。再試行してください。",
       err_preview_changed: "更新プレビューが変更されたか、インストールできません。再試行してください。",
+      err_no_update: "現在インストールできる更新はありません。",
       err_confirm_required: "インストールを開始するには再確認が必要です。",
       err_busy: "別の操作を実行中です。しばらくしてから再試行してください。",
       modal_title: "Dot Bridge の更新",
@@ -768,17 +767,16 @@
       modal_updating_btn: "更新中…",
       modal_retry_btn: "再試行",
       ver_current: "現在 v{version}",
-      ver_new: "新版 v{version}",
+      ver_new: "新バージョン v{version}",
       notes_heading: "リリースノート",
       notes_empty: "リリースノートはありません。",
       opinion_label: "モデルの意見",
       opinion_disclaimer: "モデルの意見は参考情報です。リリースノートとファイル一覧を基準にしてください。",
       opinion_pending: "モデルの意見を生成中です。下のリリースノートと変更ファイルを確認できます。",
       opinion_none: "AI 分析が無効のためモデルの意見はありません。更新には影響しません。",
-      opinion_error_prefix: "モデルの意見を取得できませんでした（更新は可能です）: ",
+      opinion_error_prefix: "モデルの意見を取得できませんでした（更新は可能です）：",
       opinion_error_fallback: "モデルの意見を取得できませんでしたが、更新は可能です。",
       files_heading: "変更されるファイル",
-      files_total: "計 {n} 件",
       files_none: "変更ファイルの一覧はありません。",
       files_added: "追加",
       files_modified: "変更",
@@ -800,6 +798,8 @@
       confirm_yes: "はい、今すぐ更新",
       phase_downloading: "ダウンロード中",
       phase_verifying: "検証中",
+      phase_done_downloading: "ダウンロード済み",
+      phase_done_verifying: "検証済み",
       phase_launching: "インストーラーを起動中",
       progress_downloading: "更新パッケージをダウンロード中…",
       progress_verifying: "パッケージの署名とファイルハッシュを検証中…",
@@ -1014,9 +1014,30 @@
     }
   }
 
+  // The row of buttons a toast must not cover, in whatever is open on top (DotBridgeData.placeToast).
+  function toastAnchors() {
+    function isOpen(el) { return Boolean(el && el.classList.contains("is-open")); }
+    if (isAppUpdateConfirmOpen()) return [appUpdateConfirmDialogEl.querySelector(".remark-actions")];
+    if (isAppUpdateModalOpen()) return [document.getElementById("app-update-modal-footer")];
+    if (isUpgradeConfirmOpen()) return [upgradeConfirmDialogEl.querySelector(".remark-actions")];
+    if (isUpgradeModalOpen()) return [document.getElementById("upgrade-modal-footer")];
+    var deviceFooter = devicesCtrl && devicesCtrl.modalFooter();
+    if (deviceFooter) return [deviceFooter];
+    if (isOpen(addGroupSheetEl)) return [addGroupFooterEl];
+    if (isOpen(inviteSheetEl)) return [document.getElementById("invite-footer")];
+    if (isOpen(noticeSheetEl)) return [noticeFooterEl];
+    var card = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl].find(isOpen);
+    // There is room for a toast between a card and the sidebar's footer, unless the window is low.
+    if (card && footerEl.getBoundingClientRect().top - card.getBoundingClientRect().bottom < 60) {
+      return [card.querySelector(".setting-update-actions, .remark-actions")];
+    }
+    return [footerEl];
+  }
+
   function showToast(text, duration) {
     if (!text) return;
     toastEl.textContent = String(text);
+    window.DotBridgeData.placeToast(toastEl, toastAnchors());
     toastEl.classList.add("is-show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
@@ -1410,7 +1431,11 @@
     // The global hotkey exists only while the tray runs (it registers it): no hint that would not work.
     var ready = state.hotkeyReady !== false;
     var hk = ready ? configured : "";
-    if (hotkeySettingValEl) hotkeySettingValEl.textContent = configured || T("shell.hotkey_off_value");
+    if (hotkeySettingValEl) {
+      hotkeySettingValEl.textContent = !configured ? T("shell.hotkey_off_value")
+        : (ready ? configured : T("shell.hotkey_inactive_value", { hotkey: configured }));
+    }
+    if (hotkeyTrayNoteEl) hotkeyTrayNoteEl.classList.toggle("is-hidden-el", ready);
     shortcutEl.classList.toggle("is-hidden-el", !ready);
     if (hk) {
       shortcutEl.textContent = hk;
@@ -2350,9 +2375,31 @@
     groupRowRedraws.push(function () { draw(findGroupByKey(g.group) || g); });
   }
 
+  // Nothing could be read yet, which is not the same as having nothing.
+  function createListFailedEl(withRetry) {
+    var box = document.createElement("div");
+    box.className = "nav-failed";
+    var text = document.createElement("span");
+    setKeyText(text, "shell.list_failed");
+    box.appendChild(text);
+    if (withRetry) {
+      var retry = document.createElement("button");
+      retry.className = "btn-soft";
+      retry.type = "button";
+      setKeyText(retry, "common.retry");
+      retry.addEventListener("click", function () { refresh(); });
+      box.appendChild(retry);
+    }
+    return box;
+  }
+
   function renderGroups(groups) {
     groupRowRedraws = [];
     clearChildren(groupListEl);
+    if (state.data && state.data.load_failed) {
+      groupListEl.appendChild(createListFailedEl(true));
+      return;
+    }
     if (!groups || !groups.length) {
       var empty = document.createElement("div");
       empty.className = "nav-empty";
@@ -2533,7 +2580,7 @@
         var upgTxt = document.createElement("span");
         upgBadgeBtn.appendChild(upgTxt);
         drawGroupRowWords(g, function () {
-          upgTxt.textContent = verStr || U("badge_upgrade_short");
+          upgTxt.textContent = upgSt.supported === false ? U("badge_unsupported") : (verStr || U("badge_upgrade_short"));
           var upgTip = upgCanAct
             ? (verStr ? U("badge_tooltip", { group: labelText, version: verStr }) : U("badge_tooltip_nover", { group: labelText }))
             : (upgradeReasonText(upgSt.reason, upgSt.reason_code)
@@ -2603,6 +2650,10 @@
     var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
     var buckets = orderPendingByGroup(pending, groups, state.chatTarget);
 
+    if (state.data && state.data.load_failed) {
+      pendingListEl.appendChild(createListFailedEl(false));
+      return;
+    }
     if (!buckets.length) {
       var empty = document.createElement("div");
       empty.className = "nav-empty";
@@ -2639,7 +2690,7 @@
           tag: T("shell.warning_tag"),
           tagClass: "pill-warn",
           label: warnTitle,
-          sub: warnBy ? warnBy.text : "",
+          sub: warnBy ? warnBy.brief : "",
           title: warnBy ? warnBy.title : "",
           badge: p.is_new ? T("shell.new_badge") : "",
           active: Boolean(state.activeNavKeys[warnNavKey]),
@@ -2749,6 +2800,10 @@
 
   function renderStarred(starred) {
     clearChildren(starredListEl);
+    if (state.data && state.data.load_failed) {
+      starredListEl.appendChild(createListFailedEl(false));
+      return;
+    }
     if (!starred || !starred.length) {
       var empty = document.createElement("div");
       empty.className = "nav-empty";
@@ -2800,7 +2855,7 @@
   function renderFooter(data) {
     var status = data.status || {};
     var level = status.level || "ok";
-    var rawLine = status.line || T("shell.status_ok");
+    var rawLine = status.line || T(data.load_failed ? "notices.sidebar_load_failed" : "shell.status_ok");
     var line = String(rawLine).trim().replace(/[\u3002.]+$/, "");
     statusTextEl.textContent = line;
     statusTextEl.title = line;
@@ -2962,11 +3017,17 @@
     if (remarkTitleEl) remarkTitleEl.textContent = T("shell.remarks_title");
     renderTrayWords();
     if (!state.data) {
-      statusTextEl.textContent = T("shell.loading");
+      statusTextEl.textContent = T(notConnected ? "shell.not_connected" : "shell.loading");
+      statusDotEl.classList.toggle("is-red", notConnected);
       if (scanBtnEl) scanBtnEl.title = T("shell.scan_tip");
     }
   }
+  var notConnected = false;
   renderShellChrome();
+  window.DotBridgeData.onConnectFailed(function () {
+    notConnected = true;
+    renderShellChrome();
+  });
 
   // A language switch, whoever made it: redraw in place what is on screen. Inputs keep what was typed (the
   // remarks, the shortcut field and a rename are not rebuilt; their labels follow through apply()).
@@ -3090,6 +3151,22 @@
     }
   }
 
+  // The nicknames could not be read: the reason and a way to try again, and nothing to save over them.
+  function showRemarksFailure(group, message) {
+    clearChildren(remarkRowsEl);
+    var box = document.createElement("div");
+    box.className = "sheet-error remark-failure";
+    box.setAttribute("role", "alert");
+    if (message) box.textContent = message; else setKeyText(box, "shell.remarks_load_failed");
+    var retry = document.createElement("button");
+    retry.className = "btn-soft remark-retry-btn";
+    retry.type = "button";
+    setKeyText(retry, "common.retry");
+    retry.addEventListener("click", function () { loadRemarksGroup(group); });
+    remarkRowsEl.appendChild(box);
+    remarkRowsEl.appendChild(retry);
+  }
+
   function loadRemarksGroup(group) {
     if (!group) return Promise.resolve();
     var request = ++state.remarksRequest;
@@ -3104,6 +3181,7 @@
     loading.className = "nav-empty";
     setKeyText(loading, "shell.loading");
     remarkRowsEl.appendChild(loading);
+    saveRemarkBtnEl.disabled = true;
 
     return Promise.all([
       window.DotBridgeData.getSettings(group),
@@ -3113,12 +3191,7 @@
       var settings = results[0];
       var res = results[1];
       if (settings && settings.ok === false) {
-        clearChildren(remarkRowsEl);
-        var errEl = document.createElement("div");
-        errEl.className = "nav-empty";
-        if (settings.error) errEl.textContent = settings.error; else setKeyText(errEl, "shell.remarks_load_failed");
-        remarkRowsEl.appendChild(errEl);
-        showToast(settings.error || T("shell.remarks_load_failed"));
+        showRemarksFailure(group, settings.error);
         return;
       }
 
@@ -3197,15 +3270,10 @@
         });
       }
       state.remarksRenderedGroup = group;
+      saveRemarkBtnEl.disabled = state.remarksSaving;
     }, function (err) {
       if (request !== state.remarksRequest) return;
-      var msg = (err && err.message) || "";
-      clearChildren(remarkRowsEl);
-      var errEl = document.createElement("div");
-      errEl.className = "nav-empty";
-      if (msg) errEl.textContent = msg; else setKeyText(errEl, "shell.remarks_load_failed");
-      remarkRowsEl.appendChild(errEl);
-      showToast(msg || T("shell.remarks_load_failed"));
+      showRemarksFailure(group, (err && err.message) || "");
     });
   }
 
@@ -3373,14 +3441,11 @@
       } else {
         setHotkeyFeedback(parsed.error, true);
       }
-      showToast(parsed.error);
       return;
     }
     window.DotBridgeData.setHotkey(parsed.canonical).then(function (res) {
       if (res && res.ok === false) {
-        var errMsg = res.error || T("shell.hotkey_save_failed");
-        setHotkeyFeedback(errMsg, true);
-        showToast(errMsg);
+        if (res.error) setHotkeyFeedback(res.error, true); else setHotkeyHint("shell.hotkey_save_failed", null, true);
         return;
       }
       var finalKey = res && typeof res.hotkey === "string" ? res.hotkey : parsed.canonical;
@@ -3413,6 +3478,12 @@
     settingTrayBtnEl.setAttribute("aria-checked", on ? "true" : "false");
   }
 
+  // The chosen AI backend, or "" (the line that says nothing is chosen) when the list does not have it.
+  function chosenBackend(settings) {
+    var id = settings && settings.backend;
+    return ((settings && settings.options) || []).some(function (o) { return o.id === id; }) ? id : "";
+  }
+
   function renderSettingsModal(settings) {
     if (!settings || settings.ok === false) return;
     state.settings = settings;
@@ -3422,7 +3493,15 @@
     }
     populateSelect(settingLangEl, settings.languages || [], settings.language);
     populateSelect(settingBackendEl, settings.options || [], settings.backend);
-    if (!settings.backend) settingBackendEl.selectedIndex = -1;
+    if (!chosenBackend(settings)) {
+      // Nothing chosen yet: say so instead of showing an empty field. It cannot be chosen.
+      var unsetOpt = document.createElement("option");
+      unsetOpt.value = "";
+      unsetOpt.disabled = true;
+      setKeyText(unsetOpt, "shell.backend_unset");
+      settingBackendEl.insertBefore(unsetOpt, settingBackendEl.firstChild);
+      settingBackendEl.value = "";
+    }
     var handoffOpts = Array.isArray(settings.handoff_options) ? settings.handoff_options : [];
     if (handoffOpts.length) {
       settingHandoffEl.disabled = false;
@@ -3843,17 +3922,30 @@
       var button = document.createElement("button");
       button.className = "btn-soft sheet-result-action";
       sayText(button, "groupadmin.write_request_btn");
+      // What happened is said in a line of its own; only the comment to be posted is shown as code.
+      var said = document.createElement("div");
+      said.className = "is-hidden-el";
       var text = document.createElement("pre");
       text.className = "code-preview is-hidden-el";
+      var showSaid = function (className, key, vars) {
+        said.className = className;
+        sayText(said, key, vars);
+      };
+      // The backend's own reason, if it gave one; not the general sentence it uses when it has none.
+      var failure = function (result, key) {
+        var reason = result && typeof result.error === "string" ? result.error.trim() : "";
+        if (result && result.code === "join_failed" && DotBridgeI18n.lang() !== "zh") reason = "";
+        return joinSentences([T(key), reason]);
+      };
       var preview = null;
       button.onclick = function () {
         button.disabled = true;
         var posting = Boolean(preview);
         sayText(button, posting ? "groupadmin.sending_btn" : "groupadmin.checking_btn");
         window.DotBridgeData.writeRequest(res.key, preview, posting).then(function (result) {
-          text.classList.remove("is-hidden-el");
+          text.classList.add("is-hidden-el");
           if (result && result.sent) {
-            sayText(text, "groupadmin.request_sent");
+            showSaid("sheet-progress", "groupadmin.request_sent");
             button.remove();
             refresh();
             return;
@@ -3861,20 +3953,19 @@
           button.disabled = false;
           preview = result && result.ok && result.preview;
           if (!preview) {
-            sayText(text, function () {
-              return T(posting ? "groupadmin.request_unconfirmed_error" : "groupadmin.request_check_failed_error",
-                { error: joinError(result) });
+            showSaid("sheet-error", function () {
+              return failure(result, posting ? "groupadmin.request_unconfirmed_error" : "groupadmin.request_check_failed_error");
             });
             sayText(button, "groupadmin.write_request_btn");
             return;
           }
-          var shown = preview;
-          sayText(text, function () {
-            return T("groupadmin.request_comment_head", { login: shown.login }) + "\n\n" + shown.body;
-          });
+          showSaid("sheet-result-desc", "groupadmin.request_comment_head", { login: preview.login });
+          text.textContent = preview.body;
+          text.classList.remove("is-hidden-el");
           sayText(button, "groupadmin.post_comment_btn");
         });
       };
+      addGroupCheckResultEl.appendChild(said);
       addGroupCheckResultEl.appendChild(text);
       addGroupCheckResultEl.appendChild(button);
     }
@@ -3898,6 +3989,7 @@
     bridgePlatformEl.value = detectDefaultPlatform();
     bridgeAgentsLineEl.checked = false;
     sayText(addGroupCheckBtnEl, "groupadmin.check_btn");
+    setBoxMessage(addLinkErrorEl, "");
     setBoxMessage(addJoinErrorEl, "");
     setBoxMessage(addJoinProgressEl, "");
     setBoxMessage(bridgeFormErrorEl, "");
@@ -3914,10 +4006,11 @@
     if (state.addFlow.busy) return;
     var link = addGroupLinkEl.value.trim();
     if (!link) {
-      showToast(T("groupadmin.enter_link_toast"));
+      sayBox(addLinkErrorEl, "groupadmin.enter_link_toast");
       focusWithoutScroll(addGroupLinkEl);
       return;
     }
+    setBoxMessage(addLinkErrorEl, "");
     state.addFlow.link = link;
     state.addFlow.checkResult = null;
     state.addFlow.busy = true;
@@ -4355,6 +4448,12 @@
 
   /* ====== 退出群二次确认卡 ====== */
 
+  // Without the details there is nothing to confirm: the card offers to load them again in place of leaving.
+  function showLeaveRetry(failed) {
+    retryLeaveGroupBtnEl.classList.toggle("is-hidden-el", !failed);
+    confirmLeaveGroupBtnEl.classList.toggle("is-hidden-el", failed);
+  }
+
   function openLeaveGroupCard(groupObj, instant) {
     if (!groupObj || !groupObj.group) return;
     closeGroupMenu();
@@ -4387,6 +4486,7 @@
     setBoxMessage(leaveGroupErrorEl, "");
     confirmLeaveGroupBtnEl.disabled = true;
     sayText(confirmLeaveGroupBtnEl, "groupadmin.leave_title");
+    showLeaveRetry(false);
     cancelLeaveGroupBtnEl.disabled = false;
     closeLeaveGroupBtnEl.disabled = false;
     showFloatingCard(leaveGroupCardEl, Boolean(instant));
@@ -4401,6 +4501,7 @@
         leaveGroupDescEl.classList.add("is-hidden-el");
         sayBox(leaveGroupErrorEl, function () { return joinError(res, "groupadmin.leave_preview_failed"); });
         confirmLeaveGroupBtnEl.disabled = true;
+        showLeaveRetry(true);
         return;
       }
       var previewHash = typeof res.preview_hash === "string" ? res.preview_hash : "";
@@ -4800,13 +4901,24 @@
     return card;
   }
 
-  function renderNoticeList(container, items, isLoading) {
+  // retry: set when the list could not be read; with nothing to show it offers to try again ("no notifications"
+  // would not be true). The reason stands above the list.
+  function renderNoticeList(container, items, isLoading, retry) {
     clearChildren(container);
     if (isLoading && (!items || !items.length)) {
       var loading = document.createElement("div");
       loading.className = "notice-empty";
       loading.textContent = T("notices.loading");
       container.appendChild(loading);
+      return;
+    }
+    if (retry && (!items || !items.length)) {
+      var again = document.createElement("button");
+      again.className = "btn-soft notice-load-more";
+      again.type = "button";
+      again.textContent = T("common.retry");
+      again.addEventListener("click", retry);
+      container.appendChild(again);
       return;
     }
     if (!items || !items.length) {
@@ -5019,7 +5131,8 @@
         noticeSubEl.textContent = T("notices.history_all");
         noticeSubEl.classList.remove("is-hidden-el");
       }
-      renderNoticeList(noticeHistoryListEl, flow.historyItems, flow.historyLoading);
+      renderNoticeList(noticeHistoryListEl, flow.historyItems, flow.historyLoading,
+        flow.historyFailed ? openNoticeHistory : null);
       var hasMore = flow.historyLoaded && flow.historyItems.length < flow.historyTotal;
       noticeLoadMoreBtnEl.classList.toggle("is-hidden-el", !hasMore);
       noticeLoadMoreBtnEl.disabled = flow.historyLoading;
@@ -5063,7 +5176,8 @@
       noticeSubEl.classList.remove("is-hidden-el");
       noticeBackBtnEl.setAttribute("aria-label", T("notices.close_aria"));
       noticeBackBtnEl.title = T("notices.back_tip");
-      renderNoticeList(noticeRecentListEl, flow.recentItems, flow.recentLoading);
+      renderNoticeList(noticeRecentListEl, flow.recentItems, flow.recentLoading,
+        flow.recentFailed ? refreshNoticeRecentList : null);
     }
   }
 
@@ -5141,6 +5255,7 @@
     var reqId = ++flow.request;
     var displayed = flow.recentItems;
     flow.recentLoading = true;
+    flow.recentFailed = false;
     setBoxMessage(noticeRecentErrorEl, "");
     renderNoticeSheet();
 
@@ -5148,6 +5263,7 @@
       if (reqId === flow.request && flow.open) {
         flow.recentLoading = false;
         if (!res || res.ok === false) {
+          flow.recentFailed = true;
           showNoticeMessage(noticeRecentErrorEl, function () {
             return (res && res.error) || T("notices.load_failed");
           });
@@ -5300,7 +5416,9 @@
         return;
       }
       var sendError = (res && typeof res.error === "string" && res.error.trim()) ? res.error.trim() : "";
-      var errMsg = function () { return sendError || T("notices.send_failed"); };
+      var errMsg = function () {
+        return sendError || T(res && res.code === "preview_changed" ? "notices.preview_changed" : "notices.send_failed");
+      };
       // The text was previewed against an older state: back to the form, with the backend's reason.
       if (res && res.code === "preview_changed") {
         flow.announcePreview = null;
@@ -5353,6 +5471,7 @@
     flow.historyTotal = 0;
     flow.historyLoaded = false;
     flow.historyLoading = true;
+    flow.historyFailed = false;
     setBoxMessage(noticeHistoryErrorEl, "");
     renderNoticeSheet();
     resetSheetBodyScroll(noticeSheetEl);
@@ -5360,6 +5479,7 @@
     window.DotBridgeData.noticeHistory(0, NOTICE_HISTORY_LIMIT).then(function (res) {
       if (reqId !== flow.request) return;
       flow.historyLoading = false;
+      flow.historyFailed = !res || res.ok === false;
       if (!res || res.ok === false) {
         showNoticeMessage(noticeHistoryErrorEl, function () {
           return (res && res.error) || T("notices.history_load_failed");
@@ -5389,6 +5509,7 @@
     window.DotBridgeData.noticeHistory(0, limit).then(function (res) {
       if (reqId !== flow.request) return;
       flow.historyLoading = false;
+      flow.historyFailed = !res || res.ok === false;
       if (!res || res.ok === false) {
         showNoticeMessage(noticeHistoryErrorEl, function () {
           return (res && res.error) || T("notices.history_load_failed");
@@ -5504,6 +5625,17 @@
     return getUpgradeGroups(function (st) { return st.available; });
   }
 
+  // For a protocol this version cannot read: the known update of Dot Bridge, or a check for one in More settings.
+  function checkForNewerApp() {
+    var known = state.appUpdateStatus;
+    if (known && known.ok !== false && known.available) {
+      openAppUpdateModal(false);
+      return;
+    }
+    openSettingsModal(false);
+    runManualUpdateCheck();
+  }
+
   function renderUpgradeBanner() {
     if (!upgradeBannerSlotEl) return;
     upgradeBannerSlotEl.setAttribute("aria-label", U("banner_region_aria"));
@@ -5543,13 +5675,15 @@
       ? U("banner_newer", { group: newer[0].label })
       : U("banner_multi_newer", { n: newer.length });
     var reasonText = "";
+    var unsupported = false;
     if (!available.length) {
       titleEl.textContent = newerText;
     } else if (available.length === 1) {
       var single = available[0];
       var st = single.status;
       var targetVer = typeof st.target_version === "string" ? st.target_version.trim() : "";
-      if (st.supported === false && !targetVer) {
+      unsupported = st.supported === false && !targetVer;
+      if (unsupported) {
         titleEl.textContent = U("banner_unsupported", { group: single.label });
       } else if (targetVer) {
         titleEl.textContent = U("banner_can_upgrade", {
@@ -5559,7 +5693,9 @@
       } else {
         titleEl.textContent = U("banner_can_upgrade_nover", { group: single.label });
       }
-      if (!st.can_upgrade) {
+      if (unsupported) {
+        reasonText = U("banner_update_app");  // the title has said what is wrong
+      } else if (!st.can_upgrade) {
         reasonText = upgradeReasonText(st.reason, st.reason_code)
           || (st.supported === false ? U("reason_unsupported_fallback") : U("banner_all_no_push"));
       }
@@ -5606,9 +5742,10 @@
       var viewBtn = document.createElement("button");
       viewBtn.className = "upgrade-banner-btn";
       viewBtn.type = "button";
-      viewBtn.textContent = U("banner_view_update");
+      viewBtn.textContent = unsupported ? AU("settings_check_btn") : U("banner_view_update");
       viewBtn.addEventListener("click", function () {
-        openUpgradeModal(null, false);
+        if (unsupported) checkForNewerApp();
+        else openUpgradeModal(null, false);
       });
       actionRow.appendChild(viewBtn);
       banner.appendChild(actionRow);
@@ -6324,9 +6461,12 @@
     sumCard.className = "upgrade-summary-card";
     var sumTxt = document.createElement("div");
     sumTxt.className = "upgrade-summary-text";
-    sumTxt.textContent = U("merge_summary_tpl", {
-      keep: counts.keep, add: counts.add, conflict: countUnresolvedConflicts(prev)
-    });
+    var toChoose = countUnresolvedConflicts(prev);
+    sumTxt.textContent = joinSentences([
+      counts.keep > 0 ? TN("shell.upgrade_parts_kept", counts.keep) : "",
+      counts.add > 0 ? TN("shell.upgrade_parts_added", counts.add) : "",
+      toChoose > 0 ? TN("shell.upgrade_parts_to_choose", toChoose) : ""
+    ]) || U("file_unchanged");
     sumCard.appendChild(sumTxt);
 
     var chipRow = document.createElement("div");
@@ -6591,7 +6731,7 @@
       /* Top summary line */
       var summarySegments = [];
       if (stats.ready > 0) summarySegments.push({ text: U("summary_ready", { n: stats.ready }), tone: "ready" });
-      if (stats.conflict > 0) summarySegments.push({ text: U("summary_conflict", { n: stats.conflict }), tone: "conflict" });
+      if (stats.conflict > 0) summarySegments.push({ text: TN("shell.upgrade_need_choices", stats.conflict), tone: "conflict" });
       if (stats.done > 0) summarySegments.push({ text: U("summary_done", { n: stats.done }), tone: "done" });
       if (stats.failed > 0) summarySegments.push({ text: U("summary_failed", { n: stats.failed }), tone: "failed" });
       if (stats.noPush > 0) summarySegments.push({ text: U("summary_no_push", { n: stats.noPush }), tone: "muted" });
@@ -6762,7 +6902,7 @@
     if (flow.confirming) {
       upgradeConfirmOpenBtnEl.textContent = U("modal_upgrading_btn");
     } else if (eligibleKeys.length > 0 && conflictKeys.length > 0) {
-      upgradeConfirmOpenBtnEl.textContent = U("modal_upgrade_skip_btn", { skip: conflictKeys.length });
+      upgradeConfirmOpenBtnEl.textContent = U("modal_upgrade_rest_btn");  // the hint says how many are skipped
     } else {
       upgradeConfirmOpenBtnEl.textContent = U("modal_upgrade_all_btn");
     }
@@ -6780,17 +6920,17 @@
     } else if (allDone) {
       upgradeFooterHintEl.textContent = U("footer_all_done");
     } else if (eligibleKeys.length > 0 && conflictKeys.length > 0) {
-      upgradeFooterHintEl.textContent = U("footer_skip_conflicts", { c: conflictKeys.length });
+      upgradeFooterHintEl.textContent = TN("shell.upgrade_footer_conflicts_skipped", conflictKeys.length);
     } else if (eligibleKeys.length === 0 && conflictKeys.length > 0) {
-      upgradeFooterHintEl.textContent = U("footer_only_conflicts", { c: conflictKeys.length });
+      upgradeFooterHintEl.textContent = TN("shell.upgrade_footer_conflicts_first", conflictKeys.length);
     } else if (readyToConfirm) {
       var ineligibleCount = flow.order.filter(function (k) {
         var e = flow.entries[k];
         return e && e.confirmState !== "done" && eligibleKeys.indexOf(k) === -1;
       }).length;
       upgradeFooterHintEl.textContent = ineligibleCount > 0
-        ? U("footer_ready_with_ro", { n: eligibleKeys.length, ro: ineligibleCount })
-        : U("footer_all_ready", { n: eligibleKeys.length });
+        ? TN("shell.upgrade_footer_ready_skip", eligibleKeys.length, { skipped: ineligibleCount })
+        : TN("shell.upgrade_footer_ready", eligibleKeys.length);
     } else if (previewErrKeys.length > 0) {
       upgradeFooterHintEl.textContent = U("footer_need_repreview");
     } else {
@@ -7281,11 +7421,9 @@
       var e = flow.entries[k];
       return e && e.confirmState !== "done" && targets.indexOf(k) === -1;
     }).length;
-    var descText = U("confirm_batch_desc", { n: targets.length });
-    if (skippedCount > 0) {
-      descText += " " + U("confirm_batch_skip_note", { skip: skippedCount });
-    }
-    upgradeConfirmDescEl.textContent = descText;
+    upgradeConfirmDescEl.textContent = joinSentences([
+      targets.length === 1 ? U("confirm_single_desc") : U("confirm_batch_desc", { n: targets.length }),
+      skippedCount > 0 ? TN("shell.upgrade_confirm_skipped", skippedCount) : ""]);
 
     if (overwriteNames.length) {
       upgradeConfirmWarnEl.textContent = U("confirm_overwrite_groups", {
@@ -7481,7 +7619,8 @@
         focusWithoutScroll(upgradeCancelBtnEl || upgradeModalCloseBtnEl);
       }
 
-      showToast(U("batch_result_summary", { ok: succeeded, fail: failed, skip: skipped }), 3600);
+      // An open modal says it twice already, at the top and at each group.
+      if (!flow.open) showToast(U("batch_result_summary", { ok: succeeded, fail: failed, skip: skipped }), 3600);
       if (anySucceeded) {
         state.lastRenderSig = "";
         refresh();
@@ -7511,6 +7650,7 @@
     size_mismatch: "err_size_mismatch",
     launch_failed: "err_launch_failed",
     preview_changed: "err_preview_changed",
+    no_update: "err_no_update",
     confirm_required: "err_confirm_required",
     busy: "err_busy"
   };
@@ -7847,6 +7987,8 @@
     appUpdateModalSubEl.title = subText;
 
     clearChildren(appUpdateModalBodyEl);
+    // No verified update any more: trying again would give the same answer, so only Close is left.
+    var nothingToInstall = Boolean(!prev && flow.previewError && flow.previewError.code === "no_update");
 
     if (flow.loading && !prev) {
       var loadingBox = document.createElement("div");
@@ -7870,7 +8012,7 @@
         requestAppUpdatePreview({ reopenConfirmOnReady: false });
       });
       loadErrActions.appendChild(loadRetryBtn);
-      loadErr.appendChild(loadErrActions);
+      if (!nothingToInstall) loadErr.appendChild(loadErrActions);
       appUpdateModalBodyEl.appendChild(loadErr);
     } else if (prev) {
       /* Install success card */
@@ -7922,7 +8064,7 @@
           var isDone = idx < activeIdx;
           var isActive = idx === activeIdx;
           stepEl.className = "app-update-step" + (isDone ? " is-done" : (isActive ? " is-active" : ""));
-          stepEl.textContent = (isDone ? "✓ " : "") + AU("phase_" + phase);
+          stepEl.textContent = isDone ? "✓ " + AU("phase_done_" + phase) : AU("phase_" + phase);
           stepsRow.appendChild(stepEl);
         });
         progCard.appendChild(stepsRow);
@@ -8049,7 +8191,7 @@
 
       var filesTitle = document.createElement("h3");
       filesTitle.className = "app-update-files-title";
-      filesTitle.textContent = AU("files_heading") + " · " + AU("files_total", { n: totalFiles });
+      filesTitle.textContent = AU("files_heading") + " · " + TN("shell.update_files_total", totalFiles);
       filesHead.appendChild(filesTitle);
 
       var filesChips = document.createElement("div");
@@ -8167,10 +8309,10 @@
     appUpdateCancelBtnEl.disabled = Boolean(flow.installing);
 
     appUpdateRetryBtnEl.textContent = AU("modal_retry_btn");
-    appUpdateRetryBtnEl.classList.toggle("is-hidden-el", !hasErr || Boolean(flow.installSuccess));
+    appUpdateRetryBtnEl.classList.toggle("is-hidden-el", !hasErr || Boolean(flow.installSuccess) || nothingToInstall);
     appUpdateRetryBtnEl.disabled = Boolean(flow.loading || flow.installing);
 
-    appUpdateConfirmOpenBtnEl.classList.toggle("is-hidden-el", Boolean(flow.installSuccess));
+    appUpdateConfirmOpenBtnEl.classList.toggle("is-hidden-el", Boolean(flow.installSuccess) || nothingToInstall);
     appUpdateConfirmOpenBtnEl.textContent = flow.installing ? AU("modal_updating_btn") : AU("modal_update_btn");
     appUpdateConfirmOpenBtnEl.disabled = !readyToConfirm;
 
@@ -8183,6 +8325,8 @@
       appUpdateFooterHintEl.textContent = AU("footer_loading");
     } else if (flow.installError) {
       appUpdateFooterHintEl.textContent = AU("footer_install_error");
+    } else if (nothingToInstall) {
+      appUpdateFooterHintEl.textContent = "";
     } else if (flow.previewError) {
       appUpdateFooterHintEl.textContent = AU("footer_preview_error");
     } else if (prev && prev.can_install !== true) {
@@ -8569,7 +8713,7 @@
   // queued full refresh can be replaced by a focus one), so text the backend writes comes in the new language.
   var fullRefreshDue = false;
   function doRefresh(event) {
-    var full = fullRefreshDue;
+    var full = fullRefreshDue || Boolean(state.data && state.data.load_failed);
     fullRefreshDue = false;
     var langChanges = DotBridgeI18n.changeCount();
     var noticeCache = state.noticesCache;
@@ -8599,12 +8743,15 @@
       }
       if (!data) return;
       if (data.ok === false) {
-        if (!state.data) {
-          state.data = {groups: [], pending: [], starred: [], status: {line: data.error}};
+        var firstTime = !state.data;
+        if (firstTime || state.data.load_failed) {
+          // Nothing has been read yet: the lists say that, not that there is nothing, and the light is red.
+          state.data = {groups: [], pending: [], starred: [], load_failed: true,
+            status: {level: "red", line: typeof data.error === "string" ? data.error : ""}};
           state.lastRenderSig = "";
           renderAll();
         }
-        showToast(data.error || T("notices.sidebar_load_failed"));
+        if (!firstTime) showToast(data.error || T("notices.sidebar_load_failed"));
         return;
       }
       state.data = data;
@@ -8910,9 +9057,9 @@
 
   settingBackendEl.addEventListener("change", function () {
     var next = settingBackendEl.value;
-    var prev = state.settings ? state.settings.backend : next;
+    var prev = state.settings ? chosenBackend(state.settings) : next;
     if (next === "none" && !window.confirm(state.settings.skip_notice)) {
-      settingBackendEl.value = prev || "";
+      settingBackendEl.value = prev;
       return;
     }
     window.DotBridgeData.setSetupBackend(next, next === "none").then(function (res) {
@@ -9115,6 +9262,7 @@
 
   branchEl.addEventListener("input", invalidateCheck);
   addGroupLinkEl.addEventListener("input", function () {
+    setBoxMessage(addLinkErrorEl, "");
     if (state.addFlow.checkResult && branchEl.value === state.addFlow.checkResult.branch) branchEl.value = "";
     invalidateCheck();
   });
@@ -9233,12 +9381,22 @@
 
   closeLeaveGroupBtnEl.addEventListener("click", closeAllCards);
   cancelLeaveGroupBtnEl.addEventListener("click", closeAllCards);
+  retryLeaveGroupBtnEl.addEventListener("click", function () {
+    if (state.leaveTarget) openLeaveGroupCard({ group: state.leaveTarget.group, label: state.leaveTarget.label }, true);
+  });
   leaveGroupCardEl.addEventListener("keydown", blockEnterKey);
   confirmLeaveGroupBtnEl.addEventListener("keydown", blockEnterKey);
   confirmLeaveGroupBtnEl.addEventListener("click", confirmLeaveGroup);
 
   if (noticeBtnEl) {
     noticeBtnEl.addEventListener("click", function () {
+      // The top bar stays in reach while something else is open. Notices take its place, unless it is busy; an
+      // open notices panel stays as it is (an announcement may be half written).
+      if (state.noticeFlow.open || isAnySheetBusy() || state.leaveBusy) return;
+      closeAppUpdateModal(false);
+      closeUpgradeModal(false);
+      if (devicesCtrl && devicesCtrl.isModalOpen()) devicesCtrl.closeModal();
+      if (isAppUpdateModalOpen() || isUpgradeModalOpen() || (devicesCtrl && devicesCtrl.isModalOpen())) return;
       openNoticeSheet(false);
     });
   }

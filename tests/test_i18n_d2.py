@@ -170,7 +170,7 @@ class GroupAdminLanguageTests(unittest.TestCase):
         self.assertIn("Repository: owner/nobridge", dumps["bridge-form en direct"]["texts"])
         self.assertIn("A commit with only the files above will be pushed to owner/nobridge",
                       dumps["bridge-preview en direct"]["texts"])
-        self.assertIn("関連付けたフォルダー", dumps["bridge-preview ja direct"]["texts"])
+        self.assertIn("作業フォルダー", dumps["bridge-preview ja direct"]["texts"])
         self.assertIn("Organization repository", dumps["invite-preview en direct"]["texts"])
         self.assertIn("招待する GitHub ユーザー名を入力してください", dumps["invite-empty ja direct"]["texts"])
         self.assertIn("Leave group", dumps["leave en direct"]["texts"])
@@ -246,7 +246,7 @@ run(async () => {
   await page.settle();
   const buttons = () => document.querySelectorAll("#add-group-check-result .sheet-result-action");
   const button = buttons()[buttons().length - 1];
-  assert.equal(button.textContent, "预览写权限申请");
+  assert.equal(button.textContent, "申请写权限…");
   button.onclick();
   await page.settle();
   assert.equal(button.textContent, "检查中…");
@@ -255,22 +255,25 @@ run(async () => {
   preview.resolve({ok: true, preview: {login: "ann", body: "join request"}});
   await page.settle();
   const pre = document.querySelector("#add-group-check-result pre");
-  assert.equal(pre.textContent, "@ann · This commit comment will be visible to repository readers\n\njoin request");
+  const said = pre.previousElementSibling || pre.parentNode.children[pre.parentNode.children.indexOf(pre) - 1];
+  assert.equal(said.textContent, "@ann · This commit comment will be visible to repository readers");
+  assert.equal(pre.textContent, "join request");           // only the comment itself is shown as code
   assert.equal(button.textContent, "Post comment");
   await switchTo(page, "ja");
   assert.equal(buttons()[buttons().length - 1], button);   // the same button: its click still posts this preview
-  assert.equal(pre.textContent, "@ann · 次のコミットコメントはリポジトリの閲覧者に公開されます\n\njoin request");
+  assert.equal(said.textContent, "@ann · 次のコミットコメントはリポジトリの閲覧者に公開されます");
+  assert.equal(pre.textContent, "join request");
   assert.equal(button.textContent, "コメントを投稿");
   button.onclick();
   await page.settle();
   assert.equal(button.textContent, "送信中…");
   post.resolve({ok: false, error: ""});
   await page.settle();
-  assert.equal(pre.textContent, "送信できたか確認できませんでした。リポジトリを確認してください。自動では再試行しません。"
-               + "操作に失敗しました。リポジトリ、ブランチ、クローン先フォルダー、権限を確認してください。");
+  // The backend gave no reason: one sentence, in an error box, without a second one that only guesses.
+  assert.equal(said.textContent, "送信できたか確認できませんでした。リポジトリを確認してください。自動では再試行しません。");
+  assert.ok(said.className.includes("sheet-error") && pre.classList.contains("is-hidden-el"));
   await switchTo(page, "en");
-  assert.equal(pre.textContent, "Could not confirm delivery. Check the repository. It will not be retried automatically. "
-               + "Operation failed. Check the repository, branch, clone folder and permissions.");
+  assert.equal(said.textContent, "Could not confirm delivery. Check the repository. It will not be retried automatically.");
 });
 """)
 
@@ -312,7 +315,8 @@ run(async () => {
   const readOnly = "Joining read-only doesn't post a comment. After joining you can read letters but not send letters, "
     + "invite members or edit status.";
   assert.deepEqual(results, [
-    ["No bridge yet", "You can create a bridge in this repository", "Create a bridge here"],
+    ["No bridge yet", "A bridge is the .bridge/ folder in the repository, where the group's letters are kept. "
+      + "You can create one here.", "Create a bridge here"],
     ["No bridge yet", "Creating a bridge needs push access", ""],
     ["No bridge yet", "Creating a bridge needs push access", ""],
     ["Check failed", "该仓库还没有桥，请使用 create-bridge 建桥", ""],
@@ -507,9 +511,9 @@ run(async () => {
   page = sidebar({client_leave_group_preview: () => ({ok: false, error: ""})}, "?open=leave");
   await page.ready;
   await page.settle();
-  assert.equal(text("leave-group-error"), "获取退出预览失败");
+  assert.equal(text("leave-group-error"), "获取退出说明失败");
   await switchTo(page, "ja");
-  assert.equal(text("leave-group-error"), "退出のプレビューを取得できませんでした");
+  assert.equal(text("leave-group-error"), "退出の説明を取得できませんでした");
   assert.ok(!shown("leave-group-desc"));
   assert.equal(text("leave-group-desc"), "");    // the loading line it replaced is not written back
   await page.settle();

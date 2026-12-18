@@ -80,6 +80,8 @@
 
         <div class="setup-body" id="setup-body">
           <div class="setup-callout setup-callout--danger is-hidden-el" id="global-error-box" role="alert"></div>
+          <!-- Until the first check is back: the steps have nothing to show yet -->
+          <div class="setup-loading" id="setup-loading" role="status"></div>
 
           <!-- Step 1: Preferences -->
           <section class="setup-step-pane" id="pane-prefs" aria-labelledby="step-heading">
@@ -95,16 +97,20 @@
               <div class="setup-field">
                 <div class="setup-card-head">
                   <span class="setup-label" id="pref-handoff-label"></span>
-                  <span class="setup-pill setup-pill--muted is-hidden-el" id="pref-handoff-badge"></span>
+                  <span class="setup-pill setup-pill--muted is-hidden-el" id="pref-handoff-badge" role="status"></span>
                 </div>
                 <div class="setup-option-grid" id="pref-handoff-list" role="radiogroup"></div>
+                <div class="setup-callout setup-callout--danger is-hidden-el" id="pref-handoff-error" role="alert"></div>
                 <span class="setup-hint" id="pref-handoff-hint"></span>
               </div>
             </div>
 
             <div class="setup-card">
               <div class="setup-field">
-                <label class="setup-label" for="pref-workdir-input" id="pref-workdir-label"></label>
+                <div class="setup-card-head">
+                  <label class="setup-label" for="pref-workdir-input" id="pref-workdir-label"></label>
+                  <span class="setup-pill setup-pill--muted is-hidden-el" id="pref-workdir-badge" role="status"></span>
+                </div>
                 <div class="setup-input-row">
                   <input class="setup-input setup-input--mono" id="pref-workdir-input" type="text" autocomplete="off" spellcheck="false">
                   <button class="setup-btn setup-btn--soft setup-btn--sm" id="pref-workdir-choose-btn" type="button">
@@ -113,16 +119,11 @@
                   </button>
                   <button class="setup-btn setup-btn--soft setup-btn--sm" id="pref-workdir-clear-btn" type="button"></button>
                 </div>
-                <span class="setup-hint" id="pref-workdir-hint"></span>
+                <!-- Each choice on this page is saved when it is made; what could not be done is said right here -->
                 <span class="setup-inline-note is-hidden-el" id="pref-workdir-picker-note" role="status" aria-live="polite"></span>
+                <div class="setup-callout setup-callout--danger is-hidden-el" id="pref-workdir-error" role="alert"></div>
+                <span class="setup-hint" id="pref-workdir-hint"></span>
               </div>
-            </div>
-
-            <!-- Saves the whole page (handoff target and work folder; the language applies on click) -->
-            <div class="setup-callout setup-callout--danger is-hidden-el" id="pref-error-box" role="alert"></div>
-            <div class="setup-btn-row">
-              <button class="setup-btn setup-btn--soft setup-btn--sm" id="pref-save-btn" type="button"></button>
-              <span class="setup-hint" id="pref-save-status" aria-live="polite"></span>
             </div>
           </section>
 
@@ -137,51 +138,7 @@
             <div class="setup-callout setup-callout--warn is-hidden-el" id="gh-need-tool-callout"></div>
             <div class="setup-callout setup-callout--danger is-hidden-el" id="gh-plaintext-callout" role="alert"></div>
 
-            <div class="setup-card" id="gh-auth-card">
-              <div class="setup-card-head">
-                <div class="setup-card-title-wrap">
-                  <h2 class="setup-card-title" id="gh-auth-title"></h2>
-                </div>
-                <span class="setup-pill" id="gh-auth-pill"></span>
-              </div>
-              <p class="setup-card-sub" id="gh-auth-desc"></p>
-
-              <div class="setup-meta-grid is-hidden-el" id="gh-account-meta"></div>
-
-              <div class="setup-device-box is-hidden-el" id="gh-device-box" aria-live="polite">
-                <div class="setup-callout-title" id="gh-device-heading"></div>
-                <div class="setup-device-code-row">
-                  <span class="setup-device-code" id="gh-device-code"></span>
-                  <button class="setup-btn setup-btn--primary setup-btn--sm" id="gh-copy-code-btn" type="button"></button>
-                </div>
-                <div class="setup-url-box is-hidden-el" id="gh-device-url-box">
-                  <span class="setup-url-text" id="gh-device-url"></span>
-                  <button class="setup-btn setup-btn--soft setup-btn--sm" id="gh-copy-url-btn" type="button"></button>
-                </div>
-                <div class="setup-hint" id="gh-device-note"></div>
-              </div>
-
-              <div class="setup-callout setup-callout--danger is-hidden-el" id="gh-login-error" role="alert"></div>
-
-              <div class="setup-btn-row">
-                <button class="setup-btn setup-btn--primary" id="gh-login-btn" type="button"></button>
-                <span class="setup-hint" id="gh-login-phase-text" aria-live="polite"></span>
-              </div>
-
-              <div class="setup-callout" id="gh-shared-note"></div>
-            </div>
-
-            <div class="setup-card" id="gh-identity-card">
-              <div class="setup-card-head">
-                <div class="setup-card-title-wrap">
-                  <h2 class="setup-card-title" id="gh-identity-title"></h2>
-                </div>
-                <span class="setup-pill" id="gh-identity-pill"></span>
-              </div>
-              <div class="setup-meta-grid" id="gh-identity-meta"></div>
-              <div class="setup-callout setup-callout--warn is-hidden-el" id="gh-identity-missing-note"></div>
-            </div>
-
+            <!-- First: it shows only for a signed-in account, and then it is what is left to do -->
             <div class="setup-card is-hidden-el" id="gh-devices-card">
               <div class="setup-card-head">
                 <div class="setup-card-title-wrap">
@@ -222,6 +179,52 @@
                 <button class="setup-link-btn" id="gh-devices-reset-btn" type="button"></button>
               </div>
             </div>
+
+            <div class="setup-card" id="gh-auth-card">
+              <div class="setup-card-head">
+                <div class="setup-card-title-wrap">
+                  <h2 class="setup-card-title" id="gh-auth-title"></h2>
+                </div>
+                <span class="setup-pill" id="gh-auth-pill"></span>
+              </div>
+              <p class="setup-card-sub" id="gh-auth-desc"></p>
+
+              <div class="setup-meta-grid is-hidden-el" id="gh-account-meta"></div>
+
+              <div class="setup-device-box is-hidden-el" id="gh-device-box" aria-live="polite">
+                <div class="setup-callout-title" id="gh-device-heading"></div>
+                <div class="setup-device-code-row">
+                  <span class="setup-device-code" id="gh-device-code"></span>
+                  <button class="setup-btn setup-btn--primary setup-btn--sm" id="gh-copy-code-btn" type="button"></button>
+                </div>
+                <div class="setup-url-box is-hidden-el" id="gh-device-url-box">
+                  <span class="setup-url-text" id="gh-device-url"></span>
+                  <button class="setup-btn setup-btn--soft setup-btn--sm" id="gh-copy-url-btn" type="button"></button>
+                </div>
+                <div class="setup-device-warn" id="gh-device-warn"></div>
+                <div class="setup-hint" id="gh-device-note"></div>
+              </div>
+
+              <div class="setup-callout setup-callout--danger is-hidden-el" id="gh-login-error" role="alert"></div>
+
+              <div class="setup-btn-row">
+                <button class="setup-btn setup-btn--primary" id="gh-login-btn" type="button"></button>
+                <span class="setup-hint" id="gh-login-phase-text" aria-live="polite"></span>
+              </div>
+
+              <div class="setup-callout" id="gh-shared-note"></div>
+            </div>
+
+            <div class="setup-card" id="gh-identity-card">
+              <div class="setup-card-head">
+                <div class="setup-card-title-wrap">
+                  <h2 class="setup-card-title" id="gh-identity-title"></h2>
+                </div>
+                <span class="setup-pill" id="gh-identity-pill"></span>
+              </div>
+              <div class="setup-meta-grid" id="gh-identity-meta"></div>
+              <div class="setup-callout setup-callout--warn is-hidden-el" id="gh-identity-missing-note"></div>
+            </div>
           </section>
 
           <!-- Step 4: AI Backend -->
@@ -236,9 +239,9 @@
                   <span class="setup-choice-icon" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
                   </span>
+                  <span class="setup-choice-title" id="ai-mode-cli-title"></span>
                   <span class="setup-pill setup-pill--muted" id="ai-mode-cli-pill"></span>
                 </div>
-                <span class="setup-choice-title" id="ai-mode-cli-title"></span>
                 <span class="setup-choice-desc" id="ai-mode-cli-desc"></span>
               </button>
 
@@ -247,9 +250,9 @@
                   <span class="setup-choice-icon" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
                   </span>
+                  <span class="setup-choice-title" id="ai-mode-api-title"></span>
                   <span class="setup-pill setup-pill--muted" id="ai-mode-api-pill"></span>
                 </div>
-                <span class="setup-choice-title" id="ai-mode-api-title"></span>
                 <span class="setup-choice-desc" id="ai-mode-api-desc"></span>
               </button>
             </div>
@@ -355,7 +358,7 @@
           </section>
         </div>
 
-        <footer class="setup-footer">
+        <footer class="setup-footer" id="setup-footer">
           <div class="setup-footer-left">
             <button class="setup-btn setup-btn--soft" id="back-btn" type="button"></button>
             <button class="setup-btn setup-btn--ghost" id="later-btn" type="button"></button>
@@ -372,13 +375,15 @@
 
   <!-- Accessible Confirmation Modal -->
   <div class="setup-dialog-backdrop" id="setup-dialog-backdrop" aria-hidden="true">
+    <!-- The strip beside the window buttons: the window is dragged by it while a dialog covers the title area -->
+    <div class="setup-dialog-drag pywebview-drag-region" id="setup-dialog-drag"></div>
     <div class="setup-dialog" id="setup-dialog" role="dialog" aria-modal="true" aria-labelledby="setup-dialog-title">
       <div class="setup-dialog-head">
         <h2 class="setup-dialog-title" id="setup-dialog-title"></h2>
         <button class="icon-close" id="setup-dialog-close" type="button" aria-label="Close" data-i18n-js>✕</button>
       </div>
       <div class="setup-dialog-body" id="setup-dialog-body"></div>
-      <div class="setup-dialog-footer">
+      <div class="setup-dialog-footer" id="setup-dialog-footer">
         <button class="setup-btn setup-btn--soft" id="setup-dialog-cancel" type="button"></button>
         <button class="setup-btn setup-btn--primary" id="setup-dialog-confirm" type="button"></button>
       </div>

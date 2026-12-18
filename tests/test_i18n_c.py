@@ -107,7 +107,7 @@ class ChatLanguageTests(unittest.TestCase):
                          for text in values(value) for piece in re.split(r"\{[a-z_]+\}", text)
                          if re.search(r"[A-Za-z]{3}", piece)} for lang in ("zh", "ja")}
         self.assertIn("Mark as read", en_own["zh"] & en_own["ja"])
-        self.assertNotIn("New", en_own["zh"])  # the zh badge is "New" as well
+        self.assertIn("New", en_own["zh"])  # the zh badge has a word of its own
         for query in ("",) + CHAT_STATES:
             shown = self.shown(query)
             zh_own = {run for text in shown["zh"]["texts"] + shown["zh"]["attrs"] + [shown["zh"]["title"]]
@@ -203,7 +203,7 @@ run(async () => {
   await page.settle();
   assert.ok(!byId("send-confirm").classList.contains("is-hidden-el"));
   assert.equal(byId("send-confirm-title").textContent, "返信 · 送信前の確認");
-  assert.match(byId("send-confirm-meta").textContent, / · 宛先 /);
+  assert.match(byId("send-confirm-meta").textContent, /^宛先 /);
   assert.deepEqual(warnings(), ["注意（ローカルパス）：D:/a、D:/b", "注意（内容チェック）：x", "注意（later_kind）：y"]);
   assert.equal(byId("send-confirm-status").textContent, "ステータスファイルの更新：status/mistfin.md · - mistfin");
   assert.equal(byId("send-confirm-preview").textContent, letter);
@@ -232,13 +232,14 @@ run(async () => {
 """)
 
     def test_recipients_are_listed_with_the_language_separator_and_counted_in_all(self):
-        # Two recipients are joined with the language's list separator; more are written as the first ones and
-        # the number of all recipients (zh "等 N 人"), in English too.
+        # Two recipients are joined with the language's list separator; of more, the chip names the first one and
+        # says how many others there are (the count must fit the smallest card), and a letter's line the first ones
+        # and the number of all recipients.
         self.node(HEAD + r"""
 const want = {
-  zh: ["发给：reedfox、pinesail", "发给：reedfox 等 3 人", "→ 我、pinesail 等 4 人"],
-  en: ["To: reedfox, pinesail", "To: reedfox and others (3 total)", "→ Me, pinesail and others (4 total)"],
-  ja: ["宛先：reedfox、pinesail", "宛先：reedfox など 3 人", "→ 自分、pinesail など 4 人"]
+  zh: ["发给：reedfox、pinesail", "发给：reedfox 和另外 2 人", "→ 我、pinesail 等 4 人"],
+  en: ["To: reedfox, pinesail", "To: reedfox +2", "→ Me, pinesail and others (4 total)"],
+  ja: ["宛先：reedfox、pinesail", "宛先：reedfox ほか 2 人", "→ 自分、pinesail など 4 人"]
 };
 run(async () => {
   for (const lang of ["zh", "en", "ja"]) {
@@ -447,7 +448,7 @@ run(async () => {
     await page.settle();
   };
   await send("a reply");                                // the preview opens a letter: a reply
-  assert.match(byId("send-confirm-meta").textContent, /^Reply · To /);
+  assert.match(byId("send-confirm-meta").textContent, /^To .* · Reply to “/);
   page.fire(byId("send-cancel-btn"), "click");
   page.fire(byId("reply-bar-close"), "click");
   await page.settle();

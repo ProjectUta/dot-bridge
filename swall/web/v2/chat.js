@@ -41,6 +41,7 @@
   var replyBarTextEl = document.getElementById("reply-bar-text");
   var replyBarCloseEl = document.getElementById("reply-bar-close");
   var sendConfirmEl = document.getElementById("send-confirm");
+  var composerEl = document.getElementById("composer");
   var sendConfirmTitleEl = document.getElementById("send-confirm-title");
   var sendConfirmMetaEl = document.getElementById("send-confirm-meta");
   var sendConfirmWarningsEl = document.getElementById("send-confirm-warnings");
@@ -115,7 +116,9 @@
   function updateJumpLatestVisibility() {
     if (!jumpLatestBtnEl || !chatFeedEl) return;
     var dist = chatFeedEl.scrollHeight - chatFeedEl.clientHeight - chatFeedEl.scrollTop;
-    var show = dist > JUMP_LATEST_THRESHOLD;
+    // In a feed only a few lines high the button would cover the letters, or stick out of it.
+    var tooLow = chatFeedEl.clientHeight > 0 && chatFeedEl.clientHeight < 120;
+    var show = dist > JUMP_LATEST_THRESHOLD && !tooLow;
     jumpLatestBtnEl.classList.toggle("is-visible", show);
     jumpLatestBtnEl.setAttribute("aria-hidden", show ? "false" : "true");
     jumpLatestBtnEl.tabIndex = show ? 0 : -1;
@@ -138,6 +141,8 @@
   function showToast(text, duration) {
     if (!text) return;
     toastEl.textContent = String(text);
+    // Above the composer, so it never covers what is being written; above a dialog's buttons while one is open.
+    window.DotBridgeData.placeToast(toastEl, [devicesChat && devicesChat.modalFooter(), composerEl]);
     toastEl.classList.add("is-show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
@@ -322,7 +327,7 @@
     if (allSelected) return T("chat.recipients_all");
     if (ids.length === 1) return shortDisplayName(ids[0]);
     if (ids.length === 2) return [shortDisplayName(ids[0]), shortDisplayName(ids[1])].join(DotBridgeI18n.listSep());
-    return T("chat.recipients_more", { name: shortDisplayName(ids[0]), n: ids.length });
+    return T("chat.recipients_more", { name: shortDisplayName(ids[0]), more: ids.length - 1 });
   }
 
   function invalidateComposerDraft() {
@@ -551,8 +556,16 @@
   function renderComposerChrome() {
     if (devicesChat && devicesChat.isActive()) return;
     composerInputEl.placeholder = T(state.replyTarget ? "chat.reply_placeholder" : "chat.composer_placeholder");
-    composerSendEl.textContent = T("chat.send_btn");
+    var sending = sendingGroups.has(state.groupId);
+    composerSendEl.disabled = sending || notConnected;
+    composerInputEl.disabled = notConnected;
+    composerSendEl.textContent = T(sending ? "chat.sending" : "chat.send_btn");
   }
+
+  // The groups with a confirmed message on its way: until the backend answers, their Send waits, so the same
+  // text cannot be confirmed a second time.
+  var sendingGroups = new Set();
+  var notConnected = false;
 
   function activateReplyForMessage(msg) {
     if (!msg || !msg.filename) return;
@@ -2041,7 +2054,10 @@
         var departed = isMemberDeparted(uid, null);
         var chip = document.createElement("span");
         chip.className = "read-chip" + (hasRead ? " is-read" : " is-unread") + (departed ? " is-departed" : "");
-        chip.textContent = departed ? T("chat.departed_name", { name: shortDisplayName(uid) }) : shortDisplayName(uid);
+        var shownName = uid === state.me ? T("chat.me") : shortDisplayName(uid);
+        var chipKey = departed ? (hasRead ? "chat.departed_name" : "chat.read_chip_left_unread")
+          : (hasRead ? "" : "chat.read_chip_unread");
+        chip.textContent = chipKey ? T(chipKey, { name: shownName }) : shownName;
         var chipName = departed ? T("chat.departed_name", { name: displayName(uid) }) : displayName(uid);
         chip.title = T(hasRead ? "chat.read_chip_read_tip" : "chat.read_chip_unread_tip", { name: chipName });
         chipsWrap.appendChild(chip);
@@ -2236,6 +2252,26 @@
       clearChildren(chatFeedEl);
     }
     renderHeader();
+    renderComposerChrome();  // Send may be waiting in this group and not in the one before
+
+    if (state.data && state.data.load_failed) {
+      // Not "no messages": they could not be read.
+      var failedBox = document.createElement("div");
+      failedBox.className = "feed-empty feed-failed";
+      failedBox.setAttribute("role", "alert");
+      var failedText = document.createElement("div");
+      failedText.textContent = state.data.load_error || T("chat.chat_load_failed");
+      var failedRetry = document.createElement("button");
+      failedRetry.className = "btn-soft";
+      failedRetry.type = "button";
+      failedRetry.textContent = T("common.retry");
+      failedRetry.addEventListener("click", function () { refresh(); });
+      failedBox.appendChild(failedText);
+      failedBox.appendChild(failedRetry);
+      chatFeedEl.appendChild(failedBox);
+      updateJumpLatestVisibility();
+      return;
+    }
 
     if (!state.groupId || !state.data) {
       var noGroup = document.createElement("div");
@@ -2613,6 +2649,7 @@
     state.previewRequest = null;
     state.pendingDraft = null;
     sendConfirmEl.classList.add("is-hidden-el");
+    composerEl.classList.remove("is-confirming");
     clearChildren(sendConfirmWarningsEl);
     sendConfirmWarningsEl.classList.add("is-hidden-el");
     if (sendConfirmStatusEl) {
@@ -2661,8 +2698,9 @@
     var shownTo = Array.isArray(preview.to) && preview.to.length ? preview.to : draft.recipients;
     var shownType = preview.type || draft.type;
     var shownMention = typeof preview.mention === "boolean" ? preview.mention : Boolean(draft.mention);
-    var metaParts = [DotBridgeI18n.wire("letter_type", shownType),
-      T("chat.confirm_to", { who: formatRecipientsSummary(shownTo) })];
+    // "Reply to ..." at the end names the type of a reply already.
+    var metaParts = draft.replyTitle && shownType === "回复" ? [] : [DotBridgeI18n.wire("letter_type", shownType)];  // i18n: wire
+    metaParts.push(T("chat.confirm_to", { who: formatRecipientsSummary(shownTo) }));
     if (shownMention) metaParts.push(T("chat.confirm_mention"));
     if (draft.replyTitle) metaParts.push(T("chat.confirm_reply_to", { title: draft.replyTitle }));
     sendConfirmMetaEl.textContent = metaParts.join(" · ");
@@ -2690,6 +2728,7 @@
   }
 
   function requestSendConfirm(draftSpec) {
+    if (sendingGroups.has(draftSpec.group)) return;
     state.previewRequest = draftSpec;
     setToDropdownOpen(false);
     var subject = typeof draftSpec.subject === "string" ? draftSpec.subject : "";
@@ -2728,6 +2767,10 @@
         ? preview.text
         : draftSpec.text;
       sendConfirmEl.classList.remove("is-hidden-el");
+      // The confirmation takes the composer's place: the input and its Send come back with "back to edit". The
+      // focus goes to the panel, not to a button, so a stray Enter sends nothing.
+      composerEl.classList.add("is-confirming");
+      sendConfirmEl.focus({ preventScroll: true });
       scheduleJumpLatestUpdate();
     });
   }
@@ -2784,6 +2827,12 @@
     var draft = state.pendingDraft;
     var visit = state.groupVisit;
     hideSendConfirm(false);
+    sendingGroups.add(draft.group);
+    renderComposerChrome();
+    function settled() {
+      sendingGroups.delete(draft.group);
+      renderComposerChrome();
+    }
     window.DotBridgeData.composeSend(
       draft.group,
       draft.recipients,
@@ -2797,6 +2846,7 @@
       draft.preview.status_sha256 || null,
       draft.replaceId
     ).then(function (res) {
+      settled();
       if (res && res.ok === false) {
         showToast(res.error || T(draft.kind === "reply" ? "chat.reply_send_failed" : "chat.send_failed"));
         return;
@@ -2835,6 +2885,9 @@
         });
         showToast((res && res.message) || T("chat.sent"));
       }
+    }, function () {
+      settled();
+      showToast(T(draft.kind === "reply" ? "chat.reply_send_failed" : "chat.send_failed"));
     });
   }
 
@@ -3142,21 +3195,26 @@
 
         if (!chatData) return;
         if (chatData.ok === false) {
-          if (state.groupId !== groupId) {
+          var nothingRead = state.groupId !== groupId || Boolean(state.data && state.data.load_failed);
+          if (nothingRead) {
             switchComposerGroup(groupId);
             state.groupId = groupId;
             state.data = {
               group: groupId,
               label: (target && target.label) || groupId,
               members: [],
-              messages: []
+              messages: [],
+              load_failed: true,
+              load_error: typeof chatData.error === "string" ? chatData.error.trim() : ""
             };
+            state.scrollToLatest = true;
             state.reviewState = null;
             state.lastDataSig = "";
             clearReplyTarget(false);
             renderFeed();
+          } else {
+            showToast(chatData.error || T("chat.chat_load_failed"));
           }
-          showToast(chatData.error || T("chat.chat_load_failed"));
           return;
         }
 
@@ -3363,6 +3421,10 @@
   }
 
   renderWindowButtons();
+  window.DotBridgeData.onConnectFailed(function () {
+    notConnected = true;
+    renderComposerChrome();
+  });
   // The card's part of a language change; the feed follows through the language in its signature.
   DotBridgeI18n.onChange(renderWindowButtons);
 
@@ -3587,6 +3649,8 @@
     refresh: refresh,
     focus: focusMessage,
     ready: window.DotBridgeData.startCard(function () {
+      notConnected = false;
+      renderComposerChrome();
       renderWindowButtons();  // in the language the backend gave when the page connected
       return refresh();
     }),

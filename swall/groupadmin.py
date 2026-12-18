@@ -35,7 +35,7 @@ def parse_link(link):
         link = "https://" + link
     if not isinstance(link, str) or not re.fullmatch(
             r"(?:https://github\.com/|git@github\.com:)?[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", link):
-        raise ValueError("请输入 GitHub HTTPS 链接、SSH 链接或 owner/name")
+        raise ValueError("请输入 GitHub HTTPS 链接、SSH 链接或 owner/repo")
     repo = {"github": link}
     normalize(repo)
     return repo["key"]

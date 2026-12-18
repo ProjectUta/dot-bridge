@@ -289,7 +289,8 @@ async function checkApiForm(query) {
       const rows = ai.get("ai-cli-list").children;
       assert.deepEqual(rows.map(row => row.children[0].children[0].children[0].textContent), names, preset);
       assert.equal(ai.get("ai-mode-cli-btn").classList.contains("is-hidden-el"), !names.length, preset);
-      assert.equal(ai.get("ai-cli-none-note").classList.contains("is-hidden-el"), names.length > 0, preset);
+      // Once AI analysis is skipped there is nothing left to suggest: the note that offers skipping goes too.
+      assert.equal(ai.get("ai-cli-none-note").classList.contains("is-hidden-el"), names.length > 0 || preset === "skip", preset);
       if (!names.length) {
         ai.get("ai-mode-cli-btn").onclick();
         assert.equal(ai.get("ai-cli-panel").classList.contains("is-hidden-el"), true);
@@ -343,9 +344,9 @@ async function checkApiForm(query) {
     assert.equal((await api.addGroupCheck("example/readonly-nobridge")).can_create, false);
     assert.equal((await api.setSetupBackend("agy", false)).ok, false);
   }
-  // Later in the native window: an unsaved handoff choice on step 1 is saved first, then the backend closes
-  // the window (a page cannot close its own window). While a download or a GitHub sign-in runs, or a preference
-  // save is still on its way, Later is disabled and does nothing.
+  // Later in the native window: a handoff choice on step 1 is saved when it is made, and Later waits for that,
+  // then the backend closes the window (a page cannot close its own window). While a download or a GitHub
+  // sign-in runs, Later is disabled and does nothing.
   function nativeWizard(calls, overrides = {}) {
     const wizard = page("", "file:", "#setup-window");
     wizard.window.pywebview = {api: Object.assign({
@@ -373,7 +374,7 @@ async function checkApiForm(query) {
   first.get("later-btn").onclick();
   await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(leaving)),
-    [["save", {language: "en", default_workdir: null, handoff_target: "codex-cli"}], ["later"]]);
+    [["save", {handoff_target: "codex-cli"}], ["later"]]);
   assert.equal(first.get("toast").textContent, "");  // no toast on the way out: the window closes at once
   const installing = [];
   const busy = nativeWizard(installing);
@@ -432,11 +433,10 @@ async function checkApiForm(query) {
   saving.run("setup");
   await tick();
   saving.get("pref-handoff-list").children[0].onclick();
-  saving.get("pref-save-btn").onclick();
   await tick();
-  assert.equal(saving.get("later-btn").disabled, true);
-  assert.equal(saving.get("setup-close-btn").disabled, true);
+  assert.equal(saving.get("later-btn").disabled, false);   // the click that made the choice may go on to it
   saving.get("later-btn").onclick();
+  assert.deepEqual([saving.get("later-btn").disabled, saving.get("setup-close-btn").disabled], [true, true]);
   saving.get("setup-close-btn").onclick();
   await tick();
   assert.deepEqual(inflight.map(call => call[0]), ["save"]);
@@ -486,9 +486,9 @@ async function checkApiForm(query) {
   confirms[0]({ok: false, error: "Offline"});
   await tick();
   assert.deepEqual([dialogOpen(), ...ways()], [false, false, false, false]);
-  // A failed save on step 1 stops the first click of Later: the reason is scrolled into view (the error box is
-  // below the first screen) with a line that Later now closes without saving; no toast, it would cover the
-  // footer. The next click closes and does not retry.
+  // A failed save on step 1 stops the first click of Later: the reason is scrolled into view beside the folder,
+  // with a line that Later now closes without saving; no toast, it would say the same again. The next click
+  // closes and does not retry.
   const failing = [];
   const unsaved = nativeWizard(failing, {
     client_set_preferences: values => { failing.push(["save", values]); return {ok: false, error: "Folder not usable"}; }
@@ -501,8 +501,8 @@ async function checkApiForm(query) {
   unsaved.get("later-btn").onclick();
   await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(failing)),
-    [["save", {language: "en", default_workdir: "/demo/missing", handoff_target: null}]]);
-  const box = unsaved.get("pref-error-box");
+    [["save", {default_workdir: "/demo/missing"}]]);
+  const box = unsaved.get("pref-workdir-error");
   assert.equal(box.textContent, "Folder not usable");
   assert.ok(!box.classList.contains("is-hidden-el") && box.scrolledIntoView);
   assert.deepEqual(box.children.map(line => line.textContent),
@@ -525,7 +525,7 @@ async function checkApiForm(query) {
   assert.deepEqual([viaClose.get("setup-close-btn").disabled, viaClose.get("later-btn").disabled], [true, true]);
   await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(closing)),
-    [["save", {language: "en", default_workdir: null, handoff_target: "codex-cli"}], ["later"]]);
+    [["save", {handoff_target: "codex-cli"}], ["later"]]);
   assert.equal(viaClose.get("toast").textContent, "");
   const refused = [];
   const closeUnsaved = nativeWizard(refused, {
@@ -542,7 +542,7 @@ async function checkApiForm(query) {
   closeUnsaved.get("setup-close-btn").onclick();
   await tick();
   assert.deepEqual(refused.map(call => call[0]), ["save"]);
-  const reason = closeUnsaved.get("pref-error-box");
+  const reason = closeUnsaved.get("pref-workdir-error");
   assert.ok(!reason.classList.contains("is-hidden-el") && reason.scrolledIntoView);
   assert.equal(reason.children.length, 1);
   assert.deepEqual([closeUnsaved.get("setup-close-btn").disabled, closeUnsaved.get("toast").textContent], [false, ""]);

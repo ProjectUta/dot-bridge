@@ -79,7 +79,7 @@ run(async () => {
   })));
   assert.deepEqual(found, []);
   assert.equal(text(document.querySelector("#open-add-group-btn [data-i18n]")), "Add group");   // not joinStrings
-  assert.equal(text(byId("remind-mode-label")).startsWith("Current mode: "), true);
+  assert.equal(text(byId("remind-mode-label")).startsWith("Alert mode: "), true);
   assert.deepEqual([text(document.querySelector("#open-remarks-btn .nav-item-label")),
                     text(document.querySelector("#open-settings-btn .nav-item-label"))], ["Member nicknames", "More settings"]);
 });
@@ -341,7 +341,7 @@ run(async () => {
     text(document.querySelector("#group-nav-list .nav-empty")), text(document.querySelector("#pending-nav-list .nav-empty")),
     text(document.querySelector("#starred-nav-list .nav-empty")), text(byId("drawer-status-text")),
     text(byId("drawer-shortcut")), byId("drawer-scan-btn").title, byId("edge-peek").getAttribute("title")];
-  assert.deepEqual(shown(), ["当前模式：日常", "每分钟扫描，有新信正常提醒", "暂无群组", "暂无待审消息", "暂无星标话题",
+  assert.deepEqual(shown(), ["提醒模式：日常", "每分钟扫描，有新信正常提醒", "暂无群组", "暂无待审消息", "暂无星标话题",
                              "安全墙正常", "快捷键已关闭", "安全墙正常\n点击立即扫描", "点击呼出 Dot Bridge"]);
   language = "en";
   mode = "focus";
@@ -349,7 +349,7 @@ run(async () => {
   window.DotBridgeV2.refresh({version: 1, groups: [], kinds: ["letters"]});   // settles after the held one
   await page.settle();
   assert.equal(document.documentElement.getAttribute("lang"), "en");
-  assert.deepEqual(shown(), ["Current mode: Focus", "Scans every 10 seconds and alerts you to new letters right away",
+  assert.deepEqual(shown(), ["Alert mode: Focus", "Scans every 10 seconds and alerts you to new letters right away",
     "No groups yet", "Nothing to review", "No starred topics", "Safety wall OK", "Shortcut off",
     "Safety wall OK\nClick to scan now", "Click to show Dot Bridge"]);
   held.resolve(snapshot());

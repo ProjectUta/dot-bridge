@@ -154,12 +154,12 @@ run(async () => {
         # when the page asks for it. The labels only screen readers say are in the language too.
         self.node(r"""
 run(async () => {
-  for (const [lang, git, tail, provider, labels] of [
-      ["en", "Git not found (2.30 or later required)", "Saved (ending 4821)", "OpenAI-compatible API",
+  for (const [lang, gh, tail, provider, labels] of [
+      ["en", "gh cannot run or is too old.", "Saved (ending 4821)", "OpenAI-compatible API",
        ["Setup steps", "Wizard progress", "AI backend mode", "Close"]],
-      ["ja", "Git が見つかりません（2.30 以降が必要です）", "保存済み（末尾 4821）", "OpenAI 互換 API",
+      ["ja", "gh を実行できないか、バージョンが古すぎます。", "保存済み（末尾 4821）", "OpenAI 互換 API",
        ["セットアップの手順", "セットアップの進行状況", "AI バックエンドの方式", "閉じる"]]]) {
-    for (const [query, wanted] of [["step=tools", [git]], ["step=ai&state=active-api", [tail, provider]]]) {
+    for (const [query, wanted] of [["step=tools&state=old-gh", [gh]], ["step=ai&state=active-api", [tail, provider]]]) {
       const page = openPage("setup.html", {search: "?preview=1&lang=" + lang + "&" + query, hash: ""});
       await page.ready;
       const texts = visibleTexts();
@@ -180,7 +180,7 @@ run(async () => {
         # file's note, the first review's baseline notice) is in the language too.
         self.node(r"""
 run(async () => {
-  for (const [query, wanted] of [["warn_files=many", "Repository changes (60)"], ["state=skip", "No AI analysis"]]) {
+  for (const [query, wanted] of [["warn_files=many", "Repo changes (60)"], ["state=skip", "No AI analysis"]]) {
     const page = openPage("chat.html", {search: "?preview=1&lang=en&" + query, hash: ""});
     await page.ready;
     assert.ok(visibleTexts().includes(wanted), query + ": " + visibleTexts().join(" | "));

@@ -2489,7 +2489,7 @@ require("./drawer.js");
   assert.equal(hint.classes.has("is-hidden-el"), true);
   assert.equal(hint.textContent, "");
   assert.equal(edge.attrs.title, "点击呼出 Dot Bridge");
-  assert.equal(setting.textContent, "Alt+Z");       // the setting still shows the configured key
+  assert.equal(setting.textContent, "Alt+Z（暂不生效）");  // the setting still shows the configured key, and that it is idle
   data.hotkey_ready = true;                         // the tray started
   await scan();
   assert.equal(hint.classes.has("is-hidden-el"), false);
@@ -2734,9 +2734,8 @@ require("./drawer.js");
         self.assertNotRegex(script, r"setProperty\(|\.style\.cssText|\.style\.display|\.style\s*(?:=(?!=)|\[)"
                                     r"|setAttribute\(\s*[\"']style")
 
-    def test_setup_save_preferences_follows_all_preference_cards(self):
-        # “保存偏好”一次保存转交目标和工作文件夹（语言点了就存），原先写死在最后一张“默认工作文件夹”卡里，
-        # 看上去只管那一项。它和保存出错的提示都放在三张卡之后，作为整页的操作行。
+    def test_setup_says_what_could_not_be_saved_beside_each_preference(self):
+        # 第 1 步每一项都是选了就存，没有保存按钮；“已保存”和存不了的原因写在各自的卡片里，不在三张卡之后。
         class Tree(HTMLParser):
             VOID = {"meta", "link", "input", "br", "img", "hr"}
 
@@ -2760,12 +2759,22 @@ require("./drawer.js");
         tree = Tree()
         tree.feed((WEB / "v2/setup.html").read_text("utf-8"))
         self.assertEqual(tree.stack, [])
-        self.assertEqual(tree.children["pane-prefs"],
-                         ["setup-card", "setup-card", "setup-card", "pref-error-box", "setup-btn-row"])
-        save = tree.parents["pref-save-btn"]
-        self.assertEqual([save[-1]["class"], save[-2].get("id")], ["setup-btn-row", "pane-prefs"])
-        self.assertFalse(any("setup-card" in node.get("class", "") for node in save))
-        self.assertEqual(tree.parents["pref-save-status"], save)
+        self.assertEqual(tree.children["pane-prefs"], ["setup-card", "setup-card", "setup-card"])
+        self.assertNotIn("pref-save-btn", tree.parents)
+
+        def card(element_id):
+            return next(i for i, node in enumerate(tree.parents[element_id]) if node.get("class") == "setup-card")
+
+        for item, control in (("handoff", "pref-handoff-list"), ("workdir", "pref-workdir-input")):
+            at = card(control)
+            for note in (f"pref-{item}-badge", f"pref-{item}-error"):
+                self.assertIs(tree.parents[note][at], tree.parents[control][at], note)
+        # The reason a folder was refused, or why none could be picked, stands right under the field.
+        field = tree.parents["pref-workdir-error"][-1]
+        self.assertIs(tree.parents["pref-workdir-hint"][-1], field)
+        page = (WEB / "v2/setup.html").read_text("utf-8")
+        order = [page.index(f'id="pref-workdir-{part}"') for part in ("input", "picker-note", "error", "hint")]
+        self.assertEqual(order, sorted(order))
 
     def test_client_setup_and_review_controls(self):
         drawer = (WEB / "v2/drawer.js").read_text("utf-8")
@@ -3610,6 +3619,7 @@ const letter = {filename: "a.md", folder: "inbox", key: "inbox/a.md", blob: "one
 const chat = {group: "chat", messages: [letter], sha: "first"};
 global.window = {addEventListener() {}, getSelection: () => ({isCollapsed: !selected}), DotBridgeData: {
   startCard() {}, applyInitialChrome() {}, bindWindowDrag() {}, getQueryParam() {}, createRefresher: fn => fn,
+  onConnectFailed() {}, placeToast() {},
   hasBackend: () => true, getState: () => null, chat: () => JSON.parse(JSON.stringify(chat)),
   chatTarget: async () => ({group: chat.group, filename: focus}),
   chatFocus: async (_, name) => { focus = name; },

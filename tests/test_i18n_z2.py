@@ -177,7 +177,7 @@ class CatalogTests(unittest.TestCase):
     def test_the_warning_title_counts_files_and_stays_short(self):
         self.assertEqual([i18n.tn("warning_file_count", n, "zh") for n in (1, 2)], ["仓库改动：1 个文件", "仓库改动：2 个文件"])
         self.assertEqual([i18n.tn("warning_file_count", n, "en") for n in (1, 2)],
-                         ["Repository change (1)", "Repository changes (2)"])
+                         ["Repo change (1)", "Repo changes (2)"])
         self.assertEqual(i18n.tn("warning_file_count", 2, "ja"), "リポジトリの変更（2）")
 
         def width(text):   # full-width characters take two columns

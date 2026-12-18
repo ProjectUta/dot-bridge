@@ -63,6 +63,36 @@
 
   window.addEventListener("pywebviewready", notifyPywebviewReady);
 
+  // The language of this computer, the best guess while the backend has not given the saved one.
+  function systemLanguage() {
+    var tag = typeof navigator !== "undefined" && navigator && typeof navigator.language === "string"
+      ? navigator.language.slice(0, 2).toLowerCase() : "";
+    if (!tag) return DotBridgeI18n.lang();
+    return tag === "zh" || tag === "ja" ? tag : "en";
+  }
+
+  // No handshake: nothing on the page can be filled in, and nothing would answer a click. One notice says so
+  // above everything else; data-connect lets the style sheets hide the parts that would stay empty, and the
+  // pages put their own parts right (onConnectFailed). A handshake that still comes takes all of it back.
+  var connectFailed = false;
+  var connectFailedListeners = [];
+  function showConnectFailed() {
+    if (connectFailed) return;
+    connectFailed = true;
+    DotBridgeI18n.setLang(systemLanguage());
+    var message = document.createElement("div");
+    message.className = "connect-failed";
+    message.setAttribute("role", "alert");
+    message.textContent = previewText("preview.connect_failed");
+    document.body.appendChild(message);
+    document.documentElement.setAttribute("data-connect", "failed");
+    connectFailedListeners.forEach(function (fn) { fn(); });
+    readyListeners.push(function () {
+      message.remove();
+      document.documentElement.removeAttribute("data-connect");
+    });
+  }
+
   function isPywebviewPresent() {
     return Boolean(nativeCard || pywebviewReady || typeof window.pywebview !== "undefined");
   }
@@ -276,6 +306,11 @@
       return gitName.toLowerCase() !== member.toLowerCase() ? I.T("mock.committer_with_git", {name: shown, git: gitName}) : shown;
     });
     var short = names.length > 2 ? I.T("mock.committers_more", {name: names[0], n: names.length}) : names.join(I.listSep());
+    // For the narrow sidebar: the first name only, without the Git name, and how many more there are. The tip
+    // and the chat card have all of it.
+    var first = people[0];
+    var firstName = first.member === me && me ? I.T("mock.committer_me")
+      : clipText(first.member || first.name || I.T("mock.committer_no_name"), COMMITTER_NAME_CHARS);
     var lines = people.map(function (c) {
       var who = clipText(c.git || c.name || I.T("mock.committer_no_name"), 96);
       if (typeof c.member === "string" && c.member) {
@@ -287,6 +322,8 @@
     return {
       names: short,
       text: I.TN("mock.committers_text", people.length, {names: short}),
+      brief: people.length > 1 ? I.T("mock.committers_brief_more", {name: firstName, more: people.length - 1})
+        : I.T("mock.committers_brief", {name: firstName}),
       title: I.T("mock.committers_title", {lines: lines.join("\n")})
     };
   }
@@ -1553,7 +1590,7 @@
 
     if (preset === "offline") st.github = { offline: true, logged_in: false, plaintext: false };
     if (preset === "old-gh" || preset === "missing-git") {
-      if (preset === "old-gh") Object.assign(st.gh, {available: false, version: "2.40.0"});
+      if (preset === "old-gh") localized(Object.assign(st.gh, {available: false, found: true}), "error", "preview.gh_too_old");
       else st.git.available = false;
       st.github = {logged_in: false, plaintext: null};
     }
@@ -1586,6 +1623,7 @@
       messages.forEach(function (m) {
         if (!m.pending) return;
         m.risk_level = null;
+        m.key_points = [];
         localized(m, "analysis_notice", "preview.analysis_notice_none");
         m.handoff_ready = !m.format_error;
       });
@@ -2308,6 +2346,30 @@
       return isPywebviewPresent();
     },
 
+    // The language for what a page draws before its data is here: the saved one once the handshake has given
+    // it, until then this computer's.
+    startLanguage: function () {
+      return pywebviewReady || !isPywebviewPresent() ? DotBridgeI18n.lang() : systemLanguage();
+    },
+
+    onConnectFailed: function (fn) {
+      connectFailedListeners.push(fn);
+      if (connectFailed && !pywebviewReady) fn();
+    },
+
+    // A toast stands above the buttons at the bottom of what is open, never on them: anchors are the elements it
+    // must clear, the first one that is on screen counts. With none it stays at the bottom edge.
+    placeToast: function (toastEl, anchors) {
+      var top = null;
+      (anchors || []).some(function (el) {
+        var box = el && typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+        if (!box || !(box.height > 0)) return false;
+        top = box.top;
+        return true;
+      });
+      toastEl.style.bottom = top === null ? "" : Math.max(8, Math.round(window.innerHeight - top + 10)) + "px";
+    },
+
     onReady: function (fn) {
       if (typeof fn !== "function") return;
       readyListeners.push(fn);
@@ -2322,14 +2384,7 @@
           else notifyPywebviewReady();
         }, 500);
         setTimeout(function () {
-          if (!pywebviewReady) {
-            var message = document.createElement("div");
-            message.className = "setup-callout setup-callout--warn";
-            // Before the handshake the page does not know the language: zh, the default, says it in all three.
-            message.textContent = previewText("preview.connect_failed");
-            document.body.prepend(message);
-            readyListeners.push(function () { message.remove(); });
-          }
+          if (!pywebviewReady) showConnectFailed();
         }, 12000);
         return;
       }
@@ -2918,10 +2973,13 @@
       if (isPywebviewPresent()) {
         return callApi("get_settings", group ? [group] : []);
       }
+      // Null when nothing was chosen, as from the app's backend, which always lists what was.
+      var options = buildSetupBackendOptions(setupMock).options;
+      var chosen = setupMock.backend || mockState.backend;
       return Promise.resolve(clone({
-        backend: setupMock.backend || mockState.backend,
+        backend: options.some(function (o) { return o.id === chosen; }) ? chosen : null,
         skip_notice: setupMockMsg(setupMock.language, "skip_notice"),
-        options: buildSetupBackendOptions(setupMock).options,
+        options: options,
         language: mockState.language,
         tray_enabled: mockState.tray_enabled,
         hotkey: mockState.hotkey,
@@ -3846,7 +3904,7 @@
       if (!status.available) {
         return status.error === "unverified"
           ? { ok: false, error: previewText("preview.update_unverified"), code: "unverified" }
-          : { ok: false, error: previewText("preview.update_none_verified"), code: "preview_changed" };
+          : { ok: false, error: previewText("preview.update_none_verified"), code: "no_update" };
       }
       var aiMode = getQueryParam("update_ai");
       var modelOpinion = status.notes;

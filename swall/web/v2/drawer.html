@@ -106,8 +106,8 @@
         </div>
         <div class="nav-list">
           <button class="nav-item" id="remind-mode-btn" type="button" aria-expanded="false">
-            <span class="nav-item-label" id="remind-mode-label" data-i18n-js>当前模式：日常</span>
-            <span class="nav-item-meta remind-chevron" id="remind-mode-chevron">▾</span>
+            <span class="nav-item-label" id="remind-mode-label" data-i18n-js>提醒模式：日常</span>
+            <span class="nav-item-meta remind-chevron" id="remind-mode-chevron" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></span>
           </button>
           <div class="remind-panel" id="remind-panel" aria-hidden="true">
             <div class="remind-track" id="remind-track" role="radiogroup" aria-label="提醒模式" data-index="1" data-i18n-attr="aria-label:shell.remind_mode">
@@ -138,7 +138,7 @@
       </section>
 
     </div>
-    <div class="drawer-footer">
+    <div class="drawer-footer" id="drawer-footer">
       <button class="status-live" id="drawer-scan-btn" type="button" title="点击立即扫描" data-i18n-js>
         <span class="status-dot" id="drawer-status-dot"></span>
         <span id="drawer-status-text" data-i18n-js>安全墙正常 · 13:36</span>
@@ -161,12 +161,13 @@
         <!-- 第一步：输入链接并检查 -->
         <div class="sheet-step" id="add-step-check">
           <div class="sheet-field">
-            <label class="setting-label" for="add-group-link" data-i18n="groupadmin.link_label">GitHub 链接或 owner/name</label>
+            <label class="setting-label" for="add-group-link" data-i18n="groupadmin.link_label">GitHub 链接或 owner/repo</label>
             <div class="sheet-input-row">
-              <input class="remark-input" id="add-group-link" type="text" autocomplete="off" placeholder="github.com/owner/repo 或 owner/repo" data-i18n-attr="placeholder:groupadmin.link_placeholder">
+              <input class="remark-input" id="add-group-link" type="text" autocomplete="off" placeholder="owner/repo 或 GitHub 链接" data-i18n-attr="placeholder:groupadmin.link_placeholder">
               <button class="btn-soft sheet-inline-btn" id="add-group-check-btn" type="button" data-i18n-js>检查</button>
             </div>
-            <div class="sheet-hint" data-i18n="groupadmin.link_hint">支持 HTTPS 链接、SSH 链接或 owner/name。</div>
+            <div class="sheet-error is-hidden-el" id="add-link-error" role="alert" data-i18n-js></div>
+            <div class="sheet-hint" data-i18n="groupadmin.link_hint">支持 HTTPS 链接、SSH 链接或 owner/repo。</div>
           </div>
 
           <div class="sheet-field">
@@ -178,11 +179,8 @@
           <div class="sheet-field is-hidden-el" id="add-join-workdir-wrap">
             <label class="setting-label" for="add-group-workdir" data-i18n="groupadmin.workdir_label">关联本机工作目录（可选）</label>
             <input class="remark-input" id="add-group-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径" data-i18n-attr="placeholder:groupadmin.workdir_placeholder">
-            <div class="sheet-hint" data-i18n="groupadmin.workdir_hint">请选择此仓库的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
+            <div class="sheet-hint" data-i18n="groupadmin.workdir_hint">填写此仓库在本机的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
           </div>
-
-          <div class="sheet-error is-hidden-el" id="add-join-error" data-i18n-js></div>
-          <div class="sheet-progress is-hidden-el" id="add-join-progress" data-i18n-js></div>
         </div>
 
         <!-- 第二步：建桥选项 -->
@@ -209,10 +207,8 @@
           <div class="sheet-field">
             <label class="setting-label" for="bridge-workdir" data-i18n="groupadmin.workdir_label">关联本机工作目录（可选）</label>
             <input class="remark-input" id="bridge-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径" data-i18n-attr="placeholder:groupadmin.workdir_placeholder">
-            <div class="sheet-hint" data-i18n="groupadmin.workdir_hint">请选择此仓库的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
+            <div class="sheet-hint" data-i18n="groupadmin.workdir_hint">填写此仓库在本机的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
           </div>
-
-          <div class="sheet-error is-hidden-el" id="bridge-form-error" data-i18n-js></div>
         </div>
 
         <!-- 第三步：建桥预览与推送确认 -->
@@ -221,9 +217,16 @@
           <div class="preview-agents-callout is-hidden-el" id="bridge-agents-callout" data-i18n-js></div>
           <div class="preview-files-list" id="bridge-preview-files"></div>
           <div class="preview-push-notice" id="bridge-push-notice" data-i18n-js></div>
-          <div class="sheet-progress is-hidden-el" id="bridge-push-progress" data-i18n-js></div>
-          <div class="sheet-error is-hidden-el" id="bridge-preview-error" data-i18n-js></div>
         </div>
+      </div>
+
+      <!-- 进度与失败原因：在底部按钮上方，不随内容滚动 -->
+      <div class="sheet-status">
+        <div class="sheet-progress is-hidden-el" id="add-join-progress" role="status" data-i18n-js></div>
+        <div class="sheet-error is-hidden-el" id="add-join-error" role="alert" data-i18n-js></div>
+        <div class="sheet-error is-hidden-el" id="bridge-form-error" role="alert" data-i18n-js></div>
+        <div class="sheet-progress is-hidden-el" id="bridge-push-progress" role="status" data-i18n-js></div>
+        <div class="sheet-error is-hidden-el" id="bridge-preview-error" role="alert" data-i18n-js></div>
       </div>
 
       <div class="sheet-footer is-hidden-el" id="add-group-footer">
@@ -261,9 +264,12 @@
             <pre class="code-preview code-preview--added" id="invite-added-row"></pre>
           </div>
           <div class="preview-files-list is-hidden-el" id="invite-full-file"></div>
-          <div class="sheet-progress is-hidden-el" id="invite-push-progress"></div>
-          <div class="sheet-error is-hidden-el" id="invite-preview-error"></div>
         </div>
+      </div>
+
+      <div class="sheet-status">
+        <div class="sheet-progress is-hidden-el" id="invite-push-progress" role="status"></div>
+        <div class="sheet-error is-hidden-el" id="invite-preview-error" role="alert"></div>
       </div>
 
       <div class="sheet-footer" id="invite-footer">
@@ -359,6 +365,7 @@
         <button class="btn-soft hotkey-clear-btn" id="clear-hotkey-btn" type="button" data-i18n="shell.hotkey_clear_btn">清空</button>
       </div>
       <div class="hotkey-feedback" id="hotkey-feedback" data-i18n-js>默认 Alt+Z，支持托盘常驻时全局呼出。</div>
+      <div class="sheet-info-box hotkey-tray-note is-hidden-el" id="hotkey-tray-note" data-i18n="shell.hotkey_needs_tray">托盘没有运行，快捷键暂不生效。在“更多设置”里打开托盘后即可使用。</div>
       <div class="remark-actions remark-actions--split">
         <button class="btn-soft" id="reset-hotkey-btn" type="button" data-i18n="shell.hotkey_reset_btn">恢复默认</button>
         <button class="composer-send remark-save-btn" id="save-hotkey-btn" type="button" data-i18n="shell.hotkey_save_btn">保存快捷键</button>
@@ -431,6 +438,7 @@
       <div class="sheet-error is-hidden-el" id="leave-group-error"></div>
       <div class="remark-actions remark-actions--split">
         <button class="btn-soft" id="cancel-leave-group-btn" type="button" data-i18n="common.cancel">取消</button>
+        <button class="btn-soft is-hidden-el" id="retry-leave-group-btn" type="button" data-i18n="common.retry">重试</button>
         <button class="btn-danger" id="confirm-leave-group-btn" type="button" disabled data-i18n-js>退出群</button>
       </div>
     </div>

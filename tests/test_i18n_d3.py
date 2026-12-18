@@ -268,7 +268,6 @@ const page = openPage("drawer.html", {search: "?open=upgrade&group=o/ro", api: {
   client_update_preview: () => previewReply,
   client_update_install: () => installReply
 }});
-document.contains = node => Boolean(node && node.isConnected);   // fake_dom has no document.contains
 const desc = () => textsOf(".upgrade-readonly-desc");
 const errors = () => textsOf("#upgrade-modal .upgrade-error-text");
 const appErrors = () => textsOf("#app-update-modal .upgrade-error-text");
@@ -356,7 +355,6 @@ run(async () => {
   // A confirmed upgrade that failed without a text of its own (preview data): the chip only says it failed; the
   // reason, its tip and the error card of the opened group, is ours and is worded again on a switch.
   const preview = openPage("drawer.html", {search: "?preview=1&lang=zh&open=upgrade", hash: ""});
-  document.contains = node => Boolean(node && node.isConnected);
   await preview.ready;
   await preview.settle();
   window.DotBridgeData.upgradeBridgeConfirm = () => Promise.resolve({ok: false});
@@ -414,7 +412,6 @@ run(async () => {
       classification: "older-major", customized: false, available: true, can_upgrade: false, has_push: false,
       readonly: true, reason: REASON[language], reason_code: ""})
   }});
-  document.contains = node => Boolean(node && node.isConnected);
   await page.ready;
   const titles = list => textsOf("#" + list + " .notice-item-title");
   const reason = () => textsOf(".upgrade-banner-reason");
@@ -494,7 +491,6 @@ const open = () => {
     }),
     client_upgrade_bridge_confirm: confirm
   }});
-  document.contains = node => Boolean(node && node.isConnected);   // fake_dom has no document.contains
   return page;
 };
 const card = key => document.querySelectorAll("[data-upgrade-group]").find(el => el.getAttribute("data-upgrade-group") === key);
@@ -502,7 +498,7 @@ const toggle = key => document.querySelectorAll("[data-upgrade-toggle]").find(el
 const notes = () => KEYS.map(key => (card(key).textContent.match(/notes-(zh|en|ja)/) || [])[1]);
 const choice = side => document.querySelectorAll("[data-upgrade-choice]")
   .find(el => el.getAttribute("data-upgrade-choice") === "o/c::x:" + side);
-const ready = lang => [$("upgrade-footer-hint").textContent === U[lang].footer_all_ready.replace("{n}", "4"),
+const ready = lang => [DotBridgeI18n.lang() === lang && $("upgrade-footer-hint").textContent === DotBridgeI18n.TN("shell.upgrade_footer_ready", 4),
                        $("upgrade-confirm-open-btn").disabled, textsOf("#upgrade-modal .upgrade-error-text")];
 const READY = [true, false, []];
 const expandAll = async page => { for (const key of KEYS) { page.fire(toggle(key), "click"); await page.settle(); } };
