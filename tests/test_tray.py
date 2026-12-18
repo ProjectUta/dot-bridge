@@ -206,8 +206,12 @@ class TrayTests(unittest.TestCase):
                 self.assertIs(desktop.focus_review(self.data), True)
                 focus.assert_called_once_with(1234)
                 focus.reset_mock()
+                # The lock changed while its process was being checked: somebody else's windows by now, or none.
                 with patch.object(health, "read", side_effect=[record, dict(record, token="replaced")]):
-                    self.assertFalse(desktop.focus_review(self.data))
+                    self.assertIs(desktop.focus_review(self.data), False)
+                for gone in (None, dict(record, closing=True)):
+                    with patch.object(health, "read", side_effect=[record, gone]):
+                        self.assertIsNone(desktop.focus_review(self.data))   # a new window can be opened
                 focus.assert_not_called()
 
     def test_focus_uses_read_only_installer_matcher_on_each_platform(self):

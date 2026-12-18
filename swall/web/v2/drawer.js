@@ -1080,8 +1080,9 @@
     pinBtnEl.title = P(drawerOnTop ? "on" : "off");
   }
 
-  // The window buttons at the right end of the top bar. Close puts both windows away while the tray hosts
-  // them and otherwise ends this window process (the backend decides).
+  // The window buttons at the right end of the top bar. Close puts both windows away at once, whatever is
+  // running. While the tray hosts them that is all; otherwise this window process ends once the work is done
+  // (the backend decides).
   var WINDOW_STRINGS = {
     zh: {
       minimize: "最小化侧边栏",
@@ -9817,6 +9818,13 @@
 
   window.DotBridgeV2 = {
     refresh: refresh,
+    // The window was closed: an open confirmation is a no. What has been confirmed goes on.
+    dismiss: function () {
+      closeAppUpdateConfirmDialog(false);
+      closeUpgradeConfirmDialog(false);
+      if (state.leaveTarget) closeAllCards();   // leaving a group; does nothing once that has been confirmed
+      if (devicesCtrl && devicesCtrl.isModalOpen()) devicesCtrl.closeModal();
+    },
     ready: window.DotBridgeData.startCard(refresh)
   };
 

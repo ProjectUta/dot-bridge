@@ -42,7 +42,9 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
     if (!elements.has(id)) elements.set(id, element());
     return elements.get(id);
   }
-  const window = { location: {protocol, search, hash, hostname}, addEventListener(name, fn) { events[name] = fn; } };
+  let closed = 0;   // how often the page asked its window itself to close
+  const window = { location: {protocol, search, hash, hostname}, addEventListener(name, fn) { events[name] = fn; },
+                   close() { closed += 1; } };
   const document = {readyState: "complete", createElement: element, getElementById: get, documentElement: element(),
     addEventListener() {}, body: element()};
   const timers = new Set();
@@ -54,7 +56,7 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
   const html = fs.readFileSync("swall/web/v2/setup.html", "utf8");
   for (const [, src] of html.matchAll(/<script src="(i18n[^"]*)\.js" defer>/g)) run(src);
   run("mock");
-  return {get, window, api: window.DotBridgeData, events, run, timers};
+  return {get, window, api: window.DotBridgeData, events, run, timers, closed: () => closed};
 }
 
 async function checkApiForm(query) {
@@ -403,10 +405,9 @@ async function checkApiForm(query) {
     assert.equal((await api.addGroupCheck("example/readonly-nobridge")).can_create, false);
     assert.equal((await api.setSetupBackend("agy", false)).ok, false);
   }
-  // Later in the native window: a handoff choice on step 1 is saved when it is made, and Later waits for that,
-  // then the backend closes the window (a page cannot close its own window). While a download runs, Later is
-  // disabled and does nothing. While a GitHub sign-in waits, it can be cancelled on its own, and Later closes the
-  // window, for which the backend cancels the sign-in first.
+  // Later in the native window: a handoff choice on step 1 is saved when it is made, and Later waits a moment for
+  // that, then the backend closes the window. It does so whatever is running: the backend finishes a download with
+  // the window hidden and cancels a GitHub sign-in, which can also be cancelled on its own.
   function nativeWizard(calls, overrides = {}) {
     const wizard = page("", "file:", "#setup-window");
     wizard.window.pywebview = {api: Object.assign({
@@ -437,7 +438,9 @@ async function checkApiForm(query) {
     [["save", {handoff_target: "codex-cli"}], ["later"]]);
   assert.equal(first.get("toast").textContent, "");  // no toast on the way out: the window closes at once
   const installing = [];
-  const busy = nativeWizard(installing);
+  const busy = nativeWizard(installing, {
+    client_setup_install_poll: (job, cancel) => { installing.push(["poll", job, cancel]); return {ok: true, done: false, phase: "download"}; }
+  });
   await tick();
   busy.run("setup");
   await tick();
@@ -445,18 +448,20 @@ async function checkApiForm(query) {
   busy.get("tools-cards-root").children[0].children[6].children[0].onclick();
   busy.get("setup-dialog-confirm").onclick();
   await tick();
-  assert.equal(busy.get("later-btn").disabled, true);
+  const usable = wizard => ["later-btn", "setup-close-btn", "setup-minimize-btn"].map(id => wizard.get(id).disabled !== true);
+  assert.deepEqual(usable(busy), [true, true, true]);
+  busy.get("setup-minimize-btn").onclick();
+  busy.get("setup-close-btn").onclick();
+  await tick();
+  assert.deepEqual(installing, [["install", "git", true], ["minimize"], ["later"]]);
+  // The window can come back before the download is done. Everything is as it was: the download can be cancelled,
+  // and the window closed again.
+  assert.deepEqual(usable(busy), [true, true, true]);
+  busy.get("tools-cards-root").children[0].children[3].children[2].children[1].onclick();
+  await tick();
   busy.get("later-btn").onclick();
   await tick();
-  assert.deepEqual(installing, [["install", "git", true]]);
-  // The close button is Later: disabled as well and does nothing. Minimize stays: it only hides the window and
-  // the download goes on.
-  assert.deepEqual([busy.get("setup-close-btn").disabled, busy.get("setup-minimize-btn").disabled === true],
-    [true, false]);
-  busy.get("setup-close-btn").onclick();
-  busy.get("setup-minimize-btn").onclick();
-  await tick();
-  assert.deepEqual(installing, [["install", "git", true], ["minimize"]]);
+  assert.deepEqual(installing.slice(3), [["poll", "j1", true], ["later"]]);
   const signing = [];
   const login = nativeWizard(signing, {
     client_setup_status: () => ({ok: true, ready: false, git: {available: true}, gh: {available: true},
@@ -488,10 +493,6 @@ async function checkApiForm(query) {
   login.get("later-btn").onclick();   // one way out: the second press does nothing
   await tick();
   assert.deepEqual(signing, [["login", true], ["minimize"], ["cancel"], ["later"]]);
-  login.window.pywebview.api.client_setup_gh_poll = () => ({ok: false, done: true, phase: "cancelled", code: null, url: null});
-  for (const poll of [...login.timers]) poll();
-  await tick();
-  assert.equal(login.get("toast").textContent, "");   // the window is closing
   const inflight = [];
   const saving = nativeWizard(inflight, {
     client_set_preferences: values => { inflight.push(["save", values]); return new Promise(() => {}); }
@@ -507,52 +508,103 @@ async function checkApiForm(query) {
   saving.get("setup-close-btn").onclick();
   await tick();
   assert.deepEqual(inflight.map(call => call[0]), ["save"]);
-  // Connecting this computer on the My Devices card holds the backend's write lock until the preview is back
-  // (setup_later() would only answer busy), so Later and the close button wait as well and come back with the
-  // answer; minimize does not wait.
+  // A save that does not answer (a folder on a network drive) keeps the window open for a moment only.
+  for (const expire of [...saving.timers]) expire();
+  await tick();
+  assert.deepEqual(inflight.map(call => call[0]), ["save", "later"]);
+  assert.deepEqual(usable(saving), [true, true, true]);
+  // Connecting this computer on the My Devices card keeps none of the three waiting.
   const joining = page("?preview=1&lang=en&state=logged-in&step=github");
   joining.run("setup");
   await tick();
   const previews = [];
-  const ways = () => ["later-btn", "setup-close-btn", "setup-minimize-btn"].map(id => joining.get(id).disabled === true);
   joining.api.devicesStartPreview = () => new Promise((resolve, reject) => previews.push({resolve, reject}));
   joining.get("gh-devices-name-input").value = "Field laptop";
   joining.get("gh-devices-join-btn").onclick();
   assert.equal(previews.length, 1);
-  assert.deepEqual(ways(), [true, true, false]);
+  assert.deepEqual(usable(joining), [true, true, true]);
   previews[0].resolve({ok: false, error: "Offline"});
   await tick();
   assert.equal(joining.get("gh-devices-error").textContent, "Offline");
-  assert.deepEqual(ways(), [false, false, false]);
   joining.get("gh-devices-join-btn").onclick();
-  assert.deepEqual(ways(), [true, true, false]);
+  assert.deepEqual(usable(joining), [true, true, true]);
   previews[1].reject(new Error("no answer"));
   await tick();
   assert.equal(joining.get("gh-devices-error").textContent, "Operation failed. Re-check and try again.");
-  assert.deepEqual(ways(), [false, false, false]);
   // A dialog's backdrop covers the page, Later and the drag areas included, but not the two buttons at the top
-  // right (setup.css): minimize stays available, close waits until the dialog is closed by its own buttons. A
-  // confirmed connection keeps the dialog open and busy until the backend is done, which can take a while.
+  // right (setup.css). Closing the window answers no to a dialog that waits for an answer: it closes and its action
+  // is not run. However the window was closed, the backend has the page do the same (dismiss). A confirmed
+  // connection keeps its dialog open and busy until the backend is done, which can take a while.
   const dialogOpen = () => joining.get("setup-dialog-backdrop").getAttribute("aria-hidden") === "false";
   const confirms = [];
   joining.api.devicesStartConfirm = () => new Promise(resolve => confirms.push(resolve));
   const offer = {ok: true, preview_hash: "f".repeat(64), name: "Field laptop", devices: []};
+  for (const [at, answer] of [() => joining.get("setup-dialog-cancel").onclick(),
+                              () => joining.get("setup-close-btn").onclick(),
+                              () => joining.window.DotBridgeV2.dismiss()].entries()) {
+    joining.get("gh-devices-join-btn").onclick();
+    previews[2 + at].resolve(offer);
+    await tick();
+    assert.deepEqual([dialogOpen(), ...usable(joining)], [true, true, true, true]);
+    answer();
+    assert.equal(dialogOpen(), false);
+    joining.get("setup-dialog-confirm").onclick();   // nothing left to confirm
+    await tick();
+    assert.equal(confirms.length, 0);
+  }
   joining.get("gh-devices-join-btn").onclick();
-  previews[2].resolve(offer);
-  await tick();
-  assert.deepEqual([dialogOpen(), ...ways()], [true, false, true, false]);
-  joining.get("setup-dialog-cancel").onclick();
-  assert.deepEqual([dialogOpen(), ...ways()], [false, false, false, false]);
-  joining.get("gh-devices-join-btn").onclick();
-  previews[3].resolve(offer);
+  previews[5].resolve(offer);
   await tick();
   joining.get("setup-dialog-confirm").onclick();
   assert.equal(confirms.length, 1);
   joining.get("setup-dialog-cancel").onclick();
-  assert.deepEqual([dialogOpen(), ...ways()], [true, false, true, false]);
+  joining.get("setup-close-btn").onclick();
+  joining.window.DotBridgeV2.dismiss();
+  await tick();
+  assert.deepEqual([dialogOpen(), ...usable(joining)], [true, true, true, true]);
   confirms[0]({ok: false, error: "Offline"});
   await tick();
-  assert.deepEqual([dialogOpen(), ...ways()], [false, false, false, false]);
+  assert.deepEqual([dialogOpen(), ...usable(joining)], [false, true, true, true]);
+  // Finish is one request, so that it is completed if the window is closed meanwhile. Refused, the steps are asked
+  // for again and show why.
+  const finishing = [];
+  let done = {ok: false, error: "Not ready"};
+  const ready = {ok: true, ready: true, python: {available: true}, git: {available: true}, gh: {available: true},
+    github: {logged_in: true, login: "sample", plaintext: false}, identity: {source: "github"}, cli: [], api: [],
+    options: [{id: "none", available: true}]};
+  const last = nativeWizard(finishing, {
+    client_preferences: () => ({ok: true, language: "en", languages: [], default_workdir: null, backend: "none",
+      choice_required: false, handoff_options: [], handoff_target: null}),
+    client_setup_status: () => { finishing.push(["status"]); return ready; },
+    setup_finish: () => { finishing.push(["finish"]); return done; }
+  });
+  await tick();
+  last.run("setup");
+  await tick();
+  for (let step = 0; step < 4; step += 1) last.get("next-btn").onclick();
+  assert.equal(last.get("finish-btn").disabled, false);
+  last.get("finish-btn").onclick();
+  assert.deepEqual([last.get("finish-btn").disabled, last.get("recheck-btn").disabled, ...usable(last)],
+    [true, true, true, true, true]);
+  await tick();
+  assert.deepEqual(finishing, [["status"], ["finish"], ["status"]]);
+  assert.equal(last.get("toast").textContent, "Not ready");
+  assert.deepEqual([last.get("finish-btn").disabled, last.get("recheck-btn").disabled], [false, false]);
+  done = {ok: true};
+  last.get("finish-btn").onclick();
+  await tick();
+  assert.deepEqual(finishing.slice(3), [["finish"]]);
+  assert.equal(last.get("toast").textContent, "Setup complete");
+  // A page that has not connected to the backend, or never does: close and Later ask the window itself.
+  const alone = page("", "file:", "#setup-window");
+  alone.run("setup");
+  await tick();
+  assert.deepEqual(usable(alone), [true, true, true]);
+  alone.get("setup-close-btn").onclick();
+  await tick();
+  alone.get("later-btn").onclick();
+  await tick();
+  assert.equal(alone.closed(), 2);
   // A failed save on step 1 stops the first click of Later: the reason is scrolled into view beside the folder,
   // with a line that Later now closes without saving; no toast, it would say the same again. The next click
   // closes and does not retry.

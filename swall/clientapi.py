@@ -938,66 +938,87 @@ class ClientApi(SetupApi):
 
     def open_chat(self, group, focus=None):
         started_ms = time.time_ns() // 1_000_000
-        return self._show_chat(self._group_chat_target(group, focus), started_ms)
+        return self._show_chat(self._group_chat_target(group, focus), started_ms, page=True)
 
     def open_device_chat(self, peer):
         started_ms = time.time_ns() // 1_000_000
         target = self._device_chat_target(peer)
         if not target:
             raise ValueError(i18n.t("arg_invalid", self._lang()))
-        return self._show_chat(target, started_ms)
+        return self._show_chat(target, started_ms, page=True)
 
-    def _show_chat(self, target, started_ms):
-        self._chat_target = target
-        self._chat_restore = None
-        self._chat_open = True
-        if self._present_chat is not None:
-            self._present_chat(True, target, started_ms)
-        elif self._chat_window is not None:
-            self._chat_window.set_title(f"Dot Bridge · {target['label']}")
-            self._chat_window.show()
+    def _show_chat(self, target, started_ms, *, page=False):
+        """page: the sidebar's page asks. It goes on working after the sidebar has been put away or closed, and opens
+        a group that was added meanwhile. No window comes up then: the card comes back with the sidebar."""
+        with self._window_lock:
+            if page and (not self._drawer_open or self._leaving.over):
+                self._chat_restore = target
+                return {"ok": True, **target}
+            self._leaving.reopen()
+            self._chat_target = target
+            self._chat_restore = None
+            self._chat_open = True
+            if self._present_chat is not None:
+                self._present_chat(True, target, started_ms)
+            elif self._chat_window is not None:
+                self._chat_window.set_title(f"Dot Bridge · {target['label']}")
+                self._chat_window.show()
         return {"ok": True, **target}
 
     def close_chat(self):
-        self._chat_restore = None
-        return ClientApi._hide_chat(self)
+        with self._window_lock:
+            self._chat_restore = None
+            return ClientApi._hide_chat(self)
 
     def _hide_chat(self):
-        if self._present_chat is not None:
-            self._present_chat(False)
-        elif self._chat_window is not None:
-            self._chat_window.hide()
-        self._chat_open = False
+        with self._window_lock:
+            if self._present_chat is not None:
+                self._present_chat(False)
+            elif self._chat_window is not None:
+                self._chat_window.hide()
+            self._chat_open = False
         return {"ok": True, "chat_open": False}
 
     def toggle_drawer(self, force=None):
         if force is not None and type(force) is not bool:
             raise ValueError(i18n.t("arg_invalid", self._lang()))
-        opened = not self._drawer_open if force is None else force
-        if self._slide_drawer is not None:
-            self._slide_drawer(opened)
-        self._drawer_open = opened
-        ClientApi._follow_drawer(self, opened)
+        with self._window_lock:
+            opened = not self._drawer_open if force is None else force
+            if opened:
+                self._leaving.reopen()
+            if self._slide_drawer is not None:
+                self._slide_drawer(opened)
+            self._drawer_open = opened
+            if not opened:
+                ClientApi._follow_drawer(self, False)
+        if opened:
+            ClientApi._follow_drawer(self, True)
         return {"ok": True, "drawer_open": opened}
 
     def _follow_drawer(self, opened):
-        """收起侧边栏就是收起 Dot Bridge：聊天卡片一起收回；再展开时把收起前开着的卡片原样带回来。"""
-        if not opened:
-            if self._chat_open:
-                self._chat_restore = dict(self._chat_target) if self._chat_target else None
-                ClientApi._hide_chat(self)
-            return
-        target = self._chat_restore
-        self._chat_restore = None
-        if not target or self._chat_open:
-            return
+        """收起侧边栏就是收起 Dot Bridge：聊天卡片一起收回；再展开时把收起前开着的卡片原样带回来。
+        展开时不要拿着 _window_lock 调用：核对设备名单要读状态文件，关窗不等它。"""
+        with self._window_lock:
+            if not opened:
+                if self._chat_open:
+                    self._chat_restore = dict(self._chat_target) if self._chat_target else None
+                    ClientApi._hide_chat(self)
+                return
+            saved = target = self._chat_restore
+            self._chat_restore = None
+            if not target or self._chat_open:
+                return
         if "device" in target:
             target = self._device_chat_target(target["device"])
             if not target:
                 return
         elif target["group"] not in self._repos:
             return
-        self._show_chat(target, time.time_ns() // 1_000_000)
+        with self._window_lock:
+            if self._drawer_open:
+                self._show_chat(target, time.time_ns() // 1_000_000)
+            else:
+                self._chat_restore = saved   # put away again in the meantime
 
     def client_chat_target(self, with_version=False):
         target = self._chat_target or {}

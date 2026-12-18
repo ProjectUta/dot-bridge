@@ -106,6 +106,13 @@
     });
   }
 
+  // Closes the page's window the way its close button should, without the backend: the window itself answers
+  // (webui.py, WindowCloseRequested). For as long as the page has not connected, and nothing else would answer.
+  function closeWindow() {
+    window.close();
+    return Promise.resolve({ ok: true });
+  }
+
   function callApi(methodName, args) {
     return waitForPywebviewApi().then(function (api) {
       if (!api || typeof api[methodName] !== "function") {
@@ -2622,7 +2629,7 @@
 
     closeChat: function () {
       if (isPywebviewPresent()) {
-        return callApi("close_chat", []);
+        return pywebviewReady ? callApi("close_chat", []) : closeWindow();
       }
       clearDeviceTarget();
       mockState.chat_open = false;
@@ -3037,7 +3044,7 @@
 
     closeDrawer: function () {
       if (isPywebviewPresent()) {
-        return callApi("client_drawer_close", []);
+        return pywebviewReady ? callApi("client_drawer_close", []) : closeWindow();
       }
       mockState.drawer_open = false;
       return Promise.resolve({ ok: true, quit: false });
@@ -4119,6 +4126,7 @@
 
     setupLater: function () {
       if (isPywebviewPresent()) {
+        if (!pywebviewReady) return closeWindow();
         return waitForPywebviewApi().then(function (api) {
           if (api && typeof api.setup_later === "function") {
             return callApi("setup_later", []);

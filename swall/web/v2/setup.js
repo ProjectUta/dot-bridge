@@ -1322,21 +1322,23 @@
     }
   }
 
+  function setChecking(on) {
+    state.loading = on;
+    recheckBtnEl.disabled = on;
+    recheckBtnEl.classList.toggle("is-busy", on);
+    recheckBtnLabelEl.textContent = t(on ? "rechecking" : "recheck");
+  }
+
   function loadAllData(opts) {
     var options = opts || {};
-    state.loading = true;
-    recheckBtnEl.disabled = true;
-    recheckBtnEl.classList.add("is-busy");
-    recheckBtnLabelEl.textContent = t("rechecking");
+    setChecking(true);
 
     return Promise.all([
       window.DotBridgeData.preferences(),
       window.DotBridgeData.setupStatus()
     ]).then(function (results) {
-      state.loading = false;
+      setChecking(false);
       state.loaded = true;
-      recheckBtnEl.disabled = false;
-      recheckBtnEl.classList.remove("is-busy");
 
       var prefs = results[0];
       var status = results[1];
@@ -1360,11 +1362,8 @@
       renderAll();
       checkDevicesAfterGithubLogin(Boolean(options.forceDevices));
     }).catch(function () {
-      state.loading = false;
+      setChecking(false);
       state.loaded = true;
-      recheckBtnEl.disabled = false;
-      recheckBtnEl.classList.remove("is-busy");
-      recheckBtnLabelEl.textContent = t("recheck");
       state.status = null;
       renderAll();
       setGlobalError(t("setup_failed"));
@@ -1538,26 +1537,22 @@
   function renderLaterButton() {
     laterBtnEl.textContent = t("later");
     laterBtnEl.classList.remove("is-hidden-el");
-    /* Closing would cut off a running download. While the devices card connects this computer, the
-       backend's write lock is taken and closing would only be refused as busy. A GitHub sign-in does
-       not disable it: that waits for somebody at a browser, and the backend cancels it before it
-       closes the window. Nor does a preference being saved: leaving the folder field starts that
-       save, and the click that left it would be lost. handleLater waits for the save instead. */
-    laterBtnEl.disabled = state.leaving || state.installJob.active ||
-      state.devices.busy || state.notConnected;
+    /* Always there, whatever is running and even if the page never connects: the window goes at once, and
+       the backend ends its process when the download or the device operation is done (a GitHub sign-in is
+       cancelled). Only for the moment handleLater takes there is nothing more to press. */
+    laterBtnEl.disabled = state.leaving;
     renderWindowButtons();
   }
 
   /* Minimize and close at the top right, in place of the title bar the frameless window lacks. Close is
-     Later under another name: the same handler, disabled whenever Later is. Minimize only hides the window,
-     so it stays available while a download runs. Both stay above a dialog's backdrop, which
-     covers Later: minimize still works there, close waits until the dialog is closed. */
+     Later under another name: the same handler, disabled whenever Later is. Both stay above a dialog's
+     backdrop, which covers Later: closing the window answers no to a dialog that waits for an answer. */
   function renderWindowButtons() {
     minimizeBtnEl.setAttribute("aria-label", t("window_minimize"));
     minimizeBtnEl.title = t("window_minimize");
     closeBtnEl.setAttribute("aria-label", t("window_close"));
     closeBtnEl.title = t("window_close");
-    closeBtnEl.disabled = laterBtnEl.disabled || state.dialog.open;
+    closeBtnEl.disabled = laterBtnEl.disabled;
   }
 
   function handleMinimize() {
@@ -1822,6 +1817,7 @@
      so they go out one after another. */
   var prefQueue = Promise.resolve();
   var languageRefusals = 0;
+  var SAVE_WAIT = 300;   /* ms closing the window waits for a save (handleLater) */
   function queuePrefs(request) {
     prefQueue = prefQueue.then(request).catch(function () { return null; });
     return prefQueue;
@@ -3625,50 +3621,48 @@
   function handleFinish() {
     if (!canFinish()) return;
     finishBtnEl.disabled = true;
-    loadAllData().then(function () {
-      if (!canFinish()) {
+    setChecking(true);
+    /* The whole final check is one request: if the window is closed meanwhile, the backend still finishes it. */
+    window.DotBridgeData.setupFinish().catch(function () { return null; }).then(function (res) {
+      setChecking(false);
+      if (res && res.ok !== false) {
+        state.finished = true;
         renderAll();
-        showToast(t("footer_finish_blocked"), 3200);
+        showToast(t("finish_done_title"), 3200);
         return null;
       }
-      return window.DotBridgeData.setupFinish();
-    }).then(function (res) {
-      if (!res) return;
-      if (res.ok === false) {
-        finishBtnEl.disabled = !canFinish();
-        showToast(res.error || t("footer_finish_blocked"), 3400);
-        return;
-      }
-      state.finished = true;
-      renderAll();
-      showToast(t("finish_done_title"), 3200);
-    }).catch(function () {
-      finishBtnEl.disabled = !canFinish();
-      showToast(t("footer_finish_blocked"), 3200);
+      /* Something has changed since the last check: ask again, so the steps show what. */
+      return loadAllData().then(function () {
+        showToast((res && res.error) || t("footer_finish_blocked"), 3400);
+      });
     });
   }
 
   function handleLater() {
     /* Later, and the close button at the top right: close without finishing. Every other choice
        is saved when it is made; an unsaved handoff or work folder on step 1 is saved first. If
-       that save fails, the window stays: the reason is scrolled into view with a line that Later
+       that save is refused, the window stays: the reason is scrolled into view with a line that Later
        now closes without saving, and the next click does so (no toast, it would cover the
        footer). A choice still on its way, the language too, is waited for; a language refused
-       meanwhile keeps the window as well. The page cannot close its own window, so the backend
-       does it; no toast on the way out, the window is gone at once. */
+       meanwhile keeps the window as well. The window does not stay open for an answer that takes
+       longer than SAVE_WAIT (a folder on a network drive): the save goes on without it. The page
+       cannot close its own window, so the backend does it; no toast on the way out. The window can
+       come back while something is still running, so everything here is left as it was. */
     if (laterBtnEl.disabled) return;
+    closeDialog(false);
     state.leaving = true;
     renderLaterButton();
     var refused = state.prefDraft.errors.handoff || state.prefDraft.errors.workdir;
     var mustSave = state.stepIndex === 0 && prefsDirty() && !refused;
     var refusals = languageRefusals;
-    (mustSave ? savePreferences() : Promise.resolve(true)).then(function (saved) {
+    var saving = (mustSave ? savePreferences() : Promise.resolve(true)).then(function (saved) {
       return prefsSettled().then(function () { return saved && languageRefusals === refusals; });
-    }).then(function (saved) {
-      if (!saved) return { ok: false };
+    });
+    var waited = new Promise(function (resolve) { setTimeout(function () { resolve(true); }, SAVE_WAIT); });
+    Promise.race([saving, waited]).then(function (go) {
+      if (!go) return { ok: false };
       return window.DotBridgeData.hasBackend() ? window.DotBridgeData.setupLater() : { ok: false };
     }).then(function (res) {
-      if (res && res.ok === true) return;
       state.leaving = false;
       renderLaterButton();
       if (res && res.error) showToast(res.error, 3400);
@@ -3947,6 +3941,9 @@
     recheckBtnEl.disabled = true;  // nothing to ask yet; loadAllData enables it again
     renderAll();
   });
+
+  /* The window was closed: an open confirmation is a no. What has been confirmed goes on. */
+  window.DotBridgeV2 = { dismiss: function () { closeDialog(false); } };
 
   window.DotBridgeData.onReady(function () {
     state.notConnected = false;

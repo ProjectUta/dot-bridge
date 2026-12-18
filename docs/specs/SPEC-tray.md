@@ -153,9 +153,9 @@ v2 的 Windows 托盘在取得窗口锁后预热抽屉和群聊卡片。首次�
 
 改为：
 1. **每个窗口自己的数据目录**：`run_ui` 拿到 `ui.lock` 后，在 `data/webview/` 下新建 `s-<随机 12 位十六进制>` 作为本窗口的 `storage_path`；建之前把 `data/webview/` 下的其他内容全部删掉（拿着 `ui.lock` 时它们只可能属于已关或正在关的旧窗口；删不掉的忽略，下次再删；符号链接 / 目录联接只删链接本身）。关窗时 pywebview 照旧删本窗口的目录。
-2. **关窗过程中的点击排队**：v2 收起抽屉使用原生 hide，托盘向通过进程身份检查的 ui.lock 所有者投递切换请求。Windows 同时尝试把前台激活权限授予该进程。真正关闭时，窗口先在自己的锁记录上写入 `closing: true`；此时点击会启动 `main.py ui --wait`，最多等 10 秒并记 `result: queued`。
-3. **窗口生命周期日志**：`run_ui` 打开窗口时记 `{"event": "审核窗口", "action": "open", "mode": ...}`，`webview.start` 返回后记 `{"event": "审核窗口", "action": "closed", "mode": ..., "seconds": <关窗到进程收尾的秒数，一位小数>}`，便于下次卡住时对时间。不写信件内容和路径。
-- 测试：每次 `run_ui` 的 `storage_path` 都在 `data/webview/` 下且互不相同，旧目录被清掉、链接只删链接；隐藏中的抽屉收到切换请求，正在关闭的所有者返回 `None`；`open_review` 遇 `None` 启动带 `--wait` 的命令并记 `queued`、遇 `False` 不启动；`ui --wait` 在锁释放后打开、超时静默退出。
+2. **关窗过程中的点击排队**：v2 收起抽屉使用原生 hide，托盘向通过进程身份检查的 ui.lock 所有者投递切换请求。Windows 同时尝试把前台激活权限授予该进程。关闭窗口时还有写操作或下载在进行，窗口只是藏起来，锁记录不变，点击照样能把它叫回来，做完后才真正关闭。真正关闭时，窗口在 `.locks.guard` 下一步完成两件事：看有没有投递来的请求，没有才在自己的锁记录上写入 `closing: true`。投递请求也在同一把锁下，所以每个请求要么被它看到、窗口回来，要么被拒绝。这把锁被占着时窗口只等 0.1 秒就先藏起来，之后再看；占着超过 10 秒就不再等，写上 `closing` 结束。被拒绝时点击会启动 `main.py ui --wait`，最多等 30 秒并记 `result: queued`；扫描的提醒同样启动一个等它结束的窗口进程。
+3. **窗口生命周期日志**：`run_ui` 打开窗口时记 `{"event": "审核窗口", "action": "open", "mode": ...}`，`webview.start` 返回后记 `{"event": "审核窗口", "action": "closed", "mode": ..., "seconds": <关窗到进程收尾的秒数，一位小数>}`，便于下次卡住时对时间。窗口已关、等后台做完时记 `"action": "finishing"` 和 `"work": [<在做的操作>]`，其间每做完一件记 `"action": "finished"`、`"work"` 和 `"ok"`（成没成），做完前又被打开时记 `"action": "reopened"`；引导的 `mode` 为 `setup`。不写信件内容和路径。
+- 测试：每次 `run_ui` 的 `storage_path` 都在 `data/webview/` 下且互不相同，旧目录被清掉、链接只删链接；隐藏中的抽屉收到切换请求，正在关闭的所有者返回 `None`；`open_review` 遇 `None` 启动带 `--wait` 的命令并记 `queued`、遇 `False` 不启动；`ui --wait` 在锁释放后打开、超时静默退出。关闭与重新打开的各种先后见 `tests/test_leaving.py`。
 
 ## 15. 小窗最大化 = 切成完整客户端（已定）
 

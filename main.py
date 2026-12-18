@@ -98,7 +98,7 @@ def cli():
     ui = sub.add_parser("ui", help="打开审核窗口")
     ui.add_argument("--stay", action="store_true", help="兼容旧命令，打开抽屉")
     ui.add_argument("--client", action="store_true", help="兼容旧命令，打开抽屉")
-    ui.add_argument("--wait", action="store_true", help="上一个窗口还在关时等它关完再打开（最多 10 秒）")
+    ui.add_argument("--wait", action="store_true", help="上一个窗口还在关时等它关完再打开（最多 30 秒）")
     tray = sub.add_parser("tray", help="启动 Dot Bridge 托盘或设置登录启动")
     switch = tray.add_mutually_exclusive_group()
     switch.add_argument("--enable", dest="startup", action="store_const", const="enable")

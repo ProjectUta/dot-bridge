@@ -403,7 +403,7 @@ html.setup-page {
   outline: none;
   box-shadow: 0 0 0 2px var(--surface-solid), 0 0 0 4px var(--blue);
 }
-/* Close is Later: disabled while Later is (a download, a GitHub sign-in or a preference save running). */
+/* Close is Later: disabled while Later is, for the moment a click on either takes. */
 .setup-window-btn:disabled {
   opacity: 0.48;
   cursor: default;

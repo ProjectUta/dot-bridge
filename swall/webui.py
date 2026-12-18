@@ -1,5 +1,5 @@
 """本地审核窗口。JS 传来的标识只用于匹配当前队列或告警。"""
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from datetime import date, datetime, timedelta
 from functools import lru_cache, partial, wraps
 from inspect import signature
@@ -27,10 +27,11 @@ from .clientapi import CLIENT_METHODS, SETUP_METHODS, ClientApi
 from .handoff import (available_targets, handoff_target, open_handoff, require_analysis, save_handoff_target,
                       target_label, write_handoff, write_merged_handoff)
 from .i18n import t
+from .leaving import Leaving
 from .parser import FormatError, parse_letter
 from .scan import ack as acknowledge
 from .send import MAX_REPLY_CHARS, deliver, inbox_url, letter_timestamp_and_title, make_preview
-from .state import FileLock, LockBusy, _plain_directory, read_json, write_json
+from .state import FileLock, LockBusy, _mutex, _plain_directory, read_json, write_json
 
 
 _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff", "handoff_many", "ignore", "open_letter",
@@ -43,7 +44,7 @@ _ICON_DARK = _ICON.with_name("app-dark.ico")  # 深色任务栏用：描边换�
 _TASKBAR_ICON_SIZE = 24
 # 自己的 AppUserModelID：任务栏按它分组、显示窗口自己的图标，而不是归到 Python 名下。
 _APP_ID = "ProjectUta.GroupchatSafetyWall"
-_UI_OPEN_WAIT = 10  # seconds; ui --wait: a click while the previous window is still closing
+_UI_OPEN_WAIT = 30  # seconds a new window process waits for the one whose windows have just been closed to end
 _TARGETS_TTL = 60  # Installed assistants are expensive to probe on refresh.
 
 
@@ -93,27 +94,39 @@ def _batch_result(keys, errors, summary, lang):
     return result
 
 
-def _write(method, *, persist=False):
+def _write(method, *, persist=False, windows=False):
+    """One write at a time, and the process does not end while one runs (Leaving). windows: the method only shows
+    or puts away windows. It writes no data, so nothing that is running keeps it waiting; which windows are open
+    has a lock of its own (_window_lock)."""
     parameters = signature(method)
 
     @wraps(method)
     def operation(self, *args, **kwargs):
-        if not self._write_lock.acquire(blocking=False):
+        if not windows and not self._write_lock.acquire(blocking=False):
             return {"ok": False, "error": t("busy", self._lang())}
+        running, ok = None, False
         try:
             try:
                 parameters.bind(self, *args, **kwargs)
             except TypeError:
                 return {"ok": False, "error": t("bad_args", self._lang())}
+            if not windows:
+                running = self._leaving.begin(method.__name__)
+                if running is None:   # the windows are closed for good, only their process is still there
+                    return {"ok": False, "error": t("busy", self._lang())}
             if persist and self._migration_pending:
                 migrate(self._store, self._config["repos"], self._config_path)
                 self._migration_pending = False
             with self._store.broadcasting():
                 result = method(self, *args, **kwargs) or {"ok": True}
+            ok = not isinstance(result, dict) or result.get("ok") is not False
         except Exception as error:
             return _failure(error, _write_error(error, self._lang()))
         finally:
-            self._write_lock.release()
+            if running is not None:
+                self._leaving.finish(running, ok=ok)
+            if not windows:
+                self._write_lock.release()
         if method.__name__ in ("admin_groups", "announce_preview"):
             return result
         if method.__name__ == "announce_send":
@@ -144,6 +157,10 @@ def _write(method, *, persist=False):
                 self._outbox_wake.set()
         return result
     return operation
+
+
+def _windows_only(method):
+    return _write(method, windows=True)
 
 
 def _persist(method):
@@ -264,11 +281,10 @@ class Api(ClientApi):
     set_reminder_mode = _persist(ClientApi.set_reminder_mode)
     drawer_data = _read(ClientApi.drawer_data)
     chat_data = _read(ClientApi.chat_data)
-    open_chat = _write(ClientApi.open_chat)
-    open_device_chat = _write(ClientApi.open_device_chat)
+    open_chat = _windows_only(ClientApi.open_chat)
+    open_device_chat = _windows_only(ClientApi.open_device_chat)
     client_chat_focus = _write(ClientApi.client_chat_focus)
-    close_chat = _write(ClientApi.close_chat)
-    toggle_drawer = _write(ClientApi.toggle_drawer)
+    toggle_drawer = _windows_only(ClientApi.toggle_drawer)
     star_topic = _persist(ClientApi.star_topic)
     client_compose_send = _persist(ClientApi.client_compose_send)
     client_mark_read = _persist(ClientApi.client_mark_read)
@@ -307,6 +323,8 @@ class Api(ClientApi):
         self._store = store
         self._repos = {group_key(r): r for r in config["repos"]}
         self._write_lock = Lock()
+        self._leaving = Leaving()
+        self._window_lock = self._leaving.lock   # which windows are open, and on what
         self._selection = Lock()
         self._current = None
         self._order = []
@@ -314,7 +332,6 @@ class Api(ClientApi):
         self._chat_window = None
         self._chat_target = None
         self._chat_restore = None
-        self._closing = False
         self._close_shell = None  # what closing the sidebar window does, set once the windows exist
         self._closed_at = None
         self._targets = None
@@ -741,8 +758,9 @@ class Api(ClientApi):
     def ack(self, group, sha, paths=None):
         name, record = self._warning(group, sha)
         acknowledge(self._store, name, record["last_sha"], paths=paths)
-        if self._chat_target and self._chat_target.get("warning") == sha and self._chat_target["group"] == group:
-            self._chat_target = {"group": group, "filename": None}
+        with self._window_lock:
+            if self._chat_target and self._chat_target.get("warning") == sha and self._chat_target["group"] == group:
+                self._chat_target = {"group": group, "filename": None}
 
     def close(self, auto=False):
         if type(auto) is not bool:
@@ -805,18 +823,23 @@ class Api(ClientApi):
     def client_drawer_close(self):
         """The close button in the sidebar's top bar does what closing the sidebar window does. While the
         tray process hosts the windows it puts both away, as a click on the tray icon does; otherwise
-        this window process ends and both windows close."""
+        both windows close and this window process ends, once what it is doing is done (Leaving)."""
         if self._close_shell is None:
             raise ValueError(t("arg_invalid", self._lang()))
-        if _tray_carried(self):
-            result = self.toggle_drawer(False)
-            return {"ok": True, "quit": False} if result.get("ok") else result
-        closing = self._closing
-        if not self._close_shell():
-            return {"ok": False, "error": t("busy", self._lang())}
-        if not closing:
+        quitting, ended = not _tray_carried(self), self._leaving.over
+        if self._close_shell() and not ended:
             Thread(target=self._window.destroy, name="dotbridge-close", daemon=True).start()
-        return {"ok": True, "quit": True}
+        return {"ok": True, "quit": quitting}
+
+    @_windows_only
+    def close_chat(self):
+        """Closing the card while the sidebar is not open (a scan brought it up alone) leaves no window. Without the
+        tray this window process then ends, as it does when the sidebar is closed."""
+        with self._window_lock:
+            result = ClientApi.close_chat(self)
+            if self._close_shell is not None and not self._drawer_open and not _tray_carried(self):
+                self.client_drawer_close()
+        return result
 
     @_read
     def client_chat_minimize(self):
@@ -835,6 +858,94 @@ def _log_window(store, action, mode, **fields):
         store.log_event("审核窗口", action=action, mode=mode, **fields)  # i18n: log
     except OSError:
         pass  # Logging must not keep the window from opening or closing.
+
+
+_LOOK_WAIT = 0.1  # seconds the last look waits for the guard; a window that is being closed stands still for as long
+
+
+def _last_look(lock, token, asked):
+    """The last step before a window process ends (Leaving.bind): unless the windows have been asked for, its lock
+    file says closing from here on. Both are one step under the lock file's guard. Requests are written under it
+    as well, so each one is either seen here, and the windows come back, or refused, and a new window opens.
+    While somebody else holds the guard there is no telling: not yet, the windows are put away meanwhile."""
+    def mark():
+        owner = read_json(lock)
+        if owner and owner.get("token") == token:
+            write_json(lock, dict(owner, closing=True))
+
+    def look(force):
+        with suppress(OSError, ValueError):  # The windows must still be able to close if the data folder goes away.
+            try:
+                with _mutex(lock.parent / ".locks.guard", wait=_LOOK_WAIT):
+                    if not force and asked():
+                        return False
+                    mark()
+            except TimeoutError:
+                if not force:
+                    return False
+                mark()   # held for longer than a request may take: end without it, but say so
+        return True
+    return look
+
+
+def _session_ending():
+    """macOS: the application is asked to quit because the user logs out, restarts or shuts down. The quit event says
+    so in its attribute "why?" (kEventParamReason); it has none when the user quits the application."""
+    if sys.platform != "darwin":
+        return False
+    try:
+        from Foundation import NSAppleEventManager
+        event = NSAppleEventManager.sharedAppleEventManager().currentAppleEvent()
+        why = event and event.attributeDescriptorForKeyword_(int.from_bytes(b"why?", "big"))
+        return bool(why) and why.typeCodeValue().to_bytes(4, "big") in (b"shut", b"rest", b"rlgo")
+    except Exception:  # noqa: BLE001 - then it is closed like any other time
+        return False
+
+
+def _on_closing(window, close):
+    """close() is what closing the window does; only when it returns False the window stays.
+
+    Windows and macOS ask through the same event whether the session can end. The answer is yes, whatever is
+    running, and nothing is done: the session may go on after all, and then the window is there as before."""
+    ending = False
+
+    def asked(sender, event):   # WinForms raises Closing right before FormClosing, pywebview's closing
+        nonlocal ending
+        from System.Windows.Forms import CloseReason
+        ending = event.CloseReason == CloseReason.WindowsShutDown
+
+    def attach():
+        window.native.Closing += asked
+
+    if sys.platform == "win32":
+        window.events.before_show += attach
+    window.events.closing += lambda: None if ending or _session_ending() or close() else False
+
+
+def _dismiss(window):
+    """Closing a window answers no to a dialog that still waits for an answer. The page leaves alone a dialog whose
+    action runs. In a thread of its own: nothing waits for the page."""
+    def run():
+        with suppress(Exception):
+            if window.events.loaded.is_set():
+                window.run_js("window.DotBridgeV2 && window.DotBridgeV2.dismiss && window.DotBridgeV2.dismiss()")
+    Thread(target=run, name="dotbridge-dismiss", daemon=True).start()
+
+
+def _own_windows(lock, ask):
+    """Take the lock of a window process, or have the process that holds it show its windows. False: it will.
+
+    ask() returns whether it will. One whose windows have just been closed does not: it is about to end, and its
+    place is taken as soon as it has gone."""
+    deadline = time.monotonic() + _UI_OPEN_WAIT
+    while True:
+        try:
+            lock.__enter__()
+            return True
+        except LockBusy:
+            if ask() or time.monotonic() >= deadline:
+                return False
+        time.sleep(0.1)
 
 
 def _win_work_area():
@@ -1270,6 +1381,26 @@ def _set_taskbar_icon(window, icon):
         pass
 
 
+def _answer_mac_page_close():
+    """macOS: window.close() in a page does what closing its window does (Windows: WindowCloseRequested in
+    _windows_surface). pywebview's UI delegate does not answer it. WebKit looks up what a delegate answers when the
+    delegate is set, so this comes before the first window. If it fails, only a page that has not connected to the
+    backend is affected: its close button does nothing, Cmd+Q still quits."""
+    try:
+        import objc
+        from webview.platforms.cocoa import BrowserView
+
+        def webViewDidClose_(self, webview):
+            view = BrowserView.get_instance("webview", webview)
+            if view and BrowserView.should_close(view.pywebview_window):
+                view.window.close()
+
+        objc.classAddMethods(BrowserView.BrowserDelegate, [
+            objc.selector(webViewDidClose_, selector=b"webViewDidClose:", signature=b"v@:@")])
+    except Exception:  # noqa: BLE001 - see above
+        pass
+
+
 def _ico_png(path, side=0):
     """取 .ico 里内嵌的 PNG（side=0 即 256 像素那档）；没有就返回 None。"""
     try:
@@ -1542,6 +1673,11 @@ def _windows_surface(window, api, card=None):
     def initialized(sender, event):
         if not event.IsSuccess:
             navigation(sender, event)
+            return
+        # window.close() in the page: what closing the window does. It needs no answer from the backend, so the
+        # close button works while the page has not connected, too.
+        from System import Action
+        form.webview.CoreWebView2.WindowCloseRequested += lambda sender, event: form.BeginInvoke(Action(form.Close))
 
     form.webview.NavigationCompleted += navigation
     form.webview.CoreWebView2InitializationCompleted += initialized
@@ -1627,20 +1763,21 @@ def _expose(window, api, methods=_METHODS):
     window.expose(*functions)
 
 
-@_write
+@_windows_only
 def _scan_open(api, focus):
     # Revalidate the focus if a letter or warning changed while the shell started.
+    started_ms = time.time_ns() // 1_000_000
     if not isinstance(focus, list) or len(focus) != 2:
         return
     if isinstance(focus[1], str) and focus[1].startswith(changes.WARNING_FOCUS_PREFIX):
         try:
-            return ClientApi.open_chat(api, *focus)
+            return api._show_chat(api._group_chat_target(*focus), started_ms)
         except ValueError:
             pass  # A late warning must not change either window's visibility.
         return
     for item in api._checked_queue()[1]:
         if [item["repo"], item["filename"]] == focus:
-            return ClientApi.open_chat(api, *focus)
+            return api._show_chat(api._group_chat_target(*focus), started_ms)
 
 
 def _deliver_outbox(api, stop):
@@ -1658,8 +1795,11 @@ def _deliver_outbox(api, stop):
                 repo = api._repos.get(group)
                 if not repo or stop.is_set():
                     continue
-                with api._store.broadcasting():
-                    changed = outbox.drain_group(api._config, repo, api._store, config_path=api._config_path)
+                with api._leaving.work("outbox") as running:   # closed windows wait for a letter that is being sent
+                    if not running:
+                        return
+                    with api._store.broadcasting():
+                        changed = outbox.drain_group(api._config, repo, api._store, config_path=api._config_path)
                 if changed:
                     api._refresh(groups=[group], kinds=["history", "pending", "notices"])
                 if changed or check_mentions:
@@ -1758,10 +1898,11 @@ def _watch_ui(api, token, stop, wait_request=None):
     while not (stop.is_set() if wait_request else stop.wait(0.12)):
         try:
             if api._resident and api._resident.stopped.is_set() and not api._resident.detached:
-                api._window.destroy()
-                if stop.wait(0.12):
+                # The tray has quit. Once: windows that are asked for again before this process ends live on.
+                api._resident.detached = True
+                api.client_drawer_close()
+                if stop.is_set():
                     return
-                continue
             for path in sorted(directory.glob("*.json")):
                 try:
                     request = read_json(path)
@@ -1771,21 +1912,14 @@ def _watch_ui(api, token, stop, wait_request=None):
                     path.unlink(missing_ok=True)
                     continue
                 if request.get("token") == token:
-                    if api._write_lock.locked():
-                        break
                     if request.get("action") == "show":
-                        if not api.toggle_drawer(True).get("ok"):
-                            break
+                        api.toggle_drawer(True)
                         api._refresh(drawer_only=True, groups=[], kinds=["setup"])
                     elif request.get("action") in ("toggle", "hotkey"):
-                        hotkey = request["action"] == "hotkey"
-                        if not _toggle_requested(api, request.get("started_ms"), hotkey=hotkey).get("ok"):
-                            break
+                        _toggle_requested(api, request.get("started_ms"), hotkey=request["action"] == "hotkey")
                     elif request.get("action") == "scan":
-                        result = _scan_open(api, request.get("focus"))
-                        if result.get("error") == t("busy", api._lang()):
-                            break
-                path.unlink(missing_ok=True)
+                        _scan_open(api, request.get("focus"))
+                path.unlink(missing_ok=True)   # only now: while it is there, the process does not end (_last_look)
             if not (api._drawer_open or api._chat_open):
                 continue
             # External processes publish atomically. Only changing files trigger
@@ -1916,7 +2050,7 @@ def _tray_carried(api):
 _RAISE_AGAIN = 1.5  # seconds: asked again this soon after a raise and still covered, the sidebar is put away
 
 
-@_write
+@_windows_only
 def _toggle_requested(api, started_ms, *, hotkey=False):
     if api._drawer_open and _drawer_buried(api):
         now = time.monotonic()
@@ -1927,13 +2061,17 @@ def _toggle_requested(api, started_ms, *, hotkey=False):
             api._drawer_card.request(True, started_ms=started_ms if type(started_ms) is int else None)
             return {"ok": True}
         # Raised a moment ago and still covered: Windows may have kept it from the foreground. Put it away.
-    api._drawer_raised = None
-    api._drawer_open = not api._drawer_open
-    api._drawer_card.request(api._drawer_open, started_ms=started_ms if type(started_ms) is int else None)
-    if hotkey and api._drawer_open:
-        api._chat_restore = None
-    else:
-        ClientApi._follow_drawer(api, api._drawer_open)
+    with api._window_lock:
+        api._drawer_raised = None
+        back = api._leaving.reopen()   # closed, but not ended yet: both come back as they were
+        opened = api._drawer_open = not api._drawer_open
+        api._drawer_card.request(opened, started_ms=started_ms if type(started_ms) is int else None)
+        if hotkey and opened and not back:
+            api._chat_restore = None
+        if not opened:
+            ClientApi._follow_drawer(api, False)
+    if opened:
+        ClientApi._follow_drawer(api, True)
     return {"ok": True}
 
 
@@ -2003,39 +2141,54 @@ def _start_shell(webview, api, token, gui, scan_focus):
     stop = Event()
 
     def close_card():
-        if api._closing:
+        if api._leaving.over:
             return True
         Thread(target=api.close_chat, daemon=True).start()
+        _dismiss(chat)
         return False
 
     def close_shell():
-        if api._closing:
+        if api._leaving.over:
             return True  # Already ending (the close button in the top bar began it): let the window go.
         if _tray_carried(api):
             Thread(target=api.toggle_drawer, args=(False,), daemon=True).start()
+            _dismiss(drawer)
+            _dismiss(chat)
             return False
-        if not api._write_lock.acquire(False):
-            return False
-        try:
-            # A hidden drawer is a live IPC recipient. Mark actual teardown
-            # before stopping the request worker so a click can reopen it.
-            lock = api._store.data / "ui.lock"
-            try:
-                owner = read_json(lock)
-                if owner and owner.get("token") == token:
-                    write_json(lock, dict(owner, closing=True))
-            except (OSError, ValueError):
-                pass  # The UI must still be able to close if its store goes away.
-            api._closing = True
-            api._closed_at = time.monotonic()
-            stop.set()
-            Thread(target=chat.destroy, daemon=True).start()
-            return True
-        finally:
-            api._write_lock.release()
+        if not api._leaving.close():
+            return False  # Only hidden: something is still being done.
+        stopped()
+        Thread(target=chat.destroy, daemon=True).start()
+        return True
 
-    chat.events.closing += close_card
-    drawer.events.closing += close_shell
+    def asked():
+        # A hidden drawer is a live IPC recipient: a click on its way brings it back.
+        for path in (api._store.data / "ui-requests").glob("*.json"):
+            with suppress(OSError, ValueError):
+                request = read_json(path)
+                if isinstance(request, dict) and request.get("token") == token:
+                    return True
+        return False
+
+    def hide():
+        ClientApi.toggle_drawer(api, False)
+        _dismiss(drawer)
+        _dismiss(chat)
+
+    def stopped():
+        api._closed_at = time.monotonic()
+        stop.set()
+
+    def end():
+        stopped()
+        for window in (chat, drawer):
+            with suppress(Exception):
+                window.destroy()
+
+    api._leaving.bind(last=_last_look(api._store.data / "ui.lock", token, asked), hide=hide, end=end,
+                      log=partial(_log_window, api._store, mode="drawer"))
+    _on_closing(chat, close_card)
+    _on_closing(drawer, close_shell)
     api._close_shell = close_shell
 
     def started():
@@ -2059,6 +2212,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
         webview.start(started, gui=gui, debug=False, storage_path=str(storage),
                       **({"icon": str(title_icon)} if title_icon else {}))
     finally:
+        api._leaving.drain()
         stop.set()
         api._outbox_wake.set()
         api._device_wake.set()
@@ -2071,14 +2225,19 @@ def _start_shell(webview, api, token, gui, scan_focus):
 
 def run_ui(config, store, client=False, *, stay=False, wait=False, config_path=None):
     focus = os.environ.get(desktop.SCAN_FOCUS)
-    try:
-        with FileLock(store.data / "ui.lock", stale_after=None, wait=_UI_OPEN_WAIT if wait else 0) as lock:
+    lock = FileLock(store.data / "ui.lock", stale_after=None)
+
+    def ask():
+        if focus is not None:
+            return desktop.queue_ui_request(store.data, read_json(lock.path), "scan", json.loads(focus))
+        # --wait: the windows were closing when this one was asked for. If others are there by now, show them.
+        shown = desktop.focus_review(store.data, action="show" if wait else "toggle")
+        return shown is not None   # False: there are windows, but they cannot be reached
+
+    if _own_windows(lock, ask):
+        with ExitStack() as held:
+            held.push(lock)
             _run_locked(config, store, lock.token, focus, config_path=config_path)
-    except LockBusy:
-        if focus is None:
-            desktop.focus_review(store.data)
-        else:
-            desktop.queue_ui_request(store.data, read_json(store.data / "ui.lock"), "scan", json.loads(focus))
 
 
 def _webview_backend():
@@ -2099,6 +2258,7 @@ def _webview_backend():
             pass
     elif sys.platform == "darwin":
         _set_mac_dock_icon()
+        _answer_mac_page_close()
     return webview, gui
 
 
@@ -2131,8 +2291,25 @@ class _Wizard(Api):
             raise ValueError(t("workdir_invalid", self._lang()))
         return {"path": path}
 
-    @_write
+    def _close(self):
+        """What every way of closing the wizard does. True: its window can go, the process ends. False: it is
+        hidden until a download, a device operation or whatever else is running is done (Leaving)."""
+        ended = self._leaving.close()
+        self._stop_sign_in(closing=True)   # nothing to finish: it waits for somebody at a browser
+        return ended
+
+    @_read
     def setup_finish(self):
+        result = self._complete_setup()
+        if result.get("ok") and not self._leaving.hidden:   # closed during the check: no window opens by itself
+            if not desktop.focus_review(self._store.data, action="show"):
+                desktop.launch("drawer")
+            if self._close():
+                self._window.destroy()
+        return result
+
+    @_write
+    def _complete_setup(self):
         root = self._group_config_path().parent.resolve()
         if not setupapi.required_ready(root, self._config) or not setupapi.choice_ready(self._config, self._store.data):
             return {"ok": False, "error": t("setup_needed", self._lang())}
@@ -2140,24 +2317,14 @@ class _Wizard(Api):
             "completed_at": datetime.now().astimezone().isoformat(),
             "version": health.install_code(root) or "dev",
         })
-        if not desktop.focus_review(self._store.data, action="show"):
-            desktop.launch("drawer")
-        self._window.destroy()
-        return {"ok": True}
 
-    @_write
+    @_read
     def setup_later(self):
-        # Later and the close button at the top right of the frameless wizard: a page cannot close its own window.
-        # A GitHub sign-in is cancelled first; a download is not interrupted.
-        job = self._setup_job
-        if job and job.kind != "login" and not job.poll()["done"]:
-            return {"ok": False, "error": t("已有引导操作正在进行", self._lang())}
-        self._cancel_sign_in()
-        self._window.destroy()
+        # Later and the close button at the top right of the frameless wizard. The window closes at once; nothing
+        # that is running is interrupted, except a GitHub sign-in, which is cancelled.
+        if self._close():
+            self._window.destroy()
         return {"ok": True}
-
-    def _cancel_sign_in(self):
-        self._stop_sign_in(closing=True)   # returns nothing: False from a closing handler would keep the window
 
     @_read
     def setup_minimize(self):
@@ -2187,20 +2354,35 @@ def _minimize_setup(window):
         AppHelper.callAfter(apply)
 
 
-def _watch_setup(window, request, token, stop):
-    # Running setup again while the wizard is open: bring it back if minimized, show it and bring it to the front.
+def _post_setup(window, action):
+    """Hiding and showing the wizard take effect in the order they were asked for, and neither waits for the
+    window's thread, which may itself be waiting to close it (Leaving.lock). pywebview queues both on macOS."""
+    if sys.platform == "win32":
+        from System import Action
+        window.native.BeginInvoke(Action(action))
+    else:
+        action()
+
+
+def _watch_setup(api, window, request, token, stop):
+    # Running setup again while the wizard is open, or closed but still finishing something: show it, bring it back
+    # if minimized (after showing it: WinForms only notes a new state for a hidden window) and bring it to the front.
+    def show():
+        window.show()
+        window.restore()
+        if sys.platform == "win32":
+            window.native.Activate()
+        elif sys.platform == "darwin":
+            desktop._focus_mac(os.getpid())
+
     while not stop.wait(0.25):
         try:
             if read_json(request) != token:
                 continue
-            request.unlink()
-            window.restore()
-            window.show()
-            if sys.platform == "win32":
-                from System import Action
-                window.native.Invoke(Action(window.native.Activate))
-            elif sys.platform == "darwin":
-                desktop._focus_mac(os.getpid())
+            with api._leaving.lock:
+                api._leaving.reopen()
+                _post_setup(window, show)
+            request.unlink()   # only now: while it is there, the process does not end (_last_look)
         except (OSError, ValueError):
             continue
 
@@ -2223,8 +2405,40 @@ def run_setup(config, store, *, config_path=None):
 
     lock = FileLock(store.data / "setup.lock", stale_after=None)
     request = store.data / "setup-focus.json"
-    try:
-        with lock:
+
+    def ask():
+        owner = read_json(lock.path)
+        if not isinstance(owner, dict) or not owner.get("token"):
+            return False
+        pid = owner.get("pid")
+        if (sys.platform == "win32" and type(pid) is int and pid > 0
+                and desktop._canonical_windows_owner(store.data.parent, pid, setup=True)):
+            desktop._focus_windows(pid)
+        with _mutex(lock.guard):   # in one step, as _last_look does: see there
+            closing = owner.get("closing") or read_json(lock.path) != owner
+            if not closing:
+                write_json(request, owner["token"])
+        if closing:
+            return False
+        if ready:
+            for _ in range(50):
+                if not request.exists():
+                    acknowledge()
+                    break
+                Event().wait(0.1)
+        return True
+
+    if not _own_windows(lock, ask):
+        return
+    with ExitStack() as held:
+        held.push(lock)
+        if ready and desktop.setup_complete(store.data):
+            # Setup was incomplete when the entry was clicked, and the wizard that was open has just completed it:
+            # it is the sidebar that was asked for. That wizard may have opened it already.
+            acknowledge()
+            if not desktop.focus_review(store.data, action="show"):
+                desktop.launch("drawer", wait=True)
+        else:
             webview, gui = _webview_backend()
             api = _Wizard(config, store, config_path=config_path)
             api._drawer_open = False
@@ -2249,32 +2463,26 @@ def run_setup(config, store, *, config_path=None):
                 window.events.before_show += partial(_windows_surface, window, api)
                 if taskbar_icon:
                     window.events.before_show += partial(_set_taskbar_icon, window, taskbar_icon)
-            # Closed another way (the taskbar, Alt+F4, quitting on macOS, where start() below does not return):
-            # a sign-in does not outlive its window.
-            window.events.closing += api._cancel_sign_in
+
+            def hide():
+                _post_setup(window, window.hide)
+                _dismiss(window)
+
+            api._leaving.bind(last=_last_look(lock.path, lock.token, lambda: read_json(request) == lock.token),
+                              hide=hide, end=window.destroy, log=partial(_log_window, store, mode="setup"))
+            # Closed another way (the taskbar, Alt+F4, quitting on macOS, where start() below does not return): the
+            # same as with the close button.
+            _on_closing(window, api._close)
             stop = Event()
             storage = _webview_storage(store.data, "setup-webview")
             try:
                 Thread(target=_watch_devices, args=(api, stop), kwargs={"setup": True},
                        name="dotbridge-pairing", daemon=True).start()
-                webview.start(partial(_watch_setup, window, request, lock.token, stop),
+                webview.start(partial(_watch_setup, api, window, request, lock.token, stop),
                               gui=gui, debug=False, storage_path=str(storage),
                               **({"icon": str(title_icon)} if title_icon else {}))
             finally:
+                api._leaving.drain()
                 stop.set()
                 api._device_wake.set()
                 api._stop_sign_in()   # with the window gone, its thread may take longer to clean up
-    except LockBusy:
-        owner = read_json(lock.path)
-        if isinstance(owner, dict) and owner.get("token"):
-            pid = owner.get("pid")
-            if (sys.platform == "win32" and type(pid) is int and pid > 0
-                    and desktop._canonical_windows_owner(store.data.parent, pid, setup=True)):
-                desktop._focus_windows(pid)
-            write_json(request, owner["token"])
-            if ready:
-                for _ in range(50):
-                    if not request.exists():
-                        acknowledge()
-                        break
-                    Event().wait(0.1)

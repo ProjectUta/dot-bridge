@@ -424,14 +424,14 @@ def maybe_launch_ui(store, repos, launch):
                 break
     try:
         lock = FileLock(store.data / "ui.lock", None)
-        if lock.active():
+        active = lock.active()
+        if active and not fresh:
             # Routine reminders never interrupt an already open UI.
-            if not fresh or not desktop.queue_ui_request(store.data, read_json(lock.path), "scan", focus):
-                _hook("note_ui", "ok")
-                return
-            code = None
-        else:
-            code = launch(focus)
+            _hook("note_ui", "ok")
+            return
+        # Windows that are closing take no more requests. New ones wait until they have gone (webui.run_ui).
+        asked = active and desktop.queue_ui_request(store.data, read_json(lock.path), "scan", focus)
+        code = None if asked else launch(focus)
     except (OSError, subprocess.SubprocessError) as error:
         _hook("note_ui", "error", str(error))
         raise

@@ -3467,6 +3467,7 @@
   }
 
   document.getElementById("close-chat-btn").addEventListener("click", function () {
+    window.DotBridgeV2.dismiss();
     window.DotBridgeData.closeChat().then(function (res) {
       if (res && res.ok === false) {
         showToast(res.error || WS("close_failed"));
@@ -3648,6 +3649,10 @@
   window.DotBridgeV2 = {
     refresh: refresh,
     focus: focusMessage,
+    // The window was closed: an open confirmation is a no. What has been confirmed goes on.
+    dismiss: function () {
+      if (devicesChat && devicesChat.isModalOpen()) devicesChat.closeModal();
+    },
     ready: window.DotBridgeData.startCard(function () {
       notConnected = false;
       renderComposerChrome();

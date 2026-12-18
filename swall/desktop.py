@@ -168,15 +168,21 @@ def _focus_mac(pid):
 
 
 def queue_ui_request(data, owner, action, focus=None, *, started_ms=None):
-    """Atomically address one running shell. A replacement shell ignores the old token."""
-    from .state import read_json, write_json
-    if not isinstance(owner, dict) or not owner.get("token") or owner.get("closing") or read_json(data / "ui.lock") != owner:
+    """Atomically address one running shell. A replacement shell ignores the old token.
+
+    True means that it will act: a shell about to end looks for requests and marks its lock as closing under the
+    same guard (webui._last_look), so a request is either seen by it or refused here."""
+    from .state import _mutex, read_json, write_json
+    if not isinstance(owner, dict) or not owner.get("token") or owner.get("closing"):
         return False
     path = data / "ui-requests" / f"{time.time_ns():020}-{uuid.uuid4().hex}.json"
     request = dict(token=owner["token"], action=action, focus=focus)
     if started_ms is not None:
         request["started_ms"] = started_ms
-    write_json(path, request)
+    with _mutex(data / ".locks.guard"):
+        if read_json(data / "ui.lock") != owner:
+            return False
+        write_json(path, request)
     if sys.platform == "win32" and os.name == "nt":
         from .tray.win_wake import signal
         signal(owner["token"])
@@ -184,18 +190,25 @@ def queue_ui_request(data, owner, action, focus=None, *, started_ms=None):
 
 
 def focus_review(data, *, started_ms=None, action="toggle"):
-    """Toggle the verified drawer. None means the window is closing."""
+    """Toggle the verified drawer. None means the window is closing or has just gone: a new one can be opened."""
     from . import health
     if started_ms is None:
         started_ms = time.time_ns() // 1_000_000
     try:
         lock = data / "ui.lock"
         record = health.read(lock)
+        if record is None:
+            return None
         pid = record.get("pid") if isinstance(record, dict) else None
-        if type(pid) is not int or pid <= 0 or not health.alive(record):
+        if type(pid) is not int or pid <= 0:
             return False
-        if (pid != os.getpid() and not _owns_review(data.parent, pid)) or health.read(lock) != record:
+        if not health.alive(record):
+            return None
+        if pid != os.getpid() and not _owns_review(data.parent, pid):
             return False
+        live = health.read(lock)
+        if live != record:   # it may have marked itself as closing, or gone, while its process was being checked
+            return None if live is None or live.get("closing") else False
         if record.get("closing"):
             return None
         if sys.platform == "win32":

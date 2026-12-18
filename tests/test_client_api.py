@@ -765,12 +765,19 @@ class ClientApiTests(unittest.TestCase):
         self.assertFalse(self.api.drawer_data(123)["ok"])
         self.assertFalse(self.api.chat_data()["ok"])
         with self.api._write_lock:
-            for method, args in ((self.api.open_chat, ("chat",)), (self.api.close_chat, ()),
-                                 (self.api.toggle_drawer, ()), (self.api.star_topic, ("chat", "x", True))):
-                self.assertFalse(method(*args)["ok"])
+            self.assertFalse(self.api.star_topic("chat", "x", True)["ok"])
             self.assertTrue(self.api.drawer_data()["ok"])
             self.assertTrue(self.api.chat_data("chat")["ok"])
-        drawer.run_js.assert_not_called()
+            drawer.run_js.assert_not_called()
+            # A running write keeps no window open, nor one away (swall/leaving.py).
+            self.assertTrue(self.api.open_chat("chat")["ok"])
+            card.show.assert_called_once_with()
+            self.assertEqual(self.api.close_chat(), dict(ok=True, chat_open=False))
+            self.assertEqual(self.api.toggle_drawer(), dict(ok=True, drawer_open=False))
+            self.assertEqual(self.api.toggle_drawer(), dict(ok=True, drawer_open=True))
+        card.hide.assert_called_once_with()
+        for mock in (drawer, card, self.api._slide_drawer):
+            mock.reset_mock()
         card.show.assert_not_called()
         self.assertTrue(self.api.client_open_group("chat")["ok"])
         card.show.assert_called_once_with()

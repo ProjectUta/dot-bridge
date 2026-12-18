@@ -355,12 +355,12 @@ class ReviewTests(unittest.TestCase):
             try:
                 self.assertTrue(entered.wait(3))
                 self.assertTrue(self.api.get_state()["busy"])
-                operations = ((self.api.send, (self.key, "正文", False, True)), (self.api.close, ()),
-                              (self.api.ack, ("org/chat", "b" * 40)),
+                operations = ((self.api.send, (self.key, "正文", False, True)), (self.api.ack, ("org/chat", "b" * 40)),
                               *((getattr(self.api, m), (self.key,)) for m in
                                 ("ignore", "select", "handoff", "mark_read", "open_letter")))
                 for operation, args in operations:
                     self.assertEqual(operation(*args), {"ok": False, "error": "正在处理上一个操作"})
+                self.assertEqual(self.api.close(), {"ok": True, "drawer_open": False})  # the windows do not wait
             finally:
                 resume.set()
             self.assertTrue(active.result(timeout=3)["ok"])
@@ -783,17 +783,26 @@ class ReviewTests(unittest.TestCase):
                 with patch.object(Path, "lstat", return_value=junction):
                     self.assertFalse(choose()["ok"])
 
-    def test_setup_later_closes_the_wizard_unless_a_task_is_running(self):
-        # “稍后再说”是无边框引导窗口唯一的出口；页面自己关不掉窗口，由后端关。下载进行中不关，免得中途打断。
+    def test_setup_later_closes_the_wizard_and_does_not_interrupt_a_download(self):
+        # “稍后再说”和右上角的关闭键：窗口马上关。下载、写操作进行中时只藏起来，做完再退出（tests/test_leaving.py）。
         wizard = webui._Wizard(self.config, self.store)
-        wizard._window = Mock()
+        wizard._window, hide = Mock(), Mock()
+        wizard._leaving.bind(last=lambda force: True, hide=hide, end=Mock(), log=Mock())
         self.assertFalse(wizard.setup_later(True)["ok"])
-        wizard._setup_job = Mock()
-        wizard._setup_job.poll.return_value = {"done": False}
-        busy = wizard.setup_later()
-        self.assertEqual(busy, {"ok": False, "error": webui.t("已有引导操作正在进行", wizard._lang())})
-        wizard._window.destroy.assert_not_called()
-        wizard._setup_job.poll.return_value = {"done": True}
+        hide.assert_not_called()
+        go_on = Event()
+        with patch.object(webui.setupapi.runtime, "install", side_effect=lambda *args, **kwargs: go_on.wait(10)), \
+                wizard._write_lock:
+            job = wizard.client_setup_install("git", True)["job"]
+            self.assertEqual(wizard.setup_later(), {"ok": True})
+            hide.assert_called_once_with()
+            wizard._window.destroy.assert_not_called()
+            self.assertFalse(wizard.client_setup_install_poll(job)["done"])
+            self.assertFalse(wizard._setup_job.cancel.is_set())
+            self.assertTrue(wizard._leaving.reopen())
+            go_on.set()
+            while not wizard.client_setup_install_poll(job)["done"] or wizard._leaving._work:
+                Event().wait(.01)
         self.assertEqual(wizard.setup_later(), {"ok": True})
         wizard._window.destroy.assert_called_once_with()
         self.assertFalse((self.store.data / "setup.json").exists())
@@ -801,7 +810,7 @@ class ReviewTests(unittest.TestCase):
     def test_setup_window_takes_a_waiting_sign_in_with_it(self):
         # 等 GitHub 网页授权时也能关窗：先停掉登录，再关。用别的办法关掉（任务栏、Alt+F4、macOS 的退出）时，
         # 窗口的 closing 事件也停掉登录；窗口循环结束时再停一次。closing 的处理函数不能返回 False，否则窗口关不掉；
-        # 它占着界面线程，登录线程还卡在打开浏览器时也不能等，等收尾的是窗口循环结束后的那一次。
+        # 它占着界面线程，登录线程收尾慢时也不能等，等收尾的是窗口循环结束后的那一次。
         from unittest.mock import MagicMock
         class Closing(list):
             def __iadd__(self, handler):
@@ -818,7 +827,7 @@ class ReviewTests(unittest.TestCase):
                     with sign_in:
                         waiting.set()
                         seen.append("stopped" if sign_in.cancelled.wait(10) else "left")
-                        gone.wait(2)   # a browser that is slow to open
+                        gone.wait(2)   # slow to clean up
                         seen.append("over")
                     raise webui.setupapi.runtime.Cancelled
 
@@ -846,7 +855,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_setup_minimize_runs_on_the_window_thread_and_leaves_tasks_running(self):
         # 引导右上角的“—”：Windows 在窗体的界面线程设 WindowState，任务栏按钮保留；macOS 在主线程收进程序坞。
-        # 不占写锁、不看任务：下载进行中（此时“稍后再说”和“✕”是灰的）或等待登录时也能最小化，任务照常进行。
+        # 不占写锁、不看任务：下载进行中或等待登录时也能最小化，任务照常进行。
         from types import SimpleNamespace as NS
         wizard = webui._Wizard(self.config, self.store)
         self.assertFalse(wizard.setup_minimize(True)["ok"])
@@ -932,7 +941,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(block(css, ".setup-head .setup-window-controls"),
                          ["position: absolute;", "top: 16px;", "right: 26px;", "z-index: 201;"])
         # Above a dialog's backdrop, which covers the rest of the page (Later and the drag areas too), so the window
-        # can be minimized while a dialog is open (close is disabled then, tests/setup_preview.js). That holds only
+        # can be minimized and closed while a dialog is open (tests/setup_preview.js). That holds only
         # while no box around them is a stacking context of its own, or their z-index would stay inside it.
         self.assertEqual(block(css, ".setup-dialog-backdrop")[:3], ["position: fixed;", "inset: 0;", "z-index: 200;"])
         layers = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
@@ -973,7 +982,7 @@ class ReviewTests(unittest.TestCase):
             worker()
 
         binding.start.side_effect = start
-        window.native.Invoke.side_effect = lambda fn: fn()
+        window.native.BeginInvoke.side_effect = lambda fn: fn()
         with patch.object(webui, "_webview_backend", return_value=(binding, None)), \
                 patch.object(webui, "Event", return_value=stop), \
                 patch.dict(sys.modules, {"System": SimpleNamespace(Action=lambda fn: fn)}), \
@@ -989,9 +998,10 @@ class ReviewTests(unittest.TestCase):
         binding.create_window.assert_called_once()
         window.restore.assert_called_once_with()
         window.show.assert_called_once_with()
-        # A wizard minimized with its button is brought back first, then shown and brought to the front.
+        # A wizard minimized with its button is shown, brought back and brought to the front. In this order: one that
+        # was closed while minimized is hidden as well, and WinForms only notes a new state for a hidden window.
         order = [name for name, _, _ in window.mock_calls if name in ("restore", "show", "native.Activate")]
-        self.assertEqual(order, ["restore", "show"] + (["native.Activate"] if sys.platform == "win32" else []))
+        self.assertEqual(order, ["show", "restore"] + (["native.Activate"] if sys.platform == "win32" else []))
 
     @unittest.skipUnless(sys.platform == "win32", "Windows foreground permission")
     def test_windows_setup_owner_is_distinct_from_review_owner(self):
@@ -1121,6 +1131,7 @@ class ReviewTests(unittest.TestCase):
         binding.create_window.side_effect = [MagicMock(), MagicMock()]
         old = FileLock(self.store.data / "ui.lock", None)
         old.__enter__()
+        webui.write_json(old.path, dict(webui.read_json(old.path), closing=True))  # its windows have been closed
         release = Timer(0.1, old.__exit__, (None, None, None))
         def start(worker, **kwargs):
             self.assertTrue(FileLock(old.path, None).active())
@@ -1924,23 +1935,19 @@ require("./drawer.js");
             self.api._resident = resident                       # the running tray hosts both windows
             self.assertTrue(webui._tray_carried(self.api))
             self.assertTrue(self.api.open_chat(self.item["repo"])["ok"])
-            with self.api._write_lock:                          # a write in progress: nothing is put away
-                self.assertEqual(self.api.client_drawer_close(), {"ok": False, "error": webui.t("busy", self.api._lang())})
-            self.assertTrue(self.api._drawer_open and self.api._chat_open)
-            self.assertEqual(self.api.client_drawer_close(), {"ok": True, "quit": False})
+            with self.api._write_lock:                          # a write in progress does not keep them
+                self.assertEqual(self.api.client_drawer_close(), {"ok": True, "quit": False})
             self.assertFalse(self.api._drawer_open or self.api._chat_open)  # put away together, as a tray click
             self.assertEqual(self.api._chat_restore["group"], self.item["repo"])
             self.assertIs(close_window(), False)                # the same as closing the window there
             resident.stopped.set()                              # the tray quit and left the windows
             self.assertFalse(webui._tray_carried(self.api))
-            with self.api._write_lock:                          # a write in progress: nothing closes
-                self.assertEqual(self.api.client_drawer_close(), {"ok": False, "error": webui.t("busy", self.api._lang())})
-            self.assertFalse(self.api._closing or drawer.destroy.called or chat.destroy.called)
+            self.assertFalse(self.api._leaving.over or drawer.destroy.called or chat.destroy.called)
             self.assertEqual(self.api.client_drawer_close(), {"ok": True, "quit": True})
             self.assertIn((chat.destroy, True), started)        # both windows close, off the bridge thread
             self.assertIn((drawer.destroy, True), started)
-            self.assertEqual(let_go, [True])                    # its own closing then lets the sidebar go
-            self.assertTrue(self.api._closing)
+            self.assertEqual(let_go, [None])                    # its own closing then lets the sidebar go
+            self.assertTrue(self.api._leaving.over)
             self.assertIs(read_json(lock.path)["closing"], True)
             closed_at = self.api._closed_at
             self.assertEqual(self.api.client_drawer_close(), {"ok": True, "quit": True})  # a second click
@@ -3074,6 +3081,7 @@ require("./drawer.js");
         from unittest.mock import MagicMock
         window.native.webview = MagicMock()
         navigation = window.native.webview.NavigationCompleted
+        initialized = window.native.webview.CoreWebView2InitializationCompleted
         label = Mock()
         forms = SimpleNamespace(Label=lambda: label, DockStyle=SimpleNamespace(Fill=5))
         with patch.dict(sys.modules, {"System.Windows.Forms": forms, "System.Drawing": Mock()}), \
@@ -3094,6 +3102,12 @@ require("./drawer.js");
             callback(None, SimpleNamespace(IsSuccess=True))
             self.assertFalse(label.Visible)
             surface.assert_called_with(window.native, webui._dark(self.api.client_theme()))
+            # window.close() in a page closes its window as the system would, so the handlers of closing are asked.
+            requested = window.native.webview.CoreWebView2.WindowCloseRequested
+            with patch.dict(sys.modules, {"System": SimpleNamespace(Action=lambda action: action)}):
+                initialized.__iadd__.call_args.args[0](None, SimpleNamespace(IsSuccess=True))
+            requested.__iadd__.call_args.args[0](None, None)
+            window.native.BeginInvoke.assert_called_once_with(window.native.Close)
 
             with patch("swall.win_card_motion.WindowMotion"), patch.object(webui, "_prime_windows"), \
                     patch.object(webui, "_enable_chat_resize") as resize, \

@@ -286,17 +286,21 @@ class WindowTitleTests(unittest.TestCase):
                 patch.dict(sys.modules, {"webview": binding}), patch.object(webui, "Thread", Idle), \
                 patch.object(webui, "_work_area", return_value=(0, 0, 1280, 752)), \
                 patch.object(sys, "platform", "linux"), patch.object(i18n, "system_language", return_value="ja"):
+            def start(worker, **options):   # while the window is there
+                methods = exposed_window(window)
+                for lang in ("en", "zh", "ja"):
+                    self.assertTrue(methods["client_set_preferences"]({"language": lang})["ok"])
+                    window.set_title.assert_called_with(webui._setup_title(lang, "36fdf14"))
+                # A window that cannot take its new title (it is closing) does not undo the saved language.
+                window.set_title.side_effect = RuntimeError("closing")
+                self.assertTrue(methods["client_set_preferences"]({"language": "en"})["ok"])
+
+            binding.start.side_effect = start
             webui.run_setup(self.config, self.store)
+        binding.start.assert_called_once()
         self.assertEqual(binding.create_window.call_args.args[0], "Dot Bridge · セットアップ · 36fdf14")
-        methods = exposed_window(window)
-        for lang in ("en", "zh", "ja"):
-            self.assertTrue(methods["client_set_preferences"]({"language": lang})["ok"])
-            window.set_title.assert_called_with(webui._setup_title(lang, "36fdf14"))
         self.assertEqual([webui._setup_title(lang, None) for lang in LANGS],
                          ["Dot Bridge · 安装引导", "Dot Bridge · Setup", "Dot Bridge · セットアップ"])
-        # A window that cannot take its new title (it is closing) does not undo the saved language.
-        window.set_title.side_effect = RuntimeError("closing")
-        self.assertTrue(methods["client_set_preferences"]({"language": "en"})["ok"])
         self.assertEqual(i18n.current(self.store.data), "en")
 
     def test_shell_titles_and_language_changes(self):
@@ -304,16 +308,21 @@ class WindowTitleTests(unittest.TestCase):
         drawer, chat = MagicMock(), MagicMock()
         binding.create_window.side_effect = [drawer, chat]
         i18n.save(self.store.data, "en")
+
+        def start(worker, **options):   # while the windows are there
+            for lang in ("ja", "zh"):
+                self.assertTrue(self.api.set_language(lang)["ok"])
+                drawer.set_title.assert_called_with(i18n.t("window_title", lang))
+                self.assertTrue(self.api.client_set_preferences({"language": "en"})["ok"])
+                drawer.set_title.assert_called_with(i18n.t("window_title", "en"))
+
+        binding.start.side_effect = start
         with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
                 patch.object(webui, "_monitors", return_value=[((0, 0, 1280, 800), (0, 0, 1280, 752))]):
             webui._start_shell(binding, self.api, lock.token, None, "[]")
+        binding.start.assert_called_once()
         titles = [call.args[0] for call in binding.create_window.call_args_list]
         self.assertEqual(titles, ["Dot Bridge", "Dot Bridge · Group chat"])
-        for lang in ("ja", "zh"):
-            self.assertTrue(self.api.set_language(lang)["ok"])
-            drawer.set_title.assert_called_with(i18n.t("window_title", lang))
-            self.assertTrue(self.api.client_set_preferences({"language": "en"})["ok"])
-            drawer.set_title.assert_called_with(i18n.t("window_title", "en"))
 
     def surface(self, card=None, *, then=None):
         """The placeholder texts in order: opening, painting failed (cards only), loading failed.

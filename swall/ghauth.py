@@ -6,7 +6,7 @@ import re
 import subprocess
 import tempfile
 import webbrowser
-from threading import Event, Lock, Timer
+from threading import Event, Lock, Thread, Timer
 
 from .runtime import Cancelled, SetupError
 
@@ -162,15 +162,25 @@ class SignIn:
 
     def cancel(self, closing=False):
         """Stops gh at once, then waits for the login's thread: no gh of this login is left, none will start, and
-        its folder is gone. That thread may be held up by a browser that is slow to open. With closing, the caller
-        is a window about to go, which must not stand still: it waits a moment only, and as nobody is left to see
-        how the login ended, the account is not looked up again."""
+        its folder is gone. With closing, the caller is a window about to go, which must not stand still: it waits
+        a moment only, and as nobody is left to see how the login ended, the account is not looked up again."""
         with self._lock:
             self.closing = self.closing or closing
             self.cancelled.set()
             if self._child:
                 self._child.kill()
         self._over.wait(CLOSE_TIMEOUT if closing else STOP_TIMEOUT)
+
+
+def _open_device_page(browse, cancelled):
+    """Run in a thread of its own: a browser that is not running yet can take many seconds to start, and neither
+    cancelling the login nor closing the window waits for it."""
+    if cancelled.is_set():
+        return
+    try:
+        browse(DEVICE_URL)
+    except (OSError, webbrowser.Error):
+        pass  # The device panel retains the manual URL.
 
 
 def login(tools, report, sign_in=None):
@@ -207,10 +217,8 @@ def login(tools, report, sign_in=None):
                     report(phase="device", code=code, url=DEVICE_URL)
                     if sign_in.cancelled.is_set():
                         break
-                    try:
-                        webbrowser.open(DEVICE_URL)
-                    except (OSError, webbrowser.Error):
-                        pass  # The device panel retains the manual URL.
+                    Thread(target=_open_device_page, args=(webbrowser.open, sign_in.cancelled),
+                           name="dotbridge-browser", daemon=True).start()
             child.wait()
         finally:
             timer.cancel()

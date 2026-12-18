@@ -13,7 +13,7 @@ import uuid
 
 from install_snapshot import install_command
 
-from . import apibackends, backends, ghauth, identity, runtime, toolrun
+from . import apibackends, backends, ghauth, identity, leaving, runtime, toolrun
 from .state import FileLock, _mutex
 
 
@@ -175,7 +175,7 @@ class Job:
         self.report(code=None, url=None)
         self.sign_in.cancel(closing)
 
-    def start(self, worker):
+    def start(self, worker, ended=lambda: None):
         def run():
             try:
                 result = worker(self)
@@ -185,6 +185,8 @@ class Job:
             except Exception as exc:
                 error = str(exc) if isinstance(exc, runtime.SetupError) else "操作失败，请检查网络、磁盘或权限"
                 self.report(done=True, ok=False, phase="failed", error=error, code=None, url=None)
+            finally:
+                ended()
 
         initial = self.poll()
         Thread(target=run, daemon=self.kind == "login").start()
@@ -194,6 +196,7 @@ class Job:
 class SetupApi:
     _setup_job = None
     _setup_lock = Lock()
+    _leaving = leaving.Leaving()   # each window process has its own (webui.Api)
 
     def client_setup_status(self):
         status = summary(self._group_config_path().parent.resolve(), self._config)
@@ -204,8 +207,14 @@ class SetupApi:
         with self._setup_lock:
             if self._setup_job and not self._setup_job.poll()["done"]:
                 return dict(ok=False, error="已有引导操作正在进行")
-            self._setup_job = Job(kind)
-            return self._setup_job.start(worker)
+            if kind == "login":   # nothing to wait for: closing the window cancels it
+                self._setup_job = Job(kind)
+                return self._setup_job.start(worker)
+            running = self._leaving.begin("client_setup_" + kind)
+            if running is None:
+                return dict(ok=False, error="已有引导操作正在进行")
+            job = self._setup_job = Job(kind)
+            return job.start(worker, lambda: self._leaving.finish(running, ok=job.poll()["ok"]))
 
     def _poll_setup(self, kind, job, cancel=False):
         task = self._setup_job
@@ -269,4 +278,7 @@ class SetupApi:
         return dict(ok=True, running=self._stop_sign_in())
 
     def client_setup_open_cli(self, backend, action, confirmed=False, expected=None):
-        return open_cli(backend, action, confirmed, getattr(self, "_config", {}), expected)
+        with self._leaving.work("client_setup_open_cli") as running:
+            if not running:
+                return dict(ok=False, error="已有引导操作正在进行")
+            return open_cli(backend, action, confirmed, getattr(self, "_config", {}), expected)

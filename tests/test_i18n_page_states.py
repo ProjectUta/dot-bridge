@@ -203,7 +203,17 @@ for (const file of ["drawer.html", "chat.html", "setup.html"]) for (const [tag, 
     assert.deepEqual([$("composer-send").disabled, $("composer-input").disabled], [true, true]);
   } else {
     assert.ok(["pane-prefs", "next-btn", "back-btn", "finish-btn", "setup-loading"].every(id => hidden($(id))));
-    assert.equal($("later-btn").disabled, true);
+  }
+  // The window can be closed all the same: the page asks the window itself (swall/webui.py).
+  let closed = 0;
+  window.close = () => { closed += 1; };
+  for (const id of {"drawer.html": ["drawer-close-btn"], "chat.html": ["close-chat-btn"],
+                    "setup.html": ["setup-close-btn", "later-btn"]}[file]) {
+    closed = 0;
+    assert.ok(!$(id).disabled, id);
+    page.fire($(id), "click");
+    await page.settle();
+    assert.deepEqual([closed, $("toast").textContent], [1, ""], id);
   }
 }
 """)

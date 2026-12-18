@@ -73,6 +73,7 @@ class LoginTests(unittest.TestCase):
             result = ghauth.login(tools, report)
             self.assertEqual(result["login"], "sample-account")
             self.assertEqual(tools.run.call_count, 2)
+            wait_until(lambda: browser.called, "the browser was not opened")   # in a thread of its own
             browser.assert_called_once_with("https://github.com/login/device")
             report.assert_any_call(phase="device", code="ABCD-1234", url="https://github.com/login/device")
             self.assertIsNone(report.call_args.kwargs["code"])
@@ -122,6 +123,7 @@ class LoginTests(unittest.TestCase):
                     child.kill.assert_called_once()
                     child.wait.assert_called_once()
                     self.assertFalse(list((Path(tmp) / "data").iterdir()))
+            wait_until(lambda: browser.called, "the browser was not opened")
             browser.assert_called_once_with(ghauth.DEVICE_URL)
 
     def test_offline_and_unrelated_credentials(self):
@@ -329,29 +331,32 @@ class CancelSignInTests(unittest.TestCase):
         identity.ensure.assert_called_once_with(unittest.mock.ANY, "sample-account")
 
     def test_cancel_returns_once_nothing_of_the_sign_in_is_left(self):
-        self.browser.side_effect = lambda url: time.sleep(.5)   # a browser that takes a moment to open
         self.sign_in()
         self.api.client_setup_gh_cancel()
         self.assertEqual([child.returncode is None for child in self.started], [False])
         self.assertEqual([path.name for path in (self.root / "data").iterdir()], ["git-home"])
 
-    def test_closing_neither_waits_for_a_slow_browser_nor_looks_the_account_up_again(self):
+    def test_a_browser_that_is_slow_to_open_holds_nothing_up(self):
         opening, opened = Event(), Event()
         self.addCleanup(opened.set)
         self.browser.side_effect = lambda url: (opening.set(), opened.wait(30))
-        poll = self.sign_in()
-        self.assertTrue(opening.wait(10))
-        with patch.object(ghauth, "status") as look_up:
-            asked = time.monotonic()
-            self.assertTrue(self.api._stop_sign_in(closing=True))
-            self.assertLess(time.monotonic() - asked, ghauth.STOP_TIMEOUT / 2)
-            pid = int((self.root / "gh/pids").read_text())
-            wait_until(lambda: not _alive(pid), "gh waits for the browser too")
-            self.assertEqual((poll()["done"], poll()["code"]), (False, None))
-            opened.set()
-            self.assertEqual(wait_for_job(poll)["phase"], "cancelled")
-            look_up.assert_not_called()
-        self.gone()
+        for closing in (False, True):
+            with self.subTest(closing=closing):
+                opening.clear()
+                poll = self.sign_in()
+                self.assertTrue(opening.wait(10))
+                asked = time.monotonic()
+                if closing:   # nobody is left to see how it ended, so the account is not looked up again
+                    with patch.object(ghauth, "status") as look_up:
+                        self.assertTrue(self.api._stop_sign_in(closing=True))
+                        self.assertEqual(wait_for_job(poll)["phase"], "cancelled")
+                        look_up.assert_not_called()
+                else:         # a new sign-in can start at once
+                    self.api.client_setup_gh_cancel()
+                    self.assertEqual(wait_for_job(poll)["phase"], "cancelled")
+                self.assertLess(time.monotonic() - asked, ghauth.STOP_TIMEOUT)
+                self.assertFalse(opened.is_set())
+                self.gone()
 
     @unittest.skipUnless(os.name == "nt", "Windows job objects")
     def test_cancel_waits_until_everything_gh_started_has_ended(self):

@@ -320,6 +320,21 @@ class ScanTests(RepositoryFixture):
             self.check_scan()
             self.assertEqual(self.launch.call_count, 2)
 
+    def test_something_new_opens_a_window_even_while_the_old_ones_are_closing(self):
+        from swall import health
+        self.check_scan()
+        self.launch.assert_called_once()
+        lock = self.store.data / "ui.lock"
+        requests = self.store.data / "ui-requests"
+        for number, closing in ((2, False), (3, True)):
+            (self.writer.repo / "notes.txt").write_bytes(str(number).encode())
+            self.publish()
+            with FileLock(lock, stale_after=None):
+                if closing:   # takes no more requests: a process of its own waits until it has gone
+                    health.write(lock, dict(health.read(lock), closing=True))
+                self.check_scan()
+                self.assertEqual((self.launch.call_count, len(list(requests.glob("*.json")))), (1 + closing, 1))
+
     def test_running_tray_replaces_the_thirty_minute_reminder(self):
         from swall import health
         with patch("swall.scan.time") as clock:
