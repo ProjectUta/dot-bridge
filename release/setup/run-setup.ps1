@@ -6,6 +6,8 @@ param(
     [string]$Backend,
     [switch]$Tray,
     [switch]$NoTray,
+    [switch]$DesktopShortcut,
+    [switch]$NoDesktopShortcut,
     [switch]$PendingChoice,
     [switch]$AllowDowngrade,
     [Parameter(Mandatory=$true)][string]$LogFile
@@ -38,7 +40,8 @@ try {
     if ($Detect) {
         $start.Arguments += ' -Detect'
     } else {
-        if ($InstallDir.Contains('"') -or ($Backend -and $Backend -notmatch '^[a-z-]+$') -or $Tray -eq $NoTray) {
+        if ($InstallDir.Contains('"') -or ($Backend -and $Backend -notmatch '^[a-z-]+$') -or $Tray -eq $NoTray -or
+                $DesktopShortcut -eq $NoDesktopShortcut) {
             throw 'Invalid installer arguments'
         }
         $start.Arguments += ' -InstallDir "' + $InstallDir.TrimEnd('\') + '" -InstallPython'
@@ -48,6 +51,7 @@ try {
         }
         if ($AllowDowngrade) { $start.Arguments += ' -AllowDowngrade' }
         if ($Tray) { $start.Arguments += ' -Tray' } else { $start.Arguments += ' -NoTray' }
+        if ($DesktopShortcut) { $start.Arguments += ' -DesktopShortcut' } else { $start.Arguments += ' -NoDesktopShortcut' }
     }
     $env:PYTHONIOENCODING = 'utf-8'
     $child = [Diagnostics.Process]::Start($start)
@@ -76,7 +80,9 @@ try {
     }
     if ($Detect) {
         $info = $output | ConvertFrom-Json
-        if ($info.installed -isnot [bool] -or $info.tray -isnot [bool]) { throw 'Invalid -Detect result' }
+        if ($info.installed -isnot [bool] -or $info.tray -isnot [bool] -or $info.desktop_shortcut -isnot [bool]) {
+            throw 'Invalid -Detect result'
+        }
         $backendId = if ($info.installed) { [string]$info.backend } else { 'none' }
         $runtime = ''
         $pin = Join-Path $payload 'swall\runtime_manifest.json'
@@ -92,7 +98,7 @@ try {
         }
         [IO.File]::WriteAllLines($reply, [string[]]@([int]$info.installed, $info.dir, $backendId,
                               [int]$info.tray, $errors.Trim().Replace("`r", '').Replace("`n", ' '),
-                              $runtime, [int]$info.pending, $downgrade), $utf8)
+                              $runtime, [int]$info.pending, $downgrade, [int]$info.desktop_shortcut), $utf8)
     }
 } catch {
     $reason = $_.Exception.Message

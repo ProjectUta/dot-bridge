@@ -1,4 +1,4 @@
-﻿param([string]$Fixture, [ValidateSet('install','uninstall','enable','disable','link','old-links','processes','review','owns-review','quit')][string]$Action,
+﻿param([string]$Fixture, [ValidateSet('install','detect','uninstall','enable','disable','link','old-links','processes','review','owns-review','quit')][string]$Action,
       [switch]$FileOnly, [switch]$WithTray, [switch]$WithoutTray, [switch]$DesktopShortcut, [switch]$NoDesktopShortcut,
       [switch]$Preview, [switch]$FailSetting, [int]$ReviewPid, [string]$Link, [ValidateSet('None','Read')][string]$HoldDesktop,
       [switch]$FromSource, [switch]$RemoveFiles, [string]$Language, [string]$UICulture, [switch]$Fresh)
@@ -12,6 +12,8 @@ $env:DOTBRIDGE_TEST_BASE = Join-Path $Fixture 'base\python.exe'
 $env:DOTBRIDGE_TEST_FAIL = [int][bool]$FailSetting
 $env:DOTBRIDGE_TEST_PROGRAMS = Join-Path $Fixture 'Programs'
 $env:DOTBRIDGE_TEST_DESKTOP = Join-Path $Fixture 'Desktop'
+# The tests read UTF-8, which the installer switches to itself; the tray script run on its own writes the console's.
+if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }
 # Keep the desktop shortcut open until this process exits, sharing nothing (unreadable) or only reading (undeletable).
 if ($HoldDesktop) { $held = [IO.File]::Open((Join-Path $env:DOTBRIDGE_TEST_DESKTOP 'Dot Bridge.lnk'), 'Open', 'Read', $HoldDesktop) }
 # The scripts run from the installation itself (an in-place re-registration) or, with -FromSource, from the program's
@@ -132,12 +134,12 @@ function Get-ItemProperty($LiteralPath) {
     }
     [pscustomobject]@{Release=528040; pv='120.0.0.1'; CurrentBuildNumber=22621}
 }
+if ($UICulture) {
+    # Substitute only the native Windows UI language query, for the installer and the scripts run on their own alike.
+    $id = [Globalization.CultureInfo]::GetCultureInfo($UICulture).LCID
+    Add-Type -Namespace DotBridge -Name WinLanguage -MemberDefinition "public static ushort GetUserDefaultUILanguage() { return $id; }"
+}
 if ($Action -eq 'install') {
-    if ($UICulture) {
-        # Substitute only the native Windows UI language query.
-        $id = [Globalization.CultureInfo]::GetCultureInfo($UICulture).LCID
-        Add-Type -Namespace DotBridge -Name WinLanguage -MemberDefinition "public static ushort GetUserDefaultUILanguage() { return $id; }"
-    }
     $options = @{InstallDir = $wall}
     if ($Fresh) { $options.InstallDir = Join-Path $Fixture 'fresh' }
     if ($Language) { $options.Language = $Language }
@@ -169,6 +171,9 @@ if ($Action -eq 'install') {
     function Stop-Process { throw 'must verify start time' }
     function Read-Host($Prompt) { Write-Host $Prompt; return $wall }
     & (Join-Path $wall 'uninstall_windows.ps1') -InstallDir $wall -NoNotify -Language zhCN -DryRun:$Preview -RemoveFiles:$RemoveFiles
+} elseif ($Action -eq 'detect') {
+    # What Setup reads before it shows its pages, from the location record and the scan task above.
+    & (Join-Path $program 'install_windows.ps1') -Detect
 } elseif ($Action -eq 'link') {
     if (-not $Link) { $Link = Join-Path $env:DOTBRIDGE_TEST_PROGRAMS 'Dot Bridge.lnk' }
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($Link)

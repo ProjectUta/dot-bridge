@@ -65,6 +65,8 @@ class WindowsPythonTests(unittest.TestCase):
         tray = self.release / "swall/tray"
         tray.mkdir(parents=True)
         shutil.copyfile(ROOT / "tests/fixtures/python_runtime.ps1", tray / "startup_windows.ps1")
+        # The installer's texts in three languages, which its messages and errors use from the first line on.
+        shutil.copyfile(ROOT / "swall/tray/text_windows.ps1", tray / "text_windows.ps1")
         self.script = self.release / "install_windows.ps1"
         shutil.copyfile(ROOT / self.script.name, self.script)
         self.manifest = self.release / "swall/runtime_manifest.json"

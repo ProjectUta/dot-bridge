@@ -80,6 +80,79 @@ class DotBridgeDesktopTests(unittest.TestCase):
         self.assertIn("skips the shortcut", self.invoke(*args, "-Language", "en", lang="zh"))
         self.assertEqual(json.loads(self.settings.read_text("utf-8")), {"language": "ja"})
 
+    def test_tray_script_gives_each_message_in_chinese_english_and_japanese(self):
+        # Through Get-DotBridgeText, which shows one of them. Windows PowerShell reads a script without a BOM as ANSI.
+        lister = r"""
+$tokens = $errors = $null
+$tree = [Management.Automation.Language.Parser]::ParseFile($env:DOTBRIDGE_TEST_SCRIPT, [ref]$tokens, [ref]$errors)
+if ($errors) { throw ($errors -join '; ') }
+$found = $tree.FindAll({ param($n) $n -is [Management.Automation.Language.StringConstantExpressionAst] -or
+                                   $n -is [Management.Automation.Language.ExpandableStringExpressionAst] }, $true)
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+ConvertTo-Json -Compress @(foreach ($s in $found) {
+    $call = $s.Parent
+    $text = $call -is [Management.Automation.Language.CommandAst] -and $call.GetCommandName() -eq 'Get-DotBridgeText'
+    @{value=$s.Value; line=$s.Extent.StartLineNumber; call=$(if ($text) { $call.Extent.StartOffset } else { -1 })
+      at=$(if ($text) { $call.CommandElements.IndexOf($s) } else { -1 }); of=$(if ($text) { $call.CommandElements.Count })}
+})
+"""
+        cjk, kana = "[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]", "[\u3040-\u30ff]"
+        for name in ("startup_windows.ps1", "text_windows.ps1"):
+            path = self.source / "swall/tray" / name
+            self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbf"), name)
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", lister],
+                                    env=dict(os.environ, DOTBRIDGE_TEST_SCRIPT=str(path)), stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=45)
+            self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
+            calls = {}
+            for string in json.loads(result.stdout.decode("utf-8")):
+                if string["call"] < 0:
+                    self.assertNotRegex(string["value"], cjk, f"{name}:{string['line']}")
+                elif string["at"] > 0:
+                    self.assertEqual(string["of"], 4, f"{name}:{string['line']}")
+                    calls.setdefault(string["call"], {})[string["at"]] = string
+            self.assertGreaterEqual(len(calls), 30 if name == "startup_windows.ps1" else 0)
+            formats = []
+            for found in calls.values():
+                where = f"{name}:{min(string['line'] for string in found.values())}"
+                self.assertEqual(sorted(found), [1, 2, 3], where)
+                chinese, english, japanese = (found[at]["value"] for at in (1, 2, 3))
+                self.assertRegex(chinese, cjk, where)
+                self.assertNotRegex(chinese, kana, where)
+                self.assertNotRegex(english, cjk, where)
+                self.assertNotEqual(japanese, chinese, where)
+                if japanese == english:
+                    formats.append(english)
+                else:  # Japanese always has kana, so an English or Chinese text in its place shows.
+                    self.assertRegex(japanese, kana, where)
+            # Only a bare status line, with no words to translate, reads the same in English and Japanese.
+            self.assertEqual(formats, ["$($Paths.Name) desktop_shortcut=$value · $plan"]
+                             if name == "startup_windows.ps1" else [])
+
+    def test_tray_script_speaks_the_language_of_whoever_runs_it(self):
+        # Installing: the installer's language.
+        output = self.invoke("install", "-WithoutTray", lang="en")
+        self.assertIn(f"desktop_shortcut=true · Creating a desktop shortcut {self.desktop}", output)
+        self.assertNotIn("桌面", output)
+        output = self.invoke("install", "-WithoutTray", "-UICulture", "en-US", lang="ja")
+        self.assertIn(f"デスクトップのショートカットを更新します {self.desktop}", output)
+        self.assertIn(f"desktop_shortcut=true；刷新桌面快捷方式 {self.desktop}", self.invoke("install", "-WithoutTray"))
+        # Uninstalling: the uninstaller's -Language, which Setup passes and the harness sets to zhCN.
+        preview = self.invoke("uninstall", "-Preview", "-UICulture", "en-US", lang="en")
+        self.assertIn(f"和桌面快捷方式 {self.desktop}", preview)
+        # On its own, as from the tray menu: DOTBRIDGE_LANG, which the installer sets for its helpers, or else Windows'.
+        self.invoke("uninstall")
+        (self.wall / ".safety-wall-install").write_text(marker_text(self.fixture / "elsewhere"), "utf-8")
+        for lang, culture, message in (("en", "ja-JP", "Cannot verify the installation folder."),
+                                       ("ja", "en-US", "インストール先を確認できません。"),
+                                       ("zh", "en-US", "无法确认安装目录。"),
+                                       ("", "ja-JP", "インストール先を確認できません。"),
+                                       ("", "zh-CN", "无法确认安装目录。"),
+                                       ("", "fr-FR", "Cannot verify the installation folder.")):
+            with self.subTest(lang=lang, culture=culture):
+                self.assertIn(message, self.invoke("enable", "-UICulture", culture, lang=lang, expected=1))
+        self.assertFalse(self.task.exists())
+
     def test_unverifiable_scan_is_never_replaced(self):
         self.invoke("install", "-WithoutTray")
         original = self.scan.read_bytes()
@@ -247,6 +320,61 @@ class DotBridgeDesktopTests(unittest.TestCase):
         self.invoke("uninstall")
         for path in (self.link, self.desktop, self.record):
             self.assertFalse(path.exists(), path)
+
+    def detect(self, *options):
+        return json.loads(self.invoke("detect", *options))["desktop_shortcut"]
+
+    def test_setup_keeps_the_desktop_choice_and_never_adds_or_removes_one_unasked(self):
+        # Setup preselects what -Detect reports and passes that on as -DesktopShortcut or -NoDesktopShortcut. A silent
+        # in-app update shows no pages, so it passes exactly this.
+        self.invoke("install", "-WithoutTray")
+        self.assertEqual(json.loads(self.invoke("detect"))["dir"], str(self.wall))
+        self.assertIs(self.detect(), True)
+        # Unreadable: its owner cannot be checked, so the saved choice stands and the update leaves it alone.
+        self.assertIs(self.detect("-HoldDesktop", "None"), True)
+        # Changed or deleted by the user: no longer chosen, so nothing is put back.
+        self.desktop.write_bytes(b"user edited")
+        self.assertIs(self.detect(), False)
+        self.desktop.unlink()
+        self.assertIs(self.detect(), False)
+        self.invoke("install", "-NoDesktopShortcut")
+        self.assertFalse(self.desktop.exists())
+        self.assertIs(self.saved("desktop_shortcut"), False)
+        self.assertIs(self.detect(), False)
+        # Checking the box again places it.
+        self.invoke("install", "-DesktopShortcut")
+        self.assertTrue(self.desktop.exists())
+        self.assertIs(self.detect(), True)
+        # No saved choice (as when it could not be written) while this installation's shortcut is still there: it
+        # counts as chosen, so an update does not remove it either. Changed, it is no longer this installation's.
+        settings = json.loads(self.settings.read_text("utf-8"))
+        del settings["desktop_shortcut"]
+        self.settings.write_text(json.dumps(settings), "utf-8")
+        self.assertIs(self.detect(), True)
+        original = self.desktop.read_bytes()
+        self.desktop.write_bytes(b"user edited")
+        self.assertIs(self.detect(), False)
+        self.desktop.write_bytes(original)
+        # An installation from before the option: no saved choice, no desktop shortcut, no digest in the record. It
+        # counts as not chosen, so an update does not place one (the command line without options still does).
+        record = json.loads(self.record.read_text("utf-8"))
+        del record["shortcut_sha256"]
+        self.record.write_text(json.dumps(record), "utf-8")
+        self.assertIs(self.detect(), False)
+        self.desktop.unlink()
+        self.assertIs(self.detect(), False)
+        self.assertIn("desktop_shortcut=false；不建桌面快捷方式", self.invoke("install", "-NoDesktopShortcut"))
+        self.assertFalse(self.desktop.exists())
+        self.assertIs(self.saved("desktop_shortcut"), False)
+        # Uninstalled with the files kept: the choice stays, but -Detect finds no installation, so Setup asks again
+        # as for a new one, checked. The command line keeps the saved choice.
+        self.invoke("uninstall")
+        self.assertIs(self.saved("desktop_shortcut"), False)
+        info = json.loads(self.invoke("detect"))
+        self.assertEqual((info["installed"], info["desktop_shortcut"]), (False, False))
+        self.invoke("install")
+        self.assertFalse(self.desktop.exists())
+        self.assertIs(self.saved("desktop_shortcut"), False)
 
     def test_changed_or_restored_desktop_shortcut_is_the_users(self):
         self.invoke("install", "-WithoutTray")

@@ -578,7 +578,8 @@ function Set-DotBridgeStartup {}
             self.assertEqual(len(line.splitlines()), 1)
             return json.loads(line)
 
-        empty = dict(installed=False, dir="", version="", commit="", backend="", tray=False, pending=True)
+        empty = dict(installed=False, dir="", version="", commit="", backend="", tray=False, desktop_shortcut=False,
+                     pending=True)
         self.assertEqual(detect(), empty)
         self.assertFalse(record.exists() or self.destination.exists())
         self.assertIn("先跳过 AI 分析", self.invoke(self.program, backend=None))
@@ -590,8 +591,22 @@ function Set-DotBridgeStartup {}
         self.assertEqual(detect(), dict(empty, installed=True, dir=str(self.destination), backend="none"))
         settings.write_text('{"ai_backend":"codex","ai_config_backend":"none","tray_enabled":true}', "utf-8")
         (self.destination / "installed_commit.txt").write_text("abc123\n", "ascii")
-        expected = dict(installed=True, dir=str(self.destination), version="", commit="abc123", backend="codex", tray=True, pending=False)
+        expected = dict(installed=True, dir=str(self.destination), version="", commit="abc123", backend="codex", tray=True,
+                        desktop_shortcut=False, pending=False)
         self.assertEqual(detect(), expected)
+        # No saved choice (an installation from before the option) and a saved false both mean no desktop shortcut.
+        # A saved true counts unless this installation's shortcut is gone; with no desktop integration in this
+        # stand-in that cannot be checked, so the saved choice stands. A damaged value stops Setup, as for the tray.
+        for value in (False, True, "yes"):
+            with self.subTest(desktop_shortcut=value):
+                settings.write_text(json.dumps({"ai_backend": "codex", "ai_config_backend": "none", "tray_enabled": True,
+                                                "desktop_shortcut": value}), "utf-8")
+                if isinstance(value, bool):
+                    self.assertEqual(detect(), dict(expected, desktop_shortcut=value))
+                else:
+                    self.assertIn("desktop_shortcut 必须为布尔值", self.invoke(self.program, "-Detect", backend=None,
+                                                                         default_dir=True, explicit=False, expected=1))
+        settings.write_text('{"ai_backend":"codex","ai_config_backend":"none","tray_enabled":true}', "utf-8")
         (self.destination / "swall/VERSION").write_text("1.10.0")
         self.assertEqual(detect()["version"], "1.10.0")
         (self.program / "swall/VERSION").write_text("1.9.0")
