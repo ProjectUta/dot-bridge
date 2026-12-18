@@ -17,7 +17,7 @@
 | 信件的 `type`、`letter_type` | 提问、请求、交接、回复、闲聊 |
 | 公告通知的 `risk` | 低、中、高 |
 
-后端通过 `window.DotBridgeV2.refresh({groups, kinds, version})` 通知可见窗口。焦点通知在同一数据版本内更新选中态。每个页面加载后调用 `window.DotBridgeV2.refresh()` 预读一次。窗口控制接口返回已接受的目标状态。展示预读的内容后再刷新，可见页面在其他写操作、外部扫描变动时收到刷新通知，并有 30 秒兜底。隐藏页保留内存中的内容，暂停刷新。请求进行中收到通知时，合并刷新并保留最后一次。聊天页通过 `client_chat_target()` 确定目标。设备会话调用 `client_devices_messages(device)`，群聊调用 `chat_data(group)`。群聊的 `focus` 为信件文件名时定位信件并展开帮读要点，为字符串 `"warning:<完整 SHA>"` 时定位该群的告警卡片，null 表示无定位目标。
+后端通过 `window.DotBridgeV2.refresh({groups, kinds, version})` 通知可见窗口。焦点通知在同一数据版本内更新选中态。每个页面加载后调用 `window.DotBridgeV2.refresh()` 预读一次。窗口控制接口返回已接受的目标状态。展示预读的内容后再刷新，可见页面在其他写操作、外部扫描变动时收到刷新通知，并有 30 秒兜底。隐藏页保留内存中的内容，暂停刷新。请求进行中收到通知时，合并刷新并保留最后一次。聊天页通过 `client_chat_target()` 确定目标。设备会话调用 `client_devices_messages(device)`，群聊调用 `chat_data(group)`。群聊的 `focus` 为信件文件名时定位信件并展开帮读要点，为字符串 `"warning:<完整 SHA>"` 时定位该群的告警卡片，null 表示无定位目标。托盘的气泡被点、或托盘菜单查完更新时，窗口已在运行就由后端打开侧边栏后调用 `window.DotBridgeV2.show(panel)`（窗口要新开时只打开侧边栏）：`"notices"` 打开通知列表，已在列表上时只重新取列表；`"update"` 重新取 `update_status`，有新版本时打开更新面板，否则打开设置（更新一栏显示检查结果）。侧边栏上开着可能有使用者正在做的事的页、卡片或对话框时（设置卡片、没在写公告的通知页不算），两种都不换掉它。
 
 ## 关闭窗口
 
@@ -415,7 +415,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 每个群含布尔字段 `awaiting_write`（只读且已发送加入请求）。待审信件也带有发信人的 `departed`。
 
-`hotkey` 是设置里的全局快捷键（空串表示关闭）。`hotkey_ready` 表示它此刻能用：由 Windows 的托盘注册，程序运行时都能用，与登录时启不启动无关；托盘不在（它崩了）时、以及 macOS 上为 false，页面底栏这时不显示快捷键提示，边缘呼出条的提示只写点击。
+`hotkey` 是设置里的全局快捷键（空串表示关闭）。`hotkey_ready` 表示它此刻能用：由 Windows 的托盘注册，程序运行时都能用，与登录时启不启动无关；托盘不在（它崩了）时、这个组合键被别的程序占着没注册上时（托盘写进 tray.json 后可见页面随即收到刷新通知）、以及 macOS 上为 false，页面底栏这时不显示快捷键提示，边缘呼出条的提示只写点击。
 
 群列表按 `last_activity` 倒序，同一时间按 `label` 升序，无时间的群排在最后。时间取已检查快照中收件箱和归档的最新信件文件名，以不含时区的 ISO 字符串返回，无可用时间时为 null。`scope` 为 repo 或 bridge。`reminder_mode` 为群的生效模式，`reminder_follow` 表示是否跟随全局。只读群包含 `readonly: true` 和 `readonly_reason`（固定的中文值，见开头的表），旧配置没有存原因时为“该群为只读”。
 

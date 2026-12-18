@@ -352,11 +352,10 @@ class ClientApi(SetupApi):
         if not include_items:
             return groups
         hotkey = settings.get("hotkey")
+        hotkey = hotkey if isinstance(hotkey, str) else "Alt+Z"
         return dict(ok=True, groups=groups, pending=warnings + pending, starred=starred,
                     reminder_mode=backends.reminder_setting(settings)[0],
-                    hotkey=hotkey if isinstance(hotkey, str) else "Alt+Z",
-                    # Only the running Windows tray registers the global hotkey; macOS has none.
-                    hotkey_ready=sys.platform == "win32" and health.lock_held(self._store.data / health.TRAY_LOCK) is True,
+                    hotkey=hotkey, hotkey_ready=self._hotkey_ready(hotkey),
                     status=self.client_status(), theme=self.client_theme(), language=i18n.language(settings),
                     drawer_open=self._drawer_open, chat_open=self._chat_open)
 
@@ -849,6 +848,22 @@ class ClientApi(SetupApi):
             raise ValueError(i18n.t("arg_invalid", self._lang()))
         backends.update_setting(self._store.data, "close_action", action)
         return {"ok": True}
+
+    def _hotkey_ready(self, hotkey):
+        """Only the running Windows tray registers the global hotkey (macOS has none), and not one that another
+        program holds: the tray writes that one down in tray.json."""
+        from .tray.core import DEFAULT_HOTKEY, parse_hotkey
+        if sys.platform != "win32" or health.lock_held(self._store.data / health.TRAY_LOCK) is not True:
+            return False
+        tray = health.read(self._store.data / "tray.json")
+        failed = tray.get("hotkey_failed") if isinstance(tray, dict) else None
+        if not isinstance(failed, str):
+            return True
+        try:
+            wanted = parse_hotkey(hotkey)
+        except ValueError:
+            wanted = parse_hotkey(DEFAULT_HOTKEY)   # what the tray registers then
+        return wanted is None or wanted[0] != failed
 
     def set_hotkey(self, hotkey):
         from .tray.core import parse_hotkey

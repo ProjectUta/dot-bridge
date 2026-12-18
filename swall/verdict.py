@@ -766,8 +766,11 @@ _ZH = {
     "vd_confirm_no_repo_record": "还没有这个项目的扫描记录（刚加入时会这样）",  # i18n: cli
     "vd_confirm_no_repo_success": "还没有成功核对过这个项目",  # i18n: cli
     "vd_confirm_liveness": "一次扫描已经 {dur}没有新记录，查不到它的进程还在不在",  # i18n: cli
-    "vd_confirm_quiet": "已经 {dur}没有扫描记录；刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
-    "vd_confirm_quiet_mac": "已经 {dur}没有扫描记录；刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
+    "vd_confirm_liveness_brief": "一次扫描不到 1 分钟前还有新记录，但查不到它的进程还在不在",  # i18n: cli
+    "vd_confirm_quiet": "已经 {dur}没有扫描记录；刚打开 Dot Bridge、刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
+    "vd_confirm_quiet_mac": "已经 {dur}没有扫描记录；刚打开 Dot Bridge、刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
+    "vd_confirm_quiet_brief": "还没有扫描记录；刚打开 Dot Bridge、刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
+    "vd_confirm_quiet_brief_mac": "还没有扫描记录；刚打开 Dot Bridge、刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
     "vd_line_quit": "安全墙：Dot Bridge 未运行（{hm} 退出），之后的新信和仓库改动没有经过检查。"  # i18n: cli
                     "要恢复检查，请打开 Dot Bridge（开始菜单或桌面，或运行 main.py open）。",
     "vd_line_quit_mac": "安全墙：Dot Bridge 未运行（{hm} 退出），之后的新信和仓库改动没有经过检查。"  # i18n: cli
@@ -1085,9 +1088,12 @@ def _confirm_text(confirming, *, lang=None):
         return _say(lang, "vd_confirm_no_repo_record")
     if why == "no_repo_success":
         return _say(lang, "vd_confirm_no_repo_success")
+    # Under a minute the sentence is another one, not the same with "less than a minute" in it.
+    brief = not _number(seconds) or seconds < 60
     if why == "liveness":
-        return _say(lang, "vd_confirm_liveness", dur=_dur(seconds, lang))
-    return _say(lang, "vd_confirm_quiet", dur=_dur(seconds, lang))
+        return _say(lang, "vd_confirm_liveness_brief") if brief else _say(lang, "vd_confirm_liveness",
+                                                                          dur=_dur(seconds, lang))
+    return _say(lang, "vd_confirm_quiet_brief") if brief else _say(lang, "vd_confirm_quiet", dur=_dur(seconds, lang))
 
 
 def _app_line(f, now, localtime, lang):

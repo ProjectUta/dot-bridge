@@ -222,8 +222,9 @@ def _focus_mac(pid):
     return bool(app and app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps))
 
 
-def queue_ui_request(data, owner, action, focus=None, *, started_ms=None):
-    """Atomically address one running shell. A replacement shell ignores the old token.
+def queue_ui_request(data, owner, action, focus=None, *, started_ms=None, panel=None):
+    """Atomically address one running shell. A replacement shell ignores the old token. panel goes with "show": what
+    the sidebar shows on top ("notices", "update").
 
     True means that it will act: a shell about to end looks for requests and marks its lock as closing under the
     same guard (webui._last_look), so a request is either seen by it or refused here."""
@@ -234,6 +235,8 @@ def queue_ui_request(data, owner, action, focus=None, *, started_ms=None):
     request = dict(token=owner["token"], action=action, focus=focus)
     if started_ms is not None:
         request["started_ms"] = started_ms
+    if panel is not None:
+        request["panel"] = panel
     with _mutex(data / ".locks.guard"):
         if read_json(data / "ui.lock") != owner:
             return False
@@ -244,7 +247,7 @@ def queue_ui_request(data, owner, action, focus=None, *, started_ms=None):
     return True
 
 
-def focus_review(data, *, started_ms=None, action="toggle"):
+def focus_review(data, *, started_ms=None, action="toggle", panel=None):
     """Toggle the verified drawer. None means the window is closing or has just gone: a new one can be opened."""
     from . import health
     if started_ms is None:
@@ -270,7 +273,7 @@ def focus_review(data, *, started_ms=None, action="toggle"):
             _focus_windows(pid)
         elif sys.platform == "darwin":
             _focus_mac(pid)
-        if queue_ui_request(data, record, action, started_ms=started_ms):
+        if queue_ui_request(data, record, action, started_ms=started_ms, panel=panel):
             return True
         live = health.read(lock)
         if live is None or (live.get("token") == record.get("token") and live.get("closing")):
@@ -281,18 +284,20 @@ def focus_review(data, *, started_ms=None, action="toggle"):
         return False
 
 
-def open_review(data, trigger, *, blinking=False):
+def open_review(data, trigger, *, blinking=False, panel=None):
     """trigger: "open" is the desktop, the Start menu, Dot Bridge.app and main.py open; "setup" the wizard that has just
     been completed. Both start Dot Bridge if it is not running: its tray, and on Windows the windows in that process.
-    The others come from the tray itself."""
+    The others come from the tray itself; "show" (a double click, the keyboard, a balloon) opens the sidebar or brings
+    it to the front, and does not put it away. panel: what it shows on top then, if its windows are there."""
     started_ms = time.time_ns() // 1_000_000
     from . import health
     from .state import FileLock, Store
-    if trigger not in ("open", "setup", "menu", "click", "hotkey"):
+    if trigger not in ("open", "setup", "menu", "click", "hotkey", "show"):
         raise ValueError("Unknown review trigger")
     if not setup_complete(data):
         return launch_setup(data)
-    start_tray = show = False
+    start_tray = False
+    show = trigger == "show"
     if trigger in ("open", "setup"):
         start_tray = not is_running(data)
         tray = None if start_tray else health.read(data / "tray.json")
@@ -312,7 +317,8 @@ def open_review(data, trigger, *, blinking=False):
             if trigger == "hotkey":
                 focused = focus_review(data, started_ms=started_ms, action="hotkey")
             elif show:
-                focused = focus_review(data, started_ms=started_ms, action="show")
+                extra = {"panel": panel} if panel else {}
+                focused = focus_review(data, started_ms=started_ms, action="show", **extra)
             else:
                 focused = focus_review(data, started_ms=started_ms)
             if focused is not None:

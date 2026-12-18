@@ -110,10 +110,56 @@ class TrayTests(unittest.TestCase):
             self.clock.wall += 60
             desktop.open_review(self.data, "click")              # on the icon itself it is a switch from the start
             focus.assert_called_once_with(self.data, started_ms=ANY)
+            focus.reset_mock()
+            core.Tray(self.data, 12345).act("show")               # a double click, Enter on the icon: never put away
+            focus.assert_called_once_with(self.data, started_ms=ANY, action="show")
+            focus.reset_mock()
+            desktop.open_review(self.data, "show", panel="update")  # with what it shows on top
+            focus.assert_called_once_with(self.data, started_ms=ANY, action="show", panel="update")
             for broken in (5, {}, {"wall": "now"}):
                 self.put("tray", {"anchor": broken})
                 desktop.open_review(self.data, "open")
             launch.assert_not_called()
+
+    def test_a_clicked_balloon_and_the_update_check_show_what_they_are_about(self):
+        from swall import notices
+        store, tray = Store(self.data), self.tray()
+        with patch.object(desktop, "open_review") as opened, patch.object(tray, "refresh") as refreshed:
+            tray.act("notice")                                     # no balloon yet
+            opened.assert_not_called()
+            for repo, kind, panel in (({"key": "o/chat", "label": "chat"}, "member_joined", "notices"),
+                                      ({"key": "", "label": "Dot Bridge"}, "update", "update"),   # a new version
+                                      ({"key": "o/chat", "label": "chat"}, "update", "notices")):  # a protocol update
+                with self.subTest(kind=kind, panel=panel):
+                    with store.edit() as state:
+                        notices.add(store, state, repo, kind, "text")
+                    self.assertIsNotNone(tray.group_notice())
+                    tray.act("notice")
+                    opened.assert_called_once_with(self.data, "show", panel=panel)
+                    refreshed.assert_called_once_with(acknowledge=True)   # in sight: it stops blinking, as on a click
+                    opened.reset_mock()
+                    refreshed.reset_mock()
+                    tray.act("notice")                             # that balloon has gone
+                    opened.assert_not_called()
+                    refreshed.assert_not_called()
+            (self.data.parent / "config.json").write_text("{}", "utf-8")
+            with patch("swall.updates.check") as check:            # the menu's "Check for updates"
+                for result in (None, OSError("offline")):
+                    check.side_effect = result
+                    core._check_updates(self.data)
+                    check.assert_called_once_with(ANY, {}, manual=True)
+                    # Open or kept open, with what it has found on top: never put away.
+                    opened.assert_called_once_with(self.data, "show", panel="update")
+                    check.reset_mock()
+                    opened.reset_mock()
+
+    def test_a_request_to_show_carries_its_panel(self):
+        with FileLock(self.data / "ui.lock", None):
+            owner = health.read(self.data / "ui.lock")
+            self.assertTrue(desktop.queue_ui_request(self.data, owner, "show", panel="notices"))
+            self.assertTrue(desktop.queue_ui_request(self.data, owner, "show"))
+        requests = [json.loads(p.read_text("utf-8")) for p in sorted((self.data / "ui-requests").glob("*.json"))]
+        self.assertEqual([(r["action"], r.get("panel")) for r in requests], [("show", "notices"), ("show", None)])
 
     def opened(self):
         return [json.loads(line) for path in sorted((self.data / "logs").glob("*.log"))
@@ -483,7 +529,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertEqual(tray.visible_icon, "normal")
         now = self.clock()
         line = verdict.first_line(verdict.one_shot(self.data, now), now)
-        self.assertEqual(tray.tooltip, line + "；待审 3 封")
+        self.assertEqual(tray.tooltip, line + "待审 3 封。")
         self.put("state", {"tray_letters": [self.key]})
         tray.refresh()
         tray.blink()
@@ -500,7 +546,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertEqual(tray.visible_icon, "red")
         self.assertFalse(tray.blinking)
         line = verdict.first_line(verdict.one_shot(self.data, now), now)
-        self.assertEqual(tray.tooltip, line + "；待审 3 封")
+        self.assertEqual(tray.tooltip, line + "待审 3 封。")
         (self.data / "health.json").unlink()
         self.clock.reboot(awake=1)
         self.put("state", {})
@@ -525,7 +571,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
             self.put("settings", {"language": "fr"})
             tray.refresh()
             self.assertEqual(first.call_args.kwargs["lang"], "zh")
-        self.assertEqual(tray.tooltip, verdict.first_line(result, now) + "；待审 3 封")
+        self.assertEqual(tray.tooltip, verdict.first_line(result, now) + "待审 3 封。")
 
     def test_tooltip_is_cut_only_in_the_windows_notification_area(self):
         self.body["attention"].update(letters=1, warnings=2, run="older")
@@ -710,14 +756,15 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
 
         def notify(operation, ptr):
             shell_calls.append((operation, ptr._obj.tip))
-            return len(shell_calls) > 1  # First add fails, Explorer's broadcast succeeds.
+            return len(shell_calls) > 2  # No notification area at first; Explorer's broadcast adds the icon.
 
         def messages(*unused):
             proc = user.RegisterClassW.call_args.args[0]._obj.proc
             self.assertFalse(self.record()["icon_ok"])
             proc(hwnd, explorer, 0, 0)
             self.assertTrue(self.record()["icon_ok"])
-            self.assertEqual([op for op, _ in shell_calls], [win.NIM_ADD, win.NIM_ADD])
+            self.assertEqual([op for op, _ in shell_calls],
+                             [win.NIM_ADD, win.NIM_MODIFY, win.NIM_ADD, win.NIM_SETVERSION])
             proc(hwnd, win.WM_TIMER, win.BLINK, 0)
             self.assertEqual(tray.visible_icon, "blank")
             tray.refresh.assert_not_called()
@@ -726,13 +773,14 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
             proc(hwnd, win.WM_BELL, 0, 0)
             self.assertEqual(tray.refresh.call_count, 3)
             with patch.object(desktop, "launch") as launch, patch.object(win, "popup", return_value="open"):
-                proc(hwnd, win.WM_TRAY, 0, win.WM_LBUTTONUP)
-                proc(hwnd, win.WM_TRAY, 0, win.WM_LBUTTONUP)
-                proc(hwnd, win.WM_TRAY, 0, win.WM_RBUTTONUP)
+                proc(hwnd, win.WM_TRAY, 0, 1 << 16 | win.NIN_SELECT)       # version 4: the icon ID in HIWORD
+                proc(hwnd, win.WM_TRAY, 0, 1 << 16 | win.NIN_SELECT)
+                proc(hwnd, win.WM_TRAY, 0, 1 << 16 | win.WM_RBUTTONUP)
+                proc(hwnd, win.WM_TRAY, 0, 1 << 16 | win.WM_CONTEXTMENU)
                 proc(hwnd, win.WM_HOTKEY, win.HOTKEY_ID, 0)
                 self.assertEqual(launch.call_args_list, [call("drawer", wait=True)] * 4)
             with patch.object(core, "configure_startup") as configure, patch.object(win, "popup", return_value="quit"):
-                proc(hwnd, win.WM_TRAY, 0, win.WM_RBUTTONUP)
+                proc(hwnd, win.WM_TRAY, 0, 1 << 16 | win.WM_CONTEXTMENU)
                 configure.assert_not_called()
                 proc(hwnd, win.WM_DESTROY, 0, 0)
                 configure.assert_not_called()
@@ -750,6 +798,195 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertEqual([Path(c.args[1]).name for c in user.LoadImageW.call_args_list], ["normal-dark.ico", "blank.ico"])
         self.assertEqual(user.PostMessageW.call_args_list,
                          [call(hwnd, win.WM_BELL, 0, 0), call(hwnd, win.WM_CLOSE, 0, 0)])
+
+    @unittest.skipUnless(sys.platform == "win32", "uses the Windows message loop")
+    def test_taskbar_created_while_the_icon_is_still_there_keeps_it_up_to_date(self):
+        # Explorer announces TaskbarCreated when it starts again, and also when the display scale changes: then the
+        # icon is still there, NIM_ADD fails and NIM_MODIFY works.
+        from swall.tray import win
+        user, tray = Mock(), self.tray()
+        hwnd, explorer = 77, 0xC019
+        user.RegisterWindowMessageW.return_value = explorer
+        user.CreateWindowExW.return_value = hwnd
+        user.LoadImageW.side_effect = lambda _, path, *rest: {"normal.ico": 501, "red.ico": 502}.get(Path(path).name, 503)
+        shown = {}
+
+        def notify(operation, ptr):
+            there = ptr._obj.id in shown
+            if operation == win.NIM_SETVERSION:
+                return there
+            if operation == win.NIM_ADD and not there or operation == win.NIM_MODIFY and there:
+                shown[ptr._obj.id] = (ptr._obj.icon, ptr._obj.tip)
+                return True
+            return operation == win.NIM_DELETE and shown.pop(ptr._obj.id, None) is not None
+
+        def messages(*args):
+            proc = user.RegisterClassW.call_args.args[0]._obj.proc
+            self.assertTrue(self.record()["icon_ok"])
+            proc(hwnd, explorer, 0, 0)          # the display scale has changed
+            self.assertTrue(self.record()["icon_ok"])
+            self.assertEqual([c.args[0] for c in calls.call_args_list],
+                             [win.NIM_ADD, win.NIM_SETVERSION, win.NIM_ADD, win.NIM_MODIFY, win.NIM_SETVERSION])
+            self.body["streak"]["failed"] = health.K_RUN      # the safety wall turns red
+            self.body["last_end"].update(result="failed", at=self.clock())
+            self.put("health", self.body)
+            proc(hwnd, win.WM_BELL, 0, 0)
+            self.assertEqual(tray.icon, "red")
+            self.assertEqual(shown[1], (502, tray.tooltip))
+            self.assertTrue(self.record()["icon_ok"])
+            shown.clear()                         # Explorer has started again: the icon is gone
+            proc(hwnd, explorer, 0, 0)
+            self.assertEqual(shown[1], (502, tray.tooltip))
+            proc(hwnd, win.WM_DESTROY, 0, 0)
+            return 0
+
+        user.GetMessageW.side_effect = messages
+        with patch.object(win, "user", user), patch.object(win, "notify", Mock(side_effect=notify)) as calls, \
+                patch.object(win, "module_handle", return_value=1), patch.object(desktop, "dark_mode", return_value=False):
+            win._run_icon(tray, Mock())
+        self.assertEqual(shown, {})
+        self.assertEqual(calls.call_args_list[-2].args[0], win.NIM_SETVERSION)   # also after the second NIM_ADD
+
+    @unittest.skipUnless(sys.platform == "win32", "uses the Windows message loop")
+    def test_icon_input_follows_notification_icon_version_4(self):
+        from swall.tray import win
+        user = Mock()
+        hwnd = 77
+        user.CreateWindowExW.return_value = hwnd
+        user.LoadImageW.return_value = 555
+        user.GetDoubleClickTime.return_value = 500
+        clock, added, acted, menus = [100.0], [], [], []
+
+        def run(version4, script, chosen, sidebar_open=False):
+            tray, shell = self.tray(), Mock()
+
+            def notify(operation, ptr):
+                if operation == win.NIM_ADD:
+                    added.append((ptr._obj.flags, ptr._obj.version))
+                return version4 if operation == win.NIM_SETVERSION else True
+
+            def popup(owner, entries, at=None):
+                menus.append(at)
+                return chosen.pop(0)
+
+            def messages(*args):
+                proc = user.RegisterClassW.call_args.args[0]._obj.proc
+
+                def tell(*events, wp=0):
+                    for event in events:   # version 4: the icon ID comes in HIWORD
+                        proc(hwnd, win.WM_TRAY, wp, 1 << 16 | event if version4 else event)
+                tell.timer = lambda which: proc(hwnd, win.WM_TIMER, which, 0)
+                script(tell, shell)
+                proc(hwnd, win.WM_DESTROY, 0, 0)
+                return 0
+
+            shell.side_effect = notify
+            user.GetMessageW.side_effect = messages
+            with patch.object(win, "user", user), patch.object(win, "notify", shell), \
+                    patch.object(win, "popup", side_effect=popup), patch.object(win, "time", Mock(monotonic=lambda: clock[0])), \
+                    patch.object(win, "module_handle", return_value=1), patch.object(desktop, "dark_mode", return_value=False), \
+                    patch.object(tray, "act", side_effect=acted.append):
+                win._run_icon(tray, Mock(), lambda: sidebar_open)
+
+        def version_4(tell, shell):
+            tell(0x201, win.WM_LBUTTONUP, win.NIN_SELECT)                     # a click: NIN_SELECT after the release
+            tell(0x201, win.WM_LBUTTONUP, win.NIN_SELECT, win.WM_LBUTTONDBLCLK)
+            clock[0] += 0.2
+            tell(win.WM_LBUTTONUP, win.NIN_SELECT)                              # the second release of a double click
+            self.assertEqual(acted, ["click", "click", "show"])
+            tell(win.WM_LBUTTONDBLCLK)
+            clock[0] += 0.6                                                     # later than the double click time
+            tell(win.NIN_SELECT)
+            tell(win.NIN_KEYSELECT, win.NIN_KEYSELECT)                          # Enter on the icon: open, and stay open
+            self.assertEqual(acted[3:], ["show", "click", "show", "show"])
+            del acted[:]
+            before = shell.call_count
+            tell(win.WM_CONTEXTMENU, wp=1050 << 16 | 1200)                      # Shift+F10: the menu at the icon
+            self.assertEqual(menus, [(1200, 1050)])
+            self.assertEqual(shell.call_args_list[before:], [call(win.NIM_SETFOCUS, ANY)])   # cancelled: focus back
+            tell(win.WM_RBUTTONUP)
+            tell(win.WM_CONTEXTMENU, wp=300 << 16 | (-5 & 0xFFFF))              # a right click, on a screen to the left
+            self.assertEqual(menus[1], (-5, 300))
+            self.assertEqual(acted, ["scan"])
+            tell(win.WM_LBUTTONUP, win.WM_RBUTTONUP)                            # not actions of their own in version 4
+            self.assertEqual((acted, len(menus)), (["scan"], 2))
+            self.assertEqual([c.args[0] for c in shell.call_args_list].count(win.NIM_SETFOCUS), 1)
+            tell(win.NIN_BALLOONUSERCLICK)                                      # its balloon: where it is about
+            self.assertEqual(acted[-1], "notice")
+
+        def older(tell, shell):
+            # A shell that does not take version 4 sends the older messages; its keyboard sends right clicks.
+            tell(0x201, win.WM_LBUTTONUP, win.WM_LBUTTONDBLCLK, win.WM_LBUTTONUP, win.WM_RBUTTONUP,
+                 win.NIN_BALLOONUSERCLICK)
+            self.assertEqual(acted, ["click", "show", "notice"])
+            self.assertEqual(menus, [None])                                     # where the mouse is
+
+        run(True, version_4, [None, "scan"])
+        del acted[:], menus[:]
+        run(False, older, [None])
+
+        def open_sidebar(tell, shell):
+            # The sidebar is open: a click puts it away only once the double click time has passed without a double
+            # click. At once, a double click would make it slide out and come back.
+            tell(0x201, win.WM_LBUTTONUP, win.NIN_SELECT)
+            self.assertEqual(acted, [])
+            user.SetTimer.assert_called_with(hwnd, win.CLICK, 500, None)
+            tell(0x201, win.WM_LBUTTONDBLCLK)                                   # a double click: only shown
+            user.KillTimer.assert_called_with(hwnd, win.CLICK)
+            clock[0] += 0.2
+            tell(win.WM_LBUTTONUP, win.NIN_SELECT)                              # the second release of the double click
+            tell.timer(win.CLICK)                                               # a tick queued before does nothing
+            self.assertEqual(acted, ["show"])
+            clock[0] += 1
+            tell(win.NIN_SELECT)                                                # a click of its own
+            self.assertEqual(acted, ["show"])
+            tell.timer(win.CLICK)                                               # the double click time has passed
+            self.assertEqual(acted, ["show", "click"])
+            user.KillTimer.assert_called_with(hwnd, win.CLICK)
+            tell(win.NIN_SELECT)
+            clock[0] += 0.3
+            tell(win.NIN_SELECT)                                                # two clicks that are no double click
+            tell.timer(win.CLICK)
+            tell(win.NIN_KEYSELECT)                                             # the keyboard does not wait
+            self.assertEqual(acted, ["show", "click", "show"])
+
+        del acted[:], menus[:]
+        run(True, open_sidebar, [], sidebar_open=True)
+        self.assertEqual(menus, [])
+        self.assertEqual(added, [(win.ICON_FLAGS, win.NOTIFYICON_VERSION_4)] * 3)
+        self.assertTrue(win.ICON_FLAGS & win.NIF_SHOWTIP)   # version 4 shows the plain tooltip only with it
+
+    @unittest.skipUnless(sys.platform == "win32", "resident WebView2 host")
+    def test_the_icon_asks_the_windows_in_its_process_whether_the_sidebar_is_open(self):
+        # Only then does a click wait for a double click (see the test above); windows elsewhere: nobody waits.
+        from swall.tray import win
+        tray, asked = self.tray(), []
+        tray.release_icon = Mock()
+        over = Event()
+
+        def icon(tray, bell, sidebar_open):
+            over.wait(5)
+            asked.append(sidebar_open())
+
+        def shell(config, store, token, focus, resident, config_path=None):
+            asked.append(resident.sidebar_open())
+            resident.windows = SimpleNamespace(_drawer_open=True)
+            over.set()
+
+        with patch.object(win, "_run_icon", side_effect=icon), patch.object(desktop, "launch"), \
+                patch.object(main, "load_config", return_value={}), patch("swall.webui._run_locked", side_effect=shell):
+            win.run(tray, Mock())
+        self.assertIsNone(tray.error)
+        self.assertEqual(asked, [False, True])
+        resident = SimpleNamespace(windows=None)
+        with patch.object(webui, "_webview_backend", return_value=(Mock(), None)), \
+                patch.object(webui, "_start_shell") as start:
+            webui._run_locked({"repos": []}, Store(self.data), "token", None, resident=resident)
+        api = start.call_args.args[1]
+        self.assertIs(resident.windows, api)
+        for opened in (True, False):
+            api._drawer_open = opened
+            self.assertIs(win.ResidentTray.sidebar_open(resident), opened)
 
     @unittest.skipUnless(sys.platform == "win32", "uses the Windows message loop")
     def test_signing_out_is_written_down_only_once_it_is_certain(self):
@@ -788,10 +1025,12 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         def messages(*args):
             proc = user.RegisterClassW.call_args.args[0]._obj.proc
             self.assertEqual(user.RegisterHotKey.call_args_list, [register_default])
+            self.assertEqual(self.record()["hotkey_failed"], "Alt+Z")   # another program holds it: not offered
             proc(hwnd, win.WM_TIMER, win.CHECK, 0)
             proc(hwnd, win.WM_BELL, 0, 0)
             proc(hwnd, win.WM_BELL, 0, 0)
             self.assertEqual(user.RegisterHotKey.call_args_list, [register_default] * 3)
+            self.assertNotIn("hotkey_failed", self.record())
             with patch.object(desktop, "open_review") as toggle:
                 proc(hwnd, win.WM_HOTKEY, win.HOTKEY_ID, 0)
                 toggle.assert_called_once_with(self.data, "hotkey", blinking=tray.blinking)
@@ -848,7 +1087,8 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
 
     def test_menu_uses_settings_and_actions_have_fixed_detached_arguments(self):
         tray = self.tray()
-        for lang, title in (("zh", "打开审核窗口"), ("en", "Open review window"), ("ja", "レビュー画面を開く")):
+        # The first item does what a click on the icon does (the glossary's sidebar, three languages).
+        for lang, title in (("zh", "展开或收起侧边栏"), ("en", "Show or hide sidebar"), ("ja", "サイドバーの表示を切り替え")):
             self.put("settings", {"language": lang})
             self.assertEqual(tray.menu()[0][1], title)
         self.assertEqual([action for action, _ in tray.menu()], ["open", "scan", "update", "quit"])

@@ -98,8 +98,8 @@ def _verdicts():
     found += [(f"crashed often", V(red=[F("CRASHED", "red", None, dict(base, starts=3))]))]
     found += [(f"app {code} {at}", V(hints=[F(code, "hint", None, {"at": at, "starts": 1})]))
               for code in verdict.APP for at in (NOW["wall"] - 90000, None) if at or code == "CLOSED"]
-    found += [(f"confirming {why}", V(confirming={"why": why, "seconds": 400}))
-              for why in ("no_end", "liveness", "file", "no_repo_record")]
+    found += [(f"confirming {why} {seconds}", V(confirming={"why": why, "seconds": seconds}))
+              for why in ("no_end", "liveness", "file", "no_repo_record") for seconds in (400, 30)]
     found += [(f"offline {seen}", V(hints=[F("OFFLINE", "hint", REPO, {"seconds": 4000, "seen": seen})]))
               for seen in (NOW["wall"] - 60, None)]
     found += [(f"last_failed {result} {before}",
@@ -320,7 +320,7 @@ class TrayLanguageTests(unittest.TestCase):
         return tray.group_notice()
 
     def test_menu_tooltip_and_balloon_in_each_language(self):
-        expected = {"zh": ("Dot Bridge 通知", "Nova 已加入群 星图", "Nova 已接受邀请", "；待审 3 封"),
+        expected = {"zh": ("Dot Bridge 通知", "Nova 已加入群 星图", "Nova 已接受邀请", "待审 3 封。"),
                     "en": ("Dot Bridge notification", "Nova joined 星图", "Nova accepted the invitation",
                            " 3 to review."),
                     "ja": ("Dot Bridge の通知", "Nova が 星图 に参加しました", "Nova が招待を承諾しました",
@@ -345,7 +345,7 @@ class TrayLanguageTests(unittest.TestCase):
                     shown = [tray.tooltip, title, joined, accepted] + [label for _, label in menu]
                     if lang == "zh":
                         self.assertEqual(tray.tooltip, verdict.first_line(verdict.one_shot(self.data, now), now)
-                                         + "；待审 3 封")
+                                         + "待审 3 封。")
                     elif lang == "en":
                         self.assertEqual(["".join(CJK.findall(text)) for text in shown],
                                          ["", "", "星图", "", "", "", "", ""])   # only the group's own name
@@ -383,19 +383,55 @@ class TrayLanguageTests(unittest.TestCase):
                 self.assertLessEqual(len(tip.encode("utf-16-le")) // 2, 127)
                 if pending:
                     self.assertIn(str(pending), tip)
-                whole = line + i18n.t("notice_tray_pending_suffix", lang, n=pending) if pending else line
+                whole = i18n.t("notice_tray_tooltip", lang, line=line, n=pending) if pending else line
                 if len(whole.encode("utf-16-le")) // 2 <= 127:
                     self.assertEqual(tip, whole)
                 else:
                     clipped += 1
                     self.assertTrue(tip.endswith("…"))
                     if pending:
-                        self.assertTrue(tip.startswith(i18n.t("notice_tray_pending_prefix", lang, n=pending)))
+                        self.assertTrue(tip.startswith(i18n.t("notice_tray_tooltip_count_first", lang, line="",
+                                                              n=pending)))
         self.assertGreater(clipped, 0)   # some red lines are longer than the limit: the clipping path ran
         self.assertEqual(core.TOOLTIP_LIMIT, 127)   # NOTIFYICONDATAW.szTip: 128 UTF-16 units with the NUL
         self.assertEqual(core.tooltip("a" * 200, 0, "en"), "a" * 126 + "…")
         self.assertEqual(core.tooltip("\U0001f600" * 100, 0, "en"), "\U0001f600" * 63 + "…")
-        self.assertEqual(core.tooltip("ok", 2, "zh"), "ok；待审 2 封")
+        self.assertEqual(core.tooltip("安全墙：正常。", 2, "zh"), "安全墙：正常。待审 2 封。")
+
+    def test_the_tooltip_is_whole_sentences_in_each_language(self):
+        # The status line ends its sentence and the count is one of its own: no "。；" where they meet, and no
+        # "已经 不到 1 分钟" (a duration under a minute has sentences of its own).
+        joined = re.compile(r"[。；，、：.;,:] *[。；，、：;,:]|[。.] *[.]|\S  +|已经 不到|for less than|1 分未満")
+        # The made-up facts give these red lines 30 seconds; they are found only after minutes.
+        self.assertGreaterEqual(min(health.T_STALE, health.T_HANG, health.T_OK), 60)
+        cases = [(tag, v) for tag, v in _verdicts() if tag not in ("red STOPPED", "red HUNG", "red NO_SUCCESS")]
+        for lang, (tag, v), pending in itertools.product(LANGS, cases, (0, 3)):
+            line = verdict.first_line(v, NOW, localtime=time_utc, lang=lang)
+            with self.subTest(lang=lang, tag=tag, pending=pending):
+                self.assertRegex(line, r"[。.]$")
+                tip = core.tooltip(line, pending, lang, None)
+                self.assertIsNone(joined.search(tip), tip)
+                if pending:
+                    self.assertTrue(tip.startswith(line))
+        for key in [k for k in verdict_catalog.MESSAGES if k.startswith("vd_line_")]:
+            for lang, text in zip(LANGS, verdict_catalog.MESSAGES[key]):
+                for form in text.values() if isinstance(text, dict) else [text]:
+                    with self.subTest(lang=lang, key=key):
+                        self.assertRegex(form, r"[。.]$")   # every status line ends its sentence
+        for lang, (short, long) in {"zh": ("还没有扫描记录", "已经 6 分钟没有扫描记录"),
+                                    "en": ("no scan records yet", "no scan records for 6 minutes"),
+                                    "ja": ("スキャンの記録がまだありません", "スキャンの記録が 6 分間ありません")}.items():
+            for seconds, words in ((30, short), (None, short), (400, long)):
+                with self.subTest(lang=lang, seconds=seconds):
+                    v = verdict.Verdict(confirming={"why": "file", "seconds": seconds})
+                    self.assertIn(words, verdict.first_line(v, NOW, lang=lang))
+        # Why it may still be checking: right after opening Dot Bridge, in each language and on both systems (and in
+        # Japanese 直後 is not one more item of the list).
+        for lang, why, seconds, system in itertools.product(LANGS, ("no_end", "file"), (30, 400), ("win32", "darwin")):
+            with self.subTest(lang=lang, why=why, seconds=seconds, system=system), patch("sys.platform", system):
+                line = verdict.first_line(verdict.Verdict(confirming={"why": why, "seconds": seconds}), NOW, lang=lang)
+                self.assertIn("Dot Bridge", line)
+                self.assertNotIn("直後、", line)
 
 
 class CountedNoticeTests(unittest.TestCase):

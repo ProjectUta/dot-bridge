@@ -1191,13 +1191,20 @@ class TextTests(unittest.TestCase):
             "no_repos": "还没有仓库的扫描记录",
             "no_repo_record": "还没有这个项目的扫描记录（刚加入时会这样）",
             "no_repo_success": "还没有成功核对过这个项目",
-            "file": "已经 6 分钟没有扫描记录；刚开机、刚登录或刚唤醒时会这样",
-            "wake": "已经 6 分钟没有扫描记录；刚开机、刚登录或刚唤醒时会这样",
+            "file": "已经 6 分钟没有扫描记录；刚打开 Dot Bridge、刚开机、刚登录或刚唤醒时会这样",
+            "wake": "已经 6 分钟没有扫描记录；刚打开 Dot Bridge、刚开机、刚登录或刚唤醒时会这样",
         }
         for why, text in expected.items():
             with self.subTest(why=why):
                 v = verdict.Verdict(confirming={"why": why, "seconds": 400})
                 self.assertEqual(verdict.first_line(v, now), f"安全墙：正在确认（{text}）。")
+        # Under a minute the sentence is another one: not "已经 不到 1 分钟".
+        for why, text in (("file", "还没有扫描记录；刚打开 Dot Bridge、刚开机、刚登录或刚唤醒时会这样"),
+                          ("liveness", "一次扫描不到 1 分钟前还有新记录，但查不到它的进程还在不在")):
+            for seconds in (59, None):
+                with self.subTest(why=why, seconds=seconds):
+                    v = verdict.Verdict(confirming={"why": why, "seconds": seconds})
+                    self.assertEqual(verdict.first_line(v, now), f"安全墙：正在确认（{text}）。")
 
 
 # 会话报告中各状态码的 plain 模式显示规则。键必须恰好是 ORDER + HINTS + TRAY：以后加了代码不在这里归类，V32 就失败。

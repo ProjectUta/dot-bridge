@@ -191,14 +191,19 @@ esac
         self.assertEqual((self.agent.exists(), self.job()), (True, False))
         self.assertNotIn("START", self.invoke("disable"))
         self.assertFalse(self.agent.exists())
-        for before, again in ((None, 1), ("quit", 0)):
-            self.left()
-            self.invoke("install", "--tray")
-            self.assertTrue(self.job())
-            self.left(before)
-            # The login job goes with its plist, and the tray if it came from there: it is started another way.
-            self.assertEqual(self.invoke("disable").splitlines().count("START"), again)
-            self.assertFalse(self.agent.exists() or self.job())
+        for before, job_runs, again in ((None, True, 1), ("quit", True, 0), (None, False, 0)):
+            with self.subTest(before=before, job_runs=job_runs):
+                self.left()
+                self.invoke("install", "--tray")
+                self.assertTrue(self.job())
+                if job_runs:   # launchd runs the login job's tray (launchctl print shows its pid)
+                    with (self.jobs / (self.label + ".tray")).open("a", encoding="utf-8") as job:
+                        job.write("\tpid = 4242\n")
+                self.left(before)
+                # The login job goes with its plist, and the tray if it came from there: it is started another way.
+                # A tray that the user has opened while the job runs nothing is not stopped and started again.
+                self.assertEqual(self.invoke("disable").splitlines().count("START"), again)
+                self.assertFalse(self.agent.exists() or self.job())
 
     def test_interactive_mac_install_passes_wizard_mode_only_at_finish(self):
         self.assertNotIn("FINISH", self.invoke("install", "--dry-run", "--tray", interactive=True))

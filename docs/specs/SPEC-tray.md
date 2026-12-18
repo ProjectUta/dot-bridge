@@ -22,8 +22,9 @@
 - `last_check`：`swall.health.now()` 的结果。启动时、每次重新判定时、至少每 `health.TRAY_WRITE_EVERY`（120 s）写一次。
 - `code`：`health.install_code(<安装根>)`。
 - `starts`：本次启动的墙钟时间追加进去，只保留 `health.STARTS_WINDOW` 内的。
-- `icon_ok`：图标真的加上了（`Shell_NotifyIconW(NIM_ADD)` 成功 / `NSStatusItem` 建好了）为 `true`。Windows 收到 `TaskbarCreated` 广播（Explorer 重启）时重新加图标并更新这个值。
+- `icon_ok`：图标真的加上了（`Shell_NotifyIconW(NIM_ADD)` 成功 / `NSStatusItem` 建好了）为 `true`。Windows 收到 `TaskbarCreated` 广播（Explorer 重启）时重新加图标并更新这个值。改显示缩放时 Explorer 也发这条广播，这时图标还在、`NIM_ADD` 会失败，改用 `NIM_MODIFY`，成功也算加上了。
 - `port`：门铃 UDP 端口（§4）。
+- `hotkey_failed`（Windows）：全局快捷键被别的程序占着、没注册上时写那个组合键（如 `"Alt+Z"`），注册上或关掉快捷键时去掉。`drawer_data` 的 `hotkey_ready` 看它：占着的就不在页面上提示。窗口看到这个字段变了就刷新页面（tray.json 别的变化不刷新）。
 - 用 `swall.state.write_json`（原子替换，已处理 Windows 被读者打开的情况）。读用 `swall.health.read`。写之前先读，保留不认识的键。
 
 ## 3. 判定与图标
@@ -51,7 +52,7 @@
 - **左键**：停止闪烁 → 启动 `main.py ui --stay`（同一个解释器；Windows 用 pythonw，`DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`；Mac `start_new_session=True`，参数和环境照扫描启动 ui 的那段代码，抽成共用函数）。`ui.lock` 已被持有（窗口开着）时这一版什么都不做（"跳到最前面"留到 P1）。
 - `main.py ui --stay`：只有一点改动——没有待审时**不自动关窗**，空状态的副标题换成安全墙状态那一行（`verdict.first_line` 去前缀）。后端在 `get_state`（或现有的初始数据接口）里多给 `stay: true` 和 `status_line`；`app.js` 只改逻辑（`stay` 为真时跳过自动关闭、副标题用 `status_line`），**不改样式和布局**。不带 `--stay` 时行为完全不变。
 - **右键菜单**（文字走 `swall.i18n`，中 / 英 / 日三套，语言取 `settings.json` 的设置，没存过时用系统显示语言，同审核窗口）：
-  - 打开审核窗口（同左键）
+  - 展开或收起侧边栏（同左键）
   - 立即扫描：启动 `main.py scan`（同上的分离方式）；扫描自己的锁会挡住重复。
   - 退出 Dot Bridge：窗口和图标都消失，不再扫描，直到下次打开（§18）。不改登录时启动的设置。
 

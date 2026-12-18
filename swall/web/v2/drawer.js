@@ -1381,6 +1381,19 @@
     );
   }
 
+  // What may hold the user's work, which the tray's DotBridgeV2.show does not put aside: a sheet (the notices only
+  // while an announcement is written or sent, as with the bell), a card other than More settings (which applies each
+  // change at once), a dialog, or a group that is being renamed.
+  function sidebarBusy() {
+    function isOpen(el) { return Boolean(el && el.classList.contains("is-open")); }
+    var notices = state.noticeFlow;
+    var writing = notices.open && (notices.announceBusy || notices.view === "confirm" ||
+      (notices.view === "compose" && Boolean(notices.announceText.trim())));
+    return Boolean(writing || isOpen(addGroupSheetEl) || isOpen(inviteSheetEl) || state.renamingGroup ||
+      isCloseAskOpen() || isAppUpdateModalOpen() || isUpgradeModalOpen() ||
+      (devicesCtrl && devicesCtrl.isModalOpen()) || [remarkCardEl, hotkeyCardEl, leaveGroupCardEl].some(isOpen));
+  }
+
   function setRemindExpanded(open) {
     state.remindExpanded = Boolean(open);
     remindBtnEl.setAttribute("aria-expanded", state.remindExpanded ? "true" : "false");
@@ -10008,6 +10021,28 @@
 
   window.DotBridgeV2 = {
     refresh: refresh,
+    // The tray: its balloon has been clicked ("notices", or "update" for a new version of Dot Bridge), or it has
+    // checked for updates ("update"). The update panel when there is one, otherwise what the check found. Not in
+    // the place of what may hold the user's work (sidebarBusy): then the result of the check is in the banner and
+    // in More settings, and notices that are open on their list only fetch it again.
+    show: function (panel) {
+      if (panel === "notices") {
+        if (state.noticeFlow.open && state.noticeFlow.view === "recent") {
+          refreshNoticeRecentList();
+        } else if (!sidebarBusy()) {
+          openNoticeSheet(false);
+        }
+      } else if (panel === "update") {
+        return fetchAppUpdateStatus(true).then(function (st) {
+          if (sidebarBusy()) return;
+          if (st && st.ok !== false && typeof st.available === "string" && st.available.trim()) {
+            openAppUpdateModal(false);
+          } else {
+            openSettingsModal(false);
+          }
+        });
+      }
+    },
     // The window was closed from outside the page (Alt+F4, the taskbar), and nothing has been chosen yet. Answers
     // whether the card is there; without a backend to tell the choice to, it is not.
     askClose: function () {

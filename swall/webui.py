@@ -1918,6 +1918,15 @@ def _watch_devices(api, stop, *, setup=False):
         wake.wait(delay)
 
 
+def _show_panel(api, panel):
+    """The tray asks the sidebar to show this on top: its balloon has been clicked, or it has checked for updates."""
+    window = api._window
+    with suppress(Exception):
+        if window is not None and window.events.loaded.is_set():
+            window.run_js("window.DotBridgeV2 && window.DotBridgeV2.show && window.DotBridgeV2.show("
+                          + json.dumps(panel) + ")")
+
+
 def _device_snapshot(state):
     jobs = {key: row for key, row in state["outbox"].items() if row.get("kind") == "device"}
     return state.get("devices"), jobs
@@ -1929,6 +1938,7 @@ def _watch_ui(api, token, stop, wait_request=None):
     paths = [data / name for name in ("state.json", "settings.json", "health.json", "queue")]
     previous = None
     device_snapshot = None
+    tray_path, tray_seen, hotkey_failed = data / "tray.json", None, None
     if api._config_path is not None:
         paths.append(api._config_path)
     previous_dark = None
@@ -1960,6 +1970,8 @@ def _watch_ui(api, token, stop, wait_request=None):
                     elif request.get("action") == "show":
                         api.toggle_drawer(True)
                         api._refresh(drawer_only=True, groups=[], kinds=["setup"])
+                        if request.get("panel") in ("notices", "update"):
+                            _show_panel(api, request["panel"])
                     elif request.get("action") in ("toggle", "hotkey"):
                         _toggle_requested(api, request.get("started_ms"), hotkey=request["action"] == "hotkey")
                     elif request.get("action") == "scan":
@@ -1979,6 +1991,13 @@ def _watch_ui(api, token, stop, wait_request=None):
                 finally:
                     api._write_lock.release()
             due = time.monotonic() >= next_refresh
+            seen = tray_path.stat().st_mtime_ns if tray_path.exists() else None
+            if seen != tray_seen:
+                # The tray writes its record every minute; the page shows only a shortcut that another program holds
+                # (drawer_data's hotkey_ready), and a change of that is drawn at once.
+                tray_seen, record = seen, health.read(tray_path)
+                failed = record.get("hotkey_failed") if isinstance(record, dict) else None
+                due, hotkey_failed = due or failed != hotkey_failed, failed
             devices_changed = False
             if previous is None or stamp[0] != previous[0]:
                 snapshot = _device_snapshot(api._store.read())
@@ -2346,6 +2365,8 @@ def _run_locked(config, store, token, focus, resident=None, *, config_path=None)
     webview, gui = _webview_backend()
     api = Api(config, store, config_path=config_path)
     api._resident = resident
+    if resident is not None:
+        resident.windows = api   # the tray's icon asks whether the sidebar is open
     _start_shell(webview, api, token, gui, focus)
 
 

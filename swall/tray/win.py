@@ -5,6 +5,7 @@ from ctypes import wintypes as W
 import json
 import os
 from threading import Event, Thread
+import time
 
 from .. import desktop, health
 from ..state import Store
@@ -19,14 +20,20 @@ LRESULT = C.c_ssize_t
 PROC = C.WINFUNCTYPE(LRESULT, H, U, W.WPARAM, W.LPARAM)
 WM_TRAY, WM_BELL = 0x8001, 0x8002
 WM_DESTROY, WM_CLOSE, WM_ENDSESSION, WM_TIMER, WM_POWERBROADCAST = 2, 0x10, 0x16, 0x113, 0x218
-WM_HOTKEY = 0x0312
-WM_LBUTTONUP, WM_RBUTTONUP = 0x202, 0x205
-CHECK, BLINK, FOCUS_SCAN = 1, 2, 3
+WM_HOTKEY, WM_CONTEXTMENU = 0x0312, 0x7B
+WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_RBUTTONUP = 0x202, 0x203, 0x205
+CHECK, BLINK, FOCUS_SCAN, CLICK = 1, 2, 3, 4
 FOCUS_SCAN_MS = 10_000
 HOTKEY_ID = 1
 _WIN_MODS = {"Alt": 0x0001, "Ctrl": 0x0002, "Shift": 0x0004}
 MOD_NOREPEAT = 0x4000
-NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
+NIM_ADD, NIM_MODIFY, NIM_DELETE, NIM_SETFOCUS, NIM_SETVERSION = 0, 1, 2, 3, 4
+# NOTIFYICON_VERSION_4: the event is in LOWORD(lParam), and wParam holds the point it refers to (the icon's corner when
+# it comes from the keyboard). Its standard tooltip shows only with NIF_SHOWTIP.
+NOTIFYICON_VERSION_4 = 4
+NIF_INFO, NIF_SHOWTIP = 0x10, 0x80
+ICON_FLAGS = 0x7 | NIF_SHOWTIP   # NIF_MESSAGE | NIF_ICON | NIF_TIP
+NIN_SELECT, NIN_KEYSELECT, NIN_BALLOONUSERCLICK = 0x400, 0x401, 0x405
 
 
 class WindowClass(C.Structure):
@@ -81,17 +88,25 @@ for name, result, args in (
         ("DispatchMessageW", LRESULT, [C.POINTER(Message)]),
         ("PostQuitMessage", None, [C.c_int]),
         ("RegisterHotKey", W.BOOL, [H, C.c_int, U, U]),
-        ("UnregisterHotKey", W.BOOL, [H, C.c_int])):
+        ("UnregisterHotKey", W.BOOL, [H, C.c_int]),
+        ("GetDoubleClickTime", U, [])):
     bind(user, name, result, *args)
 
 
-def popup(hwnd, entries):
+def _point(wp):
+    """GET_X_LPARAM and GET_Y_LPARAM of a version 4 callback's wParam: signed screen coordinates."""
+    return tuple(C.c_short(wp >> shift & 0xFFFF).value for shift in (0, 16))
+
+
+def popup(hwnd, entries, at=None):
+    """The menu at point at, or where the mouse is."""
     menu = user.CreatePopupMenu()
     try:
         for command, (_, label) in enumerate(entries, 1):
             user.AppendMenuW(menu, 0, command, label)
-        pt = W.POINT()
-        user.GetCursorPos(C.byref(pt))
+        pt = W.POINT(*at) if at else W.POINT()
+        if not at:
+            user.GetCursorPos(C.byref(pt))
         user.SetForegroundWindow(hwnd)
         cmd = user.TrackPopupMenu(menu, 0x102, pt.x, pt.y, 0, hwnd, None)  # RETURNCMD | RIGHTBUTTON
         user.PostMessageW(hwnd, 0, 0, 0)
@@ -107,6 +122,13 @@ class ResidentTray:
         self.stopped = Event()
         self.detached = False   # the windows have been told that it has stopped (webui._watch_ui)
         self.open_on_start = os.environ.pop(desktop.TRAY_OPEN, None) == "1"
+        self.windows = None   # their ClientApi once they run here (webui._run_locked); None: they run elsewhere
+
+    def sidebar_open(self):
+        """Whether the windows in this process show the sidebar: a click on it waits for a double click (_run_icon).
+        False while nobody here knows."""
+        windows = self.windows
+        return windows is not None and windows._drawer_open is True
 
     def quit(self):
         """The windows have quit Dot Bridge: the icon goes, too."""
@@ -133,7 +155,7 @@ def run(tray, bell):
 
     def icon():
         try:
-            _run_icon(tray, bell)
+            _run_icon(tray, bell, resident.sidebar_open)
         except Exception as error:
             tray.error = str(error)[:200]
         finally:
@@ -173,15 +195,19 @@ def run(tray, bell):
     thread.join()
 
 
-def _run_icon(tray, bell):
+def _run_icon(tray, bell, sidebar_open=lambda: False):
     user.SetProcessDPIAware()
     suffix = "-dark" if desktop.dark_mode("SystemUsesLightTheme", missing=True) else ""
     size = user.GetSystemMetrics(49) or 16  # SM_CXSMICON
     icons = {}
-    nid = NotifyIcon(size=C.sizeof(NotifyIcon), id=1, flags=7, message=WM_TRAY)
+    nid = NotifyIcon(size=C.sizeof(NotifyIcon), id=1, flags=ICON_FLAGS, message=WM_TRAY, version=NOTIFYICON_VERSION_4)
     recreated = user.RegisterWindowMessageW("TaskbarCreated")
     blinking = False
     added = False
+    version4 = False      # the shell speaks NOTIFYICON_VERSION_4 to this icon
+    menu_by_mouse = False   # the context menu that comes next follows a right click (not Shift+F10 or the menu key)
+    double_click = None   # when the icon was double-clicked: the click that the second release makes is not one
+    click_waits = False   # a click on the open sidebar, until the double click time has passed (CLICK)
     active_hotkey = None
     registration_failure = None
     focus_timer = False
@@ -205,11 +231,14 @@ def _run_icon(tray, bell):
             parsed = parse_hotkey(DEFAULT_HOTKEY)
         if parsed == active_hotkey:
             registration_failure = None
+            tray.set_hotkey_failed(None)
             return
         if active_hotkey is not None:
             user.UnregisterHotKey(nid.hwnd, HOTKEY_ID)
             active_hotkey = None
-        if parsed is not None:
+        if parsed is None:
+            tray.set_hotkey_failed(None)
+        else:
             name, mods, vk = parsed
             flags = MOD_NOREPEAT
             for m in mods:
@@ -217,14 +246,25 @@ def _run_icon(tray, bell):
             if user.RegisterHotKey(nid.hwnd, HOTKEY_ID, flags, vk):
                 active_hotkey = parsed
                 registration_failure = None
+                tray.set_hotkey_failed(None)
             else:
                 error = C.get_last_error()
+                tray.set_hotkey_failed(name)   # another program holds it: the sidebar does not offer it (drawer_data)
                 if registration_failure != (name, error):
                     try:
                         Store(tray.data).log_event("快捷键注册失败", hotkey=name, winerror=error)  # i18n: log
                         registration_failure = (name, error)
                     except OSError:
                         pass  # Retry registration even when the log is unavailable.
+
+    def put():
+        # Explorer also announces TaskbarCreated when the display scale changes, and then the icon is still there:
+        # NIM_ADD fails while NIM_MODIFY works.
+        nonlocal version4
+        if not (notify(NIM_ADD, C.byref(nid)) or notify(NIM_MODIFY, C.byref(nid))):
+            return False
+        version4 = bool(notify(NIM_SETVERSION, C.byref(nid)))   # after every NIM_ADD
+        return True
 
     def draw(*, add=False):
         nonlocal added, blinking
@@ -235,7 +275,7 @@ def _run_icon(tray, bell):
         nid.icon = icons[key]
         # szTip's limit counts UTF-16 code units, including a final NUL.
         nid.tip = tray.tooltip.encode("utf-16-le", "replace")[:254].decode("utf-16-le", "ignore")
-        added = bool(nid.icon and notify(NIM_ADD if add or not added else NIM_MODIFY, C.byref(nid)))
+        added = bool(nid.icon and (put() if add or not added else notify(NIM_MODIFY, C.byref(nid))))
         tray.set_icon_ok(added)
         if blinking != tray.blinking:
             if tray.blinking:
@@ -244,16 +284,60 @@ def _run_icon(tray, bell):
                 user.KillTimer(nid.hwnd, BLINK)
             blinking = tray.blinking
 
+    def asked(event, wp):
+        """What the shell's event on the icon asks for: an action, or None."""
+        nonlocal menu_by_mouse, double_click, click_waits
+        if event == NIN_BALLOONUSERCLICK:
+            return "notice"
+        if event == WM_LBUTTONDBLCLK:
+            # Open, or bring to the front. The first click of the two has opened a closed sidebar, and an open one it
+            # has not put away yet: it is called off, as a toggle would undo what the double click asks for.
+            if click_waits:
+                user.KillTimer(nid.hwnd, CLICK)
+                click_waits = False
+            double_click, menu_by_mouse = time.monotonic(), False
+            return "show"
+        if event == (NIN_SELECT if version4 else WM_LBUTTONUP):
+            second = double_click is not None and time.monotonic() - double_click < user.GetDoubleClickTime() / 1000
+            double_click = None
+            menu_by_mouse = False
+            if second:
+                return None   # the release that ends a double click is not a click of its own
+            if click_waits:
+                # Two clicks within the double click time that the shell did not take for a double click: the sidebar
+                # would go and come back. It stays.
+                user.KillTimer(nid.hwnd, CLICK)
+                click_waits = False
+                return None
+            if sidebar_open():
+                # Put away once the double click time has passed without a double click, as Explorer does with its
+                # own icons; at once, it would slide out and back when a double click follows.
+                click_waits = bool(user.SetTimer(nid.hwnd, CLICK, user.GetDoubleClickTime(), None))
+                if click_waits:
+                    return None
+            return "click"
+        if not version4:
+            return popup(nid.hwnd, tray.menu()) if event == WM_RBUTTONUP else None   # keyboard sends it, too
+        if event == NIN_KEYSELECT:   # Enter or Space on the icon chosen with the keyboard
+            menu_by_mouse = False
+            return "show"
+        if event == WM_RBUTTONUP:
+            menu_by_mouse = True
+        elif event == WM_CONTEXTMENU:   # after a right click, or Shift+F10 and the menu key: the menu at the icon
+            by_mouse, menu_by_mouse = menu_by_mouse, False
+            action = popup(nid.hwnd, tray.menu(), _point(wp))
+            if action is None and not by_mouse:
+                notify(NIM_SETFOCUS, C.byref(nid))   # cancelled from the keyboard: back to the notification area
+            return action
+        return None
+
     @PROC
     def proc(hwnd, msg, wp, lp):
+        nonlocal click_waits
         if msg == recreated and recreated and nid.hwnd:
             draw(add=True)
         elif msg == WM_TRAY:
-            action = None
-            if lp == WM_LBUTTONUP:
-                action = "click"
-            elif lp == WM_RBUTTONUP:
-                action = popup(hwnd, tray.menu())
+            action = asked(lp & 0xFFFF, wp)
             if action == "quit":
                 tray.act(action)
                 user.PostMessageW(hwnd, WM_CLOSE, 0, 0)
@@ -270,12 +354,12 @@ def _run_icon(tray, bell):
                 return 1
             notice = tray.group_notice() if added else None
             if notice:
-                nid.flags = 0x10  # NIF_INFO
+                nid.flags = NIF_INFO | NIF_SHOWTIP
                 nid.info = notice[1].encode("utf-16-le")[:510].decode("utf-16-le", "ignore")
                 nid.title = notice[0]
                 nid.info_flags = 1
                 notify(NIM_MODIFY, C.byref(nid))
-                nid.flags = 7
+                nid.flags = ICON_FLAGS
             sync_hotkey()
             draw()
             return 1
@@ -284,6 +368,12 @@ def _run_icon(tray, bell):
             draw()
         elif msg == WM_TIMER and wp == FOCUS_SCAN:
             tray.act("scan")
+        elif msg == WM_TIMER and wp == CLICK:
+            user.KillTimer(hwnd, CLICK)
+            if click_waits:   # no double click has come: the click puts the sidebar away (a tick queued before is not)
+                click_waits = False
+                tray.act("click")
+                draw()
         elif msg == WM_ENDSESSION:
             if wp:   # signing out or shutting down: this process may end at any moment from here on
                 with suppress(OSError):

@@ -2580,6 +2580,115 @@ require("./drawer.js");
         result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_the_tray_shows_the_update_or_the_notices_on_top_of_the_sidebar(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const elements = new Map();
+function element() {
+  const classes = new Set();
+  return {
+    style: {}, attrs: {}, classes, children: [], dataset: {},
+    classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
+                toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
+    addEventListener(name, fn) { this["on" + name] = fn; },
+    setAttribute(name, value) { this.attrs[name] = value; }, getAttribute(name) { return this.attrs[name]; },
+    removeAttribute(name) { delete this.attrs[name]; },
+    querySelector(selector) { return selector === ".sheet-checkbox" ? element() : undefined; },   // a group to announce to
+    get childNodes() { return this.children; },
+    querySelectorAll() { return []; }, appendChild(child) { this.children.push(child); },
+    removeChild() {}, insertBefore() {}, contains() { return false; }, focus() {}
+  };
+}
+function get(id) {
+  if (!elements.has(id)) elements.set(id, element());
+  return elements.get(id);
+}
+global.setTimeout = () => {};
+global.requestAnimationFrame = () => 1;
+global.document = {getElementById: get, createElement: element, createTextNode: element, documentElement: element(),
+  addEventListener() {}, querySelectorAll: () => [], contains: () => false};
+global.window = {location: {protocol: "file:", search: "", hash: "#drawer"},
+  addEventListener(name, fn) { this["on" + name] = fn; }};
+window.pywebview = {api: {client_handshake: () => ({ok: true})}};
+require("./mock.js");
+window.onpywebviewready();
+const api = window.DotBridgeData;
+const data = {ok: true, groups: [{group: "o/a", label: "a"}], pending: [], starred: [], reminder_mode: "normal",
+  hotkey: "Alt+Z", status: {level: "ok", line: "ok", extra: []}, theme: "light", drawer_open: true, chat_open: false};
+let status = {ok: true, current: "1.0.0", available: "1.1.0", last_check: null};
+let asked = 0;
+api.startCard = () => {};
+api.drawer = async () => JSON.parse(JSON.stringify(data));
+api.chatTarget = async () => null;
+api.updateStatus = async () => { asked += 1; return JSON.parse(JSON.stringify(status)); };
+let previews = 0;
+api.updatePreview = () => { previews += 1; return new Promise(() => {}); };
+api.getSettings = async () => ({ok: true});
+api.notices = async () => ({ok: true, notices: [], unread: 0});
+api.adminGroups = async () => ({ok: true, groups: [{group: "o/a", label: "a", admin: true}]});
+require("./drawer.js");
+const open = id => get(id).classes.has("is-open");
+const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise(resolve => setImmediate(resolve)); };
+(async () => {
+  await window.DotBridgeV2.refresh();
+  let before = asked;
+  await window.DotBridgeV2.show("update");        // a new version: its update panel
+  assert.equal(asked, before + 1);                // asked anew: the tray has just checked
+  assert.equal(open("app-update-modal-backdrop"), true);
+  assert.equal(open("settings-card"), false);
+  get("app-update-modal-close-btn").onclick();
+  assert.equal(open("app-update-modal-backdrop"), false);
+  status = {ok: true, current: "1.0.0", available: null, last_check: null};
+  await window.DotBridgeV2.show("update");        // nothing new: the settings, where the check says so
+  assert.equal(open("app-update-modal-backdrop"), false);
+  assert.equal(open("settings-card"), true);
+  window.DotBridgeV2.show("notices");             // More settings holds no work: the notices take its place
+  assert.equal(open("notice-sheet"), true);
+  assert.equal(window.DotBridgeV2.show("unknown"), undefined);
+  // What the user is doing stays: an announcement being written, a half-filled sheet, a card, an update panel.
+  await settle();
+  get("notice-announce-btn").onclick();
+  const text = get("notice-announce-text"), compose = () => !get("notice-view-compose").classes.has("is-hidden-el");
+  text.value = "draft of an announcement";
+  text.oninput();
+  assert.equal(compose(), true);
+  window.DotBridgeV2.show("notices");
+  status = {ok: true, current: "1.0.0", available: "1.1.0", last_check: null};
+  before = asked;
+  await window.DotBridgeV2.show("update");        // the banner learns of it
+  assert.equal(asked, before + 1);
+  assert.equal(open("app-update-modal-backdrop"), false);
+  assert.deepEqual([text.value, compose(), open("notice-sheet")], ["draft of an announcement", true, true]);
+  text.value = "";
+  text.oninput();
+  window.DotBridgeV2.show("notices");             // nothing written: back to the list
+  assert.equal(compose(), false);
+  get("notice-close-btn").onclick();
+  get("open-add-group-btn").onclick();
+  get("add-group-link").value = "o/half";
+  window.DotBridgeV2.show("notices");
+  await window.DotBridgeV2.show("update");
+  assert.deepEqual([open("add-group-sheet"), get("add-group-link").value], [true, "o/half"]);
+  assert.equal(open("notice-sheet"), false);
+  assert.equal(open("app-update-modal-backdrop"), false);
+  get("add-group-close-btn").onclick();
+  get("remark-card").classList.add("is-open");    // unsaved nicknames, say
+  await window.DotBridgeV2.show("update");
+  window.DotBridgeV2.show("notices");
+  assert.deepEqual([open("remark-card"), open("app-update-modal-backdrop"), open("notice-sheet")], [true, false, false]);
+  get("remark-card").classList.remove("is-open");
+  await window.DotBridgeV2.show("update");        // nothing open: the update panel
+  assert.equal(open("app-update-modal-backdrop"), true);
+  const started = previews;
+  await window.DotBridgeV2.show("update");        // already open, perhaps installing: not started again
+  assert.equal(previews, started);
+  assert.equal(open("app-update-modal-backdrop"), true);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_card_requires_data_and_a_current_frame_before_reveal(self):
         from queue import Queue
         from swall.presentation import Card
@@ -3222,6 +3331,26 @@ require("./drawer.js");
             toggle("click")
             self.api._present_chat.assert_not_called()
 
+    def test_the_tray_opens_or_keeps_the_sidebar_with_a_panel_on_top(self):
+        # Its balloon has been clicked, or it has checked for updates: never put away, and the page shows the panel.
+        self.api._drawer_card, self.api._present_chat = Mock(), Mock()
+        self.api._slide_drawer = Mock()
+        self.api._window = Mock()
+        self.api._window.events.loaded.is_set.return_value = True
+        with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                patch.object(webui.desktop, "setup_complete", return_value=True), patch.object(webui.desktop, "launch"):
+            for opened, panel in ((False, "update"), (True, "notices"), (True, None)):
+                self.api._drawer_open = opened
+                self.api._window.run_js.reset_mock()
+                webui.desktop.open_review(self.store.data, "show", panel=panel)
+                stop = Mock()
+                stop.wait.side_effect = [False, True]
+                webui._watch_ui(self.api, lock.token, stop)
+                self.assertTrue(self.api._drawer_open)
+                shown = [c.args[0] for c in self.api._window.run_js.call_args_list if "DotBridgeV2.show" in c.args[0]]
+                self.assertEqual(shown, [] if panel is None else
+                                 ['window.DotBridgeV2 && window.DotBridgeV2.show && window.DotBridgeV2.show("%s")' % panel])
+
     def test_hotkey_does_not_restore_device_chat_on_a_later_tray_click(self):
         peer = "1" * 32
         with self.store.edit() as state:
@@ -3519,6 +3648,38 @@ require("./drawer.js");
         stop = Mock()
         stop.wait.side_effect = ticks()
         with patch.object(sys, "platform", "linux"), patch.object(webui.time, "monotonic", side_effect=lambda: now[0]), \
+                patch.object(self.api, "_refresh") as refresh:
+            webui._watch_ui(self.api, "token", stop)
+        self.assertEqual(refresh.call_count, 3)
+
+    def test_a_shortcut_that_the_tray_could_not_register_is_drawn_at_once(self):
+        # The tray writes its record every minute; only a change of hotkey_failed (drawer_data's hotkey_ready) refreshes
+        # the page before the thirty second fallback.
+        import os
+        from swall.state import write_json
+        tray = self.store.data / "tray.json"
+
+        def put(tick, record):
+            write_json(tray, record)
+            os.utime(tray, ns=(tick * 10**9, tick * 10**9))
+
+        def ticks():
+            put(1, {"last_check": 1})
+            yield False                                               # the first look refreshes anyway
+            put(2, {"last_check": 2})
+            yield False
+            put(3, {"last_check": 3, "hotkey_failed": "Alt+Z"})       # another program holds it
+            yield False
+            put(4, {"last_check": 4, "hotkey_failed": "Alt+Z"})
+            yield False
+            tray.unlink()                                             # the tray has gone
+            yield False
+            put(5, {"last_check": 5})
+            yield False
+            yield True
+        stop = Mock()
+        stop.wait.side_effect = ticks()
+        with patch.object(sys, "platform", "linux"), patch.object(webui.time, "monotonic", return_value=100), \
                 patch.object(self.api, "_refresh") as refresh:
             webui._watch_ui(self.api, "token", stop)
         self.assertEqual(refresh.call_count, 3)

@@ -1,10 +1,11 @@
 """Notice center, tray and announcement texts. Pure data."""
 
 MESSAGES = {
-    # The tray: the balloon title and the pending count next to the status line in the tooltip.
+    # The tray: the balloon title, and the tooltip: the status line (a whole sentence) with the pending count, which
+    # comes first when the two do not fit in the Windows notification area.
     "notice_tray_title": ("Dot Bridge 通知", "Dot Bridge notification", "Dot Bridge の通知"),
-    "notice_tray_pending_suffix": ("；待审 {n} 封", " {n} to review.", "レビュー待ち {n} 件。"),
-    "notice_tray_pending_prefix": ("待审 {n} 封；", "{n} to review. ", "レビュー待ち {n} 件。"),
+    "notice_tray_tooltip": ("{line}待审 {n} 封。", "{line} {n} to review.", "{line}レビュー待ち {n} 件。"),
+    "notice_tray_tooltip_count_first": ("待审 {n} 封。{line}", "{n} to review. {line}", "レビュー待ち {n} 件。{line}"),
 
     # Notice titles by kind (notices.TITLES keeps the Chinese that older versions store and compare).
     "notice_title_invite_accepted": ("邀请已接受", "Invitation accepted", "招待が承諾されました"),

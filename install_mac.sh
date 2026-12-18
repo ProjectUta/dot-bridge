@@ -713,6 +713,14 @@ stop_dotbridge_tray() {
     done
 }
 
+# 托盘的登录任务此刻有没有在跑的进程（launchctl print 顶层的 pid）。撤掉任务会结束这个进程；
+# 使用者自己从 Dot Bridge.app 打开的托盘不在任务里，撤任务碰不到它。
+tray_job_running() {
+    local pid
+    pid=$(/bin/launchctl print "$domain/$tray_label" 2>/dev/null | /usr/bin/awk -F ' = ' '$1 == "\tpid" { print $2 }')
+    [[ $pid =~ ^[0-9]+$ ]]
+}
+
 # 升级前在不在运行（见 install_snapshot.py 的 app_state）。问不出时按在运行算，免得装完没人收信。
 dotbridge_state() {
     "$python_path" -IB "$1/install_snapshot.py" --app-state "$install_dir" || printf 'running\n'
@@ -1207,9 +1215,14 @@ tray_control() {
     agent_path=$(agent_search_path)
     python_path="$install_dir/venv/bin/python"
     # 只管下次登录。当前的托盘不动；关掉自启、而托盘正是登录任务起的时，任务随 plist 一起撤，托盘换个方式接着运行。
+    # 任务加载着、托盘却是使用者自己打开的（登录时起的那个已经退出）：只撤任务，不碰这个托盘。
     if [[ $operation == disable ]] && (( tray_loaded )); then
-        before=$(dotbridge_state "$install_dir")
-        stop_dotbridge_tray
+        if tray_job_running; then
+            before=$(dotbridge_state "$install_dir")
+            stop_dotbridge_tray
+        else
+            /bin/launchctl bootout "$domain/$tray_label" || die_local "无法停止托盘 LaunchAgent" "Cannot stop tray LaunchAgent" "トレイの LaunchAgent を停止できません"
+        fi
     fi
     if (( dotbridge_owned )) || [[ $operation == enable ]]; then
         publish_dotbridge 0 0

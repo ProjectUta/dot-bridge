@@ -29,14 +29,14 @@ def _units(text):
 def tooltip(line, pending, lang, limit=TOOLTIP_LIMIT):
     """The status line with the pending count, within limit UTF-16 units (None: no limit).
 
-    The count follows the line when both fit (the Chinese tooltip is unchanged); otherwise it goes first
-    and the line is cut with an ellipsis, so the count is never the part that is lost."""
-    text = line + i18n.t("notice_tray_pending_suffix", lang, n=pending) if pending else line
+    The count follows the line when both fit; otherwise it goes first and the line is cut with an ellipsis, so the
+    count is never the part that is lost. The line is a whole sentence (verdict.first_line)."""
+    text = i18n.t("notice_tray_tooltip", lang, line=line, n=pending) if pending else line
     if limit is None or _units(text) <= limit:
         return text
     if not pending:
         return _clip(line, limit)
-    return _clip(i18n.t("notice_tray_pending_prefix", lang, n=pending) + line, limit)
+    return _clip(i18n.t("notice_tray_tooltip_count_first", lang, line=line, n=pending), limit)
 
 
 def _clip(text, limit):
@@ -127,6 +127,8 @@ class Tray:
         self.tooltip = ""
         self.blinking = False
         self.show_icon = True
+        self.hotkey_failed = None   # the global hotkey that another program holds (Windows), for drawer_data
+        self.notice = None          # the row of the last balloon
         record = self._record()
         seen = record.get("seen")
         self.seen = {k for k in seen if isinstance(k, str)} if isinstance(seen, list) else set()
@@ -153,6 +155,8 @@ class Tray:
             lang = lang or self._lang()
             row = pop_notice(Store(self.data), full=True)
             message = render(row, lang)["text"] if row else None
+            if message:
+                self.notice = row
             return (i18n.t("notice_tray_title", lang), message) if message else None
         except (OSError, RuntimeError, ValueError):
             return None
@@ -180,11 +184,21 @@ class Tray:
             record.update(status="import_error", error=self.error)
         else:
             record.pop("error", None)
+        if self.hotkey_failed is None:
+            record.pop("hotkey_failed", None)
+        else:
+            record["hotkey_failed"] = self.hotkey_failed
         write_json(self.path, record)
 
     def set_icon_ok(self, ok):
         if self.icon_ok != ok:
             self.icon_ok = ok
+            self._save(health.now())
+
+    def set_hotkey_failed(self, name):
+        """name: the hotkey that could not be registered (another program holds it); None: none."""
+        if self.hotkey_failed != name:
+            self.hotkey_failed = name
             self._save(health.now())
 
     def leave(self, why=None):
@@ -256,7 +270,7 @@ class Tray:
             if isinstance(owner, dict) and owner.get("pid") != os.getpid():
                 with contextlib.suppress(OSError, TimeoutError):
                     desktop.queue_ui_request(self.data, owner, "quit")
-        elif action in ("click", "open", "hotkey"):
+        elif action in ("click", "open", "hotkey", "show"):   # show: the sidebar is opened or brought to the front
             blinking = self.blinking
             desktop.open_review(self.data, "menu" if action == "open" else action, blinking=blinking)
             with contextlib.suppress(OSError):  # An unavailable tray record must not swallow the click.
@@ -265,6 +279,14 @@ class Tray:
             desktop.launch("scan")
         elif action == "update":
             Thread(target=_check_updates, args=(self.data,), daemon=True).start()
+        elif action == "notice" and self.notice is not None:
+            # Its balloon has been clicked: the sidebar shows where it is. A new version of Dot Bridge is in the update
+            # panel, the others in the notices.
+            row, self.notice = self.notice, None
+            app = row.get("kind") == "update" and row.get("key") == ""
+            desktop.open_review(self.data, "show", panel="update" if app else "notices")
+            with contextlib.suppress(OSError):   # the sidebar is in sight: the icon stops blinking, as after a click
+                self.refresh(acknowledge=True)
 
 
 def _check_updates(data):
@@ -273,9 +295,11 @@ def _check_updates(data):
     try:
         config = json.loads((data.parent / "config.json").read_text("utf-8-sig"))
         updates.check(Store(data), config, manual=True)
-        desktop.open_review(data, "menu")
     except (ValueError, OSError, RuntimeError):
-        pass
+        pass   # what it found, or that it could not check, is in the update panel
+    # The sidebar stays open, or opens, with the update or the result of the check on top.
+    with contextlib.suppress(ValueError, OSError, RuntimeError):
+        desktop.open_review(data, "show", panel="update")
 
 
 def open_dotbridge(data):

@@ -20,7 +20,8 @@ _MESSAGES = {
     "warning_file_count": ("仓库改动：{n} 个文件",
                            {"one": "Repo change ({n})", "other": "Repo changes ({n})"},
                            "リポジトリの変更（{n}）"),
-    "tray_open": ("打开审核窗口", "Open review window", "レビュー画面を開く"),
+    # The first item of the tray menu does what a click on the icon does: it shows the sidebar, or puts it away.
+    "tray_open": ("展开或收起侧边栏", "Show or hide sidebar", "サイドバーの表示を切り替え"),
     "tray_update": ("检查更新", "Check for updates", "更新を確認"),
     "update_available": ("可以更新到 {version}", "Update to {version} available", "{version} に更新できます"),
     "update_opinion": ("模型意见", "Model opinion", "モデルの意見"),

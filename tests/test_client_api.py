@@ -705,6 +705,17 @@ class ClientApiTests(unittest.TestCase):
                     self.assertIs(self.api.drawer_data()["hotkey_ready"], False)
                 with patch.object(health, "lock_held", return_value=None):      # cannot tell: no promise
                     self.assertIs(self.api.drawer_data()["hotkey_ready"], False)
+                from swall.state import write_json
+                for saved, failed, ready in (("Alt+Z", "Alt+Z", False),       # another program holds it
+                                             (None, "Alt+Z", False),          # the default, not saved yet
+                                             ("alt+z", "Alt+Z", False),
+                                             ("Ctrl+Shift+9", "Alt+Z", True),  # changed since: the tray tries it next
+                                             ("", "Alt+Z", True),             # switched off: the footer says so
+                                             ("Alt+Z", None, True), ("Alt+Z", 7, True)):
+                    with self.subTest(saved=saved, failed=failed):
+                        webui.backends.update_setting(self.store.data, "hotkey", saved)
+                        write_json(self.store.data / "tray.json", {"hotkey_failed": failed})
+                        self.assertIs(self.api.drawer_data()["hotkey_ready"], ready)
             finally:
                 tray.close()
             self.assertIs(self.api.drawer_data()["hotkey_ready"], False)       # the tray quit
