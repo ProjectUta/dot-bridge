@@ -273,14 +273,14 @@
     </section>
 
     <!-- 侧边栏内滑出面板：通知信箱 -->
-    <section class="drawer-sheet" id="notice-sheet" role="dialog" aria-label="通知" aria-hidden="true">
+    <section class="drawer-sheet" id="notice-sheet" role="dialog" aria-label="通知" aria-hidden="true" data-i18n-attr="aria-label:notices.title">
       <div class="sheet-head">
-        <button class="sheet-back-btn" id="notice-back-btn" type="button" aria-label="关闭通知" title="返回">‹</button>
+        <button class="sheet-back-btn" id="notice-back-btn" type="button" aria-label="关闭通知" title="返回" data-i18n-js>‹</button>
         <div class="sheet-title-col">
-          <strong class="sheet-title" id="notice-sheet-title">通知</strong>
-          <div class="sheet-sub" id="notice-sheet-sub">最近 30 天</div>
+          <strong class="sheet-title" id="notice-sheet-title" data-i18n-js>通知</strong>
+          <div class="sheet-sub" id="notice-sheet-sub" data-i18n-js>最近 30 天</div>
         </div>
-        <button class="icon-close" id="notice-close-btn" type="button" aria-label="关闭">✕</button>
+        <button class="icon-close" id="notice-close-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
       </div>
 
       <div class="sheet-body" id="notice-sheet-body">
@@ -292,24 +292,24 @@
         <div class="sheet-step is-hidden-el" id="notice-view-history">
           <div class="sheet-error is-hidden-el" id="notice-history-error"></div>
           <div class="notice-list" id="notice-history-list"></div>
-          <button class="btn-soft notice-load-more is-hidden-el" id="notice-load-more-btn" type="button">加载更多</button>
+          <button class="btn-soft notice-load-more is-hidden-el" id="notice-load-more-btn" type="button" data-i18n-js>加载更多</button>
         </div>
 
         <div class="sheet-step is-hidden-el" id="notice-view-compose">
           <div class="sheet-field">
             <div class="announce-field-head">
-              <span class="setting-label">发送到群组</span>
-              <button class="announce-refresh-link" id="notice-admin-refresh-btn" type="button">刷新</button>
+              <span class="setting-label" data-i18n="notices.announce_target_label">发送到群组</span>
+              <button class="announce-refresh-link" id="notice-admin-refresh-btn" type="button" data-i18n-js>刷新</button>
             </div>
             <div class="announce-group-list" id="notice-announce-groups"></div>
           </div>
 
           <div class="sheet-field">
             <div class="announce-field-head">
-              <label class="setting-label" for="notice-announce-text">公告内容</label>
+              <label class="setting-label" for="notice-announce-text" data-i18n="notices.announce_text_label">公告内容</label>
               <span class="announce-char-count" id="notice-announce-count">0 / 2000</span>
             </div>
-            <textarea class="remark-input announce-textarea" id="notice-announce-text" maxlength="2000" rows="6" placeholder="输入公告正文，支持换行…"></textarea>
+            <textarea class="remark-input announce-textarea" id="notice-announce-text" maxlength="2000" rows="6" placeholder="输入公告正文，支持换行…" data-i18n-attr="placeholder:notices.announce_placeholder"></textarea>
           </div>
 
           <div class="sheet-error is-hidden-el" id="notice-compose-error"></div>
@@ -326,10 +326,10 @@
       </div>
 
       <div class="sheet-footer" id="notice-footer">
-        <button class="btn-soft notice-history-btn" id="notice-history-btn" type="button">通知记录</button>
-        <button class="composer-send sheet-primary-btn notice-announce-btn is-hidden-el" id="notice-announce-btn" type="button">发公告</button>
-        <button class="btn-soft is-hidden-el" id="notice-secondary-btn" type="button">返回修改</button>
-        <button class="composer-send sheet-primary-btn is-hidden-el" id="notice-primary-btn" type="button">预览</button>
+        <button class="btn-soft notice-history-btn" id="notice-history-btn" type="button" data-i18n="notices.history_title">通知记录</button>
+        <button class="composer-send sheet-primary-btn notice-announce-btn is-hidden-el" id="notice-announce-btn" type="button" data-i18n="notices.announce_btn">发公告</button>
+        <button class="btn-soft is-hidden-el" id="notice-secondary-btn" type="button" data-i18n-js>返回修改</button>
+        <button class="composer-send sheet-primary-btn is-hidden-el" id="notice-primary-btn" type="button" data-i18n-js>预览</button>
       </div>
     </section>
 
@@ -461,20 +461,20 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16V8"/><path d="m8.5 11.5 3.5-3.5 3.5 3.5"/></svg>
           </span>
           <div class="upgrade-modal-title-col">
-            <h2 class="upgrade-modal-title" id="upgrade-modal-title">协议更新内容</h2>
+            <h2 class="upgrade-modal-title" id="upgrade-modal-title" data-i18n-js>协议更新内容</h2>
             <div class="upgrade-modal-sub" id="upgrade-modal-sub"></div>
           </div>
         </div>
-        <button class="icon-close" id="upgrade-modal-close-btn" type="button" aria-label="关闭">✕</button>
+        <button class="icon-close" id="upgrade-modal-close-btn" type="button" aria-label="关闭" data-i18n-js>✕</button>
       </header>
       <div class="upgrade-modal-body" id="upgrade-modal-body"></div>
       <footer class="upgrade-modal-footer" id="upgrade-modal-footer">
         <div class="upgrade-footer-hint" id="upgrade-footer-hint"></div>
         <div class="upgrade-footer-actions">
-          <button class="btn-soft" id="upgrade-cancel-btn" type="button">关闭</button>
-          <button class="btn-soft upgrade-choose-btn is-hidden-el" id="upgrade-choose-btn" type="button">去选择</button>
-          <button class="btn-soft is-hidden-el" id="upgrade-retry-btn" type="button">重新预览</button>
-          <button class="composer-send sheet-primary-btn" id="upgrade-confirm-open-btn" type="button" disabled>全部升级</button>
+          <button class="btn-soft" id="upgrade-cancel-btn" type="button" data-i18n-js>关闭</button>
+          <button class="btn-soft upgrade-choose-btn is-hidden-el" id="upgrade-choose-btn" type="button" data-i18n-js>去选择</button>
+          <button class="btn-soft is-hidden-el" id="upgrade-retry-btn" type="button" data-i18n-js>重新预览</button>
+          <button class="composer-send sheet-primary-btn" id="upgrade-confirm-open-btn" type="button" disabled data-i18n-js>全部升级</button>
         </div>
       </footer>
     </section>
@@ -483,15 +483,15 @@
   <div class="upgrade-confirm-backdrop" id="upgrade-confirm-backdrop" aria-hidden="true">
     <section class="upgrade-confirm-dialog" id="upgrade-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="upgrade-confirm-title" aria-describedby="upgrade-confirm-desc" tabindex="-1">
       <div class="remark-head">
-        <strong class="remark-title" id="upgrade-confirm-title">现在升级吗？</strong>
-        <button class="icon-close" id="upgrade-confirm-close-btn" type="button" aria-label="关闭">✕</button>
+        <strong class="remark-title" id="upgrade-confirm-title" data-i18n-js>现在升级吗？</strong>
+        <button class="icon-close" id="upgrade-confirm-close-btn" type="button" aria-label="关闭" data-i18n-js>✕</button>
       </div>
       <div class="upgrade-confirm-target" id="upgrade-confirm-target"></div>
       <p class="remark-desc upgrade-confirm-desc" id="upgrade-confirm-desc"></p>
       <div class="upgrade-confirm-warn is-hidden-el" id="upgrade-confirm-warn"></div>
       <div class="remark-actions remark-actions--split">
-        <button class="btn-soft" id="upgrade-confirm-no-btn" type="button">取消</button>
-        <button class="composer-send sheet-primary-btn" id="upgrade-confirm-yes-btn" type="button">是，现在升级</button>
+        <button class="btn-soft" id="upgrade-confirm-no-btn" type="button" data-i18n-js>取消</button>
+        <button class="composer-send sheet-primary-btn" id="upgrade-confirm-yes-btn" type="button" data-i18n-js>是，现在升级</button>
       </div>
     </section>
   </div>
@@ -504,19 +504,19 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16V8"/><path d="m8.5 11.5 3.5-3.5 3.5 3.5"/></svg>
           </span>
           <div class="upgrade-modal-title-col">
-            <h2 class="upgrade-modal-title" id="app-update-modal-title">Dot Bridge 更新</h2>
+            <h2 class="upgrade-modal-title" id="app-update-modal-title" data-i18n-js>Dot Bridge 更新</h2>
             <div class="upgrade-modal-sub" id="app-update-modal-sub"></div>
           </div>
         </div>
-        <button class="icon-close" id="app-update-modal-close-btn" type="button" aria-label="关闭">✕</button>
+        <button class="icon-close" id="app-update-modal-close-btn" type="button" aria-label="关闭" data-i18n-js>✕</button>
       </header>
       <div class="upgrade-modal-body" id="app-update-modal-body"></div>
       <footer class="upgrade-modal-footer" id="app-update-modal-footer">
         <div class="upgrade-footer-hint" id="app-update-footer-hint"></div>
         <div class="upgrade-footer-actions">
-          <button class="btn-soft" id="app-update-cancel-btn" type="button">关闭</button>
-          <button class="btn-soft is-hidden-el" id="app-update-retry-btn" type="button">重试</button>
-          <button class="composer-send sheet-primary-btn" id="app-update-confirm-open-btn" type="button" disabled>更新</button>
+          <button class="btn-soft" id="app-update-cancel-btn" type="button" data-i18n-js>关闭</button>
+          <button class="btn-soft is-hidden-el" id="app-update-retry-btn" type="button" data-i18n-js>重试</button>
+          <button class="composer-send sheet-primary-btn" id="app-update-confirm-open-btn" type="button" disabled data-i18n-js>更新</button>
         </div>
       </footer>
     </section>
@@ -525,14 +525,14 @@
   <div class="upgrade-confirm-backdrop" id="app-update-confirm-backdrop" aria-hidden="true">
     <section class="upgrade-confirm-dialog" id="app-update-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="app-update-confirm-title" aria-describedby="app-update-confirm-desc" tabindex="-1">
       <div class="remark-head">
-        <strong class="remark-title" id="app-update-confirm-title">现在更新吗？</strong>
-        <button class="icon-close" id="app-update-confirm-close-btn" type="button" aria-label="关闭">✕</button>
+        <strong class="remark-title" id="app-update-confirm-title" data-i18n-js>现在更新吗？</strong>
+        <button class="icon-close" id="app-update-confirm-close-btn" type="button" aria-label="关闭" data-i18n-js>✕</button>
       </div>
       <div class="upgrade-confirm-target" id="app-update-confirm-target"></div>
       <p class="remark-desc upgrade-confirm-desc" id="app-update-confirm-desc"></p>
       <div class="remark-actions remark-actions--split">
-        <button class="btn-soft" id="app-update-confirm-no-btn" type="button">取消</button>
-        <button class="composer-send sheet-primary-btn" id="app-update-confirm-yes-btn" type="button">是，现在更新</button>
+        <button class="btn-soft" id="app-update-confirm-no-btn" type="button" data-i18n-js>取消</button>
+        <button class="composer-send sheet-primary-btn" id="app-update-confirm-yes-btn" type="button" data-i18n-js>是，现在更新</button>
       </div>
     </section>
   </div>

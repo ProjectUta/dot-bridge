@@ -4516,21 +4516,73 @@
 
   /* ====== 通知信箱面板 ====== */
 
+  var T = DotBridgeI18n.T;
+  var TN = DotBridgeI18n.TN;
+
+  // The tag of each notice kind; the tone stays in NOTICE_KIND_META, an update notice takes U("notice_update_label").
+  var NOTICE_KIND_LABEL_KEYS = {
+    invite_accepted: "notices.kind_invite",
+    invite_declined: "notices.kind_invite",
+    member_joined: "notices.kind_member",
+    member_left: "notices.kind_member",
+    write_granted: "notices.kind_permission",
+    joined_group: "notices.kind_joined_group",
+    announcement: "notices.kind_announcement"
+  };
+
+  // A message box of the notices sheet keeps how its text was made, so a language switch while it is on screen
+  // writes it again in the new language (a backend error stays as the backend wrote it). A box that was cleared
+  // or got other text since is left alone.
+  var noticeMessages = new Map();
+  function showNoticeMessage(el, render) {
+    if (!el) return;
+    setBoxMessage(el, render());
+    noticeMessages.set(el, { render: render, text: el.textContent });
+  }
+
+  function redrawNoticeMessages() {
+    noticeMessages.forEach(function (msg, el) {
+      if (el.textContent === msg.text) {
+        showNoticeMessage(el, msg.render);
+      } else {
+        noticeMessages.delete(el);
+      }
+    });
+  }
+
   function renderNoticeBadge() {
     if (!noticeBadgeEl || !noticeBtnEl) return;
+    noticeBtnEl.setAttribute("aria-label", T("notices.title"));
     var count = typeof state.noticesUnread === "number" && state.noticesUnread > 0
       ? Math.floor(state.noticesUnread)
       : 0;
     if (count > 0) {
       noticeBadgeEl.textContent = count > 99 ? "99+" : String(count);
       noticeBadgeEl.classList.remove("is-hidden-el");
-      noticeBtnEl.title = "通知（" + count + " 条未读）";
+      noticeBtnEl.title = T("notices.badge_unread_tip", { n: count });
     } else {
       noticeBadgeEl.textContent = "";
       noticeBadgeEl.classList.add("is-hidden-el");
-      noticeBtnEl.title = "通知";
+      noticeBtnEl.title = T("notices.title");
     }
   }
+
+  // The sheet itself is redrawn by the sidebar's language callback; the badge's tip and the message boxes here.
+  // The backend writes the notices in the language of the moment, so an open list is fetched again; the
+  // announcement views hold only our own words and the user's text.
+  DotBridgeI18n.onChange(function () {
+    renderNoticeBadge();
+    redrawNoticeMessages();
+    var flow = state.noticeFlow;
+    if (!flow.open) return;
+    if (flow.view === "recent") {
+      refreshNoticeRecentList();
+    } else if (flow.view === "history") {
+      reloadNoticeHistory();
+    }
+  });
+  // The button's tip and label are ours from the start, also when the notices cannot be loaded.
+  renderNoticeBadge();
 
   function parseNoticeTimestamp(rawAt) {
     if (typeof rawAt === "number" && isFinite(rawAt)) {
@@ -4563,14 +4615,7 @@
   function formatRelativeTime(rawAt) {
     var ms = parseNoticeTimestamp(rawAt);
     if (!ms) return "";
-    var diffSec = Math.floor((Date.now() - ms) / 1000);
-    if (diffSec < 60) return "刚刚";
-    if (diffSec < 3600) return Math.floor(diffSec / 60) + " 分钟前";
-    if (diffSec < 86400) return Math.floor(diffSec / 3600) + " 小时前";
-    var diffDays = Math.floor(diffSec / 86400);
-    if (diffDays < 30) return diffDays + " 天前";
-    if (diffDays < 365) return Math.floor(diffDays / 30) + " 个月前";
-    return Math.floor(diffDays / 365) + " 年前";
+    return DotBridgeI18n.relTime((Date.now() - ms) / 1000);
   }
 
   function isAppUpdateNotice(notice) {
@@ -4585,22 +4630,23 @@
   function createNoticeItemEl(notice) {
     var isUnread = notice && notice.read === false;
     var kind = (notice && typeof notice.kind === "string") ? notice.kind : "";
-    var kindInfo = NOTICE_KIND_META[kind] || { label: "通知", tone: "default" };
+    var kindTone = (NOTICE_KIND_META[kind] || { tone: "default" }).tone;
     var isAnnouncement = kind === "announcement";
     var isUpdate = kind === "update";
     var isAppUpdate = isAppUpdateNotice(notice);
+    // The risk is a wire value (低/中/高 from the model): compared as it is, shown through wire("risk").
     var risk = (notice && typeof notice.risk === "string") ? notice.risk.trim() : "";
     var summary = (notice && typeof notice.summary === "string") ? notice.summary.trim() : "";
-    var analysisError = (notice && typeof notice.analysis_error === "string")
+    var analysisError = Boolean(notice && (typeof notice.analysis_error === "string"
       ? notice.analysis_error.trim()
-      : (notice && notice.analysis_error ? "未能分析" : "");
+      : notice.analysis_error));
     var suspicious = (notice && Array.isArray(notice.suspicious))
       ? notice.suspicious
         .map(function (s) { return typeof s === "string" ? s.trim() : ""; })
         .filter(Boolean)
       : [];
     var isWarn = isAnnouncement && Boolean(notice && notice.warn);
-    var isHighRisk = isWarn && risk === "高" && !analysisError;
+    var isHighRisk = isWarn && risk === "高" && !analysisError;  // i18n: wire
 
     var card = document.createElement("article");
     card.className = "notice-item" +
@@ -4614,7 +4660,7 @@
     if (isUnread) {
       var dot = document.createElement("span");
       dot.className = "notice-unread-dot";
-      dot.setAttribute("aria-label", "未读");
+      dot.setAttribute("aria-label", T("notices.unread_aria"));
       card.appendChild(dot);
     }
 
@@ -4628,7 +4674,7 @@
     metaLeft.className = "notice-item-meta-left";
 
     var kindTag = document.createElement("span");
-    kindTag.className = "notice-kind-tag notice-kind-tag--" + kindInfo.tone;
+    kindTag.className = "notice-kind-tag notice-kind-tag--" + kindTone;
     if (isUpdate) {
       var upgIconWrap = document.createElement("span");
       upgIconWrap.className = "notice-kind-icon";
@@ -4640,7 +4686,7 @@
       upgTagText.textContent = U("notice_update_label");
       kindTag.appendChild(upgTagText);
     } else {
-      kindTag.textContent = kindInfo.label;
+      kindTag.textContent = T(NOTICE_KIND_LABEL_KEYS[kind] || "notices.kind_other");
     }
     metaLeft.appendChild(kindTag);
 
@@ -4679,7 +4725,7 @@
     if (isAnnouncement && notice && typeof notice.sender === "string" && notice.sender.trim()) {
       var senderEl = document.createElement("div");
       senderEl.className = "notice-item-sender";
-      senderEl.textContent = "来自 " + notice.sender.trim() + "（管理员）";
+      senderEl.textContent = T("notices.from_admin", { name: notice.sender.trim() });
       content.appendChild(senderEl);
     }
 
@@ -4700,13 +4746,13 @@
       if (analysisError) {
         var errMsgEl = document.createElement("span");
         errMsgEl.className = "notice-safety-msg";
-        errMsgEl.textContent = "未能分析，请谨慎对待";
+        errMsgEl.textContent = T("notices.analysis_failed");
         safetyLine.appendChild(errMsgEl);
       } else {
         if (risk) {
           var riskPill = document.createElement("span");
-          riskPill.className = "notice-risk-pill" + (risk === "高" ? " is-high" : " is-mid");
-          riskPill.textContent = "风险：" + risk;
+          riskPill.className = "notice-risk-pill" + (risk === "高" ? " is-high" : " is-mid");  // i18n: wire
+          riskPill.textContent = T("notices.risk_line", { risk: DotBridgeI18n.wire("risk", risk) });
           safetyLine.appendChild(riskPill);
         }
         if (summary) {
@@ -4718,7 +4764,7 @@
         if (!risk && !summary) {
           var fallbackEl = document.createElement("span");
           fallbackEl.className = "notice-safety-msg";
-          fallbackEl.textContent = "安全墙提示：请谨慎对待此公告";
+          fallbackEl.textContent = T("notices.safety_fallback");
           safetyLine.appendChild(fallbackEl);
         }
       }
@@ -4737,12 +4783,12 @@
       }
 
       content.appendChild(safetyBox);
-    } else if (isAnnouncement && risk === "低") {
+    } else if (isAnnouncement && risk === "低") {  // i18n: wire
       var safeRow = document.createElement("div");
       safeRow.className = "notice-safety-ok-row";
       var safeTag = document.createElement("span");
       safeTag.className = "notice-safe-tag";
-      safeTag.textContent = "已过安全墙";
+      safeTag.textContent = T("notices.safe_tag");
       safeRow.appendChild(safeTag);
       content.appendChild(safeRow);
     }
@@ -4771,19 +4817,19 @@
     return card;
   }
 
-  function renderNoticeList(container, items, isLoading, emptyText) {
+  function renderNoticeList(container, items, isLoading) {
     clearChildren(container);
     if (isLoading && (!items || !items.length)) {
       var loading = document.createElement("div");
       loading.className = "notice-empty";
-      loading.textContent = "加载中…";
+      loading.textContent = T("notices.loading");
       container.appendChild(loading);
       return;
     }
     if (!items || !items.length) {
       var empty = document.createElement("div");
       empty.className = "notice-empty";
-      empty.textContent = emptyText || "暂无通知";
+      empty.textContent = T("notices.empty");
       container.appendChild(empty);
       return;
     }
@@ -4830,9 +4876,10 @@
     }
     if (flow.view === "compose") {
       if (flow.adminGroups.length) {
-        noticeSubEl.textContent = "已选 " + flow.announceSelected.size + " / " + flow.adminGroups.length + " 个群组";
+        noticeSubEl.textContent = TN("notices.announce_selected", flow.adminGroups.length,
+          { selected: flow.announceSelected.size });
       } else {
-        noticeSubEl.textContent = flow.adminLoading ? "正在刷新群组权限…" : "无可管理群组";
+        noticeSubEl.textContent = T(flow.adminLoading ? "notices.admin_refreshing" : "notices.admin_none");
       }
       var canPreview = !flow.announceBusy &&
         !flow.adminLoading &&
@@ -4852,7 +4899,7 @@
     if (flow.adminLoading && !flow.adminGroups.length) {
       var loading = document.createElement("div");
       loading.className = "announce-groups-empty";
-      loading.textContent = "正在加载管理员群组…";
+      loading.textContent = T("notices.admin_loading");
       noticeAnnounceGroupsEl.appendChild(loading);
       return;
     }
@@ -4860,7 +4907,7 @@
     if (!flow.adminGroups.length) {
       var empty = document.createElement("div");
       empty.className = "announce-groups-empty";
-      empty.textContent = "当前没有可发公告的管理员群组";
+      empty.textContent = T("notices.admin_empty");
       noticeAnnounceGroupsEl.appendChild(empty);
       return;
     }
@@ -4914,7 +4961,7 @@
       labels.push(lbl);
     });
 
-    noticeConfirmTargetEl.textContent = "将发给：" + labels.join("、");
+    noticeConfirmTargetEl.textContent = T("notices.announce_to", { groups: labels.join(DotBridgeI18n.listSep()) });
     noticeConfirmTextEl.textContent = typeof prev.text === "string" ? prev.text : "";
 
     clearChildren(noticeConfirmResultsEl);
@@ -4941,8 +4988,8 @@
         var detailEl = document.createElement("div");
         detailEl.className = "announce-result-detail";
         detailEl.textContent = ok
-          ? "已发送"
-          : ((typeof item.error === "string" && item.error.trim()) ? item.error.trim() : "发送失败");
+          ? T("notices.result_sent")
+          : ((typeof item.error === "string" && item.error.trim()) ? item.error.trim() : T("notices.result_failed"));
 
         copy.appendChild(nameEl);
         copy.appendChild(detailEl);
@@ -4979,61 +5026,61 @@
     noticePrimaryBtnEl.classList.toggle("is-hidden-el", !isCompose && !isConfirm);
 
     if (isHistory) {
-      noticeTitleEl.textContent = "通知记录";
-      noticeBackBtnEl.setAttribute("aria-label", "返回通知列表");
-      noticeBackBtnEl.title = "返回通知列表";
+      noticeTitleEl.textContent = T("notices.history_title");
+      noticeBackBtnEl.setAttribute("aria-label", T("notices.back_to_list_aria"));
+      noticeBackBtnEl.title = T("notices.back_to_list_aria");
       if (flow.historyLoaded) {
-        noticeSubEl.textContent = "共 " + flow.historyTotal + " 条";
+        noticeSubEl.textContent = TN("notices.history_total", flow.historyTotal);
         noticeSubEl.classList.remove("is-hidden-el");
       } else {
-        noticeSubEl.textContent = "全部历史记录";
+        noticeSubEl.textContent = T("notices.history_all");
         noticeSubEl.classList.remove("is-hidden-el");
       }
-      renderNoticeList(noticeHistoryListEl, flow.historyItems, flow.historyLoading, "暂无通知");
+      renderNoticeList(noticeHistoryListEl, flow.historyItems, flow.historyLoading);
       var hasMore = flow.historyLoaded && flow.historyItems.length < flow.historyTotal;
       noticeLoadMoreBtnEl.classList.toggle("is-hidden-el", !hasMore);
       noticeLoadMoreBtnEl.disabled = flow.historyLoading;
-      noticeLoadMoreBtnEl.textContent = flow.historyLoading ? "加载中…" : "加载更多";
+      noticeLoadMoreBtnEl.textContent = T(flow.historyLoading ? "notices.loading" : "notices.load_more_btn");
     } else if (isCompose) {
-      noticeTitleEl.textContent = "发公告";
+      noticeTitleEl.textContent = T("notices.compose_title");
       noticeSubEl.classList.remove("is-hidden-el");
-      noticeBackBtnEl.setAttribute("aria-label", "返回通知列表");
-      noticeBackBtnEl.title = "返回通知列表";
+      noticeBackBtnEl.setAttribute("aria-label", T("notices.back_to_list_aria"));
+      noticeBackBtnEl.title = T("notices.back_to_list_aria");
       noticeAdminRefreshBtnEl.disabled = busy || flow.adminLoading;
-      noticeAdminRefreshBtnEl.textContent = flow.adminLoading ? "刷新中…" : "刷新";
+      noticeAdminRefreshBtnEl.textContent = T(flow.adminLoading ? "notices.refreshing_btn" : "notices.refresh_btn");
       noticeAnnounceTextEl.disabled = busy;
       if (noticeAnnounceTextEl.value !== flow.announceText) {
         noticeAnnounceTextEl.value = flow.announceText;
       }
       renderAnnounceGroupList();
-      noticeSecondaryBtnEl.textContent = "取消";
+      noticeSecondaryBtnEl.textContent = T("common.cancel");
       noticeSecondaryBtnEl.disabled = busy;
-      noticePrimaryBtnEl.textContent = busy ? "预览中…" : "预览";
+      noticePrimaryBtnEl.textContent = T(busy ? "notices.previewing_btn" : "notices.preview_btn");
       updateAnnounceComposeControls();
     } else if (isConfirm) {
       var hasResults = Array.isArray(flow.announceResults) && flow.announceResults.length > 0;
       var someSent = hasPartialSuccessResults(flow);
-      noticeTitleEl.textContent = hasResults ? "发送结果" : "确认发公告";
-      noticeSubEl.textContent = hasResults
-        ? (someSent ? "部分群组发送失败，可重试未发出的" : "发送未完成，可重试")
-        : "确认无误后将推送到所选群组";
+      noticeTitleEl.textContent = T(hasResults ? "notices.results_title" : "notices.confirm_title");
+      noticeSubEl.textContent = T(hasResults
+        ? (someSent ? "notices.results_partial" : "notices.results_failed")
+        : "notices.confirm_hint");
       noticeSubEl.classList.remove("is-hidden-el");
-      noticeBackBtnEl.setAttribute("aria-label", someSent ? "返回通知列表" : "返回修改");
-      noticeBackBtnEl.title = someSent ? "返回通知列表" : "返回修改";
+      noticeBackBtnEl.setAttribute("aria-label", T(someSent ? "notices.back_to_list_aria" : "notices.back_to_edit"));
+      noticeBackBtnEl.title = T(someSent ? "notices.back_to_list_aria" : "notices.back_to_edit");
       renderAnnounceConfirmView();
-      noticeSecondaryBtnEl.textContent = someSent ? "返回列表" : "返回修改";
+      noticeSecondaryBtnEl.textContent = T(someSent ? "notices.back_to_list_btn" : "notices.back_to_edit");
       noticeSecondaryBtnEl.disabled = busy;
-      noticePrimaryBtnEl.textContent = hasResults
-        ? (busy ? "重试中…" : "重试未发出的")
-        : (busy ? "发送中…" : "确认发送");
+      noticePrimaryBtnEl.textContent = T(hasResults
+        ? (busy ? "notices.retrying_btn" : "notices.retry_unsent_btn")
+        : (busy ? "notices.sending_btn" : "notices.send_btn"));
       noticePrimaryBtnEl.disabled = busy;
     } else {
-      noticeTitleEl.textContent = "通知";
-      noticeSubEl.textContent = "最近 30 天";
+      noticeTitleEl.textContent = T("notices.title");
+      noticeSubEl.textContent = T("notices.recent_sub");
       noticeSubEl.classList.remove("is-hidden-el");
-      noticeBackBtnEl.setAttribute("aria-label", "关闭通知");
-      noticeBackBtnEl.title = "返回";
-      renderNoticeList(noticeRecentListEl, flow.recentItems, flow.recentLoading, "暂无通知");
+      noticeBackBtnEl.setAttribute("aria-label", T("notices.close_aria"));
+      noticeBackBtnEl.title = T("notices.back_tip");
+      renderNoticeList(noticeRecentListEl, flow.recentItems, flow.recentLoading);
     }
   }
 
@@ -5060,7 +5107,9 @@
       flow.adminLoading = false;
       if (!res || res.ok === false) {
         if (fromCompose) {
-          setBoxMessage(noticeComposeErrorEl, (res && res.error) || "刷新管理员群组失败");
+          showNoticeMessage(noticeComposeErrorEl, function () {
+            return (res && res.error) || T("notices.admin_refresh_failed");
+          });
         }
         renderNoticeSheet();
         return;
@@ -5090,7 +5139,7 @@
       return window.DotBridgeData.markNoticesRead(ids);
     }).then(function (res) {
       if (!res || !res.ok) {
-        showToast((res && res.error) || "标记通知已读失败");
+        showToast((res && res.error) || T("notices.mark_read_failed"));
         return;
       }
       unread.forEach(function (item) { item.read = true; });
@@ -5116,7 +5165,9 @@
       if (reqId === flow.request && flow.open) {
         flow.recentLoading = false;
         if (!res || res.ok === false) {
-          setBoxMessage(noticeRecentErrorEl, (res && res.error) || "加载通知失败");
+          showNoticeMessage(noticeRecentErrorEl, function () {
+            return (res && res.error) || T("notices.load_failed");
+          });
           renderNoticeSheet();
         } else {
           cacheNoticeList(res);
@@ -5176,15 +5227,17 @@
     flow.announceText = rawText;
 
     if (!selectedKeys.length) {
-      setBoxMessage(noticeComposeErrorEl, "请至少选择一个群组");
+      showNoticeMessage(noticeComposeErrorEl, function () { return T("notices.select_group_error"); });
       return;
     }
     if (!rawText.trim()) {
-      setBoxMessage(noticeComposeErrorEl, "请输入公告内容");
+      showNoticeMessage(noticeComposeErrorEl, function () { return T("notices.text_required_error"); });
       return;
     }
     if (rawText.length > ANNOUNCE_MAX_CHARS) {
-      setBoxMessage(noticeComposeErrorEl, "公告内容不能超过 " + ANNOUNCE_MAX_CHARS + " 字");
+      showNoticeMessage(noticeComposeErrorEl, function () {
+        return T("notices.text_too_long_error", { max: ANNOUNCE_MAX_CHARS });
+      });
       return;
     }
 
@@ -5197,16 +5250,15 @@
       if (reqId !== flow.announceRequest || !flow.open) return;
       flow.announceBusy = false;
       if (!res || res.ok === false) {
-        var errText = (res && typeof res.error === "string" && res.error.trim())
-          ? res.error.trim()
-          : "生成公告预览失败";
-        if (res && typeof res.group === "string" && res.group.trim()) {
-          var gLbl = getGroupLabel(res.group.trim());
-          if (gLbl && errText.indexOf(gLbl) === -1 && errText.indexOf(res.group.trim()) === -1) {
-            errText = gLbl + "：" + errText;
-          }
-        }
-        setBoxMessage(noticeComposeErrorEl, errText);
+        var backendError = (res && typeof res.error === "string" && res.error.trim()) ? res.error.trim() : "";
+        var errGroup = (res && typeof res.group === "string") ? res.group.trim() : "";
+        var gLbl = errGroup ? getGroupLabel(errGroup) : "";
+        showNoticeMessage(noticeComposeErrorEl, function () {
+          var errText = backendError || T("notices.preview_failed");
+          return gLbl && errText.indexOf(gLbl) === -1 && errText.indexOf(errGroup) === -1
+            ? T("notices.group_error", { group: gLbl, error: errText })
+            : errText;
+        });
         renderNoticeSheet();
         return;
       }
@@ -5251,32 +5303,33 @@
         if (noticeAnnounceTextEl) {
           noticeAnnounceTextEl.value = "";
         }
-        showToast("公告已发送");
+        showToast(T("notices.announce_sent_toast"));
         returnToNoticeRecent(true);
         return;
       }
       if (res && Array.isArray(res.results) && res.results.length > 0) {
         flow.announceResults = res.results;
         if (typeof res.error === "string" && res.error.trim()) {
-          setBoxMessage(noticeConfirmErrorEl, res.error.trim());
+          var resultsError = res.error.trim();
+          showNoticeMessage(noticeConfirmErrorEl, function () { return resultsError; });
         }
         renderNoticeSheet();
         return;
       }
-      var errMsg = (res && typeof res.error === "string" && res.error.trim())
-        ? res.error.trim()
-        : "发送公告失败";
-      if (errMsg.indexOf("预览已变化") !== -1 || errMsg.indexOf("重新预览") !== -1) {
+      var sendError = (res && typeof res.error === "string" && res.error.trim()) ? res.error.trim() : "";
+      var errMsg = function () { return sendError || T("notices.send_failed"); };
+      // The text was previewed against an older state: back to the form, with the backend's reason.
+      if (res && res.code === "preview_changed") {
         flow.announcePreview = null;
         flow.announceResults = null;
         flow.view = "compose";
         setBoxMessage(noticeConfirmErrorEl, "");
-        setBoxMessage(noticeComposeErrorEl, errMsg);
+        showNoticeMessage(noticeComposeErrorEl, errMsg);
         renderNoticeSheet();
         resetSheetBodyScroll(noticeSheetEl);
         return;
       }
-      setBoxMessage(noticeConfirmErrorEl, errMsg);
+      showNoticeMessage(noticeConfirmErrorEl, errMsg);
       renderNoticeSheet();
     });
   }
@@ -5325,7 +5378,38 @@
       if (reqId !== flow.request) return;
       flow.historyLoading = false;
       if (!res || res.ok === false) {
-        setBoxMessage(noticeHistoryErrorEl, (res && res.error) || "加载通知记录失败");
+        showNoticeMessage(noticeHistoryErrorEl, function () {
+          return (res && res.error) || T("notices.history_load_failed");
+        });
+        renderNoticeSheet();
+        return;
+      }
+      var items = Array.isArray(res.notices) ? res.notices : [];
+      flow.historyItems = items;
+      flow.historyTotal = typeof res.total === "number" ? res.total : items.length;
+      flow.historyLoaded = true;
+      renderNoticeSheet();
+      markViewedNotices(items);
+    });
+  }
+
+  // After a language switch: the rows shown so far, fetched again from the top in one call, so the list keeps
+  // its length and scroll position. A load still on its way is superseded.
+  function reloadNoticeHistory() {
+    var flow = state.noticeFlow;
+    var reqId = ++flow.request;
+    var limit = Math.max(flow.historyItems.length, NOTICE_HISTORY_LIMIT);
+    flow.historyLoading = true;
+    setBoxMessage(noticeHistoryErrorEl, "");
+    renderNoticeSheet();
+
+    window.DotBridgeData.noticeHistory(0, limit).then(function (res) {
+      if (reqId !== flow.request) return;
+      flow.historyLoading = false;
+      if (!res || res.ok === false) {
+        showNoticeMessage(noticeHistoryErrorEl, function () {
+          return (res && res.error) || T("notices.history_load_failed");
+        });
         renderNoticeSheet();
         return;
       }
@@ -5351,7 +5435,9 @@
       if (reqId !== flow.request) return;
       flow.historyLoading = false;
       if (!res || res.ok === false) {
-        setBoxMessage(noticeHistoryErrorEl, (res && res.error) || "加载更多通知失败");
+        showNoticeMessage(noticeHistoryErrorEl, function () {
+          return (res && res.error) || T("notices.load_more_failed");
+        });
         renderNoticeSheet();
         return;
       }
@@ -5603,6 +5689,30 @@
     renderUpgradeBanner();
   }
 
+  // The backend writes a group's reason in the language of the moment: a switch fetches again the statuses that
+  // carry one, for the banner and for an open modal, whose entries keep the reason they were opened with.
+  DotBridgeI18n.onChange(function () {
+    if (!state.data) return;
+    var flow = state.upgradeFlow;
+    var session = flow.session;
+    var keys = Object.keys(state.upgradeStatusByGroup).filter(function (key) {
+      var st = state.upgradeStatusByGroup[key];
+      return Boolean(st && typeof st.reason === "string" && st.reason.trim());
+    });
+    if (!keys.length) return;
+    Promise.all(keys.map(function (key) { return fetchUpgradeStatusForGroup(key, true); })).then(function () {
+      if (!flow.open || session !== flow.session) return;
+      keys.forEach(function (key) {
+        var entry = flow.entries[key];
+        var st = state.upgradeStatusByGroup[key];
+        if (!entry || !st || st.ok === false) return;
+        entry.reason = (typeof st.reason === "string" && st.reason.trim()) ? st.reason.trim() : "";
+        entry.reasonCode = typeof st.reason_code === "string" ? st.reason_code : "";
+      });
+      renderUpgradeModal();
+    });
+  });
+
   function createUnifiedDiffEl(diffText, isFull) {
     var box = document.createElement("div");
     box.className = "upgrade-diff-box" + (isFull ? " upgrade-diff-box--full" : "");
@@ -5662,6 +5772,12 @@
     return n;
   }
 
+  // A failure kept in an upgrade entry: the backend's text, or {fallback: key} when the backend gave none, so our
+  // own sentence is written in the language of the moment (a switch redraws an open modal).
+  function upgradeFailureText(failure) {
+    return failure && typeof failure === "object" ? U(failure.fallback) : (failure || "");
+  }
+
   function getEntryStateInfo(entry) {
     if (!entry) {
       return { kind: "loading", chip: U("chip_loading"), tone: "loading", canRetry: false, title: "" };
@@ -5694,10 +5810,12 @@
       };
     }
     if (entry.confirmState === "failed") {
-      var failReason = entry.confirmError || U("error_confirm_fallback");
+      var failReason = upgradeFailureText(entry.confirmError) || U("error_confirm_fallback");
+      // The chip only says it failed (a sentence would run under the retry button in the narrow sidebar); the
+      // reason is its tip and stands in full in the error card of the expanded group.
       return {
         kind: "failed",
-        chip: U("chip_failed", { reason: failReason }),
+        chip: T("notices.upgrade_failed_chip"),
         tone: "failed",
         canRetry: true,
         title: failReason
@@ -5712,7 +5830,7 @@
         chip: U("chip_preview_err"),
         tone: "failed",
         canRetry: true,
-        title: entry.previewError
+        title: upgradeFailureText(entry.previewError)
       };
     }
     if (entry.preview) {
@@ -6040,9 +6158,10 @@
       roCard.appendChild(roTitle);
       var roDesc = document.createElement("div");
       roDesc.className = "upgrade-readonly-desc";
+      // reason_code "no_push" says the backend's reason is the title above; then the description explains it.
       roDesc.textContent = entry.supported === false
         ? (entry.reason || U("reason_unsupported_fallback"))
-        : (entry.reason && entry.reason !== U("no_push_body_title") ? entry.reason : U("no_push_body_desc"));
+        : (entry.reason && entry.reasonCode !== "no_push" ? entry.reason : U("no_push_body_desc"));
       roCard.appendChild(roDesc);
       container.appendChild(roCard);
       return container;
@@ -6064,7 +6183,7 @@
       loadErr.className = "upgrade-error-card";
       var loadErrTxt = document.createElement("div");
       loadErrTxt.className = "upgrade-error-text";
-      loadErrTxt.textContent = entry.previewError;
+      loadErrTxt.textContent = upgradeFailureText(entry.previewError);
       loadErr.appendChild(loadErrTxt);
       var loadErrActions = document.createElement("div");
       loadErrActions.className = "upgrade-error-actions";
@@ -6153,7 +6272,7 @@
       errCard.className = "upgrade-error-card";
       var errTxt = document.createElement("div");
       errTxt.className = "upgrade-error-text";
-      errTxt.textContent = activeErr;
+      errTxt.textContent = upgradeFailureText(activeErr);
       errCard.appendChild(errTxt);
       var errAct = document.createElement("div");
       errAct.className = "upgrade-error-actions";
@@ -6725,7 +6844,7 @@
       if (!res || res.ok === false) {
         entry.previewError = (res && typeof res.error === "string" && res.error.trim())
           ? res.error.trim()
-          : U("error_preview_fallback");
+          : { fallback: "error_preview_fallback" };
         if (!isChoiceUpdate) {
           entry.preview = null;
         }
@@ -6783,7 +6902,7 @@
       entry.loading = false;
       entry.updatingChoice = false;
       entry.previewLoaded = true;
-      entry.previewError = (err && err.message) ? String(err.message) : U("error_preview_fallback");
+      entry.previewError = (err && err.message) ? String(err.message) : { fallback: "error_preview_fallback" };
       if (!isChoiceUpdate) {
         entry.preview = null;
       }
@@ -6932,9 +7051,8 @@
       var st = item.status || {};
       var canAct = Boolean(st.can_upgrade && st.has_push !== false && !st.readonly);
       var targetVer = typeof st.target_version === "string" ? st.target_version.trim() : "";
-      var reason = (typeof st.reason === "string" && st.reason.trim())
-        ? st.reason.trim()
-        : (st.supported === false ? U("reason_unsupported_fallback") : U("chip_no_push"));
+      // Only the backend's own reason; the fallbacks are written where it is shown.
+      var reason = (typeof st.reason === "string" && st.reason.trim()) ? st.reason.trim() : "";
       flow.order.push(item.group);
       flow.entries[item.group] = {
         key: item.group,
@@ -6943,6 +7061,7 @@
         canUpgrade: canAct,
         targetVersion: targetVer,
         reason: reason,
+        reasonCode: typeof st.reason_code === "string" ? st.reason_code : "",
         supported: st.supported !== false,
         expanded: Boolean(expandGroupKey && item.group === expandGroupKey),
         previewLoaded: !canAct,
@@ -7144,7 +7263,7 @@
 
     if (overwriteNames.length) {
       upgradeConfirmWarnEl.textContent = U("confirm_overwrite_groups", {
-        groups: overwriteNames.join(getUiLang() === "en" ? ", " : "、")
+        groups: overwriteNames.join(DotBridgeI18n.listSep())
       });
       upgradeConfirmWarnEl.classList.remove("is-hidden-el");
     } else {
@@ -7249,7 +7368,7 @@
               if (!preRes || preRes.ok === false || preRes.can_confirm !== true || !preRes.preview_hash) {
                 var preErr = (preRes && typeof preRes.error === "string" && preRes.error.trim())
                   ? preRes.error.trim()
-                  : U("error_preview_fallback");
+                  : { fallback: "error_preview_fallback" };
                 entry.confirmState = "failed";
                 entry.confirmError = preErr;
                 renderUpgradeModal();
@@ -7261,7 +7380,7 @@
             }, function (err) {
               if (sessionId !== flow.session) return null;
               entry.confirmState = "failed";
-              entry.confirmError = (err && err.message) ? String(err.message) : U("error_preview_fallback");
+              entry.confirmError = (err && err.message) ? String(err.message) : { fallback: "error_preview_fallback" };
               renderUpgradeModal();
               return null;
             })
@@ -7281,7 +7400,7 @@
               entry.confirmState = "failed";
               entry.confirmError = (res && typeof res.error === "string" && res.error.trim())
                 ? res.error.trim()
-                : U("error_confirm_fallback");
+                : { fallback: "error_confirm_fallback" };
               renderUpgradeModal();
               return;
             }
@@ -7296,7 +7415,7 @@
           }, function (err) {
             if (sessionId !== flow.session) return;
             entry.confirmState = "failed";
-            entry.confirmError = (err && err.message) ? String(err.message) : U("error_confirm_fallback");
+            entry.confirmError = (err && err.message) ? String(err.message) : { fallback: "error_confirm_fallback" };
             renderUpgradeModal();
           });
         });
@@ -7350,28 +7469,35 @@
     return Boolean(state.appUpdateFlow && state.appUpdateFlow.confirmOpen);
   }
 
-  function localizeAppUpdateOpinionLabel(raw) {
-    var trimmed = typeof raw === "string" ? raw.trim() : "";
-    if (!trimmed || trimmed === "模型意见") return AU("opinion_label");
-    return trimmed;
+  // An update failure is kept as {code, text, fallback} and worded when it is shown: a code we know picks our
+  // sentence, otherwise the backend's text, otherwise our fallback sentence. The update status record stores
+  // these same names as its error ("unverified", "invalid", "network"), so a bare name counts as the code.
+  var APP_UPDATE_ERROR_KEYS = {
+    unverified: "err_unverified",
+    network: "err_network",
+    invalid: "err_invalid",
+    download_failed: "err_download_failed",
+    sha_mismatch: "err_sha_mismatch",
+    size_mismatch: "err_size_mismatch",
+    launch_failed: "err_launch_failed",
+    preview_changed: "err_preview_changed",
+    confirm_required: "err_confirm_required"
+  };
+
+  function appUpdateFailure(res, fallback) {
+    return {
+      code: (res && typeof res.code === "string") ? res.code : "",
+      text: (res && typeof res.error === "string") ? res.error.trim() : "",
+      fallback: fallback
+    };
   }
 
-  function localizeAppUpdateError(rawErr) {
-    var clean = typeof rawErr === "string" ? rawErr.trim() : "";
-    if (!clean) return AU("error_install_fallback");
-    var low = clean.toLowerCase();
-    if (low === "unverified" || low.indexOf("signature") !== -1) return AU("err_unverified");
-    if (low === "network") return AU("err_network");
-    if (low === "invalid") return AU("err_invalid");
-    if (low.indexOf("download failed") !== -1) return AU("err_download_failed");
-    if (low.indexOf("sha-256") !== -1 || low.indexOf("sha256") !== -1) return AU("err_sha_mismatch");
-    if (low.indexOf("size mismatch") !== -1) return AU("err_size_mismatch");
-    if (low.indexOf("launch failed") !== -1 || low.indexOf("did not start") !== -1) return AU("err_launch_failed");
-    if (low.indexOf("preview changed") !== -1 || low.indexOf("no verified update") !== -1 || low.indexOf("unavailable") !== -1) {
-      return AU("err_preview_changed");
-    }
-    if (low.indexOf("confirmation required") !== -1) return AU("err_confirm_required");
-    return clean;
+  function localizeAppUpdateError(failure) {
+    var f = failure || {};
+    var known = function (name) { return Object.prototype.hasOwnProperty.call(APP_UPDATE_ERROR_KEYS, name); };
+    var code = known(f.code) ? f.code : (known(f.text) ? f.text : "");
+    if (code) return AU(APP_UPDATE_ERROR_KEYS[code]);
+    return f.text || AU(f.fallback || "error_install_fallback");
   }
 
   function formatAppUpdateLastCheck(rawAt) {
@@ -7379,11 +7505,7 @@
     if (!ms) return "";
     var diffSec = Math.floor((Date.now() - ms) / 1000);
     if (diffSec < 0) return formatExactDateTime(ms);
-    if (diffSec < 60) return AU("time_just_now");
-    if (diffSec < 3600) return AU("time_min_ago", { n: Math.floor(diffSec / 60) });
-    if (diffSec < 86400) return AU("time_hour_ago", { n: Math.floor(diffSec / 3600) });
-    var diffDays = Math.floor(diffSec / 86400);
-    if (diffDays < 7) return AU("time_day_ago", { n: diffDays });
+    if (diffSec < 7 * 86400) return DotBridgeI18n.relTime(diffSec);
     return formatExactDateTime(ms);
   }
 
@@ -7394,21 +7516,6 @@
     if (next) return "v" + next;
     if (cur) return "v" + cur;
     return "";
-  }
-
-  function isNoAiAnalysisError(rawErr) {
-    var clean = typeof rawErr === "string" ? rawErr.trim() : "";
-    if (!clean) return false;
-    var low = clean.toLowerCase();
-    return (
-      low === "none" ||
-      low === "no_ai" ||
-      clean.indexOf("不使用 AI") !== -1 ||
-      low.indexOf("ai analysis disabled") !== -1 ||
-      low.indexOf("ai analysis off") !== -1 ||
-      low.indexOf("without ai") !== -1 ||
-      clean.indexOf("AI 分析を使わない") !== -1
-    );
   }
 
   function resolveAppUpdateOpinion(prev) {
@@ -7424,7 +7531,9 @@
     if (expStatus === "pending" || err.toLowerCase() === "pending") {
       return { state: "pending", text: AU("opinion_pending"), tone: "is-pending" };
     }
-    if (expStatus === "none" || isNoAiAnalysisError(err) || (!err && (!state.settings || state.settings.backend === "none"))) {
+    // analysis_code "no_ai": the backend did not analyze because no AI backend is chosen, which is not a failure.
+    if (expStatus === "none" || prev.analysis_code === "no_ai" ||
+        (!err && (!state.settings || state.settings.backend === "none"))) {
       return { state: "none", text: AU("opinion_none"), tone: "is-muted" };
     }
     if (err) {
@@ -7543,13 +7652,13 @@
         settingUpdateStatusEl.textContent = AU("settings_checking");
         settingUpdateStatusEl.classList.add("is-checking");
       } else if (st && st.ok === false) {
-        settingUpdateStatusEl.textContent = localizeAppUpdateError(st.error || "");
+        settingUpdateStatusEl.textContent = localizeAppUpdateError(appUpdateFailure(st, "error_install_fallback"));
         settingUpdateStatusEl.classList.add("is-error");
       } else if (availVer) {
         settingUpdateStatusEl.textContent = AU("settings_found", { version: availVer });
         settingUpdateStatusEl.classList.add("is-found");
       } else if (st && st.error) {
-        settingUpdateStatusEl.textContent = localizeAppUpdateError(st.error);
+        settingUpdateStatusEl.textContent = localizeAppUpdateError(appUpdateFailure(st, "error_install_fallback"));
         settingUpdateStatusEl.classList.add("is-error");
       } else if (st && !st.current) {
         settingUpdateStatusEl.textContent = AU("settings_dev_note");
@@ -7878,7 +7987,7 @@
 
       var opinionTag = document.createElement("span");
       opinionTag.className = "upgrade-model-tag";
-      opinionTag.textContent = localizeAppUpdateOpinionLabel(prev.opinion_label);
+      opinionTag.textContent = AU("opinion_label");
       opinionHead.appendChild(opinionTag);
 
       var opinionNote = document.createElement("span");
@@ -8058,7 +8167,7 @@
     var flow = state.appUpdateFlow;
     if (!flow.open) return Promise.resolve();
     if (!window.DotBridgeData || typeof window.DotBridgeData.updatePreview !== "function") {
-      flow.previewError = AU("error_preview_fallback");
+      flow.previewError = appUpdateFailure(null, "error_preview_fallback");
       renderAppUpdateModal();
       return Promise.resolve();
     }
@@ -8074,9 +8183,7 @@
       if (reqId !== flow.request || !flow.open) return;
       flow.loading = false;
       if (!res || res.ok === false) {
-        flow.previewError = (res && typeof res.error === "string" && res.error.trim())
-          ? res.error.trim()
-          : AU("error_preview_fallback");
+        flow.previewError = appUpdateFailure(res, "error_preview_fallback");
         flow.preview = null;
         renderAppUpdateModal();
         return;
@@ -8105,7 +8212,8 @@
     }, function (err) {
       if (reqId !== flow.request || !flow.open) return;
       flow.loading = false;
-      flow.previewError = (err && err.message) ? String(err.message) : AU("error_preview_fallback");
+      flow.previewError = appUpdateFailure({ error: (err && err.message) ? String(err.message) : "" },
+        "error_preview_fallback");
       flow.preview = null;
       renderAppUpdateModal();
     });
@@ -8309,9 +8417,7 @@
       flow.installPhase = "";
 
       if (!res || res.ok === false) {
-        flow.installError = (res && typeof res.error === "string" && res.error.trim())
-          ? res.error.trim()
-          : AU("error_install_fallback");
+        flow.installError = appUpdateFailure(res, "error_install_fallback");
         if (flow.open) {
           renderAppUpdateModal();
           if (appUpdateModalBodyEl) appUpdateModalBodyEl.scrollTop = 0;
@@ -8337,7 +8443,8 @@
       clearAppUpdateInstallTimers();
       flow.installing = false;
       flow.installPhase = "";
-      flow.installError = (err && err.message) ? String(err.message) : AU("error_install_fallback");
+      flow.installError = appUpdateFailure({ error: (err && err.message) ? String(err.message) : "" },
+        "error_install_fallback");
       if (flow.open) {
         renderAppUpdateModal();
         if (appUpdateModalBodyEl) appUpdateModalBodyEl.scrollTop = 0;
@@ -8464,7 +8571,7 @@
           state.lastRenderSig = "";
           renderAll();
         }
-        showToast(data.error || "加载抽屉数据失败");
+        showToast(data.error || T("notices.sidebar_load_failed"));
         return;
       }
       state.data = data;
@@ -8583,7 +8690,7 @@
   edgePeekEl.addEventListener("click", function () {
     window.DotBridgeData.toggleDrawer(true).then(function (res) {
       if (res && res.ok === false) {
-        showToast(res.error || "展开抽屉失败");
+        showToast(res.error || T("notices.sidebar_open_failed"));
         return;
       }
       var isOpen = res && typeof res.drawer_open === "boolean" ? res.drawer_open : true;
@@ -8597,7 +8704,7 @@
       closeContextMenu();
       window.DotBridgeData.toggleDrawer(false).then(function (res) {
         if (res && res.ok === false) {
-          showToast(res.error || "收起侧边栏失败");
+          showToast(res.error || T("notices.sidebar_collapse_failed"));
           return;
         }
         if (!window.DotBridgeData.hasBackend()) {
@@ -8611,10 +8718,10 @@
     scanBtnEl.addEventListener("click", function () {
       window.DotBridgeData.scanNow().then(function (res) {
         if (res && res.ok === false) {
-          showToast(res.error || "触发扫描失败");
+          showToast(res.error || T("notices.scan_failed"));
           return;
         }
-        showToast("已触发后台扫描");
+        showToast(T("notices.scan_started"));
       });
     });
   }
@@ -8640,12 +8747,12 @@
   document.getElementById("close-hotkey-btn").addEventListener("click", closeAllCards);
   document.getElementById("clear-hotkey-btn").addEventListener("click", function () {
     hotkeyInputEl.value = "";
-    setHotkeyFeedback("已清空，点保存后将关闭全局快捷键。", false);
+    setHotkeyFeedback(T("notices.hotkey_cleared_hint"), false);
     focusWithoutScroll(hotkeyInputEl);
   });
   document.getElementById("reset-hotkey-btn").addEventListener("click", function () {
     hotkeyInputEl.value = "Alt+Z";
-    setHotkeyFeedback("已恢复默认组合 Alt+Z，点保存生效。", false);
+    setHotkeyFeedback(T("notices.hotkey_reset_hint"), false);
   });
   document.getElementById("save-hotkey-btn").addEventListener("click", saveHotkey);
 
@@ -8661,7 +8768,7 @@
     if ((ev.key === "Backspace" || ev.key === "Delete") && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) {
       ev.preventDefault();
       hotkeyInputEl.value = "";
-      setHotkeyFeedback("已清空，点保存后将关闭全局快捷键。", false);
+      setHotkeyFeedback(T("notices.hotkey_cleared_hint"), false);
       return;
     }
     ev.preventDefault();
@@ -8674,24 +8781,24 @@
 
     if (isPureModifier) {
       if (mods.length) {
-        setHotkeyFeedback("正在录入：" + mods.join("+") + "+… 请继续按字母或数字", false);
+        setHotkeyFeedback(T("notices.hotkey_recording_hint", { keys: mods.join("+") }), false);
       } else {
-        setHotkeyFeedback("请使用 Alt / Ctrl / Shift + 字母或数字", true);
+        setHotkeyFeedback(T("notices.hotkey_modifier_error"), true);
       }
       return;
     }
     if (ev.metaKey) {
-      setHotkeyFeedback("不支持 Win / Command 键，请改用 Alt / Ctrl / Shift", true);
+      setHotkeyFeedback(T("notices.hotkey_meta_error"), true);
       return;
     }
     var mainKey = extractMainKey(ev);
     if (!mods.length || !mainKey) {
-      setHotkeyFeedback("格式无效：请按下 Alt / Ctrl / Shift + 单个字母或数字", true);
+      setHotkeyFeedback(T("notices.hotkey_invalid_error"), true);
       return;
     }
     var combo = mods.concat([mainKey]).join("+");
     hotkeyInputEl.value = combo;
-    setHotkeyFeedback("已录入：" + combo + "，点保存生效。", false);
+    setHotkeyFeedback(T("notices.hotkey_recorded_hint", { keys: combo }), false);
   });
 
   document.getElementById("open-settings-btn").addEventListener("click", function () {
@@ -8703,12 +8810,12 @@
   if (openSetupWizardBtnEl) {
     openSetupWizardBtnEl.addEventListener("click", function () {
       if (!window.DotBridgeData || typeof window.DotBridgeData.openSetupWizard !== "function") {
-        showToast("当前版本暂不支持重新打开安装引导");
+        showToast(T("notices.setup_reopen_unsupported"));
         return;
       }
       window.DotBridgeData.openSetupWizard().then(function (res) {
         if (!res || res.ok === false) {
-          showToast((res && res.error) || "当前版本暂不支持重新打开安装引导", 3000);
+          showToast((res && res.error) || T("notices.setup_reopen_unsupported"), 3000);
           return;
         }
         closeAllCards();
@@ -8716,7 +8823,7 @@
           showToast(res.message);
         }
       }).catch(function () {
-        showToast("当前版本暂不支持重新打开安装引导", 3000);
+        showToast(T("notices.setup_reopen_unsupported"), 3000);
       });
     });
   }
@@ -8759,13 +8866,13 @@
     window.DotBridgeData.setLanguage(next).then(function (res) {
       if (res && res.ok === false) {
         settingLangEl.value = prev;
-        showToast(res.error || "切换语言失败");
+        showToast(res.error || T("notices.language_failed"));
         return;
       }
       if (state.settings) state.settings.language = next;
       DotBridgeI18n.setLang(next);
       refresh();
-      showToast((res && res.message) || "语言设置已更新");
+      showToast((res && res.message) || T("notices.language_updated"));
     });
   });
 
@@ -8779,13 +8886,13 @@
     window.DotBridgeData.setSetupBackend(next, next === "none").then(function (res) {
       if (res && res.ok === false) {
         settingBackendEl.value = prev;
-        showToast(res.error || "切换 AI 助手失败");
+        showToast(res.error || T("notices.backend_failed"));
         return;
       }
-      showToast((res && res.message) || "AI 助手已切换");
+      showToast((res && res.message) || T("notices.backend_changed"));
       window.DotBridgeData.getSettings().then(function (settings) {
         if (settings && settings.ok === false) {
-          showToast(settings.error || "刷新设置失败");
+          showToast(settings.error || T("notices.settings_refresh_failed"));
           return;
         }
         renderSettingsModal(settings);
@@ -8799,11 +8906,11 @@
     (next === "file" ? window.DotBridgeData.setPreferences({handoff_target: null}) : window.DotBridgeData.setHandoff(next)).then(function (res) {
       if (res && res.ok === false) {
         settingHandoffEl.value = prev;
-        showToast(res.error || "切换转到去处失败");
+        showToast(res.error || T("notices.handoff_failed"));
         return;
       }
       if (state.settings) state.settings.handoff = next;
-      showToast((res && res.message) || "转到去处已更新");
+      showToast((res && res.message) || T("notices.handoff_updated"));
     });
   });
 
@@ -8814,11 +8921,11 @@
     window.DotBridgeData.setTray(next).then(function (res) {
       if (res && res.ok === false) {
         renderTraySwitch(prev);
-        showToast(res.error || "设置开机托盘失败");
+        showToast(res.error || T("notices.tray_failed"));
         return;
       }
       if (state.settings) state.settings.tray_enabled = next;
-      showToast(next ? "已开启开机常驻托盘" : "已关闭开机常驻托盘");
+      showToast(T(next ? "notices.tray_on" : "notices.tray_off"));
     });
   });
 
@@ -8829,7 +8936,7 @@
     window.DotBridgeData.setTheme(next).then(function (res) {
       if (res && res.ok === false) {
         applyTheme(prevSetting);
-        showToast(res.error || "切换主题失败");
+        showToast(res.error || T("notices.theme_failed"));
       }
     });
   });
@@ -9482,7 +9589,7 @@
       var nextOpen = !drawerEl.classList.contains("is-open");
       window.DotBridgeData.toggleDrawer(nextOpen).then(function (res) {
         if (res && res.ok === false) {
-          showToast(res.error || "切换抽屉状态失败");
+          showToast(res.error || T("notices.sidebar_toggle_failed"));
           return;
         }
         if (!window.DotBridgeData.hasBackend()) {
