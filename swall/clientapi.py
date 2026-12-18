@@ -47,6 +47,12 @@ def _api_write(method):
     return operation
 
 
+def _roster(listed):
+    """名单上的全部成员 ID（含已退出的），用来把告警提交人的 GitHub 账号对上群成员。"""
+    info = listed.get("member_info") or ()
+    return [m["id"] for m in info if isinstance(m, dict) and isinstance(m.get("id"), str)] or list(listed.get("members") or ())
+
+
 class ClientApi(SetupApi):
     def client_devices_messages(self, peer):
         return device_mail.messages(self._store, peer)
@@ -290,7 +296,7 @@ class ClientApi(SetupApi):
                 summary["error"] = i18n.diagnostic(record["scan_error"], self._lang())
             if include_items:
                 warnings.extend(dict(w, label=label) for w in
-                                changes.warning_rows(self._store, group, record, self._lang()))
+                                changes.warning_rows(self._store, group, record, self._lang(), roster=_roster(listed)))
                 history.include_queue_errors(listed, queued.values(), self._lang())
                 for row in listed["letters"]:
                     name = row["filename"]
@@ -554,7 +560,8 @@ class ClientApi(SetupApi):
             opened = self._seen_inbox(group, state, result)
             history.include_queue_errors(result, queued, lang)
             record = changes.scoped_record(state["repos"].get(group, {}), self._repos[group])
-            result["warnings"] = changes.warning_rows(self._store, group, record, lang, with_detail=True)
+            result["warnings"] = changes.warning_rows(self._store, group, record, lang, with_detail=True,
+                                                     roster=_roster(result))
             for warning in result["warnings"]:
                 warning["label"] = group_label(self._repos[group])
         result.pop("inbox_oids", None)

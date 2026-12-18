@@ -4,7 +4,7 @@ import json
 import re
 import shutil
 
-from . import bridgemerge, i18n
+from . import bridgemerge, i18n, richtext
 from .bridgetemplate import UPGRADE_PATHS
 from .analyze import DIFF_BYTES, data_block, run_analysis
 from .gitio import GitError, checked_sha
@@ -195,15 +195,56 @@ def file_detail(store, group, record, path, lang=None):
     return result
 
 
-def warning_rows(store, group, record, lang, *, with_detail=False):
+# 扫描记下的提交人（scan.commit_author、_resolve_authors）：Git 记录自报的“名字 <邮箱>”加“（未核实）”，
+# 旧记录是“，Git 记录可自报”；GitHub 查到账号时改写成“账号（Git：名字 <邮箱>）”。
+_UNVERIFIED_AUTHOR = ("（未核实）", "，Git 记录可自报")
+_LOGIN_AUTHOR = re.compile(r"(?P<login>[A-Za-z0-9][A-Za-z0-9-]{0,38}(?:\[bot\])?)（Git：(?P<identity>.*)）", re.DOTALL)
+_IDENTITY = re.compile(r"(?P<name>.*) <(?P<email>[^<>]*)>", re.DOTALL)
+COMMITTER_CHARS = 64
+
+
+def _plain(text, limit):
+    text = " ".join(richtext.visible(text).split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def committer(author, roster=()):
+    """一条提交人记录拆成显示用的纯文本：name 是 Git 名字（没有就用邮箱），git 是完整的“名字 <邮箱>”。
+    名字和邮箱谁都能随便写，只当文字显示。GitHub 账号与群成员 ID（GitHub 用户名）一致时才给出 member，不凭名字猜。"""
+    login, identity = None, author
+    unverified = next((s for s in _UNVERIFIED_AUTHOR if author.endswith(s)), None)
+    # 先认“未核实”结尾：Git 名字里写进“（Git：”也冒充不了 GitHub 账号。
+    if unverified:
+        identity = author[:-len(unverified)]
+    elif match := _LOGIN_AUTHOR.fullmatch(author):
+        login, identity = match["login"], match["identity"]
+    parts = _IDENTITY.fullmatch(identity)
+    name = _plain(parts["name"], COMMITTER_CHARS) or _plain(parts["email"], COMMITTER_CHARS) if parts else ""
+    member = next((m for m in roster if login and isinstance(m, str) and m.casefold() == login.casefold()), None)
+    return {"name": name or _plain(identity, COMMITTER_CHARS), "git": _plain(identity, 2 * COMMITTER_CHARS),
+            "login": login, "member": member}
+
+
+def committers(record, path, roster=()):
+    authors = record.get("warning_authors", {}).get(path, [])
+    return [committer(a, roster) for a in authors if isinstance(a, str) and a]
+
+
+def warning_rows(store, group, record, lang, *, with_detail=False, roster=()):
     sha = warning_sha(record)
     if sha is None:
         return []
     initial = first_run(record)
     files, details, statuses = [], [], set()
+    people = {}
     for path in warning_paths(record):
         entry = file_state(record, path, lang)
         files.append({"path": path, "status": entry.get("status", "unknown")})
+        by_path = committers(record, path, roster)
+        if by_path:
+            files[-1]["committers"] = by_path
+            for person in by_path:
+                people.setdefault((person["git"], person["login"]), person)
         statuses.add(entry["explain_status"])
         if with_detail:
             try:
@@ -221,6 +262,8 @@ def warning_rows(store, group, record, lang, *, with_detail=False):
                is_new=True, queue_key=store.key("warning", group, sha))
     if report := _merge_detail(_directory(store, group), record, lang):
         row["merge"] = report
+    if people:
+        row["committers"] = list(people.values())
     if initial:
         row["first_run"] = True
         if (FIRST_BRIDGE in record.get("pending_warnings", ()) or

@@ -5,6 +5,11 @@
   var chatBadgeEl = document.getElementById("chat-badge");
   var chatTitleEl = document.getElementById("chat-title");
   var chatMembersEl = document.getElementById("chat-members");
+  var chatMembersTextEl = document.getElementById("chat-members-text");
+  var membersPanelEl = document.getElementById("chat-members-panel");
+  var membersPanelOpen = false;
+  // 设备私聊时标题下面写设备的信息，不是群成员：另用一行，成员行和面板只在群聊里显示。
+  var deviceChatSubEl = document.getElementById("device-chat-sub");
   var filterPendingBtn = document.getElementById("filter-pending-btn");
   var chatFeedEl = document.getElementById("chat-feed");
   var jumpLatestBtnEl = document.getElementById("jump-latest-btn");
@@ -266,6 +271,29 @@
     return "未知发件人";
   }
 
+  // 卡片上发件人后面用浅色小字写发给谁：“→ 我”“→ 全体”“→ 我、pinesail”。发给除发件人以外的
+  // 全部在群成员（至少两人）时写“全体”；人多时写“甲、乙 等 N 人”。只显示，不影响回复给谁。
+  function formatRecipients(msg) {
+    var to = Array.isArray(msg.to) ? msg.to.filter(function (id) { return typeof id === "string" && id; }) : [];
+    if (!to.length) return "";
+    var me = state.me || "";
+    var senderId = msg.sender || msg.from || "";
+    var everyone = normalizeMembers(state.data && state.data.members).filter(function (m) {
+      return !m.departed && m.id !== senderId;
+    });
+    if (everyone.length > 1 && everyone.every(function (m) { return to.indexOf(m.id) !== -1; })) return "→ 全体";
+    var ordered = to.filter(function (id) { return id === me; }).concat(to.filter(function (id) { return id !== me; }));
+    var names = ordered.map(function (id) { return id === me ? "我" : shortDisplayName(id); });
+    if (names.length > 3) return "→ " + names.slice(0, 2).join("、") + " 等 " + names.length + " 人";
+    return "→ " + names.join("、");
+  }
+
+  function mentionsMe(msg) {
+    var me = state.me || "";
+    var senderId = msg.sender || msg.from || "";
+    return Boolean(msg.mention === true && me && senderId !== me && Array.isArray(msg.to) && msg.to.indexOf(me) !== -1);
+  }
+
   function setToDropdownOpen(open) {
     state.toDropdownOpen = Boolean(open);
     toDropdownEl.classList.toggle("is-hidden-el", !state.toDropdownOpen);
@@ -473,7 +501,11 @@
   function renderReplyBar() {
     if (!replyBarEl || !replyBarTextEl) return;
     if (state.replyTarget) {
-      var label = "回复：" + (state.replyTarget.title || state.replyTarget.filename || "");
+      // “回复 reedfox：标题”：写出回的是谁（只是文字，收件人仍看“发给”）。
+      var replyTo = state.replyTarget.sender;
+      var replyWho = replyTo ? (replyTo === state.me ? "我" : shortDisplayName(replyTo)) : "";
+      var label = (replyWho ? "回复 " + replyWho + "：" : "回复：") +
+        (state.replyTarget.title || state.replyTarget.filename || "");
       replyBarTextEl.textContent = label;
       replyBarTextEl.title = label;
       replyBarEl.classList.remove("is-hidden-el");
@@ -975,7 +1007,7 @@
     }
   }
 
-  function buildWarningFileItem(f, wGroup, wSha) {
+  function buildWarningFileItem(f, wGroup, wSha, showCommitters) {
     var openKey = wSha + "/" + f.path;
     var cacheKey = wGroup + "/" + wSha + "/" + f.path;
     var isOpen = Boolean(state.warningFileOpen[openKey]);
@@ -1046,6 +1078,15 @@
       }
     });
     itemEl.appendChild(rowBtn);
+
+    var fileBy = showCommitters ? window.DotBridgeData.formatCommitters(f.committers, state.me) : null;
+    if (fileBy) {
+      var fileByEl = document.createElement("div");
+      fileByEl.className = "warning-file-committers";
+      fileByEl.textContent = fileBy.text;
+      fileByEl.title = fileBy.title;
+      itemEl.appendChild(fileByEl);
+    }
 
     if (f.summary) {
       var sumEl = document.createElement("div");
@@ -1137,6 +1178,20 @@
     }
     card.appendChild(head);
 
+    // 谁提交的：Git 记录里的名字，没有验证（formatCommitters 只出纯文字）。
+    var committedBy = window.DotBridgeData.formatCommitters(warning.committers, state.me);
+    if (committedBy) {
+      var byEl = document.createElement("div");
+      byEl.className = "warning-committers";
+      byEl.title = committedBy.title;
+      byEl.appendChild(document.createTextNode(committedBy.text));
+      var byNote = document.createElement("span");
+      byNote.className = "warning-committers-note";
+      byNote.textContent = "Git 记录，未验证";
+      byEl.appendChild(byNote);
+      card.appendChild(byEl);
+    }
+
     if (warning.first_run && warning.review_url) {
       var baseline = document.createElement("div");
       baseline.className = "warning-ai-text";
@@ -1195,13 +1250,16 @@
     }
 
     var validFiles = files.filter(function (f) { return Boolean(f && f.path); });
+    // 不止一个文件、不止一人时，每个文件下面再写是谁改的；按文件夹分组时写在展开后的文件项里，
+    // 收起时看上面整个改动的那一行。
+    var perFileCommitters = validFiles.length > 1 && Array.isArray(warning.committers) && warning.committers.length > 1;
     if (validFiles.length) {
       var fileList = document.createElement("div");
       fileList.className = "warning-files";
 
       if (validFiles.length <= WARNING_GROUP_THRESHOLD) {
         validFiles.forEach(function (f) {
-          fileList.appendChild(buildWarningFileItem(f, wGroup, wSha));
+          fileList.appendChild(buildWarningFileItem(f, wGroup, wSha, perFileCommitters));
         });
       } else {
         var groups = groupWarningFiles(validFiles);
@@ -1342,7 +1400,7 @@
             grpBody.className = "warning-group-body";
             grpBody.id = bodyId;
             grp.files.forEach(function (f) {
-              grpBody.appendChild(buildWarningFileItem(f, wGroup, wSha));
+              grpBody.appendChild(buildWarningFileItem(f, wGroup, wSha, perFileCommitters));
             });
             grpEl.appendChild(grpBody);
           }
@@ -1961,12 +2019,75 @@
     }
   }
 
+  // 标题下的成员行写“N 位成员：我、甲、乙”，放不下就省略号；点它列出全部成员：“我”排第一，
+  // 其他人写“备注（id）”或 id，还没入群的和已退出的灰色放在后面。
+  function memberRoster() {
+    var me = state.me || "";
+    var active = normalizeMembers(state.data && state.data.members).filter(function (m) { return !m.departed; });
+    var listed = {};
+    active.forEach(function (m) { listed[m.id] = true; });
+    var info = state.data && Array.isArray(state.data.member_info) ? normalizeMembers(state.data.member_info) : [];
+    var rest = info.filter(function (m) { return !listed[m.id]; });
+    return {
+      me: me,
+      active: active.filter(function (m) { return m.id === me; }).concat(active.filter(function (m) { return m.id !== me; })),
+      notJoined: rest.filter(function (m) { return !m.departed; }),
+      departed: rest.filter(function (m) { return m.departed; })
+    };
+  }
+
+  function renderMemberLine() {
+    if (!chatMembersEl || !chatMembersTextEl) return;
+    var roster = state.groupId && state.data ? memberRoster() : null;
+    if (!roster || !roster.active.length) {
+      chatMembersTextEl.textContent = "";
+      chatMembersEl.classList.add("is-hidden-el");
+      setMembersPanelOpen(false);
+      return;
+    }
+    var names = roster.active.map(function (m) { return m.id === roster.me ? "我" : m.shortName; });
+    chatMembersTextEl.textContent = roster.active.length + " 位成员：" + names.join("、");
+    chatMembersEl.classList.remove("is-hidden-el");
+    if (membersPanelOpen) renderMembersPanel(roster);
+  }
+
+  function renderMembersPanel(roster) {
+    clearChildren(membersPanelEl);
+    var title = document.createElement("div");
+    title.className = "members-panel-title";
+    title.textContent = "群成员 " + roster.active.length + " 位";
+    membersPanelEl.appendChild(title);
+    function row(text, extraClass) {
+      var el = document.createElement("div");
+      el.className = "members-panel-row" + (extraClass ? " " + extraClass : "");
+      el.textContent = text;
+      el.title = text;
+      membersPanelEl.appendChild(el);
+    }
+    function named(m) {
+      return m.shortName && m.shortName !== m.id ? m.shortName + "（" + m.id + "）" : m.id;
+    }
+    roster.active.forEach(function (m) {
+      row(m.id === roster.me ? "我（" + m.id + "）" : named(m), m.id === roster.me ? "is-me" : "");
+    });
+    roster.notJoined.forEach(function (m) { row(named(m) + "（未入群）", "is-departed"); });
+    roster.departed.forEach(function (m) { row(named(m) + "（已退出）", "is-departed"); });
+  }
+
+  function setMembersPanelOpen(open) {
+    if (!membersPanelEl || !chatMembersEl) return;
+    membersPanelOpen = Boolean(open) && Boolean(state.groupId && state.data);
+    if (membersPanelOpen) renderMembersPanel(memberRoster());
+    membersPanelEl.classList.toggle("is-hidden-el", !membersPanelOpen);
+    chatMembersEl.setAttribute("aria-expanded", membersPanelOpen ? "true" : "false");
+  }
+
   function renderHeader() {
     if (!state.groupId || !state.data) {
       chatTitleEl.textContent = "暂无群组";
       chatTitleEl.title = "";
       chatBadgeEl.textContent = "--";
-      chatMembersEl.textContent = "";
+      renderMemberLine();
       document.title = "Dot Bridge · 群聊";
       filterPendingBtn.textContent = "待审";
       state.otherMembers = [];
@@ -1982,23 +2103,7 @@
     chatBadgeEl.textContent = label.slice(0, 2).toUpperCase();
     document.title = "Dot Bridge · " + label;
 
-    var allMembers = normalizeMembers(state.data.members);
-    var me = state.me || "";
-    clearChildren(chatMembersEl);
-    allMembers.forEach(function (m, idx) {
-      if (idx > 0) {
-        chatMembersEl.appendChild(document.createTextNode(" · "));
-      }
-      var nameText = m.id === me ? m.id : m.displayName;
-      if (m.departed) {
-        var depEl = document.createElement("span");
-        depEl.className = "is-departed";
-        depEl.textContent = nameText + "（已退出）";
-        chatMembersEl.appendChild(depEl);
-      } else {
-        chatMembersEl.appendChild(document.createTextNode(nameText));
-      }
-    });
+    renderMemberLine();
 
     var msgs = state.data.messages || [];
     var warnings = getActiveWarnings();
@@ -2171,6 +2276,28 @@
         who.appendChild(senderSpan);
       } else {
         who.appendChild(document.createTextNode(formatMessageSender(m, isMine)));
+      }
+      if (!m.format_error) {
+        var toText = formatRecipients(m);
+        if (toText) {
+          var toEl = document.createElement("span");
+          toEl.className = "msg-to";
+          toEl.textContent = toText;
+          who.appendChild(toEl);
+        }
+        if (m.type) {
+          var typeTag = document.createElement("span");
+          typeTag.className = "msg-type-tag";
+          typeTag.textContent = m.type;
+          who.appendChild(typeTag);
+        }
+        if (mentionsMe(m)) {
+          var mentionTag = document.createElement("span");
+          mentionTag.className = "msg-mention-tag";
+          mentionTag.textContent = "@我";
+          mentionTag.title = "这封信开了 @ 提醒（在 GitHub 上 @ 收件人），收件人里有你";
+          who.appendChild(mentionTag);
+        }
       }
       if (m.delivery_failed) {
         var retry = document.createElement("button");
@@ -2732,12 +2859,14 @@
         first_run: Boolean(w.first_run), review_url: w.review_url, baseline_notice: w.baseline_notice,
         explain_status: w.explain_status || "",
         detail: w.detail || "",
+        committers: w.committers || null,
         files: (w.files || []).map(function (f) {
           return {
             path: f.path || "",
             status: f.status || "",
             summary: f.summary || "",
-            explain_status: f.explain_status || ""
+            explain_status: f.explain_status || "",
+            committers: f.committers || null
           };
         })
       };
@@ -2782,6 +2911,7 @@
     state.bodyLoading = {};
     if (state.groupId) composerDrafts.set(state.groupId, composerInputEl.value);
     setToDropdownOpen(false);
+    setMembersPanelOpen(false);
     hideSendConfirm(false);
   }
 
@@ -2796,7 +2926,7 @@
         chatWindowEl: chatWindowEl,
         chatBadgeEl: chatBadgeEl,
         chatTitleEl: chatTitleEl,
-        chatMembersEl: chatMembersEl,
+        chatMembersEl: deviceChatSubEl,
         chatFeedEl: chatFeedEl,
         composerInputEl: composerInputEl,
         composerSendEl: composerSendEl,
@@ -3128,6 +3258,28 @@
     ev.stopPropagation();
     setToDropdownOpen(!state.toDropdownOpen);
   });
+
+  if (chatMembersEl && membersPanelEl) {
+    // 成员行和面板在可拖动的标题栏（pywebview-drag-region）里：按下时不往外传，免得点它变成拖窗口。
+    [chatMembersEl, membersPanelEl].forEach(function (el) {
+      el.addEventListener("mousedown", function (ev) { ev.stopPropagation(); });
+    });
+    chatMembersEl.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (state.toDropdownOpen) setToDropdownOpen(false);
+      setMembersPanelOpen(!membersPanelOpen);
+    });
+    membersPanelEl.addEventListener("click", function (ev) { ev.stopPropagation(); });
+    // 捕获阶段听：点在会截住冒泡的控件上（例如“发给”小框）也关面板，不和别的弹层同时开着。
+    document.addEventListener("click", function (ev) {
+      if (membersPanelOpen && !chatMembersEl.contains(ev.target) && !membersPanelEl.contains(ev.target)) {
+        setMembersPanelOpen(false);
+      }
+    }, true);
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape" && membersPanelOpen) setMembersPanelOpen(false);
+    });
+  }
 
   toSelectAllEl.addEventListener("click", function (ev) {
     ev.stopPropagation();
