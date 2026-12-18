@@ -253,9 +253,12 @@ async function checkApiForm(query) {
     await tick();
     assert.equal(login.get("gh-device-code").textContent, "ABCD-1234");
     assert.equal(button.disabled, true);
-    // While the sign-in waits for the device code, Later and the close button wait too; minimize does not.
+    // While the sign-in waits for somebody at the browser, every way out stays open, and it can be cancelled.
     const exits = () => ["later-btn", "setup-close-btn", "setup-minimize-btn"].map(id => login.get(id).disabled === true);
-    assert.deepEqual(exits(), [true, true, false]);
+    const cancel = login.get("gh-cancel-btn");
+    const cancelShown = () => !cancel.classList.contains("is-hidden-el");
+    assert.deepEqual(exits(), [false, false, false]);
+    assert.ok(cancelShown() && cancel.textContent && !cancel.disabled);
     login.api.setupGhPoll = async () => ({ok:false, done:true, phase:"failed", error:"timeout"});
     for (const poll of [...login.timers]) poll();
     await tick();
@@ -264,13 +267,69 @@ async function checkApiForm(query) {
     assert.equal(login.get("gh-login-error").textContent, "timeout");
     assert.equal(button.disabled, false);
     assert.notEqual(button.textContent, prompt);
-    // A sign-in that timed out is over: the way out is open again.
-    assert.deepEqual(exits(), [false, false, false]);
+    // A sign-in that timed out is over: there is nothing to cancel.
+    assert.deepEqual([...exits(), cancelShown()], [false, false, false, false]);
     button.onclick();
     login.get("setup-dialog-confirm").onclick();
     await tick();
     assert.equal(attempts, 2);
     assert.equal(login.get("gh-login-error").textContent, "");
+    // Cancelling hides the code at once, also from an answer still on its way, and asks the backend once.
+    const polled = async answer => {
+      login.api.setupGhPoll = async () => answer;
+      for (const poll of [...login.timers]) poll();
+      await tick();
+    };
+    const device = {ok:true, phase:"device", code:"ABCD-1234", url:"https://github.com/login/device"};
+    const idle = cancel.textContent;
+    const requests = [];
+    login.api.setupGhCancel = () => new Promise(resolve => requests.push(resolve));
+    await polled(device);
+    assert.equal(login.get("gh-device-code").textContent, "ABCD-1234");
+    cancel.onclick();
+    cancel.onclick();
+    assert.equal(requests.length, 1);
+    assert.deepEqual([cancel.disabled, button.disabled, login.get("gh-device-code").textContent], [true, true, ""]);
+    assert.notEqual(cancel.textContent, idle);
+    assert.equal(button.textContent, prompt);   // not "signing in" beside "cancelling"
+    assert.deepEqual(exits(), [false, false, false]);
+    await polled(device);
+    assert.deepEqual([login.get("gh-device-code").textContent, login.get("gh-device-url").textContent], ["", ""]);
+    requests[0]({ok:true, running:true});
+    await tick();
+    await polled({ok:false, done:true, phase:"cancelled", code:null, url:null});
+    assert.deepEqual([button.disabled, button.textContent, login.get("gh-login-error").textContent, cancelShown()],
+      [false, prompt, "", false]);
+    assert.ok(login.get("toast").textContent);
+    // Signing in again works at once. A request that fails can be made again, and an account that was authorized
+    // in the browser a moment before the request is signed in.
+    button.onclick();
+    login.get("setup-dialog-confirm").onclick();
+    await tick();
+    assert.deepEqual([attempts, cancelShown(), cancel.disabled, cancel.textContent], [3, true, false, idle]);
+    cancel.onclick();
+    requests[1]({ok:false, error:"no answer"});
+    await tick();
+    assert.deepEqual([login.get("toast").textContent, cancel.disabled], ["no answer", false]);
+    cancel.onclick();
+    requests[2]({ok:true, running:true});
+    await tick();
+    const account = {logged_in:true, login:"mistfin", plaintext:false};
+    const checked = login.api.setupStatus.bind(login.api);
+    login.api.setupStatus = async () => Object.assign(await checked(), {github:account});
+    await polled({ok:true, done:true, phase:"done", github:account,
+      identity:{name:"mistfin", email:"42+mistfin@example.invalid", source:"github"}});
+    assert.deepEqual([button.classList.contains("is-hidden-el"), cancelShown()], [true, false]);
+    assert.equal(login.get("gh-auth-pill").textContent, {zh: "已登录", en: "Signed in", ja: "ログイン済み"}[lang]);
+    // The preview itself: cancelling leaves it signed out, and cancelling again is not an error.
+    const demo = page(query + "logged-out&step=github").api;
+    const started = await demo.setupGhLogin(true);
+    assert.equal((await demo.setupGhPoll(started.job)).phase, "device");
+    assert.equal((await demo.setupGhCancel()).running, true);
+    assert.equal((await demo.setupGhPoll(started.job)).phase, "cancelled");
+    assert.deepEqual(JSON.parse(JSON.stringify(await demo.setupGhCancel())), {ok:true, running:false});
+    assert.equal((await demo.setupStatus()).github.logged_in, false);
+    assert.equal((await demo.setupGhLogin(true)).ok, true);
     // AI step: only command-line tools found on this computer get a row (no "not installed" label, no install
     // button); with none found the CLI choice is gone and a neutral note remains. Outside the model API form
     // (which names protocols, with their default address and model) and the default card (which lists available
@@ -345,8 +404,9 @@ async function checkApiForm(query) {
     assert.equal((await api.setSetupBackend("agy", false)).ok, false);
   }
   // Later in the native window: a handoff choice on step 1 is saved when it is made, and Later waits for that,
-  // then the backend closes the window (a page cannot close its own window). While a download or a GitHub
-  // sign-in runs, Later is disabled and does nothing.
+  // then the backend closes the window (a page cannot close its own window). While a download runs, Later is
+  // disabled and does nothing. While a GitHub sign-in waits, it can be cancelled on its own, and Later closes the
+  // window, for which the backend cancels the sign-in first.
   function nativeWizard(calls, overrides = {}) {
     const wizard = page("", "file:", "#setup-window");
     wizard.window.pywebview = {api: Object.assign({
@@ -402,7 +462,8 @@ async function checkApiForm(query) {
     client_setup_status: () => ({ok: true, ready: false, git: {available: true}, gh: {available: true},
       github: {logged_in: false, plaintext: false}, identity: {source: "missing"}, cli: [], api: [], options: []}),
     client_setup_gh_login: confirmed => { signing.push(["login", confirmed]); return {ok: true, job: "g1", phase: "starting"}; },
-    client_setup_gh_poll: () => ({ok: true, done: false, phase: "device", code: "ABCD-1234", url: "https://github.com/login/device"})
+    client_setup_gh_poll: () => ({ok: true, done: false, phase: "device", code: "ABCD-1234", url: "https://github.com/login/device"}),
+    client_setup_gh_cancel: (...given) => { signing.push(["cancel", ...given]); return {ok: true, running: true}; }
   });
   await tick();
   login.run("setup");
@@ -415,16 +476,22 @@ async function checkApiForm(query) {
   login.get("gh-login-btn").onclick();
   login.get("setup-dialog-confirm").onclick();
   await tick();
-  assert.equal(login.get("later-btn").disabled, true);
-  assert.deepEqual([login.get("setup-close-btn").disabled, login.get("setup-minimize-btn").disabled === true],
-    [true, false]);
-  login.get("later-btn").onclick();
-  login.get("setup-close-btn").onclick();
-  await tick();
-  assert.deepEqual(signing, [["login", true]]);
+  assert.deepEqual(["later-btn", "setup-close-btn", "setup-minimize-btn"].map(id => login.get(id).disabled === true),
+    [false, false, false]);
   login.get("setup-minimize-btn").onclick();
   await tick();
   assert.deepEqual(signing, [["login", true], ["minimize"]]);
+  login.get("gh-cancel-btn").onclick();
+  await tick();
+  assert.deepEqual(signing, [["login", true], ["minimize"], ["cancel"]]);
+  login.get("setup-close-btn").onclick();
+  login.get("later-btn").onclick();   // one way out: the second press does nothing
+  await tick();
+  assert.deepEqual(signing, [["login", true], ["minimize"], ["cancel"], ["later"]]);
+  login.window.pywebview.api.client_setup_gh_poll = () => ({ok: false, done: true, phase: "cancelled", code: null, url: null});
+  for (const poll of [...login.timers]) poll();
+  await tick();
+  assert.equal(login.get("toast").textContent, "");   // the window is closing
   const inflight = [];
   const saving = nativeWizard(inflight, {
     client_set_preferences: values => { inflight.push(["save", values]); return new Promise(() => {}); }

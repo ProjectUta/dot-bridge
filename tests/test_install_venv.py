@@ -1,3 +1,5 @@
+import contextlib
+import io
 from pathlib import Path
 import json
 import os
@@ -145,6 +147,30 @@ class EnvironmentTests(unittest.TestCase):
             install_venv.prepare(self.root, self.release, self.root / "update", close_review=True)
         self.assertEqual(len(stops), 1)
         self.assertTrue((self.root / "update/previous/old-install").is_file())
+
+    def test_messages_follow_the_language_of_the_install_scripts(self):
+        other = "[\u3040-\u30ff\u4e00-\u9fff]"   # kana or Chinese characters
+        for lang, closing, plain in (
+                ("zh", "停止本安装的审核窗口", "需要安装目录内的普通 venv"),
+                ("en", "Stopping this installation's review window", "must be an ordinary virtual environment"),
+                ("ja", "確認画面を終了します", "通常の仮想環境にしてください"),
+                (None, "Stopping this installation's review window", "must be an ordinary virtual environment")):
+            with self.subTest(lang=lang), patch.dict(os.environ, {"DOTBRIDGE_LANG": lang or ""}):
+                if lang is None:
+                    del os.environ["DOTBRIDGE_LANG"]
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said), patch.object(install_venv.subprocess, "run"):
+                    install_venv.close_review_windows(Path("<folder>"), self.release)
+                self.env.mkdir(exist_ok=True)   # no pyvenv.cfg in it
+                with self.assertRaises(ValueError) as refused:
+                    install_venv.prepare(self.root, self.release, self.root / "backup")
+                refusal = str(refused.exception)
+                for shown, wanted, value in ((said.getvalue(), closing, "<folder>"), (refusal, plain, str(self.env))):
+                    self.assertIn(wanted, shown)
+                    self.assertIn(value, shown)
+                    if lang in ("en", None):
+                        self.assertNotRegex(shown.replace(value, ""), other)
+                self.assertFalse((self.root / "backup").exists())
 
     def test_partial_dependency_failure_restores_previous_environment(self):
         with patch.object(install_venv.subprocess, "run", side_effect=self.simulate):

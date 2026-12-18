@@ -3,12 +3,15 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 import unittest
 from unittest.mock import Mock, patch
 
 from swall import ghauth, i18n, identity, runtime, setupapi, toolrun
+from swall.state import _alive
 
 
 def status(**updates):
@@ -153,8 +156,313 @@ class LoginTests(unittest.TestCase):
         self.assertNotRegex(str(result), "secret|ABCD")
 
 
+# Stands in for gh: signed in when "account" exists. A login prints a code and waits for "authorized", as gh
+# waits for the browser; with "lingers" it then stays, as gh does between saving the login and ending.
+FAKE_GH = r"""
+import json, os, sys, time
+from pathlib import Path
+here = Path(__file__).parent
+if sys.argv[1:3] == ["auth", "status"]:
+    if not (here / "account").exists():
+        sys.exit("You are not logged into any GitHub hosts")
+    print(json.dumps({"hosts": {"github.com": [
+        {"active": True, "login": "sample-account", "state": "success", "tokenSource": "keyring"}]}}))
+else:
+    with (here / "pids").open("a") as pids:
+        print(os.getpid(), file=pids)
+    print("! First copy your one-time code: ABCD-1234", flush=True)
+    while not (here / "authorized").exists():
+        time.sleep(0.01)
+    (here / "account").touch()
+    while (here / "lingers").exists():
+        time.sleep(0.01)
+"""
+
+
+def fake_gh(folder):
+    """The path of a launcher that runs FAKE_GH as a second process, as a package manager's gh may do."""
+    folder.mkdir()
+    (folder / "gh.py").write_text(FAKE_GH, "utf-8")
+    if os.name == "nt":
+        launcher = folder / "gh.bat"
+        launcher.write_text(f'@"{sys.executable}" -I "%~dp0gh.py" %*\n', "mbcs")
+    else:
+        launcher = folder / "gh"
+        launcher.write_text(f'#!/bin/sh\n"{sys.executable}" -I "{folder / "gh.py"}" "$@"\nexit $?\n', "utf-8")
+        launcher.chmod(0o755)
+    return launcher
+
+
+def wait_until(condition, message):
+    for _ in range(1000):
+        if condition():
+            return
+        time.sleep(.01)
+    raise AssertionError(message)
+
+
+class CancelSignInTests(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.gh = fake_gh(self.root / "gh")
+        self.api = setupapi.SetupApi()
+        self.api._config = {}
+        self.api._group_config_path = lambda: self.root / "config.json"
+        self.started = []
+        login = toolrun.Tools.login
+
+        def watched(tools, cwd):
+            self.started.append(login(tools, cwd))
+            return self.started[-1]
+
+        for target, name, value in (
+                (toolrun.Tools, "path", lambda tools, name: str(self.gh)),
+                (toolrun.Tools, "login", watched),
+                (runtime, "detect", Mock(return_value={"available": True})),
+                (ghauth, "plaintext", Mock(return_value=False)),
+                (identity, "ensure", Mock(return_value={"source": "github"}))):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        browser = patch.object(ghauth.webbrowser, "open")
+        self.browser = browser.start()
+        self.addCleanup(browser.stop)
+        self.addCleanup(self.finish)
+
+    def finish(self):
+        self.api.client_setup_gh_cancel()
+        if self.api._setup_job:
+            wait_for_job(self.api._setup_job.poll)   # its last look at the account uses the folder too
+
+    def sign_in(self):
+        """Starts a sign-in and returns its poll once gh waits for the browser."""
+        job = self.api.client_setup_gh_login(True)["job"]
+
+        def poll():
+            return self.api.client_setup_gh_poll(job)
+
+        wait_until(lambda: poll()["phase"] == "device", "no device code")
+        self.assertEqual(poll()["code"], "ABCD-1234")
+        return poll
+
+    def gone(self):
+        """No process of any sign-in is left, neither the launcher nor what it started, and no folder."""
+        pids = [int(line) for line in (self.root / "gh/pids").read_text().split()]
+        self.assertEqual(len(pids), len(self.started))
+        self.assertTrue(all(child.returncode is not None for child in self.started))
+        wait_until(lambda: not any(map(_alive, pids)), "a gh process is left")
+        self.assertEqual([path.name for path in (self.root / "data").iterdir()], ["git-home"])
+
+    def test_cancel_ends_only_its_own_gh_and_a_new_sign_in_can_start(self):
+        other = fake_gh(self.root / "other")
+        bystander = toolrun._Tree([str(other), "auth", "login"], stdout=subprocess.PIPE)
+        with bystander:
+            try:
+                bystander.stdout.readline()
+                poll = self.sign_in()
+                asked = time.monotonic()
+                self.assertEqual(self.api.client_setup_gh_cancel(), {"ok": True, "running": True})
+                self.assertLess(time.monotonic() - asked, ghauth.STOP_TIMEOUT)   # did not wait in vain
+                self.assertIsNone(poll()["code"])
+                self.assertIsNone(poll()["url"])
+                self.gone()
+                result = wait_for_job(poll)
+                self.assertEqual((result["ok"], result["phase"]), (False, "cancelled"))
+                self.assertNotIn("error", result)
+                self.assertNotIn("ABCD", str(result))
+                self.assertIsNone(bystander.poll())
+                self.assertTrue(_alive(int((self.root / "other/pids").read_text())))
+            finally:
+                bystander.kill()
+        # Nothing to cancel is not an error, however often it is asked.
+        for _ in range(2):
+            self.assertEqual(self.api.client_setup_gh_cancel(), {"ok": True, "running": False})
+        poll = self.sign_in()
+        (self.root / "gh/authorized").touch()
+        result = wait_for_job(poll)
+        self.assertEqual((result["ok"], result["phase"], result["github"]["login"]), (True, "done", "sample-account"))
+        self.gone()
+        self.assertEqual(self.api.client_setup_gh_cancel(), {"ok": True, "running": False})
+        self.assertEqual(poll(), result)
+        self.assertEqual(len(self.started), 2)
+
+    @unittest.skipUnless(os.name == "nt", "Windows job objects")
+    def test_a_launcher_starts_nothing_before_it_can_be_ended_with_it(self):
+        hold = toolrun._own_job
+
+        def late(process):
+            time.sleep(1)   # longer than the launcher needs to start the second process
+            return hold(process)
+
+        with patch.object(toolrun, "_own_job", late):
+            poll = self.sign_in()
+        self.api.client_setup_gh_cancel()
+        self.gone()
+        self.assertEqual(wait_for_job(poll)["phase"], "cancelled")
+
+    @unittest.skipUnless(os.name == "nt", "Windows job objects")
+    def test_a_sign_in_that_cannot_be_started_leaves_no_process(self):
+        launched = []
+
+        def refuse(child):
+            launched.append(child.pid)
+            raise OSError("NtResumeProcess")
+
+        with patch.object(toolrun, "_resume", refuse):
+            job = self.api.client_setup_gh_login(True)["job"]
+            result = wait_for_job(lambda: self.api.client_setup_gh_poll(job))
+        self.assertEqual((result["ok"], result["phase"]), (False, "failed"))
+        self.assertEqual([_alive(pid) for pid in launched], [False])
+        self.assertEqual([path.name for path in (self.root / "data").iterdir()], ["git-home"])
+
+    def test_cancel_just_after_the_browser_authorized_leaves_the_account_signed_in(self):
+        (self.root / "gh/lingers").touch()
+        poll = self.sign_in()
+        (self.root / "gh/authorized").touch()
+        wait_until((self.root / "gh/account").exists, "gh did not save the login")
+        self.assertTrue(self.api.client_setup_gh_cancel()["running"])
+        self.gone()
+        result = wait_for_job(poll)
+        self.assertEqual((result["ok"], result["phase"], result["github"]["login"]), (True, "done", "sample-account"))
+        identity.ensure.assert_called_once_with(unittest.mock.ANY, "sample-account")
+
+    def test_cancel_returns_once_nothing_of_the_sign_in_is_left(self):
+        self.browser.side_effect = lambda url: time.sleep(.5)   # a browser that takes a moment to open
+        self.sign_in()
+        self.api.client_setup_gh_cancel()
+        self.assertEqual([child.returncode is None for child in self.started], [False])
+        self.assertEqual([path.name for path in (self.root / "data").iterdir()], ["git-home"])
+
+    def test_closing_neither_waits_for_a_slow_browser_nor_looks_the_account_up_again(self):
+        opening, opened = Event(), Event()
+        self.addCleanup(opened.set)
+        self.browser.side_effect = lambda url: (opening.set(), opened.wait(30))
+        poll = self.sign_in()
+        self.assertTrue(opening.wait(10))
+        with patch.object(ghauth, "status") as look_up:
+            asked = time.monotonic()
+            self.assertTrue(self.api._stop_sign_in(closing=True))
+            self.assertLess(time.monotonic() - asked, ghauth.STOP_TIMEOUT / 2)
+            pid = int((self.root / "gh/pids").read_text())
+            wait_until(lambda: not _alive(pid), "gh waits for the browser too")
+            self.assertEqual((poll()["done"], poll()["code"]), (False, None))
+            opened.set()
+            self.assertEqual(wait_for_job(poll)["phase"], "cancelled")
+            look_up.assert_not_called()
+        self.gone()
+
+    @unittest.skipUnless(os.name == "nt", "Windows job objects")
+    def test_cancel_waits_until_everything_gh_started_has_ended(self):
+        running, answers = toolrun._job_running, []
+
+        def slow(kernel, job):
+            answers.append(running(kernel, job) or len(answers) < 2)
+            return answers[-1]
+
+        with patch.object(toolrun, "_job_running", slow):
+            self.sign_in()
+            self.api.client_setup_gh_cancel()
+        self.assertEqual(answers[:2], [True, True])
+        self.assertFalse(answers[-1])
+
+    def test_cancel_before_gh_runs_keeps_it_from_starting(self):
+        checking, go_on = Event(), Event()
+        signed_out = dict(logged_in=False, login=None, plaintext=False, offline=False)
+
+        def check(tools):
+            checking.set()
+            go_on.wait(10)
+            return signed_out
+
+        with patch.object(ghauth, "status", side_effect=check):
+            job = self.api.client_setup_gh_login(True)["job"]
+            self.assertTrue(checking.wait(10))
+            self.assertEqual(self.api.client_setup_gh_cancel(), {"ok": True, "running": True})
+            go_on.set()
+            result = wait_for_job(lambda: self.api.client_setup_gh_poll(job))
+        self.assertEqual((result["ok"], result["phase"]), (False, "cancelled"))
+        self.assertEqual(self.started, [])
+        self.browser.assert_not_called()
+
+    def test_cancel_while_gh_starts_stops_it(self):
+        starting, go_on = Event(), Event()
+        login = toolrun.Tools.login
+
+        def slow(tools, cwd):
+            starting.set()
+            go_on.wait(10)
+            return login(tools, cwd)
+
+        with patch.object(toolrun.Tools, "login", slow), patch.object(ghauth, "STOP_TIMEOUT", .05):
+            job = self.api.client_setup_gh_login(True)["job"]
+            self.assertTrue(starting.wait(10))
+            self.api.client_setup_gh_cancel()
+            go_on.set()
+            result = wait_for_job(lambda: self.api.client_setup_gh_poll(job))
+        self.assertEqual(result["phase"], "cancelled")
+        self.assertEqual([child.poll() is None for child in self.started], [False])
+        self.browser.assert_not_called()
+
+    def test_cancel_as_the_code_arrives_or_time_runs_out_is_a_cancel(self):
+        for expired in (False, True):
+            sign_in, timers = ghauth.SignIn(), []
+
+            def timer(seconds, expire):
+                timers.append(expire)
+                return Mock()
+
+            def report(**values):
+                if values["phase"] == "device":
+                    if expired:
+                        timers[-1]()
+                    sign_in.cancel()
+
+            with self.subTest(expired=expired), patch.object(ghauth, "STOP_TIMEOUT", .05), \
+                    patch.object(ghauth, "Timer", side_effect=timer):
+                with self.assertRaises(runtime.Cancelled):
+                    ghauth.login(toolrun.Tools({}, root=self.root), report, sign_in)
+                self.gone()
+                self.browser.assert_not_called()
+
+    def test_after_cancel_an_account_that_cannot_be_checked_is_reported(self):
+        poll = self.sign_in()
+        unknown = dict(logged_in=False, login=None, plaintext=False, offline=True,
+                       error="无法验证 GitHub 登录，请检查网络后重新检测")
+        with patch.object(ghauth, "status", return_value=unknown):
+            self.api.client_setup_gh_cancel()
+            result = wait_for_job(poll)
+        self.assertEqual((result["ok"], result["error"], result["github"]), (False, unknown["error"], unknown))
+
+    def test_code_read_during_cancel_is_not_shown(self):
+        job = setupapi.Job("login")
+        job.report(phase="device", code="ABCD-1234", url=ghauth.DEVICE_URL)
+        job.stop_sign_in()
+        self.assertEqual((job.poll()["code"], job.poll()["url"]), (None, None))
+        job.report(phase="device", code="WXYZ-9876", url=ghauth.DEVICE_URL)
+        self.assertEqual((job.poll()["code"], job.poll()["url"]), (None, None))
+
+    @unittest.skipUnless(os.name == "nt", "only Windows ends the processes of a process that was killed")
+    def test_sign_in_ends_with_the_process_that_started_it(self):
+        owner = ("import sys, time\n"
+                 "sys.path.insert(0, sys.argv[1])\n"
+                 "from swall import toolrun\n"
+                 "child = toolrun._Tree(sys.argv[2:], stdout=-1)\n"
+                 "child.stdout.readline()\n"
+                 "print('waiting', flush=True)\n"
+                 "time.sleep(60)\n")
+        with subprocess.Popen([sys.executable, "-I", "-B", "-c", owner, str(toolrun.ROOT), str(self.gh), "auth", "login"],
+                              stdout=subprocess.PIPE, creationflags=toolrun.NO_WINDOW) as wizard:
+            self.assertEqual(wizard.stdout.readline().strip(), b"waiting")
+            pid = int((self.root / "gh/pids").read_text())
+            self.assertTrue(_alive(pid))
+            wizard.kill()
+            wait_until(lambda: not _alive(pid), "gh outlived the wizard")
+
+
 def wait_for_job(poll):
-    for _ in range(200):
+    for _ in range(1000):
         state = poll()
         if state.get("done"):
             return state

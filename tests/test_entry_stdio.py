@@ -100,7 +100,8 @@ class EntryStdioTests(unittest.TestCase):
             (destination / "venv").mkdir(parents=True)
             (destination / "venv/pyvenv.cfg").touch()
             proc = run_narrow(["-c", STOP_AT_FIRST_COMMAND, str(ROOT / "install_venv.py"), str(destination),
-                               "--backup", str(destination / "backup")], destination, SAFETY_WALL_CLOSE_REVIEW="1")
+                               "--backup", str(destination / "backup")], destination, SAFETY_WALL_CLOSE_REVIEW="1",
+                              DOTBRIDGE_LANG="zh")
             text = self.assert_utf8_stdout(proc, code=1)
             self.assertIn("venv", text)
             self.assertIn(str(destination), text)

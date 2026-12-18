@@ -6,13 +6,15 @@ import re
 import subprocess
 import tempfile
 import webbrowser
-from threading import Event, Timer
+from threading import Event, Lock, Timer
 
-from .runtime import SetupError
+from .runtime import Cancelled, SetupError
 
 DEVICE_URL = "https://github.com/login/device"
 CODE_TIMEOUT = 60
 AUTH_TIMEOUT = 90
+STOP_TIMEOUT = 5
+CLOSE_TIMEOUT = .25
 STATUS = ["auth", "status", "--active", "--hostname", "github.com", "--json", "hosts"]
 TOKEN = re.compile(r"(?i)(?:gh[pousr]_|github_pat_)[\w-]+|(?:bearer|oauth_token|token)\s*[:= ]\s*\S+")
 # gh before 2.106: "First copy your one-time code: ABCD-1234"; later: "One-time code (ABCD-1234) copied to clipboard".
@@ -129,13 +131,57 @@ def device_code(line):
     return match[1].upper() if match else None
 
 
-def login(tools, report):
+class SignIn:
+    """One login and the request to give it up, which may come from any thread before, while or after gh runs."""
+
+    def __init__(self, cancelled=None):
+        self.cancelled = cancelled or Event()
+        self.closing = False
+        self._lock = Lock()
+        self._child = None
+        self._over = Event()
+        self._over.set()
+
+    def __enter__(self):
+        with self._lock:
+            if self.cancelled.is_set():
+                raise Cancelled
+            self._over.clear()
+        return self
+
+    def __exit__(self, *exc):
+        with self._lock:
+            self._child = None
+        self._over.set()
+
+    def follow(self, child):
+        with self._lock:
+            self._child = child
+            if self.cancelled.is_set():
+                child.kill()
+
+    def cancel(self, closing=False):
+        """Stops gh at once, then waits for the login's thread: no gh of this login is left, none will start, and
+        its folder is gone. That thread may be held up by a browser that is slow to open. With closing, the caller
+        is a window about to go, which must not stand still: it waits a moment only, and as nobody is left to see
+        how the login ended, the account is not looked up again."""
+        with self._lock:
+            self.closing = self.closing or closing
+            self.cancelled.set()
+            if self._child:
+                self._child.kill()
+        self._over.wait(CLOSE_TIMEOUT if closing else STOP_TIMEOUT)
+
+
+def login(tools, report, sign_in=None):
+    sign_in = sign_in or SignIn()
     prior = status(tools)
     if prior["logged_in"] or prior["plaintext"] is not False or prior["offline"]:
         return prior
     data = tools.root / "data"
     data.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=data) as cwd, tools.login(cwd) as child:
+    with sign_in, tempfile.TemporaryDirectory(dir=data) as cwd, tools.login(cwd) as child:
+        sign_in.follow(child)
         expired = Event()
 
         def expire():
@@ -159,6 +205,8 @@ def login(tools, report):
                     timer = Timer(AUTH_TIMEOUT, expire)
                     timer.start()
                     report(phase="device", code=code, url=DEVICE_URL)
+                    if sign_in.cancelled.is_set():
+                        break
                     try:
                         webbrowser.open(DEVICE_URL)
                     except (OSError, webbrowser.Error):
@@ -170,11 +218,16 @@ def login(tools, report):
             if child.poll() is None:
                 child.kill()
     report(phase="recheck", code=None, url=None)
-    if expired.is_set():
+    if sign_in.closing:
+        raise Cancelled   # The gh that looks the account up would outlive the window.
+    if expired.is_set() and not sign_in.cancelled.is_set():
         if opened:
             raise SetupError("等待 GitHub 授权超时。请重新登录，在浏览器中输入新验证码并完成授权。")
         raise SetupError("获取 GitHub 验证码超时。请检查网络和代理设置后重新登录。")
+    # Whether gh finished just before it was stopped is for gh to say, not for the request to cancel.
     final = status(tools)
     if not final["logged_in"] and "error" not in final:
+        if sign_in.cancelled.is_set():
+            raise Cancelled
         raise SetupError("GitHub 登录未完成，请检查网络或重新登录")
     return final

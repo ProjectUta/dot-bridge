@@ -49,7 +49,7 @@
 
 ### `setup_later()`
 
-仅安装引导窗口可用，不接收参数。“稍后再说”和窗口右上角的关闭键调用它关闭引导窗口，不写 `data/setup.json`，下次从入口打开时仍进入引导。后端不保存任何选择：第 1 步未保存的转交和工作文件夹由页面在调用前先保存，其他各步的选择在操作时已经保存。安装或登录任务进行中返回 `{"ok":false,"error":"…"}`，其他写操作（例如“我的设备”连接此电脑）占着写锁时返回忙，窗口都保持打开。
+仅安装引导窗口可用，不接收参数。“稍后再说”和窗口右上角的关闭键调用它关闭引导窗口，不写 `data/setup.json`，下次从入口打开时仍进入引导。后端不保存任何选择：第 1 步未保存的转交和工作文件夹由页面在调用前先保存，其他各步的选择在操作时已经保存。GitHub 登录进行中时先停掉 gh、取消登录，再关窗口，不等浏览器打开，也不再查一次登录状态。安装任务进行中返回 `{"ok":false,"error":"…"}`，其他写操作（例如“我的设备”连接此电脑）占着写锁时返回忙，窗口都保持打开。
 
 ```json
 {"args": [], "result": {"ok": true}}
@@ -111,6 +111,8 @@
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.32 以上。gh 不看版本号，要求 `gh auth` 的 status、login、logout 支持 Dot Bridge 用到的选项。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
+`git`、`gh` 不可用时 `available` 为 false，`error` 给出原因。另有 `found`：只在找到了程序时出现，值为 true。`available` 为 false 而 `found` 为 true，表示电脑上有这个程序但用不了（版本太旧、缺少必要选项、无法运行），引导标“不可用”并显示 `error`。没有 `found` 表示没找到，引导标“未安装”。
+
 `git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导只列 `installed` 为真的 CLI，没装的不显示、不提供安装；一个都没有时只显示一句不点名产品的说明。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
 
 ```json
@@ -161,6 +163,18 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ```json
 {"args":["sample-login"],"result":{"ok":true,"job":"sample-login","done":false,"phase":"device","code":"ABCD-1234","url":"https://github.com/login/device"}}
+```
+
+### `client_setup_gh_cancel()`
+
+取消进行中的 GitHub 登录，不接收参数。返回时，本次登录启动的 gh 及其子进程已停止，一次性验证码已清除；电脑上其他 gh 不受影响。`running` 表示调用时是否有登录在进行。没有进行中的登录（还没开始、已经结束、已经取消）时 `running` 为 false，不算失败，可以重复调用。gh 一调用就停；系统打开浏览器很慢时，最多等 5 秒才返回。
+
+结果仍由 `client_setup_gh_poll(job)` 给出，继续轮询直到 `done=true`。后端停掉 gh 后重新查一次登录状态，以它为准：浏览器里刚好已经授权、gh 已存下登录时，与登录成功相同；没有登录时 `ok=false`、`phase` 为 `cancelled`，没有 `error`；查不到登录状态或发现明文令牌时，`phase` 为 `done`，`ok=false`，`error` 和 `github` 给出原因。结束后可以马上重新登录。
+
+引导窗口以任何方式关闭时，进行中的登录同样取消，但不再查登录状态，下次打开引导时重新检测。Windows 上引导进程意外结束时，系统会一并结束它启动的 gh。
+
+```json
+{"args":[],"result":{"ok":true,"running":true}}
 ```
 
 ### `client_setup_open_cli(backend, action, confirmed=false, expected=null)`
@@ -1652,7 +1666,8 @@ main.py send-status ID [--json]
 | `no_bridge` | `client_add_group_check`、`client_add_group` | 仓库里还没有桥。按 `can_create` 决定是否给出建桥入口 |
 | `create_bridge` | 同上 | 仓库里的 `.bridge/PROTOCOL.md` 不是普通文件，不能加入。界面与 `no_bridge` 同样处理 |
 | `join_failed` | 名字以 `client_add_group`、`client_create_bridge`、`client_write_request` 开头的方法 | 没有对应译文的失败。英文和日文界面的 `error` 已换成一句通用提示，中文界面仍是原句。照常显示 `error` |
-| `preview_changed` | `announce_send`、`client_update_preview`、`client_update_install` | 公告或更新与预览时不同，或没有可安装的更新。需要重新预览。更新预览的哈希含界面语言，切换语言后也要重新预览 |
+| `preview_changed` | `announce_send`、`client_update_install` | 公告或更新与预览时不同，或这个更新不能安装（`can_install` 为 false）。需要重新预览。更新预览的哈希含界面语言，切换语言后也要重新预览 |
+| `no_update` | `client_update_preview`、`client_update_install` | 没有已验证、可安装的更新，例如预览之前已经更新过。再试结果相同，界面只留“关闭” |
 | `confirm_required` | `client_update_install` | 没有传入明确的确认 |
 | `unverified` | `client_update_preview`、`client_update_install` | 更新缺少签名或验签失败 |
 | `invalid` | 四个 `client_update_*` 方法 | `update_source`、更新清单、安装记录或安装包的内容无效 |

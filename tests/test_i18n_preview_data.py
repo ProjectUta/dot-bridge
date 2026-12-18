@@ -93,7 +93,7 @@ def mock_catalog():
     return static.load_catalog_text("mock", (WEB / "i18n" / "mock.js").read_text("utf-8"))
 
 
-def m1_only_runs():
+def mock_only_runs():
     """Runs of Han and kana (3 or more) in the zh values of the mock catalog that no other page script or page
     writes: if one shows up on an en or ja page, it came from this catalog and was left in Chinese."""
     others = "".join((WEB / name).read_text("utf-8") for name in
@@ -111,7 +111,7 @@ def m1_only_runs():
     return sorted(run for run in runs if run not in others)
 
 
-class M1CatalogTests(unittest.TestCase):
+class PreviewDataCatalogTests(unittest.TestCase):
     def test_the_range_has_no_chinese_outside_the_catalog(self):
         violations, errors, _catalogs = static.run()
         self.assertEqual(errors, [])
@@ -128,14 +128,14 @@ class M1CatalogTests(unittest.TestCase):
         self.assertEqual(sorted(set(mock_catalog()["zh"]) - used), [])
 
     def test_the_leftover_check_has_text_to_look_for(self):
-        runs = m1_only_runs()
+        runs = mock_only_runs()
         self.assertIn("已接受仓库邀请", runs)        # a sample notice
         self.assertIn("邮箱同样可以冒填", runs)       # formatCommitters' tooltip
         self.assertGreater(len(runs), 30)
 
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
-class M1PageTests(unittest.TestCase):
+class PreviewDataPageTests(unittest.TestCase):
     def node(self, script):
         result = subprocess.run(["node", "-e", HEAD + script], cwd=WEB, capture_output=True, encoding="utf-8",
                                 errors="replace", timeout=120)
@@ -288,7 +288,7 @@ run(async () => {
         # sidebar opened in the language (its switch fetches the data again). The open notice sheet repaints the notices it
         # already has, and the chat card only takes the language on a preview switch, until its next refresh:
         # both are checked opened in the language only.
-        runs = m1_only_runs()
+        runs = mock_only_runs()
         committers = {"en": "Committers: reedfox (Git: Reed Fox), tidemint",
                       "ja": "コミット作成者：reedfox（Git：Reed Fox）、tidemint"}
         brief = {"en": "Committers: reedfox +1", "ja": "コミット：reedfox ほか 1 人"}   # the sidebar is narrow

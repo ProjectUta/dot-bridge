@@ -139,6 +139,9 @@
       gh_login_btn: "登录 GitHub",
       gh_retry_btn: "重新登录 GitHub",
       gh_logging_in: "授权中…",
+      gh_cancel_btn: "取消登录",
+      gh_cancelling: "正在取消…",
+      gh_login_cancelled: "已取消 GitHub 登录",
       gh_shared_note: "Dot Bridge 要求 gh 使用系统凭据库。此登录与本机其他 gh 共用，卸载后仍会保留。",
       gh_confirm_title: "确认登录 GitHub",
       gh_confirm_body: "即将调用 GitHub CLI 进行浏览器设备授权。请注意：",
@@ -423,6 +426,9 @@
       gh_login_btn: "Sign in to GitHub",
       gh_retry_btn: "Sign in to GitHub again",
       gh_logging_in: "Signing in…",
+      gh_cancel_btn: "Cancel sign-in",
+      gh_cancelling: "Cancelling…",
+      gh_login_cancelled: "GitHub sign-in cancelled",
       gh_shared_note: "Dot Bridge requires gh to use the system credential store. The login is shared with other gh installations and survives uninstall.",
       gh_confirm_title: "Confirm GitHub sign-in",
       gh_confirm_body: "Dot Bridge will start GitHub CLI browser device authentication. Please note:",
@@ -707,6 +713,9 @@
       gh_login_btn: "GitHub にログイン",
       gh_retry_btn: "GitHub に再ログイン",
       gh_logging_in: "認証中…",
+      gh_cancel_btn: "ログインをキャンセル",
+      gh_cancelling: "キャンセル中…",
+      gh_login_cancelled: "GitHub へのログインをキャンセルしました",
       gh_shared_note: "システム認証情報ストアの使用が必要です。ログインは他の gh と共有され、アンインストール後も残ります。",
       gh_confirm_title: "GitHub ログインの確認",
       gh_confirm_body: "GitHub CLI によるブラウザデバイス認証を開始します。以下をご確認ください：",
@@ -936,6 +945,7 @@
   var ghDeviceNoteEl = document.getElementById("gh-device-note");
   var ghLoginErrorEl = document.getElementById("gh-login-error");
   var ghLoginBtnEl = document.getElementById("gh-login-btn");
+  var ghCancelBtnEl = document.getElementById("gh-cancel-btn");
   var ghLoginPhaseTextEl = document.getElementById("gh-login-phase-text");
   var ghSharedNoteEl = document.getElementById("gh-shared-note");
   var ghIdentityTitleEl = document.getElementById("gh-identity-title");
@@ -1074,6 +1084,7 @@
       code: null,
       url: null,
       error: "",
+      cancelling: false,
       timer: null
     },
     aiTab: null, /* "cli" | "api" | null */
@@ -1527,18 +1538,19 @@
   function renderLaterButton() {
     laterBtnEl.textContent = t("later");
     laterBtnEl.classList.remove("is-hidden-el");
-    /* Closing would cut off a running download or GitHub sign-in. While the devices card connects
-       this computer, the backend's write lock is taken and closing would only be refused as busy.
-       A preference being saved does not disable it: leaving the folder field starts that save, and
-       the click that left it would be lost. handleLater waits for the save instead. */
-    laterBtnEl.disabled = state.leaving || state.installJob.active || state.ghLogin.active ||
+    /* Closing would cut off a running download. While the devices card connects this computer, the
+       backend's write lock is taken and closing would only be refused as busy. A GitHub sign-in does
+       not disable it: that waits for somebody at a browser, and the backend cancels it before it
+       closes the window. Nor does a preference being saved: leaving the folder field starts that
+       save, and the click that left it would be lost. handleLater waits for the save instead. */
+    laterBtnEl.disabled = state.leaving || state.installJob.active ||
       state.devices.busy || state.notConnected;
     renderWindowButtons();
   }
 
   /* Minimize and close at the top right, in place of the title bar the frameless window lacks. Close is
      Later under another name: the same handler, disabled whenever Later is. Minimize only hides the window,
-     so it stays available while a download or a sign-in runs. Both stay above a dialog's backdrop, which
+     so it stays available while a download runs. Both stay above a dialog's backdrop, which
      covers Later: minimize still works there, close waits until the dialog is closed. */
   function renderWindowButtons() {
     minimizeBtnEl.setAttribute("aria-label", t("window_minimize"));
@@ -2351,7 +2363,7 @@
 
     var anyJobBusy = state.installJob.active || state.ghLogin.active;
     /* Label and state are set on every render so the button is never a blank block. */
-    ghLoginBtnEl.textContent = state.ghLogin.active ? t("gh_logging_in")
+    ghLoginBtnEl.textContent = state.ghLogin.active && !state.ghLogin.cancelling ? t("gh_logging_in")
       : t(state.ghLogin.error ? "gh_retry_btn" : "gh_login_btn");
     if (github.logged_in && !plaintextIssue && !state.ghLogin.active) {
       ghLoginBtnEl.classList.add("is-hidden-el");
@@ -2360,9 +2372,12 @@
       ghLoginBtnEl.classList.remove("is-hidden-el");
       ghLoginBtnEl.disabled = !ghToolOk || github.offline || plaintextIssue || anyJobBusy;
     }
+    ghCancelBtnEl.textContent = t(state.ghLogin.cancelling ? "gh_cancelling" : "gh_cancel_btn");
+    ghCancelBtnEl.disabled = state.ghLogin.cancelling;
+    ghCancelBtnEl.classList.toggle("is-hidden-el", !state.ghLogin.active);
     renderLaterButton();
 
-    if (state.ghLogin.active) {
+    if (state.ghLogin.active && !state.ghLogin.cancelling) {
       var pKey = "gh_phase_" + (state.ghLogin.phase || "starting");
       ghLoginPhaseTextEl.textContent = t(pKey);
     } else {
@@ -2719,6 +2734,7 @@
         return;
       }
       state.ghLogin.active = true;
+      state.ghLogin.cancelling = false;
       state.ghLogin.job = res.job;
       state.ghLogin.phase = res.phase || "starting";
       renderGithubStep();
@@ -2745,7 +2761,7 @@
       }
       state.ghLogin.phase = res.phase || state.ghLogin.phase;
 
-      if (res.phase === "device") {
+      if (res.phase === "device" && !state.ghLogin.cancelling) {
         state.ghLogin.code = res.code || null;
         state.ghLogin.url = res.url || null;
       } else {
@@ -2762,6 +2778,10 @@
         }
         if (res.ok === true) {
           finishGhLogin(true, "");
+        } else if (res.phase === "cancelled") {
+          endGhLogin("");
+          renderGithubStep();
+          if (!state.leaving) showToast(t("gh_login_cancelled"));
         } else {
           finishGhLogin(false, res.error || t("gh_login_fail"));
         }
@@ -2780,13 +2800,37 @@
     });
   }
 
-  function finishGhLogin(ok, errMsg) {
+  /* Asks the backend to stop gh. How the sign-in ended still comes through the poll: it may have
+     succeeded in the browser a moment before, and then this computer is signed in. */
+  function cancelGhLogin() {
+    if (!state.ghLogin.active || state.ghLogin.cancelling) return;
+    var jobId = state.ghLogin.job;
+    state.ghLogin.cancelling = true;
+    clearGhDeviceSecrets();
+    renderGithubStep();
+    window.DotBridgeData.setupGhCancel().then(function (res) {
+      if (!state.ghLogin.active || state.ghLogin.job !== jobId) return;
+      if (!res || res.ok === false) {
+        state.ghLogin.cancelling = false;
+        renderGithubStep();
+        showToast((res && res.error) || t("setup_failed"), 3400);
+      }
+      scheduleGhPoll(true);
+    });
+  }
+
+  function endGhLogin(error) {
     stopGhPoll();
     state.ghLogin.active = false;
     state.ghLogin.job = null;
     state.ghLogin.phase = null;
+    state.ghLogin.cancelling = false;
     clearGhDeviceSecrets();
-    state.ghLogin.error = ok ? "" : (errMsg || t("gh_login_fail"));
+    state.ghLogin.error = error;
+  }
+
+  function finishGhLogin(ok, errMsg) {
+    endGhLogin(ok ? "" : (errMsg || t("gh_login_fail")));
     if (ok) {
       showToast(t("gh_login_done"));
     }
@@ -3671,6 +3715,7 @@
     state.ghLogin.active = false;
     state.ghLogin.job = null;
     state.ghLogin.phase = null;
+    state.ghLogin.cancelling = false;
     state.ghLogin.error = "";
     state.selectedProviderId = "api-openai";
     state.apiFormDrafts = {};
@@ -3745,6 +3790,7 @@
   });
 
   ghLoginBtnEl.addEventListener("click", promptGhLogin);
+  ghCancelBtnEl.addEventListener("click", cancelGhLogin);
   ghCopyCodeBtnEl.addEventListener("click", function () {
     if (state.ghLogin.code) copyText(state.ghLogin.code);
   });

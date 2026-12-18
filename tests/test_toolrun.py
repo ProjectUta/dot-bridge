@@ -33,7 +33,7 @@ class LauncherTests(unittest.TestCase):
         done = subprocess.CompletedProcess([], 0, b"", b"")
         with patch.dict(os.environ, hostile, PATH="untrusted", XDG_CONFIG_HOME=str(self.root / "xdg")), \
                 patch.object(subprocess, "run", return_value=done) as run, \
-                patch.object(subprocess, "Popen") as popen:
+                patch.object(toolrun, "_Tree") as popen:
             gitio.Git(self.repo, tools=self.tools).run("rev-parse", "HEAD")
             program, gh = send.gh_command(self.config, None, timeout=20)
             gh([program, "api", "user"])
@@ -76,7 +76,8 @@ class LauncherTests(unittest.TestCase):
                 return child
 
             with patch.object(subprocess, "run", side_effect=spawn), \
-                    patch.object(subprocess, "Popen", side_effect=spawn):
+                    patch.object(subprocess, "Popen", side_effect=spawn), \
+                    patch.object(toolrun, "_Tree", side_effect=spawn):
                 self.tools.run("git", ["--version"], timeout=5)
                 self.tools.run("gh", ["--version"], timeout=5)
                 self.tools.login(self.root)

@@ -3,10 +3,13 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+import time
+from contextlib import suppress
 from io import BytesIO
-from threading import Event, Timer
+from threading import Event, Lock, Timer
 
 from .executable import ROOT, resolve_executable
 
@@ -44,6 +47,115 @@ def system_dirs():
         system = Path(buf.value)
         return [str(system), str(system.parent), str(system / "OpenSSH")]
     return ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
+
+
+def _jobs():
+    """A private kernel32 function table for job objects."""
+    import ctypes as c
+    from ctypes import wintypes as w
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    for name, result, *args in (
+            ("CreateJobObjectW", w.HANDLE, c.c_void_p, w.LPCWSTR),
+            ("SetInformationJobObject", w.BOOL, w.HANDLE, c.c_int, c.c_void_p, w.DWORD),
+            ("QueryInformationJobObject", w.BOOL, w.HANDLE, c.c_int, c.c_void_p, w.DWORD, c.c_void_p),
+            ("AssignProcessToJobObject", w.BOOL, w.HANDLE, w.HANDLE),
+            ("TerminateJobObject", w.BOOL, w.HANDLE, w.UINT),
+            ("CloseHandle", w.BOOL, w.HANDLE)):
+        function = getattr(kernel, name)
+        function.restype, function.argtypes = result, args
+    return kernel
+
+
+def _own_job(process):
+    """A Windows job with process and all it starts from now on, or None. Closing its handle ends them, and the
+    system closes it when this process ends, however that happens."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class Limits(c.Structure):   # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("times", c.c_int64 * 2), ("flags", w.DWORD), ("working_set", c.c_size_t * 2),
+                    ("processes", w.DWORD), ("affinity", c.c_size_t), ("classes", w.DWORD * 2),
+                    ("io", c.c_uint64 * 6), ("memory", c.c_size_t * 4)]
+
+    kernel = _jobs()
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    limits = Limits(flags=0x2000)   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not (kernel.SetInformationJobObject(job, 9, c.byref(limits), c.sizeof(limits))
+            and kernel.AssignProcessToJobObject(job, int(process._handle))):
+        kernel.CloseHandle(job)
+        return None
+    return job
+
+
+def _resume(process):
+    import ctypes as c
+    from ctypes import wintypes as w
+    resume = c.WinDLL("ntdll").NtResumeProcess
+    resume.restype, resume.argtypes = c.c_long, [w.HANDLE]
+    if resume(int(process._handle)) < 0:
+        raise OSError("NtResumeProcess")
+
+
+def _job_running(kernel, job):
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class Accounting(c.Structure):   # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+        _fields_ = [("times", c.c_int64 * 4), ("faults", w.DWORD), ("total", w.DWORD), ("active", w.DWORD),
+                    ("ended", w.DWORD)]
+
+    state = Accounting()
+    return bool(kernel.QueryInformationJobObject(job, 1, c.byref(state), c.sizeof(state), None) and state.active)
+
+
+class _Tree(subprocess.Popen):
+    """A program and everything it starts: a package manager's gh may be a launcher that runs the real one.
+    kill() ends all of them and nothing else, and leaving the with block leaves none behind. On Windows they
+    also end with this process, however it ends. Only if it is killed in the fraction of a millisecond between
+    starting the program and putting it in the job, the program stays, suspended before its first instruction."""
+
+    def __init__(self, command, **kwargs):
+        self._job, self._job_lock = None, Lock()
+        if os.name != "nt":
+            super().__init__(command, start_new_session=True, **kwargs)
+            return
+        # Suspended (CREATE_SUSPENDED) until the job holds it: what it starts is in the job from the first one on.
+        super().__init__(command, creationflags=NO_WINDOW | 0x4, **kwargs)
+        try:
+            self._job = _own_job(self)
+            _resume(self)
+        except BaseException:
+            self.kill()
+            self.__exit__(None, None, None)
+            raise
+
+    def kill(self):
+        with self._job_lock:
+            if self._job:
+                _jobs().TerminateJobObject(self._job, 1)
+            elif os.name == "nt":
+                super().kill()
+            elif self.returncode is None:
+                # Not waited for yet, so the number of its process group cannot have gone to another one.
+                with suppress(ProcessLookupError, PermissionError):
+                    os.killpg(self.pid, signal.SIGKILL)
+
+    def __exit__(self, *exc):
+        try:
+            super().__exit__(*exc)
+        finally:
+            with self._job_lock:
+                job, self._job = self._job, None
+            if job:
+                # What it started may end a moment after it, and holds the working folder until then.
+                kernel = _jobs()
+                kernel.TerminateJobObject(job, 1)
+                deadline = time.monotonic() + 2
+                while _job_running(kernel, job) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                kernel.CloseHandle(job)
 
 
 class Tools:
@@ -153,10 +265,9 @@ class Tools:
 
     def login(self, cwd):
         _suppress_dialogs()
-        return subprocess.Popen([self.path("gh"), "auth", "login", "--hostname", "github.com",
-                                 "--git-protocol", "https", "--web"], cwd=cwd, env=self.environment(),
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                creationflags=NO_WINDOW)
+        return _Tree([self.path("gh"), "auth", "login", "--hostname", "github.com",
+                      "--git-protocol", "https", "--web"], cwd=cwd, env=self.environment(),
+                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
 def read_prefix(command, env, limit, timeout, stdin=subprocess.DEVNULL):

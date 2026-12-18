@@ -612,7 +612,7 @@ run(async () => {
 
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
-class D3SwitchTests(unittest.TestCase):
+class NoticesUpdatesSwitchTests(unittest.TestCase):
     def node(self, script):
         result = subprocess.run(["node", "-e", script], cwd=WEB, capture_output=True, encoding="utf-8",
                                 errors="replace", timeout=120)

@@ -955,9 +955,10 @@ def install(source, destination, revision, dry_run, backend="none", *, desktop=F
                 if desktop:
                     subprocess.run([*powershell, str(stage / tray_script), "-Operation", "prepare",
                                     "-Root", str(destination)], check=True)
-            # Pass intent to the pinned provisioner without changing its CLI.
+            # Pass intent and language to the pinned provisioner without changing its CLI.
             close_for_venv = desktop or replacing_programs
-            subprocess.run(provision, env=dict(os.environ, SAFETY_WALL_CLOSE_REVIEW="1" if close_for_venv else "0"),
+            subprocess.run(provision, env=dict(os.environ, SAFETY_WALL_CLOSE_REVIEW="1" if close_for_venv else "0",
+                                               DOTBRIDGE_LANG=_installer_language()),
                            check=True)
             try:
                 if replacing_programs:
@@ -1072,13 +1073,16 @@ def _language_code(value):
 _command_line = False
 
 
-def _installer_text(zh, en, ja):
-    """命令行运行时按语言三选一：DOTBRIDGE_LANG（安装、卸载脚本按各自的顺序定好后交给本进程，一次安装只用一种语言）
-    → 本安装存的界面语言 → 系统显示语言；认不出的按英文。被应用当库导入时一律是中文。"""
+def _installer_language():
+    """命令行运行时依次看 DOTBRIDGE_LANG（安装、卸载脚本按各自的顺序定好后交给本进程，一次安装只用一种语言）、
+    本安装存的界面语言、系统显示语言；认不出的按英文。被应用当库导入时一律是中文。"""
     if not _command_line:
-        return zh
-    lang = _language_code(os.environ.get("DOTBRIDGE_LANG") or _saved_language or _system_language())
-    return {"zh": zh, "en": en, "ja": ja}[lang]
+        return "zh"
+    return _language_code(os.environ.get("DOTBRIDGE_LANG") or _saved_language or _system_language())
+
+
+def _installer_text(zh, en, ja):
+    return {"zh": zh, "en": en, "ja": ja}[_installer_language()]
 
 
 def saved_choice(root, key):

@@ -4449,6 +4449,10 @@
       if (!active || active.kind !== "login" || active.job !== job) {
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "invalid_job") });
       }
+      if (active.cancelled) {
+        active.done = true;
+        return Promise.resolve({ ok: false, job: job, done: true, phase: "cancelled", code: null, url: null });
+      }
       active.tick += 1;
       if (active.tick > 4 && getQueryParam("gh_login") === "timeout") {
         // ?gh_login=timeout: nobody enters the code, and the backend gives up as it does after its wait.
@@ -4497,6 +4501,16 @@
         github: setupMock.github,
         identity: setupMock.identity
       }));
+    },
+
+    setupGhCancel: function () {
+      if (isPywebviewPresent()) {
+        return callApi("client_setup_gh_cancel", []);
+      }
+      var active = setupMock.activeJob;
+      var running = Boolean(active && active.kind === "login" && !active.done);
+      if (running) active.cancelled = true;
+      return Promise.resolve({ ok: true, running: running });
     },
 
     setupOpenCli: function (backend, action, confirmed, expected) {

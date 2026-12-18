@@ -85,17 +85,17 @@ def _catalog_problems(module):
     return problems
 
 
-def _unit_module(name, **tables):
+def _catalog_module(name, **tables):
     module = ModuleType(f"swall.catalog.{name}")
     module.__dict__.update(tables)
     return module
 
 
-def _fresh_i18n(units):
+def _fresh_i18n(modules):
     """Run swall/i18n.py again as a new module whose catalog modules are the given ones; swall.i18n is untouched."""
     spec = importlib.util.spec_from_file_location("swall._i18n_copy", i18n.__file__)
     module = importlib.util.module_from_spec(spec)
-    with patch.dict(sys.modules, {f"swall.catalog.{name}": unit for name, unit in units.items()}):
+    with patch.dict(sys.modules, {f"swall.catalog.{name}": given for name, given in modules.items()}):
         spec.loader.exec_module(module)
     return module
 
@@ -124,7 +124,7 @@ class LanguageTests(unittest.TestCase):
                     if lang == "en":
                         self.assertEqual(_stray_cjk(catalog[key], source, en_ok.get(key, ())), [])
 
-    def test_unit_catalogs_are_pure_data_with_the_documented_shapes(self):
+    def test_module_catalogs_are_pure_data_with_the_documented_shapes(self):
         names = sorted(path.stem for path in CATALOG_DIR.glob("*.py") if path.stem != "__init__")
         self.assertEqual(names, sorted(i18n._CATALOG_MODULES))
         self.assertEqual((CATALOG_DIR / "__init__.py").read_bytes().strip(), b"")
@@ -143,13 +143,13 @@ class LanguageTests(unittest.TestCase):
                 for key, values in module.DIAGNOSTICS.items():
                     self.assertEqual([i18n.CATALOGS[lang][key] for lang in i18n.LANGS], [key, *values])
 
-    def test_import_merges_every_unit_catalog(self):
-        units = {name: _unit_module(name, MESSAGES={f"probe_{name}": (f"\u63a2\u9488 {name}", f"Probe {name}",
+    def test_import_merges_every_module_catalog(self):
+        modules = {name: _catalog_module(name, MESSAGES={f"probe_{name}": (f"\u63a2\u9488 {name}", f"Probe {name}",
                                                                      f"\u30d7\u30ed\u30fc\u30d6 {name}")})
                  for name in i18n._CATALOG_MODULES}
-        units["api"].DIAGNOSTICS = {"\u63a2\u9488 {label} \u574f\u4e86": ("Probe {label} is broken.", "\u30d7\u30ed\u30fc\u30d6 {label} \u304c\u58ca\u308c\u3066\u3044\u307e\u3059\u3002")}
-        units["api"].FIELDS = {"label": "[a-z]+"}
-        copy = _fresh_i18n(units)
+        modules["api"].DIAGNOSTICS = {"\u63a2\u9488 {label} \u574f\u4e86": ("Probe {label} is broken.", "\u30d7\u30ed\u30fc\u30d6 {label} \u304c\u58ca\u308c\u3066\u3044\u307e\u3059\u3002")}
+        modules["api"].FIELDS = {"label": "[a-z]+"}
+        copy = _fresh_i18n(modules)
         for name in i18n._CATALOG_MODULES:
             self.assertEqual([copy.t(f"probe_{name}", lang) for lang in copy.LANGS],
                              [f"\u63a2\u9488 {name}", f"Probe {name}", f"\u30d7\u30ed\u30fc\u30d6 {name}"])
@@ -157,14 +157,14 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(copy.diagnostic("\u63a2\u9488 abc \u574f\u4e86", "ja"), "\u30d7\u30ed\u30fc\u30d6 abc \u304c\u58ca\u308c\u3066\u3044\u307e\u3059\u3002")
         self.assertEqual(copy.diagnostic("\u63a2\u9488 ABC \u574f\u4e86", "en"), "\u63a2\u9488 ABC \u574f\u4e86")   # the module's field pattern
         self.assertNotIn("probe_api", i18n.CATALOGS["zh"])
-        units["api"].MESSAGES = {"no_ai": ("\u4e2d", "en", "\u65e5")}
+        modules["api"].MESSAGES = {"no_ai": ("\u4e2d", "en", "\u65e5")}
         with self.assertRaisesRegex(ValueError, "'no_ai' is defined in both i18n and api"):
-            _fresh_i18n(units)
-        units["api"].MESSAGES = {"probe_groups": ("\u4e2d", "en", "\u65e5")}
+            _fresh_i18n(modules)
+        modules["api"].MESSAGES = {"probe_groups": ("\u4e2d", "en", "\u65e5")}
         with self.assertRaisesRegex(ValueError, "'probe_groups' is defined in both groups and api"):
-            _fresh_i18n(units)
+            _fresh_i18n(modules)
 
-    def test_unit_catalog_checks_catch_bad_entries(self):
+    def test_module_catalog_checks_catch_bad_entries(self):
         good = SimpleNamespace(MESSAGES={"group_joined": ("\u5df2\u52a0\u5165", "Joined", "\u53c2\u52a0\u3057\u307e\u3057\u305f"),
                                          "letters_n": ("{n} \u5c01", {"one": "One letter", "other": "{n} letters"}, "{n} \u901a"),
                                          "risk_high": ("\u9ad8", "High", "\u9ad8"),

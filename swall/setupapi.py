@@ -154,16 +154,26 @@ class Job:
     def __init__(self, kind):
         self.kind = kind
         self.cancel = Event()
+        self.sign_in = ghauth.SignIn(self.cancel)
         self.lock = Lock()
         self.state = dict(ok=True, job=uuid.uuid4().hex, done=False, phase="starting")
 
     def report(self, **values):
         with self.lock:
+            if self.cancel.is_set() and values.get("code"):
+                values.update(code=None, url=None)   # a device code read while the sign-in was being cancelled
             self.state.update(values)
 
     def poll(self):
         with self.lock:
             return self.state.copy()
+
+    def stop_sign_in(self, closing=False):
+        """Once this returns, the sign-in's gh is gone. How it ended still comes through poll(). closing: see
+        SignIn.cancel."""
+        self.cancel.set()
+        self.report(code=None, url=None)
+        self.sign_in.cancel(closing)
 
     def start(self, worker):
         def run():
@@ -235,7 +245,7 @@ class SetupApi:
             if not all(runtime.detect(root, self._config, tool)["available"] for tool in ("git", "gh")):
                 raise runtime.SetupError("请先准备 Git 和 gh")
             tools = toolrun.Tools(self._config, root=root)
-            login = ghauth.login(tools, job.report)
+            login = ghauth.login(tools, job.report, job.sign_in)
             if login.get("error"):
                 return dict(github=login, ok=False, error=login["error"])
             author = identity.ensure(tools, login["login"])
@@ -245,6 +255,18 @@ class SetupApi:
 
     def client_setup_gh_poll(self, job):
         return self._poll_setup("login", job)
+
+    def _stop_sign_in(self, closing=False):
+        """Whether there was a sign-in to stop."""
+        job = self._setup_job
+        running = bool(job and job.kind == "login" and not job.poll()["done"])
+        if running:
+            job.stop_sign_in(closing)
+        return running
+
+    def client_setup_gh_cancel(self):
+        """Not an error when no sign-in runs: it may have ended a moment ago, or been cancelled already."""
+        return dict(ok=True, running=self._stop_sign_in())
 
     def client_setup_open_cli(self, backend, action, confirmed=False, expected=None):
         return open_cli(backend, action, confirmed, getattr(self, "_config", {}), expected)

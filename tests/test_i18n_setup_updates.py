@@ -269,6 +269,9 @@ class UpdateTests(unittest.TestCase):
                 with self.subTest(line=node.value.lineno):
                     self.assertIn(node.value.value, codes)   # a code, never a sentence
         self.assertGreater(raised, 25)
+        # The API document explains every code a failed call can return (network is only an error_code).
+        listed = (ROOT / "docs/API-client-v2.md").read_text("utf-8").split("### 失败代码", 1)[1].split("\n### ", 1)[0]
+        self.assertEqual(codes - {"network"} - set(re.findall(r"(?m)^\| `(\w+)` \|", listed)), set())
 
     def test_status_keeps_the_check_code_and_names_it(self):
         self._fetch.side_effect = OSError("offline")

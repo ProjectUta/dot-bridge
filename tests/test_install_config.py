@@ -1391,7 +1391,7 @@ class InstallConfigTests(unittest.TestCase):
         git = ["git", "-C", str(self.repo), "-c", "user.name=Tester", "-c", "user.email=test@example.invalid"]
         subprocess.run([*git, "add", str(helper)], check=True)
         subprocess.run([*git, "commit", "-qm", "tray release"], check=True)
-        calls = []
+        calls, languages = [], []
         native_run = subprocess.run
         stop_fails = False
 
@@ -1414,6 +1414,7 @@ class InstallConfigTests(unittest.TestCase):
                 calls.append("restore")
             elif "--backup" in argv:
                 self.assertEqual(kwargs["env"]["SAFETY_WALL_CLOSE_REVIEW"], "1")
+                languages.append(kwargs["env"]["DOTBRIDGE_LANG"])
                 calls.append("provision")
             else:
                 return native_run(argv, **kwargs)
@@ -1433,6 +1434,13 @@ class InstallConfigTests(unittest.TestCase):
                     install(self.release, destination, "HEAD", False, desktop=desktop)
                     expected = ["stop tray"] if desktop else []
                     self.assertEqual(calls, expected + ["provision", "stop review", "publish"])
+            # Run by hand, without the install script that sets DOTBRIDGE_LANG: install_venv.py speaks the language
+            # this installer chose.
+            with patch.dict(os.environ), patch("install_snapshot._command_line", True), \
+                    patch("install_snapshot._saved_language", "ja"):
+                os.environ.pop("DOTBRIDGE_LANG", None)
+                install(self.release, destination, "HEAD", False)
+            self.assertEqual(languages[-1], "ja")
             stop_fails = True
             calls.clear()
             with self.assertRaises(subprocess.CalledProcessError):

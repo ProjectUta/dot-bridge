@@ -17,6 +17,11 @@ IDENTITY = ("import json, os, sys; print(json.dumps(os.path.normcase(os.path.rea
             "getattr(sys, '_base_executable', sys.executable)))))")
 
 
+def text(zh, en, ja):
+    """One of the three, by the language the installer passes in DOTBRIDGE_LANG; English without one."""
+    return {"zh": zh, "ja": ja}.get(os.environ.get("DOTBRIDGE_LANG"), en)
+
+
 def interpreter_identity():
     return os.path.normcase(os.path.realpath(getattr(sys, "_base_executable", sys.executable)))
 
@@ -47,7 +52,9 @@ def restore(destination, backup):
 
 
 def close_review_windows(destination, release):
-    print(f"更换 venv 前停止本安装的审核窗口：{destination}", flush=True)
+    print(text(f"更换 venv 前停止本安装的审核窗口：{destination}",
+               f"Stopping this installation's review window before replacing venv: {destination}",
+               f"venv を置き換える前に、このインストールの確認画面を終了します：{destination}"), flush=True)
     if os.name == "nt":
         shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         command = [str(shell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
@@ -69,7 +76,9 @@ def prepare(destination, release, backup, *, close_review=False):
         info = env.lstat()
         linked = os.name == "nt" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
         if not stat.S_ISDIR(info.st_mode) or linked or not (env / "pyvenv.cfg").is_file():
-            raise ValueError(f"需要安装目录内的普通 venv：{env}")
+            raise ValueError(text(f"需要安装目录内的普通 venv：{env}",
+                                  f"venv must be an ordinary virtual environment in the installation folder: {env}",
+                                  f"venv はインストール先フォルダー内の通常の仮想環境にしてください：{env}"))
         if (python.is_file() and stamp.is_file() and stamp.read_text("ascii").strip() == digest
                 and can_probe_venv(destination, env)):
             # Reuse only a venv built on the interpreter running this script: after the pinned

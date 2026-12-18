@@ -4,12 +4,14 @@ Node runs the real pages in tests/fake_dom.js with the preview data in mock.js. 
 the app's backend does: in the language the page is set to, with the error codes the client checks next to
 the sentences, and it follows the page when the language changes.
 """
+import json
 import re
 import shutil
 import subprocess
 import unittest
 from pathlib import Path
 
+from swall import i18n, runtime
 from tests.i18n_node import assert_switch_matches_direct
 
 WEB = Path(__file__).resolve().parents[1] / "swall" / "web" / "v2"
@@ -35,7 +37,7 @@ SWITCH_CASES = [("drawer.html", "open=settings"), ("drawer.html", "devices=reset
 
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
-class M2PreviewTests(unittest.TestCase):
+class PreviewBackendTests(unittest.TestCase):
     def node(self, script):
         result = subprocess.run(["node", "-e", HEAD + script], cwd=WEB, capture_output=True, encoding="utf-8",
                                 errors="replace", timeout=60)
@@ -170,6 +172,27 @@ run(async () => {
         .map(selector => document.querySelector(selector).getAttribute("aria-label")), labels);
       await page.settle();
     }
+  }
+});
+""")
+
+    def test_missing_tools_read_as_the_backend_says_it(self):
+        # The same words as runtime.detect(), which compares Git's version and looks at gh's options, not its version.
+        needed = ".".join(map(str, runtime.MINIMUM["git"]))
+        self.assertNotIn("gh", runtime.MINIMUM)
+        said = {lang: [i18n.diagnostic(f"找不到可用的 {name}", lang).rstrip(".。") for name in ("git", "gh")]
+                for lang in i18n.LANGS}
+        self.node(r"""
+run(async () => {
+  const [needed, said] = """ + json.dumps([needed, said]) + r""";
+  for (const lang of ["zh", "en", "ja"]) {
+    const page = openPage("setup.html", {search: "?preview=1&state=missing&lang=" + lang, hash: ""});
+    await page.ready;
+    const {git, gh} = await window.DotBridgeData.setupStatus();
+    assert.ok(git.error.startsWith(said[lang][0]), git.error);
+    assert.deepEqual(git.error.match(/[0-9.]*[0-9]/g), [needed]);
+    assert.equal(gh.error.replace(/[.。]$/, ""), said[lang][1]);
+    await page.settle();
   }
 });
 """)

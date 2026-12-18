@@ -16,7 +16,7 @@ from . import analyze, announcements, outbox, backends, changes, desktop, gitio,
 SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
                   "client_devices_status", "client_devices_discover", "client_devices_start_preview",
                   "client_devices_start_confirm", "client_setup_status", "client_setup_install", "client_setup_install_poll",
-                  "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
+                  "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
                   "client_api_providers", "client_api_save", "client_api_delete", "client_api_test")
 CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_devices_preview", "client_devices_confirm",
                   "client_devices_messages", "client_devices_send", "client_devices_dismiss_notice", "open_device_chat",

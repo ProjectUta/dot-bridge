@@ -685,7 +685,7 @@ class ReviewTests(unittest.TestCase):
         expected = {
             "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
             "client_setup_status", "client_setup_install", "client_setup_install_poll",
-            "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
+            "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
             "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
             "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
             "setup_choose_folder", "setup_finish", "setup_later", "setup_minimize",
@@ -784,7 +784,7 @@ class ReviewTests(unittest.TestCase):
                     self.assertFalse(choose()["ok"])
 
     def test_setup_later_closes_the_wizard_unless_a_task_is_running(self):
-        # “稍后再说”是无边框引导窗口唯一的出口；页面自己关不掉窗口，由后端关。下载或登录进行中不关，免得中途打断。
+        # “稍后再说”是无边框引导窗口唯一的出口；页面自己关不掉窗口，由后端关。下载进行中不关，免得中途打断。
         wizard = webui._Wizard(self.config, self.store)
         wizard._window = Mock()
         self.assertFalse(wizard.setup_later(True)["ok"])
@@ -798,9 +798,55 @@ class ReviewTests(unittest.TestCase):
         wizard._window.destroy.assert_called_once_with()
         self.assertFalse((self.store.data / "setup.json").exists())
 
+    def test_setup_window_takes_a_waiting_sign_in_with_it(self):
+        # 等 GitHub 网页授权时也能关窗：先停掉登录，再关。用别的办法关掉（任务栏、Alt+F4、macOS 的退出）时，
+        # 窗口的 closing 事件也停掉登录；窗口循环结束时再停一次。closing 的处理函数不能返回 False，否则窗口关不掉；
+        # 它占着界面线程，登录线程还卡在打开浏览器时也不能等，等收尾的是窗口循环结束后的那一次。
+        from unittest.mock import MagicMock
+        class Closing(list):
+            def __iadd__(self, handler):
+                self.append(handler)
+                return self
+        for way in ("later", "closing", "ended"):
+            with self.subTest(way=way):
+                binding, seen, waiting, gone = MagicMock(screens=[]), [], Event(), Event()
+                window = binding.create_window.return_value
+                window.events.closing = Closing()
+
+                def login(tools, report, sign_in):
+                    report(phase="device", code="ABCD-1234", url="https://github.com/login/device")
+                    with sign_in:
+                        waiting.set()
+                        seen.append("stopped" if sign_in.cancelled.wait(10) else "left")
+                        gone.wait(2)   # a browser that is slow to open
+                        seen.append("over")
+                    raise webui.setupapi.runtime.Cancelled
+
+                def closed():
+                    seen.append("closed")
+                    gone.set()
+
+                def start(worker, **options):
+                    methods = {f.__name__: f for f in window.expose.call_args.args}
+                    self.assertTrue(methods["client_setup_gh_login"](True)["ok"])
+                    self.assertTrue(waiting.wait(10))
+                    if way == "later":
+                        window.destroy.side_effect = closed
+                        self.assertEqual(methods["setup_later"](), {"ok": True})
+                    elif way == "closing":
+                        self.assertEqual([handler() for handler in window.events.closing], [None])
+                        closed()
+
+                binding.start.side_effect = start
+                with patch.object(webui, "_webview_backend", return_value=(binding, None)), \
+                        patch.object(webui.setupapi.runtime, "detect", return_value={"available": True}), \
+                        patch.object(webui.setupapi.ghauth, "login", login):
+                    webui.run_setup(self.config, self.store)
+                self.assertEqual(seen, ["stopped", "over"] if way == "ended" else ["stopped", "closed", "over"])
+
     def test_setup_minimize_runs_on_the_window_thread_and_leaves_tasks_running(self):
         # 引导右上角的“—”：Windows 在窗体的界面线程设 WindowState，任务栏按钮保留；macOS 在主线程收进程序坞。
-        # 不占写锁、不看任务：下载或登录进行中（此时“稍后再说”和“✕”是灰的）也能最小化，任务照常进行。
+        # 不占写锁、不看任务：下载进行中（此时“稍后再说”和“✕”是灰的）或等待登录时也能最小化，任务照常进行。
         from types import SimpleNamespace as NS
         wizard = webui._Wizard(self.config, self.store)
         self.assertFalse(wizard.setup_minimize(True)["ok"])
@@ -997,7 +1043,7 @@ class ReviewTests(unittest.TestCase):
                     "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
                     "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                     "client_setup_status", "client_setup_install", "client_setup_install_poll",
-                    "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
+                    "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
                     "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
                     "client_notices", "client_mark_notices_read", "client_notice_history", "client_pending_invites",
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",

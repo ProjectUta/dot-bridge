@@ -2148,11 +2148,16 @@ class _Wizard(Api):
     @_write
     def setup_later(self):
         # Later and the close button at the top right of the frameless wizard: a page cannot close its own window.
+        # A GitHub sign-in is cancelled first; a download is not interrupted.
         job = self._setup_job
-        if job and not job.poll()["done"]:
+        if job and job.kind != "login" and not job.poll()["done"]:
             return {"ok": False, "error": t("已有引导操作正在进行", self._lang())}
+        self._cancel_sign_in()
         self._window.destroy()
         return {"ok": True}
+
+    def _cancel_sign_in(self):
+        self._stop_sign_in(closing=True)   # returns nothing: False from a closing handler would keep the window
 
     @_read
     def setup_minimize(self):
@@ -2244,6 +2249,9 @@ def run_setup(config, store, *, config_path=None):
                 window.events.before_show += partial(_windows_surface, window, api)
                 if taskbar_icon:
                     window.events.before_show += partial(_set_taskbar_icon, window, taskbar_icon)
+            # Closed another way (the taskbar, Alt+F4, quitting on macOS, where start() below does not return):
+            # a sign-in does not outlive its window.
+            window.events.closing += api._cancel_sign_in
             stop = Event()
             storage = _webview_storage(store.data, "setup-webview")
             try:
@@ -2255,6 +2263,7 @@ def run_setup(config, store, *, config_path=None):
             finally:
                 stop.set()
                 api._device_wake.set()
+                api._stop_sign_in()   # with the window gone, its thread may take longer to clean up
     except LockBusy:
         owner = read_json(lock.path)
         if isinstance(owner, dict) and owner.get("token"):

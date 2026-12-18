@@ -251,7 +251,7 @@ python tests/test_i18n_static_py.py --range swall/clientapi.py
 
 ### 5.9 术语
 
-同一个概念在各处用同一个词。测试会查其中一部分弃用的说法（`test_i18n_m2.py`、`test_i18n_z1.py`、`test_i18n_z2.py`）。
+同一个概念在各处用同一个词。测试会查其中一部分弃用的说法（`test_i18n_preview_backend.py`、`test_i18n_front_rules.py`、`test_i18n_backend_rules.py`）。
 
 | 中文 | English | 日本語 | 说明 |
 | --- | --- | --- | --- |
