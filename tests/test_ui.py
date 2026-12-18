@@ -687,7 +687,7 @@ class ReviewTests(unittest.TestCase):
             "client_setup_gh_login", "client_setup_gh_poll", "client_setup_open_cli",
             "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
             "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
-            "setup_choose_folder", "setup_finish",
+            "setup_choose_folder", "setup_finish", "setup_later", "setup_minimize",
         }
 
         def start(worker, **options):
@@ -782,6 +782,134 @@ class ReviewTests(unittest.TestCase):
                 with patch.object(Path, "lstat", return_value=junction):
                     self.assertFalse(choose()["ok"])
 
+    def test_setup_later_closes_the_wizard_unless_a_task_is_running(self):
+        # “稍后再说”是无边框引导窗口唯一的出口；页面自己关不掉窗口，由后端关。下载或登录进行中不关，免得中途打断。
+        wizard = webui._Wizard(self.config, self.store)
+        wizard._window = Mock()
+        self.assertFalse(wizard.setup_later(True)["ok"])
+        wizard._setup_job = Mock()
+        wizard._setup_job.poll.return_value = {"done": False}
+        busy = wizard.setup_later()
+        self.assertEqual(busy, {"ok": False, "error": webui.t("已有引导操作正在进行", wizard._lang())})
+        wizard._window.destroy.assert_not_called()
+        wizard._setup_job.poll.return_value = {"done": True}
+        self.assertEqual(wizard.setup_later(), {"ok": True})
+        wizard._window.destroy.assert_called_once_with()
+        self.assertFalse((self.store.data / "setup.json").exists())
+
+    def test_setup_minimize_runs_on_the_window_thread_and_leaves_tasks_running(self):
+        # 引导右上角的“—”：Windows 在窗体的界面线程设 WindowState，任务栏按钮保留；macOS 在主线程收进程序坞。
+        # 不占写锁、不看任务：下载或登录进行中（此时“稍后再说”和“✕”是灰的）也能最小化，任务照常进行。
+        from types import SimpleNamespace as NS
+        wizard = webui._Wizard(self.config, self.store)
+        self.assertFalse(wizard.setup_minimize(True)["ok"])
+        seen = []
+        form = Mock(WindowState="Normal")
+        form.Invoke.side_effect = lambda action: seen.append((form.WindowState, action(), form.WindowState))
+        wizard._window = Mock(native=form)
+        wizard._setup_job = Mock()
+        wizard._setup_job.poll.return_value = {"done": False}  # a download or a sign-in is running
+        winforms = NS(FormWindowState=NS(Minimized="Minimized"))
+        with patch.object(sys, "platform", "win32"), wizard._write_lock, \
+                patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn), "System.Windows.Forms": winforms}):
+            self.assertEqual(wizard.setup_minimize(), {"ok": True, "minimizing": True})
+        self.assertEqual(seen, [("Normal", None, "Minimized")])  # set by the action run on the UI thread
+        self.assertEqual(wizard._setup_job.method_calls, [])     # the task is not looked at, let alone stopped
+        wizard._window.destroy.assert_not_called()
+        native, queued = Mock(), []
+        native.isMiniaturized.return_value = False
+        wizard._window = Mock(native=native)
+        helper = NS(callAfter=queued.append)
+        with patch.object(sys, "platform", "darwin"), \
+                patch.dict(sys.modules, {"PyObjCTools": NS(AppHelper=helper), "PyObjCTools.AppHelper": helper}):
+            self.assertEqual(wizard.setup_minimize(), {"ok": True, "minimizing": True})
+            native.miniaturize_.assert_not_called()             # nothing on the bridge thread
+            queued.pop()()                                      # the main thread runs it
+            native.miniaturize_.assert_called_once_with(None)
+            native.isMiniaturized.return_value = True
+            self.assertTrue(wizard.setup_minimize()["minimizing"])
+            queued.pop()()                                      # already in the Dock: nothing more
+            native.miniaturize_.assert_called_once_with(None)
+        self.assertEqual(queued, [])
+        with patch.object(sys, "platform", "linux"):
+            wizard._window = Mock()
+            self.assertEqual(wizard.setup_minimize(), {"ok": True, "minimizing": False})
+            self.assertEqual(wizard._window.mock_calls, [])
+
+    def test_setup_window_buttons_look_like_the_sidebar_and_stay_in_reach(self):
+        # 无边框的引导窗口没有系统标题栏：“—”“✕”在整窗右上角、“重新检测”的右边，样式、尺寸、悬停与焦点效果和离窗口
+        # 边缘的距离照侧边栏顶栏的 .window-controls / .window-btn（另起名字，两页的规则互不影响；合入侧边栏那条线后
+        # 逐条比对两边相同）。标题行和窄窗口时移到上方的左栏第一行给它们留出位置。标题区和左栏顶部的标识区是 pywebview
+        # 的拖动区，里面的文字不能选中。
+        page = (WEB / "v2/setup.html").read_text("utf-8")
+        head = page[page.index("<header class=\"setup-head"):page.index("</header>")]
+        self.assertTrue(head.startswith('<header class="setup-head pywebview-drag-region" id="setup-head">'))
+        self.assertIn('<div class="setup-brand pywebview-drag-region" id="setup-brand">', page)
+        self.assertEqual(re.findall(r'<button[^>]* id="([^"]+)"', head),
+                         ["recheck-btn", "setup-minimize-btn", "setup-close-btn"])
+        self.assertIn('<div class="setup-window-controls">', head)
+        self.assertIn('id="setup-minimize-btn" type="button" aria-label="最小化安装引导" title="最小化安装引导"', head)
+        self.assertIn('id="setup-close-btn" type="button" aria-label="关闭安装引导，稍后再继续" title="关闭安装引导，稍后再继续"', head)
+        self.assertIn('<path d="M6 12h12"/></svg>', head)       # the sidebar's glyphs
+        self.assertIn('<path d="M7 7l10 10M17 7L7 17"/></svg>', head)
+        css = (WEB / "v2/setup.css").read_text("utf-8")
+        shared = (WEB / "v2/dotbridge.css").read_text("utf-8")
+
+        def block(sheet, selector):
+            found = re.search(r"\n" + re.escape(selector) + r" \{\n([^}]*)\}", sheet)
+            return found and [line.strip() for line in found.group(1).strip().splitlines()]
+
+        sidebar = {  # the sidebar's rules (dotbridge.css on the branch that added its window buttons)
+            ".window-controls": ["display: inline-flex;", "align-items: center;", "gap: 2px;", "margin-right: -10px;",
+                                 "flex-shrink: 0;"],
+            ".window-btn": ["display: inline-flex;", "align-items: center;", "justify-content: center;", "width: 28px;",
+                            "height: 28px;", "border-radius: 999px;", "color: var(--ink-muted);", "flex-shrink: 0;",
+                            "transition: background-color 0.15s ease, color 0.15s ease, transform 0.12s ease;"],
+            ".window-btn:hover": ["background: var(--surface-hover);", "color: var(--ink);"],
+            ".window-btn:active": ["transform: scale(0.94);"],
+            ".window-btn:focus-visible": ["outline: none;",
+                                          "box-shadow: 0 0 0 2px var(--surface-solid), 0 0 0 4px var(--blue);"],
+        }
+        for selector, rules in sidebar.items():
+            own = ".setup-" + selector[1:]
+            self.assertEqual(block(css, own), rules, own)
+            if block(shared, selector) is not None:              # merged with the sidebar's buttons: still alike
+                self.assertEqual(block(css, own), block(shared, selector), own)
+        self.assertIn("opacity: 0.48;", block(css, ".setup-window-btn:disabled"))  # disabled like Later
+        # In the window's top right corner (the shell), 16 px from the top and the right like the sidebar's: 26 px
+        # less the 10 px the buttons reach out. The pair is 58 px wide, so the title row keeps 16 + 58 + 16 px on
+        # its right, and on narrow windows, where the rail is on top, the brand row keeps 16 + 58 + 8 less its own
+        # 16 px. The same place in both layouts.
+        self.assertEqual(block(css, ".setup-head .setup-window-controls"),
+                         ["position: absolute;", "top: 16px;", "right: 26px;", "z-index: 201;"])
+        # Above a dialog's backdrop, which covers the rest of the page (Later and the drag areas too), so the window
+        # can be minimized while a dialog is open (close is disabled then, tests/setup_preview.js). That holds only
+        # while no box around them is a stacking context of its own, or their z-index would stay inside it.
+        self.assertEqual(block(css, ".setup-dialog-backdrop")[:3], ["position: fixed;", "inset: 0;", "z-index: 200;"])
+        layers = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        around = [(rule.strip(), body) for rule, body in re.findall(r"([^{}]+)\{([^{}]*)\}", layers)
+                  if re.search(r"\.setup-(?:stage|shell|main|head)(?:\s*,|\s*$)", rule.strip())]
+        self.assertGreaterEqual(len(around), 8)
+        own_context = (r"(?:^|\s)(?:z-index|transform|filter|backdrop-filter|opacity|isolation|will-change|contain|"
+                       r"perspective|clip-path|mask|mix-blend-mode):|position: (?:fixed|sticky)")
+        for rule, body in around:
+            self.assertNotRegex(body, own_context, rule)
+        self.assertEqual(block(css, ".setup-shell")[0], "position: relative;")
+        self.assertRegex(css, r"\n\.setup-head \{\n  padding: 22px 90px 16px 28px;")
+        narrow = css[css.index("@media (max-width: 720px) {"):]
+        self.assertRegex(narrow, r"\n  \.setup-brand \{\n    padding-right: 66px;\n  \}")
+        self.assertNotIn("setup-window", narrow)
+        self.assertNotRegex(css + shared, r"\.setup-window-(?:btn|controls)\b[^{]*\{[^}]*\bdisplay: none")
+        # Neither drag area selects text, and nothing inside them selects it again. pywebview's own rule for that is
+        # an inline style, which the page's content security policy blocks. A press on selected text (a double-click
+        # on the title selects a word) would start a text drag; the page would not see the button come up, and
+        # pywebview's listener would keep moving the window with the mouse until the next click.
+        self.assertEqual(block(css, ".setup-head,\n.setup-brand"), ["-webkit-user-select: none;", "user-select: none;"])
+        bare = re.sub(r"/\*.*?\*/", "", css + shared, flags=re.S)
+        selecting = [rule.strip() for rule, body in re.findall(r"([^{}]+)\{([^{}]*)\}", bare) if "user-select" in body]
+        self.assertEqual([rule for rule in selecting if re.search(r"setup-(?:head|brand|title|desc|window)", rule)],
+                         [".setup-head,\n.setup-brand"])
+
     def test_second_setup_invocation_restores_the_existing_window(self):
         from unittest.mock import MagicMock
         from types import SimpleNamespace
@@ -812,6 +940,9 @@ class ReviewTests(unittest.TestCase):
         binding.create_window.assert_called_once()
         window.restore.assert_called_once_with()
         window.show.assert_called_once_with()
+        # A wizard minimized with its button is brought back first, then shown and brought to the front.
+        order = [name for name, _, _ in window.mock_calls if name in ("restore", "show", "native.Activate")]
+        self.assertEqual(order, ["restore", "show"] + (["native.Activate"] if sys.platform == "win32" else []))
 
     @unittest.skipUnless(sys.platform == "win32", "Windows foreground permission")
     def test_windows_setup_owner_is_distinct_from_review_owner(self):
@@ -1065,7 +1196,7 @@ require("./mock.js");
         docs = Path(__file__).resolve().parents[1] / "docs"
         doc = "\n".join((docs / name).read_text("utf8") for name in ("API-client-v2.md", "multigroup.md"))
         wizard = webui._Wizard(self.config, self.store)
-        wizard_only = {"setup_choose_folder", "setup_finish"}
+        wizard_only = {"setup_choose_folder", "setup_finish", "setup_later", "setup_minimize"}
         self.assertTrue(wizard_only.isdisjoint(webui._METHODS))
         methods = {}
         for part in re.split(r"(?m)^#{3,4} (?=`\w+\()", doc)[1:]:
@@ -2534,9 +2665,100 @@ require("./drawer.js");
 """
         subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
 
+    def test_setup_ai_copy_is_neutral_in_every_language(self):
+        # AI 这一步只列本机已有的命令行工具（逐个状态由 tests/setup_preview.js 走一遍），文字不点名产品、不劝装，
+        # 三种语言的键一一对应。查的是这一步和完成页摘要用到的全部文字（ai_*、sum_ai*、cli_* 和这一步的说明），
+        # 一条也不例外：模型 API 表单里的协议名只出现在下拉菜单的选项里（API_FORMATS），不在文字表中。
+        script = (WEB / "v2/setup.js").read_text("utf-8")
+        start = [script.index("\n    " + lang + ": {\n") for lang in ("zh", "en", "ja")]
+        blocks = [script[a:b] for a, b in zip(start, start[1:] + [script.index("\n  };\n", start[-1])])]
+        catalogs = [dict(re.findall(r'(?m)^      (\w+): ("(?:[^"\\]|\\.)*"|\[(?:"(?:[^"\\]|\\.)*"|[^]"])*\])', block))
+                    for block in blocks]
+        keys = [set(re.findall(r"(?m)^      (\w+):", block)) for block in blocks]
+        self.assertEqual(keys[0], keys[1])
+        self.assertEqual(keys[0], keys[2])
+        self.assertEqual(set(catalogs[0]), keys[0])
+        products = re.compile(r"Claude|Codex|Antigravity|Anthropic|OpenAI|Gemini|DeepSeek")
+        install = re.compile(r"(?i)install|安装|インストール|導入")
+        for catalog in catalogs:
+            shown = {key: value for key, value in catalog.items() if key.startswith(("ai_", "sum_ai", "cli_"))}
+            shown["step_descs[3]"] = re.findall(r'"((?:[^"\\]|\\.)*)"', catalog["step_descs"])[3]
+            self.assertGreater(len(shown), 50)
+            for key in ("ai_choice_cli_desc", "ai_choice_api_desc", "ai_cli_recheck_hint", "ai_cli_none_found",
+                        "ai_skip_desc", "ai_cli_confirm_intro", "cli_restart"):
+                self.assertTrue(catalog[key].strip('"'), key)
+            for key, value in shown.items():
+                self.assertNotRegex(value, products, key)
+                self.assertNotRegex(value, install, key)
+            # Shown also when no command-line tool is on this computer, so they do not point at a CLI choice.
+            for key in ("ai_skip_active_body", "sum_ai_unselected", "step_descs[3]"):
+                self.assertNotIn("CLI", shown[key], key)
+        for gone in ("ai_cli_install_btn", "ai_cli_not_installed", "ai_cli_confirm_install_title", "cli_missing"):
+            self.assertNotIn(gone, keys[0])
+        self.assertNotIn('"install"', script)
+        # With no CLI found its choice card is hidden and the API card, which follows it, takes the whole row.
+        page = (WEB / "v2/setup.html").read_text("utf-8")
+        self.assertLess(page.index('id="ai-mode-cli-btn"'), page.index('id="ai-mode-api-btn"'))
+        self.assertRegex((WEB / "v2/setup.css").read_text("utf-8"),
+                         r"\n\.setup-choice-card\.is-hidden-el \+ \.setup-choice-card \{\s*grid-column: 1 / -1;\s*\}")
+
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_setup_preview_and_native_handshake(self):
         subprocess.run(["node", "tests/setup_preview.js"], cwd=WEB.parents[1], check=True, timeout=10)
+
+    def test_setup_page_keeps_every_hidden_element_hidden(self):
+        # setup.css 在 dotbridge.css 之后加载，许多组件自带 display（单类或组合类），会盖过通用的 .is-hidden-el：
+        # 露出没有文字的蓝按钮、每一步的上一步/稍后再说/完成、同时摊开的 CLI 与 API 面板。
+        # 页面末尾这条 !important 压过所有普通声明，与优先级和先后无关；两张样式表里别的 !important 的 display
+        # 只能是 none（dotbridge.css 里聊天页按群聊/设备会话藏元素的规则），只会多藏、不会把元素放出来；
+        # 脚本也不写行内的 display（.style.display、整段 style、setAttribute("style") 都算），所以任何带 is-hidden-el
+        # 的元素都藏得住。
+        page = (WEB / "v2/setup.html").read_text("utf-8")
+        css = (WEB / "v2/setup.css").read_text("utf-8")
+        shared = (WEB / "v2/dotbridge.css").read_text("utf-8")
+        script = (WEB / "v2/setup.js").read_text("utf-8")
+        self.assertIn('<html lang="zh-CN" class="setup-page"', page)
+        self.assertEqual(re.findall(r'<link rel="stylesheet" href="([\w.]+)">', page), ["dotbridge.css", "setup.css"])
+        self.assertRegex(css, r"\n\.setup-page \.is-hidden-el \{\s*display: none !important;\s*\}\s*$")
+        self.assertEqual(len(re.findall(r"display\s*:[^;{}]*!\s*important", css)), 1)
+        important = re.findall(r"display\s*:([^;{}]*)!\s*important", css + shared)
+        self.assertEqual({value.strip() for value in important}, {"none"})
+        self.assertNotIn("important", page)
+        self.assertNotRegex(script, r"setProperty\(|\.style\.cssText|\.style\.display|\.style\s*(?:=(?!=)|\[)"
+                                    r"|setAttribute\(\s*[\"']style")
+
+    def test_setup_save_preferences_follows_all_preference_cards(self):
+        # “保存偏好”一次保存转交目标和工作文件夹（语言点了就存），原先写死在最后一张“默认工作文件夹”卡里，
+        # 看上去只管那一项。它和保存出错的提示都放在三张卡之后，作为整页的操作行。
+        class Tree(HTMLParser):
+            VOID = {"meta", "link", "input", "br", "img", "hr"}
+
+            def __init__(self):
+                super().__init__()
+                self.stack, self.parents, self.children = [], {}, {}
+
+            def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if self.stack:
+                    self.children.setdefault(self.stack[-1].get("id"), []).append(attrs.get("id") or attrs.get("class"))
+                if "id" in attrs:
+                    self.parents[attrs["id"]] = self.stack[:]
+                if tag not in self.VOID:
+                    self.stack.append(attrs)
+
+            def handle_endtag(self, tag):
+                if tag not in self.VOID:
+                    self.stack.pop()
+
+        tree = Tree()
+        tree.feed((WEB / "v2/setup.html").read_text("utf-8"))
+        self.assertEqual(tree.stack, [])
+        self.assertEqual(tree.children["pane-prefs"],
+                         ["setup-card", "setup-card", "setup-card", "pref-error-box", "setup-btn-row"])
+        save = tree.parents["pref-save-btn"]
+        self.assertEqual([save[-1]["class"], save[-2].get("id")], ["setup-btn-row", "pane-prefs"])
+        self.assertFalse(any("setup-card" in node.get("class", "") for node in save))
+        self.assertEqual(tree.parents["pref-save-status"], save)
 
     def test_client_setup_and_review_controls(self):
         drawer = (WEB / "v2/drawer.js").read_text("utf-8")

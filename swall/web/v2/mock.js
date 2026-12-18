@@ -3910,6 +3910,32 @@
       return Promise.resolve({ ok: true });
     },
 
+    setupLater: function () {
+      if (isPywebviewPresent()) {
+        return waitForPywebviewApi().then(function (api) {
+          if (api && typeof api.setup_later === "function") {
+            return callApi("setup_later", []);
+          }
+          return { ok: false };
+        });
+      }
+      return Promise.resolve({ ok: false });
+    },
+
+    // The wizard's minimize button: the backend sends the window to the taskbar or the Dock. A preview page
+    // is not a window and stays as it is.
+    setupMinimize: function () {
+      if (isPywebviewPresent()) {
+        return waitForPywebviewApi().then(function (api) {
+          if (api && typeof api.setup_minimize === "function") {
+            return callApi("setup_minimize", []);
+          }
+          return { ok: false };
+        });
+      }
+      return Promise.resolve({ ok: true, minimizing: false });
+    },
+
     listSetupMockPresets: function () {
       return SETUP_PRESETS.slice();
     },
