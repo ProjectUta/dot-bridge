@@ -19,7 +19,7 @@ Windows  powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect
 macOS    bash install_mac.sh --detect
 2. 已安装时告诉我目录、版本（优先 version，其次 commit）和后端，问“在原位置升级吗？”不同意就停止。未安装时问安装位置，默认 Windows 为 %LOCALAPPDATA%\GroupchatSafetyWall，macOS 为 ~/groupchat-safety-wall。
 3. 问我选择 Claude (claude)、Codex (codex)、Antigravity (agy) 还是先跳过 (none)。跳过时不做 AI 分析，本地检查仍运行。也可选 api-openai、api-anthropic、api-gemini。升级明确提供“保留当前设置”。选择保留时从第 5 步的命令中省略 -Backend <backend> 或 --backend <backend>，保留尚未确认的选择。
-4. 问我登录系统时是否启动 Dot Bridge。首次默认开启，升级默认沿用检测到的 tray。
+4. 问我登录时是否启动 Dot Bridge。首次默认开启，升级默认沿用检测到的 tray。
 5. 汇总系统、版本、位置、后端和登录时启动的选择，说明安装器会按需下载私有 Python 和依赖。说明 Dot Bridge 运行时每分钟后台扫描、退出后不扫描，报告继承的 SAFETY_WALL_PYTHON 路径，设置未知或冲突立即停止。等我明确确认后才非交互运行下方对应命令。用已确认的绝对路径和后端替换占位符，-Tray 一组开关只保留一个，去掉括号和竖线。
 Windows  powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\install_windows.ps1 -InstallDir "<dir>" -Backend <backend> (-Tray | -NoTray) -InstallPython -OpenWizard
 macOS    bash install_mac.sh --install-dir "<dir>" --backend <backend> (--tray | --no-tray) --open-wizard </dev/null
