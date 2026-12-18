@@ -16,7 +16,7 @@ import sys
 import tempfile
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, STAGING_PREFIX, WINDOWS_FILES,
                               build_dotbridge_app, check_destination, configured_backend, main,
@@ -1200,6 +1200,49 @@ class InstallConfigTests(unittest.TestCase):
                 self.assertIn("安装引导", "\n".join(lines))
             with patch("swall.scan.gh_command", side_effect=PermissionError):
                 self.assertFalse(install_selftest(config, store)[1])
+
+    def test_install_selftest_speaks_the_installers_language(self):
+        from swall import scan
+        from swall.state import Store
+
+        sha = "a" * 40
+        store = Store(self.root / "data")
+        repos = [dict(name=name, path=name, branch="main", me="Pal") for name in ("in", "out", "bad", "new")]
+        records = {name: dict(approved_sha=sha) for name in ("in", "out", "bad")}
+        git = lambda path, **_: Mock(contracts=Mock(side_effect=OSError) if path == "bad" else Mock(return_value=path.encode()))
+        config = dict(self.example, claude_path=sys.executable, gh_path=sys.executable, repos=repos)
+        missing = dict(config, repos=[])
+        missing.pop("gh_path")
+        missing.pop("codex_path", None)
+
+        def outputs(lang):
+            out = []
+            with (patch("swall.scan.Git", side_effect=git), patch.object(store, "read", return_value=dict(repos=records)),
+                  patch("swall.scan.group_key", side_effect=lambda repo: repo["name"]),
+                  patch("swall.scan.parse_roster", side_effect=lambda text: {"Pal"} if text == "in" else set()),
+                  patch("swall.scan.parse_absent", return_value=set()), patch.dict(sys.modules, webview=object())):
+                out += scan.install_selftest(dict(config, ai_backend="claude"), store, lang)[0]
+                with patch.object(sys, "prefix", str(self.root / "venv")):
+                    out += scan.install_selftest(dict(config, repos=[], ai_backend="none"), store, lang)[0]
+                    out += scan.install_selftest(dict(config, repos=[], ai_backend="api-openai"), store, lang)[0]
+                with patch("swall.scan.gh_command", side_effect=FileNotFoundError), \
+                        patch("swall.backends.command_prefix", side_effect=ValueError("x") ) as prefix:
+                    prefix.side_effect.__cause__ = FileNotFoundError()
+                    out += scan.install_selftest(dict(missing, ai_backend="codex"), store, lang)[0]
+                with patch("swall.scan.gh_command", side_effect=PermissionError("denied")):
+                    out += scan.install_selftest(config, store, lang)[0]
+            with patch.dict(sys.modules, webview=None):
+                out += scan.install_selftest(dict(config, repos=[], ai_backend="none"), store, lang)[0]
+            return out
+        zh, en, ja = (outputs(lang) for lang in ("zh", "en", "ja"))
+        self.assertEqual(len(zh), len(en))
+        self.assertEqual(len(zh), len(ja))
+        for text in ("venv 检查通过", "未使用本安装的 venv", "已加入", "本人不在活跃成员名单中", "无法读取已审名单", "尚无匹配的已审基准",
+                     "尚未安装 gh", "gh 检查失败：denied", "codex 尚未安装", "不使用 AI 分析", "pywebview 导入通过", "pywebview 导入失败"):
+            self.assertTrue(any(text in line for line in zh), text)
+        self.assertEqual([line for line in en if re.search("[\u3400-\u9fff，。：]", line)], [])
+        same = [line for line, other in zip(zh, ja) if line == other]
+        self.assertEqual([line for line in same if not line.startswith("Python ")], [])
 
     def test_clean_wizard_provisions_all_backends_but_bad_paths_fail(self):
         from main import validate_config

@@ -1,6 +1,82 @@
 """Setup wizard, AI backend, runtime, Git, migration and update texts. Pure data."""
 
 MESSAGES = {
+    # What the installer's self-test prints (scan.install_selftest).
+    "install_check_python": (
+        "Python {version}：{path}",
+        "Python {version}: {path}",
+        "Python {version}：{path}",
+    ),
+    "install_check_venv_ok": (
+        "venv 检查通过",
+        "Virtual environment: OK",
+        "仮想環境：問題なし",
+    ),
+    "install_check_venv_other": (
+        "未使用本安装的 venv",
+        "Not running from this installation's virtual environment",
+        "このインストールの仮想環境で動いていません",
+    ),
+    "install_check_gh": (
+        "gh 路径：{path}",
+        "gh: {path}",
+        "gh：{path}",
+    ),
+    "install_check_gh_missing": (
+        "尚未安装 gh，请在安装引导中完成 GitHub CLI 设置。",
+        "gh is not installed yet. Set up GitHub CLI in Setup.",
+        "gh はまだインストールされていません。セットアップで GitHub CLI を設定してください。",
+    ),
+    "install_check_gh_failed": (
+        "gh 检查失败：{detail}",
+        "gh check failed: {detail}",
+        "gh を確認できませんでした：{detail}",
+    ),
+    "install_check_no_baseline": (
+        "[{group}] 尚无匹配的已审基准，跳过名单检查",
+        "[{group}] No matching reviewed version yet. Skipping the member check",
+        "[{group}] 一致する確認済みの版がまだないため、メンバーの確認を省きます",
+    ),
+    "install_check_member": (
+        "[{group}] 已审名单 {sha}：已加入",
+        "[{group}] Reviewed member list {sha}: you are a member",
+        "[{group}] 確認済みのメンバーリスト {sha}：参加中",
+    ),
+    "install_check_not_member": (
+        "[{group}] 已审名单 {sha}：本人不在活跃成员名单中",
+        "[{group}] Reviewed member list {sha}: you are not an active member",
+        "[{group}] 確認済みのメンバーリスト {sha}：参加中のメンバーに含まれていません",
+    ),
+    "install_check_roster_unreadable": (
+        "[{group}] 无法读取已审名单，请在 Dot Bridge 中检查群组",
+        "[{group}] Cannot read the reviewed member list. Check the group in Dot Bridge",
+        "[{group}] 確認済みのメンバーリストを読み取れません。Dot Bridge でグループを確認してください",
+    ),
+    "install_check_backend_later": (
+        "{backend} 请在安装引导中设置。",
+        "Set up {backend} in Setup.",
+        "{backend} はセットアップで設定してください。",
+    ),
+    "install_check_backend_missing": (
+        "{backend} 尚未安装，请在安装引导中设置。",
+        "{backend} is not installed. Choose a backend in Setup.",
+        "{backend} はインストールされていません。セットアップで設定してください。",
+    ),
+    "install_check_path": (
+        "{label} 路径：{path}",
+        "{label}: {path}",
+        "{label}：{path}",
+    ),
+    "install_check_webview_ok": (
+        "pywebview 导入通过",
+        "pywebview: OK",
+        "pywebview：問題なし",
+    ),
+    "install_check_webview_failed": (
+        "pywebview 导入失败：{detail}",
+        "Cannot import pywebview: {detail}",
+        "pywebview を読み込めません：{detail}",
+    ),
     "setup_update_confirm_required": (
         "需要再次确认后才能开始安装。",
         "Explicit confirmation is required before installing.",

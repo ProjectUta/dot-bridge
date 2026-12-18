@@ -2388,6 +2388,8 @@ def _watch_setup(api, window, request, token, stop):
 
 
 def _setup_title(lang, version):
+    if version and re.fullmatch(r"[0-9a-f]{40}", version):
+        version = version[:7]  # an installation from source records a whole commit id
     return t("api_setup_window_title", lang) + (f" · {version}" if version else "")
 
 

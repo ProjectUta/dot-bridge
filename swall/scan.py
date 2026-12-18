@@ -1002,23 +1002,27 @@ def selftest(config, data=None):
     return _runtime_checks(config, data, lines, good)
 
 
-def install_selftest(config, store):
-    """An upgrade may be offline. Never fetch or substitute an unreviewed tip for a group's approval."""
+def install_selftest(config, store, lang="zh"):
+    """An upgrade may be offline. Never fetch or substitute an unreviewed tip for a group's approval.
+    The installer shows these lines, so they are in its language."""
     import sys
 
-    lines = [f"Python {sys.version.split()[0]}：{sys.executable}"]  # i18n: cli
+    def say(key, **fields):
+        return i18n.t("install_check_" + key, lang, **fields)
+
+    lines = [say("python", version=sys.version.split()[0], path=sys.executable)]
     good = sys.prefix != sys.base_prefix and Path(sys.prefix).resolve() == (store.data.parent / "venv").resolve()
-    lines.append("venv 检查通过" if good else "未使用本安装的 venv")  # i18n: cli
+    lines.append(say("venv_ok" if good else "venv_other"))
     try:
         gh, _ = gh_command(config, None, timeout=20)
-        lines.append(f"gh 路径：{gh}")  # i18n: cli
+        lines.append(say("gh", path=gh))
     except OSError as error:
         # On a clean machine the setup wizard provisions gh after bootstrap.
         # A configured path, refused executable or existing group must still fail.
         if (isinstance(error, FileNotFoundError) and not config["repos"] and "gh_path" not in config):
-            lines.append("尚未安装 gh，请在安装引导中完成 GitHub CLI 设置。")  # i18n: cli
+            lines.append(say("gh_missing"))
         else:
-            lines.append(f"gh 检查失败：{error}")  # i18n: cli
+            lines.append(say("gh_failed", detail=i18n.diagnostic(str(error), lang)))
             good = False
 
     repos = config["repos"]
@@ -1037,47 +1041,49 @@ def install_selftest(config, store):
         if (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha)
                 or any(inputs[field] != repo.get(field) for field in ("path", "branch", "github", "scope")
                        if field in inputs)):
-            lines.append(f"[{key}] 尚无匹配的已审基准，跳过名单检查")  # i18n: cli
+            lines.append(say("no_baseline", group=key))
             continue
         try:
             contracts = Git(repo["path"], create_hooks=False).contracts(sha).decode("utf-8")
             active = parse_roster(contracts) - parse_absent(contracts)
-            status = "已加入" if repo["me"] in active else "本人不在活跃成员名单中"  # i18n: cli
-            lines.append(f"[{key}] 已审名单 {sha}：{status}")  # i18n: cli
+            lines.append(say("member" if repo["me"] in active else "not_member", group=key, sha=sha))
         except (OSError, RuntimeError, ValueError):
-            lines.append(f"[{key}] 无法读取已审名单，请在 Dot Bridge 中检查群组")  # i18n: cli
-    return _runtime_checks(config, store.data, lines, good, installing=True)
+            lines.append(say("roster_unreadable", group=key))
+    return _runtime_checks(config, store.data, lines, good, installing=True, lang=lang)
 
 
-def _runtime_checks(config, data, lines, good, *, installing=False):
+def _runtime_checks(config, data, lines, good, *, installing=False, lang="zh"):
+    def say(key, **fields):
+        return i18n.t("install_check_" + key, lang, **fields)
+
     backend, _ = backends.selection(config, data)
     if installing:
         backend = config.get("ai_backend", backend)
     if installing and backend in backends.apibackends.LABELS:
         # API credentials belong to the wizard. Never probe a vault at install time.
-        lines.append(f"{backend} 请在安装引导中设置。")  # i18n: cli
+        lines.append(say("backend_later", backend=backend))
     elif installing and backend in backends.LABELS:
         try:
             command = backends.command_prefix(config, backend)
-            lines.append(f"{backends.LABELS[backend]} 路径：{' + '.join(command)}")  # i18n: cli
+            lines.append(say("path", label=backends.LABELS[backend], path=" + ".join(command)))
         except ValueError as error:
             if (isinstance(error.__cause__, FileNotFoundError) and not config["repos"]
                     and backend + "_path" not in config):
-                lines.append(f"{backend} 尚未安装，请在安装引导中设置。")  # i18n: cli
+                lines.append(say("backend_missing", backend=backend))
             else:
-                lines.append(str(error))
+                lines.append(i18n.diagnostic(str(error), lang))
                 good = False
     else:
-        option = backends.option(config, backend, lang=i18n.current(data))
+        option = backends.option(config, backend, lang=lang if installing else i18n.current(data))
         good = good and option["available"]
-        lines.append(option["label"] if backend == "none" else f"{option['label']} 路径：{option['detail']}")  # i18n: cli
+        lines.append(option["label"] if backend == "none" else say("path", label=option["label"], path=option["detail"]))
     try:
         import webview
     except (ImportError, OSError) as error:
-        lines.append(f"pywebview 导入失败：{error}")  # i18n: cli
+        lines.append(say("webview_failed", detail=error))
         good = False
     else:
-        lines.append("pywebview 导入通过")  # i18n: cli
+        lines.append(say("webview_ok"))
     return lines, bool(good)
 
 

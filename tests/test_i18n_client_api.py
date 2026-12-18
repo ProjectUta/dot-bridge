@@ -299,6 +299,8 @@ class WindowTitleTests(unittest.TestCase):
             webui.run_setup(self.config, self.store)
         binding.start.assert_called_once()
         self.assertEqual(binding.create_window.call_args.args[0], "Dot Bridge · セットアップ · 36fdf14")
+        self.assertEqual(webui._setup_title("en", "0123456789" * 4), "Dot Bridge · Setup · 0123456")  # a whole commit id
+        self.assertEqual(webui._setup_title("en", "0.11.0"), "Dot Bridge · Setup · 0.11.0")
         self.assertEqual([webui._setup_title(lang, None) for lang in LANGS],
                          ["Dot Bridge · 安装引导", "Dot Bridge · Setup", "Dot Bridge · セットアップ"])
         self.assertEqual(i18n.current(self.store.data), "en")

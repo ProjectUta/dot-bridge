@@ -200,8 +200,8 @@ def mention_repo(repos, name, message):
     raise ValueError("无法确定消息所属仓库，请用 --repo 指定已配置的仓库名")
 
 
-def _farewell_language():
-    """The uninstall scripts pass their language (zh, en or ja) in DOTBRIDGE_LANG; run by hand, Chinese."""
+def _script_language():
+    """The install and uninstall scripts pass their language (zh, en or ja) in DOTBRIDGE_LANG; run by hand, Chinese."""
     from swall import i18n
     lang = os.environ.get("DOTBRIDGE_LANG")
     return lang if lang in i18n.LANGS else "zh"
@@ -667,7 +667,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
         if args.command == "selftest":
             if args.install:
                 from swall.scan import install_selftest
-                lines, ok = install_selftest(config, store)
+                lines, ok = install_selftest(config, store, _script_language())
             else:
                 lines, ok = selftest(config, store.data)
             print("\n".join(lines))
@@ -710,7 +710,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
         elif args.command == "farewell":
             from swall import i18n
             from swall.farewell import farewell
-            lang = _farewell_language()
+            lang = _script_language()
             repos = config["repos"] if args.repo is None else [mention_repo(config["repos"], args.repo, "")]
             if not args.dry_run:
                 migrate(store, config["repos"], config_path)
@@ -738,7 +738,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             line = f"安全墙：{e}"
             if args.command == "farewell":   # config.json, the key migration or --repo: before any group
                 from swall import i18n
-                lang = _farewell_language()
+                lang = _script_language()
                 line = i18n.t("grp_bye_error", lang, detail=i18n.diagnostic(str(e), lang))
             print(line, file=sys.stderr)
         return 1

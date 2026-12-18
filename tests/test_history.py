@@ -24,6 +24,8 @@ class SummaryTests(TestCase):
         body = "## 一句话摘要\n\n- **第一**部分\n- 第二`部分`"
         self.assertEqual(history._summary(body + "\n\n## 正文\n其他内容"), "第一部分；第二部分")
         self.assertEqual(history._summary(body + "长" * 200), "第一部分；第二部分" + "长" * 191)
+        # Items that end in a full stop do not leave it in front of the separator; the last one keeps its own.
+        self.assertEqual(history._summary("## 一句话摘要\n\n- 第一句。\n- 第二句；\n- 第三句。"), "第一句；第二句；第三句。")
 
     def test_excerpt_skips_headings_and_list_markers(self):
         self.assertEqual(history._excerpt("## 一句话摘要\n\n### 正文\n- 第一行\n第二行"), "第一行")

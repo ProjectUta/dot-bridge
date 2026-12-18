@@ -71,8 +71,10 @@ def _summary(body):
         elif inside and block["type"] == "paragraph":
             return "".join(span["text"] for span in block["inlines"]).strip()[:200]
         elif inside and block["type"] == "list":
-            items = ("".join(span["text"] for span in item).strip() for item in block["items"])
-            return "；".join(filter(None, items))[:200]  # i18n: letter
+            items = [text for text in ("".join(span["text"] for span in item).strip() for item in block["items"])
+                     if text]
+            # Joined into one line: an item's own full stop gives way to the separator, the last one stays.
+            return "；".join([item.rstrip("。；;") for item in items[:-1]] + items[-1:])[:200]  # i18n: letter
     return ""
 
 
