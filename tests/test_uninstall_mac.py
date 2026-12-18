@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import re
 import unittest
 import uuid
 
@@ -417,3 +418,13 @@ esac
         self.assertFalse(self.root.exists())
         self.assertFalse(self.record.exists())
         self.assertFalse(self.retained.exists())
+
+class ShellVariableTests(unittest.TestCase):
+    def test_no_variable_runs_into_a_non_ascii_character(self):
+        # bash 3.2 on macOS can read the bytes of a character such as a full-width bracket as part of a variable
+        # name; with set -u that name is unbound and the script stops. Write ${name} before such a character.
+        text = (ROOT / "uninstall_mac.sh").read_text("utf-8")
+        bad = [n for n, line in enumerate(text.splitlines(), 1) if re.search(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]", line)]
+        self.assertEqual(bad, [])
+        self.assertTrue(re.search(r"\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7f]", "PID $pid\uff09"))  # the check finds one
+

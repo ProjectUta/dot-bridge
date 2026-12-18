@@ -40,12 +40,12 @@ stop_review_windows() {
         printf "$(install_text '停止本安装的审核窗口 PID %s\n' "Stopping this installation's review window, PID %s\n" "このインストールの確認画面を終了します（PID %s）\n")" "$pid"
         (( ! dry_run )) || continue
         kill -TERM "$pid" 2>/dev/null || ! is_review_window "$pid" ||
-            die_local "无法停止审核窗口 PID $pid" "Cannot stop review window PID $pid" "確認画面（PID $pid）を終了できません"
+            die_local "无法停止审核窗口 PID $pid" "Cannot stop review window PID $pid" "確認画面（PID ${pid}）を終了できません"
         for ((i=0; i<50; i++)); do
             is_review_window "$pid" || break
             /bin/sleep 0.1
         done
-        ! is_review_window "$pid" || die_local "审核窗口 PID $pid 没有退出" "Review window PID $pid did not exit" "確認画面（PID $pid）が終了しませんでした"
+        ! is_review_window "$pid" || die_local "审核窗口 PID $pid 没有退出" "Review window PID $pid did not exit" "確認画面（PID ${pid}）が終了しませんでした"
     done
 }
 
