@@ -376,7 +376,7 @@
         <input class="remark-input hotkey-input" id="hotkey-input" type="text" autocomplete="off" placeholder="未设置（已关闭）" aria-label="全局快捷键组合" data-i18n-attr="placeholder:shell.hotkey_placeholder;aria-label:shell.hotkey_input_aria">
         <button class="btn-soft hotkey-clear-btn" id="clear-hotkey-btn" type="button" data-i18n="shell.hotkey_clear_btn">清空</button>
       </div>
-      <div class="sheet-info-box hotkey-tray-note is-hidden-el" id="hotkey-tray-note" data-i18n="shell.hotkey_needs_tray">托盘没有运行，快捷键暂不生效。在“更多设置”里打开托盘后即可使用。</div>
+      <div class="sheet-info-box hotkey-tray-note is-hidden-el" id="hotkey-tray-note" data-i18n-js>Dot Bridge 的托盘图标不在，快捷键暂不生效。重新打开 Dot Bridge 后即可使用。</div>
       <div class="remark-actions remark-actions--split">
         <button class="btn-soft" id="reset-hotkey-btn" type="button" data-i18n="shell.hotkey_reset_btn">恢复默认</button>
         <button class="composer-send remark-save-btn" id="save-hotkey-btn" type="button" data-i18n="shell.hotkey_save_btn">保存快捷键</button>
@@ -402,6 +402,10 @@
           <label class="setting-label" for="setting-handoff" data-i18n="shell.settings_handoff_label">转到去处</label>
           <select class="remark-input setting-select" id="setting-handoff"></select>
         </div>
+        <div class="setting-field">
+          <label class="setting-label" for="setting-close" data-i18n="shell.settings_close_label">关闭窗口时</label>
+          <select class="remark-input setting-select" id="setting-close"></select>
+        </div>
         <button class="setting-action-row" id="open-hotkey-btn" type="button">
           <span class="setting-label" data-i18n="shell.settings_hotkey_label">快捷键</span>
           <span class="setting-action-val">
@@ -417,10 +421,10 @@
         </button>
         <div class="setting-toggle-row">
           <div class="setting-toggle-copy">
-            <span class="setting-label" id="setting-tray-label" data-i18n-js>开机常驻托盘</span>
-            <span class="setting-sub" id="setting-tray-hint" data-i18n-js>登录系统后自动启动 Dot Bridge 托盘。关闭托盘后扫描继续。</span>
+            <span class="setting-label" id="setting-tray-label" data-i18n-js>开机时启动</span>
+            <span class="setting-sub" id="setting-tray-hint" data-i18n-js>登录系统后在托盘里运行。</span>
           </div>
-          <button class="switch-btn" id="setting-tray-btn" type="button" role="switch" aria-checked="true" aria-label="开机常驻托盘" data-i18n-js>
+          <button class="switch-btn" id="setting-tray-btn" type="button" role="switch" aria-checked="true" aria-label="开机时启动" data-i18n-js>
             <span class="switch-knob"></span>
           </button>
         </div>
@@ -552,6 +556,20 @@
       <div class="remark-actions remark-actions--split">
         <button class="btn-soft" id="app-update-confirm-no-btn" type="button" data-i18n-js>取消</button>
         <button class="composer-send sheet-primary-btn" id="app-update-confirm-yes-btn" type="button" data-i18n-js>是，现在更新</button>
+      </div>
+    </section>
+  </div>
+
+  <div class="upgrade-confirm-backdrop close-ask-backdrop" id="close-ask-backdrop" aria-hidden="true">
+    <section class="upgrade-confirm-dialog" id="close-ask-dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-ask-title" aria-describedby="close-ask-desc" tabindex="-1">
+      <div class="remark-head">
+        <strong class="remark-title" id="close-ask-title" data-i18n="shell.close_ask_title">关闭窗口时</strong>
+        <button class="icon-close" id="close-ask-cancel-btn" type="button" aria-label="取消" data-i18n-attr="aria-label:common.cancel">✕</button>
+      </div>
+      <p class="remark-desc close-ask-desc" id="close-ask-desc" data-i18n-js>缩到托盘会继续收信，在任务栏右下角的图标里找到它；退出后不再检查新信，下次打开时补上。以后可在更多设置里改。</p>
+      <div class="remark-actions remark-actions--split">
+        <button class="btn-soft" id="close-ask-quit-btn" type="button" data-i18n="shell.close_quit">退出程序</button>
+        <button class="composer-send sheet-primary-btn" id="close-ask-tray-btn" type="button" data-i18n-js>缩到托盘</button>
       </div>
     </section>
   </div>

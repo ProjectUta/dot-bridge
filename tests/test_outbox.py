@@ -137,8 +137,8 @@ class OutboxTests(OutboxFixture):
         self.assertEqual(state["handed_off_at"], before["handed_off_at"])
         self.assertEqual(state["handoff_backends"], before["handoff_backends"])
 
-    def compose(self, *, mention=False, kind="闲聊"):
-        args = (GROUP, ["Fern"], kind, "pears", "Review the pear harvest.", mention)
+    def compose(self, *, mention=False, kind="闲聊", subject="pears"):
+        args = (GROUP, ["Fern"], kind, subject, "Review the pear harvest.", mention)
         preview = self.api.client_compose_preview(*args)
         self.assertTrue(preview["ok"], preview)
         with patch.object(Git, "fetch", side_effect=AssertionError("network at confirmation")):
@@ -358,6 +358,58 @@ class OutboxTests(OutboxFixture):
         outbox.deliver_mentions(self.config, self.repo, self.store, Mock(return_value="[]"))
         self.assertFalse(self.message(name).get("mention_pending"))
         self.assertEqual(self.store.read()["mention_retries"], {})
+
+    def test_quitting_finishes_the_letter_on_its_way_and_keeps_the_others(self):
+        # Letters to the same group go out one push at a time. The user quits during the first push.
+        names = [self.compose(subject=f"pears {number}") for number in range(3)]
+        self.assertTrue(self.api.client_mark_read(GROUP, B)["queued"])
+        quit_, push = [], send.push_candidate
+
+        def pushed(*args):
+            quit_.append(True)
+            return push(*args)
+
+        def quitting():
+            return bool(quit_)
+
+        def waiting():
+            return sorted(row["filename"] for row in self.store.read()["outbox"].values()
+                          if (row["status"], row["attempts"]) == ("pending", 0))
+
+        self.config.update(max_analyses_per_scan=0, max_change_analyses_per_scan=0)
+        for by_scan in (False, True):                                 # the windows' worker, then a scan
+            with self.subTest(by_scan=by_scan), patch.object(send, "push_candidate", side_effect=pushed) as pushes:
+                before = waiting()
+                if by_scan:
+                    with patch.object(scan, "_quitting", quitting), patch("swall.scan.maybe_launch_ui") as show:
+                        self.assertEqual(scan.scan(self.config, self.store, gh_runner=Mock(return_value="[]")), [])
+                    show.assert_not_called()
+                else:
+                    self.assertTrue(outbox.drain_group(self.config, self.repo, self.store, quitting=quitting))
+                pushes.assert_called_once()
+                self.assertEqual(len(waiting()), len(before) - 1)
+                outbox.drain_group(self.config, self.repo, self.store, quitting=quitting)
+                pushes.assert_called_once()                           # asked before the first one, too
+                quit_.clear()
+        left = waiting()
+        with patch.object(send, "push_candidate", side_effect=pushed) as pushes:
+            self.drain()                                              # opened again; main.py send never asks
+            self.assertEqual(pushes.call_count, len(left))
+        self.assertEqual(waiting(), [])
+        sent = self.remote.objects("main", send.INBOX)
+        self.assertTrue(all(name in sent for name in names))
+
+    def test_quitting_stops_before_the_next_mention(self):
+        for number in range(2):
+            self.compose(mention=True, subject=f"pears {number}")
+        self.drain()
+        self.assertEqual(len(self.store.read()["mention_retries"]), 2)
+        runner = Mock(return_value="[]")
+        for left in (1, 0):
+            before = runner.call_count
+            outbox.deliver_mentions(self.config, self.repo, self.store, runner,
+                                    quitting=lambda: runner.call_count > before)
+            self.assertEqual(len(self.store.read()["mention_retries"]), left)
 
     def test_scan_resumes_queued_work_and_retires_local_history(self):
         name = self.compose()

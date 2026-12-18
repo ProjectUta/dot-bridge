@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 import main
-from swall import verdict, webui
+from swall import health, verdict, webui
 from swall.state import Store
 from swall.tray import core
 
@@ -444,6 +444,18 @@ class ClientApiTests(unittest.TestCase):
                 startup.assert_called_once_with(data, "disable" if original else "enable")
             self.assertEqual(webui.backends.read_settings(data), {"language": "en", "tray_enabled": original})
 
+    def test_what_closing_does_is_unset_until_it_is_chosen(self):
+        data = self.store.data
+        self.assertIsNone(self.api.get_settings()["close_action"])
+        for action in ("quit", "tray"):
+            self.assertEqual(self.api.set_close_action(action), {"ok": True})
+            self.assertEqual(self.api.get_settings()["close_action"], action)
+            self.assertEqual(webui.backends.read_settings(data)["close_action"], action)
+        for invalid in ("", "ask", None, 1, ["tray"]):
+            self.assertFalse(self.api.set_close_action(invalid)["ok"])
+            webui.backends.update_setting(data, "close_action", invalid)   # written by hand: ask
+            self.assertIsNone(self.api.get_settings()["close_action"])
+
     def test_set_hotkey_and_set_remarks_validate_persist_and_return_in_settings(self):
         defaults = self.api.get_settings()
         self.assertEqual(defaults["hotkey"], "Alt+Z")
@@ -490,6 +502,10 @@ class ClientApiTests(unittest.TestCase):
 
         with patch("swall.clientapi.desktop.launch") as launch_cmd:
             self.assertEqual(self.api.client_scan_now(), {"ok": True})
+            launch_cmd.assert_called_once_with("tray")                   # it has crashed: it starts with a scan
+            launch_cmd.reset_mock()
+            with health.hold(self.store.data / health.TRAY_LOCK):
+                self.assertEqual(self.api.client_scan_now(), {"ok": True})
             launch_cmd.assert_called_once_with("scan")
 
         # DND suppresses automatic review popup while still keeping pending items queued.

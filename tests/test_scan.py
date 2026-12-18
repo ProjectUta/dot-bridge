@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from tests.git_fixture import RepositoryFixture
+from tests.helpers import app
 from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 from main import main, validate_config
@@ -119,6 +120,7 @@ class ScanTests(RepositoryFixture):
         self.assertIn("0 条未读", self.report())
 
     def test_tray_gets_the_same_pending_keys_even_while_review_is_open(self):
+        app.running(self, self.store.data)
         with FileLock(self.store.data / "ui.lock", None):
             self.check_scan()
         self.launch.assert_not_called()
@@ -322,6 +324,7 @@ class ScanTests(RepositoryFixture):
 
     def test_something_new_opens_a_window_even_while_the_old_ones_are_closing(self):
         from swall import health
+        app.running(self, self.store.data)
         self.check_scan()
         self.launch.assert_called_once()
         lock = self.store.data / "ui.lock"

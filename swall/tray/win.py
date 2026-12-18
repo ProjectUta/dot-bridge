@@ -1,12 +1,14 @@
 """Native Windows notification icon, owned by a hidden top-level window."""
+from contextlib import ExitStack, suppress
 import ctypes as C
 from ctypes import wintypes as W
+import json
 import os
 from threading import Event, Thread
 
 from .. import desktop, health
 from ..state import Store
-from .core import ASSETS, BLINK_SECONDS, CHECK_SECONDS, DEFAULT_HOTKEY, configure_startup, parse_hotkey
+from .core import ASSETS, BLINK_SECONDS, CHECK_SECONDS, DEFAULT_HOTKEY, parse_hotkey
 
 H = W.HANDLE
 U = W.UINT
@@ -16,7 +18,7 @@ UINT_PTR = C.c_size_t
 LRESULT = C.c_ssize_t
 PROC = C.WINFUNCTYPE(LRESULT, H, U, W.WPARAM, W.LPARAM)
 WM_TRAY, WM_BELL = 0x8001, 0x8002
-WM_DESTROY, WM_CLOSE, WM_TIMER, WM_POWERBROADCAST = 2, 0x10, 0x113, 0x218
+WM_DESTROY, WM_CLOSE, WM_ENDSESSION, WM_TIMER, WM_POWERBROADCAST = 2, 0x10, 0x16, 0x113, 0x218
 WM_HOTKEY = 0x0312
 WM_LBUTTONUP, WM_RBUTTONUP = 0x202, 0x205
 CHECK, BLINK, FOCUS_SCAN = 1, 2, 3
@@ -99,21 +101,23 @@ def popup(hwnd, entries):
 
 
 class ResidentTray:
-    def __init__(self, data):
-        self.data = data
+    """The icon, as the windows in this process see it."""
+    def __init__(self, tray):
+        self.tray = tray
         self.stopped = Event()
-        self.detached = False
-        self.open_on_start = os.environ.get(desktop.TRAY_OPEN) == "1"
+        self.detached = False   # the windows have been told that it has stopped (webui._watch_ui)
+        self.open_on_start = os.environ.pop(desktop.TRAY_OPEN, None) == "1"
 
-    def configure(self, enabled):
-        # A settings change in the resident client must not kill the caller
-        # (and its pending write) via the installer's normal Stop-DotBridgeTray.
-        configure_startup(self.data, "enable" if enabled else "disable", keep_process=True)
-        if not enabled:
-            self.detached = True
-            hwnd = user.FindWindowW("DotBridgeTray_" + health.install_hash(self.data), None)
-            if hwnd:
-                user.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+    def quit(self):
+        """The windows have quit Dot Bridge: the icon goes, too."""
+        self.tray.exit_asked = True
+        hwnd = user.FindWindowW(_class_name(self.tray.data), None)
+        if hwnd:
+            user.PostMessageW(hwnd, WM_CLOSE, 0, 0)
+
+
+def _class_name(data):
+    return "DotBridgeTray_" + health.install_hash(data)
 
 
 def run(tray, bell):
@@ -121,8 +125,11 @@ def run(tray, bell):
     # message queue so warming the two controllers cannot block tray input.
     from main import ROOT, load_config
     from .. import webui
-    from ..state import FileLock, LockBusy
-    resident = ResidentTray(tray.data)
+    from ..state import FileLock
+    resident = ResidentTray(tray)
+    lock = FileLock(tray.data / "ui.lock", None)
+    # Taken out, as TRAY_OPEN is: an update started from here would hand it on to the tray that comes afterwards.
+    focus = os.environ.pop(desktop.SCAN_FOCUS, None)
 
     def icon():
         try:
@@ -134,23 +141,36 @@ def run(tray, bell):
                 tray.release_icon()
             finally:
                 resident.stopped.set()
+                with suppress(Exception):
+                    from .win_wake import signal
+                    signal(lock.token)   # the windows go with the icon, not at their next look
+
+    def ask():
+        # Windows that were closed before this tray came may still finish something in a process of their own. They
+        # stay there if they are wanted, and this tray is only an icon. One that has just ended is waited for.
+        owner = health.read(lock.path)
+        if resident.stopped.is_set():
+            return True
+        if not isinstance(owner, dict) or owner.get("closing"):
+            return False
+        if focus is not None:
+            return desktop.queue_ui_request(tray.data, owner, "scan", json.loads(focus))
+        return not resident.open_on_start or desktop.focus_review(tray.data, action="show") is not None
 
     thread = Thread(target=icon, name="Dot Bridge tray")
+    thread.start()
+    with suppress(OSError):   # then the schedule's next scan is the first
+        tray.act("scan")      # letters may have come while Dot Bridge was closed
     try:
-        with FileLock(tray.data / "ui.lock", None) as lock:
-            thread.start()
-            config = load_config()
-            webui._run_locked(config, Store(tray.data), lock.token, None, resident=resident,
-                              config_path=ROOT / "config.json")
-    except LockBusy:
-        if os.environ.get(desktop.TRAY_OPEN) == "1":
-            desktop.focus_review(tray.data)
-        _run_icon(tray, bell)
-        return
+        with ExitStack() as held:
+            if webui._own_windows(lock, ask):
+                held.push(lock)
+                if not resident.stopped.is_set():
+                    webui._run_locked(load_config(), Store(tray.data), lock.token, focus, resident=resident,
+                                      config_path=ROOT / "config.json")
     except Exception as error:
         tray.error = str(error)[:200]
-    if thread.ident is not None:
-        thread.join()
+    thread.join()
 
 
 def _run_icon(tray, bell):
@@ -245,7 +265,7 @@ def _run_icon(tray, bell):
             draw()
         elif msg == WM_BELL or (msg == WM_TIMER and wp == CHECK) or (msg == WM_POWERBROADCAST and wp == 18):
             tray.refresh()
-            if tray.exit_for_update:
+            if tray.exit_for_update or tray.exit_asked:
                 user.PostMessageW(hwnd, WM_CLOSE, 0, 0)
                 return 1
             notice = tray.group_notice() if added else None
@@ -264,6 +284,10 @@ def _run_icon(tray, bell):
             draw()
         elif msg == WM_TIMER and wp == FOCUS_SCAN:
             tray.act("scan")
+        elif msg == WM_ENDSESSION:
+            if wp:   # signing out or shutting down: this process may end at any moment from here on
+                with suppress(OSError):
+                    tray.leave("session")
         elif msg == WM_CLOSE:
             user.DestroyWindow(hwnd)
         elif msg == WM_DESTROY:
@@ -279,7 +303,7 @@ def _run_icon(tray, bell):
         return 0
 
     instance = module_handle(None)
-    name = "DotBridgeTray_" + health.install_hash(tray.data)
+    name = _class_name(tray.data)
     wc = WindowClass(proc=proc, instance=instance, name=name)
     if not user.RegisterClassW(C.byref(wc)):
         raise C.WinError(C.get_last_error())

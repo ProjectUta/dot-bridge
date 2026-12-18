@@ -138,30 +138,47 @@ class LanguageRuleTests(unittest.TestCase):
 
 class PlatformWordTests(unittest.TestCase):
     def test_macos_says_login_where_windows_says_sign_in(self):
-        # The tray starts at the next sign-in (Windows) or login (macOS); the Chinese is one sentence.
-        from swall import verdict
-        just = verdict.Finding("JUST_EXITED", "hint")
+        # Dot Bridge starts at the next sign-in (Windows) or login (macOS); the Chinese is one sentence. It is opened
+        # from different places, and each is told only its own.
+        from swall import health, verdict
+        now = health.now()
+        closed = verdict.Verdict(hints=[verdict.Finding("CLOSED", "hint", None, {"at": now["wall"] - 60, "starts": 0})])
         shown = {}
         for platform in ("win32", "darwin"):
             with patch.object(sys, "platform", platform):
-                shown[platform] = {lang: (verdict.tray_text(just, lang=lang),
+                shown[platform] = {lang: (verdict.first_line(closed, now, lang=lang),
                                           verdict._confirm_text({"why": "no_end"}, lang=lang),
                                           verdict._confirm_text({"why": "quiet", "seconds": 600}, lang=lang))
                                    for lang in (None, *LANGS)}
         for platform, en, ja in (("win32", "sign-in", "サインイン"), ("darwin", "login", "ログイン")):
             for lang, word, other in (("en", en, "sign-in" if en == "login" else "login"),
                                       ("ja", ja, "サインイン" if ja == "ログイン" else "ログイン")):
-                for text in shown[platform][lang]:
+                line = shown[platform][lang][0]
+                with self.subTest(platform=platform, text=line):
+                    self.assertEqual(("signed in" in line, "logged in" in line) if lang == "en" else
+                                     ("サインイン" in line, "ログイン" in line), (platform == "win32", platform == "darwin"))
+                for text in shown[platform][lang][1:]:
                     with self.subTest(platform=platform, lang=lang, text=text):
                         self.assertIn(word, text)
                         self.assertNotIn(other, text)
-        self.assertEqual(shown["win32"]["zh"], shown["darwin"]["zh"])
-        self.assertEqual(shown["darwin"]["zh"], shown["darwin"][None])
+        self.assertEqual(shown["win32"]["zh"][1:], shown["darwin"]["zh"][1:])
+        places = {"win32": ("开始菜单或桌面", "Start menu", "スタートメニュー"), "darwin": ("应用程序", "Applications", "アプリケーション")}
+        for platform, other in (("win32", "darwin"), ("darwin", "win32")):
+            self.assertEqual(shown[platform]["zh"], shown[platform][None])
+            with patch.object(sys, "platform", platform):
+                for code, at in (("QUIT", now["wall"] - 60), ("CLOSED", now["wall"] - 60), ("CLOSED", None)):
+                    v = verdict.Verdict(hints=[verdict.Finding(code, "hint", None, {"at": at, "starts": 0})])
+                    for lang, place, wrong in zip(("zh", "en", "ja", None), (*places[platform], places[platform][0]),
+                                                  (*places[other], places[other][0])):
+                        line = verdict.first_line(v, now, lang=lang)
+                        with self.subTest(platform=platform, code=code, lang=lang, line=line):
+                            self.assertIn(place, line)
+                            self.assertNotIn(wrong, line)
 
     def test_the_installers_use_the_word_of_their_platform(self):
         root = Path(i18n.__file__).resolve().parents[1]
         for name, marks, word, others in (
-                ("install_mac.sh", ("--tray / --no-tray controls", "--tray / --no-tray で"), ("login", "ログイン"),
+                ("install_mac.sh", ("--tray / --no-tray sets", "--tray / --no-tray で"), ("login", "ログイン"),
                  ("sign-in", "サインイン")),
                 ("release/setup/DotBridge.iss", ("en.Tray=", "ja.Tray="), ("sign-in", "サインイン"),
                  ("login", "ログイン"))):

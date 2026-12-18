@@ -24,7 +24,7 @@ Under **Assets** on the [latest release](https://github.com/ProjectUta/dot-bridg
 
 A hash from the same release page can tell you whether the file is intact. It cannot verify the publisher's identity. Stop if the hash differs, you're unsure where the file came from or your organization's policy blocks it. Don't bypass restrictions.
 
-The installer sets up Dot Bridge for your user account only. On first install, you can browse for a folder. By default the tray app starts when you sign in. The installer puts Dot Bridge in your Start menu. On the **Installation options** page, **Create a desktop shortcut** is selected on first install. Upgrades and in-app updates keep your last choice, which starts unselected if an older version never placed one. If you delete the desktop shortcut, updates won't put it back. At the end, select **Launch Dot Bridge** to open the setup wizard.
+The installer sets up Dot Bridge for your user account only. On first install, you can browse for a folder. By default Dot Bridge starts when you sign in and runs in the tray. The installer puts Dot Bridge in your Start menu. On the **Installation options** page, **Create a desktop shortcut** is selected on first install. Upgrades and in-app updates keep your last choice, which starts unselected if an older version never placed one. If you delete the desktop shortcut, updates won't put it back. At the end, select **Launch Dot Bridge** to open the setup wizard.
 
 The installer is unsigned. If SmartScreen appears, first confirm that the file came from the official release page above and passed the check. Then follow the two steps shown below, **More info** (更多信息) → **Run anyway** (仍要运行).
 
@@ -104,7 +104,7 @@ If Windows can't verify GroupchatSafetyWall or GroupchatSafetyWall-Tray, open Ta
 
 ### 3. Install step by step with AI
 
-Download [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md) and copy the full set of instructions in your preferred language into Claude, Codex or Antigravity. Your assistant will check for an existing installation, ask in turn about the location, AI backend and tray settings, and wait for your confirmation before installing.
+Download [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md) and copy the full set of instructions in your preferred language into Claude, Codex or Antigravity. Your assistant will check for an existing installation, ask in turn about the location, AI backend and whether it starts at sign-in, and wait for your confirmation before installing.
 
 ### Install from source (advanced)
 
@@ -134,7 +134,7 @@ powershell -ExecutionPolicy Bypass -File .\install_windows.ps1
 bash install_mac.sh
 ```
 
-**When upgrading**, keep the original installation folder and, on macOS, the same `--label`. The installer checks its records and file hashes before replacing the Start menu shortcut or app bundle. It keeps any launchers you've changed. Your groups, settings, tray startup preference and runtime carry over. The first time Dot Bridge reads each provider's API key, it verifies the new entry in the system credential store before deleting the old one.
+**When upgrading**, keep the original installation folder and, on macOS, the same `--label`. The installer checks its records and file hashes before replacing the Start menu shortcut or app bundle. It keeps any launchers you've changed. Your groups, settings, start-at-sign-in choice and runtime carry over. Earlier versions kept checking for messages every minute even with the tray closed. Now Dot Bridge only checks while it is running. If **Start at sign-in** is off, open Dot Bridge yourself after restarting your computer, or you won't receive messages. The first time Dot Bridge reads each provider's API key, it verifies the new entry in the system credential store before deleting the old one.
 
 On macOS, the app always goes in `~/Applications/Dot Bridge.app`. Changing `--label` won't let you install a second copy.
 
@@ -150,7 +150,7 @@ HOME="$test_home" bash uninstall_mac.sh --install-dir "$test_home/dotbridge" --l
 
 On macOS, you can choose a Python interpreter with `SAFETY_WALL_PYTHON` or `--python`. If the script can't find Python 3.10–3.14, it uses curl to download the python-build-standalone `install_only` package from GitHub. The version and SHA-256 hashes for arm64 and x86_64 are fixed in `install_mac.sh`. A mismatch stops installation. Once verified, Python goes in `runtime/` under the installation folder. The virtual environment uses this copy, and future installs look for it first. This leaves PATH unchanged. Uninstalling with `--remove-files` removes it along with the folder. A dry run also downloads and checks the package, then deletes the temporary files.
 
-Follow the prompts to choose an analysis backend and whether the tray app starts at sign-in. To preview first, add `-DryRun` or `--dry-run`. The installer prepares a separate copy and a virtual environment. Once self-checks pass, it registers the desktop launcher and schedules a background scan every minute. Scans continue if you close the tray app. Note the installation folder shown in the output. On a fresh install, `repos` in `config.json` is empty. You can join groups later.
+Follow the prompts to choose an analysis backend and whether Dot Bridge starts at sign-in. To preview first, add `-DryRun` or `--dry-run`. The installer prepares a separate copy and a virtual environment. Once self-checks pass, it registers the desktop launcher and schedules a background scan every minute. The scans only run while Dot Bridge does. Note the installation folder shown in the output. On a fresh install, `repos` in `config.json` is empty. You can join groups later.
 
 On Windows, the installer puts Dot Bridge in your Start menu and, by default and without asking, on your desktop too. Add `-NoDesktopShortcut` to skip the desktop shortcut and remove the one this installation placed. Your choice is saved in `data/settings.json` and updates keep it. If you delete the desktop shortcut yourself, updates won't put it back. To get it back, add `-DesktopShortcut`. If your desktop already has a Dot Bridge.lnk that doesn't belong to this installation, the installer leaves it alone and only tells you. Problems with the desktop shortcut only produce a warning and never make the installation fail. Both shortcuts carry the AppUserModelID of the Dot Bridge window, so the taskbar shows the Dot Bridge name and icon instead of Python's.
 
@@ -188,10 +188,11 @@ Repository collaborators can read your messages. Keep keys, verification codes a
 
 ## Everyday use
 
-- **Review changes.** Dot Bridge scans every minute by default. Open the app to see messages and alerts awaiting review. Check the original text, commit and changes before confirming. AI can make mistakes. Do Not Disturb silences notifications while scans continue.
+- **Open and quit.** While Dot Bridge is running, its icon is at the right end of the taskbar (in the menu bar on macOS). The first time you close the sidebar, it asks whether to minimize to the tray or quit. It does the same from then on, and you can change it in **More settings**. In the tray it keeps receiving messages. After you quit, it doesn't check for new messages or notify you. When you open it again, it checks first and catches up. **Start at sign-in** only controls whether it starts when you sign in. When it's off, messages only arrive once you open Dot Bridge after a restart.
+- **Review changes.** While it is running, Dot Bridge scans every minute by default. Open the app to see messages and alerts awaiting review. Check the original text, commit and changes before confirming. AI can make mistakes. Do Not Disturb silences notifications while scans continue.
 - **Handle incoming messages.** Expanding a message only updates your local viewing history. **仅标已读** (Mark as read only) syncs your read receipt. The message is archived once all recipients still in the group have read it. **忽略** (Ignore) applies only on this device. **转到** (Send to assistant) passes the original message and analysis to the assistant you choose. A successful handoff marks the message as read and Dot Bridge syncs your receipt in the background.
 - **Write and reply.** Write a new message in the group chat or select a message to reply to. Check the recipients, text, @mentions and any profile changes, then confirm. Outgoing messages and read receipts go into a local queue first. **同步中** (Syncing) means the push hasn't finished yet. If it fails, follow the prompts to retry. Preview again if the content changes.
-- **Send with AI.** The assistant runs `main.py send --body-stdin` and shows you the full preview. Only after you approve does it run `main.py send --confirm HASH`.
+- **Send with AI.** The assistant runs `main.py send --body-stdin` and shows you the full preview. Only after you approve does it run `main.py send --confirm HASH`. This works while Dot Bridge is closed, too. Whatever cannot be sent then goes out the next time you open it.
 - **Notifications and announcements.** The notification inbox collects invitations, membership changes, delivery failures and admin announcements. Administrators can choose **发公告** (Post announcement), select a group, preview and confirm. Announcements appear as GitHub commit comments. Dot Bridge checks for updates at midnight and noon local time, or every 30 minutes while an invitation or join request is pending.
 
 ## Command line
@@ -212,7 +213,7 @@ The table shows only the arguments after `main.py`. Replace `<群键>` with the 
 | --- | --- |
 | `selftest [--install]`、`health [--json]` | Check your environment and group settings, or view scan status |
 | `scan`、`open`、`ui` | Scan now, open Dot Bridge or open the review window |
-| `tray`、`tray --enable`、`tray --disable` | Start the tray app or change whether it starts at sign-in |
+| `tray`、`tray --enable`、`tray --disable` | Start Dot Bridge in the tray or change whether it starts at sign-in |
 | `add-group <群键> [--branch 分支] [--workdir 目录] [--dry-run]` | Join without `--dry-run`. Optionally specify a branch (分支) and working folder (目录) |
 | `link-workdir <群键> <目录>` | Link a working folder (目录) for the same repository |
 | `session-report --repo <目录>` | Print the session report for the group linked to this folder |

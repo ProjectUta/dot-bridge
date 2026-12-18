@@ -179,6 +179,19 @@ class SendCliTests(OutboxFixture):
         self.assertIn(task["filename"], self.store.read()["published"][GROUP])
         self.assertEqual(self.status(result["task_id"])["status"], "delivered")
 
+    def test_a_queued_letter_says_when_nobody_sends_it_until_dot_bridge_is_opened(self):
+        from swall import health
+        p = self.preview("--type", "闲聊", "--mention", "no")
+        with patch.object(send, "_deliver_compose", side_effect=RuntimeError("error")):
+            result = self.cli("--confirm", p["preview_hash"])
+        self.assertTrue(result["queued"])
+        self.assertIn("下次打开 Dot Bridge", result["note"])
+        self.assertIn("下次打开 Dot Bridge", self.status(result["task_id"], human=True))
+        with health.hold(self.store.data / health.TRAY_LOCK):
+            self.assertNotIn("note", self.status(result["task_id"]))
+        self.assertTrue(self.drain())
+        self.assertNotIn("note", self.status(result["task_id"]))      # sent: there is nothing to wait for
+
     def test_failed_and_unknown_status_do_not_retry(self):
         p = self.preview("--type", "闲聊")
         with groups.delivery_guard(self.repo, self.store):

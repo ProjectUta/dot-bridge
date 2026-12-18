@@ -565,11 +565,10 @@ function Restore-DotBridgeState {
     if ($retiredTask) {
         Register-ScheduledTask -TaskPath '\' -TaskName $taskName -Xml $oldXml | Out-Null
     }
-    if ($objects.OwnTask -and $objects.Task.State -eq 'Running') {
+    if ($before -eq 'running') {
         $current = Get-DotBridgeObjects $paths
-        if ($current.OwnTask -and $current.Task.State -ne 'Running') {
-            Start-ScheduledTask -TaskName $paths.Task -TaskPath '\'
-        }
+        if (-not $current.OwnTask) { Start-DotBridgeTray $paths }
+        elseif ($current.Task.State -ne 'Running') { Start-ScheduledTask -TaskName $paths.Task -TaskPath '\' }
     }
 }
 
@@ -577,6 +576,7 @@ $changes = @{}
 $saved = @{}
 $transaction = $null
 $newTask = $retiredTask = $published = $wroteLocation = $committed = $false
+$before = $null
 $previousLanguage = $env:DOTBRIDGE_LANG
 try {
 $existingDir = Get-DotBridgeInstallation
@@ -651,9 +651,13 @@ if ($NoTask) {
     if ($MyInvocation.ExpectingInput -or [Console]::IsInputRedirected -or -not [Environment]::UserInteractive -or
             [Environment]::GetCommandLineArgs() -contains '-NonInteractive') { $choiceArgs += '--non-interactive' }
     $selected = & $python -ISB $helper @choiceArgs
-    if ($LASTEXITCODE -ne 0 -or $selected -notin 'on','off') { throw (Get-DotBridgeText '请让使用者选择是否常驻托盘，再指定 -Tray 或 -NoTray。' "Ask the user to choose -Tray or -NoTray." "利用者が -Tray または -NoTray を選択してください。") }
+    if ($LASTEXITCODE -ne 0 -or $selected -notin 'on','off') { throw (Get-DotBridgeText '请让使用者选择登录系统时是否启动 Dot Bridge，再指定 -Tray 或 -NoTray。' "Ask the user to choose -Tray or -NoTray." "利用者が -Tray または -NoTray を選択してください。") }
     $objects = Get-DotBridgeObjects $paths
     Assert-DotBridgeObjects $objects -CheckLink
+    # 升级完照升级前恢复：在用的接着用，使用者退出了的不替他打开。问不出时按在用算，免得装完没人收信。
+    # 全新安装按登录时启动的选择。
+    $before = if ($existingDir) { & $python -ISB $helper --app-state $workingDir }
+    $startTray = if ($existingDir) { $before -ne 'off' } else { $selected -eq 'on' }
     $shortcutArgs = @('--shortcut-choice', $workingDir, $(if ($DesktopShortcut) { 'on' } elseif ($NoDesktopShortcut) { 'off' } else { 'auto' }))
     # 记录里有本安装放过的桌面快捷方式，现在却不在了（或已不是那个）：当作使用者删了。读不了的不算。
     if ($objects.ShortcutGone) { $shortcutArgs += '--missing' }
@@ -763,7 +767,8 @@ $xml = @"
 if ($DryRun -and -not $NoTask) {
     Write-Output $xml
     if ($selected -eq 'on') {
-        Write-Output (Get-DotBridgeText "注册并立即启动 $($paths.Task)" "Register and start $($paths.Task)" "登録して起動します $($paths.Task)")
+        Write-Output $(if ($startTray) { Get-DotBridgeText "注册并立即启动 $($paths.Task)" "Register and start $($paths.Task)" "登録して起動します $($paths.Task)" }
+                       else { Get-DotBridgeText "注册 $($paths.Task)" "Register $($paths.Task)" "登録します $($paths.Task)" })
         Write-Output (New-DotBridgeTaskXml $paths)
     } else { Write-Output (Get-DotBridgeText "移除本安装的 $($paths.Task)" "Remove task $($paths.Task)" "タスクを削除します $($paths.Task)") }
 } elseif (-not $DryRun) {
@@ -790,7 +795,7 @@ if ($DryRun -and -not $NoTask) {
         # Never use -Force. Even a task created between detection and registration must survive.
         Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Xml $xml | Out-Null
         $newTask = $true
-        Set-DotBridgeStartup $paths ($selected -eq 'on') $python
+        Set-DotBridgeStartup $paths ($selected -eq 'on') $python -Start:$startTray
         # Last: the desktop shortcut only warns, so no rollback can leave behind one the restored record lacks.
         Set-DotBridgeShortcut $paths ($shortcut -eq 'on') $python
     }

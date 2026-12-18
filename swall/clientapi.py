@@ -23,7 +23,7 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_devices_preview",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
                   "client_groups", "client_letters", "client_body", "client_status", "client_theme",
-                  "set_theme", "set_tray_enabled", "set_hotkey", "set_remarks",
+                  "set_theme", "set_tray_enabled", "set_close_action", "set_hotkey", "set_remarks",
                   "set_reminder_mode", "set_group_label", "client_scan_now",
                   "client_open_group", "client_chat_target", "client_chat_focus",
                   "client_open_review", "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
@@ -34,6 +34,7 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_devices_preview",
                   "client_invite_preview", "client_invite_confirm", "client_retry_outbox", "client_discard_outbox",
                   "client_outbox_draft", "admin_groups", "announce_preview", "announce_send")
 _THEMES = ("system", "light", "dark")
+CLOSE_ACTIONS = ("tray", "quit")   # what closing the sidebar does; not in settings.json: not asked yet
 # readonly_reason is a wire value, never translated here: the reason saved in config.json (groupadmin and
 # invites save and compare it) or one of these two. The pages show each value in their own language.
 _READONLY = "该群为只读"  # i18n: wire
@@ -814,8 +815,8 @@ class ClientApi(SetupApi):
         if backends.selection(self._config, settings=self._settings())[0] == "none":
             extra.append(i18n.t("no_ai", lang))
         return {"level": level, "line": verdict.first_line(result, now, lang=lang).removeprefix("[bridge] "),
-                "extra": extra + [verdict.reason(f, now, lang=lang) for f in result.red[1:]] +
-                         [verdict.hint_text(f, now, lang=lang) for f in result.hints]}
+                "extra": extra + [verdict.reason(f, now, lang=lang) for f in result.more] +
+                         [verdict.hint_text(f, now, lang=lang) for f in result.hints if f is not result.app]}
 
     def client_theme(self):
         theme = self._settings().get("theme")
@@ -831,13 +832,22 @@ class ClientApi(SetupApi):
         return self.select(queue_key)
 
     def set_tray_enabled(self, enabled):
+        """Start at sign-in. The tray that runs now stays as it is."""
         if type(enabled) is not bool:
             raise ValueError(i18n.t("arg_invalid", self._lang()))
         from .tray.core import configure_startup
-        if self._resident:
-            self._resident.configure(enabled)
-        else:
-            configure_startup(self._store.data, "enable" if enabled else "disable")
+        configure_startup(self._store.data, "enable" if enabled else "disable")
+        return {"ok": True}
+
+    @staticmethod
+    def _close_action(settings):
+        action = settings.get("close_action")
+        return action if action in CLOSE_ACTIONS else None
+
+    def set_close_action(self, action):
+        if action not in CLOSE_ACTIONS:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        backends.update_setting(self._store.data, "close_action", action)
         return {"ok": True}
 
     def set_hotkey(self, hotkey):
@@ -897,7 +907,7 @@ class ClientApi(SetupApi):
         return result
 
     def client_scan_now(self):
-        desktop.launch("scan")
+        desktop.scan_now(self._store.data)
         return {"ok": True}
 
     def client_open_group(self, group, target_filename=None):

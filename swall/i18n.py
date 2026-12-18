@@ -25,7 +25,7 @@ _MESSAGES = {
     "update_available": ("可以更新到 {version}", "Update to {version} available", "{version} に更新できます"),
     "update_opinion": ("模型意见", "Model opinion", "モデルの意見"),
     "tray_scan": ("立即扫描", "Scan now", "今すぐスキャン"),
-    "tray_quit": ("本次关闭托盘（扫描继续）", "Close tray for this session (scanning continues)", "今回はトレイを終了（スキャンは継続）"),
+    "tray_quit": ("退出 Dot Bridge", "Quit Dot Bridge", "Dot Bridge を終了"),
     "backend_not_ready": ("请检查登录或 API 密钥", "Check sign-in or the API key", "ログイン状態か API キーを確認してください"),
     "join_failed": ("请检查仓库、分支、克隆目录和权限", "Check the repository, branch, clone folder and permissions.", "リポジトリ、ブランチ、クローン先フォルダー、権限を確認してください。"),
     "openai_label": ("OpenAI 兼容 API", "OpenAI-compatible API", "OpenAI 互換 API"),
@@ -460,6 +460,14 @@ _MESSAGES = {
     "send_delivered": ("已投递", "delivered", "送信済み"),
     "send_failed": ("投递失败", "failed", "送信失敗"),
     "send_queued": ("已排队", "queued", "送信待ち"),
+    "scan_closed": ("Dot Bridge 未运行：这次只扫描，没有打开窗口。待审 {n} 封（含告警），要查看请打开 Dot Bridge。",
+                    "Dot Bridge is not running: this was a scan only, no window opened. To review: {n} (including "
+                    "warnings). Open Dot Bridge to see them.",
+                    "Dot Bridge は動作していません。今回はスキャンのみで、ウィンドウは開いていません。レビュー待ち {n} 件"
+                    "（警告を含む）。確認するには Dot Bridge を開いてください。"),
+    "send_closed": ("Dot Bridge 未运行，这封信要等下次打开 Dot Bridge 时才会发出。",
+                    "Dot Bridge is not running. This letter will not be sent until Dot Bridge is opened again.",
+                    "Dot Bridge は動作していません。この手紙は、次に Dot Bridge を開くまで送信されません。"),
     "send_pending": ("@ 待发送", "mention pending", "メンション待ち"),
     "send_sent": ("@ 已发送", "mention sent", "メンション送信済み"),
     "send_off": ("@ 已关闭", "mentions off", "メンションなし"),

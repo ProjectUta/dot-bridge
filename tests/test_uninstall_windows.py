@@ -12,6 +12,8 @@ import unittest
 from xml.etree import ElementTree as ET
 
 from install_snapshot import marker_text
+from swall import health, running
+from swall.state import write_json
 
 
 @unittest.skipUnless(os.name == "nt", "Windows PowerShell installer and shortcut COM")
@@ -245,6 +247,65 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
     def read_link(self, path):
         self.assertTrue(path.exists(), path)
         return json.loads(self.invoke("link", "-Link", str(path)))
+
+    def ran(self, left=None):
+        """What the tray of this sign-in has left: it has gone without a word, or why it went."""
+        write_json(self.wall / "data/tray.json", dict({"left": left} if left else {}, port=1, last_check=health.now(),
+                                                      sign_in=running.sign_in()))
+
+    def started(self, output):
+        """How the installer has started Dot Bridge: through the sign-in task, or the tray on its own."""
+        own = f'START {self.wall / "venv/Scripts/pythonw.exe"} -I "{self.wall / "main.py"}" tray in {self.wall}'
+        marker = self.task.with_suffix(".xml.running")
+        found = ["task"] * marker.exists() + ["tray"] * output.splitlines().count(own)
+        self.assertEqual(output.count("START "), found.count("tray"), output)
+        marker.unlink(missing_ok=True)
+        return found
+
+    def test_dot_bridge_runs_after_an_upgrade_if_it_ran_before(self):
+        self.from_source()
+        self.assertEqual(self.started(self.invoke("install", "-FromSource", "-WithoutTray")), [])   # a first install
+        for tray, how in (("-WithTray", "task"), ("-WithoutTray", "tray")):
+            for before, again in (("running", True), ("crash", True), ("update", True), ("quit", False),
+                                  ("session", False), ("never", False), ("older version", True)):
+                with self.subTest(tray=tray, before=before):
+                    lock, module = None, self.wall / "swall/running.py"
+                    self.ran(None if before in ("running", "crash") else before)
+                    if before in ("never", "older version"):
+                        (self.wall / "data/tray.json").unlink()
+                    if before == "older version":                # it scanned whether or not the tray was there
+                        module.rename(self.fixture / "kept.py")
+                    if before == "running":
+                        lock = health.hold(self.wall / "data" / health.TRAY_LOCK)
+                    try:
+                        output = self.invoke("install", "-FromSource", tray)
+                    finally:
+                        if lock:
+                            lock.close()
+                        if before == "older version":
+                            (self.fixture / "kept.py").rename(module)
+                    self.assertEqual(self.started(output), [how] * again)
+                    self.assertEqual(self.task.exists(), tray == "-WithTray")
+        self.invoke("uninstall")
+        self.ran("quit")                                         # installed anew over the kept files: as a first time
+        self.assertEqual(self.started(self.invoke("install", "-FromSource", "-WithTray")), ["task"])
+
+    def test_a_failed_upgrade_starts_again_what_it_has_stopped(self):
+        for tray, how in (("-WithTray", "task"), ("-WithoutTray", "tray")):
+            self.invoke("install", tray)
+            self.started("")
+            for before, again in ((None, True), ("quit", False)):
+                with self.subTest(tray=tray, before=before):
+                    self.ran(before)
+                    output = self.invoke("install", "-FailSetting", expected=1)
+                    self.assertIn("已回滚", output)
+                    self.assertEqual(self.started(output), [how] * again)
+
+    def test_the_scans_end_before_the_tray_does(self):
+        # Otherwise the next scheduled scan could take the tray for crashed and start it again.
+        self.invoke("install", "-WithTray")
+        output = self.invoke("uninstall")
+        self.assertLess(output.index("删除计划任务 GroupchatSafetyWall。"), output.index("STOP GroupchatSafetyWall-Tray"))
 
     def saved(self, key):
         return json.loads(self.settings.read_text("utf-8")).get(key)
@@ -594,7 +655,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
         original = self.task.read_bytes()
         self.invoke("disable", "-FailSetting", expected=1)
         self.assertEqual(self.task.read_bytes(), original)
-        self.assertTrue(self.task.with_suffix(".xml.running").exists())
+        self.assertFalse(self.task.with_suffix(".xml.running").exists())
         self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], True)
         self.invoke("disable")
         self.assertFalse(self.task.exists())
@@ -615,9 +676,8 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
         self.assertEqual(link["arguments"], f'-I "{self.wall / "main.py"}" open')
         self.assertEqual(Path(link["icon"].rsplit(",", 1)[0]), self.wall / "swall/web/app.ico")
         for action in ("enable", "install"):
-            self.invoke(action)
+            self.assertEqual(self.started(self.invoke(action)), [])      # only from the next sign-in on
             self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], True)
-            self.assertTrue(self.task.with_suffix(".xml.running").exists())
             xml = ET.parse(self.task)
             def field(tag):
                 return xml.findtext(".//{*}" + tag)
@@ -627,11 +687,13 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
             self.assertEqual(field("LogonType"), "InteractiveToken")
             self.assertEqual(xml.findtext(".//{*}LogonTrigger/{*}UserId"), xml.findtext(".//{*}Principal/{*}UserId"))
             self.assertEqual((field("ExecutionTimeLimit"), field("Interval"), field("Count")), ("PT0S", "PT1M", "3"))
-        self.assertIn("STOP GroupchatSafetyWall-Tray", self.invoke("disable"))
+        self.task.with_suffix(".xml.running").touch()
+        self.assertNotIn("STOP", self.invoke("disable"))                 # the tray that runs stays
         self.assertFalse(self.task.exists())
         self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], False)
         self.assertTrue(self.link.exists())
         self.invoke("install", "-WithTray")
+        self.task.with_suffix(".xml.running").touch()
         preview = self.invoke("uninstall", "-Preview")
         self.assertIn("Dot Bridge.lnk", preview)
         self.assertIn(f"桌面快捷方式 {self.desktop}", preview)
@@ -756,7 +818,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
     def test_unregistered_task_is_preserved_even_if_its_action_matches(self):
         self.invoke("install", "-WithTray")
         task = self.task.read_bytes()
-        self.assertNotIn("STOP", self.invoke("quit"))
+        self.assertNotIn("STOP", self.invoke("disable"))
         self.assertFalse(self.task.exists())
         self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], False)
         self.task.write_bytes(task)

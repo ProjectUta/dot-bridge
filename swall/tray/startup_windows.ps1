@@ -1,5 +1,5 @@
 ﻿param([ValidateSet('prepare','close-review','owns-review','enable','disable')][string]$Operation, [string]$Root,
-      [switch]$MenuQuit, [int]$ReviewPid)
+      [int]$ReviewPid)
 
 # Shared by install, uninstall and main.py tray. Always derive OS targets from
 # the current installation and user. The record is evidence, never a command.
@@ -402,7 +402,16 @@ function Set-DotBridgePreference($Paths, [bool]$Enabled, [string]$Interpreter) {
     if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '写 tray_enabled 失败。' "Could not save tray_enabled." "tray_enabled を保存できませんでした。") }
 }
 
-function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter) {
+# 不经登录任务，现在就在托盘里启动本安装。没起来只提示：装好的照样能从开始菜单打开。
+function Start-DotBridgeTray($Paths) {
+    try { Start-Process -FilePath $Paths.Exe -ArgumentList ('-I "{0}" tray' -f $Paths.Main) -WorkingDirectory $Paths.Root }
+    catch {
+        Write-Warning (Get-DotBridgeText "没能启动 Dot Bridge，请从开始菜单打开它：$($_.Exception.Message)" "Could not start Dot Bridge. Open it from the Start menu. $($_.Exception.Message)" "Dot Bridge を起動できませんでした。スタートメニューから開いてください。$($_.Exception.Message)")
+    }
+}
+
+# 登录系统时要不要启动。-Start：安装器停了正在用的托盘（或刚装好），登记完就启动它；应用里开关时不带，当前的托盘不动。
+function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter, [switch]$Start) {
     $objects = Get-DotBridgeObjects $Paths
     Assert-DotBridgeObjects $objects
     if ($Enabled -and -not $objects.Record) { throw (Get-DotBridgeText '请先运行新版安装命令，登记 Dot Bridge 入口。' "Run the current installer first to register the Dot Bridge entry." "先に新しいインストーラーを実行して Dot Bridge の項目を登録してください。") }
@@ -412,7 +421,7 @@ function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter) {
         if ($Enabled) {
             Register-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Xml (New-DotBridgeTaskXml $Paths) -Force:([bool]$objects.OwnTask) | Out-Null
             $registeredHere = $true
-            Start-ScheduledTask -TaskName $Paths.Task -TaskPath '\'
+            if ($Start) { Start-ScheduledTask -TaskName $Paths.Task -TaskPath '\' }
         } elseif ($objects.OwnTask) {
             Unregister-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Confirm:$false
         }
@@ -420,14 +429,15 @@ function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter) {
             Write-DotBridgeRecord $objects.RecordPaths $objects.Record.sha256 $Enabled $objects.Record.shortcut_sha256
         }
         Set-DotBridgePreference $Paths $Enabled $Interpreter
+        if ($Start -and -not $Enabled) { Start-DotBridgeTray $Paths }
     } catch {
         $current = Get-DotBridgeObjects $Paths
         if ($current.Task -and -not ($current.OwnTask -or ($registeredHere -and $current.Matches))) { throw }
         if ($oldXml) {
             Register-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Xml $oldXml -Force:([bool]$current.Task) | Out-Null
-            Start-ScheduledTask -TaskName $Paths.Task -TaskPath '\'
+            if ($Start) { Start-ScheduledTask -TaskName $Paths.Task -TaskPath '\' }
         } elseif ($registeredHere -and $current.Matches) {
-            Stop-ScheduledTask -TaskName $Paths.Task -TaskPath '\'
+            if ($Start) { Stop-ScheduledTask -TaskName $Paths.Task -TaskPath '\' }
             Unregister-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Confirm:$false
         }
         if ($objects.Record -and $objects.Record.registered -ne $current.Record.registered) {
@@ -504,8 +514,6 @@ if ($MyInvocation.InvocationName -ne '.') {
             [IO.Directory]::CreateDirectory((Split-Path -Parent $paths.Record)) | Out-Null
             Write-DotBridgeRecord $paths '-' $false
         }
-        # The tray menu and resident settings page manage their own icon lifetime.
-        if (-not $MenuQuit) { Stop-DotBridgeTray $paths $objects }
         Set-DotBridgeStartup $paths ($Operation -eq 'enable') (Join-Path $Root 'venv\Scripts\python.exe')
     } finally { $lock.ReleaseMutex(); $lock.Dispose() }
 }

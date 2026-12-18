@@ -24,7 +24,7 @@ Dot Bridge 让团队在 GitHub 仓库里用 Markdown 信件协作。每个群把
 
 同一发布页上的哈希只能核对文件完整性，不能证明发布者身份。校验不符、来源不明或组织策略阻止时请立即停止，不要绕过限制。
 
-安装仅面向当前用户。首次安装可浏览选择目录，默认登录时启动托盘。安装程序在开始菜单放 Dot Bridge，「安装选项」页的「在桌面放快捷方式」首次安装默认勾选。升级和应用内更新沿用上次的选择（旧版没放过的不勾），桌面上的自己删掉后，更新不再放回。完成时勾选「启动 Dot Bridge」打开安装引导。
+安装仅面向当前用户。首次安装可浏览选择目录，默认登录系统时启动 Dot Bridge，在托盘里运行。安装程序在开始菜单放 Dot Bridge，「安装选项」页的「在桌面放快捷方式」首次安装默认勾选。升级和应用内更新沿用上次的选择（旧版没放过的不勾），桌面上的自己删掉后，更新不再放回。完成时勾选「启动 Dot Bridge」打开安装引导。
 
 安装程序未签名。若出现 SmartScreen，确认文件来自上面的官方发布页并且校验通过后，按图中顺序操作 **更多信息 → 仍要运行**。
 
@@ -102,7 +102,7 @@ Dot Bridge 让团队在 GitHub 仓库里用 Markdown 信件协作。每个群把
 
 ### 3. 让 AI 逐步安装
 
-下载 [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md)，把其中一种语言的整段指令复制给 Claude、Codex 或 Antigravity。助手会先检测已有安装，逐项询问位置、后端和托盘偏好，经你确认后才安装。
+下载 [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md)，把其中一种语言的整段指令复制给 Claude、Codex 或 Antigravity。助手会先检测已有安装，逐项询问位置、后端和登录时是否启动，经你确认后才安装。
 
 ### 从源码安装（进阶）
 
@@ -132,7 +132,7 @@ powershell -ExecutionPolicy Bypass -File .\install_windows.ps1
 bash install_mac.sh
 ```
 
-**从旧版升级**时，请沿用原安装目录和 macOS 的 `--label`。安装器会核对安装记录和文件摘要，再替换开始菜单快捷方式或应用包。修改过的旧入口会保留。已有的群、设置、托盘启动偏好和运行时继续使用。首次读取每个服务商的 API 密钥时，Dot Bridge 会在系统凭据库中验证新条目后再删除旧条目。
+**从旧版升级**时，请沿用原安装目录和 macOS 的 `--label`。安装器会核对安装记录和文件摘要，再替换开始菜单快捷方式或应用包。修改过的旧入口会保留。已有的群、设置、登录时启动的选择和运行时继续使用。旧版关掉托盘后仍会每分钟检查新信，现在只有 Dot Bridge 开着时才检查。如果你关着「开机时启动」，重启电脑后请自己打开 Dot Bridge，否则收不到信。首次读取每个服务商的 API 密钥时，Dot Bridge 会在系统凭据库中验证新条目后再删除旧条目。
 
 macOS 应用始终放在 `~/Applications/Dot Bridge.app`，更改 `--label` 也不能再装一份。
 
@@ -148,7 +148,7 @@ HOME="$test_home" bash uninstall_mac.sh --install-dir "$test_home/dotbridge" --l
 
 macOS 可用 `SAFETY_WALL_PYTHON` 或 `--python` 指定解释器。找不到 3.10–3.14 时，安装脚本用 curl 从 GitHub 下载 python-build-standalone 的 install_only 包（版本和 arm64、x86_64 两个包的 SHA-256 写死在 `install_mac.sh` 里），核对不符就拒装，通过后放进安装目录的 `runtime/`，venv 建在它上面，以后重装优先用这一份。不改 PATH；`--remove-files` 卸载时随安装目录一起删除。干跑也会下载并核对，结束时删掉临时文件。
 
-按提示选择分析后端和是否登录时启动托盘。先预览可加 `-DryRun` 或 `--dry-run`。安装器准备独立副本和虚拟环境，自检通过后才登记桌面入口和每分钟的后台扫描。关闭托盘不影响定时扫描。记下输出的安装目录。全新安装的 `config.json` 中 `repos` 为空，无需先加入任何群。
+按提示选择分析后端和登录系统时是否启动 Dot Bridge。先预览可加 `-DryRun` 或 `--dry-run`。安装器准备独立副本和虚拟环境，自检通过后才登记桌面入口和每分钟的后台扫描。扫描只在 Dot Bridge 运行时进行。记下输出的安装目录。全新安装的 `config.json` 中 `repos` 为空，无需先加入任何群。
 
 Windows 安装器在当前用户的开始菜单放 Dot Bridge，默认也在桌面放一个，不提问；加 `-NoDesktopShortcut` 不放，并删掉本安装放的那个。选择存在 `data/settings.json`，更新沿用；自己删掉桌面上的 Dot Bridge 后，更新也不再放回，要放回时加 `-DesktopShortcut`。桌面上已有不属于本安装的 Dot Bridge.lnk 时不覆盖、不删除，只提示；桌面快捷方式出问题只提示，不让安装失败。两个快捷方式都带 Dot Bridge 窗口的 AppUserModelID，以便任务栏显示 Dot Bridge 的名字和图标，而不是 Python 的。
 
@@ -186,10 +186,11 @@ Windows 安装器在当前用户的开始菜单放 Dot Bridge，默认也在桌�
 
 ## 日常使用
 
-- **审核**　默认每分钟扫描。打开 Dot Bridge 查看待审信和改动告警。核对原文、提交和差异，再决定是否确认。AI 解读可能有误。免打扰只关闭提醒，扫描继续运行。
+- **打开和退出**　Dot Bridge 开着时，任务栏右下角（macOS 是菜单栏）有它的图标。第一次关闭侧边栏会问你缩到托盘还是退出程序，以后照做，可在「更多设置」里改。缩到托盘会继续收信。退出后不再检查新信，也不再提醒，下次打开时先检查一遍补上。「开机时启动」只管登录系统时要不要启动它。关掉后，重启电脑要自己打开才会收信。
+- **审核**　Dot Bridge 运行时默认每分钟扫描。打开 Dot Bridge 查看待审信和改动告警。核对原文、提交和差异，再决定是否确认。AI 解读可能有误。免打扰只关闭提醒，扫描继续运行。
 - **处理来信**　展开信件只更新本机查看状态。「仅标已读」会同步你的回执，所有在群收件人已读后归档。「忽略」只影响本机。「转到」把原信和分析交给所选助手。交接成功即视为已读，Dot Bridge 会在后台同步你的回执。
 - **发信和回复**　在群聊中写新信，或选原信回复。检查收件人、正文、@ 提醒和可能的个人档案变更，再确认发送。发送和已读操作先入本机队列，看到「同步中」时还没完成推送。失败后按提示重试，发信内容有变时重新预览。
-- **让 AI 发信**　AI 用 `main.py send --body-stdin` 预览草稿，把完整预览展示给你。你同意后，AI 才运行 `main.py send --confirm HASH`。
+- **让 AI 发信**　AI 用 `main.py send --body-stdin` 预览草稿，把完整预览展示给你。你同意后，AI 才运行 `main.py send --confirm HASH`。Dot Bridge 没开着也能这样发信；当时发不出去的，下次打开时再发。
 - **通知与公告**　通知信箱汇总邀请、入退群、投递失败和管理员公告。管理员点「发公告」，选群、预览后确认。公告通过 GitHub 提交评论发布。常规查询按本地时间每天 00:00 和 12:00 进行，邀请或加入待处理时每 30 分钟查询一次。
 
 ## 命令行
@@ -210,7 +211,7 @@ Windows 安装器在当前用户的开始菜单放 Dot Bridge，默认也在桌�
 | --- | --- |
 | `selftest [--install]`、`health [--json]` | 自检环境与群配置，查看扫描状态 |
 | `scan`、`open`、`ui` | 立即扫描、打开 Dot Bridge、打开审核窗口 |
-| `tray`、`tray --enable`、`tray --disable` | 启动托盘或设置登录启动 |
+| `tray`、`tray --enable`、`tray --disable` | 在托盘里启动 Dot Bridge，或设置登录系统时是否启动 |
 | `add-group <群键> [--branch 分支] [--workdir 目录] [--dry-run]` | 去掉预检参数后加入 |
 | `link-workdir <群键> <目录>` | 关联同仓库的工作目录 |
 | `session-report --repo <目录>` | 输出该目录对应群的会话报告 |

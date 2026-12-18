@@ -2,6 +2,7 @@
 import importlib.util
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -13,21 +14,15 @@ import unittest
 from unittest.mock import ANY, Mock, call, patch
 
 import main
-from swall import desktop, health, verdict
+from swall import desktop, health, verdict, webui
 from swall.state import FileLock, Store, write_json
 from swall.tray import core
 from tests.fakeclock import FakeClock
-from tests.helpers import proc
+from tests.helpers import app, proc
 from tests.helpers.scenarios import healthy
 
 
 class TrayTests(unittest.TestCase):
-    def test_just_exited_describes_login_and_failure_retry(self):
-        message = verdict.tray_text(verdict.Finding("JUST_EXITED", "hint"))
-        self.assertIn("下次登录", message)
-        self.assertIn("异常退出", message)
-        self.assertNotIn("5 分钟", message)
-
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -44,6 +39,7 @@ class TrayTests(unittest.TestCase):
         self.put("health", self.body)
         self.put("setup", {"completed_at": "2026-12-01T01:00:00+00:00"})
         self.key = Store.key("chat", "one.md", "original")
+        self.tray_lock = app.running(self, self.data)
 
     def put(self, name, value):
         write_json(self.data / (name + ".json"), value)
@@ -68,30 +64,81 @@ class TrayTests(unittest.TestCase):
             self.assertEqual(main.entry(["open"], data=self.data), 0)
             self.assertFalse(list(self.data.glob("setup-ready-*")))
 
-    def test_open_only_starts_missing_tray_and_opens_client(self):
-        self.put("settings", {"tray_enabled": False})
-        with patch.object(desktop, "launch") as launch, patch.object(main, "load_config", side_effect=AssertionError):
-            self.assertEqual(main.entry(["open"], data=self.data), 0)
-            expected = [call("drawer")]
-            self.assertEqual(launch.call_args_list, expected)
-            launch.reset_mock()
-            hold = health.hold(self.data / health.TRAY_LOCK)
-            try:
-                self.assertEqual(main.entry(["open"], data=self.data), 0)
-                launch.assert_called_once_with("drawer")
-            finally:
-                hold.close()
-            self.assertEqual(health.read(self.data / "settings.json"), {"tray_enabled": False})
+    def test_open_starts_the_tray_whether_or_not_it_starts_at_sign_in(self):
+        self.tray_lock.close()
+        for settings in ({"tray_enabled": False}, {"tray_enabled": True}, {}):
+            for platform, expected in (("win32", [call("tray-open")]),          # its process hosts the windows
+                                       ("darwin", [call("tray"), call("drawer", wait=True)])):
+                with self.subTest(settings=settings, platform=platform), patch.object(sys, "platform", platform), \
+                        patch.object(desktop, "launch") as launch, \
+                        patch.object(main, "load_config", side_effect=AssertionError):
+                    self.put("settings", settings)
+                    self.assertEqual(main.entry(["open"], data=self.data), 0)
+                    self.assertEqual(launch.call_args_list, expected)
+                    launch.reset_mock()
+                    with health.hold(self.data / health.TRAY_LOCK):              # it runs: only the windows
+                        self.assertEqual(main.entry(["open"], data=self.data), 0)
+                        launch.assert_called_once_with("drawer", wait=True)
+                    self.assertEqual(health.read(self.data / "settings.json"), settings)
+
+    def test_open_with_windows_that_have_lost_their_tray_shows_them_and_starts_one(self):
+        # They are still finishing something after Dot Bridge was quit, or the tray has crashed (macOS).
+        self.tray_lock.close()
+        for platform in ("win32", "darwin"):
+            for shown, expected, result in (
+                    (True, [call("tray")], "focused"), (False, [call("tray")], "focus_failed"),
+                    (None, [call("tray-open")] if platform == "win32" else [call("tray"), call("drawer", wait=True)],
+                     "queued")):                                                 # None: they are just closing
+                with self.subTest(platform=platform, shown=shown), patch.object(sys, "platform", platform), \
+                        FileLock(self.data / "ui.lock", None), patch.object(desktop, "launch") as launch, \
+                        patch.object(desktop, "focus_review", return_value=shown) as focus:
+                    desktop.open_review(self.data, "open")
+                    focus.assert_called_once_with(self.data, started_ms=ANY, action="show")   # never put away
+                    self.assertEqual(launch.call_args_list, expected)
+                    self.assertEqual(self.opened()[-1]["result"], result)
+
+    def test_opening_it_again_while_it_starts_does_not_put_the_sidebar_away(self):
+        with FileLock(self.data / "ui.lock", None), patch.object(desktop, "launch") as launch, \
+                patch.object(desktop, "focus_review", return_value=True) as focus, \
+                patch.object(desktop.time, "time", side_effect=lambda: self.clock.wall):
+            core.Tray(self.data, 12345)
+            for seconds, again in ((0, {"action": "show"}), (desktop.STARTING - 1, {"action": "show"}), (1, {}), (-60, {})):
+                self.clock.wall += seconds
+                desktop.open_review(self.data, "open")
+                focus.assert_called_once_with(self.data, started_ms=ANY, **again)
+                focus.reset_mock()
+            self.clock.wall += 60
+            desktop.open_review(self.data, "click")              # on the icon itself it is a switch from the start
+            focus.assert_called_once_with(self.data, started_ms=ANY)
+            for broken in (5, {}, {"wall": "now"}):
+                self.put("tray", {"anchor": broken})
+                desktop.open_review(self.data, "open")
+            launch.assert_not_called()
+
+    def opened(self):
+        return [json.loads(line) for path in sorted((self.data / "logs").glob("*.log"))
+                for line in path.read_text("utf-8").splitlines() if json.loads(line)["event"] == "托盘打开"]
+
+    def test_the_completed_wizard_shows_the_sidebar_and_starts_dot_bridge(self):
+        with patch.object(desktop, "launch") as launch, patch.object(desktop, "focus_review", return_value=True) as focus:
+            with FileLock(self.data / "ui.lock", None):
+                desktop.open_review(self.data, "setup")
+            focus.assert_called_once_with(self.data, started_ms=ANY, action="show")
+            launch.assert_not_called()
+            self.tray_lock.close()
+            with patch.object(sys, "platform", "win32"):
+                desktop.open_review(self.data, "setup")
+            launch.assert_called_once_with("tray-open")
 
     def test_all_manual_entries_open_drawer_regardless_of_saved_mode_or_blink(self):
         tray = self.tray()
-        with patch.object(desktop, "launch") as launch, health.hold(self.data / health.TRAY_LOCK):
+        with patch.object(desktop, "launch") as launch:
             for mode in (None, "popup", "client", "invalid"):
                 with self.subTest(mode=mode):
                     self.put("settings", {"window_mode": mode} if mode is not None else {})
                     tray.act("click")
                     self.assertEqual(main.entry(["open"], data=self.data), 0)
-                    self.assertEqual(launch.call_args_list, [call("drawer"), call("drawer")])
+                    self.assertEqual(launch.call_args_list, [call("drawer", wait=True)] * 2)
                     launch.reset_mock()
             self.put("settings", {"window_mode": "client"})
             self.put("state", {"tray_letters": [self.key]})
@@ -99,14 +146,14 @@ class TrayTests(unittest.TestCase):
             tray.blink()
             tray.act("click")
             tray.act("open")
-            self.assertEqual(launch.call_args_list, [call("drawer"), call("drawer")])
+            self.assertEqual(launch.call_args_list, [call("drawer", wait=True)] * 2)
 
     def test_open_log_records_each_trigger_and_outcome_without_private_details(self):
         tray = self.tray()
         self.put("settings", {"window_mode": "client"})
         self.put("state", {"tray_letters": [self.key]})
         tray.refresh()
-        with health.hold(self.data / health.TRAY_LOCK), patch.object(desktop, "launch") as launch:
+        with patch.object(desktop, "launch") as launch:
             core.open_dotbridge(self.data)  # Desktop entry remembers the mode even while the icon blinks.
             tray.act("click")
             with FileLock(self.data / "ui.lock", None), patch.object(desktop, "focus_review", side_effect=[True, False]):
@@ -132,7 +179,7 @@ class TrayTests(unittest.TestCase):
         tray = self.tray()
         with patch.object(Store, "log_event", side_effect=PermissionError), patch.object(desktop, "launch") as launch:
             tray.act("click")
-            launch.assert_called_once_with("drawer")
+            launch.assert_called_once_with("drawer", wait=True)
             launch.side_effect = FileNotFoundError("missing interpreter")
             with self.assertRaisesRegex(FileNotFoundError, "missing interpreter"):
                 tray.act("open")
@@ -140,14 +187,25 @@ class TrayTests(unittest.TestCase):
     def test_scan_passes_focus_to_new_shell_even_when_client_is_saved(self):
         from swall.scan import launch_ui
         self.put("settings", {"window_mode": "client"})
-        with patch.object(desktop, "ROOT", self.data.parent), patch.object(subprocess, "Popen") as popen:
-            launch_ui(["chat", "new.md"])
-        self.assertEqual(json.loads(popen.call_args.kwargs["env"][desktop.SCAN_FOCUS]), ["chat", "new.md"])
-        self.assertEqual(popen.call_args.args[0][2:], [str(self.data.parent / "main.py"), "ui"])
+        # A scan run by hand after the tray has crashed brings it as well: on Windows its process has the windows.
+        self.tray()
+        for running, platform, expected in ((True, "win32", ["ui"]), (True, "darwin", ["ui"]),
+                                            (False, "win32", ["tray"]), (False, "darwin", ["tray", "ui"])):
+            if not running:
+                self.tray_lock.close()
+            with self.subTest(running=running, platform=platform), patch.object(sys, "platform", platform), \
+                    patch.object(desktop, "ROOT", self.data.parent), patch.object(subprocess, "Popen") as popen:
+                child = launch_ui(["chat", "new.md"])
+                self.assertIs(child, popen.return_value.wait.return_value)
+                self.assertEqual(json.loads(popen.call_args.kwargs["env"][desktop.SCAN_FOCUS]), ["chat", "new.md"])
+                self.assertEqual([started.args[0][2:] for started in popen.call_args_list],
+                                 [[str(self.data.parent / "main.py"), command] for command in expected])
+                for started in popen.call_args_list:               # somebody waits for what it shows: no scan to call off
+                    self.assertNotIn(desktop.UNASKED_SCAN, started.kwargs["env"])
 
     def test_click_menu_and_dotbridge_focus_an_existing_window_even_if_activation_is_denied(self):
         tray = self.tray()
-        with health.hold(self.data / health.TRAY_LOCK), FileLock(self.data / "ui.lock", None), \
+        with FileLock(self.data / "ui.lock", None), \
                 patch.object(desktop, "launch") as launch, patch.object(desktop, "focus_review") as focus:
             for success in (True, False):
                 focus.return_value = success
@@ -171,14 +229,6 @@ class TrayTests(unittest.TestCase):
         events = [json.loads(line) for p in sorted((self.data / "logs").glob("*.log"))
                   for line in p.read_text("utf-8").splitlines() if json.loads(line).get("event") == "托盘打开"]
         self.assertEqual(events[-1]["result"], "queued")
-
-    def test_dotbridge_entry_starts_enabled_tray_even_when_drawer_already_exists(self):
-        self.put("settings", {"tray_enabled": True})
-        with FileLock(self.data / "ui.lock", None), patch.object(desktop, "launch") as launch, \
-                patch.object(desktop, "focus_review", return_value=True) as focus:
-            core.open_dotbridge(self.data)
-        launch.assert_called_once_with("tray")
-        focus.assert_called_once_with(self.data, started_ms=ANY)
 
     def test_focus_validates_live_local_owner_and_unchanged_lock(self):
         lock = self.data / "ui.lock"
@@ -239,6 +289,7 @@ class TrayTests(unittest.TestCase):
 
         def shell(config, store, token, focus, resident, config_path=None):
             try:
+                launch.assert_called_once_with("scan")   # letters may have come while it was closed
                 # 常驻窗口要能看到命令行增删的群组，必须拿到配置文件路径。
                 self.assertEqual(config_path, main.ROOT / "config.json")
                 self.assertEqual(health.read(self.data / "ui.lock")["token"], token)
@@ -249,17 +300,58 @@ class TrayTests(unittest.TestCase):
                 stop_icon.set()
 
         with patch.object(win, "_run_icon", side_effect=lambda *args: stop_icon.wait(3)) as icon, \
-                patch.dict(desktop.os.environ, {desktop.TRAY_OPEN: ""}), patch.object(main, "load_config", return_value={}), \
+                patch.object(desktop, "launch") as launch, patch.dict(desktop.os.environ, {desktop.TRAY_OPEN: ""}), patch.object(main, "load_config", return_value={}), \
                 patch("swall.webui._run_locked", side_effect=shell) as start:
             win.run(tray, Mock())
             self.assertIsNone(tray.error)
             start.assert_called_once()
             tray.release_icon.assert_called_once()
-            with FileLock(self.data / "ui.lock", None), patch.object(desktop, "focus_review") as focus:
-                win.run(tray, Mock())
-                focus.assert_not_called()
-            self.assertEqual(icon.call_count, 2)
+            # The windows are in a process of their own, perhaps put away: they come forward only if this start was
+            # for them, not when the tray starts at sign-in or after a crash.
+            own = webui._own_windows
+
+            def owned(*args):
+                try:
+                    return own(*args)
+                finally:
+                    stop_icon.set()
+
+            for starts, shown in (({}, []), ({desktop.TRAY_OPEN: "1"}, [call(self.data, action="show")])):
+                stop_icon.clear()
+                with FileLock(self.data / "ui.lock", None), patch.object(desktop, "focus_review") as focus, \
+                        patch.object(webui, "_own_windows", owned), patch.dict(desktop.os.environ, starts):
+                    win.run(tray, Mock())
+                    self.assertEqual(focus.call_args_list, shown)
+            self.assertEqual(icon.call_count, 3)
             start.assert_called_once()
+            launch.side_effect = OSError   # the schedule's next scan is the first then
+            stop_icon.clear()
+            launch.reset_mock()
+            win.run(tray, Mock())
+            self.assertEqual(start.call_count, 2)
+
+    @unittest.skipUnless(sys.platform == "win32", "resident WebView2 host")
+    def test_what_the_tray_was_started_for_is_not_handed_on(self):
+        # An update in the app starts its helper from this process, and the helper starts the next tray: that one must
+        # not open the sidebar or an old letter because this one did.
+        from swall.tray import win
+        seen, tray = [], self.tray()
+        tray.release_icon = Mock()
+
+        def shell(config, store, token, focus, resident, config_path=None):
+            seen.append((focus, resident.open_on_start, {desktop.TRAY_OPEN, desktop.SCAN_FOCUS} & os.environ.keys()))
+            over.set()
+
+        for start, expected in (({desktop.TRAY_OPEN: "1"}, (None, True, set())),
+                                ({desktop.SCAN_FOCUS: '["chat", "new.md"]'}, ('["chat", "new.md"]', False, set()))):
+            over = Event()
+            with patch.object(win, "_run_icon", side_effect=lambda *args: over.wait(5)), patch.object(desktop, "launch"), \
+                    patch.dict(os.environ, start), patch.object(main, "load_config", return_value={}), \
+                    patch("swall.webui._run_locked", side_effect=shell):
+                win.run(tray, Mock())
+            self.assertIsNone(tray.error)
+            self.assertEqual(seen, [expected])
+            seen.clear()
 
     @unittest.skipUnless(sys.platform == "win32", "named wake event")
     def test_published_ui_request_wakes_its_owner(self):
@@ -300,7 +392,7 @@ class TrayTests(unittest.TestCase):
             app.return_value = None
             self.assertIs(desktop._focus_mac(1234), False)
 
-    def test_cli_uses_installed_control_script_and_menu_quit_keeps_startup(self):
+    def test_cli_uses_installed_control_script_and_quitting_keeps_startup(self):
         root = self.data.parent
         for system in ("darwin", "win32"):
             with self.subTest(system=system), patch.object(core.sys, "platform", system), \
@@ -316,6 +408,7 @@ class TrayTests(unittest.TestCase):
                                          [str(root / "swall/tray/startup_windows.ps1"),
                                           "-Operation", operation, "-Root", str(root)])
                     self.assertTrue(run.call_args.kwargs["check"])
+        self.tray_lock.close()
         with patch.object(core, "configure_startup") as configure:
             with patch.object(core, "_platform") as native:
                 self.assertEqual(main.entry(["tray"], data=self.data), 0)
@@ -334,14 +427,6 @@ class TrayTests(unittest.TestCase):
                 call(2, False, "Local\\DotBridge.UI.token"), call(2, False, "Local\\Sage.UI.token")])
             kernel.SetEvent.assert_called_once_with(17)
             kernel.CloseHandle.assert_called_once_with(17)
-
-    def test_old_desktop_record_still_disables_login_task_on_quit(self):
-        self.data.mkdir(exist_ok=True)
-        (self.data / "sage-desktop.json").touch()
-        with patch.object(sys, "platform", "win32"), patch.dict(core.os.environ, SystemRoot=str(self.data)), \
-                patch.object(subprocess, "run") as run:
-            core.configure_startup(self.data, "disable", leaving=True)
-            self.assertIn("-MenuQuit", run.call_args.args[0])
 
     def test_close_manual_copy_without_a_login_item_persists_preference(self):
         self.put("settings", {"language": "ja", "tray_enabled": True})
@@ -367,6 +452,7 @@ class TrayTests(unittest.TestCase):
     def test_fresh_tray_entry_never_imports_review_scan_or_gui_in_core(self):
         # Run real CLI dispatch with the platform adapter replaced at its import
         # boundary. unittest discovery in this process already imported the UI.
+        self.tray_lock.close()
         script = """
 import sys
 from pathlib import Path
@@ -404,6 +490,10 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertEqual(tray.visible_icon, "blank")
         self.body["streak"]["failed"] = health.K_RUN
         self.body["last_end"]["result"] = "failed"
+        self.put("health", self.body)
+        tray.refresh()
+        self.assertEqual(tray.visible_icon, "blank")   # from before this tray came: the first scan will tell
+        self.body["last_end"]["at"] = self.clock()
         self.put("health", self.body)
         tray.refresh()
         tray.blink()
@@ -467,10 +557,10 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         tray.blink()
         with patch.object(desktop, "launch") as launch:
             tray.act("click")  # Even the transparent half of the blink opens review.
-            launch.assert_called_once_with("drawer")
+            launch.assert_called_once_with("drawer", wait=True)
             launch.reset_mock()
             tray.act("click")
-            launch.assert_called_once_with("drawer")
+            launch.assert_called_once_with("drawer", wait=True)
         self.assertEqual(self.record()["seen"], [self.key])
         tray.blink()
         self.assertEqual(tray.visible_icon, "normal")
@@ -513,6 +603,8 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertTrue(tray.blinking)
 
     def test_entry_without_config_writes_healthy_compatible_record_under_one_lock(self):
+        self.tray_lock.close()
+        (self.data / "tray.lock").unlink()
         (self.data / "setup.json").unlink()
         wall = self.clock.wall
         self.put("tray", {"starts": [wall - health.STARTS_WINDOW, wall - 3, wall + 1],
@@ -526,7 +618,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
             self.assertGreater(tray.port, 0)
             self.assertEqual(bell.address[0], "127.0.0.1")
             tray.set_icon_ok(True)
-            self.assertEqual(verdict.tray_status(self.data, self.clock(), {"tray_enabled": True}), [])
+            self.assertEqual(verdict.tray_status(self.data, self.clock()), [])
             self.clock.advance(60)
             record = self.record()
             record["another_writer"] = True
@@ -550,6 +642,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertEqual({p.name for p in self.data.iterdir()}, {"health.json", "tray.json", "tray.lock"})
 
     def test_import_failure_keeps_reason_and_releases_lock(self):
+        self.tray_lock.close()
         with patch.object(core, "_platform", side_effect=ImportError("x" * 300)):
             self.assertNotEqual(core.run(self.data), 0)
         self.assertEqual(self.record()["status"], "import_error")
@@ -586,12 +679,14 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
                 controller.clicked_(button)
                 controller.clicked_(button)
                 controller.choose_(Mock(representedObject=Mock(return_value="open")))
-            self.assertEqual(launch.call_args_list, [call("drawer"), call("drawer"), call("drawer")])
+            self.assertEqual(launch.call_args_list, [call("drawer", wait=True)] * 3)
 
         cocoa.NSApplication.sharedApplication.return_value.run.side_effect = blink_twice
         with patch.object(mac, "DotBridgeTrayController") as factory, patch.object(mac, "template", side_effect=str) as template:
             factory.alloc.return_value.init.return_value = controller
-            mac.run(tray, Mock())
+            with patch.object(desktop, "launch") as launch:
+                mac.run(tray, Mock())
+            launch.assert_called_once_with("scan")
         self.assertCountEqual(template.call_args_list, [call("normal"), call("red")])
         bar.statusItemWithLength_.assert_called_once_with(cocoa.NSSquareStatusItemLength)
         controller.timer.assert_any_call(0.5, "blink:")
@@ -635,7 +730,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
                 proc(hwnd, win.WM_TRAY, 0, win.WM_LBUTTONUP)
                 proc(hwnd, win.WM_TRAY, 0, win.WM_RBUTTONUP)
                 proc(hwnd, win.WM_HOTKEY, win.HOTKEY_ID, 0)
-                self.assertEqual(launch.call_args_list, [call("drawer")] * 4)
+                self.assertEqual(launch.call_args_list, [call("drawer", wait=True)] * 4)
             with patch.object(core, "configure_startup") as configure, patch.object(win, "popup", return_value="quit"):
                 proc(hwnd, win.WM_TRAY, 0, win.WM_RBUTTONUP)
                 configure.assert_not_called()
@@ -655,6 +750,30 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertEqual([Path(c.args[1]).name for c in user.LoadImageW.call_args_list], ["normal-dark.ico", "blank.ico"])
         self.assertEqual(user.PostMessageW.call_args_list,
                          [call(hwnd, win.WM_BELL, 0, 0), call(hwnd, win.WM_CLOSE, 0, 0)])
+
+    @unittest.skipUnless(sys.platform == "win32", "uses the Windows message loop")
+    def test_signing_out_is_written_down_only_once_it_is_certain(self):
+        from swall.tray import win
+        user, tray = Mock(), self.tray()
+        hwnd = 77
+        user.CreateWindowExW.return_value = hwnd
+        user.LoadImageW.return_value = 555
+
+        def messages(*args):
+            proc = user.RegisterClassW.call_args.args[0]._obj.proc
+            proc(hwnd, win.WM_ENDSESSION, 0, 0)        # something else has called it off
+            self.assertNotIn("left", self.record())
+            proc(hwnd, win.WM_ENDSESSION, 1, 0)
+            self.assertEqual(self.record()["left"], "session")
+            with patch.object(tray, "_save", side_effect=PermissionError):
+                tray.left = None
+                proc(hwnd, win.WM_ENDSESSION, 1, 0)     # a record that cannot be written does not hold it up
+            return 0
+
+        user.GetMessageW.side_effect = messages
+        with patch.object(win, "user", user), patch.object(win, "notify", return_value=True), \
+                patch.object(win, "module_handle", return_value=1), patch.object(desktop, "dark_mode", return_value=True):
+            win._run_icon(tray, Mock())
 
     @unittest.skipUnless(sys.platform == "win32", "uses the Windows message loop")
     def test_global_hotkey_registration_conflict_retry_and_background_toggle(self):
@@ -734,7 +853,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
             self.assertEqual(tray.menu()[0][1], title)
         self.assertEqual([action for action, _ in tray.menu()], ["open", "scan", "update", "quit"])
         with patch.object(subprocess, "Popen") as popen:
-            for action, args in (("open", ["ui"]), ("click", ["ui"]), ("scan", ["scan"])):
+            for action, args in (("open", ["ui", "--wait"]), ("click", ["ui", "--wait"]), ("scan", ["scan"])):
                 tray.act(action)
                 (argv,), options = popen.call_args
                 exe = Path(sys.executable)
@@ -742,6 +861,8 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
                 self.assertEqual(argv, [str(exe.with_name("pythonw.exe") if windows else exe), "-I",
                                         str(desktop.ROOT / "main.py"), *args])
                 self.assertEqual(options["cwd"], desktop.ROOT)
+                # A scan that Dot Bridge starts ends when the user quits; what it starts must not take that over.
+                self.assertEqual(options["env"].get(desktop.UNASKED_SCAN), "1" if action == "scan" else None)
                 self.assertEqual(options["start_new_session"], not windows)
                 self.assertEqual(options["creationflags"], subprocess.DETACHED_PROCESS |
                                  subprocess.CREATE_NEW_PROCESS_GROUP if windows else 0)

@@ -179,14 +179,16 @@ def now():
     return stamp
 
 
-def same_boot(s, now):
-    """s 和 now 是同一次开机的时间戳（design 四条都成立）；缺字段、None、不是 dict 一律 False。"""
+def same_boot(s, now, *, wall=True):
+    """s 和 now 是同一次开机的时间戳（design 四条都成立）；缺字段、None、不是 dict 一律 False。
+
+    wall=False 只看两个单调钟（第 1–3 条）：之间改过时钟也成立。"""
     try:
         d_awake = now["awake"] - s["awake"]
         d_cont = now["cont"] - s["cont"]
         d_wall = now["wall"] - s["wall"]
         return (s["awake"] <= now["awake"] + 1 and s["cont"] <= now["cont"] + 1
-                and d_cont >= d_awake - 2 and abs(d_wall - d_cont) < WALL_SLACK)
+                and d_cont >= d_awake - 2 and (not wall or abs(d_wall - d_cont) < WALL_SLACK))
     except Exception:
         return False
 
@@ -704,6 +706,7 @@ class Run:
         self.hang_file = None      # 自限调用栈写到这里（打开的文件）
         self.disarm = None
         self.sigterm = False       # begin 装了 SIGTERM 处理（POSIX）
+        self.quit = None           # 返回 Dot Bridge 是不是已经退出（main.entry）；None 表示有人在命令行里运行的，不问
         self.t0 = time.monotonic()
 
     def hang_path(self):
@@ -1289,12 +1292,21 @@ def _cut(run, step):
     _mark_cut(run, step)
 
 
+@_scan_hook(lambda: False)
+def quitting(run):
+    """Dot Bridge 在这次扫描途中退出了：在做的这一步做完，剩下的留给下次打开。"""
+    return run.quit is not None and bool(run.quit())
+
+
 @_scan_hook(lambda *args, **kwargs: True)
 def allows(run, step, seconds=None, *, network=False):
     """时间预算放不放行下一步：已用的醒着时间 + 这一步的时限 ≤ BUDGET。
 
     step 是这一步的名字；seconds 省略时用 STEPS[step]。本次运行的第一步联网总是放行。不放行时记 budget_cut，
-    这一步留给下一次扫描。"""
+    这一步留给下一次扫描。Dot Bridge 已经退出时一步都不放行，不算在预算头上。"""
+    if quitting():
+        _mark_cut(run, step)
+        return False
     if network and not run.network_used:
         run.network_used = True
         return True
@@ -1309,6 +1321,9 @@ def allows(run, step, seconds=None, *, network=False):
 def slots(run, step, count, seconds=None):
     """count 个各要 seconds 秒的 step，时间预算放得下几个；不够 count 个时记 budget_cut。"""
     limit = STEPS[step] if seconds is None else seconds
+    if count > 0 and quitting():
+        _mark_cut(run, step)
+        return 0
     if count <= 0 or limit <= 0:
         return count
     fit = max(0, min(count, int((BUDGET - _elapsed(run)) // limit)))

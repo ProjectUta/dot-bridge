@@ -47,9 +47,15 @@
   var settingLangEl = document.getElementById("setting-language");
   var settingBackendEl = document.getElementById("setting-backend");
   var settingHandoffEl = document.getElementById("setting-handoff");
+  var settingCloseEl = document.getElementById("setting-close");
   var settingTrayBtnEl = document.getElementById("setting-tray-btn");
   var settingTrayLabelEl = document.getElementById("setting-tray-label");
   var settingTrayHintEl = document.getElementById("setting-tray-hint");
+  var closeAskBackdropEl = document.getElementById("close-ask-backdrop");
+  var closeAskDialogEl = document.getElementById("close-ask-dialog");
+  var closeAskDescEl = document.getElementById("close-ask-desc");
+  var closeAskTrayBtnEl = document.getElementById("close-ask-tray-btn");
+  var closeAskQuitBtnEl = document.getElementById("close-ask-quit-btn");
   var settingUpdateTitleEl = document.getElementById("setting-update-title");
   var settingUpdateVersionEl = document.getElementById("setting-update-version");
   var settingUpdateLastCheckEl = document.getElementById("setting-update-last-check");
@@ -1018,6 +1024,7 @@
   // The row of buttons a toast must not cover, in whatever is open on top (DotBridgeData.placeToast).
   function toastAnchors() {
     function isOpen(el) { return Boolean(el && el.classList.contains("is-open")); }
+    if (isCloseAskOpen()) return [closeAskDialogEl.querySelector(".remark-actions")];
     if (isAppUpdateConfirmOpen()) return [appUpdateConfirmDialogEl.querySelector(".remark-actions")];
     if (isAppUpdateModalOpen()) return [document.getElementById("app-update-modal-footer")];
     if (isUpgradeConfirmOpen()) return [upgradeConfirmDialogEl.querySelector(".remark-actions")];
@@ -1082,8 +1089,7 @@
   }
 
   // The window buttons at the right end of the top bar. Close puts both windows away at once, whatever is
-  // running. While the tray hosts them that is all; otherwise this window process ends once the work is done
-  // (the backend decides).
+  // running: into the tray, or for good, as the user has chosen (openCloseAsk).
   var WINDOW_STRINGS = {
     zh: {
       minimize: "最小化侧边栏",
@@ -3072,11 +3078,14 @@
     }
   }
 
-  // The tray setting says sign-in on Windows (and elsewhere) and login on macOS: [other, macOS] keys.
+  // Windows (and elsewhere) has a tray and signs in, macOS has a menu bar and logs in: [other, macOS] keys.
   var TRAY_WORDS = {
     label: ["shell.settings_tray_label", "shell.settings_tray_label_mac"],
     hint: ["shell.settings_tray_hint", "shell.settings_tray_hint_mac"],
-    failed: ["notices.tray_failed", "notices.tray_failed_mac"]
+    failed: ["notices.tray_failed", "notices.tray_failed_mac"],
+    close: ["shell.close_tray", "shell.close_tray_mac"],
+    close_desc: ["shell.close_ask_desc", "shell.close_ask_desc_mac"],
+    hotkey: ["shell.hotkey_needs_tray", "shell.hotkey_needs_tray_mac"]
   };
 
   function trayWord(name) {
@@ -3088,6 +3097,18 @@
     if (settingTrayLabelEl) settingTrayLabelEl.textContent = trayWord("label");
     if (settingTrayHintEl) settingTrayHintEl.textContent = trayWord("hint");
     if (settingTrayBtnEl) settingTrayBtnEl.setAttribute("aria-label", trayWord("label"));
+    if (hotkeyTrayNoteEl) hotkeyTrayNoteEl.textContent = trayWord("hotkey");
+    if (closeAskDescEl) closeAskDescEl.textContent = trayWord("close_desc");
+    if (closeAskTrayBtnEl) closeAskTrayBtnEl.textContent = trayWord("close");
+    if (settingCloseEl && settingCloseEl.firstChild) renderCloseSelect(settingCloseEl.value);
+  }
+
+  // What closing the window does. Until the user has been asked it shows what the first button of the card does.
+  function renderCloseSelect(action) {
+    populateSelect(settingCloseEl, [
+      { id: "tray", label: trayWord("close") },
+      { id: "quit", label: T("shell.close_quit") }
+    ], action === "quit" ? "quit" : "tray");
   }
 
   // What this script writes into the sidebar's frame without waiting for data: the top bar's buttons, the edge
@@ -3605,6 +3626,7 @@
       settingHandoffEl.appendChild(emptyOpt);
       settingHandoffEl.disabled = true;
     }
+    renderCloseSelect(settings.close_action);
     renderTraySwitch(Boolean(settings.tray_enabled));
   }
 
@@ -9185,6 +9207,19 @@
     });
   });
 
+  settingCloseEl.addEventListener("change", function () {
+    var next = settingCloseEl.value;
+    var prev = state.settings ? state.settings.close_action : next;
+    window.DotBridgeData.setCloseAction(next).then(function (res) {
+      if (res && res.ok === false) {
+        renderCloseSelect(prev);
+        showToast(res.error || T("shell.close_save_failed"));
+        return;
+      }
+      if (state.settings) state.settings.close_action = next;
+    });
+  });
+
   settingTrayBtnEl.addEventListener("click", function () {
     var prev = Boolean(state.settings && state.settings.tray_enabled);
     var next = !prev;
@@ -9234,17 +9269,70 @@
     });
   }
 
-  if (closeBtnEl) {
-    closeBtnEl.addEventListener("click", function () {
-      window.DotBridgeData.closeDrawer().then(function (res) {
-        if (!res || res.ok === false) {
-          showToast((res && res.error) || WS("close_failed"));
-        } else if (!window.DotBridgeData.hasBackend()) {
-          setDrawerOpen(false);
-        }
-      });
+  // Closing the window asks once what that is to do. The card lies over whatever is open, which stays as it is if
+  // the user cancels (Esc, its own close button). The answer is kept and can be changed in More settings.
+  var closeAskOpener = null;
+
+  function isCloseAskOpen() {
+    return closeAskBackdropEl.classList.contains("is-open");
+  }
+
+  function setCloseAskBusy(busy) {
+    closeAskTrayBtnEl.disabled = closeAskQuitBtnEl.disabled = busy;
+  }
+
+  function openCloseAsk() {
+    if (isCloseAskOpen()) return;
+    closeAskOpener = document.activeElement;
+    setCloseAskBusy(false);
+    closeAskBackdropEl.classList.add("is-open");
+    closeAskBackdropEl.setAttribute("aria-hidden", "false");
+    requestAnimationFrame(function () {
+      if (isCloseAskOpen()) focusWithoutScroll(closeAskTrayBtnEl);
     });
   }
+
+  function closeCloseAsk() {
+    if (!isCloseAskOpen()) return;
+    closeAskBackdropEl.classList.remove("is-open");
+    closeAskBackdropEl.setAttribute("aria-hidden", "true");
+    if (closeAskOpener && typeof closeAskOpener.focus === "function" && document.contains(closeAskOpener)) {
+      focusWithoutScroll(closeAskOpener);
+    }
+    closeAskOpener = null;
+  }
+
+  function closeSidebar(action) {
+    window.DotBridgeData.closeDrawer(action).then(function (res) {
+      if (!res || res.ok === false) {
+        setCloseAskBusy(false);
+        showToast((res && res.error) || WS("close_failed"));
+      } else if (res.action === "ask") {
+        openCloseAsk();
+      } else {
+        closeCloseAsk();
+        if (!window.DotBridgeData.hasBackend()) setDrawerOpen(false);
+      }
+    });
+  }
+
+  if (closeBtnEl) {
+    closeBtnEl.addEventListener("click", function () {
+      closeSidebar();
+    });
+  }
+
+  closeAskTrayBtnEl.addEventListener("click", function () {
+    setCloseAskBusy(true);
+    closeSidebar("tray");
+  });
+
+  closeAskQuitBtnEl.addEventListener("click", function () {
+    setCloseAskBusy(true);
+    closeSidebar("quit");
+  });
+
+  document.getElementById("close-ask-cancel-btn").addEventListener("click", closeCloseAsk);
 
   remindBtnEl.addEventListener("click", function () {
     setRemindExpanded(!state.remindExpanded);
@@ -9805,6 +9893,10 @@
 
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Tab") {
+      if (isCloseAskOpen()) {
+        trapFocusKeydown(ev, closeAskDialogEl);
+        return;
+      }
       if (isAppUpdateConfirmOpen()) {
         trapFocusKeydown(ev, appUpdateConfirmDialogEl);
         return;
@@ -9826,7 +9918,10 @@
       if (pendingDrag.active) {
         finishPendingDrag(false);
       }
-      if (isAppUpdateConfirmOpen()) {
+      if (isCloseAskOpen()) {
+        ev.preventDefault();
+        closeCloseAsk();
+      } else if (isAppUpdateConfirmOpen()) {
         ev.preventDefault();
         closeAppUpdateConfirmDialog(false);
       } else if (isAppUpdateModalOpen()) {
@@ -9860,7 +9955,7 @@
       }
       return;
     }
-    if (hotkeyCardEl.classList.contains("is-open") || hasOpenSheet() || isUpgradeModalOpen() || isUpgradeConfirmOpen() || isAppUpdateModalOpen() || isAppUpdateConfirmOpen() || (devicesCtrl && devicesCtrl.isModalOpen())) {
+    if (isCloseAskOpen() || hotkeyCardEl.classList.contains("is-open") || hasOpenSheet() || isUpgradeModalOpen() || isUpgradeConfirmOpen() || isAppUpdateModalOpen() || isAppUpdateConfirmOpen() || (devicesCtrl && devicesCtrl.isModalOpen())) {
       return;
     }
     var activeTag = document.activeElement && document.activeElement.tagName
@@ -9913,8 +10008,16 @@
 
   window.DotBridgeV2 = {
     refresh: refresh,
+    // The window was closed from outside the page (Alt+F4, the taskbar), and nothing has been chosen yet. Answers
+    // whether the card is there; without a backend to tell the choice to, it is not.
+    askClose: function () {
+      if (!window.DotBridgeData.canClose()) return false;
+      openCloseAsk();
+      return isCloseAskOpen();
+    },
     // The window was closed: an open confirmation is a no. What has been confirmed goes on.
     dismiss: function () {
+      closeCloseAsk();
       closeAppUpdateConfirmDialog(false);
       closeUpgradeConfirmDialog(false);
       if (state.leaveTarget) closeAllCards();   // leaving a group; does nothing once that has been confirmed

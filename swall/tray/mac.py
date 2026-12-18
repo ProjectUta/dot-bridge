@@ -1,4 +1,6 @@
 """Accessory application with a template status item in the macOS menu bar."""
+from contextlib import suppress
+
 import AppKit as A
 import Foundation as F
 import objc
@@ -42,11 +44,26 @@ class DotBridgeTrayController(F.NSObject):
             self.flash.invalidate()
             self.flash = None
 
+    @objc.python_method
+    def stop(self):
+        app = A.NSApplication.sharedApplication()
+        app.stop_(self)
+        # stop: takes effect after the next event. The doorbell and a timer are none.
+        app.postEvent_atStart_(
+            A.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+                A.NSEventTypeApplicationDefined, (0, 0), 0, 0, 0, None, 0, 0, 0), True)
+
+    @objc.IBAction
+    def ending_(self, notification):
+        # The user logs out or the Mac shuts down: the process ends without returning from app.run().
+        with suppress(OSError):
+            self.tray.leave("session")
+
     @objc.IBAction
     def refresh_(self, sender):
         self.tray.refresh()
-        if self.tray.exit_for_update:
-            A.NSApplication.sharedApplication().stop_(self)
+        if self.tray.exit_for_update or self.tray.exit_asked:
+            self.stop()
             return
         notice = self.tray.group_notice()
         if notice:
@@ -84,7 +101,7 @@ class DotBridgeTrayController(F.NSObject):
         action = sender.representedObject()
         if action == "quit":
             self.tray.act(action)
-            A.NSApplication.sharedApplication().stop_(self)
+            self.stop()
         else:
             self.tray.act(action)
             self.draw()
@@ -103,6 +120,7 @@ def run(tray, bell):
         raise RuntimeError("Cannot create Dot Bridge status item")
     controller.item = item
     center = A.NSWorkspace.sharedWorkspace().notificationCenter()
+    ending = F.NSNotificationCenter.defaultCenter()
     timer = controller.timer(CHECK_SECONDS, "refresh:")
     try:
         button = item.button()
@@ -112,6 +130,10 @@ def run(tray, bell):
         controller.draw()
         tray.set_icon_ok(True)
         center.addObserver_selector_name_object_(controller, "refresh:", A.NSWorkspaceDidWakeNotification, None)
+        ending.addObserver_selector_name_object_(controller, "ending:",
+                                                 A.NSApplicationWillTerminateNotification, None)
+        with suppress(OSError):   # then the schedule's next scan is the first
+            tray.act("scan")      # letters may have come while Dot Bridge was closed
 
         def wake():
             with objc.autorelease_pool():
@@ -121,6 +143,7 @@ def run(tray, bell):
         app.run()
     finally:
         center.removeObserver_(controller)
+        ending.removeObserver_(controller)
         timer.invalidate()
         if controller.flash is not None:
             controller.flash.invalidate()

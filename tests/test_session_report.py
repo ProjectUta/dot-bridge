@@ -21,7 +21,7 @@ import main as tool
 from swall import health, scan, verdict
 from swall.state import Store
 from tests.git_fixture import RepositoryFixture
-from tests.helpers import proc
+from tests.helpers import app, proc
 from tests.helpers.scenarios import NETWORK_TEXT, REPO, _repo_error, ago, healthy
 
 ROSTER = "## 成员名单\n| 名字 | 平台 |\n| --- | --- |\n| Me | PC |\n| Pal | Mac |\n"
@@ -57,6 +57,7 @@ class ReportTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.data = self.root / "data"
         self.data.mkdir()
+        self.tray_lock = app.running(self, self.data)
         self.checkout = self.root / "checkout"
         self.checkout.mkdir()
         self.elsewhere = self.root / "elsewhere"
@@ -101,7 +102,7 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(lines[0].startswith(UNSCOPED), lines)
         self.assertEqual(lines[1:], ["[bridge] 会话报告出错：命令或参数无效（退出码 2）"])
         self.assertIn("用法", err)
-        self.assertEqual(sorted(p.name for p in self.data.iterdir()), [health.HEALTH])   # 什么都没写
+        self.assertEqual(sorted(p.name for p in self.data.iterdir()), [health.HEALTH, health.TRAY_LOCK])   # 什么都没写
 
     def test_sr3_verdict_failing_says_cannot_read_and_the_rest_still_runs(self):
         self.put(health.HEALTH, healthy(health.now()))
@@ -193,23 +194,25 @@ class ReportTests(unittest.TestCase):
                 self.assertTrue(lines[0].startswith(UNSCOPED), lines)
                 self.assertEqual(lines[1:], [f"[bridge] 会话报告出错：{text}"])
 
-    def test_sr4_pause_line_and_tray_not_running_line(self):
+    def test_sr4_pause_line_and_not_running_first_line(self):
         now = health.now()
         self.put(health.HEALTH, healthy(now))
         until = now["wall"] + 3600
         self.put("tray.json", {"schema": 1, "pause_until_wall": until, "last_check": ago(now, 1200),
                                "anchor": ago(now, 5000)})
-        self.put("settings.json", {"tray_enabled": True})
         code, lines, _ = self.report("--repo", str(self.elsewhere), config=self.config, store=Store(self.data))
         self.assertEqual(code, 0)
         pause = f"[bridge] 提醒暂停到 {verdict._hm(until, now)}（托盘里设的）。"
+        error = "[bridge] 会话报告出错：该仓库路径未在 config.json 中配置"
         self.assertTrue(lines[0].startswith(UNSCOPED), lines)
-        self.assertEqual(lines[1:], ["[bridge] 托盘没在运行（已经 20 分钟）。请重新运行安装命令。", pause,
-                                     "[bridge] 会话报告出错：该仓库路径未在 config.json 中配置"])
-        self.put("settings.json", {"tray_enabled": False})   # 托盘没开：只有暂停那一行
+        self.assertEqual(lines[1:], [verdict.tray_text(verdict.Finding("STUCK", "hint")).join(("[bridge] ", "。")),
+                                     pause, error])
+        self.tray_lock.close()   # 没在运行：首行说这件事和怎么打开，别的不变
         code, lines, _ = self.report("--repo", str(self.elsewhere), config=self.config, store=Store(self.data))
-        self.assertEqual((code, lines[1]), (0, pause))
-        self.assertEqual(len(lines), 3, lines)
+        self.assertEqual((code, lines[1:]), (0, [pause, error]))
+        self.assertTrue(lines[0].startswith("[bridge] 安全墙：Dot Bridge 未运行（"), lines)
+        self.assertIn("新信和仓库改动没有经过检查", lines[0])
+        self.assertIn("打开 Dot Bridge", lines[0])
 
     def copy_tool(self):
         """main.py 和 swall/ 的副本，带有效的 config.json 和新鲜的 data/health.json。"""
@@ -219,6 +222,7 @@ class ReportTests(unittest.TestCase):
         config = json.loads((health.ROOT / "config.example.json").read_text(encoding="utf-8-sig"))
         (copy / "config.json").write_text(json.dumps(config), encoding="utf-8")
         (copy / "data").mkdir()
+        app.running(self, copy / "data")
         self.assertTrue(health.write(copy / "data" / health.HEALTH, healthy(health.now())))
         return copy
 
@@ -313,6 +317,7 @@ class UncheckedTests(RepositoryFixture):
         self.writer, self.reader = self.clones
         self.data = self.folder / "data"
         self.data.mkdir()
+        app.running(self, self.data)
         self.store = Store(self.data)
         self.repo = dict(name=REPO, branch="main", github="", me="Me", path=str(self.reader.repo))
         self.config = dict(repos=[self.repo], max_letter_bytes=512, max_analyses_per_scan=1,
@@ -510,6 +515,7 @@ class ScopeTests(RepositoryFixture):
         self.writer, self.reader = self.clones
         self.data = self.folder / "data"
         self.data.mkdir()
+        self.tray_lock = app.running(self, self.data)
         self.store = Store(self.data)
         self.alpha = dict(name=ALPHA, branch="main", github="", me="Me", path=str(self.reader.repo))
         self.bravo = dict(name=BRAVO, branch="main", github="", me="Me", path=str(self.writer.repo))

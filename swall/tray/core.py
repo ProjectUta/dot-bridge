@@ -1,5 +1,6 @@
 """Tray state and commands. Only the owning UI thread calls Tray methods."""
 import contextlib
+import json
 import os
 from pathlib import Path
 import socket
@@ -9,7 +10,7 @@ from threading import Event, Thread
 import time
 import uuid
 
-from .. import desktop, health, i18n, verdict
+from .. import desktop, health, i18n, running, verdict
 from ..state import device_keys, pending_keys, write_json
 
 ASSETS = Path(__file__).resolve().parents[1] / "web" / "tray"
@@ -115,7 +116,10 @@ class Tray:
         self.path = self.data / "tray.json"
         self.port = port
         self.session = uuid.uuid4().hex
+        self.sign_in = running.sign_in()
         self.exit_for_update = False
+        self.exit_asked = False   # by the user: the menu, or the windows (ResidentTray.quit, desktop.quit_tray)
+        self.left = None          # why it goes, for running.look
         self.code = health.install_code(self.data.parent)
         self.icon_ok = False
         self.error = None
@@ -131,6 +135,9 @@ class Tray:
         self.starts = list(starts) if isinstance(starts, list) else []
         now = health.now()
         self.starts.append(now["wall"])
+        # What was checked before Dot Bridge was closed says nothing about now: judge from here on (verdict).
+        self.anchor = now
+        self._save(now)
         self.refresh(now)
 
     def _lang(self):
@@ -159,7 +166,12 @@ class Tray:
         self.starts = [t for t in self.starts if type(t) in (int, float)
                        and 0 <= now["wall"] - t < health.STARTS_WINDOW]
         record.update(session=self.session, status="ok", last_check=now, starts=self.starts, icon_ok=self.icon_ok,
-                      code=self.code, seen=sorted(self.seen), blinking=self.blinking)
+                      code=self.code, seen=sorted(self.seen), blinking=self.blinking, anchor=self.anchor,
+                      sign_in=self.sign_in)
+        if self.left is None:
+            record.pop("left", None)
+        else:
+            record["left"] = self.left
         if self.port is None:
             record.pop("port", None)
         else:
@@ -174,6 +186,21 @@ class Tray:
         if self.icon_ok != ok:
             self.icon_ok = ok
             self._save(health.now())
+
+    def leave(self, why=None):
+        """Write down that the tray goes, and why, while its lock still says that it is there: "quit", "update" or
+        "session" (the user signs out or the computer shuts down). An end without this record is a crash."""
+        if self.left is not None:
+            return
+        self.left = why or ("quit" if self.exit_asked else "update" if self.exit_for_update
+                            else "error" if self.error is not None else "quit")
+        self.port = None
+        self.icon_ok = False
+        if self.left != "error":
+            self.starts = []   # they count what the schedule had to start again
+        self._save(health.now())
+        with contextlib.suppress(OSError):
+            (self.data / running.ASKED).unlink(missing_ok=True)
 
     def refresh(self, now=None, *, acknowledge=False, lang=None):
         now = now or health.now()
@@ -193,6 +220,8 @@ class Tray:
         self.seen.intersection_update(self.current)
         if acknowledge:
             self.seen = self.current.copy()
+
+        self.exit_asked = self.exit_asked or running.quitting(self.data, {"session": self.session})
 
         self.icon = "red" if result.red else "normal"
         blinking = not result.red and not self.current.issubset(self.seen)
@@ -221,7 +250,12 @@ class Tray:
 
     def act(self, action):
         if action == "quit":
-            return  # Native menu handlers exit their event loop for this session.
+            # Native menu handlers exit their event loop. Windows in a process of their own close with the tray.
+            self.exit_asked = True
+            owner = health.read(self.data / "ui.lock")
+            if isinstance(owner, dict) and owner.get("pid") != os.getpid():
+                with contextlib.suppress(OSError, TimeoutError):
+                    desktop.queue_ui_request(self.data, owner, "quit")
         elif action in ("click", "open", "hotkey"):
             blinking = self.blinking
             desktop.open_review(self.data, "menu" if action == "open" else action, blinking=blinking)
@@ -234,7 +268,6 @@ class Tray:
 
 
 def _check_updates(data):
-    import json
     from .. import updates
     from ..state import Store
     try:
@@ -249,19 +282,11 @@ def open_dotbridge(data):
     desktop.open_review(data, "open")
 
 
-def configure_startup(data, operation, *, leaving=False, keep_process=False):
+def configure_startup(data, operation):
+    """Whether Dot Bridge starts at sign-in. Whether it runs now stays as it is."""
     root = data.parent
     if operation not in ("enable", "disable"):
         raise ValueError("未知的托盘操作")
-    # A tray launched manually from an unpacked or file-only copy has no
-    # registered job to unload. Closing it still records the user's choice.
-    record = data / "dotbridge-desktop.json" if sys.platform == "win32" else root / ".safety-wall-install"
-    if sys.platform == "win32" and not record.exists():
-        record = data / "sage-desktop.json"
-    if leaving and not record.exists():
-        from ..backends import update_setting
-        update_setting(data, "tray_enabled", False)
-        return
     if sys.platform == "win32":
         shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         cmd = [str(shell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
@@ -270,19 +295,6 @@ def configure_startup(data, operation, *, leaving=False, keep_process=False):
         cmd = ["/bin/bash", str(root / "install_mac.sh"), "--tray-control", operation]
     else:
         raise RuntimeError("Dot Bridge tray requires Windows or macOS")
-    if leaving and sys.platform == "darwin":
-        # The LaunchAgent must exit successfully before bootout reaps its
-        # process group. Wait until the helper has committed the preference and
-        # removed the login plist. It will unload the job after our normal exit.
-        child = subprocess.Popen([*cmd, str(os.getpid())], cwd=root, start_new_session=True,
-                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-        with child.stdout:
-            for line in child.stdout:
-                if line.strip() == b"DOTBRIDGE_DISABLED":
-                    return
-        raise RuntimeError(f"关闭托盘失败（退出码 {child.wait()}）")
-    if leaving or keep_process:
-        cmd.append("-MenuQuit")
     try:
         subprocess.run(cmd, cwd=root, check=True, stderr=subprocess.PIPE,
                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
@@ -307,20 +319,18 @@ def _platform():
 
 
 def run(data):
-    lock = health.hold(Path(data) / health.TRAY_LOCK)
-    if lock is None:
-        if os.environ.get(desktop.TRAY_OPEN) == "1":
-            desktop.open_review(Path(data), "click")
+    data = Path(data)
+    lock = running.wait_until_gone(data, lambda: health.hold(data / health.TRAY_LOCK))
+    if lock is None:   # it runs already
+        focus = os.environ.get(desktop.SCAN_FOCUS)
+        if focus is not None or os.environ.get(desktop.TRAY_OPEN) == "1":
+            desktop.show_running(data, None if focus is None else json.loads(focus))
         return 0
     with contextlib.ExitStack() as lifetime:
         lifetime.enter_context(lock)
         bell = lifetime.enter_context(contextlib.closing(Doorbell()))
         tray = Tray(data, bell.address[1])
-        def retire():
-            tray.port = None
-            tray.icon_ok = False
-            tray._save(health.now())
-        lifetime.callback(retire)
+        lifetime.callback(tray.leave)
         tray.release_icon = lifetime.close
         try:
             platform = _platform()

@@ -136,13 +136,13 @@ const words = () => [text(byId("setting-tray-label")), byId("setting-tray-btn").
                      text(byId("setting-tray-hint"))];
 run(async () => {
   for (const [platform, en, ja] of [
-      ["Win32", ["Start tray at sign-in", "Start tray at sign-in"], ["サインイン時にトレイを起動", "サインイン時にトレイを起動"]],
-      ["MacIntel", ["Start tray at login", "Start tray at login"], ["ログイン時にトレイを起動", "ログイン時にトレイを起動"]]]) {
+      ["Win32", ["Start at sign-in", "Start at sign-in"], ["サインイン時に起動", "サインイン時に起動"]],
+      ["MacIntel", ["Start at login", "Start at login"], ["ログイン時に起動", "ログイン時に起動"]]]) {
     setPlatform(platform);
     const page = openPage("drawer.html", {search: "?preview=1&lang=zh&open=settings", hash: ""});
     await page.ready;
     await page.settle();
-    assert.deepEqual(words().slice(0, 2), ["开机常驻托盘", "开机常驻托盘"]);
+    assert.deepEqual(words().slice(0, 2), ["开机时启动", "开机时启动"]);
     DotBridgeI18n.setLang("en");
     assert.deepEqual(words().slice(0, 2), en, platform);
     assert.ok(words()[2].includes(platform === "MacIntel" ? "log in" : "sign in"), words()[2]);
@@ -156,7 +156,7 @@ run(async () => {
     window.DotBridgeData.setTray = () => Promise.resolve({ok: false});
     page.fire(byId("setting-tray-btn"), "click");
     await page.settle();
-    assert.equal(text(toastEl), (platform === "MacIntel" ? "ログイン時" : "サインイン時") + "のトレイを変更できませんでした");
+    assert.equal(text(toastEl), (platform === "MacIntel" ? "ログイン時" : "サインイン時") + "の起動を変更できませんでした");
     await page.settle();
   }
 });

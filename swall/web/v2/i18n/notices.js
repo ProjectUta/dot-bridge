@@ -80,8 +80,8 @@ DotBridgeI18n.add("notices", {
     "backend_failed": "切换 AI 助手失败",
     "settings_refresh_failed": "刷新设置失败",
     "handoff_failed": "切换转到去处失败",
-    "tray_failed": "设置开机托盘失败",
-    "tray_failed_mac": "设置开机托盘失败",
+    "tray_failed": "设置开机启动失败",
+    "tray_failed_mac": "设置开机启动失败",
     "theme_failed": "切换主题失败"
   },
   "en": {
@@ -165,8 +165,8 @@ DotBridgeI18n.add("notices", {
     "backend_failed": "Could not change the AI backend",
     "settings_refresh_failed": "Could not reload the settings",
     "handoff_failed": "Could not change the handoff target",
-    "tray_failed": "Could not change Tray at sign-in",
-    "tray_failed_mac": "Could not change Tray at login",
+    "tray_failed": "Could not change Start at sign-in",
+    "tray_failed_mac": "Could not change Start at login",
     "theme_failed": "Could not change the theme"
   },
   "ja": {
@@ -250,8 +250,8 @@ DotBridgeI18n.add("notices", {
     "backend_failed": "AI バックエンドを切り替えられませんでした",
     "settings_refresh_failed": "設定を再読み込みできませんでした",
     "handoff_failed": "引き継ぎ先を切り替えられませんでした",
-    "tray_failed": "サインイン時のトレイを変更できませんでした",
-    "tray_failed_mac": "ログイン時のトレイを変更できませんでした",
+    "tray_failed": "サインイン時の起動を変更できませんでした",
+    "tray_failed_mac": "ログイン時の起動を変更できませんでした",
     "theme_failed": "テーマを切り替えられませんでした"
   },
   "same_ok": ["kind_other", "title"]

@@ -9,6 +9,7 @@
   var BACKEND_KEY = "dotbridge_v2_backend";
   var HANDOFF_KEY = "dotbridge_v2_handoff";
   var TRAY_KEY = "dotbridge_v2_tray_enabled";
+  var CLOSE_KEY = "dotbridge_v2_close_action";
   var DEVICE_TARGET_KEY = "dotbridge_v2_device_target";
 
   var VALID_REMINDER_MODES = ["focus", "normal", "dnd"];
@@ -729,6 +730,7 @@
         return (saved && saved !== "file") ? saved : "claude-cli";
       })(),
       tray_enabled: Boolean(readStorage(TRAY_KEY, true)),
+      close_action: readStorage(CLOSE_KEY, null),
       drawer_open: true,
       chat_open: getQueryParam("chat_open") !== "0",
       // syncMockCounts() (second half of this file) writes the status line before every fetch.
@@ -2465,7 +2467,7 @@
         starred: mockState.starred,
         reminder_mode: mockState.reminder_mode,
         hotkey: mockState.hotkey,
-        hotkey_ready: mockState.tray_enabled,
+        hotkey_ready: getQueryParam("tray") !== "0",
         status: mockState.status,
         theme: mockState.theme,
         drawer_open: mockState.drawer_open,
@@ -2989,6 +2991,7 @@
         options: options,
         language: mockState.language,
         tray_enabled: mockState.tray_enabled,
+        close_action: mockState.close_action,
         hotkey: mockState.hotkey,
         remarks: mockState.remarks[group || mockState.active_group] || {},
         reminder_mode: mockState.reminder_mode,
@@ -3033,8 +3036,9 @@
       return Promise.resolve({ ok: true, on_top: flag });
     },
 
-    // The sidebar's window buttons: minimize only the sidebar; close it (the backend puts both windows away
-    // while the tray hosts them, otherwise the window process ends). A preview page only collapses.
+    // The sidebar's window buttons: minimize only the sidebar; close it. Closing puts both windows away in the tray
+    // or quits Dot Bridge ("tray", "quit"), whichever was chosen; the answer is "ask" until something is. A choice
+    // given here is kept. A preview page only collapses.
     minimizeDrawer: function () {
       if (isPywebviewPresent()) {
         return callApi("client_drawer_minimize", []);
@@ -3042,12 +3046,28 @@
       return Promise.resolve({ ok: true, minimizing: false });
     },
 
-    closeDrawer: function () {
+    closeDrawer: function (action) {
       if (isPywebviewPresent()) {
-        return pywebviewReady ? callApi("client_drawer_close", []) : closeWindow();
+        return pywebviewReady ? callApi("client_drawer_close", action ? [action] : []) : closeWindow();
       }
+      if (action) this.setCloseAction(action);
+      if (!mockState.close_action) return Promise.resolve({ ok: true, action: "ask" });
       mockState.drawer_open = false;
-      return Promise.resolve({ ok: true, quit: false });
+      return Promise.resolve({ ok: true, action: mockState.close_action });
+    },
+
+    // Whether a choice made in the page can reach the backend (a preview page keeps its own).
+    canClose: function () {
+      return pywebviewReady || !isPywebviewPresent();
+    },
+
+    setCloseAction: function (action) {
+      if (isPywebviewPresent()) {
+        return callApi("set_close_action", [action]);
+      }
+      mockState.close_action = action;
+      writeStorage(CLOSE_KEY, action);
+      return Promise.resolve({ ok: true });
     },
 
     // The chat card's minimize button: only the card goes to the taskbar or the Dock. A preview page has no

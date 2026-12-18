@@ -760,6 +760,10 @@ class RunTests(DataCase):
 
 
 class OneShotTests(DataCase):
+    def setUp(self):
+        super().setUp()
+        self.tray_lock = self.lock()   # Dot Bridge 在运行；没在运行时的说法见 tests/test_running.py
+
     def test_v21_after_boot_confirming_until_t_stale(self):
         self.put(health.HEALTH, healthy(self.clock()))
         self.clock.reboot(awake=health.T_STALE - 1)
@@ -892,8 +896,6 @@ class OneShotTests(DataCase):
         self.assertEqual(self.one_shot().codes(), ["STOPPED"])
         self.put("tray.json", {"schema": 1, "last_check": self.clock.ago(health.TRAY_WRITE_EVERY + health.CAP - 1),
                                "anchor": wake})
-        self.assertEqual(self.one_shot().codes(), ["STOPPED"])   # 锁没人持有：托盘没在跑
-        held = self.lock()
         v = self.one_shot()
         self.assertEqual((v.anchor, v.codes()), (wake["awake"], []))
         with patch.object(health, "lock_held", return_value=None):   # 查不了锁：不知道托盘在不在跑，不借
@@ -905,8 +907,8 @@ class OneShotTests(DataCase):
         self.assertEqual(self.one_shot().anchor, 0.0)   # 锚点不是这次开机的
         self.put("tray.json", {"schema": 1, "last_check": self.clock.ago(10), "anchor": wake})
         self.assertEqual(self.one_shot().anchor, wake["awake"])
-        held.close()
-        self.assertEqual(self.one_shot().anchor, 0.0)
+        self.tray_lock.close()
+        self.assertEqual(self.one_shot().anchor, 0.0)   # 锁没人持有：托盘没在跑
         self.assertEqual(sorted(p.name for p in self.data.iterdir()), sorted([health.HEALTH, health.TRAY_LOCK, "tray.json"]))
 
     def test_v23_clocks_that_cannot_be_read(self):
@@ -937,31 +939,23 @@ class OneShotTests(DataCase):
         self.assertEqual(lines[0], "[bridge] 安全墙：状态读不出（本机的时钟读不出，没法判断扫描是否按时）。")
 
     def test_v25_tray_status(self):
-        now = self.clock()
-        on = {"tray_enabled": True}
-        self.put("tray.json", {"schema": 1, "status": "import_error", "error": "No module named 'x'",
-                               "last_check": self.clock.ago(100)})
-        for settings in (None, {}, {"tray_enabled": False}, {"tray_enabled": "true"}):
-            self.assertEqual(verdict.tray_status(self.data, now, settings), [])
-
-        def codes(tray, settings=on):
+        def codes(tray):
             if tray is None:
                 (self.data / "tray.json").unlink(missing_ok=True)
             else:
                 self.put("tray.json", dict(tray, schema=1))
-            return [f.code for f in verdict.tray_status(self.data, self.clock(), settings)]
+            return [f.code for f in verdict.tray_status(self.data, self.clock())]
 
-        # 没人持有 tray.lock：刚退出 / 没在运行
-        self.assertEqual(codes({"last_check": self.clock.ago(599)}), ["JUST_EXITED"])
-        self.assertEqual(codes({"last_check": self.clock.ago(600)}), ["NOT_RUNNING"])
-        self.assertEqual(codes(None), ["NOT_RUNNING"])
-        found = verdict.tray_status(self.data, now, on)
-        self.assertIsNone(found[0].facts["seconds"])
-        self.assertEqual(verdict.tray_text(found[0]), "托盘没在运行。请重新运行安装命令")
-        self.assertEqual(codes({"last_check": dict(self.clock.ago(7200), awake=1e9)}), ["NOT_RUNNING"])   # 别的开机
-        self.assertEqual(codes({"status": "import_error", "error": "No module named 'x'",
-                                "last_check": self.clock.ago(30)}), ["IMPORT_ERROR", "JUST_EXITED"])
+        # 没人持有 tray.lock：没在运行由首行说，这里只说它为什么起不来；使用者退出之后不再提
+        self.tray_lock.close()
+        failed = {"status": "import_error", "error": "No module named 'x'", "last_check": self.clock.ago(30)}
+        self.assertEqual(codes({"last_check": self.clock.ago(2000), "icon_ok": False}), [])
+        self.assertEqual(codes(None), [])
+        self.assertEqual(codes(failed), ["IMPORT_ERROR"])
+        self.assertEqual(codes(dict(failed, left="error")), ["IMPORT_ERROR"])
+        self.assertEqual(codes(dict(failed, left="quit")), [])
         held = self.lock()
+        self.assertEqual(codes(dict(failed, left="quit")), ["IMPORT_ERROR"])
         # 持有着：卡住、图标、版本
         self.assertEqual(codes({"last_check": self.clock.ago(health.T_TRAY_STUCK - 1)}), [])
         self.assertEqual(codes({"last_check": self.clock.ago(health.T_TRAY_STUCK)}), ["STUCK"])
@@ -981,7 +975,7 @@ class OneShotTests(DataCase):
         wall = self.clock()["wall"]
         restarts = {"last_check": self.clock.ago(10), "errors": ["旧的", "最后的错误"]}
         self.assertEqual(codes(dict(restarts, starts=[wall - 10, wall - 20, wall - 30])), ["RESTARTS"])
-        self.assertIn("最后的错误", verdict.tray_text(verdict.tray_status(self.data, self.clock(), on)[0]))
+        self.assertIn("最后的错误", verdict.tray_text(verdict.tray_status(self.data, self.clock())[0]))
         self.assertEqual(codes(dict(restarts, starts=[wall - 10, wall - 20, wall - health.STARTS_WINDOW])), [])
         self.assertEqual(codes(dict(restarts, starts=[wall - 10, wall - 20, wall + 30, "x"])), [])
         held.close()
@@ -1060,8 +1054,7 @@ class OneShotTests(DataCase):
                                                            "seen": None, "text": None})]
         texts = [verdict.hint_text(f, now) for f in extra]
         self.assertEqual({f.code for f in extra} | seen, seen | set(verdict.HINTS))
-        tray = {"JUST_EXITED": {}, "NOT_RUNNING": {"seconds": 900}, "STUCK": {"seconds": 1000},
-                "IMPORT_ERROR": {"text": None}, "NO_ICON": {}, "OLD_VERSION": {"tray": "a", "installed": "b"},
+        tray = {"STUCK": {"seconds": 1000}, "IMPORT_ERROR": {"text": None}, "NO_ICON": {}, "OLD_VERSION": {"tray": "a", "installed": "b"},
                 "RESTARTS": {"count": 3, "text": None}}
         self.assertEqual(set(tray), set(verdict.TRAY))
         texts += [verdict.tray_text(verdict.Finding(code, "hint", None, facts)) for code, facts in tray.items()]
@@ -1194,7 +1187,7 @@ class TextTests(unittest.TestCase):
             "unfinished": "上次扫描没跑完",
             "run_clock": "扫描开始时的计时记录不完整，运行时长无法确认",
             "liveness": "一次扫描已经 6 分钟没有新记录，查不到它的进程还在不在",
-            "no_end": "还没有看到新的扫描跑完；刚开机、刚登录或刚唤醒时会这样",
+            "no_end": "还没有看到新的扫描跑完；刚打开 Dot Bridge、刚登录或刚唤醒时会这样",
             "no_repos": "还没有仓库的扫描记录",
             "no_repo_record": "还没有这个项目的扫描记录（刚加入时会这样）",
             "no_repo_success": "还没有成功核对过这个项目",
@@ -1224,7 +1217,7 @@ SESSION_RULES = {
     "EXPLAIN_FAILED": "不变",     # 整机，for_repo 去掉；本来就没有原文
     "AI_WAITING": "不变", "MENTION_FAILED": "不变",   # for_repo 只在含本项目时留一条 repos=[本项目]
     "LAST_INTERRUPTED": "固定", "LAST_FAILED": "固定",
-    "JUST_EXITED": "不变", "NOT_RUNNING": "不变", "STUCK": "不变", "NO_ICON": "不变", "OLD_VERSION": "不变",
+    "STUCK": "不变", "NO_ICON": "不变", "OLD_VERSION": "不变",
     "IMPORT_ERROR": "固定", "RESTARTS": "固定",
 }
 # 本项目的词 + 带空格的假本机路径 + 引号里带空格的假本机路径 + 假邮箱：会话里的写法一个字都不该带
@@ -1416,6 +1409,10 @@ class SessionScopeTests(unittest.TestCase):
 class HealthCommandTests(DataCase):
     """V29：main.py health（真的时钟；config.json 坏了也照常）。"""
 
+    def setUp(self):
+        super().setUp()
+        self.lock()
+
     def run_health(self, *args, entry=True):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), patch.object(tool, "load_config", side_effect=AssertionError("不该读")):
@@ -1490,14 +1487,14 @@ class HealthCommandTests(DataCase):
 class SourceTests(unittest.TestCase):
     @staticmethod
     def import_violations(source):
-        """不是标准库、也不是 from . import health 的 import。"""
+        """不是标准库、也不是 from . import health（或 running，它自己也守这条）的 import。"""
         found = []
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.Import):
                 found += [a.name for a in node.names if a.name.split(".")[0] not in sys.stdlib_module_names]
             elif isinstance(node, ast.ImportFrom):
                 names = [a.name for a in node.names]
-                if node.level == 1 and node.module is None and names == ["health"]:
+                if node.level == 1 and node.module is None and names in (["health"], ["health", "running"]):
                     continue
                 if node.level or (node.module or "").split(".")[0] not in sys.stdlib_module_names:
                     found.append("." * node.level + (node.module or "") + ":" + ",".join(names))
@@ -1518,6 +1515,9 @@ class SourceTests(unittest.TestCase):
     def test_v30_verdict_imports_only_the_standard_library_and_health(self):
         source = SOURCE.read_text(encoding="utf-8")
         self.assertEqual(self.import_violations(source), [])
+        # 重新启动托盘、写日志时才用到别的模块
+        self.assertEqual(self.import_violations(SOURCE.with_name("running.py").read_text(encoding="utf-8")),
+                         [".desktop:launch", ".state:Store"])
         sample = ("from . import health\nfrom . import state\nfrom .gitio import Git\nimport requests\n"
                   "from swall import scan\nimport json\nfrom pathlib import Path\n")
         self.assertEqual(self.import_violations(sample), [".:state", ".gitio:Git", "requests", "swall:scan"])

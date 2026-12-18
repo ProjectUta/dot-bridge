@@ -5950,6 +5950,7 @@ html[data-theme="dark"] .upgrade-modal .upgrade-choose-btn:hover:not(:disabled) 
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  transition: opacity 0.18s ease;   /* visible at once: what is hidden cannot take the focus */
 }
 .upgrade-confirm-dialog {
   width: min(410px, calc(100vw - 24px));
@@ -6028,10 +6029,15 @@ html[data-theme="dark"] .upgrade-confirm-ow-tag {
 .upgrade-confirm-desc:lang(ja) {
   word-break: normal;
 }
-.upgrade-confirm-desc {
+.upgrade-confirm-desc,
+.close-ask-desc {
   margin-top: 10px;
   line-height: 1.55;
   color: var(--ink-secondary);
+}
+/* What closing the window does: over anything that was open in the sidebar, and that stays open if it is cancelled. */
+.close-ask-backdrop {
+  z-index: 200;
 }
 .upgrade-confirm-warn {
   margin-top: 10px;

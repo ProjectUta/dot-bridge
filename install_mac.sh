@@ -580,6 +580,7 @@ job = {
 if command == "tray":
     job.update(KeepAlive={"SuccessfulExit": False}, ProcessType="Interactive")
 else:
+    job["EnvironmentVariables"]["DOTBRIDGE_UNASKED_SCAN"] = "1"  # main.py: only while Dot Bridge runs
     job.update(StartInterval=60, StandardOutPath=str(logs / "launchd.out.log"),
                StandardErrorPath=str(logs / "launchd.err.log"))
 plistlib.dump(job, sys.stdout.buffer, sort_keys=False)
@@ -712,9 +713,23 @@ stop_dotbridge_tray() {
     done
 }
 
+# 升级前在不在运行（见 install_snapshot.py 的 app_state）。问不出时按在运行算，免得装完没人收信。
+dotbridge_state() {
+    "$python_path" -IB "$1/install_snapshot.py" --app-state "$install_dir" || printf 'running\n'
+}
+
+# Not through the login job, whose plist may be gone. A session of its own: the tray outlives this script.
+start_dotbridge_tray() {
+    "$install_dir/venv/bin/python" -I -c 'import subprocess, sys
+subprocess.Popen([sys.executable, "-I", sys.argv[1] + "/main.py", "tray"], cwd=sys.argv[1], start_new_session=True,
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)' "$install_dir" ||
+        printf '%s\n' "$(install_text '没能启动 Dot Bridge，请从“应用程序”打开它。' "Could not start Dot Bridge. Open it from Applications." "Dot Bridge を起動できませんでした。「アプリケーション」から開いてください。")" >&2
+}
+
 publish_dotbridge() (
-    # Caller holds the LaunchAgents change lock and has stopped the old tray.
-    local install_entry=$1 work app_work='' new_digest=- new_app_digest=$app_digest
+    # Caller holds the LaunchAgents change lock. start_tray: the tray was stopped for this (or this is a new
+    # installation), so it starts again now. Otherwise the login job is only written down for the next login.
+    local install_entry=$1 start_tray=$2 work app_work='' new_digest=- new_app_digest=$app_digest
     local saved_record=0 saved_plist=0 saved_app=0 wrote_record=0 wrote_plist=0 wrote_app=0 boot=0
     local saved_legacy_record=0 saved_legacy_app=0
     work=$(/usr/bin/mktemp -d "$agent_dir/.dotbridge-update.XXXXXXXX")
@@ -774,8 +789,10 @@ publish_dotbridge() (
     /bin/mv -- "$work/new.record" "$dotbridge_record"; wrote_record=1
     if [[ $tray_choice == on ]]; then
         /bin/mv -- "$work/new.plist" "$tray_plist"; wrote_plist=1
-        boot=1
-        /bin/launchctl bootstrap "$domain" "$tray_plist"
+        if (( start_tray )); then
+            boot=1
+            /bin/launchctl bootstrap "$domain" "$tray_plist"
+        fi
     fi
     "$python_path" -IB "$install_dir/install_snapshot.py" --tray-setting "$install_dir" "$tray_choice"
 )
@@ -859,8 +876,9 @@ cleanup_install() {
         if (( stopped )) && (( ! restore_failed )); then
             /bin/launchctl bootstrap "$domain" "$plist_path" || restore_failed=1
         fi
-        if (( tray_stopped && ! restore_failed )); then
-            /bin/launchctl bootstrap "$domain" "$tray_plist" || restore_failed=1
+        if [[ $before == running ]] && (( ! restore_failed )); then
+            if (( tray_stopped )); then /bin/launchctl bootstrap "$domain" "$tray_plist" || restore_failed=1
+            else start_dotbridge_tray; fi
         fi
         if (( restore_failed )); then
             printf "$(install_text '自动恢复未完成，备份位于 %s 和 %s\n' "Rollback incomplete. Backups in %s and %s\n" "復元未完了。バックアップ %s と %s\n")" "$stage" "$agent_stage" >&2
@@ -890,7 +908,7 @@ install_main() {
     local python_choice=${SAFETY_WALL_PYTHON:-} explicit_python=0 python_path='' dry_run=0
     local consent='' allow_downgrade=0 settings_saved=0
     local repo sha backend='' choice requested_dir='' requested_label=''
-    local tray_choice=ask tray_stopped=0 wizard=0 detect=0 existing_dir language=''
+    local tray_choice=ask tray_stopped=0 before='' start_tray=0 wizard=0 detect=0 existing_dir language=''
     local home_dir script_dir install_dir label agent_dir marker plist_path record domain owned loaded
     local change_lock='' stage='' agent_stage='' item stopped=0 updating=0 committed=0 bootstrap_attempted=0
     local python_download='' runtime_added=''
@@ -906,19 +924,19 @@ install_main() {
                 install_text '用法：bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python 路径或命令] [--install-dir 绝对路径] [--label 名称] [--language zh|en|ja] [--dry-run]
 也可通过 SAFETY_WALL_PYTHON 指定 Python，--python 优先。
 默认安装到 ~/groupchat-safety-wall，Label 为 com.rabbitdobi.groupchatsafetywall。
---tray / --no-tray 启用或关闭托盘登录启动。重装默认保留已有选择。
+--tray / --no-tray 登录系统时是否启动 Dot Bridge。重装默认保留已有选择。
 --language 本次安装的提示语言；首次安装时也作为应用的界面语言（已存的不改）。不认识的按英文。
 --dry-run 预览配置、Claude 设置、扫描及托盘任务、Dot Bridge.app 入口。' \
 'Usage: bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python path] [--install-dir path] [--label name] [--language zh|en|ja] [--dry-run]
 --python takes priority over SAFETY_WALL_PYTHON.
 The default installation folder is ~/groupchat-safety-wall and the default label is "com.rabbitdobi.groupchatsafetywall".
---tray / --no-tray controls startup at login. Reinstalling preserves the existing choice by default.
+--tray / --no-tray sets whether Dot Bridge starts at login. Reinstalling preserves the existing choice by default.
 --language sets the language of the messages during this install and, on a first install, of the app (a saved choice is kept). Unknown values mean English.
 --dry-run previews configuration, Claude settings, scheduled scans, tray jobs and Dot Bridge.app.' \
 '使い方：bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python パス] [--install-dir 絶対パス] [--label 名前] [--language zh|en|ja] [--dry-run]
 --python は SAFETY_WALL_PYTHON より優先されます。
 既定の場所は ~/groupchat-safety-wall、ラベルは com.rabbitdobi.groupchatsafetywall です。
---tray / --no-tray でログイン時の起動を指定します。再インストール時は既存の設定を引き継ぎます。
+--tray / --no-tray でログイン時に Dot Bridge を起動するか指定します。再インストール時は既存の設定を引き継ぎます。
 --language はこのインストールの表示言語です。初回インストールではアプリの表示言語にもなります（保存済みの設定は変えません）。不明な値は英語になります。
 --dry-run は構成、Claude 設定、スキャン、トレイ、Dot Bridge.app のプレビューを表示します。'
                 printf '\n'
@@ -1041,8 +1059,13 @@ The default installation folder is ~/groupchat-safety-wall and the default label
         stop_dotbridge_tray
         printf "$(install_text '替换已有程序文件前，停止本安装的审核窗口：%s\n' "Stop this review window before replacing files · %s\n" "ファイルの置換前に確認画面を終了します · %s\n")" "$install_dir"
         printf "$(install_text '安装入口 %s，tray_enabled=%s\n' "Install %s, tray_enabled=%s\n" "導入先 %s、tray_enabled=%s\n")" "$dotbridge_app" "$tray_choice"
+        if (( owned )); then
+            before=$(dotbridge_state "$script_dir")
+            [[ $before == off ]] || start_tray=1
+        elif [[ $tray_choice == on ]]; then start_tray=1; fi
         if [[ $tray_choice == on ]]; then
-            printf "$(install_text '注册并启动 %s\n' "Register and start %s\n" "登録して起動 %s\n")" "$tray_label"
+            if (( start_tray )); then printf "$(install_text '注册并启动 %s\n' "Register and start %s\n" "登録して起動 %s\n")" "$tray_label"
+            else printf "$(install_text '注册 %s\n' "Register %s\n" "登録 %s\n")" "$tray_label"; fi
             render_plist tray
         else printf "$(install_text '移除本安装的 %s\n' "Remove task %s\n" "タスクを削除 %s\n")" "$tray_label"; fi
         "$python_path" -IB "$script_dir/install_snapshot.py" --config-only "$install_dir" \
@@ -1112,6 +1135,10 @@ The default installation folder is ~/groupchat-safety-wall and the default label
         stopped=1
     fi
 
+    if (( owned )); then
+        before=$(dotbridge_state "$stage/new")
+        [[ $before == off ]] || start_tray=1
+    elif [[ $tray_choice == on ]]; then start_tray=1; fi
     updating=1
     tray_stopped=$tray_loaded
     stop_dotbridge_tray
@@ -1142,8 +1169,9 @@ The default installation folder is ~/groupchat-safety-wall and the default label
     /bin/mv -f -- "$agent_stage/new/${plist_path##*/}" "$plist_path"
     bootstrap_attempted=1
     /bin/launchctl bootstrap "$domain" "$plist_path" || die_local "无法加载新任务" "Cannot load new job" "新規タスクの読み込み失敗"
-    publish_dotbridge 1
+    publish_dotbridge 1 "$start_tray"
     committed=1
+    if [[ $tray_choice == off ]] && (( start_tray )); then start_dotbridge_tray; fi
     if [[ $ownership_record != "$record" ]]; then /bin/rm -f -- "$ownership_record"; fi
     printf "$(install_text '已安装 %s，扫描间隔为 60 秒。\n' "Installed %s. Scans run every 60 seconds.\n" "%s を導入しました。60 秒ごとにスキャンします。\n")" "$label"
     local -a finish_args=(--activate "$install_dir")
@@ -1154,10 +1182,9 @@ The default installation folder is ~/groupchat-safety-wall and the default label
 }
 
 tray_control() {
-    local action=托盘 operation=$1 change_lock='' dry_run=0 agent_path python_path tray_choice restore_tray=0
-    local quitting_pid=${2:-} input_dir=${BASH_SOURCE[0]} language
+    local action=托盘 operation=$1 change_lock='' dry_run=0 agent_path python_path tray_choice before=off
+    local input_dir=${BASH_SOURCE[0]} language
     case "$operation" in enable) tray_choice=on ;; disable) tray_choice=off ;; *) die_local "未知的托盘操作" "Unknown tray operation" "トレイ操作が無効です" ;; esac
-    [[ -z $quitting_pid || ( $operation == disable && $quitting_pid =~ ^[1-9][0-9]*$ ) ]] || die_local "无效的托盘进程" "Invalid tray process" "トレイプロセスが無効です"
     export PATH=/usr/bin:/bin:/usr/sbin:/sbin
     umask 077
     [[ $input_dir == */* ]] && input_dir=${input_dir%/*} || input_dir=.
@@ -1171,9 +1198,7 @@ tray_control() {
     [[ -z $language ]] || export DOTBRIDGE_LANG=$language
     lock_changes
     # EXIT runs after a function returns, so release explicitly on success.
-    trap 'if (( restore_tray )) && (check_dotbridge && (( ! tray_loaded )) && [[ -f $tray_plist ]]); then
-              /bin/launchctl bootstrap "$domain" "$tray_plist" || printf "$(install_text "请重新启用 %s\n" "Re-enable %s\n" "%s を再度有効にしてください\n")" "$tray_label" >&2
-          fi
+    trap 'if [[ $before == running ]]; then start_dotbridge_tray; fi
           /bin/rmdir -- "$change_lock"' EXIT
     trap 'exit 1' HUP INT TERM
     check_ownership
@@ -1181,29 +1206,24 @@ tray_control() {
     (( owned )) || die_local "无法确认安装目录" "Cannot verify installation folder" "インストール先を確認できません"
     agent_path=$(agent_search_path)
     python_path="$install_dir/venv/bin/python"
-    restore_tray=$tray_loaded
-    if [[ -z $quitting_pid ]]; then stop_dotbridge_tray; fi
+    # 只管下次登录。当前的托盘不动；关掉自启、而托盘正是登录任务起的时，任务随 plist 一起撤，托盘换个方式接着运行。
+    if [[ $operation == disable ]] && (( tray_loaded )); then
+        before=$(dotbridge_state "$install_dir")
+        stop_dotbridge_tray
+    fi
     if (( dotbridge_owned )) || [[ $operation == enable ]]; then
-        publish_dotbridge 0
+        publish_dotbridge 0 0
     else
         "$python_path" -IB "$install_dir/install_snapshot.py" --tray-setting "$install_dir" off
     fi
-    restore_tray=0
-    if [[ -n $quitting_pid ]]; then
-        printf 'DOTBRIDGE_DISABLED\n'
-        if (( tray_loaded )); then
-            local i
-            for ((i=0; i<100; i++)); do kill -0 "$quitting_pid" 2>/dev/null || break; /bin/sleep 0.1; done
-            /bin/launchctl bootout "$domain/$tray_label" || die_local "无法卸载已关闭的托盘任务" "Cannot unload disabled tray job" "無効なトレイタスクの解除失敗"
-        fi
-    fi
     /bin/rmdir -- "$change_lock"
     trap - EXIT
+    if [[ $before == running ]]; then start_dotbridge_tray; fi
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     if [[ ${1:-} == --owns-review && $# == 3 ]]; then install_dir=$2; owns_mac_python "$3" ui
     elif [[ ${1:-} == --close-review && $# == 2 ]]; then stop_review_windows "$2"
-    elif [[ ${1:-} == --tray-control && ( $# == 2 || $# == 3 ) ]]; then shift; tray_control "$@"
+    elif [[ ${1:-} == --tray-control && $# == 2 ]]; then shift; tray_control "$@"
     else install_main "$@"; fi
 fi

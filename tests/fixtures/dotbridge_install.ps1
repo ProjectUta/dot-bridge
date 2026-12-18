@@ -1,4 +1,4 @@
-﻿param([string]$Fixture, [ValidateSet('install','detect','uninstall','enable','disable','link','old-links','processes','review','owns-review','quit')][string]$Action,
+﻿param([string]$Fixture, [ValidateSet('install','detect','uninstall','enable','disable','link','old-links','processes','review','owns-review')][string]$Action,
       [switch]$FileOnly, [switch]$WithTray, [switch]$WithoutTray, [switch]$DesktopShortcut, [switch]$NoDesktopShortcut,
       [switch]$Preview, [switch]$FailSetting, [int]$ReviewPid, [string]$Link, [ValidateSet('None','Read')][string]$HoldDesktop,
       [switch]$FromSource, [switch]$RemoveFiles, [string]$Language, [string]$UICulture, [switch]$Fresh)
@@ -28,8 +28,8 @@ foreach ($script in $helper, (Join-Path $program 'install_windows.ps1'), (Join-P
     if ([IO.File]::ReadAllText($script).Contains('GetFolderPath')) { throw "Test must redirect every user folder in $script" }
 }
 # Every python.exe under the fixture stands in for the real interpreter, and only while the file exists. Each call of
-# install_snapshot.py is recorded as RAN with the interpreter that ran it. The tray and shortcut choices and settings
-# run in $env:DOTBRIDGE_TEST_PYTHON, and only for a folder inside the fixture. The snapshot refuses a target outside the
+# install_snapshot.py is recorded as RAN with the interpreter that ran it. The tray and shortcut choices and settings, and
+# whether Dot Bridge runs, run in $env:DOTBRIDGE_TEST_PYTHON, and only for a folder inside the fixture. The snapshot refuses a target outside the
 # fixture, previews nothing, and lays out a minimal installation. Any other call does nothing: provisioning, --finish,
 # --config-only, the uninstaller's settings cleanup.
 function global:Invoke-FixturePython {
@@ -52,7 +52,7 @@ function global:Invoke-FixturePython {
     if ($at -lt 0) { return }  # Skip provisioning, git configuration, and the post-install network selftest.
     Write-Host ('RAN ' + (ConvertTo-Json -Compress -InputObject (@($invoked) + $rest)))
     $after = @($rest | Select-Object -Skip ($at + 1))
-    if ("$($after[0])" -match '^--(?:tray|shortcut)-(?:choice|setting)$') {
+    if ("$($after[0])" -match '^--(?:(?:tray|shortcut)-(?:choice|setting)|app-state)$') {
         Write-Host "PREFERENCE $rest"
         if (-not "$($after[1])".StartsWith($global:DotBridgeTestFixture + '\', [StringComparison]::OrdinalIgnoreCase)) {
             throw "fixture: $($after[0]) would read or write outside the fixture: $($after[1])"
@@ -115,6 +115,7 @@ function Unregister-ScheduledTask($TaskName, $TaskPath, [switch]$Confirm) {
     [IO.File]::Delete((Join-Path $Fixture "$TaskName.xml"))
 }
 function Get-CimInstance { }
+function Start-Process($FilePath, $ArgumentList, $WorkingDirectory) { Write-Host "START $FilePath $ArgumentList in $WorkingDirectory" }
 $location = Join-Path $Fixture 'InstallDir'
 function New-Item {}
 function Set-ItemProperty($LiteralPath, $Name, $Value) {
@@ -243,8 +244,6 @@ if ($Action -eq 'install') {
     }
     if ($Action -eq 'owns-review') { & $helper -Root $reviewRoot -Operation owns-review -ReviewPid $ReviewPid }
     else { & $helper -Root $reviewRoot -Operation close-review }
-} elseif ($Action -eq 'quit') {
-    & $helper -Root $wall -Operation disable -MenuQuit
 } else {
     & $helper -Root $wall -Operation $Action
 }

@@ -19,8 +19,8 @@ Windows  powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect
 macOS    bash install_mac.sh --detect
 2. 已安装时告诉我目录、版本（优先 version，其次 commit）和后端，问“在原位置升级吗？”不同意就停止。未安装时问安装位置，默认 Windows 为 %LOCALAPPDATA%\GroupchatSafetyWall，macOS 为 ~/groupchat-safety-wall。
 3. 问我选择 Claude (claude)、Codex (codex)、Antigravity (agy) 还是先跳过 (none)。跳过时不做 AI 分析，本地检查仍运行。也可选 api-openai、api-anthropic、api-gemini。升级明确提供“保留当前设置”。选择保留时从第 5 步的命令中省略 -Backend <backend> 或 --backend <backend>，保留尚未确认的选择。
-4. 问我是否登录时启动托盘。首次默认开启，升级默认沿用 tray。
-5. 汇总系统、版本、位置、后端和托盘选择，说明安装器会按需下载私有 Python 和依赖。说明每分钟后台扫描与托盘无关，报告继承的 SAFETY_WALL_PYTHON 路径，设置未知或冲突立即停止。等我明确确认后才非交互运行下方对应命令。用已确认的绝对路径和后端替换占位符，托盘开关只保留一个，去掉括号和竖线。
+4. 问我登录系统时是否启动 Dot Bridge。首次默认开启，升级默认沿用检测到的 tray。
+5. 汇总系统、版本、位置、后端和登录时启动的选择，说明安装器会按需下载私有 Python 和依赖。说明 Dot Bridge 运行时每分钟后台扫描、退出后不扫描，报告继承的 SAFETY_WALL_PYTHON 路径，设置未知或冲突立即停止。等我明确确认后才非交互运行下方对应命令。用已确认的绝对路径和后端替换占位符，-Tray 一组开关只保留一个，去掉括号和竖线。
 Windows  powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\install_windows.ps1 -InstallDir "<dir>" -Backend <backend> (-Tray | -NoTray) -InstallPython -OpenWizard
 macOS    bash install_mac.sh --install-dir "<dir>" --backend <backend> (--tray | --no-tray) --open-wizard </dev/null
 6. 系统确认、引导、登录和密钥输入都由我亲自完成。不要索取秘密。任何报错或校验不符，立即停止，把输出给我看。不要更改 PATH 或其他系统设置，不要安装其他软件。
@@ -44,8 +44,8 @@ Windows  powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect
 macOS    bash install_mac.sh --detect
 2. If installed, tell me the folder, version (version, then commit) and backend. Ask “Upgrade in place?” Stop if I decline. For a fresh install ask where to install. Defaults are %LOCALAPPDATA%\GroupchatSafetyWall on Windows and ~/groupchat-safety-wall on macOS.
 3. Ask which backend to use. Offer Claude (claude), Codex (codex), Antigravity (agy) or skip for now (none). Skipping disables AI analysis and keeps local checks. Also offer api-openai, api-anthropic, api-gemini and, for upgrades, “Keep current”. For that choice omit -Backend <backend> or --backend <backend> from step 5 so a pending decision stays pending.
-4. Ask whether to start the tray icon at sign-in. Default to on for a fresh install or the detected tray setting on upgrade.
-5. Summarize the OS, version, folder, backend and tray choice. Explain that setup may fetch private Python and dependencies. Disclose background scans every minute even without the tray and any inherited SAFETY_WALL_PYTHON path. Stop on unknown or conflicting settings. Wait for my explicit confirmation before running the matching non-interactive command. Substitute the absolute folder and backend, keeping exactly one tray flag without parentheses or pipe.
+4. Ask whether Dot Bridge starts at sign-in. Default to on for a fresh install or the detected tray setting on upgrade.
+5. Summarize the OS, version, folder, backend and start-at-sign-in choice. Explain that setup may fetch private Python and dependencies. Disclose background scans every minute while Dot Bridge is running (none after quitting it) and any inherited SAFETY_WALL_PYTHON path. Stop on unknown or conflicting settings. Wait for my explicit confirmation before running the matching non-interactive command. Substitute the absolute folder and backend, keeping exactly one tray flag without parentheses or pipe.
 Windows  powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\install_windows.ps1 -InstallDir "<dir>" -Backend <backend> (-Tray | -NoTray) -InstallPython -OpenWizard
 macOS    bash install_mac.sh --install-dir "<dir>" --backend <backend> (--tray | --no-tray) --open-wizard </dev/null
 6. Leave OS prompts, wizard choices, sign-in and secrets to me. Never ask for a key or code. On any error or hash mismatch, stop immediately and show me the output. Do not change PATH or other system settings or install other software.
@@ -69,8 +69,8 @@ Windows  powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Detect
 macOS    bash install_mac.sh --detect
 2. インストール済みなら場所、バージョン（version 優先、次に commit）、バックエンドを伝え、「同じ場所でアップグレードしますか？」と聞き、断ったら中止してください。新規なら場所を聞いてください。既定は Windows が %LOCALAPPDATA%\GroupchatSafetyWall、macOS が ~/groupchat-safety-wall です。
 3. Claude (claude)、Codex (codex)、Antigravity (agy)、今はスキップ (none) のどれにするか聞いてください。スキップすると AI 分析を行わず、ローカルチェックは続きます。api-openai、api-anthropic、api-gemini、更新時は「現在の設定を維持」も選べます。維持する場合は手順 5 の -Backend <backend> または --backend <backend> を省略し、未確定の選択は保留にします。
-4. ログイン時にトレイを起動するか聞いてください。新規ならオン、更新時は検出した tray の値を既定にします。
-5. OS、バージョン、場所、バックエンド、トレイ設定をまとめ、必要に応じて専用 Python と依存パッケージを取得することを説明してください。トレイなしでも毎分バックグラウンドでスキャンすることと SAFETY_WALL_PYTHON の継承値を説明し、設定不明や矛盾があれば中止してください。私が明示的に承認してから、絶対パスとバックエンドを置き換え、括弧と縦線を外してトレイの指定を一つだけ残し、対応するコマンドを非対話で実行してください。
+4. ログイン時に Dot Bridge を起動するか聞いてください。新規ならオン、更新時は検出した tray の値を既定にします。
+5. OS、バージョン、場所、バックエンド、ログイン時に起動するかをまとめ、必要に応じて専用 Python と依存パッケージを取得することを説明してください。Dot Bridge の動作中は毎分バックグラウンドでスキャンし、終了後はスキャンしないことと SAFETY_WALL_PYTHON の継承値を説明し、設定不明や矛盾があれば中止してください。私が明示的に承認してから、絶対パスとバックエンドを置き換え、括弧と縦線を外してトレイの指定を一つだけ残し、対応するコマンドを非対話で実行してください。
 Windows  powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\install_windows.ps1 -InstallDir "<dir>" -Backend <backend> (-Tray | -NoTray) -InstallPython -OpenWizard
 macOS    bash install_mac.sh --install-dir "<dir>" --backend <backend> (--tray | --no-tray) --open-wizard </dev/null
 6. OS の確認、ウィザード、ログイン、秘密情報の入力は私に任せてください。エラーやハッシュの不一致があれば直ちに中止し、出力を見せてください。PATH や他のシステム設定を変更したり、他のソフトをインストールしたりしないでください。

@@ -50,7 +50,7 @@ class StyleTests(unittest.TestCase):
         # still be moved, minimized and closed.
         for selector in (".card-backdrop", ".drawer-sheet"):
             self.assertRegex(rule("dotbridge.css", selector), r"position: absolute;\s*inset: var\(--top-bar\) 0 0;", selector)
-        for selector in (".upgrade-modal-backdrop", ".upgrade-confirm-backdrop", ".device-modal-backdrop"):
+        for selector in (".upgrade-modal-backdrop", ".upgrade-confirm-backdrop", ".device-modal-backdrop"):   # close-ask, too
             self.assertRegex(rule("dotbridge.css", selector), r"position: fixed;\s*inset: var\(--under-top-bar\) 0 0;", selector)
         self.assertIn("height: var(--top-bar);", rule("dotbridge.css", ".drawer-top"))
         self.assertIn("height: var(--chat-bar);", rule("dotbridge.css", ".chat-head"))
@@ -825,7 +825,7 @@ assert.ok(!$("upgrade-modal-backdrop").classList.contains("is-open") && $("notic
     def test_settings_and_the_shortcut_card_tell_what_is_not_set_or_not_working(self):
         node(self, r"""
 let chosen = null;
-for (const [lang, unset, tray] of [["zh", "未选择", "托盘没有运行"], ["en", "Not selected", "The tray is not running"], ["ja", "未選択", "トレイが動作していない"]]) {
+for (const [lang, unset, tray] of [["zh", "未选择", "托盘图标不在"], ["en", "Not selected", "tray icon is missing"], ["ja", "未選択", "トレイアイコンがない"]]) {
   const page = openPage("drawer.html", {api: {
     client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, group: null}),
     drawer_data: () => ({ok: true, language: lang, groups: [{group: "o/a"}], pending: [], starred: [], status: {}, hotkey: "Alt+Z", hotkey_ready: false}),

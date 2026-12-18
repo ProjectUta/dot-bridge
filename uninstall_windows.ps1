@@ -187,8 +187,7 @@ try {
         Write-Output (Get-DotBridgeText '不通知群里。' 'Not notifying your groups.' 'グループには通知しません。')
     }
 
-    if ($dotBridgeObjects) { Remove-DotBridgeDesktop $dotBridgePaths $dotBridgeObjects -Preview:$DryRun }
-
+    # 先删扫描任务：托盘先被结束的话，下一次扫描会当它是意外停止，又把它启动。
     if (-not $task) {
         Write-Output (Get-DotBridgeText "计划任务 $taskName 不存在。" "Scheduled task $taskName does not exist." "タスク $taskName はありません。")
     } elseif ($ownTask) {
@@ -197,6 +196,7 @@ try {
     } else {
         Write-Warning (Get-DotBridgeText "计划任务 $taskName 指向别的安装目录，没有删除。" "Scheduled task $taskName points to another installation folder and was not removed." "タスク $taskName は別のインストール先を指しているため、削除しませんでした。")
     }
+    if ($dotBridgeObjects) { Remove-DotBridgeDesktop $dotBridgePaths $dotBridgeObjects -Preview:$DryRun }
 
     if ($cleanSettings) {
         if ($hasPython) {

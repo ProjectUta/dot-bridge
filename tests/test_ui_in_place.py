@@ -168,12 +168,13 @@ run(async () => {
     def test_a_setting_that_shows_itself_says_nothing_and_a_failure_does(self):
         self.node(SIDEBAR + r"""
 const WRITES = ["set_language", "client_set_backend", "set_backend", "set_handoff", "client_set_preferences",
-                "set_tray_enabled", "set_reminder_mode", "set_group_label", "set_remarks", "set_hotkey"];
+                "set_tray_enabled", "set_close_action", "set_reminder_mode", "set_group_label", "set_remarks", "set_hotkey"];
 const pick = (page, id, value) => { $(id).value = value; page.fire($(id), "change"); };
 const steps = {
   tray: page => page.fire($("setting-tray-btn"), "click"),
   backend: page => pick(page, "setting-backend", "codex"),
   handoff: page => pick(page, "setting-handoff", "codex"),
+  closing: page => pick(page, "setting-close", "quit"),
   language: page => pick(page, "setting-language", "zh"),
   alert: page => page.fire(one('[data-remind="dnd"]'), "click"),
   shortcut: async page => {
@@ -437,6 +438,206 @@ Object.getPrototypeOf(feed).getBoundingClientRect = function () {
 };
 const topOf = el => el.getBoundingClientRect().top;
 """
+
+
+CLOSING = SIDEBAR + r"""
+const shown = () => $("close-ask-backdrop").classList.contains("is-open");
+const labels = () => [text($("close-ask-title")), text($("close-ask-tray-btn")), text($("close-ask-quit-btn"))];
+const onPlatform = platform => Object.defineProperty(globalThis, "navigator",
+  {value: {platform, userAgent: platform}, configurable: true, writable: true});
+// A backend that closes as the user has chosen, or asks.
+const closing = (start, extra) => {
+  const calls = [], state = {chosen: start};
+  const api = Object.assign({
+    client_drawer_close(action) {
+      calls.push(action);
+      if (action) state.chosen = action;
+      return {ok: true, action: state.chosen || "ask"};
+    },
+    set_close_action(action) { state.chosen = action; calls.push("set " + action); return {ok: true}; },
+    get_settings: () => Object.assign(copy(settings), {close_action: state.chosen})
+  }, extra || {});
+  return {api, calls, state};
+};
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+class ClosingTests(PageTest):
+    def test_the_first_close_asks_and_each_answer_is_sent_once(self):
+        self.node(CLOSING + r"""
+run(async () => {
+  for (const [button, action] of [["close-ask-tray-btn", "tray"], ["close-ask-quit-btn", "quit"]]) {
+    const back = closing(null);
+    const page = sidebar(back.api);
+    await page.ready;
+    global.requestAnimationFrame = fn => { fn(); return 1; };
+    const click = async id => { page.fire($(id), "click"); await page.settle(); page.runTimers(); };
+    assert.equal(shown(), false);
+    for (const cancel of [() => page.fire(document, "keydown", {key: "Escape"}), () => page.fire($("close-ask-cancel-btn"), "click")]) {
+      $("drawer-close-btn").focus();
+      await click("drawer-close-btn");
+      assert.deepEqual([shown(), back.calls.splice(0)], [true, [undefined]]);
+      assert.ok(document.activeElement === $("close-ask-tray-btn"));      // Enter: into the tray
+      await click("drawer-close-btn");                                   // the top bar is still in reach
+      assert.deepEqual([shown(), back.calls.splice(0)], [true, [undefined]]);
+      cancel();
+      assert.equal(shown(), false);
+      assert.equal($("close-ask-backdrop").getAttribute("aria-hidden"), "true");
+      assert.ok(document.activeElement === $("drawer-close-btn"));
+      assert.deepEqual([back.calls, back.state.chosen, toast()], [[], null, ""]);
+    }
+    await click("drawer-close-btn");
+    back.calls.splice(0);
+    const press = id => { if (!$(id).disabled) page.fire($(id), "click"); };
+    press(button);
+    press(button);                                                       // twice in a row
+    press("close-ask-quit-btn");
+    await page.settle();
+    assert.deepEqual([back.calls.splice(0), shown(), toast()], [[action], false, ""]);
+    await click("drawer-close-btn");                                     // chosen: not asked again
+    assert.deepEqual([back.calls, shown()], [[undefined], false]);
+    await page.settle();
+  }
+});
+""")
+
+    def test_closed_from_outside_the_page_it_asks_too_unless_it_cannot_tell_the_answer(self):
+        self.node(CLOSING + r"""
+run(async () => {
+  let page = sidebar(closing(null).api);
+  await page.ready;
+  assert.equal(window.DotBridgeV2.askClose(), true);
+  assert.equal(shown(), true);
+  assert.equal(window.DotBridgeV2.askClose(), true);                     // Alt+F4 once more
+  window.DotBridgeV2.dismiss();                                          // put away in some other way
+  assert.equal(shown(), false);
+  page = openPage("drawer.html", {});
+  window.pywebview = {api: {}};                                          // in the app, without its backend
+  assert.equal(window.DotBridgeV2.askClose(), false);
+  assert.equal(shown(), false);
+});
+""")
+
+    def test_it_lies_over_what_is_open_and_leaves_it_there(self):
+        self.node(CLOSING + r"""
+run(async () => {
+  const page = sidebar(closing(null).api, "?open=settings");
+  await page.ready;
+  await page.settle();
+  const settingsOpen = () => $("settings-card").classList.contains("is-open");
+  assert.equal(settingsOpen(), true);
+  page.fire($("drawer-close-btn"), "click");
+  await page.settle();
+  page.runTimers();
+  assert.deepEqual([shown(), settingsOpen()], [true, true]);
+  page.fire(document, "keydown", {key: "Escape"});
+  assert.deepEqual([shown(), settingsOpen()], [false, true]);            // only the card
+});
+""")
+        css = (WEB / "dotbridge.css").read_text("utf-8")
+        self.assertIn(".close-ask-backdrop {\n  z-index: 200;", css)
+        # Enter goes to the main button only if that has the focus, and what is hidden cannot take it: the card and the
+        # two other questions are visible from their first frame, and only fade in.
+        opened, = re.findall(r"^\.upgrade-confirm-backdrop\.is-open \{([^}]*)\}", css, re.M)
+        self.assertIn("visibility: visible;", opened)
+        self.assertEqual(re.findall(r"transition: ([^;]*);", opened), ["opacity 0.18s ease"])
+
+    def test_tab_stays_on_the_card_and_a_toast_leaves_its_buttons_free(self):
+        self.node(CLOSING + r"""
+run(async () => {
+  const page = sidebar(closing(null).api, "?open=settings");
+  await page.ready;
+  await page.settle();
+  page.fire($("drawer-close-btn"), "click");
+  await page.settle();
+  page.runTimers();
+  const tab = (from, shiftKey) => {
+    $(from).focus();
+    page.fire(document, "keydown", {key: "Tab", shiftKey});
+    return document.activeElement.id;
+  };
+  assert.equal(tab("close-ask-tray-btn", false), "close-ask-cancel-btn");
+  assert.equal(tab("close-ask-cancel-btn", true), "close-ask-tray-btn");
+  assert.equal(tab("drawer-close-btn", false), "close-ask-cancel-btn");   // from behind it
+  const anchors = [];
+  window.DotBridgeData.placeToast = (el, given) => anchors.push(given);
+  window.pywebview.api.client_drawer_close = () => ({ok: false, error: "no"});
+  page.fire($("close-ask-tray-btn"), "click");
+  await page.settle();
+  assert.equal(toast(), "no");
+  assert.ok(anchors.length && anchors.every(given => given.length === 1 &&
+    given[0] === one("#close-ask-dialog .remark-actions")));
+});
+""")
+
+    def test_a_close_that_fails_says_so_and_can_be_tried_again(self):
+        self.node(CLOSING + r"""
+run(async () => {
+  const back = closing(null);
+  const page = sidebar(back.api);
+  await page.ready;
+  page.fire($("drawer-close-btn"), "click");
+  await page.settle();
+  const api = window.pywebview.api, good = api.client_drawer_close;
+  api.client_drawer_close = () => ({ok: false, error: "The tray could not be started"});
+  page.fire($("close-ask-tray-btn"), "click");
+  await page.settle();
+  assert.deepEqual([shown(), toast(), $("close-ask-tray-btn").disabled], [true, "The tray could not be started", false]);
+  api.client_drawer_close = good;
+  page.fire($("close-ask-tray-btn"), "click");
+  await page.settle();
+  assert.deepEqual([shown(), back.state.chosen], [false, "tray"]);
+});
+""")
+
+    def test_the_setting_shows_the_tray_until_something_is_chosen(self):
+        self.node(CLOSING + r"""
+run(async () => {
+  for (const [start, expected] of [[null, "tray"], ["tray", "tray"], ["quit", "quit"]]) {
+    const back = closing(start);
+    const page = sidebar(back.api, "?open=settings");
+    await page.ready;
+    await page.settle();
+    assert.equal($("setting-close").value, expected);
+    assert.deepEqual([...$("setting-close").children].map(text), ["Minimize to tray", "Quit app"]);
+    const other = expected === "tray" ? "quit" : "tray";
+    $("setting-close").value = other;
+    page.fire($("setting-close"), "change");
+    await page.settle();
+    assert.deepEqual([back.calls, toast(), $("setting-close").value], [["set " + other], "", other]);
+    window.pywebview.api.set_close_action = () => ({ok: false, error: "Settings are locked"});
+    $("setting-close").value = expected;
+    page.fire($("setting-close"), "change");
+    await page.settle();
+    assert.deepEqual([toast(), $("setting-close").value], ["Settings are locked", other]);
+  }
+});
+""")
+
+    def test_a_mac_has_a_menu_bar_and_every_language_its_words(self):
+        self.node(CLOSING + r"""
+run(async () => {
+  const where = {zh: ["托盘", "菜单栏"], en: ["tray", "menu bar"], ja: ["トレイ", "メニューバー"]};
+  for (const [mac, platform] of ["Win32", "MacIntel"].entries()) {
+    onPlatform(platform);
+    const page = sidebar(closing(null).api, "?open=settings");
+    await page.ready;
+    await page.settle();
+    for (const lang of ["zh", "ja", "en"]) {
+      DotBridgeI18n.setLang(lang);
+      const said = [labels()[1], text($("close-ask-desc")), text($("setting-close").children[0]), text($("setting-tray-hint"))];
+      said.forEach(words => {
+        assert.ok(words.toLowerCase().includes(where[lang][mac]), words);
+        assert.ok(!words.toLowerCase().includes(where[lang][1 - mac]), words);
+      });
+      assert.equal(labels()[0], text(one('label[for="setting-close"]')));  // the card and the setting say the same
+      assert.equal(labels()[2], text($("setting-close").children[1]));
+    }
+    await page.settle();
+  }
+});
+""")
 
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")

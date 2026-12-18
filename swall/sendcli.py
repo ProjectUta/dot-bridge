@@ -8,7 +8,7 @@ import subprocess
 import sys
 from time import time
 
-from . import bridgeadmin, bridgeupgrade, groupadmin, history, i18n, outbox, parser, richtext, send
+from . import bridgeadmin, bridgeupgrade, desktop, groupadmin, history, i18n, outbox, parser, richtext, send
 from .gitio import Git
 from .groups import group_key, group_label, require_writable
 
@@ -219,6 +219,8 @@ def _print(result, lang):
 
     if "task_id" in result:
         print("task_id", result["task_id"], t(result["status"]), result["sha"] or "")
+        if "note" in result:
+            print(result["note"])
         if "filename" in result:
             print(result["filename"], t(result["mention"]))
         return
@@ -250,6 +252,8 @@ def run(args, config, store, config_path, cwd_repo, gh_runner):
                 raise ValueError(i18n.t("send_group", lang, keys=keys or "—"))
             result = _preview(args, config, repo, store, gh_runner)
             result["instructions"] = i18n.t("send_confirm", lang, digest=result["preview_hash"])
+        if result.get("status") == "queued" and not desktop.is_running(store.data):
+            result["note"] = i18n.t("send_closed", lang)   # nobody else sends it meanwhile
     except _ERRORS as error:
         message = i18n.diagnostic(str(error), lang)
         if not args.json:

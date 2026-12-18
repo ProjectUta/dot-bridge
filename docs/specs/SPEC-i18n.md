@@ -142,7 +142,7 @@
 | --- | --- |
 | `i18n.js` | 取字、切换、线上值映射。三个页面都最先加载它 |
 | `i18n/common.js` | 各处共用的词：确定、取消、时间、列表分隔符、线上值的显示文字 |
-| `i18n/shell.js` | 侧边栏主体：群组、待审、星标、备注、快捷键、设置、托盘开关、状态行 |
+| `i18n/shell.js` | 侧边栏主体：群组、待审、星标、备注、快捷键、设置、关闭窗口的询问、状态行 |
 | `i18n/groupadmin.js` | 添加群组、建桥、邀请、退出群 |
 | `i18n/notices.js` | 通知信箱、发公告、协议升级与软件更新的其余文字 |
 | `i18n/chat.js` | 聊天卡片 |
@@ -277,5 +277,9 @@ python tests/test_i18n_static_py.py --range swall/clientapi.py
 | 克隆目录 | clone folder | クローン先フォルダー | 专用克隆的目录写クローンフォルダー |
 | Git 工作树 | Git worktree | Git ワークツリー | |
 | 写权限 / 推送权限 / 读权限 | write access / push access / read access | 書き込み権限 / プッシュ権限 / 読み取り権限 | |
-| 登录时启动托盘 | Windows：sign-in；macOS：login | Windows：サインイン；macOS：ログイン | 中文不分平台 |
+| 开机时启动 | Windows：Start at sign-in；macOS：Start at login | Windows：サインイン時に起動；macOS：ログイン時に起動 | 中文不分平台 |
+| 关闭窗口时 | When closing the window | ウィンドウを閉じるとき | |
+| 缩到托盘 / 缩到菜单栏 | Minimize to tray / Minimize to menu bar | トレイに格納 / メニューバーに格納 | 前者 Windows，后者 macOS |
+| 退出程序 | Quit app | アプリを終了 | 关闭窗口时的选择；托盘菜单写“退出 Dot Bridge”/ Quit Dot Bridge / Dot Bridge を終了 |
+| 未运行 | not running | 動作していません | 指 Dot Bridge 没开着 |
 | 安装引导 | setup | セットアップ | |

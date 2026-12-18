@@ -1,6 +1,7 @@
 """Durable local approvals. Only a group-locked worker publishes their Git candidates."""
 from collections import defaultdict
 from functools import cache
+from itertools import takewhile
 import time
 import uuid
 
@@ -317,7 +318,8 @@ def check_enqueue_target(config, repo, store, config_path):
     require_writable(current, store)
 
 
-def deliver_mentions(config, repo, store, runner=None, *, config_path=None, filename=None):
+def deliver_mentions(config, repo, store, runner=None, *, config_path=None, filename=None, quitting=lambda: False):
+    """quitting: as for drain_group, asked before each mention."""
     try:
         with delivery_guard(repo, store):
             config, current = current_target(config, repo, config_path)
@@ -332,7 +334,8 @@ def deliver_mentions(config, repo, store, runner=None, *, config_path=None, file
             if not before:
                 return False
             git = Git(repo["path"])
-            send.retry_mentions(config, repo, store, git, git.pin(repo["branch"]), runner, before)
+            send.retry_mentions(config, repo, store, git, git.pin(repo["branch"]), runner,
+                                takewhile(lambda row: not quitting(), before))
             return before != owed()
     except (LockBusy, ValueError):
         return False
@@ -377,7 +380,9 @@ def _reconcile_readonly(repo, store, rows, refusal):
     return True
 
 
-def drain_group(config, repo, store, *, config_path=None, task_id=None):
+def drain_group(config, repo, store, *, config_path=None, task_id=None, quitting=lambda: False):
+    """quitting() says that the user has quit Dot Bridge. It is asked before each letter: the one that is being sent is
+    finished, the others wait for the next start."""
     group = group_key(repo)
     def pending():
         return [r for r in store.read()["outbox"].values()
@@ -406,6 +411,8 @@ def drain_group(config, repo, store, *, config_path=None, task_id=None):
                     key = row["id"] if row["kind"] == "compose" else row.get("plan", {}).get("candidate")
                     batches[key].append(row)
             for batch in batches.values():
+                if quitting():
+                    break
                 row = batch[0]
                 try:
                     if row["kind"] == "read":

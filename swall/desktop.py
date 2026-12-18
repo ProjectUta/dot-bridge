@@ -14,6 +14,8 @@ from .executable import ROOT
 
 SCAN_FOCUS = "DOTBRIDGE_SCAN_FOCUS"
 TRAY_OPEN = "DOTBRIDGE_TRAY_OPEN"
+UNASKED_SCAN = "DOTBRIDGE_UNASKED_SCAN"   # main.py: a scan that only runs while Dot Bridge does
+STARTING = 5   # seconds after its start in which opening it again means the same, not to put the sidebar away
 
 
 def setup_complete(data):
@@ -48,7 +50,7 @@ def launch_setup(data, timeout=20):
 
 def launch(command, *, wait=False, focus=None, ready=None):
     args = {"review": ["ui"], "drawer": ["ui"], "setup": ["setup"],
-            "scan": ["scan"], "tray": ["tray"], "tray-open": ["tray"]}[command]
+            "scan": ["scan"], "tray": ["tray"], "tray-open": ["tray"], "tray-review": ["tray"]}[command]
     if wait:
         if args[0] != "ui":
             raise ValueError("Only the review window can wait")
@@ -68,13 +70,66 @@ def launch(command, *, wait=False, focus=None, ready=None):
         env["DOTBRIDGE_SETUP_READY"] = ready
     env.pop(SCAN_FOCUS, None)
     env.pop(TRAY_OPEN, None)
+    env.pop(UNASKED_SCAN, None)
+    if command == "scan":
+        env[UNASKED_SCAN] = "1"
     if command == "tray-open":
         env[TRAY_OPEN] = "1"
-    if command == "review":
+    if command in ("review", "tray-review"):
         env[SCAN_FOCUS] = json.dumps(focus)
     return subprocess.Popen([str(exe), "-I", str(ROOT / "main.py"), *args], cwd=ROOT, env=env,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                             start_new_session=os.name != "nt", creationflags=flags)
+
+
+def is_running(data):
+    """The tray is there: Dot Bridge runs. Unless it has just been told to quit."""
+    from . import running
+    return running.look(data).kind == running.RUNNING
+
+
+def stays_closed(data):
+    """Dot Bridge is closed until the user opens it."""
+    from . import running
+    return running.stays_closed(data)
+
+
+def ensure_tray(data):
+    """Dot Bridge has no windows without its icon: they are put away there and come back from there."""
+    if not is_running(data):
+        launch("tray")
+
+
+def launch_review(focus):
+    """A scan has something to show and there are no windows. On Windows the process of the tray hosts them. None, and
+    nothing is started, if Dot Bridge is closed until the user opens it: somebody has run the scan by hand, or the user
+    has quit during its last step."""
+    from . import running
+    data = ROOT / "data"
+    state = running.look(data)
+    there = state.kind == running.RUNNING
+    if not there and not running.wanted(data, state):
+        return None
+    if sys.platform == "win32":
+        return launch("review" if there else "tray-review", focus=focus)
+    if not there:
+        launch("tray")
+    return launch("review", focus=focus)
+
+
+def scan_now(data):
+    """"Check now" in the windows. Without the tray (it has crashed) no scan would run: it starts with one."""
+    launch("scan" if is_running(data) else "tray")
+
+
+def quit_tray(data):
+    """The windows have a process of their own (macOS): ask the tray to go as well."""
+    from . import health, running
+    from .state import write_json
+    tray = health.read(data / "tray.json")
+    if isinstance(tray, dict) and isinstance(tray.get("session"), str):
+        write_json(data / running.ASKED, {"session": tray["session"]})
+        health.ring(data)
 
 
 def _mac_bundle_python():
@@ -142,7 +197,7 @@ def _canonical_windows_owner(root, pid, *, setup=False):
         # Match the complete canonical invocation, including the installer's
         # quotes around paths without spaces. Legacy launchers use the fallback.
         main = re.escape(str(root / "main.py"))
-        mode = "setup" if setup else "(?:ui|tray)"
+        mode = "setup" if setup else r"(?:ui(?:\s+--wait)?|tray)"
         return bool(re.fullmatch(rf'\s*(?:"[^"]+"|\S+)\s+-I\s+(?:"{main}"|{main})\s+{mode}\s*',
                                  command, re.IGNORECASE))
     finally:
@@ -227,49 +282,82 @@ def focus_review(data, *, started_ms=None, action="toggle"):
 
 
 def open_review(data, trigger, *, blinking=False):
+    """trigger: "open" is the desktop, the Start menu, Dot Bridge.app and main.py open; "setup" the wizard that has just
+    been completed. Both start Dot Bridge if it is not running: its tray, and on Windows the windows in that process.
+    The others come from the tray itself."""
     started_ms = time.time_ns() // 1_000_000
     from . import health
     from .state import FileLock, Store
-    if trigger not in ("open", "menu", "click", "hotkey"):
+    if trigger not in ("open", "setup", "menu", "click", "hotkey"):
         raise ValueError("Unknown review trigger")
     if not setup_complete(data):
         return launch_setup(data)
-    start_tray = False
-    if trigger == "open":
-        start_tray = ((health.read(data / "settings.json") or {}).get("tray_enabled") is True
-                      and not health.lock_held(data / health.TRAY_LOCK))
+    start_tray = show = False
+    if trigger in ("open", "setup"):
+        start_tray = not is_running(data)
         tray = None if start_tray else health.read(data / "tray.json")
-        blinking = isinstance(tray, dict) and tray.get("blinking") is True
+        tray = tray if isinstance(tray, dict) else {}
+        blinking = tray.get("blinking") is True
+        started = tray.get("anchor")
+        started = started.get("wall") if isinstance(started, dict) else None
+        # Started anew, done with setup, or clicked again because nothing was there yet: the windows are wanted,
+        # also if they are on the screen by now.
+        show = (start_tray or trigger == "setup"
+                or type(started) in (int, float) and 0 <= time.time() - started < STARTING)
 
     result = "launch_failed"
     try:
-        if start_tray and sys.platform == "win32" and not FileLock(data / "ui.lock", None).observed_active():
-            launch("tray-open")
-            result = "launched"
-            return
-        if start_tray:
-            launch("tray")
         if FileLock(data / "ui.lock", None).observed_active(read=health.read):
             result = "focus_failed"
             if trigger == "hotkey":
                 focused = focus_review(data, started_ms=started_ms, action="hotkey")
+            elif show:
+                focused = focus_review(data, started_ms=started_ms, action="show")
             else:
                 focused = focus_review(data, started_ms=started_ms)
-            if focused:
-                result = "focused"
-            elif focused is None:
-                # The previous window is still closing: open the new one once it has.
-                result = "launch_failed"
+            if focused is not None:
+                result = "focused" if focused else result
+                if start_tray:
+                    launch("tray")
+                return
+            # The previous window is still closing: open the new one once it has.
+            result = "launch_failed"
+            if start_tray and sys.platform == "win32":
+                launch("tray-open")   # waits for it as well
+            else:
+                if start_tray:
+                    launch("tray")
                 launch("drawer", wait=True)
-                result = "queued"
+            result = "queued"
             return
-        launch("drawer")
+        if start_tray and sys.platform == "win32":
+            launch("tray-open")
+        else:
+            if start_tray:
+                launch("tray")
+            # Nobody has windows now. If somebody does by the time the new process is up, it has them shown.
+            launch("drawer", wait=True)
         result = "launched"
     finally:
         try:
             Store(data).log_event("托盘打开", trigger=trigger, blinking=blinking, mode="drawer", result=result)  # i18n: log
         except OSError:
             pass  # Logging must not prevent a click or mask its original error.
+
+
+def show_running(data, focus=None, seconds=10):
+    """A tray that was started to show something has found another one running: that one shows it, as soon as it has
+    its windows."""
+    from . import health
+    deadline = time.monotonic() + seconds
+    while True:
+        if focus is None:
+            done = focus_review(data, action="show") is not None
+        else:
+            done = queue_ui_request(data, health.read(data / "ui.lock"), "scan", focus)
+        if done or time.monotonic() >= deadline:
+            return done
+        time.sleep(0.1)
 
 
 def dark_mode(setting, missing):

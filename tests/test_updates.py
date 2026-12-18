@@ -3,12 +3,14 @@ import base64
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -400,12 +402,42 @@ class SupervisorTests(unittest.TestCase):
             root = Path(tmp)
             folder = root / "data/update/fake setup"
             folder.mkdir(parents=True)
-            write_json(root / "data/settings.json", dict(tray_enabled=True))
+            write_json(root / "data/tray.json", dict(left="quit"))      # nothing to start again
             command = [sys.executable, "-I", "-c", "from pathlib import Path; Path('ran').touch()"]
             child = updates._launch(root, command, folder)
             self.assertEqual(child.wait(timeout=20), 0)
             self.assertTrue((root / "ran").exists())
             self.assertFalse(folder.exists())
+
+    def test_dot_bridge_runs_again_afterwards_unless_the_user_has_quit_it(self):
+        # code: the installer's; the tray and the login setting as they are when it has ended.
+        for code, left, tray_enabled, started in (
+                (0, "update", False, "open"), (0, "update", None, "open"), (0, "update", True, "open"),
+                (0, None, False, "open"), (1, "update", False, "tray"), (1, "update", True, "tray"),
+                (0, "quit", False, None), (1, "quit", True, None), (0, "missing", "missing", "open")):
+            with self.subTest(code=code, left=left, tray_enabled=tray_enabled), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "data/update/new").mkdir(parents=True)
+                if left != "missing":
+                    write_json(root / "data/tray.json", {"session": "s", **({"left": left} if left else {})})
+                    write_json(root / "data/settings.json", {} if tray_enabled is None else {"tray_enabled": tray_enabled})
+                before, calls = os.getcwd(), []
+                self.addCleanup(os.chdir, before)
+
+                def popen(command, **options):
+                    calls.append(command)
+                    return SimpleNamespace(wait=lambda: code)
+
+                try:
+                    os.chdir(root)
+                    with patch.object(sys, "argv", ["-c", "data/update/new", "setup", "/SILENT"]), \
+                            patch("subprocess.Popen", popen), patch("builtins.print"):
+                        exec(compile(updates._SUPERVISOR, "supervisor", "exec"), {})
+                finally:
+                    os.chdir(before)
+                self.assertEqual(calls[0], ["setup", "/SILENT"])
+                self.assertEqual([call[1:] for call in calls[1:]], [["-I", "main.py", started]] if started else [])
+                self.assertFalse((root / "data/update/new").exists())
 
     @unittest.skipUnless(shutil.which("node"), "Node required for mock presets")
     def test_mock_presets(self):

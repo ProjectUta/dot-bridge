@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 # Load before tests fake sys.platform; on Windows a "darwin" import pulls in macOS-only _scproxy.
 import urllib.request  # noqa: F401
 
@@ -637,7 +637,7 @@ class ReviewTests(unittest.TestCase):
         binding = Mock()
         platforms = Mock()
         platforms.winforms.renderer = "mshtml"
-        with patch.object(sys, "platform", "win32"), \
+        with patch.object(sys, "platform", "win32"), health.hold(self.store.data / health.TRAY_LOCK), \
                 patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}):
             with self.assertRaisesRegex(RuntimeError, "WebView2"):
                 webui.run_ui(self.config, self.store)
@@ -711,8 +711,8 @@ class ReviewTests(unittest.TestCase):
             self.assertTrue(methods["client_set_backend"]("none", True)["ok"])
             with patch.object(webui.desktop, "focus_review", return_value=False) as focus, patch.object(webui.desktop, "launch") as launch:
                 self.assertTrue(methods["setup_finish"]()["ok"])
-                focus.assert_called_once_with(store.data, action="show")
-                launch.assert_called_once_with("drawer")
+                focus.assert_called_once_with(store.data, started_ms=ANY, action="show")
+                launch.assert_called_once_with("tray")   # it was not running: its icon comes with the sidebar
             record = webui.read_json(marker)
             self.assertEqual(record["version"], "36fdf14")
             self.assertIsNotNone(datetime.fromisoformat(record["completed_at"]).tzinfo)
@@ -1020,6 +1020,13 @@ class ReviewTests(unittest.TestCase):
                 self.assertFalse(webui.desktop._canonical_windows_owner(root.parent, process.pid, setup=True))
             finally:
                 process.terminate()
+        # Dot Bridge starts its windows with --wait. They are found at once, too, not only by the slow installer script.
+        with subprocess.Popen([str(pythonw), "-I", str(entry), "ui", "--wait"], cwd=root) as process:
+            try:
+                self.assertTrue(webui.desktop._canonical_windows_owner(root, process.pid))
+                self.assertFalse(webui.desktop._canonical_windows_owner(root, process.pid, setup=True))
+            finally:
+                process.terminate()
 
     def test_reopen_setup_uses_installed_interpreter_without_shell_or_wait(self):
         import os
@@ -1065,7 +1072,7 @@ class ReviewTests(unittest.TestCase):
                     "client_invite_preview", "client_invite_confirm",
                     "admin_groups", "announce_preview", "announce_send",
                     "client_groups", "client_letters", "client_body", "client_status", "client_theme",
-                    "set_theme", "set_tray_enabled", "set_hotkey", "set_remarks", "set_reminder_mode", "set_group_label",
+                    "set_theme", "set_tray_enabled", "set_close_action", "set_hotkey", "set_remarks", "set_reminder_mode", "set_group_label",
                     "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                     "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
@@ -1084,6 +1091,7 @@ class ReviewTests(unittest.TestCase):
         binding.start.side_effect = start
         with patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}), \
                 patch.object(webui, "_monitors", return_value=displays), \
+                health.hold(self.store.data / health.TRAY_LOCK), \
                 patch.object(webui, "_chat_reveal", wraps=webui._chat_reveal) as reveal:
             for flag in ([], ["--stay"], ["--client"]):
                 drawer, chat = MagicMock(), MagicMock()
@@ -1140,8 +1148,10 @@ class ReviewTests(unittest.TestCase):
         release.start()
         try:
             with patch.dict(sys.modules, {"webview": binding, "webview.platforms": platforms}), \
-                    patch.object(webui, "_monitors", return_value=[((0, 0, 1200, 800), (0, 0, 1200, 800))]):
+                    patch.object(webui, "_monitors", return_value=[((0, 0, 1200, 800), (0, 0, 1200, 800))]), \
+                    patch.object(webui.desktop, "launch") as launch:
                 webui.run_ui(self.config, self.store, wait=True)
+            launch.assert_called_once_with("tray")          # no windows without the icon
         finally:
             release.join()
         binding.start.assert_called_once()
@@ -1909,11 +1919,13 @@ require("./drawer.js");
                 self.assertEqual(card.motion.method_calls, [call.deminiaturize(), call.place([946, 54, 320, 732])])
                 self.assertEqual(window.method_calls, [call.show()])
 
-    def test_close_button_puts_away_with_the_tray_or_ends_the_window_process(self):
+    def test_close_button_puts_away_in_the_tray_or_quits(self):
+        # The question that comes first, and Alt+F4: tests/test_leaving.py.
         from unittest.mock import MagicMock
         from swall.state import read_json
         self.assertFalse(self.api.client_drawer_close()["ok"])  # no windows yet
-        self.assertFalse(webui._tray_carried(self.api))
+        tray = health.hold(self.store.data / health.TRAY_LOCK)
+        self.addCleanup(tray.close)
         binding = Mock(screens=[])
         drawer, chat = MagicMock(), MagicMock()
         binding.create_window.side_effect = [drawer, chat]
@@ -1922,8 +1934,8 @@ require("./drawer.js");
         started, let_go = [], []
 
         class Now:  # a thread whose work is done by start(): what it began is known when the call returns
-            def __init__(self, target, args=(), name=None, daemon=None):
-                self.run = lambda: target(*args)
+            def __init__(self, target, args=(), kwargs=None, name=None, daemon=None):
+                self.run = lambda: target(*args, **kwargs or {})
                 started.append((target, daemon))
 
             def start(self):
@@ -1933,24 +1945,23 @@ require("./drawer.js");
             close_window = closing.__iadd__.call_args.args[0]  # what closing the window (Alt+F4) runs
             drawer.destroy.side_effect = lambda: let_go.append(close_window())  # Windows: Close raises closing
             self.api._resident = resident                       # the running tray hosts both windows
-            self.assertTrue(webui._tray_carried(self.api))
             self.assertTrue(self.api.open_chat(self.item["repo"])["ok"])
             with self.api._write_lock:                          # a write in progress does not keep them
-                self.assertEqual(self.api.client_drawer_close(), {"ok": True, "quit": False})
+                self.assertEqual(self.api.client_drawer_close("tray"), {"ok": True, "action": "tray"})
             self.assertFalse(self.api._drawer_open or self.api._chat_open)  # put away together, as a tray click
             self.assertEqual(self.api._chat_restore["group"], self.item["repo"])
             self.assertIs(close_window(), False)                # the same as closing the window there
-            resident.stopped.set()                              # the tray quit and left the windows
-            self.assertFalse(webui._tray_carried(self.api))
             self.assertFalse(self.api._leaving.over or drawer.destroy.called or chat.destroy.called)
-            self.assertEqual(self.api.client_drawer_close(), {"ok": True, "quit": True})
+            resident.quit.assert_not_called()
+            self.assertEqual(self.api.client_drawer_close("quit"), {"ok": True, "action": "quit"})
+            resident.quit.assert_called_once_with()
             self.assertIn((chat.destroy, True), started)        # both windows close, off the bridge thread
             self.assertIn((drawer.destroy, True), started)
             self.assertEqual(let_go, [None])                    # its own closing then lets the sidebar go
             self.assertTrue(self.api._leaving.over)
             self.assertIs(read_json(lock.path)["closing"], True)
             closed_at = self.api._closed_at
-            self.assertEqual(self.api.client_drawer_close(), {"ok": True, "quit": True})  # a second click
+            self.assertEqual(self.api.client_drawer_close(), {"ok": True, "action": "quit"})  # a second click
             self.assertEqual((drawer.destroy.call_count, chat.destroy.call_count, self.api._closed_at),
                              (1, 1, closed_at))
 
@@ -3350,13 +3361,14 @@ require("./drawer.js");
             self.api._drawer_card.request.assert_called_with(True, started_ms=7)
             self.assertTrue(self.api._drawer_open)
 
-    def test_shortcut_without_a_tray_brings_back_a_minimized_sidebar(self):
-        # Start menu or desktop shortcut while this window process runs and no tray does: the same toggle
-        # request as the tray, so a sidebar minimized with its button (buried) is brought back, not put away.
+    def test_shortcut_brings_back_a_minimized_sidebar(self):
+        # Start menu or desktop shortcut while Dot Bridge runs: the same toggle request as the tray, so a
+        # sidebar minimized with its button (buried) is brought back, not put away.
         card = Mock(visible=True, closing=False, motion=Mock(origin=None))
         self.api._drawer_card, self.api._present_chat = card, Mock()
         self.api._drawer_open = True
         with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                health.hold(self.store.data / health.TRAY_LOCK), \
                 patch.object(webui.desktop, "setup_complete", return_value=True), \
                 patch.object(webui.desktop, "launch") as launch, \
                 patch.object(webui, "_drawer_buried", return_value=True) as buried:
@@ -3364,7 +3376,7 @@ require("./drawer.js");
             stop = Mock()
             stop.wait.side_effect = [False, True]
             webui._watch_ui(self.api, lock.token, stop)
-        launch.assert_not_called()                  # no tray to start, no second window process
+        launch.assert_not_called()                  # no second tray or window process
         buried.assert_called_once_with(self.api)
         self.assertEqual(card.request.call_args.args, (True,))
         self.assertTrue(self.api._drawer_open)

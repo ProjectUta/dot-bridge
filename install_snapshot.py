@@ -1116,18 +1116,28 @@ def tray_choice(root, explicit, interactive):
     if saved is not None:
         return "on" if saved else "off"
     if not interactive:
-        raise ValueError(_installer_text("非交互安装请让使用者选择是否常驻托盘，再指定 -Tray / -NoTray（macOS：--tray / --no-tray）",
+        raise ValueError(_installer_text("非交互安装请让使用者选择登录系统时是否启动 Dot Bridge，再指定 -Tray / -NoTray（macOS：--tray / --no-tray）",
                                          "Choose -Tray or -NoTray (macOS --tray or --no-tray)",
                                          "-Tray か -NoTray を指定してください（macOS は --tray か --no-tray）"))
     while True:
-        print(_installer_text("登录系统时自动启动托盘吗？[Y/n] ", "Start the tray at sign-in? [Y/n] ",
-                              "ログイン時にトレイを起動しますか？ [Y/n] "), end="", file=sys.stderr, flush=True)
+        print(_installer_text("登录系统时自动启动 Dot Bridge 吗？[Y/n] ", "Start Dot Bridge at sign-in? [Y/n] ",
+                              "サインイン時に Dot Bridge を起動しますか？ [Y/n] "), end="", file=sys.stderr, flush=True)
         value = input().strip().lower()
         if value in ("", "y", "yes"):
             return "on"
         if value in ("n", "no"):
             return "off"
         print(_installer_text("请输入 Y 或 n", "Enter Y or n", "Y または n を入力してください"), file=sys.stderr)
+
+
+def app_state(root):
+    """升级前 Dot Bridge 在不在运行（还没动安装目录时问）："running"（含意外停止、为这次更新让路的）；"off"，使用者退出了
+    或还没打开；"scanning"，装的是关掉托盘也每分钟扫描的旧版，装着它就是在用。"""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from swall import running
+    if running.look(root / "data").kind in (running.RUNNING, running.UPDATING, running.CRASHED):
+        return "running"
+    return "off" if (root / "swall/running.py").is_file() else "scanning"
 
 
 def build_dotbridge_app(root, output):
@@ -1234,6 +1244,11 @@ def main():
         parser.add_argument("--non-interactive", action="store_true")
         args = _parse(parser, sys.argv[2:])
         print(tray_choice(args.root, args.choice, sys.stdin.isatty() and not args.non_interactive))
+        return
+    if sys.argv[1:2] == ["--app-state"]:
+        parser.add_argument("root", type=Path)
+        args = _parse(parser, sys.argv[2:])
+        print(app_state(args.root))
         return
     if sys.argv[1:2] == ["--remove-api-credentials"]:
         parser.add_argument("root", type=Path)

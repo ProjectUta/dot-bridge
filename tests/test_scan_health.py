@@ -18,12 +18,13 @@ from unittest.mock import Mock, patch
 
 import swall
 from main import main
-from swall import changes, gitio, health, verdict
+from swall import changes, desktop, gitio, health, running, verdict
 from swall import scan as scanner
 from swall.gitio import Git, GitError
 from swall.scan import fetch_with_retry, scan
 from swall.state import FileLock, LockBusy, Store, read_json, write_json
 from tests.git_fixture import RepositoryFixture
+from tests.helpers import app
 from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 from tests.test_health import shifted, stamp
@@ -542,7 +543,8 @@ class RepoFactTests(ScanHealthCase):
         run = self.begin()
         code = exc = None
         try:
-            with contextlib.redirect_stderr(io.StringIO()), patch("swall.scan.maybe_launch_ui"):
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()), \
+                    patch("swall.scan.maybe_launch_ui"):
                 code = main(["scan"], config=self.config, store=self.store)
         except BaseException as e:
             exc = e
@@ -983,7 +985,7 @@ class ResultRuleTests(ScanHealthCase):
         child.wait.side_effect = [1, subprocess.TimeoutExpired("ui", 1)]
 
         def launch(focus):
-            with patch.object(subprocess, "Popen", return_value=child):
+            with patch.object(desktop, "launch_review", return_value=child):
                 return scanner.launch_ui(focus)
 
         self.launch = launch
@@ -994,6 +996,73 @@ class ResultRuleTests(ScanHealthCase):
         self.assertEqual(child.wait.call_count, 2)
         self.assertNotIn("UI_BROKEN", verdict.evaluate(second, self.clock, 0, alive=lambda _: False).codes())
         self.assertIn("last_ui_launch", self.store.read())
+
+    def test_a_scan_by_hand_shows_nothing_while_dot_bridge_is_closed_and_the_next_start_does(self):
+        self.launch = scanner.launch_ui
+        write_json(self.store.data / "tray.json", dict(session="s", last_check=health.now(), sign_in=running.sign_in(), left="quit"))
+        with patch.object(desktop, "ROOT", self.store.data.parent), patch.object(desktop, "launch") as started:
+            for window in (contextlib.nullcontext(), FileLock(self.store.data / "ui.lock", None)):   # quit, still finishing
+                with window:
+                    errors, record = self.run_scan()
+                self.assertEqual(errors, [])
+                self.assertEqual(record["last_end"]["result"], "ok")
+                self.assertIn(ONE, self.pending())
+                started.assert_not_called()
+                self.assertFalse((self.store.data / "ui-requests").exists())
+                self.assertNotIn("last_ui_launch", self.store.read())
+            app.running(self, self.store.data)                   # opened again
+            (self.store.data / "tray.json").unlink()
+            started.return_value.wait.return_value = 0
+            self.run_scan()
+            started.assert_called_once()
+            self.assertIn("last_ui_launch", self.store.read())
+
+    def test_quitting_during_a_scan_leaves_the_rest_for_the_next_start(self):
+        self.config.update(max_analyses_per_scan=5)
+        self.config["repos"].append(dict(self.repo, name="second", github="local/second"))
+        quit_ = []
+
+        def analyzed(*args, **kwargs):
+            quit_.append(True)                                   # the user quits during the first analysis
+            return VALID, None
+
+        self.analyzer.side_effect = analyzed
+        with patch("swall.bridgeupgrade.auto_upgrade") as upgrade, patch("swall.updates.check") as check, \
+                patch("swall.invites.follow_up") as follow_up, patch("swall.outbox.drain_group") as drain, \
+                patch("swall.scan.retry_mentions", side_effect=lambda *a, refresh=None: list(a[6])) as mentions:
+            begin = self.begin
+            with patch.object(self, "begin", side_effect=lambda: self.quits(begin(), quit_)):
+                errors, record = self.run_scan()
+            self.assertEqual(errors, [])
+            self.assertEqual(self.analyzer.call_count, 1)        # what was being done is finished
+            for never in (upgrade, check, follow_up, drain, self.launch):
+                never.assert_not_called()
+            self.assertEqual(record["last_end"]["result"], "ok")
+            self.assertFalse(record["notes"]["budget_cut"])
+            self.assertEqual([record["repos"][name]["status"] for name in ("local/chat", "local/second")],
+                             ["partial", "skipped"])
+            self.assertEqual(self.pending()[TWO]["analysis_pending"], True)
+            self.assertNotIn("last_ui_launch", self.store.read())
+            self.analyzer.side_effect = None
+            self.tick(60)
+            errors, record = self.run_scan()                     # opened again
+            self.assertEqual(errors, [])
+            self.assertGreater(self.analyzer.call_count, 1)
+            self.launch.assert_called_once()                     # now it is shown
+            for now in (upgrade, check, follow_up):
+                now.assert_called()
+            self.assertFalse(self.pending()[TWO].get("analysis_pending"))
+
+    @staticmethod
+    def quits(run, quit_):
+        run.quit = lambda: bool(quit_)
+        return run
+
+    def test_a_scan_run_by_hand_is_not_cut_short(self):
+        self.assertIsNone(self.begin().quit)
+        self.assertIs(health.quitting(), False)
+        self.assertTrue(scanner._may("analysis", 1))
+        self.assertIs(scanner._quitting(), False)
 
     def test_sh13_handoff_cleanup_failure_with_every_repo_ok_is_a_failed_run(self):
         with self.stale_handoff():

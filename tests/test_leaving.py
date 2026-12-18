@@ -14,11 +14,11 @@ from threading import Barrier, Event, Thread, enumerate as threads, local
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 # Load before tests fake sys.platform; on Windows a "darwin" import pulls in macOS-only _scproxy.
 import urllib.request  # noqa: F401
 
-from swall import desktop, leaving, webui
+from swall import desktop, health, leaving, outbox, running, webui
 from swall.state import FileLock, Store, _mutex, read_json, write_json
 from tests.test_i18n_page_states import node
 from tests.window_host import Host
@@ -211,10 +211,11 @@ class WindowTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.store = Store(self.root / "data")
-        webui.backends.update_settings(self.store.data, {"language": "zh"})
+        # Closing quits here, so that the window process ends. With the tray (tray()) it puts the windows away.
+        webui.backends.update_settings(self.store.data, {"language": "zh", "close_action": "quit"})
         write_json(self.store.data / "setup.json", {"completed_at": "2026-12-01T01:00:00+00:00"})
         self.config = {"repos": [dict(name="chat", me="Me", path=str(self.root), branch="main", github="org/chat")]}
-        self.processes, self.launched, self.current, self.before = [], [], local(), set(threads())
+        self.processes, self.launched, self.trays, self.current, self.before = [], [], [], local(), set(threads())
         # "linux": windows without the native extras of Windows and macOS.
         for target, name, value in (
                 (sys, "platform", "linux"), (leaving, "STEP", .01), (leaving, "SETTLED", .05),
@@ -244,6 +245,9 @@ class WindowTests(unittest.TestCase):
         return make
 
     def launch(self, command, **options):
+        if command == "tray":
+            self.trays.append(options)   # an icon in a process of its own, not followed here
+            return None
         self.launched.append((command, options))
         return Process(self, lambda: webui.run_ui(self.config, self.store, **options))
 
@@ -316,7 +320,13 @@ class ShellTests(WindowTests):
         wait_until(lambda: not process.window(0).visible and not process.window(1).visible, "still there")
 
     def tray(self):
-        return Mock(stopped=Event(), detached=False, open_on_start=True)
+        """The tray runs, and its process hosts the windows."""
+        lock = health.hold(self.store.data / health.TRAY_LOCK)
+        self.addCleanup(lock.close)
+        webui.backends.update_setting(self.store.data, "close_action", "tray")
+        resident = Mock(stopped=Event(), detached=False, open_on_start=True)
+        resident.quit = lambda: (lock.close(), resident.stopped.set())   # what the menu's last item does
+        return resident
 
     def letter(self):
         """A letter for a scan to show."""
@@ -334,6 +344,7 @@ class ShellTests(WindowTests):
             with patch.dict(os.environ, {desktop.SCAN_FOCUS: json.dumps(focus)}):
                 process = Process(self, lambda: webui.run_ui(self.config, self.store))
                 wait_until(lambda: process.window(1).visible, "the chat card did not open")
+                self.assertNotIn(desktop.SCAN_FOCUS, os.environ)       # not handed on to what an update starts
         else:
             process = self.sidebar(resident, chat=False)
             self.close(process, 0, "button")
@@ -348,7 +359,8 @@ class ShellTests(WindowTests):
                 for window in (0, 1):
                     for way in ("button", "system"):
                         with self.subTest(tray=tray, busy=busy, window=window, way=way):
-                            resident = Mock(stopped=Event(), detached=False, open_on_start=True) if tray else None
+                            webui.backends.update_setting(self.store.data, "close_action", "quit")
+                            resident = self.tray() if tray else None
                             process = self.sidebar(resident)
                             work = self.download(process) if busy else None
                             answer = self.close(process, window, way)
@@ -366,7 +378,7 @@ class ShellTests(WindowTests):
                                 self.assertFalse(process.window(1).gone)
                                 self.close(process, 0, "system")
                             elif answer:
-                                self.assertEqual(answer, {"ok": True, "quit": not tray})
+                                self.assertEqual(answer, {"ok": True, "action": "tray" if tray else "quit"})
                             self.put_away(process)
                             if busy and not tray:
                                 self.assertTrue(process.alive)
@@ -382,23 +394,228 @@ class ShellTests(WindowTests):
                                 time.sleep(.2)
                                 self.assertTrue(process.alive)
                                 self.assertFalse(process.window(0).gone or process.window(1).gone)
-                                resident.stopped.set()               # the tray's Quit ends the process
+                                resident.quit()                      # it ends the process
                             self.assertTrue(process.joined(), "the process is still there")
                             self.assertIsNone(self.lock())
                             self.assertTrue(process.window(0).gone and process.window(1).gone)
 
-    def test_the_trays_quit_hides_the_windows_and_finishes_the_download(self):
-        resident = Mock(stopped=Event(), detached=False, open_on_start=True)
+    def saved(self):
+        return webui.backends.read_settings(self.store.data).get("close_action")
+
+    def unasked(self):
+        """The user has not chosen yet what closing the window does."""
+        write_json(self.store.data / "settings.json", {"language": "zh"})
+
+    def asked(self, process):
+        return sum("askClose()" in script for script in process.window().scripts)
+
+    def back(self, process):
+        desktop.open_review(self.store.data, "click")
+        wait_until(lambda: process.window(0).visible and process.window(1).visible, "not back")
+
+    def test_the_first_close_asks_and_the_answer_is_kept(self):
+        for way in ("button", "system"):
+            for action in ("tray", "quit"):
+                with self.subTest(way=way, action=action):
+                    resident = self.tray()
+                    self.unasked()
+                    process = self.sidebar(resident)
+                    for _ in range(2):                               # cancelled (the page keeps that to itself), again
+                        answer = self.close(process, 0, way)
+                        if way == "button":
+                            self.assertEqual(answer, {"ok": True, "action": "ask"})
+                        time.sleep(.15)
+                        self.assertTrue(process.window(0).visible and process.window(1).visible)
+                    self.assertEqual(self.asked(process), 0 if way == "button" else 2)
+                    self.assertIsNone(self.saved())
+                    self.assertNotIn("closing", self.lock())
+                    caller, answer = process.window().call("client_drawer_close", action)
+                    caller.join(10)
+                    self.assertEqual(answer, [{"ok": True, "action": action}])
+                    self.put_away(process)
+                    self.assertEqual(self.saved(), action)
+                    if action == "tray":
+                        self.back(process)                           # as they were
+                        before = self.asked(process)
+                        self.close(process, 0, way)                  # from now on without asking
+                        self.put_away(process)
+                        self.assertEqual(self.asked(process), before)
+                        self.assertTrue(process.alive)
+                        self.assertFalse(resident.stopped.is_set())
+                        resident.quit()
+                    self.assertTrue(resident.stopped.wait(5))        # the icon goes, too
+                    self.assertTrue(process.joined())
+                    self.assertEqual((self.trays, self.launched), ([], []))
+
+    def test_a_page_that_cannot_ask_puts_the_windows_away(self):
+        for name, asked in (("no backend", lambda: False), ("hangs", lambda: Event().wait(5)),
+                            ("broken", Mock(side_effect=RuntimeError)), ("not loaded", None)):
+            with self.subTest(name), patch.object(webui, "_ASK_WAIT", .1):
+                resident = self.tray()
+                self.unasked()
+                process = self.sidebar(resident)
+                evaluate = process.window().evaluate_js
+                if asked:
+                    process.window().evaluate_js = lambda script, callback=None: (
+                        asked() if "askClose()" in script else evaluate(script, callback))
+                else:
+                    process.window().events.loaded.happened.clear()
+                self.close(process, 0, "system")
+                self.put_away(process)
+                self.assertTrue(process.alive)
+                self.assertIsNone(self.saved())                      # nobody has chosen: it asks next time
+                resident.quit()
+                self.assertTrue(process.joined())
+
+    def test_asked_from_the_taskbar_a_sidebar_out_of_sight_comes_forward(self):
+        resident = self.tray()
+        self.unasked()
         process = self.sidebar(resident)
-        work = self.download(process)
-        resident.stopped.set()
+        for buried in (False, True):
+            with patch.object(webui, "_drawer_buried", return_value=buried), \
+                    patch.object(process.api._drawer_card, "request") as request:
+                before = self.asked(process)
+                self.close(process, 0, "system")
+                wait_until(lambda: self.asked(process) == before + 1)
+                time.sleep(.1)
+                self.assertEqual(request.call_args_list, [call(True)] if buried else [])
+        resident.quit()
+        self.assertTrue(process.joined())
+
+    def test_put_away_without_a_tray_starts_one_or_the_windows_stay(self):
+        webui.backends.update_setting(self.store.data, "close_action", "tray")
+        process = self.sidebar()                                     # the tray has crashed (macOS)
+        self.assertEqual(self.trays, [{}])                           # started with the windows
+        with patch.object(desktop, "launch", side_effect=OSError("no interpreter")):
+            self.assertFalse(self.close(process, 0, "button")["ok"])
+            self.close(process, 0, "system")
+            wait_until(lambda: self.events("close_failed"))
+            self.assertTrue(process.window(0).visible and process.window(1).visible)
+        self.assertEqual(self.close(process, 0, "button"), {"ok": True, "action": "tray"})
+        self.put_away(process)
+        self.assertEqual(self.trays, [{}, {}])
+        time.sleep(.2)
+        self.assertTrue(process.alive)
+        self.back(process)
+        self.close(process, 0, "system")
         self.put_away(process)
         self.assertTrue(process.alive)
-        desktop.open_review(self.store.data, "click")                # asked for again: they live on without the tray
+        self.assertEqual(process.api.client_drawer_close("quit")["action"], "quit")
+        self.assertTrue(process.joined())
+
+    def test_an_answer_that_cannot_be_kept_is_done_all_the_same(self):
+        resident = self.tray()
+        self.unasked()
+        process = self.sidebar(resident)
+        for invalid in ("", "close", 1, ["quit"]):
+            self.assertFalse(process.api.client_drawer_close(invalid)["ok"])
+        self.assertTrue(process.window().visible)
+        with patch.object(webui.backends, "update_setting", side_effect=PermissionError):
+            self.assertEqual(process.api.client_drawer_close("tray"), {"ok": True, "action": "tray"})
+        self.put_away(process)
+        self.assertIsNone(self.saved())
+        resident.quit()
+        self.assertTrue(process.joined())
+
+    def test_quitting_windows_in_a_process_of_their_own_takes_the_tray_along(self):
+        now = dict(wall=time.time(), awake=100.0, cont=100.0)
+        self.enterContext(patch.object(health, "now", return_value=now))
+        write_json(self.store.data / "tray.json", dict(session="s", last_check=now, sign_in=None))
+        tray = health.hold(self.store.data / health.TRAY_LOCK)
+        self.addCleanup(tray.close)
+        process = self.sidebar()
+        work = self.download(process)
+        self.close(process, 0, "button")                             # close_action is "quit"
+        self.put_away(process)
+        self.assertEqual(running.look(self.store.data).kind, running.QUIT)   # at once, whatever is still to do
+        self.assertEqual(self.trays, [])
+        work.go_on.set()
+        self.assertTrue(process.joined())
+        self.assertEqual(work.ended, 1)
+
+    def test_the_trays_quit_reaches_windows_in_a_process_of_their_own(self):
+        for busy in (False, True):
+            with self.subTest(busy=busy):
+                webui.backends.update_setting(self.store.data, "close_action", "tray")
+                process = self.sidebar()
+                work = self.download(process) if busy else None
+                self.assertTrue(desktop.queue_ui_request(self.store.data, self.lock(), "quit"))
+                self.put_away(process)
+                if busy:
+                    time.sleep(.2)
+                    self.assertEqual((process.alive, work.ended), (True, 0))
+                    work.go_on.set()
+                self.assertTrue(process.joined())                    # the request itself does not keep it
+
+    def test_quitting_the_application_on_a_mac_does_not_ask(self):
+        resident = self.tray()                                       # close_action is "tray"
+        process = self.sidebar(resident)
+        with patch.object(webui, "_app_quits", return_value=True):
+            process.window().user_closes()
+            self.put_away(process)
+        self.assertTrue(resident.stopped.wait(5))
+        self.assertTrue(process.joined())
+
+    def test_two_closes_at_once_and_one_while_it_quits(self):
+        for action in (None, "tray", "quit"):
+            with self.subTest(action=action):
+                resident = self.tray()
+                self.unasked()
+                if action:
+                    webui.backends.update_setting(self.store.data, "close_action", action)
+                process = self.sidebar(resident)
+                callers = [process.window().call("client_drawer_close") for _ in range(2)]
+                process.window().user_closes()
+                process.window().user_closes()
+                for caller, answer in callers:
+                    caller.join(10)
+                    self.assertEqual(answer, [{"ok": True, "action": action or "ask"}])
+                if action is None:
+                    time.sleep(.2)
+                    self.assertTrue(process.window().visible)
+                else:
+                    self.put_away(process)
+                if action != "quit":
+                    self.assertTrue(process.alive)
+                    resident.quit()
+                self.assertTrue(process.joined())
+
+    def test_opened_again_just_after_quitting_there_is_always_one_window_and_a_tray(self):
+        seed = random.randrange(10 ** 6)
+        pick = random.Random(seed)
+        for number in range(20):
+            message = f"round {number}, seed {seed}"
+            resident = self.tray()
+            webui.backends.update_setting(self.store.data, "close_action", "quit")
+            process = self.sidebar(resident, chat=False)
+            work = self.download(process) if number % 2 else None
+            self.trays.clear()
+            self.close(process, 0, pick.choice(("button", "system")))
+            wait_until(resident.stopped.is_set)
+            time.sleep(pick.uniform(0, .15))
+            desktop.open_review(self.store.data, "open")
+            if work:
+                work.go_on.set()
+            left = self.only_one_open(message)
+            self.assertTrue(self.trays, message)
+            self.close(left, 0, "system")
+            self.assertTrue(left.joined(), message)
+
+    def test_the_trays_quit_hides_the_windows_and_finishes_the_download(self):
+        resident = self.tray()
+        process = self.sidebar(resident)
+        work = self.download(process)
+        resident.quit()
+        self.put_away(process)
+        self.assertTrue(process.alive)
+        self.assertEqual(self.trays, [])
+        desktop.open_review(self.store.data, "open")                 # opened again: they live on, with a new tray
         wait_until(lambda: process.window(0).visible and process.window(1).visible)
+        self.assertEqual((self.trays, self.launched), ([{}], []))
         work.go_on.set()
         time.sleep(.2)
         self.assertTrue(process.open)
+        webui.backends.update_setting(self.store.data, "close_action", "quit")
         self.close(process, 0, "button")
         self.assertTrue(process.joined())
         self.assertEqual(work.ended, 1)
@@ -488,9 +705,10 @@ class ShellTests(WindowTests):
                         time.sleep(.2)
                         self.assertTrue(process.alive)
                         self.assertFalse(process.window(0).visible or process.window(1).visible)
-                        resident.stopped.set()
+                        resident.quit()
                     self.assertTrue(process.joined(), "the process is still there")
                     self.assertEqual(self.launched, [])
+                    webui.backends.update_setting(self.store.data, "close_action", "quit")
 
     def test_a_chat_card_that_a_scan_brought_takes_its_process_along_unless_the_tray_hosts_it(self):
         focus = self.letter()
@@ -508,7 +726,7 @@ class ShellTests(WindowTests):
                         time.sleep(.2)
                         self.assertTrue(process.alive)
                         self.assertFalse(process.api._leaving.over or process.window(1).gone)
-                        resident.stopped.set()
+                        resident.quit()
                     self.assertTrue(process.joined(), "the process is still there")
                     self.assertIsNone(self.lock())
 
@@ -544,6 +762,77 @@ class ShellTests(WindowTests):
             work.go_on.set()
             self.assertTrue(process.joined())
         self.assertEqual(work.ended, 1)
+
+    def test_quitting_while_letters_wait_sends_only_the_one_on_its_way(self):
+        repo = self.config["repos"][0]
+        rows = [dict(id=str(number), kind="compose", group="org/chat", filename=f"20261201-000{number}-hi.md", pinned="a" * 40,
+                     identity=outbox._identity(repo), created_at=number, attempts=0, status="pending", to=["Pal"],
+                     draft=dict(mention=number == 0, reply_to=None)) for number in range(3)]
+        with self.store.edit() as state:
+            state["outbox"] = {row["id"]: row for row in rows}
+        work = Work("b" * 40)                                          # one push; the rest is the real worker and store
+        self.addCleanup(work.go_on.set)
+        with patch("swall.send._deliver_compose", work), \
+                patch("swall.webui.outbox.deliver_mentions", return_value=False) as mentions:
+            process = self.sidebar()
+            self.assertTrue(work.running.wait(10))
+            self.close(process, 0, "button")                           # close_action is "quit"
+            self.put_away(process)
+            mentions.reset_mock()
+            work.go_on.set()
+            self.assertTrue(process.joined())
+            self.assertEqual(work.ended, 1)
+            mentions.assert_not_called()
+            self.assertEqual(sorted(self.store.read()["outbox"]), ["1", "2"])
+            process = self.sidebar()                                   # opened again: now they go
+            wait_until(lambda: not self.store.read()["outbox"], "the others were not sent")
+            wait_until(lambda: mentions.called)
+            self.close(process, 0, "button")
+            self.assertTrue(process.joined())
+
+    def test_two_requests_to_quit_end_the_process_at_once(self):
+        process = self.sidebar()
+        token = self.lock()["token"]
+        (self.store.data / "ui-requests").mkdir(exist_ok=True)
+        with process.api._window_lock:                                 # both are there before the first is acted on
+            for _ in range(2):
+                self.assertTrue(desktop.queue_ui_request(self.store.data, self.lock(), "quit"))
+            self.assertEqual(self.lock()["token"], token)
+            time.sleep(.3)
+        self.assertTrue(process.joined())
+        self.assertEqual(self.events("finishing"), [])                 # the second one does not ask for the windows
+
+    def test_while_a_process_that_was_quit_finishes_something_nothing_new_is_sent_or_fetched(self):
+        process = self.sidebar()
+        api, work = process.api, self.download(process)
+        row = dict(id="1", kind="compose", group="org/chat", status="pending")
+        state = dict(api._store.read(), outbox={}, devices={"status": "active"})
+        with patch("swall.webui.outbox.drain_group", return_value=False) as letters, \
+                patch("swall.webui.outbox.deliver_mentions", return_value=False) as mentions, \
+                patch("swall.devices.drain", return_value=False) as devices, \
+                patch("swall.devices.poll", return_value=False) as fetched, \
+                patch.object(api._store, "read", side_effect=lambda: dict(state)):
+
+            def rounds():
+                api._outbox_wake.set()
+                api._device_wake.set()
+                return [mock.call_count for mock in (letters, devices, fetched, mentions)]
+
+            wait_until(lambda: rounds()[2], "the devices were never asked")
+            self.close(process, 0, "button")
+            self.put_away(process)
+            time.sleep(.2)                                            # a round that was under way ends
+            state["outbox"] = {"1": row}
+            before = rounds()
+            for _ in range(15):
+                time.sleep(.1)
+                self.assertEqual(rounds(), before)
+            desktop.open_review(self.store.data, "open")              # opened again, it goes on
+            wait_until(lambda: all(now > then for now, then in zip(rounds()[:3], before)), "nothing is sent or fetched")
+            state["outbox"] = {}
+            work.go_on.set()
+            self.close(process, 0, "button")
+            self.assertTrue(process.joined())
 
     def test_what_became_of_the_work_is_in_the_log(self):
         process = self.sidebar()
@@ -643,7 +932,7 @@ class ShellTests(WindowTests):
                     again.caller.join(10)
                     self.assertEqual(again.answer, [again.result])
                     if tray:
-                        resident.stopped.set()
+                        resident.quit()
                     else:
                         self.close(process, 0, "system")
                     self.assertTrue(process.joined())
@@ -711,7 +1000,7 @@ class ShellTests(WindowTests):
     def test_a_write_that_comes_too_late_does_not_start(self):
         process = self.sidebar()
         with patch("swall.clientapi.updates.install") as install, patch.object(process.host, "post"):
-            self.assertTrue(process.api._close_shell())               # ending, its windows not gone yet
+            self.assertEqual(process.api._close_shell(), "quit")      # ending, its windows not gone yet
             self.assertFalse(process.api.client_update_install("hash", True)["ok"])
             install.assert_not_called()
 
@@ -959,6 +1248,20 @@ class WizardTests(WindowTests):
 
 
 class SessionTests(unittest.TestCase):
+    def test_a_window_that_closes_is_told_whether_the_whole_application_quits(self):
+        close = Mock(return_value=False)
+        _, asked = self.closing("linux", close)
+
+        def windowShouldClose_():                                      # Cmd+W
+            return asked()
+
+        def applicationShouldTerminate_():                             # pywebview: Cmd+Q, the Dock
+            return windowShouldClose_()
+
+        windowShouldClose_()
+        applicationShouldTerminate_()
+        self.assertEqual(close.call_args_list, [call(False), call(True)])
+
     def closing(self, platform, close):
         window = MagicMock()
         raised, asked = window.native.Closing, window.events.closing   # "+=" replaces them

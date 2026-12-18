@@ -373,8 +373,13 @@ def fetch_with_retry(git, branch, sleep):
             sleep(20)
 
 
+STAYS_CLOSED = object()   # launch_ui: no window, Dot Bridge is closed until the user opens it
+
+
 def launch_ui(focus=None):
-    child = desktop.launch("review", focus=focus)
+    child = desktop.launch_review(focus)
+    if child is None:
+        return STAYS_CLOSED
     try:
         return child.wait(timeout=1)
     except subprocess.TimeoutExpired:
@@ -429,12 +434,16 @@ def maybe_launch_ui(store, repos, launch):
             # Routine reminders never interrupt an already open UI.
             _hook("note_ui", "ok")
             return
+        if active and desktop.stays_closed(store.data):
+            return   # Those of a Dot Bridge that the user has quit, finishing something out of sight: not called back.
         # Windows that are closing take no more requests. New ones wait until they have gone (webui.run_ui).
         asked = active and desktop.queue_ui_request(store.data, read_json(lock.path), "scan", focus)
         code = None if asked else launch(focus)
     except (OSError, subprocess.SubprocessError) as error:
         _hook("note_ui", "error", str(error))
         raise
+    if code is STAYS_CLOSED:
+        return   # Not noted as shown: the first scan after the next start shows it.
     if type(code) is int and code != 0:
         # Stored in Chinese in health.json, like health's own exit code sentence; the status line translates it
         # when shown (the status line's catalog has the template).
@@ -537,7 +546,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     state, pending = store.snapshot()
                     if any(row["group"] == group and row["status"] == "pending" for row in state["outbox"].values()):
                         from .outbox import drain_group
-                        if drain_group(config, repo, store, config_path=config_path):
+                        if drain_group(config, repo, store, config_path=config_path, quitting=_quitting):
                             state, pending = store.snapshot()
                     git = Git(repo["path"])
                     record = state["repos"].get(group, {})
@@ -595,7 +604,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if owed:
                             retry_mentions(config, repo, store, git, record["last_sha"], gh_runner,
                                            _budgeted("mention", owed), refresh=lock.refresh)
-                        bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner)
+                        if not _quitting():
+                            bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner)
                         continue
                     fetch_with_retry(git, repo["branch"], sleep)
                     pin = git.pin(repo["branch"])
@@ -808,7 +818,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     owed = _budgeted("mention", owed_mentions(store.read(), store, repo))
                     retry_mentions(config, repo, store, git, pin, gh_runner, owed, refresh=lock.refresh)
                     store.log("扫描完成", group)  # i18n: log
-                    bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner)
+                    if not _quitting():
+                        bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner)
                 except LockBusy:
                     raise
                 except Exception as error:
@@ -821,7 +832,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     # where it is shown, the group's error with it.
                     failures.append(f"{group}：{error}")
                     store.log("扫描失败", group)  # i18n: log
-            if store.read().get("devices"):
+            if store.read().get("devices") and not _quitting():
                 from . import devices
                 try:
                     devices.sync(config, store, gh_runner, analyzer=analyzer, budget=budget, refresh=lock.refresh)
@@ -836,7 +847,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                 with store.edit() as state:
                     state["version"] = STATE_VERSION
             _hook("note_summary", partial(_summary, store, config["repos"], no_ai=no_ai))
-            maybe_launch_ui(store, config["repos"], launch)
+            if not _quitting():   # what is new is shown at the next start: nothing is noted as shown here
+                maybe_launch_ui(store, config["repos"], launch)
     except LockBusy:
         _hook("note_busy")
         return []
@@ -848,11 +860,12 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
     from . import updates
     from .invites import follow_up
     try:
-        updates.check(store, config)
+        if not _quitting():
+            updates.check(store, config)
     except (OSError, ValueError, LockBusy):
         pass  # Optional update checks never block group queries.
     for repo in repos:
-        if repo.get("github"):
+        if repo.get("github") and not _quitting():
             try:
                 follow_up(config_path or store.data.parent / "config.json", config, repo, store, gh_runner)
             except Exception as error:
@@ -1118,8 +1131,13 @@ def _hook(name, *args, default=None, **kwargs):
 
 
 def _may(step, seconds=None, *, network=False):
-    """时间预算放不放行这一步；不放行的留给下一次扫描。"""
+    """时间预算放不放行这一步；不放行的留给下一次扫描。Dot Bridge 途中退出了也不放行。"""
     return _hook("allows", step, seconds, network=network, default=True)
+
+
+def _quitting():
+    """Dot Bridge 在这次扫描途中退出了：不再收发、不弹窗，剩下的留给下次打开。"""
+    return _hook("quitting", default=False)
 
 
 def _budgeted(step, items):

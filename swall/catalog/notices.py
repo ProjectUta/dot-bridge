@@ -64,8 +64,6 @@ DIAGNOSTICS = {
         "ショートカットには修飾キーと、英字または数字が 1 つずつ必要です（例：Alt+Z）。",
     ),
     "未知的托盘操作": ("Unknown tray action.", "不明なトレイ操作です。"),
-    "关闭托盘失败（退出码 {number}）": ("Could not close the tray (exit code {number}).",
-                             "トレイを閉じられませんでした（終了コード {number}）。"),
 }
 
 # The Japanese title for a protocol update is the same 更新 as in Chinese.

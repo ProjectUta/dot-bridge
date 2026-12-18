@@ -23,6 +23,8 @@ from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, STAGING_PREFIX, WIN
                               hook_command, install, marker_text, merge_settings, prepare_config, publish, quote_path,
                               report_setup, shortcut_choice, stage_mac_release, tray_choice, unmerge_all, unmerge_settings,
                               warn_if_missing)
+from swall import health
+from swall.state import write_json
 
 
 def check_legacy_upgrade(test, root, detect, upgrade):
@@ -83,7 +85,9 @@ class MacDotBridgeTests(unittest.TestCase):
         self.settings = self.wall / "data/settings.json"
         for name in ("install_mac.sh", "uninstall_mac.sh"):
             path = self.source / name
-            path.write_text(path.read_text("utf-8").replace("/bin/launchctl ", '"$TEST_LAUNCHCTL" '), "utf-8")
+            # A tray started without its login job would be a real one: only say so.
+            path.write_text(path.read_text("utf-8").replace("/bin/launchctl ", '"$TEST_LAUNCHCTL" ')
+                            .replace("start_dotbridge_tray() {\n", "start_dotbridge_tray() {\n    echo START; return\n"), "utf-8")
         self.scheduler = self.root / "launchctl"
         self.scheduler.write_text("""#!/bin/bash
 set -eu
@@ -137,10 +141,6 @@ esac
                        str(self.wall), "--label", self.label, *args]
             if default_dir:
                 command = command[:3] + list(args)
-        elif action == "quit":
-            program = ("import sys; from pathlib import Path; root=Path(sys.argv[1]); sys.path.insert(0,str(root)); "
-                       "from swall.tray.core import configure_startup; configure_startup(root/'data','disable',leaving=True)")
-            command = [sys.executable, "-IB", "-c", program, str(self.wall)]
         else:
             command = [sys.executable, "-IB", str(self.wall / "main.py"), "tray", "--" + action]
         stdin = subprocess.DEVNULL
@@ -154,6 +154,51 @@ esac
         output = result.stdout.decode("utf-8", errors="replace")
         self.assertEqual(result.returncode, expected, output)
         return output
+
+    def job(self):
+        return (self.jobs / (self.label + ".tray")).exists()
+
+    def left(self, why=None):
+        """What the tray has left: it has gone without a word, or why it went."""
+        write_json(self.wall / "data/tray.json", dict({"left": why} if why else {}, port=1, last_check=health.now(), sign_in=None))
+
+    def test_dot_bridge_runs_after_an_upgrade_if_it_ran_before(self):
+        self.assertNotIn("START", self.invoke("install", "--no-tray"))                     # a first install
+        for option in ("--tray", "--no-tray"):
+            for before, again in (("running", True), (None, True), ("update", True), ("quit", False),
+                                  ("session", False), ("older version", True)):
+                with self.subTest(option=option, before=before):
+                    lock, module = None, self.wall / "swall/running.py"
+                    self.left(None if before in ("running", "older version") else before)
+                    if before == "running":
+                        lock = health.hold(self.wall / "data" / health.TRAY_LOCK)
+                    if before == "older version":      # it scanned whether or not the tray was there
+                        (self.wall / "data/tray.json").unlink()
+                        module.unlink()
+                    try:
+                        output = self.invoke("install", option)
+                    finally:
+                        if lock:
+                            lock.close()
+                    self.assertEqual(self.agent.exists(), option == "--tray")
+                    self.assertEqual((self.job(), output.splitlines().count("START")),
+                                     (again, 0) if option == "--tray" else (False, int(again)))
+
+    def test_the_login_switch_leaves_the_tray_that_runs_alone(self):
+        self.invoke("install", "--no-tray")
+        self.left()
+        self.assertNotIn("START", self.invoke("enable"))                                   # for the next login
+        self.assertEqual((self.agent.exists(), self.job()), (True, False))
+        self.assertNotIn("START", self.invoke("disable"))
+        self.assertFalse(self.agent.exists())
+        for before, again in ((None, 1), ("quit", 0)):
+            self.left()
+            self.invoke("install", "--tray")
+            self.assertTrue(self.job())
+            self.left(before)
+            # The login job goes with its plist, and the tray if it came from there: it is started another way.
+            self.assertEqual(self.invoke("disable").splitlines().count("START"), again)
+            self.assertFalse(self.agent.exists() or self.job())
 
     def test_interactive_mac_install_passes_wizard_mode_only_at_finish(self):
         self.assertNotIn("FINISH", self.invoke("install", "--dry-run", "--tray", interactive=True))
@@ -214,6 +259,7 @@ esac
         self.assertFalse(self.agent.exists())
         self.assertIs(json.loads(self.settings.read_text())["tray_enabled"], False)
         self.invoke("enable")
+        self.left()
         output = self.invoke("install", backend=None)
         self.assertEqual(output.splitlines().count("沿用已配置的 AI 后端：codex"), 1)
         plist = plistlib.loads(self.agent.read_bytes())
@@ -224,11 +270,6 @@ esac
         self.assertEqual(plist["KeepAlive"], {"SuccessfulExit": False})
         self.assertTrue((self.jobs / plist["Label"]).exists())
         self.assertIs(json.loads(self.settings.read_text())["tray_enabled"], True)
-        self.invoke("quit")
-        self.assertFalse(self.agent.exists())
-        self.assertFalse((self.jobs / plist["Label"]).exists())
-        self.assertIs(json.loads(self.settings.read_text())["tray_enabled"], False)
-        self.invoke("enable")
         self.invoke("disable")
         self.assertFalse(self.agent.exists())
         self.assertFalse((self.jobs / plist["Label"]).exists())
@@ -246,7 +287,7 @@ esac
         self.invoke("enable")
         self.assertTrue(self.agent.exists())
         self.assertFalse(self.app.exists())
-        self.assertEqual([job.name for job in self.jobs.iterdir()], [self.label + ".tray"])
+        self.assertEqual(list(self.jobs.iterdir()), [])
         self.invoke("disable")
         self.assertFalse(self.agent.exists())
 
@@ -303,6 +344,7 @@ esac
         legacy, record = self.previous_install(with_venv=True)
         self.assertIn(str(legacy), self.invoke("install", "--dry-run"))
         self.assertTrue(legacy.exists() and record.exists())
+        self.left()
         self.invoke("install")
         self.assertFalse(legacy.exists() or record.exists())
         self.assertTrue(self.app.is_dir() and self.agent.exists())
@@ -331,6 +373,7 @@ esac
 
     def test_failed_selftest_restores_settings_before_restarting_jobs(self):
         self.invoke("install", "--tray")
+        self.left()
         snapshot = self.source / "install_snapshot.py"
         before = self.settings.read_bytes()
         snapshot.write_text(snapshot.read_text("utf-8").replace(
@@ -343,6 +386,7 @@ esac
 
     def test_upgrade_rollback_restores_previous_bundle(self):
         legacy, record = self.previous_install()
+        self.left()
         original = record.read_bytes()
         snapshot = self.source / "install_snapshot.py"
         snapshot.write_text(snapshot.read_text("utf-8").replace(

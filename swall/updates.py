@@ -361,6 +361,10 @@ def _installer_command(root, payload, lang, platform):
 
 # A tray or review process can be stopped by setup. A separate, isolated
 # interpreter owns cleanup. Acknowledge only after the actual installer starts.
+# Dot Bridge was running, or nobody could have asked for the update: it runs again
+# afterwards, also when the installer has failed, unless the user has quit it meanwhile.
+# Updated, it comes back with the sidebar, where the update was asked for. The installer
+# starts the tray itself; a tray that runs already makes another one end.
 _SUPERVISOR = """
 import json, pathlib, shutil, subprocess, sys
 folder, *command = sys.argv[1:]
@@ -370,12 +374,14 @@ try:
     code = installer.wait()
 finally:
     shutil.rmtree(folder, ignore_errors=True)
-if code == 0:
-    settings = json.loads(pathlib.Path("data/settings.json").read_bytes())
-    if not settings.get("tray_enabled"):
-        python = "venv/Scripts/pythonw.exe" if sys.platform == "win32" else "venv/bin/python"
-        subprocess.Popen([str(pathlib.Path(python).absolute()),
-                          "-I", "main.py", "open"], stdout=subprocess.DEVNULL)
+try:
+    left = json.loads(pathlib.Path("data/tray.json").read_bytes()).get("left")
+except (OSError, ValueError):
+    left = None
+if left != "quit":
+    python = "venv/Scripts/pythonw.exe" if sys.platform == "win32" else "venv/bin/python"
+    subprocess.Popen([str(pathlib.Path(python).absolute()),
+                      "-I", "main.py", "open" if code == 0 else "tray"], stdout=subprocess.DEVNULL)
 """
 
 

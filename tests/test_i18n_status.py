@@ -15,7 +15,7 @@ from swall.catalog import verdict as verdict_catalog
 from swall.state import Store, write_json
 from swall.tray import core
 from tests.fakeclock import FakeClock
-from tests.helpers import proc, scenarios
+from tests.helpers import app, proc, scenarios
 from tests.helpers.scenarios import alive, healthy
 
 # Chinese characters, kana and full-width punctuation: none may be left in an English text.
@@ -40,8 +40,10 @@ AXES = {
     "seen": [NOW["wall"] - 60, NOW["wall"] - 90000, None], "repos": [[REPO], [REPO, "acme/two"], []],
     "before": [True, False], "current": [True, False], "where": ["scan.py:1", None],
     "since": [NOW["wall"] - 120, NOW["wall"] - 90000], "error": list(ERRORS),
+    "at": [NOW["wall"] - 120, NOW["wall"] - 90000], "starts": [1, 3],
 }
-CODES = verdict.ORDER + verdict.HINTS + verdict.TRAY + ("GROUP_MIGRATION", "UPDATE_UNVERIFIED", "MISSING_GITHUB")
+CODES = (verdict.ORDER + verdict.HINTS + verdict.TRAY + verdict.APP
+         + ("GROUP_MIGRATION", "UPDATE_UNVERIFIED", "MISSING_GITHUB"))
 
 
 def _variants():
@@ -69,7 +71,7 @@ def _texts(lang):
         f = verdict.Finding(code, "red", repo, facts)
         if code in verdict.TRAY:
             emit((code, i, plain), lambda: verdict.tray_text(f, plain, lang=lang))
-        elif code in verdict.HINTS or code in ("UPDATE_UNVERIFIED", "MISSING_GITHUB"):
+        elif code in verdict.HINTS + verdict.APP or code in ("UPDATE_UNVERIFIED", "MISSING_GITHUB"):
             emit((code, i, plain), lambda: verdict.hint_text(f, NOW, localtime=time_utc, plain=plain, lang=lang))
         else:
             emit((code, i, plain), lambda: verdict.reason(f, NOW, localtime=time_utc, plain=plain, lang=lang))
@@ -92,7 +94,10 @@ def _verdicts():
              ("unscoped", V(last={"at": _stamp(100)}, unscoped=True)), ("attempt bare", V(attempt_failed=[REPO])),
              ("interrupted", V(hints=[F("LAST_INTERRUPTED", "hint", None, {"current": True})]))]
     found += [(f"red {code}", V(red=[F(code, "red", REPO if code in verdict.REPO else None, dict(base))]))
-              for code in verdict.ORDER + ("GROUP_MIGRATION",) if code != "REPO_FAIL"]
+              for code in verdict.ORDER + ("CRASHED", "GROUP_MIGRATION") if code != "REPO_FAIL"]
+    found += [(f"crashed often", V(red=[F("CRASHED", "red", None, dict(base, starts=3))]))]
+    found += [(f"app {code} {at}", V(hints=[F(code, "hint", None, {"at": at, "starts": 1})]))
+              for code in verdict.APP for at in (NOW["wall"] - 90000, None) if at or code == "CLOSED"]
     found += [(f"confirming {why}", V(confirming={"why": why, "seconds": 400}))
               for why in ("no_end", "liveness", "file", "no_repo_record")]
     found += [(f"offline {seen}", V(hints=[F("OFFLINE", "hint", REPO, {"seconds": 4000, "seen": seen})]))
@@ -302,6 +307,7 @@ class TrayLanguageTests(unittest.TestCase):
         self.body["attention"].update(letters=1, warnings=2, run="older")
         write_json(self.data / "health.json", self.body)
         write_json(self.data / "setup.json", {"completed_at": "2026-12-01T01:00:00+00:00"})
+        app.running(self, self.data)
         self.store = Store(self.data)
         self.repo = dict(key="example/sky", label="星图", me="bob", scope="repo")
 

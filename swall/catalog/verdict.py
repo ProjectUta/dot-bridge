@@ -40,6 +40,14 @@ MESSAGES = {
     "vd_status_unknown": ("记录不可信", "record not reliable", "記録が信頼できない"),
 
     # reason(): red findings, without a final period.
+    "vd_app_crashed": ("Dot Bridge 意外停止了（约 {hm}），没有自动重新打开",
+                       "Dot Bridge stopped unexpectedly (around {hm}) and did not open again by itself",
+                       "Dot Bridge が予期せず停止し（{hm} ごろ）、自動では再び起動しませんでした"),
+    "vd_app_crashed_often": ("Dot Bridge 1 小时内启动了 {n} 次，都意外停止了（最后一次约 {hm}）",
+                             {"one": "Dot Bridge started {n} time within an hour and stopped unexpectedly (last around {hm})",
+                              "other": "Dot Bridge started {n} times within an hour and stopped unexpectedly each time "
+                                       "(last around {hm})"},
+                             "Dot Bridge は 1 時間に {n} 回起動しましたが、毎回予期せず停止しました（最後は {hm} ごろ）"),
     "vd_group_migration_plain": ("群键迁移失败，请查看 health 详情", "Group key migration failed; see the health details",
                                  "グループキーの移行に失敗しました。health の詳細を確認してください"),
     "vd_group_migration": ("群键迁移失败：{text}", "Group key migration failed: {text}",
@@ -215,22 +223,6 @@ MESSAGES = {
                              "前回のスキャンは成功しませんでした（{result}）：{error}"),
 
     # tray_text(): what readers know about the tray process.
-    "vd_tray_just_exited": ("托盘刚退出。启用托盘时，下次登录会启动；任务异常退出时系统会尝试重启。",
-                            "The tray just exited. While the tray is enabled, it starts at the next sign-in, and the "
-                            "system tries to restart it if the task exits abnormally.",
-                            "トレイが終了したところです。トレイが有効なら次回のサインイン時に起動し、タスクが異常終了したときはシステムが"
-                            "再起動を試みます。"),
-    # A key with a _mac twin reads "login" on macOS (verdict._say picks it); the Chinese is the same sentence.
-    "vd_tray_just_exited_mac": ("托盘刚退出。启用托盘时，下次登录会启动；任务异常退出时系统会尝试重启。",
-                                "The tray just exited. While the tray is enabled, it starts at the next login, and the "
-                                "system tries to restart it if the task exits abnormally.",
-                                "トレイが終了したところです。トレイが有効なら次回のログイン時に起動し、タスクが異常終了したときはシステムが"
-                                "再起動を試みます。"),
-    "vd_tray_not_running_for": ("托盘没在运行（已经 {dur}）。请重新运行安装命令",
-                                "The tray is not running (for {dur}). Run the install command again",
-                                "トレイが実行されていません（{dur}）。インストールコマンドを再実行してください"),
-    "vd_tray_not_running": ("托盘没在运行。请重新运行安装命令", "The tray is not running. Run the install command again",
-                            "トレイが実行されていません。インストールコマンドを再実行してください"),
     "vd_tray_stuck": ("托盘没有响应（卡住了？）。结束 main.py tray 进程，它会自动重启",
                       "The tray is not responding (stuck?). End the main.py tray process; it restarts automatically",
                       "トレイが応答しません（停止している？）。main.py tray のプロセスを終了すると自動で再起動します"),
@@ -252,12 +244,13 @@ MESSAGES = {
                          "トレイが 1 時間に {n} 回再起動しました。最後のエラー：{text}"),
 
     # Why first_line() is still checking: shown in parentheses, so English starts in lower case.
-    "vd_confirm_no_end": ("还没有看到新的扫描跑完；刚开机、刚登录或刚唤醒时会这样",
-                          "no new scan has finished yet; this is normal right after startup, sign-in or wake",
-                          "新しいスキャンの完了をまだ確認できていません。起動、サインイン、スリープ解除の直後はこうなります"),
-    "vd_confirm_no_end_mac": ("还没有看到新的扫描跑完；刚开机、刚登录或刚唤醒时会这样",
-                              "no new scan has finished yet; this is normal right after startup, login or wake",
-                              "新しいスキャンの完了をまだ確認できていません。起動、ログイン、スリープ解除の直後はこうなります"),
+    # A key with a _mac twin reads "login" on macOS (verdict._say picks it); the Chinese is the same sentence.
+    "vd_confirm_no_end": ("还没有看到新的扫描跑完；刚打开 Dot Bridge、刚登录或刚唤醒时会这样",
+                          "no new scan has finished yet; normal right after opening, sign-in or wake",
+                          "新しいスキャンの完了をまだ確認できていません。Dot Bridge を開いた直後、サインイン、スリープ解除の直後はこうなります"),
+    "vd_confirm_no_end_mac": ("还没有看到新的扫描跑完；刚打开 Dot Bridge、刚登录或刚唤醒时会这样",
+                              "no new scan has finished yet; normal right after opening, login or wake",
+                              "新しいスキャンの完了をまだ確認できていません。Dot Bridge を開いた直後、ログイン、スリープ解除の直後はこうなります"),
     "vd_confirm_no_repos": ("还没有仓库的扫描记录", "no repository scan records yet", "リポジトリのスキャン記録がまだありません"),
     "vd_confirm_unfinished": ("上次扫描没跑完", "the last scan did not finish", "前回のスキャンが完了していません"),
     "vd_confirm_run_clock": ("扫描开始时的计时记录不完整，运行时长无法确认",
@@ -279,6 +272,59 @@ MESSAGES = {
                              "スキャンの記録が {dur}ありません。起動、ログイン、スリープ解除の直後はこうなります"),
 
     # first_line(): the status line in the drawer footer and the tray tooltip.
+    # Dot Bridge is not running (swall.running). It is opened from other places on macOS, so there the Chinese differs, too.
+    "vd_line_quit": ("安全墙：Dot Bridge 未运行（{hm} 退出），之后的新信和仓库改动没有经过检查。"
+                     "要恢复检查，请打开 Dot Bridge（开始菜单或桌面，或运行 main.py open）。",
+                     "Safety wall: Dot Bridge is not running (quit at {hm}). New letters and repository changes since "
+                     "then have not been checked. To resume checking, open Dot Bridge (from the Start menu or the "
+                     "desktop, or with main.py open).",
+                     "安全ウォール：Dot Bridge は動作していません（{hm} に終了）。それ以降の新しい手紙とリポジトリの変更は確認されていません。"
+                     "確認を再開するには、Dot Bridge を開いてください（スタートメニュー、デスクトップ、または main.py open）。"),
+    "vd_line_quit_mac": ("安全墙：Dot Bridge 未运行（{hm} 退出），之后的新信和仓库改动没有经过检查。"
+                         "要恢复检查，请打开 Dot Bridge（“应用程序”里，或运行 main.py open）。",
+                         "Safety wall: Dot Bridge is not running (quit at {hm}). New letters and repository changes since "
+                         "then have not been checked. To resume checking, open Dot Bridge (from Applications, or with "
+                         "main.py open).",
+                         "安全ウォール：Dot Bridge は動作していません（{hm} に終了）。それ以降の新しい手紙とリポジトリの変更は確認されていません。"
+                         "確認を再開するには、Dot Bridge を開いてください（「アプリケーション」、または main.py open）。"),
+    "vd_line_closed": ("安全墙：Dot Bridge 未运行（这次登录后还没打开，上次运行到 {hm}），之后的新信和仓库改动没有经过检查。"
+                       "要恢复检查，请打开 Dot Bridge（开始菜单或桌面，或运行 main.py open）。",
+                       "Safety wall: Dot Bridge is not running (not opened since you signed in, last running at {hm}). "
+                       "New letters and repository changes since then have not been checked. To resume checking, open "
+                       "Dot Bridge (from the Start menu or the desktop, or with main.py open).",
+                       "安全ウォール：Dot Bridge は動作していません（サインイン後はまだ開かれておらず、最後の動作は {hm}）。"
+                       "それ以降の新しい手紙とリポジトリの変更は確認されていません。確認を再開するには、Dot Bridge を開いてください"
+                       "（スタートメニュー、デスクトップ、または main.py open）。"),
+    "vd_line_closed_mac": ("安全墙：Dot Bridge 未运行（这次登录后还没打开，上次运行到 {hm}），之后的新信和仓库改动没有经过检查。"
+                           "要恢复检查，请打开 Dot Bridge（“应用程序”里，或运行 main.py open）。",
+                           "Safety wall: Dot Bridge is not running (not opened since you logged in, last running at "
+                           "{hm}). New letters and repository changes since then have not been checked. To resume "
+                           "checking, open Dot Bridge (from Applications, or with main.py open).",
+                           "安全ウォール：Dot Bridge は動作していません（ログイン後はまだ開かれておらず、最後の動作は {hm}）。"
+                           "それ以降の新しい手紙とリポジトリの変更は確認されていません。確認を再開するには、Dot Bridge を開いてください"
+                           "（「アプリケーション」、または main.py open）。"),
+    "vd_line_never": ("安全墙：Dot Bridge 未运行（还没有打开过），新信和仓库改动没有经过检查。"
+                      "要开始检查，请打开 Dot Bridge（开始菜单或桌面，或运行 main.py open）。",
+                      "Safety wall: Dot Bridge is not running (never opened yet). New letters and repository changes are "
+                      "not checked. To start checking, open Dot Bridge (from the Start menu or the desktop, or with "
+                      "main.py open).",
+                      "安全ウォール：Dot Bridge は動作していません（まだ一度も開かれていません）。新しい手紙とリポジトリの変更は"
+                      "確認されていません。確認を始めるには、Dot Bridge を開いてください（スタートメニュー、デスクトップ、または main.py open）。"),
+    "vd_line_never_mac": ("安全墙：Dot Bridge 未运行（还没有打开过），新信和仓库改动没有经过检查。"
+                          "要开始检查，请打开 Dot Bridge（“应用程序”里，或运行 main.py open）。",
+                          "Safety wall: Dot Bridge is not running (never opened yet). New letters and repository changes are "
+                          "not checked. To start checking, open Dot Bridge (from Applications, or with main.py open).",
+                          "安全ウォール：Dot Bridge は動作していません（まだ一度も開かれていません）。新しい手紙とリポジトリの変更は"
+                          "確認されていません。確認を始めるには、Dot Bridge を開いてください（「アプリケーション」、または main.py open）。"),
+    "vd_line_updating": ("安全墙：Dot Bridge 正在更新，更新完会重新打开；这期间新信和仓库改动没有经过检查。",
+                         "Safety wall: Dot Bridge is being updated and will open again afterwards. New letters and "
+                         "repository changes are not checked meanwhile.",
+                         "安全ウォール：Dot Bridge を更新中です。完了すると再び起動します。その間、新しい手紙とリポジトリの変更は確認されません。"),
+    "vd_line_crashed": ("安全墙：Dot Bridge 意外停止了（约 {hm}），一分钟内会自动重新打开；在那之前新信和仓库改动没有经过检查。",
+                        "Safety wall: Dot Bridge stopped unexpectedly (around {hm}) and opens again by itself within a "
+                        "minute. Until then, new letters and repository changes are not checked.",
+                        "安全ウォール：Dot Bridge が予期せず停止しました（{hm} ごろ）。1 分以内に自動で再び起動します。それまで、新しい手紙と"
+                        "リポジトリの変更は確認されません。"),
     "vd_line_clock": ("安全墙：状态读不出（本机的时钟读不出，没法判断扫描是否按时）。",
                       "Safety wall: status unknown (cannot read this device's clock to tell whether scans run "
                       "on time).",

@@ -93,17 +93,17 @@ class CommandLine(argparse.ArgumentParser):
 def cli():
     parser = CommandLine(description="本机群聊安全墙")
     sub = parser.add_subparsers(title="命令", required=True, dest="command")
-    sub.add_parser("scan", help="检查新信并打开审核窗口")
+    sub.add_parser("scan", help="检查新信并打开审核窗口（Dot Bridge 没在运行时只扫描一次、不打开窗口）")
     sub.add_parser("setup", help="打开 Dot Bridge 安装引导")
     ui = sub.add_parser("ui", help="打开审核窗口")
     ui.add_argument("--stay", action="store_true", help="兼容旧命令，打开抽屉")
     ui.add_argument("--client", action="store_true", help="兼容旧命令，打开抽屉")
     ui.add_argument("--wait", action="store_true", help="上一个窗口还在关时等它关完再打开（最多 30 秒）")
-    tray = sub.add_parser("tray", help="启动 Dot Bridge 托盘或设置登录启动")
+    tray = sub.add_parser("tray", help="在托盘里启动 Dot Bridge，或设置登录系统时启动")
     switch = tray.add_mutually_exclusive_group()
     switch.add_argument("--enable", dest="startup", action="store_const", const="enable")
     switch.add_argument("--disable", dest="startup", action="store_const", const="disable")
-    sub.add_parser("open", help="按上次的窗口模式打开 Dot Bridge，已有窗口时将其前置")
+    sub.add_parser("open", help="打开 Dot Bridge（没在运行时连同托盘一起启动），已有窗口时将其前置")
     add = sub.add_parser("add-group", help="从 GitHub 加入群组")
     add.add_argument("link", metavar="链接或群组键")
     add.add_argument("--workdir", metavar="工作目录")
@@ -479,6 +479,16 @@ def session_report_command(args, *, data, config=None, store=None, gh_runner=Non
     return 0
 
 
+def _unasked_scan():
+    """这次 scan 不是有人在命令行里要的，而是系统定时或 Dot Bridge 自己起的：Dot Bridge 没在运行时它不做事。
+
+    Dot Bridge 自己起的（desktop.launch）和 macOS 的 LaunchAgent 带着环境变量。Windows 的计划任务带不了：旧版
+    安装器逐字核对它的命令行才认得自己的安装。它起的 pythonw 三个标准流都没有；在终端里、经 AI 助手或管道运行的至少有一个。"""
+    if os.environ.pop("DOTBRIDGE_UNASKED_SCAN", None) == "1":
+        return True
+    return sys.platform == "win32" and sys.stdin is None and sys.stdout is None and sys.stderr is None
+
+
 def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
     """命令行入口。scan 在导入其他 swall 模块、读 config 前记录开始，持扫描锁发布结束结果。
 
@@ -506,9 +516,14 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
             cli().parse_args(args)
         except SystemExit as e:
             return e.code
+    unasked = _unasked_scan()
     try:
-        from swall import health
+        from swall import health, running
+        if unasked and not running.scan_may_run(data):   # Dot Bridge 没在运行：什么都不做，也不留下记录
+            return 0
         run = health.begin(data)
+        if unasked:
+            run.quit = lambda: running.look(data).kind != running.RUNNING
     except Exception:   # health 本身坏了也照常扫描，只是没人记录
         return main(args, config=config, store=store, gh_runner=gh_runner)
     code = error = None
@@ -684,6 +699,11 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             _note("scan", errors)
             for error in errors:
                 print(error, file=sys.stderr)
+            with contextlib.suppress(Exception):   # 扫描已经做完，说不出这一句也不算失败
+                from swall import desktop, i18n
+                from swall.state import pending_keys
+                if desktop.stays_closed(store.data):   # 有人手动运行的：不弹窗，也不启动 Dot Bridge，在这里说结果
+                    _say(i18n.t("scan_closed", i18n.current(store.data), n=len(pending_keys(store.read()))))
             return int(bool(errors))
         elif args.command == "session-report":
             repo, error = report_project or _report_project(args.repo, config)
