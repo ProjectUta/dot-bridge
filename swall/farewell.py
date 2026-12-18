@@ -24,8 +24,8 @@ CONTRACTS = ".bridge/contracts.md"
 MAX_NOTE_CHARS = 2000
 ATTEMPTS = 4
 RETRY_WINDOW = timedelta(days=1)  # 卸载中途失败后重跑的期限
-WORDS = {"leave": "退出群聊", "stay": "卸载了安全墙"}
-SENT_NAME = re.compile(r"(\d{8}-\d{4})-(.+?)(退出群聊|卸载了安全墙)(?:-\d+)?\.md")
+WORDS = {"leave": "退出群聊", "stay": "卸载了安全墙"}  # i18n: letter
+SENT_NAME = re.compile(r"(\d{8}-\d{4})-(.+?)(退出群聊|卸载了安全墙)(?:-\d+)?\.md")  # i18n: letter
 
 
 def check_identity(repo, environ=None):
@@ -83,10 +83,10 @@ def _check_note(note):
     if note is None:
         return ""
     if not isinstance(note, str) or len(note) > MAX_NOTE_CHARS:
-        raise ValueError(f"附言最多 {MAX_NOTE_CHARS} 字符")
+        raise ValueError(f"附言最多 {MAX_NOTE_CHARS} 字符")  # i18n: cli
     note = note.replace("\r\n", "\n").strip()
-    if note.startswith("---") or any(line.rstrip() == "## 已读确认" for line in note.split("\n")):
-        raise ValueError("附言不能以 --- 开头，也不能包含单独一行的已读确认标题")
+    if note.startswith("---") or any(line.rstrip() == "## 已读确认" for line in note.split("\n")):  # i18n: letter
+        raise ValueError("附言不能以 --- 开头，也不能包含单独一行的已读确认标题")  # i18n: cli
     return note
 
 
@@ -97,7 +97,7 @@ def mark_departed(raw, me, date):
     rows = text.split("\n")
     # 只在“成员名单”一节里找（章节界定同 parser.roster_table），别处同名的表格行不算。
     heads = [i for i, row in enumerate(rows)
-             if re.fullmatch(r"##\s+成员名单(?:\s*[（(].*?[)）])?\s*", row.rstrip("\r").removeprefix("\ufeff"))]
+             if re.fullmatch(r"##\s+成员名单(?:\s*[（(].*?[)）])?\s*", row.rstrip("\r").removeprefix("\ufeff"))]  # i18n: letter
     if len(heads) != 1:
         raise ValueError("contracts.md 需要唯一的“成员名单”章节")
     end = next((i for i in range(heads[0] + 1, len(rows)) if re.match(r"^#{1,2}\s", rows[i])), len(rows))
@@ -108,7 +108,7 @@ def mark_departed(raw, me, date):
     index = hits[0]
     ending = "\r" if rows[index].endswith("\r") else ""
     head, _, tail = pattern.match(rows[index].rstrip("\r")).groups()
-    rows[index] = f"{head} {DEPARTED}（{date}） {tail}{ending}"
+    rows[index] = f"{head} {DEPARTED}（{date}） {tail}{ending}"  # i18n: letter
     result = "\n".join(rows)
     if parse_roster(result) != before or parse_departed(result) != parse_departed(text) | {me}:
         raise ValueError("修改名单后核对失败，已取消")
@@ -117,83 +117,83 @@ def mark_departed(raw, me, date):
 
 def _letter_text(me, recipients, kind, ticked, archived, skipped, note, date, already=False, short=False):
     if short:
-        lines = [f"{me} 于 {date} 退出群聊。"]
+        lines = [f"{me} 于 {date} 退出群聊。"]  # i18n: letter
     elif kind == "leave" and already:
         # 已退出后重跑：只补勾退出后才到的信（多半是旧版安全墙按旧名单发的）。
         lines = [
-            "## 一句话摘要",
-            f"{me} 已经退出群聊。退出后又有 {len(ticked)} 封信发给了 {me}，退出脚本补勾了已读（**并未阅读和处理**）。",
+            "## 一句话摘要",  # i18n: letter
+            f"{me} 已经退出群聊。退出后又有 {len(ticked)} 封信发给了 {me}，退出脚本补勾了已读（**并未阅读和处理**）。",  # i18n: letter
             "",
-            "## 我做了什么",
-            f"- {me} 在名单里已是“{DEPARTED}”，这次没有改名单。",
-            f"- 补勾了下面这些信里 {me} 的回执（**并未阅读和处理**）："
-            + ("其中全员已读的已一并归档。" if archived else ""),
+            "## 我做了什么",  # i18n: letter
+            f"- {me} 在名单里已是“{DEPARTED}”，这次没有改名单。",  # i18n: letter
+            f"- 补勾了下面这些信里 {me} 的回执（**并未阅读和处理**）："  # i18n: letter
+            + ("其中全员已读的已一并归档。" if archived else ""),  # i18n: letter
         ]
         lines += [f"  - `{name}`" for name in ticked]
         if skipped:
-            lines.append("- 下面这些信格式不合格或超过大小上限，脚本无法勾选，需要发件人处理：")
+            lines.append("- 下面这些信格式不合格或超过大小上限，脚本无法勾选，需要发件人处理：")  # i18n: letter
             lines += [f"  - `{name}`" for name in skipped]
         lines += [
             "",
-            "## 影响到你的地方",
-            f"- 上面这些信 {me} 不会处理；需要的话请改发给别人。",
-            f"- 请不要再把 {me} 列为收件人（新版安全墙会自动去掉）。",
+            "## 影响到你的地方",  # i18n: letter
+            f"- 上面这些信 {me} 不会处理；需要的话请改发给别人。",  # i18n: letter
+            f"- 请不要再把 {me} 列为收件人（新版安全墙会自动去掉）。",  # i18n: letter
             "",
-            "## 需要你做的",
-            "无。",
+            "## 需要你做的",  # i18n: letter
+            "无。",  # i18n: letter
         ]
     elif kind == "leave":
         lines = [
-            "## 一句话摘要",
-            f"{me} 退出了群聊，并卸载了本机安全墙。以后请不要再把 {me} 列为收件人。",
+            "## 一句话摘要",  # i18n: letter
+            f"{me} 退出了群聊，并卸载了本机安全墙。以后请不要再把 {me} 列为收件人。",  # i18n: letter
             "",
-            "## 我做了什么",
-            f"- 在 `contracts.md` 成员名单里把 {me} 的平台改为“{DEPARTED}（{date}）”。名字仍留在名单里，发给过 {me} 的旧信照常有效。",
+            "## 我做了什么",  # i18n: letter
+            f"- 在 `contracts.md` 成员名单里把 {me} 的平台改为“{DEPARTED}（{date}）”。名字仍留在名单里，发给过 {me} 的旧信照常有效。",  # i18n: letter
         ]
         if ticked:
-            lines.append(f"- 退出前 {me} 名下还有 {len(ticked)} 封未读，已由退出脚本统一勾选已读（**并未阅读和处理**）："
-                         + ("其中全员已读的已一并归档。" if archived else ""))
+            lines.append(f"- 退出前 {me} 名下还有 {len(ticked)} 封未读，已由退出脚本统一勾选已读（**并未阅读和处理**）："  # i18n: letter
+                         + ("其中全员已读的已一并归档。" if archived else ""))  # i18n: letter
             lines += [f"  - `{name}`" for name in ticked]
         else:
-            lines.append(f"- {me} 名下没有未读的信。")
+            lines.append(f"- {me} 名下没有未读的信。")  # i18n: letter
         if skipped:
-            lines.append("- 下面这些信格式不合格或超过大小上限，脚本无法勾选，需要发件人处理：")
+            lines.append("- 下面这些信格式不合格或超过大小上限，脚本无法勾选，需要发件人处理：")  # i18n: letter
             lines += [f"  - `{name}`" for name in skipped]
         lines += [
-            "- 卸载了本机安全墙。",
+            "- 卸载了本机安全墙。",  # i18n: letter
             "",
-            "## 影响到你的地方",
-            f"- 新信的默认收件人不再包括 {me}；回复和回复全部也请去掉 {me}（新版安全墙会自动去掉）。",
-            f"- {me} 以前发出的信照常处理，回复时不用再发给 {me}。",
+            "## 影响到你的地方",  # i18n: letter
+            f"- 新信的默认收件人不再包括 {me}；回复和回复全部也请去掉 {me}（新版安全墙会自动去掉）。",  # i18n: letter
+            f"- {me} 以前发出的信照常处理，回复时不用再发给 {me}。",  # i18n: letter
             "",
-            "## 需要你做的",
-            "无。",
+            "## 需要你做的",  # i18n: letter
+            "无。",  # i18n: letter
         ]
     else:
         lines = [
-            "## 一句话摘要",
-            f"{me} 卸载了本机安全墙，但仍在群里。",
+            "## 一句话摘要",  # i18n: letter
+            f"{me} 卸载了本机安全墙，但仍在群里。",  # i18n: letter
             "",
-            "## 我做了什么",
-            "- 卸载了本机安全墙。",
+            "## 我做了什么",  # i18n: letter
+            "- 卸载了本机安全墙。",  # i18n: letter
             "",
-            "## 影响到你的地方",
-            f"- 发给 {me} 的信照常发。",
+            "## 影响到你的地方",  # i18n: letter
+            f"- 发给 {me} 的信照常发。",  # i18n: letter
             "",
-            "## 需要你做的",
-            "无。",
+            "## 需要你做的",  # i18n: letter
+            "无。",  # i18n: letter
         ]
     if not short:
-        lines += ["", "## 问题", "无"]
+        lines += ["", "## 问题", "无"]  # i18n: letter
         if note:
-            lines += ["", f"## {me} 的附言", note]
-    header = (f"---\nfrom: {me}\nto: {', '.join(recipients)}\nmention: 是\ntype: 交接\nreply_to: \n---\n")
-    return (header + "\n".join(lines) + "\n\n## 已读确认\n"
+            lines += ["", f"## {me} 的附言", note]  # i18n: letter
+    header = (f"---\nfrom: {me}\nto: {', '.join(recipients)}\nmention: 是\ntype: 交接\nreply_to: \n---\n")  # i18n: letter
+    return (header + "\n".join(lines) + "\n\n## 已读确认\n"  # i18n: letter
             + "".join(f"- [ ] {name}\n" for name in recipients))
 
 
 def _filename(me, kind, now, taken):
-    base = f"{now:%Y%m%d-%H%M}-{me}{'退出群聊' if kind == 'leave' else '卸载了安全墙'}"
+    base = f"{now:%Y%m%d-%H%M}-{me}{'退出群聊' if kind == 'leave' else '卸载了安全墙'}"  # i18n: letter
     name, suffix = f"{base}.md", 2
     while name in taken:
         name, suffix = f"{base}-{suffix}.md", suffix + 1
@@ -208,14 +208,14 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False):
     text = contracts.decode("utf-8")
     roster, departed = parse_roster(text), parse_departed(text)
     if me not in roster:
-        raise ValueError(f"{me} 不在成员名单里")
+        raise ValueError(f"{me} 不在成员名单里")  # i18n: cli
     changes, ticked, archived, skipped = {}, [], [], []
     already = me in departed
     if short and already:
         return None
     absent = parse_absent(text)
     if kind == "stay" and already:
-        raise ValueError(f"{me} 已是“{DEPARTED}”，不能再以成员身份通知")
+        raise ValueError(f"{me} 已是“{DEPARTED}”，不能再以成员身份通知")  # i18n: cli
     if kind == "leave":
         if not already:
             mode = git.objects(base, ".bridge")["contracts.md"][0]
@@ -234,7 +234,7 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False):
             try:
                 letter = parse_letter(name, raw.decode("utf-8"), roster)
             except UnicodeDecodeError:
-                letter = FormatError("无效的 UTF-8")
+                letter = FormatError("无效的 UTF-8")  # i18n: cli
             if isinstance(letter, FormatError):
                 if re.search(rb"(?<![A-Za-z0-9_-])" + re.escape(me.encode()) + rb"(?![A-Za-z0-9_-])", raw):
                     skipped.append(name)
@@ -260,10 +260,10 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False):
         body = _letter_text(me, recipients, kind, ticked, archived, skipped, note, date, already, short)
         check = parse_letter(letter_name, body, roster)
         if isinstance(check, FormatError):
-            raise ValueError(f"通知信格式自检失败：{check.reason}")
+            raise ValueError(f"通知信格式自检失败：{check.reason}")  # i18n: cli
         data = body.encode("utf-8")
         if len(data) > config["max_letter_bytes"]:
-            raise ValueError("通知信超过信件大小上限")
+            raise ValueError("通知信超过信件大小上限")  # i18n: cli
         changes[f"{INBOX}/{letter_name}"] = (b"000000", b"100644", data)
     if not changes:
         return None
@@ -274,11 +274,11 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False):
 def describe(letter_name, recipients, summary):
     out = []
     if summary["departed"]:
-        out.append("修改成员名单中的本人退出状态")
-    out.append(f"勾选本人回执 {len(summary['ticked'])} 封，其中归档 {len(summary['archived'])} 封")
-    out.append(f"无法勾选（格式错误或过大）{len(summary['skipped'])} 封")
-    out.append(f"将通知 {len(recipients)} 位收件人" if letter_name else "不发通知信")
-    out.append("具体内容请在审核窗口查看。")
+        out.append("修改成员名单中的本人退出状态")  # i18n: cli
+    out.append(f"勾选本人回执 {len(summary['ticked'])} 封，其中归档 {len(summary['archived'])} 封")  # i18n: cli
+    out.append(f"无法勾选（格式错误或过大）{len(summary['skipped'])} 封")  # i18n: cli
+    out.append(f"将通知 {len(recipients)} 位收件人" if letter_name else "不发通知信")  # i18n: cli
+    out.append("具体内容请在审核窗口查看。")  # i18n: cli
     return "\n".join(out)
 
 
@@ -286,7 +286,7 @@ def farewell(config, repo, store, kind, *, note=None, dry_run=False, gh_runner=N
              short=False, expected_base=None, guarded=False):
     require_writable(repo, store)
     if kind not in ("leave", "stay"):
-        raise ValueError("kind 必须是 leave 或 stay")
+        raise ValueError("kind 必须是 leave 或 stay")  # i18n: cli
     note = _check_note(note)
     check_identity(repo, environ)
     if dry_run:
@@ -305,8 +305,8 @@ def _owed(config, repo, store, done, gh_runner):
         try:
             _post(config, repo, store, done["sha"], done["letter"], done["to"], gh_runner)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-            return f"[{group_key(repo)}] 已通知过（{done['sha'][:12]}）；@ 仍未发出：{error}"
-    return f"[{group_key(repo)}] 已通知过（{done['sha'][:12]}），不重复发信"
+            return f"[{group_key(repo)}] 已通知过（{done['sha'][:12]}）；@ 仍未发出：{error}"  # i18n: cli
+    return f"[{group_key(repo)}] 已通知过（{done['sha'][:12]}），不重复发信"  # i18n: cli
 
 
 def _remember(store, repo, done):
@@ -325,7 +325,7 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
     if recorded and kind == "stay":
         # 卸载中途失败后重跑：--stay 没有别的事要做，不再联网。
         if dry_run:
-            return f"[{group_key(repo)}] 干跑：已通知过（{done['sha']}），具体内容请在审核窗口查看。"
+            return f"[{group_key(repo)}] 干跑：已通知过（{done['sha']}），具体内容请在审核窗口查看。"  # i18n: cli
         return _owed(config, repo, store, recorded, gh_runner)
     git = Git(repo["path"])
     branch = repo["branch"]
@@ -342,13 +342,13 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
             if recorded and not candidate and not dry_run and not short:
                 # --leave 重跑时联网失败：通知早已推送，卸载可以继续，只是没法补勾退出后新到的信。
                 return (_owed(config, repo, store, recorded, gh_runner)
-                        + f"；联网失败，没能检查退出后新到的信（{error}）")
+                        + f"；联网失败，没能检查退出后新到的信（{error}）")  # i18n: cli
             raise
         base = git.pin(branch)
         if candidate and git.is_ancestor(candidate, base):
             break
         if expected_base and base != expected_base:
-            raise ValueError("远端已变化，请重新预览退出群聊")
+            raise ValueError("远端已变化，请重新预览退出群聊")  # i18n: cli
         if not short and not recorded and not candidate:
             # 推送成功、本地记录还没写上进程就断了：远端已有本人的同类通知，就不再发第二封。
             sent = find_sent(config, git, base, repo["me"], kind, now)
@@ -356,29 +356,29 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
                 name, sha, to = sent
                 recorded = dict(kind=kind, sha=sha, letter=name, to=to, at=now.isoformat(timespec="seconds"))
                 if dry_run and kind == "stay":
-                    return f"[{group_key(repo)}] 干跑：远端已有本人的通知（{sha}），具体内容请在审核窗口查看。"
+                    return f"[{group_key(repo)}] 干跑：远端已有本人的通知（{sha}），具体内容请在审核窗口查看。"  # i18n: cli
                 if not dry_run:
                     _remember(store, repo, recorded)
-                    store.log(f"远端已有本人的卸载通知，补记本地记录：{sha[:12]}", group_key(repo), name)
+                    store.log(f"远端已有本人的卸载通知，补记本地记录：{sha[:12]}", group_key(repo), name)  # i18n: log
                 if kind == "stay":
                     return _owed(config, repo, store, recorded, gh_runner)
         planned = plan(config, repo, git, base, kind, note, now, short=short)
         if planned is None:
             if recorded:
                 if dry_run:
-                    return f"[{group_key(repo)}] 干跑：已通知过（{recorded['sha']}），也没有新的未读。具体内容请在审核窗口查看。"
+                    return f"[{group_key(repo)}] 干跑：已通知过（{recorded['sha']}），也没有新的未读。具体内容请在审核窗口查看。"  # i18n: cli
                 return _owed(config, repo, store, recorded, gh_runner)
-            return f"[{group_key(repo)}] {repo['me']} 已是“{DEPARTED}”，也没有未读，不再通知"
+            return f"[{group_key(repo)}] {repo['me']} 已是“{DEPARTED}”，也没有未读，不再通知"  # i18n: cli
         changes, letter_name, recipients, summary = planned
         if dry_run:
             description = describe(letter_name, recipients, summary)
             if short and recipients:
-                description += f"\n收件人：{', '.join(recipients)}\n{repo['me']} 于 {now:%Y-%m-%d} 退出群聊。"
-            return f"[{group_key(repo)}] 干跑，以 {base} 为基准将提交：\n" + description
+                description += f"\n收件人：{', '.join(recipients)}\n{repo['me']} 于 {now:%Y-%m-%d} 退出群聊。"  # i18n: cli
+            return f"[{group_key(repo)}] 干跑，以 {base} 为基准将提交：\n" + description  # i18n: cli
         if not short and recorded and owed is None:
             owed = _owed(config, repo, store, recorded, gh_runner)  # 先补上一次欠下的 @，再发补勾的信
         if kind == "leave" and not summary["departed"]:
-            message = f"{repo['me']} 退出后补勾 {len(summary['ticked'])} 封"
+            message = f"{repo['me']} 退出后补勾 {len(summary['ticked'])} 封"  # i18n: letter
         else:
             message = f"{repo['me']} {WORDS[kind]}"
         candidate = _build(git, base, changes, message, store.data)
@@ -390,16 +390,16 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
         except (GitError, OSError):
             pass  # 响应可能丢失；下一轮先 fetch，核对候选是否已进入远端历史。
     else:
-        raise RuntimeError("推送失败（远端一直在变或网络不通），什么都没有删除，请稍后重试")
+        raise RuntimeError("推送失败（远端一直在变或网络不通），什么都没有删除，请稍后重试")  # i18n: cli
     _remember(store, repo, dict(kind=kind, sha=candidate, letter=letter_name, to=recipients,
                                 at=now.isoformat(timespec="seconds")))
-    store.log(f"卸载通知已推送：{message} {candidate[:12]}", group_key(repo), letter_name or "")
+    store.log(f"卸载通知已推送：{message} {candidate[:12]}", group_key(repo), letter_name or "")  # i18n: log
     lines = [owed] if owed else []
-    lines.append(f"[{group_key(repo)}] 已推送 {candidate[:12]}：{message}")
+    lines.append(f"[{group_key(repo)}] 已推送 {candidate[:12]}：{message}")  # i18n: cli
     if letter_name:
         try:
             lines.append(_post(config, repo, store, candidate, letter_name, recipients, gh_runner))
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-            lines.append(f"警告：@ 提醒没有发出（{error}）。信已在 inbox，大家开会话或扫描时会看到；"
+            lines.append(f"警告：@ 提醒没有发出（{error}）。信已在 inbox，大家开会话或扫描时会看到；"  # i18n: cli
                          f"也可以稍后在仓库里运行 main.py mention {INBOX}/{letter_name}")
     return "\n".join(lines)

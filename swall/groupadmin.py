@@ -9,13 +9,18 @@ import tempfile
 
 import install_snapshot as installer
 
-from . import backends, bridgetemplate, changes, history
+from . import backends, bridgetemplate, changes, history, i18n
 from .executable import ROOT
 from .gitio import Git
 from .groups import delivery_guard, group_key, normalize
 from .parser import MEMBER_NAME, parse_absent
 from .send import gh_command
 from .state import FileLock, _mutex, read_json, safe_child as _safe_child, write_json
+
+
+def shown(text, lang):
+    """A Chinese sentence as the window shows it in lang. The command line passes no lang and keeps it."""
+    return text if lang is None else i18n.diagnostic(text, lang)
 
 
 def readable_versions(major):
@@ -184,19 +189,19 @@ def _settings(root, folder, me, *, remove, preview, rollback):
         if changed and not preview:
             installer.write_settings_file(backup, original)
             write_json(path, cleaned)
-    elif installer.merge_settings(root, folder, me, preview) == "Claude 设置需要手动合并":
+    elif installer.merge_settings(root, folder, me, preview) == "Claude 设置需要手动合并":  # i18n: wire
         raise ValueError("Claude 设置无法自动合并，请检查 settings.local.json")
 
 
 def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, dry_run=False, gh_runner=None,
-              expected_status=None):
+              expected_status=None, lang=None):
     config = _read_config(config_path)
     key, info, program, gh = _lookup(config, link, gh_runner)
     if branch is None:
         branch = info.get("default_branch", "main")
     existing = _find(config, key)
     if existing:
-        return dict(ok=True, status="已添加", key=key, can_request=existing.get("readonly_reason") == "没有推送权限"
+        return dict(ok=True, status="已添加", key=key, can_request=existing.get("readonly_reason") == "没有推送权限"  # i18n: wire
                     and not info["permissions"].get("push"))
     dest = clone_path(store, key)
     folder = _workdir(workdir, key) if workdir is not None else None
@@ -221,9 +226,10 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
             raise ValueError("请从“我的设备”加入")
         if "PROTOCOL.md" not in entries:
             return dict(ok=False, status="no_bridge", key=key, branch=branch,
-                        can_create=info["permissions"].get("push") is True, error="该仓库还没有桥")
+                        can_create=info["permissions"].get("push") is True, error=shown("该仓库还没有桥", lang),
+                        code="no_bridge")
         if entries["PROTOCOL.md"][0] not in (b"100644", b"100755"):
-            raise ValueError("该仓库还没有桥，请使用 create-bridge 建桥")
+            raise i18n.coded(ValueError("该仓库还没有桥，请使用 create-bridge 建桥"), "create_bridge")
         login = me
         if login is None:
             login = gh([program, "api", "user", "--jq", ".login"]).strip()
@@ -238,17 +244,17 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         absent = parse_absent(git.contracts(sha).decode())
         reason = ""
         if not supported_version(git, entries):
-            reason = "该群协议版本较新，请更新 Dot Bridge"
+            reason = "该群协议版本较新，请更新 Dot Bridge"  # i18n: wire
         elif info["permissions"].get("push") is not True:
-            reason = "没有推送权限"
+            reason = "没有推送权限"  # i18n: wire
         entry = dict(key=key, label=key.split("/")[1], github=key, path=str(dest),
                      workdir=str(folder) if folder else None, me=member, branch=branch, scope="bridge")
         needs_roster = not reason and (not members or member in absent)
         if reason:
             entry["readonly"] = True
             entry["readonly_reason"] = reason
-        result = dict(ok=True, key=key, status="只读加入" if reason else "将加入", reason=reason,
-                      awaiting_write=False, can_request=reason == "没有推送权限", path=str(dest), workdir=entry["workdir"],
+        result = dict(ok=True, key=key, status="只读加入" if reason else "将加入", reason=reason,  # i18n: wire
+                      awaiting_write=False, can_request=reason == "没有推送权限", path=str(dest), workdir=entry["workdir"],  # i18n: wire
                       me=member, branch=branch, scope="bridge")
         if dry_run:
             if dest.parent.exists():
@@ -259,15 +265,15 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         if expected_status is not None and expected_status != result["status"]:
             raise ValueError("权限已变化，请重新检查")
         if not register_clone(config_path, store, entry, git, folder, enroll=needs_roster):
-            return dict(ok=True, status="已添加", key=key)
+            return dict(ok=True, status="已添加", key=key)  # i18n: wire
         if needs_roster:
             from .bridgeadmin import auto_enroll
             try:
                 with delivery_guard(entry, store):
                     auto_enroll(config, entry, store, gh_runner)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                store.log(f"自动加入名单待重试：{error}", key)
-        return dict(result, status="只读加入" if reason else "已加入")
+                store.log(f"自动加入名单待重试：{error}", key)  # i18n: log
+        return dict(result, status="只读加入" if reason else "已加入")  # i18n: wire
 
 
 def register_clone(config_path, store, entry, git, folder, *, created_sha=None, enroll=False):
@@ -341,7 +347,7 @@ def link_workdir(config_path, store, key, workdir):
         entry["workdir"] = str(folder)
         write_json(config_path, config)
         undo.pop_all()
-        return dict(ok=True, status="已关联", key=key, workdir=str(folder))
+        return dict(ok=True, status="已关联", key=key, workdir=str(folder))  # i18n: cli
 
 
 def _remove_plan(store, config, entry, *, include_clone=True):
@@ -468,17 +474,17 @@ def remove_group(config_path, store, key, *, dry_run=False):
                 _settings(config_path.parent.resolve(), folder, entry["me"], remove=True,
                           preview=dry_run, rollback=undo)
             if dry_run:
-                return dict(ok=True, status="将移除", key=key, workdir=entry.get("workdir"),
+                return dict(ok=True, status="将移除", key=key, workdir=entry.get("workdir"),  # i18n: cli
                             files=[str(p) for p in sorted(files | set(writes))])
             _publish(store, writes, files)
             undo.pop_all()
         if clone_path(store, key) in files:
             _remove_empty(clone_path(store, key).parent)
-        return dict(ok=True, status="已移除", key=key)
+        return dict(ok=True, status="已移除", key=key)  # i18n: cli
 
 
 
-def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None):
+def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, lang=None):
     from datetime import datetime
     from . import bridgeadmin, farewell
     from .parser import parse_departed, parse_roster
@@ -516,30 +522,32 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None):
             target = dict(entry, path=str(_configured(entry["path"])))
             local = True
             if readonly:
-                note = "只读群无法通知其他成员，只会从本机移除"
+                note, fields = "grp_leave_readonly", {}
             else:
                 contracts = git.contracts(base).decode()
                 me = entry["me"]
                 local = me not in parse_roster(contracts) or me in parse_departed(contracts)
-                note = "本人不在群中，只会从本机移除"
+                note, fields = "grp_leave_absent", {}
                 if not local:
                     from .groups import require_writable
                     require_writable(entry, store)
                     farewell.check_identity(target)
-                    note = f"将 {me} 的名单平台改为已退出（{now.date()}），随后清理本机群组"
-            digest = bridgeadmin._hash(["leave", entry, base, local, note, str(now.date())])
+                    note, fields = "grp_leave_departed", dict(name=me, date=str(now.date()))
+            # The preview hash binds the Chinese wording, so a language switch keeps the preview valid.
+            digest = bridgeadmin._hash(["leave", entry, base, local, i18n.t(note, "zh", **fields), str(now.date())])
             if preview_hash is None:
                 write_json(receipt, {"preview_hash": digest, "at": now.isoformat()})
-                return dict(ok=True, key=key, preview_hash=digest, description=note, local_only=local)
+                return dict(ok=True, key=key, preview_hash=digest, description=i18n.t(note, lang or "zh", **fields),
+                            local_only=local)
             if preview_hash != digest:
                 raise ValueError("退出预览已变化，请重新预览")
             if not local:
                 raw = contracts.encode()
                 revised = farewell.mark_departed(raw, me, str(now.date()))
-                bridgeadmin.membership_push(git, entry["branch"], base, raw, revised, store, "退出群聊成员名单")
+                bridgeadmin.membership_push(git, entry["branch"], base, raw, revised, store, "退出群聊成员名单")  # i18n: letter
             with _mutex(store.guard), _mutex(store.data / ".settings.guard"):
                 writes, files = _remove_plan(store, config, entry)
                 config["repos"].remove(entry)
                 writes[config_path] = config
                 _publish(store, writes, files)
-            return dict(ok=True, key=key, status="已退出", local_only=local)
+            return dict(ok=True, key=key, status="已退出", local_only=local)  # i18n: wire

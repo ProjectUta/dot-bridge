@@ -1,7 +1,7 @@
 """从已审快照识别模板。自动和确认发布共用一次性、带租约的推送。"""
 import subprocess
 
-from . import bridgeadmin, bridgemerge, bridgetemplate as template, changes, groupadmin as admin, history, notices, send
+from . import bridgeadmin, bridgemerge, bridgetemplate as template, changes, groupadmin as admin, history, i18n, notices, send
 from .bridgetemplate import MINOR_FILES, UPGRADE_FILES
 from .gitio import Git, checked_sha
 from .groups import group_key, group_label, require_writable
@@ -69,7 +69,7 @@ def _has_push(config, repo, runner):
     return info["permissions"].get("push") is True
 
 
-def status(path, store, key, *, gh_runner=None):
+def status(path, store, key, *, gh_runner=None, lang=None):
     config = admin._read_config(path)
     repo = admin._find(config, key)
     if not repo:
@@ -91,13 +91,13 @@ def status(path, store, key, *, gh_runner=None):
                      or bridgemerge.render(report, parts, {}, require_all=False) != source)
     push = _has_push(config, repo, gh_runner)
     can = available and push and not readonly
-    reason = ""
+    reason, code = "", ""
     if not row["supported"] or record.get("protocol_readonly"):
-        reason = "该群协议版本不受支持，请更新 Dot Bridge"
+        reason, code = "该群协议版本不受支持，请更新 Dot Bridge", "unsupported"
     elif available and not can:
-        reason = "需要有写权限的成员升级"
+        reason, code = "需要有写权限的成员升级", "no_push"
     return dict(ok=True, key=key, **row, available=available, has_push=push,
-                readonly=readonly, can_upgrade=can, reason=reason)
+                readonly=readonly, can_upgrade=can, reason=admin.shown(reason, lang), reason_code=code)
 
 
 def received(git, old, pin):
@@ -147,7 +147,7 @@ def _merge(git, approved, source, entries, target):
     return bridgemerge.plan(original, source, target, mode, sha, version(known) if known else None)
 
 
-def receiver_merge(git, approved, pin):
+def receiver_merge(git, approved, pin, lang="zh"):
     entries = git.objects(approved, ".bridge")
     source = _files(git, entries)
     if template.identify(admin.protocol_major(git, entries), source):
@@ -160,7 +160,7 @@ def receiver_merge(git, approved, pin):
         return None
     report, parts = _merge(git, approved, source, entries, target)
     if report["mode"] == "three-way" and bridgemerge.match_received(report, parts, incoming):
-        bridgemerge.prepare_analysis(report)
+        bridgemerge.prepare_analysis(report, lang)
         return report
     return None
 
@@ -218,10 +218,12 @@ def _published(store, repo, base, sha, target, auto):
                 if repo.get("scope") == "bridge":
                     record["approved_sha"] = sha
         if auto:
-            notices.add(store, state, repo, "update", f"已把 {group_label(repo)} 的协议自动更新到 {target}")
+            params = dict(group=group_label(repo), version=target)
+            notices.add(store, state, repo, "update", i18n.t("grp_notice_protocol_updated", "zh", **params),
+                        text_key="grp_notice_protocol_updated", params=params)
 
 
-def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None, _auto=False):
+def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None, _auto=False, lang=None):
     previewing = not _auto and preview_hash is None
     if previewing:
         # 预览时在群锁外查询权限，确认发布时仍在锁内复核。
@@ -263,17 +265,20 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
         if not _auto:
             if saved is None:
                 write_json(receipt, dict(options=options, preview_hash=digest))
-                warning = ("未找到原模板，将整份覆盖本群对 PROTOCOL.md 或 TEMPLATE.md 的改动"
+                warning = (i18n.t("grp_overwrite_warning", lang or "zh")
                            if report["mode"] == "overwrite" else "")
                 ready = all(i["choice"] for i in report["groups"]["conflict"])
-                return dict(ok=True, **options, diffs=diffs, overwrite_warning=warning, merge=report,
+                # The hash binds the Chinese report and notes; only the returned copy is in the window's language.
+                display = dict(notes=admin.shown(options["notes"], lang),
+                               merge=report if lang is None else bridgemerge.localized(report, lang))
+                return dict(ok=True, **dict(options, **display), diffs=diffs, overwrite_warning=warning,
                             merged_files={".bridge/" + n: raw.decode() for n, raw in files.items()},
                             can_confirm=ready and bool(edits), preview_hash=digest)
             if digest != preview_hash:
                 raise ValueError("预览哈希不符，请重新预览")
         if not edits:
             raise ValueError("合并结果与本群协议相同，无需提交")
-        candidate = send._build(git, tip, edits.copy(), f"更新群聊协议到 {target}", store.data)
+        candidate = send._build(git, tip, edits.copy(), f"更新群聊协议到 {target}", store.data)  # i18n: letter
         send._verify(git, tip, candidate, edits)
         require_writable(repo, store)
         if _baseline(repo, store) != approved:

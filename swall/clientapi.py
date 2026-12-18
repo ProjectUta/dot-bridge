@@ -361,7 +361,7 @@ class ClientApi(SetupApi):
 
     def client_add_group_check(self, link, branch=None):
         from .groupadmin import add_group, _workdir
-        result = add_group(self._group_config_path(), self._store, link, branch=branch, dry_run=True)
+        result = add_group(self._group_config_path(), self._store, link, branch=branch, dry_run=True, lang=self._lang())
         folder = self._settings().get("default_workdir")
         if folder and result.get("key") and result["status"] != "已添加":
             try:
@@ -375,14 +375,14 @@ class ClientApi(SetupApi):
         if confirm is not True:
             raise ValueError("加入群组需要二次确认")
         result = add_group(self._group_config_path(), self._store, link, workdir=workdir,
-                           branch=branch, expected_status=expected_status)
+                           branch=branch, expected_status=expected_status, lang=self._lang())
         if result["ok"]:
             self._reload_groups()
         return result
 
     def client_leave_group_preview(self, key):
         from .groupadmin import leave_group
-        return leave_group(self._group_config_path(), self._store, key)
+        return leave_group(self._group_config_path(), self._store, key, lang=self._lang())
 
     def client_leave_group_confirm(self, key, preview_hash, confirm=True):
         from .groupadmin import leave_group
@@ -514,11 +514,11 @@ class ClientApi(SetupApi):
 
     def client_upgrade_bridge_status(self, key):
         from .bridgeupgrade import status
-        return status(self._group_config_path(), self._store, key)
+        return status(self._group_config_path(), self._store, key, lang=self._lang())
 
     def client_upgrade_bridge_preview(self, key, choices=None):
         from .bridgeupgrade import upgrade
-        return upgrade(self._group_config_path(), self._store, key, choices=choices)
+        return upgrade(self._group_config_path(), self._store, key, choices=choices, lang=self._lang())
 
     def client_upgrade_bridge_confirm(self, key, preview_hash, confirm=True, choices=None):
         from .bridgeupgrade import upgrade
@@ -528,13 +528,13 @@ class ClientApi(SetupApi):
 
     def client_invite_preview(self, key, login):
         from .bridgeadmin import invite
-        return invite(self._group_config_path(), self._store, key, login)
+        return invite(self._group_config_path(), self._store, key, login, lang=self._lang())
 
     def client_invite_confirm(self, key, login, preview_hash, confirm=True):
         from .bridgeadmin import invite
         if confirm is not True or not isinstance(preview_hash, str):
             raise ValueError("请先确认邀请预览")
-        return invite(self._group_config_path(), self._store, key, login, preview_hash=preview_hash)
+        return invite(self._group_config_path(), self._store, key, login, preview_hash=preview_hash, lang=self._lang())
 
     def _group_filter(self, groups):
         if groups is not None and (not isinstance(groups, list) or

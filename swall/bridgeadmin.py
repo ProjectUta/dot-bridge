@@ -8,7 +8,7 @@ import time
 import tempfile
 from pathlib import Path
 
-from . import groupadmin as admin, send
+from . import groupadmin as admin, i18n, send
 from .bridgetemplate import render_template
 from .gitio import Git, checked_sha
 from .groups import delivery_guard, group_key, group_label, require_writable
@@ -138,7 +138,7 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
             result = _preview(options, build(start))
             write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
             return result
-        sha = _publish(git, options, preview_hash, build, tmp, "创建群聊桥", creating=True)
+        sha = _publish(git, options, preview_hash, build, tmp, "创建群聊桥", creating=True)  # i18n: letter
         entry = dict(key=key, github=key, label=key.split("/")[1], branch=branch, path=str(dest),
                      me=me, scope="bridge", workdir=str(folder) if folder else None)
         try:
@@ -146,7 +146,7 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
                 raise ValueError("群组已被另一个窗口加入")
         except Exception as error:
             raise RuntimeError(f"桥已推送，本机登记失败，请用 add-group 加入：{error}") from error
-        return dict(ok=True, key=key, status="已建桥", sha=sha)
+        return dict(ok=True, key=key, status="已建桥", sha=sha)  # i18n: wire
 
 
 @contextmanager
@@ -202,7 +202,7 @@ def _members_at(git, repo, store, base):
     return git.contracts(base)
 
 
-def invite(path, store, key, login, *, preview_hash=None, gh_runner=None):
+def invite(path, store, key, login, *, preview_hash=None, gh_runner=None, lang=None):
     from .invites import collaborator, invite_comment
     if not isinstance(login, str) or not MEMBER_NAME.fullmatch(login):
         raise ValueError("无效的 GitHub 用户名")
@@ -232,18 +232,17 @@ def invite(path, store, key, login, *, preview_hash=None, gh_runner=None):
             raise ValueError("他已经能访问这个仓库")
         if login.casefold() in store.read().get("pending_invites", {}).get(key, {}):
             raise ValueError("本机已有该成员的待办邀请")
-        note = f"给 {login} 发只读仓库邀请；接受后自动 @ 他并附安装链接；装好 Dot Bridge 加入后自动升为写权限。"
         owner_type = info["owner"]["type"]
         personal = owner_type == "User"
-        if personal:
-            note = f"个人仓库在 GitHub 上只能给写权限，对方接受后直接能写。接受后自动 @ {login} 并附安装链接。"
+        note = "grp_invite_note_personal" if personal else "grp_invite_note"
         comment = invite_comment(key, login, personal=personal)
+        # The preview hash binds the Chinese note; the window gets it in its own language.
         options = dict(key=key, branch=branch, base=start, login=login, owner_type=owner_type,
-                       github_invite_note=note, github_invite_comment=comment)
+                       github_invite_note=i18n.t(note, "zh", name=login), github_invite_comment=comment)
         result = _preview(options, {})
         if preview_hash is None:
             write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
-            return result
+            return dict(result, github_invite_note=i18n.t(note, lang or "zh", name=login))
         if result["preview_hash"] != preview_hash:
             raise ValueError("预览哈希不符，请重新预览")
         with store.edit() as state:
@@ -254,7 +253,11 @@ def invite(path, store, key, login, *, preview_hash=None, gh_runner=None):
         with store.edit() as state:
             state["pending_invites"][key][login.casefold()].pop("unconfirmed", None)
         receipt.unlink(missing_ok=True)
-        return dict(ok=True, key=key, status="已邀请", github_invite="sent", sha=None)
+        result = dict(ok=True, key=key, status="已邀请", github_invite="sent", sha=None)  # i18n: wire
+        if lang is not None:
+            # status is an API value; the window shows this message. The command line keeps its output.
+            result["message"] = i18n.t("grp_invite_sent", lang, name=login)
+        return result
 
 
 def _roster_reviewed(git, repo, store, base, entries):
@@ -307,7 +310,9 @@ def auto_enroll(config, repo, store, runner):
     raw = git.contracts(base)
     revised = invite_row(raw, repo["me"], platform=host.system(), allow_existing=True)
     if revised != raw:
-        membership_push(git, branch, base, raw, revised, store, "加入群聊成员名单")
+        membership_push(git, branch, base, raw, revised, store, "加入群聊成员名单")  # i18n: letter
     with store.edit() as state:
         if state.get("roster_retry", {}).pop(key, False):
-            notices.add(store, state, repo, "joined_group", f"你已正式加入群 {group_label(repo)}")
+            params = dict(group=group_label(repo))
+            notices.add(store, state, repo, "joined_group", i18n.t("grp_notice_joined_group", "zh", **params),
+                        text_key="grp_notice_joined_group", params=params)

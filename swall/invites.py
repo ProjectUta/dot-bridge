@@ -3,7 +3,7 @@ from datetime import datetime
 import json
 import time
 
-from . import groupadmin as admin, notices, send
+from . import groupadmin as admin, i18n, notices, send
 from .gitio import Git
 from .groups import delivery_guard, group_key, group_label
 from .parser import parse_absent, parse_roster
@@ -21,25 +21,26 @@ def invite_comment(key, login, *, personal):
     latest = f"{INSTALL_URL}/releases/latest"
     guide = f"{latest}/download/INSTALL-WITH-AI.md"
     repo = f"https://github.com/{key}"
-    body = (f"@{login} 你已加入群聊仓库 {key}。请安装 Dot Bridge："
+    # The comment is posted to GitHub and matched again later, so it never changes with the UI language.
+    body = (f"@{login} 你已加入群聊仓库 {key}。请安装 Dot Bridge："  # i18n: letter
             f"使用[最新版的 Windows 安装程序]({latest})，"
             f"或把最新版 [INSTALL-WITH-AI.md]({guide}) 发给你的 AI 助手。"
             f"安装后，打开 Dot Bridge → 添加群组，粘贴仓库链接 {repo}")
     if not personal:
-        body += "\n加入后会自动获得写权限。"
+        body += "\n加入后会自动获得写权限。"  # i18n: letter
     return (body + "\n\n"
-            f"Use the [Windows installer from the latest release]({latest}) or send "
+            f"Use the [Windows installer from the latest release]({latest}) or send "  # i18n: letter
             f"[INSTALL-WITH-AI.md]({guide}) to your AI assistant. "
             f"Then open Dot Bridge → 添加群组 (Add group) and paste {repo}")
 
 
 def _legacy_invite_comments(key, login, *, personal):
     # A previous version may have posted the welcome before losing the response.
-    body = (f"@{login} 你已加入群聊仓库 {key}。请安装 Dot Bridge：{INSTALL_URL}\n"
+    body = (f"@{login} 你已加入群聊仓库 {key}。请安装 Dot Bridge：{INSTALL_URL}\n"  # i18n: letter
             '装好后在侧边栏“＋ 添加群组”粘贴本仓库链接加入。')
     if not personal:
-        body += "加入后会自动获得写权限。"
-    return body, body.replace("请安装 Dot Bridge", "请安装 Sage")
+        body += "加入后会自动获得写权限。"  # i18n: letter
+    return body, body.replace("请安装 Dot Bridge", "请安装 Sage")  # i18n: letter
 
 
 def collaborator(exe, gh, endpoint):
@@ -89,13 +90,13 @@ def request_access(config, repo, store, preview=None, confirmed=False, runner=No
     with delivery_guard(repo, store):
         canonical, info, exe, gh = admin._lookup(config, key, runner)
         if (canonical != key or info["permissions"].get("push") is not False
-                or repo.get("readonly_reason") != "没有推送权限"):
+                or repo.get("readonly_reason") != "没有推送权限"):  # i18n: wire
             raise ValueError("权限已变化，请重新检查")
         account = gh([exe, "api", "user", "--jq", ".login"]).strip()
         login = account.decode() if isinstance(account, bytes) else account
         if login.casefold() != repo["me"].casefold():
             raise ValueError("GitHub 账号已变化，请重新检查")
-        body = f"{REQUEST}\n{key}\n我已安装 Dot Bridge，请求写权限"
+        body = f"{REQUEST}\n{key}\n我已安装 Dot Bridge，请求写权限"  # i18n: letter
         proposal = dict(key=key, login=login, body=body)
         item = store.read().get("join_requests", {}).get(key, {})
         if item.get("sent"):
@@ -108,7 +109,7 @@ def request_access(config, repo, store, preview=None, confirmed=False, runner=No
             state.setdefault("join_requests", {}).setdefault(key, dict(requested_at=time.time(), sent=False))
         _comment(config, repo, store, item, body, runner,
                  lambda state: state["join_requests"][key],
-                 alternatives=(body.replace("我已安装 Dot Bridge", "我已安装 Sage"),
+                 alternatives=(body.replace("我已安装 Dot Bridge", "我已安装 Sage"),  # i18n: letter
                                *(body.replace(REQUEST, h, 1) for h in REQUESTS[1:])))
         with store.edit() as state:
             state["join_requests"][key]["sent"] = True
@@ -149,22 +150,23 @@ def _inviter(config, repo, store, pending, runner, comments):
                 body = invite_comment(key, login, personal=personal)
                 _comment(config, repo, store, item, body, runner,
                          lambda state: state["pending_invites"][key][folded],
-                         alternatives=(body.replace("请安装 Dot Bridge", "请安装 Sage"),
+                         alternatives=(body.replace("请安装 Dot Bridge", "请安装 Sage"),  # i18n: letter
                                        *_legacy_invite_comments(key, login, personal=personal)))
-                kind, message = "invite_accepted", f"{login} 已接受邀请"
+                kind, text_key = "invite_accepted", "grp_notice_invite_accepted"
+                message = i18n.t(text_key, "zh", name=login)
                 if item["stage"] == "invited":
                     with store.edit() as state:
                         accepted = state["pending_invites"][key][folded]
                         accepted.pop("unconfirmed", None)
                         accepted["stage"] = "accepted"
-                        notices.add(store, state, repo, kind, message)
+                        notices.add(store, state, repo, kind, message, text_key=text_key, params=dict(name=login))
                     continue
             else:
                 if item.get("unconfirmed") and time.time() - item["invited_at"] < INTERVAL:
                     continue
                 kind = "invite_declined"
-                message = (f"未查到 {login} 的邀请或访问权限，可重新邀请" if item.get("unconfirmed")
-                           else f"{login} 没有接受邀请")
+                text_key = "grp_notice_invite_unconfirmed" if item.get("unconfirmed") else "grp_notice_invite_declined"
+                message = i18n.t(text_key, "zh", name=login)
         elif item["stage"] == "accepted":
             if requests is None:
                 requests = _requested_accounts(comments, key, pending)
@@ -173,9 +175,11 @@ def _inviter(config, repo, store, pending, runner, comments):
             # 升权前重查：接受邀请后被管理员移出仓库的人，不能凭旧评论再拿到写权限邀请。
             if collaborator(exe, gh, endpoint):
                 gh([exe, "api", "-X", "PUT", endpoint, "-f", "permission=push"])
-                kind, message = "member_joined", f"{login} 已加入群 {group_label(repo)}"
+                # notices.joined() writes the notice itself; this message only goes to the log.
+                kind, message = "member_joined", f"{login} 已加入群 {group_label(repo)}"  # i18n: log
             else:
-                kind, message = "invite_declined", f"{login} 已不能访问仓库，不再升为写权限"
+                kind, text_key = "invite_declined", "grp_notice_access_lost"
+                message = i18n.t(text_key, "zh", name=login)
         else:
             raise ValueError("本机邀请状态无效")
         with store.edit() as state:
@@ -186,7 +190,7 @@ def _inviter(config, repo, store, pending, runner, comments):
             if kind == "member_joined":
                 notices.joined(store, state, repo, login)
             else:
-                notices.add(store, state, repo, kind, message)
+                notices.add(store, state, repo, kind, message, text_key=text_key, params=dict(name=login))
         store.log(message, key)
 
 
@@ -218,16 +222,18 @@ def _permission(path, config, repo, store, push):
                 entry.pop("readonly", None)
                 entry.pop("readonly_reason", None)
             else:
-                reason = "该群协议版本较新，请更新 Dot Bridge"
+                reason = "该群协议版本较新，请更新 Dot Bridge"  # i18n: wire
                 if entry.get("readonly_reason") == reason and not request:
                     return
                 entry.update(readonly=True, readonly_reason=reason)
-            if request or repo.get("readonly_reason") == "没有推送权限":
-                notices.add(store, state, entry, "write_granted", f"你已获得 {group_label(entry)} 的写权限")
+            if request or repo.get("readonly_reason") == "没有推送权限":  # i18n: wire
+                params = dict(group=group_label(entry))
+                notices.add(store, state, entry, "write_granted", i18n.t("grp_notice_write_granted", "zh", **params),
+                            text_key="grp_notice_write_granted", params=params)
             if enroll and request and request.get("sent"):
                 state.setdefault("roster_retry", {})[key] = True
         else:
-            entry.update(readonly=True, readonly_reason="没有推送权限")
+            entry.update(readonly=True, readonly_reason="没有推送权限")  # i18n: wire
         admin._publish(store, {path: current, store.path: state}, ())
     for target in (repo, admin._find(config, key)):
         for field in ("readonly", "readonly_reason"):
@@ -282,7 +288,9 @@ def follow_up(path, config, repo, store, runner, *, now=None):
             for folded, item in list(pending.items()):
                 if now - item["invited_at"] >= LIFETIME:
                     del pending[folded]
-                    notices.add(store, state, repo, "invite_declined", f"{item['login']} 的邀请已过期")
+                    params = dict(name=item["login"])
+                    notices.add(store, state, repo, "invite_declined", i18n.t("grp_notice_invite_expired", "zh", **params),
+                                text_key="grp_notice_invite_expired", params=params)
             if not pending:
                 state.get("pending_invites", {}).pop(key, None)
             request = state.get("join_requests", {}).get(key)

@@ -1,4 +1,263 @@
 """Group administration texts: adding, inviting, leaving, bridges and protocol upgrades. Pure data."""
 
-MESSAGES = {}
-DIAGNOSTICS = {}
+MESSAGES = {
+    "grp_leave_readonly": (
+        "只读群无法通知其他成员，只会从本机移除",
+        "This group is read-only, so other members cannot be notified. It will only be removed from this device.",
+        "読み取り専用のグループのため、ほかのメンバーには通知できません。この端末から削除するだけです。",
+    ),
+    "grp_leave_absent": (
+        "本人不在群中，只会从本机移除",
+        "You are not a member of this group. It will only be removed from this device.",
+        "このグループのメンバーではないため、この端末から削除するだけです。",
+    ),
+    "grp_leave_departed": (
+        "将 {name} 的名单平台改为已退出（{date}），随后清理本机群组",
+        "{name} will be marked as left ({date}) in the member list, then the group will be removed from this device.",
+        "メンバー名簿で {name} を退出済み（{date}）にしてから、この端末のグループを削除します。",
+    ),
+    "grp_invite_note": (
+        "给 {name} 发只读仓库邀请；接受后自动 @ 他并附安装链接；装好 Dot Bridge 加入后自动升为写权限。",
+        "Sends {name} a read-only repository invitation. Once it is accepted, Dot Bridge @mentions them with "
+        "the install link. After they install Dot Bridge and join, they get write access automatically.",
+        "{name} に読み取り専用のリポジトリ招待を送ります。承諾されると、インストール用リンクを付けて自動で "
+        "@メンションします。Dot Bridge をインストールして参加すると、自動で書き込み権限に切り替わります。",
+    ),
+    "grp_invite_note_personal": (
+        "个人仓库在 GitHub 上只能给写权限，对方接受后直接能写。接受后自动 @ {name} 并附安装链接。",
+        "A personal repository on GitHub can only grant write access, so they can write as soon as they accept. "
+        "Once it is accepted, Dot Bridge @mentions {name} with the install link.",
+        "GitHub の個人リポジトリでは書き込み権限しか付与できないため、承諾するとすぐに書き込めます。"
+        "承諾後、インストール用リンクを付けて {name} に自動で @メンションします。",
+    ),
+    "grp_invite_sent": ("已邀请：{name}", "Invitation sent to {name}.", "{name} に招待を送りました。"),
+    "grp_overwrite_warning": (
+        "未找到原模板，将整份覆盖本群对 PROTOCOL.md 或 TEMPLATE.md 的改动",
+        "The original template was not found. This group's changes to PROTOCOL.md or TEMPLATE.md "
+        "will be overwritten in full.",
+        "元のテンプレートが見つかりません。このグループによる PROTOCOL.md または TEMPLATE.md の変更は"
+        "すべて上書きされます。",
+    ),
+    "grp_merge_summary": (
+        "保留 {keep} 处本群改动，加入 {add} 处新内容，有 {conflict} 处需要你选。",
+        "This group's changes kept: {keep}. New parts added: {add}. Choices needed: {conflict}.",
+        "このグループの変更を {keep} か所残し、新しい内容を {add} か所追加します。{conflict} か所は選択が必要です。",
+    ),
+    "grp_merge_summary_received": (
+        "保留 {keep} 处本群改动，加入 {add} 处新内容，发布者已选择 {conflict} 处冲突。",
+        "This group's changes kept: {keep}. New parts added: {add}. Conflicts resolved by the publisher: {conflict}.",
+        "このグループの変更を {keep} か所残し、新しい内容を {add} か所追加しました。"
+        "{conflict} か所の競合は公開者が選択済みです。",
+    ),
+    "grp_diff_original": ("原文", "Original", "元の内容"),
+    "grp_diff_group": ("本群", "This group", "このグループ"),
+    "grp_diff_template": ("新模板", "New template", "新しいテンプレート"),
+    "grp_notice_joined_group": ("你已正式加入群 {group}", "You have joined {group}.", "{group} に正式に参加しました。"),
+    "grp_notice_protocol_updated": (
+        "已把 {group} 的协议自动更新到 {version}",
+        "The protocol of {group} was updated to {version} automatically.",
+        "{group} のプロトコルを {version} に自動で更新しました。",
+    ),
+    "grp_notice_invite_accepted": ("{name} 已接受邀请", "{name} accepted the invitation.", "{name} が招待を承諾しました。"),
+    "grp_notice_invite_unconfirmed": (
+        "未查到 {name} 的邀请或访问权限，可重新邀请",
+        "No invitation or access was found for {name}. You can invite them again.",
+        "{name} への招待もアクセス権も見つかりません。もう一度招待できます。",
+    ),
+    "grp_notice_invite_declined": (
+        "{name} 没有接受邀请",
+        "{name} did not accept the invitation.",
+        "{name} は招待を承諾しませんでした。",
+    ),
+    "grp_notice_access_lost": (
+        "{name} 已不能访问仓库，不再升为写权限",
+        "{name} can no longer access the repository and will not get write access.",
+        "{name} はリポジトリにアクセスできなくなったため、書き込み権限には切り替えません。",
+    ),
+    "grp_notice_write_granted": (
+        "你已获得 {group} 的写权限",
+        "You now have write access to {group}.",
+        "{group} の書き込み権限を取得しました。",
+    ),
+    "grp_notice_invite_expired": (
+        "{name} 的邀请已过期",
+        "The invitation for {name} expired.",
+        "{name} への招待の期限が切れました。",
+    ),
+}
+
+DIAGNOSTICS = {
+    "群组键无效": ("Invalid group key.", "グループキーが無効です。"),
+    "GitHub 返回的仓库名称无效": ("GitHub returned an invalid repository name.", "GitHub から返されたリポジトリ名が無効です。"),
+    "你没有这个仓库的管理员权限，请让仓库管理员邀请": (
+        "You are not an admin of this repository. Ask a repository admin to send the invitation.",
+        "このリポジトリの管理者権限がありません。リポジトリの管理者に招待を依頼してください。",
+    ),
+    "GitHub 未返回支持的仓库所有者类型": (
+        "GitHub did not return a supported repository owner type.",
+        "GitHub から対応しているリポジトリ所有者の種類が返されませんでした。",
+    ),
+    "已审提交无效": ("Invalid reviewed commit.", "確認済みコミットが無効です。"),
+    "Claude 设置必须是 JSON 对象": ("Claude settings must be a JSON object.", "Claude の設定は JSON オブジェクトにしてください。"),
+    "该仓库还没有桥，请使用 create-bridge 建桥": (
+        "This repository has no bridge yet. Create one with create-bridge.",
+        "このリポジトリにはまだブリッジがありません。create-bridge でブリッジを作成してください。",
+    ),
+    "无效的 GitHub 用户名": ("Invalid GitHub username.", "GitHub ユーザー名が無効です。"),
+    "成员名单存在大小写重复的身份": (
+        "The member list has names that differ only in letter case.",
+        "メンバー名簿に大文字と小文字だけが異なる名前があります。",
+    ),
+    "该群协议版本较新，请更新 Dot Bridge": (
+        "This group uses a newer protocol. Update Dot Bridge.",
+        "このグループは新しいプロトコルを使っています。Dot Bridge を更新してください。",
+    ),
+    "群组显示名须为单行文本": ("The group display name must be a single line.", "グループの表示名は 1 行で入力してください。"),
+    "群组显示名须为 1 至 40 个可打印字符": (
+        "The group display name must be 1–40 printable characters.",
+        "グループの表示名は表示できる文字を 1～40 文字で入力してください。",
+    ),
+    "群组未添加": ("This group has not been added.", "このグループは追加されていません。"),
+    "旧版全局备注无法归属到唯一群组": (
+        "Nicknames saved by an older version cannot be assigned to a single group.",
+        "旧バージョンで保存したニックネームを 1 つのグループに割り当てられません。",
+    ),
+    "工作目录与 Dot Bridge 克隆重叠": (
+        "The working folder overlaps the Dot Bridge clone.",
+        "作業フォルダーが Dot Bridge のクローンと重なっています。",
+    ),
+    "目标群组不符": ("The target group does not match.", "対象のグループが一致しません。"),
+    "退出预览已变化，请重新预览": ("The leave preview changed. Preview again.", "退出のプレビューが変わりました。再プレビューしてください。"),
+    "退出日期已变化，请重新预览": ("The leave date changed. Preview again.", "退出日が変わりました。再プレビューしてください。"),
+    "预览哈希无效": ("Invalid preview hash.", "プレビューのハッシュが無効です。"),
+    "预览基准无效，请重新预览": ("Invalid preview base. Preview again.", "プレビューの基準が無効です。再プレビューしてください。"),
+    "远端历史已回退或替换，请重新预览": (
+        "The remote history was rewound or replaced. Preview again.",
+        "リモートの履歴が巻き戻されたか置き換えられました。再プレビューしてください。",
+    ),
+    "远端已有桥变更，请改用 add-group 加入": (
+        "The remote already has bridge changes. Join with add-group instead.",
+        "リモートに既にブリッジの変更があります。代わりに add-group で参加してください。",
+    ),
+    "远端成员名单已变化，请重新预览": (
+        "The member list on the remote changed. Preview again.",
+        "リモートのメンバー名簿が変わりました。再プレビューしてください。",
+    ),
+    "群组已添加": ("This group is already added.", "このグループは追加済みです。"),
+    "建桥提示选项必须是布尔值": (
+        "The AGENTS.md hint option for a new bridge must be a boolean.",
+        "ブリッジ作成時の AGENTS.md 案内オプションは真偽値で指定してください。",
+    ),
+    "群组已被另一个窗口加入": ("Another window already added this group.", "別のウィンドウがこのグループを既に追加しました。"),
+    "群组配置已变化，请重新预览": ("The group settings changed. Preview again.", "グループの設定が変わりました。再プレビューしてください。"),
+    "请先确认群组的已审基准": (
+        "Confirm the group's reviewed baseline first.",
+        "先にグループの確認済みの基準を承認してください。",
+    ),
+    "该群协议版本较新，只读加入，请更新 Dot Bridge": (
+        "This group uses a newer protocol, so it was joined read-only. Update Dot Bridge.",
+        "このグループは新しいプロトコルのため読み取り専用で参加しています。Dot Bridge を更新してください。",
+    ),
+    "远端成员名单已变化，请审核后重新预览": (
+        "The member list on the remote changed. Review it, then preview again.",
+        "リモートのメンバー名簿が変わりました。確認してから再プレビューしてください。",
+    ),
+    "无法验证 GitHub 用户，请检查账号和连接": (
+        "Could not verify the GitHub user. Check the account and your connection.",
+        "GitHub ユーザーを確認できません。アカウントと接続を確認してください。",
+    ),
+    "未找到该 GitHub 用户": ("GitHub user not found.", "GitHub ユーザーが見つかりません。"),
+    "他已经在群里了": ("This person is already in the group.", "この人は既にグループに参加しています。"),
+    "他已经能访问这个仓库": ("This person can already access the repository.", "この人は既にリポジトリにアクセスできます。"),
+    "本机已有该成员的待办邀请": (
+        "This device already has a pending invitation for this member.",
+        "この端末には、このメンバーへの保留中の招待が既にあります。",
+    ),
+    "远端桥版本或成员名单已变化": (
+        "The bridge version or member list on the remote changed.",
+        "リモートのブリッジのバージョンまたはメンバー名簿が変わりました。",
+    ),
+    "本机身份与 GitHub 登录用户不符": (
+        "The identity on this device does not match the signed-in GitHub user.",
+        "この端末の ID がログイン中の GitHub ユーザーと一致しません。",
+    ),
+    "需要有写权限的成员升级": (
+        "A member with write access must upgrade this group.",
+        "書き込み権限のあるメンバーが更新する必要があります。",
+    ),
+    "该群协议版本不受支持，请更新 Dot Bridge": (
+        "This group's protocol version is not supported. Update Dot Bridge.",
+        "このグループのプロトコルのバージョンには対応していません。Dot Bridge を更新してください。",
+    ),
+    "远端协议文件或历史已变化，请审核后重新预览": (
+        "The protocol files or history on the remote changed. Review them, then preview again.",
+        "リモートのプロトコルファイルまたは履歴が変わりました。確認してから再プレビューしてください。",
+    ),
+    "协议文件不是普通文件或超过预览上限": (
+        "A protocol file is not a regular file or exceeds the preview limit.",
+        "プロトコルファイルが通常のファイルでないか、プレビューの上限を超えています。",
+    ),
+    "冲突选择已变化，请重新预览": ("The conflict choices changed. Preview again.", "競合の選択が変わりました。再プレビューしてください。"),
+    "该群没有可用的协议升级": ("No protocol upgrade is available for this group.", "このグループに利用できるプロトコル更新はありません。"),
+    "预览后远端已变化，请重新预览": ("The remote changed after the preview. Preview again.", "プレビュー後にリモートが変わりました。再プレビューしてください。"),
+    "升级提交只能修改指定协议文件": (
+        "The upgrade commit may change only the listed protocol files.",
+        "更新のコミットで変更できるのは指定したプロトコルファイルだけです。",
+    ),
+    "合并结果与本群协议相同，无需提交": (
+        "The merged result matches this group's protocol. Nothing to commit.",
+        "マージ結果はこのグループのプロトコルと同じです。コミットは不要です。",
+    ),
+    "已审基准变化，请重新预览": ("The reviewed baseline changed. Preview again.", "確認済みの基準が変わりました。再プレビューしてください。"),
+    "推送失败，远端可能已变化，请重新预览": (
+        "Push failed. The remote may have changed. Preview again.",
+        "プッシュに失敗しました。リモートが変わった可能性があります。再プレビューしてください。",
+    ),
+    "首次发布标准桥模板，规定群聊协作流程和信件格式。": (
+        "First standard bridge template. It sets how the group chat works and the letter format.",
+        "標準のブリッジテンプレートの初版です。グループチャットの進め方と手紙の形式を定めています。",
+    ),
+    "AI 可通过 main.py send 展示完整预览，经用户同意后再确认发信。": (
+        "AI can show the full preview with main.py send and confirm sending only after the user agrees.",
+        "AI は main.py send でプレビュー全体を示し、ユーザーの同意を得てから送信を確定できます。",
+    ),
+    "冲突选择无效，请重新预览": ("Invalid conflict choices. Preview again.", "競合の選択が無効です。再プレビューしてください。"),
+    "请逐处选择保留本群的或用新模板的，再确认升级": (
+        "For each conflict, choose this group's version or the new template, then confirm the upgrade.",
+        "競合ごとにこのグループの内容か新しいテンプレートを選んでから、更新を確定してください。",
+    ),
+    "解读条数不符": ("The number of explanations does not match.", "解説の数が一致しません。"),
+    "群组配置已变化，请重新打开群组": ("The group settings changed. Open the group again.", "グループの設定が変わりました。グループを開き直してください。"),
+    "github 应为 GitHub 所有者/仓库名": (
+        "github must be a GitHub owner/repository name.",
+        "github には GitHub の所有者/リポジトリ名を指定してください。",
+    ),
+    "github 仓库名后有重复的 .git": (
+        "The github repository name ends with .git twice.",
+        "github のリポジトリ名の末尾に .git が重複しています。",
+    ),
+    "旧仓库名无效": ("Invalid legacy repository name.", "旧形式のリポジトリ名が無効です。"),
+    "缺少有效的旧仓库名": ("A valid legacy repository name is missing.", "有効な旧形式のリポジトリ名がありません。"),
+    "群组显示名无效": ("Invalid group display name.", "グループの表示名が無効です。"),
+    "群组 scope 无效": ("Invalid group scope.", "グループの scope が無効です。"),
+    "GitHub 分页响应无效": ("GitHub returned an invalid paginated response.", "GitHub のページ分割された応答が無効です。"),
+    "没有找到桥目录的提交": ("No commit was found for the bridge folder.", "ブリッジフォルダーのコミットが見つかりません。"),
+    "本机邀请状态无效": ("The invitation state on this device is invalid.", "この端末の招待の状態が無効です。"),
+    "群组已移除": ("This group was removed.", "このグループは削除されました。"),
+    "身份不一致：config.json 的 me 是 {login}，{detail} 是 {identity}。请先核对是谁在卸载，改正后再重试；什么都没有改动": (
+        "Identity mismatch: me in config.json is {login}, but {detail} is {identity}. Check who is uninstalling, "
+        "correct it and try again. Nothing was changed.",
+        "ID が一致しません：config.json の me は {login} ですが、{detail} は {identity} です。アンインストールして"
+        "いるのが誰かを確認し、修正してから再試行してください。何も変更していません。",
+    ),
+    "环境变量 BRIDGE_ME": ("the BRIDGE_ME environment variable", "環境変数 BRIDGE_ME"),
+    "{name} 的 BRIDGE_ME": ("BRIDGE_ME in {name}", "{name} の BRIDGE_ME"),
+    "在 contracts.md 里找不到唯一的本人名单行": (
+        "contracts.md must have exactly one member list row for you.",
+        "contracts.md のメンバー名簿に自分の行が 1 つだけ必要です。",
+    ),
+    "修改名单后核对失败，已取消": (
+        "The member list check failed after the change. Cancelled.",
+        "名簿の変更後の確認に失敗したため、取り消しました。",
+    ),
+}
