@@ -3316,7 +3316,8 @@
   });
 
   if (chatMembersEl && membersPanelEl) {
-    // 成员行和面板在可拖动的标题栏（pywebview-drag-region）里：按下时不往外传，免得点它变成拖窗口。
+    // 成员行和面板在标题栏的拖动区里。拖动区已把按钮和弹出面板算作不拖（mock.js 的 bindWindowDrag）；
+    // 按下时也不往外传，免得外层别的按下处理把它当成按在标题栏上。
     [chatMembersEl, membersPanelEl].forEach(function (el) {
       el.addEventListener("mousedown", function (ev) { ev.stopPropagation(); });
     });

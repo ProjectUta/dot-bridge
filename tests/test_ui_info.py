@@ -287,8 +287,10 @@ class MemberLineTests(unittest.TestCase):
     def test_panel_opens_without_dragging_the_window_and_closes_like_a_menu(self):
         script = read("chat.js")
         wiring = part(script, "if (chatMembersEl && membersPanelEl) {", "toSelectAllEl.addEventListener(")
-        # 标题栏是拖动区（pywebview-drag-region）：按下不往外传。
-        self.assertIn('<header class="chat-head pywebview-drag-region">', read("chat.html"))
+        # 标题栏是拖动区（bindWindowDrag，在捕获阶段听）：成员面板是 dialog，拖动区不从它开始拖；按下也不往外传。
+        self.assertIn('window.DotBridgeData.bindWindowDrag(document.getElementById("chat-head"), "chat");', script)
+        self.assertIn('id="chat-members-panel" role="dialog"', read("chat.html"))
+        self.assertIn("[role='dialog']", part(read("mock.js"), "bindWindowDrag: function", "region.addEventListener("))
         self.assertIn('el.addEventListener("mousedown", function (ev) { ev.stopPropagation(); });', wiring)
         self.assertIn("[chatMembersEl, membersPanelEl].forEach", wiring)
         self.assertIn('chatMembersEl.addEventListener("click", function (ev) {\n'
