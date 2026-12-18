@@ -2788,7 +2788,7 @@ require("./drawer.js");
                                     r"|setAttribute\(\s*[\"']style")
 
     def test_setup_says_what_could_not_be_saved_beside_each_preference(self):
-        # 第 1 步每一项都是选了就存，没有保存按钮；“已保存”和存不了的原因写在各自的卡片里，不在三张卡之后。
+        # 第 1 步每一项都是选了就存，没有保存按钮，存好了也不说（选中的就在眼前）；存不了的原因写在各自的卡片里，不在三张卡之后。
         class Tree(HTMLParser):
             VOID = {"meta", "link", "input", "br", "img", "hr"}
 
@@ -2820,8 +2820,8 @@ require("./drawer.js");
 
         for item, control in (("handoff", "pref-handoff-list"), ("workdir", "pref-workdir-input")):
             at = card(control)
-            for note in (f"pref-{item}-badge", f"pref-{item}-error"):
-                self.assertIs(tree.parents[note][at], tree.parents[control][at], note)
+            self.assertIs(tree.parents[f"pref-{item}-error"][at], tree.parents[control][at], item)
+            self.assertNotIn(f"pref-{item}-badge", tree.parents)
         # The reason a folder was refused, or why none could be picked, stands right under the field.
         field = tree.parents["pref-workdir-error"][-1]
         self.assertIs(tree.parents["pref-workdir-hint"][-1], field)
@@ -2846,8 +2846,6 @@ require("./drawer.js");
         setup = (WEB / "v2/setup.js").read_text("utf-8")
         self.assertIn("System PATH stays unchanged", setup)
         self.assertIn("Git コミット作成者", setup)
-        self.assertEqual(sum("config.json" in line and "ai_api_save_ok:" in line
-                             for line in setup.splitlines()), 3)
 
     def test_native_card_uses_the_page_solid_colors_even_without_dwm(self):
         colors = Mock()

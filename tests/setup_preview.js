@@ -141,8 +141,8 @@ async function checkApiForm(query) {
       assert(!JSON.stringify(body).includes(sample));
       url.value = "https://changed.invalid";
       get("setup-dialog-confirm").onclick();
+      await tick();   // a key is saved after whatever is being saved already
       assert.deepEqual(calls.pop(), [method, id, sample, "demo", custom]);
-      await tick();
     }
     assert.equal(key.value, "");
     const config = await api.apiProviders();
@@ -302,7 +302,7 @@ async function checkApiForm(query) {
     await polled({ok:false, done:true, phase:"cancelled", code:null, url:null});
     assert.deepEqual([button.disabled, button.textContent, login.get("gh-login-error").textContent, cancelShown()],
       [false, prompt, "", false]);
-    assert.ok(login.get("toast").textContent);
+    assert.equal(login.get("toast").textContent, "");   // the button to sign in is back: that says it
     // Signing in again works at once. A request that fails can be made again, and an account that was authorized
     // in the browser a moment before the request is signed in.
     button.onclick();
@@ -333,7 +333,7 @@ async function checkApiForm(query) {
     assert.equal((await demo.setupStatus()).github.logged_in, false);
     assert.equal((await demo.setupGhLogin(true)).ok, true);
     // AI step: only command-line tools found on this computer get a row (no "not installed" label, no install
-    // button); with none found the CLI choice is gone and a neutral note remains. Outside the model API form
+    // button); with none found the CLI choice is gone and a neutral note says so. Outside the model API form
     // (which names protocols, with their default address and model) and the default card (which lists available
     // backends), the only product names on the step are those of the rows, each in its own row.
     const products = /Claude|Codex|Antigravity|Anthropic|OpenAI|Gemini|DeepSeek/;
@@ -350,8 +350,8 @@ async function checkApiForm(query) {
       const rows = ai.get("ai-cli-list").children;
       assert.deepEqual(rows.map(row => row.children[0].children[0].children[0].textContent), names, preset);
       assert.equal(ai.get("ai-mode-cli-btn").classList.contains("is-hidden-el"), !names.length, preset);
-      // Once AI analysis is skipped there is nothing left to suggest: the note that offers skipping goes too.
-      assert.equal(ai.get("ai-cli-none-note").classList.contains("is-hidden-el"), names.length > 0 || preset === "skip", preset);
+      // It suggests nothing, so it stays when AI analysis is skipped.
+      assert.equal(ai.get("ai-cli-none-note").classList.contains("is-hidden-el"), names.length > 0, preset);
       if (!names.length) {
         ai.get("ai-mode-cli-btn").onclick();
         assert.equal(ai.get("ai-cli-panel").classList.contains("is-hidden-el"), true);
@@ -365,9 +365,9 @@ async function checkApiForm(query) {
       }
       if (preset === "skip") assert.ok(textOf(ai.get("ai-skip-active-banner")).trim(), preset);
       for (const [index, row] of rows.entries()) {
-        // name, version, sign-in state and maybe "Default"; actions only sign in or make default
-        assert.ok(row.children[0].children[0].children.length <= 4, preset);
-        assert.ok(row.children[1].children.length <= 2, preset);
+        // name, version and sign-in state; the only action is to sign in (the default is chosen on its own card)
+        assert.ok(row.children[0].children[0].children.length <= 3, preset);
+        assert.ok(row.children[1].children.length <= 1, preset);
         assert.ok(!products.test(textOf(row).split(names[index]).join("")), preset + " " + textOf(row));
       }
     }
@@ -445,7 +445,7 @@ async function checkApiForm(query) {
   busy.run("setup");
   await tick();
   busy.get("next-btn").onclick();
-  busy.get("tools-cards-root").children[0].children[6].children[0].onclick();
+  busy.get("tools-cards-root").children[0].children[5].children[0].onclick();
   busy.get("setup-dialog-confirm").onclick();
   await tick();
   const usable = wizard => ["later-btn", "setup-close-btn", "setup-minimize-btn"].map(id => wizard.get(id).disabled !== true);
@@ -457,7 +457,7 @@ async function checkApiForm(query) {
   // The window can come back before the download is done. Everything is as it was: the download can be cancelled,
   // and the window closed again.
   assert.deepEqual(usable(busy), [true, true, true]);
-  busy.get("tools-cards-root").children[0].children[3].children[2].children[1].onclick();
+  busy.get("tools-cards-root").children[0].children[5].children[1].onclick();
   await tick();
   busy.get("later-btn").onclick();
   await tick();
@@ -590,11 +590,14 @@ async function checkApiForm(query) {
   assert.deepEqual(finishing, [["status"], ["finish"], ["status"]]);
   assert.equal(last.get("toast").textContent, "Not ready");
   assert.deepEqual([last.get("finish-btn").disabled, last.get("recheck-btn").disabled], [false, false]);
+  // Accepted, the backend closes the window: the page stands still until it is gone, and Finish stays off.
   done = {ok: true};
+  last.get("toast").textContent = "";
   last.get("finish-btn").onclick();
   await tick();
   assert.deepEqual(finishing.slice(3), [["finish"]]);
-  assert.equal(last.get("toast").textContent, "Setup complete");
+  assert.deepEqual([last.get("toast").textContent, last.get("finish-btn").disabled, last.get("recheck-btn").disabled],
+    ["", true, false]);
   // A page that has not connected to the backend, or never does: close and Later ask the window itself.
   const alone = page("", "file:", "#setup-window");
   alone.run("setup");

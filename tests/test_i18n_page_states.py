@@ -389,12 +389,13 @@ const shown = id => hidden($(id)) ? "" : $(id).textContent;
         node(self, self.WIZARD + r"""
 assert.equal($("pref-save-btn"), null);
 prefs = Object.assign({}, prefs, {handoff_target: "codex-cli", handoff_saved: true});
-page.fire(chip(0), "click");
-assert.equal(shown("pref-handoff-badge"), "");
+const first = chip(0);
+first.focus();
+page.fire(first, "click");
+assert.equal(chip(0), first);                                  // the same button, and the keyboard is still on it
+assert.deepEqual([first.getAttribute("aria-checked"), document.activeElement], ["true", first]);
 await page.settle();
 assert.deepEqual(calls, [{handoff_target: "codex-cli"}]);      // only what was chosen
-assert.equal(shown("pref-handoff-badge"), "Saved");
-assert.equal(document.activeElement, chip(0));                 // the list was drawn anew; the keyboard stays on it
 type("/work/demo");
 await page.settle();
 assert.equal(calls.length, 1);                                 // not at every key
@@ -404,12 +405,12 @@ await page.settle();
 page.fire($("pref-workdir-input"), "keydown", {key: "Enter"}); // saved already: nothing more to send
 await page.settle();
 assert.deepEqual(calls.slice(1), [{default_workdir: "/work/demo"}]);
-assert.equal(shown("pref-workdir-badge"), "Saved");
 prefs = Object.assign({}, prefs, {default_workdir: null});
 page.fire($("pref-workdir-clear-btn"), "click");
 await page.settle();
 assert.deepEqual(calls.slice(2), [{default_workdir: null}]);
-assert.equal(shown("pref-workdir-badge"), "Saved");
+// Every choice is on screen by itself: nothing says that it was saved.
+assert.ok(!visibleTexts("").some(text => /saved|saving|recommended/i.test(text)), visibleTexts("").join("|"));
 """)
 
     def test_a_refused_folder_keeps_the_input_and_says_why_beside_it(self):
@@ -446,9 +447,7 @@ answer = () => new Promise(resolve => open.push(resolve));
 type("/work/one");
 leave();
 await page.settle();
-assert.equal(shown("pref-workdir-badge"), "Saving…");
 assert.equal($("later-btn").disabled, false);                  // the press that left the field may be on it
-const before = chip(0);
 page.fire(chip(0), "click");
 page.fire($("later-btn"), "click");
 await page.settle();
@@ -457,7 +456,7 @@ assert.equal(left, 0);
 type("/work/two");                                             // changed again while the first is out
 open.shift()({ok: true});
 await page.settle();
-assert.equal(shown("pref-workdir-badge"), "");                 // the answer was about the old folder
+assert.equal($("pref-workdir-input").value, "/work/two");      // the answer was about the old folder
 while (open.length) { open.shift()({ok: true}); await page.settle(); }
 assert.deepEqual(calls, [{default_workdir: "/work/one"}, {handoff_target: "codex-cli"}, {default_workdir: "/work/two"}]);
 assert.equal(left, 1);
@@ -582,8 +581,9 @@ const install = async () => {
   await page.settle();
 };
 const box = text => card.querySelectorAll(".setup-callout").find(el => el.textContent.startsWith(text) && !hidden(el));
+const before = visibleTexts("#setup-dialog-backdrop");
 await install();
-assert.ok(box("Installation cancelled") && !box("Installation cancelled").classList.contains("setup-callout--danger"));
+assert.deepEqual(visibleTexts("#setup-dialog-backdrop"), before);   // the card is as it was, and that says it
 end = {ok: false, done: true, phase: "failed", error: "Disk full"};
 await install();
 assert.ok(box("Disk full").classList.contains("setup-callout--danger"));
@@ -612,8 +612,8 @@ assert.equal($("ai-api-test-btn").textContent, "Test connection");
 page.fire($("ai-api-save-btn"), "click");
 page.fire($("setup-dialog-confirm"), "click");
 await page.settle();
-assert.ok($("ai-api-feedback").textContent.startsWith("Key saved"));
-assert.ok(!$("toast").textContent.startsWith("Key saved"));      // once: over the next choice it would be in the way
+assert.equal($("ai-api-saved-pill").textContent, "Saved (ending 7890)");   // once, beside the name of the key
+assert.deepEqual([$("ai-api-feedback").textContent, $("toast").textContent, $("ai-api-key-input").value], ["", "", ""]);
 page.fire($("ai-skip-btn"), "click");
 page.fire($("setup-dialog-confirm"), "click");
 await page.settle();

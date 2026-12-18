@@ -35,7 +35,6 @@
       fix_now: "去处理",
       none_val: "-",
       days_unit: " 天",
-      req_badge: "必需",
       opt_badge: "可选",
       active_key: "请先选择其他后端或确认跳过，再删除当前密钥。",
       cli_restart: "完成后请点击“重新检测”。",
@@ -57,11 +56,11 @@
         "安装检查与完成"
       ],
       step_descs: [
-        "先设置界面语言、默认转交软件与工作文件夹，后续随时可在设置中修改。",
-        "Dot Bridge 使用独立的私有 Git 与 GitHub CLI，不修改系统 PATH 与全局 Git 配置。",
+        "设置界面语言、转交软件与工作文件夹，之后随时可在设置中修改。",
+        "Dot Bridge 使用独立的私有 Git 与 GitHub CLI，不修改全局 Git 配置。",
         "登录 GitHub 账号以便收发群聊信件，并确认用于提交的署名信息。",
-        "选择本机已有的 AI 命令行工具或模型 API，也可以暂时跳过 AI 分析。",
-        "核对全部必需项与内置运行时版本；必需项全部通过后即可完成引导。"
+        "选择本机已有的 AI 命令行工具，或模型 API。",
+        "核对全部必需项与内置运行时版本。"
       ],
       step_meta_done: "已完成",
       step_meta_pending: "待配置",
@@ -70,13 +69,11 @@
       step_meta_skipped: "已跳过",
       /* Step 1 */
       pref_lang_label: "界面语言",
-      pref_lang_hint: "切换后立即生效，引导页面与 Dot Bridge 主界面都会按所选语言显示。",
+      pref_lang_hint: "Dot Bridge 主界面也会一起切换。",
       pref_handoff_label: "转交给哪个软件",
-      pref_handoff_hint: "仅列出本机检测到的桌面应用或 CLI；稍后可随时在设置中修改。",
+      pref_handoff_hint: "仅列出本机检测到的桌面应用或 CLI。",
       pref_handoff_none: "暂不设置",
-      pref_handoff_none_hint: "当前未检测到可用的桌面应用或 CLI，将默认设为暂不设置，后续可在设置中修改。",
-      pref_handoff_saved: "已保存",
-      pref_handoff_auto: "自动推荐",
+      pref_handoff_none_hint: "当前未检测到可用的桌面应用或 CLI。",
       pref_workdir_label: "默认工作文件夹（可选）",
       pref_workdir_placeholder: "留空，或填绝对路径",
       pref_workdir_hint: "请选择 GitHub 仓库的克隆根目录。添加匹配的群组时才会预填，此处不改动文件。",
@@ -84,7 +81,6 @@
       pref_workdir_picker_unavailable: "当前环境暂不支持选择文件夹对话框，请直接在上方输入框手动输入路径。",
       pref_workdir_picker_failed: "无法打开文件夹选择窗口，请直接在上方输入框手动输入路径。",
       pref_workdir_clear: "清空",
-      pref_saving: "保存中…",
       pref_save_fail: "没有保存成功，请再试一次。",
       /* Step 2 */
       tools_isolation_note: "所有下载均来自官方固定版本并核对 SHA-256，仅解压到 Dot Bridge 安装目录的 runtime/，不修改系统 PATH，卸载时可一并清理。",
@@ -112,9 +108,8 @@
       tool_dl_confirm_title: "确认下载并安装 ",
       tool_dl_confirm_intro: "即将从以下官方地址下载固定版本，核对 SHA-256 后安装到 Dot Bridge 私有目录 runtime/：",
       tool_dl_confirm_btn: "确认下载并安装",
-      tool_install_ok: "安装完成并已通过自检",
-      tool_install_cancelled: "已取消安装，未保留临时文件",
       tool_install_fail: "安装失败",
+      tool_failed_away: "{tool} 安装失败，原因写在第 2 步。",
       phase_starting: "准备中…",
       phase_download: "正在下载…",
       phase_verify: "正在核对 SHA-256…",
@@ -131,17 +126,13 @@
       gh_logged_in: "已登录",
       gh_logged_out: "未登录",
       gh_need_attention: "需处理",
-      gh_auth_desc_in: "当前已复用本机 GitHub CLI 登录账号，添加群组时将默认使用该身份。",
+      gh_auth_desc_in: "添加群组时默认使用这个账号。",
       gh_auth_desc_out: "点击下方按钮启动 GitHub 浏览器设备授权；完成后将自动重新检测账号。",
-      gh_account_label: "GitHub 账号（默认身份）",
-      gh_cred_store_label: "凭据存储",
-      gh_cred_store_ok: "系统凭据库（安全）",
+      gh_account_label: "用户名",
       gh_login_btn: "登录 GitHub",
       gh_retry_btn: "重新登录 GitHub",
-      gh_logging_in: "授权中…",
       gh_cancel_btn: "取消登录",
       gh_cancelling: "正在取消…",
-      gh_login_cancelled: "已取消 GitHub 登录",
       gh_shared_note: "Dot Bridge 要求 gh 使用系统凭据库。此登录与本机其他 gh 共用，卸载后仍会保留。",
       gh_confirm_title: "确认登录 GitHub",
       gh_confirm_body: "即将调用 GitHub CLI 进行浏览器设备授权。请注意：",
@@ -159,8 +150,8 @@
       gh_phase_starting: "正在启动设备授权…",
       gh_phase_device: "等待你在浏览器完成授权…",
       gh_phase_recheck: "授权已返回，正在核对登录状态与提交身份…",
-      gh_login_done: "GitHub 登录成功",
       gh_login_fail: "GitHub 登录失败",
+      gh_failed_away: "GitHub 登录失败，原因写在第 3 步。",
       gh_identity_title: "Git 提交身份",
       gh_identity_ok: "已就绪",
       gh_identity_missing: "缺失",
@@ -183,13 +174,11 @@
       ai_mode_none_configured: "暂未配置",
       ai_cli_heading: "命令行 AI 工具",
       ai_cli_recheck_hint: "已在终端登录？请点击右上角“重新检测”。",
-      ai_cli_none_found: "本机没有检测到可用的 AI 命令行工具。可以使用 API 密钥，或先跳过，以后在设置里修改。",
+      ai_cli_none_found: "本机没有检测到可用的 AI 命令行工具。",
       ai_cli_logged_in: "已登录",
       ai_cli_not_logged_in: "未登录",
       ai_cli_login_unknown: "登录状态需确认",
       ai_cli_login_btn: "在终端中登录",
-      ai_cli_use_btn: "设为默认",
-      ai_cli_current_tag: "当前默认",
       ai_cli_confirm_login_title: "确认在终端中登录 ",
       ai_cli_confirm_intro: "Dot Bridge 不会在后台静默运行命令。确认后将打开一个新的终端窗口并执行以下命令：",
       ai_cli_confirm_btn: "打开终端运行",
@@ -214,7 +203,6 @@
       ai_api_save_btn: "保存配置",
       ai_api_saving: "保存中…",
       ai_api_test_ok: "连接测试成功",
-      ai_api_save_ok: "密钥已存入系统凭据库，模型和地址已保存到 config.json。",
       api_reset: "恢复官方地址",
       api_destination: "请确认密钥的目标主机",
       ai_api_err_need_key: "请先输入 API 密钥。",
@@ -222,15 +210,11 @@
       ai_api_delete_title: "删除已保存的 API 密钥",
       ai_api_delete_body: "将删除此接口格式已保存的密钥，保留模型名和地址。确认删除吗？",
       ai_api_delete_confirm: "确认删除",
-      ai_api_deleted_toast: "已删除该接口格式的密钥",
       ai_default_title: "默认 AI 分析后端",
-      ai_default_desc: "请选择 Dot Bridge 分析来信时默认使用的后端：",
-      ai_default_current: "当前默认：",
-      ai_backend_switched: "默认 AI 后端已更新",
       ai_skip_desc: "也可以先不用 AI 分析，之后随时在设置中开启。",
-      ai_skip_btn: "暂时跳过（不用 AI 分析）",
+      ai_skip_btn: "暂时跳过",
       ai_skip_active_title: "当前已选择：不使用 AI 分析",
-      ai_skip_active_body: "本地安全检查仍会照常执行并拦截，转交信件将标注“未经 AI 分析”。你随时可以在下方或设置中启用 AI 分析。",
+      ai_skip_active_body: "本地安全检查仍会照常执行并拦截，转交信件将标注“未经 AI 分析”。",
       ai_skip_dialog_title: "确认暂时跳过 AI 分析？",
       ai_skip_dialog_points: [
         "不进行 AI 分析，也不会弹出分析结果卡片。",
@@ -241,8 +225,6 @@
       ai_skip_dialog_confirm: "确认跳过（不用 AI 分析）",
       /* Step 5 */
       finish_checklist_title: "环境与配置核对",
-      finish_ready_yes: "全部必需项已通过",
-      finish_ready_no: "仍有必需项未通过",
       finish_runtime_title: "内置运行时版本与发布日期",
       finish_age_title: "建议更新 Dot Bridge",
       finish_age_body: "检测到部分内置运行时的上游发布日期已满 90 天，建议尽快更新 Dot Bridge 以获取最新安全修复。",
@@ -250,7 +232,6 @@
       rt_col_version: "版本",
       rt_col_date: "上游发布日期",
       rt_col_age: "距今",
-      rt_age_warn: "（满 90 天建议更新）",
       sum_python: "Python 运行时",
       sum_git: "Git",
       sum_gh: "GitHub CLI (gh)",
@@ -264,16 +245,11 @@
       sum_workdir_empty: "未设置",
       footer_finish_blocked: "需先完成全部必需项才能点击完成",
       footer_ai_blocked: "先选一个默认 AI，或暂时跳过",
-      finish_done_title: "安装引导已完成",
-      finish_done_body: "所有必需项均已就绪。现在可以关闭此引导窗口并打开 Dot Bridge 添加群组。",
       later_unsaved_hint: "点“稍后再说”或右上角的关闭键将不保存这些更改，直接关闭引导。",
       window_minimize: "最小化安装引导",
       window_close: "关闭安装引导，稍后再继续",
       window_minimize_failed: "无法最小化安装引导",
       dev_title: "我的设备",
-      dev_pill_found: "发现已有设备",
-      dev_pill_waiting: "等待连接",
-      dev_pill_reset: "已重置",
       dev_repo_label: "设备仓库",
       dev_name_label: "这台电脑的名称",
       dev_name_hint: "1 至 40 个可显示字符，用于区分不同电脑。",
@@ -322,7 +298,6 @@
       fix_now: "Configure",
       none_val: "-",
       days_unit: " days",
-      req_badge: "Required",
       opt_badge: "Optional",
       active_key: "Choose another backend or confirm Skip before deleting the active key.",
       cli_restart: "Click Re-check when done.",
@@ -344,10 +319,10 @@
         "Summary and finish"
       ],
       step_descs: [
-        "Choose your interface language, default handoff target, and optional default working folder.",
-        "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your system PATH or global Git config.",
+        "Choose your interface language, handoff target and default working folder. You can change them later in Settings.",
+        "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your global Git config.",
         "Sign in to GitHub to send and receive group letters, and verify your Git commit identity.",
-        "Choose an AI command-line tool already on this device or a model API, or skip AI analysis for now.",
+        "Choose an AI command-line tool on this device, or a model API.",
         "Review all required checks and bundled runtime versions before finishing setup."
       ],
       step_meta_done: "Done",
@@ -357,13 +332,11 @@
       step_meta_skipped: "Skipped",
       /* Step 1 */
       pref_lang_label: "Interface language",
-      pref_lang_hint: "Applies immediately across this wizard and Dot Bridge.",
+      pref_lang_hint: "Dot Bridge itself switches too.",
       pref_handoff_label: "Handoff target",
-      pref_handoff_hint: "Only desktop apps and CLIs detected on this device are listed. You can change this later in Settings.",
+      pref_handoff_hint: "Only desktop apps and CLIs detected on this device are listed.",
       pref_handoff_none: "Not set",
-      pref_handoff_none_hint: "No available desktop app or CLI was detected yet. Leaving unset for now; you can change this in Settings later.",
-      pref_handoff_saved: "Saved",
-      pref_handoff_auto: "Recommended",
+      pref_handoff_none_hint: "No available desktop app or CLI was detected yet.",
       pref_workdir_label: "Default working folder (optional)",
       pref_workdir_placeholder: "Leave empty, or a full path",
       pref_workdir_hint: "The root folder of a GitHub clone. It is suggested when you add a matching group. Nothing is changed here.",
@@ -371,7 +344,6 @@
       pref_workdir_picker_unavailable: "Folder picker is unavailable here. Enter the folder path manually above.",
       pref_workdir_picker_failed: "Could not open the folder picker. Enter the folder path manually above.",
       pref_workdir_clear: "Clear",
-      pref_saving: "Saving…",
       pref_save_fail: "Not saved. Please try again.",
       /* Step 2 */
       tools_isolation_note: "Downloads use pinned official releases verified with SHA-256 and extract only into Dot Bridge's private runtime/ directory. Uninstall can remove the private tools. System PATH stays unchanged.",
@@ -399,9 +371,8 @@
       tool_dl_confirm_title: "Confirm download for ",
       tool_dl_confirm_intro: "Dot Bridge will download the pinned official archive below, verify its SHA-256 hash, and install it privately under runtime/:",
       tool_dl_confirm_btn: "Download and install",
-      tool_install_ok: "Installed and verified",
-      tool_install_cancelled: "Installation cancelled; no files kept",
       tool_install_fail: "Installation failed",
+      tool_failed_away: "{tool} could not be installed. Step 2 says why.",
       phase_starting: "Starting…",
       phase_download: "Downloading…",
       phase_verify: "Verifying SHA-256…",
@@ -418,17 +389,13 @@
       gh_logged_in: "Signed in",
       gh_logged_out: "Not signed in",
       gh_need_attention: "Attention needed",
-      gh_auth_desc_in: "Reusing your active GitHub CLI login. This account is the default identity when adding groups.",
+      gh_auth_desc_in: "Used by default when you add a group.",
       gh_auth_desc_out: "Click below to sign in via GitHub browser device authentication. Status refreshes automatically once complete.",
-      gh_account_label: "GitHub account (default identity)",
-      gh_cred_store_label: "Credential storage",
-      gh_cred_store_ok: "System credential store",
+      gh_account_label: "Username",
       gh_login_btn: "Sign in to GitHub",
       gh_retry_btn: "Sign in to GitHub again",
-      gh_logging_in: "Signing in…",
       gh_cancel_btn: "Cancel sign-in",
       gh_cancelling: "Cancelling…",
-      gh_login_cancelled: "GitHub sign-in cancelled",
       gh_shared_note: "Dot Bridge requires gh to use the system credential store. The login is shared with other gh installations and survives uninstall.",
       gh_confirm_title: "Confirm GitHub sign-in",
       gh_confirm_body: "Dot Bridge will start GitHub CLI browser device authentication. Please note:",
@@ -446,8 +413,8 @@
       gh_phase_starting: "Starting device authorization…",
       gh_phase_device: "Waiting for browser authorization…",
       gh_phase_recheck: "Authorization finished, re-checking account and commit identity…",
-      gh_login_done: "Signed in to GitHub",
       gh_login_fail: "GitHub sign-in failed",
+      gh_failed_away: "GitHub sign-in failed. Step 3 says why.",
       gh_identity_title: "Git commit identity",
       gh_identity_ok: "Ready",
       gh_identity_missing: "Missing",
@@ -470,13 +437,11 @@
       ai_mode_none_configured: "Not configured",
       ai_cli_heading: "AI command-line tools",
       ai_cli_recheck_hint: "Signed in via terminal? Click Re-check.",
-      ai_cli_none_found: "No AI command-line tool was found on this device. You can use an API key, or skip for now and change this later in Settings.",
+      ai_cli_none_found: "No AI command-line tool was found on this device.",
       ai_cli_logged_in: "Signed in",
       ai_cli_not_logged_in: "Not signed in",
       ai_cli_login_unknown: "Sign-in status unknown",
       ai_cli_login_btn: "Sign in in terminal",
-      ai_cli_use_btn: "Set as default",
-      ai_cli_current_tag: "Default",
       ai_cli_confirm_login_title: "Sign in in terminal: ",
       ai_cli_confirm_intro: "Dot Bridge never runs commands silently in the background. Confirm to open a new terminal window running this exact command:",
       ai_cli_confirm_btn: "Open terminal",
@@ -491,7 +456,7 @@
       ai_api_model_label: "Model",
       ai_api_url_label: "Base URL",
       ai_api_protocol: "API format",
-      ai_api_url_hint: "Include the version prefix in the HTTPS URL. Dot Bridge adds {path} automatically.",
+      ai_api_url_hint: "HTTPS URL up to the version prefix. Dot Bridge adds {path}.",
       ai_api_model_required: "Enter the model name provided by your service.",
       ai_api_no_secret: "Keep the key out of the URL and model name.",
       ai_api_stored_key: "Leave blank to test with the saved key",
@@ -501,7 +466,6 @@
       ai_api_save_btn: "Save",
       ai_api_saving: "Saving…",
       ai_api_test_ok: "Connection successful",
-      ai_api_save_ok: "Key saved in the system credential store. Model and endpoint saved in config.json.",
       api_reset: "Reset to official endpoint",
       api_destination: "Confirm destination host for this key",
       ai_api_err_need_key: "Enter an API key first.",
@@ -509,27 +473,21 @@
       ai_api_delete_title: "Delete saved API key",
       ai_api_delete_body: "Delete the saved key for this API format? The model and URL will be kept.",
       ai_api_delete_confirm: "Delete key",
-      ai_api_deleted_toast: "Saved key deleted",
       ai_default_title: "Default AI backend",
-      ai_default_desc: "Choose which configured backend Dot Bridge should use by default for analyzing letters:",
-      ai_default_current: "Default: ",
-      ai_backend_switched: "Default AI backend updated",
       ai_skip_desc: "You can also skip AI analysis for now and turn it on anytime in Settings.",
-      ai_skip_btn: "Skip for now (no AI analysis)",
+      ai_skip_btn: "Skip for now",
       ai_skip_active_title: "Currently selected: No AI analysis",
-      ai_skip_active_body: "Local safety checks still run and block as usual. Handed-off letters are marked as not analyzed by AI. You can turn AI analysis on below or in Settings anytime.",
+      ai_skip_active_body: "Local checks still run and can block letters. Handed-off letters are marked as not analyzed by AI.",
       ai_skip_dialog_title: "Skip AI analysis for now?",
       ai_skip_dialog_points: [
         "No AI analysis will run and no AI analysis cards will be shown.",
-        "Local checks (member list, change scope, repository warnings, protocol version, receipt restore) still run and still block.",
+        "Local checks (member list, change scope, repository warnings, protocol version, receipt restore) still run and can block letters.",
         "Letters and handoff files will be clearly marked: Not analyzed by AI, please verify content yourself.",
         "You can switch to a CLI or API backend anytime later in Settings."
       ],
       ai_skip_dialog_confirm: "Confirm skip (no AI analysis)",
       /* Step 5 */
       finish_checklist_title: "Setup checklist",
-      finish_ready_yes: "All required checks passed",
-      finish_ready_no: "Required items incomplete",
       finish_runtime_title: "Bundled runtime versions and release dates",
       finish_age_title: "Updating Dot Bridge is recommended",
       finish_age_body: "One or more bundled runtimes are 90+ days past their upstream release date. Consider updating Dot Bridge for the latest fixes.",
@@ -537,7 +495,6 @@
       rt_col_version: "Version",
       rt_col_date: "Released",
       rt_col_age: "Age",
-      rt_age_warn: " (update recommended)",
       sum_python: "Python runtime",
       sum_git: "Git",
       sum_gh: "GitHub CLI (gh)",
@@ -551,16 +508,11 @@
       sum_workdir_empty: "Not set",
       footer_finish_blocked: "Complete all required items to enable Finish",
       footer_ai_blocked: "Choose a default AI, or skip for now",
-      finish_done_title: "Setup complete",
-      finish_done_body: "All required items are ready. You may now close this window and start using Dot Bridge.",
       later_unsaved_hint: "Later or the close button at the top right closes Setup without saving these changes.",
       window_minimize: "Minimize Setup",
       window_close: "Close Setup and continue later",
       window_minimize_failed: "Could not minimize Setup",
       dev_title: "My Devices",
-      dev_pill_found: "Existing devices found",
-      dev_pill_waiting: "Waiting to connect",
-      dev_pill_reset: "Reset complete",
       dev_repo_label: "Device repository",
       dev_name_label: "Name for this computer",
       dev_name_hint: "1 to 40 printable characters, to tell your computers apart.",
@@ -609,7 +561,6 @@
       fix_now: "設定する",
       none_val: "-",
       days_unit: " 日",
-      req_badge: "必須",
       opt_badge: "任意",
       active_key: "別のバックエンドを選択するかスキップを確定してからキーを削除してください。",
       cli_restart: "完了したら「再検出」を押してください。",
@@ -631,11 +582,11 @@
         "確認と完了"
       ],
       step_descs: [
-        "表示言語、引き継ぎ先ソフト、デフォルト作業フォルダーを設定します。後からいつでも変更できます。",
-        "Dot Bridge 専用の Git と GitHub CLI を利用します。システム PATH やグローバル Git 設定は変更しません。",
+        "表示言語、引き継ぎ先ソフト、デフォルト作業フォルダーを設定します。後から設定でいつでも変更できます。",
+        "Dot Bridge 専用の Git と GitHub CLI を利用します。グローバル Git 設定は変更しません。",
         "グループの手紙の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
-        "この端末にある AI のコマンドラインツールかモデル API を選びます。AI 分析を今はスキップすることもできます。",
-        "必須項目とランタイムのバージョンを確認します。必須項目がすべて揃うと完了できます。"
+        "この端末にある AI のコマンドラインツールか、モデル API を選びます。",
+        "必須項目とランタイムのバージョンを確認します。"
       ],
       step_meta_done: "完了",
       step_meta_pending: "未設定",
@@ -644,13 +595,11 @@
       step_meta_skipped: "スキップ",
       /* Step 1 */
       pref_lang_label: "表示言語",
-      pref_lang_hint: "選択すると即座にこのガイドと Dot Bridge 本体に反映されます。",
+      pref_lang_hint: "Dot Bridge 本体の表示も切り替わります。",
       pref_handoff_label: "引き継ぎ先ソフト",
-      pref_handoff_hint: "この端末で検出されたデスクトップアプリまたは CLI のみ表示します。後で設定から変更できます。",
+      pref_handoff_hint: "この端末で検出されたデスクトップアプリまたは CLI のみ表示します。",
       pref_handoff_none: "設定しない",
-      pref_handoff_none_hint: "利用可能なアプリや CLI が検出されていません。「設定しない」として進め、後で設定から変更できます。",
-      pref_handoff_saved: "保存済み",
-      pref_handoff_auto: "おすすめ",
+      pref_handoff_none_hint: "利用可能なアプリや CLI が検出されていません。",
       pref_workdir_label: "デフォルト作業フォルダー（任意）",
       pref_workdir_placeholder: "空欄、または絶対パス",
       pref_workdir_hint: "GitHub のクローン先フォルダーを選択してください。一致するグループだけに入力候補が表示されます。ここではファイルを変更しません。",
@@ -658,7 +607,6 @@
       pref_workdir_picker_unavailable: "この環境ではフォルダー選択ダイアログを利用できません。上の入力欄にパスを直接入力してください。",
       pref_workdir_picker_failed: "フォルダー選択ダイアログを開けませんでした。上の入力欄にパスを直接入力してください。",
       pref_workdir_clear: "クリア",
-      pref_saving: "保存しています…",
       pref_save_fail: "保存できませんでした。もう一度お試しください。",
       /* Step 2 */
       tools_isolation_note: "公式の固定バージョンを SHA-256 検証のうえ Dot Bridge 専用ディレクトリ runtime/ に展開します。システム PATH は変更せず、アンインストール時にまとめて削除できます。",
@@ -686,9 +634,8 @@
       tool_dl_confirm_title: "ダウンロードとインストールの確認：",
       tool_dl_confirm_intro: "以下の公式アーカイブをダウンロードし、SHA-256 検証後に Dot Bridge 専用の runtime/ へ配置します：",
       tool_dl_confirm_btn: "ダウンロードしてインストール",
-      tool_install_ok: "インストールと自己検証が完了しました",
-      tool_install_cancelled: "インストールをキャンセルしました。一時ファイルは残っていません。",
       tool_install_fail: "インストールに失敗しました",
+      tool_failed_away: "{tool} をインストールできませんでした。理由はステップ 2 に表示しています。",
       phase_starting: "開始しています…",
       phase_download: "ダウンロード中…",
       phase_verify: "SHA-256 を検証中…",
@@ -705,17 +652,13 @@
       gh_logged_in: "ログイン済み",
       gh_logged_out: "未ログイン",
       gh_need_attention: "要確認",
-      gh_auth_desc_in: "この端末の GitHub CLI ログインを再利用しています。グループ追加時のデフォルト ID になります。",
+      gh_auth_desc_in: "グループを追加するとき、既定でこのアカウントを使います。",
       gh_auth_desc_out: "下のボタンからブラウザのデバイス認証を開始します。認証完了後に自動で再検出します。",
-      gh_account_label: "GitHub アカウント（デフォルト ID）",
-      gh_cred_store_label: "認証情報の保存先",
-      gh_cred_store_ok: "システム認証情報ストア",
+      gh_account_label: "ユーザー名",
       gh_login_btn: "GitHub にログイン",
       gh_retry_btn: "GitHub に再ログイン",
-      gh_logging_in: "認証中…",
       gh_cancel_btn: "ログインをキャンセル",
       gh_cancelling: "キャンセル中…",
-      gh_login_cancelled: "GitHub へのログインをキャンセルしました",
       gh_shared_note: "システム認証情報ストアの使用が必要です。ログインは他の gh と共有され、アンインストール後も残ります。",
       gh_confirm_title: "GitHub ログインの確認",
       gh_confirm_body: "GitHub CLI によるブラウザデバイス認証を開始します。以下をご確認ください：",
@@ -733,8 +676,8 @@
       gh_phase_starting: "デバイス認証を開始しています…",
       gh_phase_device: "ブラウザでの認証完了を待機中…",
       gh_phase_recheck: "認証が完了しました。アカウントと作成者情報を再確認中…",
-      gh_login_done: "GitHub にログインしました",
       gh_login_fail: "GitHub ログインに失敗しました",
+      gh_failed_away: "GitHub ログインに失敗しました。理由はステップ 3 に表示しています。",
       gh_identity_title: "Git コミット作成者",
       gh_identity_ok: "準備完了",
       gh_identity_missing: "未設定",
@@ -757,13 +700,11 @@
       ai_mode_none_configured: "未設定",
       ai_cli_heading: "CLI AI ツール",
       ai_cli_recheck_hint: "ターミナルでログインしたら、右上の「再検出」を押してください。",
-      ai_cli_none_found: "この端末では AI のコマンドラインツールが見つかりませんでした。API キーを使うか、今はスキップして後で設定から変更できます。",
+      ai_cli_none_found: "この端末では AI のコマンドラインツールが見つかりませんでした。",
       ai_cli_logged_in: "ログイン済み",
       ai_cli_not_logged_in: "未ログイン",
       ai_cli_login_unknown: "ログイン状態未確認",
       ai_cli_login_btn: "ターミナルでログイン",
-      ai_cli_use_btn: "既定に設定",
-      ai_cli_current_tag: "既定",
       ai_cli_confirm_login_title: "ターミナルでログイン：",
       ai_cli_confirm_intro: "Dot Bridge はバックグラウンドでコマンドを自動実行しません。確認すると新しいターミナルで次のコマンドを実行します：",
       ai_cli_confirm_btn: "ターミナルを開く",
@@ -786,9 +727,8 @@
       ai_api_test_btn: "接続テスト",
       ai_api_testing: "テスト中…",
       ai_api_save_btn: "保存",
-      ai_api_saving: "保存しています…",
+      ai_api_saving: "保存中…",
       ai_api_test_ok: "接続に成功しました",
-      ai_api_save_ok: "キーはシステム認証情報ストアに、モデルと URL は config.json に保存しました。",
       api_reset: "公式 URL に戻す",
       api_destination: "キーの送信先ホストを確認",
       ai_api_err_need_key: "先に API キーを入力してください。",
@@ -796,27 +736,21 @@
       ai_api_delete_title: "保存済み API キーを削除",
       ai_api_delete_body: "この形式で保存したキーを削除しますか？モデル名と URL は残ります。",
       ai_api_delete_confirm: "削除する",
-      ai_api_deleted_toast: "保存したキーを削除しました",
       ai_default_title: "既定の AI 分析バックエンド",
-      ai_default_desc: "手紙の分析に使用する既定のバックエンドを選択してください：",
-      ai_default_current: "既定：",
-      ai_backend_switched: "既定の AI バックエンドを更新しました",
       ai_skip_desc: "AI 分析を今はスキップして、後で設定からいつでも有効にすることもできます。",
-      ai_skip_btn: "今はスキップ（AI 分析なし）",
+      ai_skip_btn: "今はスキップ",
       ai_skip_active_title: "現在の選択：AI 分析なし",
-      ai_skip_active_body: "ローカル安全検査は通常どおり動作しブロックします。引き継ぐ手紙には「AI 分析なし」と明記されます。下の選択肢や設定から、いつでも AI 分析を有効にできます。",
+      ai_skip_active_body: "ローカル検査は通常どおり動作し、手紙をブロックできます。引き継ぐ手紙には「AI 分析なし」と明記されます。",
       ai_skip_dialog_title: "AI 分析をスキップしますか？",
       ai_skip_dialog_points: [
         "AI 分析は実行されず、分析結果カードも表示されません。",
-        "AI を使わないローカル検査（メンバーリスト・変更範囲・リポジトリ警告・プロトコル版・既読復元）は通常どおり実行・ブロックされます。",
+        "AI を使わないローカル検査（メンバーリスト・変更範囲・リポジトリ警告・プロトコル版・既読復元）は通常どおり動作し、必要に応じて手紙をブロックします。",
         "引き継ぐ手紙と引き継ぎファイルの冒頭に「AI 分析なし・内容はご自身で確認してください」と明記されます。",
         "後からいつでも Dot Bridge の設定で CLI または API に切り替えられます。"
       ],
       ai_skip_dialog_confirm: "スキップを確定（AI 分析なし）",
       /* Step 5 */
       finish_checklist_title: "セットアップ確認一覧",
-      finish_ready_yes: "必須項目はすべて準備完了",
-      finish_ready_no: "未完了の必須項目があります",
       finish_runtime_title: "内蔵ランタイムのバージョンとリリース日",
       finish_age_title: "Dot Bridge の更新をおすすめします",
       finish_age_body: "一部の内蔵ランタイムが公式リリース日から 90 日以上経過しています。最新の修正のため Dot Bridge の更新をご検討ください。",
@@ -824,7 +758,6 @@
       rt_col_version: "バージョン",
       rt_col_date: "公式リリース日",
       rt_col_age: "経過",
-      rt_age_warn: "（90日以上経過・更新推奨）",
       sum_python: "Python ランタイム",
       sum_git: "Git",
       sum_gh: "GitHub CLI (gh)",
@@ -838,16 +771,11 @@
       sum_workdir_empty: "未設定",
       footer_finish_blocked: "必須項目をすべて完了すると「完了」を押せます",
       footer_ai_blocked: "既定の AI を選ぶか、今はスキップしてください",
-      finish_done_title: "セットアップが完了しました",
-      finish_done_body: "必須項目がすべて準備完了です。このウィンドウを閉じて Dot Bridge を使い始められます。",
       later_unsaved_hint: "「後で行う」か右上の閉じるボタンを押すと、この変更を保存せずにセットアップを閉じます。",
       window_minimize: "セットアップを最小化",
       window_close: "セットアップを閉じて後で続ける",
       window_minimize_failed: "セットアップを最小化できませんでした",
       dev_title: "自分の端末",
-      dev_pill_found: "既存の端末を検出",
-      dev_pill_waiting: "接続待ち",
-      dev_pill_reset: "リセット完了",
       dev_repo_label: "端末リポジトリ",
       dev_name_label: "この PC の名前",
       dev_name_hint: "端末を見分けるための名前（表示できる文字で 1～40 文字）",
@@ -891,6 +819,7 @@
   var recheckBtnLabelEl = document.getElementById("recheck-btn-label");
   var minimizeBtnEl = document.getElementById("setup-minimize-btn");
   var closeBtnEl = document.getElementById("setup-close-btn");
+  var setupBodyEl = document.getElementById("setup-body");
   var globalErrorBoxEl = document.getElementById("global-error-box");
   var loadingNoteEl = document.getElementById("setup-loading");
 
@@ -907,7 +836,6 @@
   var prefLangGridEl = document.getElementById("pref-lang-grid");
   var prefLangHintEl = document.getElementById("pref-lang-hint");
   var prefHandoffLabelEl = document.getElementById("pref-handoff-label");
-  var prefHandoffBadgeEl = document.getElementById("pref-handoff-badge");
   var prefHandoffListEl = document.getElementById("pref-handoff-list");
   var prefHandoffHintEl = document.getElementById("pref-handoff-hint");
   var prefWorkdirLabelEl = document.getElementById("pref-workdir-label");
@@ -917,7 +845,6 @@
   var prefWorkdirClearBtnEl = document.getElementById("pref-workdir-clear-btn");
   var prefWorkdirHintEl = document.getElementById("pref-workdir-hint");
   var prefWorkdirPickerNoteEl = document.getElementById("pref-workdir-picker-note");
-  var prefWorkdirBadgeEl = document.getElementById("pref-workdir-badge");
   var prefErrorEls = {
     handoff: document.getElementById("pref-handoff-error"),
     workdir: document.getElementById("pref-workdir-error")
@@ -947,6 +874,7 @@
   var ghLoginBtnEl = document.getElementById("gh-login-btn");
   var ghCancelBtnEl = document.getElementById("gh-cancel-btn");
   var ghLoginPhaseTextEl = document.getElementById("gh-login-phase-text");
+  var ghLoginActionsEl = document.getElementById("gh-login-actions");
   var ghSharedNoteEl = document.getElementById("gh-shared-note");
   var ghIdentityTitleEl = document.getElementById("gh-identity-title");
   var ghIdentityPillEl = document.getElementById("gh-identity-pill");
@@ -1010,18 +938,14 @@
   var aiApiSaveBtnEl = document.getElementById("ai-api-save-btn");
   var aiDefaultCardEl = document.getElementById("ai-default-card");
   var aiDefaultTitleEl = document.getElementById("ai-default-title");
-  var aiDefaultCurrentPillEl = document.getElementById("ai-default-current-pill");
-  var aiDefaultDescEl = document.getElementById("ai-default-desc");
   var aiDefaultOptionsEl = document.getElementById("ai-default-options");
   var aiSkipRowEl = document.getElementById("ai-skip-row");
   var aiSkipDescEl = document.getElementById("ai-skip-desc");
   var aiSkipBtnEl = document.getElementById("ai-skip-btn");
 
   /* Step 5 */
-  var finishDoneBannerEl = document.getElementById("finish-done-banner");
   var finishAgeBannerEl = document.getElementById("finish-age-banner");
   var finishChecklistTitleEl = document.getElementById("finish-checklist-title");
-  var finishReadyPillEl = document.getElementById("finish-ready-pill");
   var finishSummaryListEl = document.getElementById("finish-summary-list");
   var finishRuntimeTitleEl = document.getElementById("finish-runtime-title");
   var rtColNameEl = document.getElementById("rt-col-name");
@@ -1057,11 +981,9 @@
     prefDraft: {
       handoff_target: null,
       default_workdir: "",
-      /* per item: not saved yet; saved since the page opened; why it could not be saved (a text or a key) */
+      /* per item: not saved yet; why it could not be saved (a text or a key) */
       dirty: { handoff: false, workdir: false },
-      saved: { handoff: false, workdir: false },
       errors: { handoff: "", workdir: "" },
-      saving: "",         // the item whose request is out
       picking: false,
       pickerSeq: 0,
       pickerNoteKey: ""
@@ -1075,7 +997,7 @@
       total: 0,
       cancelling: false,
       timer: null,
-      lastResultByTool: {}
+      errorByTool: {}
     },
     ghLogin: {
       active: false,
@@ -1087,12 +1009,14 @@
       cancelling: false,
       timer: null
     },
+    backendChoice: null, /* the default AI backend just chosen, until its answer is back */
     aiTab: null, /* "cli" | "api" | null */
     selectedProviderId: "api-openai",
     apiFormDrafts: {}, /* providerId -> { model, base_url } (NEVER stores API key!) */
     apiBusy: false,  /* "test" or "save" while that request is out */
     apiFeedback: { kind: "", text: "" },
-    finished: false,
+    defaultOffered: null, /* whether the AI step had a backend to choose when it was last drawn */
+    finishing: false,     /* from Finish until the final check refuses; when it accepts, the window goes */
     leaving: false,
     devices: {
       checkedForLogin: null,
@@ -1104,6 +1028,7 @@
       nameDirty: false,
       skipped: false,
       justReset: false,
+      justConnected: false,
       busy: false,
       error: ""
     },
@@ -1133,6 +1058,87 @@
     }
   }
 
+  /* A redraw leaves alone what has not changed: what is drawn anew loses the keyboard focus, the pointer and a
+     running transition, and a screen reader reads it again. */
+  function setText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
+  }
+
+  /* Draws what is in an element again only when `data`, everything it shows, is different from the last time. */
+  var drawn = new Map();
+  function redraw(el, data, draw) {
+    var now = JSON.stringify(data);
+    if (drawn.get(el) === now) return;
+    drawn.set(el, now);
+    clearChildren(el);
+    draw();
+  }
+
+  /* A button that says what it is doing: `other` is its other label, for the width it keeps (setup.css). It can be
+     several, one to a line. */
+  function setLabel(el, text, other) {
+    setText(el, text);
+    el.setAttribute("data-room", other);
+  }
+
+  /* A button that is off while it works has lost the keyboard focus. It gets it back, if it went nowhere else. */
+  var heldFocus = null;
+  function setDisabled(el, off) {
+    if (off && !el.disabled && document.activeElement === el) heldFocus = el;
+    el.disabled = off;
+    if (!off && heldFocus === el) returnFocus(el);
+  }
+
+  function returnFocus(el) {
+    heldFocus = null;
+    if (!document.activeElement || document.activeElement === document.body) el.focus();
+  }
+
+  /* `to` has come in the place of `from`, and gets the keyboard focus that went away with it. */
+  function passFocus(from, to) {
+    if (document.activeElement === from) to.focus();
+    else if (heldFocus === from) returnFocus(to);
+  }
+
+  /* One of several. The buttons stay; choosing only moves the mark. options: [{ id, label, detail }]. The detail, a
+     version or a model, goes to the next line as a whole: such names have hyphens, where a line would break. */
+  function renderChoices(listEl, options, chosen, pick) {
+    redraw(listEl, options, function () {
+      options.forEach(function (opt) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "setup-option-chip";
+        btn.setAttribute("role", "radio");
+
+        var textEl = document.createElement("span");
+        textEl.className = "setup-option-text";
+        textEl.textContent = opt.label + (opt.detail ? " " : "");
+        if (opt.detail) {
+          var detailEl = document.createElement("span");
+          detailEl.className = "setup-option-detail";
+          detailEl.textContent = "(" + opt.detail + ")";
+          textEl.appendChild(detailEl);
+        }
+        var dotEl = document.createElement("span");
+        dotEl.className = "setup-option-dot";
+
+        btn.appendChild(textEl);
+        btn.appendChild(dotEl);
+        btn.addEventListener("click", function () { pick(opt.id); });
+        listEl.appendChild(btn);
+      });
+    });
+    markChosen(listEl, options, chosen);
+  }
+
+  function markChosen(listEl, options, chosen) {
+    options.forEach(function (opt, idx) {
+      var on = opt.id === chosen;
+      listEl.children[idx].classList.toggle("is-active", on);
+      listEl.children[idx].setAttribute("aria-checked", on ? "true" : "false");
+    });
+  }
+
   function showToast(text, duration) {
     if (!text) return;
     toastEl.textContent = String(text);
@@ -1143,6 +1149,11 @@
     toastTimer = setTimeout(function () {
       toastEl.classList.remove("is-show");
     }, typeof duration === "number" && duration > 0 ? duration : 2600);
+  }
+
+  /* What came of something is said on its own step. When that is not the one on screen, a notice says it. */
+  function sayAway(stepId, text) {
+    if (STEP_IDS[state.stepIndex] !== stepId) showToast(text, 3400);
   }
 
   function copyText(text) {
@@ -1223,7 +1234,7 @@
       opts.buildBody(dialogBodyEl);
     }
     dialogCancelBtnEl.textContent = opts.cancelLabel || t("cancel");
-    dialogConfirmBtnEl.textContent = opts.confirmLabel || t("confirm");
+    setLabel(dialogConfirmBtnEl, opts.confirmLabel || t("confirm"), opts.busyLabel || "");
     dialogConfirmBtnEl.className = "setup-btn " + (opts.danger ? "setup-btn--danger" : "setup-btn--primary");
     dialogConfirmBtnEl.disabled = false;
     dialogCancelBtnEl.disabled = false;
@@ -1295,15 +1306,15 @@
     globalErrorBoxEl.classList.toggle("is-hidden-el", !clean);
   }
 
-  function syncDraftsFromLoadedData(resetWorkdirDraft) {
+  /* keepLanguage: one was chosen since the preferences were asked for, and is still on its way to the backend. */
+  function syncDraftsFromLoadedData(resetWorkdirDraft, keepLanguage) {
     if (state.prefs) {
-      if (state.prefs.language === "zh" || state.prefs.language === "en" || state.prefs.language === "ja") {
+      if (!keepLanguage && ["zh", "en", "ja"].includes(state.prefs.language)) {
         state.lang = state.prefs.language;
       }
       var draft = state.prefDraft;
       if (resetWorkdirDraft) {
         draft.dirty = { handoff: false, workdir: false };
-        draft.saved = { handoff: false, workdir: false };
         draft.errors = { handoff: "", workdir: "" };
       }
       if (!draft.dirty.handoff) draft.handoff_target = state.prefs.handoff_target || null;
@@ -1322,35 +1333,66 @@
     }
   }
 
+  /* The icon turns, and that says it. The words are for a screen reader. */
   function setChecking(on) {
     state.loading = on;
-    recheckBtnEl.disabled = on;
+    setDisabled(recheckBtnEl, on);
     recheckBtnEl.classList.toggle("is-busy", on);
-    recheckBtnLabelEl.textContent = t(on ? "rechecking" : "recheck");
+    recheckBtnEl.setAttribute("aria-busy", on ? "true" : "false");
+    renderRecheckButton();
+    renderFinishButton();
   }
 
+  function renderRecheckButton() {
+    setText(recheckBtnLabelEl, t("recheck"));
+    if (state.loading) recheckBtnEl.setAttribute("aria-label", t("rechecking"));
+    else recheckBtnEl.removeAttribute("aria-label");
+  }
+
+  function renderFinishButton() {
+    setDisabled(finishBtnEl, !canFinish());
+  }
+
+  var checksAsked = 0;
+  var checkShown = 0;
+  var choicesMade = 0;  // of any preference: a check asked for before one has the older value
+  var devicesDue = false;  // a check that looks at the devices again was asked for, and none has been used since
+  /* quiet: the check runs without a sign of it on the page (refreshStatusAndProviders). It follows a change that no
+     earlier check knows of, so the answers to those are not used any more. */
   function loadAllData(opts) {
     var options = opts || {};
-    setChecking(true);
+    var number = checksAsked += 1;
+    var choices;
+    if (options.forceDevices) devicesDue = true;
+    if (options.quiet) checkShown = number;
+    else setChecking(true);
 
     return Promise.all([
-      window.DotBridgeData.preferences(),
+      // After what is still being saved: the preferences from before it would undo the choice on screen.
+      writesSettled().then(function () {
+        choices = choicesMade;
+        return window.DotBridgeData.preferences();
+      }),
       window.DotBridgeData.setupStatus()
     ]).then(function (results) {
-      setChecking(false);
+      if (!options.quiet) setChecking(false);
+      if (number < checkShown) return;  // a later check was faster: this answer is the older one
+      checkShown = number;
       state.loaded = true;
 
       var prefs = results[0];
       var status = results[1];
-      state.prefs = prefs && prefs.ok !== false ? prefs : null;
+      var outdated = choices !== choicesMade && state.prefs !== null;
+      if (!outdated) state.prefs = prefs && prefs.ok !== false ? prefs : null;
       state.status = status && status.ok !== false ? status : null;
       if (isStepComplete("github")) state.ghLogin.error = "";
       setGlobalError((prefs && prefs.error) || (status && status.error) || "");
 
-      syncDraftsFromLoadedData(Boolean(options.resetDrafts));
+      syncDraftsFromLoadedData(Boolean(options.resetDrafts), outdated);
 
-      /* Decide default AI tab only if user already picked one (never preselect skip!) */
-      if (state.aiTab === null && state.prefs && state.prefs.backend && state.prefs.backend !== "none") {
+      /* Setup opens on the kind of backend that is the default already (never preselect skip!). Only when it opens:
+         choosing a default later does not unfold a form. */
+      if (options.resetDrafts && state.aiTab === null && state.prefs && state.prefs.backend && state.prefs.backend !== "none") {
         if (state.prefs.backend.indexOf("api-") === 0) {
           state.aiTab = "api";
           state.selectedProviderId = state.prefs.backend;
@@ -1360,9 +1402,13 @@
       }
 
       renderAll();
-      checkDevicesAfterGithubLogin(Boolean(options.forceDevices));
+      var lookAgain = devicesDue;
+      devicesDue = false;
+      checkDevicesAfterGithubLogin(lookAgain);
     }).catch(function () {
-      setChecking(false);
+      if (!options.quiet) setChecking(false);
+      if (number < checkShown) return;
+      checkShown = number;
       state.loaded = true;
       state.status = null;
       renderAll();
@@ -1370,8 +1416,9 @@
     });
   }
 
+  /* A check nobody asked for, after a change that is on screen already: to have what the backend says about it. */
   function refreshStatusAndProviders() {
-    return loadAllData();
+    return loadAllData({ quiet: true });
   }
 
   /* ====== Step Status Calculations ====== */
@@ -1382,8 +1429,12 @@
       state.status.options.some(function (o) { return o.id === id && o.available === true; }));
   }
 
+  function allReady() {
+    return Boolean(state.status && state.status.ready && aiReady());
+  }
+
   function canFinish() {
-    return Boolean(state.status && state.status.ready && aiReady() && !state.apiBusy && !state.loading);
+    return allReady() && !state.apiBusy && !state.loading && !state.finishing;
   }
 
   function isStepComplete(stepId) {
@@ -1406,13 +1457,13 @@
       return aiReady();
     }
     if (stepId === "finish") {
-      return canFinish();
+      return allReady();
     }
     return false;
   }
 
   function getStepMetaLabel(stepId) {
-    if (stepId === "ai" && state.prefs && state.prefs.backend === "none" && !state.prefs.choice_required) {
+    if (stepId === "ai" && getCurrentBackendId() === "none") {
       return t("step_meta_skipped");
     }
     if (isStepComplete(stepId)) {
@@ -1442,17 +1493,46 @@
       setupMockLabelEl.textContent = t("mock_state_label");
     }
 
-    clearChildren(setupStepListEl);
+    redraw(setupStepListEl, STEP_IDS, function () {
+      STEP_IDS.forEach(function (stepId, idx) {
+        var li = document.createElement("li");
+        var btn = document.createElement("button");
+        btn.type = "button";
+
+        var num = document.createElement("span");
+        num.className = "setup-step-num";
+
+        var copy = document.createElement("span");
+        copy.className = "setup-step-copy";
+
+        var nameEl = document.createElement("span");
+        nameEl.className = "setup-step-name";
+
+        var metaEl = document.createElement("span");
+        metaEl.className = "setup-step-meta";
+
+        copy.appendChild(nameEl);
+        copy.appendChild(metaEl);
+        btn.appendChild(num);
+        btn.appendChild(copy);
+        btn.addEventListener("click", function () {
+          goToStep(idx);
+        });
+        li.appendChild(btn);
+        setupStepListEl.appendChild(li);
+      });
+    });
+
     var names = t("step_names");
     STEP_IDS.forEach(function (stepId, idx) {
-      var li = document.createElement("li");
-      var btn = document.createElement("button");
-      btn.type = "button";
+      var btn = setupStepListEl.children[idx].children[0];
+      var copy = btn.children[1];
       var active = idx === state.stepIndex;
       var done = isStepComplete(stepId);
       var warn = !done && (stepId === "tools" || stepId === "github") && state.status !== null;
+      var meta = state.loaded ? getStepMetaLabel(stepId) : "";
       // On a narrow window only the open step shows its name (setup.css).
-      btn.title = [names[idx] || stepId, state.loaded ? getStepMetaLabel(stepId) : ""].filter(Boolean).join(" · ");
+      btn.title = [names[idx] || stepId, meta].filter(Boolean).join(" · ");
       btn.setAttribute("aria-label", btn.title);
       btn.className = "setup-step-btn" +
         (active ? " is-active" : "") +
@@ -1460,32 +1540,12 @@
         (!active && warn ? " is-warn" : "");
       if (active) {
         btn.setAttribute("aria-current", "step");
+      } else {
+        btn.removeAttribute("aria-current");
       }
-
-      var num = document.createElement("span");
-      num.className = "setup-step-num";
-      num.textContent = (!active && done) ? "✓" : String(idx + 1);
-
-      var copy = document.createElement("span");
-      copy.className = "setup-step-copy";
-
-      var nameEl = document.createElement("span");
-      nameEl.className = "setup-step-name";
-      nameEl.textContent = names[idx] || stepId;
-
-      var metaEl = document.createElement("span");
-      metaEl.className = "setup-step-meta";
-      metaEl.textContent = state.loaded ? getStepMetaLabel(stepId) : "";
-
-      copy.appendChild(nameEl);
-      copy.appendChild(metaEl);
-      btn.appendChild(num);
-      btn.appendChild(copy);
-      btn.addEventListener("click", function () {
-        goToStep(idx);
-      });
-      li.appendChild(btn);
-      setupStepListEl.appendChild(li);
+      setText(btn.children[0], (!active && done) ? "✓" : String(idx + 1));
+      setText(copy.children[0], names[idx] || stepId);
+      setText(copy.children[1], meta);
     });
   }
 
@@ -1494,7 +1554,7 @@
     var descs = t("step_descs");
     stepHeadingEl.textContent = titles[state.stepIndex] || "";
     stepSubheadingEl.textContent = descs[state.stepIndex] || "";
-    recheckBtnLabelEl.textContent = state.loading ? t("rechecking") : t("recheck");
+    renderRecheckButton();
 
     STEP_IDS.forEach(function (id, idx) {
       if (panes[id]) {
@@ -1504,7 +1564,7 @@
 
     // Before the first check is back the steps are empty: one line says what is going on, and Later is the only
     // button that could do anything.
-    loadingNoteEl.textContent = t("detecting");
+    setText(loadingNoteEl, t("detecting"));
     loadingNoteEl.classList.toggle("is-hidden-el", state.loaded || state.notConnected);
 
     var isFirst = state.stepIndex === 0;
@@ -1516,16 +1576,16 @@
     /* Later stays on every step: the frameless wizard window has no title bar of its own. */
     renderLaterButton();
 
-    nextBtnEl.textContent = t("next");
+    setLabel(nextBtnEl, t("next"), t("finish"));  // as wide as Finish, which takes its place on the last step
     nextBtnEl.classList.toggle("is-hidden-el", isLast || !state.loaded);
 
-    finishBtnEl.textContent = t("finish");
+    setLabel(finishBtnEl, t("finish"), t("next"));
     finishBtnEl.classList.toggle("is-hidden-el", !isLast || !state.loaded);
 
     nextBtnEl.disabled = state.stepIndex === 3 && !aiReady();
-    var ready = canFinish();
-    finishBtnEl.disabled = !ready;
-    if (isLast && !ready && state.loaded) {
+    renderFinishButton();
+    // Only when something is missing. While something is checked or saved, Finish is off without a word.
+    if (isLast && state.loaded && !allReady()) {
       footerNoteEl.textContent = t("footer_finish_blocked");
     } else if (nextBtnEl.disabled && state.loaded) {
       footerNoteEl.textContent = t("footer_ai_blocked");
@@ -1599,7 +1659,6 @@
     prefWorkdirClearBtnEl.textContent = t("pref_workdir_clear");
 
     /* Languages */
-    clearChildren(prefLangGridEl);
     var langs = (state.prefs && Array.isArray(state.prefs.languages) && state.prefs.languages.length)
       ? state.prefs.languages
       : [
@@ -1607,116 +1666,86 @@
           { id: "en", label: "English" },
           { id: "ja", label: "日本語" }  // i18n: lang-name
         ];
-    langs.forEach(function (item) {
-      var active = item.id === state.lang;
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "setup-lang-btn" + (active ? " is-active" : "");
-      btn.setAttribute("role", "radio");
-      btn.setAttribute("aria-checked", active ? "true" : "false");
+    redraw(prefLangGridEl, langs, function () {
+      langs.forEach(function (item) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "setup-lang-btn";
+        btn.setAttribute("role", "radio");
 
-      var labelSpan = document.createElement("span");
-      labelSpan.textContent = item.label;
-      var codeSpan = document.createElement("span");
-      codeSpan.className = "setup-lang-code";
-      codeSpan.textContent = item.id;
+        var labelSpan = document.createElement("span");
+        labelSpan.textContent = item.label;
+        var codeSpan = document.createElement("span");
+        codeSpan.className = "setup-lang-code";
+        codeSpan.textContent = item.id;
 
-      btn.appendChild(labelSpan);
-      btn.appendChild(codeSpan);
-      btn.addEventListener("click", function () {
-        selectLanguage(item.id);
+        btn.appendChild(labelSpan);
+        btn.appendChild(codeSpan);
+        btn.addEventListener("click", function () {
+          selectLanguage(item.id);
+        });
+        prefLangGridEl.appendChild(btn);
       });
-      prefLangGridEl.appendChild(btn);
     });
+    markChosen(prefLangGridEl, langs, state.lang);
 
     /* Handoff targets */
-    clearChildren(prefHandoffListEl);
     var handoffOpts = (state.prefs && Array.isArray(state.prefs.handoff_options))
       ? state.prefs.handoff_options
       : [];
 
     if (!handoffOpts.length) {
       prefHandoffHintEl.textContent = t("pref_handoff_none_hint");
-      var emptyChip = document.createElement("div");
-      emptyChip.className = "setup-option-chip is-active";
-      var emptyText = document.createElement("span");
-      emptyText.textContent = t("pref_handoff_none");
-      var emptyDot = document.createElement("span");
-      emptyDot.className = "setup-option-dot";
-      emptyChip.appendChild(emptyText);
-      emptyChip.appendChild(emptyDot);
-      prefHandoffListEl.appendChild(emptyChip);
+      redraw(prefHandoffListEl, { only: t("pref_handoff_none") }, function () {
+        var emptyChip = document.createElement("div");
+        emptyChip.className = "setup-option-chip is-active";
+        var emptyText = document.createElement("span");
+        emptyText.textContent = t("pref_handoff_none");
+        var emptyDot = document.createElement("span");
+        emptyDot.className = "setup-option-dot";
+        emptyChip.appendChild(emptyText);
+        emptyChip.appendChild(emptyDot);
+        prefHandoffListEl.appendChild(emptyChip);
+      });
     } else {
       prefHandoffHintEl.textContent = t("pref_handoff_hint");
-
-      var allChoices = handoffOpts.concat([{ id: null, label: t("pref_handoff_none") }]);
-      allChoices.forEach(function (opt) {
-        var selected = (state.prefDraft.handoff_target || null) === (opt.id || null);
-        var btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "setup-option-chip" + (selected ? " is-active" : "");
-        btn.setAttribute("role", "radio");
-        btn.setAttribute("aria-checked", selected ? "true" : "false");
-
-        var textEl = document.createElement("span");
-        textEl.textContent = opt.label;
-        var dotEl = document.createElement("span");
-        dotEl.className = "setup-option-dot";
-
-        btn.appendChild(textEl);
-        btn.appendChild(dotEl);
-        btn.addEventListener("click", function () {
-          changePref("handoff", opt.id || null);
-          renderPrefsStep();
-          if (chosenHandoffBtn) chosenHandoffBtn.focus();  // the list was drawn anew
-          savePreferences();
-        });
-        if (selected) chosenHandoffBtn = btn;
-        prefHandoffListEl.appendChild(btn);
+      renderChoices(prefHandoffListEl, handoffOpts.map(function (opt) {
+        return { id: opt.id || null, label: opt.label };
+      }).concat([{ id: null, label: t("pref_handoff_none") }]), state.prefDraft.handoff_target || null, function (id) {
+        changePref("handoff", id);
+        renderPrefsStep();
+        savePreferences();
       });
     }
 
     renderPrefStatus();
   }
-  var chosenHandoffBtn = null;
 
-  /* What changes while a choice is being saved: the notes beside it, never the lists. A save starts when the
-     folder field is left, which is the press on the next button or chip; drawing those anew before the mouse
-     button comes up would lose the click. */
+  /* What could not be saved, and the folder field. Nothing is said of a choice that was saved: it is on screen.
+     A save starts when the folder field is left, which is the press on the next button or chip; drawing those anew
+     before the mouse button comes up would lose the click. */
   function renderPrefStatus() {
     var draft = state.prefDraft;
-    var saved = {
-      handoff: draft.saved.handoff || Boolean(state.prefs && state.prefs.handoff_target && state.prefs.handoff_saved),
-      workdir: draft.saved.workdir || Boolean(state.prefs && state.prefs.default_workdir)
-    };
-    [["handoff", prefHandoffBadgeEl], ["workdir", prefWorkdirBadgeEl]].forEach(function (pair) {
-      var item = pair[0];
-      var text = "";
-      if (draft.saving === item) text = t("pref_saving");
-      else if (draft.dirty[item]) text = "";
-      else if (saved[item]) text = t("pref_handoff_saved");
-      else if (item === "handoff" && draft.handoff_target) text = t("pref_handoff_auto");
-      pair[1].textContent = text;
-      pair[1].classList.toggle("is-hidden-el", !text);
-
-      /* With a failed save on screen, Later does not retry it: say so under the reason. */
+    ["handoff", "workdir"].forEach(function (item) {
       var box = prefErrorEls[item];
-      clearChildren(box);
-      box.textContent = draft.errors[item] ? t(draft.errors[item]) : "";
-      if (draft.errors[item]) {
+      var reason = draft.errors[item] ? t(draft.errors[item]) : "";
+      /* With a failed save on screen, Later does not retry it: say so under the reason. */
+      redraw(box, reason ? [reason, t("later_unsaved_hint")] : [], function () {
+        box.textContent = reason;
+        if (!reason) return;
         var laterHint = document.createElement("div");
         laterHint.textContent = t("later_unsaved_hint");
         box.appendChild(laterHint);
-      }
-      box.classList.toggle("is-hidden-el", !draft.errors[item]);
+      });
+      box.classList.toggle("is-hidden-el", !reason);
     });
 
     if (prefWorkdirChooseBtnEl) {
-      prefWorkdirChooseBtnEl.disabled = draft.picking;
+      setDisabled(prefWorkdirChooseBtnEl, draft.picking);
       prefWorkdirChooseBtnEl.setAttribute("aria-busy", draft.picking ? "true" : "false");
     }
     if (prefWorkdirPickerNoteEl) {
-      prefWorkdirPickerNoteEl.textContent = draft.pickerNoteKey ? t(draft.pickerNoteKey) : "";
+      setText(prefWorkdirPickerNoteEl, draft.pickerNoteKey ? t(draft.pickerNoteKey) : "");
       prefWorkdirPickerNoteEl.classList.toggle("is-hidden-el", !draft.pickerNoteKey);
     }
     if (document.activeElement !== prefWorkdirInputEl) {
@@ -1730,7 +1759,7 @@
     var draft = state.prefDraft;
     if (item === "handoff") draft.handoff_target = value; else draft.default_workdir = value;
     draft.dirty[item] = true;
-    draft.saved[item] = false;
+    choicesMade += 1;
     draft.errors[item] = "";
     if (item === "workdir") draft.pickerNoteKey = "";
   }
@@ -1792,6 +1821,7 @@
   DotBridgeI18n.onChange(function (next) {
     if (next === state.lang) return;
     state.lang = next;
+    choicesMade += 1;
     renderAll();  // before the first answer: the frame and the line that says it is checking
     if (state.prefs || state.status) refreshStatusAndProviders();
   });
@@ -1800,11 +1830,12 @@
     if (langId !== "zh" && langId !== "en" && langId !== "ja") return;
     if (langId === state.lang) return;
     state.lang = langId;
+    choicesMade += 1;
     renderAll();
 
-    queuePrefs(function () { return window.DotBridgeData.setPreferences({ language: langId }); }).then(function (res) {
+    queueWrite(function () { return window.DotBridgeData.setPreferences({ language: langId }); }).then(function (res) {
       if (!res || res.ok === false) {
-        languageRefusals += 1;
+        choicesRefused += 1;
         showToast((res && res.error) || t("pref_save_fail"));
         return;
       }
@@ -1813,27 +1844,28 @@
   }
 
   /* Every choice on step 1 is saved when it is made: the language and the handoff target on click, the folder
-     when it was picked or cleared, when its field is left, or on Enter. The backend takes one write at a time,
-     so they go out one after another. */
-  var prefQueue = Promise.resolve();
-  var languageRefusals = 0;
+     when it was picked or cleared, when its field is left, or on Enter. The backend takes one write at a time and
+     refuses a second one, so they go out one after another, and so do the default AI backend and the API keys.
+     Resolves to the answer, or to null when none came. */
+  var writeQueue = Promise.resolve();
+  var choicesRefused = 0;   /* a language or a default AI backend that could not be saved */
   var SAVE_WAIT = 300;   /* ms closing the window waits for a save (handleLater) */
-  function queuePrefs(request) {
-    prefQueue = prefQueue.then(request).catch(function () { return null; });
-    return prefQueue;
+  function queueWrite(request) {
+    writeQueue = writeQueue.then(request).catch(function () { return null; });
+    return writeQueue;
   }
 
   /* Resolves when nothing is on its way any more, what was chosen in the meantime included. */
-  function prefsSettled() {
-    var last = prefQueue;
-    return last.then(function () { return last === prefQueue ? null : prefsSettled(); });
+  function writesSettled() {
+    var last = writeQueue;
+    return last.then(function () { return last === writeQueue ? null : writesSettled(); });
   }
 
   /* Saves what is not saved yet; resolves to whether all of it is. What was refused and has not changed since
      is not sent again (Next clears the refusal first, to try once more). */
   function savePreferences() {
-    var saveHandoff = queuePrefs(function () { return savePref("handoff"); });
-    return queuePrefs(function () { return savePref("workdir"); }).then(function (workdirSaved) {
+    var saveHandoff = queueWrite(function () { return savePref("handoff"); });
+    return queueWrite(function () { return savePref("workdir"); }).then(function (workdirSaved) {
       return saveHandoff.then(function (handoffSaved) { return workdirSaved === true && handoffSaved === true; });
     });
   }
@@ -1846,17 +1878,11 @@
       return item === "handoff" ? (draft.handoff_target || null) : ((draft.default_workdir || "").trim() || null);
     }
     var value = current();
-    draft.saving = item;
-    renderPrefStatus();
     return Promise.resolve(window.DotBridgeData.setPreferences(item === "handoff"
       ? { handoff_target: value } : { default_workdir: value })).catch(function () { return null; }).then(function (res) {
-      draft.saving = "";
       var done = Boolean(res && res.ok !== false);
-      if (current() !== value) {
-        // Changed again while this was on its way: the newer choice saves itself, and this answer is not about it.
-        renderPrefStatus();
-        return done;
-      }
+      // Changed again while this was on its way: the newer choice saves itself, and this answer is not about it.
+      if (current() !== value) return done;
       if (!done) {
         draft.errors[item] = (res && res.error) || "pref_save_fail";
         renderPrefStatus();
@@ -1864,8 +1890,7 @@
         return false;
       }
       draft.dirty[item] = false;
-      draft.saved[item] = true;
-      renderPrefStatus();
+      if (state.prefs) state.prefs[item === "handoff" ? "handoff_target" : "default_workdir"] = value;
       return reloadPrefs();
     });
   }
@@ -1875,18 +1900,18 @@
   function reloadPrefs() {
     return Promise.resolve(window.DotBridgeData.preferences()).then(function (prefs) {
       if (prefs && prefs.ok !== false) {
-        var shown = state.lang;  // a language chosen since is still on its way to the backend
         state.prefs = prefs;
-        syncDraftsFromLoadedData(false);
-        state.lang = shown;
+        syncDraftsFromLoadedData(false, true);
       }
       renderPrefStatus();
       return true;
     }, function () { return true; });
   }
 
-  function reveal(el) {
-    if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
+  function reveal(el, gently) {
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    var smooth = gently && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    el.scrollIntoView(smooth ? { block: "nearest", behavior: "smooth" } : { block: "nearest" });
   }
 
   /* ====== Render & Logic: Step 2 (Git & GitHub CLI) ====== */
@@ -1923,10 +1948,8 @@
     var errorBanner = document.createElement("div");
     errorBanner.className = "setup-callout setup-callout--danger is-hidden-el";
 
-    var okBanner = document.createElement("div");
-    okBanner.className = "setup-callout setup-callout--ok is-hidden-el";
-
-    /* Fixed-structure progress box to avoid layout jumps while polling */
+    /* While the tool installs, the progress stands over the line about its package, and Cancel where Install was:
+       the card keeps its height, and the one below its place (setup.css). */
     var progressBox = document.createElement("div");
     progressBox.className = "setup-progress-box is-hidden-el";
     var progressTop = document.createElement("div");
@@ -1942,22 +1965,8 @@
     progressBar.className = "setup-progress-bar";
     progressBar.max = 100;
 
-    var progressActions = document.createElement("div");
-    progressActions.className = "setup-progress-actions";
-    var progressNote = document.createElement("span");
-    progressNote.className = "setup-hint";
-    var cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
-    cancelBtn.addEventListener("click", function () {
-      cancelToolInstall();
-    });
-    progressActions.appendChild(progressNote);
-    progressActions.appendChild(cancelBtn);
-
     progressBox.appendChild(progressTop);
     progressBox.appendChild(progressBar);
-    progressBox.appendChild(progressActions);
 
     var btnRow = document.createElement("div");
     btnRow.className = "setup-btn-row";
@@ -1967,14 +1976,20 @@
     installBtn.addEventListener("click", function () {
       promptToolInstall(toolId);
     });
+    var cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "setup-btn setup-btn--soft";
+    cancelBtn.addEventListener("click", function () {
+      cancelToolInstall();
+    });
     btnRow.appendChild(installBtn);
+    btnRow.appendChild(cancelBtn);
 
     card.appendChild(head);
     card.appendChild(metaGrid);
     card.appendChild(ageBanner);
     card.appendChild(progressBox);
     card.appendChild(errorBanner);
-    card.appendChild(okBanner);
     card.appendChild(btnRow);
 
     toolsCardsRootEl.appendChild(card);
@@ -1987,12 +2002,10 @@
       metaGrid: metaGrid,
       ageBanner: ageBanner,
       errorBanner: errorBanner,
-      okBanner: okBanner,
       progressBox: progressBox,
       phaseSpan: phaseSpan,
       bytesSpan: bytesSpan,
       progressBar: progressBar,
-      progressNote: progressNote,
       cancelBtn: cancelBtn,
       btnRow: btnRow,
       installBtn: installBtn
@@ -2014,6 +2027,16 @@
     item.appendChild(k);
     item.appendChild(v);
     grid.appendChild(item);
+  }
+
+  /* cells: the arguments of addMetaCell after the grid */
+  function renderMeta(grid, cells) {
+    redraw(grid, cells, function () {
+      cells.forEach(function (cell) {
+        addMetaCell(grid, cell[0], cell[1], cell[2]);
+      });
+    });
+    grid.classList.toggle("is-hidden-el", !cells.length);
   }
 
   function phaseLabel(phase) {
@@ -2058,24 +2081,19 @@
       refs.sourcePill.classList.add("is-hidden-el");
     }
 
-    clearChildren(refs.metaGrid);
+    var cells = [];
     if (avail) {
-      addMetaCell(refs.metaGrid, t("tool_version"), info.version || t("none_val"), { mono: true });
-      addMetaCell(refs.metaGrid, t("tool_release_date"), info.release_date || t("none_val"), { mono: true });
-      if (typeof info.age_days === "number") {
-        addMetaCell(refs.metaGrid, t("tool_age"), String(info.age_days) + t("days_unit"));
-      }
-      refs.metaGrid.classList.remove("is-hidden-el");
+      cells.push([t("tool_version"), info.version || t("none_val"), { mono: true }],
+        [t("tool_release_date"), info.release_date || t("none_val"), { mono: true }]);
+      if (typeof info.age_days === "number") cells.push([t("tool_age"), String(info.age_days) + t("days_unit")]);
     } else if (dl) {
       /* One line, so that both tools and their buttons fit on the page. The file name and the address are in
          the dialog that asks before downloading. */
-      addMetaCell(refs.metaGrid, t("tool_dl_source"), toolSource(dl, toolId));
-      addMetaCell(refs.metaGrid, t("tool_dl_version"), dl.version || t("none_val"), { mono: true });
-      addMetaCell(refs.metaGrid, t("tool_dl_size"), typeof dl.size_mb === "number" ? ("~" + dl.size_mb + " MB") : t("none_val"));
-      refs.metaGrid.classList.remove("is-hidden-el");
-    } else {
-      refs.metaGrid.classList.add("is-hidden-el");
+      cells.push([t("tool_dl_source"), toolSource(dl, toolId)],
+        [t("tool_dl_version"), dl.version || t("none_val"), { mono: true }],
+        [t("tool_dl_size"), typeof dl.size_mb === "number" ? ("~" + dl.size_mb + " MB") : t("none_val")]);
     }
+    renderMeta(refs.metaGrid, cells);
 
     if (avail && info.update_recommended) {
       refs.ageBanner.textContent = t("tool_update_hint");
@@ -2107,41 +2125,36 @@
         refs.progressBar.removeAttribute("value");
         refs.bytesSpan.textContent = "";
       }
-      refs.cancelBtn.textContent = state.installJob.cancelling ? t("tool_cancelling") : t("tool_cancel_btn");
-      refs.cancelBtn.disabled = state.installJob.cancelling || state.installJob.phase === "publish";
-      refs.progressNote.textContent = "";
     } else {
       refs.progressBox.classList.add("is-hidden-el");
     }
 
-    var lastRes = state.installJob.lastResultByTool[toolId] || null;
     var errText = "";
-    var cancelled = Boolean(lastRes && lastRes.kind === "cancelled");
     if (isThisInstalling || !info) {
       errText = "";  // being put right, or not known: the check's own failure is at the top of the page
-    } else if (lastRes && (lastRes.kind === "error" || cancelled)) {
-      errText = lastRes.text;
+    } else if (state.installJob.errorByTool[toolId]) {
+      errText = state.installJob.errorByTool[toolId];
     } else if (!avail && (!dl || (info.found && info.error))) {
       errText = info.error || t("tool_dl_unsupported");
     }
     refs.errorBanner.textContent = errText;
-    refs.errorBanner.className = "setup-callout" + (cancelled ? "" : " setup-callout--danger");
     refs.errorBanner.classList.toggle("is-hidden-el", !errText);
 
-    var okText = (!isThisInstalling && lastRes && lastRes.kind === "ok") ? lastRes.text : "";
-    refs.okBanner.textContent = okText;
-    refs.okBanner.classList.toggle("is-hidden-el", !okText);
-
-    /* Label and state are set on every render so the button is never a blank block. */
+    /* Label and state are set on every render so the buttons are never a blank block. One stands where the other
+       was, so both are as wide as the widest of the three labels. */
     var offerInstall = Boolean(!avail && dl && !isThisInstalling);
-    refs.installBtn.textContent = t("tool_install_btn");
+    var ending = isThisInstalling && state.installJob.cancelling;
+    var labels = [t("tool_install_btn"), t("tool_cancel_btn"), t("tool_cancelling")].join("\n");
+    setLabel(refs.installBtn, t("tool_install_btn"), labels);
+    setLabel(refs.cancelBtn, t(ending ? "tool_cancelling" : "tool_cancel_btn"), labels);
     refs.installBtn.disabled = !offerInstall || anyJobBusy;
-    refs.card.classList.toggle("has-install", offerInstall);
-    if (offerInstall) {
-      refs.btnRow.classList.remove("is-hidden-el");
-    } else {
-      refs.btnRow.classList.add("is-hidden-el");
-    }
+    setDisabled(refs.cancelBtn, !isThisInstalling || ending || !state.installJob.job || state.installJob.phase === "publish");
+    refs.card.classList.toggle("has-install", offerInstall || isThisInstalling);
+    refs.card.classList.toggle("is-installing", isThisInstalling);
+    refs.btnRow.classList.toggle("is-hidden-el", !offerInstall && !isThisInstalling);
+    refs.installBtn.classList.toggle("is-hidden-el", !offerInstall);
+    refs.cancelBtn.classList.toggle("is-hidden-el", !isThisInstalling);
+    if (offerInstall && !anyJobBusy) passFocus(refs.cancelBtn, refs.installBtn);
   }
 
   function renderToolsStep() {
@@ -2186,13 +2199,10 @@
   }
 
   function startToolInstall(toolId) {
-    state.installJob.lastResultByTool[toolId] = null;
+    state.installJob.errorByTool[toolId] = "";
     return window.DotBridgeData.setupInstall(toolId, true).then(function (res) {
       if (!res || res.ok === false || !res.job) {
-        state.installJob.lastResultByTool[toolId] = {
-          kind: "error",
-          text: (res && res.error) || t("tool_install_fail")
-        };
+        state.installJob.errorByTool[toolId] = (res && res.error) || t("tool_install_fail");
         renderToolsStep();
         return;
       }
@@ -2204,6 +2214,8 @@
       state.installJob.total = 0;
       state.installJob.cancelling = false;
       renderToolsStep();
+      // The dialog gives the focus back to the button that opened it: Cancel stands there now.
+      if (state.dialog.opener === toolCardRefs[toolId].installBtn) state.dialog.opener = toolCardRefs[toolId].cancelBtn;
       scheduleInstallPoll(false);
     });
   }
@@ -2223,7 +2235,7 @@
     window.DotBridgeData.setupInstallPoll(jobId, Boolean(sendCancel)).then(function (res) {
       if (!state.installJob.active || state.installJob.job !== jobId) return;
       if (!res) {
-        finishInstallJob(toolId, "error", t("tool_install_fail"));
+        finishInstallJob(toolId, t("tool_install_fail"));
         return;
       }
       if (typeof res.phase === "string") {
@@ -2238,45 +2250,56 @@
 
       if (res.done === true) {
         if (res.ok === true && res.phase === "done") {
-          finishInstallJob(toolId, "ok", t("tool_install_ok"));
-        } else if (res.phase === "cancelled") {
-          finishInstallJob(toolId, "cancelled", t("tool_install_cancelled"));
+          finishInstallJob(toolId, "", true);
         } else {
-          finishInstallJob(toolId, "error", res.error || t("tool_install_fail"));
+          finishInstallJob(toolId, res.phase === "cancelled" ? "" : (res.error || t("tool_install_fail")));
         }
         return;
       }
 
       if (res.ok === false && res.error) {
-        finishInstallJob(toolId, "error", res.error);
+        finishInstallJob(toolId, res.error);
         return;
       }
 
       renderToolsStep();
       scheduleInstallPoll(false);
     }).catch(function () {
-      finishInstallJob(toolId, "error", t("tool_install_fail"));
+      finishInstallJob(toolId, t("tool_install_fail"));
     });
   }
 
   function cancelToolInstall() {
-    if (!state.installJob.active || state.installJob.cancelling) return;
+    if (!state.installJob.job || state.installJob.cancelling) return;
     state.installJob.cancelling = true;
     stopInstallPoll();
     renderToolsStep();
     pollToolInstall(true);
   }
 
-  function finishInstallJob(toolId, kind, text) {
+  /* error: why it failed. After a cancel the card is as it was before, and that says it. An installed tool keeps
+     the progress on its card until the check is back; then the card turns into the installed tool, once. */
+  function finishInstallJob(toolId, error, installed) {
     stopInstallPoll();
-    state.installJob.active = false;
-    state.installJob.tool = null;
     state.installJob.job = null;
-    state.installJob.phase = null;
     state.installJob.cancelling = false;
-    state.installJob.lastResultByTool[toolId] = { kind: kind, text: text };
+    state.installJob.errorByTool[toolId] = error;
+    function end() {
+      state.installJob.active = false;
+      state.installJob.tool = null;
+      state.installJob.phase = null;
+      renderToolsStep();
+      renderGithubStep();
+    }
+    if (error) sayAway("tools", t("tool_failed_away").replace("{tool}", t(toolId === "git" ? "tool_git_title" : "tool_gh_title")));
+    if (!installed) {
+      end();
+      refreshStatusAndProviders();
+      return;
+    }
+    state.installJob.phase = "check";
     renderToolsStep();
-    refreshStatusAndProviders();
+    refreshStatusAndProviders().then(end);
   }
 
   /* ====== Render & Logic: Step 3 (GitHub Login & Identity) ====== */
@@ -2291,13 +2314,15 @@
     var unknown = !state.status;  // the check failed: nothing can be said about the tools or the account
     ghNeedToolCalloutEl.classList.toggle("is-hidden-el", ghToolOk || unknown);
 
-    ghPlaintextCalloutEl.textContent = github.plaintext === true ? t("gh_fix") : (github.error || "");
-    if (github.plaintext && github.logout) {
+    var fix = github.plaintext === true ? t("gh_fix") : (github.error || "");
+    redraw(ghPlaintextCalloutEl, [fix, github.plaintext && github.logout], function () {
+      ghPlaintextCalloutEl.textContent = fix;
+      if (!github.plaintext || !github.logout) return;
       var logout = document.createElement("pre");
       logout.className = "setup-dialog-cmd";
       logout.textContent = github.logout;
       ghPlaintextCalloutEl.appendChild(logout);
-    }
+    });
     ghPlaintextCalloutEl.classList.toggle("is-hidden-el", !plaintextIssue || !github.error);
 
     ghAuthTitleEl.textContent = t("gh_auth_title");
@@ -2305,45 +2330,44 @@
 
     if (plaintextIssue) {
       ghAuthPillEl.className = "setup-pill setup-pill--danger";
-      ghAuthPillEl.textContent = t("gh_need_attention");
-      ghAuthDescEl.textContent = github.error || t("gh_need_attention");
+      setText(ghAuthPillEl, t("gh_need_attention"));
+      ghAuthDescEl.textContent = github.plaintext === true ? (github.error || "") : "";  // else the callout says it
     } else if (github.offline) {
       ghAuthPillEl.className = "setup-pill setup-pill--warn";
-      ghAuthPillEl.textContent = t("gh_need_attention");
+      setText(ghAuthPillEl, t("gh_need_attention"));
       ghAuthDescEl.textContent = t("gh_offline");
     } else if (github.logged_in) {
       ghAuthPillEl.className = "setup-pill setup-pill--ok";
-      ghAuthPillEl.textContent = t("gh_logged_in");
+      setText(ghAuthPillEl, t("gh_logged_in"));
       ghAuthDescEl.textContent = t("gh_auth_desc_in");
     } else if (unknown) {
       ghAuthPillEl.className = "setup-pill setup-pill--muted";
-      ghAuthPillEl.textContent = t("status_unknown");
+      setText(ghAuthPillEl, t("status_unknown"));
       ghAuthDescEl.textContent = t("check_failed_hint");
     } else {
       ghAuthPillEl.className = "setup-pill setup-pill--warn";
-      ghAuthPillEl.textContent = t("gh_logged_out");
+      setText(ghAuthPillEl, t("gh_logged_out"));
       ghAuthDescEl.textContent = t("gh_auth_desc_out");
     }
 
-    clearChildren(ghAccountMetaEl);
+    ghAuthDescEl.classList.toggle("is-hidden-el", !ghAuthDescEl.textContent);
+
+    var account = [];
     if (github.logged_in && github.login) {
-      addMetaCell(ghAccountMetaEl, t("gh_account_label"), github.login, { mono: true });
-      addMetaCell(ghAccountMetaEl, t("gh_cred_store_label"), plaintextIssue ? t("gh_need_attention") : t("gh_cred_store_ok"));
-      ghAccountMetaEl.classList.remove("is-hidden-el");
-    } else {
-      ghAccountMetaEl.classList.add("is-hidden-el");
+      account.push([t("gh_account_label"), github.login, { mono: true }]);
     }
+    renderMeta(ghAccountMetaEl, account);
 
     /* Device code box: visible ONLY during phase === "device" */
     if (state.ghLogin.active && state.ghLogin.phase === "device" && state.ghLogin.code) {
-      ghDeviceHeadingEl.textContent = t("gh_device_heading");
-      ghDeviceCodeEl.textContent = state.ghLogin.code;
-      ghCopyCodeBtnEl.textContent = t("gh_copy_code");
-      ghDeviceWarnEl.textContent = t("gh_device_warn");
-      ghDeviceNoteEl.textContent = t("gh_device_note");
+      setText(ghDeviceHeadingEl, t("gh_device_heading"));
+      setText(ghDeviceCodeEl, state.ghLogin.code);
+      setText(ghCopyCodeBtnEl, t("gh_copy_code"));
+      setText(ghDeviceWarnEl, t("gh_device_warn"));
+      setText(ghDeviceNoteEl, t("gh_device_note"));
       if (state.ghLogin.url) {
-        ghDeviceUrlEl.textContent = state.ghLogin.url;
-        ghCopyUrlBtnEl.textContent = t("gh_copy_url");
+        setText(ghDeviceUrlEl, state.ghLogin.url);
+        setText(ghCopyUrlBtnEl, t("gh_copy_url"));
         ghDeviceUrlBoxEl.classList.remove("is-hidden-el");
       } else {
         ghDeviceUrlEl.textContent = "";
@@ -2358,9 +2382,10 @@
     ghLoginErrorEl.classList.toggle("is-hidden-el", !state.ghLogin.error);
 
     var anyJobBusy = state.installJob.active || state.ghLogin.active;
-    /* Label and state are set on every render so the button is never a blank block. */
-    ghLoginBtnEl.textContent = state.ghLogin.active && !state.ghLogin.cancelling ? t("gh_logging_in")
-      : t(state.ghLogin.error ? "gh_retry_btn" : "gh_login_btn");
+    /* Label and state are set on every render so the button is never a blank block. While a sign-in runs it stays as
+       it is, switched off: the line beside it says what is going on. */
+    var again = Boolean(state.ghLogin.error);
+    setLabel(ghLoginBtnEl, t(again ? "gh_retry_btn" : "gh_login_btn"), t(again ? "gh_login_btn" : "gh_retry_btn"));
     if (github.logged_in && !plaintextIssue && !state.ghLogin.active) {
       ghLoginBtnEl.classList.add("is-hidden-el");
       ghLoginBtnEl.disabled = true;
@@ -2368,16 +2393,18 @@
       ghLoginBtnEl.classList.remove("is-hidden-el");
       ghLoginBtnEl.disabled = !ghToolOk || github.offline || plaintextIssue || anyJobBusy;
     }
-    ghCancelBtnEl.textContent = t(state.ghLogin.cancelling ? "gh_cancelling" : "gh_cancel_btn");
-    ghCancelBtnEl.disabled = state.ghLogin.cancelling;
+    var ending = state.ghLogin.cancelling;
+    setLabel(ghCancelBtnEl, t(ending ? "gh_cancelling" : "gh_cancel_btn"), t(ending ? "gh_cancel_btn" : "gh_cancelling"));
+    setDisabled(ghCancelBtnEl, ending);
     ghCancelBtnEl.classList.toggle("is-hidden-el", !state.ghLogin.active);
+    ghLoginActionsEl.classList.toggle("is-hidden-el", !state.ghLogin.active && ghLoginBtnEl.classList.contains("is-hidden-el"));
     renderLaterButton();
 
     if (state.ghLogin.active && !state.ghLogin.cancelling) {
       var pKey = "gh_phase_" + (state.ghLogin.phase || "starting");
-      ghLoginPhaseTextEl.textContent = t(pKey);
+      setText(ghLoginPhaseTextEl, t(pKey));
     } else {
-      ghLoginPhaseTextEl.textContent = "";
+      setText(ghLoginPhaseTextEl, "");
     }
 
     /* Commit identity card */
@@ -2386,13 +2413,14 @@
     ghIdentityPillEl.className = "setup-pill " + (idReady ? "setup-pill--ok" : (unknown ? "setup-pill--muted" : "setup-pill--warn"));
     ghIdentityPillEl.textContent = t(idReady ? "gh_identity_ok" : (unknown ? "status_unknown" : "gh_identity_missing"));
 
-    clearChildren(ghIdentityMetaEl);
     var srcLabel = identity.source === "imported"
       ? t("gh_id_src_imported")
       : (identity.source === "github" ? t("gh_id_src_github") : t("gh_id_src_missing"));
-    addMetaCell(ghIdentityMetaEl, t("gh_id_name"), identity.name || t("none_val"));
-    addMetaCell(ghIdentityMetaEl, t("gh_id_email"), identity.email || t("none_val"), { mono: true });
-    addMetaCell(ghIdentityMetaEl, t("gh_id_source"), srcLabel, { full: true });
+    renderMeta(ghIdentityMetaEl, !identity.name && !identity.email ? [] : [
+      [t("gh_id_name"), identity.name || t("none_val")],
+      [t("gh_id_email"), identity.email || t("none_val"), { mono: true }],
+      [t("gh_id_source"), srcLabel, { full: true }]
+    ]);
 
     /* Signing in checks everything again by itself; only a signed-in account without a name needs the button. */
     ghIdentityMissingNoteEl.textContent = t(github.logged_in ? "gh_identity_recheck_note" : "gh_identity_missing_note");
@@ -2461,7 +2489,8 @@
       window.DotBridgeData.devicesStatus().then(function (next) {
         if (state.devices.status !== waiting || !next || !next.ok) return;
         if (next.status === "active" && next.me === waiting.me && next.key === waiting.key) {
-          showToast(t("dev_connected"));
+          state.devices.justConnected = true;
+          sayAway("github", t("dev_connected"));
         }
         state.devices.status = next;
         if (next.status !== "waiting" || next.code !== waiting.code) renderDevicesCard();
@@ -2486,7 +2515,8 @@
     }
 
     var isWaiting = devSt.status === "waiting";
-    var isJustReset = state.devices.justReset && devSt.status === "active";
+    var done = devSt.status !== "active" ? "" : state.devices.justConnected ? "dev_connected"
+      : state.devices.justReset ? "dev_reset_done" : "";
     var reconnect = ["removed", "expired", "rejected"].includes(devSt.status);
     if (reconnect) repos = [devSt];
     var isDiscoverable = reconnect || (devSt.status === "disabled" && repos.length > 0);
@@ -2495,19 +2525,18 @@
       ghDevicesCodeBoxEl.classList.add("is-hidden-el");
     }
 
-    if (!isWaiting && !isJustReset && !isDiscoverable) {
+    if (!isWaiting && !done && !isDiscoverable) {
       ghDevicesCardEl.classList.add("is-hidden-el");
       return;
     }
 
     ghDevicesCardEl.classList.remove("is-hidden-el");
     ghDevicesTitleEl.textContent = t("dev_title");
+    ghDevicesPillEl.classList.toggle("is-hidden-el", !reconnect);  // otherwise what is below says it
     ghDevicesErrorEl.textContent = state.devices.error || "";
     ghDevicesErrorEl.classList.toggle("is-hidden-el", !state.devices.error);
 
     if (isWaiting) {
-      ghDevicesPillEl.className = "setup-pill setup-pill--info";
-      ghDevicesPillEl.textContent = t("dev_pill_waiting");
       ghDevicesDescEl.textContent = "";
       ghDevicesDescEl.classList.add("is-hidden-el");
       ghDevicesRepoFieldEl.classList.add("is-hidden-el");
@@ -2516,17 +2545,15 @@
       ghDevicesActionsEl.classList.add("is-hidden-el");
       ghDevicesResetRowEl.classList.add("is-hidden-el");
 
-      ghDevicesCodeHeadingEl.textContent = t("dev_code_heading");
-      ghDevicesCodeEl.textContent = devSt.code || "";
-      ghDevicesCodeHintEl.textContent = t("dev_code_hint");
+      setText(ghDevicesCodeHeadingEl, t("dev_code_heading"));
+      setText(ghDevicesCodeEl, devSt.code || "");
+      setText(ghDevicesCodeHintEl, t("dev_code_hint"));
       ghDevicesCodeBoxEl.classList.remove("is-hidden-el");
       watchPairing();
       return;
     }
 
-    if (isJustReset) {
-      ghDevicesPillEl.className = "setup-pill setup-pill--ok";
-      ghDevicesPillEl.textContent = t("dev_pill_reset");
+    if (done) {
       ghDevicesDescEl.textContent = "";
       ghDevicesDescEl.classList.add("is-hidden-el");
       ghDevicesRepoFieldEl.classList.add("is-hidden-el");
@@ -2535,7 +2562,7 @@
       ghDevicesActionsEl.classList.add("is-hidden-el");
       ghDevicesResetRowEl.classList.add("is-hidden-el");
 
-      ghDevicesDoneBoxEl.textContent = t("dev_reset_done");
+      setText(ghDevicesDoneBoxEl, t(done));
       ghDevicesDoneBoxEl.classList.remove("is-hidden-el");
       return;
     }
@@ -2545,21 +2572,22 @@
     var sep = DotBridgeI18n.listSep();
     var namesStr = devList.map(function (d) { return (d && (d.name || d.id)) || ""; }).filter(Boolean).join(sep);
 
-    ghDevicesPillEl.className = "setup-pill setup-pill--info";
-    ghDevicesPillEl.textContent = t(!reconnect ? "dev_pill_found"
-      : devSt.status === "removed" ? "dev_pill_disconnected" : "dev_pill_not_connected");
+    ghDevicesPillEl.textContent = t(devSt.status === "removed" ? "dev_pill_disconnected" : "dev_pill_not_connected");
     ghDevicesDescEl.textContent = reconnect && devSt.warning ? devSt.warning : DotBridgeI18n.TN("shell.devices_found", devList.length, { names: namesStr });
     ghDevicesDescEl.classList.remove("is-hidden-el");
 
     if (repos.length > 1) {
       ghDevicesRepoLabelEl.textContent = t("dev_repo_label");
-      clearChildren(ghDevicesRepoSelectEl);
-      repos.forEach(function (r, idx) {
-        var opt = document.createElement("option");
-        opt.value = String(idx);
-        var inRepo = Array.isArray(r.devices) ? r.devices.length : 0;
-        opt.textContent = DotBridgeI18n.TN("shell.devices_repo_option", inRepo, { key: r.key });
-        ghDevicesRepoSelectEl.appendChild(opt);
+      var repoNames = repos.map(function (r) {
+        return DotBridgeI18n.TN("shell.devices_repo_option", Array.isArray(r.devices) ? r.devices.length : 0, { key: r.key });
+      });
+      redraw(ghDevicesRepoSelectEl, repoNames, function () {
+        repoNames.forEach(function (name, idx) {
+          var opt = document.createElement("option");
+          opt.value = String(idx);
+          opt.textContent = name;
+          ghDevicesRepoSelectEl.appendChild(opt);
+        });
       });
       ghDevicesRepoSelectEl.value = String(state.devices.selectedRepoIdx);
       ghDevicesRepoSelectEl.disabled = state.devices.busy;
@@ -2573,7 +2601,7 @@
     if (document.activeElement !== ghDevicesNameInputEl) {
       ghDevicesNameInputEl.value = state.devices.nameDraft;
     }
-    ghDevicesNameInputEl.disabled = state.devices.busy;
+    setDisabled(ghDevicesNameInputEl, state.devices.busy);
     ghDevicesNameFieldEl.classList.remove("is-hidden-el");
 
     ghDevicesCodeBoxEl.classList.add("is-hidden-el");
@@ -2581,12 +2609,12 @@
 
     ghDevicesJoinBtnEl.textContent = t(reconnect ? "dev_reconnect" : "dev_join_btn");
     ghDevicesSkipBtnEl.textContent = t("dev_skip_btn");
-    ghDevicesJoinBtnEl.disabled = state.devices.busy;
-    ghDevicesSkipBtnEl.disabled = state.devices.busy;
+    setDisabled(ghDevicesJoinBtnEl, state.devices.busy);
+    setDisabled(ghDevicesSkipBtnEl, state.devices.busy);
     ghDevicesActionsEl.classList.remove("is-hidden-el");
 
     ghDevicesResetBtnEl.textContent = t("dev_reset_link");
-    ghDevicesResetBtnEl.disabled = state.devices.busy;
+    setDisabled(ghDevicesResetBtnEl, state.devices.busy);
     ghDevicesResetRowEl.classList.remove("is-hidden-el");
   }
 
@@ -2620,6 +2648,7 @@
       if (!preview || preview.ok === false) {
         state.devices.error = (preview && preview.error) || t("setup_failed");
         renderDevicesCard();
+        sayAway("github", state.devices.error);
         return;
       }
       renderDevicesCard();
@@ -2627,6 +2656,7 @@
       openDialog({
         title: isReset ? t("dev_reset_confirm_title") : t("dev_join_confirm_title"),
         confirmLabel: isReset ? t("dev_reset_confirm_btn") : t("dev_join_confirm_btn"),
+        busyLabel: isReset ? "" : t("dev_join_sending"),
         danger: isReset,
         buildBody: function (body) {
           if (isReset) {
@@ -2665,7 +2695,7 @@
         },
         onConfirm: function () {
           setDialogBusy(true);
-          if (!isReset) dialogConfirmBtnEl.textContent = t("dev_join_sending");
+          if (!isReset) setLabel(dialogConfirmBtnEl, t("dev_join_sending"), t("dev_join_confirm_btn"));
           window.DotBridgeData.devicesStartConfirm(action, values, preview.preview_hash, true).then(function (res) {
             closeDialog(true);
             if (!res || res.ok === false) {
@@ -2678,6 +2708,7 @@
             state.devices.error = "";
             if (isReset) state.devices.justReset = true;
             renderDevicesCard();
+            reveal(ghDevicesCardEl, true);  // the code to compare, or what the list says now
           }).catch(function () {
             closeDialog(true);
             state.devices.error = t("setup_failed");
@@ -2776,8 +2807,8 @@
           finishGhLogin(true, "");
         } else if (res.phase === "cancelled") {
           endGhLogin("");
-          renderGithubStep();
-          if (!state.leaving) showToast(t("gh_login_cancelled"));
+          renderGithubStep();  // the button to sign in is back: nothing else to say
+          passFocus(ghCancelBtnEl, ghLoginBtnEl);
         } else {
           finishGhLogin(false, res.error || t("gh_login_fail"));
         }
@@ -2827,10 +2858,8 @@
 
   function finishGhLogin(ok, errMsg) {
     endGhLogin(ok ? "" : (errMsg || t("gh_login_fail")));
-    if (ok) {
-      showToast(t("gh_login_done"));
-    }
     renderGithubStep();
+    if (!ok) sayAway("github", t("gh_failed_away"));
     loadAllData({ forceDevices: Boolean(ok) });
   }
 
@@ -2856,6 +2885,7 @@
   }
 
   function getCurrentBackendId() {
+    if (state.backendChoice) return state.backendChoice;
     if (state.prefs && !state.prefs.choice_required && state.prefs.backend) {
       return state.prefs.backend;
     }
@@ -2872,27 +2902,12 @@
     var currentBackend = getCurrentBackendId();
     var isSkipped = Boolean(currentBackend === "none");
 
-    /* Skip active banner */
-    clearChildren(aiSkipActiveBannerEl);
-    if (isSkipped) {
-      var bannerTitle = document.createElement("div");
-      bannerTitle.className = "setup-callout-title";
-      bannerTitle.textContent = t("ai_skip_active_title");
-      var bannerBody = document.createElement("div");
-      bannerBody.textContent = t("ai_skip_active_body");
-      aiSkipActiveBannerEl.appendChild(bannerTitle);
-      aiSkipActiveBannerEl.appendChild(bannerBody);
-      aiSkipActiveBannerEl.classList.remove("is-hidden-el");
-    } else {
-      aiSkipActiveBannerEl.classList.add("is-hidden-el");
-    }
-
     /* Two equal choice cards */
     var readyCliCount = cliList.filter(function (c) { return c && c.ready === true; }).length;
     var configuredApiCount = providers.filter(function (p) { return p && p.configured; }).length;
 
-    aiCliNoneNoteEl.textContent = t("ai_cli_none_found");
-    aiCliNoneNoteEl.classList.toggle("is-hidden-el", cliList.length > 0 || isSkipped || state.aiTab === "api");
+    setText(aiCliNoneNoteEl, t("ai_cli_none_found"));
+    aiCliNoneNoteEl.classList.toggle("is-hidden-el", cliList.length > 0 || state.aiTab === "api");
     aiModeCliBtnEl.classList.toggle("is-hidden-el", !cliList.length);
     aiModeCliTitleEl.textContent = t("ai_choice_cli_title");
     aiModeCliDescEl.textContent = t("ai_choice_cli_desc");
@@ -2913,79 +2928,65 @@
     aiCliPanelEl.classList.toggle("is-hidden-el", !cliTab);
     aiCliHeadingEl.textContent = t("ai_cli_heading");
     aiCliRecheckHintEl.textContent = t("ai_cli_recheck_hint");
-    clearChildren(aiCliListEl);
+    aiCliRecheckHintEl.classList.toggle("is-hidden-el", cliList.every(function (c) { return c.logged_in === true; }));
 
-    cliList.forEach(function (cli) {
-      var row = document.createElement("div");
-      row.className = "setup-cli-row";
+    /* Each tool and its sign-in. Which backend is the default is said and chosen in one place, the card below. */
+    redraw(aiCliListEl, [state.lang, cliList], function () {
+      cliList.forEach(function (cli) {
+        var row = document.createElement("div");
+        row.className = "setup-cli-row";
 
-      var infoCol = document.createElement("div");
-      infoCol.className = "setup-cli-info";
+        var infoCol = document.createElement("div");
+        infoCol.className = "setup-cli-info";
 
-      var topLine = document.createElement("div");
-      topLine.className = "setup-cli-top";
+        var topLine = document.createElement("div");
+        topLine.className = "setup-cli-top";
 
-      var nameEl = document.createElement("span");
-      nameEl.className = "setup-cli-name";
-      nameEl.textContent = cli.label || cli.id;
-      topLine.appendChild(nameEl);
+        var nameEl = document.createElement("span");
+        nameEl.className = "setup-cli-name";
+        nameEl.textContent = cli.label || cli.id;
+        topLine.appendChild(nameEl);
 
-      if (cli.version) {
-        var verEl = document.createElement("span");
-        verEl.className = "setup-cli-ver";
-        verEl.textContent = "v" + cli.version;
-        topLine.appendChild(verEl);
-      }
+        if (cli.version) {
+          var verEl = document.createElement("span");
+          verEl.className = "setup-cli-ver";
+          verEl.textContent = "v" + cli.version;
+          topLine.appendChild(verEl);
+        }
 
-      var loginPill = document.createElement("span");
-      if (cli.logged_in === true) {
-        loginPill.className = "setup-pill setup-pill--ok";
-        loginPill.textContent = t("ai_cli_logged_in");
-      } else if (cli.logged_in === false) {
-        loginPill.className = "setup-pill setup-pill--warn";
-        loginPill.textContent = t("ai_cli_not_logged_in");
-      } else {
-        loginPill.className = "setup-pill setup-pill--muted";
-        loginPill.textContent = t("ai_cli_login_unknown");
-      }
-      topLine.appendChild(loginPill);
+        var loginPill = document.createElement("span");
+        if (cli.logged_in === true) {
+          loginPill.className = "setup-pill setup-pill--ok";
+          loginPill.textContent = t("ai_cli_logged_in");
+        } else if (cli.logged_in === false) {
+          loginPill.className = "setup-pill setup-pill--warn";
+          loginPill.textContent = t("ai_cli_not_logged_in");
+        } else {
+          loginPill.className = "setup-pill setup-pill--muted";
+          loginPill.textContent = t("ai_cli_login_unknown");
+        }
+        topLine.appendChild(loginPill);
 
-      if (currentBackend === cli.id && cli.ready) {
-        var defPill = document.createElement("span");
-        defPill.className = "setup-pill setup-pill--info";
-        defPill.textContent = t("ai_cli_current_tag");
-        topLine.appendChild(defPill);
-      }
+        infoCol.appendChild(topLine);
+        row.appendChild(infoCol);
 
-      infoCol.appendChild(topLine);
-      row.appendChild(infoCol);
+        var actionsCol = document.createElement("div");
+        actionsCol.className = "setup-cli-actions";
 
-      var actionsCol = document.createElement("div");
-      actionsCol.className = "setup-cli-actions";
+        if (cli.logged_in !== true) {
+          var loginBtn = document.createElement("button");
+          loginBtn.type = "button";
+          loginBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+          loginBtn.textContent = t("ai_cli_login_btn");
+          loginBtn.addEventListener("click", function () {
+            promptCliLogin(cli);
+          });
+          actionsCol.appendChild(loginBtn);
+        }
 
-      if (cli.logged_in !== true) {
-        var loginBtn = document.createElement("button");
-        loginBtn.type = "button";
-        loginBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
-        loginBtn.textContent = t("ai_cli_login_btn");
-        loginBtn.addEventListener("click", function () {
-          promptCliLogin(cli);
-        });
-        actionsCol.appendChild(loginBtn);
-      }
-      if (cli.ready === true && currentBackend !== cli.id) {
-        var useBtn = document.createElement("button");
-        useBtn.type = "button";
-        useBtn.className = "setup-btn setup-btn--primary setup-btn--sm";
-        useBtn.textContent = t("ai_cli_use_btn");
-        useBtn.addEventListener("click", function () {
-          chooseBackend(cli.id);
-        });
-        actionsCol.appendChild(useBtn);
-      }
-
-      row.appendChild(actionsCol);
-      aiCliListEl.appendChild(row);
+        row.appendChild(actionsCol);
+        aiCliListEl.appendChild(row);
+      });
     });
 
     /* API Panel */
@@ -2994,29 +2995,33 @@
 
     var selectedProv = getSelectedProvider();
     aiApiProtocolLabelEl.textContent = t("ai_api_protocol");
-    clearChildren(aiApiProtocolEl);
+    var formats = [];
     Object.keys(API_FORMATS).forEach(function (id) {
       var provider = providers.find(function (p) { return p.id === id; });
-      if (!provider) return;
-      var option = document.createElement("option");
-      option.value = id;
-      option.textContent = API_FORMATS[id].name + (provider.configured ? " ✓" : "");
-      aiApiProtocolEl.appendChild(option);
+      if (provider) formats.push({ id: id, label: API_FORMATS[id].name + (provider.configured ? " ✓" : "") });
+    });
+    redraw(aiApiProtocolEl, formats, function () {
+      formats.forEach(function (item) {
+        var option = document.createElement("option");
+        option.value = item.id;
+        option.textContent = item.label;
+        aiApiProtocolEl.appendChild(option);
+      });
     });
     [aiApiProtocolEl, aiApiModelInputEl, aiApiUrlInputEl, aiApiKeyInputEl,
       aiApiResetEl, aiApiTestBtnEl, aiApiSaveBtnEl].forEach(function (control) {
-      control.disabled = state.apiBusy || !selectedProv;
+      setDisabled(control, Boolean(state.apiBusy) || !selectedProv);
     });
     if (selectedProv) {
       aiApiProtocolEl.value = selectedProv.id;
       var format = API_FORMATS[selectedProv.id];
       if (selectedProv.configured && selectedProv.masked_tail) {
         aiApiSavedPillEl.className = "setup-pill setup-pill--ok";
-        aiApiSavedPillEl.textContent = t("ai_api_saved_tag").replace("{tail}", selectedProv.masked_tail);
+        setText(aiApiSavedPillEl, t("ai_api_saved_tag").replace("{tail}", selectedProv.masked_tail));
         aiApiDeleteBtnEl.classList.remove("is-hidden-el");
       } else {
         aiApiSavedPillEl.className = "setup-pill setup-pill--muted";
-        aiApiSavedPillEl.textContent = t("ai_api_unsaved_tag");
+        setText(aiApiSavedPillEl, t("ai_api_unsaved_tag"));
         aiApiDeleteBtnEl.classList.add("is-hidden-el");
       }
       aiApiDeleteBtnEl.textContent = t("ai_api_delete_btn");
@@ -3048,12 +3053,14 @@
       };
       aiApiUrlHintEl.textContent = t("ai_api_url_hint").replace("{path}", format.path);
 
-      aiApiFeedbackEl.textContent = state.apiFeedback.text || "";
-      aiApiFeedbackEl.className = "setup-api-test-msg" +
+      setText(aiApiFeedbackEl, state.apiFeedback.text || "");
+      aiApiFeedbackEl.className = "setup-api-test-msg setup-btn-note" +
         (state.apiFeedback.kind === "ok" ? " is-ok" : (state.apiFeedback.kind === "error" ? " is-error" : ""));
 
-      aiApiTestBtnEl.textContent = t(state.apiBusy === "test" ? "ai_api_testing" : "ai_api_test_btn");
-      aiApiSaveBtnEl.textContent = t(state.apiBusy === "save" ? "ai_api_saving" : "ai_api_save_btn");
+      var testing = state.apiBusy === "test";
+      var saving = state.apiBusy === "save";
+      setLabel(aiApiTestBtnEl, t(testing ? "ai_api_testing" : "ai_api_test_btn"), t(testing ? "ai_api_test_btn" : "ai_api_testing"));
+      setLabel(aiApiSaveBtnEl, t(saving ? "ai_api_saving" : "ai_api_save_btn"), t(saving ? "ai_api_save_btn" : "ai_api_saving"));
     }
 
     /* Default backend chooser (shown whenever >= 1 CLI/API backend is available) */
@@ -3061,54 +3068,36 @@
       ? state.status.options.filter(function (o) { return o && o.id !== "none" && o.available; })
       : [];
 
-    if (availBackends.length > 0) {
-      aiDefaultCardEl.classList.remove("is-hidden-el");
-      aiDefaultTitleEl.textContent = t("ai_default_title");
-      aiDefaultDescEl.textContent = t("ai_default_desc");
-
-      var activeMatch = availBackends.find(function (o) { return o.id === currentBackend; });
-      if (activeMatch) {
-        aiDefaultCurrentPillEl.textContent = t("ai_default_current") + activeMatch.label;
-        aiDefaultCurrentPillEl.classList.remove("is-hidden-el");
-      } else {
-        aiDefaultCurrentPillEl.classList.add("is-hidden-el");
-      }
-
-      clearChildren(aiDefaultOptionsEl);
-      var visibleApi = selectedProv && selectedProv.configured ? selectedProv.id : currentBackend;
-      if (!API_FORMATS[visibleApi]) {
-        var firstApi = availBackends.find(function (opt) { return API_FORMATS[opt.id]; });
-        visibleApi = firstApi && firstApi.id;
-      }
-      availBackends.forEach(function (opt) {
-        if (API_FORMATS[opt.id] && opt.id !== visibleApi) return;
-        var selected = opt.id === currentBackend;
-        var btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "setup-option-chip" + (selected ? " is-active" : "");
-        btn.setAttribute("role", "radio");
-        btn.setAttribute("aria-checked", selected ? "true" : "false");
-
-        var textEl = document.createElement("span");
-        textEl.textContent = opt.label + (opt.detail ? (" (" + opt.detail + ")") : "");
-        var dotEl = document.createElement("span");
-        dotEl.className = "setup-option-dot";
-
-        btn.appendChild(textEl);
-        btn.appendChild(dotEl);
-        btn.addEventListener("click", function () {
-          chooseBackend(opt.id);
-        });
-        aiDefaultOptionsEl.appendChild(btn);
-      });
-    } else {
-      aiDefaultCardEl.classList.add("is-hidden-el");
+    var offered = availBackends.length > 0;
+    aiDefaultCardEl.classList.toggle("is-hidden-el", !offered);
+    aiDefaultTitleEl.textContent = t("ai_default_title");
+    if (offered) {
+      renderChoices(aiDefaultOptionsEl, availBackends.map(function (opt) {
+        return { id: opt.id, label: opt.label, detail: opt.detail };
+      }), currentBackend, chooseBackend);
     }
 
     /* Secondary skip row */
     aiSkipDescEl.textContent = t("ai_skip_desc");
     aiSkipBtnEl.textContent = t("ai_skip_btn");
     aiSkipRowEl.classList.toggle("is-hidden-el", isSkipped);
+    var skipped = isSkipped ? [t("ai_skip_active_title"), t("ai_skip_active_body")] : [];
+    redraw(aiSkipActiveBannerEl, skipped, function () {
+      skipped.forEach(function (text, idx) {
+        var line = document.createElement("div");
+        if (idx === 0) line.className = "setup-callout-title";
+        line.textContent = text;
+        aiSkipActiveBannerEl.appendChild(line);
+      });
+    });
+    aiSkipActiveBannerEl.classList.toggle("is-hidden-el", !isSkipped);
+
+    /* The first backend there is to choose, once a key is saved or a tool signed in. Next waits for that choice, and
+       the card can come up below what fits on the page. */
+    if (offered && state.defaultOffered === false && !currentBackend && STEP_IDS[state.stepIndex] === "ai") {
+      reveal(aiDefaultCardEl, true);
+    }
+    state.defaultOffered = offered;
   }
 
   function promptCliLogin(cli) {
@@ -3154,7 +3143,7 @@
           }
           showToast(t("ai_cli_opened_toast"), 3200);
           if (!window.DotBridgeData.hasBackend()) {
-            refreshStatusAndProviders();
+            loadAllData();
           }
         });
       }
@@ -3163,13 +3152,35 @@
   }
 
   function chooseBackend(backendId) {
-    window.DotBridgeData.setSetupBackend(backendId, false).then(function (res) {
-      if (!res || res.ok === false) {
-        showToast((res && res.error) || t("setup_failed"), 3400);
-        return;
-      }
-      showToast((res && res.message) || t("ai_backend_switched"));
-      refreshStatusAndProviders();
+    if (backendId !== getCurrentBackendId()) saveBackend(backendId, false);
+  }
+
+  /* The choice is on screen at once, and that is all there is to say. Refused, it is taken back and the reason is
+     said. Choices go out one after another, and the last one counts. */
+  var backendChoices = 0;
+  function saveBackend(backendId, confirmed) {
+    var number = backendChoices += 1;
+    state.backendChoice = backendId;
+    choicesMade += 1;
+    renderAll();
+    queueWrite(function () {
+      return window.DotBridgeData.setSetupBackend(backendId, confirmed).catch(function () { return null; }).then(function (res) {
+        var done = Boolean(res && res.ok !== false);
+        if (done && state.prefs) {
+          state.prefs.backend = backendId;
+          state.prefs.choice_required = false;
+        }
+        if (number === backendChoices) {
+          state.backendChoice = null;
+          if (!done) choicesRefused += 1;
+        }
+        renderAll();
+        if (!done) {
+          showToast((res && res.error) || t("setup_failed"), 3400);
+          return null;
+        }
+        return reloadPrefs().then(renderAll);  // the handoff target it suggests can depend on the backend
+      });
     });
   }
 
@@ -3194,16 +3205,9 @@
         body.appendChild(ul);
       },
       onConfirm: function () {
-        setDialogBusy(true);
-        window.DotBridgeData.setSetupBackend("none", true).then(function (res) {
-          closeDialog(true);
-          if (!res || res.ok === false) {
-            showToast((res && res.error) || t("setup_failed"), 3600);
-            return;
-          }
-          showToast((res && res.message) || t("ai_skip_active_title"));
-          refreshStatusAndProviders();
-        });
+        closeDialog(true);
+        saveBackend("none", true);
+        aiSkipActiveBannerEl.focus({ preventScroll: true });  // it took the place of the button, and is read out
       }
     });
   }
@@ -3252,12 +3256,24 @@
     });
   }
 
+  /* What a saved or deleted key changes, on screen at once: the check that follows takes seconds. */
+  function noteProvider(providerId, changes) {
+    var row = getProviderList().find(function (p) { return p.id === providerId; });
+    if (!row) return;
+    Object.assign(row, changes);
+    var options = Array.isArray(state.status.options) ? state.status.options : [];
+    state.status.options = options.filter(function (o) { return !API_FORMATS[o.id] && o.id !== "none"; })
+      .concat(getProviderList().filter(function (p) { return p.configured; }).map(function (p) {
+        return { id: p.id, label: p.label, available: true, detail: p.model };
+      }), options.filter(function (o) { return o.id === "none"; }));
+  }
+
   function handleApiTest() { confirmEndpoint(false); }
   function handleApiSave() { confirmEndpoint(true); }
 
   function testEndpoint(prov, keyVal, modelVal, urlVal) {
     state.apiBusy = "test";
-    state.apiFeedback = { kind: "", text: t("ai_api_testing") };
+    state.apiFeedback = { kind: "", text: "" };  // the button says it
     renderAiStep();
 
     window.DotBridgeData.apiTest(
@@ -3265,47 +3281,39 @@
       keyVal || null,
       modelVal || null,
       urlVal
-    ).then(function (res) {
+    ).catch(function () { return null; }).then(function (res) {
       state.apiBusy = false;
       if (!res || res.ok === false) {
         state.apiFeedback = { kind: "error", text: (res && res.error) || t("setup_failed") };
+        sayAway("ai", state.apiFeedback.text);
       } else {
         state.apiFeedback = { kind: "ok", text: t("ai_api_test_ok") };
       }
-      renderAiStep();
-    }).catch(function () {
-      state.apiBusy = false;
-      state.apiFeedback = { kind: "error", text: t("setup_failed") };
-      renderAiStep();
+      renderAll();
     });
   }
 
   function saveEndpoint(prov, keyVal, modelVal, urlVal) {
     state.apiBusy = "save";
-    state.apiFeedback = { kind: "", text: t("ai_api_saving") };
+    state.apiFeedback = { kind: "", text: "" };
     renderAiStep();
 
-    window.DotBridgeData.apiSave(
-      prov.id,
-      keyVal,
-      modelVal || null,
-      urlVal
-    ).then(function (res) {
+    queueWrite(function () {
+      return window.DotBridgeData.apiSave(prov.id, keyVal, modelVal || null, urlVal);
+    }).then(function (res) {
       state.apiBusy = false;
       if (!res || res.ok === false) {
         state.apiFeedback = { kind: "error", text: (res && res.error) || t("setup_failed") };
-        renderAiStep();
+        sayAway("ai", state.apiFeedback.text);
+        renderAll();
         return;
       }
-      /* Immediately clear API key field after successful save */
+      /* Immediately clear API key field after successful save: the tag above it says that the key is kept. */
       aiApiKeyInputEl.value = "";
       delete state.apiFormDrafts[prov.id];
-      state.apiFeedback = { kind: "ok", text: t("ai_api_save_ok") };
+      noteProvider(prov.id, { configured: true, masked_tail: res.masked_tail, model: modelVal, base_url: urlVal });
+      renderAll();
       refreshStatusAndProviders();
-    }).catch(function () {
-      state.apiBusy = false;
-      state.apiFeedback = { kind: "error", text: t("setup_failed") };
-      renderAiStep();
     });
   }
 
@@ -3328,7 +3336,7 @@
       },
       onConfirm: function () {
         setDialogBusy(true);
-        window.DotBridgeData.apiDelete(prov.id).then(function (res) {
+        queueWrite(function () { return window.DotBridgeData.apiDelete(prov.id); }).then(function (res) {
           closeDialog(true);
           if (!res || res.ok === false) {
             showToast((res && res.error) || t("setup_failed"), 3400);
@@ -3336,7 +3344,8 @@
           }
           aiApiKeyInputEl.value = "";
           state.apiFeedback = { kind: "", text: "" };
-          showToast(t("ai_api_deleted_toast"));
+          noteProvider(prov.id, { configured: false, masked_tail: null });
+          renderAll();
           refreshStatusAndProviders();
         });
       }
@@ -3348,22 +3357,6 @@
   function renderFinishStep() {
     var st = state.status || {};
     var pr = state.prefs || {};
-    var ready = canFinish();
-
-    /* Completion banner */
-    clearChildren(finishDoneBannerEl);
-    if (state.finished && ready) {
-      var doneTitle = document.createElement("div");
-      doneTitle.className = "setup-callout-title";
-      doneTitle.textContent = t("finish_done_title");
-      var doneBody = document.createElement("div");
-      doneBody.textContent = t("finish_done_body");
-      finishDoneBannerEl.appendChild(doneTitle);
-      finishDoneBannerEl.appendChild(doneBody);
-      finishDoneBannerEl.classList.remove("is-hidden-el");
-    } else {
-      finishDoneBannerEl.classList.add("is-hidden-el");
-    }
 
     /* 90-day update recommendation banner */
     var anyAged = Boolean(
@@ -3371,8 +3364,8 @@
       (st.git && st.git.update_recommended) ||
       (st.gh && st.gh.update_recommended)
     );
-    clearChildren(finishAgeBannerEl);
-    if (anyAged) {
+    redraw(finishAgeBannerEl, anyAged && [t("finish_age_title"), t("finish_age_body")], function () {
+      if (!anyAged) return;
       var ageTitle = document.createElement("div");
       ageTitle.className = "setup-callout-title";
       ageTitle.textContent = t("finish_age_title");
@@ -3380,14 +3373,10 @@
       ageBody.textContent = t("finish_age_body");
       finishAgeBannerEl.appendChild(ageTitle);
       finishAgeBannerEl.appendChild(ageBody);
-      finishAgeBannerEl.classList.remove("is-hidden-el");
-    } else {
-      finishAgeBannerEl.classList.add("is-hidden-el");
-    }
+    });
+    finishAgeBannerEl.classList.toggle("is-hidden-el", !anyAged);
 
     finishChecklistTitleEl.textContent = t("finish_checklist_title");
-    finishReadyPillEl.className = "setup-pill " + (ready ? "setup-pill--ok" : "setup-pill--warn");
-    finishReadyPillEl.textContent = ready ? t("finish_ready_yes") : t("finish_ready_no");
 
     /* Build checklist rows */
     var pyOk = Boolean(st.python && st.python.available);
@@ -3433,7 +3422,7 @@
         name: t("sum_git"),
         required: true,
         state: gitOk ? "ok" : "missing",
-        detail: gitOk ? (st.git.version || t("status_ready")) : ((st.git && st.git.error) || toolGap),
+        detail: gitOk ? (st.git.version ? "v" + st.git.version : t("status_ready")) : ((st.git && st.git.error) || toolGap),
         step: 1
       },
       {
@@ -3478,64 +3467,67 @@
       }
     ];
 
-    clearChildren(finishSummaryListEl);
-    rows.forEach(function (r) {
-      var row = document.createElement("div");
-      row.className = "setup-summary-row";
+    redraw(finishSummaryListEl, [state.lang, rows], function () {
+      rows.forEach(function (r) {
+        var row = document.createElement("div");
+        row.className = "setup-summary-row";
 
-      var left = document.createElement("div");
-      left.className = "setup-summary-left";
+        var left = document.createElement("div");
+        left.className = "setup-summary-left";
 
-      var icon = document.createElement("span");
-      icon.className = "setup-summary-icon " +
-        (r.state === "ok" ? "is-ok" : (r.state === "missing" ? "is-missing" : "is-optional"));
-      icon.textContent = r.state === "ok" ? "✓" : (r.state === "missing" ? "!" : "·");
+        var icon = document.createElement("span");
+        icon.className = "setup-summary-icon " +
+          (r.state === "ok" ? "is-ok" : (r.state === "missing" ? "is-missing" : "is-optional"));
+        icon.textContent = r.state === "ok" ? "✓" : (r.state === "missing" ? "!" : "·");
 
-      var copy = document.createElement("div");
-      copy.className = "setup-summary-copy";
+        var copy = document.createElement("div");
+        copy.className = "setup-summary-copy";
 
-      var headLine = document.createElement("div");
-      headLine.className = "setup-summary-head";
-      var nameEl = document.createElement("span");
-      nameEl.className = "setup-summary-name";
-      nameEl.textContent = r.name;
-      var tagEl = document.createElement("span");
-      tagEl.className = "setup-req-tag" + (r.required ? " setup-req-tag--required" : "");
-      tagEl.textContent = r.required ? t("req_badge") : t("opt_badge");
-      headLine.appendChild(nameEl);
-      headLine.appendChild(tagEl);
+        var headLine = document.createElement("div");
+        headLine.className = "setup-summary-head";
+        var nameEl = document.createElement("span");
+        nameEl.className = "setup-summary-name";
+        nameEl.textContent = r.name;
+        headLine.appendChild(nameEl);
+        if (!r.required) {  // all the others are required
+          var tagEl = document.createElement("span");
+          tagEl.className = "setup-req-tag";
+          tagEl.textContent = t("opt_badge");
+          headLine.appendChild(tagEl);
+        }
 
-      var detEl = document.createElement("div");
-      detEl.className = "setup-summary-detail";
-      detEl.textContent = r.detail;
-      if (r.path !== undefined) {
-        // The path, at the end of the sentence, in a face of its own: Japanese interface fonts draw the backslash
-        // as a yen sign.
-        detEl.textContent = r.detail.replace("{workdir}", "");
-        var pathEl = document.createElement("span");
-        if (r.path) pathEl.className = "setup-runtime-mono";
-        pathEl.textContent = r.path || t("sum_workdir_empty");
-        detEl.appendChild(pathEl);
-      }
+        var detEl = document.createElement("div");
+        detEl.className = "setup-summary-detail";
+        detEl.textContent = r.detail;
+        if (r.path !== undefined) {
+          // The path, at the end of the sentence, in a face of its own: Japanese interface fonts draw the backslash
+          // as a yen sign.
+          detEl.textContent = r.detail.replace("{workdir}", "");
+          var pathEl = document.createElement("span");
+          if (r.path) pathEl.className = "setup-runtime-mono";
+          pathEl.textContent = r.path || t("sum_workdir_empty");
+          detEl.appendChild(pathEl);
+        }
 
-      copy.appendChild(headLine);
-      copy.appendChild(detEl);
-      left.appendChild(icon);
-      left.appendChild(copy);
-      row.appendChild(left);
+        copy.appendChild(headLine);
+        copy.appendChild(detEl);
+        left.appendChild(icon);
+        left.appendChild(copy);
+        row.appendChild(left);
 
-      if (r.step !== null && r.state !== "ok") {
-        var fixBtn = document.createElement("button");
-        fixBtn.type = "button";
-        fixBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
-        fixBtn.textContent = t("fix_now");
-        fixBtn.addEventListener("click", function () {
-          goToStep(r.step);
-        });
-        row.appendChild(fixBtn);
-      }
+        if (r.step !== null && r.state !== "ok") {
+          var fixBtn = document.createElement("button");
+          fixBtn.type = "button";
+          fixBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+          fixBtn.textContent = t("fix_now");
+          fixBtn.addEventListener("click", function () {
+            goToStep(r.step);
+          });
+          row.appendChild(fixBtn);
+        }
 
-      finishSummaryListEl.appendChild(row);
+        finishSummaryListEl.appendChild(row);
+      });
     });
 
     /* Runtime versions & upstream release dates table */
@@ -3545,39 +3537,41 @@
     rtColDateEl.textContent = t("rt_col_date");
     rtColAgeEl.textContent = t("rt_col_age");
 
-    clearChildren(finishRuntimeTbodyEl);
     var runtimes = [
       { label: "Python", data: st.python },
       { label: "Git", data: st.git },
       { label: "GitHub CLI (gh)", data: st.gh }
     ];
-    runtimes.forEach(function (rt) {
-      var tr = document.createElement("tr");
-      var d = rt.data || {};
+    redraw(finishRuntimeTbodyEl, [state.lang, runtimes], function () {
+      runtimes.forEach(function (rt) {
+        var tr = document.createElement("tr");
+        var d = rt.data || {};
 
-      var tdName = document.createElement("td");
-      tdName.textContent = rt.label;
+        var tdName = document.createElement("td");
+        tdName.textContent = rt.label;
 
-      var tdVer = document.createElement("td");
-      tdVer.className = "setup-runtime-mono";
-      tdVer.textContent = d.version || t("none_val");
+        var tdVer = document.createElement("td");
+        tdVer.className = "setup-runtime-mono";
+        tdVer.textContent = d.version || t("none_val");
 
-      var tdDate = document.createElement("td");
-      tdDate.className = "setup-runtime-mono";
-      tdDate.textContent = d.release_date || t("none_val");
+        var tdDate = document.createElement("td");
+        tdDate.className = "setup-runtime-mono";
+        tdDate.textContent = d.release_date || t("none_val");
 
-      var tdAge = document.createElement("td");
-      if (typeof d.age_days === "number") {
-        tdAge.textContent = String(d.age_days) + t("days_unit") + (d.update_recommended ? t("rt_age_warn") : "");
-      } else {
-        tdAge.textContent = t("none_val");
-      }
+        var tdAge = document.createElement("td");
+        if (typeof d.age_days === "number") {
+          tdAge.textContent = String(d.age_days) + t("days_unit");
+          if (d.update_recommended) tdAge.className = "is-aged";
+        } else {
+          tdAge.textContent = t("none_val");
+        }
 
-      tr.appendChild(tdName);
-      tr.appendChild(tdVer);
-      tr.appendChild(tdDate);
-      tr.appendChild(tdAge);
-      finishRuntimeTbodyEl.appendChild(tr);
+        tr.appendChild(tdName);
+        tr.appendChild(tdVer);
+        tr.appendChild(tdDate);
+        tr.appendChild(tdAge);
+        finishRuntimeTbodyEl.appendChild(tr);
+      });
     });
   }
 
@@ -3607,34 +3601,40 @@
     if (state.stepIndex === 0 && prefsDirty()) {
       state.prefDraft.errors = { handoff: "", workdir: "" };
       savePreferences().then(function (ok) {
-        if (!ok) return;
-        state.stepIndex = clamped;
-        renderAll();
+        if (ok) showStep(clamped);
       });
       return;
     }
 
-    state.stepIndex = clamped;
+    showStep(clamped);
+  }
+
+  function showStep(idx) {
+    state.stepIndex = idx;
     renderAll();
+    setupBodyEl.scrollTop = 0;  // a step opens at its top, however far down the last one was
   }
 
   function handleFinish() {
     if (!canFinish()) return;
-    finishBtnEl.disabled = true;
+    var refused = choicesRefused;
+    function stay(text) {
+      state.finishing = false;
+      renderFinishButton();
+      showToast(text, 3400);
+    }
+    state.finishing = true;
     setChecking(true);
-    /* The whole final check is one request: if the window is closed meanwhile, the backend still finishes it. */
-    window.DotBridgeData.setupFinish().catch(function () { return null; }).then(function (res) {
+    /* A choice that is still being saved goes first: the final check is about it, and the backend takes one write at a
+       time. The whole final check is one request: if the window is closed meanwhile, the backend still finishes it. */
+    writesSettled().then(function () {
+      return choicesRefused === refused ? window.DotBridgeData.setupFinish() : { taken_back: true };
+    }).catch(function () { return null; }).then(function (res) {
       setChecking(false);
-      if (res && res.ok !== false) {
-        state.finished = true;
-        renderAll();
-        showToast(t("finish_done_title"), 3200);
-        return null;
-      }
+      if (res && res.taken_back) return stay("");  // the choice that was refused, and that was said
+      if (res && res.ok !== false) return null;  // the window is going, and Dot Bridge opens in its place
       /* Something has changed since the last check: ask again, so the steps show what. */
-      return loadAllData().then(function () {
-        showToast((res && res.error) || t("footer_finish_blocked"), 3400);
-      });
+      return loadAllData().then(function () { stay((res && res.error) || t("footer_finish_blocked")); });
     });
   }
 
@@ -3643,9 +3643,9 @@
        is saved when it is made; an unsaved handoff or work folder on step 1 is saved first. If
        that save is refused, the window stays: the reason is scrolled into view with a line that Later
        now closes without saving, and the next click does so (no toast, it would cover the
-       footer). A choice still on its way, the language too, is waited for; a language refused
-       meanwhile keeps the window as well. The window does not stay open for an answer that takes
-       longer than SAVE_WAIT (a folder on a network drive): the save goes on without it. The page
+       footer). Whatever is still on its way, on any step, is waited for; a language or a default AI
+       backend refused meanwhile keeps the window as well. The window does not stay open for an answer
+       that takes longer than SAVE_WAIT (a folder on a network drive): the save goes on without it. The page
        cannot close its own window, so the backend does it; no toast on the way out. The window can
        come back while something is still running, so everything here is left as it was. */
     if (laterBtnEl.disabled) return;
@@ -3654,9 +3654,9 @@
     renderLaterButton();
     var refused = state.prefDraft.errors.handoff || state.prefDraft.errors.workdir;
     var mustSave = state.stepIndex === 0 && prefsDirty() && !refused;
-    var refusals = languageRefusals;
+    var refusals = choicesRefused;
     var saving = (mustSave ? savePreferences() : Promise.resolve(true)).then(function (saved) {
-      return prefsSettled().then(function () { return saved && languageRefusals === refusals; });
+      return writesSettled().then(function () { return saved && choicesRefused === refusals; });
     });
     var waited = new Promise(function (resolve) { setTimeout(function () { resolve(true); }, SAVE_WAIT); });
     Promise.race([saving, waited]).then(function (go) {
@@ -3705,7 +3705,7 @@
     state.installJob.job = null;
     state.installJob.phase = null;
     state.installJob.cancelling = false;
-    state.installJob.lastResultByTool = {};
+    state.installJob.errorByTool = {};
     state.ghLogin.active = false;
     state.ghLogin.job = null;
     state.ghLogin.phase = null;
@@ -3718,7 +3718,6 @@
     state.prefDraft.pickerSeq += 1;
     state.prefDraft.pickerNoteKey = "";
     state.aiTab = null;
-    state.finished = false;
     state.devices.checkedForLogin = null;
     state.devices.status = null;
     state.devices.repositories = [];
@@ -3727,6 +3726,7 @@
     state.devices.nameDirty = false;
     state.devices.skipped = false;
     state.devices.justReset = false;
+    state.devices.justConnected = false;
     state.devices.busy = false;
     state.devices.error = "";
     aiApiKeyInputEl.value = "";
