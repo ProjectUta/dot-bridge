@@ -79,15 +79,15 @@
   function callApi(methodName, args) {
     return waitForPywebviewApi().then(function (api) {
       if (!api || typeof api[methodName] !== "function") {
-        return { ok: false, error: ({en: "Native interface unavailable", ja: "接続先の機能を利用できません"}[DotBridgeData.language] || "后端接口不可用") };
+        return { ok: false, error: DotBridgeI18n.T("mock.api_unavailable") };
       }
       try {
         return Promise.resolve(api[methodName].apply(api, args || [])).catch(function (err) {
-          var msg = err && err.message ? err.message : String(err || "请求失败");
+          var msg = err && err.message ? err.message : String(err || DotBridgeI18n.T("mock.request_failed"));
           return { ok: false, error: msg };
         });
       } catch (err) {
-        var msg = err && err.message ? err.message : String(err || "请求失败");
+        var msg = err && err.message ? err.message : String(err || DotBridgeI18n.T("mock.request_failed"));
         return { ok: false, error: msg };
       }
     });
@@ -168,9 +168,15 @@
     return parsed.ok ? parsed.canonical : "Alt+Z";
   }
 
+  // A shortcut that does not parse: the message in the page's language and its catalog key. A card that shows the
+  // message keeps the key, so that it can say it again after a language switch.
+  function hotkeyError(key) {
+    return { ok: false, error: DotBridgeI18n.T(key), error_key: key };
+  }
+
   function parseHotkey(spec) {
     if (typeof spec !== "string" || spec.length > 32) {
-      return { ok: false, error: "快捷键格式无效（示例：Alt+Z、Ctrl+Shift+S）" };
+      return hotkeyError("mock.hotkey_invalid");
     }
     var trimmed = spec.trim();
     if (!trimmed) {
@@ -178,7 +184,7 @@
     }
     var parts = trimmed.split("+").map(function (p) { return p.trim(); }).filter(Boolean);
     if (parts.length < 2) {
-      return { ok: false, error: "快捷键至少需要一个修饰键（Alt / Ctrl / Shift）和一个字母或数字" };
+      return hotkeyError("mock.hotkey_need_modifier");
     }
     var modsMap = {};
     var mainKey = "";
@@ -190,12 +196,12 @@
       } else if (!mainKey && /^[A-Za-z0-9]$/.test(part)) {
         mainKey = part.toUpperCase();
       } else {
-        return { ok: false, error: "快捷键仅支持 Alt / Ctrl / Shift + 单个字母或数字" };
+        return hotkeyError("mock.hotkey_unsupported");
       }
     }
     var orderedMods = MOD_ORDER.filter(function (m) { return Boolean(modsMap[m]); });
     if (!orderedMods.length || !mainKey) {
-      return { ok: false, error: "快捷键至少需要一个修饰键（Alt / Ctrl / Shift）和一个字母或数字" };
+      return hotkeyError("mock.hotkey_need_modifier");
     }
     return {
       ok: true,
@@ -261,26 +267,27 @@
   function formatCommitters(list, me) {
     var people = (Array.isArray(list) ? list : []).filter(function (c) { return c && typeof c === "object"; });
     if (!people.length) return null;
+    var I = DotBridgeI18n;
     var names = people.map(function (c) {
-      var gitName = clipText(typeof c.name === "string" && c.name ? c.name : "（未署名）", COMMITTER_NAME_CHARS);
+      var gitName = clipText(typeof c.name === "string" && c.name ? c.name : I.T("mock.committer_no_name"), COMMITTER_NAME_CHARS);
       var member = typeof c.member === "string" ? c.member : "";
       if (!member) return gitName;
-      var shown = member === me ? "我" : clipText(member, COMMITTER_NAME_CHARS);
-      return gitName.toLowerCase() !== member.toLowerCase() ? shown + "（Git：" + gitName + "）" : shown;
+      var shown = member === me ? I.T("mock.committer_me") : clipText(member, COMMITTER_NAME_CHARS);
+      return gitName.toLowerCase() !== member.toLowerCase() ? I.T("mock.committer_with_git", {name: shown, git: gitName}) : shown;
     });
-    var short = names.length > 2 ? names[0] + " 等 " + names.length + " 人" : names.join("、");
+    var short = names.length > 2 ? I.T("mock.committers_more", {name: names[0], n: names.length}) : names.join(I.listSep());
     var lines = people.map(function (c) {
-      var line = "· " + clipText(c.git || c.name || "（未署名）", 96);
+      var who = clipText(c.git || c.name || I.T("mock.committer_no_name"), 96);
       if (typeof c.member === "string" && c.member) {
-        line += "（GitHub 按提交里的邮箱对到账号 " + clipText(c.login, 48) + "，即成员 " +
-          (c.member === me ? "我" : clipText(c.member, 48)) + "；邮箱同样可以冒填）";
+        who = I.T("mock.committer_matched", {git: who, login: clipText(c.login, 48),
+          member: c.member === me ? I.T("mock.committer_me") : clipText(c.member, 48)});
       }
-      return line;
+      return "· " + who;
     });
     return {
       names: short,
-      text: "提交人：" + short,
-      title: "提交人取自 Git 记录，名字和邮箱谁都能随便填，没有验证：\n" + lines.join("\n")
+      text: I.TN("mock.committers_text", people.length, {names: short}),
+      title: I.T("mock.committers_title", {lines: lines.join("\n")})
     };
   }
 
@@ -320,6 +327,9 @@
     return slug;
   }
 
+  // The .bridge/contracts.md that a new bridge would get. File content, like the bridge template it imitates:
+  // the backend reads "成员名单" and the "待填" cell back from the file, so none of it is interface text.
+  /* i18n-exempt-begin: preview repository file content (contracts.md), never translated */
   function buildMockContracts(members, platformByMember) {
     var lines = [
       "# 群组约定",
@@ -335,14 +345,61 @@
     lines.push("");
     return lines.join("\n");
   }
+  /* i18n-exempt-end */
+
+  // Sample text that the backend writes in the reader's language (notice titles and texts, a scan error, the file
+  // count of a change, a diff note, the simulated letter failures). The sample holds the catalog key; liveTexts()
+  // turns each such field into a property that looks the key up whenever it is read, so the first fetch after a
+  // language switch already has the new language. Preview code that assigns its own text replaces the key.
+  // Names, letters, announcements and AI summaries stay as written: they are user content.
+  function sampleText(key, vars) {
+    return { sampleKey: key, sampleVars: vars || null };
+  }
+
+  function isSampleText(value) {
+    return Boolean(value) && typeof value === "object" && typeof value.sampleKey === "string";
+  }
+
+  function readSampleText(spec) {
+    var vars = {};
+    Object.keys(spec.sampleVars || {}).forEach(function (name) {
+      var value = spec.sampleVars[name];
+      vars[name] = isSampleText(value) ? readSampleText(value) : value;
+    });
+    return typeof vars.n === "number" ? DotBridgeI18n.TN(spec.sampleKey, vars.n, vars) : DotBridgeI18n.T(spec.sampleKey, vars);
+  }
+
+  function liveTexts(value) {
+    if (!value || typeof value !== "object") return value;
+    Object.keys(value).forEach(function (name) {
+      var spec = value[name];
+      if (!isSampleText(spec)) {
+        liveTexts(spec);
+        return;
+      }
+      var assigned;
+      var isAssigned = false;
+      Object.defineProperty(value, name, {
+        enumerable: true,
+        configurable: true,
+        get: function () { return isAssigned ? assigned : readSampleText(spec); },
+        set: function (next) { assigned = next; isAssigned = true; }
+      });
+    });
+    return value;
+  }
 
   function createMockNotices() {
     var now = Math.floor(Date.now() / 1000);
     var day = 86400;
+    // System notices take their title and text from the catalog (sampleText); the rest is user content: group
+    // names, the two announcements and the AI's summary of one. Risk 低 / 高 is a wire value.
+    /* i18n-exempt-begin: preview user content (group names, announcements, AI summary) */
     var recent = [
       {
         id: "notice-bridge-minor", key: "moonfen/field-notes", label: "月沼观测站",
-        kind: "update", title: "更新", text: "已把 月沼观测站 的协议自动更新到 1.1",
+        kind: "update", title: sampleText("mock.notice_title_update"),
+        text: sampleText("mock.notice_bridge_updated", {group: "月沼观测站", version: "1.1"}),
         at: now - 5 * 60, read: false
       },
       {
@@ -378,8 +435,8 @@
         key: "moonfen/field-notes",
         label: "月沼观测站",
         kind: "invite_accepted",
-        title: "邀请已接受",
-        text: "driftbud 已接受仓库邀请，已自动 @ 对方并附上安装指引。",
+        title: sampleText("mock.notice_title_invite_accepted"),
+        text: sampleText("mock.notice_invite_accepted", {login: "driftbud"}),
         at: now - 2 * 3600,
         read: false
       },
@@ -388,8 +445,8 @@
         key: "moonfen/trail-map",
         label: "栈道地图组",
         kind: "write_granted",
-        title: "已获得写权限",
-        text: "管理员已授予你在「栈道地图组」的推送权限，现在可以正常发信了。",
+        title: sampleText("mock.notice_title_write_granted"),
+        text: sampleText("mock.notice_write_granted", {group: "栈道地图组"}),
         at: now - 5 * 3600,
         read: false
       },
@@ -398,8 +455,8 @@
         key: "moonfen/field-notes",
         label: "月沼观测站",
         kind: "member_joined",
-        title: "新成员加入",
-        text: "tidemint 已完成配置并加入群聊。",
+        title: sampleText("mock.notice_title_member_joined"),
+        text: sampleText("mock.notice_member_set_up", {login: "tidemint"}),
         at: now - 26 * 3600,
         read: true
       },
@@ -408,8 +465,8 @@
         key: "moonfen/field-notes",
         label: "月沼观测站",
         kind: "member_left",
-        title: "成员退出",
-        text: "glowfern 已退出「月沼观测站」。",
+        title: sampleText("mock.notice_title_member_left"),
+        text: sampleText("mock.notice_member_left", {login: "glowfern", group: "月沼观测站"}),
         at: now - 3 * day,
         read: true
       },
@@ -418,8 +475,8 @@
         key: "moonfen/sketchbook",
         label: "水鸟绘本组",
         kind: "joined_group",
-        title: "已加入群组",
-        text: "已以只读方式加入「水鸟绘本组」，并已发送写权限请求。",
+        title: sampleText("mock.notice_title_joined_group"),
+        text: sampleText("mock.notice_joined_read_only_requested", {group: "水鸟绘本组"}),
         at: now - 6 * day,
         read: true
       },
@@ -428,8 +485,8 @@
         key: "moonfen/trail-map",
         label: "栈道地图组",
         kind: "invite_declined",
-        title: "邀请未接受",
-        text: "发给 bayfinch 的仓库邀请已过期或被拒绝。",
+        title: sampleText("mock.notice_title_invite_declined"),
+        text: sampleText("mock.notice_invite_ended", {login: "bayfinch"}),
         at: now - 12 * day,
         read: true
       },
@@ -438,26 +495,33 @@
         key: "",
         label: "",
         kind: "update",
-        title: "发现新版本",
-        text: "月沼图鉴春季版已发布，新增六种候鸟的迁徙路线。",
+        title: sampleText("mock.notice_title_new_version"),
+        text: sampleText("mock.notice_guide_spring_edition"),
         at: now - 18 * day,
         read: true
       }
     ];
 
     var historySamples = [
-      { key: "moonfen/field-notes", label: "月沼观测站", kind: "member_joined", title: "新成员加入", text: "pinesail 已加入群聊。" },
-      { key: "moonfen/trail-map", label: "栈道地图组", kind: "invite_accepted", title: "邀请已接受", text: "snowlark 已接受仓库邀请。" },
-      { key: "moonfen/sketchbook", label: "水鸟绘本组", kind: "write_granted", title: "已获得写权限", text: "已获得「水鸟绘本组」推送权限。" },
-      { key: "demo/reed-songs", label: "芦苇声库", kind: "joined_group", title: "已加入群组", text: "已加入「芦苇声库」（只读）。" },
-      { key: "moonfen/field-notes", label: "月沼观测站", kind: "member_left", title: "成员退出", text: "fogpearl 已退出「月沼观测站」。" },
-      { key: "", label: "", kind: "update", title: "版本更新提醒", text: "月沼图鉴已更新鸟鸣索引。" }
+      { key: "moonfen/field-notes", label: "月沼观测站", kind: "member_joined", title: sampleText("mock.notice_title_member_joined"),
+        text: sampleText("mock.notice_member_joined", {login: "pinesail"}) },
+      { key: "moonfen/trail-map", label: "栈道地图组", kind: "invite_accepted", title: sampleText("mock.notice_title_invite_accepted"),
+        text: sampleText("mock.notice_invite_accepted_short", {login: "snowlark"}) },
+      { key: "moonfen/sketchbook", label: "水鸟绘本组", kind: "write_granted", title: sampleText("mock.notice_title_write_granted"),
+        text: sampleText("mock.notice_push_access", {group: "水鸟绘本组"}) },
+      { key: "demo/reed-songs", label: "芦苇声库", kind: "joined_group", title: sampleText("mock.notice_title_joined_group"),
+        text: sampleText("mock.notice_joined_read_only", {group: "芦苇声库"}) },
+      { key: "moonfen/field-notes", label: "月沼观测站", kind: "member_left", title: sampleText("mock.notice_title_member_left"),
+        text: sampleText("mock.notice_member_left", {login: "fogpearl", group: "月沼观测站"}) },
+      { key: "", label: "", kind: "update", title: sampleText("mock.notice_title_update_reminder"),
+        text: sampleText("mock.notice_guide_index_updated") }
     ];
+    /* i18n-exempt-end */
 
     var list = recent.slice();
     if (getQueryParam("update") === "available") {
       list.unshift({ id: "notice-update", key: "", label: "Dot Bridge", kind: "update",
-        title: "Dot Bridge", text: "可以更新到 0.11.0", at: now, read: false });
+        title: "Dot Bridge", text: sampleText("mock.notice_update_available", {version: "0.11.0"}), at: now, read: false });
     }
     for (var i = 0; i < 52; i += 1) {
       var sample = historySamples[i % historySamples.length];
@@ -467,7 +531,7 @@
         label: sample.label,
         kind: sample.kind,
         title: sample.title,
-        text: sample.text + "（记录 #" + (i + 1) + "）",
+        text: sampleText("mock.notice_history_entry", {text: sample.text, number: i + 1}),
         at: now - (35 + i * 2) * day,
         read: true
       });
@@ -485,7 +549,7 @@
     var baseGroups = [
       {
         group: "moonfen/field-notes",
-        label: "月沼观测站",
+        label: "月沼观测站",  // i18n: preview
         me: "mistfin",
         unread: 2,
         new: 1,
@@ -502,11 +566,12 @@
         awaiting_write: false,
         members: ["mistfin", "reedfox", "pinesail"],
         departed_members: ["glowfern"],
-        platforms: { mistfin: "Windows", reedfox: "Mac", pinesail: "Linux", glowfern: "已退出（2032-04-08）" }
+        // Member list cells of contracts.md, never shown: "已退出（日期）" is what the file says (a wire value).
+        platforms: { mistfin: "Windows", reedfox: "Mac", pinesail: "Linux", glowfern: "已退出（2032-04-08）" }  // i18n: preview
       },
       {
         group: "moonfen/trail-map",
-        label: "栈道地图组",
+        label: "栈道地图组",  // i18n: preview
         me: "mistfin",
         unread: 2,
         new: 1,
@@ -526,7 +591,7 @@
       },
       {
         group: "moonfen/sketchbook",
-        label: "水鸟绘本组",
+        label: "水鸟绘本组",  // i18n: preview
         me: "mistfin",
         unread: 0,
         new: 0,
@@ -538,7 +603,7 @@
         reminder_mode: globalReminder,
         reminder_follow: true,
         readonly: true,
-        readonly_reason: "已发送加入请求，等待管理员授予写权限",
+        readonly_reason: sampleText("mock.readonly_awaiting_write"),
         awaiting_write: true,
         error: null,
         members: ["mistfin", "amberfig"],
@@ -546,7 +611,7 @@
       },
       {
         group: "demo/reed-songs",
-        label: "芦苇声库",
+        label: "芦苇声库",  // i18n: preview
         me: "mistfin",
         unread: 0,
         new: 0,
@@ -558,9 +623,9 @@
         reminder_mode: "dnd",
         reminder_follow: false,
         readonly: true,
-        readonly_reason: "没有推送权限",
+        readonly_reason: "没有推送权限",  // i18n: wire
         awaiting_write: false,
-        error: "最近一次拉取超时（GitHub 连接中断），其他群组不受影响",
+        error: sampleText("mock.group_error_pull_timeout"),
         members: ["mistfin", "dunewisp"],
         platforms: { mistfin: "Windows", dunewisp: "Mac" }
       }
@@ -569,7 +634,7 @@
       baseGroups.splice(1, 0,
         {
           group: "moonfen/tide-log",
-          label: "潮汐记录组",
+          label: "潮汐记录组",  // i18n: preview
           me: "mistfin",
           unread: 0,
           new: 0,
@@ -589,7 +654,7 @@
         },
         {
           group: "moonfen/reed-survey",
-          label: "芦苇踏勘组",
+          label: "芦苇踏勘组",  // i18n: preview
           me: "mistfin",
           unread: 0,
           new: 0,
@@ -609,7 +674,7 @@
         }
       );
     }
-    return {
+    return liveTexts({
       theme: initialTheme(),
       reminder_mode: globalReminder,
       hotkey: initialHotkey(),
@@ -622,9 +687,10 @@
       tray_enabled: Boolean(readStorage(TRAY_KEY, true)),
       drawer_open: true,
       chat_open: getQueryParam("chat_open") !== "0",
+      // syncMockCounts() (second half of this file) writes the status line before every fetch.
       status: {
         level: "amber",
-        line: "有 2 处仓库改动待确认。",
+        line: "",
         extra: []
       },
       active_group: "moonfen/field-notes",
@@ -639,9 +705,9 @@
       announcePreviews: {},
       noticesAll: createMockNotices(),
       languages: [
-        { id: "zh", label: "中文" },
+        { id: "zh", label: "中文" },  // i18n: lang-name
         { id: "en", label: "English" },
-        { id: "ja", label: "日本語" }
+        { id: "ja", label: "日本語" }  // i18n: lang-name
       ],
       options: [
         { id: "claude", label: "Claude", available: true, detail: "Claude CLI" },
@@ -654,6 +720,10 @@
         { id: "codex-cli", label: "Codex CLI" }
       ],
       groups: baseGroups,
+      // From here to the end of the letters: user content (group names, letter titles and bodies, file
+      // contents) and AI output (change explanations, file summaries, key points). Letter types are wire values.
+      // The system texts among them are sampleText() keys.
+      /* i18n-exempt-begin: preview user content (letters, file contents, AI explanations) */
       starred: [
         { group: "moonfen/field-notes", label: "月沼观测站", filename: "m1", title: "北岸水位与观测记录" },
         { group: "moonfen/trail-map", label: "栈道地图组", filename: "b1", title: "栈道分段里程核对" }
@@ -678,7 +748,7 @@
           sha: "fa8d87425cdc28eb66bc701d62257e15cc2a335d",
           base: "51fbe244f9940e045df6a784199668d88dd49fc4",
           first_run: false,
-          title: "仓库改动：2 个文件",
+          title: sampleText("mock.warning_title", {n: 2}),
           explain_status: "done",
           detail: "检测到 .bridge/ 以外的仓库改动：gauge.py 调整了水位采样间隔并记录采样单位；scripts/plot-levels.sh 为新增脚本（分析中）。未发现读取凭据或外传行为。",
           is_new: true,
@@ -711,7 +781,7 @@
           sha: "ee44a94ede62acdfec7121cfba3c10d83f062380",
           base: "da2bcb4150c77eef3c8d06dc8a63e28df6383f31",
           first_run: false,
-          title: "仓库改动：1 个文件",
+          title: sampleText("mock.warning_title", {n: 1}),
           explain_status: "done",
           detail: "改了 .bridge/PROTOCOL.md 里的回复格式说明，没有脚本或权限变化。",
           is_new: true,
@@ -762,7 +832,7 @@
             { kind: "add", text: "echo 'Plotting water levels'" },
             { kind: "add", text: "python plot.py levels.csv" }
           ],
-          diff_note: "新增脚本文件，请确认内容与权限符合预期"
+          diff_note: sampleText("mock.diff_note_new_script")
         },
         "moonfen/trail-map/ee44a94ede62acdfec7121cfba3c10d83f062380/.bridge/PROTOCOL.md": {
           explain_status: "done",
@@ -1022,8 +1092,8 @@
             key_points: [],
             reply_count: 0,
             starred: false,
-            mock_fail_read_error: "原信已更新，请重新扫描",
-            mock_fail_handoff_error: "尚未完成分析"
+            mock_fail_read_error: sampleText("mock.letter_changed_error"),
+            mock_fail_handoff_error: sampleText("mock.not_analyzed_error")
           }
         ],
         "moonfen/sketchbook": [
@@ -1089,7 +1159,8 @@
           }
         ]
       }
-    };
+      /* i18n-exempt-end */
+    });
   }
 
   var mockState = nativeCard ? {theme: "system"} : createMockState();
