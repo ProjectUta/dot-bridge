@@ -458,7 +458,7 @@ function Read-DotBridgeMetadata([string]$File) {
                 throw (Get-DotBridgeText '设置类型不正确' "Invalid settings type" "設定の型が無効です")
             }
             return $value
-        } catch { throw (Get-DotBridgeText "无法读取 $File，已保留原文件。请先备份，确认后手动改名重设。$_" "Cannot read $File. Original retained. Back up and rename manually to reset. $_" "$File を読み取れません。元のファイルは保持しました。バックアップ後に名前を変更してリセットしてください。$_") }
+        } catch { throw (Get-DotBridgeText "无法读取 $File，已保留原文件。请先备份，确认后手动改名重设。$_" "Cannot read $File. Original retained. Back up and rename manually to reset. $_" "$File を読み取れません。元のファイルは残しました。バックアップ後に名前を変更してリセットしてください。$_") }
     }
 }
 
@@ -548,7 +548,7 @@ function Restore-DotBridgeState {
         if ($LASTEXITCODE) { throw (Get-DotBridgeText '恢复 venv 失败。' "venv restore failed." "venv の復元に失敗しました。") }
     }
     if (!$NoTask -and $paths.Link -and !$objects.OwnLink -and (Test-Path -LiteralPath $paths.Link)) {
-        if (!(Test-DotBridgeLink $paths (Get-DotBridgeRecord $paths))) { throw (Get-DotBridgeText "保留无法核实的快捷方式 $($paths.Link)" "Keeping unverified shortcut $($paths.Link)" "未確認のショートカットを保持します $($paths.Link)") }
+        if (!(Test-DotBridgeLink $paths (Get-DotBridgeRecord $paths))) { throw (Get-DotBridgeText "保留无法核实的快捷方式 $($paths.Link)" "Keeping unverified shortcut $($paths.Link)" "未確認のショートカットを残します $($paths.Link)") }
     }
     foreach ($file in $saved.Keys) {
         if (Test-Path -LiteralPath $file) {

@@ -16,6 +16,7 @@ import dataclasses
 from dataclasses import replace as _copied   # 复制 Finding 换显示名；别名免得只读检查当成写文件
 import importlib
 import json
+import sys
 import time
 from pathlib import Path
 
@@ -731,6 +732,7 @@ _ZH = {
     "vd_last_failed_before": "上一次扫描没成功（{result}；再上一次出错）",  # i18n: cli
     "vd_last_failed_error": "上一次扫描没成功（{result}）：{error}",  # i18n: cli
     "vd_tray_just_exited": "托盘刚退出。启用托盘时，下次登录会启动；任务异常退出时系统会尝试重启。",  # i18n: cli
+    "vd_tray_just_exited_mac": "托盘刚退出。启用托盘时，下次登录会启动；任务异常退出时系统会尝试重启。",  # i18n: cli
     "vd_tray_not_running_for": "托盘没在运行（已经 {dur}）。请重新运行安装命令",  # i18n: cli
     "vd_tray_not_running": "托盘没在运行。请重新运行安装命令",  # i18n: cli
     "vd_tray_stuck": "托盘没有响应（卡住了？）。结束 main.py tray 进程，它会自动重启",  # i18n: cli
@@ -741,6 +743,7 @@ _ZH = {
     "vd_tray_restarts_plain": "托盘 1 小时内重启了 {n} 次",  # i18n: cli
     "vd_tray_restarts": "托盘 1 小时内重启了 {n} 次，最后的错误：{text}",  # i18n: cli
     "vd_confirm_no_end": "还没有看到新的扫描跑完；刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
+    "vd_confirm_no_end_mac": "还没有看到新的扫描跑完；刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
     "vd_confirm_no_repos": "还没有仓库的扫描记录",  # i18n: cli
     "vd_confirm_unfinished": "上次扫描没跑完",  # i18n: cli
     "vd_confirm_run_clock": "扫描开始时的计时记录不完整，运行时长无法确认",  # i18n: cli
@@ -748,6 +751,7 @@ _ZH = {
     "vd_confirm_no_repo_success": "还没有成功核对过这个项目",  # i18n: cli
     "vd_confirm_liveness": "一次扫描已经 {dur}没有新记录，查不到它的进程还在不在",  # i18n: cli
     "vd_confirm_quiet": "已经 {dur}没有扫描记录；刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
+    "vd_confirm_quiet_mac": "已经 {dur}没有扫描记录；刚开机、刚登录或刚唤醒时会这样",  # i18n: cli
     "vd_line_clock": "安全墙：状态读不出（本机的时钟读不出，没法判断扫描是否按时）。",  # i18n: cli
     "vd_line_red": "安全墙异常：{reason}。运行 main.py health 查看原因；常见修法是重新运行安装命令。修好之前，新信没有经过安全墙。",  # i18n: cli
     "vd_line_checking": "安全墙：正在确认（{why}）。",  # i18n: cli
@@ -785,6 +789,9 @@ def _say(lang, key, n=None, **fields):
     if lang is None:
         return _ZH[key].format(**fields) if n is None else _ZH[key].format(n=n, **fields)
     i18n = _i18n()
+    # Windows 说 sign-in / サインイン，macOS 说 login / ログイン：有 _mac 版的键在 macOS 上用它（中文是同一句）
+    if sys.platform == "darwin" and key + "_mac" in i18n.CATALOGS[lang]:
+        key += "_mac"
     return i18n.t(key, lang, **fields) if n is None else i18n.tn(key, n, lang, **fields)
 
 
@@ -870,9 +877,12 @@ def _seen(facts, now, localtime, lang=None):
     return _say(lang, "vd_never_succeeded")
 
 
-def _detail(text, lang, limit, missing="vd_original_missing"):
-    """原文（界面里翻成那种语言），截到 limit 字；没有时用 missing 那句。"""
-    return _clip(_orig(text, lang) or _say(lang, missing), limit)
+def _detail(text, lang, limit, missing="vd_original_missing", closed=False):
+    """原文（界面里翻成那种语言），截到 limit 字；没有时用 missing 那句。closed：放进括号，en/ja 去掉它自己的句号。"""
+    shown = _orig(text, lang) or _say(lang, missing)
+    if closed and lang is not None:
+        shown = _i18n().clause(shown, lang)
+    return _clip(shown, limit)
 
 
 def reason(f, now, *, localtime=time.localtime, plain=False, lang=None):
@@ -906,7 +916,8 @@ def reason(f, now, *, localtime=time.localtime, plain=False, lang=None):
     if f.code == "BEHIND":
         if plain:
             return _say(lang, "vd_behind_plain", x["count"], repo=f.repo, cls=_class(x.get("class"), lang))
-        return _say(lang, "vd_behind", repo=f.repo, text=_detail(x.get("text"), lang, 120, "vd_not_recorded"))
+        return _say(lang, "vd_behind", repo=f.repo,
+                    text=_detail(x.get("text"), lang, 120, "vd_not_recorded", closed=True))
     if f.code == "REPO_FAIL":
         key = {"auth": "vd_repo_fail_auth", "roster": "vd_repo_fail_roster", "disk": "vd_repo_fail_disk"}[x["class"]]
         return _say(lang, key, x["count"], repo=f.repo)
@@ -931,7 +942,8 @@ def reason(f, now, *, localtime=time.localtime, plain=False, lang=None):
                 return _say(lang, "vd_no_success_class", repo=f.repo, dur=dur, cls=_class(x.get("class"), lang))
             return _say(lang, "vd_no_success_plain", repo=f.repo, dur=dur)
         if x.get("text"):
-            return _say(lang, "vd_no_success_error", repo=f.repo, dur=dur, text=_clip(_orig(x["text"], lang), 120))
+            return _say(lang, "vd_no_success_error", repo=f.repo, dur=dur,
+                        text=_detail(x["text"], lang, 120, closed=True))
         status = x.get("status")
         return _say(lang, "vd_no_success_status", repo=f.repo, dur=dur,
                     status=_say(lang, _STATUS_KEYS[status]) if status in _STATUS_KEYS else status)
@@ -961,7 +973,8 @@ def hint_text(f, now, *, localtime=time.localtime, plain=False, lang=None):
     if f.code == "AI_FAILED":
         if plain:   # 原文是别的项目的信的分析错误（for_repo 已经去掉这条；防以后有人直接打印）
             return _say(lang, "vd_ai_failed_plain")
-        return _say(lang, "vd_ai_failed", x["count"], text=_detail(x.get("text"), lang, 80, "vd_claude_signed_out"))
+        return _say(lang, "vd_ai_failed", x["count"],
+                    text=_detail(x.get("text"), lang, 80, "vd_claude_signed_out", closed=True))
     if f.code == "AI_WAITING":
         if x.get("count"):
             return _say(lang, "vd_ai_waiting_count", x["count"])

@@ -223,9 +223,27 @@ print("after", "swall.i18n" in sys.modules)
                     self.assertIn(" ".join(parts["ja"]), shown["ja"])
                     self.assertNotIn("Git 操作", shown["ja"])
         # A prefix with spaces is not a group key, and an error the catalogs do not know stays as recorded.
-        for line in ("清理交接单 a.md 失败：扫描提前退出", "acme/one：没有登记的错误", "：扫描提前退出"):
+        for line in ("清理 a.md：扫描提前退出", "旧 群：扫描提前退出", "星图：没有登记的错误", "：扫描提前退出"):
             self.assertEqual(verdict._orig(line, "en"), line)
         self.assertEqual(verdict._orig("星图：扫描提前退出", "en"), "星图: The scan exited early")
+        # A GitHub key before an unknown error: only the separator is in the reader's language.
+        self.assertEqual(verdict._orig("acme/one：没有登记的错误", "en"), "acme/one: 没有登记的错误")
+        # The other lines scan.py writes whole (scan.py 516 and 862) read in each language, the log error too.
+        lock = "等了 30 秒仍拿不到锁：scan.lock"
+        whole = (f"清理交接单 a.md 失败：{lock}",
+                 f"acme/one：群组查询失败：Git 操作超时（fetch，60 秒）；日志写入失败：{lock}")
+        for line in whole:
+            for lang in ("en", "ja"):
+                shown = verdict._orig(line, lang)
+                with self.subTest(line=line, lang=lang):
+                    self.assertIn(i18n.diagnostic(lock, lang).rstrip(".。"), shown)
+                    self.assertNotIn("拿不到锁", shown)
+                    self.assertNotRegex(shown, "[.。]{2}|[.。][)）]")   # no doubled stops around a detail
+                    if lang == "en":
+                        self.assertIsNone(CJK.search(shown), shown)
+        self.assertEqual(verdict._orig(whole[1], "en"),
+                         "acme/one: checking the group failed (" + i18n.diagnostic("Git 操作超时（fetch，60 秒）", "en")[:-1]
+                         + "), and writing the log failed too (" + i18n.diagnostic(lock, "en")[:-1] + ")")
 
     def test_an_unreadable_clock_reads_in_each_language(self):
         def broken(seconds=None):

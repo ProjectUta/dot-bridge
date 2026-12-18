@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 import io
 import os
 from pathlib import Path
+import re
 import unittest
 from unittest.mock import patch
 
@@ -65,6 +66,7 @@ class FarewellTests(RepositoryFixture):
         environ.start()
         self.addCleanup(environ.stop)
         os.environ.pop("BRIDGE_ME", None)
+        os.environ.pop("DOTBRIDGE_LANG", None)   # main.py farewell then prints Chinese
 
     def run_farewell(self, kind, **kwargs):
         return farewell(self.config, self.repo, self.store, kind, gh_runner=self.calls.append,
@@ -78,7 +80,7 @@ class FarewellTests(RepositoryFixture):
         before = self.remote()
         out = self.run_farewell("leave", note="谢谢大家")
         sha = self.remote()
-        self.assertIn("已推送", out)
+        self.assertEqual(out, f"[demo/group] 已推送 {sha[:12]}：Me 退出群聊\n已向收件人发送 @")
         self.assertEqual(self.git.text("show", "-s", "--format=%P", sha), before)
         self.assertEqual(self.git.text("show", "-s", "--format=%s", sha), "Me 退出群聊")
         # 名单：只改本人那一格，其余字节不动；“其他”一节里的同名表格不受影响。
@@ -305,6 +307,205 @@ class FarewellTests(RepositoryFixture):
         self.assertEqual(parse_departed(self.git.blob(sha, ".bridge/contracts.md").decode()), {"Me", "Gone"})
         self.assertEqual(self.git.tree(sha, INBOX), {})
         self.assertEqual(self.calls, [])
+
+    def farewell_cli(self, lang, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, {"DOTBRIDGE_LANG": lang}), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = main.main(["farewell", *argv], config=self.config, store=self.store, gh_runner=self.calls.append)
+        return code, out.getvalue().strip(), err.getvalue().strip()
+
+    def test_console_lines_follow_the_uninstall_language_and_the_letter_does_not(self):
+        # The uninstall scripts pass their language in DOTBRIDGE_LANG; the letter stays Chinese.
+        from swall import i18n
+        cjk = re.compile("[぀-ヿ㐀-鿿＀-￯]")
+        base = self.remote()
+        lines = {lang: self.farewell_cli(lang, "--leave", "--dry-run") for lang in ("zh", "en", "ja", "fr")}
+        self.assertEqual(lines["zh"], (0, "\n".join([
+            f"[demo/group] 干跑，以 {base} 为基准将提交：", "修改成员名单中的本人退出状态",
+            "勾选本人回执 2 封，其中归档 1 封", "无法勾选（格式错误或过大）1 封", "将通知 2 位收件人",
+            "具体内容请在审核窗口查看。"]), ""))
+        self.assertEqual(lines["fr"], lines["zh"])   # not a language of the scripts: Chinese, as run by hand
+        self.assertEqual(lines["en"], (0, "\n".join([
+            f"[demo/group] Dry run. Based on {base}, this would be committed:", "Mark yourself as left in the member list",
+            "Mark your read receipts in 2 letters (archived: 1)", "Cannot mark (malformed or too large): 1 letter",
+            "Notify 2 recipients", "See the details in the review window."]), ""))
+        self.assertIn("自分の既読欄にチェック：2 通（うちアーカイブ 1 通）", lines["ja"][1])
+        self.assertEqual(self.remote(), base)
+        code, out, err = self.farewell_cli("ja", "--leave")
+        sha = self.remote()
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, f"[demo/group] {sha[:12]} をプッシュしました：Me がグループチャットを退出\n"
+                              + i18n.diagnostic("已向收件人发送 @", "ja"))
+        self.assertEqual(self.git.text("show", "-s", "--format=%s", sha), "Me 退出群聊")
+        name = self.store.read()["farewells"]["demo/group"]["letter"]   # the command line runs at the real time
+        self.assertTrue(name.endswith("-Me退出群聊.md"), name)
+        letter_text = self.git.blob(sha, f"{INBOX}/{name}").decode()
+        self.assertIn("并未阅读和处理", letter_text)   # the letter is the same in every language
+        self.assertEqual(self.calls[0][-1], f"body=@Alice @Bob 有新信，请在 Dot Bridge 查看。提交 {sha}")
+        self.assertEqual(self.farewell_cli("en", "--leave"),
+                         (0, f"[demo/group] Already notified ({sha[:12]}); no second letter is sent", ""))
+        with patch.object(Git, "fetch", side_effect=GitError("network down")):
+            code, out, _ = self.farewell_cli("en", "--leave")
+        self.assertEqual(out, f"[demo/group] Already notified ({sha[:12]}); no second letter is sent; could not "
+                              "connect, so letters that arrived after you left were not checked (network down)")
+        self.repo["me"] = "Nobody"
+        for lang, wanted in (("zh", "[demo/group] 通知失败：Nobody 不在成员名单里"),
+                             ("en", "[demo/group] Notice failed: Nobody is not on the member list."),
+                             ("ja", "[demo/group] 通知できませんでした：Nobody はメンバーリストにいません。")):
+            self.assertEqual(self.farewell_cli(lang, "--leave")[::2], (1, wanted))
+        self.assertEqual(self.farewell_cli("en", "--leave", "--dry-run")[::2],
+                         (1, "[demo/group] Notice failed: The dry run did not finish. "
+                             "See the details in the review window."))
+        for lang in ("en", "ja"):
+            for text in (self.farewell_cli(lang, "--stay")[2], *[i18n.diagnostic(m, lang) for m in (
+                    "附言最多 2000 字符", "附言不能以 --- 开头，也不能包含单独一行的已读确认标题", "Me 已是“已退出”，不能再以成员身份通知",
+                    "通知信格式自检失败：to 中的每个名字都必须在成员名单内", "通知信超过信件大小上限", "远端已变化，请重新预览退出群聊",
+                    "推送失败（远端一直在变或网络不通），什么都没有删除，请稍后重试", "已发过 @，跳过重复提醒", "没有在群的提醒对象")]):
+                with self.subTest(lang=lang, text=text):
+                    self.assertNotIn("名单", text)
+                    if lang == "en":
+                        self.assertIsNone(cjk.search(text.replace("“", "").replace("”", "")), text)
+
+    # What farewell printed before it had languages.
+    CONSOLE = {
+        "grp_bye_owed": "[{group}] 已通知过（{sha}），不重复发信",
+        "grp_bye_owed_mention": "[{group}] 已通知过（{sha}）；@ 仍未发出：{detail}",
+        "grp_bye_offline": "；联网失败，没能检查退出后新到的信（{detail}）",
+        "grp_bye_dry_notified": "[{group}] 干跑：已通知过（{sha}），具体内容请在审核窗口查看。",
+        "grp_bye_dry_found": "[{group}] 干跑：远端已有本人的通知（{sha}），具体内容请在审核窗口查看。",
+        "grp_bye_dry_nothing_new": "[{group}] 干跑：已通知过（{sha}），也没有新的未读。具体内容请在审核窗口查看。",
+        "grp_bye_departed": "[{group}] {me} 已是“已退出”，也没有未读，不再通知",
+        "grp_bye_pushed_leave": "[{group}] 已推送 {sha}：{me} 退出群聊",
+        "grp_bye_pushed_stay": "[{group}] 已推送 {sha}：{me} 卸载了安全墙",
+        "grp_bye_pushed_ticked": "[{group}] 已推送 {sha}：{me} 退出后补勾 {n} 封",
+        "grp_bye_mention_failed": "警告：@ 提醒没有发出（{detail}）。信已在 inbox，大家开会话或扫描时会看到；"
+                                  "也可以稍后在仓库里运行 main.py mention {path}",
+    }
+
+    def check_console_exits(self, lang):
+        """Every line farewell can end with, in lang, through one uninstall that keeps failing half way."""
+        from swall import i18n
+        refused, timeout = "GitHub 提醒请求失败，请检查 gh 登录状态和网络", "Git 操作超时（fetch，60 秒）"
+        sent = i18n.diagnostic("已向收件人发送 @", lang)
+        shown = []
+
+        def gh_fails(argv):
+            raise RuntimeError(refused)
+
+        def gh_works(argv):   # a retry first asks for the comments of the commit: none yet
+            self.calls.append(argv)
+            return "[]"
+
+        def run(kind, now=STAMP, **kwargs):
+            kwargs.setdefault("gh_runner", gh_works)
+            shown.append(farewell(self.config, self.repo, self.store, kind, now=now, lang=lang, **kwargs))
+            return shown[-1]
+
+        def line(key, sha="", **fields):
+            if lang == "zh":
+                return self.CONSOLE[key].format(group="demo/group", sha=sha, **fields)
+            return i18n.tn(key, fields.pop("n", 0), lang, group="demo/group", sha=sha, **fields)
+
+        def closed(text):   # in brackets, or before more text: no full stop of its own in English and Japanese
+            text = i18n.diagnostic(text, lang)
+            if lang != "zh":
+                self.assertIn(text[-1], ".。")
+            return text if lang == "zh" else text[:-1]
+
+        def offline(kind, **kwargs):
+            with patch.object(Git, "fetch", side_effect=GitError(timeout)):
+                return run(kind, **kwargs)
+
+        failed = i18n.diagnostic(refused, lang)
+        out = run("stay", gh_runner=gh_fails)
+        sha = self.remote()
+        self.assertEqual(out.split("\n"), [
+            line("grp_bye_pushed_stay", sha[:12], me="Me"),
+            line("grp_bye_mention_failed", detail=closed(refused), path=f"{INBOX}/20261207-0905-Me卸载了安全墙.md")])
+        self.assertEqual(run("stay", gh_runner=gh_fails), line("grp_bye_owed_mention", sha[:12], detail=failed))
+        self.assertEqual(run("stay", dry_run=True), line("grp_bye_dry_notified", sha))
+        self.forget_local_record()
+        self.assertEqual(run("stay", dry_run=True), line("grp_bye_dry_found", sha))
+        self.assertEqual(run("stay"), line("grp_bye_owed", sha[:12]))
+
+        self.repo["me"] = "Bob"
+        self.forget_local_record()
+        out = run("leave", gh_runner=gh_fails)
+        sha = self.remote()
+        self.assertEqual(out.split("\n"), [
+            line("grp_bye_pushed_leave", sha[:12], me="Bob"),
+            line("grp_bye_mention_failed", detail=closed(refused), path=f"{INBOX}/20261207-0905-Bob退出群聊.md")])
+        lost = line("grp_bye_offline", detail=closed(timeout))
+        owed = line("grp_bye_owed_mention", sha[:12], detail=closed(refused))
+        self.assertEqual(offline("leave", gh_runner=gh_fails), owed + lost)
+        self.assertEqual(offline("leave"), line("grp_bye_owed", sha[:12]) + lost)
+        self.assertEqual(run("leave", dry_run=True), line("grp_bye_dry_nothing_new", sha))
+        self.bob_sends("20261207-0950-旧版发的.md", letter("Alice", ["Bob", "Me"], {}))
+        out = run("leave", now=STAMP + timedelta(hours=1))
+        self.assertEqual(out.split("\n"), [line("grp_bye_owed", sha[:12]),
+                                           line("grp_bye_pushed_ticked", self.remote()[:12], me="Bob", n=1), sent])
+
+        self.repo["me"] = "Gone"
+        self.forget_local_record()
+        self.assertEqual(run("leave"), line("grp_bye_departed", me="Gone"))
+        for text in shown:
+            with self.subTest(text=text):
+                self.assertNotRegex(text, r"[.。][)）;；。]|\.\.")
+                if lang == "en":   # only the file names of the letters are Chinese
+                    self.assertNotRegex(re.sub(r"\S+\.md", "", text), "[぀-ヿ㐀-鿿＀-￯]")
+
+    def test_every_console_exit_in_chinese(self):
+        self.check_console_exits("zh")
+
+    def test_every_console_exit_in_english(self):
+        self.check_console_exits("en")
+
+    def test_every_console_exit_in_japanese(self):
+        self.check_console_exits("ja")
+
+    def test_errors_before_the_group_loop_follow_the_uninstall_language(self):
+        # The last except of main() prints them: the key migration, an unknown --repo and a broken config.json.
+        from swall import i18n
+        missing, repeated = "该仓库名称未在 config.json 中配置", "群键迁移失败：群组键重复"
+        broken = "config.json 的 repos 必须是数组"
+        prefix = {"zh": "安全墙：", "en": "Safety wall: ", "ja": "安全ウォール："}
+        for lang in ("zh", "en", "ja", "fr"):
+            shown = lang if lang in prefix else "zh"
+            with self.subTest(lang=lang):
+                def expected(text):
+                    return 1, "", prefix[shown] + i18n.diagnostic(text, shown)
+                self.assertEqual(self.farewell_cli(lang, "--leave", "--repo", "nope"), expected(missing))
+                with patch("swall.migration.migrate", side_effect=ValueError(repeated)):
+                    self.assertEqual(self.farewell_cli(lang, "--leave"), expected(repeated))
+                with patch.object(self, "config", None), patch.object(main, "_read_config", return_value={"repos": 1}):
+                    self.assertEqual(self.farewell_cli(lang, "--stay"), expected(broken))
+        self.assertEqual(i18n.diagnostic(repeated, "en"), "Group key migration failed: Duplicate group keys.")
+        self.assertEqual(self.calls, [])
+        # Every other command is for the AI and the command line: Chinese, whatever DOTBRIDGE_LANG says.
+        with patch.dict(os.environ, {"DOTBRIDGE_LANG": "en"}), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(main.main(["ack", "--repo", "nope", "a" * 40], config=self.config, store=self.store), 1)
+        self.assertEqual(err.getvalue(), f"安全墙：{missing}\n")
+
+    def test_every_error_in_config_json_reads_in_each_language(self):
+        from swall import i18n
+        good = {"repos": [], "analysis_timeout_sec": 180, "max_letter_bytes": 65536, "max_analyses_per_scan": 5}
+        main.validate_config(dict(good))
+        repo = {"path": ".", "me": "Me", "branch": "main", "github": "demo/group"}
+        errors = set()
+        for change in ({"repos": {}}, {"max_letter_bytes": 0}, {"analysis_timeout_sec": 601}, {"git_path": " "},
+                       {"antigravity_project": 5}, {"repos": ["x"]}, {"repos": [{"me": "Me"}]},
+                       {"repos": [dict(repo), dict(repo)]}, {"repos": [dict(repo, branch="-x")]},
+                       {"repos": [dict(repo, github="x")]}, {"update_source": "x"}):
+            with self.subTest(change=change), self.assertRaises(ValueError) as caught:
+                main.validate_config({**good, **change})
+            errors.add(str(caught.exception))
+        self.assertEqual(len(errors), 11)
+        for text in errors:
+            with self.subTest(text=text):
+                self.assertEqual(i18n.diagnostic(text, "zh"), text)
+                self.assertNotRegex(i18n.diagnostic(text, "en"), "[぀-ヿ㐀-鿿＀-￯]")
+                self.assertRegex(i18n.diagnostic(text, "ja"), "[぀-ヿ]")
 
     def test_command_line_reports_per_repo_failures(self):
         with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:

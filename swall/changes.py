@@ -264,7 +264,7 @@ def warning_rows(store, group, record, lang, *, with_detail=False, roster=()):
             if detail:
                 details.append(f"{shown}\n{detail}")
     title = (first_title(record, lang) if initial else
-             i18n.t("warning_file_count", lang, count=len(files)))
+             i18n.tn("warning_file_count", len(files), lang))
     status = next((s for s in ("pending", "error", "done") if s in statuses), "none")
     row = dict(kind="warning", group=group, sha=sha, title=title, files=files, explain_status=status,
                is_new=True, queue_key=store.key("warning", group, sha))

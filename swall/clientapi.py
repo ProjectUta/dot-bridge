@@ -34,6 +34,10 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_devices_preview",
                   "client_invite_preview", "client_invite_confirm", "client_retry_outbox", "client_discard_outbox",
                   "client_outbox_draft", "admin_groups", "announce_preview", "announce_send")
 _THEMES = ("system", "light", "dark")
+# readonly_reason is a wire value, never translated here: the reason saved in config.json (groupadmin and
+# invites save and compare it) or one of these two. The pages show each value in their own language.
+_READONLY = "该群为只读"  # i18n: wire
+_READONLY_PROTOCOL = "该群协议版本不受支持，请更新 Dot Bridge"  # i18n: wire
 
 
 _view = ContextVar("client_view", default=None)
@@ -55,6 +59,8 @@ def _roster(listed):
 
 
 class ClientApi(SetupApi):
+    _language_unsaved = False   # client_handshake could not save the first language
+
     def client_devices_messages(self, peer):
         return device_mail.messages(self._store, peer)
 
@@ -97,13 +103,16 @@ class ClientApi(SetupApi):
     def client_handshake(self):
         if "language" in self._settings():
             return {"ok": True, "language": self._lang()}
-        # Nothing saved yet: the sidebar and the chat card start in the display language, as the setup
-        # wizard does. Saved here (as the wizard saves it), scans, analyses and the tray use it too.
-        lang = i18n.system_language()
+        # Nothing saved yet: the sidebar and the chat card start in the language the tray shows (the display
+        # language, i18n.ui_language), as the setup wizard does. Saved here (as the wizard saves it), scans,
+        # analyses and the tray use it too. Saved only if still absent, so a choice made meanwhile stays.
         try:
-            i18n.save(self._store.data, lang)
+            lang = i18n.save_first_language(self._store.data)
         except (OSError, ValueError):
-            # Unreadable settings are never replaced. Keep the pages in the language the backend answers in.
+            # Unreadable settings are never replaced, and a file that cannot be written saves nothing. Keep the
+            # pages in the language the backend goes on answering in: drawer_data.language and get_state would
+            # change them to it at the first refresh, with sentences in two languages until then.
+            self._language_unsaved = True
             return {"ok": True, "language": self._lang()}
         health.ring(self._store.data)   # The tray redraws its tooltip in this language.
         return {"ok": True, "language": lang}
@@ -115,7 +124,7 @@ class ClientApi(SetupApi):
     def client_preferences(self):
         from .handoff import handoff_target, target_label
         settings = self._settings()
-        lang = i18n.language(settings) if "language" in settings else i18n.system_language()
+        lang = self._ui_language()
         available = self._available_targets(fresh=True)
         backend, _ = backends.selection(self._config, settings=settings)
         target, saved = handoff_target(self._store.data, backend, available, settings=settings)
@@ -241,6 +250,13 @@ class ClientApi(SetupApi):
         except (ValueError, OSError):
             return {}
 
+    def _ui_language(self):
+        """The language of the window's own texts, the setup preferences and the update's installer: the one the
+        handshake gives the pages. Until then it is the tray's (i18n.ui_language), read as the tray reads it."""
+        if self._language_unsaved:
+            return self._lang()
+        return i18n.ui_language(health.read(self._store.data / "settings.json"))
+
     def _history(self, group, state, *, limit=None, excerpt=False, topics=None):
         if not isinstance(group, str) or group not in self._repos:
             raise ValueError(i18n.t("missing_repo", self._lang()))
@@ -276,17 +292,14 @@ class ClientApi(SetupApi):
             summary = dict(group=group, label=label, me=repo["me"], scope=repo.get("scope", "repo"),
                            reminder_mode=mode, reminder_follow=follow, last_activity=None)
             if repo.get("readonly"):
-                # The saved reason stays Chinese in config.json (other code compares it); only the copy shown is translated.
-                reason = repo.get("readonly_reason")
-                summary.update(readonly=True, readonly_reason=i18n.diagnostic(reason, self._lang()) if reason
-                               else i18n.t("api_readonly", self._lang()))
+                summary.update(readonly=True, readonly_reason=repo.get("readonly_reason") or _READONLY)
             request = state.get("join_requests", {}).get(group, {})
             summary["awaiting_write"] = bool(repo.get("readonly") and request.get("sent"))
             groups.append(summary)
             remarks = self._remarks(settings, group)
             record = changes.scoped_record(state["repos"].get(group, {}), repo)
             if record.get("protocol_readonly") and not repo.get("readonly"):
-                summary.update(readonly=True, readonly_reason=i18n.t("api_readonly_protocol", self._lang()))
+                summary.update(readonly=True, readonly_reason=_READONLY_PROTOCOL)
             try:
                 topics = {i["filename"] for i in items if i["repo"] == group}
                 topics.update(favorites.get(group, ()))
@@ -533,7 +546,8 @@ class ClientApi(SetupApi):
         return self.client_update_status()
 
     def client_update_install(self, preview_hash, confirm=False):
-        return updates.install(self._store, self._config, self._lang(), preview_hash, confirm)
+        # The installer's prompts (--language) are in the language the window shows, saved or not.
+        return updates.install(self._store, self._config, self._ui_language(), preview_hash, confirm)
 
     def client_upgrade_bridge_status(self, key):
         from .bridgeupgrade import status

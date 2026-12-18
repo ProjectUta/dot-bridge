@@ -476,8 +476,8 @@ def install(store, config, lang, preview_hash, confirm=False, *, fetch=None):
     except OSError:
         return dict(ok=False, error=i18n.t("setup_update_launch_failed", lang), code="launch_failed")
     except LockBusy as error:
-        # Another install holds the lock. Nothing is wrong with the update, so there is no code.
-        return dict(ok=False, error=i18n.diagnostic(str(error), lang))
+        # Another install holds the lock. Nothing is wrong with the update: the code says only that.
+        return dict(ok=False, error=i18n.diagnostic(str(error), lang), code="busy")
     except (ValueError, zipfile.BadZipFile, RuntimeError) as error:
         code = getattr(error, "ui_code", None)
         # Without a code the message is Python's own English text (a damaged ZIP, for one).

@@ -1483,9 +1483,8 @@ def _enable_chat_resize(form):
 
 
 def _window_language(api):
-    """The language a native window starts in: the saved one, else the display language (as client_preferences)."""
-    settings = api._settings()
-    return i18n.language(settings) if "language" in settings else i18n.system_language()
+    """The language of a native window's title and messages: the one its pages show."""
+    return api._ui_language()
 
 
 def _windows_surface(window, api, card=None):
@@ -2112,9 +2111,7 @@ def _run_locked(config, store, token, focus, resident=None, *, config_path=None)
 
 class _Wizard(Api):
     def client_handshake(self):
-        if "language" not in self._settings():
-            i18n.save(self._store.data, i18n.system_language())
-        result = super().client_handshake()
+        result = super().client_handshake()   # saves the display language first, as the full client does
         if getattr(self, "_acknowledge", None):
             self._acknowledge()
         return result

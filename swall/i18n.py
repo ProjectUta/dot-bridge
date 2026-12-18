@@ -6,7 +6,7 @@ import re
 from string import Formatter
 import sys
 
-from .backends import read_settings, update_setting
+from .backends import read_settings, setdefault_setting, update_setting
 
 
 LANGS = {"zh": "中文", "en": "English", "ja": "日本語"}
@@ -16,8 +16,10 @@ _MESSAGES = {
                            "初回スキャンです。リポジトリ全体を確認してください。"),
     "warning_first_bridge": ("首次加入，请确认整个 .bridge/", "First time joining. Review the entire .bridge/ directory.",
                              "初めての参加です。.bridge/ 全体を確認してください。"),
-    "warning_file_count": ("仓库改动：{count} 个文件", "Repository changes ({count})",
-                           "リポジトリの変更（{count} ファイル）"),
+    # The title of a warning in the 320px sidebar: kept short. {n} counts the changed files.
+    "warning_file_count": ("仓库改动：{n} 个文件",
+                           {"one": "Repository change ({n})", "other": "Repository changes ({n})"},
+                           "リポジトリの変更（{n}）"),
     "tray_open": ("打开审核窗口", "Open review window", "レビュー画面を開く"),
     "tray_update": ("检查更新", "Check for updates", "更新を確認"),
     "update_available": ("可以更新到 {version}", "Update to {version} available", "{version} に更新できます"),
@@ -328,7 +330,7 @@ _MESSAGES = {
     ),
     "workdir_invalid": ("请选择现有文件夹的绝对路径。", "Choose an absolute path to an existing folder.",
                         "既存のフォルダーの絶対パスを指定してください。"),
-    "target_unavailable": ("请选择本机检测到的交接去处。", "Choose a handoff target detected on this computer.",
+    "target_unavailable": ("请选择本机检测到的交接去处。", "Choose a handoff target detected on this device.",
                            "この端末で検出された引き継ぎ先を選択してください。"),
     "backend_help": ("选择本机分析后端，跳过分析请用 none --yes", "Select the local backend. Use none --yes to skip analysis.",
                      "分析方法を選択します。スキップするには none --yes を指定してください。"),
@@ -531,16 +533,16 @@ _DEVICE_ALIASES = {
 }
 _DIAGNOSTICS = {
     "设备名单有无法验证的改动": ("Unverifiable changes in the device list.", "端末リストに検証できない変更があります。"),
-    "本机已断开连接，已停止收发消息": ("This computer is disconnected. Messaging is paused.", "この PC の接続が解除され、送受信を停止しました。"),
+    "本机已断开连接，已停止收发消息": ("This device is disconnected. Messaging is paused.", "この端末の接続が解除され、送受信を停止しました。"),
     "连接请求已过期，请重新连接": ("The connection request expired. Please reconnect.", "接続リクエストの期限が切れました。再接続してください。"),
     "连接请求已被拒绝或删除，请重新连接": ("The connection request was declined or removed. Please reconnect.", "接続リクエストが拒否または削除されました。再接続してください。"),
     "连接请求已被替换，请重新连接": ("The connection request was replaced. Please reconnect.", "接続リクエストが置き換えられました。再接続してください。"),
     "已忽略无法验证的连接请求": ("Ignored an unverifiable connection request.", "検証できない接続リクエストを無視しました。"),
     "设备名单已被『{name}』重置，本机已不在名单内。如果不是你本人操作，请立即检查 GitHub 账号安全": (
-        "‘{name}’ reset the device list. This computer is no longer listed. If you did not do this, check your GitHub account security now.",
+        "‘{name}’ reset the device list. This device is no longer on the list. If you did not do this, check your GitHub account security now.",
         "「{name}」が端末リストをリセットし、この端末はリストから外れました。心当たりがない場合は、すぐに GitHub アカウントの安全を確認してください。"),
     "所有旧设备都会失效": ("All previous devices will lose access.", "既存の端末はすべて無効になります。"),
-    "两台电脑上的码一致再点允许": ("Allow only if both computers show the same code.", "両方のコードが一致することを確認してから許可してください。"),
+    "两台电脑上的码一致再点允许": ("Allow only if both computers show the same code.", "2 台の PC のコードが一致することを確認してから許可してください。"),
     "仅本人及仓库协作者可见": ("Visible to you and repository collaborators.", "自分とリポジトリの共同作業者に表示されます。"),
     "已忽略无法核对的回执": ("Ignored an unverifiable receipt.", "検証できない既読確認を無視しました。"),
     "已丢弃未知设备或无法验证的消息": ("Dropped an unknown or unverifiable device message.", "不明な端末または検証できないメッセージを破棄しました。"),
@@ -553,12 +555,12 @@ _DIAGNOSTICS = {
         "既存のリポジトリは上書きできません。マーカーを確認して接続するか、別の名前を選んでください。"),
     "设备名已使用": ("Device name already in use.", "この端末名は使用中です。"),
     "请填写 1 至 40 个可显示字符": ("Use 1–40 printable characters.", "表示できる文字を 1～40 文字入力してください。"),
-    "本机密钥与名单不符": ("Local signing key does not match the device list.", "この端末の署名鍵が一覧と一致しません。"),
+    "本机密钥与名单不符": ("This device's signing key does not match the device list.", "この端末の署名鍵が端末リストと一致しません。"),
     "仓库名请用 1 至 80 个英文字母、数字、短横线或下划线，以字母或数字开头": (
         "Use 1–80 letters, digits, hyphens or underscores. Start with a letter or digit.",
         "リポジトリ名は英数字で始め、半角英数字、ハイフン、下線の 1～80 文字で入力してください。"),
-    "专用克隆目录已存在": ("The dedicated clone folder already exists.", "専用クローンのフォルダーが既に存在します。"),
-    "设备名单过长": ("The device log is too large.", "端末のログが大きすぎます。"),
+    "专用克隆目录已存在": ("The dedicated clone folder already exists.", "専用のクローンフォルダーが既に存在します。"),
+    "设备名单过长": ("The device list is too large.", "端末リストが大きすぎます。"),
     "请重新同步设备": ("Sync devices again.", "端末を再同期してください。"),
     "尚未开启": ("My Devices is disabled.", "「自分の端末」が無効です。"),
     "设备暂时无法同步": ("Device sync is temporarily unavailable.", "現在、端末を同期できません。"),
@@ -614,7 +616,7 @@ _DIAGNOSTICS = {
     "gh 已将令牌明文写入 hosts.yml，请修复系统凭据库后重新登录": ("Plaintext credentials in hosts.yml. Repair credential storage.", "hosts.yml に平文の認証情報があります。認証情報ストアを修復してください。"),
     "无法确认 gh 凭据存储方式，请检查 hosts.yml 权限": ("Storage unverified. Check hosts.yml permissions.", "認証情報の保存方法が不明です。hosts.yml の権限を確認してください。"),
     "请先确认 CLI 登录状态": ("Verify CLI sign-in.", "CLI ログインを確認してください。"),
-    "无法打开终端，请检查权限": ("Cannot open terminal. Check permissions.", "端末を開けません。権限を確認してください。"),
+    "无法打开终端，请检查权限": ("Cannot open terminal. Check permissions.", "ターミナルを開けません。権限を確認してください。"),
     "命令已变化，请重新检测": ("Command changed. Re-check before continuing.", "コマンド変更を検出しました。再検出してください。"),
     "缺少安装依赖": ("Missing prerequisites. Re-check tools.", "必要なツールがありません。再検出してください。"),
     "请先准备 Git 和 gh": ("Install Git and gh first.", "Git と gh が必要です。"),
@@ -624,11 +626,12 @@ _DIAGNOSTICS = {
     "暂不支持此平台": ("Unsupported platform.", "非対応の環境です。"),
     "操作失败，请检查网络、磁盘或权限": ("Check network, available space and permissions.", "ネットワーク、空き容量、権限を確認してください。"),
     "请输入 GitHub HTTPS 链接、SSH 链接或 owner/name": ("Enter a GitHub HTTPS or SSH URL or owner/name.", "GitHub の HTTPS、SSH URL または owner/name を入力してください。"),
-    "无法读取 GitHub 仓库，请检查仓库是否存在及读取权限": ("Check the repository name and read permission.", "リポジトリ名と読み取り権限を確認してください。"),
+    "无法读取 GitHub 仓库，请检查仓库是否存在及读取权限": ("Cannot read the GitHub repository. Check that it exists and that you have read access.",
+        "GitHub リポジトリを読み取れません。リポジトリがあるか、読み取り権限があるかを確認してください。"),
     "路径与其他群组的目录重叠": ("Folder overlaps another group.", "別のグループとフォルダーが重複しています。"),
     "工作目录不能与 Dot Bridge 数据目录重叠": ("The working folder cannot overlap the Dot Bridge data folder.", "作業フォルダーを Dot Bridge のデータフォルダーと重ねることはできません。"),
     "工作目录的 origin 与群组不符": ("The working folder's origin does not match the group.", "作業フォルダーの origin がグループと一致しません。"),
-    "请选择 Git 工作树根目录": ("Choose the root folder of a Git working tree.", "Git の作業ツリーのルートフォルダーを選択してください。"),
+    "请选择 Git 工作树根目录": ("Choose the root folder of a Git worktree.", "Git ワークツリーのルートフォルダーを選択してください。"),
     "该仓库还没有桥": ("This repository has no bridge yet.", "このリポジトリにはまだブリッジがありません。"),
     "预览哈希无效、已使用或已过期，请重新预览": ("Invalid, spent or expired preview hash. Preview again.", "無効、使用済み、または期限切れのハッシュです。再度プレビューしてください。"),
     "请指定可读取的 UTF-8 正文文件": ("Select a readable UTF-8 file.", "読み取り可能な UTF-8 ファイルを指定してください。"),
@@ -711,8 +714,8 @@ _DIAGNOSTICS = {
         "本文の先頭に --- を置いたり、既読確認の見出しを単独の行に置いたりできません。",
     ),
     "回复与当前原信或成员名单不符，请重新扫描并核对": (
-        "Reply conflicts with the current letter or roster. Rescan and review it.",
-        "返信が現在の原文または名簿と一致しません。再スキャンして確認してください。",
+        "Reply conflicts with the current letter or member list. Rescan and review it.",
+        "返信が現在の原文またはメンバーリストと一致しません。再スキャンして確認してください。",
     ),
     "原信内容已变化，请重新扫描并核对": (
         "The original letter changed. Rescan and review it.",
@@ -973,12 +976,12 @@ _DIAGNOSTICS = {
         "ヘッダーフィールド {field} が重複しています。",
     ),
     "from 必须是成员名单中的一个名字": (
-        "from must name a roster member.",
-        "from には名簿内の名前が必要です。",
+        "from must name someone on the member list.",
+        "from にはメンバーリストにある名前が必要です。",
     ),
     "to 中的每个名字都必须在成员名单内": (
-        "Every recipient in to must be on the roster.",
-        "to の全員が名簿に含まれている必要があります。",
+        "Every recipient in to must be on the member list.",
+        "to の全員がメンバーリストに含まれている必要があります。",
     ),
     "to 不得包含发件人或重复名字": (
         "to cannot include the sender or duplicate recipients.",
@@ -1022,7 +1025,7 @@ _DIAGNOSTICS = {
     ),
     "回执名单必须与 to 完全相同": (
         "Receipt list must match to exactly.",
-        "既読欄の名簿は to と完全に一致する必要があります。",
+        "既読欄のリストは to と完全に一致する必要があります。",
     ),
     "文件名不是有效的 UTF-8": (
         "Filename is not valid UTF-8.",
@@ -1093,20 +1096,40 @@ _DIAGNOSTICS = {
         "contracts.md に「成员名单」セクションが1つ必要です。",
     ),
     "成员名单表格的分隔行无效": (
-        "Invalid roster table separator.",
-        "名簿テーブルの区切り行が無効です。",
+        "Invalid separator row in the member list table.",
+        "メンバーリストの表の区切り行が無効です。",
     ),
     "成员名单表格含无效或重复的名字": (
-        "Invalid or duplicate roster names.",
-        "名簿に無効または重複した名前があります。",
+        "Invalid or duplicate names in the member list.",
+        "メンバーリストに無効または重複した名前があります。",
     ),
     "成员名单含无效的 GitHub 用户名": (
-        "Invalid GitHub username on roster.",
-        "名簿の GitHub ユーザー名が無効です。",
+        "Invalid GitHub username in the member list.",
+        "メンバーリストの GitHub ユーザー名が無効です。",
     ),
     "成员名单表格不存在或为空": (
-        "Roster table is missing or empty.",
-        "名簿テーブルが存在しないか空です。",
+        "The member list table is missing or empty.",
+        "メンバーリストの表が存在しないか空です。",
+    ),
+    # main.py: validate_config and an unknown --repo.
+    "config.json 的 repos 必须是数组": ("repos in config.json must be an array.", "config.json の repos は配列にしてください。"),
+    "config.json 数值无效：{field}": ("Invalid value in config.json: {field}", "config.json の値が無効です：{field}"),
+    "config.json 缺少可执行路径：{field}": (
+        "Missing executable path in config.json: {field}",
+        "config.json に実行ファイルのパスがありません：{field}",
+    ),
+    "config.json 的 antigravity_project 必须是最多 200 个可打印字符的字符串": (
+        "antigravity_project in config.json must be a string of at most 200 printable characters.",
+        "config.json の antigravity_project は、表示できる文字で 200 文字以内の文字列にしてください。",
+    ),
+    "config.json 的仓库条目必须是对象": (
+        "Each repository entry in config.json must be an object.",
+        "config.json のリポジトリの項目はオブジェクトにしてください。",
+    ),
+    "仓库配置不完整": ("The repository settings are incomplete.", "リポジトリの設定が不完全です。"),
+    "该仓库名称未在 config.json 中配置": (
+        "This repository name is not configured in config.json.",
+        "このリポジトリ名は config.json に設定されていません。",
     ),
     "config.json 数值无效：analysis_timeout_sec（最大 600；更长的分析放不进 14 分钟的上限）": (
         "Invalid value in config.json: analysis_timeout_sec (at most 600; a longer analysis does not fit "
@@ -1115,7 +1138,9 @@ _DIAGNOSTICS = {
     ),
 }
 
-# Patterns for template fields in _DIAGNOSTICS keys. A unit catalog may add fields.
+# Patterns for template fields in _DIAGNOSTICS keys. A unit catalog may add fields. The messages in
+# _NESTED fields are themselves translated (two levels deep).
+_NESTED = ("detail", "log_error")
 _FIELDS = {"backend": "Claude|Codex|Antigravity", "number": r"-?[0-9]+",
            "field": r"[a-z_0-9-]+", "login": r"[^（）]+", "identity": ".+", "detail": ".*", "name": ".+"}
 
@@ -1221,6 +1246,22 @@ def save(data, lang):
     update_setting(data, "language", lang)
 
 
+def ui_language(settings):
+    """The language the windows and the tray show. settings is settings.json as read: a dict, None when there
+    is no file, anything else when it cannot be read. While no language is saved (no file, or no language in
+    it) this is the system display language, which the first window then saves; an unreadable file or an
+    unknown value gives Chinese, as the backend answers in (language())."""
+    if settings is None or isinstance(settings, dict) and "language" not in settings:
+        return system_language()
+    return language(settings)
+
+
+def save_first_language(data):
+    """Save what ui_language() shows before a language is saved, unless one is saved by then: one settings
+    lock, so a language chosen meanwhile stays. Returns the language saved now; raises like save()."""
+    return language({"language": setdefault_setting(data, "language", system_language())})
+
+
 def t(key, lang, **kw):
     return CATALOGS[lang][key].format(**kw)
 
@@ -1252,12 +1293,21 @@ def diagnostic(message, lang, *, fallback=None, _depth=0):
         match = pattern.fullmatch(message)
         if match:
             values = match.groupdict()
-            if "detail" in values and _depth < 2:
-                values["detail"] = diagnostic(values["detail"], lang, _depth=_depth + 1)
+            for field in _NESTED:
+                if field in values and _depth < 2:
+                    inner = diagnostic(values[field], lang, _depth=_depth + 1)
+                    closed = re.search(f"{{{field}}}[)）]", CATALOGS[lang][key])
+                    values[field] = clause(inner, lang) if closed else inner
             return t(key, lang, **values)
     if fallback and lang != "zh":
         return t(fallback, lang, detail=message)
     return message
+
+
+def clause(text, lang):
+    """A shown sentence to set inside another one, in brackets or before more text: without its own full stop,
+    "(… 60 seconds)" instead of "(… 60 seconds.)". Chinese is never changed."""
+    return text[:-1] if lang != "zh" and text.endswith((".", "。")) and not text.endswith("..") else text
 
 
 def coded(error, code):

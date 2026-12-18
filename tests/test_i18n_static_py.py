@@ -33,7 +33,7 @@ if str(ROOT) not in sys.path:   # also run as a script
 
 from swall import i18n  # noqa: E402
 
-STRICT = False   # The final i18n step turns this on once every module is clean.
+STRICT = True   # Every module is clean: new untranslated texts fail the suite.
 CJK = re.compile("[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]")
 MARK = re.compile(r"#\s*i18n:\s*(\w+)")
 MARKS = ("cli", "letter", "wire", "log")

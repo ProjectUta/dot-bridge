@@ -13,6 +13,7 @@ from pathlib import Path
 import re
 import subprocess
 
+from . import i18n
 from .groups import delivery_guard, group_key, require_writable
 from .gitio import Git, GitError
 from .parser import (DEPARTED, FormatError, parse_absent, parse_departed, parse_letter, parse_roster,
@@ -271,42 +272,53 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False):
     return changes, letter_name, recipients, summary
 
 
-def describe(letter_name, recipients, summary):
+def describe(letter_name, recipients, summary, lang="zh"):
     out = []
     if summary["departed"]:
-        out.append("修改成员名单中的本人退出状态")  # i18n: cli
-    out.append(f"勾选本人回执 {len(summary['ticked'])} 封，其中归档 {len(summary['archived'])} 封")  # i18n: cli
-    out.append(f"无法勾选（格式错误或过大）{len(summary['skipped'])} 封")  # i18n: cli
-    out.append(f"将通知 {len(recipients)} 位收件人" if letter_name else "不发通知信")  # i18n: cli
-    out.append("具体内容请在审核窗口查看。")  # i18n: cli
+        out.append(i18n.t("grp_bye_plan_departed", lang))
+    out.append(i18n.tn("grp_bye_plan_ticked", len(summary["ticked"]), lang, archived=len(summary["archived"])))
+    out.append(i18n.tn("grp_bye_plan_skipped", len(summary["skipped"]), lang))
+    out.append(i18n.tn("grp_bye_plan_notify", len(recipients), lang) if letter_name
+               else i18n.t("grp_bye_plan_no_letter", lang))
+    out.append(i18n.t("grp_bye_plan_details", lang))
     return "\n".join(out)
 
 
 def farewell(config, repo, store, kind, *, note=None, dry_run=False, gh_runner=None, now=None, environ=None,
-             short=False, expected_base=None, guarded=False):
+             short=False, expected_base=None, guarded=False, lang="zh"):
+    """The lines returned are for the console, in lang (the uninstall scripts' language); errors raised stay
+    Chinese, for i18n.diagnostic. The letter, its commit message and the log are Chinese in every language."""
     require_writable(repo, store)
     if kind not in ("leave", "stay"):
         raise ValueError("kind 必须是 leave 或 stay")  # i18n: cli
     note = _check_note(note)
     check_identity(repo, environ)
     if dry_run:
-        return _farewell(config, repo, store, kind, note, True, gh_runner, now or datetime.now(), short, expected_base)
+        return _farewell(config, repo, store, kind, note, True, gh_runner, now or datetime.now(), short, expected_base,
+                         lang)
     store.data.mkdir(parents=True, exist_ok=True)  # 刚装好还没扫描过时 data/ 可能不存在
     # 同一仓库同时只跑一个，免得两次重跑都通过“已通知过”的检查、各发一封信。
     with (nullcontext() if guarded else delivery_guard(repo, store),
           FileLock(store.data / ("farewell-" + _digest(group_key(repo).encode("utf-8")) + ".lock"), stale_after=None)):
         require_writable(repo, store)
-        return _farewell(config, repo, store, kind, note, False, gh_runner, now or datetime.now(), short, expected_base)
+        return _farewell(config, repo, store, kind, note, False, gh_runner, now or datetime.now(), short, expected_base,
+                         lang)
 
 
-def _owed(config, repo, store, done, gh_runner):
+def _cause(error, lang):
+    """The error in lang, to set in brackets."""
+    return i18n.clause(i18n.diagnostic(str(error), lang), lang)
+
+
+def _owed(config, repo, store, done, gh_runner, lang="zh"):
     """已推送过的通知不重复发，只补发可能欠下的 @（_post 自己会跳过已发过的）。"""
     if done.get("letter"):
         try:
             _post(config, repo, store, done["sha"], done["letter"], done["to"], gh_runner)
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-            return f"[{group_key(repo)}] 已通知过（{done['sha'][:12]}）；@ 仍未发出：{error}"  # i18n: cli
-    return f"[{group_key(repo)}] 已通知过（{done['sha'][:12]}），不重复发信"  # i18n: cli
+            return i18n.t("grp_bye_owed_mention", lang, group=group_key(repo), sha=done["sha"][:12],
+                          detail=i18n.diagnostic(str(error), lang))
+    return i18n.t("grp_bye_owed", lang, group=group_key(repo), sha=done["sha"][:12])
 
 
 def _remember(store, repo, done):
@@ -314,8 +326,9 @@ def _remember(store, repo, done):
         state.setdefault("farewells", {})[group_key(repo)] = done
 
 
-def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=False, expected_base=None):
-    done = store.read().get("farewells", {}).get(group_key(repo))
+def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=False, expected_base=None, lang="zh"):
+    group = group_key(repo)
+    done = store.read().get("farewells", {}).get(group)
     try:
         recent = now - datetime.fromisoformat(done["at"]) < RETRY_WINDOW
     except (TypeError, KeyError, ValueError):
@@ -325,8 +338,8 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
     if recorded and kind == "stay":
         # 卸载中途失败后重跑：--stay 没有别的事要做，不再联网。
         if dry_run:
-            return f"[{group_key(repo)}] 干跑：已通知过（{done['sha']}），具体内容请在审核窗口查看。"  # i18n: cli
-        return _owed(config, repo, store, recorded, gh_runner)
+            return i18n.t("grp_bye_dry_notified", lang, group=group, sha=done["sha"])
+        return _owed(config, repo, store, recorded, gh_runner, lang)
     git = Git(repo["path"])
     branch = repo["branch"]
     ref = f"refs/heads/{branch}"
@@ -341,8 +354,8 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
         except GitError as error:
             if recorded and not candidate and not dry_run and not short:
                 # --leave 重跑时联网失败：通知早已推送，卸载可以继续，只是没法补勾退出后新到的信。
-                return (_owed(config, repo, store, recorded, gh_runner)
-                        + f"；联网失败，没能检查退出后新到的信（{error}）")  # i18n: cli
+                return (i18n.clause(_owed(config, repo, store, recorded, gh_runner, lang), lang)
+                        + i18n.t("grp_bye_offline", lang, detail=_cause(error, lang)))
             raise
         base = git.pin(branch)
         if candidate and git.is_ancestor(candidate, base):
@@ -356,31 +369,34 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
                 name, sha, to = sent
                 recorded = dict(kind=kind, sha=sha, letter=name, to=to, at=now.isoformat(timespec="seconds"))
                 if dry_run and kind == "stay":
-                    return f"[{group_key(repo)}] 干跑：远端已有本人的通知（{sha}），具体内容请在审核窗口查看。"  # i18n: cli
+                    return i18n.t("grp_bye_dry_found", lang, group=group, sha=sha)
                 if not dry_run:
                     _remember(store, repo, recorded)
                     store.log(f"远端已有本人的卸载通知，补记本地记录：{sha[:12]}", group_key(repo), name)  # i18n: log
                 if kind == "stay":
-                    return _owed(config, repo, store, recorded, gh_runner)
+                    return _owed(config, repo, store, recorded, gh_runner, lang)
         planned = plan(config, repo, git, base, kind, note, now, short=short)
         if planned is None:
             if recorded:
                 if dry_run:
-                    return f"[{group_key(repo)}] 干跑：已通知过（{recorded['sha']}），也没有新的未读。具体内容请在审核窗口查看。"  # i18n: cli
-                return _owed(config, repo, store, recorded, gh_runner)
-            return f"[{group_key(repo)}] {repo['me']} 已是“{DEPARTED}”，也没有未读，不再通知"  # i18n: cli
+                    return i18n.t("grp_bye_dry_nothing_new", lang, group=group, sha=recorded["sha"])
+                return _owed(config, repo, store, recorded, gh_runner, lang)
+            return i18n.t("grp_bye_departed", lang, group=group, me=repo["me"])
         changes, letter_name, recipients, summary = planned
         if dry_run:
-            description = describe(letter_name, recipients, summary)
+            description = describe(letter_name, recipients, summary, lang)
             if short and recipients:
-                description += f"\n收件人：{', '.join(recipients)}\n{repo['me']} 于 {now:%Y-%m-%d} 退出群聊。"  # i18n: cli
-            return f"[{group_key(repo)}] 干跑，以 {base} 为基准将提交：\n" + description  # i18n: cli
+                description += ("\n" + i18n.t("grp_bye_recipients", lang, names=", ".join(recipients))
+                                + f"\n{repo['me']} 于 {now:%Y-%m-%d} 退出群聊。")  # i18n: letter
+            return i18n.t("grp_bye_dry_head", lang, group=group, base=base) + "\n" + description
         if not short and recorded and owed is None:
-            owed = _owed(config, repo, store, recorded, gh_runner)  # 先补上一次欠下的 @，再发补勾的信
+            owed = _owed(config, repo, store, recorded, gh_runner, lang)  # 先补上一次欠下的 @，再发补勾的信
         if kind == "leave" and not summary["departed"]:
             message = f"{repo['me']} 退出后补勾 {len(summary['ticked'])} 封"  # i18n: letter
+            pushed = "grp_bye_pushed_ticked"   # the console line, as message says it
         else:
             message = f"{repo['me']} {WORDS[kind]}"
+            pushed = f"grp_bye_pushed_{kind}"
         candidate = _build(git, base, changes, message, store.data)
         _verify(git, base, candidate, changes)
         try:
@@ -395,11 +411,12 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
                                 at=now.isoformat(timespec="seconds")))
     store.log(f"卸载通知已推送：{message} {candidate[:12]}", group_key(repo), letter_name or "")  # i18n: log
     lines = [owed] if owed else []
-    lines.append(f"[{group_key(repo)}] 已推送 {candidate[:12]}：{message}")  # i18n: cli
+    lines.append(i18n.tn(pushed, len(summary["ticked"]), lang, group=group, sha=candidate[:12], me=repo["me"]))
     if letter_name:
         try:
-            lines.append(_post(config, repo, store, candidate, letter_name, recipients, gh_runner))
+            lines.append(i18n.diagnostic(_post(config, repo, store, candidate, letter_name, recipients, gh_runner),
+                                         lang))
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-            lines.append(f"警告：@ 提醒没有发出（{error}）。信已在 inbox，大家开会话或扫描时会看到；"  # i18n: cli
-                         f"也可以稍后在仓库里运行 main.py mention {INBOX}/{letter_name}")
+            lines.append(i18n.t("grp_bye_mention_failed", lang, detail=_cause(error, lang),
+                                path=f"{INBOX}/{letter_name}"))
     return "\n".join(lines)

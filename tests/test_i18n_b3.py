@@ -226,10 +226,10 @@ class UpdateTests(unittest.TestCase):
                     self.failed(self.api.client_update_install(token, True), "invalid", "更新 ZIP 包无效", lang)
                 with patch.object(sys, "platform", "win32"):
                     token = self.api.client_update_preview()["preview_hash"]
-                    # Another install holds the lock: its sentence, and no code.
+                    # Another install holds the lock: its sentence, and the code busy.
                     with updates.FileLock(self.store.data / "update.lock", stale_after=None):
                         self.assertEqual(self.api.client_update_install(token, True),
-                                         {"ok": False, "error": i18n.t("已有操作正在运行", lang)})
+                                         {"ok": False, "error": i18n.t("已有操作正在运行", lang), "code": "busy"})
                     # An error without a code has Python's English text: a fixed sentence instead.
                     with patch.object(updates, "_installer_command", side_effect=RuntimeError("boom")):
                         self.failed(self.api.client_update_install(token, True), "invalid", "更新清单无效", lang)
@@ -252,7 +252,8 @@ class UpdateTests(unittest.TestCase):
 
     def test_updates_raises_coded_chinese_originals_and_returns_codes(self):
         codes = {"unverified", "network", "invalid", "download_failed", "sha_mismatch", "size_mismatch",
-                 "launch_failed", "preview_changed", "confirm_required"}   # contract-back code list, item 6
+                 "launch_failed", "preview_changed", "confirm_required",
+                 "busy"}   # the codes the sidebar's update card knows; busy: another install holds the lock
         raised = 0
         for node in ast.walk(ast.parse((ROOT / "swall/updates.py").read_text("utf-8"))):
             if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):

@@ -200,6 +200,13 @@ def mention_repo(repos, name, message):
     raise ValueError("无法确定消息所属仓库，请用 --repo 指定已配置的仓库名")
 
 
+def _farewell_language():
+    """The uninstall scripts pass their language (zh, en or ja) in DOTBRIDGE_LANG; run by hand, Chinese."""
+    from swall import i18n
+    lang = os.environ.get("DOTBRIDGE_LANG")
+    return lang if lang in i18n.LANGS else "zh"
+
+
 def _note(phase, value):
     """告诉 swall.health 这次 scan 在哪个阶段出了错（phase 为 "scan" 时 value 是仓库错误列表）。
 
@@ -701,7 +708,9 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             migrate(store, config["repos"], config_path)
             print(mention_file(config, repo, store, args.message, gh_runner=gh_runner))
         elif args.command == "farewell":
+            from swall import i18n
             from swall.farewell import farewell
+            lang = _farewell_language()
             repos = config["repos"] if args.repo is None else [mention_repo(config["repos"], args.repo, "")]
             if not args.dry_run:
                 migrate(store, config["repos"], config_path)
@@ -709,11 +718,11 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             for repo in repos:
                 try:
                     print(farewell(config, repo, store, "leave" if args.leave else "stay",
-                                   note=args.note, dry_run=args.dry_run, gh_runner=gh_runner))
+                                   note=args.note, dry_run=args.dry_run, gh_runner=gh_runner, lang=lang))
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
                     failed = True
-                    detail = "干跑未完成，具体内容请在审核窗口查看。" if args.dry_run else str(e)
-                    print(f"[{group_key(repo)}] 通知失败：{detail}", file=sys.stderr)
+                    detail = i18n.t("grp_bye_dry_failed", lang) if args.dry_run else i18n.diagnostic(str(e), lang)
+                    print(i18n.t("grp_bye_failed", lang, group=group_key(repo), detail=detail), file=sys.stderr)
             return int(failed)
         return 0
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
@@ -726,7 +735,12 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             return 0
         # pythonw 没有控制台，scan 已单独记录本地事件。
         if sys.stderr is not None:
-            print(f"安全墙：{e}", file=sys.stderr)
+            line = f"安全墙：{e}"
+            if args.command == "farewell":   # config.json, the key migration or --repo: before any group
+                from swall import i18n
+                lang = _farewell_language()
+                line = i18n.t("grp_bye_error", lang, detail=i18n.diagnostic(str(e), lang))
+            print(line, file=sys.stderr)
         return 1
 
 

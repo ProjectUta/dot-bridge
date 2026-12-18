@@ -78,6 +78,19 @@ def update_settings(data, values):
         _update_settings_locked(data, values)
 
 
+def setdefault_setting(data, key, value):
+    """在同一设置锁中：已有 key 时不动，返回已存的值；没有时写入 value 并返回它。"""
+    with _mutex(data / ".settings.guard"):
+        try:
+            settings = read_settings(data)
+        except FileNotFoundError:
+            settings = {}
+        if key in settings:
+            return settings[key]
+        _update_settings_locked(data, {key: value})
+        return value
+
+
 def _update_settings_locked(data, values):
     try:
         settings = read_settings(data)

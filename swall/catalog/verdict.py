@@ -18,7 +18,7 @@ MESSAGES = {
     "vd_claude_signed_out": ("Claude 没登录？", "is Claude signed in?", "Claude にログインしていますか？"),
     "vd_class_network": ("网络问题", "network problem", "ネットワークの問題"),
     "vd_class_auth": ("登录被拒", "sign-in rejected", "ログイン拒否"),
-    "vd_class_roster": ("名单不符", "not on the member list", "名簿と不一致"),
+    "vd_class_roster": ("名单不符", "not on the member list", "メンバーリストと不一致"),
     "vd_class_disk": ("磁盘写不进", "cannot write to disk", "ディスクに書き込めない"),
     "vd_class_other": ("其他错误", "other error", "その他のエラー"),
     "vd_result_ok": ("正常", "OK", "正常"),
@@ -115,7 +115,7 @@ MESSAGES = {
                            "other": "{repo}: GitHub refused the safety wall's fetch (signed out?), {n} times in a row"},
                           "{repo}：GitHub が安全ウォールの取得を拒否しました（ログイン切れ？）。{n} 回連続です"),
     "vd_repo_fail_roster": ("{repo}：config 里的你（me）不在成员名单里", "{repo}: you (me in config) are not on the member list",
-                            "{repo}：config の自分（me）が名簿にありません"),
+                            "{repo}：config の自分（me）がメンバーリストにありません"),
     "vd_repo_fail_disk": ("{repo}：写不进磁盘（满了或没有权限）", "{repo}: cannot write to disk (full or no permission)",
                           "{repo}：ディスクに書き込めません（容量不足または権限なし）"),
     "vd_ui_crashed_plain": ("审核窗口刚打开就退出了", "The review window closed right after opening",
@@ -220,6 +220,12 @@ MESSAGES = {
                             "system tries to restart it if the task exits abnormally.",
                             "トレイが終了したところです。トレイが有効なら次回のサインイン時に起動し、タスクが異常終了したときはシステムが"
                             "再起動を試みます。"),
+    # A key with a _mac twin reads "login" on macOS (verdict._say picks it); the Chinese is the same sentence.
+    "vd_tray_just_exited_mac": ("托盘刚退出。启用托盘时，下次登录会启动；任务异常退出时系统会尝试重启。",
+                                "The tray just exited. While the tray is enabled, it starts at the next login, and the "
+                                "system tries to restart it if the task exits abnormally.",
+                                "トレイが終了したところです。トレイが有効なら次回のログイン時に起動し、タスクが異常終了したときはシステムが"
+                                "再起動を試みます。"),
     "vd_tray_not_running_for": ("托盘没在运行（已经 {dur}）。请重新运行安装命令",
                                 "The tray is not running (for {dur}). Run the install command again",
                                 "トレイが実行されていません（{dur}）。インストールコマンドを再実行してください"),
@@ -249,6 +255,9 @@ MESSAGES = {
     "vd_confirm_no_end": ("还没有看到新的扫描跑完；刚开机、刚登录或刚唤醒时会这样",
                           "no new scan has finished yet; this is normal right after startup, sign-in or wake",
                           "新しいスキャンの完了をまだ確認できていません。起動、サインイン、スリープ解除の直後はこうなります"),
+    "vd_confirm_no_end_mac": ("还没有看到新的扫描跑完；刚开机、刚登录或刚唤醒时会这样",
+                              "no new scan has finished yet; this is normal right after startup, login or wake",
+                              "新しいスキャンの完了をまだ確認できていません。起動、ログイン、スリープ解除の直後はこうなります"),
     "vd_confirm_no_repos": ("还没有仓库的扫描记录", "no repository scan records yet", "リポジトリのスキャン記録がまだありません"),
     "vd_confirm_unfinished": ("上次扫描没跑完", "the last scan did not finish", "前回のスキャンが完了していません"),
     "vd_confirm_run_clock": ("扫描开始时的计时记录不完整，运行时长无法确认",
@@ -265,6 +274,9 @@ MESSAGES = {
     "vd_confirm_quiet": ("已经 {dur}没有扫描记录；刚开机、刚登录或刚唤醒时会这样",
                          "no scan records for {dur}; this is normal right after startup, sign-in or wake",
                          "スキャンの記録が {dur}ありません。起動、サインイン、スリープ解除の直後はこうなります"),
+    "vd_confirm_quiet_mac": ("已经 {dur}没有扫描记录；刚开机、刚登录或刚唤醒时会这样",
+                             "no scan records for {dur}; this is normal right after startup, login or wake",
+                             "スキャンの記録が {dur}ありません。起動、ログイン、スリープ解除の直後はこうなります"),
 
     # first_line(): the status line in the drawer footer and the tray tooltip.
     "vd_line_clock": ("安全墙：状态读不出（本机的时钟读不出，没法判断扫描是否按时）。",

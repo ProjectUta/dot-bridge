@@ -100,7 +100,8 @@ class ClientExitTests(ReadsIn, unittest.TestCase):
             self.assertEqual(row["error"], i18n.diagnostic("没有推送权限", lang))
             self.assert_reads_in(lang, row["error"], "没有推送权限")
 
-    def test_read_only_reasons_show_in_the_current_language(self):
+    def test_read_only_reasons_are_wire_values_the_pages_translate(self):
+        # readonly_reason is a wire value in every language; the pages show it in their own (wire()).
         path = str(self.root)
         config = {"repos": [{"name": "push", "me": "Me", "path": path, "readonly": True, "readonly_reason": "没有推送权限"},
                             {"name": "plain", "me": "Me", "path": path, "readonly": True},
@@ -110,10 +111,8 @@ class ClientExitTests(ReadsIn, unittest.TestCase):
             data["repos"]["proto"] = {"protocol_readonly": True}   # a protocol this version does not support
         for lang in self.each_language():
             reasons = {g["label"]: g["readonly_reason"] for g in api.client_groups()}
-            self.assertEqual(reasons, {"push": i18n.diagnostic("没有推送权限", lang), "plain": i18n.t("api_readonly", lang),
-                                       "proto": i18n.t("api_readonly_protocol", lang)})
-            self.assert_reads_in(lang, reasons["plain"], "该群为只读")
-            self.assert_reads_in(lang, reasons["proto"], "该群协议版本不受支持，请更新 Dot Bridge")
+            self.assertEqual(reasons, {"push": "没有推送权限", "plain": "该群为只读",
+                                       "proto": "该群协议版本不受支持，请更新 Dot Bridge"})
         self.assertEqual(config["repos"][0]["readonly_reason"], "没有推送权限")  # the saved value is not translated
 
     def test_join_calls_mark_the_fallback_sentence_in_every_language(self):
@@ -234,7 +233,7 @@ class ClientExitTests(ReadsIn, unittest.TestCase):
         self.assertEqual(i18n.diagnostic(legacy, "en"), legacy)
         query = "garden/orchard：群组查询失败：boom；日志写入失败：disk full"   # the specific template still wins
         self.assertEqual(i18n.diagnostic(query, "en"),
-                         "garden/orchard: checking the group failed: boom. Writing the log also failed: disk full")
+                         "garden/orchard: checking the group failed (boom), and writing the log failed too (disk full)")
 
     def test_every_catalog_sentence_is_reachable(self):
         samples = {"number": "7", "errno": "138", "log_error": "disk full", "lock_wait": "0.5"}
@@ -376,15 +375,14 @@ class LetterPathTests(ReadsIn, OutboxFixture):
             i18n.save(self.store.data, lang)
             self.assertEqual(self.message(A)["last_error"], i18n.diagnostic(error, lang))
 
-    def test_failed_delivery_notices_read_in_each_language_once_notices_render_keys(self):
-        """The whole notice, its error included, once notices.render shows keyed rows (it returns them as
-        stored until then). The error is a stored Chinese parameter: render must translate it too."""
+    def test_failed_delivery_notices_read_in_each_language(self):
+        """The whole notice, its error included: notices.render shows keyed rows in the reader's language.
+        The error is a stored Chinese parameter: render translates it too."""
         self.assertTrue(self.api.client_mark_read(GROUP, A)["queued"])
         self.repo["readonly"] = True
         self.drain()
         stored, = self.store.read()["notices"]
-        if notices.render(stored, "en").get("title") == stored["title"]:
-            self.skipTest("notices.render does not show keyed notices yet")
+        self.assertNotEqual(notices.render(stored, "en").get("title"), stored["title"])
         for lang in LANGS:
             i18n.save(self.store.data, lang)
             shown, = [row for row in self.api.client_notices()["notices"] if row["id"] == stored["id"]]

@@ -14,7 +14,7 @@ MESSAGES = {
     "grp_leave_departed": (
         "将 {name} 的名单平台改为已退出（{date}），随后清理本机群组",
         "{name} will be marked as left ({date}) in the member list, then the group will be removed from this device.",
-        "メンバー名簿で {name} を退出済み（{date}）にしてから、この端末のグループを削除します。",
+        "メンバーリストで {name} を退出済み（{date}）にしてから、この端末のグループを削除します。",
     ),
     "grp_invite_note": (
         "给 {name} 发只读仓库邀请；接受后自动 @ 他并附安装链接；装好 Dot Bridge 加入后自动升为写权限。",
@@ -84,6 +84,111 @@ MESSAGES = {
         "The invitation for {name} expired.",
         "{name} への招待の期限が切れました。",
     ),
+    # Console lines of main.py farewell, shown by the uninstall scripts in their language (DOTBRIDGE_LANG).
+    # The letter, its commit message and the log stay Chinese; {me} and {sha} are not translated.
+    "grp_bye_owed": (
+        "[{group}] 已通知过（{sha}），不重复发信",
+        "[{group}] Already notified ({sha}); no second letter is sent",
+        "[{group}] 通知済みです（{sha}）。手紙は二重に送りません",
+    ),
+    "grp_bye_owed_mention": (
+        "[{group}] 已通知过（{sha}）；@ 仍未发出：{detail}",
+        "[{group}] Already notified ({sha}); the @ mention is still not sent: {detail}",
+        "[{group}] 通知済みです（{sha}）。@ メンションはまだ送信できていません：{detail}",
+    ),
+    "grp_bye_offline": (
+        "；联网失败，没能检查退出后新到的信（{detail}）",
+        "; could not connect, so letters that arrived after you left were not checked ({detail})",
+        "。接続できなかったため、退出後に届いた手紙は確認していません（{detail}）",
+    ),
+    "grp_bye_dry_notified": (
+        "[{group}] 干跑：已通知过（{sha}），具体内容请在审核窗口查看。",
+        "[{group}] Dry run: already notified ({sha}). See the details in the review window.",
+        "[{group}] プレビュー：通知済みです（{sha}）。詳しくはレビュー画面で確認してください。",
+    ),
+    "grp_bye_dry_found": (
+        "[{group}] 干跑：远端已有本人的通知（{sha}），具体内容请在审核窗口查看。",
+        "[{group}] Dry run: the remote already has your notice ({sha}). See the details in the review window.",
+        "[{group}] プレビュー：リモートには自分の通知が既にあります（{sha}）。詳しくはレビュー画面で確認してください。",
+    ),
+    "grp_bye_dry_nothing_new": (
+        "[{group}] 干跑：已通知过（{sha}），也没有新的未读。具体内容请在审核窗口查看。",
+        "[{group}] Dry run: already notified ({sha}), and nothing new is unread. See the details in the review window.",
+        "[{group}] プレビュー：通知済みで（{sha}）、新しい未読もありません。詳しくはレビュー画面で確認してください。",
+    ),
+    "grp_bye_departed": (
+        "[{group}] {me} 已是“已退出”，也没有未读，不再通知",
+        "[{group}] {me} is already marked as left and has nothing unread. No notice is sent.",
+        "[{group}] {me} は既に退出済みで未読もないため、通知しません。",
+    ),
+    "grp_bye_dry_head": (
+        "[{group}] 干跑，以 {base} 为基准将提交：",
+        "[{group}] Dry run. Based on {base}, this would be committed:",
+        "[{group}] プレビュー。{base} を基準に次の内容をコミットします：",
+    ),
+    "grp_bye_recipients": ("收件人：{names}", "Recipients: {names}", "宛先：{names}"),
+    "grp_bye_plan_departed": (
+        "修改成员名单中的本人退出状态",
+        "Mark yourself as left in the member list",
+        "メンバーリストで自分を退出済みにする",
+    ),
+    "grp_bye_plan_ticked": (
+        "勾选本人回执 {n} 封，其中归档 {archived} 封",
+        {"one": "Mark your read receipt in {n} letter (archived: {archived})",
+         "other": "Mark your read receipts in {n} letters (archived: {archived})"},
+        "自分の既読欄にチェック：{n} 通（うちアーカイブ {archived} 通）",
+    ),
+    "grp_bye_plan_skipped": (
+        "无法勾选（格式错误或过大）{n} 封",
+        {"one": "Cannot mark (malformed or too large): {n} letter",
+         "other": "Cannot mark (malformed or too large): {n} letters"},
+        "チェックできない手紙（形式エラーまたはサイズ超過）：{n} 通",
+    ),
+    "grp_bye_plan_notify": (
+        "将通知 {n} 位收件人",
+        {"one": "Notify {n} recipient", "other": "Notify {n} recipients"},
+        "{n} 人の宛先に通知する",
+    ),
+    "grp_bye_plan_no_letter": ("不发通知信", "No notice letter", "通知の手紙は送らない"),
+    "grp_bye_plan_details": (
+        "具体内容请在审核窗口查看。",
+        "See the details in the review window.",
+        "詳しくはレビュー画面で確認してください。",
+    ),
+    "grp_bye_pushed_leave": (
+        "[{group}] 已推送 {sha}：{me} 退出群聊",
+        "[{group}] Pushed {sha}: {me} left the group chat",
+        "[{group}] {sha} をプッシュしました：{me} がグループチャットを退出",
+    ),
+    "grp_bye_pushed_stay": (
+        "[{group}] 已推送 {sha}：{me} 卸载了安全墙",
+        "[{group}] Pushed {sha}: {me} uninstalled the safety wall",
+        "[{group}] {sha} をプッシュしました：{me} が安全ウォールをアンインストール",
+    ),
+    "grp_bye_pushed_ticked": (
+        "[{group}] 已推送 {sha}：{me} 退出后补勾 {n} 封",
+        {"one": "[{group}] Pushed {sha}: after leaving, {me} marked {n} more read receipt",
+         "other": "[{group}] Pushed {sha}: after leaving, {me} marked {n} more read receipts"},
+        "[{group}] {sha} をプッシュしました：{me} が退出後に届いた {n} 通にチェック",
+    ),
+    "grp_bye_mention_failed": (
+        "警告：@ 提醒没有发出（{detail}）。信已在 inbox，大家开会话或扫描时会看到；也可以稍后在仓库里运行 main.py mention {path}",
+        "Warning: the @ mention was not sent ({detail}). The letter is in the inbox, and members see it when they "
+        "start a session or scan. You can also run main.py mention {path} in the repository later.",
+        "警告：@ メンションを送信できませんでした（{detail}）。手紙は inbox にあり、各メンバーがセッションを始めたときや"
+        "スキャンしたときに表示されます。後でリポジトリで main.py mention {path} を実行することもできます。",
+    ),
+    "grp_bye_failed": (
+        "[{group}] 通知失败：{detail}",
+        "[{group}] Notice failed: {detail}",
+        "[{group}] 通知できませんでした：{detail}",
+    ),
+    "grp_bye_error": ("安全墙：{detail}", "Safety wall: {detail}", "安全ウォール：{detail}"),
+    "grp_bye_dry_failed": (
+        "干跑未完成，具体内容请在审核窗口查看。",
+        "The dry run did not finish. See the details in the review window.",
+        "プレビューを完了できませんでした。詳しくはレビュー画面で確認してください。",
+    ),
 }
 
 DIAGNOSTICS = {
@@ -106,7 +211,7 @@ DIAGNOSTICS = {
     "无效的 GitHub 用户名": ("Invalid GitHub username.", "GitHub ユーザー名が無効です。"),
     "成员名单存在大小写重复的身份": (
         "The member list has names that differ only in letter case.",
-        "メンバー名簿に大文字と小文字だけが異なる名前があります。",
+        "メンバーリストに大文字と小文字だけが異なる名前があります。",
     ),
     "该群协议版本较新，请更新 Dot Bridge": (
         "This group uses a newer protocol. Update Dot Bridge.",
@@ -141,7 +246,7 @@ DIAGNOSTICS = {
     ),
     "远端成员名单已变化，请重新预览": (
         "The member list on the remote changed. Preview again.",
-        "リモートのメンバー名簿が変わりました。再プレビューしてください。",
+        "リモートのメンバーリストが変わりました。再プレビューしてください。",
     ),
     "群组已添加": ("This group is already added.", "このグループは追加済みです。"),
     "建桥提示选项必须是布尔值": (
@@ -160,7 +265,7 @@ DIAGNOSTICS = {
     ),
     "远端成员名单已变化，请审核后重新预览": (
         "The member list on the remote changed. Review it, then preview again.",
-        "リモートのメンバー名簿が変わりました。確認してから再プレビューしてください。",
+        "リモートのメンバーリストが変わりました。確認してから再プレビューしてください。",
     ),
     "无法验证 GitHub 用户，请检查账号和连接": (
         "Could not verify the GitHub user. Check the account and your connection.",
@@ -175,7 +280,7 @@ DIAGNOSTICS = {
     ),
     "远端桥版本或成员名单已变化": (
         "The bridge version or member list on the remote changed.",
-        "リモートのブリッジのバージョンまたはメンバー名簿が変わりました。",
+        "リモートのブリッジのバージョンまたはメンバーリストが変わりました。",
     ),
     "本机身份与 GitHub 登录用户不符": (
         "The identity on this device does not match the signed-in GitHub user.",
@@ -254,10 +359,39 @@ DIAGNOSTICS = {
     "{name} 的 BRIDGE_ME": ("BRIDGE_ME in {name}", "{name} の BRIDGE_ME"),
     "在 contracts.md 里找不到唯一的本人名单行": (
         "contracts.md must have exactly one member list row for you.",
-        "contracts.md のメンバー名簿に自分の行が 1 つだけ必要です。",
+        "contracts.md のメンバーリストに自分の行が 1 つだけ必要です。",
     ),
     "修改名单后核对失败，已取消": (
         "The member list check failed after the change. Cancelled.",
-        "名簿の変更後の確認に失敗したため、取り消しました。",
+        "メンバーリストの変更後の確認に失敗したため、取り消しました。",
     ),
+    # Errors of main.py farewell (farewell.py) and the results of send._post that it prints.
+    "附言最多 {number} 字符": ("The note can have at most {number} characters.", "添え書きは {number} 文字までです。"),
+    "附言不能以 --- 开头，也不能包含单独一行的已读确认标题": (
+        "The note cannot start with --- or contain the read receipts heading on a line of its own.",
+        "添え書きは --- で始められず、既読確認の見出しだけの行も含められません。",
+    ),
+    "{login} 不在成员名单里": ("{login} is not on the member list.", "{login} はメンバーリストにいません。"),
+    "{login} 已是“已退出”，不能再以成员身份通知": (
+        "{login} is already marked as left and cannot notify the group as a member.",
+        "{login} は既に退出済みのため、メンバーとして通知できません。",
+    ),
+    "通知信格式自检失败：{detail}": (
+        "The notice letter failed its own format check: {detail}",
+        "通知の手紙が形式チェックに通りませんでした：{detail}",
+    ),
+    "通知信超过信件大小上限": ("The notice letter exceeds the letter size limit.", "通知の手紙が手紙のサイズ上限を超えています。"),
+    "kind 必须是 leave 或 stay": ("kind must be leave or stay.", "kind には leave か stay を指定してください。"),
+    "远端已变化，请重新预览退出群聊": (
+        "The remote changed. Preview leaving the group again.",
+        "リモートが変わりました。グループからの退出をもう一度プレビューしてください。",
+    ),
+    "推送失败（远端一直在变或网络不通），什么都没有删除，请稍后重试": (
+        "Push failed (the remote kept changing or the network is down). Nothing was deleted. Try again later.",
+        "プッシュできませんでした（リモートが変わり続けているか、ネットワークにつながりません）。何も削除していません。"
+        "しばらくしてから再試行してください。",
+    ),
+    "已发过 @，跳过重复提醒": ("The @ mention was already sent, so it is not repeated.", "@ メンションは送信済みのため、繰り返しません。"),
+    "没有在群的提醒对象": ("No one in the group to mention.", "メンションする相手がグループにいません。"),
+    "已向收件人发送 @": ("Sent the @ mention to the recipients.", "宛先に @ メンションを送信しました。"),
 }

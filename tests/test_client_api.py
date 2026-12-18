@@ -373,7 +373,7 @@ class ClientApiTests(unittest.TestCase):
         original = "成员名单表格不存在或为空"
         error = i18n.coded(ValueError(original), "roster_missing")
         self.assertEqual((str(error), error.ui_code), (original, "roster_missing"))
-        for lang, message in (("zh", original), ("en", "Roster table is missing or empty.")):
+        for lang, message in (("zh", original), ("en", "The member list table is missing or empty.")):
             webui.backends.update_setting(self.store.data, "language", lang)
             with patch("swall.i18n.save", side_effect=error):   # a write call
                 self.assertEqual(self.api.set_language("ja"), {"ok": False, "error": message, "code": "roster_missing"})

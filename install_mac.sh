@@ -761,7 +761,7 @@ publish_dotbridge() (
             [[ $(dotbridge_app_digest "$legacy_app" "$legacy_name") == "$legacy_digest" ]] || die_local "旧版应用内容已更改" "Legacy app changed" "旧アプリが変更されています"
             /bin/mv -- "$legacy_app" "$app_work/legacy.app"; saved_legacy_app=1
         elif exists "$legacy_app"; then
-            printf "$(install_text '保留与安装记录不匹配的旧版入口 %s\n' "Keeping unverified legacy app %s\n" "未確認の旧アプリを保持します %s\n")" "$legacy_app" >&2
+            printf "$(install_text '保留与安装记录不匹配的旧版入口 %s\n' "Keeping unverified legacy app %s\n" "未確認の旧アプリを残します %s\n")" "$legacy_app" >&2
         fi
         /bin/mv -- "$legacy_record" "$work/legacy.record"; saved_legacy_record=1
     fi
@@ -912,7 +912,7 @@ install_main() {
 'Usage: bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python path] [--install-dir path] [--label name] [--language zh|en|ja] [--dry-run]
 --python takes priority over SAFETY_WALL_PYTHON.
 The default installation folder is ~/groupchat-safety-wall and the default label is "com.rabbitdobi.groupchatsafetywall".
---tray / --no-tray controls startup at sign-in. Reinstalling preserves the existing choice by default.
+--tray / --no-tray controls startup at login. Reinstalling preserves the existing choice by default.
 --language sets the language of the messages during this install and, on a first install, of the app (a saved choice is kept). Unknown values mean English.
 --dry-run previews configuration, Claude settings, scheduled scans, tray jobs and Dot Bridge.app.' \
 '使い方：bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python パス] [--install-dir 絶対パス] [--label 名前] [--language zh|en|ja] [--dry-run]
