@@ -1073,6 +1073,7 @@ class ReviewTests(unittest.TestCase):
                     "admin_groups", "announce_preview", "announce_send",
                     "client_groups", "client_letters", "client_body", "client_status", "client_theme",
                     "set_theme", "set_tray_enabled", "set_close_action", "set_hotkey", "set_remarks", "set_reminder_mode", "set_group_label",
+                    "client_link_workdir", "client_unlink_workdir", "client_choose_workdir",
                     "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                     "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",

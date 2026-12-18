@@ -1,17 +1,19 @@
 """群组加入、关联与移除。命令行和窗口共用这些事务。"""
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
+import sys
 import tempfile
 
 import install_snapshot as installer
 
 from . import backends, bridgetemplate, changes, history, i18n
 from .executable import ROOT
-from .gitio import Git
+from .gitio import Git, GitError
 from .groups import delivery_guard, group_key, normalize
 from .parser import MEMBER_NAME, parse_absent
 from .send import gh_command
@@ -60,25 +62,42 @@ def _check_locations(store, repos, dest, folder=None, current=None):
         for field in ("path", "workdir"):
             if other.get(field):
                 path = _configured(other[field])
-                if _overlap(path, dest) or (folder and _overlap(path, folder)):
+                if _overlap(path, dest):
                     raise ValueError("路径与其他群组的目录重叠")
+                if folder and _overlap(path, folder):
+                    raise i18n.coded(ValueError("路径与其他群组的目录重叠"), "workdir_overlap")
     if folder and _overlap(folder, store.data.resolve()):
-        raise ValueError("工作目录不能与 Dot Bridge 数据目录重叠")
+        raise i18n.coded(ValueError("工作目录不能与 Dot Bridge 数据目录重叠"), "workdir_overlap")
 
 
 def _workdir(value, key=None):
+    """A folder chosen as a group's working folder: the root of a clone of the group's repository, not the home
+    folder, the root of a drive or a folder in or around this installation."""
     if not isinstance(value, (str, Path)) or not str(value).strip():
-        raise ValueError("请选择 Git 工作树根目录")
-    path = Path(value).expanduser().resolve(strict=True)
+        raise i18n.coded(ValueError("请选择 Git 工作树根目录"), "workdir_invalid")
+    try:
+        path = Path(value).expanduser().resolve(strict=True)
+        if not path.is_dir():
+            raise FileNotFoundError(path)
+    except (OSError, RuntimeError, ValueError):
+        raise i18n.coded(ValueError("找不到该文件夹"), "workdir_invalid") from None
+    if path.parent == path or path == Path.home().resolve():
+        raise i18n.coded(ValueError("工作目录不能是用户主目录或磁盘根目录"), "workdir_invalid")
+    if _overlap(path, ROOT):
+        raise i18n.coded(ValueError("工作目录不能与 Dot Bridge 安装目录重叠"), "workdir_overlap")
     git = Git(path, create_hooks=False)
-    if Path(git.text("rev-parse", "--show-toplevel")).resolve() != path:
-        raise ValueError("请选择 Git 工作树根目录")
-    origin = git.text("config", "--get", "remote.origin.url")
+    try:
+        top = git.text("rev-parse", "--show-toplevel")
+    except GitError:
+        top = ""
+    if not top or Path(top).resolve() != path:
+        raise i18n.coded(ValueError("请选择 Git 工作树根目录"), "workdir_invalid")
+    origin = git.run("config", "--get", "remote.origin.url", check=False).stdout.decode("utf-8", "replace").strip()
     if not origin.startswith(("https://github.com/", "git@github.com:")):
-        raise ValueError("工作目录的 origin 与群组不符")
+        raise i18n.coded(ValueError("工作目录的 origin 与群组不符"), "workdir_mismatch")
     actual = parse_link(origin)
     if key and actual.casefold() != key.casefold():
-        raise ValueError("工作目录的 origin 与群组不符")
+        raise i18n.coded(ValueError("工作目录的 origin 与群组不符"), "workdir_mismatch")
     return path
 
 
@@ -190,7 +209,57 @@ def _settings(root, folder, me, *, remove, preview, rollback):
             installer.write_settings_file(backup, original)
             write_json(path, cleaned)
     elif installer.merge_settings(root, folder, me, preview) == "Claude 设置需要手动合并":  # i18n: wire
-        raise ValueError("Claude 设置无法自动合并，请检查 settings.local.json")
+        raise i18n.coded(ValueError("Claude 设置无法自动合并，请检查 settings.local.json"), "workdir_settings")
+
+
+def _merged_into(root, folder):
+    """Whether a working folder's settings.local.json may still hold the hook this installation merged: its text
+    names one of the commands the uninstaller takes out, as written or escaped as JSON (on Windows in either case).
+    Read through a link if it is one, never written. A file that cannot be read may hold it."""
+    path = folder / ".claude" / "settings.local.json"
+    try:
+        if not path.is_file():
+            return False
+        text = path.read_bytes().decode("utf-8-sig", "replace").replace("\\/", "/")
+    except OSError:
+        return True
+    forms = set()
+    for command in installer._hook_commands(root, folder):
+        forms.update((command, json.dumps(command)[1:-1], json.dumps(command, ensure_ascii=False)[1:-1]))
+    if os.name == "nt":
+        text, forms = text.casefold(), {form.casefold() for form in forms}
+    return any(form in text for form in forms)
+
+
+def _unmerge(root, folder, rollback):
+    """Takes out of a working folder's Claude settings what this installation merged, as uninstalling does when the
+    groups are kept (installer.unmerge_settings without drop_identity): BRIDGE_ME stays, a backup that holds nothing
+    else goes. Settings without our hook are not touched, whatever they are (a link, a file that does not parse):
+    nothing was merged into them, or it is gone. Ones that still hold it but are a link or cannot be parsed are left
+    as they are and raise; rollback restores both files."""
+    if not folder.is_dir() or not _merged_into(root, folder):
+        return   # the folder is gone, or nothing of ours is in it
+    try:
+        path = _safe_child(folder, ".claude", "settings.local.json")
+        backup = path.with_name("settings.local.json.bak")
+        for item in (path.parent, path, backup):
+            if os.path.lexists(item):
+                info = item.lstat()
+                reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                if stat.S_ISLNK(info.st_mode) or reparse:
+                    raise ValueError(item)
+        if not path.is_file():
+            raise ValueError(path)
+        settings = json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=installer.invalid_constant)
+        if not isinstance(settings, dict):
+            raise ValueError(path)
+        saved = {item: item.read_bytes() if item.is_file() else None for item in (path, backup)}
+    except (OSError, ValueError):
+        raise i18n.coded(ValueError("Claude 设置无法自动清理，请检查 settings.local.json"), "workdir_settings") from None
+    for item, original in saved.items():
+        rollback.callback(_restore, item, original)
+    with redirect_stdout(sys.stderr):   # its notes are for the uninstaller's console; the CLI prints JSON
+        installer.unmerge_settings(root, folder, False, False)
 
 
 def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, dry_run=False, gh_runner=None,
@@ -341,13 +410,30 @@ def link_workdir(config_path, store, key, workdir):
         _check_locations(store, config["repos"], _configured(entry["path"]), folder, current=entry)
         root = config_path.parent.resolve()
         if entry.get("workdir") and _configured(entry["workdir"]) != folder:
-            _settings(root, _configured(entry["workdir"]), entry["me"], remove=True, preview=False, rollback=undo)
+            _unmerge(root, _configured(entry["workdir"]), undo)   # changing it is unlinking the old one first
         if backends.selection(config, store.data)[0] == "claude":
             _settings(root, folder, entry["me"], remove=False, preview=False, rollback=undo)
         entry["workdir"] = str(folder)
         write_json(config_path, config)
         undo.pop_all()
         return dict(ok=True, status="已关联", key=key, workdir=str(folder))  # i18n: cli
+
+
+def unlink_workdir(config_path, store, key):
+    """Undoes link_workdir: the group keeps no working folder, and the folder's Claude settings lose what was merged
+    into them (_unmerge). A group without one is left as it is."""
+    with FileLock(store.data / "scan.lock"), _mutex(store.guard), ExitStack() as undo:
+        config = _read_config(config_path)
+        entry = _find(config, key)
+        if entry is None:
+            raise ValueError("群组未添加")
+        key = group_key(entry)
+        if entry.get("workdir"):
+            _unmerge(config_path.parent.resolve(), _configured(entry["workdir"]), undo)
+            entry["workdir"] = None
+            write_json(config_path, config)
+        undo.pop_all()
+        return dict(ok=True, status="已解除关联", key=key, workdir=None)  # i18n: cli
 
 
 def _remove_plan(store, config, entry, *, include_clone=True):

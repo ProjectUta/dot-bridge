@@ -458,6 +458,30 @@
       </div>
     </div>
 
+    <div class="remark-card workdir-card" id="workdir-card" role="dialog" aria-label="工作目录" data-i18n-attr="aria-label:groupadmin.workdir_title">
+      <div class="remark-head">
+        <strong class="remark-title" data-i18n="groupadmin.workdir_title">工作目录</strong>
+        <button class="icon-close" id="close-workdir-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
+      </div>
+      <div class="leave-group-target" id="workdir-target"></div>
+      <div class="workdir-now">
+        <span class="setting-label" data-i18n="groupadmin.workdir_now_label">关联的文件夹</span>
+        <span class="workdir-now-value is-none" id="workdir-now" aria-live="polite" data-i18n-js></span>
+      </div>
+      <input class="remark-input workdir-input" id="workdir-input" type="text" autocomplete="off" spellcheck="false" placeholder="仓库在本机的克隆根目录" aria-label="要关联的文件夹" data-i18n-attr="placeholder:groupadmin.workdir_input_placeholder;aria-label:groupadmin.workdir_input_aria">
+      <div class="workdir-choose-row">
+        <button class="btn-soft" id="workdir-choose-btn" type="button" data-i18n="groupadmin.workdir_choose_btn">选择文件夹…</button>
+      </div>
+      <div class="field-note">
+        <div class="sheet-error is-hidden-el" id="workdir-error" role="alert" data-i18n-js></div>
+        <p class="remark-desc" data-i18n="groupadmin.workdir_card_desc">使用 Claude 时，会在该文件夹的 .claude/settings.local.json 写入你的账号和会话开头的信件提醒，原文件先备份。解除关联时撤掉信件提醒，账号保留。</p>
+      </div>
+      <div class="remark-actions remark-actions--split">
+        <button class="btn-soft workdir-unlink-btn is-unoffered" id="workdir-unlink-btn" type="button" disabled data-i18n="groupadmin.workdir_unlink_btn">解除关联</button>
+        <button class="composer-send remark-save-btn" id="workdir-link-btn" type="button" disabled data-i18n="groupadmin.workdir_link_btn">关联</button>
+      </div>
+    </div>
+
     <div class="group-menu is-hidden-el" id="group-context-menu" role="menu" aria-label="群组操作菜单" data-i18n-attr="aria-label:shell.group_menu_aria"></div>
   </aside>
 

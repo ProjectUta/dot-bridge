@@ -31,7 +31,7 @@
 
 ### 关联工作目录
 
-加入时可选目录，也可稍后运行 `main.py link-workdir <群键> <工作目录>`。Dot Bridge 核对 `origin` 和目录边界。选择 Claude 时，在关联目录的 `.claude/settings.local.json` 中合并 `BRIDGE_ME` 和 SessionStart 钩子。会话报告指向 Dot Bridge 克隆中的已审副本。收发无需关联工作目录。
+加入时可选目录，也可稍后在侧边栏群名旁“⋯”菜单的“工作目录…”里关联、更改或解除（只读群也可以），或运行 `main.py link-workdir <群键> <工作目录>`。Dot Bridge 核对 `origin` 和目录边界。选择 Claude 时，在关联目录的 `.claude/settings.local.json` 中合并 `BRIDGE_ME` 和 SessionStart 钩子。会话报告指向 Dot Bridge 克隆中的已审副本。收发无需关联工作目录。
 
 ## 邀请与授权
 

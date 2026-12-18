@@ -322,6 +322,30 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","  讨论组  "],"result":{"ok":true,"group":"example-org/team-chat","label":"讨论组"}}
 ```
 
+### `client_link_workdir(group, folder)`
+
+写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径，是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。AI 后端是 Claude 时，按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子，原文件先备份为 `settings.local.json.bak`。命令行 `main.py link-workdir <键> <目录>` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
+
+```json
+{"args":["example-org/team-chat","D:\\Projects\\team-chat"],"result":{"ok":true,"group":"example-org/team-chat","workdir":"D:\\Projects\\team-chat"}}
+```
+
+### `client_unlink_workdir(group)`
+
+写锁。解除该群的工作目录：配置里的 `workdir` 置空；该文件夹 `.claude/settings.local.json` 里本安装合并的钩子按卸载时保留群聊的规则撤掉（`install_snapshot.unmerge_settings`，不加 `--drop-identity`），`BRIDGE_ME` 保留；撤掉后变空的设置文件删掉，与现有设置只差本安装那几项的备份删掉，别的备份留着。设置文件里没有本安装的钩子（没往里写过，例如关联时 AI 后端不是 Claude，或者钩子已被删掉）时一个字节都不动，它是链接、读不懂也照常解除；还有本安装的钩子、但它（或所在的目录、它的备份）是链接或读不懂时不解除，返回 `code` 为 `workdir_settings` 的失败。文件夹已经不在时只改配置。没有关联时原样返回成功。
+
+```json
+{"args":["example-org/team-chat"],"result":{"ok":true,"group":"example-org/team-chat","workdir":null}}
+```
+
+### `client_choose_workdir(start=null)`
+
+打开系统的选择文件夹对话框（pywebview 的 `FileDialog.FOLDER`，Windows 与 macOS 相同），给群选工作目录用。`start` 是现有文件夹的绝对路径时从那里打开，否则同 `setup_choose_folder`：从 `default_workdir` 打开，它也不可用时从用户主目录打开。只返回路径，不写文件，也不关联。取消时返回 `{"path":null}`，所选不是现有目录的绝对路径、或目录本身是符号链接或重解析点时返回 `{"ok":false,"error":"…"}`。对话框本身打不开时返回不带 `error` 的 `{"ok":false}`（系统给的报错原文不是界面语言），由页面用自己的话说。
+
+```json
+{"args":["D:\\Projects"],"result":{"path":"D:\\Projects\\team-chat"}}
+```
+
 ### `client_leave_group_preview(key)`
 
 返回退出预览，`description` 用于展示，`local_only` 表示只清理本机。
@@ -413,7 +437,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 信箱通知和待办邀请通过独立 API 获取，信件历史、未读、待审、pending、提醒弹窗及 AI 交接均不计入这两类记录。
 
-每个群含布尔字段 `awaiting_write`（只读且已发送加入请求）。待审信件也带有发信人的 `departed`。
+每个群含布尔字段 `awaiting_write`（只读且已发送加入请求）。关联了工作目录的群另带 `workdir`（本机的绝对路径，见 `client_link_workdir`），没关联时没有这个字段。待审信件也带有发信人的 `departed`。
 
 `hotkey` 是设置里的全局快捷键（空串表示关闭）。`hotkey_ready` 表示它此刻能用：由 Windows 的托盘注册，程序运行时都能用，与登录时启不启动无关；托盘不在（它崩了）时、这个组合键被别的程序占着没注册上时（托盘写进 tray.json 后可见页面随即收到刷新通知）、以及 macOS 上为 false，页面底栏这时不显示快捷键提示，边缘呼出条的提示只写点击。
 
@@ -1706,6 +1730,10 @@ main.py send-status ID [--json]
 | `sha_mismatch` | 同上 | 安装包的 SHA-256 与更新清单不符 |
 | `launch_failed` | 同上 | 安装程序没有启动 |
 | `busy` | 同上 | 另一次安装正在进行。更新本身没有问题，稍后再试 |
+| `workdir_invalid` | `client_link_workdir`，以及选了工作目录的 `client_add_group`、`client_create_bridge_*` | 文件夹不存在、不是 Git 工作树的根目录，或是用户主目录、磁盘根目录 |
+| `workdir_mismatch` | 同上 | 文件夹的 `origin` 不是这个群的仓库 |
+| `workdir_overlap` | 同上 | 文件夹与 Dot Bridge 的安装目录、数据目录或别的群的目录重叠 |
+| `workdir_settings` | 同上，以及 `client_unlink_workdir` | 关联时：文件夹的 `.claude/settings.local.json`（或它所在的目录）是链接或读不懂，不能自动合并。更改或解除时：旧文件夹的设置里还有本安装的钩子，但它（或它所在的目录、它的备份）是链接或读不懂，不能自动撤掉。文件原样留着，改好后再试 |
 
 `announce_send` 部分失败时，`code` 在 `results` 的对应项里。写锁被占用时返回的“正在处理上一个操作”没有 `code`。
 

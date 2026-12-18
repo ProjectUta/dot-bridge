@@ -274,6 +274,8 @@ class Api(ClientApi):
     client_leave_group_preview = _read(ClientApi.client_leave_group_preview)
     client_leave_group_confirm = _write(ClientApi.client_leave_group_confirm)
     set_group_label = _write(ClientApi.set_group_label)
+    client_link_workdir = _write(ClientApi.client_link_workdir)
+    client_unlink_workdir = _write(ClientApi.client_unlink_workdir)
     set_theme = _persist(ClientApi.set_theme)
     set_tray_enabled = _persist(ClientApi.set_tray_enabled)
     set_close_action = _persist(ClientApi.set_close_action)
@@ -808,6 +810,13 @@ class Api(ClientApi):
         backends.update_setting(self._store.data, "drawer_on_top", on_top)
         _apply_on_top(self, on_top)
         return {"ok": True, "on_top": on_top}
+
+    @_read
+    def client_choose_workdir(self, start=None):
+        """The system's folder picker for a group's working folder. It opens at start when that is a folder,
+        otherwise as the setup wizard's does. A picker that cannot open gives {"ok": False} without words: what
+        it raised (a .NET or Cocoa message) is not for the page, which says so in its own language."""
+        return _choose_folder(self, start, unopened={"ok": False})
 
     @_read
     def client_drawer_minimize(self):
@@ -2370,6 +2379,31 @@ def _run_locked(config, store, token, focus, resident=None, *, config_path=None)
     _start_shell(webview, api, token, gui, focus)
 
 
+def _choose_folder(api, start=None, *, unopened=None):
+    """The system's folder picker on the api's window, opened at start, else at the default working folder, else at
+    the home folder. Only the path comes back, nothing is written: {"path": null} when it is cancelled. When the
+    picker itself fails, a copy of unopened comes back if one is given; otherwise the error is raised."""
+    import webview
+
+    for directory in (start, api._settings().get("default_workdir"), str(Path.home())):
+        if (isinstance(directory, str) and directory.isprintable() and Path(directory).is_absolute()
+                and os.path.isdir(directory)):
+            break
+    try:
+        selected = api._window.create_file_dialog(webview.FileDialog.FOLDER, directory=directory)
+    except Exception:
+        if unopened is None:
+            raise
+        return dict(unopened)
+    if selected is None or (isinstance(selected, (tuple, list)) and not selected):
+        return {"path": None}
+    path = selected[0] if isinstance(selected, (tuple, list)) and len(selected) == 1 else None
+    if (not isinstance(path, str) or not path.isprintable()
+            or not Path(path).is_absolute() or not _plain_directory(Path(path))):
+        raise ValueError(t("workdir_invalid", api._lang()))
+    return {"path": path}
+
+
 class _Wizard(Api):
     def client_handshake(self):
         result = super().client_handshake()   # saves the display language first, as the full client does
@@ -2378,19 +2412,7 @@ class _Wizard(Api):
         return result
 
     def setup_choose_folder(self):
-        import webview
-
-        directory = self._settings().get("default_workdir")
-        if not (isinstance(directory, str) and Path(directory).is_absolute() and os.path.isdir(directory)):
-            directory = str(Path.home())
-        selected = self._window.create_file_dialog(webview.FileDialog.FOLDER, directory=directory)
-        if selected is None or (isinstance(selected, (tuple, list)) and not selected):
-            return {"path": None}
-        path = selected[0] if isinstance(selected, (tuple, list)) and len(selected) == 1 else None
-        if (not isinstance(path, str) or not path.isprintable()
-                or not Path(path).is_absolute() or not _plain_directory(Path(path))):
-            raise ValueError(t("workdir_invalid", self._lang()))
-        return {"path": path}
+        return _choose_folder(self)
 
     def _close(self):
         """What every way of closing the wizard does. True: its window can go, the process ends. False: it is

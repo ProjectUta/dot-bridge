@@ -24,7 +24,8 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_devices_preview",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
                   "client_groups", "client_letters", "client_body", "client_status", "client_theme",
                   "set_theme", "set_tray_enabled", "set_close_action", "set_hotkey", "set_remarks",
-                  "set_reminder_mode", "set_group_label", "client_scan_now",
+                  "set_reminder_mode", "set_group_label", "client_link_workdir", "client_unlink_workdir",
+                  "client_choose_workdir", "client_scan_now",
                   "client_open_group", "client_chat_target", "client_chat_focus",
                   "client_open_review", "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
                   "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
@@ -294,6 +295,14 @@ class ClientApi(SetupApi):
                            reminder_mode=mode, reminder_follow=follow, last_activity=None)
             if repo.get("readonly"):
                 summary.update(readonly=True, readonly_reason=repo.get("readonly_reason") or _READONLY)
+            if isinstance(repo.get("workdir"), str) and repo["workdir"]:
+                # Saved resolved by link_workdir and add_group. Older configurations may hold a relative path or
+                # variables; nothing is resolved for the others on each refresh (a network drive may be slow).
+                workdir = repo["workdir"]
+                if not Path(workdir).is_absolute():
+                    from .groupadmin import _configured
+                    workdir = str(_configured(workdir))
+                summary["workdir"] = workdir
             request = state.get("join_requests", {}).get(group, {})
             summary["awaiting_write"] = bool(repo.get("readonly") and request.get("sent"))
             groups.append(summary)
@@ -521,6 +530,27 @@ class ClientApi(SetupApi):
         result = set_group_label(self._group_config_path(), self._store, group, label)
         self._reload_groups()
         return result
+
+    def client_link_workdir(self, group, folder):
+        """Links (or changes) a group's working folder; a read-only group too: only this device's files change."""
+        from .groupadmin import link_workdir
+        lang = self._lang()
+        if not isinstance(group, str) or group not in self._repos:
+            raise ValueError(i18n.t("missing_repo", lang))
+        folder = folder.strip() if isinstance(folder, str) else ""
+        if not folder.isprintable() or not Path(folder).expanduser().is_absolute():
+            raise i18n.coded(ValueError(i18n.t("workdir_invalid", lang)), "workdir_invalid")
+        result = link_workdir(self._group_config_path(), self._store, group, folder)
+        self._reload_groups()
+        return dict(ok=True, group=result["key"], workdir=result["workdir"])
+
+    def client_unlink_workdir(self, group):
+        from .groupadmin import unlink_workdir
+        if not isinstance(group, str) or group not in self._repos:
+            raise ValueError(i18n.t("missing_repo", self._lang()))
+        result = unlink_workdir(self._group_config_path(), self._store, group)
+        self._reload_groups()
+        return dict(ok=True, group=result["key"], workdir=None)
 
     def client_create_bridge_preview(self, link, platform, agents_line=False, branch=None, workdir=None):
         from .bridgeadmin import create_bridge

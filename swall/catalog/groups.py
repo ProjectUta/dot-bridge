@@ -231,6 +231,19 @@ DIAGNOSTICS = {
         "The working folder overlaps the Dot Bridge clone.",
         "作業フォルダーが Dot Bridge のクローンと重なっています。",
     ),
+    "找不到该文件夹": ("Folder not found.", "フォルダーが見つかりません。"),
+    "工作目录不能是用户主目录或磁盘根目录": (
+        "The working folder cannot be your home folder or the root of a drive.",
+        "作業フォルダーにホームフォルダーやドライブのルートは使えません。",
+    ),
+    "工作目录不能与 Dot Bridge 安装目录重叠": (
+        "The working folder cannot overlap the Dot Bridge install folder.",
+        "作業フォルダーを Dot Bridge のインストールフォルダーと重ねることはできません。",
+    ),
+    "Claude 设置无法自动清理，请检查 settings.local.json": (
+        "Cannot clean up the Claude settings. Check settings.local.json.",
+        "Claude 設定を自動で片付けられません。settings.local.json を確認してください。",
+    ),
     "目标群组不符": ("The target group does not match.", "対象のグループが一致しません。"),
     "退出预览已变化，请重新预览": ("The leave preview changed. Preview again.", "退出のプレビューが変わりました。再プレビューしてください。"),
     "退出日期已变化，请重新预览": ("The leave date changed. Preview again.", "退出日が変わりました。再プレビューしてください。"),

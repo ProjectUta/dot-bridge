@@ -609,6 +609,7 @@
         readonly_reason: null,
         error: null,
         awaiting_write: false,
+        workdir: "D:\\Projects\\field-notes",
         members: ["mistfin", "reedfox", "pinesail"],
         departed_members: ["glowfern"],
         // Member list cells of contracts.md, never shown: "已退出（日期）" is what the file says (a wire value).
@@ -2015,7 +2016,7 @@
   function buildMockGroupsSummary() {
     syncMockCounts();
     return mockState.groups.map(function (g) {
-      return {
+      var row = {
         group: g.group,
         label: g.label || g.group,
         me: g.me,
@@ -2033,6 +2034,8 @@
         awaiting_write: Boolean(g.awaiting_write),
         error: g.error || null
       };
+      if (g.workdir) row.workdir = g.workdir;   // as drawer_data: only when one is linked
+      return row;
     });
   }
 
@@ -3138,6 +3141,44 @@
         if (w && w.group === groupObj.group) w.label = cleanLabel;
       });
       return Promise.resolve({ ok: true, group: groupObj.group, label: cleanLabel });
+    },
+
+    // A group's working folder (the sidebar's working folder card). The preview takes any absolute path, except
+    // ones that name what goes wrong: "missing" (no such folder) and "other" (a clone of another repository).
+    linkWorkdir: function (group, folder) {
+      if (isPywebviewPresent()) return callApi("client_link_workdir", [group, folder]);
+      var groupObj = findMockGroup(group);
+      if (!groupObj) {
+        return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
+      }
+      var path = typeof folder === "string" ? folder.trim() : "";
+      if (!/^([A-Za-z]:[\\/]|\/|~)/.test(path)) {
+        return Promise.resolve({ ok: false, code: "workdir_invalid", error: previewText("preview.workdir_not_absolute") });
+      }
+      if (/missing/i.test(path)) {
+        return Promise.resolve({ ok: false, code: "workdir_invalid", error: previewText("preview.workdir_not_found") });
+      }
+      if (/other/i.test(path)) {
+        return Promise.resolve({ ok: false, code: "workdir_mismatch", error: previewText("preview.workdir_origin_mismatch") });
+      }
+      groupObj.workdir = path;
+      return Promise.resolve({ ok: true, group: groupObj.group, workdir: path });
+    },
+
+    unlinkWorkdir: function (group) {
+      if (isPywebviewPresent()) return callApi("client_unlink_workdir", [group]);
+      var groupObj = findMockGroup(group);
+      if (!groupObj) {
+        return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
+      }
+      groupObj.workdir = null;
+      return Promise.resolve({ ok: true, group: groupObj.group, workdir: null });
+    },
+
+    // The system's folder picker; in the preview it always picks the same sample folder.
+    chooseWorkdir: function (start) {
+      if (isPywebviewPresent()) return callApi("client_choose_workdir", [typeof start === "string" && start ? start : null]);
+      return Promise.resolve({ path: "D:\\Projects\\trail-map" });
     },
 
     writeRequest: function (key, preview, confirmed) {

@@ -83,6 +83,15 @@
   var cancelLeaveGroupBtnEl = document.getElementById("cancel-leave-group-btn");
   var closeLeaveGroupBtnEl = document.getElementById("close-leave-group-btn");
 
+  var workdirCardEl = document.getElementById("workdir-card");
+  var workdirTargetEl = document.getElementById("workdir-target");
+  var workdirNowEl = document.getElementById("workdir-now");
+  var workdirInputEl = document.getElementById("workdir-input");
+  var workdirChooseBtnEl = document.getElementById("workdir-choose-btn");
+  var workdirErrorEl = document.getElementById("workdir-error");
+  var workdirUnlinkBtnEl = document.getElementById("workdir-unlink-btn");
+  var workdirLinkBtnEl = document.getElementById("workdir-link-btn");
+
   var addGroupSheetEl = document.getElementById("add-group-sheet");
   var addGroupBackBtnEl = document.getElementById("add-group-back-btn");
   var addGroupTitleEl = document.getElementById("add-group-sheet-title");
@@ -877,6 +886,10 @@
     leaveLoading: false,
     leaveBusy: false,
     leaveRequest: 0,
+    // The working folder card: the group it is about while it is open ({group, label, workdir, own: the card has
+    // changed the folder itself}), and whether a call it made is out.
+    workdirTarget: null,
+    workdirBusy: false,
     noticesUnread: 0,
     noticesCache: [],
     noticeFlow: {
@@ -1034,7 +1047,7 @@
     if (isOpen(addGroupSheetEl)) return [addGroupFooterEl];
     if (isOpen(inviteSheetEl)) return [document.getElementById("invite-footer")];
     if (isOpen(noticeSheetEl)) return [noticeFooterEl];
-    var card = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl].find(isOpen);
+    var card = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, workdirCardEl].find(isOpen);
     // There is room for a toast between a card and the sidebar's footer, unless the window is low.
     if (card && footerEl.getBoundingClientRect().top - card.getBoundingClientRect().bottom < 60) {
       return [card.querySelector(".setting-update-actions, .remark-actions")];
@@ -1184,12 +1197,14 @@
     resetRemarksState();
     state.leaveRequest += 1;
     state.leaveLoading = false;
-    [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, cardBackdropEl].forEach(function (el) {
+    var cards = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, workdirCardEl, cardBackdropEl];
+    cards.forEach(function (el) {
       if (!el) return;
       el.classList.remove("is-open");
       el.classList.remove("is-instant");
     });
     state.leaveTarget = null;
+    state.workdirTarget = null;
   }
 
   function cloneTemplateIcon(id) {
@@ -1377,7 +1392,8 @@
       remarkCardEl.classList.contains("is-open") ||
       hotkeyCardEl.classList.contains("is-open") ||
       settingsCardEl.classList.contains("is-open") ||
-      (leaveGroupCardEl && leaveGroupCardEl.classList.contains("is-open"))
+      (leaveGroupCardEl && leaveGroupCardEl.classList.contains("is-open")) ||
+      (workdirCardEl && workdirCardEl.classList.contains("is-open"))
     );
   }
 
@@ -1391,7 +1407,8 @@
       (notices.view === "compose" && Boolean(notices.announceText.trim())));
     return Boolean(writing || isOpen(addGroupSheetEl) || isOpen(inviteSheetEl) || state.renamingGroup ||
       isCloseAskOpen() || isAppUpdateModalOpen() || isUpgradeModalOpen() ||
-      (devicesCtrl && devicesCtrl.isModalOpen()) || [remarkCardEl, hotkeyCardEl, leaveGroupCardEl].some(isOpen));
+      (devicesCtrl && devicesCtrl.isModalOpen()) ||
+      [remarkCardEl, hotkeyCardEl, leaveGroupCardEl, workdirCardEl].some(isOpen));
   }
 
   function setRemindExpanded(open) {
@@ -2267,6 +2284,14 @@
       label: T("shell.menu_rename"),
       onClick: function () {
         startInlineRename(groupObj);
+      }
+    }));
+
+    // Only this device's settings change, so a read-only group has it too.
+    groupContextMenuEl.appendChild(createMenuItem({
+      label: T("shell.menu_workdir"),
+      onClick: function () {
+        openWorkdirCard(groupObj, false);
       }
     }));
 
@@ -4714,6 +4739,153 @@
       reloadInvitePreview();
     }
   });
+
+  /* ====== 工作目录卡片 ====== */
+
+  // A group's working folder, also after joining: the folder linked now, a field and the system's folder picker for
+  // another one, Link, and Unlink while one is linked. Only this device's files change, so a read-only group has it
+  // too. Done, the card shows the new state in place and says nothing more; a failure is said under the field and
+  // what was typed stays. Nothing in the card moves: the buttons keep their words while a call is out, and Unlink
+  // keeps its place when there is nothing to unlink.
+  function syncWorkdirButtons() {
+    var target = state.workdirTarget;
+    var busy = state.workdirBusy;
+    var linked = Boolean(target && target.workdir);
+    workdirInputEl.readOnly = busy;
+    workdirChooseBtnEl.disabled = busy;
+    workdirLinkBtnEl.disabled = busy || !workdirInputEl.value.trim();
+    workdirUnlinkBtnEl.disabled = busy || !linked;
+    workdirUnlinkBtnEl.classList.toggle("is-unoffered", !linked);
+    workdirCardEl.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+
+  function renderWorkdirCard() {
+    var target = state.workdirTarget;
+    if (!target) return;
+    workdirNowEl.classList.toggle("is-none", !target.workdir);
+    workdirNowEl.title = target.workdir || "";
+    sayText(workdirNowEl, function () { return target.workdir || T("groupadmin.workdir_none"); });
+    syncWorkdirButtons();
+  }
+
+  function openWorkdirCard(groupObj, instant) {
+    if (!groupObj || !groupObj.group) return;
+    closeGroupMenu();
+    closeAllCards();
+    var fresh = findGroupByKey(groupObj.group) || groupObj;
+    state.workdirTarget = {
+      group: fresh.group,
+      label: fresh.label || fresh.group,
+      workdir: typeof fresh.workdir === "string" && fresh.workdir ? fresh.workdir : null,
+      own: false
+    };
+    state.workdirBusy = false;
+
+    clearChildren(workdirTargetEl);
+    var labelEl = document.createElement("div");
+    labelEl.className = "leave-group-label";
+    labelEl.textContent = state.workdirTarget.label;
+    workdirTargetEl.appendChild(labelEl);
+    if (state.workdirTarget.label !== state.workdirTarget.group) {
+      var keyEl = document.createElement("div");
+      keyEl.className = "leave-group-key";
+      keyEl.textContent = state.workdirTarget.group;
+      workdirTargetEl.appendChild(keyEl);
+    }
+
+    workdirInputEl.value = "";
+    setBoxMessage(workdirErrorEl, "");
+    renderWorkdirCard();
+    showFloatingCard(workdirCardEl, Boolean(instant));
+    focusWithoutScroll(workdirInputEl);
+  }
+
+  // A refresh: until the card has changed the folder itself, it follows a change made elsewhere (the command line,
+  // another window). A snapshot asked for before the card's own call came back would show the old folder again.
+  // The card closes when the group is gone.
+  function syncWorkdirCard() {
+    var target = state.workdirTarget;
+    if (!target || state.workdirBusy || target.own || !state.data || state.data.load_failed) return;
+    var fresh = findGroupByKey(target.group);
+    if (!fresh) {
+      closeAllCards();
+      return;
+    }
+    var workdir = typeof fresh.workdir === "string" && fresh.workdir ? fresh.workdir : null;
+    if (workdir === target.workdir) return;
+    target.workdir = workdir;
+    renderWorkdirCard();
+  }
+
+  function showWorkdirFailure(res, fallbackKey) {
+    sayBox(workdirErrorEl, function () { return joinError(res, fallbackKey); });
+  }
+
+  function callWorkdir(ask, done, fallbackKey) {
+    var target = state.workdirTarget;
+    if (!target || state.workdirBusy) return;
+    state.workdirBusy = true;
+    syncWorkdirButtons();
+    Promise.resolve().then(ask).catch(function (err) {
+      return { ok: false, error: (err && err.message) || "" };
+    }).then(function (res) {
+      if (state.workdirTarget !== target) return;
+      state.workdirBusy = false;
+      if (!res || res.ok === false) {
+        showWorkdirFailure(res, fallbackKey);
+      } else {
+        done(res, target);
+      }
+      syncWorkdirButtons();
+    });
+  }
+
+  function linkWorkdir() {
+    var target = state.workdirTarget;
+    var folder = workdirInputEl.value.trim();
+    if (!target || !folder) return;
+    callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder); }, function (res) {
+      target.workdir = typeof res.workdir === "string" && res.workdir ? res.workdir : folder;
+      target.own = true;
+      workdirInputEl.value = "";
+      setBoxMessage(workdirErrorEl, "");
+      renderWorkdirCard();
+      focusWithoutScroll(workdirInputEl);
+      state.lastRenderSig = "";
+      refresh();
+    }, "groupadmin.workdir_link_failed");
+  }
+
+  function unlinkWorkdir() {
+    var target = state.workdirTarget;
+    if (!target || !target.workdir) return;
+    var unlinked = target.workdir;
+    callWorkdir(function () { return window.DotBridgeData.unlinkWorkdir(target.group); }, function () {
+      target.workdir = null;
+      target.own = true;
+      // The folder unlinked goes into an empty field, so Link brings it back; what the user typed stays.
+      if (!workdirInputEl.value.trim()) workdirInputEl.value = unlinked;
+      setBoxMessage(workdirErrorEl, "");
+      renderWorkdirCard();
+      focusWithoutScroll(workdirInputEl);
+      state.lastRenderSig = "";
+      refresh();
+    }, "groupadmin.workdir_unlink_failed");
+  }
+
+  // The system's folder picker opens at the folder in the field, else at the linked one. What is picked goes into
+  // the field; Link still has to be pressed.
+  function chooseWorkdir() {
+    var target = state.workdirTarget;
+    if (!target) return;
+    var start = workdirInputEl.value.trim() || target.workdir || null;
+    callWorkdir(function () { return window.DotBridgeData.chooseWorkdir(start); }, function (res) {
+      if (typeof res.path !== "string" || !res.path) return;   // cancelled
+      workdirInputEl.value = res.path;
+      setBoxMessage(workdirErrorEl, "");
+      setTimeout(function () { focusWithoutScroll(workdirLinkBtnEl); }, 0);
+    }, "groupadmin.workdir_choose_failed");
+  }
 
   /* ====== 通知信箱面板 ====== */
 
@@ -8786,6 +8958,9 @@
       openInviteSheet(firstWritable, true);
     } else if (openParam === "leave" && groups[0]) {
       openLeaveGroupCard(groups[0], true);
+    } else if (openParam === "workdir" && groups[0]) {
+      var qWorkdirGroup = window.DotBridgeData.getQueryParam("group");
+      openWorkdirCard(groups.find(function (g) { return g && g.group === qWorkdirGroup; }) || groups[0], true);
     } else if (openParam === "notices") {
       openNoticeSheet(true);
     } else if (openParam === "update" || openParam === "app-update") {
@@ -8942,6 +9117,7 @@
       }
 
       prunePendingSelection(data, state.chatTarget);
+      syncWorkdirCard();
 
       var nextSig = computeDrawerSignature(data, state.chatTarget);
       if (nextSig !== state.lastRenderSig) {
@@ -9579,6 +9755,21 @@
   leaveGroupCardEl.addEventListener("keydown", blockEnterKey);
   confirmLeaveGroupBtnEl.addEventListener("keydown", blockEnterKey);
   confirmLeaveGroupBtnEl.addEventListener("click", confirmLeaveGroup);
+
+  document.getElementById("close-workdir-btn").addEventListener("click", closeAllCards);
+  workdirInputEl.addEventListener("input", function () {
+    setBoxMessage(workdirErrorEl, "");
+    syncWorkdirButtons();
+  });
+  workdirInputEl.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      if (!workdirLinkBtnEl.disabled) linkWorkdir();
+    }
+  });
+  workdirChooseBtnEl.addEventListener("click", chooseWorkdir);
+  workdirLinkBtnEl.addEventListener("click", linkWorkdir);
+  workdirUnlinkBtnEl.addEventListener("click", unlinkWorkdir);
 
   if (noticeBtnEl) {
     noticeBtnEl.addEventListener("click", function () {

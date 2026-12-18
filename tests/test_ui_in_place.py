@@ -386,12 +386,12 @@ run(async () => {
         # The rule works on what follows the error, so the error comes first in the markup of each note.
         page = (WEB / "drawer.html").read_text("utf-8")
         notes = re.findall(r'<div class="field-note[^"]*">\s*<(\w+) class="([^"]*)"', page)
-        self.assertEqual(notes, [("div", "sheet-error is-hidden-el")] * 3)
+        self.assertEqual(notes, [("div", "sheet-error is-hidden-el")] * 4)
 
     def test_a_screen_reader_hears_every_failure(self):
         page = (WEB / "drawer.html").read_text("utf-8")
         errors = re.findall(r'<div class="sheet-error[^>]*>', page)
-        self.assertEqual(len(errors), 12)
+        self.assertEqual(len(errors), 13)
         for tag in errors:
             self.assertIn(' role="alert"', tag)
         for name in ("drawer.html", "chat.html"):
