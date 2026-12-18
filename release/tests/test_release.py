@@ -275,12 +275,18 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("CompareText(Bound, InstallPath(''))", iss)
         self.assertIn("PayloadInstalled and not Finished", iss)
         self.assertIn("Backend := Lines[2];", iss)
+        # Setup's language reaches the installer both when detecting and when installing.
+        self.assertIn("RunInstaller('-Detect -Language ' + ActiveLanguage, Lines)", iss)
+        self.assertIn("Args := '-InstallDir \"' + InstallPath('') + '\" -Language ' + ActiveLanguage;", iss)
         self.assertRegex(iss, r"if \(not Upgrade\) or \(\(Backend <> ''\) and \(Backend <> 'none'\)\) then begin\s+"
                               r"Args := Args \+ ' -Backend ' \+ Backend;\s+"
                               r"if PendingChoice then Args := Args \+ ' -PendingChoice';\s+end;")
         for token in ("install_windows.ps1", "-Detect", "-InstallDir", "-Backend", "-Tray", "-NoTray",
-                      "-InstallPython", "-NonInteractive", "StandardOutput", "StandardError"):
+                      "-InstallPython", "-NonInteractive", "StandardOutput", "StandardError", "-Language",
+                      "$child.ExitCode -eq 3"):
             self.assertIn(token, wrapper)
+        # The self-test failure is recognised by its exit code, not by text that changes with the language.
+        self.assertIsNone(re.search(r"[\u4e00-\u9fff]", wrapper))
         # The desktop shortcut option: checked for a new installation, otherwise what -Detect reports. A silent
         # in-app update shows no pages and passes these initial values, so it never adds one unasked.
         self.assertIn("Options.Add(CustomMessage('DesktopShortcut'));", iss)
@@ -288,6 +294,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("Options.Values[1] := (not Upgrade) or (Lines[8] = '1');", iss)
         self.assertIn("if Options.Values[1] then Args := Args + ' -DesktopShortcut' else "
                       "Args := Args + ' -NoDesktopShortcut';", iss)
+        # English comes first: Setup uses the first language when the system's matches none, and a new
+        # installation saves Setup's language for the app, so the fallback is English as in the app.
+        languages = iss.split("[Languages]", 1)[1].split("\n[", 1)[0]
+        self.assertEqual(re.findall(r'^Name: "(\w+)"', languages, re.M), ["en", "zhCN", "ja"])
         # Every option and message has its Chinese, English and Japanese text.
         messages = iss.split("[CustomMessages]", 1)[1].split("\n[", 1)[0]
         names = {}
@@ -353,26 +363,33 @@ assert bundle.startswith('/DBundle=') and output.startswith('/O') and name.start
             bundle.writestr("swall/runtime_manifest.json", (public_check.REPO / "swall/runtime_manifest.json").read_bytes())
             bundle.writestr("install_windows.ps1", r"""
 param([switch]$Detect, $InstallDir, $Backend, [switch]$Tray, [switch]$NoTray, [switch]$DesktopShortcut,
-      [switch]$NoDesktopShortcut, [switch]$InstallPython, [switch]$PendingChoice)
+      [switch]$NoDesktopShortcut, [switch]$InstallPython, [switch]$PendingChoice, [string]$Language)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 if ($Detect) {
     $info = @{version="1.10.0";installed=($env:TEST_FRESH -ne '1');dir='C:\中文 folder';commit='';
               backend=$env:TEST_BACKEND;pending=(!$env:TEST_BACKEND);tray=$false}
     if ($env:TEST_DESKTOP) { $info.desktop_shortcut = $env:TEST_DESKTOP -eq '1' }
+    if ($Language) { [Console]::Error.WriteLine("Language=[$Language]") }
     $info | ConvertTo-Json -Compress
     exit 0
 }
 Write-Output "$InstallDir $Backend $Tray $NoTray $InstallPython"
 Write-Output "Bound=$($PSBoundParameters.ContainsKey('Backend')) Backend=[$Backend] Pending=$PendingChoice"
 Write-Output "Desktop=$DesktopShortcut NoDesktop=$NoDesktopShortcut"
+Write-Output "Language=[$Language] LanguageBound=$($PSBoundParameters.ContainsKey('Language'))"
+if ($env:TEST_EXIT) {
+    1..20 | ForEach-Object { Write-Output ('check {0:D2}' -f $_) }
+    [Console]::Error.WriteLine($env:TEST_REASON)
+    exit ([int]$env:TEST_EXIT)
+}
 if ($NoTray) { [Console]::Error.WriteLine('测试失败'); [Console]::Error.WriteLine('https://example.invalid/help'); exit 9 }
 """.encode("utf-8-sig"))
 
-        def run(*args, backend="none", fresh=False, desktop="0"):
+        def run(*args, backend="none", fresh=False, desktop="0", **extra):
             return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
                                    "Bypass", "-File", str(folder / wrapper.name), "-LogFile", str(log), *args],
                                   env=dict(os.environ, TEST_BACKEND=backend, TEST_FRESH=str(int(fresh)),
-                                           TEST_DESKTOP=desktop),
+                                           TEST_DESKTOP=desktop, **extra),
                                   capture_output=True, timeout=30).returncode
 
         self.assertEqual(run("-Detect"), 0)
@@ -419,6 +436,39 @@ if ($NoTray) { [Console]::Error.WriteLine('测试失败'); [Console]::Error.Writ
         self.assertIn(f"{target} none True False True", output)
         self.assertIn(f"{target} none False True True", output)
         self.assertIn("测试失败", output)
+        self.assertIn("Language=[] LanguageBound=False", output)
+
+        # Setup's language is passed on as given, when detecting and when installing; anything but letters is refused.
+        for language in ("zhCN", "en", "ja"):
+            with self.subTest(language=language):
+                self.assertEqual(run("-Detect", "-Language", language), 0)
+                self.assertEqual(reply.read_text("utf-8-sig").splitlines()[4], f"Language=[{language}]")
+                self.assertEqual(run(*args, "-Tray", "-DesktopShortcut", "-Language", language), 0)
+                self.assertIn(f"Language=[{language}] LanguageBound=True", log.read_text("utf-8-sig"))
+        self.assertEqual(run("-Detect"), 0)
+        self.assertEqual(reply.read_text("utf-8-sig").splitlines()[4], "")
+        for language in ("en -Backend codex", 'ja"', "zh-CN"):
+            with self.subTest(language=language):
+                started = log.read_text("utf-8-sig").count("LanguageBound=")
+                self.assertEqual(run(*args, "-Tray", "-DesktopShortcut", "-Language", language), 1)
+                self.assertIn("Invalid installer arguments", reply.read_text("utf-8-sig"))
+                self.assertEqual(log.read_text("utf-8-sig").count("LanguageBound="), started)
+
+        # Exit code 3 (the self-test failed) adds the last lines the self-test printed, whatever the language of
+        # the message; any other failure gives the message alone, even one that mentions the self-test.
+        for code, reason, shown in (
+                ("3", "Self-test failed (exit 1). See above.", True),
+                ("3", "自己テスト失敗（終了コード 1）。上の出力を確認してください。", True),
+                ("3", "安装自检失败，请查看上方输出（退出码 1）。", True),
+                ("9", "安装自检失败，请查看上方输出（退出码 1）。", False),
+                ("1", "Self-test failed (exit 1). See above.", False)):
+            with self.subTest(code=code, reason=reason):
+                self.assertEqual(run(*args, "-Tray", "-DesktopShortcut", TEST_EXIT=code, TEST_REASON=reason), 1)
+                text = reply.read_text("utf-8-sig")
+                self.assertTrue(text.startswith(f"[{code}] "))
+                self.assertIn(reason, text)
+                self.assertEqual("check 10" in text and "check 20" in text, shown)
+                self.assertNotIn("check 09", text)
 
     def test_package_is_clean_and_readme_starts_with_release(self):
         tree = self.root / "extracted"

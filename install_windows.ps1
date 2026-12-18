@@ -36,7 +36,8 @@ function Exit-Install([int]$Code) {
 trap {
     # 未捕获的错误要等脚本结束、编码还原之后才打印，会变乱码；在这里先用 UTF-8 打印。
     [Console]::Error.WriteLine((Get-DotBridgeText "安装没有完成：$($_.Exception.Message)（install_windows.ps1 第 $($_.InvocationInfo.ScriptLineNumber) 行）" "Setup failed. $($_.Exception.Message) (install_windows.ps1 line $($_.InvocationInfo.ScriptLineNumber))" "インストール失敗。$($_.Exception.Message)（install_windows.ps1 $($_.InvocationInfo.ScriptLineNumber) 行）"))
-    Exit-Install 1
+    # 自检（--finish --check-only）没通过时退出码为 3：安装程序（run-setup.ps1）据此附上自检输出，不看提示的文字（提示随语言变）。
+    Exit-Install $(if ($selfTestFailed) { 3 } else { 1 })
 }
 function Write-DotBridgePhase([string]$Phase) {
     Write-Host "PHASE $Phase"
@@ -596,6 +597,8 @@ if ($existingDir -and $workingDir -ne $existingDir) {
     throw (Get-DotBridgeText "已安装在 $existingDir，每个用户只能有一份。升级请省略目录或指定 $existingDir；换位置请先卸载。" "Already installed in $existingDir. One copy per user. Omit the folder for upgrades. Uninstall before relocating." "$existingDir に導入済みです。ユーザーごとに 1 件のみです。更新時は場所を省略し、移動前にはアンインストールしてください。")
 }
 $inPlace = $deployed -and $workingDir -eq $sourceDir
+# 全新安装：没有已登记的安装，目标目录里也没有安装标记。只有全新安装才把 -Language 存为应用的界面语言（见自检一步）。
+$newInstall = !$existingDir -and !(Test-Path -LiteralPath (Join-Path $workingDir '.safety-wall-install'))
 if (!$existingDir) { Use-DotBridgeSavedLanguage $workingDir }
 if ($interactive -and !$PSBoundParameters.ContainsKey('InstallDir') -and ($existingDir -or $deployed)) {
     [void](Read-Host (Get-DotBridgeText "将在原位置升级 $InstallDir，回车继续" "Upgrade in place at $InstallDir. Press Enter to continue" "$InstallDir で更新します。Enter で続行"))
@@ -770,8 +773,14 @@ if ($DryRun -and -not $NoTask) {
                elseif ($PSBoundParameters.ContainsKey('Backend') -or ($interactive -and !$configured)) { '--confirmed' }
     $checkArgs = @('--finish', $workingDir, '--check-only')
     if ($consent) { $checkArgs += $consent }
+    # 安装引导或命令行明确给的语言，全新安装时也存为应用的界面语言。升级（含应用内更新）只用它定提示的语言：
+    # 应用内更新传的是应用自己的语言设置，没存过时只是兜底值，不能借升级存成使用者的选择；已存的也不改。
+    if ($newInstall -and $PSBoundParameters.ContainsKey('Language')) { $checkArgs += @('--language', (Get-DotBridgeLanguage)) }
     & $python -I -B $helper @checkArgs
-    if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText "安装自检失败，请查看上方输出（退出码 $LASTEXITCODE）。" "Self-test failed (exit $LASTEXITCODE). See above." "自己テスト失敗（終了コード $LASTEXITCODE）。上の出力を確認してください。") }
+    if ($LASTEXITCODE -ne 0) {
+        $script:selfTestFailed = $true
+        throw (Get-DotBridgeText "安装自检失败，请查看上方输出（退出码 $LASTEXITCODE）。" "Self-test failed (exit $LASTEXITCODE). See above." "自己テスト失敗（終了コード $LASTEXITCODE）。上の出力を確認してください。")
+    }
     if (-not $NoTask) {
         Write-DotBridgePhase (Get-DotBridgeText 'Registering desktop and tasks / 登记桌面入口和任务' "Registering desktop and tasks" "ショートカットとタスクを登録中")
         Install-DotBridgeLink $paths

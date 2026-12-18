@@ -91,7 +91,7 @@ function Remove-LegacyDesktop($Paths, [switch]$Preview) {
         Write-Output (Get-DotBridgeText "清理旧版开始菜单入口 $($Paths.Link)" "Removing the old Start menu entry $($Paths.Link)" "旧版のスタートメニュー項目を削除します $($Paths.Link)")
         if (-not $Preview) { Remove-Item -LiteralPath $Paths.Link -Force }
     } elseif (Get-Item -LiteralPath $Paths.Link -Force -ErrorAction SilentlyContinue) {
-        Write-Warning (Get-DotBridgeText "保留无法确认归属或内容已改的入口 $($Paths.Link)。" "Keeping an unverified or changed entry $($Paths.Link)." "所有者を確認できないか変更された項目を保持します $($Paths.Link)")
+        Write-Warning (Get-DotBridgeText "保留无法确认归属或内容已改的入口 $($Paths.Link)。" "Keeping an unverified or changed entry $($Paths.Link)." "所有者を確認できないか変更された項目を残します $($Paths.Link)")
     }
     if (-not $Preview) { Remove-Item -LiteralPath $Paths.Record -Force }
 }
@@ -440,12 +440,12 @@ function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter) {
 function Remove-DotBridgeDesktop($Paths, $Objects, [switch]$Preview) {
     Stop-DotBridgeTray $Paths $objects -Preview:$Preview
     Write-Output (Get-DotBridgeText "清理本安装的托盘任务 $($Paths.Task)、开始菜单入口 $($Paths.Link) 和桌面快捷方式 $($Paths.Shortcut)" "Removing this installation's tray task $($Paths.Task), Start menu entry $($Paths.Link) and desktop shortcut $($Paths.Shortcut)" "このインストールのトレイタスク $($Paths.Task)、スタートメニュー項目 $($Paths.Link)、デスクトップのショートカット $($Paths.Shortcut) を削除します")
-    if ($objects.Task -and -not $objects.OwnTask) { Write-Warning (Get-DotBridgeText "保留无法确认归属的托盘任务 $($Paths.Task)。" "Keeping the unverified tray task $($Paths.Task)." "所有者を確認できないトレイタスクを保持します $($Paths.Task)") }
-    if ($objects.Link -and -not $objects.OwnLink) { Write-Warning (Get-DotBridgeText "保留无法确认归属或内容已改的入口 $($Paths.Link)。" "Keeping an unverified or changed entry $($Paths.Link)." "所有者を確認できないか変更された項目を保持します $($Paths.Link)") }
+    if ($objects.Task -and -not $objects.OwnTask) { Write-Warning (Get-DotBridgeText "保留无法确认归属的托盘任务 $($Paths.Task)。" "Keeping the unverified tray task $($Paths.Task)." "所有者を確認できないトレイタスクを残します $($Paths.Task)") }
+    if ($objects.Link -and -not $objects.OwnLink) { Write-Warning (Get-DotBridgeText "保留无法确认归属或内容已改的入口 $($Paths.Link)。" "Keeping an unverified or changed entry $($Paths.Link)." "所有者を確認できないか変更された項目を残します $($Paths.Link)") }
     if ($objects.ShortcutError) {
-        Write-Warning (Get-DotBridgeText "读不了桌面快捷方式 $($Paths.Shortcut)，确认不了归属，先保留它：$($objects.ShortcutError)" "Cannot read the desktop shortcut $($Paths.Shortcut) to verify its owner. Keeping it for now. $($objects.ShortcutError)" "デスクトップのショートカット $($Paths.Shortcut) を読み取れず所有者を確認できないため、いったん保持します。$($objects.ShortcutError)")
+        Write-Warning (Get-DotBridgeText "读不了桌面快捷方式 $($Paths.Shortcut)，确认不了归属，先保留它：$($objects.ShortcutError)" "Cannot read the desktop shortcut $($Paths.Shortcut) to verify its owner. Keeping it for now. $($objects.ShortcutError)" "デスクトップのショートカット $($Paths.Shortcut) を読み取れず所有者を確認できないため、いったん残します。$($objects.ShortcutError)")
     } elseif ($objects.Shortcut -and -not $objects.OwnShortcut) {
-        Write-Warning (Get-DotBridgeText "保留不属于本安装或内容已改的桌面快捷方式 $($Paths.Shortcut)。" "Keeping the desktop shortcut $($Paths.Shortcut). It is not this installation's or was changed." "このインストールのものではないか変更されたデスクトップのショートカットを保持します $($Paths.Shortcut)")
+        Write-Warning (Get-DotBridgeText "保留不属于本安装或内容已改的桌面快捷方式 $($Paths.Shortcut)。" "Keeping the desktop shortcut $($Paths.Shortcut). It is not this installation's or was changed." "このインストールのものではないか変更されたデスクトップのショートカットを残します $($Paths.Shortcut)")
     }
     if ($objects.Legacy) { Remove-LegacyDesktop $Paths.Legacy -Preview:$Preview }
     if ($Preview) { return }
@@ -456,7 +456,7 @@ function Remove-DotBridgeDesktop($Paths, $Objects, [switch]$Preview) {
     $kept = if ($objects.ShortcutError) { $objects.Record.shortcut_sha256 }
     if ($objects.OwnShortcut) {
         try { Remove-Item -LiteralPath $Paths.Shortcut -Force -ErrorAction Stop } catch {
-            Write-Warning (Get-DotBridgeText "没能删除桌面快捷方式 $($Paths.Shortcut)，先保留它：$($_.Exception.Message)" "Could not delete the desktop shortcut $($Paths.Shortcut). Keeping it for now. $($_.Exception.Message)" "デスクトップのショートカット $($Paths.Shortcut) を削除できなかったため、いったん保持します。$($_.Exception.Message)")
+            Write-Warning (Get-DotBridgeText "没能删除桌面快捷方式 $($Paths.Shortcut)，先保留它：$($_.Exception.Message)" "Could not delete the desktop shortcut $($Paths.Shortcut). Keeping it for now. $($_.Exception.Message)" "デスクトップのショートカット $($Paths.Shortcut) を削除できなかったため、いったん残します。$($_.Exception.Message)")
             $kept = $objects.Record.shortcut_sha256
         }
     }
@@ -466,9 +466,10 @@ function Remove-DotBridgeDesktop($Paths, $Objects, [switch]$Preview) {
 
 if ($MyInvocation.InvocationName -ne '.') {
     $ErrorActionPreference = 'Stop'
-    # 看 DOTBRIDGE_LANG：安装脚本给 install_snapshot、install_venv 等辅助进程设的，命令行安装拉起的应用也继承它
-    # （从这样拉起的应用里开关自启时随安装的语言）；没有就按 Windows 显示语言。
-    $installLanguage = $env:DOTBRIDGE_LANG
+    # 应用里开关自启（enable、disable）先随应用的界面语言（本安装存的 language）。其次看 DOTBRIDGE_LANG：安装脚本给
+    # install_snapshot 等辅助进程设的（经它调来的 prepare 随安装的语言），命令行安装拉起的应用也继承它；都没有就按 Windows 显示语言。
+    $installLanguage = if ($Operation -in 'enable','disable') { Get-DotBridgeSavedLanguage $Root }
+    if (!$installLanguage) { $installLanguage = $env:DOTBRIDGE_LANG }
     if ($Operation -eq 'close-review') {
         Stop-DotBridgeReview $Root
         exit 0

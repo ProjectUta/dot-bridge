@@ -32,6 +32,14 @@ class ManifestTests(unittest.TestCase):
                                     capture_output=True, encoding="utf-8", timeout=10)
             self.assertEqual(result.returncode, 1)
             self.assertIn(message, result.stderr)
+        # --language (Setup and the app's update pass it) comes before DOTBRIDGE_LANG; unknown ones are English.
+        for language, lang, message in (("ja", "en", "不明な引数"), ("zh", "ja", "未知参数"), ("ZH_cn", "en", "未知参数"),
+                                        ("en", "zh", "Unknown argument"), ("fr", "zh", "Unknown argument")):
+            result = subprocess.run(["bash", "install_mac.sh", "--language", language, "--unknown"], cwd=ROOT,
+                                    env=dict(os.environ, DOTBRIDGE_LANG=lang),
+                                    capture_output=True, encoding="utf-8", timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(message, result.stderr)
 
 
     def test_pbs_pins_match_mac_installer(self):

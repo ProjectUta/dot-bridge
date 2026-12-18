@@ -25,8 +25,10 @@ SolidCompression=yes
 CloseApplications=no
 
 [Languages]
-Name: "zhCN"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
+; English first: when the system language matches none of these, Setup uses the first one, and Setup's
+; language becomes the app's language on a new installation. The app falls back to English too.
 Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "zhCN"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
 Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [CustomMessages]
@@ -70,8 +72,8 @@ zhCN.Downgrade=检测到较新版本。确认降级吗？
 en.Downgrade=A newer version is installed. Downgrade?
 ja.Downgrade=新しいバージョンが入っています。ダウングレードしますか？
 zhCN.Remove=同时删除 %1 中的程序、配置、数据和本安装的 API 密钥吗？默认保留这些项目、Claude SessionStart hooks 和 BRIDGE_ME。共享 gh 登录与外部工作目录始终保留。选择“是”后须输入完整路径确认。此操作不会通知群组。
-en.Remove=Also delete the program, settings, data and API keys for %1? By default these items, Claude SessionStart hooks and BRIDGE_ME are kept. Shared gh login and external work folders are always kept. If you choose Yes, type the full path to confirm. Groups will not be notified.
-ja.Remove=%1 のプログラム、設定、データと専用の API キーも削除しますか？既定ではこれらと Claude SessionStart hooks、BRIDGE_ME を保持します。共有 gh ログインと外部作業フォルダーも残ります。「はい」の場合はフルパスを入力して確認します。グループには通知しません。
+en.Remove=Also delete the program, configuration, data and API keys for %1? By default these items, Claude SessionStart hooks and BRIDGE_ME are kept. Shared gh login and external work folders are always kept. If you choose Yes, type the full path to confirm. Groups will not be notified.
+ja.Remove=%1 のプログラム、構成、データと専用の API キーも削除しますか？既定ではこれらと Claude の SessionStart フック、BRIDGE_ME を残します。共有 gh ログインと外部作業フォルダーも残ります。「はい」の場合はフルパスを入力して確認します。グループには通知しません。
 en.Incomplete=Dot Bridge is installed at %1. Windows could not finish registering the uninstaller. Run Setup again to repair the Apps entry.
 zhCN.Incomplete=Dot Bridge 已安装在 %1。Windows 未完成卸载程序登记，请重新运行安装程序修复应用列表。
 ja.Incomplete=Dot Bridge は %1 にインストールされました。アンインストーラーの登録に失敗したため、セットアップを再実行してください。
@@ -169,7 +171,8 @@ begin
     GetDateTimeString('yyyymmdd-hhnnss', '-', '-') + '.log';
   ExtractTemporaryFile('run-setup.ps1');
   ExtractTemporaryFile('release.zip');
-  Error := RunInstaller('-Detect', Lines);
+  { The installer speaks Setup's language; a new installation also saves it for the app. }
+  Error := RunInstaller('-Detect -Language ' + ActiveLanguage, Lines);
   if Error <> '' then RaiseException(Error);
   if GetArrayLength(Lines) < 9 then
     RaiseException(FmtMessage(CustomMessage('Failed'), ['-Detect', LogFile]));
@@ -228,7 +231,7 @@ begin
       'DotBridgeRoot', Bound) or (CompareText(Bound, InstallPath('')) <> 0) then
     RaiseException(CustomMessage('Choose'));
   { run-setup.ps1 forwards these arguments to the extracted install_windows.ps1. }
-  Args := '-InstallDir "' + InstallPath('') + '"';
+  Args := '-InstallDir "' + InstallPath('') + '" -Language ' + ActiveLanguage;
   { Let the installer resolve an unknown choice or preserve a saved skip on upgrade. }
   if (not Upgrade) or ((Backend <> '') and (Backend <> 'none')) then begin
     Args := Args + ' -Backend ' + Backend;

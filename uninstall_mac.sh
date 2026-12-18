@@ -34,22 +34,23 @@ is_review_window() {
 stop_review_windows() {
     local candidates pid i
     candidates=$(/usr/bin/pgrep -U "$EUID" -f 'main\.py[[:space:]]+ui([[:space:]]|$)') ||
-        [[ $? == 1 ]] || die "无法查询审核窗口"
+        [[ $? == 1 ]] || die_local "无法查询审核窗口" "Cannot look up review windows" "確認画面を一覧できません"
     for pid in $candidates; do
         is_review_window "$pid" || continue
-        printf '停止本安装的审核窗口 PID %s\n' "$pid"
+        printf "$(install_text '停止本安装的审核窗口 PID %s\n' "Stopping this installation's review window, PID %s\n" "このインストールの確認画面を終了します（PID %s）\n")" "$pid"
         (( ! dry_run )) || continue
-        kill -TERM "$pid" 2>/dev/null || ! is_review_window "$pid" || die "无法停止审核窗口 PID $pid"
+        kill -TERM "$pid" 2>/dev/null || ! is_review_window "$pid" ||
+            die_local "无法停止审核窗口 PID $pid" "Cannot stop review window PID $pid" "確認画面（PID $pid）を終了できません"
         for ((i=0; i<50; i++)); do
             is_review_window "$pid" || break
             /bin/sleep 0.1
         done
-        ! is_review_window "$pid" || die "审核窗口 PID $pid 没有退出"
+        ! is_review_window "$pid" || die_local "审核窗口 PID $pid 没有退出" "Review window PID $pid did not exit" "確認画面（PID $pid）が終了しませんでした"
     done
 }
 
 uninstall_main() {
-    local action=卸载 remove_files=0 dry_run=0 confirmation change_lock='' mode='' note=''
+    local action=卸载 remove_files=0 dry_run=0 confirmation change_lock='' mode='' note='' language
     local home_dir script_dir install_dir label agent_dir marker plist_path record domain owned loaded
     init_mac_paths "$input_script_dir"
     # When run from a deployed copy, default to its own verified location and label.
@@ -60,8 +61,7 @@ uninstall_main() {
     while (( $# )); do
         case "$1" in
             -h|--help)
-                cat <<'EOF'
-用法：bash uninstall_mac.sh (--leave | --stay | --no-notify) [--note 附言] [--install-dir 绝对路径] [--label 名称] [--remove-files] [--dry-run]
+                install_text '用法：bash uninstall_mac.sh (--leave | --stay | --no-notify) [--note 附言] [--install-dir 绝对路径] [--label 名称] [--language zh|en|ja] [--remove-files] [--dry-run]
 从安装目录运行时默认卸载本安装，保留程序和数据。
 保留文件时也停止本安装的托盘，清理其 LaunchAgent 和登记的 Dot Bridge.app。
 --leave 退出群聊：先通知其余成员，名单里本人平台标为“已退出”，本人名下未读统一标为已读。
@@ -69,48 +69,84 @@ uninstall_main() {
 --no-notify 不通知（例如马上重装）。三者必选其一；在终端运行且未指定时会询问。
 --leave 和 --stay 都会清理本安装的 Claude 钩子；--leave 同时清除关联工作目录设置中的 BRIDGE_ME。
 --remove-files 也会清理钩子，并需从终端输入完整安装路径确认删除工具、venv、安装时下载的 Python、配置、数据、设备私钥和本安装的 API 密钥。
---dry-run 校验目录和安装记录并显示操作（含将推送的通知信全文），无需确认。
-EOF
+--language 提示语言（zh、en 或 ja）；本安装存的界面语言优先。
+--dry-run 校验目录和安装记录并显示操作（含将推送的通知信全文），无需确认。' \
+"Usage: bash uninstall_mac.sh (--leave | --stay | --no-notify) [--note text] [--install-dir path] [--label name] [--language zh|en|ja] [--remove-files] [--dry-run]
+Run from an installation folder, it uninstalls that installation and keeps the program and data.
+Even when keeping files, it stops this installation's tray and removes its LaunchAgents and the registered Dot Bridge.app.
+--leave leaves your group chats: notifies the other members first, marks you as left in the member list and marks your unread letters as read.
+--stay keeps you in your groups and uninstalls only the safety wall: notifies the other members first.
+--no-notify notifies no one (for example, to reinstall right away). Choose one of the three; in a terminal you are asked if none is given.
+--leave and --stay both remove this installation's Claude hooks; --leave also removes BRIDGE_ME from the settings of your linked work folders.
+--remove-files also removes the hooks and, once you type the full installation path in a terminal, deletes the tools, venv, the Python downloaded during install, configuration, data, device private keys and this installation's API keys.
+--language sets the language of the messages (zh, en or ja). The language saved in the installation comes first.
+--dry-run checks the folder and the installation record and shows what would be done (including the full notice letter to be pushed), with no confirmation." \
+'使い方：bash uninstall_mac.sh (--leave | --stay | --no-notify) [--note 追記] [--install-dir 絶対パス] [--label 名前] [--language zh|en|ja] [--remove-files] [--dry-run]
+インストール先から実行すると、そのインストールをアンインストールし、プログラムとデータは残します。
+ファイルを残す場合も、このインストールのトレイを終了し、LaunchAgent と登録済みの Dot Bridge.app を片付けます。
+--leave グループチャットを退出します。先にほかのメンバーに通知し、メンバー名簿であなたを退出済みにして、あなた宛ての未読をすべて既読にします。
+--stay グループに残り、安全ウォールだけをアンインストールします。先にほかのメンバーに通知します。
+--no-notify 通知しません（すぐに再インストールする場合など）。3 つのうち 1 つを必ず指定します。ターミナルで指定しなかった場合は確認します。
+--leave と --stay はどちらもこのインストールの Claude フックを片付けます。--leave は関連付けた作業フォルダーの設定から BRIDGE_ME も削除します。
+--remove-files もフックを片付け、ターミナルでインストール先のフルパスを入力して確認すると、ツール、venv、インストール時にダウンロードした Python、構成、データ、端末の秘密鍵、このインストールの API キーを削除します。
+--language メッセージの言語（zh、en、ja）を指定します。インストールに保存された言語が優先されます。
+--dry-run フォルダーとインストール記録を確認し、実行内容（プッシュする通知の手紙の全文を含む）を表示します。確認は不要です。'
+                printf '\n'
                 return 0
                 ;;
-            --install-dir|--label)
-                [[ -n ${2:-} && $2 != --* ]] || die "$1 需要非空参数"
+            --install-dir|--label|--language)
+                [[ -n ${2:-} && $2 != --* ]] || die_local "$1 需要非空参数" "$1 requires a value" "$1 の値を指定してください"
                 case "$1" in
                     --install-dir) install_dir=$2 ;;
                     --label) label=$2 ;;
+                    --language) export DOTBRIDGE_LANG=$(normal_language "$2") ;;
                 esac
                 shift 2
                 ;;
             --remove-files) remove_files=1; shift ;;
             --leave|--stay|--no-notify)
-                [[ -z $mode ]] || die "--leave、--stay、--no-notify 只能选一个"
+                [[ -z $mode ]] || die_local "--leave、--stay、--no-notify 只能选一个" "Choose only one of --leave, --stay and --no-notify" "--leave、--stay、--no-notify はどれか 1 つだけ指定してください"
                 mode=${1#--}; shift ;;
             --note)
-                [[ -n ${2:-} && $2 != --dry-run ]] || die "--note 需要非空参数"
+                [[ -n ${2:-} && $2 != --dry-run ]] || die_local "--note 需要非空参数" "--note requires a value" "--note の値を指定してください"
                 note=$2; shift 2 ;;
             --dry-run) dry_run=1; shift ;;
-            *) die "未知参数 $1，请查看 --help" ;;
+            *) die_local "未知参数 $1，请查看 --help" "Unknown argument $1. See --help." "不明な引数 $1。--help を確認してください" ;;
         esac
     done
 
     check_target_path
+    # 提示语言：本安装存的界面语言 → --language（命令行给的）→ DOTBRIDGE_LANG → 系统语言，认不出的按英文。
+    # 通知、设置清理等辅助进程用同一种。
+    language=$(saved_language "$install_dir")
+    [[ -z $language ]] || DOTBRIDGE_LANG=$language
+    DOTBRIDGE_LANG=$(install_text zh en ja)
+    export DOTBRIDGE_LANG
     check_ownership
     if (( remove_files && ! owned )); then
-        die "删除目录需要与安装记录匹配的安装标记"
+        die_local "删除目录需要与安装记录匹配的安装标记" "Deleting the folder needs an installation marker that matches the receipt" "フォルダーを削除するには、記録と一致するインストールマーカーが必要です"
     fi
     if [[ -z $mode ]]; then
-        [[ -t 0 ]] || die "非交互卸载请指定 --leave（退出群聊）、--stay（留在群里）或 --no-notify（不通知）"
-        printf '卸载后你还留在群里吗？
+        [[ -t 0 ]] || die_local "非交互卸载请指定 --leave（退出群聊）、--stay（留在群里）或 --no-notify（不通知）" "Without a prompt, specify --leave (leave your group chats), --stay (stay in your groups) or --no-notify (notify no one)" "対話なしでアンインストールするときは、--leave（グループチャットを退出）、--stay（グループに残る）、--no-notify（通知しない）のいずれかを指定してください"
+        printf '%s' "$(install_text '卸载后你还留在群里吗？
   1) 退出群聊
   2) 留在群里，只卸载安全墙
   3) 不通知（马上重装）
-请输入 1、2 或 3：' >&2
-        IFS= read -r confirmation || die "已取消"
+请输入 1、2 或 3：' 'Will you stay in your groups after uninstalling?
+  1) Leave your group chats
+  2) Stay in your groups and uninstall only the safety wall
+  3) Do not notify (reinstall right away)
+Enter 1, 2 or 3: ' 'アンインストール後もグループに残りますか？
+  1) グループチャットを退出
+  2) グループに残り、安全ウォールだけをアンインストール
+  3) 通知しない（すぐに再インストール）
+1、2、3 のいずれかを入力してください：')" >&2
+        IFS= read -r confirmation || die_local "已取消" "Cancelled" "キャンセルしました"
         case "$confirmation" in
             1) mode=leave ;;
             2) mode=stay ;;
             3) mode=no-notify ;;
-            *) die "无效选择，已取消，什么都没有改动" ;;
+            *) die_local "无效选择，已取消，什么都没有改动" "Invalid choice. Cancelled; nothing was changed" "無効な選択です。キャンセルしました。何も変更していません" ;;
         esac
     fi
     local python="$install_dir/venv/bin/python" notify_args=() unmerge_args=()
@@ -123,7 +159,9 @@ EOF
         if [[ -x $python ]] && "$python" -ISB -c pass >/dev/null 2>&1; then has_python=1; fi
     fi
     if [[ $mode != no-notify ]] && (( ! has_python )); then
-        die "venv 的 Python 无法运行：${python}。请先恢复基础 Python，在原安装目录重建 venv，再重新运行卸载脚本。若手动清理，请在各关联工作目录的 .claude/settings.local.json 中删除 hooks.SessionStart 下调用本安装 $install_dir/main.py session-report 的命令条目。"
+        die_local "venv 的 Python 无法运行：${python}。请先恢复基础 Python，在原安装目录重建 venv，再重新运行卸载脚本。若手动清理，请在各关联工作目录的 .claude/settings.local.json 中删除 hooks.SessionStart 下调用本安装 $install_dir/main.py session-report 的命令条目。" \
+            "The venv Python cannot run · ${python}. Restore the base Python, rebuild the venv in the installation folder, then run the uninstaller again. To clean up by hand, delete the command entries under hooks.SessionStart that call this installation's $install_dir/main.py session-report from .claude/settings.local.json in each linked work folder." \
+            "venv の Python を実行できません · ${python}。基になる Python を復元し、インストール先で venv を作り直してから、アンインストールスクリプトを再実行してください。手動で片付ける場合は、関連付けた各作業フォルダーの .claude/settings.local.json で、hooks.SessionStart の下にあるこのインストールの $install_dir/main.py session-report を呼ぶコマンド項目を削除してください。"
     fi
     # 旧版安装没有卸载通知和设置清理。设置清理可借用本脚本旁边（同一仓库）的新版；通知必须先更新安装。
     local snapshot_py="$install_dir/install_snapshot.py"
@@ -132,14 +170,22 @@ EOF
         snapshot_py="$script_dir/install_snapshot.py"
     fi
     if [[ $mode != no-notify ]] && ! grep -qF 'add_parser("farewell"' "$install_dir/main.py" 2>/dev/null; then
-        die "安装的安全墙版本还不支持卸载通知；请先更新安装再卸载，或改用 --no-notify 并自己给群里发信。什么都没有改动"
+        die_local "安装的安全墙版本还不支持卸载通知；请先更新安装再卸载，或改用 --no-notify 并自己给群里发信。什么都没有改动" \
+            "The installed safety wall does not support uninstall notices yet. Update it before uninstalling, or use --no-notify and write to your groups yourself. Nothing was changed" \
+            "インストール済みの安全ウォールはまだアンインストール通知に対応していません。更新してからアンインストールするか、--no-notify を使ってご自身でグループに手紙を送ってください。何も変更していません"
     fi
     if (( clean_settings && has_python )) && ! grep -qF -- '--unmerge-settings' "$snapshot_py" 2>/dev/null; then
-        (( ! remove_files )) || die "安装的安全墙版本还不能清理 Claude 设置；请先更新安装，或用仓库里新版的 uninstall_mac.sh 运行。什么都没有改动"
-        printf '警告：找不到可用的 Claude 设置清理脚本，请手动核对关联工作目录的 .claude/settings.local.json。\n' >&2
+        (( ! remove_files )) || die_local "安装的安全墙版本还不能清理 Claude 设置；请先更新安装，或用仓库里新版的 uninstall_mac.sh 运行。什么都没有改动" \
+            "The installed safety wall cannot clean up Claude settings yet. Update it first, or run the newer uninstall_mac.sh from the repository. Nothing was changed" \
+            "インストール済みの安全ウォールはまだ Claude の設定を片付けられません。先に更新するか、リポジトリにある新しい uninstall_mac.sh で実行してください。何も変更していません"
+        printf '%s\n' "$(install_text '警告：找不到可用的 Claude 设置清理脚本，请手动核对关联工作目录的 .claude/settings.local.json。' \
+            'Warning: No usable Claude settings cleanup script was found. Check .claude/settings.local.json in your linked work folders by hand.' \
+            '警告：使える Claude 設定の片付けスクリプトが見つかりません。関連付けた作業フォルダーの .claude/settings.local.json を手動で確認してください。')" >&2
         clean_settings=0
     fi
-    printf '卸载保留共享的 gh 登录。删除安装目录时一并删除设备私钥、runtime/ 和 data/gitconfig。\n'
+    printf '%s\n' "$(install_text '卸载保留共享的 gh 登录。删除安装目录时一并删除设备私钥、runtime/ 和 data/gitconfig。' \
+        'Uninstalling keeps the shared gh login. Deleting the installation folder also deletes the device private keys, runtime/ and data/gitconfig.' \
+        'アンインストールしても共有の gh ログインは残ります。インストール先を削除すると、端末の秘密鍵、runtime/、data/gitconfig も削除します。')"
     if (( dry_run )); then
         notify_args+=(--dry-run)
         unmerge_args+=(--dry-run)
@@ -153,69 +199,77 @@ EOF
     check_service
     check_dotbridge
     if (( remove_files && ! dry_run )); then
-        (( owned )) || die "删除目录需要与安装记录匹配的安装标记"
-        [[ -t 0 ]] || die "删除安装目录需要从终端确认"
-        printf '此操作会删除工具、venv、安装时下载的 Python、配置、数据、设备私钥和本安装的 API 密钥。请输入完整路径 %s 确认：' "$install_dir" >&2
+        (( owned )) || die_local "删除目录需要与安装记录匹配的安装标记" "Deleting the folder needs an installation marker that matches the receipt" "フォルダーを削除するには、記録と一致するインストールマーカーが必要です"
+        [[ -t 0 ]] || die_local "删除安装目录需要从终端确认" "Deleting the installation folder needs confirmation in a terminal" "インストール先を削除するには、ターミナルでの確認が必要です"
+        printf "$(install_text '此操作会删除工具、venv、安装时下载的 Python、配置、数据、设备私钥和本安装的 API 密钥。请输入完整路径 %s 确认：' \
+            "This deletes the tools, venv, the Python downloaded during install, configuration, data, device private keys and this installation's API keys. Type the full path %s to confirm: " \
+            'ツール、venv、インストール時にダウンロードした Python、構成、データ、端末の秘密鍵、このインストールの API キーを削除します。確認のためフルパス %s を入力してください：')" "$install_dir" >&2
         if ! IFS= read -r confirmation || [[ $confirmation != "$install_dir" ]]; then
-            die "确认未通过，已取消卸载"
+            die_local "确认未通过，已取消卸载" "Confirmation failed. Uninstall cancelled" "確認できなかったため、アンインストールをキャンセルしました"
         fi
         check_target_path
         check_ownership
-        [[ $confirmation == "$install_dir" && $owned == 1 ]] || die "安装目录身份发生变化"
+        [[ $confirmation == "$install_dir" && $owned == 1 ]] || die_local "安装目录身份发生变化" "The installation folder's identity changed" "インストール先の識別情報が変わりました"
         check_service
     fi
 
     if [[ $mode != no-notify ]]; then
         PATH=$(agent_search_path) "$python" -IB "$install_dir/main.py" farewell "--$mode" ${notify_args[@]+"${notify_args[@]}"} ||
-            die "通知群里失败，卸载已停止，什么都没有删除。检查网络和 gh 登录后重试（已推送的通知不会重复发），或改用 --no-notify"
+            die_local "通知群里失败，卸载已停止，什么都没有删除。检查网络和 gh 登录后重试（已推送的通知不会重复发），或改用 --no-notify" \
+                "Could not notify your groups. Uninstall stopped and nothing was deleted. Check the network and your gh login and retry (notices already pushed are not sent twice), or use --no-notify" \
+                "グループへの通知に失敗したため、アンインストールを中止しました。何も削除していません。ネットワークと gh のログインを確認して再試行するか（プッシュ済みの通知は二重に送られません）、--no-notify を使ってください"
     fi
     if (( loaded )); then
-        printf '卸载任务 %s\n' "$domain/$label"
-        (( dry_run )) || /bin/launchctl bootout "$domain/$label" || die "无法卸载任务"
+        printf "$(install_text '卸载任务 %s\n' 'Unloading job %s\n' 'タスク %s を解除します\n')" "$domain/$label"
+        (( dry_run )) || /bin/launchctl bootout "$domain/$label" || die_local "无法卸载任务" "Cannot unload job" "タスクを解除できません"
     fi
     stop_dotbridge_tray
-    printf '清理托盘任务 %s 和 Dot Bridge 入口 %s\n' "$tray_label" "$dotbridge_app"
+    printf "$(install_text '清理托盘任务 %s 和 Dot Bridge 入口 %s\n' 'Removing tray job %s and Dot Bridge entry %s\n' 'トレイタスク %s と Dot Bridge の項目 %s を片付けます\n')" "$tray_label" "$dotbridge_app"
     if exists "$dotbridge_app" && (( ! app_owned )); then
-        printf '保留与本安装记录不匹配的 Dot Bridge.app。\n' >&2
+        printf '%s\n' "$(install_text '保留与本安装记录不匹配的 Dot Bridge.app。' "Keeping Dot Bridge.app, which does not match this installation's receipt." 'このインストールの記録と一致しない Dot Bridge.app は残します。')" >&2
     fi
     if (( legacy_app_owned )); then
-        printf '清理旧版入口 %s\n' "$legacy_app"
+        printf "$(install_text '清理旧版入口 %s\n' 'Removing legacy app %s\n' '旧アプリ %s を片付けます\n')" "$legacy_app"
     elif (( legacy_owned )) && exists "$legacy_app"; then
-        printf '保留与本安装记录不匹配的旧版入口 %s\n' "$legacy_app" >&2
+        printf "$(install_text '保留与本安装记录不匹配的旧版入口 %s\n' 'Keeping unverified legacy app %s\n' '未確認の旧アプリを残します %s\n')" "$legacy_app" >&2
     fi
     if (( ! dry_run && dotbridge_owned )); then
         /bin/rm -f -- "$tray_plist"
         if (( app_owned )); then
-            [[ $(dotbridge_app_digest "$dotbridge_app") == "$app_digest" ]] || die "Dot Bridge.app 内容已更改"
+            [[ $(dotbridge_app_digest "$dotbridge_app") == "$app_digest" ]] || die_local "Dot Bridge.app 内容已更改" "Dot Bridge.app has changed" "Dot Bridge.app の内容が変更されています"
             /bin/rm -rf -- "$dotbridge_app"
         fi
         if (( legacy_app_owned )); then
-            [[ $(dotbridge_app_digest "$legacy_app" "$legacy_name") == "$legacy_digest" ]] || die "旧版应用内容已更改"
+            [[ $(dotbridge_app_digest "$legacy_app" "$legacy_name") == "$legacy_digest" ]] || die_local "旧版应用内容已更改" "The legacy app has changed" "旧アプリの内容が変更されています"
             /bin/rm -rf -- "$legacy_app"
         fi
         if (( legacy_owned )); then /bin/rm -f -- "$legacy_record"; fi
         /bin/rm -f -- "$dotbridge_record"
     fi
     if (( owned )); then
-        printf '移除任务文件「%s」\n' "$plist_path"
+        printf "$(install_text '移除任务文件「%s」\n' 'Removing job file %s\n' 'タスクファイル「%s」を削除します\n')" "$plist_path"
         (( dry_run )) || /bin/rm -f -- "$plist_path"
     fi
     if (( clean_settings )); then
         if (( has_python )); then
             if ! "$python" -IB "$snapshot_py" "${unmerge_args[@]}"; then
-                (( ! remove_files )) || die "Claude 设置清理失败，没有删除安装目录；处理后用 --no-notify --remove-files 重跑"
-                printf '警告：Claude 设置清理失败，请手动核对。\n' >&2
+                (( ! remove_files )) || die_local "Claude 设置清理失败，没有删除安装目录；处理后用 --no-notify --remove-files 重跑" \
+                    "Claude settings cleanup failed, so the installation folder was not deleted. Fix it and run again with --no-notify --remove-files" \
+                    "Claude 設定の片付けに失敗したため、インストール先は削除していません。対処してから --no-notify --remove-files で再実行してください"
+                printf '%s\n' "$(install_text '警告：Claude 设置清理失败，请手动核对。' 'Warning: Claude settings cleanup failed. Check them by hand.' '警告：Claude 設定の片付けに失敗しました。手動で確認してください。')" >&2
             fi
         else
-            printf '警告：venv 的 Python 无法运行：%s。请手动删掉各关联工作目录的 .claude/settings.local.json 中 hooks.SessionStart 下调用本安装 %s/main.py session-report 的命令条目。\n' "$python" "$install_dir" >&2
+            printf "$(install_text '警告：venv 的 Python 无法运行：%s。请手动删掉各关联工作目录的 .claude/settings.local.json 中 hooks.SessionStart 下调用本安装 %s/main.py session-report 的命令条目。\n' \
+                "Warning: The venv Python cannot run · %s. Delete by hand the command entries under hooks.SessionStart that call this installation's %s/main.py session-report from .claude/settings.local.json in each linked work folder.\n" \
+                '警告：venv の Python を実行できません · %s。関連付けた各作業フォルダーの .claude/settings.local.json で、hooks.SessionStart の下にあるこのインストールの %s/main.py session-report を呼ぶコマンド項目を手動で削除してください。\n')" "$python" "$install_dir" >&2
         fi
     fi
     stop_review_windows
     if (( dry_run )); then
         if (( remove_files )); then
-            printf '终端确认后删除「%s」和安装记录「%s」\n' "$install_dir" "$ownership_record"
+            printf "$(install_text '终端确认后删除「%s」和安装记录「%s」\n' 'After confirmation in a terminal, deleting %s and the receipt %s\n' 'ターミナルで確認後、「%s」と記録「%s」を削除します\n')" "$install_dir" "$ownership_record"
         else
-            printf '保留安装目录「%s」\n' "$install_dir"
+            printf "$(install_text '保留安装目录「%s」\n' 'Keeping the installation folder %s\n' 'インストール先「%s」を残します\n')" "$install_dir"
         fi
         return 0
     fi
@@ -226,30 +280,34 @@ EOF
             check_ownership
             [[ $confirmation == "$install_dir" && $owned == 1 &&
                ! -L ./${install_dir##*/} && ./${install_dir##*/} -ef $install_dir ]] ||
-                die "安装目录身份发生变化"
+                die_local "安装目录身份发生变化" "The installation folder's identity changed" "インストール先の識別情報が変わりました"
             if (( has_python )); then
                 "$python" -IB "$script_dir/install_snapshot.py" --remove-api-credentials "$install_dir" ||
-                    die "无法清理本安装的 API 密钥，已保留安装目录"
+                    die_local "无法清理本安装的 API 密钥，已保留安装目录" "Could not remove this installation's API keys. The installation folder was kept" "このインストールの API キーを削除できなかったため、インストール先は残しました"
             else
-                printf '警告：Python 无法运行，请在钥匙串中手动清理本安装的 API 密钥。\n' >&2
+                printf '%s\n' "$(install_text '警告：Python 无法运行，请在钥匙串中手动清理本安装的 API 密钥。' "Warning: Python cannot run. Remove this installation's API keys from Keychain by hand." '警告：Python を実行できません。キーチェーンからこのインストールの API キーを手動で削除してください。')" >&2
             fi
             if ! /bin/rm -rf -- "./${install_dir##*/}" || exists "$install_dir"; then
-                die "未能完整删除安装目录，请检查残留路径「${install_dir}」。安装记录保留在「${ownership_record}」"
+                die_local "未能完整删除安装目录，请检查残留路径「${install_dir}」。安装记录保留在「${ownership_record}」" \
+                    "Could not delete the whole installation folder. Check what is left at ${install_dir}. The receipt is kept at ${ownership_record}" \
+                    "インストール先を完全には削除できませんでした。残っている「${install_dir}」を確認してください。記録は「${ownership_record}」に残しています"
             fi
         )
         /bin/rm -f -- "$ownership_record"
     elif (( owned )); then
         if [[ $ownership_record == "$record" ]]; then
-            ownership_record=$(retained_receipt) || die "无法读取安装目录身份"
-            ! exists "$ownership_record" || die "保留文件的归属记录已存在"
+            ownership_record=$(retained_receipt) || die_local "无法读取安装目录身份" "Cannot identify installation folder" "インストール先を識別できません"
+            ! exists "$ownership_record" || die_local "保留文件的归属记录已存在" "A receipt for the kept files already exists" "残したファイルの記録がすでにあります"
             /bin/mv -- "$record" "$ownership_record"
-            printf '保留文件的安装记录已改名为 %s\n' "$ownership_record"
+            printf "$(install_text '保留文件的安装记录已改名为 %s\n' 'Renamed the receipt of the kept files to %s\n' '残したファイルの記録の名前を %s に変更しました\n')" "$ownership_record"
         fi
-        printf '以后要删除安装目录和安装记录，请运行：\nbash %q --install-dir %q --label %q --no-notify --remove-files\n' \
+        printf "$(install_text '以后要删除安装目录和安装记录，请运行：\nbash %q --install-dir %q --label %q --no-notify --remove-files\n' \
+            'To delete the installation folder and the receipt later, run:\nbash %q --install-dir %q --label %q --no-notify --remove-files\n' \
+            '後でインストール先と記録を削除するには、次を実行してください：\nbash %q --install-dir %q --label %q --no-notify --remove-files\n')" \
             "$script_dir/uninstall_mac.sh" "$install_dir" "$label"
-        printf '如果已手动删除安装目录，请手动删除安装记录「%s」。\n' "$ownership_record"
+        printf "$(install_text '如果已手动删除安装目录，请手动删除安装记录「%s」。\n' 'If you already deleted the installation folder by hand, delete the receipt %s by hand too.\n' 'インストール先を手動で削除済みの場合は、記録「%s」も手動で削除してください。\n')" "$ownership_record"
     fi
-    printf '已卸载 %s。\n' "$label"
+    printf "$(install_text '已卸载 %s。\n' 'Uninstalled %s.\n' '%s をアンインストールしました。\n')" "$label"
     exit 0
 }
 

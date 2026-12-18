@@ -3,11 +3,153 @@ import os
 from pathlib import Path
 import plistlib
 import shlex
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 import uuid
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@unittest.skipUnless(shutil.which("bash"), "requires Bash")
+class MacScriptLanguageTests(unittest.TestCase):
+    """Which language the Mac scripts speak, checked where they stop before changing anything (Git Bash too)."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.wall = self.tmp / "home/wall"
+        (self.wall / "data").mkdir(parents=True)
+        self.settings = self.wall / "data/settings.json"
+        for name in ("install_mac.sh", "uninstall_mac.sh"):
+            shutil.copy(ROOT / name, self.wall)
+
+    def run_script(self, *args, lang, saved=None):
+        if saved is None:
+            self.settings.unlink(missing_ok=True)
+        else:
+            self.settings.write_bytes(saved.encode("utf-8"))
+        # HOME and the scripts by their physical POSIX paths (Git Bash's differ from Windows'); @WALL@ is the copy's folder.
+        command = 'export HOME="$(pwd -P)/home"; script=$1; shift; exec bash "$HOME/wall/$script" "${@//@WALL@/$HOME/wall}"'
+        result = subprocess.run(["bash", "-c", command, "bash", *args], cwd=self.tmp, stdin=subprocess.DEVNULL,
+                                env=dict(os.environ, DOTBRIDGE_LANG=lang), capture_output=True, encoding="utf-8",
+                                timeout=30)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        return result.stderr
+
+    def test_uninstall_speaks_the_saved_language_then_the_given_one(self):
+        # The language the app shows (data/settings.json), then --language (given on the command line), then
+        # DOTBRIDGE_LANG and the system's; anything else is English. Stops: no --leave, --stay or --no-notify.
+        stop = {"zh": "非交互卸载请指定", "en": "Without a prompt, specify", "ja": "対話なしでアンインストール"}
+        for saved, language, lang, chosen in (('{"language": "ja"}', "en", "zh", "ja"),
+                                              ('\ufeff{"language": "en"}', "ja", "zh", "en"),
+                                              ('{"language": "zh"}', None, "ja", "zh"),
+                                              ('{"language": "fr"}', "ja", "en", "ja"),
+                                              ('{"language": ["ja"]}', "zh_CN", "en", "zh"),
+                                              ("{", "JA", "zh", "ja"),
+                                              (None, None, "ja", "ja"),
+                                              (None, "fr", "zh", "en"),
+                                              (None, None, "fr_FR.UTF-8", "en")):
+            with self.subTest(saved=saved, language=language, lang=lang):
+                options = ["--language", language] if language else []
+                output = self.run_script("uninstall_mac.sh", "--install-dir", "@WALL@", *options, lang=lang, saved=saved)
+                self.assertIn(stop[chosen], output)
+
+    def test_uninstall_options_and_help_in_each_language(self):
+        cjk = "[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]"
+        for lang, unknown in (("zh", "未知参数 --bogus"), ("en", "Unknown argument --bogus"), ("ja", "不明な引数 --bogus")):
+            with self.subTest(lang=lang):
+                self.assertIn(unknown, self.run_script("uninstall_mac.sh", "--bogus", lang=lang))
+                self.assertIn(unknown, self.run_script("uninstall_mac.sh", "--language", lang, "--bogus", lang="fr"))
+                command = 'export HOME="$(pwd -P)/home"; exec bash "$HOME/wall/uninstall_mac.sh" --help'
+                result = subprocess.run(["bash", "-c", command], cwd=self.tmp, stdin=subprocess.DEVNULL,
+                                        env=dict(os.environ, DOTBRIDGE_LANG=lang), capture_output=True,
+                                        encoding="utf-8", timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("--language zh|en|ja", result.stdout)
+                self.assertEqual(len(result.stdout.splitlines()), 10)
+                if lang == "en":
+                    self.assertNotRegex(result.stdout, cjk)
+                else:
+                    self.assertEqual("使い方" in result.stdout, lang == "ja")
+        self.assertIn("--language の値を指定してください", self.run_script("uninstall_mac.sh", "--language", lang="ja"))
+
+    def test_install_speaks_the_given_language_then_the_saved_one(self):
+        # Installing: --language or DOTBRIDGE_LANG (what Setup and in-app updates pass) first, then the language the
+        # installation being upgraded saved, then the system's; the helpers get the one chosen. Only the LaunchAgent
+        # lookup and the detection report are stubbed, and the report prints what the helpers would get.
+        command = ('export HOME="$(pwd -P)/home"; source "$HOME/wall/install_mac.sh"; '
+                   'find_mac_install() { existing_dir=${UPGRADE:+$HOME/wall}; }; '
+                   'print_mac_detection() { printf "helpers=%s\\n" "$DOTBRIDGE_LANG"; }; install_main --detect "$@"')
+        clean = {key: value for key, value in os.environ.items()
+                 if key not in ("DOTBRIDGE_LANG", "LC_ALL", "LC_MESSAGES", "LANG", "UPGRADE")}
+        for upgrade, saved, options, env, chosen in (
+                (True, '{"language": "ja"}', [], {"LANG": "en_US.UTF-8"}, "ja"),
+                (True, '{"language": "ja"}', [], {"DOTBRIDGE_LANG": "en"}, "en"),
+                (True, '{"language": "ja"}', ["--language", "zh_CN"], {"DOTBRIDGE_LANG": "en"}, "zh"),
+                (True, '{"language": "fr"}', [], {"LANG": "zh_CN.UTF-8"}, "zh"),
+                (True, None, [], {"LC_ALL": "ja_JP.UTF-8"}, "ja"),
+                (False, '{"language": "ja"}', [], {"LANG": "en_US.UTF-8"}, "en"),
+                (False, None, ["--language", "fr"], {"LANG": "ja_JP.UTF-8"}, "en"),
+                (False, None, [], {}, "en")):
+            with self.subTest(upgrade=upgrade, saved=saved, options=options, env=env):
+                if saved is None:
+                    self.settings.unlink(missing_ok=True)
+                else:
+                    self.settings.write_text(saved, "utf-8")
+                result = subprocess.run(["bash", "-c", command, "bash", *options], cwd=self.tmp,
+                                        stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=30,
+                                        env=dict(clean, **env, **({"UPGRADE": "1"} if upgrade else {})))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, f"helpers={chosen}\n")
+
+    def test_tray_switch_speaks_the_saved_language(self):
+        # From the app's tray settings: the language the app shows first. Stops at the lock (no LaunchAgents folder).
+        (self.wall / ".safety-wall-install").write_text("safety-wall-mac-v1\ntest.label\n", "utf-8")
+        locked = {"zh": "无法锁定安装记录", "en": "Receipt locked.", "ja": "記録がロック中です"}
+        for saved, lang, chosen in (('{"language": "ja"}', "en", "ja"), ('{"language": "zh"}', "ja", "zh"),
+                                    ('{"language": "en"}', "zh", "en"), (None, "ja", "ja"), ("{}", "zh", "zh")):
+            with self.subTest(saved=saved, lang=lang):
+                self.assertIn(locked[chosen], self.run_script("install_mac.sh", "--tray-control", "enable",
+                                                              lang=lang, saved=saved))
+
+    def test_install_saves_the_language_for_a_new_installation_only(self):
+        # The final check (--finish) saves --language as the app's language, so it gets one on a new installation
+        # only. An upgrade, as every in-app update is, only speaks it. The --finish command passes what this gives.
+        command = ('export HOME="$(pwd -P)/home"; source "$HOME/wall/install_mac.sh"; '
+                   'language=$1 existing_dir=$2 owned=$3; printf "[%s]" "$(language_to_save)"')
+        for language, existing, owned, saved in (("ja", "", "0", "ja"), ("en", "", "0", "en"), ("ja", "/wall", "1", ""),
+                                                 ("ja", "", "1", ""), ("ja", "/wall", "0", ""), ("", "", "0", "")):
+            with self.subTest(language=language, existing=existing, owned=owned):
+                result = subprocess.run(["bash", "-c", command, "bash", language, existing, owned], cwd=self.tmp,
+                                        stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, f"[{saved}]")
+        script = (ROOT / "install_mac.sh").read_text("utf-8")
+        finish = [line.strip() for line in script.splitlines() if "--finish" in line and "--check-only" in line]
+        self.assertEqual(finish, ['--finish "$install_dir" --check-only $consent '
+                                  '${save_language:+--language "$save_language"}'])
+        self.assertEqual(script.count("save_language=$(language_to_save)"), 1)
+
+    def test_a_linked_data_folder_is_not_read_for_the_language(self):
+        # saved_language (the uninstaller, the tray switch, upgrades) reads a plain data folder only: the same
+        # settings were read from a plain folder above, but not through a link (a junction on Windows).
+        target = self.tmp / "linked data"
+        target.mkdir()
+        shutil.rmtree(self.wall / "data")
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(self.wall / "data"), str(target)], check=True,
+                           capture_output=True)
+            self.addCleanup(os.rmdir, self.wall / "data")
+        else:
+            (self.wall / "data").symlink_to(target, target_is_directory=True)
+        output = self.run_script("uninstall_mac.sh", "--install-dir", "@WALL@", lang="zh", saved='{"language": "ja"}')
+        self.assertIn("非交互卸载请指定", output)
+        self.assertEqual((target / "settings.json").read_text("utf-8"), '{"language": "ja"}')
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS LaunchAgent uninstaller")
@@ -91,7 +233,8 @@ esac
                 self.command + list(options), stdin=slave if confirm else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, text=True,
                 env={**os.environ, "HOME": str(self.home), "LOG": str(self.log), "LABEL": self.label,
-                     "PLIST": str(self.plist), "PROBE": "0", "FAREWELL": "0", "CLEANUP": "0", **codes})
+                     "PLIST": str(self.plist), "PROBE": "0", "FAREWELL": "0", "CLEANUP": "0",
+                     "DOTBRIDGE_LANG": "zh", **codes})
         finally:
             os.close(master)
             os.close(slave)

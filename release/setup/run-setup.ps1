@@ -10,6 +10,8 @@ param(
     [switch]$NoDesktopShortcut,
     [switch]$PendingChoice,
     [switch]$AllowDowngrade,
+    # Setup's language (zhCN, en or ja). install_windows.ps1 speaks it and saves it for a new installation.
+    [string]$Language,
     [Parameter(Mandatory=$true)][string]$LogFile
 )
 
@@ -37,6 +39,10 @@ try {
     $start.RedirectStandardOutput = $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = $start.StandardErrorEncoding = $utf8
     $start.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ".\install_windows.ps1"'
+    if ($Language) {
+        if ($Language -notmatch '^[A-Za-z]+$') { throw 'Invalid installer arguments' }
+        $start.Arguments += ' -Language ' + $Language
+    }
     if ($Detect) {
         $start.Arguments += ' -Detect'
     } else {
@@ -73,7 +79,8 @@ try {
     if ($child.ExitCode -ne 0) {
         $reason = $errors.Trim()
         if (!$reason) { $reason = $output.Trim() }
-        if ($reason -match '自检失败') {
+        # install_windows.ps1 exits with 3 when its self-test fails, in any language: show what the self-test printed.
+        if ($child.ExitCode -eq 3) {
             $reason = (($output -split '\r?\n' | Select-Object -Last 12) -join "`r`n") + "`r`n" + $reason
         }
         throw "[$($child.ExitCode)] $reason"

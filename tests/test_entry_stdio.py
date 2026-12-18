@@ -81,7 +81,8 @@ class EntryStdioTests(unittest.TestCase):
         self.assert_utf8_stdout(run_narrow([str(ROOT / "main.py"), "--help"], ROOT))
 
     def test_install_snapshot_help_is_utf8(self):
-        self.assert_utf8_stdout(run_narrow([str(ROOT / "install_snapshot.py"), "--help"], ROOT))
+        # The installer's help follows DOTBRIDGE_LANG; Chinese is what an ASCII console cannot print.
+        self.assert_utf8_stdout(run_narrow([str(ROOT / "install_snapshot.py"), "--help"], ROOT, DOTBRIDGE_LANG="zh"))
 
     def test_usage_errors_are_utf8(self):
         # Usage errors go to stderr, which escapes Chinese instead of failing when left unswitched.

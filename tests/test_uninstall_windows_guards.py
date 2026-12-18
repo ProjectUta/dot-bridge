@@ -20,7 +20,7 @@ class UninstallGuardTests(unittest.TestCase):
             env=dict(os.environ, FIXTURE=str(self.root), SCRIPT=str(tests.parent / "uninstall_windows.ps1"),
                      MODE=mode, REMOVE=str(int(remove)), PROBE="0", CLEANUP=str(cleanup),
                      PREVIEW=str(int(preview)), FAREWELL=str(farewell), TASK_OWNER=task,
-                     LINK_MARKER=str(int(link_marker))), stdin=subprocess.DEVNULL,
+                     LINK_MARKER=str(int(link_marker)), DOTBRIDGE_LANG="zh"), stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
         output = result.stdout.decode("utf-8", errors="replace")
         self.assertEqual(result.returncode, expected, output)

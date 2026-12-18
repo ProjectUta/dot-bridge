@@ -170,7 +170,7 @@ if ($Action -eq 'install') {
     }
     function Stop-Process { throw 'must verify start time' }
     function Read-Host($Prompt) { Write-Host $Prompt; return $wall }
-    & (Join-Path $wall 'uninstall_windows.ps1') -InstallDir $wall -NoNotify -Language zhCN -DryRun:$Preview -RemoveFiles:$RemoveFiles
+    & (Join-Path $wall 'uninstall_windows.ps1') -InstallDir $wall -NoNotify -Language $(if ($Language) { $Language } else { 'zhCN' }) -DryRun:$Preview -RemoveFiles:$RemoveFiles
 } elseif ($Action -eq 'detect') {
     # What Setup reads before it shows its pages, from the location record and the scan task above.
     & (Join-Path $program 'install_windows.ps1') -Detect

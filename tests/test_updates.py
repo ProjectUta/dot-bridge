@@ -238,7 +238,8 @@ class UpdateTests(unittest.TestCase):
                                            "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
                 else:
                     self.assertFalse(folder.is_relative_to(root))
-                    self.assertEqual(cmd, ["/bin/bash", str(folder / "install_mac.sh"), "--install-dir", str(root)])
+                    self.assertEqual(cmd, ["/bin/bash", str(folder / "install_mac.sh"), "--install-dir", str(root),
+                                           "--language", "en"])
                     self.assertEqual((folder / "install_mac.sh").read_bytes(), b"fixture")
                 tray.refresh()
                 self.assertTrue(tray.exit_for_update)

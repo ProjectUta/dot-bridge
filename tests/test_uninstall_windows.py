@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import shutil
 import stat
@@ -97,8 +98,8 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
 })
 """
         cjk, kana = "[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]", "[\u3040-\u30ff]"
-        for name in ("startup_windows.ps1", "text_windows.ps1"):
-            path = self.source / "swall/tray" / name
+        for name in ("startup_windows.ps1", "text_windows.ps1", "uninstall_windows.ps1"):
+            path = self.source / ("" if name == "uninstall_windows.ps1" else "swall/tray") / name
             self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbf"), name)
             result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", lister],
                                     env=dict(os.environ, DOTBRIDGE_TEST_SCRIPT=str(path)), stdin=subprocess.DEVNULL,
@@ -111,7 +112,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
                 elif string["at"] > 0:
                     self.assertEqual(string["of"], 4, f"{name}:{string['line']}")
                     calls.setdefault(string["call"], {})[string["at"]] = string
-            self.assertGreaterEqual(len(calls), 30 if name == "startup_windows.ps1" else 0)
+            self.assertGreaterEqual(len(calls), {"startup_windows.ps1": 30, "uninstall_windows.ps1": 50}.get(name, 0))
             formats = []
             for found in calls.values():
                 where = f"{name}:{min(string['line'] for string in found.values())}"
@@ -140,6 +141,16 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
         # Uninstalling: the uninstaller's -Language, which Setup passes and the harness sets to zhCN.
         preview = self.invoke("uninstall", "-Preview", "-UICulture", "en-US", lang="en")
         self.assertIn(f"和桌面快捷方式 {self.desktop}", preview)
+        preview = self.invoke("uninstall", "-Preview", "-Language", "en", "-UICulture", "ja-JP", lang="zh")
+        self.assertIn(f"and desktop shortcut {self.desktop}", preview)
+        self.assertNotRegex(preview, "[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]")
+        # But first the language the app shows, saved in the installation.
+        saved = json.loads(self.settings.read_text("utf-8"))
+        self.settings.write_text(json.dumps(dict(saved, language="ja")), "utf-8")
+        preview = self.invoke("uninstall", "-Preview", "-Language", "en", lang="zh")
+        self.assertIn(f"デスクトップのショートカット {self.desktop} を削除します", preview)
+        self.assertIn("Claude の SessionStart フックと BRIDGE_ME を残します。", preview)
+        self.settings.write_text(json.dumps(saved), "utf-8")
         # On its own, as from the tray menu: DOTBRIDGE_LANG, which the installer sets for its helpers, or else Windows'.
         self.invoke("uninstall")
         (self.wall / ".safety-wall-install").write_text(marker_text(self.fixture / "elsewhere"), "utf-8")
@@ -151,6 +162,13 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
                                        ("", "fr-FR", "Cannot verify the installation folder.")):
             with self.subTest(lang=lang, culture=culture):
                 self.assertIn(message, self.invoke("enable", "-UICulture", culture, lang=lang, expected=1))
+        # Switching the tray on or off in the app: the language the app shows comes first.
+        for language, message in (("ja", "インストール先を確認できません。"), ("en", "Cannot verify the installation folder."),
+                                  ("zh", "无法确认安装目录。")):
+            with self.subTest(saved=language):
+                self.settings.write_text(json.dumps(dict(saved, language=language)), "utf-8")
+                output = self.invoke("enable", "-UICulture", "fr-FR", lang="zh" if language != "zh" else "en", expected=1)
+                self.assertIn(message, output)
         self.assertFalse(self.task.exists())
 
     def test_unverifiable_scan_is_never_replaced(self):
@@ -762,14 +780,15 @@ class UninstallTests(unittest.TestCase):
         self.python = self.root / "venv/Scripts/python.exe"
         self.python.parent.mkdir(parents=True)
 
-    def dry_run(self, mode, *, remove=False, probe=0, cleanup=0, expected=0):
+    def dry_run(self, mode, *, remove=False, probe=0, cleanup=0, expected=0, lang="zh", language="", culture=""):
         script = Path(__file__).resolve().parents[1] / "uninstall_windows.ps1"
         harness = Path(__file__).parent / "fixtures/uninstall_dry_run.ps1"
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
              "-File", str(harness)],
             env=dict(os.environ, FIXTURE=str(self.root), SCRIPT=str(script), MODE=mode,
-                     REMOVE=str(int(remove)), PROBE=str(probe), CLEANUP=str(cleanup)),
+                     REMOVE=str(int(remove)), PROBE=str(probe), CLEANUP=str(cleanup),
+                     DOTBRIDGE_LANG=lang, LANGUAGE_ARG=language, UICULTURE=culture),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
         output = result.stdout.decode("utf-8", errors="replace")
         self.assertEqual(result.returncode, expected, output)
@@ -814,3 +833,62 @@ class UninstallTests(unittest.TestCase):
                 self.assertIn("--dry-run", clean)
                 self.assertEqual("--drop-identity" in clean, mode == "Leave")
                 self.assertIn("请手动核对", output)
+
+    def test_language_saved_in_the_install_comes_first_then_setup_then_windows(self):
+        # The language the app shows (data\settings.json), then -Language (Setup passes its own), then DOTBRIDGE_LANG,
+        # then the Windows display language, else English. The helpers it runs get the same one.
+        self.python.touch()
+        settings = self.root / "data/settings.json"
+        settings.parent.mkdir()
+        deleting = {"zh": "整个目录和本安装的 API 密钥", "en": "Deleting the whole", "ja": "フォルダー全体と"}
+        for saved, language, lang, culture, chosen in (
+                ('{"language": "ja"}', "zhCN", "en", "zh-CN", "ja"),
+                ('\ufeff{"language": "en"}', "ja", "zh", "ja-JP", "en"),
+                ('{"language": "zh"}', "", "", "en-US", "zh"),
+                ('{"language": "fr"}', "ja", "zh", "en-US", "ja"),
+                ('{"language": ["ja"]}', "en", "zh", "zh-CN", "en"),
+                ("{", "zhCN", "en", "ja-JP", "zh"),
+                ("{}", "", "ja", "en-US", "ja"),
+                ("{}", "", "", "ja-JP", "ja"),
+                ("{}", "", "", "zh-TW", "zh"),
+                ("{}", "", "fr", "zh-CN", "en"),
+                ("{}", "", "", "fr-FR", "en")):
+            with self.subTest(saved=saved, language=language, lang=lang, culture=culture):
+                settings.write_text(saved, "utf-8")
+                output = self.dry_run("Stay", remove=True, lang=lang, language=language, culture=culture)
+                self.assertIn(deleting[chosen], output)
+                helpers = [line for line in output.splitlines() if line.startswith("PYLANG")]
+                self.assertEqual(helpers, [f"PYLANG {chosen}"] * 3)  # the probe, farewell and the settings cleanup
+
+    def test_dry_run_in_each_language_keeps_to_it(self):
+        self.python.touch()
+        cjk, kana = "[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]", "[\u3040-\u30ff]"
+        for language in ("zhCN", "en", "ja"):
+            for mode, remove, cleanup in (("Leave", True, 0), ("Stay", False, 1), ("NoNotify", True, 0)):
+                with self.subTest(language=language, mode=mode):
+                    output = self.dry_run(mode, remove=remove, cleanup=cleanup, lang="", language=language)
+                    lines = [line for line in output.splitlines() if re.search(cjk, line)]
+                    self.assertGreaterEqual(len(lines), 0 if language == "en" else 3, output)
+                    if language == "en":
+                        self.assertEqual(lines, [], output)
+                        self.assertIn("Dry run", output)
+                    for line in lines:
+                        self.assertEqual(bool(re.search(kana, line)), language == "ja", line)
+
+    def test_a_linked_data_folder_is_not_read_for_the_language(self):
+        # The saved language comes from a plain data folder only: the same settings are read from a plain folder
+        # (the control) but not through a junction.
+        self.python.touch()
+        deleting = {"zh": "整个目录和本安装的 API 密钥", "ja": "フォルダー全体と"}
+        target = self.root / "elsewhere"
+        target.mkdir()
+        (target / "settings.json").write_text('{"language": "ja"}', "utf-8")
+        shutil.copytree(target, self.root / "data")
+        self.assertIn(deleting["ja"], self.dry_run("Stay", remove=True, lang="zh"))
+        shutil.rmtree(self.root / "data")
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(self.root / "data"), str(target)], check=True,
+                       capture_output=True)
+        self.addCleanup(os.rmdir, self.root / "data")
+        output = self.dry_run("Stay", remove=True, lang="zh")
+        self.assertIn(deleting["zh"], output)
+        self.assertNotIn(deleting["ja"], output)

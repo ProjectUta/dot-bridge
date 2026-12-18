@@ -13,6 +13,39 @@ die_local() {
     die "$(install_text "$@")"
 }
 
+# --language 的值（zh、en、ja，也认 zh_CN、ja-JP 这类写法）归到 zh、en、ja；认不出的按英文。
+normal_language() {
+    case "$1" in
+        [Zz][Hh]*) printf zh ;;
+        [Jj][Aa]*) printf ja ;;
+        *) printf en ;;
+    esac
+}
+
+# 安装目录里存的界面语言（data/settings.json 的 language）：zh、en 或 ja；没存、读不了或不认识时什么都不输出。
+# 卸载、应用里开关自启（及没指定语言的升级）用它，提示才和应用的界面一致。不跟链接；系统 Perl 与 JSON::PP 在私有 Python 之前就有。
+saved_language() {
+    [[ ! -L $1/data ]] || return 0
+    /usr/bin/perl -MJSON::PP -e '
+        my $file = shift;
+        exit 0 if -l $file || !-f $file;
+        open my $fh, "<:raw", $file or exit 0;
+        local $/;
+        my $text = <$fh> // "";
+        $text =~ s/^\xef\xbb\xbf//;
+        my $value = eval { decode_json($text) };
+        my $language = ref($value) eq "HASH" ? $value->{language} : undef;
+        print $language if defined $language && !ref($language) && $language =~ /\A(?:zh|en|ja)\z/;
+    ' -- "$1/data/settings.json" 2>/dev/null || true
+}
+
+# --finish 存为应用界面语言的 --language：只有全新安装（没有已有安装，目标目录也不属于本安装）才给。
+# 升级（含应用内更新）只用 --language 定这次的提示语言：应用内更新传的是应用自己的语言设置，没存过时只是
+# 兜底值，不能借升级存成使用者的选择。
+language_to_save() {
+    if [[ -n ${language:-} && -z ${existing_dir:-} ]] && (( ! ${owned:-0} )); then printf '%s' "$language"; fi
+}
+
 # 卸载脚本也载入这些路径与归属检查。
 die() {
     printf '%s %s\n' "$(install_text "${action:-安装}失败：" 'Operation failed.' '処理に失敗しました。')" "$*" >&2
@@ -334,30 +367,36 @@ probe_python() {
         printf '%s\n' "$(install_text '系统 /usr/bin/python3 不受支持。' "System /usr/bin/python3 is unsupported." "システムの /usr/bin/python3 は非対応です。")" >&2
         return 1
     fi
+    # 被检查的解释器在空环境里跑，读不到 DOTBRIDGE_LANG：拒绝的理由按本脚本的语言作为参数传进去。
     /usr/bin/env -i "HOME=$home_dir" "PATH=$agent_path" "USER=$account" "LOGNAME=$account" \
-        /usr/bin/perl -e 'alarm 8; exec @ARGV or die "$ARGV[0]: $!\n"' "$candidate" -IB - "$candidate" <<'PY'
+        /usr/bin/perl -e 'alarm 8; exec @ARGV or die "$ARGV[0]: $!\n"' "$candidate" -IB - "$candidate" \
+        "$(install_text '系统 /usr/bin/python3 不受支持。' "System /usr/bin/python3 is unsupported." "システムの /usr/bin/python3 は非対応です。")" \
+        "$(install_text 'Anaconda/conda 的 Python 不受支持。' "Anaconda or conda Python is unsupported." "Anaconda/conda の Python は非対応です。")" \
+        "$(install_text '锁定的 PyObjC 需要 Python 3.10 至 3.14。' "The pinned PyObjC needs Python 3.10 to 3.14." "固定された PyObjC には Python 3.10～3.14 が必要です。")" \
+        "$(install_text '解释器路径含不支持的字符。' "Unsupported characters in the interpreter path." "インタープリターのパスに非対応の文字があります。")" <<'PY'
 import sys
 from pathlib import Path
 
 requested = Path(sys.argv[1])
+system_python, conda_python, version_range, path_characters = sys.argv[2:6]
 executable = Path(sys.executable)
 prefixes = {Path(sys.prefix).resolve(), Path(sys.base_prefix).resolve()}
 resolved = (requested.resolve(), executable.resolve(), *prefixes)
 if Path("/usr/bin/python3") in resolved:
-    sys.exit("系统 /usr/bin/python3 不受支持。")
+    sys.exit(system_python)
 if any((parent / "conda-meta").is_dir() for path in resolved for parent in (path, *path.parents)):
-    sys.exit("Anaconda/conda 的 Python 不受支持。")
+    sys.exit(conda_python)
 conda_names = {"conda", ".conda", "anaconda", "anaconda3", "miniconda", "miniconda3",
                "miniforge", "miniforge3", "mambaforge", "micromamba"}
 if any(prefix.name.lower() in conda_names and
        any((prefix / command).exists() for command in ("bin/conda", "condabin/conda"))
        for prefix in prefixes):
-    sys.exit("Anaconda/conda 的 Python 不受支持。")
+    sys.exit(conda_python)
 if not (3, 10) <= sys.version_info[:2] <= (3, 14):
-    sys.exit("锁定的 PyObjC 需要 Python 3.10 至 3.14。")
+    sys.exit(version_range)
 import venv
 if any(ord(c) < 32 or ord(c) in (127, 0xFFFE, 0xFFFF) for c in str(executable)):
-    sys.exit("解释器路径含不支持的字符。")
+    sys.exit(path_characters)
 print(executable)
 PY
 }
@@ -851,7 +890,7 @@ install_main() {
     local python_choice=${SAFETY_WALL_PYTHON:-} explicit_python=0 python_path='' dry_run=0
     local consent='' allow_downgrade=0 settings_saved=0
     local repo sha backend='' choice requested_dir='' requested_label=''
-    local tray_choice=ask tray_stopped=0 wizard=0 detect=0 existing_dir
+    local tray_choice=ask tray_stopped=0 wizard=0 detect=0 existing_dir language=''
     local home_dir script_dir install_dir label agent_dir marker plist_path record domain owned loaded
     local change_lock='' stage='' agent_stage='' item stopped=0 updating=0 committed=0 bootstrap_attempted=0
     local python_download='' runtime_added=''
@@ -864,27 +903,32 @@ install_main() {
     while (( $# )); do
         case "$1" in
             -h|--help)
-                install_text '用法：bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python 路径或命令] [--install-dir 绝对路径] [--label 名称] [--dry-run]
+                install_text '用法：bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python 路径或命令] [--install-dir 绝对路径] [--label 名称] [--language zh|en|ja] [--dry-run]
 也可通过 SAFETY_WALL_PYTHON 指定 Python，--python 优先。
 默认安装到 ~/groupchat-safety-wall，Label 为 com.rabbitdobi.groupchatsafetywall。
 --tray / --no-tray 启用或关闭托盘登录启动。重装默认保留已有选择。
+--language 本次安装的提示语言；首次安装时也作为应用的界面语言（已存的不改）。不认识的按英文。
 --dry-run 预览配置、Claude 设置、扫描及托盘任务、Dot Bridge.app 入口。' \
-'Usage: bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python path] [--install-dir path] [--label name] [--dry-run]
+'Usage: bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python path] [--install-dir path] [--label name] [--language zh|en|ja] [--dry-run]
 --python takes priority over SAFETY_WALL_PYTHON.
 The default installation folder is ~/groupchat-safety-wall and the default label is "com.rabbitdobi.groupchatsafetywall".
 --tray / --no-tray controls startup at sign-in. Reinstalling preserves the existing choice by default.
+--language sets the language of the messages during this install and, on a first install, of the app (a saved choice is kept). Unknown values mean English.
 --dry-run previews configuration, Claude settings, scheduled scans, tray jobs and Dot Bridge.app.' \
-'使い方：bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python パス] [--install-dir 絶対パス] [--label 名前] [--dry-run]
+'使い方：bash install_mac.sh [--detect] [--backend claude|codex|agy|none] [--open-wizard] [--tray | --no-tray] [--python パス] [--install-dir 絶対パス] [--label 名前] [--language zh|en|ja] [--dry-run]
 --python は SAFETY_WALL_PYTHON より優先されます。
 既定の場所は ~/groupchat-safety-wall、ラベルは com.rabbitdobi.groupchatsafetywall です。
 --tray / --no-tray でログイン時の起動を指定します。再インストール時は既存の設定を引き継ぎます。
+--language はこのインストールの表示言語です。初回インストールではアプリの表示言語にもなります（保存済みの設定は変えません）。不明な値は英語になります。
 --dry-run は構成、Claude 設定、スキャン、トレイ、Dot Bridge.app のプレビューを表示します。'
                 printf '\n'
                 return 0
                 ;;
-            --backend|--me|--python|--install-dir|--label)
+            --backend|--me|--python|--install-dir|--label|--language)
                 [[ -n ${2:-} && $2 != --* ]] || die_local "$1 需要非空参数" "$1 requires a value" "$1 の値を指定してください"
                 case "$1" in
+                    # 安装引导和应用内更新传来的语言：本次安装的提示用它，首次安装时也存为应用的界面语言。
+                    --language) language=$(normal_language "$2"); export DOTBRIDGE_LANG=$language ;;
                     --backend)
                         case "$2" in
                             claude|codex|agy|none|api-openai|api-anthropic|api-gemini) backend=$2; consent=--confirmed ;;
@@ -913,6 +957,15 @@ The default installation folder is ~/groupchat-safety-wall and the default label
     label=${requested_label:-$label}
     [[ $label =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ && ${#label} -le 220 ]] || die_local "Label 含无效字符或太长" "Invalid or overly long label" "ラベルが無効または長すぎます"
     find_mac_install
+    # 同 Windows 安装脚本：没给 --language、也没设 DOTBRIDGE_LANG 时，提示随已有安装存的界面语言；
+    # 再定成一种交给辅助进程，一次安装只用一种语言。
+    if [[ -z ${DOTBRIDGE_LANG:-} && -n $existing_dir ]]; then
+        local saved
+        saved=$(saved_language "$existing_dir")
+        [[ -z $saved ]] || DOTBRIDGE_LANG=$saved
+    fi
+    DOTBRIDGE_LANG=$(install_text zh en ja)
+    export DOTBRIDGE_LANG
     if (( detect )); then print_mac_detection; return; fi
     if [[ -n $existing_dir ]]; then
         if [[ -n $requested_dir && ! $requested_dir -ef $existing_dir ]]; then
@@ -1081,8 +1134,10 @@ The default installation folder is ~/groupchat-safety-wall and the default label
     fi
     settings_saved=1
     printf "$(install_text '正在自检 Python、venv 和界面…\n' "Checking Python, venv and UI…\n" "Python、venv、画面を確認中…\n")"
+    local save_language
+    save_language=$(language_to_save)
     PATH="$agent_path:$search_path" "$python_path" -IB "$install_dir/install_snapshot.py" \
-        --finish "$install_dir" --check-only $consent
+        --finish "$install_dir" --check-only $consent ${save_language:+--language "$save_language"}
     /bin/mv -f -- "$agent_stage/new/${record##*/}" "$record"
     /bin/mv -f -- "$agent_stage/new/${plist_path##*/}" "$plist_path"
     bootstrap_attempted=1
@@ -1100,7 +1155,7 @@ The default installation folder is ~/groupchat-safety-wall and the default label
 
 tray_control() {
     local action=托盘 operation=$1 change_lock='' dry_run=0 agent_path python_path tray_choice restore_tray=0
-    local quitting_pid=${2:-} input_dir=${BASH_SOURCE[0]}
+    local quitting_pid=${2:-} input_dir=${BASH_SOURCE[0]} language
     case "$operation" in enable) tray_choice=on ;; disable) tray_choice=off ;; *) die_local "未知的托盘操作" "Unknown tray operation" "トレイ操作が無効です" ;; esac
     [[ -z $quitting_pid || ( $operation == disable && $quitting_pid =~ ^[1-9][0-9]*$ ) ]] || die_local "无效的托盘进程" "Invalid tray process" "トレイプロセスが無効です"
     export PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -1111,6 +1166,9 @@ tray_control() {
     [[ -f $install_dir/.safety-wall-install && ! -L $install_dir/.safety-wall-install ]] || die_local "没有安装标记" "Missing installation marker" "インストールマーカーがありません"
     label=$(/usr/bin/sed -n '2p' "$install_dir/.safety-wall-install")
     check_target_path
+    # 应用里开关自启：提示随应用的界面语言（本安装存的 language）；没存时照旧看 DOTBRIDGE_LANG 和系统语言。
+    language=$(saved_language "$install_dir")
+    [[ -z $language ]] || export DOTBRIDGE_LANG=$language
     lock_changes
     # EXIT runs after a function returns, so release explicitly on success.
     trap 'if (( restore_tray )) && (check_dotbridge && (( ! tray_loaded )) && [[ -f $tray_plist ]]); then

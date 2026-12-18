@@ -54,7 +54,9 @@ def check_destination(destination, release_names=()):
     if not os.path.lexists(destination):
         return
     if not destination.is_dir():
-        raise ValueError(f"安装目录 {destination} 已存在，但不是目录")
+        raise ValueError(_installer_text(f"安装目录 {destination} 已存在，但不是目录",
+                                         f"The installation folder {destination} exists but is not a folder",
+                                         f"インストール先 {destination} は存在しますが、フォルダーではありません"))
     allowed = FIRST_INSTALL_ALLOWED
     legacy = existing_install(destination)
     if legacy:
@@ -82,14 +84,31 @@ def check_destination(destination, release_names=()):
 
     foreign = sorted(entry.name for entry in destination.iterdir() if not owned_entry(entry))
     if foreign:
-        shown = "、".join(foreign[:5]) + (f" 等 {len(foreign)} 项" if len(foreign) > 5 else "")
+        shown = _installer_text("、", ", ", "、").join(foreign[:5])
+        if len(foreign) > 5:
+            shown += _installer_text(f" 等 {len(foreign)} 项", f", {len(foreign)} items in all", f" など {len(foreign)} 項目")
         if legacy:
-            raise ValueError(f"旧安装 {destination} 缺少与本目录匹配的安装标记，并含有发行文件以外的项目（{shown}）。"
-                             "请核对这些项目，将自己的文件移出安装目录，或删除确认不需要的文件后再更新。")
-        raise ValueError(
+            raise ValueError(_installer_text(
+                f"旧安装 {destination} 缺少与本目录匹配的安装标记，并含有发行文件以外的项目（{shown}）。"
+                "请核对这些项目，将自己的文件移出安装目录，或删除确认不需要的文件后再更新。",
+                f"The old installation {destination} has no installation marker that matches this folder and holds "
+                f"items other than release files ({shown}). Check them, then move your own files out of the "
+                "installation folder or delete the ones you are sure you do not need, and update again.",
+                f"古いインストール {destination} には、このフォルダーと一致するインストールマーカーがなく、"
+                f"リリースファイル以外の項目があります（{shown}）。これらを確認し、ご自身のファイルをインストール先の外へ"
+                "移すか、不要と確認できたファイルを削除してから更新してください。"))
+        raise ValueError(_installer_text(
             f"安装目录 {destination} 里已经有别的文件（{shown}），又不是安全墙的安装目录。"
             "卸载时带 -RemoveFiles 会删除整个安装目录，所以不装进这里，什么都没有改动。"
-            "请换一个不存在或空的目录；如果这些是安全墙上次没装完留下的，核对后删掉再装。")
+            "请换一个不存在或空的目录；如果这些是安全墙上次没装完留下的，核对后删掉再装。",
+            f"The installation folder {destination} already holds other files ({shown}) and is not a safety wall "
+            "installation folder. Uninstalling with -RemoveFiles deletes the whole installation folder, so nothing "
+            "is installed here and nothing was changed. Choose a folder that does not exist or is empty. If these "
+            "files were left by an unfinished safety wall install, check them, delete them and install again.",
+            f"インストール先 {destination} にはほかのファイル（{shown}）があり、安全ウォールのインストール先でもありません。"
+            "-RemoveFiles を付けてアンインストールするとインストール先全体を削除するため、ここにはインストールせず、"
+            "何も変更していません。存在しないフォルダーか空のフォルダーを選んでください。安全ウォールの前回の"
+            "インストールが途中で終わって残ったファイルなら、確認して削除してからインストールし直してください。"))
 
 
 def marker_text(destination):
@@ -148,7 +167,7 @@ def install_command(backend):
                 "curl -fsSL https://antigravity.google/cli/install.sh | bash")
     if backend == "codex":
         return "npm i -g @openai/codex"
-    raise ValueError("无效的 AI 后端")
+    raise ValueError(_installer_text("无效的 AI 后端", "Invalid AI backend", "AI バックエンドが無効です"))
 
 
 def warn_if_missing(config, backend, root, search_path, *, resolve_default=False):
@@ -181,28 +200,36 @@ def warn_if_missing(config, backend, root, search_path, *, resolve_default=False
         if path.is_file() and os.access(path, os.X_OK):
             config[backend + "_path"] = str(path)
             return
-    print(f"尚未安装 {backend}，请在安装引导中设置。", file=sys.stderr)
+    print(_installer_text(f"尚未安装 {backend}，请在安装引导中设置。", f"{backend} is not installed yet. Set it up in Setup.",
+                          f"{backend} はまだインストールされていません。セットアップで設定してください。"), file=sys.stderr)
+
+
+def _json_object_error(path):
+    return ValueError(_installer_text(f"需要 JSON 对象：{path}", f"Expected a JSON object · {path}",
+                                      f"JSON オブジェクトが必要です · {path}"))
 
 
 def prepare_config(root, template, backend, output, search_path=None):
     if backend not in BACKENDS:
-        raise ValueError("无效的 ai_backend")
+        raise ValueError(_installer_text("无效的 ai_backend", "Invalid ai_backend", "ai_backend が無効です"))
     config = root / "config.json"
     example = json.loads(template.read_text(encoding="utf-8-sig"))
     if not isinstance(example, dict):
-        raise ValueError(f"需要 JSON 对象：{template}")
+        raise _json_object_error(template)
     if os.path.lexists(config):
         if not _plain_entry(config, stat.S_ISREG):
-            raise ValueError(f"需要普通配置文件：{config}")
+            raise ValueError(_installer_text(f"需要普通配置文件：{config}", f"Expected a regular configuration file · {config}",
+                                             f"通常の構成ファイルが必要です · {config}"))
         data = json.loads(config.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict):
-            raise ValueError(f"需要 JSON 对象：{config}")
+            raise _json_object_error(config)
     else:
         # Even an older release template may contain a sample group.
         data = dict(example, repos=[])
     repos = data.setdefault("repos", [])
     if not isinstance(repos, list) or not all(isinstance(entry, dict) for entry in repos):
-        raise ValueError("repos 必须是仓库配置对象的数组")
+        raise ValueError(_installer_text("repos 必须是仓库配置对象的数组", "repos must be an array of repository configuration objects",
+                                         "repos はリポジトリ構成オブジェクトの配列にしてください"))
     key = backend + "_path"
     old_cli = data.get(key)
     discover_cli = key not in data or old_cli == example.get(key)
@@ -225,7 +252,8 @@ def prepare_config(root, template, backend, output, search_path=None):
     data["ai_backend"] = backend
     content = json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     if output is None:
-        print("配置预览 config.json：\n" + content)
+        print(_installer_text("配置预览 config.json：\n", "Configuration preview config.json:\n",
+                              "構成のプレビュー config.json：\n") + content)
         report_setup(root, data, preview=True)
         return
     atomic_write(output, content.encode("utf-8"), temp_dir=output.parent)
@@ -233,7 +261,9 @@ def prepare_config(root, template, backend, output, search_path=None):
     if data.get(key) != old_cli:
         changed.append(key)
     changed.extend(k for k, v in old_tools.items() if data.get(k) != v)
-    print("自动补全的配置项：" + ("、".join(changed) or "无"))
+    print(_installer_text("自动补全的配置项：" + ("、".join(changed) or "无"),
+                          "Configuration items filled in automatically · " + (", ".join(changed) or "none"),
+                          "自動で補った構成項目 · " + ("、".join(changed) or "なし")))
 
 
 def atomic_write(output, content, *, temp_dir):
@@ -325,7 +355,8 @@ def venv_python(root):
 
 
 def invalid_constant(value):
-    raise ValueError(f"JSON 含无效的数值：{value}")
+    raise ValueError(_installer_text(f"JSON 含无效的数值：{value}", f"JSON has an invalid number · {value}",
+                                     f"JSON に無効な数値があります · {value}"))
 
 
 def merge_settings(root, folder, me, preview):
@@ -338,29 +369,33 @@ def merge_settings(root, folder, me, preview):
             if os.path.lexists(item):
                 info = item.lstat()
                 if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                    raise ValueError("设置路径含链接")
+                    raise ValueError(_installer_text("设置路径含链接", "The settings path contains a link",
+                                                     "設定のパスにリンクが含まれています"))
         if path.exists():
             if not path.is_file():
-                raise ValueError("需要普通设置文件")
+                raise ValueError(_installer_text("需要普通设置文件", "Expected a regular settings file", "通常の設定ファイルが必要です"))
             original = path.read_bytes()
         settings = ({} if original is None else
                     json.loads(original.decode("utf-8-sig"), parse_constant=invalid_constant))
         if not isinstance(settings, dict):
-            raise ValueError("需要 JSON 对象")
+            raise ValueError(_installer_text("需要 JSON 对象", "Expected a JSON object", "JSON オブジェクトが必要です"))
         env = settings.setdefault("env", {})
         hooks = settings.setdefault("hooks", {})
         if not isinstance(env, dict) or not isinstance(hooks, dict):
-            raise ValueError("env 和 hooks 必须是对象")
+            raise ValueError(_installer_text("env 和 hooks 必须是对象", "env and hooks must be objects",
+                                             "env と hooks はオブジェクトにしてください"))
         sessions = hooks.setdefault("SessionStart", [])
         if not isinstance(sessions, list):
-            raise ValueError("SessionStart 必须是数组")
+            raise ValueError(_installer_text("SessionStart 必须是数组", "SessionStart must be an array",
+                                             "SessionStart は配列にしてください"))
         merged = []
         inserted = False
         commands = _hook_commands(root, folder)
         roots = (root, root.resolve())
         for group in sessions:
             if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
-                raise ValueError("SessionStart 条目缺少 hooks 数组")
+                raise ValueError(_installer_text("SessionStart 条目缺少 hooks 数组", "A SessionStart entry has no hooks array",
+                                                 "SessionStart の項目に hooks 配列がありません"))
             keep = []
             for entry in group["hooks"]:
                 command = _command_text(entry)
@@ -371,16 +406,29 @@ def merge_settings(root, folder, me, preview):
                         inserted = True
                     continue
                 if target in roots:
-                    print(f"保留本安装追加了命令的钩子，报告会运行两次：{target}")
+                    print(_installer_text(f"保留本安装追加了命令的钩子，报告会运行两次：{target}",
+                                          f"Keeping this installation's hook with added commands; the report will run twice · {target}",
+                                          f"コマンドが追加されたこのインストールのフックを残します。レポートは 2 回実行されます · {target}"))
                 elif target is not None:
                     if _missing_report(target):
                         if not extended:
-                            print(f"移除失效的 SessionStart 钩子：{target / 'main.py'}")
+                            print(_installer_text(f"移除失效的 SessionStart 钩子：{target / 'main.py'}",
+                                                  f"Removing a stale SessionStart hook · {target / 'main.py'}",
+                                                  f"無効になった SessionStart フックを削除します · {target / 'main.py'}"))
                             continue
-                        print(f"保留追加了命令的失效钩子：{target / 'main.py'}。请手动核对追加的操作。")
+                        print(_installer_text(f"保留追加了命令的失效钩子：{target / 'main.py'}。请手动核对追加的操作。",
+                                              f"Keeping a stale hook with added commands · {target / 'main.py'}. "
+                                              "Check the added commands by hand.",
+                                              f"コマンドが追加された無効なフックを残します · {target / 'main.py'}。"
+                                              "追加された操作を手動で確認してください。"))
                     else:
-                        print(f"保留其他安装的 SessionStart 钩子：{target}。如需移除，请在 {path} "
-                              f"的 hooks.SessionStart 中删除调用 {target / 'main.py'} 的命令条目。")
+                        print(_installer_text(f"保留其他安装的 SessionStart 钩子：{target}。如需移除，请在 {path} "
+                                              f"的 hooks.SessionStart 中删除调用 {target / 'main.py'} 的命令条目。",
+                                              f"Keeping another installation's SessionStart hook · {target}. To remove it, "
+                                              f"delete the command entry that calls {target / 'main.py'} under "
+                                              f"hooks.SessionStart in {path}.",
+                                              f"別のインストールの SessionStart フックを残します · {target}。削除するには、{path} の "
+                                              f"hooks.SessionStart で {target / 'main.py'} を呼ぶコマンド項目を削除してください。"))
                 keep.append(entry)
             if keep or not group["hooks"]:
                 merged.append(dict(group, hooks=keep))
@@ -388,22 +436,26 @@ def merge_settings(root, folder, me, preview):
             merged.append({"hooks": [hook]})
         hooks["SessionStart"] = merged
         if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:
-            print(f"将更新 Claude 设置中的 BRIDGE_ME 为 {me}")
+            print(_installer_text(f"将更新 Claude 设置中的 BRIDGE_ME 为 {me}", f"Updating BRIDGE_ME in the Claude settings to {me}",
+                                  f"Claude 設定の BRIDGE_ME を {me} に更新します"))
         env["BRIDGE_ME"] = me
         content = json.dumps(settings, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     except (ValueError, OSError) as error:
-        print(f"警告：{path} 无法自动合并（{error}）。请手动合并以下内容：")
+        print(_installer_text(f"警告：{path} 无法自动合并（{error}）。请手动合并以下内容：",
+                              f"Warning: {path} cannot be merged automatically ({error}). Merge the following by hand:",
+                              f"警告：{path} を自動で統合できません（{error}）。次の内容を手動で統合してください："))
         print(json.dumps(snippet, ensure_ascii=False, indent=2))
-        return "Claude 设置需要手动合并"
+        return _installer_text("Claude 设置需要手动合并", "Merge the Claude settings by hand", "Claude 設定を手動で統合してください")
     if preview:
-        print(f"Claude 设置合并预览 {path}：\n{content}")
-        return "已预览 Claude 设置"
+        print(_installer_text(f"Claude 设置合并预览 {path}：\n{content}", f"Claude settings merge preview {path}:\n{content}",
+                              f"Claude 設定の統合プレビュー {path}：\n{content}"))
+        return _installer_text("已预览 Claude 设置", "Previewed the Claude settings", "Claude 設定をプレビューしました")
     if original is None or settings != json.loads(original.decode("utf-8-sig")):
         path.parent.mkdir(exist_ok=True)
         if original is not None:
             write_settings_file(path.with_suffix(".json.bak"), original)
         write_settings_file(path, content.encode("utf-8"))
-    return "Claude 设置已合并"
+    return _installer_text("Claude 设置已合并", "Merged the Claude settings", "Claude 設定を統合しました")
 
 
 def _same_command(command, ours):
@@ -433,7 +485,9 @@ def strip_settings(settings, commands, drop_identity, *, notice_roots=(), exact_
                     if matches:
                         continue
                     if notice_roots and _report_hook(command, notice_roots)[0] in notice_roots:
-                        print(f"保留仍调用本安装的自定义钩子，请核对：{command}")
+                        print(_installer_text(f"保留仍调用本安装的自定义钩子，请核对：{command}",
+                                              f"Keeping a custom hook that still calls this installation. Check it · {command}",
+                                              f"このインストールをまだ呼ぶカスタムフックを残します。確認してください · {command}"))
                     keep.append(entry)
                 if len(keep) != len(group["hooks"]):
                     removed = True
@@ -474,7 +528,9 @@ def unmerge_settings(root, folder, drop_identity, preview, *, aliases=()):
         if os.path.lexists(item):
             info = item.lstat()
             if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                return f"警告：{item} 是链接，未自动清理，请手动检查"
+                return _installer_text(f"警告：{item} 是链接，未自动清理，请手动检查",
+                                       f"Warning: {item} is a link and was not cleaned up automatically. Check it by hand",
+                                       f"警告：{item} はリンクのため自動では片付けていません。手動で確認してください")
     notes = []
     current = None
     installed_me = None
@@ -482,20 +538,34 @@ def unmerge_settings(root, folder, drop_identity, preview, *, aliases=()):
         try:
             settings = json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=invalid_constant)
             if not isinstance(settings, dict):
-                raise ValueError("需要 JSON 对象")
+                raise ValueError(_installer_text("需要 JSON 对象", "Expected a JSON object", "JSON オブジェクトが必要です"))
         except (ValueError, OSError) as error:
-            return f"警告：{path} 无法解析（{error}），未自动清理；请手动删掉其中指向 {root} 的 SessionStart 钩子"
+            return _installer_text(f"警告：{path} 无法解析（{error}），未自动清理；请手动删掉其中指向 {root} 的 SessionStart 钩子",
+                                   f"Warning: {path} cannot be parsed ({error}) and was not cleaned up automatically. "
+                                   f"Delete the SessionStart hooks in it that point to {root} by hand",
+                                   f"警告：{path} を解析できないため（{error}）、自動では片付けていません。"
+                                   f"その中の {root} を指す SessionStart フックを手動で削除してください")
         installed_me = _identity(settings)
         current, changed = strip_settings(settings, commands, drop_identity,
                                           notice_roots=(root, root.resolve(), *aliases))
         if not changed:
-            notes.append(f"{path}：没有本安装合并的项")
+            notes.append(_installer_text(f"{path}：没有本安装合并的项", f"{path} · nothing merged by this installation",
+                                         f"{path} · このインストールが統合した項目はありません"))
         elif not current:
-            notes.append(f"删除 {path}（去掉本安装合并的项后为空）")
+            notes.append(_installer_text(f"删除 {path}（去掉本安装合并的项后为空）",
+                                         f"Deleting {path} (empty without the items merged by this installation)",
+                                         f"{path} を削除します（このインストールが統合した項目を除くと空になります）"))
             if not preview:
                 path.unlink()
         else:
-            notes.append(f"从 {path} 去掉本安装合并的项" + ("和 BRIDGE_ME" if drop_identity else "（保留 BRIDGE_ME）"))
+            if drop_identity:
+                notes.append(_installer_text(f"从 {path} 去掉本安装合并的项和 BRIDGE_ME",
+                                             f"Removing the items merged by this installation and BRIDGE_ME from {path}",
+                                             f"{path} から、このインストールが統合した項目と BRIDGE_ME を削除します"))
+            else:
+                notes.append(_installer_text(f"从 {path} 去掉本安装合并的项（保留 BRIDGE_ME）",
+                                             f"Removing the items merged by this installation from {path} (keeping BRIDGE_ME)",
+                                             f"{path} から、このインストールが統合した項目を削除します（BRIDGE_ME は残します）"))
             if not preview:
                 content = json.dumps(current, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
                 write_settings_file(path, content.encode("utf-8"))
@@ -509,12 +579,21 @@ def unmerge_settings(root, folder, drop_identity, preview, *, aliases=()):
         except (ValueError, OSError):
             redundant = False
         if redundant:
-            notes.append(f"删除安装器留下的备份 {backup}（与现有设置相同，只差本安装的项）")
+            notes.append(_installer_text(f"删除安装器留下的备份 {backup}（与现有设置相同，只差本安装的项）",
+                                         f"Deleting the installer's backup {backup} (the same as the current settings "
+                                         "apart from this installation's items)",
+                                         f"インストーラーが残したバックアップ {backup} を削除します（このインストールの項目"
+                                         "以外は現在の設定と同じです）"))
             if not preview:
                 backup.unlink()
         else:
-            notes.append(f"保留 {backup}：它和现有设置不同，可能含你自己的改动，请自行核对后删除")
-    return "；".join(notes) or f"{path}：不存在，跳过"
+            notes.append(_installer_text(f"保留 {backup}：它和现有设置不同，可能含你自己的改动，请自行核对后删除",
+                                         f"Keeping {backup}: it differs from the current settings and may hold your own "
+                                         "changes. Check it and delete it yourself",
+                                         f"{backup} を残します。現在の設定と異なり、ご自身の変更が含まれている可能性があります。"
+                                         "確認してからご自身で削除してください"))
+    return (_installer_text("；", "; ", "。").join(notes)
+            or _installer_text(f"{path}：不存在，跳过", f"{path} · does not exist, skipped", f"{path} · ありません。スキップします"))
 
 
 def hook_folder(root, entry, *, uninstall=False):
@@ -552,7 +631,9 @@ def report_setup(root, config, *, preview, hooks=True, check=True):
             if folder.is_dir():
                 print(merge_settings(root, folder, me, preview))
             else:
-                print(f"工作目录不存在，跳过 Claude 设置：{folder}")
+                print(_installer_text(f"工作目录不存在，跳过 Claude 设置：{folder}",
+                                      f"The work folder does not exist; skipping Claude settings · {folder}",
+                                      f"作業フォルダーがないため、Claude 設定をスキップします · {folder}"))
     if not check:
         return
     ok = True
@@ -561,21 +642,32 @@ def report_setup(root, config, *, preview, hooks=True, check=True):
             ok = subprocess.run([str(venv_python(root)), "-I", str(root / "main.py"),
                                  "selftest", "--install"], cwd=root).returncode == 0
         except OSError as error:
-            print(f"无法运行自检：{error}", file=sys.stderr)
+            print(_installer_text(f"无法运行自检：{error}", f"Cannot run the self-test · {error}",
+                                  f"自己テストを実行できません · {error}"), file=sys.stderr)
             ok = False
-    print("干跑汇总" if preview else "安装汇总")
+    print(_installer_text("干跑汇总", "Dry run summary", "プレビューの概要") if preview else
+          _installer_text("安装汇总", "Installation summary", "インストールの概要"))
     if backend in CLI_BACKENDS:
-        print(f"{backend} 路径：{config.get(backend + '_path', '')}")
+        path = config.get(backend + '_path', '')
+        print(_installer_text(f"{backend} 路径：{path}", f"{backend} path · {path}", f"{backend} のパス · {path}"))
     elif backend == "none":
-        print("先跳过 AI 分析，本地检查照常运行。可在安装引导或设置中选择后端。")
+        print(_installer_text("先跳过 AI 分析，本地检查照常运行。可在安装引导或设置中选择后端。",
+                              "Skipping AI analysis for now; local checks run as usual. Choose a backend in Setup or Settings.",
+                              "AI 分析はいったんスキップし、ローカルのチェックは通常どおり実行します。"
+                              "バックエンドはセットアップまたは設定で選べます。"))
     else:
-        print(f"AI 后端：{backend}")
+        print(_installer_text(f"AI 后端：{backend}", f"AI backend · {backend}", f"AI バックエンド · {backend}"))
     if not config["repos"]:
-        print("打开 Dot Bridge，选择“添加群组”加入群聊。")
+        print(_installer_text("打开 Dot Bridge，选择“添加群组”加入群聊。", 'Open Dot Bridge and choose "Add group" to join a group chat.',
+                              "Dot Bridge を開き、「グループを追加」を選んでグループチャットに参加してください。"))
     elif backend not in ("none", "claude"):
-        print("每次开始新会话时，请对助手说“看看群聊”。")
+        print(_installer_text("每次开始新会话时，请对助手说“看看群聊”。",
+                              'At the start of each new session, say "check the group chat" to your assistant.',
+                              "新しいセッションを始めるたびに、アシスタントに「グループチャットを見て」と伝えてください。"))
     if not ok:
-        raise ValueError("自检未通过，请按上面的提示修正后重跑安装")
+        raise ValueError(_installer_text("自检未通过，请按上面的提示修正后重跑安装",
+                                         "The self-test failed. Fix the problems shown above and run the installation again",
+                                         "自己テストに失敗しました。上の表示に従って修正してから、インストールをやり直してください"))
 
 
 def snapshot_archive(git, sha, *paths):
@@ -680,7 +772,8 @@ def release_entries(archive, tree, include=None):
         if (path.anchor or ".." in path.parts or any(
             p.endswith((".", " ")) or ":" in p or is_reserved(p) for p in path.parts
         ) or stat.S_ISLNK(member.external_attr >> 16)):
-            raise ValueError(f"不支持的归档路径：{member.filename}")
+            raise ValueError(_installer_text(f"不支持的归档路径：{member.filename}", f"Unsupported archive path · {member.filename}",
+                                             f"対応していないアーカイブのパスです · {member.filename}"))
         dirs.update(path.parents)
         if member.is_dir():
             dirs.add(path)
@@ -708,7 +801,8 @@ def program_archive(repo, sha, tree, include, root=None):
     names = git("ls-tree", "-z", "--name-only", obj).split(b"\0")
     paths = [prefix + name for name in include if name.encode() in names]
     if not paths:
-        raise ValueError("提交中没有程序文件")
+        raise ValueError(_installer_text("提交中没有程序文件", "The commit has no program files",
+                                         "コミットにプログラムファイルがありません"))
     return snapshot_archive(git, sha, *paths)
 
 
@@ -726,7 +820,8 @@ def extracted_archive(source, include):
             elif _plain_entry(path, stat.S_ISREG):
                 archive.write(path, path.relative_to(source))
             else:
-                raise ValueError(f"不支持的发行文件或链接：{path}")
+                raise ValueError(_installer_text(f"不支持的发行文件或链接：{path}", f"Unsupported release file or link · {path}",
+                                                 f"対応していないリリースファイルまたはリンクです · {path}"))
     return zipfile.ZipFile(buffer)
 
 
@@ -745,20 +840,26 @@ def install(source, destination, revision, dry_run, backend="none", *, desktop=F
     destination = destination.resolve()
     origin = repo or source
     if destination.is_relative_to(origin) or origin.is_relative_to(destination):
-        raise ValueError(f"安装目录必须与工作树分开：{destination}")
+        raise ValueError(_installer_text(f"安装目录必须与工作树分开：{destination}",
+                                         f"The installation folder must be separate from the working tree · {destination}",
+                                         f"インストール先は作業ツリーと別にしてください · {destination}"))
     if not existing_install(destination):
         check_destination(destination)
 
     if repo:
         sha = revision_sha(repo, destination, revision)
         tree = source.relative_to(repo).as_posix()
-        print(f"安装提交 {sha} 到 {destination}")
+        print(_installer_text(f"安装提交 {sha} 到 {destination}", f"Installing commit {sha} to {destination}",
+                              f"コミット {sha} を {destination} にインストールします"))
         archive = program_archive(repo, sha, tree, WINDOWS_FILES, destination)
     else:
         if revision != "HEAD":
-            raise ValueError("解压目录不能指定 Git 提交")
+            raise ValueError(_installer_text("解压目录不能指定 Git 提交", "A Git commit cannot be given for an extracted folder",
+                                             "展開したフォルダーには Git コミットを指定できません"))
         sha, tree = "", "."
-        print(f"从解压目录 {source} 安装到 {destination}")
+        print(_installer_text(f"从解压目录 {source} 安装到 {destination}",
+                              f"Installing from the extracted folder {source} to {destination}",
+                              f"展開したフォルダー {source} から {destination} にインストールします"))
         archive = extracted_archive(source, WINDOWS_FILES)
     with archive:
         prefix = archive_prefix(tree)
@@ -771,10 +872,15 @@ def install(source, destination, revision, dry_run, backend="none", *, desktop=F
                      "install_snapshot.py", "uninstall_windows.ps1", *("bridge-template/" + t for t in templates),
                      "requirements-ui.txt", "requirements-ui-build.txt", "install_venv.py", "install_windows.ps1"):
             if Path(name) not in files:
-                raise ValueError(f"发行文件缺少 {name}")
+                raise ValueError(_installer_text(f"发行文件缺少 {name}", f"The release is missing {name}",
+                                                 f"リリースファイルに {name} がありません"))
         tray_script = Path("swall/tray/startup_windows.ps1")
         if desktop and tray_script not in files:
-            raise ValueError("发行文件没有 Dot Bridge 登录启动支持；请使用对应版本的安装脚本")
+            raise ValueError(_installer_text("发行文件没有 Dot Bridge 登录启动支持；请使用对应版本的安装脚本",
+                                             "This release cannot start Dot Bridge at sign-in. Use the install script of the "
+                                             "matching version",
+                                             "このリリースはログイン時の Dot Bridge の起動に対応していません。"
+                                             "対応するバージョンのインストールスクリプトを使ってください"))
 
         # Replace top-level code directories as units to retire stale modules and bytecode.
         top_level = {p for p in dirs | files.keys() if len(p.parts) == 1} | {Path("installed_commit.txt")}
@@ -783,20 +889,33 @@ def install(source, destination, revision, dry_run, backend="none", *, desktop=F
         for path in sorted(top_level):
             target = destination / path
             if os.path.lexists(target) and getattr(target.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                raise ValueError(f"安装目录含意外链接：{target}")
+                raise ValueError(_installer_text(f"安装目录含意外链接：{target}",
+                                                 f"Unexpected link in the installation folder · {target}",
+                                                 f"インストール先に予期しないリンクがあります · {target}"))
             if path in dirs:
-                print(f"替换目录 {path}/")
+                print(_installer_text(f"替换目录 {path}/", f"Replacing folder {path}/", f"フォルダー {path}/ を置き換えます"))
         for path in sorted(files):
-            print(f"复制 {path}")
+            print(_installer_text(f"复制 {path}", f"Copying {path}", f"{path} をコピーします"))
         for name in NOT_INSTALLED:
             if repo and os.path.lexists(destination / name):
-                print(f"核对 {name}，只撤掉与原安装提交相同的文档")
-        print("保留 data/，按已审阅的依赖创建或复用 venv/")
+                print(_installer_text(f"核对 {name}，只撤掉与原安装提交相同的文档",
+                                      f"Checking {name}; removing only documents identical to the installed commit",
+                                      f"{name} を確認し、インストール済みのコミットと同じ文書だけを外します"))
+        print(_installer_text("保留 data/，按已审阅的依赖创建或复用 venv/",
+                              "Keeping data/; creating or reusing venv/ from the reviewed dependencies",
+                              "data/ を残し、レビュー済みの依存関係で venv/ を作成または再利用します"))
         if existing_install(destination):
-            print("替换程序文件前，停止本安装的审核窗口和 WebView2。")
-        print(f"记录 installed_commit.txt = {sha}" if sha else "清空 installed_commit.txt")
+            print(_installer_text("替换程序文件前，停止本安装的审核窗口和 WebView2。",
+                                  "Stopping this installation's review window and WebView2 before replacing program files.",
+                                  "プログラムファイルを置き換える前に、このインストールの確認画面と WebView2 を終了します。"))
+        if sha:
+            print(_installer_text(f"记录 installed_commit.txt = {sha}", f"Recording installed_commit.txt = {sha}",
+                                  f"installed_commit.txt = {sha} を記録します"))
+        else:
+            print(_installer_text("清空 installed_commit.txt", "Clearing installed_commit.txt", "installed_commit.txt を空にします"))
         if os.name == "nt":
-            print(f"写安装标记 {MARKER}")
+            print(_installer_text(f"写安装标记 {MARKER}", f"Writing the installation marker {MARKER}",
+                                  f"インストールマーカー {MARKER} を書き込みます"))
         if dry_run:
             prepare_config(requested_destination, zipfile.Path(archive, prefix + "config.example.json"),
                            backend, None)
@@ -884,31 +1003,82 @@ def _backend_from(config):
     return backend if backend in BACKENDS else None
 
 
-def apply_install_backend(root, backend, pending=None):
+def apply_install_backend(root, backend, pending=None, language=None):
     settings = root / "data/settings.json"
     if os.path.lexists(settings.parent) and not _plain_entry(settings.parent, stat.S_ISDIR):
-        raise ValueError("本机设置目录不能是链接")
+        raise ValueError(_installer_text("本机设置目录不能是链接", "The local settings folder cannot be a link",
+                                         "この端末の設定フォルダーはリンクにできません"))
     if os.path.lexists(settings) and not _plain_entry(settings, stat.S_ISREG):
-        raise ValueError("本机设置文件不能是链接")
+        raise ValueError(_installer_text("本机设置文件不能是链接", "The local settings file cannot be a link",
+                                         "この端末の設定ファイルはリンクにできません"))
     settings.parent.mkdir(exist_ok=True)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from swall.backends import read_settings, update_settings
     previous = read_settings(settings.parent) if settings.exists() else {}
     if "tray_enabled" in previous and type(previous["tray_enabled"]) is not bool:
-        raise ValueError("settings.json tray_enabled 无效，请备份后修复设置")
+        raise ValueError(_installer_text("settings.json tray_enabled 无效，请备份后修复设置",
+                                         "settings.json has an invalid tray_enabled. Back it up, then fix the settings",
+                                         "settings.json の tray_enabled が無効です。バックアップしてから設定を修正してください"))
     if pending is None:
         pending = backend == "none" and (previous.get("ai_backend") != "none"
                                          or previous.get("ai_choice_pending", False))
-    update_settings(settings.parent, {"ai_backend": backend, "ai_config_backend": backend,
-                                      "ai_choice_pending": pending})
+    changes = {"ai_backend": backend, "ai_config_backend": backend, "ai_choice_pending": pending}
+    # 安装引导选的语言（--language）只给还没存界面语言的安装定下来；已存的（含使用者在应用里改的）不覆盖。
+    if language and previous.get("language") not in ("zh", "en", "ja"):
+        changes["language"] = language
+    update_settings(settings.parent, changes)
+
+
+# 本安装存的界面语言（data/settings.json 的 language）；main() 对给了安装目录的操作读一次。
+_saved_language = None
+
+
+def _remember_saved_language(root):
+    """记下 root 存的界面语言（zh、en、ja）。只读普通文件，读不了或不认识时不记。"""
+    global _saved_language
+    try:
+        settings = Path(root) / "data/settings.json"
+        if _plain_entry(settings.parent, stat.S_ISDIR) and _plain_entry(settings, stat.S_ISREG):
+            value = json.loads(settings.read_text("utf-8-sig")).get("language")
+            if value in ("zh", "en", "ja"):
+                _saved_language = value
+    except (OSError, ValueError, AttributeError, RecursionError):
+        pass
+
+
+def _system_language():
+    """系统显示语言：Windows 同安装脚本（GetUserDefaultUILanguage），别处同 Mac 安装脚本（LC_ALL、LC_MESSAGES、LANG）。"""
+    if os.name == "nt":
+        try:
+            import ctypes
+            return {0x04: "zh", 0x11: "ja"}.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF, "en")
+        except (AttributeError, OSError):
+            import locale
+            return locale.getlocale()[0] or "en"
+    return next((os.environ[name] for name in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(name)), "en")
+
+
+def _language_code(value):
+    """zh*、ja*（及 Windows 的 Chinese_*、Japanese_*）归到 zh、ja，其余按英文。"""
+    value = (value or "").lower()
+    if value.startswith(("ja", "japanese")):
+        return "ja"
+    return "zh" if value.startswith(("zh", "chinese")) else "en"
+
+
+# 只在作为命令行运行时（见文件末尾）为 True。应用把本模块当库导入时（加群、关联工作目录时合并 Claude 设置，
+# 安装引导取后端的安装命令）照上游约定一律用中文，由应用的出口按界面语言翻；groupadmin 还拿
+# merge_settings 的返回值作比较，它不能随安装器或系统的语言变。
+_command_line = False
 
 
 def _installer_text(zh, en, ja):
-    import locale
-    lang = (os.environ.get("DOTBRIDGE_LANG") or locale.getlocale()[0] or "en").lower()
-    if lang.startswith(("ja", "japanese")):
-        return ja
-    return zh if lang.startswith(("zh", "chinese")) else en
+    """命令行运行时按语言三选一：DOTBRIDGE_LANG（安装、卸载脚本按各自的顺序定好后交给本进程，一次安装只用一种语言）
+    → 本安装存的界面语言 → 系统显示语言；认不出的按英文。被应用当库导入时一律是中文。"""
+    if not _command_line:
+        return zh
+    lang = _language_code(os.environ.get("DOTBRIDGE_LANG") or _saved_language or _system_language())
+    return {"zh": zh, "en": en, "ja": ja}[lang]
 
 
 def saved_choice(root, key):
@@ -918,9 +1088,11 @@ def saved_choice(root, key):
     except FileNotFoundError:
         settings = {}
     if not isinstance(settings, dict):
-        raise ValueError("settings.json 需要 JSON 对象")
+        raise ValueError(_installer_text("settings.json 需要 JSON 对象", "settings.json must be a JSON object",
+                                         "settings.json は JSON オブジェクトにしてください"))
     if key in settings and type(settings[key]) is not bool:
-        raise ValueError(f"settings.json 的 {key} 必须为布尔值")
+        raise ValueError(_installer_text(f"settings.json 的 {key} 必须为布尔值", f"{key} in settings.json must be true or false",
+                                         f"settings.json の {key} は true か false にしてください"))
     return settings.get(key)
 
 
@@ -987,17 +1159,19 @@ def build_dotbridge_app(root, output):
                 header = struct.pack(">4sI4sI", b"icns", 16 + size, b"ic08", 8 + size)
                 (resources / "Dot Bridge.icns").write_bytes(header + png)
                 return
-    raise ValueError("app.ico 缺少 256 像素的 PNG")
+    raise ValueError(_installer_text("app.ico 缺少 256 像素的 PNG", "app.ico has no 256-pixel PNG",
+                                     "app.ico に 256 ピクセルの PNG がありません"))
 
 
 def rollback(root, transaction):
     if (transaction.parent.resolve() != root.resolve() or not transaction.name.startswith(STAGING_PREFIX)
             or not _plain_entry(transaction, stat.S_ISDIR)):
-        raise ValueError("Invalid update directory")
+        raise ValueError(_installer_text("更新目录无效", "Invalid update directory", "更新フォルダーが無効です"))
     backup = transaction / "old"
     for name in json.loads((transaction / "files.json").read_text()):
         if name not in (*WINDOWS_FILES, "installed_commit.txt", MARKER, "config.json"):
-            raise ValueError("Unexpected release file")
+            raise ValueError(_installer_text("意外的发行文件", "Unexpected release file",
+                                             "予期しないリリースファイルです"))
         (root / name).rename(transaction / "new" / name)
         if (backup / name).exists():
             (backup / name).rename(root / name)
@@ -1008,15 +1182,29 @@ def rollback(root, transaction):
             item.rename(target)
 
 
+def _parse(parser, argv=None):
+    """解析参数，并记下所给安装目录存的界面语言：之后的提示随它（DOTBRIDGE_LANG 仍优先）。"""
+    args = parser.parse_args(argv)
+    root = getattr(args, "root", None) or getattr(args, "destination", None)
+    if root is not None:
+        _remember_saved_language(root)
+    return args
+
+
 def main():
+    global _saved_language
+    _saved_language = None
     if sys.argv[1:2] == ["--rollback"]:
+        _remember_saved_language(Path(sys.argv[2]))
         rollback(Path(sys.argv[2]), Path(sys.argv[3]))
         return
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=_installer_text(
+        __doc__, "Configure Dot Bridge and, on Windows, install it from a reviewed Git commit or an extracted folder.",
+        "Dot Bridge を設定し、Windows ではレビュー済みの Git コミットまたは展開したフォルダーからインストールします。"))
     if sys.argv[1:2] == ["--snapshot-head"]:
         parser.add_argument("repo", type=Path)
         parser.add_argument("root", type=Path)
-        args = parser.parse_args(sys.argv[2:])
+        args = _parse(parser, sys.argv[2:])
         print(revision_sha(args.repo, args.root, "HEAD"))
         return
     if sys.argv[1:2] == ["--stage-mac"]:
@@ -1026,12 +1214,12 @@ def main():
         parser.add_argument("source", type=Path)
         parser.add_argument("stage", type=Path)
         parser.add_argument("files", nargs="+")
-        args = parser.parse_args(sys.argv[2:])
+        args = _parse(parser, sys.argv[2:])
         stage_mac_release(args.repo, args.sha, args.source, args.stage, args.files, args.root)
         return
     if sys.argv[1:2] == ["--configured-backend"]:
         parser.add_argument("root", type=Path)
-        args = parser.parse_args(sys.argv[2:])
+        args = _parse(parser, sys.argv[2:])
         backend = configured_backend(args.root)
         if backend:
             print(backend)
@@ -1040,12 +1228,12 @@ def main():
         parser.add_argument("root", type=Path)
         parser.add_argument("choice", choices=("ask", "on", "off"))
         parser.add_argument("--non-interactive", action="store_true")
-        args = parser.parse_args(sys.argv[2:])
+        args = _parse(parser, sys.argv[2:])
         print(tray_choice(args.root, args.choice, sys.stdin.isatty() and not args.non_interactive))
         return
     if sys.argv[1:2] == ["--remove-api-credentials"]:
         parser.add_argument("root", type=Path)
-        args = parser.parse_args(sys.argv[2:])
+        args = _parse(parser, sys.argv[2:])
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from swall.credstore import remove_install_credentials
         remove_install_credentials(args.root)
@@ -1053,14 +1241,16 @@ def main():
     if sys.argv[1:2] == ["--shortcut-choice"]:
         parser.add_argument("root", type=Path)
         parser.add_argument("choice", choices=("auto", "on", "off"))
-        parser.add_argument("--missing", action="store_true", help="本安装放在桌面的快捷方式已不在")
-        args = parser.parse_args(sys.argv[2:])
+        parser.add_argument("--missing", action="store_true", help=_installer_text(
+            "本安装放在桌面的快捷方式已不在", "The desktop shortcut this installation placed is gone",
+            "このインストールがデスクトップに置いたショートカットがなくなっています"))
+        args = _parse(parser, sys.argv[2:])
         print(shortcut_choice(args.root, args.choice, args.missing))
         return
     if sys.argv[1:2] in (["--tray-setting"], ["--shortcut-setting"]):
         parser.add_argument("root", type=Path)
         parser.add_argument("choice", choices=("on", "off"))
-        args = parser.parse_args(sys.argv[2:])
+        args = _parse(parser, sys.argv[2:])
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from swall.backends import update_setting
         key = "tray_enabled" if sys.argv[1] == "--tray-setting" else "desktop_shortcut"
@@ -1069,7 +1259,7 @@ def main():
     if sys.argv[1:2] == ["--dotbridge-app"]:
         parser.add_argument("root", type=Path)
         parser.add_argument("output", type=Path)
-        args = parser.parse_args(sys.argv[2:])
+        args = _parse(parser, sys.argv[2:])
         build_dotbridge_app(args.root, args.output)
         return
     if sys.argv[1:2] in (["--finish"], ["--activate"], ["--launch"]):
@@ -1078,19 +1268,22 @@ def main():
         parser.add_argument("--pending", action="store_true")
         parser.add_argument("--confirmed", action="store_true")
         parser.add_argument("--check-only", action="store_true")
-        args = parser.parse_args(sys.argv[2:])
+        # 安装引导所选的语言。安装脚本只在全新安装时传；settings 里还没有合法的 language 时存为应用的界面语言。
+        parser.add_argument("--language", type=_language_code)
+        args = _parse(parser, sys.argv[2:])
         root = args.root
         sys.path.insert(0, str(root.resolve()))
         data = json.loads((root / "config.json").read_text("utf-8-sig"))
         if sys.argv[1] == "--finish":
             pending = True if args.pending else False if args.confirmed else None
-            apply_install_backend(root, data["ai_backend"], pending)
+            apply_install_backend(root, data["ai_backend"], pending, args.language)
             report_setup(root, data, preview=False, hooks=not args.check_only)
             if args.check_only:
                 return
         if sys.argv[1] == "--activate":
             report_setup(root, data, preview=False, check=False)
-        print("可随时从 Dot Bridge 设置重新打开安装引导。")
+        print(_installer_text("可随时从 Dot Bridge 设置重新打开安装引导。", "You can reopen Setup from Dot Bridge settings at any time.",
+                              "Dot Bridge の設定からいつでもセットアップを開き直せます。"))
         if args.wizard or sys.argv[1] == "--launch":
             from swall import desktop
             try:
@@ -1100,8 +1293,9 @@ def main():
                     subprocess.Popen([str(venv_python(root).with_name("pythonw.exe")), "-I",
                                       str(root / "main.py"), "open"], cwd=root)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-                message = (f'Dot Bridge installed. {error}\n'
-                           f'"{venv_python(root)}" -I "{root / "main.py"}" setup')
+                command = f'"{venv_python(root)}" -I "{root / "main.py"}" setup'
+                message = _installer_text(f"已安装 Dot Bridge。{error}\n{command}", f"Dot Bridge installed. {error}\n{command}",
+                                          f"Dot Bridge をインストールしました。{error}\n{command}")
                 if sys.stderr is None and os.name == "nt":
                     import ctypes
                     ctypes.windll.user32.MessageBoxW(None, message, "Dot Bridge", 48)
@@ -1111,9 +1305,11 @@ def main():
         return
     if sys.argv[1:2] == ["--unmerge-settings"]:
         parser.add_argument("root", type=Path)
-        parser.add_argument("--drop-identity", action="store_true", help="同时删除 env.BRIDGE_ME（退出群聊时）")
+        parser.add_argument("--drop-identity", action="store_true", help=_installer_text(
+            "同时删除 env.BRIDGE_ME（退出群聊时）", "Also remove env.BRIDGE_ME (when leaving your group chats)",
+            "env.BRIDGE_ME も削除します（グループチャットを退出するとき）"))
         parser.add_argument("--dry-run", action="store_true")
-        args = parser.parse_args(sys.argv[2:])
+        args = _parse(parser, sys.argv[2:])
         # 安装时用的是传进来的写法，没解析链接；两种都认。
         unmerge_all(args.root.resolve(), args.drop_identity, args.dry_run, aliases=(args.root.absolute(),))
         return
@@ -1121,9 +1317,11 @@ def main():
         parser.add_argument("root", type=Path)
         parser.add_argument("template", type=Path)
         parser.add_argument("backend", choices=BACKENDS)
-        parser.add_argument("--output", type=Path, help="输出配置路径，省略时只预览")
+        parser.add_argument("--output", type=Path, help=_installer_text(
+            "输出配置路径，省略时只预览", "Path of the configuration to write; preview only when omitted",
+            "書き込む構成のパス。省略するとプレビューのみ"))
         parser.add_argument("--search-path")
-        args = parser.parse_args(sys.argv[2:])
+        args = _parse(parser, sys.argv[2:])
         prepare_config(args.root, args.template, args.backend, args.output, args.search_path)
         return
     parser.add_argument("destination", type=Path)
@@ -1132,7 +1330,7 @@ def main():
     parser.add_argument("--backend", choices=BACKENDS, default="none")
     parser.add_argument("--desktop", action="store_true")
     parser.add_argument("--transaction", type=Path)
-    args = parser.parse_args()
+    args = _parse(parser)
     install(Path(__file__).resolve().parent, args.destination, args.revision, args.dry_run, args.backend,
             desktop=args.desktop, transaction=args.transaction)
 
@@ -1146,9 +1344,12 @@ def utf8_stdio():
 
 if __name__ == "__main__":
     utf8_stdio()
+    _command_line = True
     try:
         main()
     except subprocess.CalledProcessError as error:
-        sys.exit(f"安装命令失败（退出码 {error.returncode}）：{error.cmd[0]}")
+        sys.exit(_installer_text(f"安装命令失败（退出码 {error.returncode}）：{error.cmd[0]}",
+                                 f"Install command failed (exit code {error.returncode}) · {error.cmd[0]}",
+                                 f"インストールのコマンドが失敗しました（終了コード {error.returncode}） · {error.cmd[0]}"))
     except (OSError, ValueError) as error:
-        sys.exit(f"安装提示：{error}")
+        sys.exit(_installer_text(f"安装提示：{error}", f"Installer stopped · {error}", f"インストーラーを中止しました · {error}"))

@@ -16,9 +16,28 @@ public static extern ushort GetUserDefaultUILanguage();
         return [Globalization.CultureInfo]::InstalledUICulture.Name
     }
 }
-function Get-DotBridgeText([string]$Chinese, [string]$English, [string]$Japanese) {
+# 提示用的语言 zh、en 或 ja；卸载脚本也把它经 DOTBRIDGE_LANG 交给辅助进程。
+function Get-DotBridgeLanguage {
     if (!$installLanguage) { $script:installLanguage = Get-DotBridgeUILanguage }
-    if ($installLanguage -like 'zh*') { return $Chinese }
-    if ($installLanguage -like 'ja*') { return $Japanese }
+    if ($installLanguage -like 'zh*') { return 'zh' }
+    if ($installLanguage -like 'ja*') { return 'ja' }
+    return 'en'
+}
+function Get-DotBridgeText([string]$Chinese, [string]$English, [string]$Japanese) {
+    switch (Get-DotBridgeLanguage) { 'zh' { return $Chinese } 'ja' { return $Japanese } }
     return $English
+}
+# 安装目录里存的界面语言（data\settings.json 的 language）：zh、en、ja 之一，没存、读不了或不认识时为空。
+# 只读普通文件，data 或 settings.json 是链接时不读；只用来选提示的语言，别的检查照旧。
+function Get-DotBridgeSavedLanguage([string]$Directory) {
+    try {
+        $data = Join-Path $Directory 'data'
+        $file = Join-Path $data 'settings.json'
+        foreach ($path in $data, $file) {
+            if ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint) { return }
+        }
+        if (-not [IO.File]::Exists($file)) { return }
+        $saved = ([IO.File]::ReadAllText($file) | ConvertFrom-Json).language
+        if ($saved -is [string] -and $saved -cin 'zh','en','ja') { return $saved }
+    } catch { }
 }

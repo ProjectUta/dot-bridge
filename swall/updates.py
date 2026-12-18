@@ -355,7 +355,7 @@ def _installer_command(root, payload, lang, platform):
         return [str(payload), f"/UPDATEFROM={root}", f"/LANG={language}", "/SILENT",
                 "/SUPPRESSMSGBOXES", "/NORESTART"]
     if platform == "darwin":
-        return ["/bin/bash", str(payload / "install_mac.sh"), "--install-dir", str(root)]
+        return ["/bin/bash", str(payload / "install_mac.sh"), "--install-dir", str(root), "--language", lang]
     raise i18n.coded(ValueError("暂不支持此平台"), "launch_failed")
 
 

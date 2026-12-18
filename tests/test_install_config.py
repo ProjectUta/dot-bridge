@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import errno
 import hashlib
@@ -630,11 +631,32 @@ function Set-DotBridgeStartup {}
         files = [self.destination / n for n in ("main.py", "config.json", "data/settings.json")]
         before = [p.read_bytes() for p in files]
         (self.program / "main.py").write_text("raise SystemExit(17)")
-        self.assertIn("Rolled back", self.invoke(self.program, expected=1))
+        # Exit code 3: the self-test step failed (Setup then shows its output, whatever the language).
+        self.assertIn("Rolled back", self.invoke(self.program, expected=3))
         self.assertEqual([p.read_bytes() for p in files], before)
         files[-1].write_text("{")
+        # A broken settings file stops the installer before the self-test: an ordinary failure.
         self.assertIn("settings.json", self.invoke(self.program, expected=1))
         self.assertEqual(files[-1].read_text(), "{")
+
+    def test_setup_language_is_saved_by_a_new_installation_only(self):
+        # Setup passes -Language. A new installation saves it as the app's language; without it nothing is saved
+        # and the app asks the system. An upgrade, as every in-app update is, only speaks it: the app passes its
+        # own setting, whose fallback must not become the saved choice, and a language saved before stays.
+        self.make_release(self.program)
+        settings = self.destination / "data/settings.json"
+        self.invoke(self.program, backend="none")
+        self.assertNotIn("language", json.loads(settings.read_text("utf-8")))
+        shutil.rmtree(self.destination)
+        self.assertIn("インストール", self.invoke(self.program, "-Language", "ja", backend="none"))
+        self.assertEqual(json.loads(settings.read_text("utf-8"))["language"], "ja")
+        self.assertIn("Installation summary", self.invoke(self.program, "-Language", "en", backend="none"))
+        self.assertEqual(json.loads(settings.read_text("utf-8"))["language"], "ja")
+        values = json.loads(settings.read_text("utf-8"))
+        del values["language"]
+        settings.write_text(json.dumps(values), "utf-8")
+        self.invoke(self.program, "-Language", "zhCN", backend="none")
+        self.assertNotIn("language", json.loads(settings.read_text("utf-8")))
 
     def assert_fresh_install(self, sha):
         output = self.invoke(self.program)
@@ -773,6 +795,11 @@ function Set-DotBridgeStartup {}
 
 class InstallConfigTests(unittest.TestCase):
     def setUp(self):
+        # 这里核对中文提示；安装器的提示按 DOTBRIDGE_LANG → 存的界面语言 → 系统语言选。
+        # main() 记下的存的语言是模块变量：每个测试从没有记过开始。
+        for language in (patch.dict(os.environ, DOTBRIDGE_LANG="zh"), patch("install_snapshot._saved_language", None)):
+            language.start()
+            self.addCleanup(language.stop)
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         # macOS 的临时目录在 /var 下，/var 是指向 /private/var 的链接；安装器会 resolve()。
@@ -975,6 +1002,73 @@ class InstallConfigTests(unittest.TestCase):
                     patch.object(sys, "path", list(sys.path)):
                 main()
             self.assertEqual(json.loads(settings.read_text("utf-8")), {"language": "ja", "tray_enabled": value == "on"})
+
+    def test_setup_language_is_saved_only_for_an_installation_without_one(self):
+        from install_snapshot import apply_install_backend
+        settings = self.root / "data/settings.json"
+        settings.parent.mkdir()
+        # An upgrade keeps the language already saved, including one chosen in the app; an invalid one is replaced.
+        for saved, language, expected in ((None, "ja", "ja"), ('{"language":"en"}', "ja", "en"),
+                                          ('{"language":"fr"}', "zh", "zh"), ('{"language":"ja"}', None, "ja"),
+                                          (None, None, None)):
+            with self.subTest(saved=saved, language=language), patch.object(sys, "path", list(sys.path)):
+                if saved is None:
+                    settings.unlink(missing_ok=True)
+                else:
+                    settings.write_text(saved, "utf-8")
+                apply_install_backend(self.root, "none", None, language)
+                self.assertEqual(json.loads(settings.read_text("utf-8")).get("language"), expected)
+        # --finish --language, as install_windows.ps1 and install_mac.sh pass it: anything unrecognised is English.
+        self.prepare()
+        for given, expected in (("zhCN", "zh"), ("JA-jp", "ja"), ("en", "en"), ("fr", "en")):
+            settings.unlink(missing_ok=True)
+            argv = ["install_snapshot.py", "--finish", str(self.root), "--check-only", "--language", given]
+            with self.subTest(given=given), patch.object(sys, "argv", argv), patch.object(sys, "path", list(sys.path)), \
+                    patch("install_snapshot.subprocess.run") as check:
+                check.return_value.returncode = 0
+                main()
+                self.assertEqual(json.loads(settings.read_text("utf-8"))["language"], expected)
+
+    def test_installer_messages_follow_dotbridge_lang_then_the_saved_language_then_the_system(self):
+        import install_snapshot
+        settings = self.root / "data/settings.json"
+        settings.parent.mkdir()
+        argv = ["install_snapshot.py", "--shortcut-choice", str(self.root), "auto"]
+        texts = {"zh": "必须为布尔值", "en": "must be true or false", "ja": "true か false にしてください"}
+        for lang, saved, system, chosen in (("en", "ja", "zh_CN", "en"), ("ja_JP", "zh", "en_US", "ja"),
+                                            (None, "ja", "zh_CN", "ja"), (None, "zh", "ja", "zh"),
+                                            (None, "fr", "ja_JP", "ja"), (None, None, "Chinese (Simplified)_China", "zh"),
+                                            (None, None, "fr_FR", "en"), ("", None, "en", "en")):
+            values = dict(desktop_shortcut="yes", **({"language": saved} if saved else {}))
+            settings.write_text(json.dumps(values), "utf-8")
+            with self.subTest(lang=lang, saved=saved, system=system), patch.dict(os.environ), \
+                    patch.object(sys, "argv", argv), patch.object(install_snapshot, "_system_language", return_value=system), \
+                    patch.object(install_snapshot, "_command_line", True):
+                if lang is None:
+                    os.environ.pop("DOTBRIDGE_LANG", None)
+                else:
+                    os.environ["DOTBRIDGE_LANG"] = lang
+                with self.assertRaises(ValueError) as caught:
+                    main()
+                self.assertIn(texts[chosen], str(caught.exception))
+        # Only a plain data folder is read: through a link (a junction on Windows) the saved language is skipped,
+        # while the same settings in a plain folder were read above.
+        target = self.root / "linked data"
+        settings.parent.rename(target)
+        (target / "settings.json").write_text(json.dumps({"desktop_shortcut": "yes", "language": "ja"}), "utf-8")
+        if os.name == "nt":
+            subprocess.run(["cmd", "/c", "mklink", "/J", str(settings.parent), str(target)], check=True,
+                           capture_output=True)
+        else:
+            settings.parent.symlink_to(target, target_is_directory=True)
+        self.addCleanup(os.rmdir if os.name == "nt" else os.unlink, settings.parent)
+        with patch.dict(os.environ), patch.object(sys, "argv", argv), \
+                patch.object(install_snapshot, "_system_language", return_value="zh_CN"), \
+                patch.object(install_snapshot, "_command_line", True):
+            os.environ.pop("DOTBRIDGE_LANG", None)
+            with self.assertRaises(ValueError) as caught:
+                main()
+            self.assertIn(texts["zh"], str(caught.exception))
 
     def test_mac_entry_uses_installed_python_and_shipped_vase_icon(self):
         root = self.root / "Dot Bridge's wall & tools"
@@ -1854,3 +1948,48 @@ class InstallConfigTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "自检未通过"):
             self.finish("agy", selftest_code=1)
         self.assertFalse(self.settings.parent.exists())
+
+
+class InstallerTextTests(unittest.TestCase):
+    KANA = re.compile("[\u3040-\u30ff]")
+    HAN = re.compile("[\u3400-\u9fff]")
+    WIDE = re.compile("[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]")
+    PUNCTUATION = re.compile(r"[\u3000-\u303f\uff00-\uffef\s,.;:\u00b7]")
+
+    def test_every_installer_message_has_chinese_english_and_japanese(self):
+        # Each _installer_text(zh, en, ja): Chinese without kana, English without CJK, Japanese with kana (or
+        # the English text itself); separators are punctuation only. No CJK text outside it, docstrings aside.
+        tree = ast.parse((Path(__file__).resolve().parents[1] / "install_snapshot.py").read_text("utf-8"))
+        outside, calls = [], 0
+
+        def text(node):
+            return "".join(n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str))
+
+        def visit(node):
+            nonlocal calls
+            if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_installer_text":
+                calls += 1
+                self.assertEqual((len(node.args), node.keywords), (3, []), node.lineno)
+                zh, en, ja = map(text, node.args)
+                with self.subTest(line=node.lineno):
+                    self.assertNotRegex(en, self.WIDE)
+                    if self.PUNCTUATION.sub("", zh) or not isinstance(node.args[0], (ast.Constant, ast.JoinedStr)):
+                        if not isinstance(node.args[0], ast.Name):  # The module docstring, checked below.
+                            self.assertRegex(zh, self.HAN)
+                            self.assertNotRegex(zh, self.KANA)
+                        if ja != en:
+                            self.assertRegex(ja, self.KANA)
+                return
+            body = getattr(node, "body", None)
+            docstring = (body[0] if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and body
+                         and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) else None)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and self.WIDE.search(node.value):
+                outside.append((node.lineno, node.value))
+            for child in ast.iter_child_nodes(node):
+                if child is not docstring:
+                    visit(child)
+
+        visit(tree)
+        self.assertEqual(outside, [])
+        self.assertGreater(calls, 80)
+        self.assertRegex(ast.get_docstring(tree), self.HAN)
