@@ -1147,10 +1147,16 @@
     }
   }
 
+  var i18nSynced = false;
   function applyHtmlLang(lang) {
     var map = { zh: "zh-CN", en: "en", ja: "ja" };
     document.documentElement.setAttribute("lang", map[lang] || "zh-CN");
     document.title = t("page_title");
+    // Tell the other scripts at the first draw and on a change, not at every redraw.
+    if (!i18nSynced || DotBridgeI18n.lang() !== lang) {
+      i18nSynced = true;
+      DotBridgeI18n.setLang(lang);
+    }
   }
 
   /* ====== Dialog Manager (Esc closes) ====== */
@@ -1686,6 +1692,14 @@
       renderPrefsStep();
     });
   }
+
+  // A language set elsewhere on this page (the handshake) redraws the wizard once it has data;
+  // selectLanguage below changes state.lang first, so its own call to setLang finds nothing to do here.
+  DotBridgeI18n.onChange(function (next) {
+    if (next === state.lang) return;
+    state.lang = next;
+    if (state.prefs || state.status) renderAll();
+  });
 
   function selectLanguage(langId) {
     if (langId !== "zh" && langId !== "en" && langId !== "ja") return;

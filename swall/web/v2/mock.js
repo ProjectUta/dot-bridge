@@ -40,7 +40,7 @@
     Promise.resolve().then(function () { return api.client_handshake(); }).then(function (res) {
       connecting = false;
       if (!res || res.ok !== true || api !== window.pywebview.api) return;
-      DotBridgeData.language = res.language;
+      DotBridgeI18n.setLang(res.language);
       bridgeConnected(api);
     }).catch(function () { connecting = false; });
   }
@@ -2133,6 +2133,8 @@
     },
     language: getQueryParam("lang") || mockState.language || "zh",
     startCard: function (refresh) {
+      // Static texts in the page language before the card is shown; the handshake may change it again.
+      DotBridgeI18n.setLang(DotBridgeData.language);
       return new Promise(function (resolve) {
         DotBridgeData.onReady(function () {
           Promise.resolve(refresh()).then(function () { resolve(true); });

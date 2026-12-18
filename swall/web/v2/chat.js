@@ -2900,7 +2900,8 @@
       warnings: warns,
       messages: msgs,
       revLetter: revLetter,
-      revWarnings: revWarnings
+      revWarnings: revWarnings,
+      lang: DotBridgeI18n.lang()
     });
   }
 
@@ -2990,8 +2991,7 @@
         return Promise.all([themePromise, prefPromise]).then(function (metaArr) {
           var pref = metaArr[1];
           if (pref && typeof pref.language === "string" && pref.language) {
-            window.DotBridgeData.language = pref.language;
-            renderWindowButtons();
+            DotBridgeI18n.setLang(pref.language);
           }
           var qTheme = window.DotBridgeData.getQueryParam("theme");
           if (qTheme === "dark" || qTheme === "light") {
@@ -3075,10 +3075,11 @@
         } else if (typeof themeVal === "string" && themeVal) {
           applyTheme(themeVal);
         }
-        if (window.DotBridgeData.hasBackend() && reviewState && typeof reviewState.language === "string") {
-          // The sidebar may have switched the language since this page connected.
-          window.DotBridgeData.language = reviewState.language;
-          renderWindowButtons();
+        if (!cached && window.DotBridgeData.hasBackend() && reviewState && typeof reviewState.language === "string" &&
+            reviewState.language !== DotBridgeI18n.lang()) {
+          // The sidebar may have switched the language since this page connected. A cached state is older than
+          // the language in use, so it never moves it back.
+          DotBridgeI18n.setLang(reviewState.language);
         }
 
         var prevGroup = state.groupId;
@@ -3271,6 +3272,8 @@
   }
 
   renderWindowButtons();
+  // The card's part of a language change; the feed follows through the language in its signature.
+  DotBridgeI18n.onChange(renderWindowButtons);
 
   if (minimizeBtnEl) {
     minimizeBtnEl.addEventListener("click", function () {
@@ -3445,9 +3448,7 @@
     }
     if (!window.DotBridgeData.hasBackend() && ev && ev.key === "dotbridge_v2_language" && ev.newValue) {
       try {
-        window.DotBridgeData.language = JSON.parse(ev.newValue);
-        renderWindowButtons();
-        if (devicesChat && devicesChat.isActive()) devicesChat.onLanguageChange();
+        DotBridgeI18n.setLang(JSON.parse(ev.newValue));
       } catch (_err) {
         // Ignore malformed storage values
       }

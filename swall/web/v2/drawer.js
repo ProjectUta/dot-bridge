@@ -3435,6 +3435,8 @@
 
   function translateControls() {
     document.querySelectorAll("#open-add-group-btn span, #add-group-sheet *, .setting-list *, #add-group-sheet").forEach(function (el) {
+      // Marked elements take their text from the catalogs (apply) or from the script that owns them.
+      if (el.matches("[data-i18n], [data-i18n-attr]") || el.closest("[data-i18n-js]")) return;
       if (!el.children.length && !el.matches("input, option, pre") && !el.closest(".sheet-result, .preview-files-list, .preview-meta-card, .setting-update-box")) {
         if (!el.dataset.label && joinStrings[el.textContent]) el.dataset.label = el.textContent;
         if (el.dataset.label) el.textContent = J(el.dataset.label);
@@ -3448,7 +3450,6 @@
     renderPin();
     renderWindowButtons();
     renderSettingsUpdateSection();
-    if (devicesCtrl) devicesCtrl.onLanguageChange();
   }
 
   function createFileAccordionItem(opts) {
@@ -8189,11 +8190,17 @@
     : null;
 
   var refreshVersion = 0;
+  // Set by a language switch: the next refresh fetches and paints everything, whatever it was queued for (a
+  // queued full refresh can be replaced by a focus one), so text the backend writes comes in the new language.
+  var fullRefreshDue = false;
   function doRefresh(event) {
+    var full = fullRefreshDue;
+    fullRefreshDue = false;
+    var langChanges = DotBridgeI18n.changeCount();
     var noticeCache = state.noticesCache;
     var focusEvent = event && event.kinds && event.kinds[0] === "focus";
-    var focusOnly = focusEvent && state.data && event.version === refreshVersion;
-    var groups = focusOnly ? [] : event && !focusEvent && event.version === refreshVersion + 1 ? event.groups : null;
+    var focusOnly = !full && focusEvent && state.data && event.version === refreshVersion;
+    var groups = focusOnly ? [] : !full && event && !focusEvent && event.version === refreshVersion + 1 ? event.groups : null;
     var version = event && event.version;
     if (version) refreshVersion = version;
     var targetRequest = window.DotBridgeData.chatTarget();
@@ -8226,6 +8233,19 @@
         return;
       }
       state.data = data;
+      // Only a fresh snapshot may change the language: a focus refresh reuses the last one, and a snapshot that
+      // set out before a switch on this page still carries the language from before it.
+      var languageChanged = !focusOnly && langChanges === DotBridgeI18n.changeCount() &&
+        DotBridgeI18n.LANGS.indexOf(data.language) !== -1 && data.language !== DotBridgeI18n.lang();
+      if (languageChanged) {
+        if (state.settings) {
+          state.settings.language = data.language;
+          settingLangEl.value = data.language;
+        }
+        DotBridgeI18n.setLang(data.language);
+        // A full snapshot is already in the new language; after a partial one, fetch everything once more.
+        if (groups) refresh(); else fullRefreshDue = false;
+      }
       if (REMIND_MODES.indexOf(data.reminder_mode) !== -1) {
         state.reminderMode = data.reminder_mode;
       }
@@ -8270,7 +8290,7 @@
       var nextSig = computeDrawerSignature(data, state.chatTarget);
       if (nextSig !== state.lastRenderSig) {
         state.lastRenderSig = nextSig;
-        if (groups) {
+        if (groups && !languageChanged) {
           state.activeNavKeys = computeActiveNavKeys(data, state.chatTarget);
           renderAppUpdateBanner();
           renderUpgradeBanner();
@@ -8466,6 +8486,38 @@
     });
   }
 
+  // The sidebar's part of a language change, whoever made it (the select below, drawer_data.language, the
+  // handshake): redraw what is on screen; the next refresh fetches and paints everything.
+  // Panels owned by one unit add their own DotBridgeI18n.onChange next to their render function.
+  DotBridgeI18n.onChange(function () {
+    fullRefreshDue = true;
+    translateControls();
+    renderAppUpdateBanner();
+    renderUpgradeBanner();
+    renderSettingsUpdateSection();
+    if (!state.data) return;  // the first refresh paints the rest in the current language
+    fetchAppUpdateStatus(true);
+    if (!state.renamingGroup) renderGroups(state.data.groups);
+    state.lastRenderSig = "";
+    if (state.upgradeFlow.open) renderUpgradeModal();
+    if (state.upgradeFlow.confirmOpen) renderUpgradeConfirmDialog();
+    if (state.appUpdateFlow.open) {
+      renderAppUpdateModal();
+      if (!state.appUpdateFlow.installing && !state.appUpdateFlow.installSuccess) {
+        requestAppUpdatePreview({ reopenConfirmOnReady: false });
+      }
+    }
+    if (state.appUpdateFlow.confirmOpen) renderAppUpdateConfirmDialog();
+    if (state.noticeFlow.open) renderNoticeSheet();
+    if (settingsCardEl.classList.contains("is-open")) {
+      // The backend writes the option labels (AI backends, handoff targets) in the language: fetch them again.
+      // A closed card fetches them when it opens.
+      window.DotBridgeData.getSettings().then(function (settings) {
+        if (settings && settings.ok !== false) renderSettingsModal(settings);
+      });
+    }
+  });
+
   settingLangEl.addEventListener("change", function () {
     var next = settingLangEl.value;
     var prev = state.settings ? state.settings.language : next;
@@ -8476,26 +8528,8 @@
         return;
       }
       if (state.settings) state.settings.language = next;
-      window.DotBridgeData.language = next;
-      translateControls();
-      renderAppUpdateBanner();
-      renderUpgradeBanner();
-      renderSettingsUpdateSection();
-      fetchAppUpdateStatus(true);
-      if (state.data && !state.renamingGroup) {
-        renderGroups(state.data.groups);
-        state.lastRenderSig = computeDrawerSignature(state.data, state.chatTarget);
-      }
-      if (state.upgradeFlow.open) renderUpgradeModal();
-      if (state.upgradeFlow.confirmOpen) renderUpgradeConfirmDialog();
-      if (state.appUpdateFlow.open) {
-        renderAppUpdateModal();
-        if (!state.appUpdateFlow.installing && !state.appUpdateFlow.installSuccess) {
-          requestAppUpdatePreview({ reopenConfirmOnReady: false });
-        }
-      }
-      if (state.appUpdateFlow.confirmOpen) renderAppUpdateConfirmDialog();
-      if (state.noticeFlow.open) renderNoticeSheet();
+      DotBridgeI18n.setLang(next);
+      refresh();
       showToast((res && res.message) || "语言设置已更新");
     });
   });

@@ -15,6 +15,7 @@ from swall import bridgemerge
 from swall.gitio import Git
 from swall.state import read_json, write_json
 from swall.webui import Api
+from tests.i18n_node import prelude as i18n_prelude
 from tests.test_groupadmin import GroupAdminFixture, KEY
 
 
@@ -66,7 +67,7 @@ require('./mock.js');
   assert((await api.upgradeBridgeStatus(group)).customized);
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """
-        subprocess.run(["node", "-e", script], cwd=template.ROOT / "swall/web/v2", check=True, timeout=10)
+        subprocess.run(["node", "-e", i18n_prelude() + script], cwd=template.ROOT / "swall/web/v2", check=True, timeout=10)
 
 
 class MergeTests(unittest.TestCase):

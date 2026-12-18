@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from swall import changes, scan, webui
 from swall.state import Store
+from tests.i18n_node import page_element, prelude as i18n_prelude
 
 WEB = Path(__file__).resolve().parents[1] / "swall" / "web" / "v2"
 UNVERIFIED = scan.UNVERIFIED
@@ -22,6 +23,44 @@ def part(source, start, end):
     """source 中从 start 起、到其后第一个 end 为止的一段（两处都必须存在）。"""
     begin = source.index(start)
     return source[begin:source.index(end, begin + len(start))]
+
+
+def run_node(test, script):
+    """在 web/v2 下用 node 跑一段脚本，断言失败时把 node 的报错当作测试的报错；没有 node 时跳过。"""
+    if not shutil.which("node"):
+        test.skipTest("JavaScript runtime")
+    result = subprocess.run(["node", "-e", script], cwd=WEB, capture_output=True, encoding="utf-8",
+                            errors="replace", timeout=30)
+    test.assertEqual(result.returncode, 0, result.stderr)
+
+
+# 聊天卡片照应用里的样子打开（tests/fake_dom.js 读 chat.html、按页面顺序加载它的脚本），后端是假的。
+# 群 o/g：我和另外四人在群（ann 有备注 Annie），eve 在名单上还没入群，old 已退出。各测试改 chat 再 open()。
+CHAT_PAGE = r"""
+const assert = require("node:assert/strict");
+const {openPage, run} = require("../../../tests/fake_dom.js");
+const reed = {name: "Reed Fox", git: "Reed Fox <r.local>", login: "reedfox", member: "ann"};
+const mint = {name: "tidemint", git: "tidemint <t.local>", login: null, member: null};
+const mine = {name: "Me", git: "Me <m.local>", login: "me", member: "me"};
+const letter = (name, fields) => Object.assign({filename: name, folder: "inbox", key: "inbox/" + name,
+  title: "T " + name, time: "2026-01-0" + name.slice(1) + "T00:00:00Z"}, fields);
+const chat = {ok: true, group: "o/g", label: "G", me: "me", sha: "s1", truncated: 0,
+  members: [{id: "ann", display_name: "Annie"}, {id: "me", display_name: "me"}, "bob", "cy", "dee"],
+  member_info: [{id: "eve", display_name: "eve"}, {id: "old", display_name: "Oldie", departed: true}],
+  messages: [], warnings: []};
+const api = {
+  client_handshake: () => ({ok: true, language: "zh"}),
+  client_chat_target: () => ({ok: true, group: "o/g", chat_open: true}),
+  chat_data: () => JSON.parse(JSON.stringify(chat)),
+  get_state: () => ({ok: true, language: "zh"}),
+  client_theme: () => "light",
+  client_chat_focus: () => ({ok: true})
+};
+let page;
+const open = async () => { page = openPage("chat.html", {api}); await page.ready; };
+const text = node => page.text(node);
+const cardOf = name => document.querySelectorAll(".msg-card").find(c => text(c.querySelector(".msg-title")) === "T " + name);
+"""
 
 
 class CommitterTests(unittest.TestCase):
@@ -109,21 +148,46 @@ class CommitterPageTests(unittest.TestCase):
         self.assertIn("formatCommitters: formatCommitters,", data)
         fmt = part(data, "function formatCommitters(", "function mockHexHash(")
         self.assertIn("function formatCommitters(list, me) {", fmt)
-        self.assertIn('member === me ? "我"', fmt)
-        # 多人时折叠成“X 等 N 人”（N 是总人数）。
-        self.assertIn('names.length > 2 ? names[0] + " 等 " + names.length + " 人" : names.join("、")', fmt)
         # 对不上名单就只写 Git 名字：不拿 GitHub 账号或别的字段充当成员名。
         self.assertIn('var member = typeof c.member === "string" ? c.member : "";\n      if (!member) return gitName;', fmt)
-        # 对上成员时，Git 名字与成员名不同就一起写出（侧边栏和聊天卡一样）。
-        self.assertIn('return gitName.toLowerCase() !== member.toLowerCase() ? shown + "（Git：" + gitName + "）" : shown;',
-                      fmt)
-        self.assertIn('var gitName = clipText(typeof c.name === "string" && c.name ? c.name : "（未署名）", '
-                      'COMMITTER_NAME_CHARS);', fmt)
-        self.assertIn('text: "提交人：" + short', fmt)
-        self.assertIn("没有验证", fmt)
-        # 鼠标提示写明 GitHub 账号也是按可以冒填的邮箱对上的，对上成员不等于核实过。
-        self.assertIn('line += "（GitHub 按提交里的邮箱对到账号 " + clipText(c.login, 48) + "，即成员 " +', fmt)
-        self.assertIn('"；邮箱同样可以冒填）";', fmt)
+        self.assertIn("COMMITTER_NAME_CHARS);", fmt)
+        limit = int(re.search(r"var COMMITTER_NAME_CHARS = (\d+);", data).group(1))
+        # 写出来的字（中文界面），由 mock.js 里这一个格式化函数给出。
+        run_node(self, i18n_prelude() + r"""
+const assert = require("node:assert/strict");
+global.window = {location: {protocol: "file:", search: "", hash: ""}, addEventListener() {},
+                 localStorage: {getItem: () => null, setItem() {}}};
+require("./mock.js");
+const fmt = window.DotBridgeData.formatCommitters;
+const reed = {name: "Reed Fox", git: "Reed Fox <r.local>", login: "reedfox", member: "reedfox"};
+const mint = {name: "tidemint", git: "tidemint <t.local>", login: null, member: null};
+const mine = {name: "Me", git: "Me <m.local>", login: "me", member: "me"};
+assert.equal(fmt([], "me"), null);
+// 成员是我就写“我”；对上成员时，Git 名字与成员名不同（不计大小写）就一起写出（侧边栏和聊天卡一样）。
+assert.equal(fmt([mine], "me").names, "我");
+assert.equal(fmt([Object.assign({}, mine, {name: "Mo"})], "me").names, "我（Git：Mo）");
+assert.equal(fmt([reed], "me").names, "reedfox（Git：Reed Fox）");
+assert.equal(fmt([Object.assign({}, reed, {name: "ReedFox"})], "me").names, "reedfox");
+// 对不上名单就只写 Git 名字：不拿 GitHub 账号充当成员名。没署名的写“（未署名）”。
+assert.equal(fmt([{name: "Pine", login: "pinesail", member: null}], "me").names, "Pine");
+assert.equal(fmt([{git: "<x.local>"}], "me").names, "（未署名）");
+// 两人用顿号连起来；多人时折叠成“X 等 N 人”（N 是总人数）。
+assert.equal(fmt([reed, mint], "me").names, "reedfox（Git：Reed Fox）、tidemint");
+assert.equal(fmt([mint, reed, mine], "me").names, "tidemint 等 3 人");
+const both = fmt([reed, mint], "me");
+assert.equal(both.text, "提交人：reedfox（Git：Reed Fox）、tidemint");
+// 鼠标提示说没有验证，并写明 GitHub 账号也是按可以冒填的邮箱对上的，对上成员不等于核实过。
+assert.deepEqual(both.title.split("\n"), [
+  "提交人取自 Git 记录，名字和邮箱谁都能随便填，没有验证：",
+  "· Reed Fox <r.local>（GitHub 按提交里的邮箱对到账号 reedfox，即成员 reedfox；邮箱同样可以冒填）",
+  "· tidemint <t.local>"]);
+assert.equal(fmt([mine], "me").title.split("\n")[1], "· Me <m.local>（GitHub 按提交里的邮箱对到账号 me，即成员 我；邮箱同样可以冒填）");
+// 名字按码点截断到 LIMIT 个字，最后一个是省略号，表情不切成半个。
+const cut = Array.from(fmt([{name: "😀".repeat(80)}], "me").names);
+assert.equal(cut.length, LIMIT);
+assert.equal(cut[LIMIT - 1], "…");
+assert.ok(cut.slice(0, -1).every(c => c === "😀"));
+""".replace("LIMIT", str(limit)))
         # 按码点截断：不把表情切成半个。
         clip = part(data, "function clipText(text, limit) {", "function formatCommitters(")
         self.assertIn('var chars = Array.from(String(text || ""));', clip)
@@ -132,20 +196,6 @@ class CommitterPageTests(unittest.TestCase):
     def test_drawer_pending_change_shows_who_committed_it(self):
         script = read("drawer.js")
         nav = part(script, "function createNavItem(opts) {", "function startInlineRename(")
-        # 有第二行时，标签和第二行叠在一起挂到按钮上；没有时照旧只挂标签。
-        self.assertIn('    if (opts.sub) {\n'
-                      '      // 第二行浅色小字（例如仓库改动的提交人）；纯文字，放不下就省略号。\n'
-                      '      var stack = document.createElement("span");\n'
-                      '      stack.className = "nav-item-stack";\n'
-                      '      var sub = document.createElement("span");\n'
-                      '      sub.className = "nav-item-sub";\n'
-                      '      sub.textContent = opts.sub;\n'
-                      '      stack.appendChild(label);\n'
-                      '      stack.appendChild(sub);\n'
-                      '      btn.appendChild(stack);\n'
-                      '    } else {\n'
-                      '      btn.appendChild(label);\n'
-                      '    }\n', nav)
         self.assertIn("if (opts.title) btn.title = opts.title;", nav)
         warn = part(script, 'if (p.kind === "warning") {', "pendingListEl.appendChild(warnItem);")
         self.assertIn("window.DotBridgeData.formatCommitters(p.committers, warnGroup ? warnGroup.me : \"\")", warn)
@@ -154,6 +204,37 @@ class CommitterPageTests(unittest.TestCase):
         # 提交人有变化（例如后来查到了 GitHub 账号）时要重画。
         self.assertIn("committers: p.committers || null", part(script, "function computeDrawerSignature(", "function renderAll("))
         self.assertRegex(read("dotbridge.css"), r"\n\.nav-item-sub \{[^}]*white-space: nowrap;")
+        # 侧边栏里看到的：有第二行时，标签和第二行（提交人）叠在一起挂到按钮上，鼠标提示是说明；没有时照旧只挂标签。
+        run_node(self, r"""
+const assert = require("node:assert/strict");
+const {openPage, run} = require("../../../tests/fake_dom.js");
+const committers = [{name: "Reed Fox", git: "Reed Fox <r.local>", login: "reedfox", member: "reedfox"},
+                    {name: "tidemint", git: "tidemint <t.local>", login: null, member: null}];
+const page = openPage("drawer.html", {api: {
+  client_handshake: () => ({ok: true, language: "zh"}),
+  get_settings: () => ({ok: true, language: "zh", theme: "light", options: [], backend: null}),
+  drawer_data: () => ({ok: true, language: "zh", groups: [{group: "o/g", label: "G", me: "reedfox", members: ["reedfox"]}],
+    pending: [{kind: "warning", group: "o/g", sha: "abc1234", title: "改了两处", committers},
+              {kind: "warning", group: "o/g", sha: "def5678", title: "又改了一处"}]})
+}});
+run(async () => {
+  await page.ready;
+  const item = title => document.querySelectorAll(".nav-item").find(btn =>
+    btn.querySelectorAll(".nav-item-label").some(label => page.text(label) === title));
+  const two = item("改了两处");
+  const by = window.DotBridgeData.formatCommitters(committers, "reedfox");  // the group's me
+  assert.equal(by.text, "提交人：我（Git：Reed Fox）、tidemint");
+  const stack = two.querySelector(".nav-item-stack");
+  assert.equal(stack.parentNode, two);
+  assert.deepEqual(stack.children.map(c => [c.className, page.text(c)]),
+                   [["nav-item-label", "改了两处"], ["nav-item-sub", by.text]]);
+  assert.equal(two.title, by.title);
+  const one = item("又改了一处");
+  assert.equal(one.querySelector(".nav-item-stack"), null);
+  assert.equal(one.querySelector(".nav-item-label").parentNode, one);
+  assert.equal(one.title, "");
+});
+""")
 
     def test_chat_change_card_shows_who_committed_it(self):
         script = read("chat.js")
@@ -161,14 +242,21 @@ class CommitterPageTests(unittest.TestCase):
         # 整个改动的那一行只看有没有提交人，不看文件多少、是否分组。
         self.assertIn("    var committedBy = window.DotBridgeData.formatCommitters(warning.committers, state.me);\n"
                       "    if (committedBy) {\n", card)
-        self.assertIn('      byEl.title = committedBy.title;\n'
-                      '      byEl.appendChild(document.createTextNode(committedBy.text));\n'
-                      '      var byNote = document.createElement("span");\n'
-                      '      byNote.className = "warning-committers-note";\n'
-                      '      byNote.textContent = "Git 记录，未验证";\n'
-                      '      byEl.appendChild(byNote);\n'
-                      '      card.appendChild(byEl);\n'
-                      '    }\n', card)
+        # 卡片上看到的：提交人（我写成“我”），后面跟一句“Git 记录，未验证”，鼠标提示是格式化函数给的说明。
+        run_node(self, CHAT_PAGE + r"""
+chat.warnings = [{sha: "abc1234", group: "o/g", committers: [mine, mint],
+  files: [{path: "a/x.txt", status: "M", committers: [mine]}, {path: "b/y.txt", status: "A", committers: [mint]}]}];
+run(async () => {
+  await open();
+  const card = document.querySelector(".warning-card");
+  const by = card.querySelector(".warning-committers");
+  assert.equal(by.parentNode, card);
+  assert.deepEqual(by.childNodes.map(n => n.nodeType === 3 ? n.textContent : n.className + ":" + text(n)),
+                   ["提交人：我、tidemint", "warning-committers-note:Git 记录，未验证"]);
+  assert.equal(by.title, window.DotBridgeData.formatCommitters([mine, mint], "me").title);
+  assert.ok(card.children.indexOf(by) < card.children.indexOf(card.querySelector(".warning-files")));
+});
+""")
         # 整个改动的那一行挂在文件列表前面：文件按文件夹分组、全部收起时也看得见。
         self.assertLess(card.index("card.appendChild(byEl);"), card.index("var validFiles = "))
         # 不止一个文件、不止一人时，每个文件下面再写是谁改的：平铺的文件和分组展开后的文件都这样。
@@ -238,7 +326,7 @@ const assert = require("node:assert/strict");
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        subprocess.run(["node", "-e", script], cwd=WEB, check=True, timeout=10)
+        subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB, check=True, timeout=10)
 
 
 class MemberLineTests(unittest.TestCase):
@@ -249,8 +337,9 @@ class MemberLineTests(unittest.TestCase):
         self.assertIn('<button class="chat-sub chat-members-btn is-hidden-el group-only-el" id="chat-members" type="button" '
                       'aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-members-panel"', page)
         self.assertIn('<span class="chat-members-text" id="chat-members-text"></span>', page)
-        self.assertIn('<div class="members-panel is-hidden-el group-only-el" id="chat-members-panel" role="dialog" '
-                      'aria-label="群成员">', page)
+        tag, attrs = page_element(page, "chat-members-panel")
+        self.assertEqual((tag, attrs.get("class"), attrs.get("role"), attrs.get("aria-label")),
+                         ("div", "members-panel is-hidden-el group-only-el", "dialog", "群成员"))
 
     def test_line_counts_members_and_puts_me_first(self):
         script = read("chat.js")
@@ -259,8 +348,13 @@ class MemberLineTests(unittest.TestCase):
                       "{ return m.id !== me; }))", roster)
         self.assertIn("departed: rest.filter(function (m) { return m.departed; })", roster)
         line = part(script, "function renderMemberLine() {", "function renderMembersPanel(")
-        self.assertIn('return m.id === roster.me ? "我" : m.shortName;', line)
-        self.assertIn('chatMembersTextEl.textContent = roster.active.length + " 位成员：" + names.join("、");', line)
+        # 人数加名字：我写“我”、排第一，其余照名单顺序，有备注的写备注；没入群的和退出的不算。
+        run_node(self, CHAT_PAGE + r"""
+run(async () => {
+  await open();
+  assert.equal(text(document.getElementById("chat-members-text")), "5 位成员：我、Annie、bob、cy、dee");
+});
+""")
         # 没有群、或群里没有在群成员时整行藏起来并关上面板；面板开着时随数据刷新重画。
         self.assertIn('      chatMembersTextEl.textContent = "";\n'
                       '      chatMembersEl.classList.add("is-hidden-el");\n'
@@ -275,13 +369,22 @@ class MemberLineTests(unittest.TestCase):
     def test_panel_lists_me_first_and_departed_last_in_grey(self):
         script = read("chat.js")
         panel = part(script, "function renderMembersPanel(roster) {", "function setMembersPanelOpen(")
-        self.assertIn('return m.shortName && m.shortName !== m.id ? m.shortName + "（" + m.id + "）" : m.id;', panel)
-        self.assertIn('row(m.id === roster.me ? "我（" + m.id + "）" : named(m)', panel)
         self.assertLess(panel.index("roster.active.forEach"), panel.index("roster.notJoined.forEach"))
         self.assertLess(panel.index("roster.notJoined.forEach"), panel.index("roster.departed.forEach"))
-        self.assertIn('row(named(m) + "（未入群）", "is-departed");', panel)
-        self.assertIn('row(named(m) + "（已退出）", "is-departed");', panel)
         self.assertIn("el.textContent = text;", panel)
+        # 点开成员行：我排第一，有备注的写“备注（账号）”，没入群的和退出的排在最后、灰色，每行的鼠标提示就是这一行。
+        run_node(self, CHAT_PAGE + r"""
+run(async () => {
+  await open();
+  page.fire(document.getElementById("chat-members"), "click");
+  const rows = document.querySelectorAll("#chat-members-panel .members-panel-row");
+  assert.deepEqual(rows.map(r => [text(r), r.className]), [
+    ["我（me）", "members-panel-row is-me"], ["Annie（ann）", "members-panel-row"], ["bob", "members-panel-row"],
+    ["cy", "members-panel-row"], ["dee", "members-panel-row"],
+    ["eve（未入群）", "members-panel-row is-departed"], ["Oldie（old）（已退出）", "members-panel-row is-departed"]]);
+  assert.ok(rows.every(r => r.title === text(r)));
+});
+""")
         self.assertRegex(read("dotbridge.css"), r"\n\.members-panel-row\.is-departed \{ color: var\(--ink-muted\); \}")
 
     def test_panel_opens_without_dragging_the_window_and_closes_like_a_menu(self):
@@ -438,13 +541,27 @@ class RecipientsTests(unittest.TestCase):
         self.assertIn('var senderId = msg.sender || msg.from || "";', to)
         self.assertIn("return !m.departed && m.id !== senderId;", to)
         self.assertIn('if (everyone.length > 1 && everyone.every(function (m) { return to.indexOf(m.id) !== -1; })) '
-                      'return "→ 全体";', to)
-        self.assertIn('return id === me ? "我" : shortDisplayName(id);', to)
+                      'return ', to)
         # “我”排第一；超过三人时折叠。
         self.assertIn("var ordered = to.filter(function (id) { return id === me; }).concat(to.filter(function (id) "
                       "{ return id !== me; }));", to)
-        self.assertIn('if (names.length > 3) return "→ " + names.slice(0, 2).join("、") + " 等 " + names.length + " 人";', to)
-        self.assertIn('return "→ " + names.join("、");', to)
+        # 卡片上看到的：发给发件人以外的全部在群成员时写“全体”；我写“我”、排第一，有备注的写备注；三人以内用顿号连起来，
+        # 超过三人写前两个加总人数；没写收件人的不写。
+        run_node(self, CHAT_PAGE + r"""
+chat.messages = [
+  letter("m1", {sender: "ann", to: ["me", "bob", "cy", "dee"]}),
+  letter("m2", {sender: "bob", to: ["cy", "me"]}),
+  letter("m3", {sender: "old", to: ["bob", "cy", "me", "eve"]}),
+  letter("m4", {sender: "me", to: ["ann", "bob", "cy", "eve"]}),
+  letter("m5", {sender: "ann", to: ["bob", "cy", "eve"]}),
+  letter("m6", {sender: "ann", to: []})];
+run(async () => {
+  await open();
+  const to = name => { const el = cardOf(name).querySelector(".msg-to"); return el ? text(el) : null; };
+  assert.deepEqual(["m1", "m2", "m3", "m4", "m5", "m6"].map(to),
+                   ["→ 全体", "→ 我、cy", "→ 我、bob 等 4 人", "→ Annie、bob 等 4 人", "→ bob、cy、eve", null]);
+});
+""")
 
     def test_card_meta_adds_type_and_mention_after_the_sender(self):
         script = read("chat.js")
@@ -454,26 +571,27 @@ class RecipientsTests(unittest.TestCase):
                        'mentionTag.className = "msg-mention-tag";'):
             self.assertGreater(meta.index(needle), sender, needle)
             self.assertLess(meta.index(needle), meta.index("if (m.delivery_failed) {"), needle)
-        # 三样都挂到发件人那一行上（格式错误的信不挂）。
-        self.assertIn('      if (!m.format_error) {\n'
-                      '        var toText = formatRecipients(m);\n'
-                      '        if (toText) {\n'
-                      '          var toEl = document.createElement("span");\n'
-                      '          toEl.className = "msg-to";\n'
-                      '          toEl.textContent = toText;\n'
-                      '          who.appendChild(toEl);\n'
-                      '        }\n'
-                      '        if (m.type) {\n'
-                      '          var typeTag = document.createElement("span");\n'
-                      '          typeTag.className = "msg-type-tag";\n'
-                      '          typeTag.textContent = m.type;\n'
-                      '          who.appendChild(typeTag);\n'
-                      '        }\n'
-                      '        if (mentionsMe(m)) {\n'
-                      '          var mentionTag = document.createElement("span");\n'
-                      '          mentionTag.className = "msg-mention-tag";\n'
-                      '          mentionTag.textContent = "@我";\n', meta)
         self.assertIn('          who.appendChild(mentionTag);\n        }\n      }\n', meta)
+        # 三样都挂到发件人那一行上、紧跟发件人：发给谁、信的类型、@ 到我时的“@我”（格式错误的信不挂）。
+        run_node(self, CHAT_PAGE + r"""
+chat.messages = [
+  letter("m1", {sender: "ann", to: ["me", "bob"], type: "提问", mention: true}),
+  letter("m2", {sender: "bob", to: ["me"], type: "请求"}),
+  letter("m3", {sender: "cy", to: ["bob"], mention: true}),
+  letter("m4", {sender: "me", to: ["me", "bob"], mention: true}),
+  letter("m5", {sender: "dee", to: ["me"], type: "提问", mention: true, format_error: "bad"})];
+run(async () => {
+  await open();
+  const who = name => cardOf(name).querySelector(".msg-who").childNodes
+    .filter(n => n.nodeType === 3 || /^msg-(to|type-tag|mention-tag)$/.test(n.className))
+    .map(n => n.nodeType === 3 ? n.textContent : n.className + ":" + text(n));
+  assert.deepEqual(who("m1"), ["Annie (ann)", "msg-to:→ 我、bob", "msg-type-tag:提问", "msg-mention-tag:@我"]);
+  assert.deepEqual(who("m2"), ["bob", "msg-to:→ 我", "msg-type-tag:请求"]);
+  assert.deepEqual(who("m3"), ["cy", "msg-to:→ bob"]);
+  assert.deepEqual(who("m4"), ["我", "msg-to:→ 我、bob"]);
+  assert.deepEqual(who("m5"), ["dee"]);
+});
+""")
         mention = part(script, "function mentionsMe(msg) {", "function setToDropdownOpen(")
         self.assertIn("msg.mention === true && me && senderId !== me && Array.isArray(msg.to) && "
                       "msg.to.indexOf(me) !== -1", mention)
@@ -486,8 +604,23 @@ class RecipientsTests(unittest.TestCase):
         script = read("chat.js")
         bar = part(script, "function renderReplyBar() {", "function activateReplyForMessage(")
         self.assertIn("var replyTo = state.replyTarget.sender;", bar)
-        self.assertIn('var replyWho = replyTo ? (replyTo === state.me ? "我" : shortDisplayName(replyTo)) : "";', bar)
-        self.assertIn('var label = (replyWho ? "回复 " + replyWho + "：" : "回复：") +', bar)
+        # 回复条看到的：“回复 发件人：标题”，我写“我”，有备注的写备注，没有发件人时只写“回复：”；鼠标提示同一句。
+        run_node(self, CHAT_PAGE + r"""
+chat.messages = [letter("m1", {sender: "ann"}), letter("m2", {sender: "bob"}), letter("m3", {sender: "me"}),
+                 letter("m4", {})];
+run(async () => {
+  await open();
+  const bar = document.getElementById("reply-bar-text");
+  const seen = [];
+  for (const name of ["m1", "m2", "m3", "m4"]) {
+    await window.DotBridgeV2.focus("o/g", name);
+    await page.settle();
+    seen.push(text(bar));
+    assert.equal(bar.title, text(bar));
+  }
+  assert.deepEqual(seen, ["回复 Annie：T m1", "回复 bob：T m2", "回复 我：T m3", "回复：T m4"]);
+});
+""")
         activate = part(script, "function activateReplyForMessage(msg) {", "function clearReplyTarget(")
         # 回复逻辑不动：仍按原来的方式定回复对象和默认收件人。
         self.assertIn('sender: msg.sender || msg.from || ""', activate)

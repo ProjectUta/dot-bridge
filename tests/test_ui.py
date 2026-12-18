@@ -19,6 +19,7 @@ from swall import health, verdict, webui
 from swall.analyze import END, SCHEMA_VERSION, START
 from swall.send import Preview, PreviewExpired
 from swall.state import FileLock, Store
+from tests.i18n_node import page_element, prelude as i18n_prelude
 from tests.test_analyze import VALID
 
 if sys.platform == "darwin":
@@ -848,8 +849,10 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(re.findall(r'<button[^>]* id="([^"]+)"', head),
                          ["recheck-btn", "setup-minimize-btn", "setup-close-btn"])
         self.assertIn('<div class="setup-window-controls">', head)
-        self.assertIn('id="setup-minimize-btn" type="button" aria-label="最小化安装引导" title="最小化安装引导"', head)
-        self.assertIn('id="setup-close-btn" type="button" aria-label="关闭安装引导，稍后再继续" title="关闭安装引导，稍后再继续"', head)
+        for button, label in (("setup-minimize-btn", "最小化安装引导"), ("setup-close-btn", "关闭安装引导，稍后再继续")):
+            tag, attrs = page_element(head, button)
+            self.assertEqual((tag, attrs.get("type"), attrs.get("aria-label"), attrs.get("title")),
+                             ("button", "button", label, label))
         self.assertIn('<path d="M6 12h12"/></svg>', head)       # the sidebar's glyphs
         self.assertIn('<path d="M7 7l10 10M17 7L7 17"/></svg>', head)
         css = (WEB / "v2/setup.css").read_text("utf-8")
@@ -1132,7 +1135,7 @@ const assert = require("node:assert/strict");
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
+        subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", check=True, timeout=10)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_native_device_target_ignores_preview_storage(self):
@@ -1188,7 +1191,7 @@ require("./mock.js");
   assert.ok(!storage.includes("dotbridge_v2_device_target"));
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
+        subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", check=True, timeout=10)
 
     def test_api_document_has_json_call_and_result_for_each_exposed_method(self):
         import json
@@ -1671,7 +1674,7 @@ function run(hash) {
 })().catch(error => { console.error(error); process.exit(1); });
 """
         web = Path(webui.__file__).with_name("web") / "v2"
-        result = subprocess.run(["node", "-e", script], cwd=web, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=web, capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_pin_switches_the_open_sidebar_in_place_and_is_kept(self):
@@ -1770,7 +1773,7 @@ require("./drawer.js");
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_top_bar_ends_with_minimize_and_close(self):
@@ -1779,7 +1782,9 @@ require("./drawer.js");
         self.assertEqual(re.findall(r'<button[^>]* id="([^"]+)"', bar),
                          ["drawer-pin-btn", "drawer-notice-btn", "drawer-theme-btn", "drawer-minimize-btn",
                           "drawer-close-btn"])
-        self.assertIn('id="drawer-close-btn" type="button" aria-label="关闭侧边栏和聊天卡片" title="关闭侧边栏和聊天卡片"', bar)
+        tag, attrs = page_element(bar, "drawer-close-btn")
+        self.assertEqual((tag, attrs.get("type"), attrs.get("aria-label"), attrs.get("title")),
+                         ("button", "button", "关闭侧边栏和聊天卡片", "关闭侧边栏和聊天卡片"))
         # Styled like the other icon buttons, and shown: a rule hiding them would leave no visible way to close.
         css = (WEB / "v2/dotbridge.css").read_text("utf-8")
         self.assertRegex(css, r"\n\.window-controls \{[^}]*\bdisplay: inline-flex;")
@@ -1976,7 +1981,7 @@ require("./drawer.js");
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_chat_head_ends_with_the_sidebars_minimize_and_close(self):
@@ -2012,8 +2017,10 @@ require("./drawer.js");
         self.assertEqual(right.count("<button"), 4)  # the two filters, then the window buttons
         self.assertEqual(re.findall(r'<button class="window-btn" id="([^"]+)"', controls),
                          ["chat-minimize-btn", "close-chat-btn"])
-        self.assertIn('id="chat-minimize-btn" type="button" aria-label="最小化聊天卡片" title="最小化聊天卡片"', controls)
-        self.assertIn('id="close-chat-btn" type="button" aria-label="关闭聊天卡片" title="关闭聊天卡片"', controls)
+        for button, label in (("chat-minimize-btn", "最小化聊天卡片"), ("close-chat-btn", "关闭聊天卡片")):
+            tag, attrs = page_element(controls, button)
+            self.assertEqual((tag, attrs.get("type"), attrs.get("aria-label"), attrs.get("title")),
+                             ("button", "button", label, label))
         drawer = (WEB / "v2/drawer.html").read_text("utf-8")
 
         def icon(text, button):
@@ -2301,7 +2308,7 @@ const labels = () => [minimize.attrs["aria-label"], minimize.title, close.attrs[
   assert.equal(get("toast").textContent, "最小化失败");
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
@@ -2359,7 +2366,7 @@ const minimize = get("chat-minimize-btn"), close = get("close-chat-btn"), toast 
   assert.deepEqual([minimize.title, close.title], ["Minimize chat card", "Close chat card"]);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
@@ -2429,7 +2436,7 @@ const labels = () => [minimize.attrs["aria-label"], minimize.title, close.attrs[
   assert.deepEqual(labels(), ["Minimize chat card", "Minimize chat card", "Close chat card", "Close chat card"]);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
@@ -2506,7 +2513,7 @@ require("./drawer.js");
   assert.equal(setting.textContent, "已关闭");
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        result = subprocess.run(["node", "-e", script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_card_requires_data_and_a_current_frame_before_reveal(self):
@@ -2571,7 +2578,7 @@ global.window = {
   assert.equal(await window.DotBridgeData.clientTheme(), "light");
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
+        subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", check=True, timeout=10)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_viewed_notices_stay_read_across_scan(self):
@@ -2663,7 +2670,7 @@ require("./drawer.js");
   assert.equal(badge.textContent, "1");
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
+        subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", check=True, timeout=10)
 
     def test_setup_ai_copy_is_neutral_in_every_language(self):
         # AI 这一步只列本机已有的命令行工具（逐个状态由 tests/setup_preview.js 走一遍），文字不点名产品、不劝装，
@@ -3531,7 +3538,41 @@ class StaticPageTests(unittest.TestCase):
         script = (WEB / "v2/chat.js").read_text("utf-8")
         self.assertIn("msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true", script)
         self.assertIn("notice.textContent = m.analysis_notice", script)
-        self.assertIn('aiBtn.disabled ? "分析完成后才能转给 AI"', script)
+        if not shutil.which("node"):
+            self.skipTest("JavaScript runtime")
+        # The opened pending letter: until its analysis is done the AI button is disabled and says why.
+        page = r"""
+const assert = require("node:assert/strict");
+const {openPage, run} = require("../../../tests/fake_dom.js");
+const letter = {filename: "a.md", folder: "inbox", key: "inbox/a.md", sender: "ann", title: "A", pending: true,
+  queue_key: "q1", handoff_ready: false, time: "2026-01-01T00:00:00Z"};
+const chat = {ok: true, group: "o/g", label: "G", me: "me", sha: "s1", members: ["me", "ann"], messages: [letter],
+  warnings: []};
+const page = openPage("chat.html", {api: {
+  client_handshake: () => ({ok: true, language: "zh"}),
+  client_chat_target: () => ({ok: true, group: "o/g", chat_open: true, filename: "a.md"}),
+  chat_data: () => JSON.parse(JSON.stringify(chat)),
+  get_state: () => ({ok: true, language: "zh"}),
+  client_theme: () => "light",
+  client_chat_focus: () => ({ok: true})
+}});
+const first = () => {
+  const button = document.querySelector(".msg-actions button");
+  return [page.text(button), button.disabled];
+};
+run(async () => {
+  await page.ready;
+  assert.deepEqual(first(), ["分析完成后才能转给 AI", true]);
+  letter.handoff_ready = true;
+  chat.sha = "s2";
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual(first(), ["转到 AI 助手", false]);
+});
+"""
+        result = subprocess.run(["node", "-e", page], cwd=WEB / "v2", capture_output=True, encoding="utf-8",
+                                errors="replace", timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_v2_letter_toggle_and_scan_refresh(self):
@@ -3632,7 +3673,7 @@ require("./chat.js");
   assert.equal(feed.querySelector(".msg-full-body"), undefined);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
+        subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", check=True, timeout=10)
 
     def test_v2_records_a_pending_letter_as_shown_only_after_drawing_its_full_text(self):
         script = (WEB / "v2/chat.js").read_text("utf-8")

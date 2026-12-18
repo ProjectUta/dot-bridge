@@ -50,6 +50,9 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
     clearTimeout(fn) { timers.delete(fn); }, setTimeout(fn) { timers.add(fn); return fn; },
     setInterval() {}, clearInterval() {}});
   const run = file => vm.runInContext(fs.readFileSync("swall/web/v2/" + file + ".js", "utf8"), context);
+  // As setup.html does: the language core and its catalogs before mock.js.
+  const html = fs.readFileSync("swall/web/v2/setup.html", "utf8");
+  for (const [, src] of html.matchAll(/<script src="(i18n[^"]*)\.js" defer>/g)) run(src);
   run("mock");
   return {get, window, api: window.DotBridgeData, events, run, timers};
 }

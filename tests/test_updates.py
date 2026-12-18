@@ -16,6 +16,7 @@ import zipfile
 from swall import health, updates, verdict, webui
 from swall.state import Store, write_json
 from swall.tray import core
+from tests.i18n_node import prelude as i18n_prelude
 
 
 class Ed25519Tests(unittest.TestCase):
@@ -320,7 +321,7 @@ global.window = {addEventListener() {}, DotBridgeData: {
   bindWindowDrag() {}, onReady() {}
 }};
 """
-        subprocess.run(["node", "-e", dom + script], cwd=Path(updates.__file__).parent / "web/v2",
+        subprocess.run(["node", "-e", i18n_prelude() + dom + script], cwd=Path(updates.__file__).parent / "web/v2",
                        timeout=10, check=True)
 
     def test_release_notes_while_preview_pending_or_failed(self):
@@ -427,5 +428,5 @@ const assert = require("node:assert/strict");
   }
 })().catch(e => { console.error(e); process.exit(1); });
 """
-        subprocess.run(["node", "-e", script], cwd=Path(updates.__file__).parent / "web/v2",
+        subprocess.run(["node", "-e", i18n_prelude() + script], cwd=Path(updates.__file__).parent / "web/v2",
                        timeout=15, check=True)

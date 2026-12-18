@@ -1849,6 +1849,13 @@
       });
     }
 
+    // Redraw the section in a new language once it has been drawn.
+    DotBridgeI18n.onChange(function () {
+      if (!st.lastSig) return;
+      st.lastSig = "";
+      render();
+    });
+
     document.addEventListener("click", function (ev) {
       if (st.menuOpen && sectionEl && !sectionEl.contains(ev.target)) {
         st.menuOpen = false;
@@ -2607,6 +2614,12 @@
       });
     }
 
+    function onLanguageChange() {
+      st.lastFeedSig = "";
+      if (st.activePeerId) renderConversation();
+    }
+    DotBridgeI18n.onChange(onLanguageChange);
+
     return {
       enter: enter,
       exit: exit,
@@ -2614,10 +2627,7 @@
       activePeerId: function () { return st.activePeerId; },
       refresh: refresh,
       sendMessage: sendMessage,
-      onLanguageChange: function () {
-        st.lastFeedSig = "";
-        if (st.activePeerId) renderConversation();
-      },
+      onLanguageChange: onLanguageChange,
       isModalOpen: function () { return modalHost.isOpen(); },
       closeModal: function () { return modalHost.closeIfAllowed(); }
     };
