@@ -66,7 +66,7 @@ NAMED_TABLES = {
     "mock.js": ("var dict = {",),
 }
 # Texts of these tables that are right in two languages: Japanese like the Chinese, or like the English.
-TABLE_SAME_OK = frozenset({"更新", "更新中…", "新版 v{version}", "（空）", "保存中…",
+TABLE_SAME_OK = frozenset({"更新", "更新中…", "（空）", "保存中…",
                            "v{version}", "Git", "GitHub CLI (gh)"})
 TABLE_TOKEN = re.compile(r"""\s+|//[^\n]*|/\*.*?\*/|(?P<text>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')"""
                          r"""|(?P<name>[A-Za-z_$][\w$]*)|(?P<mark>.)""", re.DOTALL)

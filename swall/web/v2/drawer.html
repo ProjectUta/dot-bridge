@@ -125,7 +125,12 @@
                 <span data-i18n="shell.remind_dnd">免打扰</span>
               </button>
             </div>
-            <div class="remind-desc" id="remind-mode-desc" data-i18n-js>每分钟扫描，有新信正常提醒</div>
+            <!-- 三档的说明叠在同一处，高度按最长的一句，切换时下面不动 -->
+            <div class="remind-descs">
+              <div class="remind-desc" data-remind-desc="focus" aria-hidden="true" data-i18n="shell.remind_focus_desc">每 10 秒加速扫描，有新信立即提醒</div>
+              <div class="remind-desc is-shown" data-remind-desc="normal" data-i18n="shell.remind_normal_desc">每分钟扫描，有新信正常提醒</div>
+              <div class="remind-desc" data-remind-desc="dnd" aria-hidden="true" data-i18n="shell.remind_dnd_desc">照常扫描，不弹出提醒</div>
+            </div>
           </div>
 
           <button class="nav-item" id="open-remarks-btn" type="button">
@@ -166,8 +171,10 @@
               <input class="remark-input" id="add-group-link" type="text" autocomplete="off" placeholder="owner/repo 或 GitHub 链接" data-i18n-attr="placeholder:groupadmin.link_placeholder">
               <button class="btn-soft sheet-inline-btn" id="add-group-check-btn" type="button" data-i18n-js>检查</button>
             </div>
-            <div class="sheet-error is-hidden-el" id="add-link-error" role="alert" data-i18n-js></div>
-            <div class="sheet-hint" data-i18n="groupadmin.link_hint">支持 HTTPS 链接、SSH 链接或 owner/repo。</div>
+            <div class="field-note">
+              <div class="sheet-error is-hidden-el" id="add-link-error" role="alert" data-i18n-js></div>
+              <div class="sheet-hint" data-i18n="groupadmin.link_hint">支持 HTTPS 链接、SSH 链接或 owner/repo。</div>
+            </div>
           </div>
 
           <div class="sheet-field">
@@ -251,9 +258,11 @@
           <div class="sheet-field">
             <label class="setting-label" for="invite-login-input" data-i18n="groupadmin.invite_login_label">GitHub 用户名</label>
             <input class="remark-input" id="invite-login-input" type="text" autocomplete="off" placeholder="例如 bob" data-i18n-attr="placeholder:groupadmin.invite_login_placeholder">
-            <div class="sheet-hint" data-i18n="groupadmin.invite_hint">将验证该 GitHub 账号与仓库权限并生成邀请说明，确认后才会发送邀请。</div>
+            <div class="field-note">
+              <div class="sheet-error is-hidden-el" id="invite-form-error" role="alert"></div>
+              <div class="sheet-hint" data-i18n="groupadmin.invite_hint">将验证该 GitHub 账号与仓库权限并生成邀请说明，确认后才会发送邀请。</div>
+            </div>
           </div>
-          <div class="sheet-error is-hidden-el" id="invite-form-error"></div>
         </div>
 
         <div class="sheet-step is-hidden-el" id="invite-step-preview">
@@ -291,12 +300,12 @@
 
       <div class="sheet-body" id="notice-sheet-body">
         <div class="sheet-step" id="notice-view-recent">
-          <div class="sheet-error is-hidden-el" id="notice-recent-error"></div>
+          <div class="sheet-error is-hidden-el" id="notice-recent-error" role="alert"></div>
           <div class="notice-list" id="notice-recent-list"></div>
         </div>
 
         <div class="sheet-step is-hidden-el" id="notice-view-history">
-          <div class="sheet-error is-hidden-el" id="notice-history-error"></div>
+          <div class="sheet-error is-hidden-el" id="notice-history-error" role="alert"></div>
           <div class="notice-list" id="notice-history-list"></div>
           <button class="btn-soft notice-load-more is-hidden-el" id="notice-load-more-btn" type="button" data-i18n-js>加载更多</button>
         </div>
@@ -318,7 +327,7 @@
             <textarea class="remark-input announce-textarea" id="notice-announce-text" maxlength="2000" rows="6" placeholder="输入公告正文，支持换行…" data-i18n-attr="placeholder:notices.announce_placeholder"></textarea>
           </div>
 
-          <div class="sheet-error is-hidden-el" id="notice-compose-error"></div>
+          <div class="sheet-error is-hidden-el" id="notice-compose-error" role="alert"></div>
         </div>
 
         <div class="sheet-step is-hidden-el" id="notice-view-confirm">
@@ -327,7 +336,7 @@
             <div class="announce-preview-text" id="notice-confirm-text"></div>
           </div>
           <div class="announce-results-list is-hidden-el" id="notice-confirm-results"></div>
-          <div class="sheet-error is-hidden-el" id="notice-confirm-error"></div>
+          <div class="sheet-error is-hidden-el" id="notice-confirm-error" role="alert"></div>
         </div>
       </div>
 
@@ -359,12 +368,14 @@
         <strong class="remark-title" data-i18n="shell.hotkey_title">快捷键设置</strong>
         <button class="icon-close" id="close-hotkey-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
       </div>
-      <p class="remark-desc" data-i18n="shell.hotkey_desc">点击下方输入框并按下组合键（Alt / Ctrl / Shift + 字母或数字）；清空保存可关闭快捷键。</p>
+      <div class="field-note">
+        <div class="sheet-error is-hidden-el" id="hotkey-feedback" role="alert" data-i18n-js></div>
+        <p class="remark-desc" data-i18n="shell.hotkey_desc">点击下方输入框并按下组合键（Alt / Ctrl / Shift + 字母或数字）；清空保存可关闭快捷键。</p>
+      </div>
       <div class="hotkey-input-row">
         <input class="remark-input hotkey-input" id="hotkey-input" type="text" autocomplete="off" placeholder="未设置（已关闭）" aria-label="全局快捷键组合" data-i18n-attr="placeholder:shell.hotkey_placeholder;aria-label:shell.hotkey_input_aria">
         <button class="btn-soft hotkey-clear-btn" id="clear-hotkey-btn" type="button" data-i18n="shell.hotkey_clear_btn">清空</button>
       </div>
-      <div class="hotkey-feedback" id="hotkey-feedback" data-i18n-js>默认 Alt+Z，支持托盘常驻时全局呼出。</div>
       <div class="sheet-info-box hotkey-tray-note is-hidden-el" id="hotkey-tray-note" data-i18n="shell.hotkey_needs_tray">托盘没有运行，快捷键暂不生效。在“更多设置”里打开托盘后即可使用。</div>
       <div class="remark-actions remark-actions--split">
         <button class="btn-soft" id="reset-hotkey-btn" type="button" data-i18n="shell.hotkey_reset_btn">恢复默认</button>
@@ -419,7 +430,7 @@
             <span class="setting-update-ver" id="setting-update-version"></span>
           </div>
           <div class="setting-sub setting-update-meta" id="setting-update-last-check"></div>
-          <div class="setting-update-status is-hidden-el" id="setting-update-status"></div>
+          <div class="setting-update-status is-hidden-el" id="setting-update-status" role="status"></div>
           <div class="setting-update-actions">
             <button class="btn-soft setting-update-btn" id="setting-check-update-btn" type="button" data-i18n-js>检查更新</button>
             <button class="upgrade-banner-btn setting-update-view-btn is-hidden-el" id="setting-view-update-btn" type="button" data-i18n-js>查看更新</button>
@@ -435,7 +446,7 @@
       </div>
       <div class="leave-group-target" id="leave-group-target"></div>
       <p class="remark-desc leave-group-note" id="leave-group-desc" data-i18n-js>正在获取退出说明…</p>
-      <div class="sheet-error is-hidden-el" id="leave-group-error"></div>
+      <div class="card-error"><div class="sheet-error is-hidden-el" id="leave-group-error" role="alert"></div></div>
       <div class="remark-actions remark-actions--split">
         <button class="btn-soft" id="cancel-leave-group-btn" type="button" data-i18n="common.cancel">取消</button>
         <button class="btn-soft is-hidden-el" id="retry-leave-group-btn" type="button" data-i18n="common.retry">重试</button>
@@ -545,7 +556,7 @@
     </section>
   </div>
 
-  <div class="toast" id="toast"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
   <template id="icon-shield-check-tpl"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></template>
 

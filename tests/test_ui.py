@@ -2644,7 +2644,7 @@ function element() {
     style: {}, classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
     addEventListener(name, fn) { this["on" + name] = fn; },
     setAttribute() {}, getAttribute() {}, querySelector() {}, querySelectorAll() { return []; },
-    appendChild() {}
+    children: [], childNodes: [], appendChild() {}, insertBefore() {}
   };
 }
 function get(id) {
@@ -3648,8 +3648,11 @@ const assert = require("node:assert/strict");
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function element() {
   return {
-    className: "", children: [], classList: {add() {}, remove() {}, toggle() {}},
-    content: {firstElementChild: {cloneNode: element}},
+    className: "", children: [], classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
+    content: {firstElementChild: {cloneNode: element}}, isConnected: true,
+    get childNodes() { return this.children; }, isEqualNode() { return false; },
+    insertBefore(child, at) { this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, child); },
+    get nextSibling() { return undefined; },
     addEventListener(name, fn) { this["on" + name] = fn; },
     setAttribute() {}, getAttribute() {}, contains() { return false; }, focus() {},
     get firstChild() { return this.children[0]; },

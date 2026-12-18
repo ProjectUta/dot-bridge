@@ -6,7 +6,7 @@
 
 两窗共享一把非阻塞写锁。标为“写锁”的方法并发时可返回 `{"ok":false,"error":"正在处理上一个操作"}`。读方法可在发送过程中使用。打开、收起和关闭窗口只动窗口、不写数据，不占写锁，写操作进行中照样马上生效，见[关闭窗口](#关闭窗口)。错误说明按所选语言返回，界面判断 `ok === false`，要分清是哪种失败时看[失败代码](#失败代码)，不比较句子。成功的旧查询也可能直接返回数组、字符串或没有 `ok` 的对象。
 
-后端写给界面看的句子（`error`、`message`、`status.line`、通知的标题和正文、预览里的说明等）用 `settings.json` 的 `language` 写。`client_handshake`、`drawer_data`、`get_state`、`get_settings` 和 `client_preferences` 的结果都带 `language`，页面按它切换。切换之后要重新取数据，才能拿到新语言的句子。做法见[界面语言](specs/SPEC-i18n.md#5-v2-界面的做法)。
+后端写给界面看的句子（`error`、`message`、`status.line`、通知的标题和正文、预览里的说明等）用 `settings.json` 的 `language` 写。`client_handshake`、`drawer_data`、`get_state`、`get_settings` 和 `client_preferences` 的结果都带 `language`，页面按它切换。切换之后要重新取数据，才能拿到新语言的句子。做法见[界面语言](specs/SPEC-i18n.md#5-v2-界面的做法)。失败的 `error` 一定显示；成功的 `message` 只在结果不在眼前时显示，设置里的下拉和开关自己看得出，不显示（[点了不跳、不多嘴](specs/SPEC-client-v2-rebuild.md#8-点了不跳不多嘴2026-12-17)）。
 
 下列字段的值是固定的中文，后端、信件格式或其他客户端会拿它作比较，不随语言变。页面照原值判断，只在显示时换成当前语言（`DotBridgeI18n.wire(类别, 值)`，认不出的值原样显示）。
 

@@ -678,7 +678,7 @@ assert.ok($("composer").classList.contains("is-confirming"));
 assert.equal(document.activeElement, $("send-confirm"));        // not a button: a stray Enter sends nothing
 page.fire($("send-confirm-btn"), "click");
 assert.ok(!$("composer").classList.contains("is-confirming"));
-assert.deepEqual([$("composer-send").disabled, $("composer-send").textContent], [true, "Sending"]);
+assert.deepEqual([$("composer-send").disabled, $("composer-send").textContent], [true, "Send"]);
 await page.settle();
 page.fire($("composer-send"), "click");
 await page.settle();

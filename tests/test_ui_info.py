@@ -197,7 +197,7 @@ assert.ok(cut.slice(0, -1).every(c => c === "😀"));
         script = read("drawer.js")
         nav = part(script, "function createNavItem(opts) {", "function startInlineRename(")
         self.assertIn("if (opts.title) btn.title = opts.title;", nav)
-        warn = part(script, 'if (p.kind === "warning") {', "pendingListEl.appendChild(warnItem);")
+        warn = part(script, 'if (p.kind === "warning") {', "return warnItem;")
         self.assertIn("window.DotBridgeData.formatCommitters(p.committers, warnGroup ? warnGroup.me : \"\")", warn)
         self.assertIn('sub: warnBy ? warnBy.brief : ""', warn)
         self.assertIn('title: warnBy ? warnBy.title : ""', warn)
@@ -451,17 +451,17 @@ class PendingGroupsTests(unittest.TestCase):
         script = read("drawer.js")
         self.assertNotIn("filterGroup", script)
         render = part(script, "function renderPending(pending) {", "function renderStarred(")
-        self.assertIn("var buckets = orderPendingByGroup(pending, groups, state.chatTarget);", render)
+        self.assertIn("var buckets = orderPendingByGroup(pending, groups, syncPendingLead(state.chatTarget));", render)
         # 聊天窗口开着也不筛掉别的群：打开的群只用来排序。
         self.assertEqual(render.count("state.chatTarget"), 1)
         self.assertNotIn("buckets = buckets", render)
         self.assertNotIn("buckets.filter(", render)
-        self.assertIn('sorted.push({ kind: "group-head", count: bucket.items.length,\n'
+        self.assertIn('sorted.push({ kind: "group-head", group: bucket.group, count: bucket.items.length,\n'
                       '                      label: getGroupLabel(bucket.group) || first.label || bucket.group });', render)
         head = part(read("drawer.js"), "function createPendingGroupHead(head) {", "function renderPending(")
         self.assertIn("count.textContent = String(head.count);\n    el.appendChild(label);\n    el.appendChild(count);", head)
         self.assertIn("var showHeads = groups.length > 1 || buckets.length > 1;", render)
-        self.assertIn("pendingListEl.appendChild(createPendingGroupHead(p));", render)
+        self.assertIn("build: function () { return createPendingGroupHead(p); }", render)
         # 群名只在小标题里写一次，条目里不再带群名。
         self.assertNotIn("getGroupLabel(p.group)", render)
         self.assertIn("label: warnTitle,", render)
@@ -510,8 +510,8 @@ class PendingGroupsTests(unittest.TestCase):
         render = part(read("drawer.js"), "function renderPending(pending) {", "function renderStarred(")
         guard = "if (ev && ev.detail > 1) return;"
         self.assertEqual(render.count(guard), 2)
-        for start, end in (('if (p.kind === "warning") {', "pendingListEl.appendChild(warnItem);"),
-                           ('var navKey = "pending:" + p.group + "/" + p.filename;', "pendingListEl.appendChild(item);")):
+        for start, end in (('if (p.kind === "warning") {', "return warnItem;"),
+                           ('var queueKey = p.queue_key || "";', "return item;")):
             click = part(part(render, start, end), "onClick: function (ev) {", "onContextMenu:")
             self.assertLess(click.index(guard), click.index("applyOptimisticTarget("), start)
 

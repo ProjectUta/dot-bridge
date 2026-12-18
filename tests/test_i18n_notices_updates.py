@@ -26,9 +26,9 @@ const seen = root => [root, ...root.querySelectorAll("*")].filter(shown).flatMap
   el.childNodes.filter(n => n.nodeType === 3 && n.textContent.trim()).map(n => n.textContent.trim())
     .concat(["title", "aria-label", "placeholder"].map(a => el.getAttribute(a)).filter(Boolean)));
 // Left in Chinese: in English any CJK text; in Japanese a text that the same view shows in Chinese (`zh`, from
-// seen() in zh), except the words both languages write alike: 通知 (same_ok in the notices catalog), 更新 and
-// 新版 v{version} (APP_UPDATE_STRINGS writes them alike in zh and ja).
-const SAME = new Set(["通知", "更新", "新版 v0.11.0"]);
+// seen() in zh), except the words both languages write alike: 通知 (same_ok in the notices catalog) and 更新
+// (APP_UPDATE_STRINGS writes it alike in zh and ja).
+const SAME = new Set(["通知", "更新"]);
 const leftovers = (root, lang, zh) => seen(root).filter(t => CJK.test(t) && (lang === "en" || (zh.has(t) && !SAME.has(t))));
 const textsOf = sel => document.querySelectorAll(sel).filter(shown).map(el => el.textContent.trim());
 // The update tables of drawer.js (UPGRADE_STRINGS, APP_UPDATE_STRINGS), read from the source.
@@ -121,8 +121,7 @@ run(async () => {
   assert.deepEqual(textsOf(".notice-risk-pill"), ["风险：高"]);
   await checkLanguages(page, sheet, "notices", "en");
   await checkLanguages(page, badge, "badge", "en");
-  // The backend gave no message of its own for the switch: our toast, in the new language.
-  assert.equal($("toast").textContent, "Language updated");
+  assert.equal($("toast").textContent, "");          // the page is in the new language: nothing to say about it
   assert.equal($("notice-sheet-title").textContent, "Notifications");
   assert.deepEqual(textsOf(".notice-kind-tag"),
     ["Invite", "Member", "Access", "Joined", "Announcement", "Announcement", "Announcement", "Notice"]);
@@ -148,7 +147,6 @@ run(async () => {
   await page.settle();
   assert.equal(composeError(), "Enter the announcement text");
   await checkLanguages(page, sheet, "compose", "ja");
-  assert.equal($("toast").textContent, "言語を変更しました");
   assert.equal(composeError(), "お知らせの内容を入力してください");
   const text = $("notice-announce-text");
   text.value = "Hello team";
@@ -575,7 +573,7 @@ run(async () => {
   await page.settle();
   await release(page);
   assert.deepEqual([confirmed, refused], [KEYS.map(key => [key, true]), []]);
-  assert.equal($("upgrade-footer-hint").textContent, U.zh.footer_all_done);
+  assert.equal($("upgrade-footer-hint").textContent, "");      // the groups and the result card say it
   asked.length = 0;
   holding = false;
   turn("en");                        // nothing is asked for a group already upgraded

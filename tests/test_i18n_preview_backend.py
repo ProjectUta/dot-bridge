@@ -360,6 +360,7 @@ run(async () => {
     deviceToChipEl: make("button"), deviceTaskChipEl: make("button"), deviceDirBarEl: make("div"),
     deviceDirLabelEl: make("span"), deviceDirInputEl: make("input"), deviceDirCountEl: make("span"),
     deviceLockedNoticeEl: make("div"), onToast() {}, onUpdateJumpLatest() {},
+    setChildren(el, nodes) { el.replaceChildren(...nodes); },
     getLanguage: () => DotBridgeI18n.lang(),
     renderComposerChrome() {
       calls.push(DotBridgeI18n.lang());

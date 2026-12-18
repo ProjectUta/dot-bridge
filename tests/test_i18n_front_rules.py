@@ -148,13 +148,11 @@ run(async () => {
     assert.ok(words()[2].includes(platform === "MacIntel" ? "log in" : "sign in"), words()[2]);
     DotBridgeI18n.setLang("ja");
     assert.deepEqual(words().slice(0, 2), ja, platform);
-    // the toast after the switch is turned says the same
-    const toasts = [];
+    // turned, the switch shows it and nothing else is said; a failure says the same words
     const toastEl = byId("toast");
     page.fire(byId("setting-tray-btn"), "click");
     await page.settle();
-    toasts.push(text(toastEl));
-    assert.ok(toasts[0].startsWith(platform === "MacIntel" ? "ログイン時" : "サインイン時"), toasts[0]);
+    assert.equal(text(toastEl), "");
     window.DotBridgeData.setTray = () => Promise.resolve({ok: false});
     page.fire(byId("setting-tray-btn"), "click");
     await page.settle();
@@ -165,30 +163,23 @@ run(async () => {
 """)
 
     def test_the_shortcut_line_follows_a_switch_whatever_wrote_it(self):
-        # Keys pressed in the field, the buttons under it and an error of parseHotkey: the line keeps its key.
+        # Keys that make no shortcut and an error of parseHotkey: the line keeps its key. Nothing else is said.
         self.node(r"""
 const page = openPage("drawer.html", {search: "?preview=1&lang=zh&open=hotkey", hash: ""});
 run(async () => {
   await page.ready;
   const field = byId("hotkey-input");
   const line = () => text(byId("hotkey-feedback"));
-  page.fire(field, "keydown", {key: "Control", ctrlKey: true});
-  const zhRecording = line();
-  DotBridgeI18n.setLang("en");
-  assert.notEqual(line(), zhRecording);
-  assert.ok(line().includes("Ctrl"), line());
-  assert.ok(!/[一-龥]/.test(line()), line());
-  page.fire(byId("clear-hotkey-btn"), "click");
-  const enCleared = line();
+  const hidden = () => byId("hotkey-feedback").classList.contains("is-hidden-el");
+  assert.deepEqual([line(), hidden()], ["", true]);
   DotBridgeI18n.setLang("ja");
-  assert.notEqual(line(), enCleared);
-  assert.ok(/[ぁ-ヿ]/.test(line()), line());
+  assert.deepEqual([line(), hidden()], ["", true]);
   page.fire(field, "keydown", {key: "k", code: "KeyK", metaKey: true});
   const jaMeta = line();
-  assert.ok(byId("hotkey-feedback").classList.contains("is-error"));
+  assert.ok(/[ぁ-ヿ]/.test(jaMeta) && !hidden(), jaMeta);
   DotBridgeI18n.setLang("en");
   assert.notEqual(line(), jaMeta);
-  assert.ok(byId("hotkey-feedback").classList.contains("is-error"));
+  assert.ok(line() && !hidden());
   // an error from parseHotkey: its error_key is kept, so the line changes with the language
   field.value = "K";
   page.fire(byId("save-hotkey-btn"), "click");
@@ -199,18 +190,20 @@ run(async () => {
   assert.equal(line(), DotBridgeI18n.T(window.DotBridgeData.parseHotkey("K").error_key));
   assert.notEqual(line(), enError);
   assert.equal(field.value, "K");
-  // the default put back, a shortcut recorded, keys that make none
-  const lines = {
-    reset: () => page.fire(byId("reset-hotkey-btn"), "click"),
-    recorded: () => page.fire(field, "keydown", {key: "k", code: "KeyK", ctrlKey: true}),
-    invalid: () => page.fire(field, "keydown", {key: "k", code: "KeyK"})
+  // the default put back, the field cleared, a shortcut recorded: the field shows it, and the error before it goes
+  const shown = {
+    "Alt+Z": () => page.fire(byId("reset-hotkey-btn"), "click"),
+    "": () => page.fire(byId("clear-hotkey-btn"), "click"),
+    "Ctrl+K": () => page.fire(field, "keydown", {key: "k", code: "KeyK", ctrlKey: true})
   };
-  for (const [name, press] of Object.entries(lines)) {
-    press();
-    assert.ok(/[ぁ-ヿ]/.test(line()), name + ": " + line());
+  for (const [value, press] of Object.entries(shown)) {
+    page.fire(field, "keydown", {key: "k", code: "KeyK"});
+    assert.ok(/[ぁ-ヿ]/.test(line()) && !hidden(), line());
     DotBridgeI18n.setLang("en");
-    assert.ok(line() && !/[ぁ-ヿ一-龥]/.test(line()), name + ": " + line());
+    assert.ok(line() && !/[ぁ-ヿ一-龥]/.test(line()), line());
     DotBridgeI18n.setLang("ja");
+    press();
+    assert.deepEqual([field.value, line(), hidden()], [value, "", true]);
   }
   await page.settle();
 });

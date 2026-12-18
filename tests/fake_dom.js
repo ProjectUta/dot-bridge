@@ -1,6 +1,7 @@
 "use strict";
 // A small DOM for node tests of the v2 pages: a real tree with text, attributes, classes, events and simple
-// selectors (tag, *, #id, .class, [attr], [attr=value], :not(...), :disabled, descendant, comma). It is not a
+// selectors (tag, *, #id, .class, [attr], [attr=value], :not(...), :disabled, :focus-visible after
+// document.focusVisible = true, descendant, comma). It is not a
 // browser; it is enough to run drawer.js, chat.js, devices.js and mock.js against it and read what they show.
 //
 //   const page = require("../../../tests/fake_dom.js").openPage("chat.html", {api: {chat_data: () => ...}});
@@ -37,6 +38,14 @@ class FakeNode {
     parent.removeChild(this);
   }
   _node(node) { return typeof node === "string" ? this.ownerDocument.createTextNode(node) : node; }
+  isEqualNode(node) {
+    if (!node || node.nodeName !== this.nodeName) return false;
+    if (this.nodeType === 3) return node.nodeValue === this.nodeValue;
+    const names = Object.keys(this.attrs);
+    return names.length === Object.keys(node.attrs).length && names.every(name => this.attrs[name] === node.attrs[name]) &&
+      this.disabled === node.disabled && this.childNodes.length === node.childNodes.length &&
+      this.childNodes.every((child, i) => child.isEqualNode(node.childNodes[i]));
+  }
 }
 
 class FakeText extends FakeNode {
@@ -242,6 +251,8 @@ function matchCompound(el, compound) {
       if (matchCompound(el, m[1])) return false;
     } else if ((m = /^:disabled/.exec(rest))) {
       if (!el.disabled) return false;
+    } else if ((m = /^:focus-visible/.exec(rest))) {
+      if (el.ownerDocument.activeElement !== el || !el.ownerDocument.focusVisible) return false;
     } else {
       throw new Error("fake_dom: unsupported selector part " + rest);
     }

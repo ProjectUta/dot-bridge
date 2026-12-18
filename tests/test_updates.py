@@ -307,6 +307,7 @@ function element() {
     setAttribute() {}, getAttribute() {}, querySelector() {}, querySelectorAll() { return []; },
     get childNodes() { return this.children; }, get firstChild() { return this.children[0]; },
     appendChild(child) { this.children.push(child); },
+    insertBefore(child, at) { this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, child); },
     removeChild(child) { this.children.splice(this.children.indexOf(child), 1); }
   };
 }

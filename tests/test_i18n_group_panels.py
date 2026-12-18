@@ -205,7 +205,7 @@ run(async () => {
   page.fire(byId("add-group-primary-btn"), "click");
   await page.settle();
   assert.equal(text("add-join-progress"), "クローンしてグループを登録しています…");
-  assert.equal(text("add-group-primary-btn"), "参加中…");
+  assert.deepEqual([text("add-group-primary-btn"), byId("add-group-primary-btn").disabled], ["参加", true]);
   // Back and forth while the join runs: the box is the panel's own text, never joinStrings'.
   for (const [lang, progress] of [["zh", "正在克隆并登记群组，请稍候…"], ["en", "Cloning and adding the group…"],
                                   ["zh", "正在克隆并登记群组，请稍候…"], ["en", "Cloning and adding the group…"]]) {
@@ -333,7 +333,7 @@ run(async () => {
 });
 """)
 
-    def test_bridge_steps_and_join_toasts_in_the_language(self):
+    def test_bridge_steps_in_the_language_and_joining_says_nothing_twice(self):
         self.node(r"""
 run(async () => {
   // Creating a bridge: the form's failure, the preview with AGENTS.md folded by the user, the push in flight.
@@ -374,21 +374,21 @@ run(async () => {
   assert.equal(text("bridge-push-progress"), "ブリッジのコミットをプッシュしてグループを登録しています…");
   await switchTo(page, "en");
   assert.deepEqual([text("bridge-push-progress"), text("add-group-primary-btn")],
-                   ["Pushing the bridge commit and adding the group…", "Pushing…"]);
+                   ["Pushing the bridge commit and adding the group…", "Confirm push"]);
   pushing.resolve({ok: true, key: "o/n"});
   await page.settle();
-  assert.equal(text("toast"), "Bridge created · n");
+  assert.deepEqual([text("toast"), byId("add-group-sheet").classList.contains("is-open")], ["", false]);
   await page.settle();
 
-  // Joining: the toast is one whole sentence for each join status (a wire value) in each language.
+  // Joining, whatever status it answers: the sheet closes and the group's chat opens. Nothing more is said.
   let joinAnswer = null;
+  const opened = [];
   page = sidebar({
     client_add_group_check: () => ({ok: true, status: "将加入", key: "o/n", branch: "main", me: "ann"}),
     client_add_group: () => joinAnswer,
-    open_chat: () => ({ok: true})
+    open_chat: group => { opened.push(group); return {ok: true}; }
   });
   await page.ready;
-  const toasts = [];
   async function join(status) {
     joinAnswer = Object.assign({ok: true, key: "o/n"}, status === undefined ? {} : {status});
     page.fire(byId("open-add-group-btn"), "click");
@@ -398,19 +398,25 @@ run(async () => {
     await page.settle();
     page.fire(byId("add-group-primary-btn"), "click");
     await page.settle();
-    toasts.push(text("toast"));
+    assert.deepEqual([text("toast"), byId("add-group-sheet").classList.contains("is-open"), opened.splice(0)],
+                     ["", false, ["o/n"]], String(status));
   }
-  for (const lang of ["zh", "en", "ja"]) {
-    if (lang !== "zh") await switchTo(page, lang);
-    for (const status of ["已加入", "只读加入", "已添加", undefined]) await join(status);
-  }
-  await join("将加入");          // not a status a join answers: wire() inside the general sentence
-  assert.deepEqual(toasts, [
-    "已加入 · n", "只读加入 · n", "已添加 · n", "已加入 · n",
-    "Joined n", "Joined n (read-only)", "n is already in your groups", "Joined n",
-    "n に参加しました", "n に読み取り専用で参加しました", "n はすでに追加されています", "n に参加しました",
-    "参加可能 · n"
-  ]);
+  for (const status of ["已加入", "只读加入", "已添加", undefined]) await join(status);
+
+  // Joined without push access: the sheet stays to offer the request for it, and says itself what has happened.
+  joinAnswer = {ok: true, key: "o/n", status: "只读加入", can_request: true};
+  page.fire(byId("open-add-group-btn"), "click");
+  byId("add-group-link").value = "o/n";
+  page.fire(byId("add-group-check-btn"), "click");
+  await page.settle();
+  page.fire(byId("add-group-primary-btn"), "click");
+  await page.settle();
+  const said = () => [".status-pill", ".sheet-result-desc"].map(sel =>
+    document.querySelector("#add-group-check-result " + sel).textContent);
+  assert.deepEqual([text("toast"), byId("add-group-sheet").classList.contains("is-open")], ["", true]);
+  assert.deepEqual(said(), ["已只读加入", "已加到你的群组列表，目前只能读信。"]);
+  await switchTo(page, "en");
+  assert.deepEqual(said(), ["Joined read-only", "The group is in your list. For now you can only read its letters."]);
 });
 """)
 
@@ -432,9 +438,9 @@ run(async () => {
   assert.equal(byId("invite-login-input").placeholder, "e.g. bob");
   page.fire(byId("invite-primary-btn"), "click");
   await page.settle();
-  assert.equal(text("invite-primary-btn"), "Preparing preview…");
+  assert.equal(text("invite-primary-btn"), "Preparing…");
   await switchTo(page, "ja");
-  assert.equal(text("invite-primary-btn"), "プレビューを作成中…");
+  assert.equal(text("invite-primary-btn"), "作成中…");
   preview.resolve({ok: true, key: "o/g", login: "bob", owner_type: "User", branch: "main", preview_hash: "h1",
                    files: {".bridge/contracts.md": "| ann | Windows |\n| bob | 待填 |\n"}});
   await page.settle();
@@ -462,7 +468,7 @@ run(async () => {
   assert.equal(text("invite-push-progress"), "Sending the invitation…");
   await switchTo(page, "ja");
   assert.equal(text("invite-push-progress"), "招待を送信しています…");
-  assert.equal(text("invite-primary-btn"), "送信中…");
+  assert.equal(text("invite-primary-btn"), "招待を送信");        // the line above the button says it is being sent
   sending.resolve({ok: false, error: ""});
   await page.settle();
   assert.equal(text("invite-preview-error"), "招待を送信できませんでした。戻って再プレビューしてください。");

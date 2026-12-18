@@ -138,6 +138,62 @@
     }
   }
 
+  // Puts these nodes into the parent, in this order, and moves none that is in its place already: a node that is
+  // taken out, even for a moment, loses its hover and focus and starts its animation again.
+  function setChildren(parent, nodes) {
+    Array.prototype.slice.call(parent.childNodes).forEach(function (node) {
+      if (nodes.indexOf(node) === -1) parent.removeChild(node);
+    });
+    var at = parent.firstChild;
+    nodes.forEach(function (node) {
+      if (node === at) at = at.nextSibling;
+      else parent.insertBefore(node, at);
+    });
+  }
+
+  // Draws the parent's children again from freshly built ones and keeps the old ones where they are the same.
+  // A part that may look different next time (open, busy, disabled) carries a name in dotBridgePart: then the old
+  // one stays and takes over the new looks. The handlers of the old ones stay too, so this is only for parts
+  // built from the same data.
+  function patchChildren(parent, fresh) {
+    var old = Array.prototype.slice.call(parent.childNodes);
+    setChildren(parent, fresh.map(function (node) {
+      for (var i = 0; i < old.length; i += 1) {
+        var was = old[i];
+        var same = node.dotBridgePart
+          ? was.dotBridgePart === node.dotBridgePart
+          : !was.dotBridgePart && was.isEqualNode(node);
+        if (!same) continue;
+        old.splice(i, 1);
+        if (node.dotBridgePart) patchElement(was, node);
+        return was;
+      }
+      return node;
+    }));
+  }
+
+  function patchElement(was, node) {
+    ["class", "title", "aria-expanded", "aria-controls", "aria-selected"].forEach(function (name) {
+      var value = node.getAttribute(name);
+      if (value === was.getAttribute(name)) return;
+      if (value === null) was.removeAttribute(name);
+      else was.setAttribute(name, value);
+    });
+    was.disabled = node.disabled;
+    patchChildren(was, Array.prototype.slice.call(node.childNodes));
+  }
+
+  function part(el, name) {
+    el.dotBridgePart = name;
+    return el;
+  }
+
+  // What has several things to say in turn keeps the width of the longest one ([data-widest] in the style sheet),
+  // so what stands next to it stays where it is.
+  function keepWidth(btn, labels) {
+    btn.setAttribute("data-widest", labels.join("\n"));
+  }
+
   function showToast(text, duration) {
     if (!text) return;
     toastEl.textContent = String(text);
@@ -341,11 +397,33 @@
   var recipientsDrawn = false;
   var toEmptyEl = null;
 
+  // The "To" chip: who is chosen, with every name in the tooltip. It is as wide as the longest it can say in this
+  // group (two names side by side; from three on only one is written), so the types next to it stay where they are
+  // while names are ticked.
+  function renderToChip() {
+    function chip(who) { return T("chat.to_chip", { who: who }); }
+    function width(name) { return name.replace(/[^\x00-\xff]/g, "xx").length; }
+    var chosen = recipientsDrawn ? state.selectedRecipients : [];
+    chipToLabelEl.textContent = chip(recipientsDrawn ? formatRecipientsSummary(chosen) : T("chat.recipients_all"));
+    chipToEl.title = chosen.length ? chip(chosen.map(shortDisplayName).join(DotBridgeI18n.listSep())) : "";
+    var names = state.otherMembers.map(function (m) { return shortDisplayName(m.id); })
+      .sort(function (a, b) { return width(b) - width(a); }).slice(0, 4);
+    var widest = [T("chat.recipients_none"), T("chat.recipients_all")];
+    names.forEach(function (name, i) {
+      if (state.otherMembers.length > 1) widest.push(name);
+      if (state.otherMembers.length > 2) {
+        names.slice(i + 1).forEach(function (other) { widest.push([name, other].join(DotBridgeI18n.listSep())); });
+      }
+      if (state.otherMembers.length > 3) {
+        widest.push(T("chat.recipients_more", { name: name, more: state.otherMembers.length - 2 }));
+      }
+    });
+    keepWidth(chipToLabelEl, widest.map(chip));
+  }
+
   // The picker's words in the current language, without rebuilding its options (a focused one keeps focus).
   function relabelRecipientPicker() {
-    chipToLabelEl.textContent = T("chat.to_chip", {
-      who: recipientsDrawn ? formatRecipientsSummary(state.selectedRecipients) : T("chat.recipients_all")
-    });
+    renderToChip();
     if (toEmptyEl) toEmptyEl.textContent = T("chat.to_empty");
   }
 
@@ -353,7 +431,7 @@
     recipientsDrawn = true;
     toEmptyEl = null;
     var count = state.selectedRecipients.length;
-    chipToLabelEl.textContent = T("chat.to_chip", { who: formatRecipientsSummary(state.selectedRecipients) });
+    renderToChip();
     chipToEl.classList.toggle("is-on", count > 0);
 
     var allOn = isAllRecipientsSelected();
@@ -361,20 +439,17 @@
     toAllCheckEl.classList.toggle("is-checked", allOn);
     toAllCheckEl.textContent = allOn ? "✓" : "";
 
-    // A redraw (a language change, a refresh) keeps the focus on the same person's option.
-    var active = document.activeElement;
-    var focusedId = active && active.parentNode === toOptionListEl ? active.getAttribute("data-recipient-id") : null;
-    clearChildren(toOptionListEl);
     if (!state.otherMembers.length) {
       var empty = document.createElement("div");
       empty.className = "to-empty";
       empty.textContent = T("chat.to_empty");
-      toOptionListEl.appendChild(empty);
+      setChildren(toOptionListEl, [empty]);
       toEmptyEl = empty;
       return;
     }
 
-    state.otherMembers.forEach(function (member) {
+    // The same person's option stays, with its focus, and only its mark changes.
+    patchChildren(toOptionListEl, state.otherMembers.map(function (member) {
       var checked = state.selectedRecipients.indexOf(member.id) !== -1;
       var optBtn = document.createElement("button");
       optBtn.className = "to-option" + (checked ? " is-selected" : "");
@@ -407,9 +482,8 @@
         renderRecipientPicker();
       });
 
-      toOptionListEl.appendChild(optBtn);
-      if (member.id === focusedId) optBtn.focus();
-    });
+      return part(optBtn, "member:" + member.id);
+    }));
   }
 
   function resolveReplyRecipients(msg) {
@@ -559,7 +633,7 @@
     var sending = sendingGroups.has(state.groupId);
     composerSendEl.disabled = sending || notConnected;
     composerInputEl.disabled = notConnected;
-    composerSendEl.textContent = T(sending ? "chat.sending" : "chat.send_btn");
+    composerSendEl.textContent = T("chat.send_btn");
   }
 
   // The groups with a confirmed message on its way: until the backend answers, their Send waits, so the same
@@ -684,7 +758,16 @@
     });
   }
 
-  function handleMarkMessageRead(msg, button) {
+  // An open letter has two of these buttons, in its title row and among its actions: both go grey together.
+  function showReadBusy(filename, busy) {
+    chatFeedEl.querySelectorAll("[data-read-for]").forEach(function (btn) {
+      if (btn.getAttribute("data-read-for") === filename) btn.disabled = busy;
+    });
+  }
+
+  // Pressed, the button only goes grey: the backend answers at once that the receipt is queued, and the snapshot
+  // that follows takes the button away and says "Read" on the card.
+  function handleMarkMessageRead(msg) {
     if (!canMarkMessageRead(msg) || !msg.filename) return;
     var group = msg.group || state.groupId;
     if (!group) return;
@@ -692,32 +775,26 @@
     if (state.markReadBusy[readKey]) return;
 
     state.markReadBusy[readKey] = true;
-    button.disabled = true;
-    button.textContent = T("chat.marking");
+    showReadBusy(msg.filename, true);
 
     var req = (msg.pending && msg.queue_key)
       ? window.DotBridgeData.markRead(msg.queue_key)
       : window.DotBridgeData.clientMarkRead(group, msg.filename, msg.blob);
 
-    Promise.resolve(req).then(function (res) {
+    function failed(error) {
       delete state.markReadBusy[readKey];
+      if (state.groupId === group) showReadBusy(msg.filename, false);
+      showToast(error || T("chat.mark_read_failed"));
+    }
+
+    Promise.resolve(req).then(function (res) {
       if (res && res.ok === false) {
-        showToast(res.error || T("chat.mark_read_failed"));
-        renderFeed({ preserveAnim: true });
+        failed(res.error);
         return;
       }
-      if (res && res.queued) {
-        button.textContent = T("chat.read_syncing");
-        showToast(T("chat.read_syncing"));
-      } else {
-        refreshLocal();
-        showToast((res && res.message) || T("chat.marked_read"));
-      }
-    }).catch(function () {
-      delete state.markReadBusy[readKey];
-      showToast(T("chat.mark_read_failed"));
-      renderFeed({ preserveAnim: true });
-    });
+      state.markReadBusy[readKey] = "done";  // grey until the next snapshot
+      if (!(res && res.queued)) refreshLocal();
+    }).catch(function () { failed(""); });
   }
 
   function groupKeyPoints(msg) {
@@ -1083,9 +1160,10 @@
 
     var itemEl = document.createElement("div");
     itemEl.className = "warning-file-item" + (isOpen ? " is-open" : "");
+    part(itemEl, "file:" + openKey);
 
     var rowBtn = document.createElement("button");
-    rowBtn.className = "warning-file-row";
+    part(rowBtn, "row").className = "warning-file-row";
     rowBtn.type = "button";
     rowBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
     rowBtn.setAttribute("data-warn-focus", "file:" + openKey);
@@ -1325,7 +1403,7 @@
     var perFileCommitters = validFiles.length > 1 && Array.isArray(warning.committers) && warning.committers.length > 1;
     if (validFiles.length) {
       var fileList = document.createElement("div");
-      fileList.className = "warning-files";
+      part(fileList, "files").className = "warning-files";
 
       if (validFiles.length <= WARNING_GROUP_THRESHOLD) {
         validFiles.forEach(function (f) {
@@ -1341,7 +1419,7 @@
         });
 
         var bar = document.createElement("div");
-        bar.className = "warning-files-bar";
+        part(bar, "bar").className = "warning-files-bar";
 
         var summaryText = document.createElement("span");
         summaryText.className = "warning-files-summary";
@@ -1349,10 +1427,10 @@
         bar.appendChild(summaryText);
 
         var controls = document.createElement("div");
-        controls.className = "warning-files-controls";
+        part(controls, "controls").className = "warning-files-controls";
 
         var expandAllBtn = document.createElement("button");
-        expandAllBtn.className = "warning-files-ctrl-btn";
+        part(expandAllBtn, "expand").className = "warning-files-ctrl-btn";
         expandAllBtn.type = "button";
         expandAllBtn.textContent = T("chat.expand_all");
         expandAllBtn.disabled = allGroupsOpen;
@@ -1371,7 +1449,7 @@
         controls.appendChild(expandAllBtn);
 
         var collapseAllBtn = document.createElement("button");
-        collapseAllBtn.className = "warning-files-ctrl-btn";
+        part(collapseAllBtn, "collapse").className = "warning-files-ctrl-btn";
         collapseAllBtn.type = "button";
         collapseAllBtn.textContent = T("chat.collapse_all");
         collapseAllBtn.disabled = !anyGroupOpen;
@@ -1398,10 +1476,10 @@
           var bodyId = "warn-grp-" + (wSha ? wSha.slice(0, 10) : "0") + "-" + idx;
 
           var grpEl = document.createElement("div");
-          grpEl.className = "warning-group" + (isGroupOpen ? " is-open" : "");
+          part(grpEl, "group:" + groupOpenKey).className = "warning-group" + (isGroupOpen ? " is-open" : "");
 
           var grpBtn = document.createElement("button");
-          grpBtn.className = "warning-group-head";
+          part(grpBtn, "head").className = "warning-group-head";
           grpBtn.type = "button";
           grpBtn.setAttribute("aria-expanded", isGroupOpen ? "true" : "false");
           if (isGroupOpen) {
@@ -1467,7 +1545,7 @@
 
           if (isGroupOpen) {
             var grpBody = document.createElement("div");
-            grpBody.className = "warning-group-body";
+            part(grpBody, "body").className = "warning-group-body";
             grpBody.id = bodyId;
             grp.files.forEach(function (f) {
               grpBody.appendChild(buildWarningFileItem(f, wGroup, wSha, perFileCommitters));
@@ -1483,7 +1561,7 @@
     }
 
     var footer = document.createElement("div");
-    footer.className = "warning-actions";
+    part(footer, "actions").className = "warning-actions";
 
     var hint = document.createElement("span");
     hint.className = "warning-foot-hint";
@@ -1491,21 +1569,23 @@
     footer.appendChild(hint);
 
     var ackBtn = document.createElement("button");
-    ackBtn.className = "warning-ack-btn";
+    part(ackBtn, "ack").className = "warning-ack-btn";
     ackBtn.type = "button";
     var isBusy = Boolean(state.warningAckBusy[ackKey]);
     ackBtn.disabled = isBusy;
-    ackBtn.textContent = T(isBusy ? "chat.ack_busy" : "chat.ack_btn");
+    ackBtn.textContent = T("chat.ack_btn");
     ackBtn.addEventListener("click", function (ev) {
       ev.stopPropagation();
       if (state.warningAckBusy[ackKey]) return;
       state.warningAckBusy[ackKey] = true;
-      renderFeed();
+      state.ackedKey = "warning:" + warning.group + "/" + warning.sha;  // the snapshot without it may come before the answer
+      renderFeed({ preserveAnim: true });
       window.DotBridgeData.ack(wGroup, wSha, files.map(function (file) { return file.path; })).then(function (res) {
         delete state.warningAckBusy[ackKey];
         if (res && res.ok === false) {
+          state.ackedKey = null;
           showToast(res.error || T("chat.ack_failed"));
-          renderFeed();
+          renderFeed({ preserveAnim: true });
           return;
         }
         if (state.focusWarningSha === wSha) {
@@ -1759,7 +1839,7 @@
     var msgKey = msg.filename;
     var cacheKey = bodyCacheKey(msg);
     var dig = document.createElement("div");
-    dig.className = "ai-digest" + (preserveAnim ? " is-no-anim" : "");
+    part(dig, "digest").className = "ai-digest" + (preserveAnim ? " is-no-anim" : "");
 
     var digestGroups = groupKeyPoints(msg);
     var hasDigestGroups = digestGroups.length > 0;
@@ -1828,7 +1908,15 @@
     }
 
     var acts = document.createElement("div");
-    acts.className = "msg-actions";
+    part(acts, "actions").className = "msg-actions";
+    // The actions seen since the letter was opened. One that is done with (read, handed off, the reply field is
+    // open) goes grey in its place until the letter is closed: the others and the text below do not move.
+    var offered = state.actionsOffered = state.actionsOffered || {};
+    var now = {};
+    function offer(name, btn, label) {
+      now[name] = btn;
+      offered[name] = label;
+    }
 
     if (canMarkMessageRead(msg)) {
       var readKey = (msg.group || state.groupId || "") + "/" + msg.filename;
@@ -1837,12 +1925,13 @@
       readBtn.className = "btn-soft";
       readBtn.type = "button";
       readBtn.disabled = isReadBusy;
-      readBtn.textContent = T(isReadBusy ? "chat.marking" : "chat.mark_read_btn");
+      readBtn.setAttribute("data-read-for", msgKey);
+      readBtn.textContent = T("chat.mark_read_btn");
       readBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
-        handleMarkMessageRead(msg, readBtn);
+        handleMarkMessageRead(msg);
       });
-      acts.appendChild(readBtn);
+      offer("read", readBtn, "chat.mark_read_btn");
     }
 
     if (msg.pending && msg.queue_key) {
@@ -1850,8 +1939,8 @@
       aiBtn.className = "btn-soft";
       aiBtn.type = "button";
       aiBtn.disabled = msg.format_error || (msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true);
-      aiBtn.textContent = T(aiBtn.disabled ? "chat.handoff_wait" :
-        (msg.handed_off ? "chat.handoff_again" : "chat.handoff_btn"));
+      var aiLabel = aiBtn.disabled ? "chat.handoff_wait" : (msg.handed_off ? "chat.handoff_again" : "chat.handoff_btn");
+      aiBtn.textContent = T(aiLabel);
       aiBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         window.DotBridgeData.handoff(msg.queue_key).then(function (res) {
@@ -1863,7 +1952,7 @@
           showToast((res && res.message) || T("chat.handoff_done"));
         });
       });
-      acts.appendChild(aiBtn);
+      offer("handoff", aiBtn, aiLabel);
 
       var ignoreBtn = document.createElement("button");
       ignoreBtn.className = "btn-soft";
@@ -1884,10 +1973,9 @@
           clearReplyTarget(true);
           window.DotBridgeData.chatFocus(state.groupId, null);
           refreshLocal();
-          showToast(T("chat.ignore_done"));
         });
       });
-      acts.appendChild(ignoreBtn);
+      offer("ignore", ignoreBtn, "chat.ignore_btn");
     }
 
     if (msg.format_error && msg.queue_key) {
@@ -1905,7 +1993,7 @@
           showToast(T("chat.open_external_done"));
         });
       });
-      acts.appendChild(openExtBtn);
+      offer("external", openExtBtn, "chat.open_external_btn");
     }
 
     var directReplies = allMessages.filter(function (other) {
@@ -1923,9 +2011,20 @@
         state.repliesOpen[msgKey] = true;
         renderFeed({ preserveAnim: true });
       });
-      acts.appendChild(replyBtn);
+      offer("reply", replyBtn, "chat.add_reply_btn");
     }
 
+    ["read", "handoff", "ignore", "external", "reply"].forEach(function (name) {
+      var btn = now[name];
+      if (!btn && offered[name]) {
+        btn = document.createElement("button");
+        btn.className = "btn-soft";
+        btn.type = "button";
+        btn.disabled = true;
+        btn.textContent = T(offered[name]);
+      }
+      if (btn) acts.appendChild(btn);
+    });
     dig.appendChild(acts);
 
     if (state.fullBodyOpen[msgKey]) {
@@ -1944,11 +2043,11 @@
 
     if (replyCount > 0 || state.repliesOpen[msgKey]) {
       var repliesWrap = document.createElement("div");
-      repliesWrap.className = "replies-wrap";
+      part(repliesWrap, "replies").className = "replies-wrap";
 
       if (replyCount > 0) {
         var toggleBtn = document.createElement("button");
-        toggleBtn.className = "replies-toggle";
+        part(toggleBtn, "toggle").className = "replies-toggle";
         toggleBtn.type = "button";
         toggleBtn.textContent = T(state.repliesOpen[msgKey] ? "chat.replies_hide" : "chat.replies_show",
           { n: replyCount });
@@ -2166,6 +2265,8 @@
     filterPendingBtn.textContent = pendingCount > 0
       ? T("chat.filter_pending_count", { n: pendingCount })
       : T("chat.filter_pending");
+    // One more or less, or none: "All" next to it stays where it is.
+    keepWidth(filterPendingBtn, [T("chat.filter_pending_count", { n: Math.max(9, pendingCount) })]);
   }
 
   function renderHeader() {
@@ -2210,16 +2311,73 @@
     return "";
   }
 
+  // The stars clicked and not answered yet: until then a redraw shows what was clicked.
+  var starPending = {};
+
+  function showStar(btn, starred) {
+    var label = T(starred ? "chat.unstar" : "chat.star");
+    if (btn.title === label && btn.getAttribute("aria-pressed") === String(starred)) return;
+    btn.classList.toggle("is-starred", starred);
+    btn.title = label;
+    btn.setAttribute("aria-label", label);
+    btn.setAttribute("aria-pressed", starred ? "true" : "false");
+    setChildren(btn, [createStarIcon(starred)]);
+  }
+
+  // In a narrow card "Mark as read" can push the tags into a second line. Once it is gone the title row keeps that
+  // height, so the cards below stay where they are, until something moves them anyway: a letter opened or closed,
+  // another filter, another width.
+  var feedWidth = 0;
+
+  function keepTitleRow(card, height) {
+    card.dotBridgeTitleHeight = height;
+    feedWidth = chatFeedEl.clientWidth;
+    card.querySelector(".msg-meta").style.minHeight = height ? height + "px" : "";
+  }
+
+  function releaseTitleRows() {
+    Array.prototype.forEach.call(chatFeedEl.children, function (card) {
+      if (card.dotBridgeTitleHeight) keepTitleRow(card, 0);
+    });
+  }
+
+  window.addEventListener("resize", function () {
+    if (chatFeedEl.clientWidth !== feedWidth) releaseTitleRows();
+  });
+
+  // Scrolls just far enough to show the whole letter that was clicked. One that is higher than the feed goes up until
+  // its top is at the top, and stays where it is when that has been scrolled past: the reader is in the middle of it.
+  function revealCard(card) {
+    var feed = chatFeedEl.getBoundingClientRect();
+    var box = card.getBoundingClientRect();
+    var above = box.top - feed.top - 12;
+    var by = Math.min(above, Math.max(0, box.bottom - feed.bottom + 12));
+    if (above < 0 && box.height + 24 > feed.height) by = 0;
+    if (Math.abs(by) > 1) chatFeedEl.scrollTo({ top: chatFeedEl.scrollTop + by, behavior: "smooth" });
+  }
+
   // Set once the feed has been drawn (a group, no group, or a group that did not load).
   var feedDrawn = false;
+  // The group whose cards are in the feed. They stay there while it is open and are drawn again in place: the one
+  // under the mouse keeps its hover, and no entrance animation plays twice.
+  var feedGroup = null;
+
+  function openedBodyKey() {
+    var opened = findMessageByFilename(state.expandedId);
+    return opened ? bodyCacheKey(opened) : "";
+  }
 
   function renderFeed(opts) {
     if (devicesChat && devicesChat.isActive()) return;
     feedDrawn = true;
     var preserveAnim = Boolean(opts && opts.preserveAnim);
     var savedScrollTop = chatFeedEl.scrollTop;
+    var pressed = state.pressedCard;  // {card, top}: a letter just clicked, and where it is to stay
+    state.pressedCard = null;
     var openBody = preserveAnim && chatFeedEl.querySelector(".msg-full-body");
     var bodyTop = openBody && openBody.getBoundingClientRect().top;
+    if (state.actionsOfferedFor !== state.expandedId) state.actionsOffered = null;
+    state.actionsOfferedFor = state.expandedId;
     // 原本就在底部（差不到一行）时，新信进来后继续贴底。
     var wasAtBottom = chatFeedEl.scrollHeight - chatFeedEl.scrollTop - chatFeedEl.clientHeight < 40;
     var savedReplyInputs = {};
@@ -2241,16 +2399,12 @@
     });
 
     var retained = new Map();
-    var patchCards = Boolean(opts && opts.partial && state.data && state.groupId &&
-      !state.data.truncated && !getActiveWarnings().length && !state.data.reason);
-    if (patchCards) {
+    if (state.groupId && feedGroup === state.groupId) {
       Array.from(chatFeedEl.children).forEach(function (node) {
         if (node.dotBridgeKey) retained.set(node.dotBridgeKey, node);
-        else node.remove();
       });
-    } else {
-      clearChildren(chatFeedEl);
     }
+    feedGroup = state.groupId;
     renderHeader();
     renderComposerChrome();  // Send may be waiting in this group and not in the one before
 
@@ -2268,7 +2422,7 @@
       failedRetry.addEventListener("click", function () { refresh(); });
       failedBox.appendChild(failedText);
       failedBox.appendChild(failedRetry);
-      chatFeedEl.appendChild(failedBox);
+      setChildren(chatFeedEl, [failedBox]);
       updateJumpLatestVisibility();
       return;
     }
@@ -2277,7 +2431,7 @@
       var noGroup = document.createElement("div");
       noGroup.className = "feed-empty";
       noGroup.textContent = T("chat.no_group_feed");
-      chatFeedEl.appendChild(noGroup);
+      setChildren(chatFeedEl, [noGroup]);
       updateJumpLatestVisibility();
       return;
     }
@@ -2286,7 +2440,7 @@
       var notScanned = document.createElement("div");
       notScanned.className = "feed-empty";
       notScanned.textContent = T("chat.not_scanned");
-      chatFeedEl.appendChild(notScanned);
+      setChildren(chatFeedEl, [notScanned]);
       updateJumpLatestVisibility();
       return;
     }
@@ -2301,20 +2455,33 @@
     });
 
     var focusedEl = null;
+    var cards = [];
 
     warnings.forEach(function (w) {
-      var warnCard = buildWarningCard(w, preserveAnim);
+      var key = "warning:" + w.group + "/" + w.sha;
+      var signature = JSON.stringify([w, state.me, DotBridgeI18n.lang()]);
+      var shown = retained.get(key);
+      retained.delete(key);
+      var warnCard = buildWarningCard(w, preserveAnim || Boolean(shown));
+      if (shown && shown.dotBridgeSignature === signature) {
+        // The same change: what is open, busy or marked is drawn in place.
+        shown.classList.toggle("is-focused", warnCard.classList.contains("is-focused"));
+        patchChildren(shown, Array.prototype.slice.call(warnCard.childNodes));
+        warnCard = shown;
+      }
+      warnCard.dotBridgeKey = key;
+      warnCard.dotBridgeSignature = signature;
       if (state.focusWarningSha && w.sha === state.focusWarningSha) {
         focusedEl = warnCard;
       }
-      chatFeedEl.appendChild(warnCard);
+      cards.push(warnCard);
     });
 
     if (typeof state.data.truncated === "number" && state.data.truncated > 0) {
       var truncNotice = document.createElement("div");
       truncNotice.className = "feed-notice";
       truncNotice.textContent = TN("chat.truncated_notice", state.data.truncated);
-      chatFeedEl.appendChild(truncNotice);
+      cards.push(truncNotice);
     }
 
     var list = allMsgs.filter(function (m) {
@@ -2322,47 +2489,49 @@
       return true;
     });
 
-    if (patchCards) {
-      var visible = new Set(list.map(function (msg) { return msg.key || msg.filename; }));
-      retained.forEach(function (node, key) { if (!visible.has(key)) node.remove(); });
-    }
     if (!list.length && !warnings.length) {
       var empty = document.createElement("div");
       empty.className = "feed-empty";
       empty.textContent = T(state.filterMode === "pending" ? "chat.no_pending" : "chat.no_messages");
-      chatFeedEl.appendChild(empty);
+      setChildren(chatFeedEl, cards.concat(empty));
       updateJumpLatestVisibility();
       return;
     }
 
-    var previousCard = null;
-    function placeCard(card) {
-      var next = previousCard ? previousCard.nextSibling : chatFeedEl.firstChild;
-      if (!patchCards) chatFeedEl.appendChild(card);
-      else if (next !== card) chatFeedEl.insertBefore(card, next);
-      previousCard = card;
-    }
     list.forEach(function (m) {
       var msgKey = m.filename;
       var key = m.key || msgKey;
-      var signature = JSON.stringify([m, state.focusId === msgKey, state.expandedId === msgKey,
-        state.markReadBusy[state.groupId + "/" + msgKey], titleByFilename[m.reply_to], DotBridgeI18n.lang()]);
-      var existing = retained.get(key);
-      if (existing && existing.dotBridgeSignature === signature && state.expandedId !== msgKey) {
-        placeCard(existing);
-        return;
-      }
       var senderId = m.sender || m.from || "";
       var isMine = Boolean(state.me && senderId && senderId === state.me);
+      var starKey = state.groupId + "/" + msgKey;
+      var starred = Object.prototype.hasOwnProperty.call(starPending, starKey) ? starPending[starKey] : Boolean(m.starred);
+      // What the card is made from. Not in it: the star, which changes in place, and "seen", which only takes the
+      // New badge away.
+      var source = JSON.stringify([Object.assign({}, m, { starred: null, seen: null }), titleByFilename[m.reply_to], state.me,
+        formatMessageSender(m, isMine), isMemberDeparted(senderId, m), formatRecipients(m), formatTimeLabel(m.time || ""),
+        DotBridgeI18n.lang()]);
+      var signature = source + JSON.stringify([state.focusId === msgKey, state.expandedId === msgKey,
+        Boolean(state.markReadBusy[starKey]), isMessageNew(m)]);
+      var existing = retained.get(key);
+      retained.delete(key);
+      var sameLetter = Boolean(existing && existing.dotBridgeSource === source);
+      if (existing && existing.dotBridgeSignature === signature && state.expandedId !== msgKey) {
+        existing.dotBridgeMessage = m;
+        showStar(existing.querySelector(".star-btn"), starred);
+        cards.push(existing);
+        if (state.focusId && state.focusId === msgKey) focusedEl = existing;
+        return;
+      }
 
-      var card = document.createElement("article");
-      card.className = "msg-card" + (isMine ? " is-mine" : "");
+      // The card itself stays as long as its letter is in the feed; only what is in it is drawn again.
+      var card = existing || document.createElement("article");
+      card.className = "msg-card" + (isMine ? " is-mine" : "") + (state.focusId && state.focusId === msgKey ? " is-focused" : "");
       card.tabIndex = 0;
       card.setAttribute("aria-expanded", String(Boolean(state.expandedId === msgKey && state.fullBodyOpen[msgKey])));
-      if (state.focusId && state.focusId === msgKey) {
-        card.classList.add("is-focused");
-        focusedEl = card;
-      }
+      card.dotBridgeMessage = m;
+      var hadDigest = Boolean(existing && existing.querySelector(".ai-digest"));
+      var inside = [];
+      if (state.focusId && state.focusId === msgKey) focusedEl = card;
 
       var meta = document.createElement("div");
       meta.className = "msg-meta";
@@ -2415,7 +2584,7 @@
           ev.stopPropagation();
           if (m.delivery_failed === "compose") restoreOutboxDraft(m);
           else window.DotBridgeData.retryOutbox(m.outbox_id).then(function (res) {
-            showToast(res.ok ? T("chat.read_syncing") : res.error || T("chat.retry_failed"));
+            if (!res.ok) showToast(res.error || T("chat.retry_failed"));
           });
         });
         who.appendChild(retry);
@@ -2465,40 +2634,41 @@
       meta.appendChild(who);
 
       var metaRight = document.createElement("span");
-      metaRight.className = "msg-meta-right";
+      part(metaRight, "right").className = "msg-meta-right";
 
       if (!m.delivery_failed && canMarkMessageRead(m)) {
         var quickReadKey = (m.group || state.groupId || "") + "/" + msgKey;
         var quickReadBusy = Boolean(state.markReadBusy[quickReadKey]);
         var quickReadBtn = document.createElement("button");
-        quickReadBtn.className = "mark-read-pill";
+        part(quickReadBtn, "read").className = "mark-read-pill";
         quickReadBtn.type = "button";
         quickReadBtn.disabled = quickReadBusy;
-        quickReadBtn.textContent = T(quickReadBusy ? "chat.marking" : "chat.mark_read_btn");
+        quickReadBtn.setAttribute("data-read-for", msgKey);
+        quickReadBtn.textContent = T("chat.mark_read_btn");
         quickReadBtn.addEventListener("click", function (ev) {
           ev.stopPropagation();
-          handleMarkMessageRead(m, quickReadBtn);
+          handleMarkMessageRead(m);
         });
         metaRight.appendChild(quickReadBtn);
       }
 
       var starBtn = document.createElement("button");
-      starBtn.className = "star-btn" + (m.starred ? " is-starred" : "");
+      starBtn.className = "star-btn";
       starBtn.type = "button";
-      var starLabel = T(m.starred ? "chat.unstar" : "chat.star");
-      starBtn.title = starLabel;
-      starBtn.setAttribute("aria-label", starLabel);
-      starBtn.setAttribute("aria-pressed", m.starred ? "true" : "false");
-      starBtn.appendChild(createStarIcon(Boolean(m.starred)));
+      showStar(starBtn, starred);
       starBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
-        var nextStar = !m.starred;
+        var nextStar = starBtn.getAttribute("aria-pressed") !== "true";
+        starPending[starKey] = nextStar;
+        showStar(starBtn, nextStar);
         window.DotBridgeData.starTopic(state.groupId, msgKey, nextStar).then(function (res) {
+          if (starPending[starKey] === nextStar) delete starPending[starKey];
           if (res && res.ok === false) {
+            showStar(starBtn, !nextStar);
             showToast(res.error || T("chat.star_failed"));
             return;
           }
-          showToast(T(nextStar ? "chat.star_added" : "chat.star_removed"));
+          card.dotBridgeMessage.starred = nextStar;
           refreshLocal();
         });
       });
@@ -2510,18 +2680,21 @@
       metaRight.appendChild(starBtn);
       metaRight.appendChild(tm);
       meta.appendChild(metaRight);
-      card.appendChild(meta);
+      var oldPill = existing && existing.querySelector(".msg-meta [data-read-for]");
+      var titleHeight = oldPill && !canMarkMessageRead(m)
+        ? existing.querySelector(".msg-meta").getBoundingClientRect().height : card.dotBridgeTitleHeight;
+      inside.push(part(meta, "meta"));
 
       var title = document.createElement("div");
       title.className = "msg-title";
       title.textContent = m.title || m.filename || T("chat.untitled");
-      card.appendChild(title);
+      inside.push(title);
 
       if (m.reply_to) {
         var ref = document.createElement("div");
         ref.className = "msg-reply-ref";
         ref.textContent = T("chat.reply_ref", { title: titleByFilename[m.reply_to] || m.reply_to });
-        card.appendChild(ref);
+        inside.push(ref);
       }
 
       var preview = letterPreview(m);
@@ -2529,28 +2702,35 @@
         var prev = document.createElement("div");
         prev.className = "msg-preview";
         prev.textContent = preview;
-        card.appendChild(prev);
+        inside.push(prev);
       }
 
       if (m.analysis_notice) {
         var notice = document.createElement("div");
         notice.className = "msg-format-error";
         notice.textContent = m.analysis_notice;
-        card.appendChild(notice);
+        inside.push(notice);
       }
       if (m.format_error) {
         var errBox = document.createElement("div");
         errBox.className = "msg-format-error";
         errBox.textContent = m.error || T("chat.format_error");
-        card.appendChild(errBox);
+        inside.push(errBox);
       }
 
       if (state.expandedId === msgKey) {
-        card.appendChild(buildDigestBox(m, allMsgs, preserveAnim));
+        inside.push(buildDigestBox(m, allMsgs, preserveAnim || hadDigest));
       }
+      if (sameLetter) patchChildren(card, inside);
+      else setChildren(card, inside);
+      if (titleHeight) keepTitleRow(card, titleHeight);
 
       function toggleLetter() {
+        var m = card.dotBridgeMessage;  // the latest snapshot's: the card outlives the one it was made from
         var isCurrentlyOpen = state.expandedId === msgKey && state.fullBodyOpen[msgKey];
+        state.pressedCard = { card: card, top: card.getBoundingClientRect().top };
+        state.revealCard = card;
+        releaseTitleRows();
         state.focusWarningSha = null;
         state.fullBodyOpen = {};
         if (isCurrentlyOpen) {
@@ -2584,24 +2764,35 @@
           }
         }
       }
-      card.addEventListener("click", function (ev) {
-        if (ev.target.closest("button, a, input, textarea, select, .star-btn, .read-chip, .pill-read")) return;
-        var selection = window.getSelection();
-        if (selection && !selection.isCollapsed) return;
-        toggleLetter();
-      });
-      card.addEventListener("keydown", function (ev) {
-        if (ev.target !== card || ev.key !== "Enter" || ev.repeat) return;
-        ev.preventDefault();
-        toggleLetter();
-      });
+      if (!existing) {
+        card.addEventListener("click", function (ev) {
+          if (ev.target.closest("button, a, input, textarea, select, .star-btn, .read-chip, .pill-read")) return;
+          var selection = window.getSelection();
+          if (selection && !selection.isCollapsed) return;
+          toggleLetter();
+        });
+        card.addEventListener("keydown", function (ev) {
+          if (ev.target !== card || ev.key !== "Enter" || ev.repeat) return;
+          ev.preventDefault();
+          toggleLetter();
+        });
+      }
 
+      card.dotBridgeSource = source;
       card.dotBridgeSignature = signature;
       card.dotBridgeKey = key;
-      if (existing) existing.replaceWith(card);
-      placeCard(card);
-      if (activeEl && activeEl.dotBridgeKey === key) card.focus({ preventScroll: true });
+      cards.push(card);
     });
+    retained.forEach(function (gone) {
+      // A change that was approved leaves from above the letters: the next one moves up into its place.
+      if (gone.dotBridgeKey !== state.ackedKey) return;
+      state.ackedKey = null;
+      var next = gone.nextElementSibling;
+      while (next && cards.indexOf(next) === -1) next = next.nextElementSibling;
+      var top = Math.max(gone.getBoundingClientRect().top, chatFeedEl.getBoundingClientRect().top + 20);
+      if (next && !pressed) pressed = { card: next, top: top };
+    });
+    setChildren(chatFeedEl, cards);
 
     chatFeedEl.querySelectorAll(".reply-inline-input[data-reply-for]").forEach(function (inp) {
       var key = inp.getAttribute("data-reply-for");
@@ -2628,14 +2819,27 @@
         focusedEl.offsetHeight > chatFeedEl.clientHeight) ? "start" : "center";
       focusedEl.scrollIntoView({ block: blockPos, behavior: "smooth" });
       state.scrollToLatest = false;
+    } else if (pressed && pressed.card.isConnected) {
+      // The letter above it may just have closed.
+      chatFeedEl.scrollTop += pressed.card.getBoundingClientRect().top - pressed.top;
     } else if (newBody && newBody.dotBridgeFilename === openBody.dotBridgeFilename) {
-      // Keep the same line in view even when cards above the letter change height.
-      chatFeedEl.scrollTop += newBody.getBoundingClientRect().top - bodyTop;
+      // Keep the same line in view even when cards above the letter change height. Setting the place stops a
+      // scroll that is under way (revealCard), so only when it did change.
+      var shift = newBody.getBoundingClientRect().top - bodyTop;
+      if (Math.abs(shift) > 0.5) chatFeedEl.scrollTop += shift;
     } else if (state.scrollToLatest || (wasAtBottom && savedScrollTop > 0 && !state.fullBodyOpen[state.expandedId])) {
       if (state.data && (state.data.messages || []).length) state.scrollToLatest = false;
       chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
     } else {
       chatFeedEl.scrollTop = savedScrollTop;
+    }
+    if (state.revealCard && state.revealCard.isConnected) {
+      var shown = state.revealCard;
+      revealCard(shown);
+      // Its text, and what the analysis adds to it, may still be on their way and are brought into view as well.
+      if (!state.bodyLoading[openedBodyKey()]) {
+        setTimeout(function () { if (state.revealCard === shown) state.revealCard = null; }, 700);
+      }
     }
     if (focusedWarnKey) {
       focusWarnControl(focusedWarnKey);
@@ -3081,6 +3285,7 @@
         deviceDirCountEl: deviceDirCountEl,
         deviceLockedNoticeEl: deviceLockedNoticeEl,
         onToast: showToast,
+        setChildren: setChildren,
         onUpdateJumpLatest: scheduleJumpLatestUpdate,
         renderComposerChrome: renderComposerChrome,
         getLanguage: function () {
@@ -3277,6 +3482,7 @@
           state.warningAckBusy = {};
           state.seenCalled = {};
           state.markReadBusy = {};
+          state.ackedKey = null;
           state.replyTarget = null;
           state.savedRecipientsBeforeReply = null;
         }
@@ -3286,6 +3492,9 @@
         state.reviewState = nextReviewState;
         state.data = chatData;
         state.lastDataSig = nextSig;
+        Object.keys(state.markReadBusy).forEach(function (key) {
+          if (state.markReadBusy[key] === "done") delete state.markReadBusy[key];
+        });
 
         syncGroupMembers();
 
@@ -3351,8 +3560,7 @@
           // Leave the old card in place until the replacement text is ready.
           loadFullBody(expanded, null, true);
         } else {
-          renderFeed({ preserveAnim: wasInitialized && !groupChanged && !focusDidChange,
-            partial: Boolean(groups && !groupChanged && !focusDidChange) });
+          renderFeed({ preserveAnim: wasInitialized && !groupChanged && !focusDidChange });
         }
         if (!(opts && opts.useCache) && state.expandedId) {
           markMessageSeen(findMessageByFilename(state.expandedId));
@@ -3481,12 +3689,14 @@
 
   document.querySelectorAll("[data-filter]").forEach(function (btn) {
     btn.addEventListener("click", function () {
+      if (state.filterMode === btn.getAttribute("data-filter")) return;
       document.querySelectorAll("[data-filter]").forEach(function (b) {
         b.classList.remove("is-active");
       });
       btn.classList.add("is-active");
       state.filterMode = btn.getAttribute("data-filter");
-      renderFeed();
+      releaseTitleRows();
+      renderFeed({ preserveAnim: true });
     });
   });
 
@@ -3598,6 +3808,7 @@
       if (state.toDropdownOpen) setToDropdownOpen(false);
       // 按钮淡出时仍挡住点击，免得连点的第二下落到下面的卡片上，把选中的待审信换掉。
       jumpLatestBtnEl.classList.add("is-shielding");
+      state.revealCard = null;
       clearTimeout(jumpLatestShieldTimer);
       jumpLatestShieldTimer = setTimeout(function () {
         jumpLatestBtnEl.classList.remove("is-shielding");
@@ -3621,6 +3832,10 @@
   }
 
   chatFeedEl.addEventListener("scroll", scheduleJumpLatestUpdate, { passive: true });
+  // The reader scrolls: a letter whose text is still on its way is not brought into view again.
+  ["wheel", "touchmove", "mousedown", "keydown"].forEach(function (type) {
+    chatFeedEl.addEventListener(type, function () { state.revealCard = null; }, { passive: true, capture: true });
+  });
   window.addEventListener("resize", scheduleJumpLatestUpdate);
 
   window.addEventListener("storage", function (ev) {

@@ -28,7 +28,7 @@
   var remindLabelEl = document.getElementById("remind-mode-label");
   var remindPanelEl = document.getElementById("remind-panel");
   var remindTrackEl = document.getElementById("remind-track");
-  var remindDescEl = document.getElementById("remind-mode-desc");
+  var remindDescEls = Array.prototype.slice.call(remindPanelEl.querySelectorAll("[data-remind-desc]"));
 
   var cardBackdropEl = document.getElementById("card-backdrop");
   var remarkCardEl = document.getElementById("remark-card");
@@ -230,7 +230,6 @@
       modal_upgrade_all_btn: "全部升级",
       modal_upgrade_rest_btn: "升级其余",
       modal_choose_btn: "去选择",
-      modal_upgrading_btn: "升级中…",
       modal_repreview_btn: "重新预览",
       retry_btn: "重试",
       summary_ready: "可升级 {n} 个",
@@ -291,7 +290,6 @@
       footer_need_repreview: "请先重新预览后再确认升级",
       footer_ready: "核对无误后点击「全部升级」进行二次确认",
       footer_no_eligible: "当前没有可升级的群",
-      footer_all_done: "可升级的群组已全部处理完成",
       footer_upgrading_group: "正在升级 {group}（{idx}/{total}）…",
       confirm_title: "现在升级吗？",
       confirm_batch_title: "现在升级这 {n} 个群吗？",
@@ -344,7 +342,6 @@
       modal_upgrade_all_btn: "Upgrade all",
       modal_upgrade_rest_btn: "Upgrade the rest",
       modal_choose_btn: "Resolve",
-      modal_upgrading_btn: "Upgrading…",
       modal_repreview_btn: "Preview again",
       retry_btn: "Retry",
       summary_ready: "{n} ready",
@@ -405,7 +402,6 @@
       footer_need_repreview: "Preview again before confirming the upgrade",
       footer_ready: "Ready. Click Upgrade all to confirm.",
       footer_no_eligible: "No groups eligible to upgrade.",
-      footer_all_done: "All eligible groups processed.",
       footer_upgrading_group: "Upgrading {group} ({idx}/{total})…",
       confirm_title: "Upgrade now?",
       confirm_batch_title: "Upgrade these {n} groups now?",
@@ -458,7 +454,6 @@
       modal_upgrade_all_btn: "すべて更新",
       modal_upgrade_rest_btn: "残りを更新",
       modal_choose_btn: "選択へ",
-      modal_upgrading_btn: "更新中…",
       modal_repreview_btn: "再プレビュー",
       retry_btn: "再試行",
       summary_ready: "更新可能 {n} 件",
@@ -519,7 +514,6 @@
       footer_need_repreview: "確認前に再プレビューしてください",
       footer_ready: "内容を確認し、「すべて更新」から最終確認へ進めます",
       footer_no_eligible: "プロトコルを更新できるグループはありません",
-      footer_all_done: "対象のグループの処理が完了しました",
       footer_upgrading_group: "{group} を更新中（{idx}/{total}）…",
       confirm_title: "今すぐ更新しますか？",
       confirm_batch_title: "これら {n} 件のグループのプロトコルを今すぐ更新しますか？",
@@ -586,7 +580,6 @@
       settings_found: "发现新版本 {version}",
       settings_dev_note: "开发目录未启用应用内更新",
       settings_check_btn: "检查更新",
-      settings_checking_btn: "检查中…",
       settings_view_btn: "查看更新",
       err_unverified: "更新签名校验失败，已拒绝本次更新。",
       err_network: "无法连接更新服务器，请检查网络后重试。",
@@ -604,10 +597,7 @@
       modal_close: "关闭",
       modal_done: "完成",
       modal_update_btn: "更新",
-      modal_updating_btn: "更新中…",
       modal_retry_btn: "重试",
-      ver_current: "当前 v{version}",
-      ver_new: "新版 v{version}",
       notes_heading: "更新说明",
       notes_empty: "本次发布未附带更新说明。",
       opinion_label: "模型意见",
@@ -631,7 +621,6 @@
       footer_loading: "正在加载更新预览…",
       footer_preview_error: "获取更新预览失败，可点击「重试」",
       footer_install_error: "更新未完成，可点击「重试」重新核对并安装",
-      footer_success: "安装程序已启动，Dot Bridge 即将关闭",
       confirm_title: "现在更新吗？",
       confirm_desc: "Dot Bridge 会关闭并在更新后重新打开。",
       confirm_cancel: "取消",
@@ -641,9 +630,6 @@
       phase_done_downloading: "已下载",
       phase_done_verifying: "已校验",
       phase_launching: "启动安装程序",
-      progress_downloading: "正在下载安装包…",
-      progress_verifying: "正在校验安装包签名与文件哈希…",
-      progress_launching: "正在启动安装程序…",
       success_title: "安装程序已启动",
       success_detail: "Dot Bridge 即将关闭，并在更新到 {version} 后重新打开。",
       error_preview_fallback: "获取更新预览失败，请重试。",
@@ -666,7 +652,6 @@
       settings_found: "Update found: {version}",
       settings_dev_note: "In-app updates are disabled in a development checkout",
       settings_check_btn: "Check for updates",
-      settings_checking_btn: "Checking…",
       settings_view_btn: "View update",
       err_unverified: "Update signature verification failed. The update was rejected.",
       err_network: "Could not reach the update server. Check your connection and try again.",
@@ -684,10 +669,7 @@
       modal_close: "Close",
       modal_done: "Done",
       modal_update_btn: "Update",
-      modal_updating_btn: "Updating…",
       modal_retry_btn: "Retry",
-      ver_current: "Current v{version}",
-      ver_new: "New v{version}",
       notes_heading: "Release notes",
       notes_empty: "No release notes provided.",
       opinion_label: "Model opinion",
@@ -711,7 +693,6 @@
       footer_loading: "Loading update preview…",
       footer_preview_error: "Could not load update preview. Click Retry.",
       footer_install_error: "Update did not complete. Click Retry to re-check and install.",
-      footer_success: "Installer launched. Dot Bridge will close now.",
       confirm_title: "Update now?",
       confirm_desc: "Dot Bridge will close and reopen after updating.",
       confirm_cancel: "Cancel",
@@ -721,9 +702,6 @@
       phase_done_downloading: "Downloaded",
       phase_done_verifying: "Verified",
       phase_launching: "Launching installer",
-      progress_downloading: "Downloading update package…",
-      progress_verifying: "Verifying signature and file hashes…",
-      progress_launching: "Launching installer…",
       success_title: "Installer launched",
       success_detail: "Dot Bridge will close now and reopen after updating to {version}.",
       error_preview_fallback: "Could not load update preview. Please retry.",
@@ -746,7 +724,6 @@
       settings_found: "新しいバージョン {version} が見つかりました",
       settings_dev_note: "開発ディレクトリではアプリ内更新を利用できません",
       settings_check_btn: "更新を確認",
-      settings_checking_btn: "確認中…",
       settings_view_btn: "更新内容を見る",
       err_unverified: "更新の署名検証に失敗したため拒否されました。",
       err_network: "更新サーバーに接続できませんでした。ネットワークを確認して再試行してください。",
@@ -764,10 +741,7 @@
       modal_close: "閉じる",
       modal_done: "完了",
       modal_update_btn: "更新",
-      modal_updating_btn: "更新中…",
       modal_retry_btn: "再試行",
-      ver_current: "現在 v{version}",
-      ver_new: "新バージョン v{version}",
       notes_heading: "リリースノート",
       notes_empty: "リリースノートはありません。",
       opinion_label: "モデルの意見",
@@ -791,7 +765,6 @@
       footer_loading: "更新プレビューを読み込み中…",
       footer_preview_error: "更新プレビューを取得できませんでした。「再試行」を押してください",
       footer_install_error: "更新を完了できませんでした。「再試行」で再確認してやり直せます",
-      footer_success: "インストーラーを起動しました。Dot Bridge はまもなく終了します",
       confirm_title: "今すぐ更新しますか？",
       confirm_desc: "Dot Bridge は終了し、更新後に再び開きます。",
       confirm_cancel: "キャンセル",
@@ -801,9 +774,6 @@
       phase_done_downloading: "ダウンロード済み",
       phase_done_verifying: "検証済み",
       phase_launching: "インストーラーを起動中",
-      progress_downloading: "更新パッケージをダウンロード中…",
-      progress_verifying: "パッケージの署名とファイルハッシュを検証中…",
-      progress_launching: "インストーラーを起動中…",
       success_title: "インストーラーを起動しました",
       success_detail: "Dot Bridge はまもなく終了し、{version} への更新後に再び開きます。",
       error_preview_fallback: "更新プレビューを取得できませんでした。再試行してください。",
@@ -858,11 +828,6 @@
     normal: "shell.remind_normal",
     dnd: "shell.remind_dnd"
   };
-  var REMIND_DESCS = {
-    focus: "shell.remind_focus_desc",
-    normal: "shell.remind_normal_desc",
-    dnd: "shell.remind_dnd_desc"
-  };
 
   // The name of a reminder mode in the current language; an unknown mode is shown as it is.
   function remindLabel(mode) {
@@ -878,6 +843,7 @@
       device: null
     },
     activeNavKeys: {},
+    pendingLead: null,
     selectedPendingKeys: new Set(),
     contextMenuOpen: false,
     contextMenuPos: { x: 0, y: 0 },
@@ -1012,6 +978,41 @@
     while (el.firstChild) {
       el.removeChild(el.firstChild);
     }
+  }
+
+  // Draws a list again and leaves the rows alone that stay the same, so the row under the mouse, the focused one
+  // and the one just clicked keep their hover, focus and transitions. Each row has a key, a sig (all that its
+  // words and handlers are made from), build() and, if something of it changes in place, update(el).
+  function drawRows(listEl, rows) {
+    var shown = {};
+    Array.prototype.slice.call(listEl.children).forEach(function (el) {
+      if (el.dotBridgeKey) shown[el.dotBridgeKey] = el;
+    });
+    var next = rows.map(function (row) {
+      var el = shown[row.key];
+      delete shown[row.key];
+      if (!el || el.dotBridgeSig !== row.sig) {
+        el = row.build();
+        el.dotBridgeKey = row.key;
+        el.dotBridgeSig = row.sig;
+      }
+      if (row.update) row.update(el);
+      return el;
+    });
+    Array.prototype.slice.call(listEl.childNodes).forEach(function (el) {
+      if (next.indexOf(el) === -1) listEl.removeChild(el);
+    });
+    var at = listEl.firstChild;
+    next.forEach(function (el) {
+      if (el === at) at = at.nextSibling;
+      else listEl.insertBefore(el, at);
+    });
+  }
+
+  // A button whose label changes while it works keeps the width of the longest one (see [data-widest] in the
+  // style sheet), so the button next to it stays where it is.
+  function keepWidth(btn, labels) {
+    btn.setAttribute("data-widest", labels.join("\n"));
   }
 
   // The row of buttons a toast must not cover, in whatever is open on top (DotBridgeData.placeToast).
@@ -1392,7 +1393,11 @@
       btn.classList.toggle("is-active", isMatch);
       btn.setAttribute("aria-checked", isMatch ? "true" : "false");
     });
-    remindDescEl.textContent = T(REMIND_DESCS[activeMode] || REMIND_DESCS.normal);
+    remindDescEls.forEach(function (el) {
+      var isMatch = el.getAttribute("data-remind-desc") === activeMode;
+      el.classList.toggle("is-shown", isMatch);
+      el.setAttribute("aria-hidden", isMatch ? "false" : "true");
+    });
   }
 
   function renderRemindMode() {
@@ -1421,7 +1426,6 @@
       var finalMode = (res && REMIND_MODES.indexOf(res.reminder_mode) !== -1) ? res.reminder_mode : mode;
       state.reminderMode = finalMode;
       renderRemindMode();
-      showToast(T("shell.remind_set_toast", { mode: remindLabel(finalMode) }));
       state.lastRenderSig = "";
       refresh();
     });
@@ -1511,6 +1515,38 @@
 
   // 待审列出所有群（聊天窗口开着也一样），按群分组：聊天窗口当前打开的群排第一，其余照群组列表的顺序；
   // 聊天窗口开的是和设备的私聊时没有当前群。每组里改动在前、信在后。多选、拖选和批量操作的顺序都跟显示的顺序一致。
+  // 点侧边栏里的一项会换掉聊天窗口的群。这时不马上重排：列表会在鼠标下面跳走。排第一的是哪个群记在
+  // state.pendingLead 里，鼠标在侧边栏里、或者正用键盘操作待审列表时保持不变，一离开就跟上。
+  var pointerInside = false;
+  document.documentElement.addEventListener("mouseenter", function () { pointerInside = true; });
+  document.documentElement.addEventListener("mouseleave", function () {
+    pointerInside = false;
+    settlePendingLead();
+  });
+  // 等焦点落定再看：焦点移到列表里的另一行也会先报离开；重画也不能在浏览器移动焦点的半路上做。
+  pendingListEl.addEventListener("focusout", function () { setTimeout(settlePendingLead, 0); });
+
+  // 用键盘走到列表里才算；鼠标点过的那一行也留着焦点，但浏览器不给它画焦点框。
+  function pendingByKeyboard() {
+    var row = document.activeElement;
+    if (typeof document.hasFocus !== "function" || !document.hasFocus() || !pendingListEl.contains(row)) return false;
+    try {
+      return row.matches(":focus-visible");
+    } catch (_err) {
+      return false;  // an older WebView does not know the selector
+    }
+  }
+
+  function syncPendingLead(target) {
+    if (!state.pendingLead || !(pointerInside || pendingByKeyboard())) state.pendingLead = target;
+    return state.pendingLead;
+  }
+
+  function settlePendingLead() {
+    var before = state.pendingLead;
+    if (state.data && before && syncPendingLead(state.chatTarget) !== before) renderPending(state.data.pending);
+  }
+
   function orderPendingByGroup(list, groups, target) {
     var current = (target && target.chatOpen && !target.device && target.group) ? target.group : null;
     var rank = {};
@@ -1578,7 +1614,7 @@
 
   function getOrderedSelectedPendingKeys() {
     if (!state.selectedPendingKeys.size) return [];
-    var visible = getVisiblePendingLetters(state.data, state.chatTarget);
+    var visible = getVisiblePendingLetters(state.data, state.pendingLead);
     var ordered = [];
     var seen = new Set();
     visible.forEach(function (p) {
@@ -1619,7 +1655,7 @@
   }
 
   function getVisiblePendingKeys() {
-    return getVisiblePendingLetters(state.data, state.chatTarget).map(function (p) {
+    return getVisiblePendingLetters(state.data, state.pendingLead).map(function (p) {
       return p.queue_key;
     });
   }
@@ -1965,12 +2001,9 @@
 
   function createNavItem(opts) {
     var btn = document.createElement("button");
-    btn.className = "nav-item" + (opts.active ? " is-active" : "") + (opts.selected ? " is-selected" : "");
+    btn.className = "nav-item";
     btn.type = "button";
-    if (opts.queueKey) {
-      btn.setAttribute("data-queue-key", opts.queueKey);
-      btn.setAttribute("aria-selected", opts.selected ? "true" : "false");
-    }
+    if (opts.queueKey) btn.setAttribute("data-queue-key", opts.queueKey);
 
     if (opts.tag) {
       var tagEl = document.createElement("span");
@@ -2011,12 +2044,7 @@
     }
     if (opts.title) btn.title = opts.title;
 
-    if (opts.badge) {
-      var pill = document.createElement("span");
-      pill.className = "pill-new";
-      pill.textContent = opts.badge;
-      btn.appendChild(pill);
-    } else if (opts.meta) {
+    if (opts.meta) {
       var meta = document.createElement("span");
       meta.className = "nav-item-meta";
       meta.textContent = opts.meta;
@@ -2032,9 +2060,33 @@
     return btn;
   }
 
+  // What a click or a refresh changes on a row that stays: opened, selected, the "New" badge.
+  function syncNavItem(btn, opts) {
+    btn.classList.toggle("is-active", Boolean(opts.active));
+    if (btn.hasAttribute("data-queue-key")) {
+      btn.classList.toggle("is-selected", Boolean(opts.selected));
+      btn.setAttribute("aria-selected", opts.selected ? "true" : "false");
+    }
+    var pill = btn.querySelector(".pill-new");
+    if (pill && !opts.badge) pill.remove();
+    if (!pill && opts.badge) {
+      pill = document.createElement("span");
+      pill.className = "pill-new";
+      pill.textContent = opts.badge;
+      btn.appendChild(pill);
+    }
+  }
+
+  // The height of the row that is being renamed: the field takes exactly its place.
+  var renameRowHeight = 0;
+
   function startInlineRename(groupObj) {
     if (!groupObj || !groupObj.group) return;
     closeGroupMenu();
+    renameRowHeight = 0;
+    Array.prototype.forEach.call(groupListEl.children, function (row) {
+      if (row.dotBridgeKey === "group:" + groupObj.group) renameRowHeight = row.getBoundingClientRect().height;
+    });
     state.renamingGroup = groupObj.group;
     state.renameBusy = false;
     renderGroups((state.data && state.data.groups) || []);
@@ -2083,7 +2135,6 @@
         return;
       }
       state.renamingGroup = null;
-      showToast(T("shell.rename_done", { name: (res && res.label) || nextLabel }));
       state.lastRenderSig = "";
       refresh();
     });
@@ -2364,16 +2415,19 @@
     }
   }
 
-  // The group rows' words that come with the group's own values (name, error, counts, upgrade): how to draw
-  // each again. The list is not drawn again while a group is being renamed, so a language switch then redraws
-  // these in place (words with a catalog key alone follow through apply()).
-  var groupRowRedraws = [];
-
-  // Draws now and keeps the drawing for a language switch. Drawn again, it gets the group's values from the
-  // latest snapshot (a row kept through a rename shows the backend's words of that snapshot).
-  function drawGroupRowWords(g, draw) {
+  // Draws the words of a group row that come with the group's own values (name, error, counts, upgrade), and keeps
+  // on the row how to draw them again: the list is not drawn again while a group is being renamed, so a language
+  // switch then redraws these in place (words with a catalog key alone follow through apply()), with the group's
+  // values from the latest snapshot.
+  function drawGroupRowWords(row, g, draw) {
     draw(g);
-    groupRowRedraws.push(function () { draw(findGroupByKey(g.group) || g); });
+    (row.dotBridgeRedraws = row.dotBridgeRedraws || []).push(function () { draw(findGroupByKey(g.group) || g); });
+  }
+
+  function redrawGroupRowWords() {
+    Array.prototype.forEach.call(groupListEl.children, function (row) {
+      (row.dotBridgeRedraws || []).forEach(function (draw) { draw(); });
+    });
   }
 
   // Nothing could be read yet, which is not the same as having nothing.
@@ -2395,13 +2449,13 @@
   }
 
   function renderGroups(groups) {
-    groupRowRedraws = [];
-    clearChildren(groupListEl);
     if (state.data && state.data.load_failed) {
+      clearChildren(groupListEl);
       groupListEl.appendChild(createListFailedEl(true));
       return;
     }
     if (!groups || !groups.length) {
+      clearChildren(groupListEl);
       var empty = document.createElement("div");
       empty.className = "nav-empty";
       empty.textContent = T("shell.no_groups");
@@ -2409,14 +2463,29 @@
       return;
     }
 
-    groups.forEach(function (g) {
-      if (!g) return;
+    drawRows(groupListEl, groups.filter(Boolean).map(function (g) {
+      if (state.renamingGroup === g.group) {
+        return { key: "rename:" + g.group, sig: "", build: function () { return buildRow(g); } };
+      }
+      return {
+        key: "group:" + g.group,
+        sig: JSON.stringify([g, state.upgradeStatusByGroup[g.group] || null, DotBridgeI18n.lang()]),
+        build: function () { return buildRow(g); },
+        update: function (row) {
+          row.classList.toggle("is-menu-open", state.menuGroup === g.group);
+          row.dotBridgeNavBtn.classList.toggle("is-active", Boolean(state.activeNavKeys["group:" + g.group]));
+        }
+      };
+    }));
+
+    function buildRow(g) {
       var gid = g.group;
       var labelText = g.label || gid;
 
       if (state.renamingGroup === gid) {
         var renameRow = document.createElement("div");
         renameRow.className = "group-rename-row";
+        if (renameRowHeight) renameRow.style.height = renameRowHeight + "px";
         var renameInput = document.createElement("input");
         renameInput.className = "group-rename-input";
         renameInput.type = "text";
@@ -2445,24 +2514,23 @@
           }
         });
         renameRow.appendChild(renameInput);
-        groupListEl.appendChild(renameRow);
         requestAnimationFrame(function () {
           renameInput.focus();
           renameInput.select();
         });
-        return;
+        return renameRow;
       }
 
-      var navKey = "group:" + gid;
       var unreadCount = typeof g.unread === "number" ? g.unread : 0;
       var newCount = typeof g.new === "number" ? g.new : 0;
 
       var row = document.createElement("div");
-      row.className = "group-row" + (state.menuGroup === gid ? " is-menu-open" : "");
+      row.className = "group-row";
 
       var btn = document.createElement("button");
-      btn.className = "nav-item group-nav-btn" + (state.activeNavKeys[navKey] ? " is-active" : "");
+      btn.className = "nav-item group-nav-btn";
       btn.type = "button";
+      row.dotBridgeNavBtn = btn;
 
       var labelCol = document.createElement("span");
       labelCol.className = "group-label-col";
@@ -2480,7 +2548,7 @@
         awaitingTag.className = "group-sub-tag pill-awaiting";
         setKeyText(awaitingTag, "shell.group_awaiting");
         if (g.readonly_reason) {
-          drawGroupRowWords(g, function (cur) {
+          drawGroupRowWords(row, g, function (cur) {
             awaitingTag.title = DotBridgeI18n.wire("readonly_reason", cur.readonly_reason || g.readonly_reason);
           });
         } else {
@@ -2495,7 +2563,7 @@
         roTag.className = "group-sub-tag pill-readonly";
         setKeyText(roTag, "shell.group_readonly");
         if (g.readonly_reason) {
-          drawGroupRowWords(g, function (cur) {
+          drawGroupRowWords(row, g, function (cur) {
             roTag.title = DotBridgeI18n.wire("readonly_reason", cur.readonly_reason || g.readonly_reason);
           });
         } else {
@@ -2514,7 +2582,7 @@
         var errIcon = document.createElement("span");
         errIcon.className = "group-err-icon";
         errIcon.title = String(g.error);
-        drawGroupRowWords(g, function (cur) {
+        drawGroupRowWords(row, g, function (cur) {
           var error = String(cur.error || g.error);
           errIcon.title = error;
           errIcon.setAttribute("aria-label", T("shell.group_error_aria", { error: error }));
@@ -2528,7 +2596,7 @@
         var unreadEl = document.createElement("span");
         unreadEl.className = "pill-unread" + (newCount > 0 ? " is-new" : "");
         unreadEl.textContent = String(unreadCount);
-        drawGroupRowWords(g, function () {
+        drawGroupRowWords(row, g, function () {
           unreadEl.title = newCount > 0
             ? TN("shell.group_unread_new_tip", unreadCount, { new: newCount })
             : TN("shell.group_unread_tip", unreadCount);
@@ -2580,7 +2648,7 @@
         var verStr = typeof upgSt.target_version === "string" ? upgSt.target_version.trim() : "";
         var upgTxt = document.createElement("span");
         upgBadgeBtn.appendChild(upgTxt);
-        drawGroupRowWords(g, function () {
+        drawGroupRowWords(row, g, function () {
           upgTxt.textContent = upgSt.supported === false ? U("badge_unsupported") : (verStr || U("badge_upgrade_short"));
           var upgTip = upgCanAct
             ? (verStr ? U("badge_tooltip", { group: labelText, version: verStr }) : U("badge_tooltip_nover", { group: labelText }))
@@ -2603,7 +2671,7 @@
       moreBtn.type = "button";
       moreBtn.textContent = "⋯";
       setKeyAttr(moreBtn, "title", "shell.group_more_tip");
-      drawGroupRowWords(g, function () {
+      drawGroupRowWords(row, g, function () {
         moreBtn.setAttribute("aria-label", T("shell.group_more_aria", { name: labelText }));
       });
       moreBtn.addEventListener("click", function (ev) {
@@ -2627,8 +2695,8 @@
         row.appendChild(upgBadgeBtn);
       }
       row.appendChild(moreBtn);
-      groupListEl.appendChild(row);
-    });
+      return row;
+    }
   }
 
   function createPendingGroupHead(head) {
@@ -2647,15 +2715,16 @@
   }
 
   function renderPending(pending) {
-    clearChildren(pendingListEl);
     var groups = (state.data && Array.isArray(state.data.groups)) ? state.data.groups : [];
-    var buckets = orderPendingByGroup(pending, groups, state.chatTarget);
+    var buckets = orderPendingByGroup(pending, groups, syncPendingLead(state.chatTarget));
 
     if (state.data && state.data.load_failed) {
+      clearChildren(pendingListEl);
       pendingListEl.appendChild(createListFailedEl(false));
       return;
     }
     if (!buckets.length) {
+      clearChildren(pendingListEl);
       var empty = document.createElement("div");
       empty.className = "nav-empty";
       empty.textContent = T("shell.no_pending");
@@ -2669,21 +2738,38 @@
     buckets.forEach(function (bucket) {
       if (showHeads) {
         var first = bucket.items[0];
-        sorted.push({ kind: "group-head", count: bucket.items.length,
+        sorted.push({ kind: "group-head", group: bucket.group, count: bucket.items.length,
                       label: getGroupLabel(bucket.group) || first.label || bucket.group });
       }
       sorted = sorted.concat(bucket.items);
     });
 
-    sorted.forEach(function (p) {
-      if (!p) return;
+    drawRows(pendingListEl, sorted.map(function (p) {
       if (p.kind === "group-head") {
-        pendingListEl.appendChild(createPendingGroupHead(p));
-        return;
+        return { key: "head:" + p.group, sig: JSON.stringify(p),
+                 build: function () { return createPendingGroupHead(p); } };
       }
+      var isWarning = p.kind === "warning";
+      var navKey = isWarning ? "warning:" + p.group + "/" + (p.sha || "") : "pending:" + p.group + "/" + p.filename;
+      var group = findGroupByKey(p.group);
+      return {
+        key: navKey,
+        // Opening a letter only takes its "New" badge away; the row stays.
+        sig: JSON.stringify([Object.assign({}, p, { is_new: false }), group ? group.me : "", DotBridgeI18n.lang()]),
+        build: function () { return buildItem(p); },
+        update: function (el) {
+          syncNavItem(el, {
+            active: state.activeNavKeys[navKey],
+            selected: p.queue_key && state.selectedPendingKeys.has(p.queue_key),
+            badge: p.is_new ? T("shell.new_badge") : ""
+          });
+        }
+      };
+    }));
+
+    function buildItem(p) {
       if (p.kind === "warning") {
         var sha = p.sha || "";
-        var warnNavKey = "warning:" + p.group + "/" + sha;
         var warnTitle = p.title || T("shell.warning_default_title");
         var warnGroup = findGroupByKey(p.group);
         var warnBy = window.DotBridgeData.formatCommitters(p.committers, warnGroup ? warnGroup.me : "");
@@ -2693,8 +2779,6 @@
           label: warnTitle,
           sub: warnBy ? warnBy.brief : "",
           title: warnBy ? warnBy.title : "",
-          badge: p.is_new ? T("shell.new_badge") : "",
-          active: Boolean(state.activeNavKeys[warnNavKey]),
           onClick: function (ev) {
             if (ev && (ev.ctrlKey || ev.metaKey)) {
               ev.preventDefault();
@@ -2728,11 +2812,9 @@
             closeContextMenu();
           }
         });
-        pendingListEl.appendChild(warnItem);
-        return;
+        return warnItem;
       }
 
-      var navKey = "pending:" + p.group + "/" + p.filename;
       var queueKey = p.queue_key || "";
       var who = p.display_name || p.sender || "";
       var isDeparted = Boolean(p.departed);
@@ -2752,9 +2834,6 @@
       }
       var item = createNavItem({
         labelParts: labelParts,
-        badge: p.is_new ? T("shell.new_badge") : "",
-        active: Boolean(state.activeNavKeys[navKey]),
-        selected: Boolean(queueKey && state.selectedPendingKeys.has(queueKey)),
         queueKey: queueKey,
         onClick: function (ev) {
           if (ev && (ev.ctrlKey || ev.metaKey)) {
@@ -2795,17 +2874,18 @@
           openContextMenu(ev.clientX, ev.clientY);
         }
       });
-      pendingListEl.appendChild(item);
-    });
+      return item;
+    }
   }
 
   function renderStarred(starred) {
-    clearChildren(starredListEl);
     if (state.data && state.data.load_failed) {
+      clearChildren(starredListEl);
       starredListEl.appendChild(createListFailedEl(false));
       return;
     }
     if (!starred || !starred.length) {
+      clearChildren(starredListEl);
       var empty = document.createElement("div");
       empty.className = "nav-empty";
       empty.textContent = T("shell.no_starred");
@@ -2815,8 +2895,17 @@
 
     // 有不止一个群时，标题后面用浅灰写“· 群名”。
     var manyGroups = Boolean(state.data && Array.isArray(state.data.groups) && state.data.groups.length > 1);
-    starred.forEach(function (s) {
+    drawRows(starredListEl, starred.map(function (s) {
       var navKey = "star:" + s.group + "/" + s.filename;
+      return {
+        key: navKey,
+        sig: JSON.stringify([s, manyGroups, getGroupLabel(s.group), DotBridgeI18n.lang()]),
+        build: function () { return buildTopic(s); },
+        update: function (el) { syncNavItem(el, { active: state.activeNavKeys[navKey] }); }
+      };
+    }));
+
+    function buildTopic(s) {
       var title = s.title || s.filename || T("shell.untitled_topic");
       var starGroupLabel = manyGroups ? (getGroupLabel(s.group) || s.label || s.group || "") : "";
       var item = createNavItem({
@@ -2825,8 +2914,6 @@
           ? [{ text: title }, { text: " · " + starGroupLabel, className: "nav-item-group" }]
           : null,
         title: starGroupLabel ? title + " · " + starGroupLabel : "",
-        badge: "",
-        active: Boolean(state.activeNavKeys[navKey]),
         onClick: function () {
           closeContextMenu();
           clearPendingSelection();
@@ -2849,8 +2936,8 @@
           });
         }
       });
-      starredListEl.appendChild(item);
-    });
+      return item;
+    }
   }
 
   function renderFooter(data) {
@@ -2956,7 +3043,8 @@
         line: st.line || "",
         extra: Array.isArray(st.extra) ? st.extra : []
       },
-      chatTarget: chatTarget || null
+      chatTarget: chatTarget || null,
+      pendingLead: syncPendingLead(chatTarget)
     });
   }
 
@@ -2973,7 +3061,7 @@
       renderGroups(state.data.groups);
     } else {
       // The list stays for the rename; the words of its rows follow this snapshot.
-      groupRowRedraws.forEach(function (draw) { draw(); });
+      redrawGroupRowWords();
     }
     renderPending(state.data.pending);
     renderStarred(state.data.starred);
@@ -2988,9 +3076,7 @@
   var TRAY_WORDS = {
     label: ["shell.settings_tray_label", "shell.settings_tray_label_mac"],
     hint: ["shell.settings_tray_hint", "shell.settings_tray_hint_mac"],
-    failed: ["notices.tray_failed", "notices.tray_failed_mac"],
-    on: ["notices.tray_on", "notices.tray_on_mac"],
-    off: ["notices.tray_off", "notices.tray_off_mac"]
+    failed: ["notices.tray_failed", "notices.tray_failed_mac"]
   };
 
   function trayWord(name) {
@@ -3034,8 +3120,8 @@
   // remarks, the shortcut field and a rename are not rebuilt; their labels follow through apply()).
   DotBridgeI18n.onChange(function () {
     renderShellChrome();
-    if (hotkeyHint) setHotkeyHint(hotkeyHint.key, hotkeyHint.vars, hotkeyHint.isError);
-    groupRowRedraws.forEach(function (draw) { draw(); });
+    if (hotkeyErrorKey) sayHotkeyError(hotkeyErrorKey);
+    redrawGroupRowWords();
     renderAll();
     reopenGroupMenu();
     if (state.contextMenuOpen) {
@@ -3177,11 +3263,18 @@
       remarkGroupSelectEl.value = group;
       syncRemarkGroupSelectTitle();
     }
-    clearChildren(remarkRowsEl);
-    var loading = document.createElement("div");
-    loading.className = "nav-empty";
-    setKeyText(loading, "shell.loading");
-    remarkRowsEl.appendChild(loading);
+    var rowsShown = remarkRowsEl.querySelectorAll("[data-remark-id]");
+    if (rowsShown.length) {
+      // Another group's names take the place of these in one step: no short card in between.
+      remarkRowsEl.classList.add("is-waiting");
+      rowsShown.forEach(function (input) { input.disabled = true; });
+    } else {
+      clearChildren(remarkRowsEl);
+      var loading = document.createElement("div");
+      loading.className = "nav-empty";
+      setKeyText(loading, "shell.loading");
+      remarkRowsEl.appendChild(loading);
+    }
     saveRemarkBtnEl.disabled = true;
 
     return Promise.all([
@@ -3191,6 +3284,7 @@
       if (request !== state.remarksRequest) return;
       var settings = results[0];
       var res = results[1];
+      remarkRowsEl.classList.remove("is-waiting");
       if (settings && settings.ok === false) {
         showRemarksFailure(group, settings.error);
         return;
@@ -3274,6 +3368,7 @@
       saveRemarkBtnEl.disabled = state.remarksSaving;
     }, function (err) {
       if (request !== state.remarksRequest) return;
+      remarkRowsEl.classList.remove("is-waiting");
       showRemarksFailure(group, (err && err.message) || "");
     });
   }
@@ -3284,6 +3379,7 @@
     if (remarkTitleEl) {
       remarkTitleEl.textContent = T("shell.remarks_title");
     }
+    remarkRowsEl.classList.remove("is-waiting");
     clearChildren(remarkRowsEl);
     var loading = document.createElement("div");
     loading.className = "nav-empty";
@@ -3344,7 +3440,6 @@
     if (!editedEntries.length) {
       closeAllCards();
       refresh();
-      showToast(T("shell.remarks_saved"));
       return;
     }
 
@@ -3391,23 +3486,21 @@
       }
       closeAllCards();
       refresh();
-      showToast(T("shell.remarks_saved"));
     });
   }
 
-  // The catalog key (and values) of the line under the shortcut field, so that a language switch can draw it
-  // again; null while the line shows text from elsewhere (an error the backend wrote).
-  var hotkeyHint = null;
+  // The field shows the keys pressed, so only what is wrong with them is said. The catalog key of that error is
+  // kept for a language switch; null while it shows text from elsewhere (an error the backend wrote) or nothing.
+  var hotkeyErrorKey = null;
 
-  function setHotkeyFeedback(message, isError) {
-    hotkeyHint = null;
-    hotkeyFeedbackEl.textContent = message;
-    hotkeyFeedbackEl.classList.toggle("is-error", Boolean(isError));
+  function setHotkeyError(message) {
+    hotkeyErrorKey = null;
+    setBoxMessage(hotkeyFeedbackEl, message);
   }
 
-  function setHotkeyHint(key, vars, isError) {
-    setHotkeyFeedback(T(key, vars), isError);
-    hotkeyHint = { key: key, vars: vars || null, isError: Boolean(isError) };
+  function sayHotkeyError(key) {
+    setHotkeyError(T(key));
+    hotkeyErrorKey = key;
   }
 
   function extractMainKey(ev) {
@@ -3424,11 +3517,7 @@
   function openHotkeyModal(instant) {
     closeAllCards();
     hotkeyInputEl.value = typeof state.hotkey === "string" ? state.hotkey : "Alt+Z";
-    if (hotkeyInputEl.value) {
-      setHotkeyHint("shell.hotkey_current", { hotkey: hotkeyInputEl.value }, false);
-    } else {
-      setHotkeyHint("shell.hotkey_off_hint", null, false);
-    }
+    setHotkeyError("");
     showFloatingCard(hotkeyCardEl, Boolean(instant));
     focusWithoutScroll(hotkeyInputEl);
   }
@@ -3438,22 +3527,21 @@
     var parsed = window.DotBridgeData.parseHotkey(raw);
     if (!parsed.ok) {
       if (typeof parsed.error_key === "string" && DotBridgeI18n.has(parsed.error_key)) {
-        setHotkeyHint(parsed.error_key, null, true);
+        sayHotkeyError(parsed.error_key);
       } else {
-        setHotkeyFeedback(parsed.error, true);
+        setHotkeyError(parsed.error);
       }
       return;
     }
     window.DotBridgeData.setHotkey(parsed.canonical).then(function (res) {
       if (res && res.ok === false) {
-        if (res.error) setHotkeyFeedback(res.error, true); else setHotkeyHint("shell.hotkey_save_failed", null, true);
+        if (res.error) setHotkeyError(res.error); else sayHotkeyError("shell.hotkey_save_failed");
         return;
       }
       var finalKey = res && typeof res.hotkey === "string" ? res.hotkey : parsed.canonical;
       state.hotkey = finalKey;
       renderHotkeyChrome();
       closeAllCards();
-      showToast(finalKey ? T("shell.hotkey_set", { hotkey: finalKey }) : T("shell.hotkey_turned_off"));
     });
   }
 
@@ -3744,6 +3832,8 @@
     var flow = state.addFlow;
     var step = flow.step;
     var busy = flow.busy;
+    keepWidth(addGroupCheckBtnEl, [T("groupadmin.check_btn"), T("groupadmin.checking_btn")]);
+    addGroupPrimaryBtnEl.removeAttribute("data-widest");
 
     addStepCheckEl.classList.toggle("is-hidden-el", step !== "check");
     addStepBridgeFormEl.classList.toggle("is-hidden-el", step !== "bridge-form");
@@ -3771,9 +3861,9 @@
       addGroupSecondaryBtnEl.classList.add("is-hidden-el");
       addGroupPrimaryBtnEl.disabled = busy;
       if (joinable) {
-        addGroupPrimaryBtnEl.textContent = busy
-          ? T("groupadmin.joining_btn")
-          : T(res.status === "只读加入" ? "groupadmin.join_read_only_btn" : "groupadmin.join_btn");  // i18n: wire
+        // While it joins, the line above the button says so.
+        addGroupPrimaryBtnEl.textContent =
+          T(res.status === "只读加入" ? "groupadmin.join_read_only_btn" : "groupadmin.join_btn");  // i18n: wire
       }
     } else if (step === "bridge-form") {
       addGroupTitleEl.textContent = T("groupadmin.create_bridge_here");
@@ -3789,6 +3879,7 @@
       addGroupSecondaryBtnEl.textContent = T("groupadmin.back_btn");
       addGroupSecondaryBtnEl.disabled = busy;
       addGroupPrimaryBtnEl.textContent = T(busy ? "groupadmin.preparing_preview_btn" : "groupadmin.preview_btn");
+      keepWidth(addGroupPrimaryBtnEl, [T("groupadmin.preparing_preview_btn"), T("groupadmin.preview_btn")]);
       addGroupPrimaryBtnEl.disabled = busy;
     } else if (step === "bridge-preview") {
       var prev = flow.bridgePreview;
@@ -3802,7 +3893,7 @@
       addGroupSecondaryBtnEl.classList.remove("is-hidden-el");
       addGroupSecondaryBtnEl.textContent = T("groupadmin.back_edit_btn");
       addGroupSecondaryBtnEl.disabled = busy;
-      addGroupPrimaryBtnEl.textContent = T(busy ? "groupadmin.pushing_btn" : "groupadmin.confirm_push_btn");
+      addGroupPrimaryBtnEl.textContent = T("groupadmin.confirm_push_btn");
       addGroupPrimaryBtnEl.disabled = busy;
     }
   }
@@ -3858,8 +3949,9 @@
         addGroupCheckResultEl.appendChild(desc);
       }
     } else if (res.status === "已添加") {  // i18n: wire
-      pill.classList.add("status-pill--muted");
-      sayText(pill, function () { return DotBridgeI18n.wire("join_status", res.status); });
+      pill.classList.add(res.justJoined ? "status-pill--ok" : "status-pill--muted");
+      if (res.justJoined) sayText(pill, "groupadmin.readonly_joined_pill");
+      else sayText(pill, function () { return DotBridgeI18n.wire("join_status", res.status); });
       head.appendChild(pill);
       if (res.key) {
         var existingKey = document.createElement("span");
@@ -3869,7 +3961,7 @@
       }
       addGroupCheckResultEl.appendChild(head);
 
-      sayText(desc, "groupadmin.already_added_desc");
+      sayText(desc, res.justJoined ? "groupadmin.readonly_joined_desc" : "groupadmin.already_added_desc");
       addGroupCheckResultEl.appendChild(desc);
 
       if (res.key) {
@@ -4053,30 +4145,16 @@
       var newKey = res.key || (flow.checkResult && flow.checkResult.key) || link;
       var newLabel = newKey.split("/").pop() || newKey;
       if (res.can_request) {
-        flow.checkResult = Object.assign({}, res, {status: "已添加"});  // i18n: wire
+        // The sheet stays open, says so and offers the request for write access.
+        flow.checkResult = Object.assign({}, res, {status: "已添加", justJoined: true});  // i18n: wire
         renderAddGroupCheckResult(flow.checkResult);
-        showToast(T("groupadmin.readonly_joined_toast"));
         refresh();
         return;
       }
+      // The sheet closes, the group stands in the list and its chat opens: nothing left to say.
       closeAllSheets(true);
-      showToast(joinedToastText(res.status || "已加入", newLabel));  // i18n: wire
       selectAndOpenNewGroup(newKey, newLabel);
     });
-  }
-
-  // The toast after a join: one sentence for each join status the backend answers (wire values, shown only
-  // through these keys). Any other status is shown through wire() inside a general sentence.
-  var JOINED_TOAST_KEYS = {
-    "已加入": "groupadmin.joined_toast",  // i18n: wire
-    "只读加入": "groupadmin.joined_read_only_toast",  // i18n: wire
-    "已添加": "groupadmin.already_added_toast"  // i18n: wire
-  };
-
-  function joinedToastText(status, name) {
-    var raw = String(status).trim();
-    if (Object.prototype.hasOwnProperty.call(JOINED_TOAST_KEYS, raw)) return T(JOINED_TOAST_KEYS[raw], { name: name });
-    return T("groupadmin.join_status_toast", { status: DotBridgeI18n.wire("join_status", raw), name: name });
   }
 
   function openBridgeFormStep() {
@@ -4214,7 +4292,6 @@
       var newKey = res.key || flow.bridgePreview.key || link;
       var newLabel = newKey.split("/").pop() || newKey;
       closeAllSheets(true);
-      showToast(T("groupadmin.bridge_created_toast", { name: newLabel }));
       selectAndOpenNewGroup(newKey, newLabel);
     });
   }
@@ -4261,8 +4338,10 @@
     inviteSecondaryBtnEl.textContent = T(isPreview ? "groupadmin.back_edit_btn" : "common.cancel");
     inviteSecondaryBtnEl.disabled = busy;
     invitePrimaryBtnEl.textContent = isPreview
-      ? T(busy ? "groupadmin.invite_sending_btn" : "groupadmin.send_invite_btn")
+      ? T("groupadmin.send_invite_btn")  // while it sends, the line above the button says so
       : T(busy ? "groupadmin.preparing_preview_btn" : "groupadmin.preview_btn");
+    if (isPreview) invitePrimaryBtnEl.removeAttribute("data-widest");
+    else keepWidth(invitePrimaryBtnEl, [T("groupadmin.preparing_preview_btn"), T("groupadmin.preview_btn")]);
     invitePrimaryBtnEl.disabled = busy;
   }
 
@@ -4545,7 +4624,6 @@
         return;
       }
       closeAllCards();
-      showToast(T("groupadmin.left_toast", { name: target.label }));
       state.lastRenderSig = "";
       refresh();
     });
@@ -4905,15 +4983,27 @@
   // retry: set when the list could not be read; with nothing to show it offers to try again ("no notifications"
   // would not be true). The reason stands above the list.
   function renderNoticeList(container, items, isLoading, retry) {
+    if (items && items.length) {
+      // A notice that stays the same keeps its place in the list, also when older ones are added below.
+      drawRows(container, items.filter(Boolean).map(function (n, i) {
+        return {
+          key: "notice:" + (n.id || i),
+          sig: JSON.stringify([n, formatRelativeTime(n.at), n.key ? getGroupLabel(n.key) : "", isAppUpdateNotice(n),
+            DotBridgeI18n.lang()]),
+          build: function () { return createNoticeItemEl(n); }
+        };
+      }));
+      return;
+    }
     clearChildren(container);
-    if (isLoading && (!items || !items.length)) {
+    if (isLoading) {
       var loading = document.createElement("div");
       loading.className = "notice-empty";
       loading.textContent = T("notices.loading");
       container.appendChild(loading);
       return;
     }
-    if (retry && (!items || !items.length)) {
+    if (retry) {
       var again = document.createElement("button");
       again.className = "btn-soft notice-load-more";
       again.type = "button";
@@ -4922,17 +5012,10 @@
       container.appendChild(again);
       return;
     }
-    if (!items || !items.length) {
-      var empty = document.createElement("div");
-      empty.className = "notice-empty";
-      empty.textContent = T("notices.empty");
-      container.appendChild(empty);
-      return;
-    }
-    items.forEach(function (n) {
-      if (!n) return;
-      container.appendChild(createNoticeItemEl(n));
-    });
+    var empty = document.createElement("div");
+    empty.className = "notice-empty";
+    empty.textContent = T("notices.empty");
+    container.appendChild(empty);
   }
 
   function hasPartialSuccessResults(flow) {
@@ -4990,9 +5073,9 @@
     if (!noticeAnnounceGroupsEl) return;
     var flow = state.noticeFlow;
     var disabled = Boolean(flow.announceBusy || flow.adminLoading);
-    clearChildren(noticeAnnounceGroupsEl);
 
     if (flow.adminLoading && !flow.adminGroups.length) {
+      clearChildren(noticeAnnounceGroupsEl);
       var loading = document.createElement("div");
       loading.className = "announce-groups-empty";
       loading.textContent = T("notices.admin_loading");
@@ -5001,6 +5084,7 @@
     }
 
     if (!flow.adminGroups.length) {
+      clearChildren(noticeAnnounceGroupsEl);
       var empty = document.createElement("div");
       empty.className = "announce-groups-empty";
       empty.textContent = T("notices.admin_empty");
@@ -5008,16 +5092,28 @@
       return;
     }
 
-    flow.adminGroups.forEach(function (g) {
-      var checked = flow.announceSelected.has(g.group);
+    drawRows(noticeAnnounceGroupsEl, flow.adminGroups.map(function (g) {
+      return {
+        key: "admin:" + g.group,
+        sig: g.label || g.group,
+        build: function () { return buildRow(g); },
+        update: function (row) {
+          var checked = flow.announceSelected.has(g.group);
+          var cb = row.querySelector(".sheet-checkbox");
+          cb.checked = checked;
+          cb.disabled = disabled;
+          row.classList.toggle("is-checked", checked);
+        }
+      };
+    }));
+
+    function buildRow(g) {
       var row = document.createElement("label");
-      row.className = "sheet-check-row announce-group-row" + (checked ? " is-checked" : "");
+      row.className = "sheet-check-row announce-group-row";
 
       var cb = document.createElement("input");
       cb.className = "sheet-checkbox";
       cb.type = "checkbox";
-      cb.checked = checked;
-      cb.disabled = disabled;
       cb.addEventListener("change", function () {
         if (cb.checked) {
           flow.announceSelected.add(g.group);
@@ -5036,8 +5132,8 @@
 
       row.appendChild(cb);
       row.appendChild(nameEl);
-      noticeAnnounceGroupsEl.appendChild(row);
-    });
+      return row;
+    }
   }
 
   function renderAnnounceConfirmView() {
@@ -5153,6 +5249,7 @@
       noticeSecondaryBtnEl.textContent = T("common.cancel");
       noticeSecondaryBtnEl.disabled = busy;
       noticePrimaryBtnEl.textContent = T(busy ? "notices.previewing_btn" : "notices.preview_btn");
+      keepWidth(noticePrimaryBtnEl, [T("notices.previewing_btn"), T("notices.preview_btn")]);
       updateAnnounceComposeControls();
     } else if (isConfirm) {
       var hasResults = Array.isArray(flow.announceResults) && flow.announceResults.length > 0;
@@ -5170,6 +5267,9 @@
       noticePrimaryBtnEl.textContent = T(hasResults
         ? (busy ? "notices.retrying_btn" : "notices.retry_unsent_btn")
         : (busy ? "notices.sending_btn" : "notices.send_btn"));
+      keepWidth(noticePrimaryBtnEl, hasResults
+        ? [T("notices.retrying_btn"), T("notices.retry_unsent_btn")]
+        : [T("notices.sending_btn"), T("notices.send_btn")]);
       noticePrimaryBtnEl.disabled = busy;
     } else {
       noticeTitleEl.textContent = T("notices.title");
@@ -5637,15 +5737,27 @@
     runManualUpdateCheck();
   }
 
+  // Puts a banner into its slot. It is built at every refresh and nearly always says the same: then the one on
+  // screen stays. The entrance animation is for a banner that was not there before.
+  function placeBanner(slotEl, banner) {
+    var shown = slotEl.classList.contains("is-hidden-el") ? null : slotEl.firstElementChild;
+    banner.dotBridgeSig = JSON.stringify([DotBridgeI18n.lang(), banner.className, banner.textContent]);
+    if (shown && shown.dotBridgeSig === banner.dotBridgeSig) return;
+    if (shown) banner.classList.add("is-no-anim");
+    clearChildren(slotEl);
+    slotEl.appendChild(banner);
+    slotEl.classList.remove("is-hidden-el");
+  }
+
   function renderUpgradeBanner() {
     if (!upgradeBannerSlotEl) return;
     upgradeBannerSlotEl.setAttribute("aria-label", U("banner_region_aria"));
-    clearChildren(upgradeBannerSlotEl);
 
     var available = getAvailableUpgradeGroups();
     var newer = getUpgradeGroups(function (st) { return st.classification === "newer-major"; });
     if ((!available.length && !newer.length) || state.upgradeBannerCollapsed) {
       upgradeBannerSlotEl.classList.add("is-hidden-el");
+      clearChildren(upgradeBannerSlotEl);
       return;
     }
 
@@ -5752,8 +5864,7 @@
       banner.appendChild(actionRow);
     }
 
-    upgradeBannerSlotEl.appendChild(banner);
-    upgradeBannerSlotEl.classList.remove("is-hidden-el");
+    placeBanner(upgradeBannerSlotEl, banner);
   }
 
   function fetchUpgradeStatusForGroup(groupKey, force) {
@@ -6085,6 +6196,13 @@
     return false;
   }
 
+  function findUpgradeChoice(choiceKey) {
+    if (!choiceKey || !upgradeModalBodyEl) return null;
+    return Array.prototype.find.call(upgradeModalBodyEl.querySelectorAll("[data-upgrade-choice]"), function (btn) {
+      return btn.getAttribute("data-upgrade-choice") === choiceKey;
+    }) || null;
+  }
+
   function handleConflictChoice(groupKey, itemId, side) {
     var flow = state.upgradeFlow;
     var entry = groupKey && flow.entries[groupKey];
@@ -6097,10 +6215,13 @@
     entry.choices = nextChoices;
     entry.choiceDirty = true;
     var savedScroll = upgradeModalBodyEl ? upgradeModalBodyEl.scrollTop : 0;
+    var choiceKey = groupKey + "::" + itemId + ":" + side;
+    var pressed = findUpgradeChoice(choiceKey);
     requestUpgradePreview(groupKey, nextChoices, {
       isChoiceUpdate: true,
       restoreScrollTop: savedScroll,
-      focusChoiceKey: groupKey + "::" + itemId + ":" + side
+      focusChoiceKey: choiceKey,
+      choiceTop: pressed ? pressed.getBoundingClientRect().top : null
     });
   }
 
@@ -6741,7 +6862,8 @@
       if (stats.previewErr > 0) summarySegments.push({ text: U("summary_preview_err", { n: stats.previewErr }), tone: "failed" });
       if (stats.noDiff > 0) summarySegments.push({ text: U("summary_no_diff", { n: stats.noDiff }), tone: "muted" });
 
-      if (summarySegments.length) {
+      // After an upgrade the result card below says it.
+      if (summarySegments.length && !flow.batchSummary) {
         var overviewBar = document.createElement("div");
         overviewBar.className = "upgrade-overview-bar";
         var overviewLine = document.createElement("div");
@@ -6888,6 +7010,7 @@
 
     upgradeCancelBtnEl.textContent = allDone ? U("modal_done") : U("modal_close");
     upgradeCancelBtnEl.disabled = Boolean(flow.confirming);
+    upgradeCancelBtnEl.classList.toggle("is-only", allDone);
 
     if (upgradeChooseBtnEl) {
       upgradeChooseBtnEl.textContent = U("modal_choose_btn");
@@ -6900,15 +7023,16 @@
     upgradeRetryBtnEl.disabled = Boolean(flow.confirming || flow.statusLoading || loadingKeys.length > 0);
 
     upgradeConfirmOpenBtnEl.classList.toggle("is-hidden-el", allDone);
-    if (flow.confirming) {
-      upgradeConfirmOpenBtnEl.textContent = U("modal_upgrading_btn");
-    } else if (eligibleKeys.length > 0 && conflictKeys.length > 0) {
-      upgradeConfirmOpenBtnEl.textContent = U("modal_upgrade_rest_btn");  // the hint says how many are skipped
-    } else {
-      upgradeConfirmOpenBtnEl.textContent = U("modal_upgrade_all_btn");
+    // While it upgrades the button keeps its label: the hint says which group is at work.
+    if (!flow.confirming) {
+      flow.confirmLabel = eligibleKeys.length > 0 && conflictKeys.length > 0
+        ? "modal_upgrade_rest_btn"  // the hint says how many are skipped
+        : "modal_upgrade_all_btn";
     }
+    upgradeConfirmOpenBtnEl.textContent = U(flow.confirmLabel);
     upgradeConfirmOpenBtnEl.disabled = !readyToConfirm;
 
+    upgradeFooterHintEl.classList.toggle("is-hidden-el", allDone);  // the groups and the result card say it
     if (flow.confirming && flow.confirmProgress) {
       var progEntry = flow.entries[flow.confirmProgress.currentKey];
       upgradeFooterHintEl.textContent = U("footer_upgrading_group", {
@@ -6919,7 +7043,7 @@
     } else if (flow.statusLoading || loadingKeys.length > 0) {
       upgradeFooterHintEl.textContent = U("modal_loading");
     } else if (allDone) {
-      upgradeFooterHintEl.textContent = U("footer_all_done");
+      upgradeFooterHintEl.textContent = "";
     } else if (eligibleKeys.length > 0 && conflictKeys.length > 0) {
       upgradeFooterHintEl.textContent = TN("shell.upgrade_footer_conflicts_skipped", conflictKeys.length);
     } else if (eligibleKeys.length === 0 && conflictKeys.length > 0) {
@@ -7015,14 +7139,13 @@
       if (upgradeModalBodyEl) {
         upgradeModalBodyEl.scrollTop = preservedScroll;
       }
-      if (focusChoiceKey && upgradeModalBodyEl) {
-        var choiceBtns = upgradeModalBodyEl.querySelectorAll("[data-upgrade-choice]");
-        for (var ci = 0; ci < choiceBtns.length; ci += 1) {
-          if (choiceBtns[ci].getAttribute("data-upgrade-choice") === focusChoiceKey) {
-            focusWithoutScroll(choiceBtns[ci]);
-            break;
-          }
+      var chosen = findUpgradeChoice(focusChoiceKey);
+      if (chosen) {
+        // The summary above may have lost a line: the button pressed stays under the pointer all the same.
+        if (opts && typeof opts.choiceTop === "number") {
+          upgradeModalBodyEl.scrollTop += chosen.getBoundingClientRect().top - opts.choiceTop;
         }
+        focusWithoutScroll(chosen);
       }
       return res;
     }, function (err) {
@@ -7717,12 +7840,12 @@
   function renderAppUpdateBanner() {
     if (!appUpdateBannerSlotEl) return;
     appUpdateBannerSlotEl.setAttribute("aria-label", AU("banner_region_aria"));
-    clearChildren(appUpdateBannerSlotEl);
 
     var st = state.appUpdateStatus;
     var availVer = (st && st.ok !== false && typeof st.available === "string") ? st.available.trim() : "";
     if (!availVer || state.appUpdateBannerCollapsed) {
       appUpdateBannerSlotEl.classList.add("is-hidden-el");
+      clearChildren(appUpdateBannerSlotEl);
       return;
     }
 
@@ -7778,8 +7901,7 @@
     actionRow.appendChild(viewBtn);
     banner.appendChild(actionRow);
 
-    appUpdateBannerSlotEl.appendChild(banner);
-    appUpdateBannerSlotEl.classList.remove("is-hidden-el");
+    placeBanner(appUpdateBannerSlotEl, banner);
   }
 
   function renderSettingsUpdateSection() {
@@ -7844,11 +7966,12 @@
     }
 
     settingCheckUpdateBtnEl.disabled = checking;
-    settingCheckUpdateBtnEl.textContent = checking ? AU("settings_checking_btn") : AU("settings_check_btn");
+    settingCheckUpdateBtnEl.textContent = AU("settings_check_btn");
 
     if (settingViewUpdateBtnEl) {
       settingViewUpdateBtnEl.textContent = AU("settings_view_btn");
-      settingViewUpdateBtnEl.classList.toggle("is-hidden-el", checking || !availVer);
+      settingViewUpdateBtnEl.classList.toggle("is-hidden-el", !availVer);
+      settingViewUpdateBtnEl.disabled = checking;
     }
   }
 
@@ -8053,11 +8176,6 @@
         progCard.className = "app-update-progress-card";
         progCard.setAttribute("role", "status");
 
-        var progHead = document.createElement("div");
-        progHead.className = "app-update-progress-head";
-        progHead.textContent = AU("progress_" + phases[activeIdx]);
-        progCard.appendChild(progHead);
-
         var stepsRow = document.createElement("div");
         stepsRow.className = "app-update-steps";
         phases.forEach(function (phase, idx) {
@@ -8105,31 +8223,9 @@
       rawNotes = st.notes;
     }
     if (prev || rawNotes.trim()) {
-      /* Version transition + plain-text release notes (preserving line breaks) */
+      /* Plain-text release notes (preserving line breaks); the versions stand under the dialog's title */
       var notesCard = document.createElement("div");
       notesCard.className = "upgrade-notes-card";
-
-      var verRow = document.createElement("div");
-      verRow.className = "app-update-ver-row";
-      if (currentVer) {
-        var curPill = document.createElement("span");
-        curPill.className = "upgrade-mode-pill";
-        curPill.textContent = AU("ver_current", { version: currentVer });
-        verRow.appendChild(curPill);
-
-        var arrowEl = document.createElement("span");
-        arrowEl.className = "app-update-ver-arrow";
-        arrowEl.setAttribute("aria-hidden", "true");
-        arrowEl.textContent = "→";
-        verRow.appendChild(arrowEl);
-      }
-      if (newVer) {
-        var newPill = document.createElement("span");
-        newPill.className = "upgrade-ver-pill";
-        newPill.textContent = AU("ver_new", { version: newVer });
-        verRow.appendChild(newPill);
-      }
-      notesCard.appendChild(verRow);
 
       var notesHeadLabel = document.createElement("div");
       notesHeadLabel.className = "app-update-section-label";
@@ -8308,20 +8404,18 @@
 
     appUpdateCancelBtnEl.textContent = flow.installSuccess ? AU("modal_done") : AU("modal_close");
     appUpdateCancelBtnEl.disabled = Boolean(flow.installing);
+    appUpdateCancelBtnEl.classList.toggle("is-only", Boolean(flow.installSuccess) || nothingToInstall);
 
     appUpdateRetryBtnEl.textContent = AU("modal_retry_btn");
     appUpdateRetryBtnEl.classList.toggle("is-hidden-el", !hasErr || Boolean(flow.installSuccess) || nothingToInstall);
     appUpdateRetryBtnEl.disabled = Boolean(flow.loading || flow.installing);
 
     appUpdateConfirmOpenBtnEl.classList.toggle("is-hidden-el", Boolean(flow.installSuccess) || nothingToInstall);
-    appUpdateConfirmOpenBtnEl.textContent = flow.installing ? AU("modal_updating_btn") : AU("modal_update_btn");
+    appUpdateConfirmOpenBtnEl.textContent = AU("modal_update_btn");
     appUpdateConfirmOpenBtnEl.disabled = !readyToConfirm;
 
-    if (flow.installSuccess) {
-      appUpdateFooterHintEl.textContent = AU("footer_success");
-    } else if (flow.installing) {
-      var phaseKey = flow.installPhase || "downloading";
-      appUpdateFooterHintEl.textContent = AU("progress_" + phaseKey);
+    if (flow.installSuccess || flow.installing) {
+      appUpdateFooterHintEl.textContent = "";  // the card at the top says it
     } else if (flow.loading) {
       appUpdateFooterHintEl.textContent = AU("footer_loading");
     } else if (flow.installError) {
@@ -8337,6 +8431,8 @@
     } else {
       appUpdateFooterHintEl.textContent = "";
     }
+    // With nothing left to choose its row goes; otherwise it keeps its place (the style sheet).
+    appUpdateFooterHintEl.classList.toggle("is-hidden-el", Boolean(flow.installSuccess || flow.installing || nothingToInstall));
   }
 
   function requestAppUpdatePreview(opts) {
@@ -8612,8 +8708,9 @@
         renderAppUpdateModal();
         if (appUpdateModalBodyEl) appUpdateModalBodyEl.scrollTop = 0;
         focusWithoutScroll(appUpdateCancelBtnEl || appUpdateModalCloseBtnEl);
+      } else {
+        showToast(AU("success_title"), 3200);
       }
-      showToast(AU("success_title"), 3200);
     }, function (err) {
       if (reqId !== flow.request) return;
       clearAppUpdateInstallTimers();
@@ -8682,6 +8779,7 @@
           return (state.chatTarget && state.chatTarget.chatOpen && state.chatTarget.device) || null;
         },
         getLanguage: getUiLang,
+        drawRows: drawRows,
         onToast: showToast,
         onOpenDevice: function (dev) {
           closeGroupMenu();
@@ -8928,12 +9026,12 @@
   document.getElementById("close-hotkey-btn").addEventListener("click", closeAllCards);
   document.getElementById("clear-hotkey-btn").addEventListener("click", function () {
     hotkeyInputEl.value = "";
-    setHotkeyHint("notices.hotkey_cleared_hint", null, false);
+    setHotkeyError("");
     focusWithoutScroll(hotkeyInputEl);
   });
   document.getElementById("reset-hotkey-btn").addEventListener("click", function () {
     hotkeyInputEl.value = "Alt+Z";
-    setHotkeyHint("notices.hotkey_reset_hint", null, false);
+    setHotkeyError("");
   });
   document.getElementById("save-hotkey-btn").addEventListener("click", saveHotkey);
 
@@ -8949,7 +9047,7 @@
     if ((ev.key === "Backspace" || ev.key === "Delete") && !ev.ctrlKey && !ev.altKey && !ev.shiftKey && !ev.metaKey) {
       ev.preventDefault();
       hotkeyInputEl.value = "";
-      setHotkeyHint("notices.hotkey_cleared_hint", null, false);
+      setHotkeyError("");
       return;
     }
     ev.preventDefault();
@@ -8961,25 +9059,21 @@
     if (ev.shiftKey) mods.push("Shift");
 
     if (isPureModifier) {
-      if (mods.length) {
-        setHotkeyHint("notices.hotkey_recording_hint", { keys: mods.join("+") }, false);
-      } else {
-        setHotkeyHint("notices.hotkey_modifier_error", null, true);
-      }
+      if (!mods.length) sayHotkeyError("notices.hotkey_modifier_error");
       return;
     }
     if (ev.metaKey) {
-      setHotkeyHint("notices.hotkey_meta_error", null, true);
+      sayHotkeyError("notices.hotkey_meta_error");
       return;
     }
     var mainKey = extractMainKey(ev);
     if (!mods.length || !mainKey) {
-      setHotkeyHint("notices.hotkey_invalid_error", null, true);
+      sayHotkeyError("notices.hotkey_invalid_error");
       return;
     }
     var combo = mods.concat([mainKey]).join("+");
     hotkeyInputEl.value = combo;
-    setHotkeyHint("notices.hotkey_recorded_hint", { keys: combo }, false);
+    setHotkeyError("");
   });
 
   document.getElementById("open-settings-btn").addEventListener("click", function () {
@@ -9052,7 +9146,6 @@
       if (state.settings) state.settings.language = next;
       DotBridgeI18n.setLang(next);
       refresh();
-      showToast((res && res.message) || T("notices.language_updated"));
     });
   });
 
@@ -9069,7 +9162,6 @@
         showToast(res.error || T("notices.backend_failed"));
         return;
       }
-      showToast((res && res.message) || T("notices.backend_changed"));
       window.DotBridgeData.getSettings().then(function (settings) {
         if (settings && settings.ok === false) {
           showToast(settings.error || T("notices.settings_refresh_failed"));
@@ -9090,7 +9182,6 @@
         return;
       }
       if (state.settings) state.settings.handoff = next;
-      showToast((res && res.message) || T("notices.handoff_updated"));
     });
   });
 
@@ -9105,7 +9196,6 @@
         return;
       }
       if (state.settings) state.settings.tray_enabled = next;
-      showToast(trayWord(next ? "on" : "off"));
     });
   });
 

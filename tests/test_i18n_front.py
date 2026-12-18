@@ -437,7 +437,8 @@ run(async () => {
   await window.DotBridgeV2.refresh();
   await page.settle();
   assert.equal(document.documentElement.getAttribute("lang"), "en");
-  assert.notEqual(document.querySelector(".msg-card"), card);       // same data, new language: redrawn
+  assert.equal(document.querySelector(".msg-card"), card);          // the card stays,
+  assert.equal(card.querySelector(".msg-type-tag").textContent, "Question");   // what is in it is drawn again
   assert.deepEqual(titles("chat-minimize-btn", "close-chat-btn"), ["Minimize chat card", "Close chat card"]);
   language = "zh";
   await window.DotBridgeV2.refresh();

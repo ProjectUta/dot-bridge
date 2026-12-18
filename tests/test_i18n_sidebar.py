@@ -206,17 +206,18 @@ run(async () => {
   assert.deepEqual(remarks(), [true, "Ann (QA)", true, "Local nickname", "Member nicknames", "Save nicknames"]);
   await page.settle();
 
-  // the shortcut field and the line under it
+  // the shortcut field and an error about it
   page = openPage("drawer.html", {search: "?preview=1&lang=zh&open=hotkey", hash: ""});
   await page.ready;
   const field = byId("hotkey-input");
-  assert.equal(text(byId("hotkey-feedback")), "当前组合：Alt+Z，直接按键可重新录入。");
+  page.fire(field, "keydown", {key: "k", code: "KeyK"});
+  assert.equal(text(byId("hotkey-feedback")), "格式无效：请按下 Alt / Ctrl / Shift + 单个字母或数字");
   field.value = "Ctrl+K";
   field.focus();
   const hotkey = () => [field.value, document.activeElement === field, field.placeholder,
     field.getAttribute("aria-label"), text(byId("hotkey-feedback")), text(byId("save-hotkey-btn"))];
   const en = ["Ctrl+K", true, "Not set (off)", "Global shortcut keys",
-              "Current shortcut: Alt+Z. Press keys to record a new one.", "Save shortcut"];
+              "Not a valid shortcut: press Alt / Ctrl / Shift + one letter or digit", "Save shortcut"];
   await switchTo(page, "en");
   assert.deepEqual(hotkey(), en);
   await page.settle();
@@ -337,7 +338,7 @@ const page = openPage("drawer.html", {api: {
 }});
 run(async () => {
   await page.ready;
-  const shown = () => [text(byId("remind-mode-label")), text(byId("remind-mode-desc")),
+  const shown = () => [text(byId("remind-mode-label")), text(document.querySelector(".remind-desc.is-shown")),
     text(document.querySelector("#group-nav-list .nav-empty")), text(document.querySelector("#pending-nav-list .nav-empty")),
     text(document.querySelector("#starred-nav-list .nav-empty")), text(byId("drawer-status-text")),
     text(byId("drawer-shortcut")), byId("drawer-scan-btn").title, byId("edge-peek").getAttribute("title")];

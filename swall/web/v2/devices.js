@@ -111,7 +111,6 @@
       kv_new_name: "新名称",
       kv_sender: "发送设备",
       enable_confirm_btn: "确认开启",
-      enable_done: "已开启「我的设备」",
       /* Join / Reapply / Reset */
       join_title: "重新连接这台电脑",
       join_preview_title: "连接这台电脑",
@@ -125,15 +124,12 @@
       reset_preview_title: "确认重置设备名单",
       reset_old_devices: "以下旧设备将全部失效",
       reset_confirm_btn: "确认重置",
-      reset_done: "设备名单已重置",
       /* Approve / Reject preview */
       approve_preview_title: "允许「{name}」连接？",
       reject_preview_title: "拒绝「{name}」连接？",
       reject_note: "拒绝后，对方要重新发起连接请求。",
       approve_confirm_btn: "确认允许",
       reject_confirm_btn: "确认拒绝",
-      approve_done: "已允许连接",
-      reject_done: "已拒绝连接",
       /* Add device guide modal */
       add_title: "添加另一台电脑",
       add_intro: "按照以下步骤把你的另一台电脑加入「我的设备」：",
@@ -155,17 +151,14 @@
       rename_title: "修改设备名称",
       rename_preview_title: "确认修改设备名称",
       rename_confirm_btn: "确认改名",
-      rename_done: "已修改设备名称",
       remove_preview_title: "移除「{name}」？",
       remove_warning: "移除后，「{name}」将停止收发消息。重新连接时需要再次核对配对码。",
       remove_self_warning: "你正在移除本机！确认后本机将立即停止收发消息。",
       remove_confirm_btn: "确认移除",
-      remove_done: "已移除该设备",
       /* Read & Handoff modals */
       read_preview_title: "核对原文并标为已读",
       read_preview_note: "确认后将签发本机已读回执并加入同步队列。",
       read_confirm_btn: "确认标为已读",
-      read_queued: "已读回执已加入队列",
       handoff_title: "核对原文后转交给 AI",
       handoff_target_label: "转交目标",
       handoff_target_file: "仅生成交接单",
@@ -282,7 +275,6 @@
       kv_new_name: "New name",
       kv_sender: "Sender device",
       enable_confirm_btn: "Enable",
-      enable_done: "My Devices enabled",
       join_title: "Reconnect this computer",
       join_preview_title: "Connect this computer",
       join_preview_note: "After you send the request, both computers will show a six-digit pairing code.",
@@ -295,14 +287,11 @@
       reset_preview_title: "Reset the device list?",
       reset_old_devices: "All old devices below will stop working",
       reset_confirm_btn: "Reset list",
-      reset_done: "Device list reset",
       approve_preview_title: "Allow “{name}” to connect?",
       reject_preview_title: "Reject the connection from “{name}”?",
       reject_note: "After you reject it, that computer has to send a new connection request.",
       approve_confirm_btn: "Allow",
       reject_confirm_btn: "Reject",
-      approve_done: "Connection allowed",
-      reject_done: "Connection rejected",
       add_title: "Add another computer",
       add_intro: "Follow these steps to add another computer to My Devices:",
       add_steps: [
@@ -322,16 +311,13 @@
       rename_title: "Rename device",
       rename_preview_title: "Rename device?",
       rename_confirm_btn: "Rename",
-      rename_done: "Device renamed",
       remove_preview_title: "Remove “{name}”?",
       remove_warning: "“{name}” will stop sending and receiving messages. To connect it again, you will need to check a new pairing code.",
       remove_self_warning: "You are removing this device. Once you confirm, messaging on it stops immediately.",
       remove_confirm_btn: "Remove",
-      remove_done: "Device removed",
       read_preview_title: "Check the message and mark it as read",
       read_preview_note: "Confirming will sign a read receipt and queue it for sync.",
       read_confirm_btn: "Mark as read",
-      read_queued: "Read receipt queued",
       handoff_title: "Review message before AI handoff",
       handoff_target_label: "Handoff target",
       handoff_target_file: "Generate handoff file only",
@@ -448,7 +434,6 @@
       kv_new_name: "新しい名前",
       kv_sender: "送信端末",
       enable_confirm_btn: "有効にする",
-      enable_done: "「自分の端末」を有効にしました",
       join_title: "この PC を再接続",
       join_preview_title: "この PC を接続",
       join_preview_note: "リクエストを送信すると、両方の PC に 6 桁のペアリングコードが表示されます。",
@@ -461,14 +446,11 @@
       reset_preview_title: "端末リストのリセット確認",
       reset_old_devices: "以下の古い端末はすべて無効になります",
       reset_confirm_btn: "リセットする",
-      reset_done: "端末リストをリセットしました",
       approve_preview_title: "「{name}」の接続を許可しますか？",
       reject_preview_title: "「{name}」の接続を拒否しますか？",
       reject_note: "拒否すると、相手の PC は接続リクエストを送り直す必要があります。",
       approve_confirm_btn: "許可する",
       reject_confirm_btn: "拒否する",
-      approve_done: "接続を許可しました",
-      reject_done: "接続を拒否しました",
       add_title: "別の PC を追加",
       add_intro: "以下の手順で別の PC を「自分の端末」に追加できます：",
       add_steps: [
@@ -488,16 +470,13 @@
       rename_title: "端末名を変更",
       rename_preview_title: "端末名変更の確認",
       rename_confirm_btn: "変更する",
-      rename_done: "端末名を変更しました",
       remove_preview_title: "「{name}」を削除しますか？",
       remove_warning: "削除すると、「{name}」は送受信できなくなります。再接続するときは、ペアリングコードをもう一度確認する必要があります。",
       remove_self_warning: "この端末自身を削除しようとしています。確定すると送受信が直ちに停止します。",
       remove_confirm_btn: "削除する",
-      remove_done: "端末を削除しました",
       read_preview_title: "原文を確認して既読にする",
       read_preview_note: "確定すると署名付きの既読確認を同期キューに追加します。",
       read_confirm_btn: "既読にする",
-      read_queued: "既読確認をキューに追加しました",
       handoff_title: "原文を確認して AI に引き継ぐ",
       handoff_target_label: "引き継ぎ先",
       handoff_target_file: "引き継ぎファイルのみ生成",
@@ -669,15 +648,31 @@
     grid.appendChild(item);
   }
 
+  // A button whose label changes while it works keeps the width of the longest one ([data-widest] in the style
+  // sheet), so the button next to it stays where it is.
+  function keepWidth(btn, labels) {
+    btn.setAttribute("data-widest", labels.join("\n"));
+  }
+
   /* ====== Accessible Modal Manager (works inside drawer.html and chat.html) ====== */
+
+  // A field's hint with its error in the same place (.field-note): the dialog keeps its height when one comes.
+  function fieldNote(errBox, hint) {
+    var note = el("div", "field-note");
+    note.appendChild(errBox);
+    note.appendChild(el("div", "device-dialog-hint", hint));
+    return note;
+  }
 
   function createModalHost(getLang) {
     var activeModal = null;
+    var justClosed = false;
 
     function openModal(opts) {
       if (activeModal) return null;
       var opener = document.activeElement;
-      var backdrop = el("div", "device-modal-backdrop is-open");
+      // The next step of what the last dialog began takes its place, without fading the page out and in again.
+      var backdrop = el("div", "device-modal-backdrop is-open" + (justClosed ? " is-next-step" : ""));
       var dialog = el("section", "device-modal" + (opts.extraClass ? " " + opts.extraClass : ""));
       dialog.setAttribute("role", opts.danger ? "alertdialog" : "dialog");
       dialog.setAttribute("aria-modal", "true");
@@ -703,6 +698,7 @@
       var confirmBtn = null;
       if (!opts.hideConfirm) {
         confirmBtn = el("button", opts.danger ? "btn-danger device-modal-confirm" : "composer-send sheet-primary-btn device-modal-confirm", opts.confirmLabel || translate(getLang(), "confirm_btn"));
+        keepWidth(confirmBtn, [confirmBtn.textContent, opts.busyLabel || translate(getLang(), "processing")]);
         controls.appendChild(confirmBtn);
       }
       footer.appendChild(controls);
@@ -723,6 +719,8 @@
           activeModal = null;
         }
         backdrop.remove();
+        justClosed = true;
+        setTimeout(function () { justClosed = false; }, 0);
         if (typeof opts.onClose === "function") opts.onClose();
         if (opener && typeof opener.focus === "function") {
           try {
@@ -818,7 +816,8 @@
       statusSerial: 0,
       pairing: null,
       addGuide: null,
-      lastSig: ""
+      drawn: false,
+      menuShown: false
     };
 
     function getLang() {
@@ -885,27 +884,31 @@
       var activeDeviceId = typeof host.getActiveDeviceId === "function" ? host.getActiveDeviceId() : null;
       var currentLang = getLang();
 
-      var sig = JSON.stringify([
-        currentLang, st.collapsed, st.menuOpen, activeDeviceId,
-        data ? {
-          status: data.status, key: data.key, me: data.me, code: data.code,
-          warning: data.warning, notices: data.notices, notice_ids: data.notice_ids,
-          devices: data.devices, requests: data.requests
-        } : null
-      ]);
-      if (st.lastSig === sig) return;
-      st.lastSig = sig;
-
-      sectionEl.classList.toggle("is-collapsed", st.collapsed);
+      // Each part of the section stays as long as it says the same: the status is polled, and a row under the mouse
+      // or a menu that is open must not be drawn again for a change somewhere else.
+      st.drawn = true;
       sectionEl.setAttribute("aria-label", t("section_title"));
-      clearChildren(sectionEl);
-
+      sectionEl.classList.toggle("is-collapsed", st.collapsed);
       var att = getAttention();
+      var badge = att.count > 0 ? (att.count > 99 ? "99+" : String(att.count))
+        : statusKind === "reset" || statusKind === "alarm" ? "!" : "";
+      host.drawRows(sectionEl, [{
+        key: "head",
+        sig: JSON.stringify([currentLang, badge, att.alert, statusKind === "disabled"]),
+        build: function () { return buildHead(badge, att.alert, statusKind !== "disabled"); },
+        update: syncHead
+      }, {
+        key: "body",
+        sig: "",
+        build: function () { return el("div", "devices-body"); },
+        update: function (body) { host.drawRows(body, bodyParts(data || {}, statusKind, currentLang, activeDeviceId)); }
+      }]);
+    }
 
-      /* Section Header styled like existing .nav-group-head */
+    /* Section Header styled like existing .nav-group-head */
+    function buildHead(badgeText, alert, withMenu) {
       var head = el("div", "nav-group-head devices-group-head");
       var toggleBtn = el("button", "devices-collapse-btn");
-      toggleBtn.setAttribute("aria-expanded", st.collapsed ? "false" : "true");
       toggleBtn.setAttribute("aria-label", t("collapse_aria"));
 
       var catIcon = el("span", "cat-icon");
@@ -917,10 +920,8 @@
       chev.appendChild(chevronIcon());
       toggleBtn.appendChild(chev);
 
-      if (att.count > 0 || statusKind === "reset" || statusKind === "alarm") {
-        var badge = el("span", "devices-head-badge" + (att.alert ? " is-alert" : ""),
-          att.count > 0 ? (att.count > 99 ? "99+" : String(att.count)) : "!");
-        toggleBtn.appendChild(badge);
+      if (badgeText) {
+        toggleBtn.appendChild(el("span", "devices-head-badge" + (alert ? " is-alert" : ""), badgeText));
       }
 
       toggleBtn.addEventListener("click", function () {
@@ -930,12 +931,11 @@
       });
       head.appendChild(toggleBtn);
 
-      if (statusKind !== "disabled") {
+      if (withMenu) {
         var menuWrap = el("div", "devices-menu-wrap");
         var menuBtn = el("button", "devices-menu-btn");
         menuBtn.setAttribute("aria-label", t("menu_aria"));
         menuBtn.setAttribute("aria-haspopup", "menu");
-        menuBtn.setAttribute("aria-expanded", st.menuOpen ? "true" : "false");
         menuBtn.title = t("menu_aria");
         menuBtn.appendChild(dotsIcon());
         menuBtn.addEventListener("click", function (ev) {
@@ -944,60 +944,122 @@
           render();
         });
         menuWrap.appendChild(menuBtn);
-
-        if (st.menuOpen) {
-          var pop = el("div", "devices-menu-popover");
-          pop.setAttribute("role", "menu");
-
-          var addItem = el("button", "devices-menu-item", t("menu_add"));
-          addItem.setAttribute("role", "menuitem");
-          addItem.addEventListener("click", function (ev) {
-            ev.stopPropagation();
-            st.menuOpen = false;
-            render();
-            openAddDeviceModal();
-          });
-
-          var manageItem = el("button", "devices-menu-item", t("menu_manage"));
-          manageItem.setAttribute("role", "menuitem");
-          manageItem.addEventListener("click", function (ev) {
-            ev.stopPropagation();
-            st.menuOpen = false;
-            render();
-            openManageDevicesModal();
-          });
-
-          pop.appendChild(addItem);
-          pop.appendChild(manageItem);
-          menuWrap.appendChild(pop);
-        }
         head.appendChild(menuWrap);
       }
-      sectionEl.appendChild(head);
+      return head;
+    }
 
-      var body = el("div", "devices-body");
-
-      /* Disabled state: single concise row + Enable button */
-      if (statusKind === "disabled") {
-        var promo = el("div", "devices-disabled-row");
-        promo.appendChild(el("span", "devices-disabled-copy", t("disabled_hint")));
-        var enableBtn = el("button", "devices-enable-btn", t("enable_btn"));
-        enableBtn.addEventListener("click", function () {
-          openEnableModal();
-        });
-        promo.appendChild(enableBtn);
-        body.appendChild(promo);
-        sectionEl.appendChild(body);
-        return;
+    // Collapsed or not, and the menu: done in place.
+    function syncHead(head) {
+      head.querySelector(".devices-collapse-btn").setAttribute("aria-expanded", st.collapsed ? "false" : "true");
+      var menuWrap = head.querySelector(".devices-menu-wrap");
+      if (!menuWrap) return;
+      menuWrap.querySelector(".devices-menu-btn").setAttribute("aria-expanded", st.menuOpen ? "true" : "false");
+      var pop = menuWrap.querySelector(".devices-menu-popover");
+      if (st.menuOpen && !pop) {
+        pop = buildMenu();
+        if (st.menuShown) pop.classList.add("is-no-anim");  // it was open when the head was drawn again
+        menuWrap.appendChild(pop);
       }
+      if (!st.menuOpen && pop) pop.remove();
+      st.menuShown = st.menuOpen;
+    }
 
-      /* Pending join request cards at top of section */
-      var requests = Array.isArray(data.requests) ? data.requests : [];
-      requests.forEach(function (req) {
-        body.appendChild(buildRequestCard(req));
+    function buildMenu() {
+      var pop = el("div", "devices-menu-popover");
+      pop.setAttribute("role", "menu");
+
+      var addItem = el("button", "devices-menu-item", t("menu_add"));
+      addItem.setAttribute("role", "menuitem");
+      addItem.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        st.menuOpen = false;
+        render();
+        openAddDeviceModal();
       });
 
-      /* Status banners */
+      var manageItem = el("button", "devices-menu-item", t("menu_manage"));
+      manageItem.setAttribute("role", "menuitem");
+      manageItem.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        st.menuOpen = false;
+        render();
+        openManageDevicesModal();
+      });
+
+      pop.appendChild(addItem);
+      pop.appendChild(manageItem);
+      return pop;
+    }
+
+    function bodyParts(data, statusKind, currentLang, activeDeviceId) {
+      /* Disabled state: single concise row + Enable button */
+      if (statusKind === "disabled") return [{ key: "disabled", sig: currentLang, build: buildPromo }];
+
+      /* Pending join request cards at top of section */
+      var parts = (Array.isArray(data.requests) ? data.requests : []).map(function (req) {
+        return {
+          key: "request:" + req.id,
+          sig: JSON.stringify([currentLang, req]),
+          build: function () { return buildRequestCard(req); }
+        };
+      });
+
+      /* Status banner */
+      if (["waiting", "rejected", "expired", "removed", "reset", "alarm"].indexOf(statusKind) !== -1) {
+        parts.push({
+          key: "status",
+          sig: JSON.stringify([currentLang, statusKind, data.code, data.warning, data.key, data.tail, data.devices]),
+          build: function () { return buildStatusBox(data, statusKind); }
+        });
+      }
+
+      /* Inline notices inside section (never popups) */
+      var notices = Array.isArray(data.notices) ? data.notices : [];
+      if (notices.length) {
+        parts.push({
+          key: "notices",
+          sig: JSON.stringify([currentLang, notices, data.notice_ids]),
+          build: function () { return buildNotices(notices, data.notice_ids); }
+        });
+      }
+
+      /* Device roster list */
+      var devices = Array.isArray(data.devices) ? data.devices : [];
+      if (devices.length) {
+        parts.push({
+          key: "devices",
+          sig: "",
+          build: function () { return el("div", "nav-list device-list"); },
+          update: function (list) {
+            host.drawRows(list, devices.map(function (dev) {
+              return {
+                key: "device:" + dev.id,
+                sig: JSON.stringify([currentLang, dev, statusKind, formatRelativeTime(currentLang, dev.last_activity)]),
+                build: function () { return buildDeviceRow(dev, statusKind); },
+                update: function (row) {
+                  if (!dev.local) row.classList.toggle("is-active", Boolean(activeDeviceId && activeDeviceId === dev.id));
+                }
+              };
+            }));
+          }
+        });
+      }
+      return parts;
+    }
+
+    function buildPromo() {
+      var promo = el("div", "devices-disabled-row");
+      promo.appendChild(el("span", "devices-disabled-copy", t("disabled_hint")));
+      var enableBtn = el("button", "devices-enable-btn", t("enable_btn"));
+      enableBtn.addEventListener("click", function () {
+        openEnableModal();
+      });
+      promo.appendChild(enableBtn);
+      return promo;
+    }
+
+    function buildStatusBox(data, statusKind) {
       if (statusKind === "waiting") {
         var waitBox = el("div", "device-banner device-banner--info");
         waitBox.setAttribute("role", "status");
@@ -1006,8 +1068,9 @@
           waitBox.appendChild(el("div", "device-banner-code", data.code));
         }
         waitBox.appendChild(el("div", "device-request-hint", t("waiting_hint")));
-        body.appendChild(waitBox);
-      } else if (statusKind === "rejected" || statusKind === "expired" || statusKind === "removed") {
+        return waitBox;
+      }
+      if (statusKind === "rejected" || statusKind === "expired" || statusKind === "removed") {
         var warnBox = el("div", "device-banner device-banner--warn");
         warnBox.appendChild(el("div", "device-banner-text", data.warning || t("status_" + statusKind)));
         var actRow = el("div", "device-banner-actions");
@@ -1024,66 +1087,51 @@
           });
           warnBox.appendChild(resetLink);
         }
-        body.appendChild(warnBox);
-      } else if (statusKind === "reset" || statusKind === "alarm") {
-        var dangerBox = el("div", "device-banner device-banner--danger");
-        dangerBox.setAttribute("role", "alert");
-        dangerBox.appendChild(el("div", "device-banner-title",
-          statusKind === "reset" ? t("status_reset_title") : t("status_alarm_title")));
-        if (data.warning) {
-          dangerBox.appendChild(el("div", "device-banner-text", data.warning));
-        }
-        dangerBox.appendChild(el("div", "device-request-hint", t("sending_paused")));
-        body.appendChild(dangerBox);
+        return warnBox;
       }
+      var dangerBox = el("div", "device-banner device-banner--danger");
+      dangerBox.setAttribute("role", "alert");
+      dangerBox.appendChild(el("div", "device-banner-title",
+        statusKind === "reset" ? t("status_reset_title") : t("status_alarm_title")));
+      if (data.warning) {
+        dangerBox.appendChild(el("div", "device-banner-text", data.warning));
+      }
+      dangerBox.appendChild(el("div", "device-request-hint", t("sending_paused")));
+      return dangerBox;
+    }
 
-      /* Inline notices inside section (never popups) */
-      var notices = Array.isArray(data.notices) ? data.notices : [];
-      if (notices.length) {
-        var noticeList = el("div", "device-notices");
-        noticeList.setAttribute("role", "status");
-        notices.forEach(function (note, index) {
-          if (!note) return;
-          var item = el("div", "device-notice-item");
-          item.appendChild(el("span", "", note));
-          var id = data.notice_ids && data.notice_ids[index];
-          if (id) {
-            var close = el("button", "icon-close device-notice-close");
-            close.title = t("close");
-            close.setAttribute("aria-label", close.title);
-            close.appendChild(svgIcon(14, null, [["path", { d: "M5 5l14 14M19 5L5 19" }]]));
-            close.addEventListener("click", function () {
-              close.disabled = true;
-              window.DotBridgeData.devicesDismissNotice(id).then(function (res) {
-                if (!res || !res.ok) {
-                  close.disabled = false;
-                  toast((res && res.error) || t("op_failed"));
-                  return;
-                }
-                refresh();
-              }).catch(function () {
+    function buildNotices(notices, noticeIds) {
+      var noticeList = el("div", "device-notices");
+      noticeList.setAttribute("role", "status");
+      notices.forEach(function (note, index) {
+        if (!note) return;
+        var item = el("div", "device-notice-item");
+        item.appendChild(el("span", "", note));
+        var id = noticeIds && noticeIds[index];
+        if (id) {
+          var close = el("button", "icon-close device-notice-close");
+          close.title = t("close");
+          close.setAttribute("aria-label", close.title);
+          close.appendChild(svgIcon(14, null, [["path", { d: "M5 5l14 14M19 5L5 19" }]]));
+          close.addEventListener("click", function () {
+            close.disabled = true;
+            window.DotBridgeData.devicesDismissNotice(id).then(function (res) {
+              if (!res || !res.ok) {
                 close.disabled = false;
-                toast(t("op_failed"));
-              });
+                toast((res && res.error) || t("op_failed"));
+                return;
+              }
+              refresh();
+            }).catch(function () {
+              close.disabled = false;
+              toast(t("op_failed"));
             });
-            item.appendChild(close);
-          }
-          noticeList.appendChild(item);
-        });
-        body.appendChild(noticeList);
-      }
-
-      /* Device roster list */
-      var devices = Array.isArray(data.devices) ? data.devices : [];
-      if (devices.length) {
-        var list = el("div", "nav-list device-list");
-        devices.forEach(function (dev) {
-          list.appendChild(buildDeviceRow(dev, statusKind, activeDeviceId));
-        });
-        body.appendChild(list);
-      }
-
-      sectionEl.appendChild(body);
+          });
+          item.appendChild(close);
+        }
+        noticeList.appendChild(item);
+      });
+      return noticeList;
     }
 
     function buildRequestCard(req) {
@@ -1113,15 +1161,13 @@
       return card;
     }
 
-    function buildDeviceRow(dev, statusKind, activeDeviceId) {
+    function buildDeviceRow(dev, statusKind) {
       var isLocal = Boolean(dev.local);
       var isActiveState = statusKind === "active";
-      var isSelected = !isLocal && Boolean(activeDeviceId && activeDeviceId === dev.id);
       var row = el(isLocal ? "div" : "button",
         "nav-item device-nav-item" +
         (isLocal ? " is-local" : "") +
-        (!isActiveState && !isLocal ? " is-paused" : "") +
-        (isSelected ? " is-active" : ""));
+        (!isActiveState && !isLocal ? " is-paused" : ""));
 
       if (!isLocal) {
         row.disabled = !isActiveState;
@@ -1217,7 +1263,6 @@
                 return;
               }
               applyStatus(res);
-              toast(action === "approve" ? t("approve_done") : t("reject_done"));
             }).catch(function () {
               modal.close();
               toast(t("op_failed"));
@@ -1297,12 +1342,10 @@
       nameInput.value = defaultName;
       nameField.appendChild(el("label", "device-dialog-label", t("enable_name_label")));
       nameField.appendChild(nameInput);
-      nameField.appendChild(el("div", "device-dialog-hint", t("enable_name_hint")));
-      modal.body.appendChild(nameField);
-
       var errBox = el("div", "device-dialog-error is-hidden-el");
       errBox.setAttribute("role", "alert");
-      modal.body.appendChild(errBox);
+      nameField.appendChild(fieldNote(errBox, t("enable_name_hint")));
+      modal.body.appendChild(nameField);
 
       var resetLink = el("button", "device-link-btn", t("reset_link"));
       resetLink.addEventListener("click", function () {
@@ -1369,19 +1412,18 @@
       repoInput.placeholder = defaultRepo;
       repoField.appendChild(el("label", "device-dialog-label", t("enable_repo_label")));
       repoField.appendChild(repoInput);
-      repoField.appendChild(el("div", "device-dialog-hint", t("enable_repo_hint", { repo: defaultRepo })));
-
       var errBox = el("div", "device-dialog-error is-hidden-el");
       errBox.setAttribute("role", "alert");
+      repoField.appendChild(fieldNote(errBox, t("enable_repo_hint", { repo: defaultRepo })));
 
       modal.body.appendChild(nameField);
       modal.body.appendChild(repoField);
-      modal.body.appendChild(errBox);
 
       clearChildren(modal.controls);
       modal.controls.appendChild(modal.cancelBtn);
 
       var previewBtn = el("button", "composer-send sheet-primary-btn device-modal-confirm", t("next_btn"));
+      keepWidth(previewBtn, [t("next_btn"), t("processing")]);
       previewBtn.addEventListener("click", function () {
         var cleanName = nameInput.value.trim();
         var cleanRepo = repoInput.value.trim();
@@ -1444,7 +1486,6 @@
               return;
             }
             applyStatus(res);
-            toast(t("enable_done"));
           }).catch(function () {
             modal.close();
             toast(t("op_failed"));
@@ -1469,11 +1510,10 @@
           nameInput.value = defaultName;
           field.appendChild(el("label", "device-dialog-label", t("enable_name_label")));
           field.appendChild(nameInput);
-          field.appendChild(el("div", "device-dialog-hint", t("enable_name_hint")));
           errBox = el("div", "device-dialog-error is-hidden-el");
           errBox.setAttribute("role", "alert");
+          field.appendChild(fieldNote(errBox, t("enable_name_hint")));
           body.appendChild(field);
-          body.appendChild(errBox);
         },
         onConfirm: function (modal) {
           var cleanName = nameInput.value.trim();
@@ -1511,6 +1551,7 @@
       modalHost.open({
         title: t("join_preview_title"),
         confirmLabel: t("join_confirm_btn"),
+        busyLabel: t("join_sending"),
         blockEnter: true,
         build: function (body) {
           body.appendChild(el("div", "device-dialog-hint", t("join_preview_note")));
@@ -1575,8 +1616,8 @@
           field.appendChild(nameInput);
           errBox = el("div", "device-dialog-error is-hidden-el");
           errBox.setAttribute("role", "alert");
+          field.appendChild(fieldNote(errBox, t("enable_name_hint")));
           body.appendChild(field);
-          body.appendChild(errBox);
         },
         onConfirm: function (modal) {
           var cleanName = nameInput.value.trim();
@@ -1632,7 +1673,6 @@
                     return;
                   }
                   applyStatus(res);
-                  toast(t("reset_done"));
                 }).catch(function () {
                   pModal.close();
                   toast(t("op_failed"));
@@ -1717,8 +1757,7 @@
             var removeBtn = el("button", "device-btn-danger device-btn-sm", t("remove_btn"));
             removeBtn.disabled = !isActive;
             removeBtn.addEventListener("click", function () {
-              modal.close();
-              promptRemoveDevice(dev);
+              promptRemoveDevice(dev, modal, removeBtn);
             });
             acts.appendChild(renameBtn);
             acts.appendChild(removeBtn);
@@ -1752,11 +1791,10 @@
           input.value = dev.name || "";
           field.appendChild(el("label", "device-dialog-label", t("kv_new_name")));
           field.appendChild(input);
-          field.appendChild(el("div", "device-dialog-hint", t("enable_name_hint")));
           errBox = el("div", "device-dialog-error is-hidden-el");
           errBox.setAttribute("role", "alert");
+          field.appendChild(fieldNote(errBox, t("enable_name_hint")));
           body.appendChild(field);
-          body.appendChild(errBox);
         },
         onConfirm: function (modal) {
           var cleanName = input.value.trim();
@@ -1795,7 +1833,6 @@
                     return;
                   }
                   applyStatus(res);
-                  toast(t("rename_done"));
                 }).catch(function () {
                   pModal.close();
                   toast(t("op_failed"));
@@ -1815,15 +1852,20 @@
       }
     }
 
-    function promptRemoveDevice(dev) {
+    // The list of devices (from) stays until the question is there, and gives it its place in one step.
+    function promptRemoveDevice(dev, from, btn) {
       var values = { id: dev.id };
+      btn.disabled = true;
       window.DotBridgeData.devicesPreview("remove", values).then(function (preview) {
+        btn.disabled = false;
+        if (!from.isOpen()) return;
         if (!preview || preview.ok === false) {
           toast((preview && preview.error) || t("op_failed"));
           return;
         }
         var target = preview.target || dev;
         var isSelf = Boolean(dev.local || (st.status && target.id === st.status.me));
+        from.close();
         modalHost.open({
           title: t("remove_preview_title", { name: target.name || dev.name || "" }),
           confirmLabel: t("remove_confirm_btn"),
@@ -1851,7 +1893,6 @@
                 return;
               }
               applyStatus(res);
-              toast(t("remove_done"));
             }).catch(function () {
               modal.close();
               toast(t("op_failed"));
@@ -1859,15 +1900,14 @@
           }
         });
       }).catch(function () {
+        btn.disabled = false;
         toast(t("op_failed"));
       });
     }
 
     // Redraw the section in a new language once it has been drawn.
     DotBridgeI18n.onChange(function () {
-      if (!st.lastSig) return;
-      st.lastSig = "";
-      render();
+      if (st.drawn) render();
     });
 
     document.addEventListener("click", function (ev) {
@@ -1880,10 +1920,7 @@
     return {
       refresh: refresh,
       syncActiveHighlight: function () { render(); },
-      onLanguageChange: function () {
-        st.lastSig = "";
-        render();
-      },
+      onLanguageChange: render,
       closeMenu: function () {
         if (!st.menuOpen) return false;
         st.menuOpen = false;
@@ -2075,7 +2112,7 @@
 
       if (host.composerSendEl) {
         host.composerSendEl.disabled = !writable || isSending();
-        host.composerSendEl.textContent = t(isSending() ? "delivery_pending" : "send_btn");
+        host.composerSendEl.textContent = t("send_btn");
       }
       if (typeof host.onUpdateJumpLatest === "function") host.onUpdateJumpLatest();
     }
@@ -2113,22 +2150,26 @@
       var feed = host.chatFeedEl;
       var savedScroll = feed.scrollTop;
       var wasAtBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 40;
-      clearChildren(feed);
+      var shown = {};
+      Array.prototype.forEach.call(feed.children, function (card) {
+        if (card.dotBridgeSource) shown[card.dotBridgeSource] = card;
+      });
+      var parts = [];
 
       if (statusKind !== "active") {
         var warnBanner = el("div", "device-feed-banner device-feed-banner--danger",
           (st.status && st.status.warning) || messagesErrorText() || t("sending_paused"));
         warnBanner.setAttribute("role", "alert");
-        feed.appendChild(warnBanner);
+        parts.push(warnBanner);
       } else if (st.messagesError) {
         var errBanner = el("div", "device-feed-banner device-feed-banner--danger", messagesErrorText());
         errBanner.setAttribute("role", "alert");
-        feed.appendChild(errBanner);
+        parts.push(errBanner);
         var retryRow = el("div", "msg-actions");
         var retryBtn = el("button", "btn-soft", DotBridgeI18n.T("common.retry"));
         retryBtn.addEventListener("click", function () { refresh(); });
         retryRow.appendChild(retryBtn);
-        feed.appendChild(retryRow);
+        parts.push(retryRow);
       }
 
       // "Start messaging" only when there really is nothing yet.
@@ -2136,12 +2177,18 @@
         var empty = el("div", "feed-empty device-feed-empty");
         empty.appendChild(el("strong", "device-empty-title", t("empty_feed_title", { name: peerName })));
         empty.appendChild(el("p", "device-empty-tip", t("empty_feed_tip")));
-        feed.appendChild(empty);
+        parts.push(empty);
       } else if (st.messages.length) {
         st.messages.forEach(function (msg) {
-          feed.appendChild(buildMessageCard(msg, peerName));
+          // A message that has not changed keeps its card.
+          var source = JSON.stringify([getLang(), msg, peerName, st.status && st.status.me, formatMessageTime(msg.at)]);
+          var card = shown[source] || buildMessageCard(msg, peerName);
+          delete shown[source];
+          card.dotBridgeSource = source;
+          parts.push(card);
         });
       }
+      host.setChildren(feed, parts);
 
       if (st.scrollToLatest || (wasAtBottom && savedScroll > 0)) {
         if (st.messages.length) st.scrollToLatest = false;
@@ -2399,8 +2446,7 @@
                 toast((res && res.error) || t("op_failed"));
                 return;
               }
-              toast(t("read_queued"));
-              refresh();
+              refresh();  // the message then says "Read · Syncing"
             }).catch(function () {
               if (!modal.isOpen()) return;
               modal.close();
