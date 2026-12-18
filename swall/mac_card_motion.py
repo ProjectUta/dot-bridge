@@ -16,8 +16,10 @@ STEP_TIMEOUT = 0.5          # seconds the worker waits for one main-thread step
 FRAME = 1 / 60
 CHAT_RISE = 24              # points the chat card rises while it fades in
 NEIGHBOUR_TRAVEL = 48       # drawer travel when another display sits to the right
+FLOAT_TRAVEL = 24           # a floating drawer fades in place with this short slide
 NSWindowAnimationBehaviorNone = 2
 NORMAL_LEVEL = 0
+PINNED_LEVEL = 25           # NSStatusWindowLevel, the level of pywebview's on_top windows
 SPACE_SWITCH = 0.5          # seconds before a raised window may go back to its own level
 
 
@@ -28,10 +30,12 @@ class MacWindowMotion:
         self._call_after = call_after
         self._call_later = call_later
         self._level = None              # level to restore after an open that started at the normal level
+        self._rise = None               # level a deferred rise (after the space switch) will set
         self._shown_at = None
         self._clock = clock
         self._sleep = sleep
         self._token = 0
+        self.docked = None              # the drawer: callable, False while it floats
         self.origin = None              # resting origin while a transition is in flight
         self.travel = (0., 0.)
         self.progress = 1.
@@ -73,7 +77,9 @@ class MacWindowMotion:
         native.setAnimationBehavior_(NSWindowAnimationBehaviorNone)
         frame = native.frame()
         x, y = frame.origin.x, frame.origin.y
-        if self.name == "drawer":
+        if self.name == "drawer" and self.docked is not None and not self.docked():
+            travel = (float(FLOAT_TRAVEL), 0.)
+        elif self.name == "drawer":
             screen = native.screen() or AppKit.NSScreen.mainScreen()
             bounds = screen.frame()
             edge = bounds.origin.x + bounds.size.width
@@ -88,6 +94,46 @@ class MacWindowMotion:
         else:
             travel = (0., -CHAT_RISE)   # AppKit y grows upwards: enter from below
         return (x, y), travel
+
+    # -- resting frame in pywebview's coordinates ------------------------------
+    # x and y from the primary display's top-left corner, y downwards, as pywebview's move() takes them.
+    def bounds(self):
+        """The window's frame as [x, y, width, height]; None if the main thread did not answer."""
+        def read(native):
+            import AppKit
+            height = AppKit.NSScreen.screens()[0].frame().size.height
+            f = native.frame()
+            return [round(f.origin.x), round(height - f.origin.y - f.size.height),
+                    round(f.size.width), round(f.size.height)]
+        return self._dispatch(read, recovery=True)
+
+    def place(self, rect):
+        x, y, width, height = rect
+
+        def apply(native):
+            import AppKit
+            top = AppKit.NSScreen.screens()[0].frame().size.height
+            native.setFrame_display_(((x, top - y - height), (width, height)), True)
+        self._dispatch(apply, recovery=True)
+
+    def deminiaturize(self):
+        """Bring the window back from the Dock if it was minimized (a recovery step, before Card shows it)."""
+        def apply(native):
+            if native.isMiniaturized():
+                native.deminiaturize_(None)
+        self._dispatch(apply, recovery=True)
+
+    def miniaturize(self):
+        """Minimize the window into the Dock (the minimize button of the sidebar or the chat card; a
+        recovery step)."""
+        def apply(native):
+            if not native.isMiniaturized():
+                native.miniaturize_(None)
+        self._dispatch(apply, recovery=True)
+
+    def miniaturized(self):
+        """Whether the window is in the Dock; None if the main thread did not answer."""
+        return self._dispatch(lambda native: bool(native.isMiniaturized()), recovery=True)
 
     @staticmethod
     def _reduce_motion():
@@ -178,9 +224,33 @@ class MacWindowMotion:
             if self._call_later is None:
                 from PyObjCTools import AppHelper
                 self._call_later = AppHelper.callLater
-            self._call_later(wait, lambda: self.window.native.setLevel_(level))
+            self._rise = level
+            self._call_later(wait, self._rise_now)
         else:
             self._dispatch(lambda native: native.setLevel_(level), recovery=True)
+
+    def _rise_now(self):
+        """Main thread, after the space switch: the level wanted now, if the pin changed meanwhile."""
+        level, self._rise = self._rise, None
+        if level is not None:
+            self.window.native.setLevel_(level)
+
+    def pin(self, on_top):
+        """The drawer's pin changed (card worker). While an open has the window at the normal level for
+        the space switch, or any open or close is in flight, settle puts back the new level instead of
+        the old one (a rise no sooner than SPACE_SWITCH after the open began); otherwise now. A rise
+        already waiting for the space switch is changed on the main thread, where it runs."""
+        level = PINNED_LEVEL if on_top else NORMAL_LEVEL
+        if self._level is not None or (self.origin is not None and level > NORMAL_LEVEL):
+            self._level = level if level > NORMAL_LEVEL else None
+            return
+
+        def apply(native):
+            if self._rise is not None:
+                self._rise = level
+            else:
+                native.setLevel_(level)
+        self._dispatch(apply, recovery=True)
 
     def cancel(self):
         """Recover an opaque, stationary window at its own level if a step failed."""

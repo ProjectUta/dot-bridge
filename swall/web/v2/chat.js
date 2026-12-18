@@ -2991,6 +2991,7 @@
           var pref = metaArr[1];
           if (pref && typeof pref.language === "string" && pref.language) {
             window.DotBridgeData.language = pref.language;
+            renderWindowButtons();
           }
           var qTheme = window.DotBridgeData.getQueryParam("theme");
           if (qTheme === "dark" || qTheme === "light") {
@@ -3073,6 +3074,11 @@
           applyTheme(qTheme);
         } else if (typeof themeVal === "string" && themeVal) {
           applyTheme(themeVal);
+        }
+        if (window.DotBridgeData.hasBackend() && reviewState && typeof reviewState.language === "string") {
+          // The sidebar may have switched the language since this page connected.
+          window.DotBridgeData.language = reviewState.language;
+          renderWindowButtons();
         }
 
         var prevGroup = state.groupId;
@@ -3224,14 +3230,64 @@
     });
   }
 
+  // The window buttons at the right end of the head, as in the sidebar's top bar. Minimize sends only this
+  // card to the taskbar or the Dock; what opens it from the sidebar brings it back.
+  var minimizeBtnEl = document.getElementById("chat-minimize-btn");
+  var closeBtnEl = document.getElementById("close-chat-btn");
+  var WINDOW_STRINGS = {
+    zh: {
+      minimize: "最小化聊天卡片",
+      close: "关闭聊天卡片",
+      minimize_failed: "最小化失败",
+      close_failed: "关闭群聊失败",
+      close_requested: "已请求关闭群聊窗口"
+    },
+    en: {
+      minimize: "Minimize chat card",
+      close: "Close chat card",
+      minimize_failed: "Could not minimize the chat card",
+      close_failed: "Could not close the chat card",
+      close_requested: "Asked to close the chat card"
+    },
+    ja: {
+      minimize: "チャットカードを最小化",
+      close: "チャットカードを閉じる",
+      minimize_failed: "チャットカードを最小化できませんでした",
+      close_failed: "チャットカードを閉じられませんでした",
+      close_requested: "チャットカードを閉じるよう要求しました"
+    }
+  };
+
+  function WS(key) {
+    return (WINDOW_STRINGS[window.DotBridgeData.language] || WINDOW_STRINGS.zh)[key];
+  }
+
+  function renderWindowButtons() {
+    [[minimizeBtnEl, "minimize"], [closeBtnEl, "close"]].forEach(function (pair) {
+      if (!pair[0]) return;
+      pair[0].setAttribute("aria-label", WS(pair[1]));
+      pair[0].title = WS(pair[1]);
+    });
+  }
+
+  renderWindowButtons();
+
+  if (minimizeBtnEl) {
+    minimizeBtnEl.addEventListener("click", function () {
+      window.DotBridgeData.minimizeChat().then(function (res) {
+        if (!res || res.ok === false) showToast((res && res.error) || WS("minimize_failed"));
+      });
+    });
+  }
+
   document.getElementById("close-chat-btn").addEventListener("click", function () {
     window.DotBridgeData.closeChat().then(function (res) {
       if (res && res.ok === false) {
-        showToast(res.error || "关闭群聊失败");
+        showToast(res.error || WS("close_failed"));
         return;
       }
       if (!window.DotBridgeData.hasBackend()) {
-        showToast("已请求关闭群聊窗口");
+        showToast(WS("close_requested"));  // a preview page: no window to close
       }
     });
   });
@@ -3389,6 +3445,7 @@
     if (!window.DotBridgeData.hasBackend() && ev && ev.key === "dotbridge_v2_language" && ev.newValue) {
       try {
         window.DotBridgeData.language = JSON.parse(ev.newValue);
+        renderWindowButtons();
         if (devicesChat && devicesChat.isActive()) devicesChat.onLanguageChange();
       } catch (_err) {
         // Ignore malformed storage values
@@ -3399,10 +3456,15 @@
     }
   });
 
+  window.DotBridgeData.bindWindowDrag(document.getElementById("chat-head"), "chat");
+
   window.DotBridgeV2 = {
     refresh: refresh,
     focus: focusMessage,
-    ready: window.DotBridgeData.startCard(refresh),
+    ready: window.DotBridgeData.startCard(function () {
+      renderWindowButtons();  // in the language the backend gave when the page connected
+      return refresh();
+    }),
     prepare: function (target) {
       if (target.device && devicesChat) {
         return refreshQueued({ device: target.device, fromExternal: true })

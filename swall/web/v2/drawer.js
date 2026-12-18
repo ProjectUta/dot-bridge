@@ -7,6 +7,9 @@
   var noticeBtnEl = document.getElementById("drawer-notice-btn");
   var noticeBadgeEl = document.getElementById("drawer-notice-badge");
   var themeBtnEl = document.getElementById("drawer-theme-btn");
+  var pinBtnEl = document.getElementById("drawer-pin-btn");
+  var minimizeBtnEl = document.getElementById("drawer-minimize-btn");
+  var closeBtnEl = document.getElementById("drawer-close-btn");
   var edgePeekEl = document.getElementById("edge-peek");
   var devicesSectionEl = document.getElementById("devices-section");
   var groupListEl = document.getElementById("group-nav-list");
@@ -867,6 +870,7 @@
     reminderMode: "normal",
     remindExpanded: false,
     hotkey: "Alt+Z",
+    hotkeyReady: true,
     remarks: {},
     remarksGroup: null,
     remarksRenderedGroup: null,
@@ -1000,6 +1004,79 @@
     toastTimer = setTimeout(function () {
       toastEl.classList.remove("is-show");
     }, typeof duration === "number" && duration > 0 ? duration : 2400);
+  }
+
+  var PIN_STRINGS = {
+    zh: {
+      label: "置顶侧边栏",
+      on: "已置顶：侧边栏总在其他窗口上面。点击取消置顶",
+      off: "未置顶：点击让侧边栏总在其他窗口上面",
+      failed: "切换置顶失败"
+    },
+    en: {
+      label: "Keep sidebar on top",
+      on: "Pinned: the sidebar stays above other windows. Click to unpin",
+      off: "Not pinned: click to keep the sidebar above other windows",
+      failed: "Could not change pinning"
+    },
+    ja: {
+      label: "サイドバーを最前面に固定",
+      on: "固定中：サイドバーは常にほかのウィンドウより手前に表示されます。クリックで解除",
+      off: "固定していません。クリックするとサイドバーを常に手前に表示します",
+      failed: "固定を切り替えられませんでした"
+    }
+  };
+  var drawerOnTop = true;
+
+  function P(key) {
+    return (PIN_STRINGS[getUiLang()] || PIN_STRINGS.zh)[key];
+  }
+
+  function renderPin(onTop) {
+    if (typeof onTop === "boolean") drawerOnTop = onTop;
+    if (!pinBtnEl) return;
+    pinBtnEl.classList.toggle("is-pinned", drawerOnTop);
+    pinBtnEl.setAttribute("aria-checked", drawerOnTop ? "true" : "false");
+    pinBtnEl.setAttribute("aria-label", P("label"));
+    pinBtnEl.title = P(drawerOnTop ? "on" : "off");
+  }
+
+  // The window buttons at the right end of the top bar. Close puts both windows away while the tray hosts
+  // them and otherwise ends this window process (the backend decides).
+  var WINDOW_STRINGS = {
+    zh: {
+      minimize: "最小化侧边栏",
+      close: "关闭侧边栏和聊天卡片",
+      minimize_failed: "最小化失败",
+      close_failed: "关闭失败"
+    },
+    en: {
+      minimize: "Minimize sidebar",
+      close: "Close the sidebar and the chat card",
+      minimize_failed: "Could not minimize the sidebar",
+      close_failed: "Could not close"
+    },
+    ja: {
+      minimize: "サイドバーを最小化",
+      close: "サイドバーとチャットカードを閉じる",
+      minimize_failed: "サイドバーを最小化できませんでした",
+      close_failed: "閉じられませんでした"
+    }
+  };
+
+  function WS(key) {
+    return (WINDOW_STRINGS[getUiLang()] || WINDOW_STRINGS.zh)[key];
+  }
+
+  function renderWindowButtons() {
+    if (minimizeBtnEl) {
+      minimizeBtnEl.setAttribute("aria-label", WS("minimize"));
+      minimizeBtnEl.title = WS("minimize");
+    }
+    if (closeBtnEl) {
+      closeBtnEl.setAttribute("aria-label", WS("close"));
+      closeBtnEl.title = WS("close");
+    }
   }
 
   function resolveTheme(theme) {
@@ -1289,14 +1366,17 @@
   }
 
   function renderHotkeyChrome() {
-    var hk = typeof state.hotkey === "string" ? state.hotkey : "";
+    var configured = typeof state.hotkey === "string" ? state.hotkey : "";
+    // The global hotkey exists only while the tray runs (it registers it): no hint that would not work.
+    var ready = state.hotkeyReady !== false;
+    var hk = ready ? configured : "";
+    if (hotkeySettingValEl) hotkeySettingValEl.textContent = configured || "已关闭";
+    shortcutEl.classList.toggle("is-hidden-el", !ready);
     if (hk) {
       shortcutEl.textContent = hk;
-      if (hotkeySettingValEl) hotkeySettingValEl.textContent = hk;
       edgePeekEl.setAttribute("title", "点击或按 " + hk + " 呼出 Dot Bridge");
     } else {
-      shortcutEl.textContent = "快捷键已关闭";
-      if (hotkeySettingValEl) hotkeySettingValEl.textContent = "已关闭";
+      shortcutEl.textContent = ready ? "快捷键已关闭" : "";
       edgePeekEl.setAttribute("title", "点击呼出 Dot Bridge");
     }
   }
@@ -2715,6 +2795,7 @@
       selectedPending: getSortedSelectedPendingKeys(),
       reminder_mode: state.reminderMode,
       hotkey: state.hotkey,
+      hotkeyReady: state.hotkeyReady,
       status: {
         level: st.level || "ok",
         line: st.line || "",
@@ -3364,6 +3445,8 @@
         if (el.hasAttribute(key)) el.setAttribute(attr, J(el.getAttribute(key)));
       });
     });
+    renderPin();
+    renderWindowButtons();
     renderSettingsUpdateSection();
     if (devicesCtrl) devicesCtrl.onLanguageChange();
   }
@@ -8149,6 +8232,7 @@
       if (typeof data.hotkey === "string") {
         state.hotkey = data.hotkey;
       }
+      if (typeof data.hotkey_ready === "boolean") state.hotkeyReady = data.hotkey_ready;
 
       var validTarget = target && target.ok !== false ? target : null;
       var chatOpen = (validTarget && typeof validTarget.chat_open === "boolean")
@@ -8480,6 +8564,41 @@
       }
     });
   });
+
+  if (pinBtnEl) {
+    pinBtnEl.addEventListener("click", function () {
+      var previous = drawerOnTop;
+      renderPin(!previous);
+      window.DotBridgeData.setDrawerOnTop(!previous).then(function (res) {
+        if (!res || res.ok === false) {
+          renderPin(previous);
+          showToast((res && res.error) || P("failed"));
+        } else if (typeof res.on_top === "boolean") {
+          renderPin(res.on_top);
+        }
+      });
+    });
+  }
+
+  if (minimizeBtnEl) {
+    minimizeBtnEl.addEventListener("click", function () {
+      window.DotBridgeData.minimizeDrawer().then(function (res) {
+        if (!res || res.ok === false) showToast((res && res.error) || WS("minimize_failed"));
+      });
+    });
+  }
+
+  if (closeBtnEl) {
+    closeBtnEl.addEventListener("click", function () {
+      window.DotBridgeData.closeDrawer().then(function (res) {
+        if (!res || res.ok === false) {
+          showToast((res && res.error) || WS("close_failed"));
+        } else if (!window.DotBridgeData.hasBackend()) {
+          setDrawerOpen(false);
+        }
+      });
+    });
+  }
 
   remindBtnEl.addEventListener("click", function () {
     setRemindExpanded(!state.remindExpanded);
@@ -9120,6 +9239,14 @@
     if (!window.DotBridgeData.hasBackend() && ev && ev.key === window.DotBridgeData.DEVICE_TARGET_KEY) {
       refresh();
     }
+  });
+
+  window.DotBridgeData.bindWindowDrag(drawerEl.querySelector(".drawer-top"), "drawer");
+  window.DotBridgeData.onReady(function () {
+    renderWindowButtons();
+    window.DotBridgeData.drawerOnTop().then(function (res) {
+      if (res && res.ok !== false) renderPin(res.on_top);
+    });
   });
 
   window.DotBridgeV2 = {

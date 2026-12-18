@@ -2285,6 +2285,7 @@
         starred: mockState.starred,
         reminder_mode: mockState.reminder_mode,
         hotkey: mockState.hotkey,
+        hotkey_ready: mockState.tray_enabled,
         status: mockState.status,
         theme: mockState.theme,
         drawer_open: mockState.drawer_open,
@@ -2461,6 +2462,42 @@
       }
       mockState.drawer_open = arg === null ? !mockState.drawer_open : arg;
       return Promise.resolve({ ok: true, drawer_open: mockState.drawer_open });
+    },
+
+    // Make region move the native window ("drawer" or "chat"). Only the left button on the region
+    // itself drags: its buttons, links, fields and popups (dialogs, lists, menus) keep their presses.
+    // Windows hands the press to the system move loop and keeps the place on release. macOS lets
+    // pywebview's drag-region script move the window and reports the release. Preview pages are not
+    // windows and do nothing.
+    bindWindowDrag: function (region, name) {
+      var hash = window.location.hash;
+      var mode = hash === "#dotbridge-native" ? "page"
+        : (hash === "#drawer" || hash === "#chat-window") ? "system" : null;
+      if (!region || !mode) return;
+      var exempt = "button, a, input, select, textarea, label, [role='button'], [role='switch'], [contenteditable='true'], " +
+        "[role='dialog'], [role='listbox'], [role='menu']";
+      var pressed = null;
+      region.addEventListener("mousedown", function (ev) {
+        var control = ev.target && ev.target.closest ? ev.target.closest(exempt) : null;
+        var grab = ev.button === 0 && !(control && region.contains(control));
+        // pywebview looks for its class on each press, after this capturing listener ran.
+        region.classList.toggle("pywebview-drag-region", grab && mode === "page");
+        if (!grab) return;
+        if (mode === "system") {
+          ev.preventDefault();
+          callApi("client_window_drag", [name]);
+        } else {
+          pressed = { x: ev.screenX, y: ev.screenY };
+        }
+      }, true);
+      if (mode !== "page") return;
+      window.addEventListener("mouseup", function (ev) {
+        if (!pressed) return;
+        var moved = Math.abs(ev.screenX - pressed.x) + Math.abs(ev.screenY - pressed.y) > 2;
+        pressed = null;
+        region.classList.remove("pywebview-drag-region");
+        if (moved) callApi("client_window_moved", [name]);
+      }, true);
     },
 
     starTopic: function (group, filename, on) {
@@ -2793,6 +2830,49 @@
       mockState.theme = next;
       writeStorage(THEME_KEY, next);
       return Promise.resolve({ ok: true });
+    },
+
+    // The sidebar's pin: whether it stays above other windows (on unless switched off).
+    drawerOnTop: function () {
+      if (isPywebviewPresent()) {
+        return callApi("client_drawer_on_top", []);
+      }
+      return Promise.resolve({ ok: true, on_top: mockState.drawer_on_top !== false });
+    },
+
+    setDrawerOnTop: function (onTop) {
+      var flag = onTop === true;
+      if (isPywebviewPresent()) {
+        return callApi("set_drawer_on_top", [flag]);
+      }
+      mockState.drawer_on_top = flag;
+      return Promise.resolve({ ok: true, on_top: flag });
+    },
+
+    // The sidebar's window buttons: minimize only the sidebar; close it (the backend puts both windows away
+    // while the tray hosts them, otherwise the window process ends). A preview page only collapses.
+    minimizeDrawer: function () {
+      if (isPywebviewPresent()) {
+        return callApi("client_drawer_minimize", []);
+      }
+      return Promise.resolve({ ok: true, minimizing: false });
+    },
+
+    closeDrawer: function () {
+      if (isPywebviewPresent()) {
+        return callApi("client_drawer_close", []);
+      }
+      mockState.drawer_open = false;
+      return Promise.resolve({ ok: true, quit: false });
+    },
+
+    // The chat card's minimize button: only the card goes to the taskbar or the Dock. A preview page has no
+    // window to minimize.
+    minimizeChat: function () {
+      if (isPywebviewPresent()) {
+        return callApi("client_chat_minimize", []);
+      }
+      return Promise.resolve({ ok: true, minimizing: false });
     },
 
     setReminderMode: function (mode, group) {

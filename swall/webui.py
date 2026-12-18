@@ -1,7 +1,7 @@
 """本地审核窗口。JS 传来的标识只用于匹配当前队列或告警。"""
 from contextlib import suppress
 from datetime import date, datetime, timedelta
-from functools import partial, wraps
+from functools import lru_cache, partial, wraps
 from inspect import signature
 from pathlib import Path
 import json
@@ -10,12 +10,12 @@ import re
 import shutil
 import struct
 import sys
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, Timer
 import time
 import uuid
 import webbrowser
 
-from . import backends, changes, desktop, gitio, health, history, i18n, notices, outbox, richtext, setupapi
+from . import backends, changes, desktop, gitio, health, history, i18n, notices, outbox, placement, richtext, setupapi
 from .groups import group_key, group_label
 from .migration import migrate
 from .gitio import checked_sha
@@ -33,7 +33,9 @@ from .state import FileLock, LockBusy, _plain_directory, read_json, write_json
 
 
 _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff", "handoff_many", "ignore", "open_letter",
-            "ack", "close", "get_change", "get_settings", "set_backend", "set_handoff", "set_language") + CLIENT_METHODS
+            "ack", "close", "get_change", "get_settings", "set_backend", "set_handoff", "set_language",
+            "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
+            "client_drawer_minimize", "client_drawer_close", "client_chat_minimize") + CLIENT_METHODS
 _ICON = Path(__file__).with_name("web") / "app.ico"
 _ICON_DARK = _ICON.with_name("app-dark.ico")  # 深色任务栏用：描边换成浅色，不然看着小一圈
 # Windows 11 任务栏在 100% 缩放下画 24 像素（其余缩放按比例）；.ico 里有手绘的 24 像素一档。
@@ -280,8 +282,13 @@ class Api(ClientApi):
         self._drawer_cache = None
         self._chat_cache = {}
         self._drawer_open = True
+        self._drawer_rect = None  # where the sidebar rests, logical [x, y, width, height]
+        self._drawer_dock = None  # bounds of the display it is docked to; None while it floats
+        self._chat_rect = None    # the chat card's last known place, logical [x, y, width, height]
+        self._chat_resize = None  # macOS: timer that keeps the frame once a live resize pauses
         self._chat_open = False
         self._slide_drawer = None
+        self._drawer_raised = None  # Windows: when the tray or hotkey last brought a covered sidebar forward
         self._present_chat = None
         self._drawer_card = self._chat_card = None
         self._resident = None
@@ -298,6 +305,7 @@ class Api(ClientApi):
         self._chat_target = None
         self._chat_restore = None
         self._closing = False
+        self._close_shell = None  # what closing the sidebar window does, set once the windows exist
         self._closed_at = None
         self._targets = None
         self._targets_at = 0.0
@@ -725,6 +733,86 @@ class Api(ClientApi):
             return {"ok": False, "error": t("bad_args", self._lang())}
         return {"ok": True} if auto else self.toggle_drawer(False)
 
+    def _named_window(self, name):
+        window, card = {"drawer": (self._window, self._drawer_card),
+                        "chat": (self._chat_window, self._chat_card)}.get(name, (None, None))
+        if window is None or card is None:
+            raise ValueError(t("arg_invalid", self._lang()))
+        return window, card
+
+    @_read
+    def client_window_drag(self, name):
+        """Windows: the left button went down on the window's drag area. The system moves the window
+        and WinForms reports the release (ResizeEnd), where its place is kept."""
+        window, card = self._named_window(name)
+        moving = sys.platform == "win32" and card.visible and not card.closing and not _animating(card)
+        if moving:
+            _win_drag(window.native)
+        return {"ok": True, "moving": moving}
+
+    @_read
+    def client_window_moved(self, name):
+        """macOS: the page has moved the window with pywebview's drag area and the button is up."""
+        _, card = self._named_window(name)
+        if sys.platform == "darwin" and card.motion is not None:
+            card.queue.put((_mac_window_moved, (self, name, card)))
+        return {"ok": True}
+
+    @_read
+    def client_drawer_on_top(self):
+        """Whether the sidebar stays above other windows (the pin in its top bar; on by default)."""
+        return {"ok": True, "on_top": _drawer_on_top(self._settings())}
+
+    @_read
+    def set_drawer_on_top(self, on_top):
+        """Pin or unpin the sidebar: kept for the next start and applied to the open window in place."""
+        if type(on_top) is not bool:
+            raise ValueError(t("arg_invalid", self._lang()))
+        backends.update_setting(self._store.data, "drawer_on_top", on_top)
+        _apply_on_top(self, on_top)
+        return {"ok": True, "on_top": on_top}
+
+    @_read
+    def client_drawer_minimize(self):
+        """The minimize button in the sidebar's top bar: only the sidebar goes to the taskbar or the Dock,
+        the chat card stays as it is. A sidebar that is opening or closing is left alone."""
+        window, card = self._named_window("drawer")
+        minimizing = sys.platform in ("win32", "darwin") and card.visible and not card.closing and not _animating(card)
+        if minimizing:
+            # Out of sight on purpose: the tray, the hotkey and the Start menu entry bring it back, even in the
+            # moment after a raise in which a sidebar still covered is put away instead.
+            self._drawer_raised = None
+            card.queue.put((_minimize_card, (window, card)))
+        return {"ok": True, "minimizing": minimizing}
+
+    @_read
+    def client_drawer_close(self):
+        """The close button in the sidebar's top bar does what closing the sidebar window does. While the
+        tray process hosts the windows it puts both away, as a click on the tray icon does; otherwise
+        this window process ends and both windows close."""
+        if self._close_shell is None:
+            raise ValueError(t("arg_invalid", self._lang()))
+        if _tray_carried(self):
+            result = self.toggle_drawer(False)
+            return {"ok": True, "quit": False} if result.get("ok") else result
+        closing = self._closing
+        if not self._close_shell():
+            return {"ok": False, "error": t("busy", self._lang())}
+        if not closing:
+            Thread(target=self._window.destroy, name="dotbridge-close", daemon=True).start()
+        return {"ok": True, "quit": True}
+
+    @_read
+    def client_chat_minimize(self):
+        """The minimize button in the chat card's head: only the chat card goes to the taskbar or the Dock,
+        the sidebar stays as it is. A card that is opening or closing is left alone. It stays open: what
+        opens it (a group or a letter in the sidebar, a scan) brings it back where it was."""
+        window, card = self._named_window("chat")
+        minimizing = sys.platform in ("win32", "darwin") and card.visible and not card.closing and not _animating(card)
+        if minimizing:
+            card.queue.put((_minimize_card, (window, card)))
+        return {"ok": True, "minimizing": minimizing}
+
 
 def _log_window(store, action, mode, **fields):
     try:
@@ -775,11 +863,101 @@ def _work_area(webview):
 _CHAT_MIN_SIZE = (480, 520)
 
 
+@lru_cache(maxsize=None)
+def _monitor_types():
+    """MONITORINFO and the EnumDisplayMonitors callback type, made once: ctypes keeps every pointer type
+    it creates (Python 3.13 for good), and an open docked sidebar lists the displays every two seconds."""
+    import ctypes
+    from ctypes import wintypes
+    from .win_card_motion import _MonitorInfo
+    return _MonitorInfo, ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HMONITOR, wintypes.HDC,
+                                            ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+
+@lru_cache(maxsize=None)
+def _user32():
+    """A private user32 function table with full prototypes (pywebview shares ctypes.windll.user32),
+    built once for the same reason as _monitor_types."""
+    import ctypes
+    from ctypes import wintypes
+    info, visitor = _monitor_types()
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    for name, args, result in (
+            ("GetDpiForWindow", (wintypes.HWND,), wintypes.UINT),
+            ("GetDpiForSystem", (), wintypes.UINT),
+            ("SetProcessDPIAware", (), wintypes.BOOL),
+            ("EnumDisplayMonitors", (wintypes.HDC, ctypes.POINTER(wintypes.RECT), visitor, wintypes.LPARAM),
+             wintypes.BOOL),
+            ("GetMonitorInfoW", (wintypes.HMONITOR, ctypes.POINTER(info)), wintypes.BOOL),
+            ("ReleaseCapture", (), wintypes.BOOL),
+            ("SendMessageW", (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM), wintypes.LPARAM),
+            ("GetCursorPos", (ctypes.POINTER(wintypes.POINT),), wintypes.BOOL),
+            ("GetAsyncKeyState", (ctypes.c_int,), ctypes.c_short),
+            ("GetSystemMetrics", (ctypes.c_int,), ctypes.c_int),
+            ("GetWindow", (wintypes.HWND, wintypes.UINT), wintypes.HWND),
+            ("GetWindowLongW", (wintypes.HWND, ctypes.c_int), wintypes.LONG),
+            ("GetWindowRect", (wintypes.HWND, ctypes.POINTER(wintypes.RECT)), wintypes.BOOL),
+            ("GetWindowThreadProcessId", (wintypes.HWND, ctypes.POINTER(wintypes.DWORD)), wintypes.DWORD),
+            ("IsIconic", (wintypes.HWND,), wintypes.BOOL),
+            ("IsWindowVisible", (wintypes.HWND,), wintypes.BOOL)):
+        function = getattr(user, name)
+        function.argtypes, function.restype = args, result
+    return user
+
+
+def _win_monitors():
+    import ctypes
+    MonitorInfo, visitor = _monitor_types()
+    user = _user32()
+    # pywebview makes the process system DPI aware when the GUI starts. Do it first, so saved places
+    # are checked in the coordinates the windows use (an unaware caller gets virtualized ones).
+    user.SetProcessDPIAware()
+    scale = user.GetDpiForSystem() / 96
+    found = []
+
+    def visit(monitor, dc, clip, data):
+        info = MonitorInfo()
+        info.cbSize = ctypes.sizeof(MonitorInfo)
+        if user.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            found.append((not info.dwFlags & 1,  # MONITORINFOF_PRIMARY sorts first
+                          *(tuple(round(v / scale) for v in (r.left, r.top, r.right, r.bottom))
+                            for r in (info.rcMonitor, info.rcWork))))
+        return True
+
+    if not user.EnumDisplayMonitors(None, None, visitor(visit), 0) or not found:
+        raise OSError("EnumDisplayMonitors")
+    found.sort(key=lambda row: row[0])
+    return [(bounds, work) for _, bounds, work in found]
+
+
+def _monitors(webview=None):
+    """Every display as (bounds, work area) in pywebview's logical coordinates, the primary first."""
+    if sys.platform == "win32":
+        try:
+            return _win_monitors()
+        except (AttributeError, OSError, ZeroDivisionError):
+            pass
+    elif sys.platform == "darwin":
+        try:
+            from AppKit import NSScreen
+            screens = NSScreen.screens()
+            height = screens[0].frame().size.height
+
+            def box(rect):  # AppKit: origin at the primary display's bottom-left, y upwards
+                left, top = round(rect.origin.x), round(height - rect.origin.y - rect.size.height)
+                return left, top, left + round(rect.size.width), top + round(rect.size.height)
+            return [(box(screen.frame()), box(screen.visibleFrame())) for screen in screens]
+        except (ImportError, IndexError, AttributeError, TypeError):
+            pass
+    area = _work_area(webview) if webview is not None else (0, 0, 1024, 768)
+    return [(area, area)]
+
+
 def _geometry(area, drawer=True, chat_size=None):
     left, top, right, bottom = area
     if drawer:
-        width = min(320, max(1, right - left - 28))
-        return width, max(1, bottom - top - 28), right - width - 14, top + 14
+        x, y, width, height = placement.docked(area)
+        return width, height, x, y
     width, height = 640, 720
     if isinstance(chat_size, list) and len(chat_size) == 2 and all(type(n) is int and n > 0 for n in chat_size):
         width, height = chat_size
@@ -789,19 +967,241 @@ def _geometry(area, drawer=True, chat_size=None):
     return width, height, left + max(0, right - left - width) // 2, top + max(0, bottom - top - height) // 2
 
 
-def _drawer_reveal(window, webview, area):
+def _drawer_reveal(window, webview, api):
+    """The sidebar's show step. A minimized sidebar (taskbar, Dock) is brought back first, so that it
+    is placed where it then shows: a minimized window keeps its place for later and ignores a move."""
     def show():
-        nonlocal area
-        current = _work_area(webview)
-        if area != current:
-            width, height, x, y = _geometry(current)
-            window.resize(width, height)
-            window.move(x, y)
-            area = current
+        card = api._drawer_card
         if sys.platform == "win32" and str(window.native.WindowState) == "Minimized":
             window.restore()
+        elif sys.platform == "darwin" and card is not None and card.motion is not None:
+            card.motion.deminiaturize()
+        _fit_drawer(api, window, _monitors(webview))
         window.show()
     return show
+
+
+def _chat_reveal(window, api):
+    """The chat card's show step. Showing and activating leave a minimized card where it is (on the
+    taskbar, in the Dock): bring it back to where it was left. On Windows it is shown before it is
+    restored: a card put away while minimized is hidden, and WinForms only records a WindowState set on
+    a hidden form, so the form would show again on the taskbar."""
+    def show():
+        card = api._chat_card
+        if sys.platform == "win32" and str(window.native.WindowState) == "Minimized":
+            window.show()
+            window.restore()
+            return
+        if sys.platform == "darwin" and card is not None and card.motion is not None:
+            card.motion.deminiaturize()
+        window.show()
+    return show
+
+
+def _fit_drawer(api, window, monitors):
+    """Before the sidebar shows: docked, it follows its display's current work area; floating, it
+    stays unless its top bar has left every work area, then it docks on the primary display.
+
+    Only Card's show step calls this: a sidebar being revealed is cloaked or fully transparent, and a
+    visible one is being brought to the front, so on Windows pywebview's resize and move, which show
+    and raise the window (SWP_SHOWWINDOW), change nothing the user sees. On macOS the animator places
+    it in the current primary display's coordinates: pywebview's move flips y with the primary display
+    it saw when the window was made."""
+    rect = None
+    if api._drawer_dock is None:
+        rect = placement.restore(api._drawer_rect, monitors)
+        if rect is None:
+            api._drawer_dock = list(monitors[0][0])
+    if api._drawer_dock is not None:
+        rect = placement.docked(placement.find(api._drawer_dock, monitors)[1])
+    if rect != api._drawer_rect:
+        card = api._drawer_card
+        if sys.platform == "darwin" and card is not None and card.motion is not None:
+            card.motion.place(rect)
+        else:
+            x, y, width, height = rect
+            window.resize(width, height)
+            window.move(x, y)
+        api._drawer_rect = rect
+
+
+def _animating(card):
+    return card.motion is not None and card.motion.origin is not None
+
+
+def _save_window(data, **values):
+    try:
+        backends.update_settings(data, values)
+    except (OSError, ValueError):
+        pass  # The windows remain usable if their local settings cannot be written.
+
+
+def _drawer_dropped(api, rect, place, monitors):
+    """The user released the sidebar at rect: at the outer right edge of its display's work area it
+    docks there, anywhere else it floats where it was left. Kept for the next start."""
+    monitor = placement.snap(rect, monitors)
+    if monitor is None:
+        target, dock = placement.floating(rect, monitors), None
+    else:
+        target, dock = placement.docked(monitor[1]), list(monitor[0])
+    if target != rect:
+        place(target)
+    api._drawer_rect, api._drawer_dock = target, dock
+    _save_window(api._store.data, drawer_bounds=target, drawer_docked={"monitor": dock} if dock else False)
+
+
+def _redock(api):
+    """Windows: an open, docked sidebar follows taskbar and display changes on its display. A minimized
+    one is placed when it shows again."""
+    card, window = api._drawer_card, api._window
+    if (api._drawer_dock is None or not api._drawer_open or card is None or window is None
+            or not card.visible or card.closing or _animating(card)
+            or str(window.native.WindowState) == "Minimized"):
+        return
+    try:
+        monitors = _win_monitors()
+    except (AttributeError, OSError, ZeroDivisionError):
+        return
+    rect = placement.docked(placement.find(api._drawer_dock, monitors)[1])
+    if rect == api._drawer_rect:
+        return
+    api._drawer_rect = rect
+    from System import Action
+    form = window.native
+    form.Invoke(Action(lambda: _set_form_rect(form, rect)))
+
+
+def _form_scale(form):
+    return (_user32().GetDpiForWindow(form.Handle.ToInt64()) or 96) / 96
+
+
+def _form_rect(form):
+    """The form's bounds in logical pixels; None while it is minimized or maximized."""
+    if str(form.WindowState) != "Normal":
+        return None
+    scale, bounds = _form_scale(form), form.Bounds
+    return [round(v / scale) for v in (bounds.X, bounds.Y, bounds.Width, bounds.Height)]
+
+
+def _set_form_rect(form, rect):
+    scale = _form_scale(form)
+    form.SetBounds(*(round(v * scale) for v in rect))
+
+
+def _win_drag(form):
+    """Hand a press on the page's drag area to the system move loop, as a press on a caption would:
+    the window follows the pointer natively and WinForms raises ResizeEnd on release."""
+    import ctypes
+    from ctypes import wintypes
+    from System import Action
+    user = _user32()
+
+    def begin():
+        button = 0x02 if user.GetSystemMetrics(23) else 0x01  # SM_SWAPBUTTON: primary is VK_RBUTTON
+        point = wintypes.POINT()
+        if not user.GetAsyncKeyState(button) & 0x8000 or not user.GetCursorPos(ctypes.byref(point)):
+            return  # Released before this ran: a click, not a drag.
+        user.ReleaseCapture()
+        user.SendMessageW(form.Handle.ToInt64(), 0xA1, 2,  # WM_NCLBUTTONDOWN, HTCAPTION
+                          (point.x & 0xffff) | ((point.y & 0xffff) << 16))
+    form.BeginInvoke(Action(begin))
+
+
+def _watch_drawer_drop(form, api, card):
+    start = None
+
+    def begin(sender, event):
+        nonlocal start
+        start = _form_rect(form)
+
+    def end(sender, event):
+        rect = _form_rect(form)
+        if rect is not None and rect != start and not _animating(card):
+            _drawer_dropped(api, rect, partial(_set_form_rect, form), _monitors())
+
+    form.ResizeBegin += begin
+    form.ResizeEnd += end
+
+
+def _chat_left(api, rect):
+    """The user moved or resized the chat card: keep its place for the next start."""
+    if rect is None or rect == api._chat_rect:
+        return
+    api._chat_rect = rect
+    _save_window(api._store.data, chat_bounds=rect)
+
+
+def _watch_chat_bounds(form, api, card):
+    """Windows: the system move and size loops (page drag area, frame edges) end in ResizeEnd."""
+    start = None
+
+    def begin(sender, event):
+        nonlocal start
+        start = _form_rect(form)
+
+    def end(sender, event):
+        rect = _form_rect(form)
+        if rect != start and not _animating(card):
+            _chat_left(api, rect)
+
+    form.ResizeBegin += begin
+    form.ResizeEnd += end
+
+
+def _mac_window_moved(api, name, card):
+    """On the card's worker, after a page drag or a resize on macOS: keep where the window was left. A
+    window in the Dock keeps the place it had."""
+    if _animating(card) or card.motion.miniaturized() is True:
+        return
+    rect = card.motion.bounds()
+    if rect is not None and name == "drawer":
+        _drawer_dropped(api, rect, card.motion.place, _monitors())
+    elif name == "chat":
+        _chat_left(api, rect)
+
+
+def _mac_chat_resized(api, card, width, height):
+    """macOS reports every step of a live resize; look at the frame once the steps pause."""
+    timer = api._chat_resize
+    if timer is not None:
+        timer.cancel()
+    timer = api._chat_resize = Timer(0.5, card.queue.put, ((_mac_window_moved, (api, "chat", card)),))
+    timer.daemon = True
+    timer.start()
+
+
+def _minimize_card(window, card):
+    """On the worker of the sidebar or the chat card, between presentation steps: a window that has begun
+    to open or close since the click stays as it is. Windows sets WindowState on the form's UI thread, the
+    taskbar button stays; macOS miniaturizes the NSWindow on the main thread, into the Dock."""
+    if not card.visible or card.closing or _animating(card):
+        return
+    if sys.platform == "win32":
+        from System import Action
+        from System.Windows.Forms import FormWindowState
+        form = window.native
+        form.Invoke(Action(lambda: setattr(form, "WindowState", FormWindowState.Minimized)))
+    elif sys.platform == "darwin" and card.motion is not None:
+        card.motion.miniaturize()
+
+
+def _drawer_on_top(settings):
+    return settings.get("drawer_on_top") is not False
+
+
+def _apply_on_top(api, on_top):
+    """Change the open sidebar's level without recreating it. WinForms sets TopMost (SetWindowPos with
+    HWND_TOPMOST or HWND_NOTOPMOST) on its UI thread. On macOS the card worker asks the animator, which
+    knows whether an open has lowered the window for a moment and must put back the new level later."""
+    window, card = api._window, api._drawer_card
+    if window is None or window.native is None:
+        return  # Not created yet: the window starts with the saved value.
+    if sys.platform == "win32":
+        from System import Action
+        form = window.native
+        form.Invoke(Action(lambda: setattr(form, "TopMost", on_top)))
+    elif sys.platform == "darwin" and card is not None and card.motion is not None:
+        card.queue.put((card.motion.pin, (on_top,)))
 
 
 def _window_icons():
@@ -1018,7 +1418,7 @@ def _surface(form, dark):
         pass  # Older DWM versions can still present the opaque card.
 
 
-def _enable_chat_resize(form, data=None):
+def _enable_chat_resize(form):
     """Give WinForms the outer six logical pixels. WebView2 owns the interior."""
     import ctypes
     from System.Drawing import Size
@@ -1059,30 +1459,11 @@ def _enable_chat_resize(form, data=None):
             user.ReleaseCapture()
             user.SendMessageW(hwnd, 0xA1, hit[0], position)
 
-    initial_size = None
-
-    def begin_resize(sender, event):
-        nonlocal initial_size
-        initial_size = form.Width, form.Height
-
-    def save_size(sender, event):
-        if initial_size == (form.Width, form.Height):
-            return  # WinForms also sends ResizeEnd after moving the card.
-        dpi = user.GetDpiForWindow(hwnd) or 96
-        size = [round(n * 96 / dpi) for n in (form.Width, form.Height)]
-        try:
-            backends.update_setting(data, "chat_size", size)
-        except OSError:
-            pass  # The window remains usable if its local settings are read-only.
-
     scale_frame(user.GetDpiForWindow(hwnd) or 96)
     form.DpiChanged += lambda sender, event: scale_frame(event.DeviceDpiNew)
     form.MouseMove += hover
     form.MouseLeave += leave
     form.MouseDown += press
-    if data is not None:
-        form.ResizeBegin += begin_resize
-        form.ResizeEnd += save_size
 
 
 def _windows_surface(window, api, card=None):
@@ -1100,10 +1481,14 @@ def _windows_surface(window, api, card=None):
         from .win_card_motion import WindowMotion
         card.motion = WindowMotion(form.Handle.ToInt64(), card.name)
         if card.name == "chat":
-            _enable_chat_resize(form, api._store.data)
+            _enable_chat_resize(form)
+            _watch_chat_bounds(form, api, card)
+        else:
+            card.motion.docked = lambda: api._drawer_dock is not None
+            _watch_drawer_drop(form, api, card)
         _prime_windows(window, card)
     else:
-        _enable_chat_resize(form)  # The wizard must not overwrite the saved chat size.
+        _enable_chat_resize(form)  # The wizard keeps no place of its own.
     failure = Label()
     failure.Text = "Dot Bridge · 正在打开…"
     failure.Dock = DockStyle.Fill
@@ -1313,6 +1698,7 @@ def _watch_ui(api, token, stop, wait_request=None):
         paths.append(api._config_path)
     previous_dark = None
     next_theme_check = 0
+    next_display_check = 0
     next_refresh = 0
     while not (stop.is_set() if wait_request else stop.wait(0.12)):
         try:
@@ -1388,6 +1774,9 @@ def _watch_ui(api, token, stop, wait_request=None):
                             form = win.native
                             form.Invoke(Action(lambda: _surface(form, dark)))
                     previous_dark = dark
+            if sys.platform == "win32" and time.monotonic() >= next_display_check:
+                next_display_check = time.monotonic() + 2  # taskbar and display changes
+                _redock(api)
         except Exception:
             if stop.is_set():
                 return  # A native form may have been disposed during theme application.
@@ -1396,8 +1785,94 @@ def _watch_ui(api, token, stop, wait_request=None):
                 wait_request(0.12 if api._write_lock.locked() else 1)
 
 
+def _win_buried(hwnd):
+    """Whether a window is minimized or partly covered by another application's window. Windows that
+    could not be below it anyway are skipped: hidden, minimized, cloaked, click-through ones, those
+    always on top, and this process's own. A window that is itself always on top is never buried."""
+    import ctypes
+    from ctypes import wintypes
+    user, dwm = _user32(), ctypes.WinDLL("dwmapi")
+    dwm.DwmGetWindowAttribute.argtypes = (wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD)
+    dwm.DwmGetWindowAttribute.restype = ctypes.c_long
+
+    def frame(window, extended):
+        # DWMWA_EXTENDED_FRAME_BOUNDS leaves out invisible resize borders and, unlike GetWindowRect in this
+        # system DPI aware process, is never DPI-virtualized: frames are compared only with their own kind.
+        rect = wintypes.RECT()
+        if extended:
+            failed = dwm.DwmGetWindowAttribute(window, 9, ctypes.byref(rect), ctypes.sizeof(rect))
+        else:
+            failed = not user.GetWindowRect(window, ctypes.byref(rect))
+        return None if failed else (rect.left, rect.top, rect.right, rect.bottom)
+
+    def cloaked(window):
+        value = wintypes.DWORD()
+        return not dwm.DwmGetWindowAttribute(window, 14, ctypes.byref(value), ctypes.sizeof(value)) and value.value
+
+    def process(window):
+        value = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(value))
+        return value.value
+
+    if user.IsIconic(hwnd):
+        return True
+    extended = True
+    mine = frame(hwnd, extended)
+    if mine is None:
+        extended = False
+        mine = frame(hwnd, extended)
+    if mine is None or user.GetWindowLongW(hwnd, -20) & 0x8:  # WS_EX_TOPMOST: pinned
+        return False
+    own, other = process(hwnd), hwnd
+    for _ in range(1024):
+        other = user.GetWindow(other, 3)  # GW_HWNDPREV: the next window above
+        if not other:
+            return False
+        if (not user.IsWindowVisible(other) or user.IsIconic(other) or cloaked(other) or process(other) == own
+                or user.GetWindowLongW(other, -20) & 0x28):  # WS_EX_TOPMOST | WS_EX_TRANSPARENT
+            continue
+        box = frame(other, extended)  # None: no frame of the same kind, not compared
+        if box and min(mine[2], box[2]) > max(mine[0], box[0]) and min(mine[3], box[3]) > max(mine[1], box[1]):
+            return True
+    return False
+
+
+def _drawer_buried(api):
+    """The sidebar is open and settled, but out of sight: on Windows minimized or behind another
+    application, on macOS minimized into the Dock."""
+    card = api._drawer_card
+    if (sys.platform not in ("win32", "darwin") or card is None or card.motion is None or not card.visible
+            or card.closing or _animating(card)):
+        return False
+    try:
+        if sys.platform == "darwin":
+            return card.motion.miniaturized() is True
+        return _win_buried(card.motion.hwnd)
+    except (AttributeError, OSError):
+        return False
+
+
+def _tray_carried(api):
+    """Windows: the running tray process hosts these windows. Closing them only puts them away there;
+    the tray menu's Quit ends the process."""
+    return bool(api._resident) and not api._resident.stopped.is_set()
+
+
+_RAISE_AGAIN = 1.5  # seconds: asked again this soon after a raise and still covered, the sidebar is put away
+
+
 @_write
 def _toggle_requested(api, started_ms, *, hotkey=False):
+    if api._drawer_open and _drawer_buried(api):
+        now = time.monotonic()
+        if api._drawer_raised is None or now - api._drawer_raised >= _RAISE_AGAIN:
+            # Tray, hotkey and Start menu bring a sidebar that is open but out of sight to the front first;
+            # only one already in front is put away. The chat card stays as it is.
+            api._drawer_raised = now
+            api._drawer_card.request(True, started_ms=started_ms if type(started_ms) is int else None)
+            return {"ok": True}
+        # Raised a moment ago and still covered: Windows may have kept it from the foreground. Put it away.
+    api._drawer_raised = None
     api._drawer_open = not api._drawer_open
     api._drawer_card.request(api._drawer_open, started_ms=started_ms if type(started_ms) is int else None)
     if hotkey and api._drawer_open:
@@ -1408,7 +1883,10 @@ def _toggle_requested(api, started_ms, *, hotkey=False):
 
 
 def _start_shell(webview, api, token, gui, scan_focus):
-    area = _work_area(webview)
+    monitors = _monitors(webview)
+    settings = api._settings()
+    api._drawer_rect, api._drawer_dock = placement.sidebar(settings, monitors)
+    api._chat_rect = placement.chat(settings, monitors, api._drawer_rect, _CHAT_MIN_SIZE)
     pages = Path(__file__).with_name("web") / "v2"
     theme = api.client_theme()
     color = _card_color(_dark(theme))
@@ -1416,18 +1894,13 @@ def _start_shell(webview, api, token, gui, scan_focus):
     vibrant = sys.platform == "darwin" and _mac_vibrancy()
     api._drawer_open = scan_focus is None and (not api._resident or api._resident.open_on_start)
     for chat in (False, True):
-        windows_chat = chat and sys.platform == "win32"
-        size = api._settings().get("chat_size") if windows_chat else None
-        width, height, x, y = _geometry(area, drawer=not chat, chat_size=size)
+        x, y, width, height = api._chat_rect if chat else api._drawer_rect
         name = "chat" if chat else "drawer"
         options = dict(width=width, height=height, x=x, y=y, hidden=True,
-                       min_size=(min(320, width), min(280, height)) if chat else (1, 1),
-                       resizable=chat, on_top=not chat, frameless=True, easy_drag=False,
+                       min_size=_CHAT_MIN_SIZE if chat else (1, 1),
+                       resizable=chat, on_top=not chat and _drawer_on_top(settings), frameless=True, easy_drag=False,
                        transparent=vibrant, background_color=color,
                        vibrancy=vibrant, shadow=sys.platform != "win32", js_api=_NoBridgeAttributes())
-        if windows_chat:
-            options["min_size"] = _CHAT_MIN_SIZE
-        # TODO(macOS): persist user resize and use the same logical minimum.
         if sys.platform == "darwin" and webview.screens:
             options["screen"] = webview.screens[0]
         url = (pages / (name + ".html")).as_uri()
@@ -1442,12 +1915,16 @@ def _start_shell(webview, api, token, gui, scan_focus):
             api._window = win
         _expose(win, api)
         windows = sys.platform == "win32"
-        card = Card(win, name, api._store, win.show if chat else _drawer_reveal(win, webview, area),
+        card = Card(win, name, api._store, _chat_reveal(win, api) if chat else _drawer_reveal(win, webview, api),
                     partial(_cloak, win) if windows else None, partial(_paint_frame, win) if windows else None)
         if sys.platform == "darwin":
             # 原生移动整个 NSWindow（毛玻璃和阴影一起动）。在页面载入前接上，JS 的卡片动画就不会启用。
             from .mac_card_motion import MacWindowMotion
             card.motion = MacWindowMotion(win, name)
+            if chat:
+                win.events.resized += partial(_mac_chat_resized, api, card)
+            else:
+                card.motion.docked = lambda: api._drawer_dock is not None
         if chat:
             api._chat_card = card
             api._present_chat = card.request
@@ -1476,7 +1953,9 @@ def _start_shell(webview, api, token, gui, scan_focus):
         return False
 
     def close_shell():
-        if api._resident and not api._resident.stopped.is_set():
+        if api._closing:
+            return True  # Already ending (the close button in the top bar began it): let the window go.
+        if _tray_carried(api):
             Thread(target=api.toggle_drawer, args=(False,), daemon=True).start()
             return False
         if not api._write_lock.acquire(False):
@@ -1501,6 +1980,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
 
     chat.events.closing += close_card
     drawer.events.closing += close_shell
+    api._close_shell = close_shell
 
     def started():
         Thread(target=_deliver_outbox, args=(api, stop), name="dotbridge-outbox", daemon=True).start()

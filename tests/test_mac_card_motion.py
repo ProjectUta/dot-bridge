@@ -30,6 +30,7 @@ class Native:
         self.behavior = None
         self._level = 0
         self.log = []
+        self.miniaturized = False
 
     def level(self):
         return self._level
@@ -54,6 +55,21 @@ class Native:
 
     def setAnimationBehavior_(self, value):
         self.behavior = value
+
+    def setFrame_display_(self, frame, display):
+        (self.x, self.y), (self.w, self.h) = frame
+        self.log.append(("frame", frame))
+
+    def isMiniaturized(self):
+        return self.miniaturized
+
+    def deminiaturize_(self, sender):
+        self.miniaturized = False
+        self.log.append(("deminiaturize", sender))
+
+    def miniaturize_(self, sender):
+        self.miniaturized = True
+        self.log.append(("miniaturize", sender))
 
 
 class Clock:
@@ -152,6 +168,64 @@ class MacWindowMotionTests(unittest.TestCase):
         first = next(v for k, v in self.native.log if k == "origin")
         self.assertEqual(first, (1100 + mac_card_motion.NEIGHBOUR_TRAVEL, 40))
 
+    def test_floating_drawer_fades_in_place_with_a_short_slide(self):
+        self.motion.docked = lambda: False
+        self.motion.conceal()
+        self.run_frames(self.motion, True)
+        first = next(v for k, v in self.native.log if k == "origin")
+        self.assertEqual(first, (1100 + mac_card_motion.FLOAT_TRAVEL, 40))
+        self.motion.settle()
+        self.motion.docked = lambda: True                     # docked again: past the display edge
+        self.native.log.clear()
+        self.motion.conceal()
+        self.run_frames(self.motion, True)
+        self.assertEqual(next(v for k, v in self.native.log if k == "origin"), (1440, 40))
+
+    def test_pin_changes_the_level_at_once_when_no_open_is_in_flight(self):
+        self.motion.pin(True)
+        self.assertEqual(self.native.level(), mac_card_motion.PINNED_LEVEL)
+        self.motion.pin(False)
+        self.assertEqual(self.native.level(), 0)
+
+    def test_pinning_during_an_open_waits_for_the_space_switch(self):
+        self.motion.conceal()                                 # unpinned: it opens at its own, normal level
+        self.run_frames(self.motion, True, stop_after=3)
+        self.motion.pin(True)
+        self.assertEqual(self.native.level(), 0)              # not raised in the middle of the open
+        self.run_frames(self.motion, True)
+        self.motion.settle()
+        for delay, rise in self.later:
+            rise()
+        self.assertEqual(self.native.level(), mac_card_motion.PINNED_LEVEL)
+
+    def test_resting_frame_uses_top_left_coordinates_of_the_primary_display(self):
+        self.assertEqual(self.motion.bounds(), [1100, 60, 320, 800])       # 900 - 40 - 800
+        self.motion.place([200, 50, 320, 700])
+        self.assertEqual((self.native.x, self.native.y, self.native.w, self.native.h), (200, 150, 320, 700))
+
+    def test_minimized_window_comes_back_from_the_dock_before_it_is_shown(self):
+        self.motion.deminiaturize()
+        self.assertEqual(self.native.log, [])                 # not minimized: nothing to do
+        self.native.miniaturized = True
+        self.motion.deminiaturize()
+        self.assertEqual((self.native.miniaturized, self.native.log), (False, [("deminiaturize", None)]))
+
+    def test_minimize_button_sends_the_window_to_the_dock_on_the_main_thread(self):
+        ran = []
+        motion = MacWindowMotion(types.SimpleNamespace(native=self.native), "drawer",
+                                 call_after=lambda fn: (ran.append(fn), fn()), clock=self.clock, sleep=self.clock.sleep)
+        self.assertIs(motion.miniaturized(), False)
+        motion.miniaturize()
+        self.assertEqual((self.native.miniaturized, self.native.log), (True, [("miniaturize", None)]))
+        motion.miniaturize()                                  # already in the Dock: nothing more
+        self.assertEqual(self.native.log, [("miniaturize", None)])
+        self.assertIs(motion.miniaturized(), True)
+        self.assertEqual(len(ran), 4)                         # each step went through the main queue
+        stalled = MacWindowMotion(types.SimpleNamespace(native=self.native), "drawer", call_after=lambda fn: None,
+                                  clock=self.clock, sleep=self.clock.sleep)
+        with patch.object(mac_card_motion, "STEP_TIMEOUT", 0.01):
+            self.assertIsNone(stalled.miniaturized())         # unknown, not "in the Dock"
+
     def test_chat_card_rises_from_below_where_it_was_left(self):
         native = Native(300, 200, 640, 720, self.screen)
         motion = self.make("chat", native)
@@ -215,6 +289,35 @@ class FullScreenSpaceTests(MacWindowMotionTests.__bases__[0]):
         self.assertAlmostEqual(delay, mac_card_motion.SPACE_SWITCH - 0.1)
         rise()
         self.assertEqual((self.native.level(), self.native.alpha), (25, 1.))
+
+    def test_unpinning_during_an_open_keeps_the_normal_level(self):
+        self.motion.conceal()                                 # lowered for the space switch
+        self.motion.pin(False)
+        self.run_frames(self.motion, True)
+        self.motion.settle()
+        self.assertEqual((self.native.level(), self.later), (0, []))
+
+    def test_pin_change_reaches_a_rise_that_waits_for_the_space_switch(self):
+        self.motion.conceal()
+        self.clock.now += 0.1
+        self.motion.cancel()                                  # an early settle defers the rise
+        self.motion.pin(False)
+        (delay, rise), = self.later
+        rise()
+        self.assertEqual(self.native.level(), 0)              # not the level from before the open
+        self.motion.pin(True)                                 # nothing in flight now: at once
+        self.assertEqual(self.native.level(), mac_card_motion.PINNED_LEVEL)
+
+    def test_pin_and_a_waiting_rise_decide_on_the_main_thread(self):
+        self.motion.conceal()
+        self.clock.now += 0.1
+        self.motion.cancel()                                  # the rise waits for the space switch
+        (delay, rise), = self.later
+        # The main thread reaches the waiting rise first, then the pin change: the new level wins and
+        # nothing is left waiting.
+        self.motion._call_after = lambda step: (rise(), step())
+        self.motion.pin(False)
+        self.assertEqual((self.native.level(), self.motion._rise), (0, None))
 
     def test_stalled_queue_still_recovers_pose_opacity_and_level(self):
         # GPT review: conceal ran, then the main queue stalled through a frame and the restore.

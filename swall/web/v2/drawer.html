@@ -18,6 +18,11 @@
       <svg class="drawer-collapse-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 17 11 12 6 7"/><polyline points="13 17 18 12 13 7"/></svg>
     </button>
     <div class="drawer-top">
+      <button class="pin-btn is-pinned" id="drawer-pin-btn" type="button" role="switch" aria-checked="true" aria-label="置顶侧边栏" title="已置顶：侧边栏总在其他窗口上面。点击取消置顶">
+        <span class="pin-icon" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 3h7"/><path class="pin-body" d="M10 3v5.5L7 13h10l-3-4.5V3z"/><path d="M12 13v8"/></svg>
+        </span>
+      </button>
       <button class="notice-btn" id="drawer-notice-btn" type="button" aria-label="通知" title="通知">
         <span class="notice-icon" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
@@ -35,6 +40,14 @@
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </span>
       </button>
+      <div class="window-controls">
+        <button class="window-btn" id="drawer-minimize-btn" type="button" aria-label="最小化侧边栏" title="最小化侧边栏">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12h12"/></svg>
+        </button>
+        <button class="window-btn" id="drawer-close-btn" type="button" aria-label="关闭侧边栏和聊天卡片" title="关闭侧边栏和聊天卡片">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+        </button>
+      </div>
     </div>
     <div class="app-update-banner-slot is-hidden-el" id="app-update-banner-slot" role="region" aria-label="软件更新提示"></div>
     <div class="upgrade-banner-slot is-hidden-el" id="upgrade-banner-slot" role="region" aria-label="协议升级提示"></div>

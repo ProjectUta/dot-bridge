@@ -3,6 +3,14 @@ import ctypes
 from ctypes import wintypes
 import time
 
+NEIGHBOUR_TRAVEL = 48       # logical pixels the docked sidebar slides when another display sits to its right
+FLOAT_TRAVEL = 24           # a floating sidebar fades in place with this short slide
+
+
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
 
 def _ease(t, opened):
     # CSS cubic-bezier uses time on the x axis. Invert x before evaluating y.
@@ -29,7 +37,14 @@ class WindowMotion:
         self.hwnd = wintypes.HWND(hwnd)
         self.name = name
         self.user = ctypes.WinDLL("user32", use_last_error=True)
+        for function, args, result in (
+                ("MonitorFromRect", (ctypes.POINTER(wintypes.RECT), wintypes.DWORD), wintypes.HMONITOR),
+                ("MonitorFromPoint", (wintypes.POINT, wintypes.DWORD), wintypes.HMONITOR),
+                ("GetMonitorInfoW", (wintypes.HMONITOR, ctypes.POINTER(_MonitorInfo)), wintypes.BOOL)):
+            getattr(self.user, function).argtypes = args
+            getattr(self.user, function).restype = result
         self.flush = ctypes.WinDLL("dwmapi").DwmFlush
+        self.docked = None          # the sidebar: callable, False while it floats
         self.origin = None
         self.progress = 0.
         self.added_layer = False
@@ -91,6 +106,24 @@ class WindowMotion:
             self._alpha(255)
             self.progress = 1.
 
+    def _drawer_travel(self, rect, dpi):
+        if self.docked is not None and not self.docked():
+            return round(FLOAT_TRAVEL * dpi / 96), 0
+        # Docked: slide past the right edge of the sidebar's own display (a right-hand taskbar
+        # included), in physical coordinates, but not across a display that continues there.
+        info = _MonitorInfo()
+        info.cbSize = ctypes.sizeof(_MonitorInfo)
+        monitor = self.user.MonitorFromRect(ctypes.byref(rect), 2)  # MONITOR_DEFAULTTONEAREST
+        if not monitor or not self.user.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        edge = info.rcMonitor.right
+        travel = edge - rect.left
+        for y in (rect.top, (rect.top + rect.bottom) // 2, rect.bottom - 1):
+            if self.user.MonitorFromPoint(wintypes.POINT(edge, y), 0):  # MONITOR_DEFAULTTONULL
+                travel = min(travel, round(NEIGHBOUR_TRAVEL * dpi / 96))
+                break
+        return travel, 0
+
     def frames(self, opened):
         if self.origin is None:
             self._enable_layer()
@@ -99,10 +132,7 @@ class WindowMotion:
                 raise ctypes.WinError(ctypes.get_last_error())
             dpi = self.user.GetDpiForWindow(self.hwnd) or 96
             self.origin = rect.left, rect.top
-            # The drawer is anchored to the primary work area. Use the screen
-            # edge (including a right-hand taskbar) in physical coordinates.
-            self.travel = ((self.user.GetSystemMetrics(0) - rect.left, 0) if self.name == "drawer"
-                           else (0, round(24 * dpi / 96)))
+            self.travel = self._drawer_travel(rect, dpi) if self.name == "drawer" else (0, round(24 * dpi / 96))
 
         animations = wintypes.BOOL(True)
         self.user.SystemParametersInfoW(0x1042, 0, ctypes.byref(animations), 0)  # SPI_GETCLIENTAREAANIMATION
