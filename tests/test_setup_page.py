@@ -342,7 +342,27 @@ assert.deepEqual([$("next-btn").disabled, $("footer-note").textContent], [true, 
 await page.press($("ai-default-options").children[0]);
 assert.deepEqual([$("next-btn").disabled, $("footer-note").textContent], [false, ""]);
 await page.press($("recheck-btn"));
-assert.ok(hidden($("ai-cli-panel")) && hidden($("ai-api-panel")) && !$("ai-mode-grid").classList.contains("has-choice"));
+assert.ok(hidden($("ai-cli-panel")) && hidden($("ai-api-panel")));
+""")
+
+    def test_a_way_to_use_ai_opens_and_closes_with_its_card(self):
+        node(self, PAGE + r"""
+const page = await open("step=ai&state=mixed"), cli = $("ai-mode-cli-btn"), api = $("ai-mode-api-btn");
+const now = () => [cli, api].map(card => [card.getAttribute("aria-expanded"), card.classList.contains("is-active")].join()).concat(hidden($("ai-cli-panel")), hidden($("ai-api-panel")));
+const NONE = ["false,false", "false,false", true, true], CLI = ["true,true", "false,false", false, true], API = ["false,false", "true,true", true, false];
+if (now()[0] === "true,true") await page.press(cli);
+assert.deepEqual(now(), NONE);
+for (const [card, want] of [[cli, CLI], [cli, NONE], [api, API], [api, NONE], [cli, CLI], [api, API], [cli, CLI], [cli, NONE]]) {
+  await page.press(card);
+  assert.deepEqual(now(), want);
+}
+await page.press($("recheck-btn"));          // a check does not open what was closed
+assert.deepEqual(now(), NONE);
+await page.press(api);
+$("ai-api-key-input").value = "typed";
+await page.press(api);
+await page.press(api);
+assert.equal($("ai-api-key-input").value, "typed");
 """)
 
     def test_the_default_is_said_in_one_place(self):

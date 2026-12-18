@@ -2,6 +2,7 @@
 from importlib import util
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 import types
@@ -223,6 +224,30 @@ class MacIdentityTests(unittest.TestCase):
         self.assertEqual(order, [("cocoa imported", None), ("icon", ("image", len(webui._ico_png(webui._ICON))))])
         with patch.dict(sys.modules, {"AppKit": None, "Foundation": None}):
             webui._set_mac_dock_icon()  # 没有 pyobjc 也不报错
+
+
+class SetupMarkTests(unittest.TestCase):
+    """安装引导左上角的图标与源稿逐格一致，深色主题只换描边。"""
+    def test_the_setup_page_draws_the_same_icon(self):
+        source = json.loads((SOURCE / "dotbridge-vase.json").read_text("utf-8"))
+        web = Path(webui.__file__).with_name("web") / "v2"
+        page, css = (web / "setup.html").read_text("utf-8"), (web / "setup.css").read_text("utf-8")
+        svg = page[page.index('<svg class="setup-brand-mark"'):]
+        svg = svg[:svg.index("</svg>")]
+        self.assertIn('viewBox="2 0 12 16" shape-rendering="crispEdges"', svg)
+        cells = {}
+        for outline, fill, runs in re.findall(r'<path( class="setup-brand-outline")? fill="(#\w{6})" d="([^"]+)"/>', svg):
+            self.assertEqual(bool(outline), fill == source["palette"]["o"])
+            for x, y, wide, back in re.findall(r"M(\d+) (\d+)h(\d+)v1h-(\d+)z", runs):
+                self.assertEqual(wide, back)
+                for at in range(int(x), int(x) + int(wide)):
+                    self.assertNotIn((at, int(y)), cells)
+                    cells[at, int(y)] = fill
+        want = {(x, y): source["palette"][c] for y, row in enumerate(source["rows16"]) for x, c in enumerate(row) if c != "."}
+        self.assertEqual(cells, want)
+        self.assertEqual((min(x for x, _ in want), max(x for x, _ in want)), (2, 13))  # what the viewBox shows
+        self.assertEqual(list(source["palette_dark"]), ["o"])
+        self.assertRegex(css, r'html\[data-theme="dark"\] \.setup-brand-outline \{\s*fill: %s;' % source["palette_dark"]["o"])
 
 
 if __name__ == "__main__":

@@ -165,9 +165,9 @@
       gh_identity_recheck_note: "还没有 Git 提交姓名与邮箱。点右上角“重新检测”再取一次。",
       /* Step 4 */
       ai_choice_cli_title: "订阅（CLI）",
-      ai_choice_cli_desc: "使用本机已有的 AI 命令行工具和你的订阅登录，无需单独的 API 密钥。",
+      ai_choice_cli_desc: "用你的订阅登录，不需要 API 密钥。",
       ai_choice_api_title: "模型 API",
-      ai_choice_api_desc: "填写服务商提供的接口地址、模型名和密钥，支持官方服务和兼容接口。",
+      ai_choice_api_desc: "填写接口地址、模型名和密钥。",
       ai_mode_ready_count: " 个可用",
       ai_mode_none_ready: "暂未就绪",
       ai_mode_configured_count: " 个已配置",
@@ -425,9 +425,9 @@
       gh_identity_recheck_note: "There is no commit name and email yet. Click Re-check at the top right to look again.",
       /* Step 4 */
       ai_choice_cli_title: "Subscription (CLI)",
-      ai_choice_cli_desc: "Use an AI command-line tool already on this device with your subscription sign-in. No separate API key.",
+      ai_choice_cli_desc: "Uses your subscription. No API key.",
       ai_choice_api_title: "Model API",
-      ai_choice_api_desc: "Use a provider’s URL, model and key to connect to an official or compatible API.",
+      ai_choice_api_desc: "Uses a provider’s URL, model and key.",
       ai_mode_ready_count: " ready",
       ai_mode_none_ready: "None ready",
       ai_mode_configured_count: " configured",
@@ -685,9 +685,9 @@
       gh_identity_recheck_note: "コミット作成者（名前・メール）はまだありません。右上の「再検出」でもう一度取得してください。",
       /* Step 4 */
       ai_choice_cli_title: "サブスクリプション（CLI）",
-      ai_choice_cli_desc: "この端末にある AI のコマンドラインツールを、サブスクリプションのログインで使います。別途 API キーは不要です。",
+      ai_choice_cli_desc: "サブスクリプションで利用。キーは不要です。",
       ai_choice_api_title: "モデル API",
-      ai_choice_api_desc: "公式サービスや互換 API の接続先、モデル名、キーを入力します。",
+      ai_choice_api_desc: "接続先、モデル名、キーを入力します。",
       ai_mode_ready_count: " 件利用可",
       ai_mode_none_ready: "未準備",
       ai_mode_configured_count: " 件設定済み",
@@ -2897,17 +2897,16 @@
     aiModeCliTitleEl.textContent = t("ai_choice_cli_title");
     aiModeCliDescEl.textContent = t("ai_choice_cli_desc");
     aiModeCliPillEl.textContent = readyCliCount > 0 ? (readyCliCount + t("ai_mode_ready_count")) : t("ai_mode_none_ready");
-    aiModeGridEl.classList.toggle("has-choice", state.aiTab !== null);
     aiModeCliPillEl.className = "setup-pill " + (readyCliCount > 0 ? "setup-pill--ok" : "setup-pill--muted");
     aiModeCliBtnEl.classList.toggle("is-active", cliTab);
-    aiModeCliBtnEl.setAttribute("aria-selected", cliTab ? "true" : "false");
+    aiModeCliBtnEl.setAttribute("aria-expanded", cliTab ? "true" : "false");
 
     aiModeApiTitleEl.textContent = t("ai_choice_api_title");
     aiModeApiDescEl.textContent = t("ai_choice_api_desc");
     aiModeApiPillEl.textContent = configuredApiCount > 0 ? (configuredApiCount + t("ai_mode_configured_count")) : t("ai_mode_none_configured");
     aiModeApiPillEl.className = "setup-pill " + (configuredApiCount > 0 ? "setup-pill--ok" : "setup-pill--muted");
     aiModeApiBtnEl.classList.toggle("is-active", state.aiTab === "api");
-    aiModeApiBtnEl.setAttribute("aria-selected", state.aiTab === "api" ? "true" : "false");
+    aiModeApiBtnEl.setAttribute("aria-expanded", state.aiTab === "api" ? "true" : "false");
 
     /* CLI Panel */
     aiCliPanelEl.classList.toggle("is-hidden-el", !cliTab);
@@ -3779,14 +3778,15 @@
     });
   }
 
+  /* Each card opens its part of the page and, pressed again, closes it. */
   aiModeCliBtnEl.addEventListener("click", function () {
     if (aiApiKeyInputEl) aiApiKeyInputEl.value = "";
-    state.aiTab = "cli";
+    state.aiTab = state.aiTab === "cli" ? null : "cli";
     renderAiStep();
   });
 
   aiModeApiBtnEl.addEventListener("click", function () {
-    state.aiTab = "api";
+    state.aiTab = state.aiTab === "api" ? null : "api";
     renderAiStep();
   });
 

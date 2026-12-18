@@ -800,8 +800,12 @@ assert.equal($("toast").style.bottom, "");
         node(self, r"""
 const page = openPage("drawer.html", {search: "?preview=1&lang=en", hash: ""});
 await page.ready;
-page.fire($("drawer-notice-btn"), "click");
-await page.settle();
+const shown = () => $("notice-sheet").classList.contains("is-open");
+const bell = async () => { page.fire($("drawer-notice-btn"), "click"); await page.settle(); return shown(); };
+assert.deepEqual([await bell(), await bell(), await bell()], [true, false, true]);   // it opens and closes
+page.fire($("notice-announce-btn"), "click");
+assert.equal(await bell(), false);                                                   // nothing written yet
+assert.equal(await bell(), true);
 page.fire($("notice-announce-btn"), "click");
 $("notice-announce-text").value = "half written";
 page.fire($("notice-announce-text"), "input");

@@ -9481,9 +9481,14 @@
 
   if (noticeBtnEl) {
     noticeBtnEl.addEventListener("click", function () {
-      // The top bar stays in reach while something else is open. Notices take its place, unless it is busy; an
-      // open notices panel stays as it is (an announcement may be half written).
-      if (state.noticeFlow.open || isAnySheetBusy() || state.leaveBusy) return;
+      // The top bar stays in reach while something else is open. Notices take its place, unless it is busy. Pressed
+      // again, the bell closes the notices, but not an announcement that is being written or sent.
+      if (isAnySheetBusy() || state.leaveBusy) return;
+      var notices = state.noticeFlow;
+      if (notices.open) {
+        if (notices.view !== "confirm" && !(notices.view === "compose" && notices.announceText.trim())) closeAllSheets(false);
+        return;
+      }
       closeAppUpdateModal(false);
       closeUpgradeModal(false);
       if (devicesCtrl && devicesCtrl.isModalOpen()) devicesCtrl.closeModal();

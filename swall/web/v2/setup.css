@@ -89,20 +89,29 @@ html.setup-page {
   flex-shrink: 0;
 }
 
+/* The icon is 12 x 16 cells. A cell is a whole number of screen pixels at 100, 125, 150, 175 and 200%, so the
+   pixel art stays even. */
 .setup-brand-mark {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
-  background: linear-gradient(135deg, #2563EB, #4F46E5);
-  color: #FFFFFF;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  width: 24px;
+  height: 32px;
   flex-shrink: 0;
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.24);
+}
+@media (min-resolution: 1.2dppx) and (max-resolution: 1.3dppx) {
+  .setup-brand-mark {
+    width: 28.8px;
+    height: 38.4px;
+  }
+}
+@media (min-resolution: 1.7dppx) and (max-resolution: 1.8dppx) {
+  .setup-brand-mark {
+    width: 27.43px;
+    height: 36.57px;
+  }
+}
+
+/* As the app's icon on a dark taskbar */
+html[data-theme="dark"] .setup-brand-outline {
+  fill: #C3D1B3;
 }
 
 .setup-brand-copy {
@@ -1218,8 +1227,8 @@ html[data-theme="dark"] .setup-btn--danger {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
-  padding: 16px 17px;
+  gap: 5px;
+  padding: 11px 14px;
   border-radius: 15px;
   background: var(--surface-card);
   border: 1.5px solid var(--card-border);
@@ -1250,13 +1259,14 @@ html[data-theme="dark"] .setup-btn--danger {
   margin-left: auto;
 }
 
-/* Once one is chosen its form needs the room; the descriptions were for choosing. */
-.setup-choice-grid.has-choice .setup-choice-card {
-  padding: 10px 14px;
+.setup-choice-chevron {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  transition: transform 0.16s ease;
 }
 
-.setup-choice-grid.has-choice .setup-choice-desc {
-  display: none;
+.setup-choice-card.is-active .setup-choice-chevron {
+  transform: rotate(180deg);
 }
 
 .setup-choice-icon {
