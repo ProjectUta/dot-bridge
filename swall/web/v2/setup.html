@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
-  <title>Dot Bridge · 安装引导</title>
+  <title data-i18n-js>Dot Bridge · 安装引导</title>
   <link rel="stylesheet" href="dotbridge.css">
   <link rel="stylesheet" href="setup.css">
   <script src="i18n.js" defer></script>
@@ -21,23 +21,23 @@
 <body>
   <div class="setup-stage">
     <div class="setup-shell" id="setup-shell">
-      <aside class="setup-rail" aria-label="Setup steps">
+      <aside class="setup-rail" id="setup-rail" aria-label="Setup steps" data-i18n-js>
         <div class="setup-brand pywebview-drag-region" id="setup-brand">
           <span class="setup-brand-mark" aria-hidden="true">DB</span>
           <div class="setup-brand-copy">
             <span class="setup-brand-title">Dot Bridge</span>
-            <span class="setup-brand-sub" id="rail-subtitle">安装引导</span>
+            <span class="setup-brand-sub" id="rail-subtitle" data-i18n-js>安装引导</span>
           </div>
         </div>
 
-        <nav aria-label="Wizard progress">
+        <nav id="setup-rail-nav" aria-label="Wizard progress" data-i18n-js>
           <ol class="setup-steps" id="setup-step-list"></ol>
         </nav>
 
         <div class="setup-rail-footer">
           <div class="setup-rail-row">
-            <span class="setup-rail-label" id="rail-theme-label">主题</span>
-            <button class="theme-switch" id="setup-theme-btn" type="button" role="switch" aria-checked="false" aria-label="Toggle theme">
+            <span class="setup-rail-label" id="rail-theme-label" data-i18n-js>主题</span>
+            <button class="theme-switch" id="setup-theme-btn" type="button" role="switch" aria-checked="false" aria-label="Toggle theme" data-i18n-js>
               <span class="theme-icon theme-icon--sun" aria-hidden="true">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
               </span>
@@ -66,13 +66,13 @@
           </div>
           <button class="setup-recheck-btn" id="recheck-btn" type="button">
             <svg class="setup-recheck-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            <span id="recheck-btn-label">重新检测</span>
+            <span id="recheck-btn-label" data-i18n-js>重新检测</span>
           </button>
           <div class="setup-window-controls">
-            <button class="setup-window-btn" id="setup-minimize-btn" type="button" aria-label="最小化安装引导" title="最小化安装引导">
+            <button class="setup-window-btn" id="setup-minimize-btn" type="button" aria-label="最小化安装引导" title="最小化安装引导" data-i18n-js>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 12h12"/></svg>
             </button>
-            <button class="setup-window-btn" id="setup-close-btn" type="button" aria-label="关闭安装引导，稍后再继续" title="关闭安装引导，稍后再继续">
+            <button class="setup-window-btn" id="setup-close-btn" type="button" aria-label="关闭安装引导，稍后再继续" title="关闭安装引导，稍后再继续" data-i18n-js>
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
             </button>
           </div>
@@ -230,7 +230,7 @@
             <!-- Only AI command-line tools found on this computer are offered -->
             <div class="setup-callout setup-callout--info is-hidden-el" id="ai-cli-none-note" role="status"></div>
 
-            <div class="setup-choice-grid" role="tablist" aria-label="AI backend mode">
+            <div class="setup-choice-grid" id="ai-mode-grid" role="tablist" aria-label="AI backend mode" data-i18n-js>
               <button class="setup-choice-card" id="ai-mode-cli-btn" type="button" role="tab" aria-selected="false">
                 <div class="setup-choice-head">
                   <span class="setup-choice-icon" aria-hidden="true">
@@ -375,7 +375,7 @@
     <div class="setup-dialog" id="setup-dialog" role="dialog" aria-modal="true" aria-labelledby="setup-dialog-title">
       <div class="setup-dialog-head">
         <h2 class="setup-dialog-title" id="setup-dialog-title"></h2>
-        <button class="icon-close" id="setup-dialog-close" type="button" aria-label="Close">✕</button>
+        <button class="icon-close" id="setup-dialog-close" type="button" aria-label="Close" data-i18n-js>✕</button>
       </div>
       <div class="setup-dialog-body" id="setup-dialog-body"></div>
       <div class="setup-dialog-footer">

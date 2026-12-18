@@ -14,6 +14,9 @@
       page_title: "Dot Bridge · 安装引导",
       rail_subtitle: "安装引导",
       rail_theme: "主题",
+      rail_aria: "安装步骤",
+      progress_aria: "引导进度",
+      ai_mode_aria: "AI 后端方式",
       theme_toggle_light: "当前深色主题，点击切换浅色",
       theme_toggle_dark: "当前浅色主题，点击切换深色",
       mock_state_label: "预览状态（仅浏览器）",
@@ -286,9 +289,12 @@
       dev_reset_done: "已重置设备名单，本机已启用「我的设备」。"
     },
     en: {
-      page_title: "Dot Bridge · Setup Wizard",
-      rail_subtitle: "Setup Wizard",
+      page_title: "Dot Bridge · Setup",
+      rail_subtitle: "Setup",
       rail_theme: "Theme",
+      rail_aria: "Setup steps",
+      progress_aria: "Wizard progress",
+      ai_mode_aria: "AI backend mode",
       theme_toggle_light: "Dark theme active, click for light",
       theme_toggle_dark: "Light theme active, click for dark",
       mock_state_label: "Mock State (Browser)",
@@ -348,7 +354,7 @@
       pref_handoff_auto: "Recommended",
       pref_workdir_label: "Default work folder (optional)",
       pref_workdir_placeholder: "Leave empty, or enter an existing absolute folder path",
-      pref_workdir_hint: "Choose a local GitHub clone root. Only matching groups use this editable suggestion. No files change here.",
+      pref_workdir_hint: "Choose a local GitHub clone folder. Only matching groups use this editable suggestion. No files change here.",
       pref_workdir_choose: "Choose folder…",
       pref_workdir_picker_unavailable: "Folder picker is unavailable here. Enter the folder path manually above.",
       pref_workdir_picker_failed: "Could not open the folder picker. Enter the folder path manually above.",
@@ -500,7 +506,7 @@
       ai_skip_dialog_points: [
         "No AI analysis will run and no AI analysis cards will be shown.",
         "Local checks (member roster, change scope, repository warnings, protocol version, receipt restore) still run and still block.",
-        "Letters and handoff sheets will be clearly marked: Not analyzed by AI, please verify content yourself.",
+        "Letters and handoff files will be clearly marked: Not analyzed by AI, please verify content yourself.",
         "You can switch to a CLI or API backend anytime later in Settings."
       ],
       ai_skip_dialog_confirm: "Confirm skip (no AI analysis)",
@@ -564,6 +570,9 @@
       page_title: "Dot Bridge · セットアップ",
       rail_subtitle: "セットアップ",
       rail_theme: "テーマ",
+      rail_aria: "セットアップの手順",
+      progress_aria: "セットアップの進行状況",
+      ai_mode_aria: "AI バックエンドの方式",
       theme_toggle_light: "ダークテーマ使用中、クリックでライトへ",
       theme_toggle_dark: "ライトテーマ使用中、クリックでダークへ",
       mock_state_label: "モック状態（ブラウザ用）",
@@ -601,9 +610,9 @@
         "確認と完了"
       ],
       step_descs: [
-        "表示言語、引き渡し先ソフト、デフォルト作業フォルダを設定します。後からいつでも変更できます。",
+        "表示言語、引き継ぎ先ソフト、デフォルト作業フォルダーを設定します。後からいつでも変更できます。",
         "Dot Bridge 専用の Git と GitHub CLI を利用します。システム PATH やグローバル Git 設定は変更しません。",
-        "グループ書簡の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
+        "グループの手紙の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
         "この端末にある AI のコマンドラインツールかモデル API を選びます。AI 分析を今はスキップすることもできます。",
         "必須項目とランタイムのバージョンを確認します。必須項目がすべて揃うと完了できます。"
       ],
@@ -615,15 +624,15 @@
       /* Step 1 */
       pref_lang_label: "表示言語",
       pref_lang_hint: "選択すると即座にこのガイドと Dot Bridge 本体に反映されます。",
-      pref_handoff_label: "引き渡し先ソフト",
+      pref_handoff_label: "引き継ぎ先ソフト",
       pref_handoff_hint: "この端末で検出されたデスクトップアプリまたは CLI のみ表示します。設定から後から変更できます。",
       pref_handoff_none: "設定しない",
       pref_handoff_none_hint: "利用可能なアプリや CLI が検出されていません。「設定しない」として進め、後で設定から変更できます。",
       pref_handoff_saved: "保存済み",
       pref_handoff_auto: "自動推奨",
-      pref_workdir_label: "デフォルト作業フォルダ（任意）",
+      pref_workdir_label: "デフォルト作業フォルダー（任意）",
       pref_workdir_placeholder: "空欄のまま、または既存の絶対パスを入力",
-      pref_workdir_hint: "GitHub のクローンのルートを選択してください。一致するグループだけに入力候補が表示されます。ここではファイルを変更しません。",
+      pref_workdir_hint: "GitHub のクローン先フォルダーを選択してください。一致するグループだけに入力候補が表示されます。ここではファイルを変更しません。",
       pref_workdir_choose: "フォルダーを選択…",
       pref_workdir_picker_unavailable: "この環境ではフォルダー選択ダイアログを利用できません。上の入力欄にパスを直接入力してください。",
       pref_workdir_picker_failed: "フォルダー選択ダイアログを開けませんでした。上の入力欄にパスを直接入力してください。",
@@ -764,18 +773,18 @@
       ai_api_delete_confirm: "削除する",
       ai_api_deleted_toast: "保存したキーを削除しました",
       ai_default_title: "既定の AI 分析バックエンド",
-      ai_default_desc: "書簡の分析に使用する既定のバックエンドを選択してください:",
+      ai_default_desc: "手紙の分析に使用する既定のバックエンドを選択してください:",
       ai_default_current: "現在: ",
       ai_backend_switched: "既定の AI バックエンドを更新しました",
       ai_skip_desc: "AI 分析を今はスキップして、後で設定からいつでも有効にすることもできます。",
       ai_skip_btn: "今はスキップ（AI 分析なし）",
       ai_skip_active_title: "現在の選択: AI 分析なし",
-      ai_skip_active_body: "ローカル安全検査は通常どおり動作しブロックします。引き渡す書簡には「AI分析なし」と明記されます。下の選択肢や設定から、いつでも AI 分析を有効にできます。",
+      ai_skip_active_body: "ローカル安全検査は通常どおり動作しブロックします。引き継ぐ手紙には「AI 分析なし」と明記されます。下の選択肢や設定から、いつでも AI 分析を有効にできます。",
       ai_skip_dialog_title: "AI 分析をスキップしますか？",
       ai_skip_dialog_points: [
         "AI 分析は実行されず、分析結果カードも表示されません。",
         "AI を使わないローカル検査（メンバー名簿・変更範囲・リポジトリ警告・プロトコル版・既読復元）は通常どおり実行・ブロックされます。",
-        "引き渡す書簡と引き継ぎ書の冒頭に「AI分析なし・内容はご自身で確認してください」と明記されます。",
+        "引き継ぐ手紙と引き継ぎファイルの冒頭に「AI 分析なし・内容はご自身で確認してください」と明記されます。",
         "後からいつでも Dot Bridge の設定で CLI または API に切り替えられます。"
       ],
       ai_skip_dialog_confirm: "スキップを確定（AI 分析なし）",
@@ -800,7 +809,7 @@
       sum_prefs: "基本設定",
       sum_ai_unselected: "未選択（AI バックエンド画面で選択またはスキップできます）",
       sum_ai_skipped: "AI 分析なし（スキップ済み・設定からいつでも変更可能）",
-      sum_prefs_detail: "言語: {lang} · 引き渡し: {handoff} · 作業フォルダ: {workdir}",
+      sum_prefs_detail: "言語: {lang} · 引き継ぎ先: {handoff} · 作業フォルダー: {workdir}",
       sum_workdir_empty: "未設定",
       footer_finish_blocked: "必須項目をすべて完了すると「完了」を押せます",
       finish_done_title: "セットアップが完了しました",
@@ -842,6 +851,9 @@
   var railThemeLabelEl = document.getElementById("rail-theme-label");
   var setupThemeBtnEl = document.getElementById("setup-theme-btn");
   var setupStepListEl = document.getElementById("setup-step-list");
+  var setupRailEl = document.getElementById("setup-rail");
+  var setupRailNavEl = document.getElementById("setup-rail-nav");
+  var aiModeGridEl = document.getElementById("ai-mode-grid");
   var setupMockBarEl = document.getElementById("setup-mock-bar");
   var setupMockLabelEl = document.getElementById("setup-mock-label");
   var setupMockPresetEl = document.getElementById("setup-mock-preset");
@@ -1376,6 +1388,11 @@
     applyHtmlLang(state.lang);
     railSubtitleEl.textContent = t("rail_subtitle");
     railThemeLabelEl.textContent = t("rail_theme");
+    // Names that only screen readers say, for parts of the page that are always there.
+    setupRailEl.setAttribute("aria-label", t("rail_aria"));
+    setupRailNavEl.setAttribute("aria-label", t("progress_aria"));
+    aiModeGridEl.setAttribute("aria-label", t("ai_mode_aria"));
+    dialogCloseBtnEl.setAttribute("aria-label", t("close"));
     applyTheme(state.theme);
 
     if (setupMockLabelEl) {
@@ -1558,9 +1575,9 @@
     var langs = (state.prefs && Array.isArray(state.prefs.languages) && state.prefs.languages.length)
       ? state.prefs.languages
       : [
-          { id: "zh", label: "中文" },
+          { id: "zh", label: "中文" },  // i18n: lang-name
           { id: "en", label: "English" },
-          { id: "ja", label: "日本語" }
+          { id: "ja", label: "日本語" }  // i18n: lang-name
         ];
     langs.forEach(function (item) {
       var active = item.id === state.lang;
@@ -1695,10 +1712,15 @@
 
   // A language set elsewhere on this page (the handshake) redraws the wizard once it has data;
   // selectLanguage below changes state.lang first, so its own call to setLang finds nothing to do here.
+  // What the backend wrote (a tool's error, provider names, the key's tail) is in the language it had then,
+  // so the wizard asks again, as selectLanguage does.
   DotBridgeI18n.onChange(function (next) {
     if (next === state.lang) return;
     state.lang = next;
-    if (state.prefs || state.status) renderAll();
+    if (state.prefs || state.status) {
+      renderAll();
+      refreshStatusAndProviders();
+    }
   });
 
   function selectLanguage(langId) {
@@ -2396,7 +2418,7 @@
 
     var repo = repos[state.devices.selectedRepoIdx] || repos[0];
     var devList = Array.isArray(repo.devices) ? repo.devices : [];
-    var sep = state.lang === "zh" ? "、" : ", ";
+    var sep = DotBridgeI18n.listSep();
     var namesStr = devList.map(function (d) { return (d && (d.name || d.id)) || ""; }).filter(Boolean).join(sep);
 
     ghDevicesPillEl.className = "setup-pill setup-pill--info";
@@ -3235,7 +3257,7 @@
       aiState = aiReady() ? "ok" : "missing";
     }
 
-    var langMap = { zh: "中文", en: "English", ja: "日本語" };
+    var langMap = { zh: "中文", en: "English", ja: "日本語" };  // i18n: lang-name
     var handoffLabel = t("pref_handoff_none");
     if (pr.handoff_target && Array.isArray(pr.handoff_options)) {
       var matchH = pr.handoff_options.find(function (h) { return h && h.id === pr.handoff_target; });

@@ -719,9 +719,8 @@ class PositiveControls(unittest.TestCase):
         unclosed = "/* i18n-exempt-begin: preview user content */\n" + body
         self.assertEqual(scan_js("x.js", unclosed), [(2, "string", "样例"), (3, "string", "设置失败")])
         src = (WEB / "mock.js").read_text("utf-8")
-        marker = "  function mockHttps(rest) {"
-        self.assertEqual(src.count(marker), 1)
-        planted = src.replace(marker, "/* i18n-exempt-begin: preview user content */\n" + marker, 1)
+        # at the end, after the blocks mock.js has (a block there would close one planted before it)
+        planted = src + "/* i18n-exempt-begin: preview user content */\n"
         _violations, errors, _catalogs = run({"mock.js": planted})
         self.assertTrue(any(e.startswith("mock.js:") and "without an i18n-exempt-end" in e for e in errors), errors)
         report = io.StringIO()

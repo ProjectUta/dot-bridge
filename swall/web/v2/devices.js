@@ -375,7 +375,7 @@
       task_toggle: "タスク",
       task_toggle_title: "相手の PC の AI 向けタスクとして送信（自動実行はされません）",
       dir_label: "作業ディレクトリ説明（アクセス権限は付与されません）",
-      dir_placeholder: "任意：対象プロジェクトやフォルダの説明（最大 1000 文字、権限は付与されません）",
+      dir_placeholder: "任意：対象プロジェクトやフォルダーの説明（最大 1000 文字、権限は付与されません）",
       composer_placeholder: "「{name}」へメッセージ…",
       composer_task_placeholder: "「{name}」の AI へのタスク内容を入力…",
       composer_locked_placeholder: "現在の状態では送信できません",
@@ -384,7 +384,7 @@
       empty_feed_tip: "メッセージをそのまま送信できます。「タスク」をオンにすると、相手の PC の AI に作業を引き継げます。",
       task_card_banner: "『{name}』から自分宛てに送られたタスクです",
       task_sent_tag: "タスク",
-      handoff_btn: "AI に渡す",
+      handoff_btn: "AI に引き継ぐ",
       handoff_wait_analysis: "分析完了待ち",
       handoff_already_read: "既読",
       mark_read_btn: "既読にする",
@@ -399,7 +399,7 @@
       analysis_pending: "分析中…",
       analysis_error_title: "AI 分析を利用できません",
       analysis_manual_badge: "手動確認",
-      analysis_manual_notice: "AI 分析なし。引き渡す前に原文を直接確認してください。",
+      analysis_manual_notice: "AI 分析なし。引き継ぐ前に原文を直接確認してください。",
       risk_low: "AI 判定 · 低リスク",
       risk_medium: "注意が必要",
       risk_high: "高リスク",
@@ -476,7 +476,7 @@
       manage_repo: "端末リポジトリ: {repo}",
       stop_title: "使わなくなったら：停止して端末リポジトリを削除する方法",
       stop_why: "Dot Bridge はリポジトリを削除しません。そのため GitHub のリポジトリ削除権限は不要です。",
-      stop_steps: "まずここで他の端末を一台ずつ削除し、最後にこのパソコンを削除します。次に GitHub でリポジトリ {repo} を開き、Settings の一番下の Danger Zone で Delete this repository をクリックします。",
+      stop_steps: "まずここで他の端末を一台ずつ削除し、最後にこの端末を削除します。次に GitHub でリポジトリ {repo} を開き、Settings の一番下の Danger Zone で Delete this repository をクリックします。",
       stop_effect: "削除すると、端末間のメッセージと端末リストは元に戻せません。グループチャットには影響しません。再び使うときは「有効にする」を押してください。",
       rename_btn: "名前変更",
       remove_btn: "削除",
@@ -490,17 +490,17 @@
       remove_confirm_btn: "削除を確定",
       remove_done: "端末を削除しました",
       read_preview_title: "原文を確認して既読にする",
-      read_preview_note: "確定すると署名付きの既読レシートを同期キューに追加します。",
+      read_preview_note: "確定すると署名付きの既読確認を同期キューに追加します。",
       read_confirm_btn: "既読を確定",
-      read_queued: "既読レシートをキューに追加しました",
-      handoff_title: "原文を確認して AI に渡す",
-      handoff_target_label: "引き渡し先",
+      read_queued: "既読確認をキューに追加しました",
+      handoff_title: "原文を確認して AI に引き継ぐ",
+      handoff_target_label: "引き継ぎ先",
       handoff_target_file: "引き継ぎファイルのみ生成",
       handoff_goal_plan: "目的: 次の手順を整理（タスク）",
       handoff_goal_brief: "目的: メッセージの要点を整理",
       handoff_note: "下の原文とリスク表示を確認してください。作業ディレクトリ説明はテキストであり、パス権限は付与されません。",
-      handoff_confirm_btn: "確認済み、引き渡しを確定",
-      handoff_launched: "AI に引き渡し、既読レシートをキューに追加しました",
+      handoff_confirm_btn: "確認済み、引き継ぎを確定",
+      handoff_launched: "AI に引き継ぎ、既読確認をキューに追加しました",
       handoff_manual_done: "引き継ぎファイルを生成しました（未読のまま保持されます）",
       name_invalid: "1 から 40 文字の表示可能な文字を入力してください",
       peer_offline_feed: "現在の端末状態ではメッセージを読み込みまたは送信できません。",
@@ -1249,7 +1249,7 @@
       var selectedIdx = 0;
       clearChildren(modal.body);
       var repo = repos[selectedIdx];
-      var sep = getLang() === "zh" ? "、" : ", ";
+      var sep = DotBridgeI18n.listSep();
       var names = (repo.devices || []).map(function (d) { return d.name || d.id; }).join(sep);
 
       var callout = el("div", "device-banner device-banner--info",
@@ -1970,11 +1970,6 @@
       renderComposer();
     }
 
-    var origChrome = {
-      placeholder: host.composerInputEl ? host.composerInputEl.placeholder : "",
-      sendBtn: host.composerSendEl ? host.composerSendEl.textContent : ""
-    };
-
     function exit() {
       if (!st.activePeerId) return;
       leavePeer();
@@ -1982,14 +1977,11 @@
       st.lastFeedSig = "";
       if (host.chatWindowEl) host.chatWindowEl.classList.remove("is-device-mode");
       if (host.chatBadgeEl) host.chatBadgeEl.classList.remove("device-head-badge");
-      if (host.composerInputEl) {
-        host.composerInputEl.disabled = false;
-        host.composerInputEl.placeholder = origChrome.placeholder;
-      }
-      if (host.composerSendEl) {
-        host.composerSendEl.disabled = false;
-        host.composerSendEl.textContent = origChrome.sendBtn || "发送";
-      }
+      if (host.composerInputEl) host.composerInputEl.disabled = false;
+      if (host.composerSendEl) host.composerSendEl.disabled = false;
+      // The chat page draws its own placeholder and send label again, for its state and the language shown now
+      // (the language may have changed while the device chat was open), instead of text saved at start-up.
+      if (typeof host.renderComposerChrome === "function") host.renderComposerChrome();
     }
 
     function refresh(peerId) {

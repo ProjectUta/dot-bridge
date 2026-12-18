@@ -1169,6 +1169,35 @@
     return "https:" + "//" + rest;
   }
 
+  // What the stand-in backend below says, in the page's language (catalog i18n/preview.js), as the app's
+  // backend answers in the language it is set to.
+  function previewText(key, vars) {
+    return DotBridgeI18n.T(key, vars);
+  }
+
+  function previewCount(key, n, vars) {
+    return DotBridgeI18n.TN(key, n, vars);
+  }
+
+  // Sample data keeps a key, not the text: obj[field] reads previewText(key, vars) in the language of the moment
+  // (clone() reads it too), so a page switched to another language gets the next answer in that language. A
+  // later assignment replaces it with a plain value.
+  function localized(obj, field, key, vars) {
+    Object.defineProperty(obj, field, {
+      configurable: true,
+      enumerable: true,
+      get: function () { return previewText(key, vars); },
+      set: function (value) {
+        Object.defineProperty(obj, field, { configurable: true, enumerable: true, writable: true, value: value });
+      }
+    });
+    return obj;
+  }
+
+  // readonly_reason is a wire value: the backend sends it as it is and the page maps it for
+  // display. i18n.js's WIRE table does not list it yet, so its one literal is kept here as preview sample data.
+  var NO_PUSH_REASON = "没有推送权限";  // i18n: preview
+
   var SETUP_PRESETS = ["missing", "downloading", "logged-out", "logged-in", "mixed", "skip", "plaintext", "offline", "old-gh", "active-api", "missing-npm", "missing-git", "first-review"];
 
   function setupMockLocale(lang) {
@@ -1216,15 +1245,15 @@
         open_wizard_mock: "Preview mode: open setup.html directly to view the setup wizard"
       },
       ja: {
-        skip_notice: "スキップ後もローカル検査は通常どおり実行・ブロックされますが、AI分析と結果カードは表示されません。引き渡す書簡には「AI分析なし」と明記されます。設定からいつでも CLI や API に変更できます。スキップしますか？",
-        no_ai_label: "AI分析なし",
+        skip_notice: "スキップ後もローカル検査は通常どおり実行・ブロックされますが、AI 分析と結果カードは表示されません。引き継ぐ手紙には「AI 分析なし」と明記されます。設定からいつでも CLI や API に変更できます。スキップしますか？",
+        no_ai_label: "AI 分析なし",
         need_key: "先にAPIキーを保存してください",
         tail_prefix: "末尾 ",
         invalid_job: "無効なセットアップジョブです",
         job_busy: "別のインストールまたはログイン処理が実行中です",
         need_confirm: "続行する前に確認が必要です",
         invalid_backend: "選択したAIバックエンドは現在利用できません",
-        invalid_workdir: "デフォルト作業フォルダは有効な絶対パスを指定してください",
+        invalid_workdir: "デフォルト作業フォルダーは有効な絶対パスを指定してください",
         plaintext_err: "gh がトークンを hosts.yml に平文で保存しています。システム認証情報ストアに切り替えてから続行してください。",
         backend_switched: "今後の分析に " + (extra || "") + " を使用します",
         api_key_invalid: "APIキーの形式が無効です（5文字以上の表示文字が必要です）",
@@ -1253,7 +1282,7 @@
       },
       {
         id: "api-openai",
-        label: "OpenAI 兼容 API",
+        label: previewText("preview.provider_openai"),
         configured: false,
         masked_tail: null,
         tail_digits: null,
@@ -1329,8 +1358,7 @@
         release_date: null,
         age_days: null,
         update_recommended: false,
-        download: clone(gitDownload),
-        error: "未检测到 Git（需要 2.30 及以上）"
+        download: clone(gitDownload)
       },
       gh: {
         available: false,
@@ -1339,8 +1367,7 @@
         release_date: null,
         age_days: null,
         update_recommended: false,
-        download: clone(ghDownload),
-        error: "未检测到 GitHub CLI（需要 2.40 及以上）"
+        download: clone(ghDownload)
       },
       github: {
         logged_in: false,
@@ -1388,6 +1415,8 @@
       activeJob: null,
       jobSeq: 0
     };
+    localized(st.git, "error", "preview.setup_git_missing");
+    localized(st.gh, "error", "preview.setup_gh_missing");
 
     function markToolsReady(agedGit) {
       st.git = {
@@ -1539,12 +1568,26 @@
 
   var setupMock = nativeCard ? null : createSetupMockState(getQueryParam("state") || "missing");
 
+  if (setupMock) {
+    // The app keeps one language for every page: the stand-in backend starts in the page's (?lang= or the
+    // saved one) and follows the page wherever it switches (the settings select, setup's own buttons, another
+    // window through storage), so what it sends next is in the language on screen.
+    mockState.language = setupMock.language;
+    DotBridgeI18n.onChange(function (next) {
+      mockState.language = next;
+      setupMock.language = next;
+      if (setupMock.github && setupMock.github.plaintext) {
+        setupMock.github.error = setupMockMsg(next, "plaintext_err");
+      }
+    });
+  }
+
   if (setupMock && setupMock.preset === "skip") {
     Object.values(mockState.messagesByGroup).forEach(function (messages) {
       messages.forEach(function (m) {
         if (!m.pending) return;
         m.risk_level = null;
-        m.analysis_notice = {zh: "未经 AI 分析", en: "No AI analysis", ja: "AI 未分析"}[setupMock.language];
+        localized(m, "analysis_notice", "preview.analysis_notice_none");
         m.handoff_ready = !m.format_error;
       });
     });
@@ -1553,14 +1596,11 @@
     var first = mockState.warnings[0];
     first.first_run = true;
     first.review_url = mockHttps("github.com/" + first.group + "/tree/" + first.sha + "/.bridge");
-    first.baseline_notice = {
-      zh: "确认会将此提交设为审核基准。有写权限时将自动登记。",
-      en: "Approval sets the review baseline. Accounts with write access are then enrolled.",
-      ja: "承認するとこのコミットが基準となり、書き込み権限があれば自動登録されます。"
-    }[setupMock.language];
+    localized(first, "baseline_notice", "preview.baseline_notice");
   }
   if (!nativeCard && getQueryParam("warn_files") === "many" && mockState.warnings && mockState.warnings[0]) {
     var manyWarn = mockState.warnings[0];
+    /* i18n-exempt-begin: preview user content (changed files and the model's summary of each) */
     var manyFileSpecs = [
       ["README.md", "M", "更新春季观测站目录结构与启动说明", "done"],
       ["pyproject.toml", "M", "补充监测脚本依赖版本范围", "done"],
@@ -1630,6 +1670,7 @@
       ["tests/test_legacy_xml.py", "D", "随旧版 XML 导出模块一并移除测试", "done"],
       ["tests/fixtures/sample_readings.csv", "A", "新增脱敏观测读数测试样例", "done"]
     ];
+    /* i18n-exempt-end */
     manyWarn.files = manyFileSpecs.map(function (spec) {
       return {
         path: spec[0],
@@ -1648,9 +1689,9 @@
         file.committers = clone(people);
       });
     }
-    manyWarn.title = "仓库改动：" + manyWarn.files.length + " 个文件";
+    localized(manyWarn, "title", "preview.warning_file_count", { count: manyWarn.files.length });
     manyWarn.explain_status = "pending";
-    manyWarn.detail = "检测到仓库大范围改动（共 " + manyWarn.files.length + " 个文件），主要集中在 wetland/ 监测前端、传感器与导出模块，另有 5 个文件仍在分析中。已完成分析的改动未发现凭据读取或异常外传。";
+    manyWarn.detail = "检测到仓库大范围改动（共 " + manyWarn.files.length + " 个文件），主要集中在 wetland/ 监测前端、传感器与导出模块，另有 5 个文件仍在分析中。已完成分析的改动未发现凭据读取或异常外传。";  // i18n: preview
     manyWarn.files.forEach(function (file) {
       var cKey = manyWarn.group + "/" + manyWarn.sha + "/" + file.path;
       if (mockState.mockChanges[cKey]) return;
@@ -1691,10 +1732,11 @@
         explain_status: file.explain_status,
         detail: file.explain_status === "pending"
           ? ""
-          : (file.summary + "。未发现外部下载、凭据读取或异常脚本。"),
+          : (file.summary + "。未发现外部下载、凭据读取或异常脚本。"),  // i18n: preview
         diff: diffRows,
-        diff_note: file.status === "D" ? "该文件在本次提交中被删除" : null
+        diff_note: null
       };
+      if (file.status === "D") localized(mockState.mockChanges[cKey], "diff_note", "preview.diff_note_deleted");
     });
     if (getQueryParam("focus") === null) {
       mockState.active_focus = "warning:" + manyWarn.sha;
@@ -1702,10 +1744,10 @@
   }
 
   function localizeSetupProviders(st) {
-    var lang = st.language;
+    var lang = DotBridgeI18n.lang();  // the page's, as the provider name below (the stand-in follows the page)
     var needKey = setupMockMsg(lang, "need_key");
     var tailPrefix = setupMockMsg(lang, "tail_prefix");
-    var openAiLabel = lang === "en" ? "OpenAI-compatible API" : (lang === "ja" ? "OpenAI互換 API" : "OpenAI 兼容 API");
+    var openAiLabel = previewText("preview.provider_openai");
     return st.providers.map(function (p) {
       var row = {
         id: p.id,
@@ -1852,13 +1894,13 @@
     if (warnTotal > 0) {
       mockState.status = {
         level: "amber",
-        line: "有 " + warnTotal + " 处仓库改动待确认",
+        line: previewCount("preview.status_changes_to_review", warnTotal),
         extra: []
       };
     } else {
       mockState.status = {
         level: "ok",
-        line: "安全墙正常 · 13:36",
+        line: previewText("preview.status_ok", { time: "13:36" }),
         extra: []
       };
     }
@@ -1963,7 +2005,7 @@
 
   function runMockBatch(keys, action) {
     if (!validateBatchKeys(keys)) {
-      return Promise.resolve({ ok: false, error: "参数无效" });
+      return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
     }
     var failed = [];
     var done = 0;
@@ -1977,7 +2019,7 @@
           } else {
             failed.push({
               key: key,
-              error: (res && res.error) || "操作失败"
+              error: (res && res.error) || previewText("preview.op_failed")
             });
           }
         });
@@ -1986,11 +2028,11 @@
     return chain.then(function () {
       var message;
       if (!failed.length) {
-        message = (action === "markRead" ? "已读 " : "已转到 ") + done + " 封";
+        message = previewCount(action === "markRead" ? "preview.batch_read_done" : "preview.batch_handoff_done", done);
       } else if (done > 0) {
-        message = done + " 封成功，" + failed.length + " 封失败";
+        message = previewText("preview.batch_partly_failed", { done: done, failed: failed.length });
       } else {
-        message = failed.length + " 封失败";
+        message = previewCount("preview.batch_failed", failed.length);
       }
       var result = {
         ok: done > 0,
@@ -2041,6 +2083,7 @@
   var deviceMode = getQueryParam("devices") || "disabled";
   var deviceNoticeDismissed = false;
   var deviceKey = "Fern/dot-bridge-devices";
+  /* i18n-exempt-begin: preview user content (device names and the messages between them) */
   var desk = {id: "1".repeat(32), name: "书房台式", system: "Windows", public: "a".repeat(64)};
   var laptop = {id: "2".repeat(32), name: "笔记本", system: "Darwin", public: "b".repeat(64)};
   var deviceRequest = {id: "3".repeat(32), name: "小电脑", system: "Linux", public: "c".repeat(64),
@@ -2060,18 +2103,20 @@
       analysis: {risk_level: "low", suspicious_instructions: [], said: "整理下一步计划", did: "", situation: "",
         translated_title: "", translated_body: ""}}
   ];
+  var resetBy = "新电脑";
+  /* i18n-exempt-end */
 
   function deviceStatus() {
-    var warnings = {reset: "设备名单已被『新电脑』重置，本机已不在名单内。如果不是你本人操作，请立即检查 GitHub 账号安全",
-      removed: "本机已断开连接，已停止收发消息", alarm: "设备名单有无法验证的改动",
-      rejected: "连接请求已被拒绝或删除，请重新连接", expired: "连接请求已过期，请重新连接"};
+    var warnings = {reset: previewText("preview.device_reset_warning", { name: resetBy }),
+      removed: previewText("preview.device_removed_warning"), alarm: previewText("preview.device_alarm_warning"),
+      rejected: previewText("preview.device_rejected_warning"), expired: previewText("preview.device_expired_warning")};
     var active = deviceMode === "active";
     var list = deviceMode === "disabled" ? [] : deviceMembers;
     return {ok: true, status: deviceMode, warning: warnings[deviceMode] || "", default_name: "Notebook",
       default_repository: "dot-bridge-devices", key: list.length ? deviceKey : null, me: list.length ? laptop.id : null,
       code: deviceMode === "waiting" ? "482 913" : null, tail: list.length ? deviceTail : null,
       requests: active ? deviceRequests : [], synced_at: list.length ? deviceRequest.at : null,
-      notices: active && !deviceNoticeDismissed ? ["已丢弃未知设备或无法验证的消息"] : [],
+      notices: active && !deviceNoticeDismissed ? [previewText("preview.device_dropped_notice")] : [],
       notice_ids: active && !deviceNoticeDismissed ? ["mock-notice"] : [],
       devices: list.map(function (m) {
         return Object.assign({}, m, {local: m.id === laptop.id, last_activity: deviceRequest.at, unread: active ? deviceLetters.filter(function (r) {
@@ -2086,12 +2131,12 @@
     var initial = ["enable", "join", "reset"].includes(action);
     if (!initial && (start || deviceMode !== "active" ||
         !["approve", "reject", "rename", "remove", "send", "read", "handoff"].includes(action)))
-      return Promise.resolve({ok: false, error: "无效的设备操作"});
+      return Promise.resolve({ok: false, error: previewText("preview.device_action_invalid")});
     var item = deviceLetters.find(function (r) { return r.id === values.id; });
     var member = deviceMembers.find(function (m) { return m.id === values.id; });
     var request = deviceRequests.find(function (m) { return m.id === values.id; });
     if (["approve", "reject"].includes(action) && (!request || request.request_hash !== values.request_hash))
-      return Promise.resolve({ok: false, error: "请重新预览"});
+      return Promise.resolve({ok: false, error: previewText("preview.preview_again")});
     var identity = JSON.stringify([action, values]);
     if (!confirm) {
       var token = (++previewCounter).toString(16).padStart(64, "0");
@@ -2102,12 +2147,12 @@
         preview_hash: token, name: values.name, target: values.target || member, request: request,
         devices: deviceMembers, id: values.id, sender: sender, analysis: item && item.analysis,
         raw: sender && recipient && (sender.name + " → " + recipient.name + "\n\n" + item.body
-          + (item.directory ? "\n\n工作目录说明（不授予访问权限）\n" + item.directory : ""))};
-      if (action === "enable") Object.assign(result, {private: true, visibility: "仅本人及仓库协作者可见",
+          + (item.directory ? "\n\n工作目录说明（不授予访问权限）\n" + item.directory : ""))};  // i18n: preview (the letter as it is written)
+      if (action === "enable") Object.assign(result, {private: true, visibility: previewText("preview.device_repo_visibility"),
         files: [".bridge/DEVICES", ".bridge/devices/log.jsonl"]});
       if (action === "handoff" && item) result.goal = item.task ? "plan" : "brief";
-      if (action === "reset") result.warning = "所有旧设备都会失效";
-      if (request) result.warning = "两台电脑上的码一致再点允许";
+      if (action === "reset") result.warning = previewText("preview.device_reset_all_warning");
+      if (request) result.warning = previewText("preview.device_pair_check");
       if (action === "send") {
         result.warnings = [];
         result.recipient = deviceMembers.find(function (m) { return m.id === values.to; });
@@ -2118,7 +2163,7 @@
       return Promise.resolve(result);
     }
     if (confirmed !== true || !deviceReceipt || hash !== deviceReceipt.hash || identity !== deviceReceipt.identity)
-      return Promise.resolve({ok: false, error: "请重新预览"});
+      return Promise.resolve({ok: false, error: previewText("preview.preview_again")});
     var envelope = deviceReceipt.envelope;
     deviceReceipt = null;
     if (action === "join") deviceMode = "waiting";
@@ -2157,7 +2202,7 @@
       if (isPywebviewPresent()) return callApi("open_device_chat", [peer]);
       var target = mockDeviceTarget(peer);
       if (!target) {
-        return Promise.resolve({ ok: false, error: ({ en: "Invalid device ID", ja: "無効な端末 ID です" }[DotBridgeData.language] || "无效的设备标识") });
+        return Promise.resolve({ ok: false, error: previewText("preview.device_id_invalid") });
       }
       writeDeviceTarget(peer);
       mockState.chat_open = true;
@@ -2187,7 +2232,7 @@
     devicesSend: function (values) {
       if (isPywebviewPresent()) return callApi("client_devices_send", [values]);
       if (!mockDeviceTarget(values.to) || values.me !== laptop.id || values.tail !== deviceTail || !values.body) {
-        return Promise.resolve({ok: false, error: "设备消息已变化，请重新同步并核对"});
+        return Promise.resolve({ok: false, error: previewText("preview.device_message_changed")});
       }
       var id = (++previewCounter).toString(16).padStart(64, "0");
       deviceLetters.push({id: id, seq: deviceLetters.length + 1, from: laptop.id, to: values.to,
@@ -2197,7 +2242,7 @@
     },
     devicesMessages: function (peer) {
       if (isPywebviewPresent()) return callApi("client_devices_messages", [peer]);
-      if (deviceMode !== "active") return Promise.resolve({ok: false, error: "设备未启用"});
+      if (deviceMode !== "active") return Promise.resolve({ok: false, error: previewText("preview.devices_off")});
       return Promise.resolve({ok: true, messages: deviceLetters.filter(function (r) {
         return r.from === peer || r.to === peer;
       })});
@@ -2281,7 +2326,8 @@
           if (!pywebviewReady) {
             var message = document.createElement("div");
             message.className = "setup-callout setup-callout--warn";
-            message.textContent = "无法连接 Dot Bridge · Cannot connect to Dot Bridge · Dot Bridge に接続できません";
+            // Before the handshake the page does not know the language: zh, the default, says it in all three.
+            message.textContent = previewText("preview.connect_failed");
             document.body.prepend(message);
             readyListeners.push(function () { message.remove(); });
           }
@@ -2362,7 +2408,8 @@
         status: mockState.status,
         theme: mockState.theme,
         drawer_open: mockState.drawer_open,
-        chat_open: mockState.chat_open
+        chat_open: mockState.chat_open,
+        language: mockState.language
       }));
     },
 
@@ -2473,7 +2520,7 @@
       var target = group || mockState.active_group || (mockState.groups[0] && mockState.groups[0].group);
       var groupObj = findMockGroup(target) || mockState.groups[0];
       if (!groupObj) {
-        return Promise.resolve({ ok: false, error: "当前没有可用的群组" });
+        return Promise.resolve({ ok: false, error: previewText("preview.no_groups") });
       }
       var msgs = (mockState.messagesByGroup[groupObj.group] || []).map(function (m) {
         var copy = clone(m);
@@ -2700,7 +2747,7 @@
             key: p.queue_key,
             sender: p.sender,
             title: p.title,
-            type: "提问",
+            type: "提问",  // i18n: wire
             time: "",
             format_error: null,
             translated_title: null
@@ -2722,8 +2769,8 @@
       if (!found) {
         return Promise.resolve({
           ok: false,
-          error: "无法读取该路径的 diff",
-          diff_note: "无法读取该路径的 diff"
+          error: previewText("preview.diff_unreadable"),
+          diff_note: previewText("preview.diff_unreadable")
         });
       }
       return Promise.resolve(clone(found));
@@ -2739,7 +2786,7 @@
         return !(w.group === group && w.sha === sha && JSON.stringify(shown) === JSON.stringify(paths));
       });
       if (mockState.warnings.length === before) {
-        return Promise.resolve({ ok: false, error: "该告警已过期或已确认" });
+        return Promise.resolve({ ok: false, error: previewText("preview.warning_gone") });
       }
       syncMockCounts();
       return Promise.resolve({ ok: true });
@@ -2763,7 +2810,7 @@
       }
       var messages = mockState.messagesByGroup[group] || [];
       var msg = messages.find(function (m) { return m.folder === "inbox" && m.filename === filename; });
-      if (!msg) return Promise.resolve({ ok: false, error: "找不到收件箱信件" });
+      if (!msg) return Promise.resolve({ ok: false, error: previewText("preview.inbox_letter_missing") });
       msg.is_new = false;
       return Promise.resolve({ ok: true });
     },
@@ -2781,7 +2828,7 @@
       }
       var messages = mockState.messagesByGroup[group] || [];
       var msg = messages.find(function (m) { return m.folder === "inbox" && m.filename === filename; });
-      if (!msg || !msg.unread) return Promise.resolve({ ok: false, error: "找不到未读信件" });
+      if (!msg || !msg.unread) return Promise.resolve({ ok: false, error: previewText("preview.unread_letter_missing") });
       msg.pending = false;
       msg.unread = false;
       msg.read_by_me = true;
@@ -2793,30 +2840,30 @@
     markRead: function (queueKey) {
       if (isPywebviewPresent()) {
         if (!queueKey) {
-          return Promise.resolve({ ok: false, error: "当前消息缺少待审标识" });
+          return Promise.resolve({ ok: false, error: previewText("preview.review_key_missing") });
         }
         return callApi("mark_read", [queueKey]);
       }
       var msg = findMockMessageByQueueKey(queueKey);
-      if (!msg) return Promise.resolve({ ok: false, error: "找不到待审信件" });
+      if (!msg) return Promise.resolve({ ok: false, error: previewText("preview.pending_letter_missing") });
       if (msg.mock_fail_read_error) {
         return Promise.resolve({ ok: false, error: msg.mock_fail_read_error });
       }
       return DotBridgeData.clientMarkRead(msg.group, msg.filename).then(function (result) {
-        return result.ok ? { ok: true, message: "已标记为已读并推送" } : result;
+        return result.ok ? { ok: true, message: previewText("preview.read_pushed") } : result;
       });
     },
 
     handoff: function (queueKey) {
       if (isPywebviewPresent()) {
         if (!queueKey) {
-          return Promise.resolve({ ok: false, error: "当前消息缺少待审标识" });
+          return Promise.resolve({ ok: false, error: previewText("preview.review_key_missing") });
         }
         return callApi("handoff", [queueKey]);
       }
       var msg = findMockMessageByQueueKey(queueKey);
       if (!msg || !msg.pending) {
-        return Promise.resolve({ ok: false, error: "找不到待审信件" });
+        return Promise.resolve({ ok: false, error: previewText("preview.pending_letter_missing") });
       }
       if (msg.mock_fail_handoff_error) {
         return Promise.resolve({ ok: false, error: msg.mock_fail_handoff_error });
@@ -2825,7 +2872,7 @@
       msg.pending = false;
       return DotBridgeData.clientMarkRead(msg.group, msg.filename).then(function () {
         syncMockCounts();
-        return { ok: true, message: "已生成交接单" };
+        return { ok: true, message: previewText("preview.handoff_file_created") };
       });
     },
 
@@ -2846,7 +2893,7 @@
     ignore: function (queueKey) {
       if (isPywebviewPresent()) {
         if (!queueKey) {
-          return Promise.resolve({ ok: false, error: "当前消息缺少待审标识" });
+          return Promise.resolve({ ok: false, error: previewText("preview.review_key_missing") });
         }
         return callApi("ignore", [queueKey]);
       }
@@ -2861,7 +2908,7 @@
     openLetter: function (queueKey) {
       if (isPywebviewPresent()) {
         if (!queueKey) {
-          return Promise.resolve({ ok: false, error: "当前消息缺少待审标识" });
+          return Promise.resolve({ ok: false, error: previewText("preview.review_key_missing") });
         }
         return callApi("open_letter", [queueKey]);
       }
@@ -2952,7 +2999,7 @@
       var hasGroup = typeof group === "string" && Boolean(group);
       var allowed = hasGroup ? VALID_REMINDER_MODES.concat(["follow"]) : VALID_REMINDER_MODES;
       if (allowed.indexOf(mode) === -1) {
-        return Promise.resolve({ ok: false, error: "无效的提醒模式" });
+        return Promise.resolve({ ok: false, error: previewText("preview.alert_mode_invalid") });
       }
       if (isPywebviewPresent()) {
         return callApi("set_reminder_mode", hasGroup ? [mode, group] : [mode]);
@@ -2960,7 +3007,7 @@
       if (hasGroup) {
         var groupObj = findMockGroup(group);
         if (!groupObj) {
-          return Promise.resolve({ ok: false, error: "群组不存在" });
+          return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
         }
         if (mode === "follow") {
           groupObj.reminder_follow = true;
@@ -2990,14 +3037,14 @@
     setGroupLabel: function (group, label) {
       var cleanLabel = typeof label === "string" ? label.trim() : "";
       if (!group || !cleanLabel) {
-        return Promise.resolve({ ok: false, error: "显示名不能为空" });
+        return Promise.resolve({ ok: false, error: previewText("preview.display_name_empty") });
       }
       if (isPywebviewPresent()) {
         return callApi("set_group_label", [group, cleanLabel]);
       }
       var groupObj = findMockGroup(group);
       if (!groupObj) {
-        return Promise.resolve({ ok: false, error: "群组不存在" });
+        return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
       }
       groupObj.label = cleanLabel;
       (mockState.starred || []).forEach(function (s) {
@@ -3011,9 +3058,15 @@
 
     writeRequest: function (key, preview, confirmed) {
       if (isPywebviewPresent()) return callApi("client_write_request", [key, preview, confirmed]);
-      if (confirmed) return Promise.resolve({ok: !key.includes("error"), sent: !key.includes("error")});
+      if (confirmed) {
+        // A failure the backend cannot explain: the general sentence, marked by its code.
+        if (key.includes("error")) {
+          return Promise.resolve({ok: false, sent: false, error: previewText("preview.join_failed"), code: "join_failed"});
+        }
+        return Promise.resolve({ok: true, sent: true});
+      }
       return Promise.resolve({ok: true, preview: {key: key, login: mockState.me,
-        body: "sage-join-request v1\n" + key + "\n我已安装 Dot Bridge，请求写权限"}});
+        body: "sage-join-request v1\n" + key + "\n我已安装 Dot Bridge，请求写权限"}});  // i18n: preview (the request as posted)
     },
 
     addGroupCheck: function (link, branch) {
@@ -3022,15 +3075,15 @@
       }
       var slug = parseMockRepoLink(link);
       if (!slug) {
-        return Promise.resolve({ ok: false, error: "请输入 GitHub HTTPS 链接、SSH 链接或 owner/name" });
+        return Promise.resolve({ ok: false, error: previewText("preview.repo_link_invalid") });
       }
       var existing = findMockGroupCasefold(slug);
       if (existing) {
         return Promise.resolve({
           ok: true,
           key: existing.group,
-          can_request: existing.readonly_reason === "没有推送权限",
-          status: "已添加",
+          can_request: existing.readonly_reason === NO_PUSH_REASON,
+          status: "已添加",  // i18n: wire
           reason: "",
           path: "/demo/moonfen/groups/existing/repo",
           workdir: slug.includes("clone") ? "/demo/" + slug : null
@@ -3038,20 +3091,21 @@
       }
       var low = slug.toLowerCase();
       if (low.indexOf("missing") !== -1 || low.indexOf("404") !== -1 || low.indexOf("fail") !== -1) {
-        return Promise.resolve({ ok: false, error: "无法读取 GitHub 仓库，请检查仓库是否存在及读取权限" });
+        return Promise.resolve({ ok: false, error: previewText("preview.repo_unreadable") });
       }
       if (low.indexOf("nobridge") !== -1 || low.indexOf("new") !== -1 || low.indexOf("empty") !== -1) {
-        return Promise.resolve({ok: false, status: "no_bridge", branch: branch || "develop", can_create: !low.includes("readonly")});
+        return Promise.resolve({ok: false, status: "no_bridge", code: "no_bridge", branch: branch || "develop",
+          can_create: !low.includes("readonly")});
       }
       if (low.indexOf("nomember") !== -1 || low.indexOf("denied") !== -1) {
-        return Promise.resolve({ ok: false, error: "请群里现有成员把你加进成员名单" });
+        return Promise.resolve({ ok: false, error: previewText("preview.ask_member_to_add") });
       }
       if (low.indexOf("readonly") !== -1 || low.indexOf("-ro") !== -1 || low.indexOf("/ro") !== -1) {
         return Promise.resolve({
           ok: true,
           key: slug,
-          status: "只读加入",
-          reason: "没有推送权限",
+          status: "只读加入",  // i18n: wire
+          reason: NO_PUSH_REASON,
           path: "/demo/moonfen/groups/mock-ro/repo",
           workdir: slug.includes("clone") ? "/demo/" + slug : null,
           me: mockState.me,
@@ -3062,7 +3116,7 @@
       return Promise.resolve({
         ok: true,
         key: slug,
-        status: "将加入",
+        status: "将加入",  // i18n: wire
         reason: "",
         path: "/demo/moonfen/groups/mock-new/repo",
         workdir: slug.includes("clone") ? "/demo/" + slug : null,
@@ -3079,19 +3133,23 @@
         return callApi("client_add_group", [link, cleanWorkdir, flag, branch, status]);
       }
       if (!flag) {
-        return Promise.resolve({ ok: false, error: "加入群组需要二次确认" });
+        return Promise.resolve({ ok: false, error: previewText("preview.join_needs_confirm") });
       }
       return DotBridgeData.addGroupCheck(link, branch).then(function (check) {
-        if (!check || check.ok === false) {
-          return check || { ok: false, error: "检查仓库失败" };
+        if (check && check.status === "no_bridge") {
+          // Joining goes past the check: the backend refuses with its own sentence and code.
+          return { ok: false, error: previewText("preview.no_bridge_join"), code: "create_bridge" };
         }
-        if (check.status === "已添加") {
+        if (!check || check.ok === false) {
+          return check || { ok: false, error: previewText("preview.repo_check_failed") };
+        }
+        if (check.status === "已添加") {  // i18n: wire
           return check;
         }
         if (cleanWorkdir && /bad|invalid|wrong/i.test(cleanWorkdir)) {
-          return { ok: false, error: "工作目录的 origin 与群组不符" };
+          return { ok: false, error: previewText("preview.workdir_origin_mismatch") };
         }
-        var isReadonly = check.status === "只读加入";
+        var isReadonly = check.status === "只读加入";  // i18n: wire
         var key = check.key;
         var label = key.split("/")[1] || key;
         var nowIso = new Date().toISOString();
@@ -3109,7 +3167,7 @@
           reminder_mode: mockState.reminder_mode,
           reminder_follow: true,
           readonly: isReadonly,
-          readonly_reason: isReadonly ? (check.reason || "没有推送权限") : null,
+          readonly_reason: isReadonly ? (check.reason || NO_PUSH_REASON) : null,
           error: null,
           members: [mockState.me, "reedfox"],
           platforms: { mistfin: "Windows", reedfox: "Mac" }
@@ -3120,7 +3178,7 @@
           ok: true,
           key: key,
           can_request: isReadonly,
-          status: isReadonly ? "只读加入" : "已加入",
+          status: isReadonly ? "只读加入" : "已加入",  // i18n: wire
           reason: check.reason || "",
           path: check.path,
           workdir: cleanWorkdir
@@ -3136,15 +3194,16 @@
       }
       var slug = parseMockRepoLink(link);
       if (!slug) {
-        return Promise.resolve({ ok: false, error: "请输入 GitHub HTTPS 链接、SSH 链接或 owner/name" });
+        return Promise.resolve({ ok: false, error: previewText("preview.repo_link_invalid") });
       }
       if (findMockGroupCasefold(slug)) {
-        return Promise.resolve({ ok: false, error: "群组已添加" });
+        return Promise.resolve({ ok: false, error: previewText("preview.group_already_added") });
       }
       if (/readonly|nopush/i.test(slug)) {
-        return Promise.resolve({ ok: false, error: "没有推送权限" });
+        return Promise.resolve({ ok: false, error: previewText("preview.no_push_access") });
       }
       var me = mockState.me || "mistfin";
+      /* i18n-exempt-begin: preview user content (the bridge files written to the repository) */
       var files = {
         ".bridge/PROTOCOL.md": "# 月沼观测站（演示）\n\n只读 Dot Bridge 已审的观测记录。请在 Dot Bridge 中预览回复，用户确认后再发送。\n",
         ".bridge/TEMPLATE.md": "---\nfrom: mistfin\nto: reedfox\nmention: 是\ntype: 提问\nreply_to:\n---\n## 一句话摘要\n请核对北岸水位。\n\n## 问题\n水尺读数是多少？\n\n## 已读确认\n- [ ] reedfox\n",
@@ -3158,6 +3217,7 @@
       if (withAgents) {
         files["AGENTS.md"] = "# 项目协作指南\n\n记录水位时请注明观测点和单位。\n\n本仓库的 AI 群聊见 .bridge/PROTOCOL.md，按其中规则办。\n";
       }
+      /* i18n-exempt-end */
       var previewHash = mockHexHash("bridge:" + slug + ":" + plat + ":" + String(withAgents));
       var receipt = {
         key: slug,
@@ -3181,21 +3241,21 @@
         return callApi("client_create_bridge_confirm", [link, previewHash, flag, cleanWorkdir]);
       }
       if (!flag || typeof previewHash !== "string" || !previewHash) {
-        return Promise.resolve({ ok: false, error: "请先确认建桥预览" });
+        return Promise.resolve({ ok: false, error: previewText("preview.bridge_confirm_first") });
       }
       var slug = parseMockRepoLink(link);
       if (!slug) {
-        return Promise.resolve({ ok: false, error: "群组链接无效" });
+        return Promise.resolve({ ok: false, error: previewText("preview.group_link_invalid") });
       }
       var saved = mockState.bridgePreviews[slug.toLowerCase()];
       if (!saved || saved.preview_hash !== previewHash) {
-        return Promise.resolve({ ok: false, error: "预览哈希不符，请重新预览" });
+        return Promise.resolve({ ok: false, error: previewText("preview.preview_hash_mismatch") });
       }
       if (cleanWorkdir && /bad|invalid|wrong/i.test(cleanWorkdir)) {
-        return Promise.resolve({ ok: false, error: "工作目录的 origin 与群组不符" });
+        return Promise.resolve({ ok: false, error: previewText("preview.workdir_origin_mismatch") });
       }
       if (/pushfail/i.test(slug)) {
-        return Promise.resolve({ ok: false, error: "推送失败，远端分支已有新提交，请重新预览后重试" });
+        return Promise.resolve({ ok: false, error: previewText("preview.push_rejected") });
       }
       var key = saved.key;
       var label = key.split("/")[1] || key;
@@ -3227,7 +3287,7 @@
       return Promise.resolve({
         ok: true,
         key: key,
-        status: "已建桥",
+        status: previewText("preview.bridge_created"),
         sha: "53fd53bd14c31afdd7aa5f605bdc9f22c7ea669e"
       });
     },
@@ -3235,7 +3295,7 @@
     upgradeBridgeStatus: function (key) {
       if (isPywebviewPresent()) return callApi("client_upgrade_bridge_status", [key]);
       var group = findMockGroup(key);
-      if (!group) return Promise.resolve({ ok: false, error: "群组未添加" });
+      if (!group) return Promise.resolve({ ok: false, error: previewText("preview.group_not_added") });
       var mixed = isMixedUpgradePreview();
       var singleOnly = getQueryParam("upgrade_single") === "1";
       var current = Boolean(group.upgraded) ||
@@ -3251,20 +3311,25 @@
             ? "missing"
             : (getQueryParam("upgrade_merge") || "missing")));
       var older = !current && (!customized || ["clean", "conflict"].includes(groupPreset));
-      return Promise.resolve({
+      var result = {
         ok: true, key: key, target_version: "2.0", major: older ? 1 : 2,
         minor: customized ? null : (current ? 0 : 1), supported: true,
         classification: older ? "older-major" : (customized ? "customized" : "up-to-date"),
         customized: customized, available: !current, can_upgrade: !current && !group.readonly,
         has_push: !group.readonly, readonly: Boolean(group.readonly),
-        reason: group.readonly ? "需要有写权限的成员升级" : ""
-      });
+        reason: "", reason_code: group.readonly ? "no_push" : ""
+      };
+      // The sidebar keeps this answer and reads reason again whenever it redraws, so the stand-in gives it in the
+      // language of the moment. The app's backend writes it once, in the language at the time: after a switch the
+      // page should show its own text for reason_code or ask again.
+      if (group.readonly) localized(result, "reason", "preview.upgrade_needs_write");
+      return Promise.resolve(result);
     },
 
     upgradeBridgePreview: async function (key, choices) {
       if (isPywebviewPresent()) return callApi("client_upgrade_bridge_preview", [key, choices || null]);
       var status = await DotBridgeData.upgradeBridgeStatus(key);
-      if (!status.can_upgrade) return { ok: false, error: status.error || status.reason || "没有可用的协议升级" };
+      if (!status.can_upgrade) return { ok: false, error: status.error || status.reason || previewText("preview.upgrade_unavailable") };
       var mixed = isMixedUpgradePreview();
       var preset = key === "moonfen/tide-log"
         ? "clean"
@@ -3292,6 +3357,7 @@
         files[path] = kind === "add" || choice === "template" ? theirs : ours;
         diffs[path] = compare(ours, files[path]);
       }
+      /* i18n-exempt-begin: preview user content (lines of the group's protocol files) */
       if (merging) {
         if (key === "moonfen/tide-log") {
           item("keep", "PROTOCOL.md", "记录涨落潮时间\n", "记录涨落潮时间与风向\n", "记录涨落潮时间\n");
@@ -3312,6 +3378,7 @@
         item("add", "PROTOCOL.md", before, before, "新版交接规则\n");
         item("add", "TEMPLATE.md", "记录进度\n", "记录进度\n", "写明下一步任务\n");
       }
+      /* i18n-exempt-end */
       if (status.major === 1) {
         item("add", "VERSION", "1\n", "1\n", "2\n");
       } else {
@@ -3321,19 +3388,19 @@
       if (Object.keys(choices).some(function (id) {
         return !groups.conflict.some(function (c) { return c.id === id; }) ||
           !["group", "template"].includes(choices[id]);
-      })) return { ok: false, error: "冲突选择无效" };
+      })) return { ok: false, error: previewText("preview.conflict_choice_invalid") };
       var counts = { keep: groups.keep.length, add: groups.add.length, conflict: groups.conflict.length };
       var result = {
         ok: true, key: key, branch: "main", me: mockState.me, version: status.target_version,
-        base: "a".repeat(40), approved: "a".repeat(40), notes: "补充交接步骤，统一信件格式。",
+        base: "a".repeat(40), approved: "a".repeat(40), notes: "补充交接步骤，统一信件格式。",  // i18n: preview (template notes)
         customized: status.customized, choices: choices, merged_files: files, diffs: diffs,
-        overwrite_warning: overwrite ? "未找到原模板，将整份覆盖本群对 PROTOCOL.md 或 TEMPLATE.md 的改动" : "",
+        overwrite_warning: overwrite ? previewText("preview.upgrade_overwrite_warning") : "",
         can_confirm: groups.conflict.every(function (c) { return c.choice; }) && Object.values(diffs).some(Boolean),
         merge: {
           mode: merging ? "three-way" : (overwrite ? "overwrite" : "standard"),
           original_sha: overwrite ? null : (merging ? "c" : "a").repeat(40),
           original_version: overwrite ? null : "1.1", groups: groups, counts: counts,
-          summary: "保留 " + counts.keep + " 处本群改动，加入 " + counts.add + " 处新内容，有 " + counts.conflict + " 处需要你选。"
+          summary: previewCount("preview.upgrade_merge_summary", counts.conflict, counts)
         }
       };
       result.preview_hash = mockHexHash(JSON.stringify(result));
@@ -3347,20 +3414,20 @@
       var group = findMockGroup(key);
       var p = mockState.upgradePreviews[key];
       if (!group || group.readonly || flag !== true || !p || p.preview_hash !== previewHash) {
-        return Promise.resolve({ ok: false, error: "请重新预览并确认" });
+        return Promise.resolve({ ok: false, error: previewText("preview.preview_and_confirm_again") });
       }
       var answers = Object.assign({}, p.choices, choices);
       if (Object.keys(answers).length !== p.merge.counts.conflict || p.merge.groups.conflict.some(function (item) {
         return !["group", "template"].includes(answers[item.id]) || (item.choice && item.choice !== answers[item.id]);
-      })) return Promise.resolve({ ok: false, error: "请逐处选择" });
+      })) return Promise.resolve({ ok: false, error: previewText("preview.choose_each_conflict") });
       if (!p.merge.counts.add && !Object.values(answers).includes("template")) {
-        return Promise.resolve({ ok: false, error: "合并结果与本群协议相同，无需提交" });
+        return Promise.resolve({ ok: false, error: previewText("preview.merge_nothing_new") });
       }
       delete mockState.upgradePreviews[key];
       var errParam = getQueryParam("upgrade_error");
       var shouldFail = (errParam === "1" && key === "moonfen/trail-map") || (errParam && errParam !== "1" && errParam === key);
       if (shouldFail) {
-        return Promise.resolve({ ok: false, error: "预览后远端已变化，请重新预览" });
+        return Promise.resolve({ ok: false, error: previewText("preview.remote_changed") });
       }
       group.upgraded = true;
       group.keptCustom = p.merge.mode === "three-way";
@@ -3374,31 +3441,32 @@
         return callApi("client_invite_preview", [key, cleanLogin]);
       }
       if (!cleanLogin || !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(cleanLogin)) {
-        return Promise.resolve({ ok: false, error: "无效的 GitHub 用户名" });
+        return Promise.resolve({ ok: false, error: previewText("preview.github_login_invalid") });
       }
       var groupObj = findMockGroup(key);
       if (!groupObj) {
-        return Promise.resolve({ ok: false, error: "群组未添加" });
+        return Promise.resolve({ ok: false, error: previewText("preview.group_not_added") });
       }
       if (groupObj.readonly) {
-        return Promise.resolve({ ok: false, error: "该群为只读，无法邀请成员" });
+        return Promise.resolve({ ok: false, error: previewText("preview.invite_readonly_group") });
       }
       if (cleanLogin.toLowerCase() === "notfound") {
-        return Promise.resolve({ ok: false, error: "未找到该 GitHub 用户" });
+        return Promise.resolve({ ok: false, error: previewText("preview.github_user_missing") });
       }
       var already = (groupObj.members || []).some(function (m) {
         return String(m).toLowerCase() === cleanLogin.toLowerCase();
       });
       if (already) {
-        return Promise.resolve({ ok: false, error: "该成员已在成员名单中" });
+        return Promise.resolve({ ok: false, error: previewText("preview.invite_already_member") });
       }
       var ownerType = groupObj.group.indexOf("demo/") === 0 ? "User" : "Organization";
-      var inviteNote = ownerType === "Organization"
-        ? ("给 " + cleanLogin + " 发只读仓库邀请；接受后自动 @ 他并附安装链接；装好 Dot Bridge 加入后自动升为写权限。")
-        : ("个人仓库在 GitHub 上只能给写权限，对方接受后直接能写。接受后自动 @ " + cleanLogin + " 并附安装链接。");
+      var inviteNote = previewText(ownerType === "Organization" ? "preview.invite_note_org" : "preview.invite_note_user",
+        { login: cleanLogin });
+      /* i18n-exempt-begin: preview user content (the @mention comment as it is posted on GitHub) */
       var comment = "@" + cleanLogin + " 你已加入群聊仓库 " + groupObj.group + "。请安装 Dot Bridge：（安装链接）" +
         "\n装好后在侧边栏“＋ 添加群组”粘贴本仓库链接加入。";
       if (ownerType === "Organization") comment += "加入后会自动获得写权限。";
+      /* i18n-exempt-end */
       var previewHash = mockHexHash("invite:" + groupObj.group + ":" + cleanLogin + ":" + ownerType + ":" + inviteNote + ":" + comment);
       var receipt = {
         key: groupObj.group,
@@ -3421,24 +3489,24 @@
         return callApi("client_invite_confirm", [key, login, previewHash, flag]);
       }
       if (!flag || typeof previewHash !== "string" || !previewHash) {
-        return Promise.resolve({ ok: false, error: "请先确认邀请预览" });
+        return Promise.resolve({ ok: false, error: previewText("preview.invite_confirm_first") });
       }
       var groupObj = findMockGroup(key);
       if (!groupObj) {
-        return Promise.resolve({ ok: false, error: "群组未添加" });
+        return Promise.resolve({ ok: false, error: previewText("preview.group_not_added") });
       }
       var saved = mockState.invitePreviews[groupObj.group];
       if (!saved || saved.preview_hash !== previewHash || saved.login !== login) {
-        return Promise.resolve({ ok: false, error: "预览哈希不符，请重新预览" });
+        return Promise.resolve({ ok: false, error: previewText("preview.preview_hash_mismatch") });
       }
       if (String(login || "").toLowerCase() === "pushfail") {
-        return Promise.resolve({ ok: false, error: "发送仓库邀请失败，请检查管理员权限后重试" });
+        return Promise.resolve({ ok: false, error: previewText("preview.invite_failed") });
       }
       delete mockState.invitePreviews[groupObj.group];
       return Promise.resolve({
         ok: true,
         key: groupObj.group,
-        status: "已邀请",
+        status: previewText("preview.invite_sent"),
         github_invite: "sent",
         sha: null
       });
@@ -3450,12 +3518,10 @@
       }
       var groupObj = findMockGroup(key);
       if (!groupObj) {
-        return Promise.resolve({ ok: false, error: "群组不存在" });
+        return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
       }
       var localOnly = Boolean(groupObj.readonly);
-      var desc = localOnly
-        ? "只读群无法通知其他成员，只会从本机移除。你的工作目录和 GitHub 权限不受影响。"
-        : "退出后将在成员名单中标记为已退出，其他成员的 Dot Bridge 会收到退群通知，并清理本机该群数据。你的工作目录和 GitHub 权限不受影响。";
+      var desc = previewText(localOnly ? "preview.leave_desc_local" : "preview.leave_desc");
       var previewHash = mockHexHash("leave:" + groupObj.group + ":" + String(localOnly) + ":" + desc);
       var receipt = {
         key: groupObj.group,
@@ -3473,18 +3539,18 @@
         return callApi("client_leave_group_confirm", [key, previewHash, flag]);
       }
       if (!flag || typeof previewHash !== "string" || !previewHash) {
-        return Promise.resolve({ ok: false, error: "请先确认退出群预览" });
+        return Promise.resolve({ ok: false, error: previewText("preview.leave_confirm_first") });
       }
       var saved = mockState.leavePreviews[key];
       if (!saved || saved.preview_hash !== previewHash) {
-        return Promise.resolve({ ok: false, error: "预览哈希不符，请重新操作" });
+        return Promise.resolve({ ok: false, error: previewText("preview.preview_hash_mismatch_redo") });
       }
       var before = mockState.groups.length;
       mockState.groups = mockState.groups.filter(function (g) {
         return g && g.group !== key;
       });
       if (mockState.groups.length === before) {
-        return Promise.resolve({ ok: false, error: "群组不存在" });
+        return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
       }
       delete mockState.leavePreviews[key];
       delete mockState.messagesByGroup[key];
@@ -3505,7 +3571,7 @@
       return Promise.resolve({
         ok: true,
         key: key,
-        status: "已退出",
+        status: previewText("preview.left_status"),
         local_only: Boolean(saved.local_only)
       });
     },
@@ -3555,11 +3621,13 @@
       if (isPywebviewPresent()) {
         return callApi("admin_groups", [flag]);
       }
+      /* i18n-exempt-begin: preview user content (group names) */
       var specs = [
         { group: "moonfen/field-notes", fallbackLabel: "月沼观测站", admin: true },
         { group: "moonfen/trail-map", fallbackLabel: "栈道地图组", admin: true },
         { group: "moonfen/sketchbook", fallbackLabel: "水鸟绘本组", admin: false }
       ];
+      /* i18n-exempt-end */
       var groups = [];
       specs.forEach(function (spec) {
         var found = findMockGroup(spec.group);
@@ -3586,13 +3654,13 @@
         return callApi("announce_preview", [groupList, cleanText]);
       }
       if (!groupList.length) {
-        return Promise.resolve({ ok: false, error: "请至少选择一个群组" });
+        return Promise.resolve({ ok: false, error: previewText("preview.announce_pick_group") });
       }
       if (!cleanText.trim()) {
-        return Promise.resolve({ ok: false, error: "公告内容不能为空" });
+        return Promise.resolve({ ok: false, error: previewText("preview.announce_empty") });
       }
       if (cleanText.length > 2000) {
-        return Promise.resolve({ ok: false, error: "公告内容不能超过 2000 字" });
+        return Promise.resolve({ ok: false, error: previewText("preview.announce_too_long", { max: 2000 }) });
       }
       var adminKeys = {
         "moonfen/field-notes": true,
@@ -3604,7 +3672,7 @@
         var gKey = groupList[i];
         var gObj = findMockGroup(gKey);
         if (!gObj || !adminKeys[gKey]) {
-          return Promise.resolve({ ok: false, group: gKey, error: "没有该群组的管理员权限" });
+          return Promise.resolve({ ok: false, group: gKey, error: previewText("preview.announce_not_admin") });
         }
         var gLabel = gObj.label || gObj.group;
         labelsByKey[gKey] = gLabel;
@@ -3640,11 +3708,11 @@
         return callApi("announce_send", [groupList, cleanText, hash]);
       }
       if (!groupList.length || !cleanText.trim() || !hash) {
-        return Promise.resolve({ ok: false, error: "参数不完整，请重新预览" });
+        return Promise.resolve({ ok: false, error: previewText("preview.announce_incomplete") });
       }
       var saved = mockState.announcePreviews[hash];
       if (!saved || saved.text !== cleanText || JSON.stringify(saved.groups) !== JSON.stringify(groupList)) {
-        return Promise.resolve({ ok: false, error: "预览已变化，请重新预览" });
+        return Promise.resolve({ ok: false, error: previewText("preview.announce_preview_changed"), code: "preview_changed" });
       }
       var nowSec = Math.floor(Date.now() / 1000);
       var results = [];
@@ -3723,7 +3791,7 @@
       writeStorage(BACKEND_KEY, id);
       return Promise.resolve({
         ok: true,
-        message: "已切换到 " + findLabel(mockState.options, id) + "，之后的分析都用它"
+        message: previewText("preview.backend_set", { label: findLabel(mockState.options, id) })
       });
     },
 
@@ -3735,13 +3803,13 @@
         return opt && opt.id === id;
       });
       if (!valid || id === "file") {
-        return Promise.resolve({ ok: false, error: "参数无效" });
+        return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
       mockState.handoff = id;
       writeStorage(HANDOFF_KEY, id);
       return Promise.resolve({
         ok: true,
-        message: "转到去处已切换为 " + findLabel(mockState.handoff_options, id)
+        message: previewText("preview.handoff_set", { label: findLabel(mockState.handoff_options, id) })
       });
     },
 
@@ -3750,21 +3818,21 @@
         return callApi("set_language", [id]);
       }
       mockState.language = id;
+      if (setupMock) setupMock.language = id;
       writeStorage(LANG_KEY, id);
-      return Promise.resolve({
-        ok: true,
-        message: "已切换界面语言为 " + findLabel(mockState.languages, id)
-      });
+      // The backend answers in the language it has just switched to. The sidebar switches the page before it
+      // shows the message, so the text is worked out when it is read.
+      return Promise.resolve(localized({ ok: true }, "message", "preview.language_set",
+        { label: findLabel(mockState.languages, id) }));
     },
 
     updateStatus: function () {
       if (isPywebviewPresent()) return callApi("client_update_status", []);
       var mode = getQueryParam("update");
       var available = mode === "available";
-      var notes = { zh: "改进了群组通知。", en: "Improved group notifications.", ja: "グループ通知を改善しました。" };
       return Promise.resolve({
         ok: true, current: "0.10.0", available: available ? "0.11.0" : null,
-        notes: available ? notes[getQueryParam("lang") || mockState.language] || notes.zh : "", can_install: available,
+        notes: available ? previewText("preview.update_notes") : "", can_install: available,
         last_check: Math.floor(Date.now() / 1000), error: mode === "error" ? "unverified" : null
       });
     },
@@ -3777,17 +3845,23 @@
     updatePreview: async function () {
       if (isPywebviewPresent()) return callApi("client_update_preview", []);
       var status = await DotBridgeData.updateStatus();
-      if (!status.available) return { ok: false, error: status.error || "No verified update available" };
-      var labels = { zh: "模型意见", en: "Model opinion", ja: "モデルの意見" };
+      if (!status.available) {
+        return status.error === "unverified"
+          ? { ok: false, error: previewText("preview.update_unverified"), code: "unverified" }
+          : { ok: false, error: previewText("preview.update_none_verified"), code: "preview_changed" };
+      }
       var aiMode = getQueryParam("update_ai");
       var modelOpinion = status.notes;
       var analysisError = null;
+      var analysisCode = null;
       if (aiMode === "none") {
+        // No AI backend chosen: the backend says so and marks it.
         modelOpinion = null;
-        analysisError = null;
+        analysisError = previewText("preview.update_no_ai");
+        analysisCode = "no_ai";
       } else if (aiMode === "error") {
         modelOpinion = null;
-        analysisError = "Analysis unavailable";
+        analysisError = previewText("preview.update_analysis_unavailable");
       } else if (aiMode === "pending") {
         modelOpinion = null;
         analysisError = "pending";
@@ -3795,20 +3869,24 @@
       return {
         ok: true, version: status.available, notes: status.notes, can_install: true,
         files: { added: ["swall/new.py"], modified: ["swall/notices.py"], removed: ["swall/old.py"] },
-        model_opinion: modelOpinion, opinion_label: labels[getQueryParam("lang") || mockState.language] || labels.zh,
-        analysis_error: analysisError, preview_hash: "a".repeat(64)
+        model_opinion: modelOpinion, opinion_label: previewText("preview.update_opinion_label"),
+        analysis_error: analysisError, analysis_code: analysisCode, preview_hash: "a".repeat(64)
       };
     },
 
     updateInstall: function (previewHash, confirm) {
       if (isPywebviewPresent()) return callApi("client_update_install", [previewHash, confirm === true]);
-      if (getQueryParam("update") === "available" && confirm === true && previewHash === "a".repeat(64)) {
-        if (getQueryParam("update_install_error") === "1") {
-          return Promise.resolve({ ok: false, error: "Asset SHA-256 mismatch" });
-        }
-        return Promise.resolve({ ok: true, result: "launched", version: "0.11.0" });
+      if (confirm !== true) {
+        return Promise.resolve({ ok: false, error: previewText("preview.update_confirm_required"), code: "confirm_required" });
       }
-      return Promise.resolve({ ok: false, error: "Update confirmation required" });
+      // As the backend: no update to install, or a preview other than the one shown.
+      if (getQueryParam("update") !== "available" || previewHash !== "a".repeat(64)) {
+        return Promise.resolve({ ok: false, error: previewText("preview.update_preview_changed"), code: "preview_changed" });
+      }
+      if (getQueryParam("update_install_error") === "1") {
+        return Promise.resolve({ ok: false, error: previewText("preview.update_sha_mismatch"), code: "sha_mismatch" });
+      }
+      return Promise.resolve({ ok: true, result: "launched", version: "0.11.0" });
     },
 
     scanNow: function () {
@@ -3820,16 +3898,16 @@
 
     composePreview: function (group, recipients, letterType, subject, body, mention, replyTo) {
       var toList = Array.isArray(recipients) ? recipients.slice() : [];
-      var cleanType = letterType || "提问";
+      var cleanType = letterType || "提问";  // i18n: wire
       var cleanSubject = typeof subject === "string" ? subject : "";
       var cleanBody = typeof body === "string" ? body : "";
       var cleanMention = Boolean(mention);
       var cleanReplyTo = replyTo || null;
       if (!toList.length) {
-        return Promise.resolve({ ok: false, error: "请至少选择一位收件人" });
+        return Promise.resolve({ ok: false, error: previewText("preview.recipient_required") });
       }
       if (!cleanBody.trim()) {
-        return Promise.resolve({ ok: false, error: "请输入消息正文" });
+        return Promise.resolve({ ok: false, error: previewText("preview.body_required") });
       }
       if (isPywebviewPresent()) {
         return callApi("client_compose_preview", [
@@ -3846,7 +3924,7 @@
         "---",
         "from: " + mockState.me,
         "to: " + toList.join(", "),
-        "mention: " + (cleanMention ? "是" : "否"),
+        "mention: " + (cleanMention ? "是" : "否"),  // i18n: preview (the letter format's mention values)
         "type: " + cleanType
       ];
       if (cleanReplyTo) {
@@ -3883,7 +3961,7 @@
       replaceId
     ) {
       var toList = Array.isArray(recipients) ? recipients.slice() : [];
-      var cleanType = letterType || "提问";
+      var cleanType = letterType || "提问";  // i18n: wire
       var cleanSubject = typeof subject === "string" ? subject : "";
       var cleanBody = typeof body === "string" ? body : "";
       var cleanMention = Boolean(mention);
@@ -3924,7 +4002,7 @@
         type: cleanType,
         mention: cleanMention,
         reply_to: cleanReplyTo || "",
-        title: cleanSubject || (cleanReplyTo ? "回复消息" : cleanType + "消息"),
+        title: cleanSubject || (cleanReplyTo ? "回复消息" : cleanType + "消息"),  // i18n: preview (a title in the letter)
         summary: cleanBody.slice(0, 200),
         read_by_me: null,
         read_by: [],
@@ -3952,7 +4030,7 @@
       }
       return Promise.resolve({
         ok: true,
-        message: cleanReplyTo ? "回复已推送" : "信件已推送"
+        message: previewText(cleanReplyTo ? "preview.reply_pushed" : "preview.letter_pushed")
       });
     },
 
@@ -3978,7 +4056,7 @@
         });
       }
       if (!computeSetupReady(setupMock) || setupMock.choice_required || !buildSetupBackendOptions(setupMock).options.some(function (o) { return o.id === setupMock.backend && o.available; })) {
-        return Promise.resolve({ ok: false, error: "仍有必需项未就绪" });
+        return Promise.resolve({ ok: false, error: previewText("preview.setup_not_ready") });
       }
       return Promise.resolve({ ok: true });
     },
@@ -4037,9 +4115,9 @@
         ok: true,
         language: setupMock.language,
         languages: [
-          { id: "zh", label: "中文" },
+          { id: "zh", label: "中文" },  // i18n: lang-name
           { id: "en", label: "English" },
-          { id: "ja", label: "日本語" }
+          { id: "ja", label: "日本語" }  // i18n: lang-name
         ],
         handoff_options: setupMock.handoff_options,
         handoff_target: setupMock.handoff_target,
@@ -4056,12 +4134,12 @@
         return callApi("client_set_preferences", [values]);
       }
       if (!values || typeof values !== "object" || !Object.keys(values).length) {
-        return Promise.resolve({ ok: false, error: "参数无效" });
+        return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
       if (Object.prototype.hasOwnProperty.call(values, "language")) {
         var lang = values.language;
         if (lang !== "zh" && lang !== "en" && lang !== "ja") {
-          return Promise.resolve({ ok: false, error: "不支持的语言" });
+          return Promise.resolve({ ok: false, error: previewText("preview.language_unsupported") });
         }
         setupMock.language = lang;
         mockState.language = lang;
@@ -4078,7 +4156,7 @@
         } else {
           var validHt = setupMock.handoff_options.some(function (o) { return o && o.id === ht; });
           if (!validHt) {
-            return Promise.resolve({ ok: false, error: "所选转交目标不可用" });
+            return Promise.resolve({ ok: false, error: previewText("preview.handoff_target_unavailable") });
           }
           setupMock.handoff_target = ht;
           setupMock.handoff_saved = true;
@@ -4184,7 +4262,7 @@
         return callApi("client_setup_install", [tool, flag]);
       }
       if (tool !== "git" && tool !== "gh") {
-        return Promise.resolve({ ok: false, error: "参数无效" });
+        return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
       if (!flag) {
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "need_confirm") });
@@ -4316,6 +4394,12 @@
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "invalid_job") });
       }
       active.tick += 1;
+      if (active.tick > 4 && getQueryParam("gh_login") === "timeout") {
+        // ?gh_login=timeout: nobody enters the code, and the backend gives up as it does after its wait.
+        active.done = true;
+        return Promise.resolve({ ok: false, job: job, done: true, phase: "failed", code: null, url: null,
+          error: previewText("preview.gh_auth_timeout") });
+      }
       if (active.tick <= 4) {
         return Promise.resolve({
           ok: true,
@@ -4365,7 +4449,7 @@
         return callApi("client_setup_open_cli", [backend, action, flag, expected]);
       }
       if (["claude", "codex", "agy"].indexOf(backend) === -1 || ["install", "login"].indexOf(action) === -1) {
-        return Promise.resolve({ ok: false, error: "参数无效" });
+        return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
       if (!flag) {
         return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "need_confirm") });
@@ -4405,7 +4489,7 @@
       }
       var row = setupMock.providers.find(function (p) { return p.id === provider; });
       if (!row) {
-        return Promise.resolve({ ok: false, error: "未知服务商" });
+        return Promise.resolve({ ok: false, error: previewText("preview.provider_unknown") });
       }
       var cleanKey = typeof key === "string" ? key.trim() : "";
       cleanUrl = apiBaseUrl(provider, cleanUrl);
@@ -4432,7 +4516,7 @@
       }
       var row = setupMock.providers.find(function (p) { return p.id === provider; });
       if (!row) {
-        return Promise.resolve({ ok: false, error: "未知服务商" });
+        return Promise.resolve({ ok: false, error: previewText("preview.provider_unknown") });
       }
       if (provider === setupMock.backend) return Promise.resolve({ok: false});
       row.configured = false;
@@ -4451,7 +4535,7 @@
       }
       var row = setupMock.providers.find(function (p) { return p.id === provider; });
       if (!row) {
-        return Promise.resolve({ ok: false, error: "未知服务商" });
+        return Promise.resolve({ ok: false, error: previewText("preview.provider_unknown") });
       }
       cleanUrl = apiBaseUrl(provider, cleanUrl);
       var error = mockApiError(row, cleanKey, cleanModel, cleanUrl);
