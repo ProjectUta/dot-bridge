@@ -109,7 +109,7 @@ def status(config, provider):
         row.update(fields)
         if not key:
             raise ValueError("请先保存 API 密钥")
-        row.update(configured=True, masked_tail="尾号 " + key[-4:])
+        row.update(configured=True, masked_tail=f"尾号 {key[-4:]}")
     except ValueError as error:
         row["error"] = str(error)
     return row
@@ -206,7 +206,7 @@ def _quota(detail):
     return any(word in detail for word in (
         "insufficient_quota", "insufficient_balance", "insufficient balance", "credit balance",
         "insufficient credits", "billing", "quota exceeded", "quota_exceeded", "exceeded your current quota",
-        "余额不足", "配额不足"))
+        "余额不足", "配额不足"))  # i18n: wire
 
 
 def _failure(code, detail):

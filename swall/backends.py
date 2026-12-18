@@ -140,7 +140,7 @@ def selection(config, data=None, *, settings=None):
             return value, ""
     except (OSError, ValueError, AttributeError):
         pass
-    return "none", "警告：settings.json 与配置不一致或尚未确认，已暂停 AI 分析。"
+    return "none", "警告：settings.json 与配置不一致或尚未确认，已暂停 AI 分析。"  # i18n: cli
 
 
 def confirmed_skip(data):

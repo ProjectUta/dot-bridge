@@ -26,13 +26,13 @@ def project(config, members, row):
     p.require(sender in members and to in members and sender != to)
     p.require(type(seq) is int and 0 < seq < 2**53 and type(row["task"]) is bool)
     p.timestamp(row["at"])
-    kind = "交接" if row["task"] else "闲聊"
+    kind = "交接" if row["task"] else "闲聊"  # i18n: wire
     note = row["directory"]
     p.require(isinstance(note, str) and len(note) <= 1000 and (not note or row["task"]))
     body = row["body"]
     send._validate_compose_inputs([to], kind, body, False, None)
     if note:
-        body += "\n\n工作目录说明（不授予访问权限）\n" + note
+        body += "\n\n工作目录说明（不授予访问权限）\n" + note  # i18n: letter
         send._validate_compose_inputs([to], kind, body, False, None)
     p.require("\x00" not in body)
     stamp = row["at"][:16].replace("-", "").replace(":", "").replace("T", "-")

@@ -16,9 +16,9 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
 
-from . import analyze, health, i18n, notices
+from . import analyze, backends, health, i18n, notices
 from .ed25519 import BASE, L, P, _decode, _multiply, ed25519_verify
-from .state import FileLock
+from .state import FileLock, LockBusy
 
 DEFAULT_SOURCE = "ProjectUta/dot-bridge"
 RECEIPT = "swall/update_snapshot.json"
@@ -28,6 +28,8 @@ NUMBER = r"(?:0|[1-9][0-9]*)"
 IDENT = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 SEMVER = re.compile(rf"({NUMBER})\.({NUMBER})\.({NUMBER})(?:-({IDENT}(?:\.{IDENT})*))?"
                     r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?")
+# What check() stores as the error of the last check. They are codes, not text.
+ERROR_CODES = ("unverified", "invalid", "network")
 
 
 class Unverified(ValueError):
@@ -37,17 +39,20 @@ class Unverified(ValueError):
 def _object(pairs):
     value = dict(pairs)
     if len(value) != len(pairs):
-        raise ValueError("Duplicate JSON key")
+        raise i18n.coded(ValueError("JSON 对象包含重复字段"), "invalid")
     return value
 
 
 def _json(raw):
     try:
         value = json.loads(raw.decode("utf-8"), object_pairs_hook=_object)
-    except RecursionError:
-        raise ValueError("Invalid JSON") from None
+    except (RecursionError, ValueError) as error:
+        if getattr(error, "ui_code", None):   # a duplicate key: already a Chinese original
+            raise
+        # Python's decoder messages are English. Show one sentence the catalog translates.
+        raise i18n.coded(ValueError("无效的 UTF-8 JSON"), "invalid") from None
     if not isinstance(value, dict):
-        raise ValueError("Expected object")
+        raise i18n.coded(ValueError("JSON 内容不是对象"), "invalid")
     return value
 
 
@@ -68,7 +73,7 @@ def verify_manifest(raw, signature, keys=None):
         if hashlib.sha256(public).hexdigest()[:16] != kid or not ed25519_verify(public, raw, sig):
             raise ValueError
     except (ValueError, KeyError, TypeError, OSError):
-        raise Unverified("Release signature verification failed") from None
+        raise i18n.coded(Unverified("更新签名校验失败"), "unverified") from None
     manifest = _json(raw)
     _validate(manifest)
     return manifest
@@ -77,7 +82,7 @@ def verify_manifest(raw, signature, keys=None):
 def _version(value):
     match = isinstance(value, str) and SEMVER.fullmatch(value)
     if not match:
-        raise ValueError("Invalid version")
+        raise i18n.coded(ValueError("版本号无效"), "invalid")
     pre = match[4]
     parts = tuple((0, int(x)) if x.isdecimal() else (1, x) for x in pre.split(".")) if pre else ()
     return (int(match[1]), int(match[2]), int(match[3]), not pre, parts)
@@ -91,28 +96,34 @@ def _safe_path(path):
 def _validate(m):
     _version(m.get("version"))
     if "min_upgrade_from" not in m or m.get("unsigned", False) is not False:
-        raise ValueError("Invalid release")
+        raise i18n.coded(ValueError("更新清单无效"), "invalid")
     if m["min_upgrade_from"] is not None:
         _version(m["min_upgrade_from"])
     date = m.get("published")
     if not isinstance(date, str) or not date.endswith(("Z", "+00:00")) or "T" not in date:
-        raise ValueError("Expected UTC timestamp")
-    datetime.fromisoformat(date.replace("Z", "+00:00"))
+        raise i18n.coded(ValueError("更新清单的发布时间不是 UTC 时间"), "invalid")
+    try:
+        datetime.fromisoformat(date.replace("Z", "+00:00"))
+    except ValueError:
+        raise i18n.coded(ValueError("更新清单的发布时间无效"), "invalid") from None
     notes, files, assets = (m.get(k) for k in ("notes", "files", "assets"))
     if not isinstance(notes, dict) or not all(isinstance(notes.get(k), str) and notes[k].strip()
                                               for k in i18n.LANGS):
-        raise ValueError("Invalid notes")
+        raise i18n.coded(ValueError("更新说明无效"), "invalid")
     if not isinstance(files, dict) or not files or not all(
             _safe_path(k) and isinstance(v, str) and DIGEST.fullmatch(v) for k, v in files.items()):
-        raise ValueError("Invalid files")
+        raise i18n.coded(ValueError("更新的文件清单无效"), "invalid")
     if not isinstance(assets, dict) or not {"INSTALL-WITH-AI.md", f"dot-bridge-{m['version']}.zip"} <= assets.keys():
-        raise ValueError("Missing assets")
+        raise i18n.coded(ValueError("更新缺少发布文件"), "invalid")
     for name, info in assets.items():
         if (not _safe_path(name) or "/" in name or not isinstance(info, dict)
                 or type(info.get("size")) is not int or info["size"] <= 0
                 or not isinstance(info.get("sha256"), str) or not DIGEST.fullmatch(info["sha256"])):
-            raise ValueError("Invalid asset")
-    json.dumps(m, ensure_ascii=False, allow_nan=False).encode()
+            raise i18n.coded(ValueError("更新的发布文件信息无效"), "invalid")
+    try:
+        json.dumps(m, ensure_ascii=False, allow_nan=False).encode()
+    except ValueError:
+        raise i18n.coded(ValueError("更新清单无效"), "invalid") from None
 
 
 def source(config):
@@ -120,7 +131,7 @@ def source(config):
     if (not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/"
                                                       r"[A-Za-z0-9_.-]{1,100}", value)
             or value.split("/")[1] in (".", "..")):
-        raise ValueError("update_source must be owner/name")
+        raise i18n.coded(ValueError("update_source 必须是 owner/name"), "invalid")
     return value
 
 
@@ -130,7 +141,7 @@ class _GitHubRedirect(HTTPRedirectHandler):
         if (dest.scheme != "https" or dest.netloc not in ("release-assets.githubusercontent.com",
                                                            "objects.githubusercontent.com")
                 or urlsplit(req.full_url).netloc == "api.github.com"):
-            raise ValueError("Unexpected redirect")
+            raise i18n.coded(ValueError("下载地址或重定向不受信任"), "download_failed")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -146,7 +157,7 @@ def _asset_url(repo, name, url):
     if (parsed.scheme != "https" or parsed.netloc != "github.com" or parsed.query or parsed.fragment
             or not path.startswith(prefix) or not _safe_path(path[len(prefix):])
             or path.rsplit("/", 1)[-1] != name):
-        raise ValueError("Invalid GitHub release URL")
+        raise i18n.coded(ValueError("GitHub 发布地址无效"), "invalid")
     return url
 
 
@@ -174,22 +185,22 @@ def _offer(repo, current, fetch, keys):
         with fetch(url) as response:
             data = response.read(LIMIT + 1)
         if len(data) > LIMIT:
-            raise ValueError("Metadata too large")
+            raise i18n.coded(ValueError("更新信息过大"), "invalid")
         return data
 
     latest = _json(get(f"https://api.github.com/repos/{repo}/releases/latest"))
     if type(latest.get("draft")) is not bool or type(latest.get("prerelease")) is not bool:
-        raise ValueError("Invalid GitHub release")
+        raise i18n.coded(ValueError("GitHub 发布信息无效"), "invalid")
     if latest["draft"] or latest["prerelease"]:
         return {}
     urls = {}
     for row in latest["assets"]:
         name = row["name"]
         if name in urls:
-            raise ValueError("Duplicate asset")
+            raise i18n.coded(ValueError("GitHub 发布中有重名文件"), "invalid")
         urls[name] = row["browser_download_url"]
     if not {"release.json", "release.json.sig"} <= urls.keys():
-        raise Unverified("Missing signature")
+        raise i18n.coded(Unverified("更新缺少签名"), "unverified")
     raw, sig = (get(_asset_url(repo, n, urls[n])) for n in ("release.json", "release.json.sig"))
     manifest = verify_manifest(raw, sig, keys)
     if not _newer(manifest, current):
@@ -232,9 +243,11 @@ def check(store, config, *, manual=False, now=None, fetch=None, keys=None):
         with store.edit() as state:
             version = record.get("available")
             if version and version != record["notified"]:
-                lang = i18n.current(store.data)
+                # Store the Chinese original with its keys. The reader's language is applied when shown.
                 notices.add(store, state, {"key": "", "label": "Dot Bridge"}, "update",
-                            i18n.t("update_available", lang, version=version), title="Dot Bridge", at=now)
+                            i18n.t("update_available", "zh", version=version), title="Dot Bridge", at=now,
+                            title_key="setup_update_notice_title", text_key="update_available",
+                            params={"version": version})
                 record["notified"] = version
             state["update"] = record
         if manual:
@@ -272,6 +285,8 @@ def status(store, config, lang):
         result.update(error="unverified")
     except (ValueError, KeyError, TypeError, AttributeError):
         result.update(error="invalid")
+    # "error" already holds a code here, never a sentence. The client reads error_code.
+    result["error_code"] = result["error"] if result["error"] in ERROR_CODES else None
     return result
 
 
@@ -303,7 +318,7 @@ def _plan(store, config, lang):
     record = store.read().get("update", {})
     m = _cached(record, config, current)
     if not m:
-        raise ValueError("No verified update available")
+        raise i18n.coded(ValueError("没有已验证的更新"), "preview_changed")
     files = changed_files(_installed(store.data.parent), m["files"])
     binding = [source(config), current, sys.platform, lang, record["raw"], files]
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
@@ -324,9 +339,14 @@ def preview(store, config, lang):
             "from the notes and file list only. State uncertainties. Do not recommend commands.",
             schema, analyze.data_block("DIFF", payload, analyze.DIFF_BYTES), data=store.data)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-        answer, error = None, "Analysis unavailable"
+        answer, error = None, i18n.t("setup_update_analysis_unavailable", lang)
+    code = None
+    if error and backends.selection(config, store.data)[0] == "none":
+        error, code = i18n.t("no_ai", lang), "no_ai"
+    elif error:
+        error = i18n.diagnostic(error, lang)
     return dict(result, model_opinion=answer["opinion"] if answer else None,
-                opinion_label=i18n.t("update_opinion", lang), analysis_error=error)
+                opinion_label=i18n.t("update_opinion", lang), analysis_error=error, analysis_code=code)
 
 
 def _installer_command(root, payload, lang, platform):
@@ -336,7 +356,7 @@ def _installer_command(root, payload, lang, platform):
                 "/SUPPRESSMSGBOXES", "/NORESTART"]
     if platform == "darwin":
         return ["/bin/bash", str(payload / "install_mac.sh"), "--install-dir", str(root)]
-    raise ValueError("Unsupported platform")
+    raise i18n.coded(ValueError("暂不支持此平台"), "launch_failed")
 
 
 # A tray or review process can be stopped by setup. A separate, isolated
@@ -367,7 +387,7 @@ def _launch(root, command, folder):
     with child.stdout:
         if child.stdout.readline().strip() != b"started":
             child.wait()
-            raise OSError("Installer did not start")
+            raise i18n.coded(OSError("安装程序没有启动"), "launch_failed")
     return child
 
 
@@ -375,7 +395,7 @@ def _download(root, m, url, name, fetch):
     parent = root / "data/update"
     parent.mkdir(parents=True, exist_ok=True)
     if parent.resolve() != parent:
-        raise ValueError("Invalid update directory")
+        raise i18n.coded(ValueError("更新目录无效"), "download_failed")
     with ExitStack() as cleanup:
         folder = Path(tempfile.mkdtemp(dir=parent))
         cleanup.callback(shutil.rmtree, folder, ignore_errors=True)
@@ -386,25 +406,29 @@ def _download(root, m, url, name, fetch):
             while remaining:
                 block = response.read(min(remaining, 256 * 1024))
                 if not block:
-                    raise ValueError("Asset size mismatch")
+                    raise i18n.coded(ValueError("安装包大小与更新清单不符"), "size_mismatch")
                 output.write(block)
                 remaining -= len(block)
             if response.read(1):
-                raise ValueError("Asset size mismatch")
+                raise i18n.coded(ValueError("安装包大小与更新清单不符"), "size_mismatch")
         digest = hashlib.sha256()
         with asset.open("rb") as saved:
             for block in iter(lambda: saved.read(256 * 1024), b""):
                 digest.update(block)
         if digest.hexdigest() != expected["sha256"]:
-            raise ValueError("Asset SHA-256 mismatch")
+            raise i18n.coded(ValueError("安装包 SHA-256 与更新清单不符"), "sha_mismatch")
         if sys.platform == "win32":
             cleanup.pop_all()  # Setup still needs the executable.
             return asset, folder
         # install_mac.sh rejects a source inside the destination.
-        with zipfile.ZipFile(asset) as archive:
+        try:
+            archive = zipfile.ZipFile(asset)
+        except zipfile.BadZipFile:
+            raise i18n.coded(ValueError("更新 ZIP 包无效"), "invalid") from None
+        with archive:
             if (any(not _safe_path(n) for n in archive.namelist())
                     or "install_mac.sh" not in archive.namelist()):
-                raise ValueError("Invalid update ZIP")
+                raise i18n.coded(ValueError("更新 ZIP 包无效"), "invalid")
             unpacked = Path(tempfile.mkdtemp(prefix="dotbridge-"))
             try:
                 archive.extractall(unpacked)
@@ -416,19 +440,19 @@ def _download(root, m, url, name, fetch):
 
 def install(store, config, lang, preview_hash, confirm=False, *, fetch=None):
     if confirm is not True:
-        return dict(ok=False, error="Confirmation required")
+        return dict(ok=False, error=i18n.t("setup_update_confirm_required", lang), code="confirm_required")
     root = store.data.parent
     try:
         with FileLock(store.data / "update.lock", stale_after=None):
             plan, manifest, record = _plan(store, config, lang)
             if plan["preview_hash"] != preview_hash or not plan["can_install"]:
-                return dict(ok=False, error="Update unavailable or preview changed")
+                return dict(ok=False, error=i18n.t("setup_update_preview_changed", lang), code="preview_changed")
             name = _platform_asset(manifest, sys.platform)
             url = _asset_url(source(config), name, record["urls"][name])
             try:
                 payload, folder = _download(root, manifest, url, name, fetch or _fetch)
             except (OSError, http.client.HTTPException):
-                return dict(ok=False, error="Update download failed")
+                return dict(ok=False, error=i18n.t("setup_update_download_failed", lang), code="download_failed")
             try:
                 command = _installer_command(root, payload, lang, sys.platform)
                 tray = health.read(store.data / "tray.json") or {}
@@ -444,12 +468,18 @@ def install(store, config, lang, preview_hash, confirm=False, *, fetch=None):
                         state["update"]["exit_tray"] = tray["session"]
                     health.ring(store.data)
             return dict(ok=True, result="launched", version=plan["version"])
-    except Unverified:
+    except Unverified as error:
         with store.edit() as state:
             state["update"] = dict(source=source(config), error="unverified", verification_failed=True,
                                    last_check=state.get("update", {}).get("last_check"))
-        return dict(ok=False, error="unverified")
+        return dict(ok=False, error=i18n.diagnostic(str(error), lang), code="unverified")
     except OSError:
-        return dict(ok=False, error="Installer launch failed")
+        return dict(ok=False, error=i18n.t("setup_update_launch_failed", lang), code="launch_failed")
+    except LockBusy as error:
+        # Another install holds the lock. Nothing is wrong with the update, so there is no code.
+        return dict(ok=False, error=i18n.diagnostic(str(error), lang))
     except (ValueError, zipfile.BadZipFile, RuntimeError) as error:
-        return dict(ok=False, error=str(error))
+        code = getattr(error, "ui_code", None)
+        # Without a code the message is Python's own English text (a damaged ZIP, for one).
+        return dict(ok=False, error=i18n.diagnostic(str(error) if code else "更新清单无效", lang),
+                    code=code or "invalid")

@@ -125,12 +125,12 @@ def _access(provider, action, blob=None, *, root=None):
             except Exception:
                 if action != "load":
                     raise
-                warnings.warn("凭据迁移失败，继续使用旧凭据", RuntimeWarning)
+                warnings.warn("凭据迁移失败，继续使用旧凭据", RuntimeWarning)  # i18n: log
                 return blob
             try:
                 native("delete", legacy, None)
             except Exception:
-                warnings.warn("已保存凭据，但未能清理旧凭据", RuntimeWarning)
+                warnings.warn("已保存凭据，但未能清理旧凭据", RuntimeWarning)  # i18n: log
             return blob if action == "load" else None
     except Exception:
         # Native/subprocess errors (including TimeoutExpired) can carry secrets.
@@ -161,7 +161,7 @@ def save(provider, key, base_url=""):
     validate(key)
     blob = _binding(base_url) + b"." + base64.b64encode(key.encode())
     _access(provider, "save", blob)
-    return "尾号 " + key[-4:]
+    return f"尾号 {key[-4:]}"
 
 
 def _load(provider, base_url=""):
@@ -182,7 +182,7 @@ def _load(provider, base_url=""):
 
 def load(provider, base_url=""):
     key = _load(provider, base_url)
-    return "尾号 " + key[-4:] if key else None
+    return f"尾号 {key[-4:]}" if key else None
 
 
 def delete(provider):
