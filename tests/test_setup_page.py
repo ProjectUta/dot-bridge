@@ -914,9 +914,17 @@ Object.assign(now.gh, {age_days: 12, update_recommended: false});
 Object.assign(now.python, {age_days: 12, update_recommended: false});
 D.setupStatus = () => Promise.resolve(now);
 await page.press($("recheck-btn"));
-const ages = $("finish-runtime-tbody").children.map(row => row.children[3]);
-assert.deepEqual(ages.map(cell => [cell.textContent, cell.classList.contains("is-aged")]), [["12 days", false], ["120 days", true], ["12 days", false]]);
+const details = $("finish-summary-list").querySelectorAll(".setup-summary-detail").slice(0, 3);
+const dates = details.map(line => line.children[0]);
+assert.deepEqual(dates.map(date => [/, 120 days ago$/.test(date.textContent), date.classList.contains("is-aged")]), [[false, false], [true, true], [false, false]]);
+details.forEach(line => assert.match(line.textContent, /^v\d\S* · released \d{4}-\d\d-\d\d/));
 assert.ok(!hidden($("finish-age-banner")));
+// A tool of the system has no release date: its version stands alone.
+const system = Object.assign({}, now, {git: Object.assign({}, now.git, {release_date: null, age_days: null, update_recommended: false})});
+D.setupStatus = () => Promise.resolve(system);
+await page.press($("recheck-btn"));
+assert.match($("finish-summary-list").querySelectorAll(".setup-summary-detail")[1].textContent, /^v[\d.]+\w*(\.\w+)*$/);
+assert.ok(hidden($("finish-age-banner")));
 """)
 
     def test_a_version_or_a_model_stays_in_one_piece(self):

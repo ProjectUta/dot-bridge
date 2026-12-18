@@ -758,7 +758,7 @@
     });
   }
 
-  // An open letter has two of these buttons, in its title row and among its actions: both go grey together.
+  // The button is in the title row, or among the actions of an open letter; a redraw may have made a new one.
   function showReadBusy(filename, busy) {
     chatFeedEl.querySelectorAll("[data-read-for]").forEach(function (btn) {
       if (btn.getAttribute("data-read-for") === filename) btn.disabled = busy;
@@ -2636,7 +2636,8 @@
       var metaRight = document.createElement("span");
       part(metaRight, "right").className = "msg-meta-right";
 
-      if (!m.delivery_failed && canMarkMessageRead(m)) {
+      // An open letter has this button among its actions.
+      if (!m.delivery_failed && canMarkMessageRead(m) && state.expandedId !== msgKey) {
         var quickReadKey = (m.group || state.groupId || "") + "/" + msgKey;
         var quickReadBusy = Boolean(state.markReadBusy[quickReadKey]);
         var quickReadBtn = document.createElement("button");

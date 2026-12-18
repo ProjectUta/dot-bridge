@@ -35,7 +35,7 @@ SPEC-client §8 安全约束照旧：页面只用 `textContent` 写数据（不�
 - 点击后的调用：
   - 有 `msg.pending && msg.queue_key` → `window.DotBridgeData.markRead(msg.queue_key)`；
   - 否则 → `window.DotBridgeData.clientMarkRead(group, msg.filename)`。
-  - `res.ok === false` → `showToast(res.error || "标记已读失败")`；成功 → 刷新（`refreshLocal()`；2026-12-17 起不再弹提示，卡片上的"已读"标记就看得出）。请求进行中按钮禁用，防止连点；2026-12-17 起只变灰、不换字，右上角和底部那排的两个一起变。
+  - `res.ok === false` → `showToast(res.error || "标记已读失败")`；成功 → 刷新（`refreshLocal()`；2026-12-17 起不再弹提示，卡片上的"已读"标记就看得出）。请求进行中按钮禁用，防止连点；2026-12-17 起只变灰、不换字，右上角的在信展开后收起，只留底部那排的。
 - 展开后底部那排里原来的"仅标已读"改名为"标为已读"，走同样的两种调用（不在队列里的未读信也显示）。
 - 已读（`unread` 为假）的信不显示这两个按钮；正展开着的那封标为已读后，底部那个变灰留到收起为止（2026-12-17）。
 

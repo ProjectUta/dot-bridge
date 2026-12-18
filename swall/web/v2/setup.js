@@ -60,7 +60,7 @@
         "Dot Bridge 使用独立的私有 Git 与 GitHub CLI，不修改全局 Git 配置。",
         "登录 GitHub 账号以便收发群聊信件，并确认用于提交的署名信息。",
         "选择本机已有的 AI 命令行工具，或模型 API。",
-        "核对全部必需项与内置运行时版本。"
+        "核对全部必需项，然后完成。"
       ],
       step_meta_done: "已完成",
       step_meta_pending: "待配置",
@@ -225,13 +225,10 @@
       ai_skip_dialog_confirm: "确认跳过（不用 AI 分析）",
       /* Step 5 */
       finish_checklist_title: "环境与配置核对",
-      finish_runtime_title: "内置运行时版本与发布日期",
       finish_age_title: "建议更新 Dot Bridge",
       finish_age_body: "检测到部分内置运行时的上游发布日期已满 90 天，建议尽快更新 Dot Bridge 以获取最新安全修复。",
-      rt_col_name: "组件",
-      rt_col_version: "版本",
-      rt_col_date: "上游发布日期",
-      rt_col_age: "距今",
+      sum_released: "{date} 发布",
+      sum_released_aged: "{date} 发布，已 {n} 天",
       sum_python: "Python 运行时",
       sum_git: "Git",
       sum_gh: "GitHub CLI (gh)",
@@ -323,7 +320,7 @@
         "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your global Git config.",
         "Sign in to GitHub to send and receive group letters, and verify your Git commit identity.",
         "Choose an AI command-line tool on this device, or a model API.",
-        "Review all required checks and bundled runtime versions before finishing setup."
+        "Check that everything required is ready, then finish."
       ],
       step_meta_done: "Done",
       step_meta_pending: "Pending",
@@ -488,13 +485,10 @@
       ai_skip_dialog_confirm: "Confirm skip (no AI analysis)",
       /* Step 5 */
       finish_checklist_title: "Setup checklist",
-      finish_runtime_title: "Bundled runtime versions and release dates",
       finish_age_title: "Updating Dot Bridge is recommended",
       finish_age_body: "One or more bundled runtimes are 90+ days past their upstream release date. Consider updating Dot Bridge for the latest fixes.",
-      rt_col_name: "Component",
-      rt_col_version: "Version",
-      rt_col_date: "Released",
-      rt_col_age: "Age",
+      sum_released: "released {date}",
+      sum_released_aged: "released {date}, {n} days ago",
       sum_python: "Python runtime",
       sum_git: "Git",
       sum_gh: "GitHub CLI (gh)",
@@ -586,7 +580,7 @@
         "Dot Bridge 専用の Git と GitHub CLI を利用します。グローバル Git 設定は変更しません。",
         "グループの手紙の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
         "この端末にある AI のコマンドラインツールか、モデル API を選びます。",
-        "必須項目とランタイムのバージョンを確認します。"
+        "必須項目がそろっていることを確認して完了します。"
       ],
       step_meta_done: "完了",
       step_meta_pending: "未設定",
@@ -751,13 +745,10 @@
       ai_skip_dialog_confirm: "スキップを確定（AI 分析なし）",
       /* Step 5 */
       finish_checklist_title: "セットアップ確認一覧",
-      finish_runtime_title: "内蔵ランタイムのバージョンとリリース日",
       finish_age_title: "Dot Bridge の更新をおすすめします",
       finish_age_body: "一部の内蔵ランタイムが公式リリース日から 90 日以上経過しています。最新の修正のため Dot Bridge の更新をご検討ください。",
-      rt_col_name: "コンポーネント",
-      rt_col_version: "バージョン",
-      rt_col_date: "公式リリース日",
-      rt_col_age: "経過",
+      sum_released: "{date} リリース",
+      sum_released_aged: "{date} リリース（{n} 日前）",
       sum_python: "Python ランタイム",
       sum_git: "Git",
       sum_gh: "GitHub CLI (gh)",
@@ -947,12 +938,6 @@
   var finishAgeBannerEl = document.getElementById("finish-age-banner");
   var finishChecklistTitleEl = document.getElementById("finish-checklist-title");
   var finishSummaryListEl = document.getElementById("finish-summary-list");
-  var finishRuntimeTitleEl = document.getElementById("finish-runtime-title");
-  var rtColNameEl = document.getElementById("rt-col-name");
-  var rtColVersionEl = document.getElementById("rt-col-version");
-  var rtColDateEl = document.getElementById("rt-col-date");
-  var rtColAgeEl = document.getElementById("rt-col-age");
-  var finishRuntimeTbodyEl = document.getElementById("finish-runtime-tbody");
 
   /* Footer & Dialog */
   var backBtnEl = document.getElementById("back-btn");
@@ -3415,6 +3400,7 @@
         name: t("sum_python"),
         required: true,
         state: pyOk ? "ok" : "missing",
+        runtime: pyOk && st.python,
         detail: pyOk ? ("v" + (st.python.version || "")) : t(state.status ? "status_missing" : "status_unknown"),
         step: null
       },
@@ -3422,6 +3408,7 @@
         name: t("sum_git"),
         required: true,
         state: gitOk ? "ok" : "missing",
+        runtime: gitOk && st.git,
         detail: gitOk ? (st.git.version ? "v" + st.git.version : t("status_ready")) : ((st.git && st.git.error) || toolGap),
         step: 1
       },
@@ -3429,6 +3416,7 @@
         name: t("sum_gh"),
         required: true,
         state: ghOk ? "ok" : "missing",
+        runtime: ghOk && st.gh,
         detail: ghOk ? ("v" + (st.gh.version || "")) : ((st.gh && st.gh.error) || toolGap),
         step: 1
       },
@@ -3509,6 +3497,17 @@
           detEl.appendChild(pathEl);
         }
 
+        /* Dot Bridge's own copies say when their version came out; a tool of the system has no date here. */
+        if (r.runtime && r.runtime.release_date) {
+          var aged = Boolean(r.runtime.update_recommended) && typeof r.runtime.age_days === "number";
+          var dateEl = document.createElement("span");
+          if (aged) dateEl.className = "is-aged";
+          dateEl.textContent = t(aged ? "sum_released_aged" : "sum_released")
+            .replace("{date}", r.runtime.release_date).replace("{n}", String(r.runtime.age_days));
+          detEl.textContent = r.detail + " · ";
+          detEl.appendChild(dateEl);
+        }
+
         copy.appendChild(headLine);
         copy.appendChild(detEl);
         left.appendChild(icon);
@@ -3527,50 +3526,6 @@
         }
 
         finishSummaryListEl.appendChild(row);
-      });
-    });
-
-    /* Runtime versions & upstream release dates table */
-    finishRuntimeTitleEl.textContent = t("finish_runtime_title");
-    rtColNameEl.textContent = t("rt_col_name");
-    rtColVersionEl.textContent = t("rt_col_version");
-    rtColDateEl.textContent = t("rt_col_date");
-    rtColAgeEl.textContent = t("rt_col_age");
-
-    var runtimes = [
-      { label: "Python", data: st.python },
-      { label: "Git", data: st.git },
-      { label: "GitHub CLI (gh)", data: st.gh }
-    ];
-    redraw(finishRuntimeTbodyEl, [state.lang, runtimes], function () {
-      runtimes.forEach(function (rt) {
-        var tr = document.createElement("tr");
-        var d = rt.data || {};
-
-        var tdName = document.createElement("td");
-        tdName.textContent = rt.label;
-
-        var tdVer = document.createElement("td");
-        tdVer.className = "setup-runtime-mono";
-        tdVer.textContent = d.version || t("none_val");
-
-        var tdDate = document.createElement("td");
-        tdDate.className = "setup-runtime-mono";
-        tdDate.textContent = d.release_date || t("none_val");
-
-        var tdAge = document.createElement("td");
-        if (typeof d.age_days === "number") {
-          tdAge.textContent = String(d.age_days) + t("days_unit");
-          if (d.update_recommended) tdAge.className = "is-aged";
-        } else {
-          tdAge.textContent = t("none_val");
-        }
-
-        tr.appendChild(tdName);
-        tr.appendChild(tdVer);
-        tr.appendChild(tdDate);
-        tr.appendChild(tdAge);
-        finishRuntimeTbodyEl.appendChild(tr);
       });
     });
   }

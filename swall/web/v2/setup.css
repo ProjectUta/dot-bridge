@@ -1549,41 +1549,13 @@ html[data-theme="dark"] .setup-btn--danger {
   color: var(--ink-muted);
 }
 
-.setup-runtime-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.setup-runtime-table th,
-.setup-runtime-table td {
-  padding: 8px 10px;
-  text-align: left;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.setup-runtime-table th {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--ink-muted);
-}
-
-.setup-runtime-table th,
-.setup-runtime-table td:nth-child(-n + 3) {
-  white-space: nowrap;
-}
-
-.setup-runtime-table tr:last-child td {
-  border-bottom: none;
-}
-
 .setup-runtime-mono {
   font-family: var(--font-mono);
   font-size: 11.5px;
 }
 
 /* Released 90 days ago or more: what that means is said once, at the top of the page. */
-.setup-runtime-table .is-aged {
+.setup-summary-detail .is-aged {
   font-weight: 650;
   color: var(--amber-text);
 }

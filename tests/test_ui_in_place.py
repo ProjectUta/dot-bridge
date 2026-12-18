@@ -528,13 +528,14 @@ run(async () => {
   await page.ready;
   await page.settle();
   await open(page, "Title 2.md");
-  // One in the title row, one among the actions: the two are one button.
-  const both = () => all("[data-read-for]").map(el => [text(el), el.disabled]);
-  for (const i of [0, 1]) {
-    page.fire(all("[data-read-for]")[i], "click");
-    assert.deepEqual(both(), [["Mark as read", true], ["Mark as read", true]]);
+  // Closed it is in the title row, open among the actions: never twice.
+  const shown = () => all("[data-read-for]").map(el => [text(el), el.disabled]);
+  for (const place of [".msg-actions", ".msg-meta"]) {
+    page.fire(one(place + " [data-read-for]"), "click");
+    assert.deepEqual(shown(), [["Mark as read", true]]);
     await page.settle();
-    assert.deepEqual([both(), toast()], [[["Mark as read", false], ["Mark as read", false]], "Scan again"]);
+    assert.deepEqual([shown(), toast()], [[["Mark as read", false]], "Scan again"]);
+    await open(page, "Title 2.md");
   }
 });
 """)
@@ -557,7 +558,7 @@ run(async () => {
   await page.settle();
   assert.deepEqual([text(pill()), pill().disabled, marks(), toast()], ["Mark as read", true, ["To review"], ""]);
   await open(page, "Title 2.md");                                      // drawn again before the event: still pressed
-  assert.deepEqual(all("[data-read-for]").map(el => el.disabled), [true, true]);
+  assert.deepEqual(all("[data-read-for]").map(el => el.disabled), [true]);
   await open(page, "Title 2.md");
   const event = async (version, over) => {
     Object.assign(chat.messages[1], over);
