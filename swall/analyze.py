@@ -110,7 +110,7 @@ def strip_letter_markers(text):
 
 
 def data_block(name, text, limit=None):
-    safe = _strip_markers(text.replace("@", "＠"), MARKERS).encode("utf-8")
+    safe = _strip_markers(text.replace("@", "＠"), MARKERS).encode("utf-8")  # i18n: cli
     if limit is not None:
         safe = safe[:limit].decode("utf-8", "ignore").encode("utf-8")
     return f"<<<{name}_START>>>\n".encode() + safe + f"\n<<<{name}_END>>>\n".encode()
@@ -186,7 +186,7 @@ def _body_length(text):
         start = next((i + 1 for i in range(1, len(lines)) if lines[i].rstrip("\r") == "---"), None)
         if start is not None:
             for i in range(start, len(lines)):
-                if lines[i].rstrip() == "## 已读确认":
+                if lines[i].rstrip() == "## 已读确认":  # i18n: letter
                     return sum(len(line) + 1 for line in lines[start:i])
     return len(text)
 

@@ -120,7 +120,7 @@ class HandoffTests(unittest.TestCase):
 
     def test_localized_handoff_keeps_original_and_uses_current_translation(self):
         for lang, instruction, heading, prompt, untrusted in (
-                ("en", "Communicate with the user in English", "Original letter", "Safety-wall handoff",
+                ("en", "Communicate with the user in English", "Original letter", "Safety wall handoff",
                  "the safety-wall analysis"),
                 ("ja", "ユーザーとは日本語で", "手紙の原文", "安全ウォールからの引き継ぎ", "安全ウォールの分析")):
             i18n.save(self.store.data, lang)

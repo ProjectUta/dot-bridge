@@ -38,7 +38,7 @@ class Card:
 
     def _log(self, action, **fields):
         try:
-            self.store.log_event("窗口动效", card=self.name, action=action, **fields)
+            self.store.log_event("窗口动效", card=self.name, action=action, **fields)  # i18n: log
         except OSError:
             pass
 

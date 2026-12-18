@@ -37,8 +37,8 @@ def _cells(row: str) -> list[str]:
     return [cell.strip() for cell in row[1:-1].split("|")]
 
 
-DEPARTED = "已退出"
-NOT_JOINED = "待填"
+DEPARTED = "已退出"  # i18n: wire
+NOT_JOINED = "待填"  # i18n: wire
 MEMBER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
@@ -65,7 +65,7 @@ def roster_table(text: str) -> dict[str, tuple[str, ...]]:
 def _roster_rows(text):
     lines = text.removeprefix("\ufeff").splitlines()
     headings = [i for i, line in enumerate(lines)
-                if re.fullmatch(r"##\s+成员名单(?:\s*[（(].*?[)）])?\s*", line)]
+                if re.fullmatch(r"##\s+成员名单(?:\s*[（(].*?[)）])?\s*", line)]  # i18n: letter
     if len(headings) != 1:
         raise ValueError("contracts.md 需要唯一的“成员名单”章节")
     start = headings[0] + 1
@@ -73,7 +73,7 @@ def _roster_rows(text):
                len(lines))
     for index in range(start, end - 1):
         header = _cells(lines[index])
-        if len(header) < 2 or header[0] not in {"名字", "用户名", "GitHub 用户名"} or header[1] != "平台":
+        if len(header) < 2 or header[0] not in {"名字", "用户名", "GitHub 用户名"} or header[1] != "平台":  # i18n: wire
             continue
         separators = _cells(lines[index + 1])
         if len(separators) != len(header) or not all(re.fullmatch(r":?-+:?", s) for s in separators):
@@ -157,19 +157,19 @@ def parse_header(lines, roster):
         return FormatError("to 中的每个名字都必须在成员名单内")
     if sender in recipients or len(set(recipients)) != len(recipients):
         return FormatError("to 不得包含发件人或重复名字")
-    mention = fields.get("mention", "是")
-    if mention not in {"是", "否"}:
+    mention = fields.get("mention", "是")  # i18n: wire
+    if mention not in {"是", "否"}:  # i18n: wire
         return FormatError("mention 只允许“是”或“否”")
     kind = fields.get("type", "")
-    if kind not in {"交接", "提问", "回复", "请求", "闲聊"}:
+    if kind not in {"交接", "提问", "回复", "请求", "闲聊"}:  # i18n: wire
         return FormatError("type 只允许交接、提问、回复、请求、闲聊")
     reply_to = fields.get("reply_to", "")
-    if (kind == "回复" or reply_to) and not valid_filename(reply_to):
+    if (kind == "回复" or reply_to) and not valid_filename(reply_to):  # i18n: wire
         return FormatError("reply_to 需要一个合法信件文件名")
     return end_header, fields, recipients
 
 
-_RECEIPT_HEADING = re.compile(rb"^" + "## 已读确认".encode() + rb"[ \t\r]*$", re.MULTILINE)
+_RECEIPT_HEADING = re.compile(rb"^" + "## 已读确认".encode() + rb"[ \t\r]*$", re.MULTILINE)  # i18n: letter
 _UNCHECKED_LINE = re.compile(rb"^- \[ \] [A-Za-z0-9][A-Za-z0-9_-]*[ \t\r]*$", re.MULTILINE)
 
 
@@ -208,11 +208,11 @@ def parse_letter(filename: str, text: str, roster: set[str], *, legacy: bool = F
         return header
     end_header, fields, recipients = header
 
-    headings = [i for i, line in enumerate(lines) if line.rstrip() == "## 已读确认"]
+    headings = [i for i, line in enumerate(lines) if line.rstrip() == "## 已读确认"]  # i18n: letter
     if legacy and not headings:
         body = "\n".join(raw[end_header + 1:])
         digest = hashlib.sha256((filename + text).encode("utf-8")).hexdigest()
-        return Letter(fields["from"], recipients, fields.get("mention", "是"), fields["type"],
+        return Letter(fields["from"], recipients, fields.get("mention", "是"), fields["type"],  # i18n: wire
                       fields.get("reply_to", ""), body, {name: True for name in recipients}, {}, digest)
     if len(headings) != 1 or headings[0] <= end_header:
         return FormatError("信头之后需要唯一的“## 已读确认”")
@@ -237,5 +237,5 @@ def parse_letter(filename: str, text: str, roster: set[str], *, legacy: bool = F
     body = "".join(line + "\n" for line in raw[end_header + 1:heading])
     prefix = "".join(line + "\n" for line in raw[:heading])
     digest = hashlib.sha256((filename + prefix).encode("utf-8")).hexdigest()
-    return Letter(fields["from"], recipients, fields.get("mention", "是"), fields["type"],
+    return Letter(fields["from"], recipients, fields.get("mention", "是"), fields["type"],  # i18n: wire
                   fields.get("reply_to", ""), body, receipts, receipt_lines, digest)

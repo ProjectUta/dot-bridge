@@ -130,7 +130,7 @@ def _build(config, repo, store, saved, gh_runner):
 
 def _preview(args, config, repo, store, gh_runner):
     path = str(Path(args.body_file).absolute()) if args.body_file is not None else None
-    options = dict(to=args.to, type=args.type if args.type is not None else ("回复" if args.reply_to else "提问"),
+    options = dict(to=args.to, type=args.type if args.type is not None else ("回复" if args.reply_to else "提问"),  # i18n: wire
                    subject=args.subject or "", mention=args.mention != "no", reply_to=args.reply_to,
                    body_file=path, body=_body(path))
     saved = dict(options=options, nonce=secrets.token_hex(16), created=time())

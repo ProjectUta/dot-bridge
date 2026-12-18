@@ -4,7 +4,7 @@ from functools import cache
 import time
 import uuid
 
-from . import history, notices, send
+from . import history, i18n, notices, send
 from .gitio import Git
 from .groups import delivery_guard, group_key, require_writable
 from .parser import roster_table
@@ -186,9 +186,12 @@ def _error(store, repo, tasks, error, *, readonly_check=False):
                 row["status"] = "failed"
                 if row["kind"] == "device":
                     continue  # Device errors stay in the peer conversation.
-                title = "已读未同步" if row["kind"] == "read" else "信件未发出"
-                notices.add(store, state, repo, "delivery_failed",
-                            f'{row["filename"]}：{row["last_error"]}', title=title)
+                title = "api_notice_read_unsynced" if row["kind"] == "read" else "api_notice_not_sent"
+                # Stored in Chinese for older readers; the keys let each reader show it in its language.
+                params = dict(filename=row["filename"], detail=row["last_error"])
+                notices.add(store, state, repo, "delivery_failed", i18n.t("api_notice_delivery_failed", "zh", **params),
+                            title=i18n.t(title, "zh"), title_key=title, text_key="api_notice_delivery_failed",
+                            params=params)
 
 
 def _read_item(task):
@@ -278,7 +281,7 @@ def _publish_reads(config, repo, store, tasks):
         return
     members_hash = send._digest(store.key(*sorted(r["id"] for r in approved)).encode())
     if plan.get("base") != base or plan.get("members_hash") != members_hash:
-        candidate = send._build(git, base, changes, "标记已读", store.data)
+        candidate = send._build(git, base, changes, "标记已读", store.data)  # i18n: wire
     send._verify(git, base, candidate, changes)
     with store.edit() as live:
         latest = live["repos"].get(group_key(repo), {})

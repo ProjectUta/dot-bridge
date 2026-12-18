@@ -254,7 +254,7 @@ def open_review(data, trigger, *, blinking=False):
         result = "launched"
     finally:
         try:
-            Store(data).log_event("托盘打开", trigger=trigger, blinking=blinking, mode="drawer", result=result)
+            Store(data).log_event("托盘打开", trigger=trigger, blinking=blinking, mode="drawer", result=result)  # i18n: log
         except OSError:
             pass  # Logging must not prevent a click or mask its original error.
 

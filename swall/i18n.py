@@ -264,8 +264,8 @@ _MESSAGES = {
     ),
     "manual_open": (
         "交接单已生成，请手动打开",
-        "Handoff note created. Open it manually.",
-        "引き継ぎメモを作成しました。手動で開いてください。",
+        "Handoff file created. Open it manually.",
+        "引き継ぎファイルを作成しました。手動で開いてください。",
     ),
     "handed_off": (
         "已交给 {label} 处理",
@@ -295,7 +295,7 @@ _MESSAGES = {
                       "固定リビジョン {pin}、メッセージのハッシュ {digest}"),
     "handoff_prompt": (
         "安全墙交接：请读 {path}，按其中说明处理。",
-        "Safety-wall handoff: please read {path} and follow its instructions.",
+        "Safety wall handoff: please read {path} and follow its instructions.",
         "安全ウォールからの引き継ぎです。{path} を読み、記載の手順に従ってください。",
     ),
     "handoff_meta": (
@@ -789,8 +789,8 @@ _DIAGNOSTICS = {
         "全員に返信する（ほかに宛先がある場合）か、既読にするだけにしてください。",
     ),
     "交接单路径无效": (
-        "Invalid handoff path.",
-        "引き継ぎメモのパスが無効です。",
+        "Invalid handoff file path.",
+        "引き継ぎファイルのパスが無効です。",
     ),
     "该仓库当前没有待确认告警": (
         "There are no pending warnings for this repository.",

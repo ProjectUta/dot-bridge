@@ -61,18 +61,18 @@ def _letter(data, filename, roster, trees, folder):
 
 
 def _summary(body):
-    if "一句话摘要" not in body:
+    if "一句话摘要" not in body:  # i18n: letter
         return ""
     inside = False
     for block in richtext.parse(body):
         if block["type"] == "heading":
             inside = (block["level"] == 2 and
-                      "".join(span["text"] for span in block["inlines"]).strip() == "一句话摘要")
+                      "".join(span["text"] for span in block["inlines"]).strip() == "一句话摘要")  # i18n: letter
         elif inside and block["type"] == "paragraph":
             return "".join(span["text"] for span in block["inlines"]).strip()[:200]
         elif inside and block["type"] == "list":
             items = ("".join(span["text"] for span in item).strip() for item in block["items"])
-            return "；".join(filter(None, items))[:200]
+            return "；".join(filter(None, items))[:200]  # i18n: letter
     return ""
 
 
@@ -224,7 +224,7 @@ def _load(repo, sha, max_letter_bytes, previous=None):
             else:
                 current = {n: checked for n, checked in letter.receipts.items() if n not in absent}
                 read = current.get(repo["me"])
-                row.update({"from": letter.sender}, departed=letter.sender in departed, to=letter.to, type=letter.type, mention=letter.mention == "是",
+                row.update({"from": letter.sender}, departed=letter.sender in departed, to=letter.to, type=letter.type, mention=letter.mention == "是",  # i18n: wire
                            reply_to=letter.reply_to, title=title, summary=_summary(letter.body),
                            excerpt=_excerpt(letter.body),
                            read_by=[member for member, checked in current.items() if checked],

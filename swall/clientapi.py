@@ -95,7 +95,18 @@ class ClientApi(SetupApi):
         return devices.change(self._config, self._store, action, values, preview_hash)
 
     def client_handshake(self):
-        return {"ok": True, "language": self._lang()}
+        if "language" in self._settings():
+            return {"ok": True, "language": self._lang()}
+        # Nothing saved yet: the sidebar and the chat card start in the display language, as the setup
+        # wizard does. Saved here (as the wizard saves it), scans, analyses and the tray use it too.
+        lang = i18n.system_language()
+        try:
+            i18n.save(self._store.data, lang)
+        except (OSError, ValueError):
+            # Unreadable settings are never replaced. Keep the pages in the language the backend answers in.
+            return {"ok": True, "language": self._lang()}
+        health.ring(self._store.data)   # The tray redraws its tooltip in this language.
+        return {"ok": True, "language": lang}
 
     def open_setup_wizard(self):
         desktop.launch("setup")
@@ -147,7 +158,7 @@ class ClientApi(SetupApi):
             if language != lang:
                 health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
             if self._set_title:
-                self._set_title(i18n.t("window_title", language))
+                self._set_title(language)   # The window's own title, in the new language.
         return {"ok": True}
 
     def client_set_backend(self, id, confirmed=False):
@@ -239,7 +250,11 @@ class ClientApi(SetupApi):
                                     defer_cache=self._history_to_save, topics=topics)
         if "inbox_oids" in listed:
             self._seen_heads[group] = (listed.get("sha"), listed["inbox_oids"])
-        return outbox.overlay(listed, state, group)
+        result = outbox.overlay(listed, state, group)
+        for row in result["letters"]:
+            if row.get("last_error"):   # A failed delivery keeps its error in Chinese in state.json.
+                row["last_error"] = i18n.diagnostic(row["last_error"], self._lang())
+        return result
 
     def _seen_inbox(self, group, state, listed):
         return {name for name, oid in listed.get("inbox_oids", {}).items()
@@ -261,14 +276,17 @@ class ClientApi(SetupApi):
             summary = dict(group=group, label=label, me=repo["me"], scope=repo.get("scope", "repo"),
                            reminder_mode=mode, reminder_follow=follow, last_activity=None)
             if repo.get("readonly"):
-                summary.update(readonly=True, readonly_reason=repo.get("readonly_reason") or "该群为只读")
+                # The saved reason stays Chinese in config.json (other code compares it); only the copy shown is translated.
+                reason = repo.get("readonly_reason")
+                summary.update(readonly=True, readonly_reason=i18n.diagnostic(reason, self._lang()) if reason
+                               else i18n.t("api_readonly", self._lang()))
             request = state.get("join_requests", {}).get(group, {})
             summary["awaiting_write"] = bool(repo.get("readonly") and request.get("sent"))
             groups.append(summary)
             remarks = self._remarks(settings, group)
             record = changes.scoped_record(state["repos"].get(group, {}), repo)
             if record.get("protocol_readonly") and not repo.get("readonly"):
-                summary.update(readonly=True, readonly_reason="该群协议版本不受支持，请更新 Dot Bridge")
+                summary.update(readonly=True, readonly_reason=i18n.t("api_readonly_protocol", self._lang()))
             try:
                 topics = {i["filename"] for i in items if i["repo"] == group}
                 topics.update(favorites.get(group, ()))
@@ -363,7 +381,7 @@ class ClientApi(SetupApi):
         from .groupadmin import add_group, _workdir
         result = add_group(self._group_config_path(), self._store, link, branch=branch, dry_run=True, lang=self._lang())
         folder = self._settings().get("default_workdir")
-        if folder and result.get("key") and result["status"] != "已添加":
+        if folder and result.get("key") and result["status"] != "已添加":  # i18n: wire
             try:
                 result["workdir"] = str(_workdir(folder, result["key"]))
             except (ValueError, RuntimeError, OSError, gitio.GitError):
@@ -408,7 +426,7 @@ class ClientApi(SetupApi):
                     state.setdefault("admin_groups", {})[key] = dict(entry, at=time.time())
             row = dict(group=key, label=group_label(repo), admin=entry["admin"] and not repo.get("readonly"))
             if "error" in entry:
-                row["error"] = entry["error"]
+                row["error"] = i18n.diagnostic(entry["error"], self._lang())   # cached in Chinese
             rows.append(row)
         return dict(ok=True, groups=rows)
 
@@ -426,7 +444,9 @@ class ClientApi(SetupApi):
             try:
                 preview = announcements.announce(self._group_config_path(), self._store, group, text)
             except Exception as error:
-                return dict(ok=False, group=group, error=f"{group}：{error}")
+                lang = self._lang()
+                return dict(ok=False, group=group,
+                            error=i18n.t("api_group_error", lang, group=group, detail=i18n.diagnostic(str(error), lang)))
             hashes[group] = preview["preview_hash"]
             rows.append(dict(group=group, label=group_label(self._repos[group]), preview_hash=hashes[group]))
         return dict(ok=True, groups=rows, text=text, preview_hash=announcements.combined_hash(hashes))
@@ -435,14 +455,17 @@ class ClientApi(SetupApi):
         self._check_announcement(groups, text)
         hashes = {group: announcements.saved_hash(self._store, group, text) for group in groups}
         if announcements.combined_hash(hashes) != preview_hash:
-            raise ValueError("公告预览已变化，请重新预览")
+            raise i18n.coded(ValueError("公告预览已变化，请重新预览"), "preview_changed")
         results = []
         for group in groups:
             try:
                 announcements.announce(self._group_config_path(), self._store, group, text, preview_hash=hashes[group])
                 results.append(dict(group=group, ok=True))
             except Exception as error:
-                results.append(dict(group=group, ok=False, error=str(error) or type(error).__name__))
+                row = dict(group=group, ok=False, error=i18n.diagnostic(str(error), self._lang()) or type(error).__name__)
+                if isinstance(getattr(error, "ui_code", None), str):
+                    row["code"] = error.ui_code
+                results.append(row)
         return dict(ok=all(row["ok"] for row in results), results=results)
 
     def client_notices(self):
@@ -682,7 +705,7 @@ class ClientApi(SetupApi):
             raise ValueError(i18n.t("bad_sha", lang))
         item = send.inbox_read_item(self._config, repo, sha, filename)
         if blob is not None and blob != item["blob_id"]:
-            return {"ok": False, "stale": True, "error": "原信版本已变化"}
+            return {"ok": False, "stale": True, "error": i18n.diagnostic("原信版本已变化", lang)}
         listed = dict(sha=sha, inbox_oids={filename: item["blob_id"]})
         same_name = (entry for entry in items if entry["filename"] == filename)
         queued = history.matching_queue(same_name, repo, listed)

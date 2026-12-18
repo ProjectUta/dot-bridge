@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+from string import Formatter
 import struct
 import sys
 from threading import Event, Lock, Thread, Timer
@@ -473,7 +474,7 @@ class Api(ClientApi):
         if id != before:
             health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
         if self._set_title:
-            self._set_title(t("window_title", id))
+            self._set_title(id)   # The window's own title, in the new language.
         mode, _ = backends.selection(self._config, self._store.data)
         message = "language_saved" if mode == "none" else "language_set"
         return {"ok": True, "message": t(message, id, label=i18n.LANGS[id])}
@@ -663,8 +664,11 @@ class Api(ClientApi):
                 except (ValueError, RuntimeError, OSError) as error:
                     failure = error
             if failure is not None:
-                notices.add(self._store, state, repo, "delivery_failed",
-                            f'{item["filename"]}：{_write_error(failure, self._lang())}', title="已读未同步")
+                # Stored in Chinese for older readers; the keys let each reader show it in its language.
+                params = dict(filename=item["filename"], detail=_write_error(failure, "zh"))
+                notices.add(self._store, state, repo, "delivery_failed", t("api_notice_delivery_failed", "zh", **params),
+                            title=t("api_notice_read_unsynced", "zh"), title_key="api_notice_read_unsynced",
+                            text_key="api_notice_delivery_failed", params=params)
         return failure is None
 
     @_persist
@@ -828,7 +832,7 @@ class Api(ClientApi):
 
 def _log_window(store, action, mode, **fields):
     try:
-        store.log_event("审核窗口", action=action, mode=mode, **fields)
+        store.log_event("审核窗口", action=action, mode=mode, **fields)  # i18n: log
     except OSError:
         pass  # Logging must not keep the window from opening or closing.
 
@@ -1478,6 +1482,12 @@ def _enable_chat_resize(form):
     form.MouseDown += press
 
 
+def _window_language(api):
+    """The language a native window starts in: the saved one, else the display language (as client_preferences)."""
+    settings = api._settings()
+    return i18n.language(settings) if "language" in settings else i18n.system_language()
+
+
 def _windows_surface(window, api, card=None):
     from System.Windows.Forms import DockStyle, Label
     from System.Drawing import Color
@@ -1502,7 +1512,7 @@ def _windows_surface(window, api, card=None):
     else:
         _enable_chat_resize(form)  # The wizard keeps no place of its own.
     failure = Label()
-    failure.Text = "Dot Bridge · 正在打开…"
+    failure.Text = t("api_window_opening", _window_language(api))
     failure.Dock = DockStyle.Fill
     failure.ForeColor = Color.White if _dark(api.client_theme()) else Color.Black
     form.Controls.Add(failure)
@@ -1510,10 +1520,11 @@ def _windows_surface(window, api, card=None):
     if card:
         def paint_error(visible):
             from System import Action
+            text = t("api_window_paint_failed", _window_language(api)) if visible else None   # the language now
             def update():
                 failure.Visible = visible
                 if visible:
-                    failure.Text = "Dot Bridge · WebView2 无法绘制页面，请重新打开窗口"
+                    failure.Text = text
                     failure.BringToFront()
             form.Invoke(Action(update))
         card.paint_error = paint_error
@@ -1523,7 +1534,7 @@ def _windows_surface(window, api, card=None):
         _surface(form, dark)
         failure.Visible = not event.IsSuccess
         if not event.IsSuccess:
-            failure.Text = "Dot Bridge · WebView2 无法加载本地页面"
+            failure.Text = t("api_window_load_failed", _window_language(api))   # the language now
             failure.ForeColor = Color.White if dark else Color.Black
             failure.BringToFront()
             if card:
@@ -1537,22 +1548,55 @@ def _windows_surface(window, api, card=None):
     form.webview.CoreWebView2InitializationCompleted += initialized
 
 
+_HAN = re.compile("[一-龥]")  # i18n: wire
+
+
+@lru_cache(maxsize=None)
+def _filled_messages(lang):
+    """Patterns for the catalog messages of lang that take values around fixed Chinese words, as filled in."""
+    patterns = []
+    for value in i18n.CATALOGS[lang].values():
+        for text in value.values() if isinstance(value, dict) else (value,):
+            try:
+                pieces = list(Formatter().parse(text))
+            except ValueError:
+                continue
+            if (any(field is not None for _, field, _, _ in pieces)
+                    and _HAN.search("".join(literal for literal, _, _, _ in pieces))):
+                patterns.append(re.compile("".join(re.escape(literal) + ("" if field is None else ".+?")
+                                                   for literal, field, _, _ in pieces), re.DOTALL))
+    return tuple(patterns)
+
+
 def _client_result(api, name, operation, *args, **kwargs):
     result = operation(api, *args, **kwargs)
     joining = name.startswith(("client_add_group", "client_create_bridge", "client_write_request"))
     if not isinstance(result, dict) or not (joining or name in SETUP_METHODS or name == "get_settings"):
         return result
     lang = api._lang()
+
+    def unknown(message):
+        # Raw Chinese that no catalog knows, judged the same way in every language (English is the probe).
+        # A message of the reader's catalog, filled in with values (t(key, lang, name=…)), is known too.
+        return (isinstance(message, str) and _HAN.search(message)
+                and not re.search("[ぁ-ヿ]", message) and i18n.diagnostic(message, "en") == message  # i18n: wire
+                and message not in i18n.CATALOGS[lang].values()
+                and not any(pattern.fullmatch(message) for pattern in _filled_messages(lang)))
+
     if lang == "zh":
+        # The sentence stays; the code only tells the page that this is the fallback case.
+        if joining and unknown(result.get("error")) and "code" not in result:
+            return dict(result, code="join_failed")
         return result
 
     def translate(row):
         row = dict(row)
         if row.get("error"):
             message = i18n.diagnostic(row["error"], lang)
-            if (message == row["error"] and re.search("[一-龥]", message)
-                    and message not in i18n.CATALOGS[lang].values() and not re.search("[ぁ-ヿ]", message)):
+            if unknown(row["error"]):
                 message = t("join_failed" if joining else "操作失败，请检查网络、磁盘或权限", lang)
+                if joining:
+                    row.setdefault("code", "join_failed")
             row["error"] = message
         if row.get("id") == "api-openai":
             row["label"] = t("openai_label", lang)
@@ -1626,7 +1670,7 @@ def _deliver_outbox(api, stop):
                         api._refresh(groups=[group], kinds=["history"])
         except Exception as error:
             try:
-                api._store.log("后台投递暂缓：" + str(error)[:300])
+                api._store.log("后台投递暂缓：" + str(error)[:300])  # i18n: log
             except OSError:
                 pass  # A temporarily unavailable data directory must not stop the worker.
         api._outbox_wake.wait(5)
@@ -1920,7 +1964,8 @@ def _start_shell(webview, api, token, gui, scan_focus):
             url += "#chat-window" if chat else "#drawer"  # Select the full-bleed card before the first paint.
         else:
             url += "#dotbridge-native"
-        win = webview.create_window("Dot Bridge · Chat" if chat else "Dot Bridge", url, **options)
+        title = t("api_chat_window_title", _window_language(api)) if chat else "Dot Bridge"
+        win = webview.create_window(title, url, **options)
         if chat:
             api._chat_window = win
         else:
@@ -1953,7 +1998,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
         win.events.loaded += lambda window: window.run_js(
             "document.addEventListener('contextmenu', e => e.preventDefault(), true)")
     drawer, chat = api._window, api._chat_window
-    api._set_title = drawer.set_title
+    api._set_title = lambda lang: drawer.set_title(t("window_title", lang))
     if api._drawer_open:
         api._slide_drawer(True)
     stop = Event()
@@ -2158,6 +2203,15 @@ def _watch_setup(window, request, token, stop):
             continue
 
 
+def _setup_title(lang, version):
+    return t("api_setup_window_title", lang) + (f" · {version}" if version else "")
+
+
+def _retitle_setup(window, version, lang):
+    with suppress(Exception):   # A title that cannot change must not fail a language that is already saved.
+        window.set_title(_setup_title(lang, version))
+
+
 def run_setup(config, store, *, config_path=None):
     ready = os.environ.pop("DOTBRIDGE_SETUP_READY", "")
 
@@ -2176,13 +2230,14 @@ def run_setup(config, store, *, config_path=None):
             vibrant = sys.platform == "darwin" and _mac_vibrancy()
             url = (Path(__file__).with_name("web") / "v2/setup.html").as_uri() + "#setup-window"
             version = health.install_code(store.data.parent)
-            title = "Dot Bridge · Setup" + (f" · {version}" if version else "")
+            title = _setup_title(_window_language(api), version)
             window = webview.create_window(
                 title, url, width=width, height=height, x=x, y=y,
                 min_size=_CHAT_MIN_SIZE, resizable=True, frameless=True, easy_drag=False,
                 transparent=vibrant, vibrancy=vibrant, shadow=sys.platform != "win32",
                 background_color=_card_color(_dark(api.client_theme())), js_api=_NoBridgeAttributes())
             api._window = window
+            api._set_title = partial(_retitle_setup, window, version)
             if ready:
                 api._acknowledge = acknowledge
             _expose(window, api, SETUP_METHODS + ("setup_choose_folder", "setup_finish", "setup_later",

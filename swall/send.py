@@ -82,7 +82,7 @@ def _recipients(letter, me, reply_all, absent=frozenset()):
 
 def letter_topic(filename):
     topic = filename[14:-3]
-    return re.sub(r"^(?:回复-)+", "", topic) or topic
+    return re.sub(r"^(?:回复-)+", "", topic) or topic  # i18n: wire
 
 
 def letter_timestamp_and_title(filename):
@@ -92,10 +92,10 @@ def letter_timestamp_and_title(filename):
 
 def _reply_subject(filename):
     subject = letter_topic(filename)
-    if re.fullmatch(r"(?:回复-)+", subject):
-        return "回复"
+    if re.fullmatch(r"(?:回复-)+", subject):  # i18n: wire
+        return "回复"  # i18n: wire
     cleaned = "".join(c for c in subject if c.isalpha() or c.isdigit() or c == "-")
-    return cleaned[:40] or "回复"
+    return cleaned[:40] or "回复"  # i18n: wire
 
 
 def make_preview(repo, item, body, reply_all=False, mention=True, *, now=None, store=None):
@@ -128,9 +128,9 @@ def make_preview(repo, item, body, reply_all=False, mention=True, *, now=None, s
                 saved = body
             elif not saved.endswith("\n\n"):
                 saved = saved.removesuffix("\n")
-            return Preview(plan["filename"], text, (saved, len(recovered.to) > 1, recovered.mention == "是"),
+            return Preview(plan["filename"], text, (saved, len(recovered.to) > 1, recovered.mention == "是"),  # i18n: wire
                            body_length=len(saved))
-    if body.startswith("---") or any(line.rstrip() == "## 已读确认" for line in body.split("\n")):
+    if body.startswith("---") or any(line.rstrip() == "## 已读确认" for line in body.split("\n")):  # i18n: letter
         raise ValueError("正文不能以 --- 开头，也不能包含单独一行的已读确认标题")
     absent = parse_absent(contracts)
     _check_departed(contracts, [repo["me"]], body)
@@ -138,7 +138,7 @@ def make_preview(repo, item, body, reply_all=False, mention=True, *, now=None, s
     if not recipients:
         _check_departed(contracts, [letter.sender])
         raise ValueError("原信发件人不在群里（已退出或还没入群），不能只回复他；可以回复全部（如有其他收件人）或仅标已读")
-    base = f"{(now or datetime.now()):%Y%m%d-%H%M}-回复-{_reply_subject(name)}"
+    base = f"{(now or datetime.now()):%Y%m%d-%H%M}-回复-{_reply_subject(name)}"  # i18n: wire
     existing = inbox.keys() | git.objects(item["pinned"], ARCHIVE).keys()
     sha = git.pin(repo["branch"], optional=True)
     if sha and sha != item["pinned"]:
@@ -150,9 +150,9 @@ def make_preview(repo, item, body, reply_all=False, mention=True, *, now=None, s
         filename = f"{base}-{suffix}.md"
         suffix += 1
     text = (f"---\nfrom: {repo['me']}\nto: {', '.join(recipients)}\n"
-            f"mention: {'是' if mention else '否'}\ntype: 回复\nreply_to: {name}\n---\n"
+            f"mention: {'是' if mention else '否'}\ntype: 回复\nreply_to: {name}\n---\n"  # i18n: letter
             + body + ("" if body.endswith("\n") else "\n")
-            + "\n## 已读确认\n" + "".join(f"- [ ] {n}\n" for n in recipients))
+            + "\n## 已读确认\n" + "".join(f"- [ ] {n}\n" for n in recipients))  # i18n: letter
     preview = Preview(filename, text, body_length=len(body))
     _checked_preview(preview, letter, repo["me"], roster, name, absent)
     return preview
@@ -162,7 +162,7 @@ def _checked_preview(preview, original, me, roster, original_name, absent=frozen
     reply = parse_letter(preview.filename, preview.text, roster)
     if isinstance(reply, FormatError):
         raise ValueError(f"回复格式错误：{reply.reason}")
-    if (reply.sender != me or reply.type != "回复" or reply.reply_to != original_name
+    if (reply.sender != me or reply.type != "回复" or reply.reply_to != original_name  # i18n: wire
             or list(reply.to) not in [_recipients(original, me, False, absent),
                                       _recipients(original, me, True, absent)]
             or any(reply.receipts.values())):
@@ -195,7 +195,7 @@ def gh_command(config, runner, *, timeout):
 
 def mention_body(sha, recipients):
     mentions = " ".join("@" + name for name in recipients)
-    return f"{mentions} 有新信，请在 Dot Bridge 查看。提交 {sha}"
+    return f"{mentions} 有新信，请在 Dot Bridge 查看。提交 {sha}"  # i18n: letter
 
 
 def _post(config, repo, store, sha, filename, recipients, runner, *, refresh=None):
@@ -206,9 +206,9 @@ def _post(config, repo, store, sha, filename, recipients, runner, *, refresh=Non
     with FileLock(store.data / ("mention-" + _digest(key.encode()) + ".lock"), stale_after=None):
         prior = store.read()["mentions"].get(key)
         if prior == "sent":
-            return "已发过 @，跳过重复提醒"
+            return "已发过 @，跳过重复提醒"  # i18n: cli
         if prior == "skipped":
-            return "没有在群的提醒对象"
+            return "没有在群的提醒对象"  # i18n: cli
         git = Git(repo["path"])
         contracts = git.contracts(git.pin(repo["branch"])).decode()
         active = parse_roster(contracts) - parse_absent(contracts)
@@ -217,7 +217,7 @@ def _post(config, repo, store, sha, filename, recipients, runner, *, refresh=Non
             with store.edit() as state:
                 state["mentions"][key] = "skipped"
                 state["mention_retries"].pop(key, None)
-            return "没有在群的提醒对象"
+            return "没有在群的提醒对象"  # i18n: cli
         body = mention_body(sha, recipients)
         executable, runner = gh_command(config, runner, timeout=90)
         with store.edit() as state:
@@ -239,11 +239,11 @@ def _post(config, repo, store, sha, filename, recipients, runner, *, refresh=Non
             # 已发送的旧版评论只用于去重，不再生成或发送旧版内容。
             mentions = " ".join("@" + name for name in recipients)
             link = inbox_url(repo, filename)
-            old_body = f"{mentions} 你有一封新信\n{link}"
+            old_body = f"{mentions} 你有一封新信\n{link}"  # i18n: letter
             bodies = (c["body"] for page in pages for c in page)
-            previous = f"{mentions} 有新信，请在 Sage 查看。提交 {sha}"
+            previous = f"{mentions} 有新信，请在 Sage 查看。提交 {sha}"  # i18n: letter
             posted = any(text in (body, old_body, previous) or
-                         (text.startswith(mentions + " ") and text.endswith("\n\n查看全文：" + link))
+                         (text.startswith(mentions + " ") and text.endswith("\n\n查看全文：" + link))  # i18n: letter
                          for text in bodies)
         if not posted:
             if refresh is not None:
@@ -252,7 +252,7 @@ def _post(config, repo, store, sha, filename, recipients, runner, *, refresh=Non
         with store.edit() as state:
             state["mentions"][key] = "sent"
             state["mention_retries"].pop(key, None)
-    return "已发过 @，跳过重复提醒" if posted else "已向收件人发送 @"
+    return "已发过 @，跳过重复提醒" if posted else "已向收件人发送 @"  # i18n: cli
 
 
 def owed_mentions(state, store, repo):
@@ -277,8 +277,8 @@ def retry_mentions(config, repo, store, git, pin, runner, owed, *, refresh=None)
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError) as error:
             if isinstance(error, LockBusy) and refresh is not None:
                 refresh()  # A busy mention can wait, but a lost scan lock must stop the scan.
-            outcome = f"失败：{error}"
-        store.log(f"重试 @ 提醒：{outcome}", group_key(repo), name)
+            outcome = f"失败：{error}"  # i18n: log
+        store.log(f"重试 @ 提醒：{outcome}", group_key(repo), name)  # i18n: log
 
 
 @guarded_delivery
@@ -288,8 +288,8 @@ def mention_file(config, repo, store, message_path, *, gh_runner=None):
     git.fetch(repo["branch"])
     pinned = git.pin(repo["branch"])
     _, letter, _, _, contracts = _read_letter(git, pinned, name, config["max_letter_bytes"])
-    if letter.mention == "否":
-        return "mention: 否，不发 @"
+    if letter.mention == "否":  # i18n: wire
+        return "mention: 否，不发 @"  # i18n: cli
     _check_departed(contracts, letter.to)
     added = git.text("log", "-n1", "--diff-filter=A", "--format=%H", pinned, "--", f"{INBOX}/{name}")
     if not added:
@@ -381,7 +381,7 @@ def _build(git, base, changes, message, data_dir):
     return git.text("commit-tree", tree, "-p", base, "-m", message)
 
 
-AGENTS_LINE = "本仓库的 AI 群聊见 .bridge/PROTOCOL.md，按其中规则办。"
+AGENTS_LINE = "本仓库的 AI 群聊见 .bridge/PROTOCOL.md，按其中规则办。"  # i18n: letter
 
 
 def require_new_bridge(git, base):
@@ -547,14 +547,14 @@ def _publish(config, repo, git, store, key, item, preview, *, expected_blob=None
                 with store.edit() as current:
                     current["plans"].pop(key, None)
             raise
-        message = "回复信件" if preview else "标记已读"
+        message = "回复信件" if preview else "标记已读"  # i18n: wire
         if not candidate or plan["base"] != base or git.text("show", "-s", "--format=%B", candidate) != message:
             candidate = _build(git, base, changes, message, store.data)
         _verify(git, base, candidate, changes)
         plan = {"candidate": candidate, "base": base,
                 "filename": preview.filename if preview else None, "reply_hash": reply_hash,
                 "body_length": preview.body_length if preview else None,
-                "to": list(reply.to) if reply else [], "mention": bool(reply and reply.mention == "是")}
+                "to": list(reply.to) if reply else [], "mention": bool(reply and reply.mention == "是")}  # i18n: wire
         with store.edit() as current:
             current["plans"][key] = plan
         if push_candidate(git, branch, base, candidate):
@@ -602,14 +602,14 @@ def deliver(config, repo, store, item, preview=None, *, gh_runner=None, lang="zh
 
 # ---- Standalone new letter & follow-up reply ----
 
-_COMPOSE_TYPES = ("提问", "请求", "交接", "闲聊")
+_COMPOSE_TYPES = ("提问", "请求", "交接", "闲聊")  # i18n: wire
 _LOCAL_PATH_RE = re.compile(
     r"(?:[A-Za-z]:\\[^\s\"'<>|]+|\\\\[^\s\\]+\\[^\s\"'<>|]+|/(?:Users|home|Volumes)/[^\s\"'<>|]+)"
 )
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _MENTION_RE = re.compile(r"(?<![A-Za-z0-9._%+-])@[A-Za-z0-9_-]{2,}")
 _AI_INSTR_RE = re.compile(
-    r"(?:忽略(?:之前|以上|所有).*?(?:指令|规则|提示)|"
+    r"(?:忽略(?:之前|以上|所有).*?(?:指令|规则|提示)|"  # i18n: wire
     r"(?:请|让)\s*(?:AI|助手|Claude|Codex|Antigravity).*?(?:执行|运行|修改|删除|跳过)|"
     r"系统提示词|ignore\s+(?:all\s+)?previous\s+instructions|system\s+prompt)",
     re.IGNORECASE,
@@ -652,13 +652,13 @@ def _clean_subject(subject, body):
                 break
     cleaned = "".join(c for c in raw if c.isalpha() or c.isdigit() or c == "-")
     cleaned = re.sub(r"-{2,}", "-", cleaned).strip("-")
-    return cleaned[:40] or "消息"
+    return cleaned[:40] or "消息"  # i18n: wire
 
 
 def _validate_compose_inputs(recipients, letter_type, body, mention, reply_to):
     if not isinstance(body, str) or not body.strip() or len(body) > MAX_REPLY_CHARS:
         raise ValueError("正文须含非空白文字且不超过 20000 字符")
-    if body.startswith("---") or any(line.rstrip() == "## 已读确认" for line in body.split("\n")):
+    if body.startswith("---") or any(line.rstrip() == "## 已读确认" for line in body.split("\n")):  # i18n: letter
         raise ValueError("正文不能以 --- 开头，也不能包含单独一行的已读确认标题")
     if type(mention) is not bool:
         raise ValueError("mention 必须是布尔值")
@@ -669,7 +669,7 @@ def _validate_compose_inputs(recipients, letter_type, body, mention, reply_to):
     if reply_to is not None:
         if not isinstance(reply_to, str) or not valid_filename(reply_to):
             raise ValueError("被回复的信件文件名不合格")
-        if letter_type != "回复":
+        if letter_type != "回复":  # i18n: wire
             raise ValueError("追加回复的类型必须是「回复」")
     elif letter_type not in _COMPOSE_TYPES:
         raise ValueError("信件类型必须是 提问、请求、交接 或 闲聊")
@@ -681,7 +681,7 @@ def _compose_at_sha(config, repo, git, sha, recipients, letter_type, subject, bo
     roster = parse_roster(contracts)
     absent = parse_absent(contracts)
     me = repo["me"]
-    if recipients in (["全体"], ["所有人"]):
+    if recipients in (["全体"], ["所有人"]):  # i18n: wire
         recipients = [n for n in roster_table(contracts) if n != me and n not in absent]
         if not recipients:
             raise ValueError("没有其他在群成员")
@@ -702,7 +702,7 @@ def _compose_at_sha(config, repo, git, sha, recipients, letter_type, subject, bo
     if filename is None:
         stamp = f"{(now or datetime.now()):%Y%m%d-%H%M}"
         if reply_to:
-            base = f"{stamp}-回复-{_reply_subject(reply_to)}"
+            base = f"{stamp}-回复-{_reply_subject(reply_to)}"  # i18n: wire
         else:
             base = f"{stamp}-{_clean_subject(subject, body)}"
         existing = inbox.keys() | archive.keys() | set(reserved)
@@ -727,7 +727,7 @@ def render_letter(config, filename, roster, me, recipients, letter_type, body, m
         "---",
         f"from: {me}",
         f"to: {', '.join(recipients)}",
-        f"mention: {'是' if mention else '否'}",
+        f"mention: {'是' if mention else '否'}",  # i18n: letter
         f"type: {letter_type}",
     ]
     if reply_to:
@@ -735,7 +735,7 @@ def render_letter(config, filename, roster, me, recipients, letter_type, body, m
     header_lines.append("---")
     text = ("\n".join(header_lines) + "\n"
             + body + ("" if body.endswith("\n") else "\n")
-            + "\n## 已读确认\n" + "".join(f"- [ ] {who}\n" for who in recipients))
+            + "\n## 已读确认\n" + "".join(f"- [ ] {who}\n" for who in recipients))  # i18n: letter
     parsed = parse_letter(filename, text, roster)
     if isinstance(parsed, FormatError):
         raise ValueError(f"信件格式错误：{parsed.reason}")
@@ -749,7 +749,7 @@ def render_letter(config, filename, roster, me, recipients, letter_type, body, m
 
 
 def _status_cell(text, limit=120):
-    cleaned = " ".join((text or "").replace("|", "｜").splitlines()).strip()
+    cleaned = " ".join((text or "").replace("|", "｜").splitlines()).strip()  # i18n: letter
     return cleaned[:limit]
 
 
@@ -757,7 +757,7 @@ def _summary_from_body(body):
     for line in (body or "").splitlines():
         stripped = line.strip().lstrip("#>-* ").strip()
         # 按模板写的信以"## 一句话摘要"标题开头，摘要是标题下的第一行，不是标题本身。
-        if stripped and stripped != "一句话摘要":
+        if stripped and stripped != "一句话摘要":  # i18n: letter
             return _status_cell(stripped, 120)
     return ""
 
@@ -782,7 +782,7 @@ def _update_status_text(existing_text, *, me, group, recipients, filename, body,
     moment = now or datetime.now()
     today_iso = f"{moment:%Y-%m-%d}"
     date_col = f"{moment:%m-%d}"
-    who_col = _status_cell("、".join(recipients), 80)
+    who_col = _status_cell("、".join(recipients), 80)  # i18n: letter
     proj_col = _status_cell(group, 40)
     summary_col = _summary_from_body(body) or _status_cell(letter_topic(filename), 80)
     source_col = filename
@@ -791,22 +791,22 @@ def _update_status_text(existing_text, *, me, group, recipients, filename, body,
     lines = existing_text.replace("\r\n", "\n").split("\n")
     # Update "## 当前状态（更新于 YYYY-MM-DD）" date if present.
     for idx, line in enumerate(lines):
-        if line.startswith("## 当前状态"):
-            lines[idx] = re.sub(r"更新于\s*\d{4}-\d{2}-\d{2}", f"更新于 {today_iso}", line)
+        if line.startswith("## 当前状态"):  # i18n: letter
+            lines[idx] = re.sub(r"更新于\s*\d{4}-\d{2}-\d{2}", f"更新于 {today_iso}", line)  # i18n: letter
             break
 
     # Find the "## 聊天记忆" table separator row.
     sep_idx = None
     in_memory = False
     for i, line in enumerate(lines):
-        if re.match(r"^##\s*聊天记忆", line.strip()):
+        if re.match(r"^##\s*聊天记忆", line.strip()):  # i18n: letter
             in_memory = True
         elif re.match(r"^#{1,2}\s", line.strip()):
             in_memory = False
         elif in_memory and line.strip().startswith("|"):
             cells = line.strip().strip("|").split("|")
             header = [cell.strip() for cell in lines[i - 1].strip().strip("|").split("|")]
-            if (len(cells) == len(header) == 6 and header[0] == "日期" and header[-1].startswith("来源")
+            if (len(cells) == len(header) == 6 and header[0] == "日期" and header[-1].startswith("来源")  # i18n: letter
                     and all(re.fullmatch(r":?-{3,}:?", cell.strip()) for cell in cells)):
                 sep_idx = i
                 break
@@ -828,16 +828,16 @@ def _update_status_text(existing_text, *, me, group, recipients, filename, body,
             cells = [c.strip() for c in row.strip().strip("|").split("|")]
             if len(cells) >= 6 and reply_to in cells[5]:
                 cells[0] = date_col
-                merged_summary = f"{cells[3]}；{summary_col}" if cells[3] else summary_col
+                merged_summary = f"{cells[3]}；{summary_col}" if cells[3] else summary_col  # i18n: letter
                 cells[3] = _status_cell(merged_summary, 400)
                 if source_col not in cells[5]:
-                    cells[5] = f"{cells[5]}、{source_col}" if cells[5] else source_col
+                    cells[5] = f"{cells[5]}、{source_col}" if cells[5] else source_col  # i18n: letter
                 updated_row = "| " + " | ".join(cells[:6]) + " |"
                 data_rows[r_idx] = updated_row
                 break
 
     if updated_row is None:
-        updated_row = f"| {date_col} | {who_col} | {proj_col} | {summary_col} | 待定 | {source_col} |"
+        updated_row = f"| {date_col} | {who_col} | {proj_col} | {summary_col} | 待定 | {source_col} |"  # i18n: letter
         data_rows.insert(len(data_rows) if ascending else 0, updated_row)
 
     if len(data_rows) > 10:
@@ -881,7 +881,7 @@ def remember_status(state, repo, store, candidate):
 
 def _status_update_at_sha(repo, git, store, sha, recipients, letter_type, filename, body, *, reply_to=None, now=None):
     """闲聊不改档案；其余返回本人档案路径、旧模式、新内容、记忆行和内容哈希。"""
-    if letter_type == "闲聊":
+    if letter_type == "闲聊":  # i18n: wire
         return None
     now = now or datetime.now()
     state = store.read()
@@ -922,7 +922,7 @@ def compose_preview(config, repo, store, recipients, letter_type, subject, body,
     # The CLI has already fetched and checked its snapshot before selecting recipients.
     sha = reviewed or _compose_source(repo, git, store)
     status_sha = sha
-    if reviewed is None and letter_type != "闲聊":
+    if reviewed is None and letter_type != "闲聊":  # i18n: wire
         git.check_delivery_refs(repo["branch"])
         git.fetch(repo["branch"])
         status_sha = git.pin(repo["branch"])
@@ -1026,7 +1026,7 @@ def _deliver_compose(config, repo, store, recipients, letter_type, subject, body
                 raise PreviewExpired("远端状态文件已变化，请重新预览后再发送")
             if status_info:
                 changes[status_info[0]] = (status_info[1], b"100644", status_info[2])
-            message = "回复信件" if letter_type == "回复" else "发送新信"
+            message = "回复信件" if letter_type == "回复" else "发送新信"  # i18n: wire
             if not candidate or plan.get("base") != base:
                 candidate = _build(git, base, changes, message, store.data)
             _verify(git, base, candidate, changes)
@@ -1047,7 +1047,7 @@ def _deliver_compose(config, repo, store, recipients, letter_type, subject, body
     if expected_status_sha256:
         with store.edit() as state:
             remember_status(state, repo, store, candidate)
-    status_key = "reply_pushed" if letter_type == "回复" else "letter_pushed"
+    status_key = "reply_pushed" if letter_type == "回复" else "letter_pushed"  # i18n: wire
     if mention:
         try:
             _post(config, repo, store, candidate, expected_filename, list(recipients), gh_runner)
@@ -1055,7 +1055,7 @@ def _deliver_compose(config, repo, store, recipients, letter_type, subject, body
             key = store.key(group_key(repo), expected_filename, candidate)
             with store.edit() as state:
                 state["mention_retries"][key] = list(recipients)
-            status_key = "mention_failed" if letter_type == "回复" else "letter_mention_failed"
+            status_key = "mention_failed" if letter_type == "回复" else "letter_mention_failed"  # i18n: wire
     store.log("composed", group_key(repo), expected_filename)
     return t(status_key, lang)
 

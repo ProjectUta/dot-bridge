@@ -14,7 +14,7 @@ _INLINE = re.compile(
     r"|(?<!!)\[(?P<label>[^\[\]\n]+)\]\((?P<url>(?:[^()\s]|\([^()\s]*\))+)\)"
 )
 # 除 Cf 类（零宽、双向控制、标签字符等）以外，其余 Default_Ignorable_Code_Point：浏览器同样画不出东西。
-_IGNORABLE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8"
+_IGNORABLE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2065\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufff8"  # i18n: wire
                         "\U000e0000-\U000e0fff]")
 
 

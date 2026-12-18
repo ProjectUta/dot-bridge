@@ -32,7 +32,7 @@ UI_REMINDER_SECONDS = 30 * 60
 STATE_VERSION = 2
 
 
-UNVERIFIED = "（未核实）"
+UNVERIFIED = "（未核实）"  # i18n: wire
 
 
 def _resolve_authors(config, repo, store, record, gh_runner, refresh):
@@ -209,20 +209,20 @@ def warning_line(group, base, pin, warnings):
         elif path.startswith(".claude/"):
             counts[".claude/"] += 1
         elif path.startswith(".bridge/archive/"):
-            counts["归档"] += 1
+            counts["归档"] += 1  # i18n: cli
         elif path.startswith(".bridge/inbox/"):
-            counts["收件箱"] += 1
+            counts["收件箱"] += 1  # i18n: cli
         elif path.startswith("scripts/") or path.lower().endswith((".py", ".sh", ".ps1", ".bat", ".cmd", ".js")):
-            counts["脚本"] += 1
+            counts["脚本"] += 1  # i18n: cli
         elif path == ".bridge/contracts.md":
-            counts["成员约定"] += 1
+            counts["成员约定"] += 1  # i18n: cli
         elif path.startswith(".bridge/status/"):
-            counts["状态文件"] += 1
+            counts["状态文件"] += 1  # i18n: cli
         else:
-            counts["其他"] += 1
-    notices.extend(f"{label} {count} 个" for label, count in sorted(counts.items()))
-    span = f"{base} 之后到 {pin} 的累计改动" if base else f"截至 {pin}"
-    return f"[{group}] 拉取前请先看这些改动（{span}）：{'、'.join(notices)}。具体内容请在审核窗口查看。"
+            counts["其他"] += 1  # i18n: cli
+    notices.extend(f"{label} {count} 个" for label, count in sorted(counts.items()))  # i18n: cli
+    span = f"{base} 之后到 {pin} 的累计改动" if base else f"截至 {pin}"  # i18n: cli
+    return f"[{group}] 拉取前请先看这些改动（{span}）：{'、'.join(notices)}。具体内容请在审核窗口查看。"  # i18n: cli
 
 
 def pending_warnings(state, repos):
@@ -283,8 +283,8 @@ def ack(store, group, sha, paths=None):
     except LockBusy:
         pass
     except OSError:
-        store.log("告警已确认，改动缓存将在下次扫描时清理", group)
-    store.log(f"已确认仓库告警 {sha[:12]}", group)
+        store.log("告警已确认，改动缓存将在下次扫描时清理", group)  # i18n: log
+    store.log(f"已确认仓库告警 {sha[:12]}", group)  # i18n: log
 
 
 class Snapshot:
@@ -436,7 +436,9 @@ def maybe_launch_ui(store, repos, launch):
         _hook("note_ui", "error", str(error))
         raise
     if type(code) is int and code != 0:
-        _hook("note_ui", "crashed", f"退出码 {code}")
+        # Stored in Chinese in health.json, like health's own exit code sentence; the status line translates it
+        # when shown (the status line's catalog has the template).
+        _hook("note_ui", "crashed", f"退出码 {code}")  # i18n: wire
         return
     _hook("note_ui", "ok")
     with store.edit() as state:
@@ -654,7 +656,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     allowed = analysis_allowed(repo, record)
                     for name, raw, parsed, digest, oid in snapshot.letters(config["max_letter_bytes"]):
                         if raw is None:
-                            store.log(f"格式错误：{parsed.reason}", group, name)
+                            store.log(f"格式错误：{parsed.reason}", group, name)  # i18n: log
                         invalid = isinstance(parsed, FormatError)
                         addressed = repo["me"] in (raw or "") if invalid else parsed.receipts.get(repo["me"]) is False
                         addressed = addressed and repo["me"] in snapshot.active
@@ -702,9 +704,9 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                 due = True
                         item["analysis_pending"] = due
                         if store.put(item):
-                            store.log("交接超过 24 小时仍未勾选回执，重新提醒", group, name)
+                            store.log("交接超过 24 小时仍未勾选回执，重新提醒", group, name)  # i18n: log
                         elif not same:
-                            store.log("格式错误待审" if invalid else "新信待审", group, name)
+                            store.log("格式错误待审" if invalid else "新信待审", group, name)  # i18n: log
                     # 剩下的是本提交中已读、不再寄给我，或已移出 inbox 的信件。
                     for old in previous.values():
                         store.finish(old, "read_elsewhere")
@@ -737,7 +739,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         except UnicodeDecodeError:
                             checked_status[sname] = {
                                 **identity, "safe": False,
-                                "risk_level": "high", "summary": "状态文件不是有效的 UTF-8",
+                                "risk_level": "high", "summary": statuscheck.NOT_UTF8,
                             }
                             suspicious_status.append(sname)
                             continue
@@ -753,7 +755,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if serror or not isinstance(sresult, dict):
                             checked_status[sname] = {**identity, "error": True, "safe": False}
                             status_pending = True
-                            store.log(f"状态文件检查失败：{serror}", group, sname)
+                            store.log(f"状态文件检查失败：{serror}", group, sname)  # i18n: log
                             continue
                         safe = statuscheck.is_safe(sresult)
                         checked_status[sname] = {
@@ -763,7 +765,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         }
                         if not safe:
                             suspicious_status.append(sname)
-                            store.log("状态文件存在可疑内容", group, sname)
+                            store.log("状态文件存在可疑内容", group, sname)  # i18n: log
                     with store.edit() as live:
                         _retire_published(live, group, published)
                         live_repo = live["repos"][group]
@@ -793,8 +795,9 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                 live_repo["approved_sha"] = pin
                         target = live_repo.pop("pending_upgrade_notice", None)
                         if target and not live_repo["pending_warnings"]:
-                            notices.add(store, live, repo, "update",
-                                        f"{group_label(repo)} 协议已更新到 {target}（与本机 Dot Bridge 自带模板一致）")
+                            params = dict(label=group_label(repo), version=target)
+                            notices.add(store, live, repo, "update", i18n.t("api_notice_protocol_updated", "zh", **params),
+                                        text_key="api_notice_protocol_updated", params=params)
                     record["checked_sha"] = pin
                     record["checked_status"] = checked_status
                     _resolve_authors(config, repo, store, record, gh_runner, lock.refresh)
@@ -804,7 +807,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                                      change_analyzer, lock.refresh)
                     owed = _budgeted("mention", owed_mentions(store.read(), store, repo))
                     retry_mentions(config, repo, store, git, pin, gh_runner, owed, refresh=lock.refresh)
-                    store.log("扫描完成", group)
+                    store.log("扫描完成", group)  # i18n: log
                     bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner)
                 except LockBusy:
                     raise
@@ -813,8 +816,11 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     with store.edit() as live:
                         live["repos"].setdefault(group, {})["scan_error"] = str(error)[:300] or type(error).__name__
                     _hook("repo_error", group, error, behind=partial(_behind, git, repo, record))
+                    # Stored in Chinese in health.json, one line per failure, and shown on the status line when
+                    # the run failed. A catalog template (GitHub owner/name keys) lets each line be translated
+                    # where it is shown, the group's error with it.
                     failures.append(f"{group}：{error}")
-                    store.log("扫描失败", group)
+                    store.log("扫描失败", group)  # i18n: log
             if store.read().get("devices"):
                 from . import devices
                 try:
@@ -851,7 +857,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                 follow_up(config_path or store.data.parent / "config.json", config, repo, store, gh_runner)
             except Exception as error:
                 try:
-                    store.log(f"群组查询失败：{error}", repo["key"])
+                    store.log(f"群组查询失败：{error}", repo["key"])  # i18n: log
                 except TimeoutError as log_error:
                     failures.append(f"{repo['key']}：群组查询失败：{error}；日志写入失败：{log_error}")
     return failures
@@ -863,7 +869,7 @@ def session_report(config, repo, store, *, gh_runner=None):
     try:
         git.fetch(repo["branch"])
     except (OSError, GitError):
-        fetch_note = "本次未能核对远端。"
+        fetch_note = "本次未能核对远端。"  # i18n: cli
     try:
         report = _snapshot_report(config, repo, store, git, gh_runner)
     except (OSError, RuntimeError, ValueError) as error:
@@ -887,7 +893,7 @@ def _snapshot_report(config, repo, store, git, gh_runner):
     warnings, _, _ = warnings_since(git, previous, pin, config, repo, gh_runner, include_pending=False)
     observed = warning_line(group_key(repo), previous.get("last_sha"), pin, warnings)
     if observed:
-        banner = (banner + "\n" + observed + "（请先运行 main.py scan，再确认此提交）").lstrip()
+        banner = (banner + "\n" + observed + "（请先运行 main.py scan，再确认此提交）").lstrip()  # i18n: cli
     bridge = repo.get("scope") == "bridge"
     if bridge:
         folder = str(Path(repo["path"]) / ".bridge")
@@ -930,10 +936,10 @@ def _snapshot_report(config, repo, store, git, gh_runner):
         report += "\n[bridge] " + warning
     status_issues = statuscheck.status_issues(git, pin, me, snapshot.roster, previous.get("checked_status"))
     issues = Counter(status_issues.values())
-    for reason, message in (("error", "状态文件检查失败，先不要读"), ("unsafe", "状态文件内容可疑，先不要读"),
-                            ("pending", "状态文件尚未通过安全墙检查，先不要读")):
+    for reason, message in (("error", "状态文件检查失败，先不要读"), ("unsafe", "状态文件内容可疑，先不要读"),  # i18n: cli
+                            ("pending", "状态文件尚未通过安全墙检查，先不要读")):  # i18n: cli
         if issues[reason]:
-            report += f"\n[bridge] {message}（{issues[reason]} 个，提交 {pin}）。"
+            report += f"\n[bridge] {message}（{issues[reason]} 个，提交 {pin}）。"  # i18n: cli
     if banner:
         report += "\n[bridge] " + banner
     return report + "\n[bridge] " + send_steps(repo, lang)
@@ -945,13 +951,13 @@ def _local_identity_warning(repo_path, me):
     except FileNotFoundError:
         return None
     if not path.is_relative_to(repo_path) or not path.is_file():
-        raise ValueError("设置文件必须是仓库内的普通文件")
+        raise ValueError("设置文件必须是仓库内的普通文件")  # i18n: cli
     settings = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(settings, dict) or not isinstance(settings.get("env", {}), dict):
-        raise ValueError("设置及其 env 字段必须是 JSON 对象")
+        raise ValueError("设置及其 env 字段必须是 JSON 对象")  # i18n: cli
     env = settings.get("env", {})
     if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:
-        return f"警告：.claude/settings.local.json 中的 env.BRIDGE_ME 与配置中的 me（{me}）不一致"
+        return f"警告：.claude/settings.local.json 中的 env.BRIDGE_ME 与配置中的 me（{me}）不一致"  # i18n: cli
     return None
 
 
@@ -963,9 +969,9 @@ def selftest(config, data=None):
         git = Git(repo["path"])
         try:
             git.fetch(repo["branch"], dry_run=True)
-            lines.append(f"[{label}] fetch 连通性：通过（只读试运行）")
+            lines.append(f"[{label}] fetch 连通性：通过（只读试运行）")  # i18n: cli
         except (OSError, GitError):
-            lines.append(f"[{label}] fetch 连通性：失败。")
+            lines.append(f"[{label}] fetch 连通性：失败。")  # i18n: cli
             good = False
         try:
             pin = git.pin(repo["branch"])
@@ -976,22 +982,22 @@ def selftest(config, data=None):
                 total += 1
                 if isinstance(parsed, FormatError):
                     errors += 1
-            lines.append(f"[{label}] origin/{repo['branch']} {pin}：成员 {len(snapshot.roster)} 人，"
+            lines.append(f"[{label}] origin/{repo['branch']} {pin}：成员 {len(snapshot.roster)} 人，"  # i18n: cli
                          f"inbox {total} 封，合格 {total-errors} 封，格式错误 {errors} 封。具体内容请在审核窗口查看。")
             if repo.get("scope") == "bridge" and repo["me"] not in snapshot.active:
-                lines.append(f"[{label}] 本人尚未加入成员名单")
+                lines.append(f"[{label}] 本人尚未加入成员名单")  # i18n: cli
             elif repo["me"] not in snapshot.roster:
-                lines.append(f"[{label}] 本机用户不在成员名单")
+                lines.append(f"[{label}] 本机用户不在成员名单")  # i18n: cli
                 good = False
         except (OSError, RuntimeError, ValueError):
-            lines.append(f"[{label}] 读取快照失败。具体内容请在审核窗口查看。")
+            lines.append(f"[{label}] 读取快照失败。具体内容请在审核窗口查看。")  # i18n: cli
             good = False
         try:
             warning = _local_identity_warning(git.repo, repo["me"])
             if warning:
                 lines.append(f"[{label}] {warning}")
         except (OSError, RuntimeError, ValueError):
-            lines.append(f"[{label}] 读取 .claude/settings.local.json 失败。")
+            lines.append(f"[{label}] 读取 .claude/settings.local.json 失败。")  # i18n: cli
             good = False
     return _runtime_checks(config, data, lines, good)
 
@@ -1000,19 +1006,19 @@ def install_selftest(config, store):
     """An upgrade may be offline. Never fetch or substitute an unreviewed tip for a group's approval."""
     import sys
 
-    lines = [f"Python {sys.version.split()[0]}：{sys.executable}"]
+    lines = [f"Python {sys.version.split()[0]}：{sys.executable}"]  # i18n: cli
     good = sys.prefix != sys.base_prefix and Path(sys.prefix).resolve() == (store.data.parent / "venv").resolve()
-    lines.append("venv 检查通过" if good else "未使用本安装的 venv")
+    lines.append("venv 检查通过" if good else "未使用本安装的 venv")  # i18n: cli
     try:
         gh, _ = gh_command(config, None, timeout=20)
-        lines.append(f"gh 路径：{gh}")
+        lines.append(f"gh 路径：{gh}")  # i18n: cli
     except OSError as error:
         # On a clean machine the setup wizard provisions gh after bootstrap.
         # A configured path, refused executable or existing group must still fail.
         if (isinstance(error, FileNotFoundError) and not config["repos"] and "gh_path" not in config):
-            lines.append("尚未安装 gh，请在安装引导中完成 GitHub CLI 设置。")
+            lines.append("尚未安装 gh，请在安装引导中完成 GitHub CLI 设置。")  # i18n: cli
         else:
-            lines.append(f"gh 检查失败：{error}")
+            lines.append(f"gh 检查失败：{error}")  # i18n: cli
             good = False
 
     repos = config["repos"]
@@ -1031,15 +1037,15 @@ def install_selftest(config, store):
         if (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha)
                 or any(inputs[field] != repo.get(field) for field in ("path", "branch", "github", "scope")
                        if field in inputs)):
-            lines.append(f"[{key}] 尚无匹配的已审基准，跳过名单检查")
+            lines.append(f"[{key}] 尚无匹配的已审基准，跳过名单检查")  # i18n: cli
             continue
         try:
             contracts = Git(repo["path"], create_hooks=False).contracts(sha).decode("utf-8")
             active = parse_roster(contracts) - parse_absent(contracts)
-            status = "已加入" if repo["me"] in active else "本人不在活跃成员名单中"
-            lines.append(f"[{key}] 已审名单 {sha}：{status}")
+            status = "已加入" if repo["me"] in active else "本人不在活跃成员名单中"  # i18n: cli
+            lines.append(f"[{key}] 已审名单 {sha}：{status}")  # i18n: cli
         except (OSError, RuntimeError, ValueError):
-            lines.append(f"[{key}] 无法读取已审名单，请在 Dot Bridge 中检查群组")
+            lines.append(f"[{key}] 无法读取已审名单，请在 Dot Bridge 中检查群组")  # i18n: cli
     return _runtime_checks(config, store.data, lines, good, installing=True)
 
 
@@ -1049,29 +1055,29 @@ def _runtime_checks(config, data, lines, good, *, installing=False):
         backend = config.get("ai_backend", backend)
     if installing and backend in backends.apibackends.LABELS:
         # API credentials belong to the wizard. Never probe a vault at install time.
-        lines.append(f"{backend} 请在安装引导中设置。")
+        lines.append(f"{backend} 请在安装引导中设置。")  # i18n: cli
     elif installing and backend in backends.LABELS:
         try:
             command = backends.command_prefix(config, backend)
-            lines.append(f"{backends.LABELS[backend]} 路径：{' + '.join(command)}")
+            lines.append(f"{backends.LABELS[backend]} 路径：{' + '.join(command)}")  # i18n: cli
         except ValueError as error:
             if (isinstance(error.__cause__, FileNotFoundError) and not config["repos"]
                     and backend + "_path" not in config):
-                lines.append(f"{backend} 尚未安装，请在安装引导中设置。")
+                lines.append(f"{backend} 尚未安装，请在安装引导中设置。")  # i18n: cli
             else:
                 lines.append(str(error))
                 good = False
     else:
         option = backends.option(config, backend, lang=i18n.current(data))
         good = good and option["available"]
-        lines.append(option["label"] if backend == "none" else f"{option['label']} 路径：{option['detail']}")
+        lines.append(option["label"] if backend == "none" else f"{option['label']} 路径：{option['detail']}")  # i18n: cli
     try:
         import webview
     except (ImportError, OSError) as error:
-        lines.append(f"pywebview 导入失败：{error}")
+        lines.append(f"pywebview 导入失败：{error}")  # i18n: cli
         good = False
     else:
-        lines.append("pywebview 导入通过")
+        lines.append("pywebview 导入通过")  # i18n: cli
     return lines, bool(good)
 
 
@@ -1089,7 +1095,7 @@ def _hook(name, *args, default=None, **kwargs):
                 return repos
             remaining = list(repos)
             if not isinstance(result, list) or len(result) != len(remaining):
-                raise ValueError("仓库排列不完整")
+                raise ValueError("仓库排列不完整")  # i18n: log
             for repo in result:
                 remaining.remove(repo)
         else:
