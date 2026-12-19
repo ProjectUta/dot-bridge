@@ -410,7 +410,8 @@ class ClientApiTests(unittest.TestCase):
                 if level == "red" and sys.platform == "win32":
                     expected.insert(0, verdict.FIXES["STOPPED"])
                 code = {"red": "STOPPED", "amber": "MENTION_FAILED"}.get(level, level)
-                self.assertEqual(status, {"level": level, "code": code, "line": "original", "extra": expected})
+                self.assertEqual(status, {"level": level, "code": code, "line": "original", "extra": expected,
+                                          "scanning": False})
                 evaluate.assert_called_once_with(self.store.data, {})
                 line.assert_called_once_with(result, {}, lang="zh")
 
@@ -610,13 +611,25 @@ class ClientApiTests(unittest.TestCase):
         with self.api._write_lock:
             self.assertFalse(self.api.set_reminder_mode("focus")["ok"])
 
-        with patch("sys.platform", "darwin"), patch("swall.clientapi.desktop.launch") as launch_cmd:
-            self.assertEqual(self.api.client_scan_now(), {"ok": True, "code": "ok"})
+        with patch("sys.platform", "darwin"), patch("swall.clientapi.desktop.launch") as launch_cmd, \
+                patch("swall.clientapi.health.ring") as ring:
+            self.assertEqual(self.api.client_scan_now(), {"ok": True, "code": "setup"})   # nothing scans before Setup
+            webui.write_json(self.store.data / "setup.json", {"completed_at": "2026-01-01T00:00:00"})
+            self.assertEqual(self.api.client_scan_now(), {"ok": True, "code": "started"})
             launch_cmd.assert_called_once_with("tray")                   # it has crashed: it starts with a scan
             launch_cmd.reset_mock()
+            self.assertFalse(self.api.client_status()["scanning"])
+            webui.write_json(self.store.data / "tray.json", {"session": "this run"})
             with health.hold(self.store.data / health.TRAY_LOCK):
-                self.assertEqual(self.api.client_scan_now(), {"ok": True, "code": "ok"})
-            launch_cmd.assert_called_once_with("scan")
+                self.assertFalse(self.api.client_status()["scanning"])
+                self.assertEqual(self.api.client_scan_now(), {"ok": True, "code": "started"})
+                self.assertTrue(self.api.client_status()["scanning"])   # the footer says so from now on
+            launch_cmd.assert_not_called()                               # the tray starts it, or after the one under way
+            ring.assert_called_once_with(self.store.data)
+            self.assertFalse(self.api.client_status()["scanning"])      # not while Dot Bridge is not running
+        with patch("sys.platform", "win32"), patch("swall.clientapi.desktop.launch") as launch_cmd:
+            self.assertEqual(self.api.client_scan_now(), {"ok": True, "code": "closed"})   # its windows are going
+            launch_cmd.assert_not_called()
 
         # DND suppresses automatic review popup while still keeping pending items queued.
         self.store.put(dict(repo="chat", filename="20260102-1024-问候.md", pinned="a" * 40,

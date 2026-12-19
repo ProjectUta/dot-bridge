@@ -1056,10 +1056,14 @@ class ClientApi(SetupApi):
         finding = next(iter(result.red or result.hints), None)
         if sys.platform == "win32" and result.red and finding.code in verdict.RESIDENT_FIXES:
             extra.append(i18n.t(verdict.RESIDENT_FIXES[finding.code], lang))
+        if result.red and finding.code == "FAILING" and finding.facts.get("count") == 1:
+            # The line says that the last scan failed and how (first_line); what went wrong is in the tooltip.
+            extra.append(verdict.reason(finding, now, lang=lang))
         return {"level": level, "code": finding.code if finding else level,
                 "line": verdict.first_line(result, now, lang=lang).removeprefix("[bridge] "),
                 "extra": extra + [verdict.reason(f, now, lang=lang) for f in result.more] +
-                         [verdict.hint_text(f, now, lang=lang) for f in result.hints if f is not result.app]}
+                         [verdict.hint_text(f, now, lang=lang) for f in result.hints if f is not result.app],
+                "scanning": desktop.scan_asked(self._store.data, now)}
 
     def client_theme(self):
         theme = self._settings().get("theme")
@@ -1175,8 +1179,9 @@ class ClientApi(SetupApi):
         return result
 
     def client_scan_now(self):
-        desktop.scan_now(self._store.data)
-        return {"ok": True, "code": "ok"}
+        """code: "started", "queued" (after the scan under way: the click is kept), "setup" or "closed" (nothing scans;
+        the page says why). The footer says "scanning" from the next snapshot on (client_status)."""
+        return {"ok": True, "code": desktop.scan_now(self._store.data)}
 
     def client_open_group(self, group, target_filename=None):
         return self.open_chat(group, target_filename)

@@ -15,7 +15,12 @@ from .executable import ROOT
 SCAN_FOCUS = "DOTBRIDGE_SCAN_FOCUS"
 TRAY_OPEN = "DOTBRIDGE_TRAY_OPEN"
 UNASKED_SCAN = "DOTBRIDGE_UNASKED_SCAN"   # main.py: a scan that only runs while Dot Bridge does
+SCAN_ID = "DOTBRIDGE_SCAN_ID"             # main.py: the run ID that the tray gives the scan it starts
 STARTING = 5   # seconds after its start in which opening it again means the same, not to put the sidebar away
+SCAN_REQUEST = "scan-now.json"   # the windows ask the tray for a scan (scan_now)
+SCAN_ASKED = "scan-asked.json"   # the tray: a scan that somebody asked for is under way or comes next (note_scan)
+REQUEST_SECONDS = 60             # a request the tray has not taken by then says nothing about a scan
+NOTE_HOLD, NOTE_BEAT = 30, 10    # seconds a note holds unless written again, and how often its scheduler writes it
 
 
 def setup_complete(data):
@@ -48,7 +53,7 @@ def launch_setup(data, timeout=20):
         ready.unlink(missing_ok=True)
 
 
-def launch(command, *, wait=False, focus=None, ready=None, step=None):
+def launch(command, *, wait=False, focus=None, ready=None, step=None, run_id=None):
     args = {"review": ["ui"], "drawer": ["ui"], "setup": ["setup"],
             "scan": ["scan"], "tray": ["tray"], "tray-open": ["tray"], "tray-review": ["tray"]}[command]
     if wait:
@@ -77,8 +82,11 @@ def launch(command, *, wait=False, focus=None, ready=None, step=None):
     env.pop(SCAN_FOCUS, None)
     env.pop(TRAY_OPEN, None)
     env.pop(UNASKED_SCAN, None)
+    env.pop(SCAN_ID, None)
     if command == "scan":
         env[UNASKED_SCAN] = "1"
+        if run_id:
+            env[SCAN_ID] = run_id
     if command == "tray-open":
         env[TRAY_OPEN] = "1"
     if command in ("review", "tray-review"):
@@ -123,17 +131,110 @@ def launch_review(focus):
     return launch("review", focus=focus)
 
 
-def scan_now(data):
-    """"Check now" in the windows. Without the tray (it has crashed) no scan would run: it starts with one."""
-    if sys.platform == "win32":
-        from . import health
-        from .state import write_json
-        record = health.read(data / "tray.json")
-        if isinstance(record, dict) and is_running(data):
-            write_json(data / "scan-now.json", {"session": record.get("session")})
-            health.ring(data)
-        return
-    launch("scan" if is_running(data) else "tray")
+def scan_now(data, *, start=True):
+    """"Scan now" in the windows, and opening Dot Bridge while it runs. The tray starts a scan at once, or right after
+    the one that runs or holds scan.lock: a request is never dropped. What happened, for the windows to say:
+    "started", "queued" (after the one under way), "setup" (Setup is not complete: nothing scans) or "closed" (Dot Bridge
+    is not running: nothing scans). Without its tray (it has crashed) the windows of macOS start it, if start: it scans
+    first."""
+    from . import health
+    from .state import FileLock, write_json
+    if not setup_complete(data):
+        return "setup"
+    if not is_running(data):
+        if sys.platform == "win32" or not start:
+            return "closed"   # Windows: its windows live in its process, and it is on its way out
+        launch("tray")
+        return "started"
+    record = health.read(data / "tray.json")
+    session = record.get("session") if isinstance(record, dict) else None
+    if not isinstance(session, str):
+        return "closed"   # its record cannot be read: there is no tray to ask
+    now = health.now()
+    busy = FileLock(data / "scan.lock").observed_active() or _answering(data, session, now) is True
+    write_json(data / SCAN_REQUEST, {"session": session, "at": now["wall"]})
+    health.ring(data)
+    return "queued" if busy else "started"
+
+
+def scan_on_open(data):
+    """Dot Bridge has been opened while it runs (the Start menu, Dot Bridge.exe or .app again, the tray, the shortcut):
+    it scans at once, as it does when it starts. Opening never fails because of it."""
+    try:
+        scan_now(data, start=False)   # a tray that is not running is started by what opens it, and scans then
+    except (OSError, ValueError):
+        pass
+
+
+def note_scan(data, session, since, *, run=None, again=False, hold=NOTE_HOLD):
+    """The tray (or its scheduler) shows the windows that a scan somebody asked for at since (wall time) is under way:
+    run is the scan that answers it, again that another one comes after it (asked for while that one ran). The note
+    holds for hold seconds: who keeps it writes it again before then, so that one that has stopped (its thread has
+    died) leaves the windows to the last result and the verdict."""
+    from . import health
+    from .state import write_json
+    try:
+        write_json(data / SCAN_ASKED, {"session": session, "at": since, "run": run, "again": again,
+                                       "until": health.now()["wall"] + hold})
+    except OSError:
+        pass   # the windows show the last line a little longer; the scan itself is not held up
+
+
+def scan_answered(data, session):
+    """What was asked for has been scanned (or cannot be any more): the windows show the result."""
+    from . import health
+    path = data / SCAN_ASKED
+    record = health.read(path)
+    if isinstance(record, dict) and record.get("session") == session:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _noted(data, session, now, name, seconds):
+    from . import health
+    found = health.read(data / name)
+    at = found.get("at") if isinstance(found, dict) else None
+    if type(at) not in (int, float) or found.get("session") != session:
+        return None
+    return found if 0 <= now["wall"] - at < seconds else None
+
+
+def _answering(data, session, now):
+    """What the tray of this run has noted (note_scan): True while the scan answering a request runs or another one is
+    to follow, "waiting" while it waits for the scan under way, None when nothing has been asked for. A note that
+    has not been written again in time says nothing (nor does one from a clock that has since been set back)."""
+    from . import health
+    asked = health.read(data / SCAN_ASKED)
+    until = asked.get("until") if isinstance(asked, dict) else None
+    if (type(until) not in (int, float) or asked.get("session") != session
+            or not 0 < until - now["wall"] <= health.T_STALE):
+        return None
+    if not isinstance(asked.get("run"), str):
+        return "waiting"
+    if asked.get("again"):
+        return True
+    report = health.read(data / health.HEALTH)
+    last = report.get("last_end") if isinstance(report, dict) else None
+    return None if isinstance(last, dict) and last.get("run") == asked["run"] else True
+
+
+def scan_asked(data, now=None):
+    """Whether a scan that somebody asked for is under way or about to start, for the windows to say "scanning": the
+    request has not been taken yet, or the tray of this run has noted it and the scan answering it has not ended
+    (health.json's last_end, written before the tray learns of it). Only while Dot Bridge runs."""
+    from . import health, running
+    data = Path(data)
+    record = health.read(data / "tray.json")
+    session = record.get("session") if isinstance(record, dict) else None
+    if not isinstance(session, str):
+        return False
+    now = now or health.now()
+    if (_noted(data, session, now, SCAN_REQUEST, REQUEST_SECONDS) is None
+            and _answering(data, session, now) is None):
+        return False
+    return running.look(data, now).kind == running.RUNNING
 
 
 def quit_tray(data, reason=None):
@@ -348,6 +449,12 @@ def open_review(data, trigger, *, blinking=False, panel=None):
         # also if they are on the screen by now.
         show = (sys.platform == "win32" or start_tray or trigger == "setup"
                 or type(started) in (int, float) and 0 <= time.time() - started < STARTING)
+    # Opened while it runs: it scans at once, as a tray that starts does. A switch on windows that are there is left to
+    # them: only when it opens the sidebar does it scan (webui._watch_ui). Setup has just started a tray that scans.
+    opening = not start_tray and trigger in ("open", "menu", "click", "hotkey")
+    if opening and trigger == "open" and show:
+        scan_on_open(data)   # first: the sidebar that comes up says "scanning" from its first snapshot on
+        opening = False      # asked for: not once more below
 
     result = "launch_failed"
     try:
@@ -378,6 +485,8 @@ def open_review(data, trigger, *, blinking=False, panel=None):
                     launch("tray")
                 launch("drawer", wait=True)
             result = "queued"
+            if opening:
+                scan_on_open(data)
             return
         if start_tray and sys.platform == "win32":
             launch("tray-open")
@@ -387,6 +496,8 @@ def open_review(data, trigger, *, blinking=False, panel=None):
             # Nobody has windows now. If somebody does by the time the new process is up, it has them shown.
             launch("drawer", wait=True)
         result = "launched"
+        if opening:
+            scan_on_open(data)
     finally:
         try:
             Store(data).log_event("托盘打开", trigger=trigger, blinking=blinking, mode="drawer", result=result)  # i18n: log

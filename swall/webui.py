@@ -2083,7 +2083,7 @@ def _device_snapshot(state):
 def _watch_ui(api, token, stop, wait_request=None):
     data = api._store.data
     directory = data / "ui-requests"
-    paths = [data / name for name in ("state.json", "settings.json", "health.json", "queue")]
+    paths = [data / name for name in ("state.json", "settings.json", "health.json", "queue", desktop.SCAN_ASKED)]
     previous = None
     device_snapshot = None
     tray_path, tray_seen, hotkey_failed = data / "tray.json", None, None
@@ -2130,8 +2130,11 @@ def _watch_ui(api, token, stop, wait_request=None):
                         if request.get("panel") in ("notices", "update"):
                             _show_panel(api, request["panel"])
                     elif request.get("action") in ("toggle", "hotkey"):
+                        shown = api._drawer_open
                         _toggle_requested(api, request.get("started_ms"), hotkey=request["action"] == "hotkey",
                                           in_sight=request.get("in_sight"))
+                        if not shown and api._drawer_open:   # opened from the tray or with the shortcut
+                            desktop.scan_on_open(data)
                     elif request.get("action") == "scan":
                         _scan_open(api, request.get("focus"))
                 path.unlink(missing_ok=True)   # only now: while it is there, the process does not end (_last_look)
