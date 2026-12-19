@@ -129,9 +129,10 @@ class ResidentTray:
 
     def sidebar_open(self):
         """Whether the windows in this process show the sidebar: a click on it waits for a double click (_run_icon).
-        False while nobody here knows."""
+        False while nobody here knows, and while it is tucked away at its edge (a click brings it out at once)."""
         windows = self.windows
-        return windows is not None and windows._drawer_open is True
+        dock = getattr(windows, "_dock", None)
+        return windows is not None and windows._drawer_open is True and not (dock is not None and dock.tucked)
 
     def quit(self):
         """The windows have quit Dot Bridge: the icon goes, too."""

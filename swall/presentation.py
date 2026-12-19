@@ -72,8 +72,13 @@ class Card:
         self.ready = True
         self._present()
 
-    def request(self, opened, target=None, started_ms=None):
-        self.refreshable.clear()
+    def request(self, opened, target=None, started_ms=None, *, fresh=False):
+        """fresh: the page gets its refreshes while the window slides out and stays hidden (a sidebar tucked away
+        at its edge is still open)."""
+        if fresh:
+            self.refreshable.set()
+        else:
+            self.refreshable.clear()
         self.queue.put((self._request, (opened, target, started_ms or time.time_ns() // 1_000_000)))
 
     def _request(self, opened, target, started_ms):

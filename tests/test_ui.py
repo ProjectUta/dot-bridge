@@ -1167,7 +1167,7 @@ class ReviewTests(unittest.TestCase):
                     "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
                     "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
                     "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
-                    "client_drawer_minimize", "client_drawer_close", "client_chat_minimize"}
+                    "client_drawer_minimize", "client_drawer_close", "client_chat_minimize", "client_drawer_hold"}
 
         def start(worker, **options):
             self.assertTrue(FileLock(self.store.data / "ui.lock", None).active())
@@ -4093,6 +4093,421 @@ function load(platform, hash, search = "") {
         self.assertEqual(refresh.call_count, 3)
 
 
+    # ---- the docked sidebar tucked away at its edge (swall.dock, design §6, critic M3, S9, S16, S17)
+
+    class _Native:
+        """What win_dock and mac_dock do, recorded: pointer samples come from a list, tabs are kept."""
+        def __init__(self):
+            self.samples, self.tabs = [], []
+
+        def sample(self):
+            return self.samples.pop(0) if self.samples else (False, False, False)
+
+        def tab(self, rect):
+            self.tabs.append(rect)
+
+        def close(self):
+            self.tabs.append("closed")
+
+    def _until(self, condition, what):
+        done = Event()
+        for _ in range(500):
+            if condition():
+                return
+            done.wait(0.01)
+        self.fail(what)
+
+    def test_a_tucked_away_sidebar_is_open_but_out_of_sight(self):
+        # Not the tray: the chat card stays, the page keeps getting refreshes, closing the chat card does not end
+        # the windows, and the tray brings it out with a fresh page.
+        from threading import Thread
+        from swall.presentation import Card
+        from tests import window_host
+        host = window_host.Host()
+        drawer = host.create_window("Dot Bridge", "drawer.html", hidden=True)
+        chat = host.create_window("Dot Bridge", "chat.html", hidden=True)
+        Thread(target=host.start, args=(lambda: None,), daemon=True).start()
+        self.assertTrue(host.ready.wait(5))
+        self.addCleanup(host.post, None)
+        cards = Card(drawer, "drawer", self.store, drawer.show), Card(chat, "chat", self.store, chat.show)
+        for card in cards:
+            self.addCleanup(card.close)
+            card.loaded()
+        native = self._Native()
+        api = self.api
+        api._window, api._chat_window, api._dock_native = drawer, chat, native
+        api._drawer_card, api._slide_drawer = cards[0], cards[0].request
+        api._chat_card, api._present_chat = cards[1], cards[1].request
+        api._drawer_open = False
+        api._drawer_rect, api._drawer_dock = [960, 0, 320, 752], [0, 0, 1280, 800]
+        self.assertTrue(api.toggle_drawer(True)["drawer_open"])
+        self.assertTrue(api.open_chat(self.item["repo"])["ok"])
+        self._until(lambda: all(card.visible and card.refreshable.is_set() for card in cards), "both shown")
+        self.assertEqual(api._dock.phase, "shown")
+        native.samples = [(True, False, False), (False, False, False)]
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        with patch.object(webui, "_monitors", return_value=displays):
+            webui._dock_step(api, 100.)            # entered
+            webui._dock_step(api, 100.)            # away from now on
+            webui._dock_step(api, 100.5 - 0.001)
+            self.assertEqual(api._dock.phase, "shown")
+            webui._dock_step(api, 100.5)           # away for the whole delay: it slides out
+            self._until(lambda: not cards[0].visible, "slid out")
+            self.assertEqual((api._drawer_open, api._chat_open, cards[1].visible, chat.visible), (True, True, True, True))
+            self._until(lambda: not drawer.visible, "hidden on the window's thread")
+            seen = len(drawer.scripts)
+            api._refresh(groups=["org/chat"], kinds=["pending"])
+            self.assertTrue(any(".refresh({" in script for script in drawer.scripts[seen:]))   # still refreshed
+            webui._dock_step(api, 101.)
+            self.assertEqual((api._dock.phase, native.tabs), ("collapsed", [[1276, 0, 4, 752]]))
+            self.assertEqual(webui.ClientApi.drawer_data(api)["drawer_open"], True)
+            # The tray brings it out; the pointer has not been on it since, so it stays.
+            seen = len(drawer.scripts)
+            webui._toggle_requested(api, None)
+            self.assertEqual(native.tabs[-1], None)
+            self._until(lambda: cards[0].visible and cards[0].refreshable.is_set(), "brought out")
+            self.assertIn("window.DotBridgeV2.refresh(true)", drawer.scripts[seen:])
+            webui._dock_step(api, 102.)
+            self.assertEqual((api._dock.phase, api._dock.entered, api._drawer_quiet), ("shown", False, False))
+            webui._dock_step(api, 200.)
+            self.assertEqual(api._dock.phase, "shown")
+            # The tray tucks it away again; closing the chat card then leaves the windows' process alone.
+            webui._toggle_requested(api, None)
+            self._until(lambda: not cards[0].visible, "tucked away again")
+            self.assertTrue(cards[1].visible)
+        api._quit_shell = Mock()
+        with patch.object(webui.desktop, "is_running", return_value=False):
+            self.assertTrue(api.close_chat()["ok"])
+        api._quit_shell.assert_not_called()
+
+    def test_the_pointer_on_the_tab_brings_the_sidebar_out_without_the_keyboard(self):
+        card = Mock(visible=True, closing=False, motion=Mock(origin=None))
+        native = self._Native()
+        api = self.api
+        api._drawer_card, api._dock_native, api._drawer_open = card, native, True
+        api._drawer_dock, api._drawer_side = [0, 0, 1280, 800], "left"
+        api._dock.opened()
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        with patch.object(webui, "_monitors", return_value=displays):
+            native.samples = [(True, False, False), (False, False, False), (False, False, False)]
+            for moment in (10., 10., 10.5):
+                webui._dock_step(api, moment)
+            card.request.assert_called_once_with(False, started_ms=None, fresh=True)
+            webui._dock_step(api, 10.6)                        # still sliding
+            self.assertEqual(native.tabs, [])
+            card.visible = False
+            webui._dock_step(api, 10.7)
+            self.assertEqual(native.tabs, [[0, 0, 4, 752]])     # on the left edge
+            native.samples = [(None, False, True), (None, False, False), (None, False, True), (None, False, True)]
+            webui._dock_step(api, 11.)                         # on the tab ...
+            webui._dock_step(api, 11.1)                        # ... brushed past
+            webui._dock_step(api, 12.)
+            self.assertEqual(card.request.call_count, 1)
+            webui._dock_step(api, 12.2)                        # rested on it
+        card.request.assert_called_with(True, started_ms=None)
+        self.assertEqual((native.tabs[-1], api._drawer_quiet, api._dock.phase), (None, True, "expanding"))
+        card.visible = True                                    # slid back in
+        webui._dock_step(api, 12.4)
+        self.assertEqual((api._dock.phase, api._drawer_quiet), ("shown", False))   # a later show activates it
+
+    def test_back_on_the_screen_from_the_taskbar_dock_or_tray_it_stays_until_the_pointer_has_been_on_it(self):
+        card, native = Mock(visible=True, closing=False, motion=Mock(origin=None)), self._Native()
+        api = self.api
+        api._drawer_card, api._dock_native, api._drawer_open = card, native, True
+        api._drawer_dock = [0, 0, 1280, 800]
+        api._dock.opened()
+
+        def steps(samples, moments):
+            native.samples = list(samples)
+            for moment in moments:
+                webui._dock_step(api, moment)
+        with patch.object(webui, "_monitors", return_value=[((0, 0, 1280, 800), (0, 0, 1280, 752))]):
+            # The pointer has been on it, then it is minimized; the taskbar button or the Dock restores it, which
+            # the backend is not told of, with the pointer still down there.
+            steps([(True, False, False), (None, False, False), (None, False, False)], (10., 11., 20.))
+            steps([(False, False, False)] * 3, (30., 30.2, 30.6))
+            self.assertEqual(api._dock.phase, "shown")
+            card.request.assert_not_called()
+            # Covered by another window with the pointer on it before: the tray or the shortcut brings it to the front.
+            steps([(True, False, False)], (31.,))
+            with patch.object(webui, "_drawer_buried", return_value=True):
+                webui._toggle_requested(api, None)
+            card.request.assert_called_once_with(True, started_ms=None)
+            steps([(False, False, False)] * 3, (40., 40.2, 40.6))
+            self.assertEqual(api._dock.phase, "shown")
+            # Nothing seen for a moment (a secure desktop): that time does not count as away.
+            steps([(True, False, False), (False, False, False), None, (False, False, False), (False, False, False)],
+                  (41., 41.125, 41.25, 41.375, 41.625))
+            self.assertEqual(api._dock.phase, "shown")
+            steps([(False, False, False)], (41.875,))
+        self.assertEqual(api._dock.phase, "collapsing")
+        card.request.assert_called_with(False, started_ms=None, fresh=True)
+
+    def test_without_a_tab_the_sidebar_does_not_stay_tucked_away(self):
+        card, native = Mock(visible=False, closing=True, motion=None), self._Native()
+        native.tab = lambda rect: rect is None
+        api = self.api
+        api._drawer_card, api._dock_native, api._drawer_open = card, native, True
+        api._drawer_dock = [0, 0, 1280, 800]
+        api._dock.opened()
+        api._dock.tuck()
+        with patch.object(webui, "_monitors", return_value=[((0, 0, 1280, 800), (0, 0, 1280, 752))]):
+            webui._dock_step(api, 1.)
+        card.request.assert_called_once_with(True, started_ms=None)
+        self.assertIsNone(api._dock_native)
+        self.assertEqual(webui._dock_step(api, 2.), webui._DOCK_IDLE)   # not looked after any more
+        api._dock.settled(True)
+        with patch.object(webui, "_drawer_buried", return_value=False):
+            webui._toggle_requested(api, 3)                            # the tray closes it, as when it floats
+        card.request.assert_called_with(False, started_ms=3)
+        self.assertFalse(api._drawer_open)
+
+    def test_a_quiet_reveal_shows_the_sidebar_without_activating_it(self):
+        from types import SimpleNamespace as NS
+        window, card = Mock(), Mock()
+        window.native.WindowState = "Normal"
+        window.native.Handle.ToInt64.return_value = 77
+        window.native.Invoke.side_effect = lambda action: action()
+        self.api._drawer_card = card
+        self.api._drawer_rect, self.api._drawer_dock = [960, 0, 320, 752], [0, 0, 1280, 800]
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        with patch.object(webui, "_monitors", return_value=displays), patch("swall.win_dock.show_quietly") as quiet, \
+                patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
+            for system in ("win32", "darwin"):
+                with patch.object(sys, "platform", system):
+                    self.api._drawer_quiet = True
+                    webui._drawer_reveal(window, Mock(), self.api)()
+                    window.show.assert_not_called()
+                    self.api._drawer_quiet = False
+                    webui._drawer_reveal(window, Mock(), self.api)()
+                    window.show.assert_called_once_with()
+                    window.show.reset_mock()
+        quiet.assert_called_once_with(77)
+        card.motion.order_front.assert_called_once_with()
+        # The work area changed while it was tucked away: placed without pywebview's move, which activates.
+        window.reset_mock()
+        self.api._drawer_rect, self.api._drawer_quiet = [960, 40, 320, 712], True
+        with patch.object(webui, "_monitors", return_value=displays), patch("swall.win_dock.show_quietly"), \
+                patch.object(webui, "_set_form_rect") as place, patch.object(sys, "platform", "win32"), \
+                patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
+            webui._drawer_reveal(window, Mock(), self.api)()
+        place.assert_called_once_with(window.native, [960, 0, 320, 752])
+        window.move.assert_not_called()
+        window.resize.assert_not_called()
+
+    def test_tray_and_shortcut_tuck_a_docked_sidebar_away_and_bring_it_out(self):
+        card, native = Mock(visible=True, closing=False, motion=None), self._Native()
+        api = self.api
+        api._drawer_card, api._present_chat, api._dock_native = card, Mock(), native
+        api._drawer_open, api._chat_open = True, True
+        api._drawer_dock = [0, 0, 1280, 800]
+        api._dock.opened()
+        with patch.object(webui, "_drawer_buried", return_value=False):
+            webui._toggle_requested(api, 5)
+            card.request.assert_called_once_with(False, started_ms=5, fresh=True)
+            self.assertEqual((api._drawer_open, api._chat_open, api._dock.phase), (True, True, "collapsing"))
+            api._present_chat.assert_not_called()                 # the chat card stays
+            webui._toggle_requested(api, 6, hotkey=True)
+            card.request.assert_called_with(True, started_ms=6)
+            self.assertEqual((api._dock.phase, api._dock.entered, native.tabs), ("expanding", False, [None]))
+            api._dock.settled(True)
+            self.assertTrue(api.toggle_drawer(True)["drawer_open"])   # a balloon or a double click: it stays out
+            self.assertEqual(card.request.call_count, 2)
+            api._dock.tuck()
+            self.assertEqual(api.toggle_drawer(), {"ok": True, "drawer_open": True})   # out again
+            card.request.assert_called_with(True, started_ms=None)
+            api._dock.tuck()
+            self.assertEqual(api.toggle_drawer(False), {"ok": True, "drawer_open": False})   # the close button
+            self.assertEqual((api._dock.phase, native.tabs[-1], api._chat_open), ("closed", None, False))
+            # Floating, the tray puts it away as before, the chat card with it.
+            api.toggle_drawer(True)
+            api._drawer_dock, api._chat_open = None, True
+            webui._toggle_requested(api, 7)
+            card.request.assert_called_with(False, started_ms=7)
+            self.assertEqual((api._drawer_open, api._chat_open, api._dock.phase), (False, False, "closed"))
+
+    def test_in_another_space_one_click_brings_a_docked_sidebar_out(self):
+        # macOS, the user in a full-screen app and the docked sidebar on the desktop: tucking it away there, where
+        # nobody sees it, would take a second click to show it, as putting it away did before 9fc2ba7.
+        card, native = Mock(visible=True, closing=False, motion=Mock(origin=None)), self._Native()
+        card.motion.miniaturized.return_value = False
+        api = self.api
+        api._drawer_card, api._present_chat, api._dock_native = card, Mock(), native
+        api._drawer_open, api._chat_open = True, True
+        api._drawer_dock = [0, 0, 1280, 800]
+        api._dock.opened()
+        api._dock.pointer(True, False, 1.)                      # the pointer has been on it
+        with patch.object(sys, "platform", "darwin"):
+            card.motion.on_active_space.return_value = False
+            webui._toggle_requested(api, 5, in_sight=False)
+            card.reappear.assert_called_once_with(5)
+            card.request.assert_not_called()
+            self.assertEqual((api._dock.phase, api._dock.entered, api._drawer_open), ("shown", False, True))
+            card.visible = False                                  # clicked again while it is on its way
+            webui._toggle_requested(api, 6, in_sight=False)
+            card.request.assert_not_called()
+            self.assertEqual(api._dock.phase, "shown")
+            # Tucked away at its edge on the desktop (the tab is not in the full-screen space either): one click.
+            api._dock.tuck()
+            api._dock.settled(False)
+            card.reset_mock()
+            webui._toggle_requested(api, 7, in_sight=False)
+            card.request.assert_called_once_with(True, started_ms=7)
+            card.reappear.assert_not_called()
+            self.assertEqual((api._dock.phase, api._dock.entered, native.tabs[-1]), ("expanding", False, None))
+            # Out in front of the user: a click tucks it away at its edge, as on Windows.
+            api._dock.settled(True)
+            card.visible, card.motion.on_active_space.return_value = True, True
+            card.reset_mock()
+            webui._toggle_requested(api, 8, in_sight=True)
+            card.request.assert_called_once_with(False, started_ms=8, fresh=True)
+            card.reappear.assert_not_called()
+            self.assertEqual((api._dock.phase, api._drawer_open), ("collapsing", True))
+
+    def test_a_scan_brings_a_tucked_away_sidebar_out_with_the_card(self):
+        card = Mock(visible=False, closing=True, motion=None)
+        api = self.api
+        api._drawer_card, api._present_chat, api._drawer_open = card, Mock(), True
+        api._drawer_dock = [0, 0, 1280, 800]
+        api._dock.opened()
+        api._dock.tuck()
+        webui._scan_open(api, [self.item["repo"], self.item["filename"]])
+        api._present_chat.assert_called_once()
+        card.request.assert_called_once_with(True, started_ms=None)
+        self.assertEqual((api._dock.phase, api._dock.entered), ("expanding", False))
+        api._drawer_open = False                                   # a closed sidebar stays closed
+        api._dock.closed()
+        card.reset_mock()
+        webui._scan_open(api, [self.item["repo"], self.item["filename"]])
+        card.request.assert_not_called()
+        # A warning's card brings it out too; a warning that is gone by now changes nothing.
+        warning = [self.item["repo"], webui.changes.WARNING_FOCUS_PREFIX + "0" * 40]
+        api._drawer_open = True
+        for found, brought in ((ValueError("gone"), False), ({"group": self.item["repo"], "label": "chat"}, True)):
+            api._dock.opened()
+            api._dock.tuck()
+            card.reset_mock()
+            with patch.object(api, "_group_chat_target", side_effect=[found]):
+                webui._scan_open(api, warning)
+            self.assertEqual((card.request.called, api._dock.phase), (brought, "expanding" if brought else "collapsing"))
+        card.request.assert_called_once_with(True, started_ms=None)
+
+    def test_closed_some_other_way_the_tab_goes_too(self):
+        native = self._Native()
+        api = self.api
+        api._drawer_card, api._dock_native, api._drawer_open = Mock(visible=False), native, True
+        api._drawer_dock = [0, 0, 1280, 800]
+        api._dock.opened()
+        api._dock.tuck()
+        api._dock.settled(False)
+        api._drawer_quiet = True                                   # the pointer was bringing it out
+        webui.ClientApi.toggle_drawer(api, False)                  # hidden while work finishes (Leaving)
+        webui._dock_step(api, 1.)
+        self.assertEqual((native.tabs, api._dock.phase, api._drawer_quiet), ([None], "closed", False))
+        self.assertEqual(webui._dock_step(api, 2.), webui._DOCK_IDLE)
+        api._drawer_open = True                                    # opened again by whatever way
+        webui._dock_step(api, 3.)
+        self.assertEqual((api._dock.phase, api._dock.entered), ("shown", False))
+
+    def test_macos_follows_display_changes_too_and_tucked_away_only_the_tab_moves(self):
+        native = self._Native()
+        card = Mock(visible=True, closing=False, motion=Mock(origin=None))
+        card.motion.miniaturized.return_value = False
+        api = self.api
+        api._window, api._drawer_card, api._dock_native, api._drawer_open = Mock(), card, native, True
+        api._drawer_rect, api._drawer_dock = [1120, 25, 320, 875], [0, 0, 1440, 900]
+        api._dock.opened()
+        displays = [((0, 0, 1440, 900), (0, 25, 1440, 830))]          # the Dock came up
+        with patch.object(sys, "platform", "darwin"), patch.object(webui, "_mac_monitors", return_value=displays):
+            webui._redock(api)
+            (task, args), = card.queue.put.call_args.args
+            task(*args)                                            # on the card's worker
+            card.motion.place.assert_called_once_with([1120, 25, 320, 805])
+            self.assertEqual(api._drawer_rect, [1120, 25, 320, 805])
+            api._dock.tuck()
+            api._dock.settled(False)
+            card.visible = False
+            displays[0] = ((0, 0, 1440, 900), (0, 25, 1440, 900))
+            card.queue.reset_mock()
+            webui._redock(api)
+            self.assertEqual(native.tabs, [[1436, 25, 4, 875]])
+            card.queue.put.assert_not_called()
+            # A display put beside its edge: that edge is inner now. It floats and comes out.
+            displays.append(((1440, 0, 2880, 900), (1440, 0, 2880, 900)))
+            webui._redock(api)
+        self.assertIsNone(api._drawer_dock)
+        self.assertEqual((api._dock.phase, native.tabs[-1]), ("expanding", None))
+        card.request.assert_called_once_with(True, started_ms=None)
+        self.assertIs(api._drawer_quiet, True)                    # nobody asked for it: the keyboard stays put
+        # That display unplugged again: docked again, and out until the pointer has been on it.
+        api._dock.settled(True)
+        api._dock.pointer(True, False, 1.)
+        displays.pop()
+        with patch.object(sys, "platform", "darwin"), patch.object(webui, "_mac_monitors", return_value=displays):
+            webui._redock(api)
+        self.assertEqual((api._drawer_dock, api._drawer_inner, api._dock.entered), ([0, 0, 1440, 900], None, False))
+        # The watcher looks at displays on macOS as well.
+        stop = Mock()
+        stop.wait.side_effect = [False, True]
+        with patch.object(sys, "platform", "darwin"), patch.object(webui, "_redock") as redock:
+            webui._watch_ui(api, "token", stop)
+        redock.assert_called_once_with(api)
+
+    def test_macos_places_a_docked_sidebar_only_out_of_the_dock(self):
+        card = Mock(visible=True, closing=False, motion=Mock(origin=None))
+        self.api._drawer_rect = [1120, 25, 320, 875]
+        for minimized in (True, None):                             # in the Dock, or the main thread did not say
+            card.motion.miniaturized.return_value = minimized
+            webui._place_docked(self.api, card, [1120, 25, 320, 805])
+        card.motion.place.assert_not_called()
+        self.assertEqual(self.api._drawer_rect, [1120, 25, 320, 875])
+        card.motion.miniaturized.return_value = False
+        webui._place_docked(self.api, card, [1120, 25, 320, 805])
+        card.motion.place.assert_called_once_with([1120, 25, 320, 805])
+        self.assertEqual(self.api._drawer_rect, [1120, 25, 320, 805])
+
+    def test_the_folder_picker_keeps_a_docked_sidebar_out(self):
+        seen = []
+
+        def dialog(kind, directory):
+            seen.append(set(self.api._dock.holds))
+            return None
+        self.api._window = Mock(create_file_dialog=dialog)
+        with patch.dict(sys.modules, {"webview": Mock()}):
+            self.assertEqual(webui._choose_folder(self.api, str(self.store.data)), {"path": None})
+            self.api._window.create_file_dialog = Mock(side_effect=OSError("no picker"))
+            self.assertEqual(webui._choose_folder(self.api, unopened={"ok": False}), {"ok": False})
+        self.assertEqual((seen, self.api._dock.holds), ([{"picker"}], set()))
+        # The other pickers go through _dialog: files to send, where to save, a folder for the chat card.
+        seen.clear()
+        self.api._window = Mock(create_file_dialog=lambda kind, **options: seen.append(set(self.api._dock.holds)))
+        with patch.dict(sys.modules, {"webview": Mock()}):
+            self.assertEqual(webui._choose_folder(self.api, str(self.store.data), chat=True), {"path": None})
+            self.assertIsNone(self.api._dialog("open", allow_multiple=True))
+        self.assertEqual((seen, self.api._dock.holds), ([{"picker"}, {"picker"}], set()))
+
+    def test_the_page_reports_its_holds_all_at_once(self):
+        api = self.api
+        self.assertEqual(api.client_drawer_hold(["dialog", "input"], 1000, 1),
+                         {"ok": True, "current": True, "generation": 1000, "sequence": 1})
+        self.assertEqual(api._dock.holds, {"dialog", "input"})
+        self.assertEqual(api.client_drawer_hold([], 900, 7),                       # an old page
+                         {"ok": True, "current": False, "generation": 1000, "sequence": 1})
+        self.assertEqual(api._dock.holds, {"dialog", "input"})
+        # Two reports sent one after the other (compositionstart, compositionend) that pywebview, a thread for each
+        # call, has applied the other way round: the later report stays.
+        self.assertTrue(api.client_drawer_hold(["input"], 1000, 3)["current"])
+        self.assertEqual(api.client_drawer_hold(["ime", "input"], 1000, 2),
+                         {"ok": True, "current": False, "generation": 1000, "sequence": 3})
+        self.assertEqual(api._dock.holds, {"input"})
+        self.assertEqual(api.client_drawer_hold([], 2000, 1)["current"], True)
+        self.assertEqual(api._dock.holds, set())
+        for args in ((["picker"], 3000, 1), (["drag"], 3000, 1), ("input", 3000, 1), (["input"], "1", 1),
+                     (["input"], True, 1), (["input"], -1, 1), (["input"], 2 ** 53, 1), (["input"], 3000, "2"),
+                     (["input"], 3000, False), (["input"], 3000, -1), (["input"], 3000, 2 ** 53)):
+            self.assertFalse(api.client_drawer_hold(*args)["ok"], args)
+        self.assertEqual(api._dock.holds, set())
+
 WEB = Path(__file__).resolve().parents[1] / "swall" / "web"
 CSP = {"default-src": ["'none'"], "script-src": ["'self'", "'unsafe-eval'"], "style-src": ["'self'"],
        "img-src": ["'self'", "data:"], "font-src": ["'self'"], "connect-src": ["'none'"],
@@ -4126,6 +4541,260 @@ class Page(HTMLParser):
 
 
 class StaticPageTests(unittest.TestCase):
+    # A native dialog (confirm, alert, prompt) stops the sidebar's page and lies outside the window: the backend must
+    # hear of it first (withHold), or a docked sidebar slides out under it (design §6.4).
+    NATIVE_DIALOG = re.compile(r"(?<![\w.$])(?:window\.)?(confirm|alert|prompt)\s*\(")
+    HELD_DIALOG = re.compile(r'withHold\("dialog", function \(\) \{ return (?:window\.)?$')
+
+    def bare_native_dialogs(self, source):
+        return [source[:found.start()].count("\n") + 1 for found in self.NATIVE_DIALOG.finditer(source)
+                if not self.HELD_DIALOG.search(source[:found.start()])]
+
+    def test_every_native_dialog_of_the_sidebar_holds_it_out(self):
+        # Positive control: what the check must report and what it must leave.
+        synthetic = ('if (!confirm("x")) {}\nif (!window.alert("y")) {}\nconst z = prompt ("z");\n'
+                     'var a = withHold("dialog", function () { return window.confirm("ok"); });\n'
+                     'devicesCtrl.confirm(1); reconfirm(2);\n')
+        self.assertEqual(self.bare_native_dialogs(synthetic), [1, 2, 3])
+        # None is left: the skip-AI confirmation in the settings is a dialog of the page now (openDrawerDialog),
+        # held as any open dialog is (test_the_sidebar_page_reports_what_holds_it_out).
+        for name in ("drawer.js", "devices.js"):
+            source = (WEB / "v2" / name).read_text("utf-8")
+            with self.subTest(name):
+                self.assertEqual(self.bare_native_dialogs(source), [])
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_the_sidebar_page_reports_what_holds_it_out(self):
+        script = r"""
+const assert = require("node:assert/strict");
+const {openPage, run} = require("../../../tests/fake_dom.js");
+const $ = id => document.getElementById(id);
+const observers = [];
+global.MutationObserver = class { constructor(fn) { observers.push(fn); } observe() {} };
+run(async () => {
+  const sent = [];
+  let reply = null, focused = true;
+  const page = openPage("drawer.html", {api: {
+    client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, group: null}),
+    drawer_data: () => ({ok: true, language: "en", groups: [{group: "o/a"}], pending: [], starred: [], status: {},
+                         hotkey: "Alt+Z", hotkey_ready: true}),
+    get_settings: () => ({ok: true, language: "en", languages: [], hotkey: "Alt+Z", backend: "claude",
+                          handoff_options: [], skip_notice: "Skip?",
+                          options: [{id: "claude", label: "Claude", available: true}, {id: "none", label: "None", available: true}]}),
+    client_drawer_hold: (reasons, generation, sequence) => {
+      sent.push([reasons.join(" "), generation, sequence]);
+      return reply ? reply(generation, sequence) : {ok: true, current: true, generation, sequence};
+    }}});
+  document.hasFocus = () => focused;
+  // The style sheet hides a closed card, sheet, menu or dialog (visibility: hidden); fake_dom applies no CSS.
+  const shown = el => {
+    const layer = el.closest(".remark-card, .drawer-sheet, .context-menu, .upgrade-modal-backdrop, .upgrade-confirm-backdrop");
+    return !el.closest(".is-hidden-el, [hidden]") && (!layer || layer.classList.contains("is-open"));
+  };
+  document.querySelectorAll("[role='menu'], [role='dialog'], [role='alertdialog']").forEach(el => { el.checkVisibility = () => shown(el); });
+  await page.ready;
+  page.runTimers();
+  const last = () => sent[sent.length - 1][0];
+  const generation = sent[0][1];
+  assert.equal(typeof generation, "number");
+  assert.deepEqual(sent.map(s => s[0]), [""]);                 // loaded: nothing open, the last page's holds go
+  const field = $("add-group-branch");
+  field.focus();
+  page.fire(field, "focusin");
+  page.runTimers();
+  assert.equal(last(), "input");
+  focused = false;                                            // another application has the keyboard
+  page.window.dispatchEvent(page.event("blur"));
+  page.runTimers();
+  assert.equal(last(), "");
+  focused = true;
+  page.window.dispatchEvent(page.event("focus"));
+  page.runTimers();
+  assert.equal(last(), "input");
+  page.fire(field, "compositionstart");                       // at once: the candidate window is outside
+  assert.equal(last(), "ime input");
+  page.fire(field, "compositionend");
+  page.runTimers();
+  assert.equal(last(), "input");
+  field.blur();
+  page.fire(field, "focusout");
+  page.runTimers();
+  assert.equal(last(), "");
+  const select = $("bridge-platform");
+  page.fire(select, "mousedown", {button: 0});                // its list opens outside the window
+  assert.equal(last(), "select");
+  page.fire(select, "change");
+  page.runTimers();
+  assert.equal(last(), "");
+  page.fire(select, "keydown", {key: "F4"});
+  page.runTimers();
+  assert.equal(last(), "select");
+  page.fire(select, "keydown", {key: "Escape"});
+  page.runTimers();
+  assert.equal(last(), "");
+  // Closed without a change (the same option again, a click outside the list): no event says so, but the page
+  // has the pointer again, which the open list keeps.
+  page.fire(select, "mousedown", {button: 0});
+  page.fire(select, "mouseup", {button: 0});
+  page.fire(select, "click", {button: 0});
+  page.runTimers();
+  assert.equal(last(), "select");
+  page.fire(select, "mousemove", {buttons: 1});
+  page.runTimers();
+  assert.equal(last(), "select");
+  page.fire(select, "mousemove", {buttons: 0});
+  page.runTimers();
+  assert.equal(last(), "");
+  page.fire(select, "mousedown", {button: 0});
+  assert.equal(last(), "select");
+  page.fire(select, "focusout");                              // the focus, or the window's, went elsewhere
+  page.runTimers();
+  assert.equal(last(), "");
+  page.fire(select, "keydown", {key: "F4"});
+  page.runTimers();
+  assert.equal(last(), "select");
+  page.fire(select, "keyup", {key: "Escape"});                // the list took the key down
+  page.runTimers();
+  assert.equal(last(), "");
+  const realNow = Date.now;
+  page.fire(select, "keydown", {key: "F4"});
+  page.runTimers();
+  assert.equal(last(), "select");
+  const opened = realNow();
+  Date.now = () => opened + 15000;                            // nothing has said that it closed
+  page.runTimers();                                           // the next look while anything is held
+  Date.now = realNow;
+  assert.equal(last(), "");
+  for (const [el, cls, reason] of [[$("pending-context-menu"), "is-open", "menu"], [$("remark-card"), "is-open", "dialog"],
+                                   [$("toast"), "is-show", "toast"]]) {
+    el.classList.add(cls);
+    observers.forEach(fn => fn([]));
+    page.runTimers();
+    assert.equal(last(), reason);
+    el.classList.remove(cls);
+    observers.forEach(fn => fn([]));
+    page.runTimers();
+    assert.equal(last(), "");
+  }
+  // The skip-AI confirmation, a dialog of the page: held while it is open, let go once it is cancelled.
+  page.fire($("open-settings-btn"), "click");
+  await page.settle();
+  observers.forEach(fn => fn([]));
+  page.runTimers();
+  assert.equal(last(), "dialog");                             // the settings card
+  $("settings-card").checkVisibility = () => false;           // left out, to see the confirmation's own hold
+  observers.forEach(fn => fn([]));
+  page.runTimers();
+  assert.equal(last(), "");
+  $("setting-backend").value = "none";
+  page.fire($("setting-backend"), "change");
+  observers.forEach(fn => fn([]));
+  page.runTimers();
+  const ask = document.querySelector(".device-modal[role='dialog']");
+  assert.ok(ask);
+  assert.equal(last(), "dialog");
+  page.fire(ask.querySelector(".device-modal-controls .btn-soft"), "click");   // cancelled
+  observers.forEach(fn => fn([]));
+  page.runTimers();
+  assert.equal(document.querySelector(".device-modal[role='dialog']"), null);
+  assert.equal(last(), "");
+  assert.ok(sent.every(s => s[1] === generation));
+  assert.ok(sent.every((s, i) => s[2] === i + 1));                // numbered, one after the other
+  assert.ok(sent.slice(1).every((s, i) => s[0] !== sent[i][0]));   // only changes are sent
+  // Not heard because a later report of this page came first (each call runs on a thread of its own): rightly so,
+  // nothing more to send.
+  reply = (generation, sequence) => ({ok: true, current: false, generation, sequence});
+  $("toast").classList.add("is-show");
+  observers.forEach(fn => fn([]));
+  page.runTimers();
+  const count = sent.length;
+  assert.deepEqual(sent[count - 1], ["toast", generation, count]);
+  reply = null;
+  await page.settle();
+  page.runTimers();
+  assert.equal(sent.length, count);
+  // The backend has heard a later page (the clock was set back since): a later load time, and the set again.
+  reply = () => ({ok: true, current: false, generation: generation + 5000, sequence: 1});
+  $("toast").classList.remove("is-show");
+  observers.forEach(fn => fn([]));
+  page.runTimers();
+  reply = null;
+  await page.settle();
+  page.runTimers();
+  assert.deepEqual(sent.slice(count), [["", generation, count + 1], ["", generation + 5001, 1]]);
+  // Or more reports at this very load time than this page has sent.
+  reply = (generation, sequence) => ({ok: true, current: false, generation, sequence: sequence + 100});
+  $("toast").classList.add("is-show");
+  observers.forEach(fn => fn([]));
+  page.runTimers();
+  reply = null;
+  await page.settle();
+  page.runTimers();
+  assert.deepEqual(sent.slice(count + 2), [["toast", generation + 5001, 2], ["toast", generation + 5002, 1]]);
+});
+"""
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True,
+                                encoding="utf-8", timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_without_check_visibility_closed_layers_do_not_hold_the_sidebar_out(self):
+        # A WebKit before Element.checkVisibility: a closed card, sheet or menu is only made invisible by the style
+        # sheet (visibility: hidden), which the page then reads itself.
+        script = r"""
+const assert = require("node:assert/strict");
+const {openPage, run} = require("../../../tests/fake_dom.js");
+const $ = id => document.getElementById(id);
+const observers = [];
+global.MutationObserver = class { constructor(fn) { observers.push(fn); } observe() {} };
+run(async () => {
+  const sent = [];
+  const page = openPage("drawer.html", {api: {
+    client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, group: null}),
+    drawer_data: () => ({ok: true, language: "en", groups: [{group: "o/a"}], pending: [], starred: [], status: {},
+                         hotkey: "Alt+Z", hotkey_ready: true}),
+    client_drawer_hold: (reasons, generation, sequence) => {
+      sent.push(reasons.join(" "));
+      return {ok: true, current: true, generation, sequence};
+    }}});
+  let proto = Object.getPrototypeOf($("remark-card"));
+  while (proto && !Object.prototype.hasOwnProperty.call(proto, "checkVisibility")) proto = Object.getPrototypeOf(proto);
+  delete proto.checkVisibility;
+  assert.equal(typeof $("remark-card").checkVisibility, "undefined");
+  const layer = el => el.closest(".remark-card, .drawer-sheet, .context-menu, .upgrade-modal-backdrop, .upgrade-confirm-backdrop");
+  window.getComputedStyle = global.getComputedStyle = el => ({getPropertyValue: () => "", display: "block",
+    visibility: layer(el) && !layer(el).classList.contains("is-open") ? "hidden" : "visible"});
+  await page.ready;
+  page.runTimers();
+  assert.deepEqual(sent, [""]);                               // loaded: every layer closed
+  for (const [el, reason] of [[$("remark-card"), "dialog"], [$("pending-context-menu"), "menu"],
+                              [$("add-group-sheet"), "dialog"]]) {
+    el.classList.add("is-open");
+    observers.forEach(fn => fn([]));
+    page.runTimers();
+    assert.equal(sent[sent.length - 1], reason);
+    el.classList.remove("is-open");
+    observers.forEach(fn => fn([]));
+    page.runTimers();
+    assert.equal(sent[sent.length - 1], "");
+  }
+  // Open, but in a part the style sheet takes out of the layout (display: none further up): no boxes, not shown.
+  const card = $("remark-card");
+  card.classList.add("is-open");
+  card.getClientRects = () => [];
+  observers.forEach(fn => fn([]));
+  page.runTimers();
+  assert.equal(sent[sent.length - 1], "");
+  card.getClientRects = () => [{width: 300, height: 200}];
+  observers.forEach(fn => fn([]));
+  page.runTimers();
+  assert.equal(sent[sent.length - 1], "dialog");
+});
+"""
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True,
+                                encoding="utf-8", timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+
     def test_v2_pages_have_local_assets_and_original_csp(self):
         pages = list((WEB / "v2").rglob("*.html"))
         self.assertTrue({"drawer.html", "chat.html"} <= {p.name for p in pages})
