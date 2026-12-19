@@ -17,6 +17,7 @@ def package_names(files):
         path = Path(value)
         if (path.anchor or path.as_posix() != value or ".." in path.parts or not path.parts
                 or any(p.endswith((" ", ".")) or ":" in p for p in path.parts)
+                or any(p.casefold() in {".git", ".bridge"} for p in path.parts)
                 or path.parts[0].casefold() in PROTECTED):
             raise ValueError(value)
         names.add(path.parts[0])
@@ -77,21 +78,35 @@ def main():
     try:
         import _winapi
         (work / "ready").touch()
-        try:
-            handle = _winapi.OpenProcess(0x100000, False, job["pid"])
-        except OSError as error:
-            if error.winerror != 87:
-                raise
-        else:
-            if _winapi.WaitForSingleObject(handle, 60000):
-                raise TimeoutError(root)
-            _winapi.CloseHandle(handle)
+        for pid in dict.fromkeys([job["pid"], *job.get("windows", [])]):
+            try:
+                handle = _winapi.OpenProcess(0x100000, False, pid)
+            except OSError as error:
+                if error.winerror != 87:
+                    raise
+                continue
+            try:
+                if _winapi.WaitForSingleObject(handle, 60000):
+                    raise TimeoutError(root)
+            finally:
+                _winapi.CloseHandle(handle)
         if root.resolve() != root or root.parent != work.parent or not (root / RECEIPT).is_file():
             raise ValueError(root)
+        if "stage" in job:
+            import runpy
+            replace = runpy.run_path(str(work / "replace_portable.py"), init_globals={
+                "package_names": package_names, "RECEIPT": RECEIPT,
+            })
+            replace["apply"](root, Path(job["stage"]))
+            lines.append(job["success"])
+            return
         errors = remove(root, job["names"])
         lines.extend([job["manual"] + " " + e for e in errors] or ["✓ " + str(root)])
     except Exception as error:
-        lines.append(job["manual"] + " " + str(error))
+        if "stage" in job:
+            lines.extend([job["failure"], str(job["stage"])])
+        else:
+            lines.append(job["manual"] + " " + str(error))
     finally:
         if lines:
             ctypes.windll.user32.MessageBoxW(None, "\n".join(lines), "Dot Bridge", 0)

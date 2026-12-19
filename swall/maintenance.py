@@ -1,4 +1,4 @@
-"""Confirmed uninstall and hand-off to a temporary, independent runtime."""
+"""Hand off confirmed updates and uninstalls to a temporary independent runtime."""
 import ctypes
 import json
 import os
@@ -26,6 +26,17 @@ def worker(root, lang, **job):
                         ignore=shutil.ignore_patterns("site-packages", "__pycache__", "test", "tcl"))
         script = work / "worker.py"
         shutil.copyfile(Path(__file__).with_name("remove_portable.py"), script)
+        if "stage" in job:
+            job["failure"] = i18n.t("update_failed", lang)
+            # Setup and the sidebar can be hosted separately. A released lock
+            # may precede process exit, while Python DLLs are still mapped.
+            job["windows"] = []
+            for name in ("setup.lock", "ui.lock"):
+                owner = health.read(root / "data" / name)
+                if isinstance(owner, dict) and type(owner.get("pid")) is int and owner["pid"] > 0:
+                    job["windows"].append(owner["pid"])
+            for name in ("registration.py", "replace_portable.py"):
+                shutil.copyfile(Path(__file__).with_name(name), work / name)
         job.update(pid=os.getpid(), root=str(root), manual=i18n.t("remove_manual", lang))
         (work / "job.json").write_bytes(json.dumps(job).encode())
         child = subprocess.Popen([work / "python/pythonw.exe", "-ISB", script], cwd=work,
@@ -44,15 +55,19 @@ def worker(root, lang, **job):
         raise
 
 
-def stop(data):
+def request_stop(data, reason=None):
     from .state import write_json
     owner = health.read(data / "setup.lock")
     if isinstance(owner, dict) and owner.get("token"):
         write_json(data / "setup-focus.json", dict(token=owner["token"], quit=True))
-    desktop.quit_tray(data)
+    desktop.quit_tray(data, reason)
     owner = health.read(data / "ui.lock")
     if isinstance(owner, dict) and not health.lock_held(data / health.TRAY_LOCK):
         desktop.queue_ui_request(data, owner, "quit")
+
+
+def stop(data):
+    request_stop(data)
     for _ in range(150):
         if (health.lock_held(data / health.TRAY_LOCK) is False
                 and not FileLock(data / "ui.lock", None).observed_active()

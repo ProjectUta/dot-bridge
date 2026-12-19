@@ -12,6 +12,19 @@ from .backends import read_settings, setdefault_setting, update_setting
 LANGS = {"zh": "中文", "en": "English", "ja": "日本語"}
 
 _MESSAGES = {
+    "update_failed": ("未能完成更新，请检查安装目录后重试。", "Update failed. Check the installation folder and try again.", "更新できませんでした。インストール先を確認して再試行してください。"),
+    "update_installed": ("已更新到 {version}", "Updated to {version}", "{version} に更新しました"),
+    "upgrade_summary": ("旧版迁移结果", "Migration results", "旧バージョンからの移行結果"),
+    "upgrade_enabled": ("已沿用登录时自动启动的设置。", "Start at sign-in remains on.", "ログイン時の自動起動はオンのままです。"),
+    "upgrade_disabled": ("已沿用不自动启动的设置。", "Start at sign-in remains off.", "ログイン時の自動起動はオフのままです。"),
+    "upgrade_retry": ("要重试失败项吗？也可下次启动时自动重试。", "Retry failed items now? They will also retry on the next launch.", "失敗した項目を再試行しますか？次回起動時にも再試行します。"),
+    "upgrade_tasks": ("旧计划任务和安装记录", "Legacy tasks and location", "旧タスクとインストール情報"),
+    "upgrade_apps": ("Windows 应用登记", "Windows app registration", "Windows アプリ登録"),
+    "upgrade_links": ("快捷方式和自动启动", "Shortcuts and startup", "ショートカットと自動起動"),
+    "upgrade_hooks": ("AI 集成", "AI integrations", "AI 連携"),
+    "upgrade_keys": ("API 凭据", "API credentials", "API 資格情報"),
+    "upgrade_github": ("GitHub 登录", "GitHub sign-in", "GitHub ログイン"),
+    "upgrade_files": ("旧文件清理", "Obsolete files", "旧ファイルの整理"),
     "portable_open_failed": ("无法打开 Dot Bridge，请检查安装目录。", "Cannot open Dot Bridge. Check the installation folder.", "Dot Bridge を起動できません。インストール先を確認してください。"),
     "portable_start_failed": ("无法设置开机启动，请在设置中检查。", "Could not set up startup. Check Settings.", "自動起動を設定できません。設定をご確認ください。"),
     "evergreen_prompt": ("需要 Microsoft Edge WebView2 运行时，是否现在下载安装？微软会将它安装到系统位置并自动更新。",
@@ -24,7 +37,7 @@ _MESSAGES = {
     "remove_hooks": ("撤销 Claude、Codex、Antigravity 规则、项目排除项和会话钩子，恢复备份", "Remove Claude, Codex and Antigravity rules, project exclusions and session hooks. Restore backups.", "Claude・Codex・Antigravity のルール、除外設定、フックを解除しバックアップを復元"),
     "remove_links": ("移除开机启动、快捷方式和 Windows 应用登记", "Remove startup and other shortcuts and the Windows apps entry", "ログイン項目、ショートカット、Windows のアプリ登録を削除"),
     "remove_app": ("删除程序、设置、本地凭据和 tools/ 下的 AI 命令行", "Delete program, settings, local credentials and AI tools in tools/", "プログラム、設定、ローカル認証情報と tools/ の AI ツールを削除"),
-    "remove_keep": ("保留 GitHub 仓库、设备仓库和外部工具", "Keep GitHub repositories, device repositories and external tools", "GitHub とデバイスのリポジトリ、外部ツールは保持"),
+    "remove_keep": ("保留 GitHub 仓库、设备仓库和外部工具", "Keep GitHub repositories, device repositories and external tools", "GitHub と端末のリポジトリ、外部ツールは保持"),
     "remove_all": ("一并删除以下文件和项目", "Also delete these files and projects", "以下のファイルとプロジェクトも削除"),
     "remove_manual": ("请关闭程序，检查权限并手动处理", "Close Dot Bridge, check permissions and resolve manually", "終了後に権限を確認し手動で処理してください"),
     "warning_first_scan": ("首次运行，请确认整个仓库", "First scan. Review the whole repository.",

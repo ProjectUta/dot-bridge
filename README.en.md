@@ -39,7 +39,7 @@ Choose Uninstall Dot Bridge in Settings or run Uninstall.exe. After confirmation
 
 ### 2. Windows updates
 
-Use full Setup in the same folder to upgrade. ZIP files cannot install the app alone. Quit before moving the whole folder, then open Dot Bridge.exe. GitHub sign-in is separate. DPAPI encrypts keys and tokens for the current Windows user. On macOS use the source instructions below.
+Confirm an in-app update to download only the code and changed runtime components. For a manual upgrade, use full Setup in the same folder. ZIP files cannot install the app alone. Quit before moving the whole folder, then open Dot Bridge.exe. GitHub sign-in is separate. DPAPI encrypts keys and tokens for the current Windows user. On macOS use the source instructions below.
 
 **GitHub sign-in timed out.** If your browser can reach GitHub but the wizard never shows a code, check the connection used by GitHub CLI (gh). With only a system proxy, gh may still connect directly. Set `HTTPS_PROXY` to the HTTP proxy address supplied by your proxy app in the environment that launches Dot Bridge, or use the app’s TUN mode. Quit Dot Bridge completely, reopen it from the same environment and sign in again for a new code. Enter the code only on GitHub’s device authorization page.
 

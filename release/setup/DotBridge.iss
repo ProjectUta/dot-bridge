@@ -147,8 +147,8 @@ end;
 function Available(Dir: String): Boolean;
 begin
   Result := False;
-  if (Copy(Dir, 2, 2) <> ':\') or
-     (Pos(Lowercase(ExtractFileDrive(ExpandConstant('{win}')) + '\Users\'), Lowercase(AddBackslash(Dir))) = 1) then exit;
+  if (Copy(Dir, 2, 2) <> ':\') or (not Installed(Dir) and
+     (Pos(Lowercase(ExtractFileDrive(ExpandConstant('{win}')) + '\Users\'), Lowercase(AddBackslash(Dir))) = 1)) then exit;
   if FileExists(Dir) or (Dir = ExtractFileDrive(Dir) + '\') then exit;
   if not DirExists(Dir) then begin
     Result := True;
@@ -210,9 +210,21 @@ begin
   end;
 end;
 
-function UnderDir(Text, Dir: String): Boolean;
+function CurrentOwner(Owner: String): Boolean;
+var
+  Network, Account, Locator, Service: Variant;
+  User, Domain: String;
 begin
-  Result := (Text <> '') and (Pos(Lowercase(AddBackslash(Dir)), Lowercase(Text)) > 0);
+  Network := CreateOleObject('WScript.Network');
+  User := Network.UserName;
+  Domain := Network.UserDomain;
+  Result := CompareText(Owner, Domain + '\' + User) = 0;
+  if Pos('S-1-', Owner) = 1 then begin
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\cimv2');
+    Account := Service.Get('Win32_UserAccount.Domain="' + Domain + '",Name="' + User + '"');
+    Result := CompareText(Owner, Account.SID) = 0;
+  end;
 end;
 
 // An older install keeps tasks that relaunch it every minute. Turn off (never create
@@ -220,8 +232,9 @@ end;
 procedure PauseTasksRunningFrom(Dir: String);
 var
   Service, Tasks, Task, Actions, Action: Variant;
-  I, J: Integer;
-  Hit: Boolean;
+  I: Integer;
+  Verb: String;
+  Principal: Variant;
 begin
   try
     Service := CreateOleObject('Schedule.Service');
@@ -232,21 +245,19 @@ begin
       Task := Tasks.Item(I);
       if (CompareText(Task.Name, 'GroupchatSafetyWall') <> 0) and
          (CompareText(Task.Name, 'GroupchatSafetyWall-Tray') <> 0) then continue;
-      Hit := False;
       Actions := Task.Definition;
+      Principal := Actions.Principal;
+      if not CurrentOwner(Principal.UserId) then continue;
       Actions := Actions.Actions;
-      for J := 1 to Actions.Count do
-        try
-          Action := Actions.Item(J);
-          if UnderDir(Action.Path + ' ' + Action.Arguments, Dir) then Hit := True;
-        except
-        end;
-      if Hit then
-        try
-          Task.Enabled := False;
-          Task.Stop(0);
-        except
-        end;
+      if Actions.Count <> 1 then continue;
+      Action := Actions.Item(1);
+      if CompareText(Task.Name, 'GroupchatSafetyWall') = 0 then Verb := 'scan' else Verb := 'tray';
+      if (CompareText(Action.WorkingDirectory, Dir) = 0) and
+         (CompareText(Action.Path, AddBackslash(Dir) + 'venv\Scripts\pythonw.exe') = 0) and
+         (CompareText(Action.Arguments, '-I "' + AddBackslash(Dir) + 'main.py" ' + Verb) = 0) then begin
+        Task.Enabled := False;
+        if Verb = 'scan' then Task.Stop(0);
+      end;
     end;
   except
   end;
@@ -273,14 +284,26 @@ end;
 
 function CloseResident(Dir: String): Boolean;
 var
-  Data: String;
+  Data, Text, Session: String;
+  Raw: AnsiString;
   I: Integer;
 begin
   Result := not TrayBusy(Dir);
   if Result then exit;
   Data := AddBackslash(Dir) + 'data\';
-  // The 3a quit protocol compares the session field and ignores other fields.
-  if not FileCopy(Data + 'tray.json', Data + 'tray-quit.json', False) then exit;
+  if not LoadStringFromFile(Data + 'tray.json', Raw) then exit;
+  Text := String(Raw);
+  StringChangeEx(Text, ' ', '', True);
+  I := Pos('"session":"', Text);
+  if I = 0 then exit;
+  Session := Copy(Text, I + Length('"session":"'), 32);
+  if Length(Session) <> 32 then exit;
+  for I := 1 to 32 do
+    if Pos(Session[I], '0123456789abcdef') = 0 then exit;
+  if not SaveStringToFile(Data + 'tray-quit.json',
+    AnsiString('{"session":"' + Session + '","reason":"update"}'), False) then exit;
+  if DirExists(AddBackslash(Dir) + 'runtime\webview2') then
+    SaveStringToFile(Data + 'quit-tray', AnsiString(Session), False);
   for I := 1 to 100 do begin
     Sleep(200);
     Result := not TrayBusy(Dir);
@@ -290,7 +313,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Dir, Parent, Command, OldFolder, Name: String;
+  Dir, Parent, Command, OldFolder, Name, Owner: String;
   Raw: AnsiString;
 begin
   Result := CustomMessage('Occupied');
@@ -316,18 +339,22 @@ begin
     if not PlainTree(Dir) then exit;
     Versions := '';
     if Installed(Dir) then begin
+      if FileExists(AddBackslash(Dir) + 'venv\Scripts\pythonw.exe') then PauseTasksRunningFrom(Dir);
       if not CloseResident(Dir) then begin
         Result := CustomMessage('Running');
         exit;
       end;
-      if FileExists(AddBackslash(Dir) + 'venv\Scripts\pythonw.exe') then PauseTasksRunningFrom(Dir);
       if LoadStringFromFile(AddBackslash(Dir) + 'runtime\portable.json', Raw) then begin
         Versions := String(Raw);
         StringChangeEx(Versions, ' ', '', True);
       end;
       // Preserve the verified legacy basename before [Registry] replaces the command.
       OldFolder := ExpandConstant('{localappdata}\ProjectUta\DotBridge\Uninstall');
-      if RegQueryStringValue(HKCU, '{#AppKey}', 'UninstallString', Command) then begin
+      if not SaveStringToFile(AddBackslash(Dir) + '.legacy-upgrade', '1', False) then exit;
+      if not RegQueryStringValue(HKCU, '{#AppKey}', 'DotBridgeRoot', Owner) then
+        RegQueryStringValue(HKCU, '{#AppKey}', 'InstallLocation', Owner);
+      if (CompareText(RemoveBackslashUnlessRoot(Owner), Dir) = 0) and
+         RegQueryStringValue(HKCU, '{#AppKey}', 'UninstallString', Command) then begin
         Command := RemoveQuotes(Command);
         Name := ExtractFileName(Command);
         if (CompareText(ExtractFileDir(Command), OldFolder) = 0) and

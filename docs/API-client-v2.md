@@ -1856,7 +1856,7 @@ main.py send-status ID [--json]
 预览加载中或失败时，更新窗口仍显示 `available` 对应的 `notes`。预览成功后优先使用预览说明，版本不一致时不沿用旧说明。确认安装仍需有效预览。
 
 ```json
-{"args":[],"result":{"ok":true,"current":"0.10.0","available":"0.11.0","notes":"改进了群组通知。","can_install":true,"last_check":1800000000,"error":null,"error_code":null}}
+{"args":[],"result":{"ok":true,"code":"ok","current":"0.10.0","available":"0.11.0","notes":"改进了群组通知。","can_install":true,"last_check":1800000000,"error":null,"error_code":null}}
 ```
 
 ### `client_update_check_now()`
@@ -1864,7 +1864,7 @@ main.py send-status ID [--json]
 对应 `updateCheckNow()`，忽略日期立即检查，返回同样的状态。托盘“检查更新”也会刷新状态。
 
 ```json
-{"args":[],"result":{"ok":true,"current":"0.10.0","available":null,"notes":"","can_install":false,"last_check":1800000000,"error":"unverified","error_code":"unverified"}}
+{"args":[],"result":{"ok":true,"code":"unverified","current":"0.10.0","available":null,"notes":"","can_install":false,"last_check":1800000000,"error":"unverified","error_code":"unverified"}}
 ```
 
 ### `client_update_preview()`
@@ -1872,18 +1872,20 @@ main.py send-status ID [--json]
 对应 `updatePreview()`，取当前语言说明，比较安装包记录中的文件哈希，按路径排序。模型解读走无工具预分析通道，单独标注 `opinion_label`。未启用 AI 或解读失败时 `model_opinion` 为 null，`analysis_error` 给出原因，不影响确认。因为没有选用 AI 后端而没有解读时，`analysis_code` 为 `no_ai`，界面不把它当作失败。其他情况 `analysis_code` 为 null。说明、路径和模型输出均按纯文本显示，禁止作为 HTML、Markdown 或命令处理。
 
 ```json
-{"args":[],"result":{"ok":true,"version":"0.11.0","notes":"改进了群组通知。","files":{"added":[],"modified":["swall/notices.py"],"removed":[]},"model_opinion":"通知显示可能有变化。","opinion_label":"模型意见","analysis_error":null,"analysis_code":null,"can_install":true,"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+{"args":[],"result":{"ok":true,"code":"ok","version":"0.11.0","notes":"改进了群组通知。","files":{"added":[],"modified":["swall/notices.py"],"removed":[]},"model_opinion":"通知显示可能有变化。","opinion_label":"模型意见","analysis_error":null,"analysis_code":null,"can_install":true,"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
 ```
 
 ### `client_update_install(preview_hash, confirm=false)`
 
-对应 `updateInstall(previewHash, true)`。仅在 `can_install` 为真且用户明确回答“现在更新吗？”后调用。缺少确认、预览过期、版本低于 `min_upgrade_from`、签名或下载校验失败都不会启动安装。失败返回 `{ok:false, error:string, code:string}`，`code` 见[失败代码](#失败代码)，可重新检查、预览和重试。成功返回 `{ok:true, result:"launched", version:string}`，表示已启动安装程序，尚未确认安装完成。
+对应 `updateInstall(previewHash, true)`。仅在 `can_install` 为真且用户明确回答“现在更新吗？”后调用。缺少确认、预览过期、版本低于 `min_upgrade_from`、签名或下载校验失败都不会启动安装。失败返回 `{ok:false, error:string, code:string}`，`code` 见[失败代码](#失败代码)，可重新检查、预览和重试。成功返回 `{ok:true, code:"launched", result:"launched", version:string}`，表示已启动更新，尚未确认安装完成。
 
 ```json
-{"args":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"result":"launched","version":"0.11.0"}}
+{"args":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"code":"launched","result":"launched","version":"0.11.0"}}
 ```
 
-确认后复验缓存清单的原始字节和预览，下载至 `data/update/`，核对大小和 SHA-256。Windows 使用 `/UPDATEFROM=<当前目录> /LANG=<zhCN|en|ja> /SILENT /SUPPRESSMSGBOXES /NORESTART`。安装程序通过 `-Detect` 核实原目录并沿用后端、待确认状态、托盘设置和桌面快捷方式的选择。目录不符或未检测到已有安装即中止。macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac.sh --install-dir <当前目录> --language <zh|en|ja>`，沿用原设置。启动后仅退出本次托盘。安装器换好文件后重新启动 Dot Bridge，辅助进程随后打开侧边栏。安装失败时辅助进程只把托盘重新启动。使用者在这期间退出了 Dot Bridge 的，不再启动。辅助进程并负责清理临时文件。
+Windows 便携版确认后复验缓存清单的原始字节和预览，下载代码包和版本变化的组件到 `data/update/stage/`，逐包核对大小和 SHA-256。组件包名也列在预览的 `modified` 中。当前托盘按 `reason="update"` 退出，安装目录旁的辅助进程按清单替换文件，更新应用登记并启动 `Dot Bridge.exe`。新托盘和窗口就绪后提示成功，失败则回滚。
+
+macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac.sh --install-dir <当前目录> --language <zh|en|ja>`，沿用原设置。启动后仅退出本次托盘。安装器换好文件后重新启动 Dot Bridge，辅助进程随后打开侧边栏。安装失败时辅助进程只把托盘重新启动。使用者在这期间退出了 Dot Bridge 的，不再启动。辅助进程并负责清理临时文件。
 
 本地浏览器预览（`?preview=1`）可追加 `&update=available`、`&update=error`、`&update=none`。默认无更新。
 

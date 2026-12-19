@@ -299,3 +299,34 @@ def login(tools, report, sign_in=None):
             raise Cancelled
         raise SetupError("GitHub 登录未完成，请检查网络或重新登录")
     return final
+
+
+def import_windows_login(root):
+    """Read the old active account with the bundled CLI. Never change the shared login."""
+    from .toolrun import Tools, NO_WINDOW
+    tools = Tools(root=root)
+    if credstore._access("github", "load", root=root):
+        return
+    env = tools.environment()
+    source = env.copy()
+    source["GH_CONFIG_DIR"] = str(Path(os.environ["APPDATA"]) / "GitHub CLI")
+    gh = tools.path("gh")
+    with _capture_login(tools, SignIn()) as completed:
+        if credstore._access("github", "load", root=root):
+            return
+        result = subprocess.run([gh, "auth", "token", "--hostname", "github.com"],
+                                stdin=subprocess.DEVNULL, capture_output=True, env=source,
+                                cwd=root, timeout=15, creationflags=NO_WINDOW)
+        token = result.stdout.strip()
+        if result.returncode or not re.fullmatch(rb"[A-Za-z0-9_-]+", token):
+            raise ValueError("github")
+        login = subprocess.run([gh, "auth", "login", "--hostname", "github.com",
+                               "--git-protocol", "https", "--with-token", "--insecure-storage"],
+                              input=token + b"\n", env=env, cwd=root, timeout=45,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              creationflags=NO_WINDOW)
+        if login.returncode:
+            raise ValueError("github")
+        completed.set()
+    if credstore._access("github", "load", root=root) != token:
+        raise ValueError("github")

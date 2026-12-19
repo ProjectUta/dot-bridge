@@ -93,9 +93,9 @@ MESSAGES = {
         "パッケージのダウンロードに失敗しました。ネットワークを確認して再試行してください。",
     ),
     "setup_update_launch_failed": (
-        "启动安装程序失败，请重试。",
-        "Could not launch the installer. Please retry.",
-        "インストーラーを起動できませんでした。再試行してください。",
+        "启动更新失败，请重试。",
+        "Could not start the update. Please retry.",
+        "更新を開始できませんでした。再試行してください。",
     ),
     "setup_update_analysis_unavailable": ("分析不可用。", "Analysis unavailable.", "分析を利用できません。"),
     # The product name is the title of the update notice in every language.

@@ -2093,8 +2093,14 @@ def _watch_ui(api, token, stop, wait_request=None):
     next_theme_check = 0
     next_display_check = 0
     next_refresh = 0
+    update = os.environ.pop("DOTBRIDGE_UPDATE_TOKEN", "") if api._resident else ""
     while not (stop.is_set() if wait_request else stop.wait(0.12)):
         try:
+            # The launcher waits for both the WebView event loop and the tray icon.
+            if update and api._resident.tray.icon_ok and not api._resident.stopped.is_set():
+                if len(update) == 32 and all(c in "0123456789abcdef" for c in update):
+                    (api._store.data / ("update-ready-" + update)).touch()
+                update = ""
             if api._resident and api._resident.stopped.is_set() and not api._resident.detached:
                 # The tray has quit. Once: windows that are asked for again before this process ends live on.
                 api._resident.detached = True

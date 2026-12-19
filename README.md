@@ -39,7 +39,7 @@ Setup 随包提供 Python、Git 和 gh。默认装在安装包所在盘的 `Dot 
 
 ### 2. Windows 更新
 
-重装或升级用完整 Setup，选择原目录。ZIP 不能单独安装。退出后可整体移动文件夹，用 Dot Bridge.exe 启动。GitHub 单独登录，密钥和令牌由当前 Windows 用户的 DPAPI 加密。macOS 继续使用下方源码安装。
+在应用内确认更新后，只下载代码包和版本变化的运行组件。手动升级或重装用完整 Setup，选择原目录。ZIP 不能单独安装。退出后可整体移动文件夹，用 Dot Bridge.exe 启动。GitHub 单独登录，密钥和令牌由当前 Windows 用户的 DPAPI 加密。macOS 继续使用下方源码安装。
 
 **GitHub 登录超时**　如果浏览器能访问 GitHub，但安装引导一直拿不到验证码，请检查 GitHub CLI（gh）的网络连接。只打开系统代理时，gh 可能仍在直连。可在启动 Dot Bridge 的环境中设置 `HTTPS_PROXY`，填入代理软件提供的 HTTP 代理地址，或使用代理软件的 TUN 模式。完全退出 Dot Bridge 后从同一环境重新启动，点「登录 GitHub」获取新验证码。只在 GitHub 的设备授权页输入验证码。
 

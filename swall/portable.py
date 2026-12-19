@@ -125,7 +125,9 @@ def prepare(root, args):
             from .maintenance import uninstall
             raise SystemExit(uninstall(root))
         if window:
+            from .migration_portable import first_start
             ghauth.cleanup_login(root)
+            first_start(root)
             if args[0] == "open":
                 try:
                     first_open(root)

@@ -22,7 +22,7 @@ from .state import FileLock, LockBusy
 
 DEFAULT_SOURCE = "ProjectUta/dot-bridge"
 RECEIPT = "swall/update_snapshot.json"
-LIMIT = 2**20
+LIMIT = 8 * 2**20
 DIGEST = re.compile(r"[a-f0-9]{64}")
 NUMBER = r"(?:0|[1-9][0-9]*)"
 IDENT = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
@@ -120,6 +120,22 @@ def _validate(m):
                 or type(info.get("size")) is not int or info["size"] <= 0
                 or not isinstance(info.get("sha256"), str) or not DIGEST.fullmatch(info["sha256"])):
             raise i18n.coded(ValueError("更新的发布文件信息无效"), "invalid")
+    if "runtime" in m:
+        from .replace_portable import COMPONENTS, component_dir
+        if not isinstance(m["runtime"], dict) or set(m["runtime"]) != set(COMPONENTS):
+            raise i18n.coded(ValueError("更新清单无效"), "invalid")
+        for key, info in m["runtime"].items():
+            if not isinstance(info, dict):
+                raise i18n.coded(ValueError("更新清单无效"), "invalid")
+            try:
+                component_dir(key, info.get("version"))
+            except ValueError:
+                raise i18n.coded(ValueError("更新清单无效"), "invalid") from None
+            _version(info.get("release"))
+            if (info.get("name") != f"runtime-{COMPONENTS[key]}-{info['version']}.zip"
+                    or type(info.get("size")) is not int or info["size"] <= 0
+                    or not isinstance(info.get("sha256"), str) or not DIGEST.fullmatch(info["sha256"])):
+                raise i18n.coded(ValueError("更新清单无效"), "invalid")
     try:
         json.dumps(m, ensure_ascii=False, allow_nan=False).encode()
     except ValueError:
@@ -262,14 +278,19 @@ def _cached(record, config, current):
         return manifest
 
 
+def _asset_name(m, root):
+    from .portable import bundled
+    if sys.platform == "win32" and bundled(root):
+        return f"dot-bridge-{m['version']}.zip"
+    return _platform_asset(m, sys.platform)
+
+
 def _installable(m, current, record, root):
     from .portable import bundled
-    # The old Setup supervisor lives inside the venv it replaces. Portable
-    # installs need the separate code/component worker before enabling Apply.
-    if bundled(root):
-        return False
     minimum = m["min_upgrade_from"]
-    name = _platform_asset(m, sys.platform)
+    if bundled(root) and (sys.platform != "win32" or "runtime" not in m):
+        return False
+    name = _asset_name(m, root)
     return (name in m["assets"] and name in record["urls"]
             and (minimum is None or _version(current) >= _version(minimum)))
 
@@ -292,6 +313,7 @@ def status(store, config, lang):
         result.update(error="invalid")
     # "error" already holds a code here, never a sentence. The client reads error_code.
     result["error_code"] = result["error"] if result["error"] in ERROR_CODES else None
+    result["code"] = result["error_code"] or "ok"
     return result
 
 
@@ -326,8 +348,14 @@ def _plan(store, config, lang):
         raise i18n.coded(ValueError("没有已验证的更新"), "no_update")
     files = changed_files(_installed(store.data.parent), m["files"])
     binding = [source(config), current, sys.platform, lang, record["raw"], files]
+    inventory = store.data.parent / "runtime/portable.json"
+    if sys.platform == "win32" and inventory.is_file() and "runtime" in m:
+        local = _json(inventory.read_bytes())
+        binding.append(local)
+        files["modified"].extend(sorted(info["name"] for key, info in m["runtime"].items()
+                                        if local.get(key) != info["version"]))
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
-    preview = dict(ok=True, version=m["version"], notes=m["notes"][lang], files=files,
+    preview = dict(ok=True, code="ok", version=m["version"], notes=m["notes"][lang], files=files,
                    can_install=_installable(m, current, record, store.data.parent), preview_hash=digest)
     return preview, m, record
 
@@ -403,10 +431,11 @@ def _launch(root, command, folder):
 
 
 def _download(root, m, url, name, fetch):
-    parent = root / "data/update"
-    parent.mkdir(parents=True, exist_ok=True)
+    from .portable import bundled
+    parent = root / ("data/update/stage" if bundled(root) else "data/update")
     if parent.resolve() != parent:
         raise i18n.coded(ValueError("更新目录无效"), "download_failed")
+    parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as cleanup:
         folder = Path(tempfile.mkdtemp(dir=parent))
         cleanup.callback(shutil.rmtree, folder, ignore_errors=True)
@@ -449,6 +478,29 @@ def _download(root, m, url, name, fetch):
         return unpacked, unpacked
 
 
+def _stage(root, manifest, payload, repo, fetch):
+    from . import replace_portable as worker
+    stage = worker.prepare(payload, manifest["files"])
+    if _current(stage) != manifest["version"]:
+        raise i18n.coded(ValueError("更新清单无效"), "invalid")
+    local = _json((root / worker.VERSIONS).read_bytes())
+    versions = {}
+    for key, info in manifest["runtime"].items():
+        version = versions[key] = info["version"]
+        if local.get(key) == version:
+            continue
+        name = info["name"]
+        url = f"https://github.com/{repo}/releases/download/v{info['release']}/{name}"
+        asset, folder = _download(root, {"assets": {name: info}}, _asset_url(repo, name, url), name, fetch)
+        try:
+            worker.extract_component(asset, stage, key, version)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+    if any(local.get(key) != version for key, version in versions.items()):
+        (stage / worker.VERSIONS).write_bytes(json.dumps(versions, sort_keys=True).encode())
+    return stage
+
+
 def install(store, config, lang, preview_hash, confirm=False, *, fetch=None):
     if confirm is not True:
         return dict(ok=False, error=i18n.t("setup_update_confirm_required", lang), code="confirm_required")
@@ -458,13 +510,24 @@ def install(store, config, lang, preview_hash, confirm=False, *, fetch=None):
             plan, manifest, record = _plan(store, config, lang)
             if plan["preview_hash"] != preview_hash or not plan["can_install"]:
                 return dict(ok=False, error=i18n.t("setup_update_preview_changed", lang), code="preview_changed")
-            name = _platform_asset(manifest, sys.platform)
+            name = _asset_name(manifest, root)
             url = _asset_url(source(config), name, record["urls"][name])
             try:
                 payload, folder = _download(root, manifest, url, name, fetch or _fetch)
             except (OSError, http.client.HTTPException):
                 return dict(ok=False, error=i18n.t("setup_update_download_failed", lang), code="download_failed")
             try:
+                if sys.platform == "win32" and name.endswith(".zip"):
+                    from . import maintenance
+                    try:
+                        stage = _stage(root, manifest, payload, source(config), fetch or _fetch)
+                    except (OSError, http.client.HTTPException):
+                        shutil.rmtree(folder, ignore_errors=True)
+                        return dict(ok=False, error=i18n.t("setup_update_download_failed", lang), code="download_failed")
+                    success = i18n.t("update_installed", lang, version=manifest["version"])
+                    maintenance.worker(root, lang, lines=[], stage=str(stage), success=success)
+                    maintenance.request_stop(store.data, reason="update")
+                    return dict(ok=True, code="launched", result="launched", version=plan["version"])
                 command = _installer_command(root, payload, lang, sys.platform)
                 tray = health.read(store.data / "tray.json") or {}
                 _launch(root, command, folder)
@@ -478,7 +541,7 @@ def install(store, config, lang, preview_hash, confirm=False, *, fetch=None):
                     with store.edit() as state:
                         state["update"]["exit_tray"] = tray["session"]
                     health.ring(store.data)
-            return dict(ok=True, result="launched", version=plan["version"])
+            return dict(ok=True, code="launched", result="launched", version=plan["version"])
     except Unverified as error:
         with store.edit() as state:
             state["update"] = dict(source=source(config), error="unverified", verification_failed=True,

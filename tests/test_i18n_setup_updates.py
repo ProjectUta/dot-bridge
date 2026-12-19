@@ -255,7 +255,11 @@ class UpdateTests(unittest.TestCase):
                  "launch_failed", "preview_changed", "no_update", "confirm_required",
                  "busy"}   # the codes the sidebar's update card knows; busy: another install holds the lock
         raised = 0
-        for node in ast.walk(ast.parse((ROOT / "swall/updates.py").read_text("utf-8"))):
+        tree = ast.parse((ROOT / "swall/updates.py").read_text("utf-8"))
+        success = {kw for call in ast.walk(tree) if isinstance(call, ast.Call)
+                   and any(arg.arg == "ok" and ast.unparse(arg.value) == "True" for arg in call.keywords)
+                   for kw in call.keywords if kw.arg == "code"}
+        for node in ast.walk(tree):
             if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
                 with self.subTest(line=node.lineno):
                     self.assertEqual(ast.unparse(node.exc.func), "i18n.coded")
@@ -267,7 +271,7 @@ class UpdateTests(unittest.TestCase):
             elif (isinstance(node, ast.keyword) and node.arg in ("error", "code")
                   and isinstance(node.value, ast.Constant)):
                 with self.subTest(line=node.value.lineno):
-                    self.assertIn(node.value.value, codes)   # a code, never a sentence
+                    self.assertIn(node.value.value, {"ok", "launched"} if node in success else codes)
         self.assertGreater(raised, 25)
         # The API document explains every code a failed call can return (network is only an error_code).
         listed = (ROOT / "docs/API-client-v2.md").read_text("utf-8").split("### 失败代码", 1)[1].split("\n### ", 1)[0]

@@ -4373,9 +4373,10 @@
       var mode = getQueryParam("update");
       var available = mode === "available";
       return Promise.resolve({
-        ok: true, current: "0.10.0", available: available ? "0.11.0" : null,
+        ok: true, code: mode === "error" ? "unverified" : "ok", current: "0.10.0", available: available ? "0.11.0" : null,
         notes: available ? previewText("preview.update_notes") : "", can_install: available,
-        last_check: Math.floor(Date.now() / 1000), error: mode === "error" ? "unverified" : null
+        last_check: Math.floor(Date.now() / 1000), error: mode === "error" ? "unverified" : null,
+        error_code: mode === "error" ? "unverified" : null
       });
     },
 
@@ -4409,7 +4410,7 @@
         analysisError = "pending";
       }
       return {
-        ok: true, version: status.available, notes: status.notes, can_install: true,
+        ok: true, code: "ok", version: status.available, notes: status.notes, can_install: true,
         files: { added: ["swall/new.py"], modified: ["swall/notices.py"], removed: ["swall/old.py"] },
         model_opinion: modelOpinion, opinion_label: previewText("preview.update_opinion_label"),
         analysis_error: analysisError, analysis_code: analysisCode, preview_hash: "a".repeat(64)
@@ -4428,7 +4429,7 @@
       if (getQueryParam("update_install_error") === "1") {
         return Promise.resolve({ ok: false, error: previewText("preview.update_sha_mismatch"), code: "sha_mismatch" });
       }
-      return Promise.resolve({ ok: true, result: "launched", version: "0.11.0" });
+      return Promise.resolve({ ok: true, code: "launched", result: "launched", version: "0.11.0" });
     },
 
     scanNow: function () {

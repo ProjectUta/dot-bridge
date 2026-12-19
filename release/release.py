@@ -141,8 +141,11 @@ COMPONENTS = {"python": "cpython", "mingit": "git", "gh": "gh"}
 
 def runtime_assets(runtime, attachments, version, previous):
     result = {}
+    versions = json.loads((runtime / "portable.json").read_bytes())
+    if not isinstance(versions, dict) or versions.keys() != COMPONENTS.keys():
+        raise SystemExit("Unexpected portable runtime inventory")
     for key, component in COMPONENTS.items():
-        pin = json.loads((runtime / "portable.json").read_bytes())[key]
+        pin = versions[key]
         folder = component if key == "python" else f"{component}-{pin}"
         name = f"runtime-{component}-{pin}.zip"
         asset = attachments / name
@@ -186,7 +189,7 @@ def release_notes(tree, attachments, version, digest):
                 "Windows 安装程序未签名，SmartScreen 可能会提醒你。打开前请先用 PowerShell 校验。",
                 "此版本不含 Windows 安装程序。",
                 "同一发布页的哈希只能核对文件完整性，不能证明发布者身份。校验不符、来源不明或组织策略阻止时请停止。",
-                "请用完整 Setup 在原目录升级。要移动便携安装，请先退出，再移动整个文件夹。",
+                "可在应用内更新，或用完整 Setup 在原目录升级。要移动便携安装，请先退出，再移动整个文件夹。",
                 "若安装引导提前关闭，请重新打开 Dot Bridge。安装失败时，保存终端输出或安装日志，按提示补齐所需组件后重试。"),
         section("English", "Install with AI",
                 "Windows x64 or Windows 11 ARM64 with x64 emulation requires .NET 4.8. Uses system WebView2. ZIPs are update assets only. ",
@@ -196,7 +199,7 @@ def release_notes(tree, attachments, version, digest):
                 "This release has no Windows installer.",
                 "Hashes on this page check file integrity but cannot verify the publisher. "
                 "Stop if a hash differs, the source is unclear or your organization blocks the installation.",
-                "Upgrade with full Setup in the same folder. Quit before moving the entire portable folder.",
+                "Update in the app or run full Setup in the same folder. Quit before moving the entire portable folder.",
                 "If setup closes early, reopen Dot Bridge. If installation fails, save the terminal output "
                 "or setup log, fix the problem it reports and try again."),
         section("日本語", "AI にインストールを手伝ってもらう",
@@ -206,7 +209,7 @@ def release_notes(tree, attachments, version, digest):
                 "このリリースには Windows インストーラーがありません。",
                 "このページのハッシュ値でファイルの破損は確認できますが、発行元は確認できません。"
                 "値が一致しない場合、入手元が不明な場合、組織のポリシーで禁止されている場合は中止してください。",
-                "完全版 Setup で同じ場所に更新します。移動時は終了後にフォルダー全体を移してください。",
+                "アプリ内で更新するか、完全版 Setup で同じ場所に更新します。移動時は終了後にフォルダー全体を移してください。",
                 "セットアップが途中で閉じたら、Dot Bridge を開き直してください。インストールに失敗したら、"
                 "ターミナルの出力かインストールログを保存し、表示された問題を解決してからやり直してください。"),
     ])

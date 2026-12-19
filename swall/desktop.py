@@ -136,13 +136,16 @@ def scan_now(data):
     launch("scan" if is_running(data) else "tray")
 
 
-def quit_tray(data):
+def quit_tray(data, reason=None):
     """The windows have a process of their own (macOS): ask the tray to go as well."""
     from . import health, running
     from .state import write_json
     tray = health.read(data / "tray.json")
     if isinstance(tray, dict) and isinstance(tray.get("session"), str):
-        write_json(data / running.ASKED, {"session": tray["session"]})
+        request = {"session": tray["session"]}
+        if reason:
+            request["reason"] = reason
+        write_json(data / running.ASKED, request)
         health.ring(data)
 
 
