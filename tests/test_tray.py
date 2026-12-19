@@ -52,6 +52,12 @@ class TrayTests(unittest.TestCase):
     def tray(self):
         return core.Tray(self.data, 12345)
 
+    @staticmethod
+    def windows(launch):
+        """What was launched apart from the scans that opening the sidebar asks for: this tray has no scheduler and
+        starts them itself, as on macOS."""
+        return [c for c in launch.call_args_list if c.args[:1] != ("scan",)]
+
     def test_open_resumes_setup_and_checks_window(self):
         for receipt in ({}, {"completed_at": "invalid"}, {"completed_at": None}):
             self.put("setup", receipt)
@@ -186,7 +192,7 @@ class TrayTests(unittest.TestCase):
                     self.put("settings", {"window_mode": mode} if mode is not None else {})
                     tray.act("click")
                     self.assertEqual(main.entry(["open"], data=self.data), 0)
-                    self.assertEqual(launch.call_args_list, [call("drawer", wait=True)] * 2)
+                    self.assertEqual(self.windows(launch), [call("drawer", wait=True)] * 2)
                     launch.reset_mock()
             self.put("settings", {"window_mode": "client"})
             self.put("state", {"tray_letters": [self.key]})
@@ -194,7 +200,7 @@ class TrayTests(unittest.TestCase):
             tray.blink()
             tray.act("click")
             tray.act("open")
-            self.assertEqual(launch.call_args_list, [call("drawer", wait=True)] * 2)
+            self.assertEqual(self.windows(launch), [call("drawer", wait=True)] * 2)
 
     def test_open_log_records_each_trigger_and_outcome_without_private_details(self):
         tray = self.tray()
@@ -227,7 +233,7 @@ class TrayTests(unittest.TestCase):
         tray = self.tray()
         with patch.object(Store, "log_event", side_effect=PermissionError), patch.object(desktop, "launch") as launch:
             tray.act("click")
-            launch.assert_called_once_with("drawer", wait=True)
+            self.assertEqual(self.windows(launch), [call("drawer", wait=True)])
             launch.side_effect = FileNotFoundError("missing interpreter")
             with self.assertRaisesRegex(FileNotFoundError, "missing interpreter"):
                 tray.act("open")
@@ -269,7 +275,7 @@ class TrayTests(unittest.TestCase):
                 self.assertEqual(focus.call_args_list, [call(self.data, started_ms=ANY)] * 2 +
                                  [call(self.data, started_ms=ANY, **({"action": "show"} if sys.platform == "win32" else {}))])
                 focus.reset_mock()
-            launch.assert_not_called()
+            self.assertEqual(self.windows(launch), [])
 
     def test_click_queues_wait_launch_when_shell_is_closing(self):
         tray = self.tray()
@@ -277,7 +283,7 @@ class TrayTests(unittest.TestCase):
                 patch.object(desktop, "launch") as launch, \
                 patch.object(desktop, "focus_review", return_value=None):
             tray.act("click")
-        launch.assert_called_once_with("drawer", wait=True)
+        self.assertEqual(self.windows(launch), [call("drawer", wait=True)])
         events = [json.loads(line) for p in sorted((self.data / "logs").glob("*.log"))
                   for line in p.read_text("utf-8").splitlines() if json.loads(line).get("event") == "托盘打开"]
         self.assertEqual(events[-1]["result"], "queued")
@@ -614,10 +620,10 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         tray.blink()
         with patch.object(desktop, "launch") as launch:
             tray.act("click")  # Even the transparent half of the blink opens review.
-            launch.assert_called_once_with("drawer", wait=True)
+            self.assertEqual(self.windows(launch), [call("drawer", wait=True)])
             launch.reset_mock()
             tray.act("click")
-            launch.assert_called_once_with("drawer", wait=True)
+            self.assertEqual(self.windows(launch), [call("drawer", wait=True)])
         self.assertEqual(self.record()["seen"], [self.key])
         tray.blink()
         self.assertEqual(tray.visible_icon, "normal")
@@ -738,14 +744,14 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
                 controller.clicked_(button)
                 controller.clicked_(button)
                 controller.choose_(Mock(representedObject=Mock(return_value="open")))
-            self.assertEqual(launch.call_args_list, [call("drawer", wait=True)] * 3)
+            self.assertEqual(self.windows(launch), [call("drawer", wait=True)] * 3)
 
         cocoa.NSApplication.sharedApplication.return_value.run.side_effect = blink_twice
         with patch.object(mac, "DotBridgeTrayController") as factory, patch.object(mac, "template", side_effect=str) as template:
             factory.alloc.return_value.init.return_value = controller
             with patch.object(desktop, "launch") as launch:
                 mac.run(tray, Mock())
-            launch.assert_called_once_with("scan")
+            launch.assert_called_once_with("scan", run_id=ANY)   # opened: it scans first
         self.assertCountEqual(template.call_args_list, [call("normal"), call("red")])
         bar.statusItemWithLength_.assert_called_once_with(cocoa.NSSquareStatusItemLength)
         controller.timer.assert_any_call(0.5, "blink:")
@@ -1119,8 +1125,9 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
                 self.assertEqual([action for action, _ in tray.menu()], actions)
         with patch.object(subprocess, "Popen") as popen:
             for action, args in (("open", ["ui", "--wait"]), ("click", ["ui", "--wait"]), ("scan", ["scan"])):
+                popen.reset_mock()
                 tray.act(action)
-                (argv,), options = popen.call_args
+                (argv,), options = popen.call_args_list[0]   # opening the sidebar asks for a scan as well
                 exe = Path(sys.executable)
                 windows = sys.platform == "win32"
                 self.assertEqual(argv, [str(exe.with_name("pythonw.exe") if windows else exe), "-I",

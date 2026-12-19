@@ -1532,6 +1532,10 @@ body.is-pending-dragging .nav-item:active {
   text-wrap: balance;
   line-height: 1.45;
 }
+/* While a scan that was asked for runs, its shorter line keeps the height of the one it replaced (drawer.js). */
+#drawer-status-text.is-held {
+  min-height: var(--status-held);
+}
 .status-live .status-dot {
   margin-top: var(--df-sp-px-5);
 }

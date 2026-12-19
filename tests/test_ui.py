@@ -3584,6 +3584,27 @@ function load(platform, hash, search = "") {
             toggle("click")
             self.api._present_chat.assert_not_called()
 
+    def test_a_sidebar_opened_from_the_tray_or_with_the_shortcut_scans_at_once(self):
+        self.api._drawer_card, self.api._present_chat = Mock(), Mock()
+        self.api._drawer_open = False
+
+        def asked(trigger):
+            webui.desktop.open_review(self.store.data, trigger)
+            stop = Mock()
+            stop.wait.side_effect = [False, True]
+            with patch.object(webui.desktop, "scan_on_open") as scan:
+                webui._watch_ui(self.api, lock.token, stop)
+            return scan.call_count
+
+        with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                patch.object(webui.desktop, "setup_complete", return_value=True), patch.object(webui.desktop, "launch"):
+            self.assertEqual(asked("click"), 1)          # opened: it scans
+            self.assertTrue(self.api._drawer_open)
+            self.assertEqual(asked("click"), 0)          # put away: no scan
+            self.assertEqual(asked("hotkey"), 1)
+            self.assertEqual(asked("show"), 0)           # already open, brought to the front (who opens it scans)
+            self.assertEqual(asked("menu"), 0)
+
     def test_the_tray_opens_or_keeps_the_sidebar_with_a_panel_on_top(self):
         # Its balloon has been clicked, or it has checked for updates: never put away, and the page shows the panel.
         self.api._drawer_card, self.api._present_chat = Mock(), Mock()
@@ -3947,6 +3968,24 @@ function load(platform, hash, search = "") {
                 patch.object(self.api, "_refresh") as refresh:
             webui._watch_ui(self.api, "token", stop)
         self.assertEqual(refresh.call_count, 3)
+
+    def test_a_scan_asked_for_is_drawn_at_once(self):
+        # The tray notes a scan that somebody asked for (desktop.note_scan), also one from its menu: the footer says
+        # "scanning" without waiting for the thirty second fallback.
+        from swall.state import write_json
+
+        def ticks():
+            yield False                                               # the first look refreshes anyway
+            yield False
+            write_json(self.store.data / webui.desktop.SCAN_ASKED, {"session": "run", "at": 1, "run": None})
+            yield False
+            yield True
+        stop = Mock()
+        stop.wait.side_effect = ticks()
+        with patch.object(sys, "platform", "linux"), patch.object(webui.time, "monotonic", return_value=100), \
+                patch.object(self.api, "_refresh") as refresh:
+            webui._watch_ui(self.api, "token", stop)
+        self.assertEqual(refresh.call_count, 2)
 
     def test_a_shortcut_that_the_tray_could_not_register_is_drawn_at_once(self):
         # The tray writes its record every minute; only a change of hotkey_failed (drawer_data's hotkey_ready) refreshes

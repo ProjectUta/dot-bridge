@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 from pathlib import Path
+import secrets
 import socket
 import subprocess
 import sys
@@ -11,7 +12,7 @@ import time
 import uuid
 
 from .. import desktop, health, i18n, running, verdict
-from ..state import device_keys, pending_keys, write_json
+from ..state import FileLock, device_keys, pending_keys, write_json
 
 ASSETS = Path(__file__).resolve().parents[1] / "web" / "tray"
 CHECK_SECONDS = 60
@@ -131,6 +132,11 @@ class Tray:
         self.show_icon = True
         self.hotkey_failed = None   # the global hotkey that another program holds (Windows), for drawer_data
         self.notice = None          # the row of the last balloon
+        # macOS, where each scan is a process of its own (ask_scan): a scan asked for and not started yet, since when,
+        # the one started for it while it runs (and when, awake time), and what the windows were last told and when
+        # (desktop.note_scan: it is written again at least every CHECK_SECONDS while it lasts).
+        self.scan_asked = False
+        self.scan_since = self.scan_run = self.scan_child = self.scan_began = self.scan_shown = self.scan_noted = None
         record = self._record()
         self.previous_crash = None
         if sys.platform == "win32" and running.crashed(record) and not running.quitting(self.data, record):
@@ -274,18 +280,22 @@ class Tray:
         if acknowledge:
             self.seen = self.current.copy()
 
-        if self.scheduler and not self.scheduler.stop.is_set():
-            request = self.data / "scan-now.json"
-            if health.read(request) == {"session": self.session}:
-                with contextlib.suppress(OSError):
-                    request.unlink()
-                self.scheduler.wake.set()
         if running.quitting(self.data, {"session": self.session}):
             request = health.read(self.data / running.ASKED)
             if isinstance(request, dict) and request.get("reason") == "update":
                 self.exit_for_update = True
             elif not self.exit_for_update:
                 self.exit_asked = True
+        if not (self.exit_asked or self.exit_for_update or self.scheduler and self.scheduler.stop.is_set()):
+            request = self.data / desktop.SCAN_REQUEST
+            asked = health.read(request)
+            if isinstance(asked, dict) and asked.get("session") == self.session:
+                self.ask_scan()   # noted for the windows first: they see the request or the note, never neither
+                with contextlib.suppress(OSError):
+                    if health.read(request) == asked:   # one written since then rings again, and is taken then
+                        request.unlink()
+        if not self.scheduler:
+            self._mac_scan()
 
         self.icon = "red" if result.red else "normal"
         blinking = not result.red and not self.current.issubset(self.seen)
@@ -297,6 +307,58 @@ class Tray:
         self.tooltip = tooltip(verdict.first_line(result, now, lang=lang).removeprefix("[bridge] "),
                                result.pending, lang, TOOLTIP_LIMIT if sys.platform == "win32" else None)
         self._save(now)
+
+    def ask_scan(self):
+        """A scan is asked for: "Scan now" in the menu or the windows (desktop.scan_now), or Dot Bridge opened while it
+        runs. One starts at once, or as soon as the scan under way has ended and scan.lock is free; the windows say
+        "scanning" until the scan answering it has ended."""
+        if self.scheduler:
+            self.scheduler.ask()
+            return
+        # macOS: every scan is a process of its own, and the system's schedule starts one each minute as well.
+        if self.scan_since is None:
+            self.scan_since = health.now()["wall"]
+        self.scan_asked = True
+        self._mac_scan()
+
+    def _mac_scan(self):
+        """macOS: start the scan asked for when no scan holds scan.lock, and know when it has ended (its result is in
+        health.json, which rings this tray; or its process has gone; or it has run for longer than a scan can).
+        Every refresh writes the note for the windows again: a tray that has stopped leaves them to the last result."""
+        now, lock = health.now(), FileLock(self.data / "scan.lock")
+        if self.scan_child is not None:
+            report = health.read(self.data / health.HEALTH)
+            last = report.get("last_end") if isinstance(report, dict) else None
+            ours = isinstance(last, dict) and last.get("run") == self.scan_run
+            try:
+                hung = now["awake"] - self.scan_began >= health.T_HANG
+            except TypeError:
+                hung = False
+            if self.scan_child.poll() is not None or ours or hung:
+                self.scan_child = None
+                if ours and last.get("result") in verdict.SKIPPED and lock.observed_active():
+                    # The system's scan took scan.lock first and still runs: one more right after it (with the lock
+                    # free again, that one has run since the request, or something else was busy: not again).
+                    self.scan_asked = True
+        if self.scan_asked and self.scan_child is None and not lock.observed_active():
+            self.scan_asked = False
+            self.scan_run = secrets.token_hex(4)
+            self.scan_began = now["awake"]
+            try:
+                self.scan_child = desktop.launch("scan", run_id=self.scan_run)
+            except OSError:
+                self.scan_child = None   # nothing to wait for: the windows show the last result again
+        shown = (self.scan_run if self.scan_child is not None else None, self.scan_asked)
+        if shown == (None, False):
+            self.scan_since = None
+            shown = None
+        if shown != self.scan_shown or shown is not None and not 0 <= now["wall"] - self.scan_noted < CHECK_SECONDS / 2:
+            if shown is None:
+                desktop.scan_answered(self.data, self.session)
+            else:
+                desktop.note_scan(self.data, self.session, self.scan_since, run=shown[0], again=shown[1],
+                                  hold=3 * CHECK_SECONDS)
+            self.scan_shown, self.scan_noted = shown, now["wall"]
 
     @property
     def visible_icon(self):
@@ -331,10 +393,7 @@ class Tray:
             with contextlib.suppress(OSError):  # An unavailable tray record must not swallow the click.
                 self.refresh(acknowledge=True)
         elif action == "scan":
-            if self.scheduler:
-                self.scheduler.wake.set()
-            else:
-                desktop.launch("scan")
+            self.ask_scan()
         elif action == "update":
             Thread(target=_check_updates, args=(self.data,), daemon=True).start()
         elif action == "notice" and self.notice is not None:
@@ -418,6 +477,8 @@ def run(data):
     if lock is None:   # it runs already
         focus = os.environ.get(desktop.SCAN_FOCUS)
         if focus is not None or os.environ.get(desktop.TRAY_OPEN) == "1":
+            if focus is None:   # opened again: it scans at once, as it does when it starts
+                desktop.scan_on_open(data)
             desktop.show_running(data, None if focus is None else json.loads(focus))
         return 0
     with contextlib.ExitStack() as lifetime:

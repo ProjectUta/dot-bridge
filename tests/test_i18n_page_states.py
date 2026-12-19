@@ -781,7 +781,7 @@ class SidebarTests(unittest.TestCase):
     def test_a_toast_stands_above_the_buttons_of_what_is_open(self):
         self.assertIn("bottom: max(8px, calc(var(--toast-offset) + 10px));", rule("dotbridge.css", ".toast.is-anchored"))
         node(self, r"""
-const page = openPage("drawer.html", {search: "?preview=1&lang=en", hash: ""});
+const page = openPage("drawer.html", {search: "?preview=1&lang=en&scan=closed", hash: ""});
 await page.ready;
 const at = (id, top, height) => { $(id).getBoundingClientRect = () => ({top: top, bottom: top + height, height: height}); };
 at("drawer-footer", 740, 60);
@@ -798,6 +798,100 @@ assert.equal($("toast").style["--toast-offset"], "80px");
 window.DotBridgeData.placeToast($("toast"), [null, $("add-group-footer")]);
 assert.equal($("toast").style["--toast-offset"], "");
 assert.ok(!$("toast").classList.contains("is-anchored"));
+""")
+
+    def test_the_footer_says_scanning_while_a_scan_asked_for_runs(self):
+        node(self, r"""
+const SAYS = {zh: ["正在扫描…", "安装引导完成后才会扫描", "Dot Bridge 未运行，没有扫描"],
+              en: ["Scanning…", "Scans start once Setup is complete", "Dot Bridge is not running. No scan was started."],
+              ja: ["スキャン中…", "セットアップが完了するとスキャンを始めます", "Dot Bridge が動作していないため、スキャンしませんでした"]};
+for (const [lang, [scanning, needsSetup, notRunning]] of Object.entries(SAYS)) {
+  let status = {level: "red", line: "Line before。", extra: ["Why"], scanning: false};
+  let answer = {ok: true, code: "started"}, says = true;
+  let asked = 0;
+  const page = openPage("drawer.html", {api: {
+    client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, group: null}),
+    drawer_data: () => ({ok: true, language: lang, groups: [], pending: [], starred: [], status: status}),
+    client_scan_now: () => {                               // as the backend: its next snapshot says so
+      asked += 1;
+      if (says && answer.code !== "setup" && answer.code !== "closed") status = Object.assign({}, status, {scanning: true});
+      return answer;
+    }}});
+  await page.ready;
+  const text = $("drawer-status-text"), dot = $("drawer-status-dot");
+  assert.equal(text.textContent, "Line before");
+  text.getBoundingClientRect = () => ({top: 900, bottom: 941.5, height: 41.5});   // two lines
+  page.fire($("drawer-scan-btn"), "click");
+  await page.settle();
+  assert.equal(asked, 1);
+  assert.equal(text.textContent, scanning, lang);
+  assert.ok(dot.classList.contains("is-checking") && !dot.classList.contains("is-red"));
+  assert.ok(text.classList.contains("is-held") && text.style["--status-held"] === "41.5px");   // no shorter footer
+  assert.ok($("drawer-scan-btn").title.startsWith("Line before\nWhy"));                    // the last result stays at hand
+  assert.equal($("toast").textContent, "");                                                // nothing else is said
+  status = {level: "ok", line: "Line after。", extra: [], scanning: false};                // it has ended
+  window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.equal(text.textContent, "Line after");
+  assert.ok(!text.classList.contains("is-held") && !text.style["--status-held"]);
+  assert.ok(!dot.classList.contains("is-checking"));
+  for (const [code, toast] of [["setup", needsSetup], ["closed", notRunning]]) {           // nothing scans: why
+    answer = {ok: true, code: code};
+    page.fire($("drawer-scan-btn"), "click");
+    await page.settle();
+    assert.equal($("toast").textContent, toast, lang);
+    assert.equal(text.textContent, "Line after");
+  }
+  answer = {ok: true, code: "queued"};                     // kept, but its scan has ended before the next snapshot:
+  says = false;                                            // the footer does not stay at "scanning"
+  page.fire($("drawer-scan-btn"), "click");
+  await page.settle();
+  assert.equal(asked, 4);
+  assert.equal(text.textContent, "Line after");
+  await page.settle();
+}
+""")
+
+    def test_a_snapshot_from_before_the_click_does_not_take_scanning_back(self):
+        # A refresh is under way when "Scan now" is clicked: what it brings back was read before the click. The footer
+        # stays at "scanning" until the snapshot that the click asks for, never the old line for a moment.
+        node(self, r"""
+let status = {level: "ok", line: "Line before", extra: [], scanning: false};
+let held = null;
+const page = openPage("drawer.html", {api: {
+  client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, group: null}),
+  drawer_data: () => {
+    const snap = {ok: true, language: "en", groups: [], pending: [], starred: [], status: Object.assign({}, status)};
+    return held ? new Promise(resolve => held.push(() => resolve(snap))) : snap;
+  },
+  client_scan_now: () => { status = Object.assign({}, status, {scanning: true}); return {ok: true, code: "queued"}; }
+}});
+await page.ready;
+const text = $("drawer-status-text"), dot = $("drawer-status-dot");
+for (const line of ["Line before", "Line in between"]) {   // the same snapshot as the last one drawn, and another
+  status = Object.assign({}, status, {line: line, scanning: false});
+  held = [];
+  window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.equal(held.length, 1);
+  page.fire($("drawer-scan-btn"), "click");
+  await page.settle();
+  assert.equal(text.textContent, "Scanning…");
+  held.shift()();                                          // the snapshot from before the click comes back
+  await page.settle();
+  assert.equal(text.textContent, "Scanning…", line);
+  assert.ok(dot.classList.contains("is-checking") && text.classList.contains("is-held"));
+  assert.equal(held.length, 1);                            // the one the click asks for
+  held.shift()();
+  held = null;
+  await page.settle();
+  assert.equal(text.textContent, "Scanning…");
+  status = Object.assign({}, status, {scanning: false});   // it has ended
+  window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.equal(text.textContent, line);
+  assert.ok(!text.classList.contains("is-held"));
+}
 """)
 
     def test_the_bell_does_not_take_away_what_is_being_written_or_sent(self):

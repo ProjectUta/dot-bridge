@@ -1959,6 +1959,21 @@
         extra: []
       };
     }
+    mockState.status.scanning = getQueryParam("scan") === "running" || Date.now() < mockScanUntil;
+  }
+
+  // Preview of "Scan now": a scan runs for a moment, as the backend's does (?scan=running keeps it running);
+  // ?scan=setup and ?scan=closed answer what the backend says when nothing scans.
+  var mockScanUntil = 0;
+  function mockScanNow() {
+    var mode = getQueryParam("scan");
+    if (mode === "setup" || mode === "closed") return Promise.resolve({ ok: true, code: mode });
+    var queued = Date.now() < mockScanUntil;
+    mockScanUntil = Date.now() + 1500;
+    setTimeout(function () {
+      if (window.DotBridgeV2 && window.DotBridgeV2.refresh) window.DotBridgeV2.refresh();
+    }, 1600);
+    return Promise.resolve({ ok: true, code: queued ? "queued" : "started" });
   }
 
   function computeMockPending() {
@@ -4442,7 +4457,7 @@
       if (isPywebviewPresent()) {
         return callApi("client_scan_now", []);
       }
-      return Promise.resolve({ ok: true, code: "ok" });
+      return mockScanNow();
     },
 
     composePreview: function (group, recipients, letterType, subject, body, mention, replyTo) {

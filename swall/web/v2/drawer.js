@@ -3371,6 +3371,29 @@
     }
   }
 
+  // A scan that was asked for (the button, the tray, opening Dot Bridge) is under way: the footer says so instead of the
+  // last result, which comes back when it has ended. The line keeps the height it had, so that nothing below the
+  // pointer moves when the words get shorter.
+  function showScanning(scanning) {
+    if (scanning && !statusTextEl.classList.contains("is-held")) {
+      statusTextEl.style.setProperty("--status-held", statusTextEl.getBoundingClientRect().height + "px");
+      statusTextEl.classList.add("is-held");
+    } else if (!scanning) {
+      statusTextEl.classList.remove("is-held");
+      statusTextEl.style.setProperty("--status-held", "");
+    }
+    if (scanning) {
+      statusTextEl.textContent = T("shell.scanning");
+      ["is-warn", "is-red"].forEach(function (name) { statusDotEl.classList.remove(name); });
+      statusDotEl.classList.add("is-checking");
+    }
+  }
+
+  // The footer shows what a click has just started, ahead of the snapshots: scanClicks counts the clicks that started
+  // a scan, footerAhead is the one it shows (0: none) until a snapshot asked for after it says how things are.
+  var scanClicks = 0;
+  var footerAhead = 0;
+
   function renderFooter(data) {
     var status = data.status || {};
     var level = status.level || "ok";
@@ -3381,6 +3404,7 @@
     statusDotEl.classList.toggle("is-warn", level === "amber");
     statusDotEl.classList.toggle("is-checking", level === "checking");
     statusDotEl.classList.toggle("is-red", level === "red");
+    showScanning(status.scanning === true || footerAhead > 0);
 
     var extra = Array.isArray(status.extra) ? status.extra.filter(Boolean) : [];
     if (scanBtnEl) {
@@ -3472,7 +3496,8 @@
       status: {
         level: st.level || "ok",
         line: st.line || "",
-        extra: Array.isArray(st.extra) ? st.extra : []
+        extra: Array.isArray(st.extra) ? st.extra : [],
+        scanning: st.scanning === true
       },
       chatTarget: chatTarget || null,
       pendingLead: syncPendingLead(chatTarget)
@@ -9998,6 +10023,7 @@
   function doRefresh(event) {
     var full = fullRefreshDue || Boolean(state.data && state.data.load_failed);
     fullRefreshDue = false;
+    var clicks = scanClicks;   // a snapshot asked for from here on knows of these clicks on "Scan now"
     var langChanges = DotBridgeI18n.changeCount();
     var noticeCache = state.noticesCache;
     var focusEvent = event && event.kinds && event.kinds[0] === "focus";
@@ -10038,6 +10064,10 @@
         return;
       }
       state.data = data;
+      // Whether a scan runs that a click has started, only a snapshot asked for after the click can say: one that set
+      // out before it (or the last one again, for a focus refresh) leaves the footer at "scanning".
+      var ahead = footerAhead > 0;
+      if (ahead && !focusOnly && clicks >= footerAhead) footerAhead = 0;
       // Only a fresh snapshot may change the language: a focus refresh reuses the last one, and a snapshot that
       // set out before a switch on this page still carries the language from before it.
       var languageChanged = !focusOnly && langChanges === DotBridgeI18n.changeCount() &&
@@ -10110,6 +10140,7 @@
           renderAll();
         }
       }
+      if (ahead && !footerAhead) renderFooter(data);
       var forceUpgradeStatus = Boolean(
         event &&
         event.kinds &&
@@ -10188,7 +10219,18 @@
           showToast(res.error || T("notices.scan_failed"));
           return;
         }
-        showToast(T("notices.scan_started"));
+        var code = res && res.code;
+        if (code === "started" || code === "queued") {
+          // A click during a scan is kept: another one follows it. Either way the footer says "scanning" now, and the
+          // first snapshot asked for after the click draws it again even if nothing else has changed.
+          scanClicks += 1;
+          footerAhead = scanClicks;
+          showScanning(true);
+          refresh();
+          return;
+        }
+        showToast(T(code === "setup" ? "notices.scan_needs_setup" : code === "closed" ? "notices.scan_not_running"
+          : "notices.scan_failed"));
       });
     });
   }

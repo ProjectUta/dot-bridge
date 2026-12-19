@@ -565,7 +565,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
     "status": {
       "level": "amber",
       "line": "有 1 封待审信",
-      "extra": []
+      "extra": [],
+      "scanning": false
     },
     "theme": "system",
     "language": "zh",
@@ -1372,7 +1373,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_status()`
 
-不占用 UI 写锁。`level` 取 ok、amber、checking、red。`line` 和 `extra` 来自统一判定。
+不占用 UI 写锁。`level` 取 ok、amber、checking、red。`line` 和 `extra` 来自统一判定。`scanning` 为 `true` 时，有人要求的一轮扫描（立即扫描、打开 Dot Bridge 时的首扫、程序运行中再次打开）正在进行或马上开始：侧边栏底部这时显示“正在扫描…”，`line` 仍是上一次的结果。只在 Dot Bridge 运行、且托盘一侧（Windows 的调度器、macOS 的托盘）还在按时重写这条记录时为 `true`。
 
 ```json
 {
@@ -1380,7 +1381,8 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
   "result": {
     "level": "amber",
     "line": "有 1 封待审信",
-    "extra": []
+    "extra": [],
+    "scanning": false
   }
 }
 ```
@@ -1678,13 +1680,16 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_scan_now()`
 
-不占用 UI 写锁。启动后台扫描，扫描进程自身获取 `scan.lock`。结果完成后刷新。托盘不在（它崩了）时改为启动托盘，它一启动就先扫描一次。
+不占用 UI 写锁。请托盘扫描一轮：没有扫描在跑时立即开始；上一轮没完或 `scan.lock` 被占时，等它结束后马上补扫一轮，这次点击不会丢。连点几次只补一轮。扫描进程自身获取 `scan.lock`。托盘不在（它崩了，只有 macOS 的窗口会遇到）时改为启动托盘，它一启动就先扫描一次。
+
+`code` 是 `started`（立即开始）、`queued`（排在正在进行的那一轮之后）、`setup`（安装引导没完成，不扫描）或 `closed`（Dot Bridge 没在运行或正在退出，不扫描）。前两种之后 `client_status()` 的 `scanning` 为 `true`，直到回应这次请求的那一轮结束；后两种页面说明原因。
 
 ```json
 {
   "args": [],
   "result": {
-    "ok": true
+    "ok": true,
+    "code": "started"
   }
 }
 ```

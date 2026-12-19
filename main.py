@@ -535,10 +535,11 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
         except SystemExit as e:
             return e.code
     unasked = _unasked_scan()
+    rid = os.environ.pop("DOTBRIDGE_SCAN_ID", "")   # given by the tray that starts it (Windows: its scheduler)
+    rid = rid if re.fullmatch("[a-f0-9]{8}", rid) else None
     if sys.platform == "win32":
         from swall import health, running, desktop
         token = os.environ.pop("DOTBRIDGE_RUN", None)
-        rid = os.environ.pop("DOTBRIDGE_SCAN_ID", "")
         manual = args == ["scan", "--manual"]
         if not manual and not running.authorized(data, token):
             if args == ["scan"]:
@@ -553,14 +554,14 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
             except Exception:
                 return main(args, config=config, store=store, gh_runner=gh_runner)
         else:
-            run = health.begin(data, run_id=rid if re.fullmatch("[a-f0-9]{8}", rid) else None)
+            run = health.begin(data, run_id=rid)
             run.quit = lambda: not running.authorized(data, token)
         return _run_scan(run, health, args, config, store, gh_runner)
     try:
         from swall import health, running
         if unasked and not running.scan_may_run(data):   # Dot Bridge 没在运行：什么都不做，也不留下记录
             return 0
-        run = health.begin(data)
+        run = health.begin(data, run_id=rid) if rid else health.begin(data)
         if unasked:
             run.quit = lambda: running.look(data).kind != running.RUNNING
     except Exception:   # health 本身坏了也照常扫描，只是没人记录
