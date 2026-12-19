@@ -14,6 +14,16 @@ from . import device_files, device_rules
 
 STALE = "设备预览已过期或内容已变化，请重新预览"
 START = ("enable", "join", "reset")
+LOGIN_NEEDED = "请先登录 GitHub"
+RESYNC = "请重新同步设备"
+
+
+def _signed_in(root):
+    from . import credstore
+    try:
+        return bool(credstore._access("github", "load", root=Path(root)))
+    except Exception:
+        return False
 
 
 def _notice_ids(data):
@@ -89,6 +99,10 @@ def status(store, config=None, root=None):
         result.update(status="expired", warning="连接请求已过期，请重新连接")
     if result["status"] != "waiting":
         result["code"] = None
+    if result["status"] == "alarm" and result["warning"] == LOGIN_NEEDED and _signed_in(root or store.data.parent):
+        # The login came back (migration import, sign-in) after this alarm was stored.
+        # Messaging stays paused until a verified sync; only the stale advice changes.
+        result["warning"] = RESYNC
     lang = i18n.current(store.data)
     result["warning"] = i18n.diagnostic(result["warning"], lang)
     result["project_instructions_status"] = device_rules.status(store, lang)
@@ -311,7 +325,7 @@ def _write(store, data, repo, snap, plan, config):
     # The just-signed tail is a trust anchor even if a new push immediately follows.
     data = dict(data, tail=roster.tail)
     with store.edit() as state:
-        state["devices"] = dict(_keep_sequence(state, data), status="alarm", warning="请重新同步设备",
+        state["devices"] = dict(_keep_sequence(state, data), status="alarm", warning=RESYNC,
                                 messages={}, requests=[])
     current = remote.snapshot(git, repo, data)
     messages = device_mail.collect(config, data, current)
