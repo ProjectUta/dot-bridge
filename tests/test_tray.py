@@ -310,6 +310,31 @@ class TrayTests(unittest.TestCase):
                         self.assertIsNone(desktop.focus_review(self.data))   # a new window can be opened
                 focus.assert_not_called()
 
+    def test_mac_click_reads_what_is_in_sight_before_it_activates_the_windows(self):
+        write_json(self.data / "ui.lock", {"pid": 1234, "token": "held"})
+        for seen in (True, False, None):
+            order = []
+            with self.subTest(seen=seen), patch.object(sys, "platform", "darwin"), \
+                    patch.object(health, "alive", return_value=True), patch.object(desktop, "_owns_review", return_value=True), \
+                    patch.object(desktop, "_mac_in_sight", side_effect=lambda pid: order.append("look") or seen), \
+                    patch.object(desktop, "_focus_mac", side_effect=lambda pid: order.append("activate")):
+                self.assertIs(desktop.focus_review(self.data), True)
+                self.assertEqual(order, ["look", "activate"])
+                path, = (self.data / "ui-requests").glob("*.json")
+                self.assertIs(health.read(path).get("in_sight"), seen)
+                path.unlink()
+
+    def test_in_sight_counts_only_visible_windows_of_that_process(self):
+        quartz = Mock(kCGWindowListOptionOnScreenOnly=1, kCGWindowListExcludeDesktopElements=16)
+        with patch.dict(sys.modules, Quartz=quartz):
+            for rows, seen in (([], False), (None, None), ([{"kCGWindowOwnerPID": 1, "kCGWindowAlpha": 1}], False),
+                               ([{"kCGWindowOwnerPID": 1234, "kCGWindowAlpha": 0}], False),
+                               ([{"kCGWindowOwnerPID": 1234, "kCGWindowAlpha": 1}], True)):
+                quartz.CGWindowListCopyWindowInfo.return_value = rows
+                self.assertIs(desktop._mac_in_sight(1234), seen)
+            quartz.CGWindowListCopyWindowInfo.side_effect = RuntimeError
+            self.assertIsNone(desktop._mac_in_sight(1234))
+
     def test_focus_uses_read_only_installer_matcher_on_each_platform(self):
         root = self.data.parent
         for system in ("win32", "darwin"):
@@ -1090,8 +1115,12 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         # The first item does what a click on the icon does (the glossary's sidebar, three languages).
         for lang, title in (("zh", "展开或收起侧边栏"), ("en", "Show or hide sidebar"), ("ja", "サイドバーの表示を切り替え")):
             self.put("settings", {"language": lang})
-            self.assertEqual(tray.menu()[0][1], title)
-        self.assertEqual([action for action, _ in tray.menu()], ["open", "scan", "update", "quit"])
+            with patch.object(sys, "platform", "win32"):
+                self.assertEqual(tray.menu()[0][1], title)
+        # On the Mac a click on the icon is enough: its menu does not repeat it.
+        for system, actions in (("win32", ["open", "scan", "update", "quit"]), ("darwin", ["scan", "update", "quit"])):
+            with patch.object(sys, "platform", system):
+                self.assertEqual([action for action, _ in tray.menu()], actions)
         with patch.object(subprocess, "Popen") as popen:
             for action, args in (("open", ["ui", "--wait"]), ("click", ["ui", "--wait"]), ("scan", ["scan"])):
                 tray.act(action)
@@ -1163,9 +1192,15 @@ class MacBundlePythonTests(unittest.TestCase):
         (self.contents / "pyvenv.cfg").write_text("home = /usr/bin\n", "utf-8")
         self.assertEqual(desktop._mac_bundle_python(), self.contents / "MacOS/python3")
 
-    def test_only_the_review_window_starts_from_the_bundle(self):
+    def test_only_windows_start_from_the_bundle(self):
         with patch.object(desktop.subprocess, "Popen") as popen:
-            desktop.launch("drawer")
-            desktop.launch("scan")
-        self.assertEqual(popen.call_args_list[0].args[0][0], str(self.contents / "MacOS/python3"))
-        self.assertEqual(popen.call_args_list[1].args[0][0], sys.executable)
+            for command in ("drawer", "setup", "scan", "tray"):
+                desktop.launch(command)
+        bundle = str(self.contents / "MacOS/python3")
+        self.assertEqual([c.args[0][0] for c in popen.call_args_list], [bundle, bundle, sys.executable, sys.executable])
+
+    def test_setup_without_a_matching_bundle_starts_from_the_venv(self):
+        (self.contents / "pyvenv.cfg").unlink()
+        with patch.object(desktop.subprocess, "Popen") as popen:
+            desktop.launch("setup")
+        self.assertEqual(popen.call_args.args[0][0], str(self.root / "venv/bin/python"))

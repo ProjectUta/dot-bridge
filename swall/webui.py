@@ -1977,12 +1977,16 @@ def _watch_ui(api, token, stop, wait_request=None):
                         if stop.is_set():
                             return
                     elif request.get("action") == "show":
+                        elsewhere = api._drawer_open and _drawer_elsewhere(api, request.get("in_sight"))
                         api.toggle_drawer(True)
+                        if elsewhere:
+                            api._drawer_card.reappear(request.get("started_ms"))
                         api._refresh(drawer_only=True, groups=[], kinds=["setup"])
                         if request.get("panel") in ("notices", "update"):
                             _show_panel(api, request["panel"])
                     elif request.get("action") in ("toggle", "hotkey"):
-                        _toggle_requested(api, request.get("started_ms"), hotkey=request["action"] == "hotkey")
+                        _toggle_requested(api, request.get("started_ms"), hotkey=request["action"] == "hotkey",
+                                          in_sight=request.get("in_sight"))
                     elif request.get("action") == "scan":
                         _scan_open(api, request.get("focus"))
                 path.unlink(missing_ok=True)   # only now: while it is there, the process does not end (_last_look)
@@ -2114,11 +2118,25 @@ def _drawer_buried(api):
         return False
 
 
+def _drawer_elsewhere(api, in_sight):
+    """macOS: the sidebar is open and settled, but in another space than the one in front, such as on the desktop
+    while the user is in a full-screen app. in_sight was read before the click activated this app: by now macOS may
+    be on its way to the sidebar's space."""
+    card = api._drawer_card
+    if (sys.platform != "darwin" or card is None or card.motion is None or not card.visible or card.closing
+            or _animating(card)):
+        return False
+    try:
+        return in_sight is False or card.motion.on_active_space() is False
+    except (AttributeError, OSError):
+        return False
+
+
 _RAISE_AGAIN = 1.5  # seconds: asked again this soon after a raise and still covered, the sidebar is put away
 
 
 @_windows_only
-def _toggle_requested(api, started_ms, *, hotkey=False):
+def _toggle_requested(api, started_ms, *, hotkey=False, in_sight=None):
     if api._drawer_open and _drawer_buried(api):
         now = time.monotonic()
         if api._drawer_raised is None or now - api._drawer_raised >= _RAISE_AGAIN:
@@ -2128,6 +2146,12 @@ def _toggle_requested(api, started_ms, *, hotkey=False):
             api._drawer_card.request(True, started_ms=started_ms if type(started_ms) is int else None)
             return {"ok": True}
         # Raised a moment ago and still covered: Windows may have kept it from the foreground. Put it away.
+    elif api._drawer_open and _drawer_elsewhere(api, in_sight):
+        # One click brings it to the user. Putting it away where nobody sees it would look like a lost click.
+        api._drawer_card.reappear(started_ms if type(started_ms) is int else None)
+        return {"ok": True}
+    elif api._drawer_open and in_sight is False:
+        return {"ok": True}   # clicked again before it has come into sight: it is on its way
     with api._window_lock:
         api._drawer_raised = None
         back = api._leaving.reopen()   # closed, but not ended yet: both come back as they were

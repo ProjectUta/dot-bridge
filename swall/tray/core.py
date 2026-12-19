@@ -260,7 +260,9 @@ class Tray:
 
     def menu(self):
         lang = self._lang()
-        return [(key, i18n.t("tray_" + key, lang)) for key in ("open", "scan", "update", "quit")]
+        # A left click on the icon shows or hides the sidebar. Mac menu bar menus do not repeat that as an item.
+        keys = ("scan", "update", "quit") if sys.platform == "darwin" else ("open", "scan", "update", "quit")
+        return [(key, i18n.t("tray_" + key, lang)) for key in keys]
 
     def act(self, action):
         if action == "quit":

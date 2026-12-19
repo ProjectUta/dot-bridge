@@ -3536,6 +3536,49 @@ require("./drawer.js");
             self.api._drawer_card.request.assert_called_with(True, started_ms=9)
             self.assertTrue(self.api._drawer_open)
 
+    def test_one_click_brings_the_sidebar_out_of_another_space(self):
+        # macOS: it is open on the desktop while the user is in a full-screen app. The first click used to put it
+        # away there, unseen, and only the second one showed it.
+        card = Mock(visible=True, closing=False, motion=Mock(origin=None))
+        card.motion.miniaturized.return_value = False
+        self.api._drawer_card, self.api._present_chat = card, Mock()
+        self.api._drawer_open, self.api._chat_open = True, True
+        with patch.object(sys, "platform", "darwin"):
+            for in_sight, here in ((False, False), (False, True), (None, False), (True, False)):
+                card.reset_mock()
+                card.motion.on_active_space.return_value = here   # True: the click has switched spaces already
+                webui._toggle_requested(self.api, 5, in_sight=in_sight)
+                card.reappear.assert_called_once_with(5)
+                card.request.assert_not_called()
+            card.reset_mock()
+            card.visible = False                                  # clicked again while it is on its way
+            webui._toggle_requested(self.api, 6, in_sight=False)
+            card.reappear.assert_not_called()
+            card.request.assert_not_called()
+            self.assertTrue(self.api._drawer_open and self.api._chat_open)
+            self.api._present_chat.assert_not_called()
+            card.visible, card.motion.on_active_space.return_value = True, True
+            webui._toggle_requested(self.api, 7, in_sight=True)   # in front of the user: put away
+            card.request.assert_called_once_with(False, started_ms=7)
+            self.assertFalse(self.api._drawer_open)
+
+    def test_reappearing_card_is_put_away_and_shown_as_from_closed(self):
+        from swall.presentation import Card
+        events, window = [], Mock()
+        window.hide.side_effect = lambda: events.append("hide")
+        card = Card(window, "drawer", self.store, lambda: events.append("show"))
+        self.addCleanup(card.close)
+        card.motion = Mock(origin=None)
+        card.motion.conceal.side_effect = lambda: events.append("conceal")   # leaves the full-screen space
+        card.motion.frames.side_effect = lambda opened: iter(())
+        card.ready = card.visible = card.opened = True
+        card.reappear(5)
+        done = Event()
+        card.queue.put((done.set, ()))
+        self.assertTrue(done.wait(2))
+        self.assertEqual(events, ["hide", "conceal", "show"])
+        self.assertTrue(card.visible and card.opened)
+
     def test_only_a_settled_open_sidebar_can_be_buried(self):
         card = Mock(visible=True, closing=False, motion=Mock(origin=None, hwnd=77))
         self.api._drawer_card = card
