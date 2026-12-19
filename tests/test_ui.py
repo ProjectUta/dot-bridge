@@ -4520,6 +4520,60 @@ function load(platform, hash, search = "") {
             self.assertEqual((card.request.called, api._dock.phase), (brought, "expanding" if brought else "collapsing"))
         card.request.assert_called_once_with(True, started_ms=None)
 
+    def test_a_show_brings_a_docked_sidebar_out_and_it_stays_until_the_pointer_has_been_on_it(self):
+        # The "show" request (_watch_ui): a double click on the tray icon, Enter on it, the Start menu and the
+        # desktop's Dot Bridge on Windows; a clicked balloon and a finished update check on both systems.
+        from types import SimpleNamespace as NS
+        api = self.api
+        api._window = api._chat_window = Mock(native=None)
+        api._drawer_dock = [0, 0, 1280, 800]
+
+        def show():
+            directory = self.store.data / "ui-requests"
+            directory.mkdir(exist_ok=True)
+            webui.write_json(directory / "show.json", dict(token="token", action="show", in_sight=False, started_ms=5))
+            stop = Mock()
+            stop.wait.side_effect = [False, True]
+            with patch.object(webui, "_redock"), patch.object(api, "_refresh"), \
+                    patch.object(api, "client_theme", return_value="light"), \
+                    patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
+                webui._watch_ui(api, "token", stop)
+
+        for platform in ("win32", "darwin"):
+            with self.subTest(platform), patch.object(sys, "platform", platform):
+                card, native = Mock(visible=True, closing=False, motion=Mock(origin=None)), self._Native()
+                card.motion.miniaturized.return_value, card.motion.on_active_space.return_value = False, True
+                api._drawer_card, api._slide_drawer, api._dock_native = card, card.request, native
+                api._drawer_open = True
+                api._dock.closed()
+                api._dock.opened()
+                # Tucked away at its edge: it slides back, its tab goes, and it stays out until the pointer has been
+                # on it.
+                api._dock.pointer(True, False, 1.)
+                api._dock.tuck()
+                api._dock.settled(False)
+                card.visible = False
+                show()
+                card.request.assert_called_once_with(True, started_ms=None)
+                card.reappear.assert_not_called()
+                self.assertIn(None, native.tabs)
+                self.assertEqual((api._dock.phase, api._dock.entered, api._drawer_open), ("expanding", False, True))
+                card.visible = True
+                native.samples = [(False, False, False)] * 3
+                with patch.object(webui, "_monitors", return_value=[((0, 0, 1280, 800), (0, 0, 1280, 752))]):
+                    for moment in (2., 3., 9.):
+                        webui._dock_step(api, moment)
+                self.assertEqual(api._dock.phase, "shown")
+                card.request.assert_called_once()
+        # macOS, out on the desktop while the user is in a full-screen app: brought into the user's space at once,
+        # not tucked away there, and it stays until the pointer has been on it.
+        api._dock.pointer(True, False, 10.)
+        card.motion.on_active_space.return_value = False
+        with patch.object(sys, "platform", "darwin"):
+            show()
+        card.reappear.assert_called_once_with(5)
+        self.assertEqual((api._dock.phase, api._dock.entered, api._drawer_open), ("shown", False, True))
+
     def test_closed_some_other_way_the_tab_goes_too(self):
         native = self._Native()
         api = self.api
@@ -4856,8 +4910,9 @@ run(async () => {
   page.runTimers();                                           // the next look while anything is held
   Date.now = realNow;
   assert.equal(last(), "");
+  // The close question (the first close), as the upgrade confirmations, is an alertdialog: held all the same.
   for (const [el, cls, reason] of [[$("pending-context-menu"), "is-open", "menu"], [$("remark-card"), "is-open", "dialog"],
-                                   [$("toast"), "is-show", "toast"]]) {
+                                   [$("close-ask-backdrop"), "is-open", "dialog"], [$("toast"), "is-show", "toast"]]) {
     el.classList.add(cls);
     observers.forEach(fn => fn([]));
     page.runTimers();
