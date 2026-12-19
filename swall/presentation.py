@@ -56,7 +56,9 @@ class Card:
     def _ready(self, failed):
         self.failed = failed
         if not failed:
-            if not self.motion:
+            # A reload of a visible card can take the refresh-only path.
+            # There would be no opening animation to resume a paused stage.
+            if not self.motion and not self.visible:
                 self.window.run_js("window.DotBridgeData.stageCard()")
             if self.park:
                 self.paint(lambda _: self.queue.put((self._parked, ())))

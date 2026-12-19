@@ -94,6 +94,25 @@ def _batch_result(keys, errors, summary, lang):
     return result
 
 
+def _with_result_code(operation):
+    """Keep existing domain codes, including errors raised through i18n.coded."""
+    fallback = {
+        "client_search_messages": "search_failed",
+        "client_add_group_check": "join_failed", "client_add_group": "join_failed",
+        "client_create_bridge_preview": "join_failed", "client_create_bridge_confirm": "join_failed",
+        "client_preferences": "preferences_failed", "client_set_preferences": "preferences_failed",
+    }.get(operation.__name__)
+    if not fallback:
+        return operation
+
+    @wraps(operation)
+    def coded(*args, **kwargs):
+        result = operation(*args, **kwargs)
+        result.setdefault("code", "ok" if result.get("ok") else fallback)
+        return result
+    return coded
+
+
 def _write(method, *, persist=False, windows=False):
     """One write at a time, and the process does not end while one runs (Leaving). windows: the method only shows
     or puts away windows. It writes no data, so nothing that is running keeps it waiting; which windows are open
@@ -156,7 +175,7 @@ def _write(method, *, persist=False, windows=False):
             if result.get("queued") and not device_write:
                 self._outbox_wake.set()
         return result
-    return operation
+    return _with_result_code(operation)
 
 
 def _windows_only(method):
@@ -176,12 +195,15 @@ def _read(method):
         try:
             parameters.bind(self, *args, **kwargs)
         except TypeError:
-            return {"ok": False, "error": t("bad_args", self._lang())}
+            result = {"ok": False, "error": t("bad_args", self._lang())}
+            if method.__name__ == "client_search_messages":
+                result["code"] = "bad_args"
+            return result
         try:
             return method(self, *args, **kwargs)
         except Exception as error:
             return _failure(error, i18n.diagnostic(str(error), self._lang()) or t("failed", self._lang()))
-    return operation
+    return _with_result_code(operation)
 
 
 def _caption(item, key, today, lang="zh"):
@@ -282,6 +304,7 @@ class Api(ClientApi):
     set_hotkey = _persist(ClientApi.set_hotkey)
     set_remarks = _persist(ClientApi.set_remarks)
     set_reminder_mode = _persist(ClientApi.set_reminder_mode)
+    client_search_messages = _read(ClientApi.client_search_messages)
     drawer_data = _read(ClientApi.drawer_data)
     chat_data = _read(ClientApi.chat_data)
     open_chat = _windows_only(ClientApi.open_chat)
@@ -1606,8 +1629,8 @@ def _surface(form, dark):
         pass  # Older DWM versions can still present the opaque card.
 
 
-def _enable_chat_resize(form):
-    """Give WinForms the outer six logical pixels. WebView2 owns the interior."""
+def _enable_chat_resize(form, *, overlay=False):
+    """Only the wizard reserves a WinForms border. Chat uses WebView2 edge targets."""
     import ctypes
     from System.Drawing import Size
     from System.Windows.Forms import Cursors, MouseButtons, Padding
@@ -1620,7 +1643,7 @@ def _enable_chat_resize(form):
              (-1, 1): (16, Cursors.SizeNESW), (0, 1): (15, Cursors.SizeNS), (1, 1): (17, Cursors.SizeNWSE)}
 
     def scale_frame(dpi):
-        form.Padding = Padding(max(1, round(6 * dpi / 96)))
+        form.Padding = Padding(0 if overlay else max(1, round(6 * dpi / 96)))
         form.MinimumSize = Size(*(round(n * dpi / 96) for n in _CHAT_MIN_SIZE))
 
     def edge_at(event):
@@ -1649,6 +1672,8 @@ def _enable_chat_resize(form):
 
     scale_frame(user.GetDpiForWindow(hwnd) or 96)
     form.DpiChanged += lambda sender, event: scale_frame(event.DeviceDpiNew)
+    if overlay:
+        return
     form.MouseMove += hover
     form.MouseLeave += leave
     form.MouseDown += press
@@ -1674,7 +1699,7 @@ def _windows_surface(window, api, card=None):
         from .win_card_motion import WindowMotion
         card.motion = WindowMotion(form.Handle.ToInt64(), card.name)
         if card.name == "chat":
-            _enable_chat_resize(form)
+            _enable_chat_resize(form, overlay=True)
             _watch_chat_bounds(form, api, card)
         else:
             card.motion.docked = lambda: api._drawer_dock is not None
@@ -2165,13 +2190,16 @@ def _start_shell(webview, api, token, gui, scan_focus):
             options["screen"] = webview.screens[0]
         url = (pages / (name + ".html")).as_uri()
         if sys.platform == "win32":
-            url += "#chat-window" if chat else "#drawer"  # Select the full-bleed card before the first paint.
+            url += "#chat-window" if chat else "#drawer"
         else:
             url += "#dotbridge-native"
         title = t("api_chat_window_title", _window_language(api)) if chat else "Dot Bridge"
         win = webview.create_window(title, url, **options)
         if chat:
             api._chat_window = win
+            if sys.platform == "win32":
+                from .win_resize import register_edges
+                win.events.loaded += register_edges
         else:
             api._window = win
         _expose(win, api)
@@ -2203,8 +2231,14 @@ def _start_shell(webview, api, token, gui, scan_focus):
             "document.addEventListener('contextmenu', e => e.preventDefault(), true)")
     drawer, chat = api._window, api._chat_window
     api._set_title = lambda lang: drawer.set_title(t("window_title", lang))
+    startup = api._startup_group() if scan_focus is None else None
     if api._drawer_open:
         api._slide_drawer(True)
+        if startup:
+            ClientApi.open_chat(api, startup)
+    elif startup:
+        # A resident background launch should remain hidden until the drawer opens.
+        api._chat_restore = dict(group=startup, label=group_label(api._repos[startup]), filename=None)
     stop = Event()
 
     def close_card(quitting):
@@ -2381,11 +2415,11 @@ def _run_locked(config, store, token, focus, resident=None, *, config_path=None)
 
 def _choose_folder(api, start=None, *, unopened=None):
     """The system's folder picker on the api's window, opened at start, else at the default working folder, else at
-    the home folder. Only the path comes back, nothing is written: {"path": null} when it is cancelled. When the
+    the install folder. Only the path comes back, nothing is written: {"path": null} when it is cancelled. When the
     picker itself fails, a copy of unopened comes back if one is given; otherwise the error is raised."""
     import webview
 
-    for directory in (start, api._settings().get("default_workdir"), str(Path.home())):
+    for directory in (start, api._default_workdir(api._settings()), str(api._group_config_path().parent.resolve())):
         if (isinstance(directory, str) and directory.isprintable() and Path(directory).is_absolute()
                 and os.path.isdir(directory)):
             break

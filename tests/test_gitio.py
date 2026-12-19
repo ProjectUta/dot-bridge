@@ -22,6 +22,8 @@ class GitTimeoutTests(unittest.TestCase):
                 with self.assertRaisesRegex(GitError, f"超时.*{command}.*{seconds}"):
                     git.run(command, check=False)
                 self.assertEqual(run.call_args.kwargs["timeout"], seconds)
+                if command == "ls-tree":
+                    self.assertEqual(run.call_args.kwargs["env"]["GIT_NO_LAZY_FETCH"], "1")
 
 
 class BatchBlobTests(unittest.TestCase):

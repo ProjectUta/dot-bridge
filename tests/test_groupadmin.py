@@ -4,6 +4,8 @@ from io import StringIO
 import json
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
+import unittest
 from unittest.mock import Mock, patch
 
 import main
@@ -16,6 +18,131 @@ from tests.git_fixture import RepositoryFixture
 
 KEY = "Acme/chat"
 LETTER = "20261201-1200-会议.md"
+
+
+class CloneLocationTests(unittest.TestCase):
+    """Exercise the real publication transaction without creating Git metadata."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.store = Store(self.root / "install/data")
+        self.config = self.store.data.parent / "config.json"
+        write_json(self.config, dict(repos=[]))
+        lookup = patch.object(admin, "_lookup", return_value=(
+            KEY, {"permissions": {"push": True}}, "gh", Mock(return_value="alice")))
+        lookup.start()
+        self.addCleanup(lookup.stop)
+
+        def clone(stage, key, branch):
+            git = Mock(repo=stage / "repo")
+            git.repo.mkdir()
+            (git.repo / "fixture").touch()
+            git.pin.return_value = "a" * 40
+            git.objects.return_value = {"PROTOCOL.md": (b"100644", 2, "blob")}
+            git.roster.return_value = ["alice"]
+            git.contracts.return_value = "## 成员名单\n| 名字 | 平台 |\n| --- | --- |\n| alice | PC |\n".encode()
+            return git
+
+        transport = patch.object(admin, "_clone", side_effect=clone)
+        self.clone = transport.start()
+        self.addCleanup(transport.stop)
+
+    def add(self, **kwargs):
+        return admin.add_group(self.config, self.store, KEY, **kwargs)
+
+    def test_default_and_custom_preview(self):
+        expected = admin.clone_path(self.store, KEY)
+        self.assertEqual(self.add(dry_run=True)["path"], str(expected))
+        dest = self.root / "chosen" / "new"
+        self.assertEqual(self.add(dry_run=True, clone_dir=dest)["path"], str(dest))
+        self.assertFalse(dest.parent.exists())
+        self.assertFalse(self.store.data.exists())
+        self.add(clone_dir=dest)
+        self.assertTrue((dest / "fixture").is_file())
+        self.assertEqual(self.add(clone_dir=expected)["status"], "已添加")
+        self.assertEqual(read_json(self.config)["repos"][0]["path"], str(dest))
+        admin.remove_group(self.config, self.store, KEY)
+        self.assertTrue((dest / "fixture").exists())
+
+    def test_picker_path_through_client_and_workdir_suggestion(self):
+        api = Api(read_json(self.config), self.store, config_path=self.config)
+        dest = str(self.root / "clone")
+        workdir = self.config.parent / "work" / KEY
+        with patch.object(admin, "_workdir", side_effect=[ValueError(), workdir]) as check:
+            preview = api.client_add_group_check(KEY, None, dest)
+        self.assertEqual(check.call_args.args, (workdir, KEY))
+        self.assertEqual((preview["path"], preview["workdir"]), (dest, str(workdir)))
+        with patch.object(api, "_reload_groups"):
+            joined = api.client_add_group(KEY, None, True, preview["branch"], preview["status"], dest)
+        self.assertEqual(joined["path"], dest)
+
+    def test_reject_invalid_destinations_before_clone(self):
+        for dest in ("relative", self.config, self.config / "child", self.store.data / "settings"):
+            with self.subTest(dest=dest), self.assertRaisesRegex(ValueError, "空目录"):
+                self.add(dry_run=True, clone_dir=dest)
+        self.clone.assert_not_called()
+
+    def test_clone_and_workdir_must_be_separate(self):
+        dest = self.root / "chosen"
+        with patch.object(admin, "_workdir", return_value=dest), self.assertRaises(ValueError) as raised:
+            self.add(clone_dir=dest, workdir=dest, dry_run=True)
+        self.assertEqual(raised.exception.ui_code, "workdir_overlap")
+        self.clone.assert_not_called()
+
+    def test_custom_checkout_requires_matching_identity(self):
+        dest = self.root / "chosen"
+        with patch.object(admin, "_clone_identity", return_value=["original"]):
+            self.add(clone_dir=dest)
+        entry, = read_json(self.config)["repos"]
+        with (patch.object(admin, "_clone_identity", side_effect=[["original"], ["changed"]]),
+              patch.object(admin, "_checkout") as checkout):
+            admin.update_copy(self.store, KEY, entry, "a" * 40)
+            admin.update_copy(self.store, KEY, entry, "b" * 40)
+            checkout.assert_called_once_with(dest, "a" * 40, force=False)
+
+    def test_empty_destination_rollback(self):
+        dest = self.root / "empty"
+        dest.mkdir()
+        with patch.object(admin, "_publish", side_effect=OSError), self.assertRaises(OSError):
+            self.add(clone_dir=dest)
+        self.assertEqual(list(dest.iterdir()), [])
+        self.add(clone_dir=dest)
+        self.assertTrue((dest / "fixture").exists())
+
+    def test_wrong_or_matching_clone(self):
+        dest = self.root / "existing"
+        dest.mkdir()
+        note = dest / "keep"
+        note.write_bytes(b"local")
+        with patch.object(admin, "Git") as git:
+            git.return_value.text.return_value = str(dest)
+            git.return_value.run.return_value.stdout = b"https://github.com/other/chat"
+            with self.assertRaisesRegex(ValueError, "空目录"):
+                self.add(clone_dir=dest)
+            self.clone.assert_not_called()
+            git.return_value.run.return_value.stdout = b"https://github.com/Acme/chat.git"
+            with patch.object(admin, "check_origin") as check:
+                self.add(clone_dir=dest)
+            self.assertEqual(check.call_count, 2)
+            git.return_value.fetch.assert_called_once_with("main")
+            admin.update_copy(self.store, KEY, read_json(self.config)["repos"][0], "b" * 40)
+            self.assertNotIn("checkout", [c.args[0] for c in git.return_value.run.call_args_list])
+        self.assertEqual(list(dest.iterdir()), [note])
+        self.assertEqual(note.read_bytes(), b"local")
+
+    def test_create_uses_preview_destination(self):
+        from swall import bridgeadmin
+        dest = self.root / "create"
+        with (patch.object(bridgeadmin, "_check_origin"), patch.object(send, "require_new_bridge"),
+              patch.object(bridgeadmin, "render_template", return_value={}),
+              patch.object(bridgeadmin, "_publish", return_value="b" * 40), patch.object(admin, "_checkout")):
+            preview = bridgeadmin.create_bridge(self.config, self.store, KEY, clone_dir=dest)
+            self.assertEqual(preview["clone_dir"], str(dest))
+            self.assertFalse(dest.exists())
+            bridgeadmin.create_bridge(self.config, self.store, KEY, preview_hash=preview["preview_hash"])
+        self.assertEqual(read_json(self.config)["repos"][0]["path"], str(dest))
 
 
 class GroupAdminFixture(RepositoryFixture):
@@ -133,7 +260,7 @@ class GroupAdminTests(GroupAdminFixture):
         config = read_json(self.config)
         api = Api(config, self.store, config_path=self.config)
         expected = dict(ok=False, status="no_bridge", key=KEY, branch="main", can_create=True, error="该仓库还没有桥",
-                        code="no_bridge")
+                        path=str(admin.clone_path(self.store, KEY)), reuse=False, code="no_bridge")
         self.assertEqual(api.client_add_group_check(KEY), expected)
         self.assertEqual(api.client_add_group(KEY, confirm=True), expected)
         self.push = False
@@ -487,7 +614,7 @@ class GroupAdminTests(GroupAdminFixture):
 
         self.gh.side_effect = default_branch
         api = Api(read_json(self.config), self.store, config_path=self.config)
-        self.assertFalse(api.client_set_preferences(dict(default_workdir=str(self.folder)))["ok"])
+        self.assertTrue(api.client_set_preferences(dict(default_workdir=str(self.folder)))["ok"])
         self.assertTrue(api.client_set_preferences(dict(default_workdir=str(self.work.repo)))["ok"])
         result = api.client_add_group_check(KEY)
         self.assertEqual((result["branch"], result["workdir"]), ("develop", str(self.work.repo)))

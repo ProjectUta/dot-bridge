@@ -388,7 +388,7 @@ class ChooseFolderTests(WorkdirFixture):
             for start in (None, "", "relative", str(self.folder / "missing"), str(work / "project.txt"), 3):
                 with self.subTest(start=start):
                     api.client_choose_workdir(start)
-                    dialog.assert_called_with(binding.FileDialog.FOLDER, directory=str(Path.home()))
+                    dialog.assert_called_with(binding.FileDialog.FOLDER, directory=str(self.config.parent.resolve()))
             write_json(self.store.data / "settings.json",
                        dict(read_json(self.store.data / "settings.json"), default_workdir=str(self.folder)))
             api.client_choose_workdir()

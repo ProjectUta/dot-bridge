@@ -19,12 +19,37 @@ class ClientApiTests(unittest.TestCase):
         self.config = {"repos": [{"name": "chat", "me": "Me", "path": temp.name}]}
         self.api = webui.Api(self.config, self.store)
 
+    def test_search_validates_filters_before_loading_and_skips_unscanned_groups(self):
+        search = self.api.client_search_messages
+        with patch("swall.history.search_bodies", side_effect=AssertionError):
+            self.assertFalse(search("chat", None, "test")["ok"])
+            self.assertEqual(search("chat", None, "test", {}, True)["matches"], [])
+            for query, filters in [(" ", {}), ("x" * 121, {}), ("x", {"sender": 1}),
+                                   ("x", {"letter_type": "unknown"}), ("x", {"folder": "inbox"}),
+                                   ("x", {"date_from": "2032-04-02", "date_to": "2032-04-01"}),
+                                   ("x", {"date_to": "2032-02-30"})]:
+                with self.subTest(query=query, filters=filters):
+                    self.assertEqual(search("chat", None, query, filters, True)["code"], "bad_args")
+
+    def test_last_chat_group_reopens_without_a_draft_or_stale_focus(self):
+        config = dict(repos=self.config["repos"] + [dict(self.config["repos"][0], name="studio")])
+        api = webui.Api(config, self.store)
+        self.assertTrue(api.open_chat("studio")["ok"])
+        api.close_chat()
+        self.assertEqual(webui.Api(config, self.store).client_chat_target()["group"], "studio")
+        self.assertEqual(webui.Api(self.config, self.store).client_chat_target()["group"], "chat")
+        path = self.store.data / "config.json"
+        webui.write_json(path, dict(repos=[dict(r, key=r["name"]) for r in config["repos"]]))
+        self.assertTrue(webui.Api(config, self.store, config_path=path).open_chat("chat")["ok"])
+        self.assertEqual(webui.Api(config, self.store).client_chat_target()["group"], "chat")
+
     def test_wizard_choice_and_preferences(self):
         api = self.api
         with patch.object(api, "_available_targets", return_value=[]) as targets, \
                 patch("swall.i18n._os_language", return_value=None), \
                 patch("swall.i18n.locale.getlocale", return_value=("Japanese_Japan", "932")):
             fresh = api.client_preferences()
+            self.assertEqual(fresh["default_workdir"], str(self.store.data.parent.resolve() / "work"))
             self.assertTrue(fresh["choice_required"])
             self.assertEqual(fresh["language"], "ja")
             self.assertIsNone(fresh["backend"])
@@ -53,7 +78,7 @@ class ClientApiTests(unittest.TestCase):
                 self.assertEqual(api.get_state()["language"], "en")
                 self.assertEqual(list(Path(folder).iterdir()), [])
                 for bad in ("relative", "", 123, {}, folder + "\x00", str(self.store.data / "settings.json"),
-                            str(Path(folder) / "missing")):
+                            str(Path(folder) / "missing/child")):
                     self.assertFalse(api.client_set_preferences(dict(language="ja", default_workdir=bad))["ok"])
                 for bad in (None, [], "xx"):
                     self.assertFalse(api.client_set_preferences({"language": bad})["ok"])

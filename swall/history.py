@@ -3,6 +3,7 @@ from datetime import datetime
 import hashlib
 import json
 import re
+import unicodedata
 from threading import Lock
 
 from . import analyze, gitio, i18n, parser, richtext, state
@@ -18,6 +19,7 @@ _cache_lock = Lock()
 _group_locks = {}
 _objects = {}
 _summaries = {}
+_search_indexes = {}
 
 
 def _group_lock(group):
@@ -286,6 +288,7 @@ def list_letters(repo_cfg, record, *, limit=2000, lang="zh", max_letter_bytes=No
                     with _cache_lock:
                         defer_cache[key] = revision
             _summaries.pop(key, None)
+            _search_indexes.pop(key, None)
         if topics is not None:
             summary = _summaries.get(key)
             if summary is None:
@@ -315,6 +318,51 @@ def list_letters(repo_cfg, record, *, limit=2000, lang="zh", max_letter_bytes=No
                 row["summary"] = first_line
         result["letters"].append(dict(row, label=result["label"]))
     return result
+
+
+def _fold(text):
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def search_bodies(repo, record, query, *, sender="", date_from="", date_to="", letter_type="",
+                  max_letter_bytes=None):
+    """Search parsed Git objects only. Never include overlays or trust summary files."""
+    sha = checked_commit(record)
+    if not sha or not isinstance(query, str) or not query.strip():
+        return []
+    limit = max_letter_bytes if max_letter_bytes is not None else gitio.DEFAULT_MAX_LETTER_BYTES
+    revision = sha, limit
+    group = group_key(repo)
+    key = group, str(repo["path"]), repo["me"]
+    with _group_lock(group):
+        cached = _search_indexes.get(key)
+        if cached and cached[0] == revision:
+            index = cached[1]
+        else:
+            entry = _cache.get(key)
+            if entry and entry[0] == revision and key in _objects:
+                rows, objects = entry[1], _objects[key]
+            else:
+                # Cold start or summaries only. _load batch-reads immutable blobs at sha.
+                rows, _, _, _, _, objects = _load(repo, sha, limit)
+            bodies = {(folder, name): letter.body for (folder, name, _), letter in objects[2].items()
+                      if isinstance(letter, parser.Letter)}
+            index = [(row, _fold(bodies[row["folder"], row["filename"]]))
+                     for row in rows if not row.get("format_error")]
+            _search_indexes[key] = revision, index
+
+    needle = _fold(query.strip())
+    matches = []
+    for row, text in index:
+        day = row["time"][:10]
+        if ((sender and row["from"] != sender) or (letter_type and row["type"] != letter_type)
+                or (date_from and day < date_from) or (date_to and (not day or day > date_to))):
+            continue
+        if needle in text:
+            matches.append(dict(group=group, label=group_label(repo), commit=sha, folder=row["folder"],
+                                filename=row["filename"], sender=row["from"], time=row["time"],
+                                type=row["type"], title=row["title"], summary=row["summary"] or row["excerpt"]))
+    return matches
 
 
 def get_body(repo_cfg, record, folder, filename, *, lang="zh", cache_dir=None):

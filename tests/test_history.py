@@ -78,6 +78,58 @@ class HistoryTests(RepositoryFixture):
             self.assertFalse(history.get_body(self.repo, {"checked_sha": "HEAD"}, "inbox", NEW)["ok"])
         self.assertEqual(history.list_letters(self.repo, {"last_sha": tip})["letters"][-1]["filename"], NEXT)
 
+    def test_search_only_checked_bodies_and_no_review_changes(self):
+        store = Store(self.folder / "state")
+        (self.writer.repo / ".bridge/inbox" / NEXT).write_bytes(LETTER.replace("问题", "Straße").encode())
+        self.writer.run("add", "--all")
+        self.writer.run("commit", "-m", "new letter")
+        self.writer.run("push", "origin", "main")
+        self.reader.fetch("main")
+        tip = self.reader.pin("main")
+        (self.reader.repo / ".bridge/inbox" / LOCAL).write_bytes(LETTER.replace("问题", "Straße").encode())
+        config = dict(repos=[self.repo, dict(self.repo, name="second", label="Garden"),
+                             dict(self.repo, name="unchecked")])
+        api = Api(config, store)
+        with store.edit() as state:
+            state["repos"].update(chat=dict(self.record, last_sha=tip, scan_incomplete=True),
+                                  second=dict(checked_sha=tip), unchecked=dict(last_sha=tip, scan_incomplete=True))
+        before = store.snapshot()
+        search = api.client_search_messages
+        with patch.object(gitio.Git, "fetch", side_effect=AssertionError):
+            for query in ("STRASSE", "from: Pal", "已读确认", "invalid", "new.md"):
+                self.assertEqual(search("chat", self.sha, query)["matches"], [])
+            self.assertEqual(search("chat", self.sha, "ＦＩＲＳＴ")["matches"][0]["filename"], NEW)
+            hits = search("chat", self.sha, "STRASSE", {}, True)["matches"]
+            self.assertEqual([(r["group"], r["label"], r["commit"], r["filename"]) for r in hits],
+                             [("second", "Garden", tip, NEXT)])
+            with patch.object(gitio, "Git", side_effect=AssertionError):
+                hits = search("chat", self.sha, "问题", {}, True)["matches"]
+                self.assertEqual({r["group"] for r in hits}, {"chat", "second"})
+                self.assertEqual({r["filename"] for r in hits}, {OLD, READ, OWN})
+                filters = dict(sender="Pal", date_from="2026-12-02", date_to="2026-12-02", letter_type="提问")
+                self.assertEqual([r["filename"] for r in search("chat", self.sha, "问题", filters)["matches"]], [READ])
+                for change in (dict(sender="Me"), dict(letter_type="闲聊")):
+                    self.assertEqual(search("chat", self.sha, "问题", dict(filters, **change))["matches"], [])
+            self.assertFalse(search("chat", tip, "问题")["ok"])
+            self.assertFalse(search("chat", self.sha, "问题", {"date_from": "bad"})["ok"])
+        self.assertEqual(store.snapshot(), before)
+        self.assertIsNone(api._current)
+        with store.edit() as state:
+            state["repos"]["second"]["scan_inputs"] = {"me": "Pal"}
+        self.assertEqual(search("chat", self.sha, "Straße", {}, True)["matches"], [])
+        with store.edit() as state:
+            state["repos"]["second"].pop("scan_inputs")
+        original = history.search_bodies
+
+        def during_scan(*args, **kwargs):
+            rows = original(*args, **kwargs)
+            with store.edit() as state:
+                state["repos"]["second"]["checked_sha"] = self.sha
+            return rows
+
+        with patch.object(history, "search_bodies", during_scan):
+            self.assertFalse(search("chat", self.sha, "Straße", {}, True)["ok"])
+
     def test_archived_letters_from_before_receipts_keep_their_sender(self):
         # 协议加“## 已读确认”之前归档的旧信没有这一节：archive 里照常显示发件人、算全员已读；
         # 同样的信放在 inbox 仍是格式错误。

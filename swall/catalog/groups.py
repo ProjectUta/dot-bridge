@@ -192,6 +192,10 @@ MESSAGES = {
 }
 
 DIAGNOSTICS = {
+    "请选择新目录、空目录或此仓库的克隆根目录": (
+        "Choose a new folder, an empty folder, or the root of a clone of this repository.",
+        "新しいフォルダー、空のフォルダー、またはこのリポジトリのクローンのルートを選んでください。",
+    ),
     "群组键无效": ("Invalid group key.", "グループキーが無効です。"),
     "GitHub 返回的仓库名称无效": ("GitHub returned an invalid repository name.", "GitHub から返されたリポジトリ名が無効です。"),
     "你没有这个仓库的管理员权限，请让仓库管理员邀请": (

@@ -106,6 +106,7 @@ def cli():
     sub.add_parser("open", help="打开 Dot Bridge（没在运行时连同托盘一起启动），已有窗口时将其前置")
     add = sub.add_parser("add-group", help="从 GitHub 加入群组")
     add.add_argument("link", metavar="链接或群组键")
+    add.add_argument("--clone-dir", metavar="克隆目录")
     add.add_argument("--workdir", metavar="工作目录")
     add.add_argument("--me", metavar="成员名")
     add.add_argument("--branch", metavar="分支")
@@ -114,6 +115,7 @@ def cli():
     create.add_argument("link", metavar="链接或群组键")
     create.add_argument("--platform", metavar="平台")
     create.add_argument("--agents-line", action="store_true", default=None, help="在 AGENTS.md 追加群聊提示")
+    create.add_argument("--clone-dir", metavar="克隆目录")
     create.add_argument("--workdir", metavar="工作目录")
     create.add_argument("--branch", metavar="分支")
     create.add_argument("--confirm", metavar="预览哈希")
@@ -614,7 +616,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             from swall import bridgeadmin
             path = config_path or store.data.parent / "config.json"
             if args.command == "create-bridge":
-                result = bridgeadmin.create_bridge(path, store, args.link, platform=args.platform,
+                result = bridgeadmin.create_bridge(path, store, args.link, clone_dir=args.clone_dir, platform=args.platform,
                                                    agents_line=args.agents_line, workdir=args.workdir,
                                                    branch=args.branch, preview_hash=args.confirm, gh_runner=gh_runner)
             elif args.command == "upgrade-bridge":
@@ -671,7 +673,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             from swall import groupadmin
             path = config_path or store.data.parent / "config.json"
             if args.command == "add-group":
-                result = groupadmin.add_group(path, store, args.link, workdir=args.workdir, me=args.me,
+                result = groupadmin.add_group(path, store, args.link, clone_dir=args.clone_dir, workdir=args.workdir, me=args.me,
                                               branch=args.branch, dry_run=args.dry_run, gh_runner=gh_runner)
                 if result["status"] == "no_bridge":
                     result["error"] += "。可使用 create-bridge 命令预览建桥"

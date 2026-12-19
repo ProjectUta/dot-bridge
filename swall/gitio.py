@@ -61,6 +61,9 @@ class Git:
 
     def run(self, *args, check=True, input=None, index_file=None, max_output=None, https_only=False, output_file=None):
         env = self.tools.environment()
+        if args[0] in ("ls-tree", "cat-file", "show"):
+            # Reading a pinned snapshot must not fetch missing objects in a partial clone.
+            env["GIT_NO_LAZY_FETCH"] = "1"
         if args[0] == "commit-tree":
             # Keep both identities consistent with the setup summary, even in a
             # linked worktree with repository-specific author overrides.

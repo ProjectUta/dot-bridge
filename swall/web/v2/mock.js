@@ -1,6 +1,7 @@
 (function () {
   "use strict";
 
+  var mockCommit = "53787fee44735b179d87493aea99343911c6678c";
   var THEME_KEY = "dotbridge_v2_theme";
   var REMARKS_KEY = "dotbridge_v2_remarks";
   var REMINDER_KEY = "dotbridge_v2_reminder_mode";
@@ -33,6 +34,13 @@
     ["#drawer", "#chat-window", "#setup-window", "#dotbridge-native"].includes(window.location.hash) ||
     typeof window.pywebview !== "undefined";
   var connecting = false;
+
+  // Chat and drawer load this script synchronously in <head>. WebView2
+  // reports Win32 even on 64-bit Windows. Fragments can change mid-session.
+  var windowsCard = nativeCard && window.navigator && window.navigator.platform === "Win32";
+  if (windowsCard) {
+    document.documentElement.setAttribute("data-windows", "1");
+  }
 
   function notifyPywebviewReady() {
     var api = window.pywebview && window.pywebview.api;
@@ -1386,7 +1394,7 @@
       handoff_options: [],
       handoff_target: null,
       handoff_saved: false,
-      default_workdir: null,
+      default_workdir: "/demo/moonfen/work",
       choose_folder_path: "D:\\projects\\team",
       backend: null,
       choice_required: true,
@@ -2115,8 +2123,7 @@
     var chat = card.classList.contains("chat-window");
     var rest = { transform: "translate3d(0,0,0)", opacity: 1 };
     // Full travel: the drawer slides in from / out past the screen edge, the
-    // chat card rises and fades. Closing ends fully transparent, so hiding the
-    // native window afterwards causes no visible jump.
+    // chat card rises and fades.
     var inset = chat
       ? { transform: "translate3d(0,24px,0) scale(0.97)", opacity: 0 }
       : { transform: "translate3d(calc(100% + 28px),0,0)", opacity: 0 };
@@ -2308,12 +2315,14 @@
     },
 
     stageCard: function () {
+      if (windowsCard) return;
       var motion = newCardMotion(true);
       motion.pause();
       motion.currentTime = 0;
     },
 
     animateCard: function (opened) {
+      if (windowsCard) return Promise.resolve({});
       var motion = opened && cardMotion && cardMotion.playState === "paused" ? cardMotion : newCardMotion(opened);
       motion.play();
       var duration = motion.effect.getTiming().duration;
@@ -2328,11 +2337,14 @@
       frame = requestAnimationFrame(sample);
       return new Promise(function (resolve) {
         // An occluded window may stop delivering animation frames during close.
+        var settled = false;
         var timeout = setTimeout(finish, duration + 160);
         function finish() {
+          if (settled) return;
+          settled = true;
           clearTimeout(timeout);
           cancelAnimationFrame(frame);
-          if (opened && cardMotion === motion) {
+          if (cardMotion === motion) {
             cardMotion = null;
             motion.cancel();
           }
@@ -2579,6 +2591,29 @@
       return Promise.resolve(result);
     },
 
+    searchMessages: function (group, commit, query, filters, allGroups) {
+      if (isPywebviewPresent()) {
+        return callApi("client_search_messages", [group, commit, query, filters, allGroups]);
+      }
+      function fold(value) { return value.normalize("NFKC").toUpperCase().toLowerCase(); }
+      var matches = [];
+      mockState.groups.forEach(function (g) {
+        if (!allGroups && g.group !== group) return;
+        (mockState.messagesByGroup[g.group] || []).forEach(function (m) {
+          var day = m.time.slice(0, 10);
+          if (m.local_body || m.format_error || (filters.sender && m.sender !== filters.sender) ||
+              (filters.letter_type && m.type !== filters.letter_type) ||
+              (filters.date_from && day < filters.date_from) || (filters.date_to && day > filters.date_to)) return;
+          var body = mockState.mockBodies[m.key] || m.summary || "";
+          if (fold(body).includes(fold(query.trim()))) {
+            matches.push(Object.assign({}, m, {group: g.group, commit: mockCommit, label: g.label}));
+          }
+        });
+      });
+      matches.sort(function (a, b) { return b.time.localeCompare(a.time); });
+      return Promise.resolve({ok: true, code: "ok", commit: commit, matches: matches});
+    },
+
     chat: function (group, groups, version) {
       if (isPywebviewPresent()) {
         return callApi("chat_data", [group, groups || null, Number.isInteger(version) ? version : null]);
@@ -2622,7 +2657,7 @@
         group: groupObj.group,
         label: groupObj.label || groupObj.group,
         me: groupObj.me,
-        sha: "53787fee44735b179d87493aea99343911c6678c",
+        sha: mockCommit,
         truncated: 0,
         members: members,
         member_info: memberInfo,
@@ -2735,7 +2770,7 @@
       var msgs = mockState.messagesByGroup[groupObj.group] || [];
       return Promise.resolve(clone({
         group: groupObj.group,
-        sha: "53787fee44735b179d87493aea99343911c6678c",
+        sha: mockCommit,
         letters: msgs,
         members: groupObj.members || [],
         truncated: 0
@@ -3194,19 +3229,24 @@
         body: "sage-join-request v1\n" + key + "\n我已安装 Dot Bridge，请求写权限"}});  // i18n: preview (the request as posted)
     },
 
-    addGroupCheck: function (link, branch) {
+    addGroupCheck: function (link, branch, cloneDir) {
       if (isPywebviewPresent()) {
-        return callApi("client_add_group_check", [link, branch || null]);
+        return callApi("client_add_group_check", [link, branch || null, cloneDir || null]).then(function (res) {
+          // Older bridges supply only the stable join_status wire value.
+          if (!res || res.code) return res;
+          var codes = { "将加入": "ready", "只读加入": "readonly", "已添加": "already_added", no_bridge: "no_bridge" };  // i18n: wire
+          return Object.assign({code: codes[res.status] || "join_failed"}, res);
+        });
       }
       var slug = parseMockRepoLink(link);
       if (!slug) {
-        return Promise.resolve({ ok: false, error: previewText("preview.repo_link_invalid") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.repo_link_invalid") });
       }
       var existing = findMockGroupCasefold(slug);
       if (existing) {
         return Promise.resolve({
           ok: true,
-          key: existing.group,
+          key: existing.group, code: "already_added",
           can_request: existing.readonly_reason === NO_PUSH_REASON,
           status: "已添加",  // i18n: wire
           reason: "",
@@ -3216,14 +3256,14 @@
       }
       var low = slug.toLowerCase();
       if (low.indexOf("missing") !== -1 || low.indexOf("404") !== -1 || low.indexOf("fail") !== -1) {
-        return Promise.resolve({ ok: false, error: previewText("preview.repo_unreadable") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.repo_unreadable") });
       }
       if (low.indexOf("nobridge") !== -1 || low.indexOf("new") !== -1 || low.indexOf("empty") !== -1) {
         return Promise.resolve({ok: false, status: "no_bridge", code: "no_bridge", branch: branch || "develop",
-          can_create: !low.includes("readonly")});
+          path: cloneDir || "/demo/moonfen/groups/mock-new/repo", reuse: false, can_create: !low.includes("readonly")});
       }
       if (low.indexOf("nomember") !== -1 || low.indexOf("denied") !== -1) {
-        return Promise.resolve({ ok: false, error: previewText("preview.ask_member_to_add") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.ask_member_to_add") });
       }
       if (low.indexOf("readonly") !== -1 || low.indexOf("-ro") !== -1 || low.indexOf("/ro") !== -1) {
         return Promise.resolve({
@@ -3231,7 +3271,7 @@
           key: slug,
           status: "只读加入",  // i18n: wire
           reason: NO_PUSH_REASON,
-          path: "/demo/moonfen/groups/mock-ro/repo",
+          code: "readonly", path: cloneDir || "/demo/moonfen/groups/mock-ro/repo",
           workdir: slug.includes("clone") ? "/demo/" + slug : null,
           me: mockState.me,
           branch: branch || "develop",
@@ -3243,7 +3283,7 @@
         key: slug,
         status: "将加入",  // i18n: wire
         reason: "",
-        path: "/demo/moonfen/groups/mock-new/repo",
+        code: "ready", path: cloneDir || "/demo/moonfen/groups/mock-new/repo",
         workdir: slug.includes("clone") ? "/demo/" + slug : null,
         me: mockState.me,
         branch: branch || "develop",
@@ -3251,30 +3291,30 @@
       });
     },
 
-    addGroup: function (link, workdir, confirm, branch, status) {
+    addGroup: function (link, workdir, confirm, branch, status, cloneDir) {
       var cleanWorkdir = (typeof workdir === "string" && workdir.trim()) ? workdir.trim() : null;
       var flag = confirm === true;
       if (isPywebviewPresent()) {
-        return callApi("client_add_group", [link, cleanWorkdir, flag, branch, status]);
+        return callApi("client_add_group", [link, cleanWorkdir, flag, branch, status, cloneDir || null]);
       }
       if (!flag) {
-        return Promise.resolve({ ok: false, error: previewText("preview.join_needs_confirm") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.join_needs_confirm") });
       }
-      return DotBridgeData.addGroupCheck(link, branch).then(function (check) {
-        if (check && check.status === "no_bridge") {
+      return DotBridgeData.addGroupCheck(link, branch, cloneDir).then(function (check) {
+        if (check && check.code === "no_bridge") {
           // Joining goes past the check: the backend refuses with its own sentence and code.
           return { ok: false, error: previewText("preview.no_bridge_join"), code: "create_bridge" };
         }
         if (!check || check.ok === false) {
-          return check || { ok: false, error: previewText("preview.repo_check_failed") };
+          return check || { ok: false, code: "join_failed", error: previewText("preview.repo_check_failed") };
         }
-        if (check.status === "已添加") {  // i18n: wire
+        if (check.code === "already_added") {  // i18n: wire
           return check;
         }
         if (cleanWorkdir && /bad|invalid|wrong/i.test(cleanWorkdir)) {
-          return { ok: false, error: previewText("preview.workdir_origin_mismatch") };
+          return { ok: false, code: "join_failed", error: previewText("preview.workdir_origin_mismatch") };
         }
-        var isReadonly = check.status === "只读加入";  // i18n: wire
+        var isReadonly = check.code === "readonly";  // i18n: wire
         var key = check.key;
         var label = key.split("/")[1] || key;
         var nowIso = new Date().toISOString();
@@ -3302,7 +3342,7 @@
         return {
           ok: true,
           key: key,
-          can_request: isReadonly,
+          can_request: isReadonly, code: isReadonly ? "readonly" : "joined",
           status: isReadonly ? "只读加入" : "已加入",  // i18n: wire
           reason: check.reason || "",
           path: check.path,
@@ -3311,21 +3351,21 @@
       });
     },
 
-    createBridgePreview: function (link, platform, agentsLine, branch, workdir) {
+    createBridgePreview: function (link, platform, agentsLine, branch, workdir, cloneDir) {
       var plat = (typeof platform === "string" && platform.trim()) ? platform.trim() : "Windows";
       var withAgents = Boolean(agentsLine);
       if (isPywebviewPresent()) {
-        return callApi("client_create_bridge_preview", [link, plat, withAgents, branch, workdir]);
+        return callApi("client_create_bridge_preview", [link, plat, withAgents, branch, workdir, cloneDir || null]);
       }
       var slug = parseMockRepoLink(link);
       if (!slug) {
-        return Promise.resolve({ ok: false, error: previewText("preview.repo_link_invalid") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.repo_link_invalid") });
       }
       if (findMockGroupCasefold(slug)) {
-        return Promise.resolve({ ok: false, error: previewText("preview.group_already_added") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.group_already_added") });
       }
       if (/readonly|nopush/i.test(slug)) {
-        return Promise.resolve({ ok: false, error: previewText("preview.no_push_access") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.no_push_access") });
       }
       var me = mockState.me || "mistfin";
       /* i18n-exempt-begin: preview user content (the bridge files written to the repository) */
@@ -3343,7 +3383,7 @@
         files["AGENTS.md"] = "# 项目协作指南\n\n记录水位时请注明观测点和单位。\n\n本仓库的 AI 群聊见 .bridge/PROTOCOL.md，按其中规则办。\n";
       }
       /* i18n-exempt-end */
-      var previewHash = mockHexHash("bridge:" + slug + ":" + plat + ":" + String(withAgents));
+      var previewHash = mockHexHash("bridge:" + slug + ":" + plat + ":" + String(withAgents) + ":" + cloneDir + ":" + workdir);
       var receipt = {
         key: slug,
         branch: branch || "develop",
@@ -3351,7 +3391,8 @@
         me: me,
         platform: plat,
         agents_line: withAgents,
-        workdir: slug.includes("clone") ? "/demo/" + slug : null,
+        clone_dir: cloneDir || "/demo/moonfen/groups/mock-new/repo", reuse: false, code: "ready",
+        workdir: workdir || null,
         files: files,
         preview_hash: previewHash
       };
@@ -3366,21 +3407,21 @@
         return callApi("client_create_bridge_confirm", [link, previewHash, flag, cleanWorkdir]);
       }
       if (!flag || typeof previewHash !== "string" || !previewHash) {
-        return Promise.resolve({ ok: false, error: previewText("preview.bridge_confirm_first") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.bridge_confirm_first") });
       }
       var slug = parseMockRepoLink(link);
       if (!slug) {
-        return Promise.resolve({ ok: false, error: previewText("preview.group_link_invalid") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.group_link_invalid") });
       }
       var saved = mockState.bridgePreviews[slug.toLowerCase()];
       if (!saved || saved.preview_hash !== previewHash) {
-        return Promise.resolve({ ok: false, error: previewText("preview.preview_hash_mismatch") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.preview_hash_mismatch") });
       }
       if (cleanWorkdir && /bad|invalid|wrong/i.test(cleanWorkdir)) {
-        return Promise.resolve({ ok: false, error: previewText("preview.workdir_origin_mismatch") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.workdir_origin_mismatch") });
       }
       if (/pushfail/i.test(slug)) {
-        return Promise.resolve({ ok: false, error: previewText("preview.push_rejected") });
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.push_rejected") });
       }
       var key = saved.key;
       var label = key.split("/")[1] || key;
@@ -3412,7 +3453,7 @@
       return Promise.resolve({
         ok: true,
         key: key,
-        status: "已建桥",  // i18n: wire
+        code: "created", path: saved.clone_dir, reuse: saved.reuse, status: "已建桥",  // i18n: wire
         sha: "53fd53bd14c31afdd7aa5f605bdc9f22c7ea669e"
       });
     },
@@ -4247,7 +4288,7 @@
         handoff_options: setupMock.handoff_options,
         handoff_target: setupMock.handoff_target,
         handoff_saved: Boolean(setupMock.handoff_saved),
-        default_workdir: setupMock.default_workdir,
+        default_workdir: setupMock.default_workdir, code: "ok",
         backend: setupMock.backend,
         choice_required: Boolean(setupMock.choice_required),
         skip_notice: setupMockMsg(setupMock.language, "skip_notice")
@@ -4292,12 +4333,12 @@
         if (wd === null || wd === "") {
           setupMock.default_workdir = null;
         } else if (typeof wd !== "string" || !/^([A-Za-z]:[\\/]|\/)/.test(wd.trim()) || /invalid|missing|bad/i.test(wd)) {
-          return Promise.resolve({ ok: false, error: setupMockMsg(setupMock.language, "invalid_workdir") });
+          return Promise.resolve({ ok: false, code: "workdir_invalid", error: setupMockMsg(setupMock.language, "invalid_workdir") });
         } else {
           setupMock.default_workdir = wd.trim();
         }
       }
-      return Promise.resolve({ ok: true });
+      return Promise.resolve({ ok: true, code: "ok" });
     },
 
     setupChooseFolder: function () {

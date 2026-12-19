@@ -100,6 +100,8 @@
   var addStepCheckEl = document.getElementById("add-step-check");
   var addStepBridgeFormEl = document.getElementById("add-step-bridge-form");
   var addStepBridgePreviewEl = document.getElementById("add-step-bridge-preview");
+  var cloneEl = document.getElementById("add-group-clone");
+  var browseCloneEl = document.getElementById("add-group-browse");
   var branchEl = document.getElementById("add-group-branch");
   var addGroupLinkEl = document.getElementById("add-group-link");
   var addGroupCheckBtnEl = document.getElementById("add-group-check-btn");
@@ -3852,7 +3854,7 @@
   // The backend's sentence is not looked at.
   function isNoBridgeError(res) {
     if (!res || res.ok !== false) return false;
-    return res.status === "no_bridge" || res.code === "no_bridge" || res.code === "create_bridge";
+    return res.code === "no_bridge" || res.code === "create_bridge";
   }
 
   // A wire value: the platform cell of a member who has not joined yet (parser.NOT_JOINED), shown as it is.
@@ -3909,13 +3911,13 @@
       addGroupSubEl.textContent = "";
       addGroupSubEl.title = "";
       addGroupSubEl.classList.add("is-hidden-el");
-      branchEl.disabled = busy;
+      branchEl.disabled = cloneEl.disabled = browseCloneEl.disabled = busy;
       addGroupLinkEl.disabled = busy;
       addGroupCheckBtnEl.disabled = busy;
       addGroupWorkdirEl.disabled = busy;
 
       var res = flow.checkResult;
-      var joinable = Boolean(res && res.ok !== false && (res.status === "将加入" || res.status === "只读加入"));  // i18n: wire
+      var joinable = Boolean(res && res.ok !== false && (res.code === "ready" || res.code === "readonly"));
       addJoinWorkdirWrapEl.classList.toggle("is-hidden-el", !joinable);
       addGroupFooterEl.classList.toggle("is-hidden-el", !joinable);
       addGroupSecondaryBtnEl.classList.add("is-hidden-el");
@@ -3923,7 +3925,7 @@
       if (joinable) {
         // While it joins, the line above the button says so.
         addGroupPrimaryBtnEl.textContent =
-          T(res.status === "只读加入" ? "groupadmin.join_read_only_btn" : "groupadmin.join_btn");  // i18n: wire
+          T(res.code === "readonly" ? "groupadmin.join_read_only_btn" : "groupadmin.join_btn");
       }
     } else if (step === "bridge-form") {
       addGroupTitleEl.textContent = T("groupadmin.create_bridge_here");
@@ -4008,7 +4010,7 @@
         sayText(desc, function () { return joinError(res); });
         addGroupCheckResultEl.appendChild(desc);
       }
-    } else if (res.status === "已添加") {  // i18n: wire
+    } else if (res.code === "already_added") {
       pill.classList.add(res.justJoined ? "status-pill--ok" : "status-pill--muted");
       if (res.justJoined) sayText(pill, "groupadmin.readonly_joined_pill");
       else sayText(pill, function () { return DotBridgeI18n.wire("join_status", res.status); });
@@ -4035,7 +4037,7 @@
         });
         addGroupCheckResultEl.appendChild(openBtn);
       }
-    } else if (res.status === "只读加入") {  // i18n: wire
+    } else if (res.code === "readonly") {
       pill.classList.add("status-pill--warn");
       sayText(pill, function () { return DotBridgeI18n.wire("join_status", res.status); });
       head.appendChild(pill);
@@ -4071,7 +4073,16 @@
       addGroupCheckResultEl.appendChild(desc);
     }
 
-    if (res.can_request && res.status === "已添加") {  // i18n: wire
+    if (res.path && res.code !== "already_added") {
+      var destination = document.createElement("div");
+      destination.className = "sheet-hint";
+      sayText(destination, function () {
+        return T("groupadmin.clone_label") + " · " + res.path + (res.reuse ? " · " + T("groupadmin.clone_reuse") : "");
+      });
+      addGroupCheckResultEl.appendChild(destination);
+    }
+
+    if (res.can_request && res.code === "already_added") {
       var button = document.createElement("button");
       button.className = "btn-soft sheet-result-action";
       sayText(button, "groupadmin.write_request_btn");
@@ -4135,6 +4146,7 @@
       expandedFiles: {},
       busy: false
     };
+    cloneEl.value = "";
     branchEl.value = "";
     addGroupLinkEl.value = "";
     addGroupWorkdirEl.value = "";
@@ -4172,7 +4184,7 @@
     setBoxMessage(addJoinProgressEl, "");
     renderAddGroupSheet();
 
-    window.DotBridgeData.addGroupCheck(link, branchEl.value.trim() || null).then(function (res) {
+    window.DotBridgeData.addGroupCheck(link, branchEl.value.trim() || null, cloneEl.value.trim() || null).then(function (res) {
       state.addFlow.busy = false;
       sayText(addGroupCheckBtnEl, "groupadmin.check_btn");
       state.addFlow.checkResult = res || { ok: false, error: "", fallbackKey: "groupadmin.check_no_response" };
@@ -4194,7 +4206,8 @@
     sayBox(addJoinProgressEl, "groupadmin.cloning_progress");
     renderAddGroupSheet();
 
-    window.DotBridgeData.addGroup(link, workdir, true, flow.checkResult.branch, flow.checkResult.status).then(function (res) {
+    window.DotBridgeData.addGroup(link, workdir, true, flow.checkResult.branch, flow.checkResult.status,
+      flow.checkResult.path || cloneEl.value.trim() || null).then(function (res) {
       flow.busy = false;
       setBoxMessage(addJoinProgressEl, "");
       if (!res || res.ok === false) {
@@ -4206,7 +4219,7 @@
       var newLabel = newKey.split("/").pop() || newKey;
       if (res.can_request) {
         // The sheet stays open, says so and offers the request for write access.
-        flow.checkResult = Object.assign({}, res, {status: "已添加", justJoined: true});  // i18n: wire
+        flow.checkResult = Object.assign({}, res, {code: "already_added", status: "已添加", justJoined: true});  // i18n: wire
         renderAddGroupCheckResult(flow.checkResult);
         refresh();
         return;
@@ -4241,6 +4254,7 @@
       { label: T("groupadmin.meta_branch"), value: prev.branch || "main" },
       { label: T("groupadmin.platform_label"), value: prev.platform || bridgePlatformEl.value }
     ];
+    if (prev.clone_dir) metaRows.push({ label: T("groupadmin.clone_label"), value: prev.clone_dir });
     if (workdir) {
       metaRows.push({ label: T("groupadmin.meta_workdir"), value: workdir });
     }
@@ -4311,7 +4325,8 @@
     setBoxMessage(bridgeFormErrorEl, "");
     renderAddGroupSheet();
 
-    window.DotBridgeData.createBridgePreview(link, platform, agentsLine, branchEl.value.trim() || null, bridgeWorkdirEl.value.trim() || null).then(function (res) {
+    window.DotBridgeData.createBridgePreview(link, platform, agentsLine, branchEl.value.trim() || null, bridgeWorkdirEl.value.trim() || null,
+      flow.checkResult.path || cloneEl.value.trim() || null).then(function (res) {
       flow.busy = false;
       if (!res || res.ok === false) {
         sayBox(bridgeFormErrorEl, function () { return joinError(res); });
@@ -9628,6 +9643,18 @@
 
   addGroupCheckBtnEl.addEventListener("click", runAddGroupCheck);
 
+  cloneEl.addEventListener("input", invalidateCheck);
+  browseCloneEl.addEventListener("click", async function () {
+    var flow = state.addFlow;
+    var result = await window.DotBridgeData.chooseWorkdir(cloneEl.value.trim());
+    if (flow !== state.addFlow || flow.busy) return;
+    if (!result || result.ok === false) {
+      showToast(T("groupadmin.workdir_choose_failed"));
+    } else if (result.path) {
+      cloneEl.value = result.path;
+      invalidateCheck();
+    }
+  });
   branchEl.addEventListener("input", invalidateCheck);
   addGroupLinkEl.addEventListener("input", function () {
     setBoxMessage(addLinkErrorEl, "");

@@ -451,6 +451,23 @@ class ScanTests(RepositoryFixture):
         fetch.assert_called_once_with("main")
         log.assert_any_call("扫描完成", "local/chat")
 
+    def test_search_keeps_previous_limit_until_scan_completes(self):
+        self.config["max_letter_bytes"] = 24
+        self.check_scan()
+        self.config["max_letter_bytes"] = 512
+        api = webui.Api(self.config, self.store)
+        sha = self.reader.pin("main")
+        during = []
+
+        def snapshot(*args, **kwargs):
+            during.append(api.client_search_messages("local/chat", sha, "问题"))
+            return Snapshot(*args, **kwargs)
+
+        with patch("swall.scan.Snapshot", side_effect=snapshot):
+            self.check_scan()
+        self.assertEqual([result["matches"] for result in during], [[]])
+        self.assertEqual(len(api.client_search_messages("local/chat", sha, "问题")["matches"]), 2)
+
     def test_client_pending_matches_checked_inbox_oid_during_scan(self):
         from swall.webui import Api
         (self.inbox / "bad.md").write_bytes(b"Me")

@@ -754,7 +754,7 @@ class ReviewTests(unittest.TestCase):
             dialog.assert_not_called()
             dialog.return_value = None
             self.assertEqual(choose(), {"path": None})
-            dialog.assert_called_once_with(binding.FileDialog.FOLDER, directory=str(Path.home()))
+            dialog.assert_called_once_with(binding.FileDialog.FOLDER, directory=str(root.parent))
             self.assertFalse(settings.exists())
 
             webui.backends.update_setting(root, "default_workdir", str(root))
@@ -768,7 +768,7 @@ class ReviewTests(unittest.TestCase):
             webui.backends.update_setting(root, "default_workdir", str(missing))
             dialog.return_value = ()
             self.assertEqual(choose(), {"path": None})
-            dialog.assert_called_with(binding.FileDialog.FOLDER, directory=str(Path.home()))
+            dialog.assert_called_with(binding.FileDialog.FOLDER, directory=str(root.parent))
             for result in [(".",), (str(missing),), (str(settings),), (None,), str(root), (str(root), str(folder))]:
                 with self.subTest(result=result):
                     dialog.return_value = result
@@ -1071,7 +1071,7 @@ class ReviewTests(unittest.TestCase):
                     "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
                     "client_invite_preview", "client_invite_confirm",
                     "admin_groups", "announce_preview", "announce_send",
-                    "client_groups", "client_letters", "client_body", "client_status", "client_theme",
+                    "client_groups", "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
                     "set_theme", "set_tray_enabled", "set_close_action", "set_hotkey", "set_remarks", "set_reminder_mode", "set_group_label",
                     "client_link_workdir", "client_unlink_workdir", "client_choose_workdir",
                     "client_scan_now", "client_open_group", "client_chat_target", "client_chat_focus", "client_open_review",
@@ -2079,7 +2079,7 @@ require("./drawer.js");
                           "chat-minimize-btn": (True, False, False), "close-chat-btn": (True, False, False)})
         right = page[page.index('<div class="chat-head-right">'):page.index("</header>")]
         controls = right[right.index('<div class="window-controls">'):]
-        self.assertEqual(right.count("<button"), 4)  # the two filters, then the window buttons
+        self.assertEqual(right.count("<button"), 6)  # two filters, group switcher, search, then two window buttons
         self.assertEqual(re.findall(r'<button class="window-btn" id="([^"]+)"', controls),
                          ["chat-minimize-btn", "close-chat-btn"])
         for button, label in (("chat-minimize-btn", "最小化聊天卡片"), ("close-chat-btn", "关闭聊天卡片")):
@@ -2980,10 +2980,85 @@ require("./drawer.js");
                     webui._surface(form, dark)
                 self.assertEqual(form.BackColor, color)
                 self.assertEqual(form.webview.DefaultBackgroundColor, color)
-        native = re.search(r":is\(\.drawer, \.chat-window\):target\s*\{([^}]+)", css).group(1)
+        selector = 'html[data-windows="1"]:not([data-preview="1"]) :is(.drawer, .chat-window)'
+        native = re.search(re.escape(selector) + r"\s*\{([^}]+)", css).group(1)
         for rule in ("inset: 0;", "background: var(--surface-solid);", "border-radius: 0;", "box-shadow: none;",
                      "transition: none;", "transform: none;", "opacity: 1;"):
             self.assertIn(rule, native)
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_card_layout_before_body_and_fallback_motion_cleanup(self):
+        for name in ("chat", "drawer"):
+            head = (WEB / "v2" / (name + ".html")).read_text("utf8").split("</head>")[0]
+            self.assertIn('<script src="mock.js"></script>', head)
+        script = r"""
+const assert = require("node:assert/strict");
+const motions = [];
+let timeout;
+global.setTimeout = fn => { timeout = fn; };
+global.requestAnimationFrame = () => 1;
+global.cancelAnimationFrame = () => {};
+global.matchMedia = () => ({matches: false});
+function load(platform, hash, search = "") {
+  const attrs = {};
+  global.window = {navigator: {platform}, location: {protocol: "file:", search, hash},
+                   addEventListener() {}};
+  global.document = {
+    documentElement: {setAttribute(k, v) { attrs[k] = v; }},
+    querySelector: () => ({
+      classList: {contains: () => true},
+      animate(_, timing) {
+        let finish, reject;
+        const finished = new Promise((ok, fail) => { finish = ok; reject = fail; });
+        const motion = {finished, finish, effect: {getTiming: () => timing},
+          pause() { this.playState = "paused"; }, play() { this.playState = "running"; },
+          cancel() { this.playState = "idle"; reject(); }};
+        motions.push(motion);
+        return motion;
+      }
+    })
+  };
+  delete require.cache[require.resolve("./mock.js")];
+  require("./mock.js");
+  return attrs;
+}
+(async () => {
+  for (const hash of ["", "#other", "#drawer", "#chat-window"]) {
+    const attrs = load("Win32", hash);
+    window.location.hash = "";
+    assert.equal(attrs["data-windows"], "1");
+    window.DotBridgeData.stageCard();
+    await window.DotBridgeData.animateCard(true);
+    assert.equal(motions.length, 0);
+  }
+  assert.equal(load("Win32", "", "?preview=1")["data-windows"], undefined);
+  assert.equal(load("MacIntel", "#dotbridge-native")["data-windows"], undefined);
+  const api = window.DotBridgeData;
+  api.stageCard();
+  const opening = api.animateCard(true);
+  const closing = api.animateCard(false);
+  await opening;
+  assert.equal(motions[0].playState, "idle");
+  assert.equal(motions[1].playState, "running");
+  motions[1].finish();
+  await closing;
+  assert.equal(motions[1].playState, "idle");
+  const stalled = api.animateCard(true);
+  timeout();
+  await stalled;
+  assert.equal(motions[2].playState, "idle");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", check=True, timeout=10)
+
+    def test_visible_fallback_reload_refreshes_without_pausing_an_opening_animation(self):
+        from swall.presentation import Card
+        window = Mock()
+        card = Card(window, "chat", self.store, window.show)
+        self.addCleanup(card.close)
+        card.opened = card.visible = True
+        card._ready(False)
+        window.run_js.assert_called_once_with("window.DotBridgeV2.refresh(true)")
 
     def test_windows_presents_a_populated_static_page_at_zero_host_alpha(self):
         from queue import Queue
@@ -3147,7 +3222,7 @@ require("./drawer.js");
         drawer.run_js.assert_not_called()
         chat.run_js.assert_called_once()
 
-    def test_chat_native_resize_hits_cursors_and_minimum(self):
+    def test_chat_overlay_and_wizard_resize_hits_cursors_and_minimum(self):
         import ctypes
         from types import SimpleNamespace as NS
         from unittest.mock import MagicMock
@@ -3162,14 +3237,19 @@ require("./drawer.js");
         move, down, leave = form.MouseMove, form.MouseDown, form.MouseLeave
         end, dpi = form.ResizeEnd, form.DpiChanged
         with patch.dict(sys.modules, modules), patch.object(ctypes, "windll", NS(user32=user), create=True):
-            wizard = MagicMock()
-            wizard.Handle.ToInt64.return_value = 456
-            webui._enable_chat_resize(wizard)
-            self.assertEqual(wizard.Padding.Left, 9)
-            wizard.ResizeEnd.__iadd__.assert_not_called()
+            chat = MagicMock()
+            chat.Handle.ToInt64.return_value = 456
+            chat_dpi = chat.DpiChanged
+            webui._enable_chat_resize(chat, overlay=True)
+            self.assertEqual((chat.Padding.Left, chat.MinimumSize), (0, (720, 780)))
+            chat_dpi.__iadd__.call_args.args[0](chat, NS(DeviceDpiNew=192))
+            self.assertEqual((chat.Padding.Left, chat.MinimumSize), (0, (960, 1040)))
+            chat.MouseDown.__iadd__.assert_not_called()
+            chat.ResizeEnd.__iadd__.assert_not_called()  # _watch_chat_bounds keeps the chat card's place
+            # The wizard still uses its own WinForms edge handlers.
             webui._enable_chat_resize(form)
             self.assertEqual((form.Padding.Left, form.MinimumSize), (9, (720, 780)))
-            end.__iadd__.assert_not_called()  # the chat card's place is kept by _watch_chat_bounds
+            end.__iadd__.assert_not_called()
             hover = move.__iadd__.call_args.args[0]
             press = down.__iadd__.call_args.args[0]
             cases = ((8, 8, 13, "nwse"), (500, 8, 12, "ns"), (951, 8, 14, "nesw"), (8, 500, 10, "ew"),
@@ -3244,7 +3324,7 @@ require("./drawer.js");
                 self.assertTrue(card.motion.docked())
                 card.name = "chat"
                 webui._windows_surface(window, self.api, card)
-                resize.assert_called_once_with(window.native)
+                resize.assert_called_once_with(window.native, overlay=True)
                 bounds.assert_called_once_with(window.native, self.api, card)
                 drop.assert_called_once()
 

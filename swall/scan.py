@@ -630,12 +630,14 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     prior_status = record.get("checked_status", {})
                     if record.get("scan_inputs", {}).get("max_letter_bytes") != inputs["max_letter_bytes"]:
                         prior_status = {}
+                    # Until completion, checked_sha still belongs to the previous reader and size limit.
+                    checked_inputs = record.get("checked_inputs", record.get("scan_inputs", {}))
                     record = dict(label=repo.get("label") or repo.get("name") or group, last_sha=pin, checked_sha=checked_sha(record), approved_sha=record.get("approved_sha"),
                                   author_pending=pending_authors, author_base=base, protocol_readonly=not supported,
                                   pending_warnings=warnings, warning_authors=authors,
                                   warning_commits=commits, ack_seq=start_ack_seq,
                                   checked_status=prior_status, status_warnings=record.get("status_warnings", {}),
-                                  scan_inputs=inputs, scan_incomplete=True, **details)
+                                  scan_inputs=inputs, checked_inputs=checked_inputs, scan_incomplete=True, **details)
                     lock.refresh()
                     with store.edit() as live:
                         live_record = live["repos"].get(group, {})
@@ -782,6 +784,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         live_repo["inbox_oids"] = {name: oid for name, (mode, _, oid) in snapshot.inbox.items()
                                                   if mode in (b"100644", b"100755")}
                         live_repo["checked_sha"] = pin
+                        live_repo.pop("checked_inputs", None)
                         live_repo["checked_status"] = checked_status
                         live_repo["status_pending"] = status_pending
                         live_repo.pop("scan_incomplete", None)

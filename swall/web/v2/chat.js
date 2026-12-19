@@ -92,13 +92,13 @@
     warningAckBusy: {},
     seenCalled: {},
     markReadBusy: {},
-    typeIdx: 0,
+    typeIdx: MSG_TYPES.length - 1,
     otherMembers: [],
     selectedRecipients: [],
     savedRecipientsBeforeReply: null,
     replyTarget: null,
     toDropdownOpen: false,
-    mentionOn: true,
+    mentionOn: false,
     pendingDraft: null,
     previewRequest: null,
     groupVisit: 0,
@@ -3265,6 +3265,7 @@
 
   function switchComposerGroup(group) {
     if (state.groupId === group) return;
+    if (findDialog.open) findDialog.close();
     leaveGroup();
     composerInputEl.value = composerDrafts.get(group) || "";
   }
@@ -3326,6 +3327,7 @@
       }
       var devicePeer = overrideDevice || (target && target.device) || null;
       if (devicePeer && devicesChat) {
+        if (findDialog.open) findDialog.close();
         if (target && typeof target.chat_open === "boolean") state.chatOpenSeen = target.chat_open;
         if (groups && inDeviceMode && devicesChat.activePeerId() === devicePeer && event.kinds.includes("devices")) {
           // A mail-only update never needs to enumerate installed AI tools.
@@ -3781,7 +3783,190 @@
     if (!(devicesChat && devicesChat.isActive())) confirmSend();
   });
 
+  var findDialog = document.getElementById("chat-find");
+  var query = document.getElementById("find-query");
+  var filters = document.getElementById("find-filters");
+  var typeFilter = document.getElementById("find-type");
+  var results = document.getElementById("find-results");
+  var findStatus = document.getElementById("find-status");
+  var findVersion = 0;
+  var findTimer;
+  var groupList = null;
+
+  async function visit(row) {
+    var changed = row.group !== state.groupId;
+    findDialog.close();
+    if (changed) {
+      // Passing a filename to chatFocus would select a review item.
+      var target = await window.DotBridgeData.chatFocus(row.group, null);
+      if (!target.ok) return showToast(target.error || T("chat.ux_stale"));
+      await refreshLocal();
+      if (row.group !== state.groupId) return showToast(T("chat.ux_stale"));
+    }
+    if (!row.filename) return;
+    if (!state.data || !Array.isArray(state.data.messages) || row.commit !== state.loadedSha) return showToast(T("chat.ux_stale"));
+    if (state.filterMode !== "all") document.querySelector('[data-filter="all"]').click();
+    var message = state.data.messages.find(function (m) {
+      return m.filename === row.filename && m.folder === row.folder && !m.local_body;
+    });
+    if (!message) return showToast(T("chat.ux_unavailable"));
+    state.focusWarningSha = null;
+    state.focusId = message.filename;
+    state.shouldScrollFocus = true;
+    state.scrollToLatest = false;
+    renderFeed({ preserveAnim: true });
+  }
+
+  function showResults(rows) {
+    results.replaceChildren();
+    findStatus.textContent = rows.length ? T("chat.ux_results") + " · " + rows.length : T("chat.ux_empty");
+    var offset = 0;
+    function page() {
+      rows.slice(offset, offset + 60).forEach(function (row) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "find-result";
+        var heading = document.createElement("strong");
+        heading.textContent = row.label && row.label !== row.group ? row.label + " · " + row.group : row.group;
+        button.appendChild(heading);
+        if (row.filename) {
+          var meta = document.createElement("span");
+          meta.textContent = [row.sender, DotBridgeI18n.wire("letter_type", row.type), row.time.slice(0, 16).replace("T", " ")].join(" · ");
+          var line = document.createElement("div");
+          line.textContent = row.summary || row.title;
+          button.append(meta, line);
+        }
+        button.addEventListener("click", function () { visit(row); });
+        results.appendChild(button);
+      });
+      offset += 60;
+      if (offset < rows.length) {
+        var more = document.createElement("button");
+        more.type = "button";
+        more.className = "btn-soft";
+        more.textContent = T("chat.ux_more");
+        more.onclick = function () { more.remove(); page(); };
+        results.appendChild(more);
+      }
+    }
+    page();
+  }
+
+  function updateFind() {
+    var version = ++findVersion;
+    clearTimeout(findTimer);
+    results.replaceChildren();
+    var text = query.value.trim();
+    findStatus.textContent = "";
+    if (groupList) {
+      var term = text.normalize("NFKC").toLowerCase();
+      showResults(groupList.filter(function (row) {
+        return [row.label, row.group].join(" ").normalize("NFKC").toLowerCase().includes(term);
+      }));
+      return;
+    }
+    if (!text) return;
+    var options = {
+      sender: document.getElementById("find-sender").value.trim(),
+      letter_type: typeFilter.value,
+      date_from: document.getElementById("find-from").value,
+      date_to: document.getElementById("find-until").value
+    };
+    if (options.date_to && options.date_to < options.date_from) {
+      findStatus.textContent = T("chat.ux_range");
+      return;
+    }
+    var all = Boolean(document.getElementById("find-all").checked);
+    findStatus.textContent = T("chat.ux_busy");
+    findTimer = setTimeout(async function () {
+      var res = await window.DotBridgeData.searchMessages(state.groupId, state.loadedSha, text, options, all);
+      if (version !== findVersion || !findDialog.open) return;
+      if (res.code === "ok") showResults(res.matches);
+      else findStatus.textContent = res.code === "stale" ? T("chat.ux_stale") : res.error || T("chat.ux_stale");
+    }, 160);
+  }
+
+  async function openFind(groups) {
+    setMembersPanelOpen(false);
+    setToDropdownOpen(false);
+    clearTimeout(findTimer);
+    findVersion++;
+    groupList = groups ? [] : null;
+    filters.hidden = groups;
+    document.getElementById("find-heading").textContent = T(groups ? "chat.ux_groups" : "chat.ux_body");
+    query.placeholder = T(groups ? "chat.ux_filter" : "chat.ux_body");
+    query.value = "";
+    results.replaceChildren();
+    findStatus.textContent = "";
+    typeFilter.replaceChildren();
+    ["", ...MSG_TYPES, "回复"].forEach(function (kind) {  // i18n: wire
+      var option = document.createElement("option");
+      option.value = kind;
+      option.textContent = kind ? DotBridgeI18n.wire("letter_type", kind) : T("chat.filter_all");
+      typeFilter.appendChild(option);
+    });
+    filters.querySelectorAll("input").forEach(function (input) {
+      if (input.type === "checkbox") input.checked = false;
+      else input.value = "";
+    });
+    if (!findDialog.open) findDialog.showModal();
+    query.focus();
+    if (groups) {
+      var pending = groupList;
+      var rows = await window.DotBridgeData.clientGroups();
+      if (groupList !== pending || !findDialog.open) return;
+      if (!Array.isArray(rows)) {
+        findStatus.textContent = T("chat.ux_stale");
+        return;
+      }
+      groupList = rows;
+      updateFind();
+    }
+  }
+
+  findDialog.addEventListener("input", updateFind);
+  findDialog.addEventListener("close", function () { clearTimeout(findTimer); findVersion++; });
+  document.getElementById("find-close").onclick = function () { findDialog.close(); };
+  document.getElementById("search-chat").onclick = function () { openFind(false); };
+  document.getElementById("switch-group").onclick = function () { openFind(true); };
+
+  function handleGroupShortcut(ev) {
+    if (composing || ev.isComposing || ev.keyCode === 229) {
+      // Avoid an implicit button click while accepting an IME candidate.
+      if (ev.key === "Enter" && ev.target && ev.target.tagName === "BUTTON") ev.preventDefault();
+      return;
+    }
+    if (ev.defaultPrevented) return;
+    var key = (ev.key || "").toLowerCase();
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey) {
+      if (key === "k" || key === "f") {
+        ev.preventDefault();
+        if (!ev.repeat) openFind(key === "k");
+        return;
+      }
+      if (key === "enter" && !findDialog.open) {
+        ev.preventDefault();
+        if (!ev.repeat && !state.previewRequest && !composerSendEl.disabled &&
+            sendConfirmEl.classList.contains("is-hidden-el")) openComposerConfirm(ev);
+        return;
+      }
+    }
+    if (findDialog.open && key === "enter" && ev.target === query && results.firstChild && !ev.repeat) {
+      ev.preventDefault();
+      results.firstChild.click();
+    }
+  }
+
+  var composing = false;
+  document.addEventListener("compositionstart", function () { composing = true; });
+  document.addEventListener("compositionend", function () { composing = false; });
+  DotBridgeI18n.onChange(function () {
+    if (findDialog.open) findDialog.close();
+  });
+
   document.addEventListener("keydown", function (ev) {
+    if (!(devicesChat && devicesChat.isActive())) handleGroupShortcut(ev);
+    if (findDialog.open || ev.defaultPrevented || composing || ev.isComposing) return;
     if (ev.key === "Escape") {
       if (devicesChat && devicesChat.isModalOpen()) {
         ev.preventDefault();
@@ -3867,6 +4052,7 @@
     focus: focusMessage,
     // The window was closed: an open confirmation is a no. What has been confirmed goes on.
     dismiss: function () {
+      if (findDialog.open) findDialog.close();
       if (devicesChat && devicesChat.isModalOpen()) devicesChat.closeModal();
     },
     ready: window.DotBridgeData.startCard(function () {

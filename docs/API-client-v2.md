@@ -47,7 +47,7 @@
 
 ### `setup_choose_folder()`
 
-仅安装引导窗口可用。打开系统文件夹选择器，起始目录为当前的 `default_workdir`。未设置或目录已不存在时，从用户主目录打开。选择器只返回路径，不写文件或保存偏好。
+仅安装引导窗口可用。打开系统文件夹选择器，起始目录为当前的 `default_workdir`。未设置或目录已不存在时，从安装目录打开。选择器只返回路径，不写文件或保存偏好。
 
 ```json
 {"args": [], "result": {"path": "D:\\Projects"}}
@@ -91,7 +91,7 @@
 {
   "args": [],
   "result": {
-    "ok": true, "language": "zh",
+    "ok": true, "code": "ok", "language": "zh",
     "languages": [{"id":"zh","label":"中文"},{"id":"en","label":"English"},{"id":"ja","label":"日本語"}],
     "handoff_options": [{"id":"codex-cli","label":"Codex CLI"}],
     "handoff_target":"codex-cli", "handoff_saved":false, "default_workdir":null,
@@ -107,10 +107,10 @@
 
 - `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
 - `handoff_target` 必须是此时本机检测到的目标 ID，传 null 清除选择。
-- `default_workdir` 为已存在的文件夹绝对路径，传 null 清除。仅保存路径，不创建文件夹或修改其中的内容。添加群组时用它预填关联目录，用户仍可修改或清空。
+- `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
 
 ```json
-{"args":[{"language":"ja","handoff_target":"codex-cli","default_workdir":"/Users/alice/project"}],"result":{"ok":true}}
+{"args":[{"language":"ja","handoff_target":"codex-cli","default_workdir":"/Users/alice/project"}],"result":{"ok":true,"code":"ok"}}
 ```
 
 ### `client_set_backend(id, confirmed=false)`
@@ -203,20 +203,20 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ## 群组管理
 
-### `client_create_bridge_preview(link, platform, agents_line=false, branch=null, workdir=null)`
+### `client_create_bridge_preview(link, platform, agents_line=false, branch=null, workdir=null, clone_dir=null)`
 
-在仓库默认分支或明确指定的分支预览建桥。成功时返回 `ok, key, branch, base, me, platform, agents_line, workdir, files, preview_hash`。`files` 将仓库相对路径映射为完整 UTF-8 文本，空字符串表示空文件。选中 `agents_line` 时单列 AGENTS.md 全文。界面应以纯文本展示每个文件。以下示例展示缺少权限时的返回值。
+在仓库默认分支或明确指定的分支预览建桥。与加入群组使用相同的克隆目录规则，返回 `code: "ready"`，将 `clone_dir` 和 `reuse` 绑定到预览哈希。成功时返回 `ok, key, branch, base, me, platform, agents_line, workdir, files, preview_hash`。`files` 将仓库相对路径映射为完整 UTF-8 文本，空字符串表示空文件。选中 `agents_line` 时单列 AGENTS.md 全文。界面应以纯文本展示每个文件。以下示例展示缺少权限时的返回值。
 
 ```json
-{"args":["example-org/team-chat","Linux",false],"result":{"ok":false,"error":"没有推送权限"}}
+{"args":["example-org/team-chat","Linux",false],"result":{"ok":false,"code":"join_failed","error":"没有推送权限"}}
 ```
 
 ### `client_create_bridge_confirm(link, preview_hash, confirm=true, workdir=null)`
 
-写锁。用户确认后传回建桥预览的哈希。后端重建并核对内容，推送后登记群组。`workdir` 可关联同一仓库的本机工作目录。
+写锁。用户确认后传回建桥预览的哈希。后端重建并核对内容，推送后按预览中的目录登记群组，成功返回 `code: "created"`、`path` 和 `reuse`。`workdir` 可关联同一仓库的本机工作目录。
 
 ```json
-{"args":["example-org/team-chat","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true,null],"result":{"ok":true,"key":"example-org/team-chat","status":"已建桥","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+{"args":["example-org/team-chat","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true,null],"result":{"ok":true,"key":"example-org/team-chat","status":"已建桥","code":"created","path":"/demo/clone","reuse":false,"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
 ```
 
 命令行使用 `main.py create-bridge <链接或群组键> [--platform 平台] [--agents-line] [--branch 分支] [--workdir 路径]`，默认使用本机操作系统名和 main 分支。追加 `--confirm <预览哈希>` 才推送，确认时可沿用预览选项或选择关联目录。
@@ -294,24 +294,28 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","MistQuill","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat","status":"已邀请","github_invite":"sent","sha":null,"message":"已邀请：MistQuill"}}
 ```
 
-### `client_add_group_check(link, branch=null)`
+### `client_add_group_check(link, branch=null, clone_dir=null)`
 
 预检接受本人尚未列入名单的群，返回 `awaiting_write`，不发送加入请求。
 
-预检中的 `workdir` 仅在默认文件夹是该仓库的克隆时预填。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，`code` 与 `status` 都是 `no_bridge`，仅当 `can_create == true` 时显示建桥入口。
+克隆目录 `clone_dir` 与工作目录 `workdir` 独立，不能重叠。前者留空使用安装数据目录内的默认克隆。也可传绝对路径，选择新目录、空目录或同一 GitHub 仓库的克隆根目录。预检返回目标 `path` 和是否复用已有克隆的 `reuse`，不创建目标目录。复用时核对拉取和推送地址，只更新 Git 引用，不检出文件。退出群组保留自选目录。命令行 `add-group` 和 `create-bridge` 均接受 `--clone-dir`。
+
+页面依据 `code` 判断结果。预检可加入、只读、已添加分别为 `ready`、`readonly`、`already_added`。加入和建桥的目录错误包括 `clone_invalid`、`clone_exists`（默认目标已存在）、`workdir_overlap`，未分类失败为 `join_failed`。保留原有状态和错误说明。
+
+预检依次检查默认工作文件夹及其 `owner/name` 子目录，仅在找到独立的匹配克隆时预填 `workdir`。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，`code` 与 `status` 都是 `no_bridge`，仅当 `can_create == true` 时显示建桥入口。
 
 ```json
-{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","code":"no_bridge","key":"example-org/team-chat","branch":"main","can_create":true,"error":"该仓库还没有桥"}}
+{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","code":"no_bridge","path":"/demo/clone","reuse":false,"key":"example-org/team-chat","branch":"main","can_create":true,"error":"该仓库还没有桥"}}
 ```
 
-### `client_add_group(link, workdir=null, confirm=false, branch=null, expected_status=null)`
+### `client_add_group(link, workdir=null, confirm=false, branch=null, expected_status=null, clone_dir=null)`
 
-传入预检的状态，状态变化后重新确认。只读加入仅在本机登记。申请写权限须另外预览并确认仓库可见的评论（见 `client_write_request`），失败不会自动重试。有写权限且本人尚未入群时，Dot Bridge 等待首次审核。远端名单与已审基准一致后，自动登记本人和本机平台，失败后在后台重试。
+传入预检的状态和克隆目录，成功代码为 `joined`、`readonly` 或 `already_added`。状态变化后重新确认。只读加入仅在本机登记。申请写权限须另外预览并确认仓库可见的评论（见 `client_write_request`），失败不会自动重试。有写权限且本人尚未入群时，Dot Bridge 等待首次审核。远端名单与已审基准一致后，自动登记本人和本机平台，失败后在后台重试。
 
 用户核对预检结果并二次确认后传 `true`。重新检查远端和成员身份，成功返回“已加入”“只读加入”或“已添加”。此时若缺少桥，返回与预检相同的 `no_bridge` 结果。`.bridge/PROTOCOL.md` 不是普通文件时，失败代码为 `create_bridge`。命令行 `add-group` 同样输出含此状态的 JSON，提示可用 `create-bridge`，退出码为 1。
 
 ```json
-{"args":["example-org/team-chat",null,true],"result":{"ok":true,"key":"example-org/team-chat","status":"已加入","reason":"","path":"data/groups/<摘要>/repo","workdir":null}}
+{"args":["example-org/team-chat",null,true],"result":{"ok":true,"key":"example-org/team-chat","status":"已加入","code":"joined","reuse":false,"reason":"","path":"data/groups/<摘要>/repo","workdir":null}}
 ```
 
 ### `set_group_label(group, label)`
@@ -340,7 +344,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_choose_workdir(start=null)`
 
-打开系统的选择文件夹对话框（pywebview 的 `FileDialog.FOLDER`，Windows 与 macOS 相同），给群选工作目录用。`start` 是现有文件夹的绝对路径时从那里打开，否则同 `setup_choose_folder`：从 `default_workdir` 打开，它也不可用时从用户主目录打开。只返回路径，不写文件，也不关联。取消时返回 `{"path":null}`，所选不是现有目录的绝对路径、或目录本身是符号链接或重解析点时返回 `{"ok":false,"error":"…"}`。对话框本身打不开时返回不带 `error` 的 `{"ok":false}`（系统给的报错原文不是界面语言），由页面用自己的话说。
+打开系统的选择文件夹对话框（pywebview 的 `FileDialog.FOLDER`，Windows 与 macOS 相同），可用于选择独立的克隆目录或关联工作目录。`start` 是现有文件夹的绝对路径时从那里打开，否则同 `setup_choose_folder`：从 `default_workdir` 打开，它也不可用时从安装目录打开。只返回路径，不写文件，也不关联。取消时返回 `{"path":null}`，所选不是现有目录的绝对路径、或目录本身是符号链接或重解析点时返回 `{"ok":false,"error":"…"}`。对话框本身打不开时返回不带 `error` 的 `{"ok":false}`（系统给的报错原文不是界面语言），由页面用自己的话说。
 
 ```json
 {"args":["D:\\Projects"],"result":{"path":"D:\\Projects\\team-chat"}}
@@ -891,6 +895,16 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
     "truncated": 0
   }
 }
+```
+
+### `client_search_messages(group, commit, query, filters=null, all_groups=false)`
+
+Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待发内容、不改变审核状态。传当前群的 `chat_data.sha`。查询词非空，最多 120 字符，执行 NFKC 规范化和大小写折叠。可选筛选字段为 `sender`（完整成员 ID）、`letter_type`（信件类型协议值）、`date_from` 和 `date_to`（YYYY-MM-DD，含首尾）。跨群搜索跳过未检查的群。结果按时间倒序，每项包含 group、label、commit、folder、filename、sender、time、type、title、summary。
+
+成功代码为 `ok`。参数非法、群不存在、版本变化和其他失败分别返回 `bad_args`、`missing_repo`、`stale` 和 `search_failed`。Ctrl+K 使用 `client_groups` 和 `client_chat_focus(group, null)` 切群。启动时可恢复上次群组，不恢复审阅焦点。群聊默认闲聊、关闭 @，Ctrl+Enter 仅打开预览。
+
+```json
+{"args":["example-org/team-chat","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","meeting",{"sender":"alice"},true],"result":{"ok":true,"code":"ok","commit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","matches":[]}}
 ```
 
 ### `client_body(group, folder, filename)`

@@ -175,6 +175,36 @@ class GroupAdminLanguageTests(unittest.TestCase):
         self.assertIn("招待する GitHub ユーザー名を入力してください", dumps["invite-empty ja direct"]["texts"])
         self.assertIn("Leave group", dumps["leave en direct"]["texts"])
 
+    def test_choose_clone_and_link_a_separate_working_folder(self):
+        self.node(r"""
+const checks = [], joins = [];
+const page = sidebar({
+  client_choose_workdir: () => ({path: "/demo/clone"}),
+  client_add_group_check: (...args) => {
+    checks.push(args);
+    return {ok: true, code: "ready", status: "将加入", key: "o/n", branch: "main", path: args[2], reuse: true};
+  },
+  client_add_group: (...args) => { joins.push(args); return {ok: false, code: "join_failed"}; }
+});
+run(async () => {
+  await page.ready;
+  const click = async id => { page.fire(byId(id), "click"); await page.settle(); };
+  await click("open-add-group-btn");
+  byId("add-group-link").value = "o/n";
+  await click("add-group-check-btn");
+  await click("add-group-browse");
+  assert.equal(byId("add-group-clone").value, "/demo/clone");
+  assert.ok(!shown("add-group-check-result"));
+  await click("add-group-check-btn");
+  assert.deepEqual(checks[1], ["o/n", "main", "/demo/clone"]);
+  await switchTo(page, "en");
+  assert.match(text("add-group-check-result"), /Existing clone/);
+  byId("add-group-workdir").value = "/demo/work";
+  await click("add-group-primary-btn");
+  assert.deepEqual(joins, [["o/n", "/demo/work", true, "main", "将加入", "/demo/clone"]]);
+});
+""")
+
     def test_typed_input_and_requests_in_flight_stay_through_a_switch(self):
         self.node(r"""
 const check = defer(), join = defer();

@@ -1020,7 +1020,7 @@ html:not([data-preview="1"]) .chat-window {
 }
 
 /* Windows moves and fades the HWND. Keep the web surface at its resting pose. */
-html:not([data-preview="1"]) :is(.drawer, .chat-window):target {
+html[data-windows="1"]:not([data-preview="1"]) :is(.drawer, .chat-window) {
   inset: 0;
   width: 100%;
   height: 100%;
@@ -1033,6 +1033,25 @@ html:not([data-preview="1"]) :is(.drawer, .chat-window):target {
   opacity: 1;
   pointer-events: auto;
 }
+
+/* Hit targets over the content, without reserving a WinForms border. */
+#chat-resize { display: none; }
+html[data-windows="1"]:not([data-preview="1"]) #chat-resize {
+  --resize-edge: 6px;
+  display: grid;
+  position: fixed;
+  inset: 0;
+  z-index: 310;
+  grid-template-columns: var(--resize-edge) 1fr var(--resize-edge);
+  grid-template-rows: var(--resize-edge) 1fr var(--resize-edge);
+  pointer-events: none;
+}
+#chat-resize > div { pointer-events: auto; }
+#resize-e { grid-column: 3; }
+#resize-n, #resize-s { cursor: ns-resize; }
+#resize-e, #resize-w { cursor: ew-resize; }
+#resize-ne, #resize-sw { cursor: nesw-resize; }
+#resize-nw, #resize-se { cursor: nwse-resize; }
 
 html:not([data-preview="1"]) .edge-peek { display: none; }
 
@@ -4835,7 +4854,7 @@ html[data-theme="dark"] .pill-upgrade.is-readonly:hover {
 
 /* Update-content modal overlay */
 /* The sidebar fills the window (Windows), or leaves a margin around itself (macOS) or a preview's desktop. */
-.drawer:target ~ * {
+html[data-windows="1"]:not([data-preview="1"]) .drawer ~ * {
   --under-top-bar: var(--top-bar);
 }
 .chat-window ~ * {
@@ -4844,7 +4863,7 @@ html[data-theme="dark"] .pill-upgrade.is-readonly:hover {
 html[data-preview="1"] .chat-window ~ * {
   --under-top-bar: calc(24px + var(--chat-bar));
 }
-html:not([data-preview="1"]) .chat-window:target ~ * {
+html[data-windows="1"]:not([data-preview="1"]) .chat-window ~ * {
   --under-top-bar: var(--chat-bar);
 }
 .upgrade-modal-backdrop {
@@ -7701,3 +7720,108 @@ html[data-theme="dark"] .device-handoff-caution.is-low {
 .device-stop-help > p {
   margin: 8px 0 0;
 }
+
+:root {
+  --find-width: min(490px, 94vw);
+  --find-height: 90vh;
+  --find-list-height: 42vh;
+  --find-field-width: 168px;
+  --chat-heading-width: 120px;
+  --find-text: 14px;
+  --find-title: 16px;
+  --find-meta: 12px;
+  --find-radius: 16px;
+  --find-field-radius: 8px;
+  --find-sp-2: 4px;
+  --find-sp-3: 6px;
+  --find-sp-4: 8px;
+  --find-sp-5: 10px;
+  --find-sp-8: 16px;
+}
+/* Keep group actions reachable on narrow cards and with longer translations. */
+.chat-window:not(.is-device-mode) .chat-head {
+  height: auto;
+  min-height: var(--chat-bar);
+  flex-wrap: wrap;
+  gap: var(--find-sp-4);
+}
+.chat-window:not(.is-device-mode) .chat-head-left {
+  flex: 1 1 var(--chat-heading-width);
+}
+.chat-window:not(.is-device-mode) .chat-head-right {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+.chat-dialog {
+  width: var(--find-width);
+  max-height: var(--find-height);
+  margin: auto;
+  padding: var(--find-sp-8);
+  overflow: auto;
+  border: none;
+  border-radius: var(--find-radius);
+  background: var(--surface-solid);
+  color: var(--ink);
+  box-shadow: var(--shadow-window);
+  font-size: var(--find-text);
+}
+.chat-dialog::backdrop { background: var(--card-scrim); }
+.chat-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--find-sp-4);
+}
+.chat-dialog h2 { margin: 0; font-size: var(--find-title); }
+#find-query { margin-block: var(--find-sp-5); }
+#find-filters:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--find-field-width)), 1fr));
+  gap: var(--find-sp-4);
+}
+#find-filters label {
+  display: grid;
+  gap: var(--find-sp-2);
+  color: var(--ink-secondary);
+}
+#find-filters .find-wide {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--find-sp-3);
+}
+.chat-dialog input:not([type="checkbox"]), .chat-dialog select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--card-border);
+  border-radius: var(--find-field-radius);
+  padding: var(--find-sp-3) var(--find-sp-4);
+  color: var(--ink);
+  background: var(--surface-input);
+  font: inherit;
+}
+.chat-dialog :focus-visible { outline: 1px solid var(--blue); }
+#find-status, .find-result span {
+  color: var(--ink-secondary);
+  font-size: var(--find-meta);
+}
+#find-status:not(:empty) { margin-block: var(--find-sp-4); }
+#find-results {
+  max-height: var(--find-list-height);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.find-result {
+  display: grid;
+  width: 100%;
+  gap: var(--find-sp-2);
+  padding: var(--find-sp-4);
+  border-top: 1px solid var(--card-border);
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: inherit;
+}
+.find-result:hover, .find-result:focus-visible { background: var(--surface-input); }

@@ -1002,8 +1002,8 @@ class PositiveControls(unittest.TestCase):
 
     def test_a_page_that_skips_a_catalog_is_an_error(self):
         page = (WEB / "chat.html").read_text("utf-8")
-        self.assertIn('<script src="i18n/common.js" defer></script>', page)
-        trimmed = page.replace('<script src="i18n/common.js" defer></script>', "", 1)
+        self.assertIn('<script src="i18n/common.js"></script>', page)
+        trimmed = page.replace('<script src="i18n/common.js"></script>', "", 1)
         _violations, errors, _catalogs = run({"chat.html": trimmed})
         self.assertTrue(any(e.startswith("chat.html: load ") for e in errors), errors)
 

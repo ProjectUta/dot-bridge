@@ -76,7 +76,6 @@
       pref_handoff_none_hint: "当前未检测到可用的桌面应用或 CLI。",
       pref_workdir_label: "默认工作文件夹（可选）",
       pref_workdir_placeholder: "留空，或填绝对路径",
-      pref_workdir_hint: "请选择 GitHub 仓库的克隆根目录。添加匹配的群组时才会预填，此处不改动文件。",
       pref_workdir_choose: "选择文件夹…",
       pref_workdir_picker_unavailable: "当前环境暂不支持选择文件夹对话框，请直接在上方输入框手动输入路径。",
       pref_workdir_picker_failed: "无法打开文件夹选择窗口，请直接在上方输入框手动输入路径。",
@@ -336,7 +335,6 @@
       pref_handoff_none_hint: "No available desktop app or CLI was detected yet.",
       pref_workdir_label: "Default working folder (optional)",
       pref_workdir_placeholder: "Leave empty, or a full path",
-      pref_workdir_hint: "The root folder of a GitHub clone. It is suggested when you add a matching group. Nothing is changed here.",
       pref_workdir_choose: "Choose folder…",
       pref_workdir_picker_unavailable: "Folder picker is unavailable here. Enter the folder path manually above.",
       pref_workdir_picker_failed: "Could not open the folder picker. Enter the folder path manually above.",
@@ -596,7 +594,6 @@
       pref_handoff_none_hint: "利用可能なアプリや CLI が検出されていません。",
       pref_workdir_label: "デフォルト作業フォルダー（任意）",
       pref_workdir_placeholder: "空欄、または絶対パス",
-      pref_workdir_hint: "GitHub のクローン先フォルダーを選択してください。一致するグループだけに入力候補が表示されます。ここではファイルを変更しません。",
       pref_workdir_choose: "フォルダーを選択…",
       pref_workdir_picker_unavailable: "この環境ではフォルダー選択ダイアログを利用できません。上の入力欄にパスを直接入力してください。",
       pref_workdir_picker_failed: "フォルダー選択ダイアログを開けませんでした。上の入力欄にパスを直接入力してください。",
@@ -1635,7 +1632,7 @@
     prefHandoffLabelEl.textContent = t("pref_handoff_label");
     prefWorkdirLabelEl.textContent = t("pref_workdir_label");
     prefWorkdirInputEl.placeholder = t("pref_workdir_placeholder");
-    prefWorkdirHintEl.textContent = t("pref_workdir_hint");
+    prefWorkdirHintEl.textContent = DotBridgeI18n.T("groupadmin.workspace_hint");
     if (prefWorkdirChooseLabelEl) {
       prefWorkdirChooseLabelEl.textContent = t("pref_workdir_choose");
     } else if (prefWorkdirChooseBtnEl) {

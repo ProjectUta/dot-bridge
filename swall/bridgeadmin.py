@@ -5,8 +5,6 @@ import json
 import platform as host
 import re
 import time
-import tempfile
-from pathlib import Path
 
 from . import groupadmin as admin, i18n, send
 from .bridgetemplate import render_template
@@ -89,7 +87,7 @@ def _publish(git, options, expected, build, data_dir, message, *, creating=False
 
 
 def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=None,
-                  workdir=None, preview_hash=None, gh_runner=None):
+                  workdir=None, preview_hash=None, gh_runner=None, clone_dir=None):
     config = admin._read_config(path)
     key, info, exe, gh = admin._lookup(config, link, gh_runner)
     if info["permissions"].get("push") is not True:
@@ -105,26 +103,22 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
         raise ValueError("建桥提示选项必须是布尔值")
     login = gh([exe, "api", "user", "--jq", ".login"]).strip()
     me = login.decode() if isinstance(login, bytes) else login
-    dest = admin.clone_path(store, key)
+    if clone_dir is None:
+        clone_dir = saved.get("clone_dir")
+    dest, reuse = admin.clone_destination(store, key, clone_dir)
     if workdir is None:
         workdir = saved.get("workdir")
     folder = admin._workdir(workdir, key) if workdir is not None else None
     admin._check_locations(store, config["repos"], dest, folder)
     if folder and admin.backends.selection(config, store.data)[0] == "claude":
         admin._settings(path.parent.resolve(), folder, me, remove=False, preview=True, rollback=None)
-    if dest.parent.exists():
-        raise ValueError("克隆目标已存在")
-    staging = None
-    if saved:
-        staging = dest.parent.parent
-        staging.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=staging) as tmp:
-        git = admin._clone(Path(tmp), key, branch)
+    with admin.clone_stage(store, key, dest, not saved or reuse) as tmp:
+        git = admin._clone(tmp, key, branch)
         _check_origin(git, key)
         start = saved.get("base", git.pin(branch))
         preview_folder = str(folder) if folder else None
         options = dict(key=key, branch=branch, base=start, me=me, platform=platform,
-                       agents_line=agents_line, workdir=preview_folder)
+                       agents_line=agents_line, workdir=preview_folder, clone_dir=str(dest), reuse=reuse)
 
         def build(base):
             _check_history(git, start, base, ".bridge")
@@ -137,16 +131,16 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
         if preview_hash is None:
             result = _preview(options, build(start))
             write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
-            return result
+            return dict(result, code="ready")
         sha = _publish(git, options, preview_hash, build, tmp, "创建群聊桥", creating=True)  # i18n: letter
         entry = dict(key=key, github=key, label=key.split("/")[1], branch=branch, path=str(dest),
                      me=me, scope="bridge", workdir=str(folder) if folder else None)
         try:
-            if not admin.register_clone(path, store, entry, git, folder, created_sha=sha):
+            if not admin.register_clone(path, store, entry, git, folder, created_sha=sha, reuse=reuse):
                 raise ValueError("群组已被另一个窗口加入")
         except Exception as error:
             raise RuntimeError(f"桥已推送，本机登记失败，请用 add-group 加入：{error}") from error
-        return dict(ok=True, key=key, status="已建桥", sha=sha)  # i18n: wire
+        return dict(ok=True, key=key, code="created", status="已建桥", sha=sha, path=str(dest), reuse=reuse)  # i18n: wire
 
 
 @contextmanager

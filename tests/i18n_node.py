@@ -18,7 +18,7 @@ V2 = Path(__file__).resolve().parents[1] / "swall" / "web" / "v2"
 
 def prelude(page="drawer.html"):
     """require() lines for i18n.js and every catalog, in the order the page loads them (run from web/v2)."""
-    scripts = re.findall(r'<script src="(i18n[^"]*\.js)" defer></script>', (V2 / page).read_text("utf-8"))
+    scripts = re.findall(r'<script src="(i18n[^"]*\.js)"(?: defer)?></script>', (V2 / page).read_text("utf-8"))
     return "".join(f'require("./{src}");\n' for src in scripts)
 
 

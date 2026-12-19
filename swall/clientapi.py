@@ -2,6 +2,7 @@
 from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import date
 from functools import wraps
 from pathlib import Path
 import sys
@@ -22,7 +23,7 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_devices_preview",
                   "client_devices_messages", "client_devices_send", "client_devices_dismiss_notice", "open_device_chat",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
-                  "client_groups", "client_letters", "client_body", "client_status", "client_theme",
+                  "client_groups", "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
                   "set_theme", "set_tray_enabled", "set_close_action", "set_hotkey", "set_remarks",
                   "set_reminder_mode", "set_group_label", "client_link_workdir", "client_unlink_workdir",
                   "client_choose_workdir", "client_scan_now",
@@ -123,6 +124,9 @@ class ClientApi(SetupApi):
         desktop.launch("setup")
         return {"ok": True}
 
+    def _default_workdir(self, settings):
+        return settings.get("default_workdir", str(self._group_config_path().parent.resolve() / "work"))
+
     def client_preferences(self):
         from .handoff import handoff_target, target_label
         settings = self._settings()
@@ -136,7 +140,7 @@ class ClientApi(SetupApi):
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
                     handoff_target=target if target != "file" else None, handoff_saved=saved,
                     handoff_options=[dict(id=k, label=target_label(k, lang)) for k in available],
-                    default_workdir=settings.get("default_workdir"), backend=backend if chosen else None,
+                    default_workdir=self._default_workdir(settings), code="ok", backend=backend if chosen else None,
                     choice_required=not chosen, skip_notice=i18n.t("no_ai_confirm", lang))
 
     def client_set_preferences(self, values):
@@ -154,23 +158,18 @@ class ClientApi(SetupApi):
         if folder is not None:
             try:
                 valid = (isinstance(folder, str) and folder.isprintable() and Path(folder).is_absolute()
-                         and Path(folder).is_dir())
+                         and (Path(folder).is_dir() or (not Path(folder).exists() and Path(folder).parent.is_dir())))
             except (OSError, ValueError):
                 valid = False
-            from .groupadmin import _workdir
-            try:
-                if not valid:
-                    raise ValueError
-                _workdir(folder)
-            except (OSError, RuntimeError, ValueError, gitio.GitError):
-                raise ValueError(i18n.t("clone_needed", lang)) from None
+            if not valid:
+                raise i18n.coded(ValueError(i18n.t("workdir_invalid", lang)), "workdir_invalid")
         backends.update_settings(self._store.data, values)
         if "language" in values:
             if language != lang:
                 health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
             if self._set_title:
                 self._set_title(language)   # The window's own title, in the new language.
-        return {"ok": True}
+        return {"ok": True, "code": "ok"}
 
     def client_set_backend(self, id, confirmed=False):
         if type(confirmed) is not bool or (id == "none" and not confirmed):
@@ -399,23 +398,30 @@ class ClientApi(SetupApi):
         from .invites import request_access
         return request_access(self._config, self._repos[key], self._store, preview, confirmed)
 
-    def client_add_group_check(self, link, branch=None):
+    def client_add_group_check(self, link, branch=None, clone_dir=None):
         from .groupadmin import add_group, _workdir
-        result = add_group(self._group_config_path(), self._store, link, branch=branch, dry_run=True, lang=self._lang())
-        folder = self._settings().get("default_workdir")
-        if folder and result.get("key") and result["status"] != "已添加":  # i18n: wire
-            try:
-                result["workdir"] = str(_workdir(folder, result["key"]))
-            except (ValueError, RuntimeError, OSError, gitio.GitError):
-                result["workdir"] = None
+        result = add_group(self._group_config_path(), self._store, link, branch=branch, dry_run=True,
+                           clone_dir=clone_dir, lang=self._lang())
+        folder = self._default_workdir(self._settings())
+        if (isinstance(folder, str) and folder and result.get("key")
+                and result.get("code") != "already_added"):
+            for candidate in (folder, Path(folder) / result["key"]):
+                try:
+                    match = _workdir(candidate, result["key"])
+                    if result.get("path") and Path(match) == Path(result["path"]):
+                        continue
+                    result["workdir"] = str(match)
+                    break
+                except (ValueError, RuntimeError, OSError, gitio.GitError):
+                    continue
         return result
 
-    def client_add_group(self, link, workdir=None, confirm=False, branch=None, expected_status=None):
+    def client_add_group(self, link, workdir=None, confirm=False, branch=None, expected_status=None, clone_dir=None):
         from .groupadmin import add_group
         if confirm is not True:
             raise ValueError("加入群组需要二次确认")
         result = add_group(self._group_config_path(), self._store, link, workdir=workdir,
-                           branch=branch, expected_status=expected_status, lang=self._lang())
+                           branch=branch, expected_status=expected_status, clone_dir=clone_dir, lang=self._lang())
         if result["ok"]:
             self._reload_groups()
         return result
@@ -552,10 +558,10 @@ class ClientApi(SetupApi):
         self._reload_groups()
         return dict(ok=True, group=result["key"], workdir=None)
 
-    def client_create_bridge_preview(self, link, platform, agents_line=False, branch=None, workdir=None):
+    def client_create_bridge_preview(self, link, platform, agents_line=False, branch=None, workdir=None, clone_dir=None):
         from .bridgeadmin import create_bridge
         return create_bridge(self._group_config_path(), self._store, link, platform=platform,
-                             agents_line=agents_line, branch=branch, workdir=workdir)
+                             agents_line=agents_line, branch=branch, workdir=workdir, clone_dir=clone_dir)
 
     def client_create_bridge_confirm(self, link, preview_hash, confirm=True, workdir=None):
         from .bridgeadmin import create_bridge
@@ -811,6 +817,56 @@ class ClientApi(SetupApi):
         backends.update_group_setting(self._store.data, "starred", group, update)
         return {"ok": True, "starred": on}
 
+    def client_search_messages(self, group, commit, query, filters=None, all_groups=False):
+        if not isinstance(group, str) or group not in self._repos:
+            raise i18n.coded(ValueError(i18n.t("missing_repo", self._lang())), "missing_repo")
+        filters = {} if filters is None else filters
+        invalid = i18n.coded(ValueError(i18n.t("bad_args", self._lang())), "bad_args")
+        if (type(all_groups) is not bool or not isinstance(query, str) or not query.strip() or len(query) > 120
+                or not isinstance(filters, dict) or filters.keys() - {"sender", "date_from", "date_to", "letter_type"}
+                or any(not isinstance(value, str) for value in filters.values())
+                or filters.get("letter_type", "") not in ("", "闲聊", "提问", "请求", "交接", "回复")):  # i18n: wire
+            raise invalid
+        start, end = filters.get("date_from"), filters.get("date_to")
+        for day in (start, end):
+            try:
+                if day and date.fromisoformat(day).isoformat() != day:
+                    raise invalid
+            except ValueError:
+                raise invalid from None
+        if start and end and start > end:
+            raise invalid
+
+        repos = {key: repo.copy() for key, repo in self._repos.items() if all_groups or key == group}
+
+        def checked():
+            records = self._store.read()["repos"]
+            versions = {}
+            for key, repo in repos.items():
+                record = records.get(key, {})
+                inputs = record.get("checked_inputs", record.get("scan_inputs", {}))
+                identity = dict(me=repo["me"], path=str(repo["path"]), branch=repo.get("branch"),
+                                github=repo.get("github", ""), scope=repo.get("scope", "repo"))
+                if any(k in inputs and inputs[k] != v for k, v in identity.items()):
+                    continue
+                sha = history.checked_commit(record)
+                if sha:
+                    limit = self._config.get("max_letter_bytes", gitio.DEFAULT_MAX_LETTER_BYTES)
+                    versions[key] = sha, min(limit, inputs.get("max_letter_bytes", limit))
+            return versions
+
+        versions = checked()
+        if versions.get(group, (None,))[0] != commit or (not all_groups and not commit):
+            raise i18n.coded(ValueError(i18n.t("stale", self._lang())), "stale")
+        matches = []
+        for key, (sha, limit) in versions.items():
+            matches.extend(history.search_bodies(repos[key], {"checked_sha": sha}, query, **filters,
+                                                 max_letter_bytes=limit))
+        if checked() != versions or any(self._repos.get(key) != repo for key, repo in repos.items()):
+            raise i18n.coded(ValueError(i18n.t("stale", self._lang())), "stale")
+        matches.sort(key=lambda row: (row["time"], row["filename"]), reverse=True)
+        return dict(ok=True, code="ok", commit=commit, matches=matches)
+
     def client_body(self, group, folder, filename):
         if not isinstance(group, str) or group not in self._repos:
             return {"ok": False, "error": i18n.t("missing_repo", self._lang())}
@@ -958,6 +1014,25 @@ class ClientApi(SetupApi):
     def client_open_group(self, group, target_filename=None):
         return self.open_chat(group, target_filename)
 
+    def _startup_group(self):
+        key = self._settings().get("last_chat_group")
+        return key if isinstance(key, str) and key in self._repos else None
+
+    def _remember_chat_group(self, group):
+        if group == getattr(self, "_last_group", None):
+            return
+        try:
+            if self._migration_pending and self._config_path is not None:
+                # Navigation must leave legacy settings untouched until group keys are migrated.
+                from .state import read_json
+                config = read_json(self._config_path)
+                if not config or [r.get("key") for r in config["repos"]] != list(self._repos):
+                    return
+            backends.update_setting(self._store.data, "last_chat_group", group)
+            self._last_group = group
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError):
+            pass  # Missing or read-only preferences must not block navigation.
+
     def _group_chat_target(self, group, focus):
         if not isinstance(group, str) or group not in self._repos:
             raise ValueError(i18n.t("missing_repo", self._lang()))
@@ -989,6 +1064,7 @@ class ClientApi(SetupApi):
     def client_chat_focus(self, group, focus=None):
         target = self._group_chat_target(group, focus)
         self._chat_target = target
+        self._remember_chat_group(group)
         return {"ok": True, **target}
 
     def open_chat(self, group, focus=None):
@@ -1011,6 +1087,8 @@ class ClientApi(SetupApi):
                 return {"ok": True, **target}
             self._leaving.reopen()
             self._chat_target = target
+            if "group" in target:
+                self._remember_chat_group(target["group"])
             self._chat_restore = None
             self._chat_open = True
             if self._present_chat is not None:
@@ -1079,7 +1157,7 @@ class ClientApi(SetupApi):
         target = self._chat_target or {}
         if "device" not in target:
             if target.get("group") not in self._repos:
-                target = {"group": next(iter(self._repos), None), "filename": None}
+                target = {"group": self._startup_group() or next(iter(self._repos), None), "filename": None}
             repo = self._repos.get(target["group"])
             target = dict(target, label=group_label(repo) if repo else None)
         result = dict(target, chat_open=self._chat_open)

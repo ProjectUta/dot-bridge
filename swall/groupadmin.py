@@ -1,5 +1,5 @@
 """群组加入、关联与移除。命令行和窗口共用这些事务。"""
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stdout
 import json
 import os
 from pathlib import Path
@@ -16,8 +16,8 @@ from .executable import ROOT
 from .gitio import Git, GitError
 from .groups import delivery_guard, group_key, normalize
 from .parser import MEMBER_NAME, parse_absent
-from .send import gh_command
-from .state import FileLock, _mutex, read_json, safe_child as _safe_child, write_json
+from .send import check_origin, gh_command
+from .state import FileLock, _plain_directory, _mutex, read_json, safe_child as _safe_child, write_json
 
 
 def shown(text, lang):
@@ -55,6 +55,58 @@ def _overlap(first, second):
     return first.is_relative_to(second) or second.is_relative_to(first)
 
 
+def _clone_error():
+    return i18n.coded(ValueError("请选择新目录、空目录或此仓库的克隆根目录"), "clone_invalid")
+
+
+def clone_destination(store, key, value=None, *, staging=None):
+    default = clone_path(store, key)
+    if value is None:
+        dest = default
+    else:
+        if not isinstance(value, (str, Path)) or not str(value).isprintable() or not Path(value).is_absolute():
+            raise _clone_error()
+        dest = Path(value)
+        if _configured(dest) != dest or (dest != default and _overlap(dest, store.data.resolve())):
+            raise _clone_error()
+    if dest == default:
+        if dest.parent.exists():
+            raise i18n.coded(ValueError("克隆目标已存在"), "clone_exists")
+        return dest, False
+    if not os.path.lexists(dest):
+        parent = next((p for p in dest.parents if os.path.lexists(p)), None)
+        if parent is None or not _plain_directory(parent):
+            raise _clone_error()
+        return dest, False
+    if not _plain_directory(dest):
+        raise _clone_error()
+    if not any(item != staging for item in dest.iterdir()):
+        return dest, False
+    try:
+        _clone_root(dest, key)
+        check_origin(Git(dest, create_hooks=False), key)
+    except (OSError, RuntimeError, ValueError) as error:
+        raise _clone_error() from error
+    return dest, True
+
+
+@contextmanager
+def clone_stage(store, key, dest, preview):
+    # Preview never creates the chosen folder. Publish on its own volume.
+    if preview:
+        parent = store.data.parent
+    elif dest == clone_path(store, key):
+        parent = dest.parent.parent
+    else:
+        parent = dest
+    with ExitStack() as cleanup:
+        for directory in reversed((parent, *parent.parents)):
+            if not directory.exists():
+                directory.mkdir()
+                cleanup.callback(_remove_empty, directory)
+        yield Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=parent)))
+
+
 def _check_locations(store, repos, dest, folder=None, current=None):
     for other in repos:
         if other is current:
@@ -68,11 +120,13 @@ def _check_locations(store, repos, dest, folder=None, current=None):
                     raise i18n.coded(ValueError("路径与其他群组的目录重叠"), "workdir_overlap")
     if folder and _overlap(folder, store.data.resolve()):
         raise i18n.coded(ValueError("工作目录不能与 Dot Bridge 数据目录重叠"), "workdir_overlap")
+    if folder and _overlap(folder, dest):
+        raise i18n.coded(ValueError("工作目录与 Dot Bridge 克隆重叠"), "workdir_overlap")
 
 
 def _workdir(value, key=None):
     """A folder chosen as a group's working folder: the root of a clone of the group's repository, not the home
-    folder, the root of a drive or a folder in or around this installation."""
+    folder, a drive root or install files. The installation's work subtree is reserved for workspaces."""
     if not isinstance(value, (str, Path)) or not str(value).strip():
         raise i18n.coded(ValueError("请选择 Git 工作树根目录"), "workdir_invalid")
     try:
@@ -83,8 +137,12 @@ def _workdir(value, key=None):
         raise i18n.coded(ValueError("找不到该文件夹"), "workdir_invalid") from None
     if path.parent == path or path == Path.home().resolve():
         raise i18n.coded(ValueError("工作目录不能是用户主目录或磁盘根目录"), "workdir_invalid")
-    if _overlap(path, ROOT):
+    if _overlap(path, ROOT) and not path.is_relative_to(ROOT / "work"):
         raise i18n.coded(ValueError("工作目录不能与 Dot Bridge 安装目录重叠"), "workdir_overlap")
+    return _clone_root(path, key)
+
+
+def _clone_root(path, key):
     git = Git(path, create_hooks=False)
     try:
         top = git.text("rev-parse", "--show-toplevel")
@@ -172,11 +230,28 @@ def update_copy(store, key, inputs, sha):
     """旧配置可指向工作仓库；只有本安装为该键分配的克隆才允许检出。"""
     if inputs.get("scope") != "bridge":
         return
-    path = clone_path(store, key)
-    if Path(inputs["path"]).resolve() == path:
-        if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha):
-            raise ValueError("已审提交无效")
-        Git(path).run("checkout", "--detach", "--force", sha, "--")
+    path = Path(inputs["path"]).resolve()
+    if path == clone_path(store, key):
+        _checkout(path, sha, force=True)
+    else:
+        identity = read_json(store.path, {}).get("managed_clones", {}).get(key)
+        if identity and identity == _clone_identity(path):
+            _checkout(path, sha, force=False)
+
+
+def _clone_identity(path):
+    metadata = path / ".git"
+    if not _plain_directory(metadata):
+        return None
+    info = metadata.stat()
+    return [str(path), info.st_dev, info.st_ino]
+
+
+def _checkout(path, sha, *, force):
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha):
+        raise ValueError("已审提交无效")
+    options = ["--force"] if force else []
+    Git(path).run("checkout", "--detach", *options, sha, "--")
 
 
 def _restore(path, original):
@@ -263,38 +338,29 @@ def _unmerge(root, folder, rollback):
 
 
 def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, dry_run=False, gh_runner=None,
-              expected_status=None, lang=None):
+              expected_status=None, lang=None, clone_dir=None):
     config = _read_config(config_path)
     key, info, program, gh = _lookup(config, link, gh_runner)
     if branch is None:
         branch = info.get("default_branch", "main")
     existing = _find(config, key)
     if existing:
-        return dict(ok=True, status="已添加", key=key, can_request=existing.get("readonly_reason") == "没有推送权限"  # i18n: wire
+        return dict(ok=True, code="already_added", status="已添加", key=key,  # i18n: wire
+                    can_request=existing.get("readonly_reason") == "没有推送权限"  # i18n: wire
                     and not info["permissions"].get("push"))
-    dest = clone_path(store, key)
+    dest, reuse = clone_destination(store, key, clone_dir)
     folder = _workdir(workdir, key) if workdir is not None else None
     _check_locations(store, config["repos"], dest, folder)
     root = config_path.parent.resolve()
     # 未审文件不检出。预检只使用自动清理的临时克隆，发布时在目标卷上暂存。
-    with ExitStack() as cleanup:
-        staging = None
-        if not dry_run:
-            if not store.data.exists():
-                store.data.mkdir(parents=True, exist_ok=True)
-                cleanup.callback(_remove_empty, store.data)
-            staging = dest.parent.parent
-            if not staging.exists():
-                staging.mkdir(parents=True, exist_ok=True)
-                cleanup.callback(_remove_empty, staging)
-        stage = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=staging)))
+    with clone_stage(store, key, dest, dry_run or reuse) as stage:
         git = _clone(stage, key, branch)
         sha = git.pin(branch)
         entries = git.objects(sha, ".bridge")
         if "DEVICES" in entries:
             raise ValueError("请从“我的设备”加入")
         if "PROTOCOL.md" not in entries:
-            return dict(ok=False, status="no_bridge", key=key, branch=branch,
+            return dict(ok=False, status="no_bridge", key=key, branch=branch, path=str(dest), reuse=reuse,
                         can_create=info["permissions"].get("push") is True, error=shown("该仓库还没有桥", lang),
                         code="no_bridge")
         if entries["PROTOCOL.md"][0] not in (b"100644", b"100755"):
@@ -322,19 +388,18 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         if reason:
             entry["readonly"] = True
             entry["readonly_reason"] = reason
-        result = dict(ok=True, key=key, status="只读加入" if reason else "将加入", reason=reason,  # i18n: wire
+        result = dict(ok=True, key=key, code="readonly" if reason else "ready", reuse=reuse,
+                      status="只读加入" if reason else "将加入", reason=reason,  # i18n: wire
                       awaiting_write=False, can_request=reason == "没有推送权限", path=str(dest), workdir=entry["workdir"],  # i18n: wire
                       me=member, branch=branch, scope="bridge")
         if dry_run:
-            if dest.parent.exists():
-                raise ValueError("克隆目标已存在")
             if folder and backends.selection(config, store.data)[0] == "claude":
-                _settings(root, folder, member, remove=False, preview=True, rollback=cleanup)
+                _settings(root, folder, member, remove=False, preview=True, rollback=None)
             return result
         if expected_status is not None and expected_status != result["status"]:
             raise ValueError("权限已变化，请重新检查")
-        if not register_clone(config_path, store, entry, git, folder, enroll=needs_roster):
-            return dict(ok=True, status="已添加", key=key)  # i18n: wire
+        if not register_clone(config_path, store, entry, git, folder, reuse=reuse, enroll=needs_roster):
+            return dict(ok=True, code="already_added", status="已添加", key=key)  # i18n: wire
         if needs_roster:
             from .bridgeadmin import auto_enroll
             try:
@@ -342,10 +407,10 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                     auto_enroll(config, entry, store, gh_runner)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 store.log(f"自动加入名单待重试：{error}", key)  # i18n: log
-        return dict(result, status="只读加入" if reason else "已加入")  # i18n: wire
+        return dict(result, code="readonly" if reason else "joined", status="只读加入" if reason else "已加入")  # i18n: wire
 
 
-def register_clone(config_path, store, entry, git, folder, *, created_sha=None, enroll=False):
+def register_clone(config_path, store, entry, git, folder, *, created_sha=None, enroll=False, reuse=False):
     """原子发布克隆、配置及建桥者逐字节确认过的基准。"""
     key = entry["key"]
     with (FileLock(store.data / "scan.lock"), _mutex(store.guard),
@@ -353,18 +418,40 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
         config = _read_config(config_path)
         if _find(config, key):
             return False
-        dest = clone_path(store, key)
+        dest, existing = clone_destination(store, key, entry["path"], staging=git.repo.parent)
+        if existing != reuse:
+            raise _clone_error()
         _check_locations(store, config["repos"], dest, folder)
         writes, files = _remove_plan(store, config, entry, include_clone=False)
-        dest.parent.mkdir()
-        undo.callback(dest.parent.rmdir)
-        git.repo.rename(dest)
-        undo.callback(dest.rename, git.repo)
+        if created_sha and not reuse:
+            # Complete the initial checkout in staging so rollback covers it too.
+            _checkout(git.repo, created_sha, force=True)
+        if reuse:
+            # Never replace, check out or delete a user-owned worktree.
+            existing_git = Git(dest, create_hooks=False)
+            existing_git.check_delivery_refs(entry["branch"])
+            existing_git.fetch(entry["branch"])
+        elif dest == clone_path(store, key):
+            dest.parent.mkdir()
+            undo.callback(dest.parent.rmdir)
+            git.repo.rename(dest)
+            undo.callback(dest.rename, git.repo)
+        else:
+            # Keep a selected empty directory and its permissions intact.
+            if git.repo.parent.parent != dest:
+                raise _clone_error()
+            for item in list(git.repo.iterdir()):
+                target = dest / item.name
+                if os.path.lexists(target):
+                    raise _clone_error()
+                item.rename(target)
+                undo.callback(target.rename, item)
+            state = writes.setdefault(store.path, read_json(store.path, {}))
+            state.setdefault("managed_clones", {})[key] = _clone_identity(dest)
         if enroll:
             state = writes.setdefault(store.path, read_json(store.path, {}))
             state.setdefault("roster_retry", {})[key] = True
         if created_sha:
-            update_copy(store, key, entry, created_sha)
             state = writes.setdefault(store.path, read_json(store.path, {}))
             state.setdefault("repos", {})[key] = dict(
                 last_sha=created_sha, checked_sha=created_sha, approved_sha=created_sha,
@@ -462,7 +549,7 @@ def _remove_plan(store, config, entry, *, include_clone=True):
         if item["repo"] in aliases:
             files.add(path)
             handoff(item)
-    for field in ("repos", "farewells", "join_requests", "pending_invites", "invite_checks", "member_events", "group_notices",
+    for field in ("repos", "managed_clones", "farewells", "join_requests", "pending_invites", "invite_checks", "member_events", "group_notices",
                   "roster_retry", "query_dates", "announcement_ids", "announcement_outbox", "admin_groups",
                   "joined_members", "departures", "send_previews", "send_receipts"):
         for alias in aliases:

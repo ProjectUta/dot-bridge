@@ -6,15 +6,15 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'">
   <title>Dot Bridge</title>
   <link rel="stylesheet" href="dotbridge.css">
-  <script src="i18n.js" defer></script>
-  <script src="i18n/chat.js" defer></script>
-  <script src="i18n/common.js" defer></script>
-  <script src="i18n/groupadmin.js" defer></script>
-  <script src="i18n/mock.js" defer></script>
-  <script src="i18n/notices.js" defer></script>
-  <script src="i18n/preview.js" defer></script>
-  <script src="i18n/shell.js" defer></script>
-  <script src="mock.js" defer></script>
+  <script src="i18n.js"></script>
+  <script src="i18n/chat.js"></script>
+  <script src="i18n/common.js"></script>
+  <script src="i18n/groupadmin.js"></script>
+  <script src="i18n/mock.js"></script>
+  <script src="i18n/notices.js"></script>
+  <script src="i18n/preview.js"></script>
+  <script src="i18n/shell.js"></script>
+  <script src="mock.js"></script>
   <script src="devices.js" defer></script>
   <script src="drawer.js" defer></script>
 </head>
@@ -180,6 +180,14 @@
           <div class="sheet-field">
             <label class="setting-label" for="add-group-branch" data-i18n="groupadmin.branch_label">分支（留空使用仓库默认分支）</label>
             <input class="remark-input" id="add-group-branch" type="text" autocomplete="off">
+          </div>
+          <div class="sheet-field">
+            <label class="setting-label" for="add-group-clone" data-i18n="groupadmin.clone_label">克隆目录</label>
+            <div class="sheet-input-row">
+              <input class="remark-input" id="add-group-clone" type="text" autocomplete="off" placeholder="留空则保存在安装目录内" data-i18n-attr="placeholder:groupadmin.clone_default">
+              <button class="btn-soft sheet-inline-btn" id="add-group-browse" type="button" data-i18n="groupadmin.workdir_choose_btn">选择文件夹…</button>
+            </div>
+            <div class="sheet-hint" data-i18n="groupadmin.clone_hint">可选新目录、空目录或该仓库现有克隆的根目录。</div>
           </div>
           <div class="sheet-result is-hidden-el" id="add-group-check-result"></div>
 
