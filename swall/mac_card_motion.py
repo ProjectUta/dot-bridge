@@ -35,7 +35,7 @@ class MacWindowMotion:
         self._clock = clock
         self._sleep = sleep
         self._token = 0
-        self.docked = None              # the drawer: callable, False while it floats
+        self.docked = None              # the drawer: callable, its side ("left" or "right"), False while it floats
         self.origin = None              # resting origin while a transition is in flight
         self.travel = (0., 0.)
         self.progress = 1.
@@ -77,19 +77,23 @@ class MacWindowMotion:
         native.setAnimationBehavior_(NSWindowAnimationBehaviorNone)
         frame = native.frame()
         x, y = frame.origin.x, frame.origin.y
-        if self.name == "drawer" and self.docked is not None and not self.docked():
+        side = self.docked() if self.docked is not None else "right"
+        if self.name == "drawer" and not side:
             travel = (float(FLOAT_TRAVEL), 0.)
         elif self.name == "drawer":
             screen = native.screen() or AppKit.NSScreen.mainScreen()
             bounds = screen.frame()
-            edge = bounds.origin.x + bounds.size.width
-            dx = edge - x               # slide fully past this display's right edge
+            left = side == "left"
+            edge = bounds.origin.x if left else bounds.origin.x + bounds.size.width
+            # slide fully past this display's edge on the docked side
+            dx = edge - (x + frame.size.width) if left else edge - x
             for other in AppKit.NSScreen.screens() or ():
                 f = other.frame()
-                beside = f.origin.x >= edge - 1
+                beside = f.origin.x + f.size.width <= edge + 1 if left else f.origin.x >= edge - 1
                 overlap = f.origin.y < y + frame.size.height and y < f.origin.y + f.size.height
                 if beside and overlap:
-                    dx = min(dx, NEIGHBOUR_TRAVEL)  # do not sweep across the next display
+                    # do not sweep across the next display
+                    dx = max(dx, -NEIGHBOUR_TRAVEL) if left else min(dx, NEIGHBOUR_TRAVEL)
             travel = (dx, 0.)
         else:
             travel = (0., -CHAT_RISE)   # AppKit y grows upwards: enter from below

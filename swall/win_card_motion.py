@@ -3,7 +3,7 @@ import ctypes
 from ctypes import wintypes
 import time
 
-NEIGHBOUR_TRAVEL = 48       # logical pixels the docked sidebar slides when another display sits to its right
+NEIGHBOUR_TRAVEL = 48       # logical pixels the docked sidebar slides when another display sits beyond its edge
 FLOAT_TRAVEL = 24           # a floating sidebar fades in place with this short slide
 
 
@@ -44,7 +44,7 @@ class WindowMotion:
             getattr(self.user, function).argtypes = args
             getattr(self.user, function).restype = result
         self.flush = ctypes.WinDLL("dwmapi").DwmFlush
-        self.docked = None          # the sidebar: callable, False while it floats
+        self.docked = None          # the sidebar: callable, its side ("left" or "right"), or False while it floats
         self.origin = None
         self.progress = 0.
         self.added_layer = False
@@ -107,20 +107,24 @@ class WindowMotion:
             self.progress = 1.
 
     def _drawer_travel(self, rect, dpi):
-        if self.docked is not None and not self.docked():
+        side = self.docked() if self.docked is not None else "right"
+        if not side:
             return round(FLOAT_TRAVEL * dpi / 96), 0
-        # Docked: slide past the right edge of the sidebar's own display (a right-hand taskbar
-        # included), in physical coordinates, but not across a display that continues there.
+        # Docked: slide past the edge of the sidebar's own display that it is docked to (a taskbar on that
+        # side included), in physical coordinates, but not across a display that continues there.
         info = _MonitorInfo()
         info.cbSize = ctypes.sizeof(_MonitorInfo)
         monitor = self.user.MonitorFromRect(ctypes.byref(rect), 2)  # MONITOR_DEFAULTTONEAREST
         if not monitor or not self.user.GetMonitorInfoW(monitor, ctypes.byref(info)):
             raise ctypes.WinError(ctypes.get_last_error())
-        edge = info.rcMonitor.right
-        travel = edge - rect.left
+        left = side == "left"
+        edge = info.rcMonitor.left if left else info.rcMonitor.right
+        travel = edge - rect.right if left else edge - rect.left
+        beyond = edge - 1 if left else edge          # the first pixel past that edge
         for y in (rect.top, (rect.top + rect.bottom) // 2, rect.bottom - 1):
-            if self.user.MonitorFromPoint(wintypes.POINT(edge, y), 0):  # MONITOR_DEFAULTTONULL
-                travel = min(travel, round(NEIGHBOUR_TRAVEL * dpi / 96))
+            if self.user.MonitorFromPoint(wintypes.POINT(beyond, y), 0):  # MONITOR_DEFAULTTONULL
+                short = round(NEIGHBOUR_TRAVEL * dpi / 96)
+                travel = max(travel, -short) if left else min(travel, short)
                 break
         return travel, 0
 

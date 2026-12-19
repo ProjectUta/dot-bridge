@@ -7,8 +7,9 @@ of a list is the primary one.
 """
 
 DOCK_WIDTH = 320
-DOCK_MARGIN = 14         # docked sidebar: gap to the top, right and bottom of the work area
-SNAP_DISTANCE = 8        # release the sidebar this close to its docked place (or further right) to dock it
+SIDES = ("left", "right")  # the edges of a work area a sidebar docks to; "right" when nothing says which
+SNAP_DISTANCE = 8        # release the sidebar this close to a docked place (or further out) to dock it there
+PEEK = 4                 # width of the tab a tucked-away sidebar leaves at its edge
 GRIP = (120, 40)         # this much of a window's top bar must stay on a work area
 CHAT_SIZE = (640, 720)
 CHAT_GAP = 14            # space between a chat card in its default place and the sidebar
@@ -28,11 +29,38 @@ def _overlap(a, b):
     return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
 
 
-def docked(work):
-    """The docked sidebar on a work area: right, top and bottom margins of DOCK_MARGIN."""
+def _side(side):
+    return side if side in SIDES else "right"
+
+
+def docked(work, side="right"):
+    """The docked sidebar on a work area: against its left or right edge, as high as the work area, no gap."""
     left, top, right, bottom = work
-    width = min(DOCK_WIDTH, max(1, right - left - 2 * DOCK_MARGIN))
-    return [right - width - DOCK_MARGIN, top + DOCK_MARGIN, width, max(1, bottom - top - 2 * DOCK_MARGIN)]
+    width = min(DOCK_WIDTH, max(1, right - left))
+    return [left if _side(side) == "left" else right - width, top, width, max(1, bottom - top)]
+
+
+def tab_rect(work, side="right"):
+    """The tab a docked sidebar tucked away at side leaves: PEEK wide, as high as the work area, on its edge."""
+    left, top, right, bottom = work
+    width = min(PEEK, max(1, right - left))
+    return [left if _side(side) == "left" else right - width, top, width, max(1, bottom - top)]
+
+
+def outer_sides(monitor, monitors):
+    """The sides of a display the desktop ends at: no other display continues there (within a pixel) beside its
+    work area, which a docked sidebar fills from top to bottom. Displays stacked above or below leave both."""
+    (left, _, right, _), (_, top, _, bottom) = monitor
+    sides = set(SIDES)
+    for other in monitors:
+        o_left, o_top, o_right, o_bottom = other[0]
+        if tuple(other[0]) == tuple(monitor[0]) or not (o_top < bottom and top < o_bottom):
+            continue
+        if abs(o_left - right) <= 1:
+            sides.discard("right")
+        if abs(o_right - left) <= 1:
+            sides.discard("left")
+    return sides
 
 
 def monitor_of(rect, monitors):
@@ -62,21 +90,29 @@ def find(bounds, monitors):
 
 
 def snap(rect, monitors):
-    """The display a sidebar released at rect docks to, or None to leave it floating there.
-    Its right edge must be within SNAP_DISTANCE of the docked sidebar's, DOCK_MARGIN inside the right
-    edge of its own display's work area, or further right: a docked sidebar put back or dragged along
-    that edge docks again. Only an outer edge of the desktop counts: no other display continues to
-    the right beside the sidebar."""
+    """Where a sidebar released at rect docks: (display, side), or None to leave it floating there. Its right
+    edge within SNAP_DISTANCE of the right edge of its own display's work area, or further right, docks it on
+    the right; its left edge as near the left edge, or further left, on the left (the nearer edge if both are
+    that near). A docked sidebar put back or dragged along its edge docks again. Only an outer side counts
+    (outer_sides)."""
     monitor = monitor_of(rect, monitors)
-    x, y, right, bottom = _edges(rect)
-    if right < monitor[1][2] - DOCK_MARGIN - SNAP_DISTANCE:
+    x, _, right, _ = _edges(rect)
+    left_edge, _, right_edge, _ = monitor[1]
+    near = {"left": x - left_edge, "right": right_edge - right}
+    side = min((s for s in SIDES if near[s] <= SNAP_DISTANCE), key=lambda s: near[s], default=None)
+    if side is None or side not in outer_sides(monitor, monitors):
         return None
-    edge = monitor[0][2]
-    for other in monitors:
-        left, top, _, low = other[0]
-        if other is not monitor and abs(left - edge) <= 1 and top < bottom and y < low:
-            return None
-    return monitor
+    return monitor, side
+
+
+def docked_on(bounds, side, monitors):
+    """Where a sidebar docked at side of the display with bounds goes now: (rect, bounds of that display, side).
+    A display that is gone is the primary one (find). If that side of it is not an outer one (any more), it floats
+    where it would have docked: (rect, None, side)."""
+    side = _side(side)
+    monitor = find(bounds, monitors)
+    rect = docked(monitor[1], side)
+    return (rect, list(monitor[0]), side) if side in outer_sides(monitor, monitors) else (rect, None, side)
 
 
 def visible(rect, monitors):
@@ -118,14 +154,16 @@ def floating(rect, monitors):
 
 
 def sidebar(settings, monitors):
-    """Where the sidebar opens: (rect, bounds of the display it is docked to, or None when floating)."""
+    """Where the sidebar opens: (rect, bounds of the display it is docked to or None when floating, side).
+    drawer_docked is {"monitor": bounds, "side": "left" | "right"}; one saved before there were sides docks on the
+    right. Without a docked place, or with one that is no longer there, see docked_on."""
     dock = settings.get("drawer_docked")
     if dock is False:
         rect = restore(settings.get("drawer_bounds"), monitors)
         if rect:
-            return rect, None
-    monitor = find(dock.get("monitor") if isinstance(dock, dict) else None, monitors)
-    return docked(monitor[1]), list(monitor[0])
+            return rect, None, "right"
+    dock = dock if isinstance(dock, dict) else {}
+    return docked_on(dock.get("monitor"), dock.get("side"), monitors)
 
 
 def chat(settings, monitors, beside, minimum):

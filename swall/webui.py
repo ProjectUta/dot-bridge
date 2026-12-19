@@ -437,6 +437,8 @@ class Api(ClientApi):
         self._drawer_open = True
         self._drawer_rect = None  # where the sidebar rests, logical [x, y, width, height]
         self._drawer_dock = None  # bounds of the display it is docked to; None while it floats
+        self._drawer_side = "right"   # the edge of that display it is docked to (the last one while it floats)
+        self._drawer_inner = None  # docked, but floating on this display while its side is not an outer edge
         self._chat_rect = None    # the chat card's last known place, logical [x, y, width, height]
         self._chat_resize = None  # macOS: timer that keeps the frame once a live resize pauses
         self._chat_open = False
@@ -1228,6 +1230,17 @@ def _win_monitors():
     return [(bounds, work) for _, bounds, work in found]
 
 
+def _mac_monitors():
+    from AppKit import NSScreen
+    screens = NSScreen.screens()
+    height = screens[0].frame().size.height
+
+    def box(rect):  # AppKit: origin at the primary display's bottom-left, y upwards
+        left, top = round(rect.origin.x), round(height - rect.origin.y - rect.size.height)
+        return left, top, left + round(rect.size.width), top + round(rect.size.height)
+    return [(box(screen.frame()), box(screen.visibleFrame())) for screen in screens]
+
+
 def _monitors(webview=None):
     """Every display as (bounds, work area) in pywebview's logical coordinates, the primary first."""
     if sys.platform == "win32":
@@ -1237,14 +1250,7 @@ def _monitors(webview=None):
             pass
     elif sys.platform == "darwin":
         try:
-            from AppKit import NSScreen
-            screens = NSScreen.screens()
-            height = screens[0].frame().size.height
-
-            def box(rect):  # AppKit: origin at the primary display's bottom-left, y upwards
-                left, top = round(rect.origin.x), round(height - rect.origin.y - rect.size.height)
-                return left, top, left + round(rect.size.width), top + round(rect.size.height)
-            return [(box(screen.frame()), box(screen.visibleFrame())) for screen in screens]
+            return _mac_monitors()
         except (ImportError, IndexError, AttributeError, TypeError):
             pass
     area = _work_area(webview) if webview is not None else (0, 0, 1024, 768)
@@ -1298,7 +1304,8 @@ def _chat_reveal(window, api):
 
 def _fit_drawer(api, window, monitors):
     """Before the sidebar shows: docked, it follows its display's current work area; floating, it
-    stays unless its top bar has left every work area, then it docks on the primary display.
+    stays unless its top bar has left every work area, then it docks on the primary display, at the
+    side it was docked to last (placement.docked_on: floating there if that side is not an outer one).
 
     Only Card's show step calls this: a sidebar being revealed is cloaked or fully transparent, and a
     visible one is being brought to the front, so on Windows pywebview's resize and move, which show
@@ -1306,12 +1313,10 @@ def _fit_drawer(api, window, monitors):
     it in the current primary display's coordinates: pywebview's move flips y with the primary display
     it saw when the window was made."""
     rect = None
-    if api._drawer_dock is None:
+    if api._drawer_dock is None and api._drawer_inner is None:
         rect = placement.restore(api._drawer_rect, monitors)
-        if rect is None:
-            api._drawer_dock = list(monitors[0][0])
-    if api._drawer_dock is not None:
-        rect = placement.docked(placement.find(api._drawer_dock, monitors)[1])
+    if rect is None:
+        rect = _docked_place(api, monitors)
     if rect != api._drawer_rect:
         card = api._drawer_card
         if sys.platform == "darwin" and card is not None and card.motion is not None:
@@ -1323,8 +1328,26 @@ def _fit_drawer(api, window, monitors):
         api._drawer_rect = rect
 
 
+def _docked_place(api, monitors):
+    """Where the sidebar docked at api._drawer_dock goes on these displays (placement.docked_on). If its side is
+    not an outer edge any more (a display beside it), it floats there and docks again once the side is outer
+    (api._drawer_inner). A display that comes back gets its docked sidebar back (find)."""
+    kept = api._drawer_dock or api._drawer_inner
+    rect, dock, api._drawer_side = placement.docked_on(kept, api._drawer_side, monitors)
+    if dock is None:
+        api._drawer_dock, api._drawer_inner = None, kept
+    else:
+        api._drawer_dock, api._drawer_inner = kept or dock, None
+    return rect
+
+
 def _animating(card):
     return card.motion is not None and card.motion.origin is not None
+
+
+def _docked_side(api):
+    """The side the sidebar is docked to, for its animator: it slides past that edge. False while it floats."""
+    return api._drawer_side if api._drawer_dock is not None else False
 
 
 def _save_window(data, **values):
@@ -1335,38 +1358,62 @@ def _save_window(data, **values):
 
 
 def _drawer_dropped(api, rect, place, monitors):
-    """The user released the sidebar at rect: at the outer right edge of its display's work area it
-    docks there, anywhere else it floats where it was left. Kept for the next start."""
-    monitor = placement.snap(rect, monitors)
-    if monitor is None:
+    """The user released the sidebar at rect: at the outer left or right edge of its display's work area
+    it docks there, anywhere else it floats where it was left. Kept for the next start."""
+    snapped = placement.snap(rect, monitors)
+    side = api._drawer_side
+    if snapped is None:
         target, dock = placement.floating(rect, monitors), None
     else:
-        target, dock = placement.docked(monitor[1]), list(monitor[0])
+        monitor, side = snapped
+        target, dock = placement.docked(monitor[1], side), list(monitor[0])
     if target != rect:
         place(target)
-    api._drawer_rect, api._drawer_dock = target, dock
-    _save_window(api._store.data, drawer_bounds=target, drawer_docked={"monitor": dock} if dock else False)
+    api._drawer_rect, api._drawer_dock, api._drawer_side, api._drawer_inner = target, dock, side, None
+    _save_window(api._store.data, drawer_bounds=target,
+                 drawer_docked={"monitor": dock, "side": side} if dock else False)
+
+
+def _display_list():
+    """Every display as _monitors lists them; raises when the system cannot tell (no fallback)."""
+    return _mac_monitors() if sys.platform == "darwin" else _win_monitors()
 
 
 def _redock(api):
-    """Windows: an open, docked sidebar follows taskbar and display changes on its display. A minimized
-    one is placed when it shows again."""
+    """Windows and macOS, every two seconds: an open, docked sidebar follows taskbar, Dock, scale and display
+    changes on its display. A side that is no longer an outer edge (a display added beside it, or its display
+    gone and the primary one's side not outer) floats, and docks again once it is outer again (_docked_place).
+    A minimized one is placed when it shows again."""
     card, window = api._drawer_card, api._window
-    if (api._drawer_dock is None or not api._drawer_open or card is None or window is None
-            or not card.visible or card.closing or _animating(card)
-            or str(window.native.WindowState) == "Minimized"):
+    if ((api._drawer_dock is None and api._drawer_inner is None) or not api._drawer_open or card is None
+            or window is None):
         return
     try:
-        monitors = _win_monitors()
-    except (AttributeError, OSError, ZeroDivisionError):
+        monitors = _display_list()
+    except (AttributeError, ImportError, IndexError, OSError, TypeError, ZeroDivisionError):
         return
-    rect = placement.docked(placement.find(api._drawer_dock, monitors)[1])
-    if rect == api._drawer_rect:
+    rect = _docked_place(api, monitors)
+    if api._drawer_dock is None:
+        return
+    if (not card.visible or card.closing or _animating(card) or rect == api._drawer_rect
+            or (sys.platform != "darwin" and str(window.native.WindowState) == "Minimized")):
+        return
+    if sys.platform == "darwin":
+        card.queue.put((_place_docked, (api, card, rect)))
         return
     api._drawer_rect = rect
     from System import Action
     form = window.native
     form.Invoke(Action(lambda: _set_form_rect(form, rect)))
+
+
+def _place_docked(api, card, rect):
+    """macOS, on the sidebar's worker between presentation steps: the docked place found by _redock, unless an
+    animation or the Dock has the window now (then the next look tries again)."""
+    if not card.visible or card.closing or _animating(card) or card.motion.miniaturized() is not False:
+        return
+    card.motion.place(rect)
+    api._drawer_rect = rect
 
 
 def _form_scale(form):
@@ -1814,7 +1861,7 @@ def _windows_surface(window, api, card=None):
             _enable_chat_resize(form, overlay=True)
             _watch_chat_bounds(form, api, card)
         else:
-            card.motion.docked = lambda: api._drawer_dock is not None
+            card.motion.docked = partial(_docked_side, api)
             _watch_drawer_drop(form, api, card)
         _prime_windows(window, card)
     else:
@@ -2189,8 +2236,8 @@ def _watch_ui(api, token, stop, wait_request=None):
                             form = win.native
                             form.Invoke(Action(lambda: _surface(form, dark)))
                     previous_dark = dark
-            if sys.platform == "win32" and time.monotonic() >= next_display_check:
-                next_display_check = time.monotonic() + 2  # taskbar and display changes
+            if sys.platform in ("win32", "darwin") and time.monotonic() >= next_display_check:
+                next_display_check = time.monotonic() + 2  # taskbar, Dock, scale and display changes
                 _redock(api)
         except Exception:
             if stop.is_set():
@@ -2341,7 +2388,10 @@ def _register_chat_drop(window):
 def _start_shell(webview, api, token, gui, scan_focus):
     monitors = _monitors(webview)
     settings = api._settings()
-    api._drawer_rect, api._drawer_dock = placement.sidebar(settings, monitors)
+    api._drawer_rect, api._drawer_dock, api._drawer_side = placement.sidebar(settings, monitors)
+    kept = settings.get("drawer_docked")
+    if api._drawer_dock is None and kept is not False:   # docked, but a display is beside its side now
+        api._drawer_inner = list(placement.find(kept.get("monitor") if isinstance(kept, dict) else None, monitors)[0])
     api._chat_rect = placement.chat(settings, monitors, api._drawer_rect, _CHAT_MIN_SIZE)
     pages = Path(__file__).with_name("web") / "v2"
     theme = api.client_theme()
@@ -2385,7 +2435,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
             if chat:
                 win.events.resized += partial(_mac_chat_resized, api, card)
             else:
-                card.motion.docked = lambda: api._drawer_dock is not None
+                card.motion.docked = partial(_docked_side, api)
         if chat:
             api._chat_card = card
             api._present_chat = card.request
