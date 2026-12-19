@@ -16,11 +16,6 @@ MESSAGES = {
         'Show the full preview. Only after approval run handoff --confirm {digest}',
         '全文を示し、同意後にのみ handoff --confirm {digest} を実行してください。',
     ),
-    'card_manual': (
-        '手动',
-        'Manual',
-        '手動',
-    ),
     'device_checkout': (
         '从这里接着做，先核对交接单与代码是否一致。工作目录「{folder}」，已检出 {commit}。',
         'Continue from here. First check that the handoff matches the code. Workspace “{folder}” is at {commit}.',

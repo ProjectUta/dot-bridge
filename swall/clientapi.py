@@ -18,6 +18,7 @@ from .parser import valid_filename
 from . import analyze, announcements, outbox, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
 
 SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
+                  "set_handoff_default",
                   "client_devices_status", "client_devices_discover", "client_devices_start_preview",
                   "client_devices_start_confirm", "client_setup_status", "client_setup_install", "client_setup_install_poll",
                   "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
@@ -107,21 +108,19 @@ class ClientApi(SetupApi):
         return sendcli.card_confirm(self._config, self._store, preview_hash)
 
     def client_device_card_continue_options(self, card_id):
-        from .handoff import card_targets, target_label
+        """Where a card can be continued: the TargetView of every handoff (with the APIs, for advice only) and the
+        folder suggested for its project. A card continued before can be continued again, elsewhere."""
+        from .handoff import targets
         state = self._store.read()
         data = state.get("devices", {})
         item = data.get("messages", {}).get(card_id)
-        if (data.get("status") != "active" or not item or "card" not in item or item["to"] != data["repo"]["me"]
-                or card_id in state.get("card_history", {})):
+        if (data.get("status") != "active" or not item or "card" not in item or item["to"] != data["repo"]["me"]):
             raise ValueError(device_mail.STALE)
-        lang = self._lang()
-        ids = card_targets(self._config)
-        default = state.get("last_card_target")
-        targets = [dict(id=k, label=i18n.t("card_manual", lang) if k == "manual" else target_label(k, lang))
-                   for k in ids]
+        settings = self._settings()
+        view = targets(self._config, self._store.data, available=self._available_targets(fresh=True),
+                       settings=settings, lang=self._lang(), devices=True, cards=True)
         project = device_project.coordinates(item["card"])
-        return dict(ok=True, targets=targets, default=default if default in ids else ids[0],
-                    workspace=device_project.suggest(self._config, self._store, project))
+        return dict(ok=True, targets=view, workspace=device_project.suggest(self._config, self._store, project))
 
     @_api_write
     def client_device_card_continue(self, card_id, target, workspace, preview_hash=None, confirmed=False):
@@ -264,18 +263,14 @@ class ClientApi(SetupApi):
         return settings.get("default_workdir", str(self._group_config_path().parent.resolve() / "work"))
 
     def client_preferences(self):
-        from .handoff import handoff_target, target_label
         settings = self._settings()
         lang = self._ui_language()
-        available = self._available_targets(fresh=True)
         backend, _ = backends.selection(self._config, settings=settings)
-        target, saved = handoff_target(self._store.data, backend, available, settings=settings)
         # A legacy config may contain Claude as a template default. A fresh
         # wizard must wait for an explicit selection, including for opt-out.
         chosen = settings.get("ai_backend") == backend and settings.get("ai_choice_pending", False) is False
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
-                    handoff_target=target if target != "file" else None, handoff_saved=saved,
-                    handoff_options=[dict(id=k, label=target_label(k, lang)) for k in available],
+                    handoff_targets=self._target_view(fresh=True, settings=settings),
                     project_instructions=settings.get("project_instructions", True) is True,
                     project_instructions_status=device_rules.status(self._store, lang),
                     project_instructions_files=device_rules.files(
@@ -289,8 +284,7 @@ class ClientApi(SetupApi):
         lang = self._lang()
         if (not isinstance(values, dict) or not values
                 or type(values.get("project_instructions", True)) is not bool
-                or values.keys() - {"language", "handoff_target", "default_workdir", "device_save_dir",
-                                    "project_instructions"}):
+                or values.keys() - {"language", "default_workdir", "device_save_dir", "project_instructions"}):
             raise ValueError(i18n.t("arg_invalid", lang))
         save_dir = values.get("device_save_dir")
         if save_dir is not None and not device_files.save_folder(self._store, save_dir).is_dir():
@@ -298,9 +292,6 @@ class ClientApi(SetupApi):
         language = values.get("language", lang)
         if not isinstance(language, str) or language not in i18n.LANGS:
             raise ValueError(i18n.t("language_invalid", lang))
-        target = values.get("handoff_target")
-        if target is not None and target not in self._available_targets(fresh=True):
-            raise ValueError(i18n.t("target_unavailable", lang))
         folder = values.get("default_workdir")
         if folder is not None:
             try:
@@ -808,10 +799,20 @@ class ClientApi(SetupApi):
         if no_ai:
             for item in queued:
                 index[group, item["filename"]].update(self._unanalyzed(item, repo, state, lang))
+        from .handoff import records_by_letter
         for row in result["letters"]:
             entry = index.get((group, row["filename"]))
             if entry and row["folder"] == "inbox" and not row.get("read_pending"):
                 row.update(entry, pending=True)
+        # A waiting letter shows only its own version's records: one its sender changed since was not handed off.
+        current = {row["filename"]: row["queue_key"] for row in result["letters"]
+                   if row.get("pending") and row.get("queue_key")}
+        handed = records_by_letter(self._store, state, group, lang, current)
+        for row in result["letters"]:
+            if row["filename"] in handed:
+                # Every handoff of this letter, oldest first: where it went, when, and how. It stays waiting until it
+                # is marked as read; one that is not can be handed off again from these.
+                row["handoffs"] = handed[row["filename"]]
             if full:
                 row["seen"] = row["folder"] == "inbox" and row["filename"] in opened
                 row.setdefault("key_points", [])

@@ -34,6 +34,7 @@ MESSAGES = {
     "notice_title_delivery_failed": ("投递失败", "Delivery failed", "送信できませんでした"),
     "notice_title_read_unsynced": ("已读未同步", "Read receipt not synced", "既読確認を同期できませんでした"),
     "notice_title_letter_unsent": ("信件未发出", "Letter not sent", "手紙を送信できませんでした"),
+    "notice_title_handoff": ("转交后还没标为已读", "Handed off, not marked as read", "引き継ぎ後、まだ既読にしていません"),
 
     # Notice texts. The Chinese is what the writers store in "text"; old rows are matched against it.
     "notice_invite_accepted": ("{login} 已接受邀请", "{login} accepted the invitation", "{login} が招待を承諾しました"),
@@ -46,6 +47,13 @@ MESSAGES = {
                                   "{login} can no longer access the repository, so write access was not granted",
                                   "{login} はリポジトリにアクセスできなくなったため、書き込み権限は付与しません"),
     "notice_invite_expired": ("{login} 的邀请已过期", "The invitation for {login} expired", "{login} への招待の期限が切れました"),
+    "notice_handoff_unread": ("「{filename}」转交 24 小时了，还没标为已读。处理完请在 Dot Bridge 里点“标为已读”。",
+                              "“{filename}” was handed off 24 hours ago and is not marked as read yet. When it is done, mark it as read in Dot Bridge.",
+                              "「{filename}」を引き継いでから 24 時間たちましたが、まだ既読にしていません。処理が済んだら Dot Bridge で既読にしてください。"),
+    "notice_handoff_legacy": ("旧版转交时自动排上的 {n} 个已读回执已撤下，这些信回到待审。处理完请自己标为已读。",
+                              {"one": "The read receipt that an older version queued on handoff was withdrawn ({n} letter), and the letter is back in To review. Mark it as read yourself when it is done.",
+                               "other": "The {n} read receipts that an older version queued on handoff were withdrawn, and the letters are back in To review. Mark them as read yourself when they are done."},
+                              "旧バージョンが引き継ぎ時に自動で予約した既読確認 {n} 件を取り下げ、手紙をレビュー待ちに戻しました。処理が済んだらご自身で既読にしてください。"),
     "notice_member_joined": ("{name} 已加入群 {label}", "{name} joined {label}", "{name} が {label} に参加しました"),
     "notice_member_left": ("{name} 于 {date} 退出群聊", "{name} left the group chat on {date}",
                            "{name} は {date} にグループチャットを退出しました"),

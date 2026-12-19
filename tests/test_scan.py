@@ -17,7 +17,7 @@ from tests.helpers import app
 from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 from main import main, validate_config
-from swall import outbox, webui
+from swall import handoff, outbox, webui
 from swall.analyze import SCHEMA_VERSION, cached_analysis
 from swall.gitio import Git, GitError, ROOT
 from swall.handoff import write_handoff
@@ -326,7 +326,6 @@ class ScanTests(RepositoryFixture):
             self.check_scan()
             self.launch.assert_called_once()
 
-            self.store.mark_handed_off(self.store.pending()[0])
             clock.time.return_value += 1799
             self.check_scan()
             self.launch.assert_called_once()
@@ -827,8 +826,8 @@ class ScanTests(RepositoryFixture):
         self.check_scan()
         items = self.store.pending()
         folder = self.store.data / "handoff"
-        folder.mkdir()
         for item in items:
+            self.store.handoff_path(item).parent.mkdir(parents=True, exist_ok=True)
             self.store.handoff_path(item).write_bytes(b"handoff")
         key = self.store.item_key(items[0])
         with self.store.edit() as state:
@@ -848,66 +847,58 @@ class ScanTests(RepositoryFixture):
         self.check_scan()
         self.assertEqual(self.store.pending(), [])
         self.assertEqual(self.store.read()["handled"], {self.store.item_key(i): "read_elsewhere" for i in items})
-        self.assertCountEqual(folder.iterdir(), [recent, *unrelated])
-        self.store.mark_handed_off(items[0])
-        self.assertEqual(self.store.pending(), [])
+        # The group's own handoff folder stays (empty: read elsewhere took each letter's file with it).
+        self.assertCountEqual(folder.iterdir(), [recent, *unrelated, self.store.handoff_dir("local/chat")])
+        self.assertEqual(list(self.store.handoff_dir("local/chat").iterdir()), [])
 
-    def test_rescan_skips_handed_off_letter_before_and_after_receipt(self):
+    def legacy_handed_off(self, item, *, at=None):
+        """The state the version before the handoff redo left: handed_off, a time, and the queue file gone."""
+        key = self.store.item_key(item)
+        with self.store.edit() as state:
+            state["handled"][key] = "handed_off"
+            if at is not None:
+                state["handed_off_at"][key] = at
+        self.store.remove_stale(item)
+        return key
+
+    def test_a_handed_off_letter_waits_until_its_remote_receipt_is_checked(self):
         self.check_scan()
         item = next(i for i in self.store.pending() if i["filename"] == ONE)
-        path = write_handoff(self.store, item, self.repo)
-        self.store.finish(item, "handed_off")
-        for filename in (TWO, ONE):
-            (self.inbox / filename).write_bytes(LETTER.replace("[ ]", "[x]").encode())
-            self.publish()
-            self.check_scan()
-            self.assertNotIn(ONE, [i["filename"] for i in self.store.pending()])
-            self.assertEqual(self.store.read()["handled"][self.store.item_key(item)], "handed_off")
-            self.assertTrue(path.is_file())
-
-    def test_unread_handoff_requeues_once_and_launches_ui_on_unchanged_commit(self):
-        self.check_scan()
-        item, *others = self.store.pending()
-        for other in others:
-            self.store.finish(other, "ignored")
-        self.assertEqual(self.ack(item["pinned"]), 0)
-        self.launch.reset_mock()
-        path = write_handoff(self.store, item, self.repo)
         key = self.store.item_key(item)
-        plan = {"candidate": item["pinned"]}
-        with self.store.edit() as state:
-            state["plans"][key] = plan
-        start = time.time()
-        with patch("swall.state.time.time", return_value=start) as clock:
-            self.store.finish(item, "handed_off", require_pending=True)
-            self.assertEqual(self.store.read()["handed_off_at"][key], start)
-            clock.return_value = start + 24 * 3600 - 1
-            self.check_scan()
-            self.assertEqual(self.store.pending(), [])
-            self.launch.assert_not_called()
-
-            clock.return_value += 2
-            self.check_scan()
-            self.check_scan()
-        state, pending = self.store.snapshot()
-        self.assertEqual([self.store.item_key(i) for i in pending], [key])
-        self.assertTrue(pending[0]["handed_off"])
+        path = write_handoff(self.store, item, self.repo)
+        handoff.add_records(self.store, [(key, handoff.new_record("file", {"outcome": "folder"}, at=time.time(),
+                                                                  note=handoff.note_name(self.store, path)))])
+        (self.inbox / TWO).write_bytes(LETTER.replace("[ ]", "[x]").encode())
+        self.publish()
+        self.check_scan()
+        self.assertIn(ONE, [i["filename"] for i in self.store.pending()])   # a handoff is not a read
+        self.assertNotIn(key, self.store.read()["handled"])
         self.assertTrue(path.is_file())
-        self.assertNotIn(key, state["handled"])
-        self.assertNotIn(key, state["handed_off_at"])
-        self.assertEqual(state["plans"][key], plan)
-        self.launch.assert_called_once()
-        records = [json.loads(line) for log in (self.store.data / "logs").glob("*.log")
-                   for line in log.read_text("utf-8").splitlines()]
-        self.assertEqual([(r["repo"], r["filename"]) for r in records
-                          if r["event"] == "交接超过 24 小时仍未勾选回执，重新提醒"], [("local/chat", ONE)])
+        (self.inbox / ONE).write_bytes(LETTER.replace("[ ]", "[x]").encode())
+        self.publish()
+        self.check_scan()
+        self.assertNotIn(ONE, [i["filename"] for i in self.store.pending()])
+        self.assertEqual(self.store.read()["handled"][key], "read_elsewhere")
+        self.assertEqual(len(self.store.read()["handoffs"][key]), 1)   # its record stays: it can go again
 
-    def test_expired_handoffs_with_remote_receipt_or_archive_stay_out_of_queue(self):
+    def test_a_day_after_a_handoff_one_notice_and_the_letter_keeps_waiting(self):
+        self.check_scan()
+        item = next(i for i in self.store.pending() if i["filename"] == ONE)
+        key = self.store.item_key(item)
+        handoff.add_records(self.store, [(key, handoff.new_record("codex", {"outcome": "prefilled"},
+                                                                  at=time.time() - 24 * 3600 - 1))])
+        self.check_scan()
+        self.check_scan()
+        notices = [n for n in self.store.read()["notices"] if n["kind"] == "handoff"]
+        self.assertEqual([(n["text_key"], n["params"]) for n in notices], [("notice_handoff_unread", {"filename": ONE})])
+        self.assertIn(key, [self.store.item_key(i) for i in self.store.pending()])
+        self.assertNotIn(key, self.store.read()["handled"])
+
+    def test_old_handoffs_move_to_records_and_never_come_back_as_read(self):
         self.check_scan()
         first, second, broken = self.store.pending()
         self.store.finish(broken, "ignored")
-        for item in (first, second):
-            self.store.finish(item, "handed_off")
+        keys = [self.legacy_handed_off(item, at=1000.0) for item in (first, second)]
         (self.inbox / ONE).write_bytes(LETTER.replace("[ ]", "[x]").encode())
         archive = self.inbox.parent / "archive"
         archive.mkdir()
@@ -919,41 +910,58 @@ class ScanTests(RepositoryFixture):
                 self.check_scan()
             fetch.assert_not_called()
         self.assertEqual(self.store.pending(), [])
+        state = self.store.read()
+        # No queued task: the remote decides. One checked there, one archived: neither is back, each keeps a
+        # legacy record, and neither is taken as read here.
+        self.assertEqual([key in state["handled"] for key in keys], [False, False])
+        self.assertEqual([state["handoffs"][key][0]["outcome"] for key in keys], ["legacy", "legacy"])
+        self.assertEqual(state["handed_off_at"], {})
 
-    def test_legacy_handoff_reminds_one_day_after_first_scan(self):
+    def test_an_old_handoff_with_no_receipt_left_and_unread_on_the_remote_comes_back(self):
+        # The old version kept "handed_off" when queuing the receipt failed, or the failed task was discarded.
         self.check_scan()
-        item = self.store.pending()[0]
-        key = self.store.item_key(item)
-        self.store.finish(item, "handed_off")
-        with self.store.edit() as state:
-            del state["handed_off_at"]
-        start = time.time()
-        with patch("swall.state.time.time", return_value=start) as clock:
-            self.check_scan()
-            self.assertEqual(self.store.read()["handed_off_at"][key], start)
-            self.assertNotIn(ONE, [i["filename"] for i in self.store.pending()])
-            clock.return_value += 24 * 3600
-            self.check_scan()
-        self.assertTrue(self.store.pending()[0]["handed_off"])
+        item = next(i for i in self.store.pending() if i["filename"] == ONE)
+        key = self.legacy_handed_off(item, at=time.time() - 3600)
+        self.assertEqual(self.store.read()["outbox"], {})
+        self.check_scan()
+        self.check_scan()
+        state = self.store.read()
+        remote = self.reader.blob(self.reader.pin("main"), ".bridge/inbox/" + ONE).decode("utf-8")
+        self.assertIn("- [ ] Me", remote)   # still unread there
+        self.assertIn(key, [self.store.item_key(i) for i in self.store.pending()])
+        self.assertNotIn(key, state["handled"])
+        self.assertEqual(state["handoffs"][key][0]["outcome"], "legacy")
+        self.assertEqual(state["outbox"], {})
 
-    def test_rescan_preserves_handoff_only_for_same_letter(self):
+    def test_an_old_receipt_that_never_went_out_is_withdrawn_and_the_letter_is_back(self):
+        self.check_scan()
+        item = next(i for i in self.store.pending() if i["filename"] == ONE)
+        key = self.legacy_handed_off(item, at=1000.0)   # long ago: the migration's notice is still the only one
+        with self.store.edit() as state:
+            state["outbox"]["t"] = dict(id="t", group="local/chat", kind="read", status="failed", filename=ONE,
+                                        queue_key=key, handoff=True)
+        self.check_scan()
+        self.check_scan()
+        state = self.store.read()
+        self.assertEqual(state["outbox"], {})
+        self.assertNotIn(key, state["handled"])
+        self.assertIn(key, [self.store.item_key(i) for i in self.store.pending()])
+        self.assertEqual([n["text_key"] for n in state["notices"]], ["notice_handoff_legacy"])
+
+    def test_rescan_keeps_the_handoff_file_only_for_the_same_letter(self):
         self.check_scan()
         original = self.store.pending()[0]
         path = self.store.handoff_path(original)
-        path.parent.mkdir()
+        path.parent.mkdir(parents=True)
         path.write_bytes(b"handoff")
-        self.store.mark_handed_off(original)
         self.check_scan()
-        self.assertTrue(self.store.pending()[0]["handed_off"])
         self.assertTrue(path.exists())
         (self.inbox / ONE).write_bytes(LETTER.replace("问题", "改稿").encode())
         (self.inbox / TWO).write_bytes(b"x" * 513)
         self.publish()
         self.check_scan()
-        self.store.mark_handed_off(original)
         replacement = self.store.pending()[0]
         self.assertNotEqual(replacement["fingerprint"], original["fingerprint"])
-        self.assertFalse(replacement.get("handed_off"))
         self.assertFalse(path.exists())
         self.assertEqual(self.store.read()["handled"], {})
 
@@ -1427,9 +1435,10 @@ class ScanTests(RepositoryFixture):
         self.assertEqual(self.store.read()["outbox"], {})
 
     def hand_off(self, api, name):
-        with patch.object(api, "_handoff_target", return_value="file"), \
-                patch.object(webui, "open_handoff", return_value=True):
-            result = api.handoff(self.queue_key(api, name))
+        self.queue_key(api, name)
+        preview = api.handoff_preview([{"group": "local/chat", "filename": name, "blob": None}])
+        with patch.object(handoff, "_open_target"):
+            result = api.handoff_confirm(preview["token"], "file")
         self.assertTrue(result["ok"], result)
 
     def assert_not_background(self, context, handoff):
@@ -1488,13 +1497,13 @@ class ScanTests(RepositoryFixture):
 
     def test_handing_off_without_the_full_text_keeps_a_letter_out_of_background(self):
         self.assert_not_background(*self.background_of_two(lambda api: self.hand_off(api, ONE)))
-        self.assertEqual(list(self.store.read()["handled"].values()), ["handed_off"])
+        self.assertEqual(self.store.read()["handled"], {})
 
-    def test_handing_off_after_the_full_text_was_shown_makes_it_background(self):
+    def test_handing_off_is_not_reading_so_even_a_shown_letter_is_not_background(self):
         def review(api):
             self.assertEqual(self.show_full_text(api, ONE), {"ok": True})
             self.hand_off(api, ONE)
-        self.assert_background(*self.background_of_two(review))
+        self.assert_not_background(*self.background_of_two(review))
 
     def test_full_text_shown_before_the_letter_changed_does_not_count(self):
         def review(api):
@@ -1663,8 +1672,11 @@ class StateTests(unittest.TestCase):
             store = Store(directory)
             item = dict(repo="group", filename=ONE, fingerprint="a")
             key = store.item_key(item)
-            store.finish(item, "handed_off")
-            self.assertIn(key, store.read()["handed_off_at"])
+            with self.assertRaises(ValueError):   # a handoff is a record now, never a handled status
+                store.finish(item, "handed_off")
+            with store.edit() as state:
+                state["handled"][key] = "handed_off"
+                state["handed_off_at"][key] = 1.0
             store.finish(item, "ignored")
             self.assertNotIn(key, store.read()["handed_off_at"])
 

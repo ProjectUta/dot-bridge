@@ -2236,20 +2236,6 @@
     }
   }
 
-  function getCurrentHandoffLabel() {
-    var settings = state.settings;
-    if (!settings || settings.ok === false) return "";
-    var handoffId = settings.handoff;
-    var opts = Array.isArray(settings.handoff_options) ? settings.handoff_options : [];
-    if (!handoffId || !opts.length) return "";
-    for (var i = 0; i < opts.length; i += 1) {
-      if (opts[i] && opts[i].id === handoffId && opts[i].label) {
-        return String(opts[i].label);
-      }
-    }
-    return "";
-  }
-
   function ensureSettingsLoaded() {
     if (state.settings || settingsLoading) return;
     settingsLoading = true;
@@ -2271,11 +2257,8 @@
     var count = getOrderedSelectedPendingKeys().length || state.selectedPendingKeys.size;
     var one = count === 1;
     var readText = T(one ? "shell.batch_read_one" : "shell.batch_read_all", { n: count });
-    var handoffTargetLabel = getCurrentHandoffLabel();
-    var handoffKey = handoffTargetLabel
-      ? (one ? "shell.batch_handoff_one_to" : "shell.batch_handoff_all_to")
-      : (one ? "shell.batch_handoff_one" : "shell.batch_handoff_all");
-    var handoffText = T(handoffKey, { n: count, target: handoffTargetLabel });
+    // Where they go is chosen in the dialog that this opens, each time.
+    var handoffText = T(one ? "shell.batch_handoff_one" : "shell.batch_handoff_all", { n: count });
     ctxMarkReadLabelEl.textContent = readText;
     ctxHandoffLabelEl.textContent = handoffText;
     if (ctxMarkReadBtnEl) ctxMarkReadBtnEl.title = readText;
@@ -2370,6 +2353,27 @@
     return res.message || T(action === "markRead" ? "shell.batch_read_marked" : "shell.batch_handoff_created");
   }
 
+  // The selected letters in the shared handoff dialog (handoff_dialog.js): one preview, one target for all.
+  function openBatchHandoff(keys) {
+    var rows = getVisiblePendingLetters(state.data, state.pendingLead).filter(function (p) {
+      return keys.indexOf(p.queue_key) !== -1;
+    });
+    closeContextMenu();
+    if (!rows.length) return;
+    state.batchBusy = true;
+    window.DotBridgeHandoff.open({
+      refs: rows.map(function (p) { return { group: p.group, filename: p.filename, blob: p.blob || null }; }),
+      onDone: function (res) {
+        clearPendingSelection();
+        showToast(window.DotBridgeHandoff.outcomeText(res), 3800);
+      },
+      onSettled: refresh
+    }).then(function (res) {
+      state.batchBusy = false;
+      if (res && res.ok === false) showToast(res.error || T("shell.batch_handoff_failed"), 3800);
+    });
+  }
+
   function runPendingBatchAction(action) {
     if (state.batchBusy) return;
     var keys = getOrderedSelectedPendingKeys();
@@ -2377,12 +2381,14 @@
       closeContextMenu();
       return;
     }
+    if (action !== "markRead") {
+      openBatchHandoff(keys);
+      return;
+    }
     state.batchBusy = true;
     setContextMenuBusy(true);
 
-    var op = action === "markRead"
-      ? window.DotBridgeData.markReadMany(keys)
-      : window.DotBridgeData.handoffMany(keys);
+    var op = window.DotBridgeData.markReadMany(keys);
 
     Promise.resolve(op).then(function (res) {
       state.batchBusy = false;
@@ -4539,20 +4545,7 @@
       state.apiSelectedProvider = settings.backend;
     }
     renderSettingsAiSection();
-    var handoffOpts = Array.isArray(settings.handoff_options) ? settings.handoff_options : [];
-    if (handoffOpts.length) {
-      settingHandoffEl.disabled = false;
-      populateSelect(settingHandoffEl, handoffOpts.concat([{id: "file", label: T("shell.handoff_unset")}]), settings.handoff);
-    } else {
-      clearChildren(settingHandoffEl);
-      var emptyOpt = document.createElement("option");
-      emptyOpt.value = "";
-      setKeyText(emptyOpt, "shell.handoff_none");
-      emptyOpt.disabled = true;
-      emptyOpt.selected = true;
-      settingHandoffEl.appendChild(emptyOpt);
-      settingHandoffEl.disabled = true;
-    }
+    renderHandoffDefault(settings.handoff_targets);
     renderCloseSelect(settings.close_action);
     renderTraySwitch(Boolean(settings.tray_enabled));
     if (uninstallRow && uninstallButton) {
@@ -4560,6 +4553,29 @@
       setKeyText(uninstallButton, "shell.uninstall");
       setKeyText(document.getElementById("setting-uninstall-info"), "shell.uninstall_info");
     }
+  }
+
+  // The target the handoff dialog preselects (TargetView, the backend's list with its own labels). Nothing saved:
+  // its suggestion. A saved one this device no longer has is shown as such, never replaced by another.
+  function renderHandoffDefault(view) {
+    var options = (view && Array.isArray(view.options)) ? view.options : [];
+    if (!options.length) {   // nothing read yet
+      clearChildren(settingHandoffEl);
+      settingHandoffEl.disabled = true;
+      return;
+    }
+    var suggested = options.filter(function (o) { return o.id === (view && view.suggested); })[0];
+    var rows = [{ id: "", label: T("shell.handoff_auto", { label: suggested ? suggested.label : "" }) }].concat(options);
+    populateSelect(settingHandoffEl, rows, (view && view.default) || "");
+    if (view && view.default_missing) {
+      var gone = document.createElement("option");
+      gone.value = view.default_missing;
+      gone.disabled = true;
+      gone.textContent = T("shell.handoff_missing", { label: view.default_missing_label || view.default_missing });
+      settingHandoffEl.insertBefore(gone, settingHandoffEl.firstChild);
+      settingHandoffEl.value = view.default_missing;
+    }
+    settingHandoffEl.disabled = !options.length;
   }
 
   function openSettingsModal(instant) {
@@ -10449,14 +10465,15 @@
 
   settingHandoffEl.addEventListener("change", function () {
     var next = settingHandoffEl.value;
-    var prev = state.settings ? state.settings.handoff : next;
-    (next === "file" ? window.DotBridgeData.setPreferences({handoff_target: null}) : window.DotBridgeData.setHandoff(next)).then(function (res) {
-      if (res && res.ok === false) {
-        settingHandoffEl.value = prev;
-        showToast(res.error || T("notices.handoff_failed"));
+    var view = state.settings && state.settings.handoff_targets;
+    window.DotBridgeData.setHandoffDefault(next || null).then(function (res) {
+      if (!res || res.ok === false) {
+        renderHandoffDefault(view);
+        showToast((res && res.error) || T("notices.handoff_failed"));
         return;
       }
-      if (state.settings) state.settings.handoff = next;
+      if (state.settings) state.settings.handoff_targets = res.targets;
+      renderHandoffDefault(res.targets);
     });
   });
 

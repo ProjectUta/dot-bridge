@@ -263,6 +263,7 @@
   --df-size-neg-3: -3px;
   --df-size-neg-1: -1px;
   --df-size-1: 1px;
+  --df-size-1p5em: 1.5em;
   --df-size-1p4em: 1.4em;
   --df-size-1p45em: 1.45em;
   --df-size-1p5: 1.5px;
@@ -2253,6 +2254,26 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--df-sp-4);
+}
+/* Where a letter or a device message was handed off last, under its buttons (handoff_dialog.js recordText). */
+.msg-handoff {
+  margin-top: var(--df-sp-3);
+  min-height: var(--df-size-18);   /* kept, empty, for one that can be handed off: its first record moves nothing */
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--df-sp-2) var(--df-sp-5);
+  font-size: var(--df-fs-md);
+  line-height: var(--df-size-18);
+  color: var(--ink-muted);
+}
+.msg-handoff-note {
+  font-size: var(--df-fs-md);
+  line-height: var(--df-size-18);
+  font-weight: 550;
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: var(--df-sp-1);
 }
 .btn-soft {
   padding: var(--df-sp-3) var(--df-sp-6);
@@ -8151,7 +8172,23 @@ html[data-theme="dark"] .device-btn-danger {
   min-width: var(--df-size-150);
 }
 
-.device-handoff-caution {
+/* The handoff dialog: what the chosen target does (one line, kept even when empty, so nothing moves). */
+.handoff-target-hint {
+  min-height: var(--df-size-1p5em);
+}
+
+.handoff-folder-row > .device-dialog-hint {
+  flex: 1;
+  min-width: var(--df-size-150);
+}
+
+/* What linking a folder writes there, on a line of its own under the button. */
+.handoff-folder-row > .handoff-link-note {
+  flex-basis: 100%;
+}
+
+.device-handoff-caution,
+.handoff-default-missing {
   padding: var(--df-sp-4) var(--df-sp-px-11);
   border-radius: var(--df-rad-md);
   background: var(--amber-surface);

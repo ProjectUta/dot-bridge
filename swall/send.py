@@ -604,7 +604,9 @@ def deliver(config, repo, store, item, preview=None, *, gh_runner=None, lang="zh
 
 _COMPOSE_TYPES = ("提问", "请求", "交接", "闲聊")  # i18n: wire
 _LOCAL_PATH_RE = re.compile(
-    r"(?:[A-Za-z]:\\[^\s\"'<>|]+|\\\\[^\s\\]+\\[^\s\"'<>|]+|/(?:Users|home|Volumes)/[^\s\"'<>|]+)"
+    # A drive path with either slash (as Python and many tools print it; never the scheme of a URL), a UNC share,
+    # a home folder on macOS or Linux.
+    r"(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/][^\s\"'<>|]+|\\\\[^\s\\]+\\[^\s\"'<>|]+|/(?:Users|home|Volumes)/[^\s\"'<>|]+)"
 )
 _EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _MENTION_RE = re.compile(r"(?<![A-Za-z0-9._%+-])@[A-Za-z0-9_-]{2,}")

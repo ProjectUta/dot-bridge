@@ -133,7 +133,7 @@ class ClientApiTests(unittest.TestCase):
             self.assertTrue(fresh["choice_required"])
             self.assertEqual(fresh["language"], "ja")
             self.assertIsNone(fresh["backend"])
-            self.assertIsNone(fresh["handoff_target"])
+            self.assertIsNone(fresh["handoff_targets"]["default"])
             self.assertFalse(api.client_set_backend("none")["ok"])
             self.assertFalse(api.client_set_backend("none", 1)["ok"])
             self.assertFalse(api.client_set_preferences({"ai_backend": "none"})["ok"])
@@ -143,14 +143,16 @@ class ClientApiTests(unittest.TestCase):
             self.assertEqual(api.client_preferences()["backend"], "none")
             self.assertIn("不使用 AI 分析", api.client_status()["extra"])
             self.assertIn("none", [o["id"] for o in api.client_api_providers()["options"]])
-            for value in ("claude", "file", "none", "api-openai", [], 1):
+            for value in ("claude", "file", "none", "api-openai", [], 1, None):
+                # The target is saved by set_handoff_default only.
                 self.assertFalse(api.client_set_preferences({"handoff_target": value})["ok"])
             targets.return_value = ["codex-cli"]
-            self.assertTrue(api.client_set_preferences(dict(handoff_target=None))["ok"])
-            self.assertIsNone(api.client_preferences()["handoff_target"])
-            self.assertEqual(api.get_settings()["handoff"], "file")
+            self.assertTrue(api.set_handoff_default(None)["ok"])
+            self.assertIsNone(api.client_preferences()["handoff_targets"]["default"])
+            self.assertEqual(api.get_settings()["handoff_targets"]["suggested"], "codex-cli")
+            self.assertEqual(api.set_handoff_default("codex-cli")["targets"]["default"], "codex-cli")
             with TemporaryDirectory() as folder, patch("swall.groupadmin._workdir", return_value=folder):
-                saved = dict(language="en", default_workdir=folder, handoff_target="codex-cli")
+                saved = dict(language="en", default_workdir=folder)
                 self.assertTrue(api.client_set_preferences(saved)["ok"])
                 prefs = api.client_preferences()
                 for field, value in saved.items():

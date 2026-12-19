@@ -109,7 +109,7 @@ class DevicesJourney(unittest.TestCase):
         expect(field).to_have_value(TEXT)
 
         # An open review must close on exit, and an outstanding one must not reopen it.
-        page.get_by_text("转到 AI", exact=True).click()
+        page.get_by_text("转到 AI…", exact=True).click()
         modal = page.locator(".device-modal")
         expect(modal).to_be_visible()
         switch({"group": group})
@@ -204,7 +204,7 @@ class DevicesJourney(unittest.TestCase):
         stack.enter_context(patch.object(desktop, "launch", return_value=True))
         stack.enter_context(patch.object(webui.Api, "_available_targets", return_value=["codex"]))
         stack.enter_context(patch.object(handoff, "available_targets", return_value=["codex"]))
-        self.launch = stack.enter_context(patch.object(handoff, "open_handoff", return_value=True))
+        self.launch = stack.enter_context(patch.object(handoff, "open_handoff", return_value={"outcome": "folder"}))
         self.errors = []
         self.a = self.session(self.host.a._store)
         self.b = self.session(self.host.b._store)
@@ -448,7 +448,7 @@ class DevicesJourney(unittest.TestCase):
         expect(task.locator(".device-task-dir-val")).to_have_text(DIRECTORY)
         self.launch.assert_not_called()
         self.shot(self.a.chat, "12-task-card")
-        task.get_by_text("转到 AI", exact=True).click()
+        task.get_by_text("转到 AI…", exact=True).click()
         modal = self.a.chat.locator(".device-modal")
         expect(modal.locator(".device-handoff-select")).to_have_value("codex", timeout=30000)
         expect(modal).to_contain_text("安排下一步计划")
@@ -460,6 +460,10 @@ class DevicesJourney(unittest.TestCase):
         expect(raw).to_contain_text(DIRECTORY)
         expect(raw).not_to_contain_text(TEXT)
         self.assertNotRegex(raw.text_content(), r"[0-9a-fA-F]{32}|mention:|## 已读确认")
+        # An AI needs a working folder first; with none chosen for device messages only the file can go.
+        expect(modal.locator(".handoff-folder-row")).to_contain_text("还没有为设备消息选文件夹")
+        expect(modal.get_by_text("已核对，确认转交", exact=True)).to_be_disabled()
+        modal.locator(".device-handoff-select").select_option("file")
         expect(modal.get_by_text("已核对，确认转交", exact=True)).to_be_enabled()
         self.shot(self.a.chat, "13-handoff-review")
         modal.get_by_text("取消", exact=True).click()

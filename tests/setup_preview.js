@@ -413,11 +413,14 @@ async function checkApiForm(query) {
     wizard.window.pywebview = {api: Object.assign({
       client_handshake: () => ({ok: true, language: "en"}),
       client_preferences: () => ({ok: true, language: "en", languages: [], default_workdir: null, backend: null,
-        choice_required: true, handoff_options: [{id: "codex-cli", label: "Codex CLI"}], handoff_target: null}),
+        choice_required: true, handoff_targets: {options: [{id: "codex-cli", label: "Codex CLI", kind: "cli"},
+          {id: "file", label: "Just open the handoff folder", kind: "file"}], default: null, default_missing: null,
+          suggested: "codex-cli"}}),
       client_setup_status: () => ({ok: true, ready: false, git: {available: false, download: {version: "2.0"}},
         gh: {available: true}, github: {logged_in: false, plaintext: false}, identity: {source: "missing"},
         cli: [], api: [], options: []}),
       client_set_preferences: values => { calls.push(["save", values]); return {ok: true}; },
+      set_handoff_default: id => { calls.push(["save", {handoff_target: id}]); return {ok: true}; },
       client_setup_install: (tool, confirmed) => { calls.push(["install", tool, confirmed]); return {ok: true, job: "j1", phase: "starting"}; },
       setup_later: () => { calls.push(["later"]); return {ok: true}; },
       setup_minimize: () => { calls.push(["minimize"]); return {ok: true, minimizing: true}; }
@@ -495,7 +498,8 @@ async function checkApiForm(query) {
   assert.deepEqual(signing, [["login", true], ["minimize"], ["cancel"], ["later"]]);
   const inflight = [];
   const saving = nativeWizard(inflight, {
-    client_set_preferences: values => { inflight.push(["save", values]); return new Promise(() => {}); }
+    client_set_preferences: values => { inflight.push(["save", values]); return new Promise(() => {}); },
+    set_handoff_default: id => { inflight.push(["save", {handoff_target: id}]); return new Promise(() => {}); }
   });
   await tick();
   saving.run("setup");
@@ -574,7 +578,7 @@ async function checkApiForm(query) {
     options: [{id: "none", available: true}]};
   const last = nativeWizard(finishing, {
     client_preferences: () => ({ok: true, language: "en", languages: [], default_workdir: null, backend: "none",
-      choice_required: false, handoff_options: [], handoff_target: null}),
+      choice_required: false, handoff_targets: {options: [], default: null, default_missing: null, suggested: "file"}}),
     client_setup_status: () => { finishing.push(["status"]); return ready; },
     setup_finish: () => { finishing.push(["finish"]); return done; }
   });

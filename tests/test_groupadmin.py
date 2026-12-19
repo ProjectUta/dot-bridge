@@ -542,13 +542,14 @@ class GroupAdminTests(GroupAdminFixture):
         item = dict(repo=KEY, filename=LETTER, fingerprint="f")
         self.store.put(item)
         handoff = self.store.handoff_path(item)
-        handoff.parent.mkdir()
+        handoff.parent.mkdir(parents=True)
         handoff.write_bytes(b"handoff")
-        record = handoff.parent / ("a" * 24 + ".json")
-        unrelated = handoff.parent / ("b" * 24 + ".json")
+        # The verification records are in the handoff folder itself; each group's files in a folder of its own.
+        record = handoff.parent.parent / ("a" * 24 + ".json")
+        unrelated = handoff.parent.parent / ("b" * 24 + ".json")
         write_json(record, {"repo": KEY})
         write_json(unrelated, {"repo": other})
-        note = handoff.parent / "notes.json"
+        note = handoff.parent.parent / "notes.json"
         write_json(note, {"repo": KEY})
         history_cache = history._cache_path(self.store.data, KEY)
         write_json(history_cache, {})
@@ -575,7 +576,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertTrue((self.work.repo / "project.txt").exists())
         self.assertTrue(unrelated.exists())
         self.assertTrue(note.exists())
-        for path in (handoff, record, history_cache, changes._directory(self.store, KEY), repo.parent):
+        for path in (handoff, handoff.parent, record, history_cache, changes._directory(self.store, KEY), repo.parent):
             self.assertFalse(path.exists(), path)
 
     def test_removal_accepts_root_alias_and_rejects_link_below_root(self):

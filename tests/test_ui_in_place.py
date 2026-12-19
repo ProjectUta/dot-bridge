@@ -39,9 +39,14 @@ const snapshot = {ok: true, language: "en", reminder_mode: "normal", hotkey: "Al
   starred: [{group: "o/a", filename: "1.md", title: "First"}], status: {level: "ok", line: "Safety wall OK"}};
 const target = {ok: true, group: null, filename: null, chat_open: false};
 const upgrade = {ok: true, available: true, can_upgrade: true, target_version: "2.0"};
-const settings = {ok: true, language: "en", theme: "light", backend: "claude", handoff: "claude", tray_enabled: true,
+const settings = {ok: true, language: "en", theme: "light", backend: "claude", tray_enabled: true,
   options: [{id: "claude", label: "Claude"}, {id: "codex", label: "Codex"}], languages: [{id: "zh", label: "中文"}, {id: "en", label: "English"}],
-  handoff_options: [{id: "claude", label: "Claude"}, {id: "codex", label: "Codex"}], remarks: {}};
+  handoff_targets: {options: [{id: "claude", label: "Claude", kind: "app", folder: "unverified", modes: ["new"], logged_in: null},
+             {id: "codex", label: "Codex", kind: "app", folder: "yes", modes: ["new"], logged_in: null},
+             {id: "file", label: "Just open the handoff folder", kind: "file", folder: "no", modes: ["folder"], logged_in: null},
+             {id: "clipboard", label: "Copy the handoff prompt and paste it into a session you are using", kind: "clipboard",
+              folder: "no", modes: ["clipboard"], logged_in: null}],
+    default: "claude", default_missing: null, default_missing_label: null, suggested: "claude"}, remarks: {}};
 const ok = message => () => ({ok: true, message});
 const sidebar = (api, search) => openPage("drawer.html", {search: search || "", api: Object.assign({
   client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => copy(target),
@@ -169,7 +174,7 @@ run(async () => {
 
     def test_a_setting_that_shows_itself_says_nothing_and_a_failure_does(self):
         self.node(SIDEBAR + r"""
-const WRITES = ["set_language", "client_set_backend", "set_backend", "set_handoff", "client_set_preferences",
+const WRITES = ["set_language", "client_set_backend", "set_backend", "set_handoff_default", "client_set_preferences",
                 "set_tray_enabled", "set_close_action", "set_reminder_mode", "set_group_label", "set_remarks", "set_hotkey"];
 const pick = (page, id, value) => { $(id).value = value; page.fire($(id), "change"); };
 const steps = {
@@ -644,6 +649,82 @@ run(async () => {
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
 class ChatInPlaceTests(PageTest):
+    def test_a_letter_read_before_goes_again_and_its_record_says_what_was_done(self):
+        # A letter no longer waiting has "Hand off again…" from its record; each record line is a sentence.
+        self.node(CHAT + r"""
+const rec = over => Object.assign({id: "r1", at: 1767315600, target: "codex", label: "Codex", mode: "new",
+  outcome: "prefilled", code: null, note: true}, over);
+chat.messages[0].handoffs = [rec({outcome: "legacy"})];
+chat.messages[2].handoffs = [rec({target: null, label: "Unknown target", outcome: "legacy", note: false})];
+const page = card();
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 1.md");
+  const labels = all(".msg-actions .btn-soft").map(text);
+  assert.ok(labels.includes("Hand off again…") && !labels.includes("Hand off to AI…"), labels.join("|"));
+  assert.ok(text(one(".msg-handoff-text")).startsWith("Handed off to Codex by an older version · "));
+  assert.equal(text(one(".msg-handoff-note")), "Open handoff file");
+  await open(page, "Title 3.md");
+  assert.ok(text(one(".msg-handoff-text")).startsWith("Handed off by an older version (target unknown)"));
+  assert.equal(one(".msg-handoff-note"), null);
+  const say = r => window.DotBridgeHandoff.recordText(r).split(" · ")[0];
+  assert.deepEqual([say(rec({target: "file", label: "Just open the handoff folder", outcome: "folder"})),
+                    say(rec({target: "clipboard", label: "Copy the handoff prompt", outcome: "clipboard"})),
+                    say(rec({target: "clipboard", outcome: "failed"})), say(rec({outcome: "failed"})),
+                    say(rec({target: "file", outcome: "legacy"}))],
+                   ["Opened the handoff folder", "Copied the handoff prompt", "Could not copy the handoff prompt",
+                    "Handoff to Codex failed", "An older version opened the handoff folder"]);
+  assert.equal(window.DotBridgeHandoff.lastTarget([rec({target: "codex-cli"}), rec({outcome: "failed"})]), "codex-cli");
+});
+""")
+
+    def test_the_handoff_dialog_links_a_folder_saying_what_it_writes_and_keeps_the_letters_version(self):
+        self.node(CHAT + r"""
+const option = (id, label, kind, folder, extra) => Object.assign({id, label, kind, folder,
+  modes: [kind === "file" ? "folder" : "new"], logged_in: null}, extra);
+const view = {options: [option("claude", "Claude", "app", "unverified"),
+                        option("agy", "Antigravity", "app", "no", {project: "moon-7"}),
+                        option("codex", "Codex", "app", "yes"), option("file", "Just open the handoff folder", "file", "no")],
+  default: null, default_missing: null, default_missing_label: null, suggested: "codex"};
+const asked = [];
+let linked = false;
+const preview = refs => {
+  asked.push(copy(refs));
+  return {ok: true, token: "t" + asked.length, letters: [{group: "o/g", filename: "2.md", source: "pending", title: "Title 2.md"}],
+    groups: [{group: "o/g", label: "G", workspace: linked ? "/work/g" : null, workspace_state: linked ? "linked" : "missing",
+              reviewed_copy: "/data/g/.bridge"}], targets: copy(view), sessions: [], blocked: []};
+};
+const page = card({handoff_preview: preview, client_choose_workdir: () => ({path: "/work/g"}),
+                   client_link_workdir: () => { linked = true; return {ok: true}; }});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  page.fire(all(".msg-actions .btn-soft").find(el => text(el) === "Hand off to AI…"), "click");
+  await page.settle();
+  const modal = one(".handoff-modal");
+  const select = modal.querySelector("select");
+  const hint = () => text(modal.querySelector(".handoff-target-hint"));
+  assert.equal(select.value, "codex");
+  assert.equal(text(modal.querySelector(".handoff-link-note")), window.DotBridgeI18n.T("groupadmin.workdir_card_desc"));
+  for (const [id, said] of [["agy", "Does not switch to the working folder; opens in the Antigravity project moon-7"],
+                            ["claude", "May not switch to the working folder (not verified)"], ["codex", ""]]) {
+    select.value = id;
+    page.fire(select, "change");
+    assert.equal(hint(), said);
+  }
+  assert.ok(modal.querySelector(".device-modal-confirm").disabled);   // an AI needs the folder first
+  page.fire(modal.querySelectorAll("button").find(el => text(el) === "Link a working folder…"), "click");
+  await page.settle();
+  // Previewed again with the version the card showed: one that came meanwhile is said, never handed off instead.
+  assert.deepEqual(asked, [[{group: "o/g", filename: "2.md", blob: "b2.md"}], [{group: "o/g", filename: "2.md", blob: "b2.md"}]]);
+  assert.ok(text(modal.querySelector(".handoff-folder-row")).includes("/work/g"));
+  assert.ok(modal.querySelector(".handoff-link-note"));               // what linking wrote stays said
+  assert.equal(modal.querySelector(".device-modal-confirm").disabled, false);
+});
+""")
+
     def test_a_star_is_set_on_the_spot_and_taken_back_when_it_fails(self):
         self.node(CHAT + r"""
 let answer = defer();
@@ -700,13 +781,13 @@ run(async () => {
   assert.equal(text(cards()[3].querySelector(".msg-title")), "Renamed");
   // Read: nothing is said, the actions go grey where they are, and the card is the same one.
   const actions = () => second.querySelectorAll(".msg-actions .btn-soft").map(el => [text(el), el.disabled]);
-  assert.deepEqual(actions(), [["Mark as read", false], ["Hand off to AI", false], ["Ignore", false], ["Add reply", false]]);
+  assert.deepEqual(actions(), [["Mark as read", false], ["Hand off to AI…", false], ["Ignore", false], ["Add reply", false]]);
   page.fire(second.querySelector(".msg-actions .btn-soft"), "click");
   Object.assign(chat.messages[1], {pending: false, unread: false, read_by_me: true, queue_key: null, handoff_ready: undefined, reply_count: 1});
   marked.resolve({ok: true});
   await page.settle();
   assert.ok(same(cards(), before));
-  assert.deepEqual(actions(), [["Mark as read", true], ["Hand off to AI", true], ["Ignore", true], ["Add reply", true]]);
+  assert.deepEqual(actions(), [["Mark as read", true], ["Hand off to AI…", true], ["Ignore", true], ["Add reply", true]]);
   assert.equal(toast(), "");
   await open(page, "Title 2.md");                                      // closed and opened again: they are gone
   await open(page, "Title 2.md");
@@ -803,12 +884,12 @@ run(async () => {
     def test_a_handoff_or_an_ignore_that_fails_is_said(self):
         self.node(CHAT + r"""
 const refused = () => ({ok: false, error: ""});
-const page = card({handoff: refused, ignore: refused});
+const page = card({handoff_preview: refused, ignore: refused});
 run(async () => {
   await page.ready;
   await page.settle();
   await open(page, "Title 2.md");
-  for (const [label, said] of [["Hand off to AI", "Could not hand off"], ["Ignore", "Could not ignore"]]) {
+  for (const [label, said] of [["Hand off to AI…", "Could not hand off"], ["Ignore", "Could not ignore"]]) {
     page.fire(all(".msg-actions .btn-soft").find(el => text(el) === label), "click");
     await page.settle();
     assert.equal(toast(), said);

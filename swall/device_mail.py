@@ -1,4 +1,5 @@
 """Signed immutable envelopes and recipient-only detached read receipts."""
+import time
 
 from . import analyze, backends, device_protocol as p, device_repo as remote
 from . import device_attachments as attachments, device_cloud, device_project, projects, handoff, i18n, outbox, send
@@ -199,6 +200,11 @@ def messages(store, peer, project="all"):
     rows = []
     lang = i18n.current(store.data)
     manual = backends.confirmed_skip(store.data)
+    records = {}
+    for item in data.get("messages", {}).values():
+        rows_of = state.get("handoffs", {}).get(store.key("devices", item["id"]))
+        records[item["id"]] = [r for r in rows_of if isinstance(r, dict)] if isinstance(rows_of, list) else []
+    handed = {key for key, rows_of in records.items() if any(map(handoff.handed, rows_of))}
     for item in data.get("messages", {}).values():
         if peer != (item["to"] if item["from"] == me else item["from"]):
             continue
@@ -213,7 +219,11 @@ def messages(store, peer, project="all"):
                         analysis_notice=i18n.t("no_ai_notice", lang) if manual else None,
                         analysis_state="none" if manual else "error" if error else "ready" if report else "pending",
                         prior_risk=analyze.prior_risk(item, me),
-                        handoff_ready=reviewable(item) and (manual or bool(report and not error)))
+                        # A read message handed off before can go again, elsewhere: a handoff is not a read.
+                        handoff_ready=(reviewable(item) or item["id"] in handed)
+                        and (manual or bool(report and not error)))
+            if records[item["id"]]:
+                view["handoffs"] = [handoff.record_view(store, r, lang) for r in records[item["id"]]]
         rows.append(view)
     for task in state["outbox"].values():
         if (task["group"] != repo["key"] or task["kind"] != "device" or task["identity"] != outbox._identity(repo)):
@@ -225,7 +235,9 @@ def messages(store, peer, project="all"):
             for view in rows:
                 if view["id"] == row["message"]:
                     view["receipt"] = task["status"]
-                    if "card" not in view:
+                    # Marked as read and never handed off: no handoff (as once it is read). One handed off before
+                    # goes again, whatever its receipt does; so does a card.
+                    if "card" not in view and view["id"] not in handed:
                         view["handoff_ready"] = False
         else:
             rows.append(dict({k: row[k] for k in (FIELDS | OPTIONAL) - {"sig"} if k in row}, delivery=task["status"],
@@ -240,9 +252,13 @@ def messages(store, peer, project="all"):
         row["chain"] = chain(data["messages"], names, row)
         row["card_state"] = "sent" if row["from"] == me else "pending"
         if row["to"] == me:
-            row.update(state.get("card_history", {}).get(row["id"], {}))
-            if row["card_state"] == "continued":
-                row["handoff_ready"] = False
+            # Continued: the last record that opened it on this device (or the previous version's). It can be
+            # continued again, elsewhere.
+            done = [r for r in records.get(row["id"], ()) if r.get("outcome") in (*handoff.CONTINUED, "legacy")]
+            if done:
+                at = done[-1].get("at")
+                row.update(card_state="continued", continued_by=done[-1].get("target"),
+                           continued_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at)) if at else None)
     if project == "none":
         rows = [r for r in rows if "project" not in r]
     elif project != "all":
@@ -349,25 +365,34 @@ def plan(config, store, data, snap, action, values, *, preview=True):
     p.require(item and item["pinned"] == snap.pin and data["pin"] == snap.pin, STALE)
     check_original(config, data, snap, item)
     base.update(id=item["id"], pin=snap.pin)
-    p.require(item["to"] == me and (not item["read"] or action == "continue"), STALE)
+    # Handing off (or continuing a card) again is never refused for being read: it is not a read.
+    p.require(item["to"] == me and (not item["read"] or action != "read"), STALE)
     base.update(sender=members[item["from"]], raw=item["raw"])
     if action in ("handoff", "continue"):
         target = values["target"]
         lang = i18n.current(store.data)
         report = handoff.require_analysis(item, me, lang, data=store.data)
-        if action == "continue":
-            p.require("card" in item and item["id"] not in store.read().get("card_history", {}), STALE)
-            p.require(target in handoff.card_targets(config), "无效的 AI 后端")
+        # The one TargetView of every handoff; a card's also lists the APIs, for advice only.
+        view = handoff.targets(config, store.data, devices=True, cards=action == "continue")
+        option = next((o for o in view["options"] if o["id"] == target), None)
+        p.require(option is not None and (action == "continue") == ("card" in item), "无效的 AI 后端")
+        if action == "continue" and option["kind"] == "api":
+            # Nothing is checked out or opened: the API is sent the review below (no local paths) and answers.
+            base.update(card=item["card"], workspace=None, workspace_state="none", host=option["host"])
+        elif action == "continue":
             project = device_project.coordinates(item["card"])
             if preview:
                 device_project.check(config, **project)
             folder = values.get("workspace")
-            base.update(card=item["card"], workspace=device_project.workspace(config, store, project, folder))
+            base.update(card=item["card"], workspace=device_project.workspace(config, store, project, folder),
+                        workspace_state="linked")
         else:
-            p.require("card" not in item and (target == "file" or target in handoff.available_targets(config)),
-                      "无效的 AI 后端")
+            # The registered project the message is tagged with, else the folder chosen for device messages; never
+            # Dot Bridge's own data folder.
+            folder, status = handoff.device_folder(store, item)
+            base.update(workspace=None if folder is None else str(folder), workspace_state=status)
         base.update(target=target, analysis=report, language=lang, prior_risk=analyze.prior_risk(item, me),
-                    goal="continue" if "card" in item else "brief")
+                    goal="continue" if "card" in item else "brief", targets=view)
     return base, item
 
 
@@ -385,7 +410,7 @@ def check_original(config, data, snap, item):
 def check_handoff(store, repo, item):
     data = store.read()["devices"]
     p.require(data["repo"] == repo and data["status"] == "active" and data["pin"] == item["pinned"]
-              and data["messages"].get(item["id"]) == item and reviewable(item) and item["to"] == repo["me"], STALE)
+              and data["messages"].get(item["id"]) == item and item["to"] == repo["me"], STALE)
     snap = remote.snapshot(Git(repo["path"]), repo, data)
     p.require(snap.status == "active" and snap.pin == item["pinned"], STALE)
     check_original(dict(max_letter_bytes=data["limit"]), data, snap, item)
@@ -401,50 +426,52 @@ def confirm(config, store, data, snap, plan, item):
     seed = p.load_seed(store, snap.roster.members[me])
     path = remote.RECEIPTS + "/" + item["id"] + ".json"
     pending = any(t["group"] == repo["key"] and t["filename"] == path for t in store.read()["outbox"].values())
-    p.require(not pending or action == "continue", "回执已在队列")
-    result = {}
+    # A handoff is not a read: a receipt on its way (or failed and kept for a retry) only stops another read.
+    p.require(not pending or action != "read", "回执已在队列")
     if action in ("handoff", "continue"):
-        check_handoff(store, repo, item)
-        launch = repo
-        if action == "continue":
-            project = device_project.coordinates(item["card"])
-            device_project.check(config, **project)
-            folder = device_project.workspace(config, store, project, plan["workspace"], confirm=True)
-            p.require(folder == plan["workspace"], STALE)
-            device_project.checkout(config, folder, project)
-            check_handoff(store, repo, item)
-            from . import device_rules
-            projects.register(store, folder, "continue", project["repo"], branch=project["branch"],
-                              name=item.get("project", {}).get("name"))
-            projects.follow(store, item["from"], folder=folder)
-            device_rules.update(store, folder)
-            launch = dict(repo, kind="devices", project_folder=folder)
-        note = handoff.write_device_handoff(store, item, plan)
-        target = plan["target"]
-        if target == "manual":
-            handoff._open_target(folder)
-            result["sheet"] = note.read_text(encoding="utf-8")
-        elif target in handoff.apibackends.LABELS:
-            result["response"] = handoff.api_continue(config, target, note)
-        elif not handoff.open_handoff(launch, note, target, config=config, data=store.data):
-            return dict(ok=True, launched=False, queued=False)
-    now = p.now()
-    task = None
-    if not item["read"] and not pending:
-        row = p.sign(seed, "receipt", {"from": me, "to": item["from"], "at": now, "message": item["id"]})
-        task = outbox._task(repo, "device", path, snap.pin, envelope=row)
+        return _hand_off(config, store, repo, plan, item)
+    p.require(not item["read"], STALE)
+    row = p.sign(seed, "receipt", {"from": me, "to": item["from"], "at": p.now(), "message": item["id"]})
+    task = outbox._task(repo, "device", path, snap.pin, envelope=row)
     with store.edit() as state:
-        if task:
-            state["outbox"][task["id"]] = task
-        if action == "continue":
-            history = dict(card_state="continued", continued_at=now, continued_by=target)
-            state.setdefault("card_history", {})[item["id"]] = history
-            state["last_card_target"] = target
+        state["outbox"][task["id"]] = task
+    return dict(ok=True, queued=True, job=task["id"], launched=False, groups=[])
+
+
+def _hand_off(config, store, repo, plan, item):
+    """A device message handed off, or a card continued: one record, never a read (no receipt is queued, the message
+    stays as it was) and never refused for having been done before. A card is checked out in its project folder
+    first; an API is only sent the review (api_payload) and its answer is kept (handoff.ask_api)."""
+    check_handoff(store, repo, item)
+    target, workspace = plan["target"], plan["workspace"]
+    if plan["action"] == "continue" and "host" not in plan:
+        project = device_project.coordinates(item["card"])
+        device_project.check(config, **project)
+        folder = device_project.workspace(config, store, project, workspace, confirm=True)
+        p.require(folder == workspace, STALE)
+        device_project.checkout(config, folder, project)
+        check_handoff(store, repo, item)
+        from . import device_rules
+        projects.register(store, folder, "continue", project["repo"], branch=project["branch"],
+                          name=item.get("project", {}).get("name"))
+        projects.follow(store, item["from"], folder=folder)
+        device_rules.update(store, folder)
+        with store.edit() as state:
             state.setdefault("card_workspaces", {})[project["repo"].casefold()] = folder
-            result.update(history)
-    return dict(ok=True, queued=bool(task), job=task["id"] if task else None,
-                launched=action != "read" and plan["target"] != "manual",
-                groups=[], **result)
+    if "host" in plan:
+        outcome = handoff.ask_api(config, store, item, target, handoff.api_payload(store, item, plan))
+        note = outcome.get("reply")
+    else:
+        note = handoff.write_device_handoff(store, item, plan)
+        outcome = handoff.open_handoff(dict(repo, kind="devices"), note, target, config=config, data=store.data,
+                                       workspace=workspace)
+    record = handoff.new_record(target, outcome, at=time.time(), workspace=workspace,
+                                note=handoff.note_name(store, note) if note else None)
+    handoff.add_records(store, [(store.key("devices", item["id"]), record)])
+    result = dict(ok=outcome["outcome"] != "failed", outcome=outcome["outcome"],
+                  launched=outcome["outcome"] in ("prefilled", "started"), queued=False, groups=[], record=record["id"])
+    result.update((k, outcome[k]) for k in ("code", "error", "response") if outcome.get(k))
+    return result
 
 
 def _prepare(config, data, snap, task, items):

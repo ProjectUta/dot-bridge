@@ -143,10 +143,14 @@ function api(state) {
     client_handshake: () => ({ok: true, language: state.language}),
     drawer_data: () => ({ok: true, language: state.language, groups: [], pending: []}),
     get_settings: () => ({ok: true, language: state.language, theme: "light", backend: "claude", hotkey: "Alt+Z",
-      tray_enabled: true, handoff: state.handoff ? "file" : null,
+      tray_enabled: true,
       options: [{id: "claude", label: state.language === "zh" ? "Claude（本机）" : "Claude (local)"},
                 {id: "codex", label: "Codex", available: false}],
-      handoff_options: state.handoff ? [{id: "claude", label: "Claude Code"}] : [],
+      // The one TargetView, its labels in the backend's language: "file" and "clipboard" are always there.
+      handoff_targets: {options: [...(state.handoff ? [{id: "claude", label: "Claude Code", kind: "app"}] : []),
+                                  {id: "file", label: state.language === "zh" ? "只打开交接单所在文件夹" : "Just open the handoff folder", kind: "file"},
+                                  {id: "clipboard", label: state.language === "zh" ? "复制交接提示" : "Copy the handoff prompt", kind: "clipboard"}],
+                        default: null, default_missing: null, suggested: state.handoff ? "claude" : "file"},
       languages: [{id: "zh", label: "中文"}, {id: "en", label: "English"}, {id: "ja", label: "日本語"}]}),
     set_language: next => { state.language = next; return {ok: true, message: "ok"}; }
   };
@@ -168,7 +172,7 @@ run(async () => {
   for (const handoff of [true, false]) {
     let page = await opened("zh", handoff);
     const zh = card();
-    assert.ok(zh[0].includes("转到去处") && zh[0].includes(handoff ? "未设置" : "未检测到可用 AI 工具"), zh[0].join(" | "));
+    assert.ok(zh[0].includes("转交时先选好") && zh[0].includes(handoff ? "按推荐（Claude Code）" : "按推荐（只打开交接单所在文件夹）"), zh[0].join(" | "));
     await switchTo(page, "en");
     await page.settle();
     const switched = card();
@@ -178,8 +182,9 @@ run(async () => {
     page = await opened("en", handoff);
     const direct = card();
     assert.deepEqual(switched, direct);
-    for (const want of ["More settings", "Language", "AI analysis backend", "Handoff target", "Shortcut",
-                        "Start Dot Bridge at sign-in", "When closing the window", "Codex (unavailable)", handoff ? "Not set" : "No AI tools found"]) {
+    for (const want of ["More settings", "Language", "AI analysis backend", "Preselected handoff target", "Shortcut",
+                        "Start Dot Bridge at sign-in", "When closing the window", "Codex (unavailable)",
+                        handoff ? "Suggested (Claude Code)" : "Suggested (Just open the handoff folder)"]) {
       assert.ok(direct[0].includes(want), want + " in " + direct[0].join(" | "));
     }
     assert.deepEqual(direct[0].filter(t => CJK.test(t)), ["中文", "日本語"]);   // the language names stay

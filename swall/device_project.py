@@ -202,6 +202,11 @@ def checkout(config, folder, project):
     git = Git(folder, tools=Tools(config))
     sha = project["commit"]
     name = "handoff-" + sha[:7]
+    # Continued here before: the folder is on this card's branch, at its commit or past it (what the AI it went to
+    # did, committed or not). Nothing is fetched or checked out again, and that work stays for the next target.
+    if (git.text("branch", "--show-current") == name
+            and git.run("merge-base", "--is-ancestor", sha, "HEAD", check=False).returncode == 0):
+        return
     dirty = "工作区有未提交的改动，请先处理后再接手"
     require(not git.text("status", "--porcelain", "--untracked-files=all"), dirty)
     git.fetch(project["branch"])

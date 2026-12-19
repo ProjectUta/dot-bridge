@@ -424,15 +424,18 @@ def handoff(gh, a, b, sender, peer):
         item, = [m for m in mail.messages(b, sender)["messages"] if "card" in m]
         check(item["card"] == card and item["card_state"] == "pending", "card mismatch")
 
-    with step("9d B confirms manual continuation, checks out exact commit and receives relay instructions"):
+    with step("9d B continues (only the handoff folder), checks out exact commit and receives relay instructions"):
         folder = device_project.clone_folder(b, project["repo"])
         with patch.object(mail.handoff, "_open_target") as opened:
-            result = change(b, "continue", id=item["id"], target="manual", workspace=str(folder))
-            opened.assert_called_once_with(str(folder))
+            result = change(b, "continue", id=item["id"], target="file", workspace=str(folder))
+            opened.assert_called_once()
+        check(result["outcome"] == "folder" and not result["queued"], "not continued as a record")
         git = gitio.Git(folder)
         check(git.text("rev-parse", "HEAD") == project["commit"], "wrong checkout")
         check(git.text("branch", "--show-current") == "handoff-" + project["commit"][:7], "wrong branch")
-        check("--continues " + item["id"] in result["sheet"], "missing relay instructions")
+        record = b.read()["handoffs"][b.key("devices", item["id"])][-1]
+        note = mail.handoff.note_path(b, record["note"]).read_text(encoding="utf-8")
+        check("--continues " + item["id"] in note, "missing relay instructions")
         sync(b)
         check(any(m.get("card_state") == "continued" for m in mail.messages(b, sender)["messages"]), "lost state")
 
@@ -491,7 +494,7 @@ def fresh_folder(gh, root, a, b, sender, peer):
         item, = [m for m in mail.messages(b, sender)["messages"] if m.get("card", {}).get("repo") == gh.fresh]
         cloned = device_project.suggest(CONFIG, b, device_project.coordinates(item["card"]))
         with patch.object(mail.handoff, "_open_target"):
-            change(b, "continue", id=item["id"], target="manual", workspace=cloned)
+            change(b, "continue", id=item["id"], target="file", workspace=cloned)
         check((Path(cloned) / "note.txt").read_text() == "first\n", "bad clone")
         (Path(cloned) / "note.txt").write_text("second\n")
         relay = cli(b, "--to", sender, "--stdin", "--path", cloned, "--continues", item["id"])

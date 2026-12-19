@@ -400,15 +400,13 @@ class LetterPathTests(ReadsIn, OutboxFixture):
             self.assert_reads_in(lang, shown["title"], stored["title"])
             self.assert_reads_in(lang, shown["text"], stored["text"])
 
-    def test_handoff_that_cannot_queue_its_receipt_leaves_a_chinese_notice(self):
+    def test_a_handoff_queues_no_receipt_so_a_refusing_queue_leaves_no_notice(self):
         i18n.save(self.store.data, "en")
         refused = "该信已有投递任务，请先处理"
-        with patch.object(outbox, "enqueue_task", side_effect=ValueError(refused)):
+        with patch.object(outbox, "enqueue_task", side_effect=ValueError(refused)) as enqueue:
             self.handoff(A)
-        notice, = self.store.read()["notices"]
-        self.assertEqual({k: notice.get(k) for k in ("title", "text", "title_key", "text_key", "params")},
-                         dict(title="已读未同步", text=f"{A}：{refused}", title_key="api_notice_read_unsynced",
-                              text_key="api_notice_delivery_failed", params=dict(filename=A, detail=refused)))
+        enqueue.assert_not_called()
+        self.assertEqual(self.store.read()["notices"], [])
 
 
 class ProtocolNoticeTests(upgrade_tests.UpgradeTests):

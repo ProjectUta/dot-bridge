@@ -572,7 +572,8 @@ def _remove_plan(store, config, entry, *, include_clone=True):
     files = set()
 
     def handoff(item):
-        path = store.handoff_path(item)
+        # Where a handoff file was before each group had a folder of its own (the folder goes as a whole below).
+        path = store.data.absolute() / "handoff" / store.handoff_path(item).name
         files.update((path, path.with_suffix(".command")))
 
     for path in _safe_child(store.data, "handoff").glob("*.json"):
@@ -600,13 +601,13 @@ def _remove_plan(store, config, entry, *, include_clone=True):
         state["notices"] = [row for row in state["notices"] if row["key"] not in aliases]
         ids = {row["id"] for row in state["notices"]}
         state["notice_tray"] = [i for i in state.get("notice_tray", []) if i in ids]
-    for field in ("handled", "handed_off_at", "handoff_backends", "plans", "mentions", "mention_retries", "seen", "shown",
-                  "own_status_commits"):
+    for field in ("handled", "handed_off_at", "handoff_backends", "handoffs", "plans", "mentions", "mention_retries",
+                  "seen", "shown", "own_status_commits"):
         mapping = state.get(field, {})
         for token in list(mapping):
             parts = json.loads(token)
             if parts[0] in aliases:
-                if field in ("handled", "handed_off_at", "handoff_backends") and len(parts) == 3:
+                if field in ("handled", "handed_off_at", "handoff_backends", "handoffs") and len(parts) == 3:
                     handoff(dict(zip(("repo", "filename", "fingerprint"), parts)))
                 del mapping[token]
 
@@ -629,7 +630,7 @@ def _remove_plan(store, config, entry, *, include_clone=True):
         for alias in aliases:
             settings.get(field, {}).pop(alias, None)
     for alias in aliases:
-        files.update((changes._directory(store, alias), history._cache_path(store.data, alias)))
+        files.update((changes._directory(store, alias), history._cache_path(store.data, alias), store.handoff_dir(alias)))
     from .bridgeadmin import _receipt
     for operation in ("invite", "join-roster", "announce", "leave", "create", "upgrade"):
         files.add(_receipt(store, operation, key))
