@@ -77,9 +77,11 @@ def _remote(git):
         if url.startswith(("https://github.com/", "git@github.com:")):
             key = groupadmin.parse_link(url)
             require(git.text("remote", "get-url", "--push", "--all", name) == url, "请核对远端推送地址")
-            return name, key, None
-    backup = _unique("previous-origin", names.__contains__) if "origin" in names else None
-    return "origin", None, backup
+            return name, key
+    # No GitHub remote yet: it is added as origin when the project has none, else as Dot Bridge's own (dotbridge),
+    # which a card coming back is continued from too (device_project.remote_of). The user's origin (which points
+    # elsewhere) and their other remotes are never renamed or changed: nothing of theirs is put back on failure.
+    return ("origin" if "origin" not in names else _unique("dotbridge", names.__contains__)), None
 
 
 def _head(git):
@@ -197,7 +199,7 @@ def preview(config, store, path, mode=None, repo=None, runner=None, stamp=None):
             and not any(part.casefold() in (".bridge", ".git") for part in folder.parts), "请选择独立项目目录")
     init = not os.path.lexists(folder / ".git")
     git = Git(folder, tools=SnapshotTools(config), create_hooks=False)
-    remote, key, backup = ("origin", None, None) if init else _remote(git)
+    remote, key = ("origin", None) if init else _remote(git)
     if not key and mode is None:
         return dict(ok=True, needs_choice=True, folder=str(folder), recommended="new",
                     options=["new", "shared", "existing"],
@@ -221,6 +223,9 @@ def preview(config, store, path, mode=None, repo=None, runner=None, stamp=None):
                 "请先完成正在进行的 Git 操作")
     head = "" if init else _head(git)
     current = "main" if init else git.text("branch", "--show-current")
+    # The branch's own upstream, read here: the snapshot below runs Git in a temporary environment.
+    upstream = "" if init else git.run("rev-parse", "--symbolic-full-name", "@{upstream}",
+                                       check=False).stdout.decode().strip()
     orphan = mode in ("shared", "existing")
     device = store.read().get("devices", {}).get("repo", {})
     exe, gh = send.gh_command(config, runner, timeout=30)
@@ -267,7 +272,7 @@ def preview(config, store, path, mode=None, repo=None, runner=None, stamp=None):
     if remote_head:
         require(head and git.is_ancestor(remote_head, head), "远端有新提交，请先同步项目")
     plan = dict(folder=str(folder), repo=key, mode=mode, stamp=stamp, init=init,
-                ignore=init and not os.path.lexists(folder / ".gitignore"), remote=remote, backup=backup,
+                ignore=init and not os.path.lexists(folder / ".gitignore"), remote=remote,
                 private=private, branch=branch, current=current, orphan=orphan, head=head, remote_head=remote_head)
     with tempfile.TemporaryDirectory(dir=store.data) as tmp:
         plan["tree"] = _snapshot(git, plan, Path(tmp), True)
@@ -275,8 +280,9 @@ def preview(config, store, path, mode=None, repo=None, runner=None, stamp=None):
         _scan(git, plan)
     plan["commit_message"] = "Dot Bridge 交接存档 " + stamp if dirty else None
     plan["push"] = dirty or head != remote_head
-    plan["track"] = plan["push"] or git.run("rev-parse", "--symbolic-full-name", "@{upstream}",
-                                            check=False).stdout.decode().strip() != f"refs/remotes/{remote}/{branch}"
+    # The branch's own upstream on another remote (the user's) stays as it is: it is never pointed at Dot Bridge's.
+    plan["track"] = ((not upstream or upstream.startswith(f"refs/remotes/{remote}/"))
+                     and (plan["push"] or upstream != f"refs/remotes/{remote}/{branch}"))
     plan["steps"] = _steps(plan, "zh")
     return plan
 
@@ -288,8 +294,8 @@ def _steps(plan, lang):
     branch, mode = plan["branch"], plan["mode"]
     return [text for flag, text in (
         (plan["init"], "git init -b main"), (plan["ignore"], label("ignore")),
-        (plan["backup"], label("rename", plan["backup"])),
-        (mode == "new", label("private", plan["repo"])), (mode, label("remote", plan["repo"])),
+        (mode == "new", label("private", plan["repo"])),
+        (mode, i18n.t("archive_remote", lang, remote=plan["remote"], value=plan["repo"])),
         (plan["orphan"], label("orphan", branch)),
         (not plan["current"] and not plan["orphan"], label("branch", branch)),
         (plan["commit_message"], plan["commit_message"]), (True, label("scan")),
@@ -376,10 +382,8 @@ def _execute(config, store, plan, runner):
         require(info.get("private") is True and info.get("full_name") == key, CHANGED)
         with projects.edit(store) as db:
             db.setdefault("created", {})[key] = str(folder)
-    if plan["backup"]:
-        git.run("remote", "rename", "origin", plan["backup"])
     if plan["mode"]:
-        git.run("remote", "add", "-t", plan["branch"], "origin", "https://github.com/" + key + ".git")
+        git.run("remote", "add", "-t", plan["branch"], plan["remote"], "https://github.com/" + key + ".git")
     if plan["push"]:
         try:
             _push(git, plan, sha)

@@ -12,7 +12,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 import zipfile
 
 import main
@@ -1038,6 +1038,60 @@ class Delivery(unittest.TestCase):
         self.assertEqual(task["envelope"]["project"], dict(name="garden", repo="Fern/library"))
         self.assertEqual(task["envelope"]["card"]["commit"], self.git.text("rev-parse", "HEAD"))
 
+    def test_a_project_with_its_own_origin_keeps_it_and_its_upstream(self):
+        self.archive_fixture()
+        self.git.run("init", "-b", "main")
+        self.git.run("add", ".")
+        self.git.run("commit", "-m", "initial")
+        own = "https://git.example.invalid/fern/garden.git"
+        self.git.run("remote", "add", "origin", own)
+        self.git.run("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git.run("branch", "--set-upstream-to", "origin/main")
+        plan = self.preview_folder("new")
+        self.assertEqual(plan["remote"], "dotbridge")
+        self.assertNotIn("backup", plan)
+        self.assertFalse(plan["track"])
+        self.assertIn("Add remote dotbridge: " + plan["repo"], plan["steps"])   # as shown, in the settings' language
+        self.assertFalse(any("origin" in step for step in plan["steps"]))
+        with patch.object(project_archive, "_push", side_effect=RuntimeError):
+            with self.assertRaisesRegex(ValueError, "推送失败"):
+                self.confirm_folder(plan)
+        for _ in range(2):
+            self.assertEqual(self.git.text("remote", "get-url", "origin"), own)
+            self.assertEqual(self.git.text("remote", "get-url", "dotbridge"), "https://github.com/" + plan["repo"] + ".git")
+            self.assertEqual(self.git.text("rev-parse", "--abbrev-ref", "@{upstream}"), "origin/main")
+            retry = self.preview_folder()
+            self.assertEqual((retry["remote"], retry["repo"], retry["track"]), ("dotbridge", plan["repo"], False))
+            self.confirm_folder(retry)
+        self.assertEqual(self.created, [plan["repo"]])
+        # Its card coming back to this device is continued in this folder, from Dot Bridge's remote.
+        target = dict(repo=plan["repo"], branch="main", commit=self.git.text("rev-parse", "HEAD"))
+        self.assertEqual(project.remote_of(self.folder, plan["repo"]), ("dotbridge", plan["repo"]))
+        self.assertEqual(project.workspace(self.config, self.store, target, str(self.folder)), str(self.folder))
+        self.assertEqual(project.suggest(self.config, self.store, target), str(self.folder))
+        self.assertEqual(projects.origin(self.folder), plan["repo"])
+        # Positive control: the same folder without that remote is no clone of the card's repository.
+        self.git.run("remote", "remove", "dotbridge")
+        self.assertEqual(project.remote_of(self.folder, plan["repo"]), (None, None))
+        with self.assertRaisesRegex(ValueError, "origin"):
+            project.workspace(self.config, self.store, target, str(self.folder))
+
+    def test_a_project_with_no_remote_gets_origin_and_takes_its_card_back(self):
+        self.archive_fixture()
+        self.git.run("init", "-b", "main")
+        self.git.run("add", ".")
+        self.git.run("commit", "-m", "initial")
+        plan = self.preview_folder("new")
+        self.assertEqual(plan["remote"], "origin")     # there is no origin of the user's to keep
+        self.assertIn("Add remote origin: " + plan["repo"], plan["steps"])
+        self.confirm_folder(plan)
+        self.assertEqual(self.git.text("remote").split(), ["origin"])
+        self.assertEqual(self.git.text("rev-parse", "--abbrev-ref", "@{upstream}"), "origin/main")
+        target = dict(repo=plan["repo"], branch="main", commit=self.git.text("rev-parse", "HEAD"))
+        self.assertEqual(project.workspace(self.config, self.store, target, str(self.folder)), str(self.folder))
+        self.assertEqual(project.suggest(self.config, self.store, target), str(self.folder))
+        self.assertEqual(projects.origin(self.folder), plan["repo"])
+
     def test_forced_secret_and_size_scan(self):
         self.archive_fixture()
         self.git.run("init", "-b", "main")
@@ -1285,7 +1339,7 @@ class Delivery(unittest.TestCase):
             git.return_value.text.return_value = "https://github.com/Fern/sample.git"
             options = api.client_device_card_continue_options(item["id"])
             self.assertEqual(options["workspace"], str(folder))
-            match.assert_called_with(folder, "Fern/sample")
+            match.assert_called_with(folder, "Fern/sample", remote="origin")
             # The TargetView of every handoff: no API is set up here, and "manual" is gone.
             self.assertEqual([o["id"] for o in options["targets"]["options"]], ["codex", "file", "clipboard"])
             key = self.store.key("devices", item["id"])
@@ -1321,7 +1375,8 @@ class Delivery(unittest.TestCase):
             self.assertTrue(second.args[0].startswith("codex://new?") and "&path=" in second.args[0])
 
     def test_dirty_stop_and_exact_checkout(self):
-        with patch.object(project, "Git") as constructor:
+        with patch.object(project, "Git") as constructor, \
+                patch.object(project, "remote_of", return_value=("origin", "Fern/sample")) as remote:
             git = constructor.return_value
             git.text.side_effect = ["main", "?? untracked"]
             with self.assertRaisesRegex(ValueError, "未提交"):
@@ -1331,6 +1386,7 @@ class Delivery(unittest.TestCase):
             git.text.side_effect = ["main", "", "", "c"*40, "handoff-ccccccc"]
             git.run.return_value.returncode = 1
             project.checkout(self.config, self.root, self.project)
+            remote.assert_called_once_with(self.root, "Fern/sample")
             git.fetch.assert_called_once_with("feature/work")
             git.is_ancestor.assert_called_once_with("c"*40, "refs/remotes/origin/feature/work")
             git.run.assert_called_with("checkout", "--no-overwrite-ignore", "-b", "handoff-ccccccc", "c"*40)
@@ -1359,6 +1415,23 @@ class Delivery(unittest.TestCase):
         (self.folder / "tree.txt").write_text("cut")
         with self.assertRaisesRegex(ValueError, "未提交"):
             project.checkout(self.config, self.folder, card)
+
+    def test_a_card_is_fetched_from_dot_bridges_own_remote_beside_the_users_origin(self):
+        with patch.object(project, "Git") as constructor, \
+                patch.object(project, "remote_of", return_value=("dotbridge", "Fern/sample")):
+            git = constructor.return_value
+            git.text.side_effect = ["main", "", "", "c"*40, "handoff-ccccccc"]
+            git.run.return_value.returncode = 1
+            project.checkout(self.config, self.root, self.project)
+            git.fetch.assert_not_called()     # Git.fetch is origin's
+            self.assertIn(call("fetch", "--refmap=", "https://github.com/Fern/sample.git",
+                               "+refs/heads/feature/work:refs/remotes/dotbridge/feature/work"), git.run.call_args_list)
+            git.is_ancestor.assert_called_once_with("c"*40, "refs/remotes/dotbridge/feature/work")
+        with patch.object(project, "Git") as constructor, patch.object(project, "remote_of", return_value=(None, None)):
+            constructor.return_value.text.side_effect = ["main", ""]
+            with self.assertRaisesRegex(ValueError, "origin"):
+                project.checkout(self.config, self.root, self.project)
+            constructor.return_value.fetch.assert_not_called()
 
     def card_item(self):
         row = {"from": self.peer["id"], "to": self.me["id"], "seq": 1, "at": p.now(), "body": "", "card": self.card}
