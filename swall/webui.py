@@ -1412,7 +1412,8 @@ def _save_window(data, **values):
 def _drawer_dropped(api, rect, place, monitors):
     """The user released the sidebar at rect: at the outer left or right edge of its display's work area
     it docks there, anywhere else it floats where it was left (and is never tucked away). Kept for the
-    next start."""
+    next start, with the side it is or was docked to last (drawer_side: where a floating one docks when its
+    place is lost)."""
     snapped = placement.snap(rect, monitors)
     side = api._drawer_side
     if snapped is None:
@@ -1424,7 +1425,7 @@ def _drawer_dropped(api, rect, place, monitors):
         place(target)
     api._drawer_rect, api._drawer_dock, api._drawer_side, api._drawer_inner = target, dock, side, None
     _save_window(api._store.data, drawer_bounds=target,
-                 drawer_docked={"monitor": dock, "side": side} if dock else False)
+                 drawer_docked={"monitor": dock, "side": side} if dock else False, drawer_side=side)
     api._dock_wake.set()
 
 

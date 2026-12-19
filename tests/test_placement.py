@@ -138,6 +138,23 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(placement.sidebar(floating, DISPLAYS), ([-900, 200, 320, 700], None, "right"))
         lost = {"drawer_docked": False, "drawer_bounds": [5000, 200, 320, 700]}
         self.assertEqual(placement.sidebar(lost, DISPLAYS), ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
+        # Floating, it keeps the side it was docked to last (drawer_side) for a later dock on the primary display;
+        # its place lost, it docks there now. Where that side of the primary display is inner (the left here) it
+        # goes where it went before there were sides: the right, docked, or floating there if that is inner, too.
+        self.assertEqual(placement.sidebar(dict(floating, drawer_side="left"), DISPLAYS),
+                         ([-900, 200, 320, 700], None, "left"))
+        self.assertEqual(placement.sidebar(dict(lost, drawer_side="left"), [PRIMARY]),
+                         ([0, 0, 320, 752], [0, 0, 1280, 800], "left"))
+        self.assertEqual(placement.sidebar(dict(lost, drawer_side="left"), DISPLAYS),
+                         ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
+        between = DISPLAYS + [((1280, 0, 2560, 1024), (1280, 0, 2560, 984))]
+        for side in ("left", "right"):
+            self.assertEqual(placement.sidebar(dict(lost, drawer_side=side), between),
+                             ([960, 0, 320, 752], None, "right"))
+        for side in ("up", None, 3):
+            self.assertEqual(placement.sidebar(dict(floating, drawer_side=side), DISPLAYS)[2], "right")
+        docked_left = dict(docked, drawer_side="right")   # docked, drawer_docked says the side
+        self.assertEqual(placement.sidebar(docked_left, DISPLAYS)[2], "left")
         for value in (True, None, "right", {"monitor": "x"}, {"monitor": [0, 0, 1280, 800], "side": "up"}):
             self.assertEqual(placement.sidebar({"drawer_docked": value, "drawer_bounds": [-900, 200, 320, 700]},
                                                DISPLAYS), ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))

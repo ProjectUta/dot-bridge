@@ -156,12 +156,17 @@ def floating(rect, monitors):
 def sidebar(settings, monitors):
     """Where the sidebar opens: (rect, bounds of the display it is docked to or None when floating, side).
     drawer_docked is {"monitor": bounds, "side": "left" | "right"}; one saved before there were sides docks on the
-    right. Without a docked place, or with one that is no longer there, see docked_on."""
+    right. Floating (drawer_docked false), side is the one it was docked to last (drawer_side, the right one when
+    none was saved), for a later dock on the primary display; one whose place is lost docks there now if that side
+    is an outer edge of the primary display, else where it went before there were sides (the right). Without a
+    docked place, or with one that is no longer there, see docked_on."""
     dock = settings.get("drawer_docked")
     if dock is False:
+        side = _side(settings.get("drawer_side"))
         rect = restore(settings.get("drawer_bounds"), monitors)
         if rect:
-            return rect, None, "right"
+            return rect, None, side
+        return docked_on(None, side if side in outer_sides(monitors[0], monitors) else "right", monitors)
     dock = dock if isinstance(dock, dict) else {}
     return docked_on(dock.get("monitor"), dock.get("side"), monitors)
 

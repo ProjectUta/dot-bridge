@@ -1509,6 +1509,49 @@ require("./mock.js");
         webui._drawer_dropped(self.api, [1100, 200, 320, 600], place, displays)    # the inner right one is
         self.assertIsNone(self.api._drawer_dock)
         self.assertEqual(self.api._drawer_side, "left")       # kept for a later dock on the primary display
+        saved = webui.backends.read_settings(self.store.data)
+        self.assertEqual((saved["drawer_docked"], saved["drawer_side"]), (False, "left"))   # and for the next start
+
+    def test_a_floating_sidebar_keeps_the_side_it_was_docked_to_across_a_restart(self):
+        # R-N6: docked at the left, dragged away, started again: it floats where it was left, and docks at the left
+        # where its place is lost; dragged back to an edge it takes that edge, as before.
+        from unittest.mock import MagicMock
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        place = Mock()
+        webui._drawer_dropped(self.api, [3, 200, 320, 600], place, displays)      # docked at the left
+        webui._drawer_dropped(self.api, [600, 100, 320, 600], place, displays)    # dragged away: floats
+        saved = webui.backends.read_settings(self.store.data)
+        self.assertEqual((saved["drawer_docked"], saved["drawer_side"]), (False, "left"))
+        self.api._drawer_side = "right"                                            # as in a new process
+        binding = Mock(screens=[])
+        binding.create_window.side_effect = [MagicMock(), MagicMock()]
+        with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                patch.object(webui, "_monitors", return_value=displays):
+            webui._start_shell(binding, self.api, lock.token, None, None)
+        self.assertEqual((self.api._drawer_rect, self.api._drawer_dock, self.api._drawer_side),
+                         ([600, 100, 320, 600], None, "left"))
+        self.api._drawer_rect = [-900, 200, 320, 600]                            # its display gone meanwhile
+        with patch.object(sys, "platform", "linux"):
+            webui._fit_drawer(self.api, Mock(), displays)
+        self.assertEqual((self.api._drawer_rect, self.api._drawer_dock, self.api._drawer_side),
+                         ([0, 0, 320, 752], [0, 0, 1280, 800], "left"))
+        webui._drawer_dropped(self.api, [958, 100, 320, 600], place, displays)    # to the right edge: docked there
+        self.assertEqual((self.api._drawer_dock, self.api._drawer_side), ([0, 0, 1280, 800], "right"))
+        self.assertEqual(webui.backends.read_settings(self.store.data)["drawer_side"], "right")
+        # Docked at the left and floating again, started where its place is lost and a display is beside the left
+        # of the primary one: on the right, as before there were sides, not between the two displays.
+        webui._drawer_dropped(self.api, [3, 200, 320, 600], place, displays)
+        webui._drawer_dropped(self.api, [600, 100, 320, 600], place, displays)
+        self.assertEqual(webui.backends.read_settings(self.store.data)["drawer_side"], "left")
+        webui.backends.update_settings(self.store.data, {"drawer_bounds": [5000, 200, 320, 600]})   # its place gone
+        beside = displays + [((-1920, 0, 0, 1080), (-1920, 0, 0, 1040))]
+        binding = Mock(screens=[])
+        binding.create_window.side_effect = [MagicMock(), MagicMock()]
+        with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                patch.object(webui, "_monitors", return_value=beside):
+            webui._start_shell(binding, self.api, lock.token, None, None)
+        self.assertEqual((self.api._drawer_rect, self.api._drawer_dock, self.api._drawer_side),
+                         ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
 
     def test_windows_keeps_the_sidebar_where_the_move_loop_released_it(self):
         from types import SimpleNamespace as NS
