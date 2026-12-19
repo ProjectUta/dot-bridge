@@ -4415,6 +4415,31 @@ function load(platform, hash, search = "") {
         webui._dock_step(api, 3.)
         self.assertEqual((api._dock.phase, api._dock.entered), ("shown", False))
 
+    def _mac_main_thread(self, displays, answers=True):
+        """macOS for _redock: what AppHelper.callAfter posts runs on a stand-in main thread of its own (or never, when
+        it does not answer); the displays are read there. Yields the threads that read them."""
+        from contextlib import ExitStack
+        from threading import Thread, current_thread
+        from types import SimpleNamespace as NS
+        readers = []
+
+        def call_after(step):
+            if answers:
+                thread = Thread(target=step, name="main thread")
+                thread.start()
+                thread.join()
+
+        def read():
+            readers.append(current_thread().name)
+            return displays
+        helper = NS(callAfter=call_after)
+        stack = ExitStack()
+        stack.enter_context(patch.object(sys, "platform", "darwin"))
+        stack.enter_context(patch.dict(sys.modules, {"PyObjCTools": NS(AppHelper=helper),
+                                                     "PyObjCTools.AppHelper": helper}))
+        stack.enter_context(patch.object(webui, "_mac_monitors", side_effect=read))
+        return stack, readers
+
     def test_macos_follows_display_changes_too_and_tucked_away_only_the_tab_moves(self):
         native = self._Native()
         card = Mock(visible=True, closing=False, motion=Mock(origin=None))
@@ -4424,7 +4449,8 @@ function load(platform, hash, search = "") {
         api._drawer_rect, api._drawer_dock = [1120, 25, 320, 875], [0, 0, 1440, 900]
         api._dock.opened()
         displays = [((0, 0, 1440, 900), (0, 25, 1440, 830))]          # the Dock came up
-        with patch.object(sys, "platform", "darwin"), patch.object(webui, "_mac_monitors", return_value=displays):
+        stack, readers = self._mac_main_thread(displays)
+        with stack:
             webui._redock(api)
             (task, args), = card.queue.put.call_args.args
             task(*args)                                            # on the card's worker
@@ -4449,9 +4475,20 @@ function load(platform, hash, search = "") {
         api._dock.settled(True)
         api._dock.pointer(True, False, 1.)
         displays.pop()
-        with patch.object(sys, "platform", "darwin"), patch.object(webui, "_mac_monitors", return_value=displays):
+        stack, more = self._mac_main_thread(displays)
+        with stack:
             webui._redock(api)
         self.assertEqual((api._drawer_dock, api._drawer_inner, api._dock.entered), ([0, 0, 1440, 900], None, False))
+        # NSScreen is read on the main thread only, never on the watcher's (R-N3).
+        self.assertEqual(set(readers + more), {"main thread"})
+        self.assertEqual(len(readers + more), 4)
+        # A main thread that does not answer in time: nothing is read, nothing moves, the next look tries again.
+        from swall import mac_dock
+        displays.append(((1440, 0, 2880, 900), (1440, 0, 2880, 900)))
+        stack, late = self._mac_main_thread(displays, answers=False)
+        with stack, patch.object(mac_dock, "STEP_TIMEOUT", 0.01):
+            webui._redock(api)
+        self.assertEqual((late, api._drawer_dock, api._drawer_inner), ([], [0, 0, 1440, 900], None))
         # The watcher looks at displays on macOS as well.
         stop = Mock()
         stop.wait.side_effect = [False, True]

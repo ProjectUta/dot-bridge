@@ -18,6 +18,27 @@ STEP_TIMEOUT = 0.5      # seconds a look waits for the main thread; a late one c
 TOLERANCE = 1.          # points around a window that still count as on it
 
 
+def on_main(step, call_after=None):
+    """step() on the main thread, posted with call_after (PyObjCTools.AppHelper.callAfter by default); its value,
+    or None when it failed or did not answer within STEP_TIMEOUT."""
+    if call_after is None:
+        from PyObjCTools import AppHelper
+        call_after = AppHelper.callAfter
+    done, box = Event(), {}
+
+    def run():
+        try:
+            box["value"] = step()
+        except Exception as error:  # noqa: BLE001 - nothing seen, as with a timeout
+            box["error"] = error
+        finally:
+            done.set()
+    call_after(run)
+    if not done.wait(STEP_TIMEOUT) or "error" in box:
+        return None
+    return box.get("value")
+
+
 def _within(frame, point):
     x, y, width, height = frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
     return (x - TOLERANCE <= point.x < x + width + TOLERANCE) and (y - TOLERANCE <= point.y < y + height + TOLERANCE)
@@ -54,22 +75,7 @@ class MacDock:
 
     def _dispatch(self, step):
         """step() on the main thread; None when it failed or did not answer in time."""
-        if self._call_after is None:
-            from PyObjCTools import AppHelper
-            self._call_after = AppHelper.callAfter
-        done, box = Event(), {}
-
-        def run():
-            try:
-                box["value"] = step()
-            except Exception as error:  # noqa: BLE001 - nothing seen, as with a timeout
-                box["error"] = error
-            finally:
-                done.set()
-        self._call_after(run)
-        if not done.wait(STEP_TIMEOUT) or "error" in box:
-            return None
-        return box.get("value")
+        return on_main(step, self._call_after)
 
     def sample(self):
         """(inside, pressed, on_tab), as WinDock.sample; None when the main thread did not answer in time."""

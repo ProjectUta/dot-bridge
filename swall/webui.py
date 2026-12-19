@@ -1429,8 +1429,17 @@ def _drawer_dropped(api, rect, place, monitors):
 
 
 def _display_list():
-    """Every display as _monitors lists them; raises when the system cannot tell (no fallback)."""
-    return _mac_monitors() if sys.platform == "darwin" else _win_monitors()
+    """Every display as _monitors lists them; raises when the system cannot tell (no fallback). On macOS they are read
+    on the main thread, as the dock's looks are (mac_dock.on_main): AppKit does not say that NSScreen may be read on
+    another, and _redock asks from the watcher's every two seconds. A main thread that does not answer in time
+    counts as not telling."""
+    if sys.platform != "darwin":
+        return _win_monitors()
+    from .mac_dock import on_main
+    monitors = on_main(_mac_monitors)
+    if monitors is None:
+        raise OSError("the main thread did not list the displays")
+    return monitors
 
 
 def _redock(api):
