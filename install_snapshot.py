@@ -518,7 +518,7 @@ def _identity(settings):
     return value if isinstance(value, str) else None
 
 
-def unmerge_settings(root, folder, drop_identity, preview, *, aliases=(), raise_on_warning=False):
+def unmerge_settings(root, folder, drop_identity, preview, *, aliases=(), raise_on_warning=False, exact_entry=False):
     """撤销 merge_settings：卸载时调用。返回一行说明。
     aliases：安装目录的其他写法（例如解析链接前的路径），安装时可能用它生成了钩子命令。"""
     path = folder / ".claude/settings.local.json"
@@ -552,7 +552,7 @@ def unmerge_settings(root, folder, drop_identity, preview, *, aliases=(), raise_
                                    f"その中の {root} を指す SessionStart フックを手動で削除してください"))
         installed_me = _identity(settings)
         current, changed = strip_settings(settings, commands, drop_identity,
-                                          notice_roots=(root, root.resolve(), *aliases))
+                                          notice_roots=(root, root.resolve(), *aliases), exact_entry=exact_entry)
         if not changed:
             notes.append(_installer_text(f"{path}：没有本安装合并的项", f"{path} · nothing merged by this installation",
                                          f"{path} · このインストールが統合した項目はありません"))
@@ -586,8 +586,12 @@ def unmerge_settings(root, folder, drop_identity, preview, *, aliases=(), raise_
         try:
             saved = json.loads(backup.read_bytes().decode("utf-8-sig"), parse_constant=invalid_constant)
             # 身份也要对得上：安装前若是别的 BRIDGE_ME，这份备份是唯一的记录，不能删。
-            redundant = (isinstance(saved, dict) and strip_settings(saved, commands, True)[0]
-                         == strip_settings(current or {}, commands, True)[0]
+            def comparable(value):
+                stripped = strip_settings(value, commands, False, exact_entry=exact_entry)[0]
+                return strip_settings(stripped, set(), True)[0]
+
+            redundant = (isinstance(saved, dict) and comparable(saved) == comparable(current or {})
+                         and not (exact_entry and strip_settings(current or {}, commands, False)[1])
                          and _identity(saved) in (None, installed_me))
         except (ValueError, OSError):
             redundant = False

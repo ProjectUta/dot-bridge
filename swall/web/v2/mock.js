@@ -748,6 +748,7 @@
       // syncMockCounts() (second half of this file) writes the status line before every fetch.
       status: {
         level: "amber",
+        code: "amber",
         line: "",
         extra: []
       },
@@ -1946,12 +1947,14 @@
     if (warnTotal > 0) {
       mockState.status = {
         level: "amber",
+        code: "amber",
         line: previewCount("preview.status_changes_to_review", warnTotal),
         extra: []
       };
     } else {
       mockState.status = {
         level: "ok",
+        code: "ok",
         line: previewText("preview.status_ok", { time: "13:36" }),
         extra: []
       };
@@ -4313,7 +4316,7 @@
       }
       mockState.tray_enabled = flag;
       writeStorage(TRAY_KEY, flag);
-      return Promise.resolve({ ok: true });
+      return Promise.resolve({ ok: true, code: "ok" });
     },
 
     setBackend: function (id) {
@@ -4426,7 +4429,7 @@
       if (isPywebviewPresent()) {
         return callApi("client_scan_now", []);
       }
-      return Promise.resolve({ ok: true });
+      return Promise.resolve({ ok: true, code: "ok" });
     },
 
     composePreview: function (group, recipients, letterType, subject, body, mention, replyTo) {

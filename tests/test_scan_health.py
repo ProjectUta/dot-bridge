@@ -331,6 +331,8 @@ class ScanHealthCase(RepositoryFixture):
 
     def setUp(self):
         super().setUp()
+        # Keep exercising the independent macOS window and reminder path.
+        self.enterContext(patch("swall.scan.resident_notifications", return_value=False))
         self.data = self.folder / "data"
         self.store = Store(self.data)
         self.writer, self.reader = self.clones
@@ -997,6 +999,7 @@ class ResultRuleTests(ScanHealthCase):
         self.assertNotIn("UI_BROKEN", verdict.evaluate(second, self.clock, 0, alive=lambda _: False).codes())
         self.assertIn("last_ui_launch", self.store.read())
 
+    @patch("sys.platform", "darwin")
     def test_a_scan_by_hand_shows_nothing_while_dot_bridge_is_closed_and_the_next_start_does(self):
         self.launch = scanner.launch_ui
         write_json(self.store.data / "tray.json", dict(session="s", last_check=health.now(), sign_in=running.sign_in(), left="quit"))
@@ -1037,7 +1040,11 @@ class ResultRuleTests(ScanHealthCase):
             self.assertEqual(self.analyzer.call_count, 1)        # what was being done is finished
             for never in (upgrade, check, follow_up, drain, self.launch):
                 never.assert_not_called()
-            self.assertEqual(record["last_end"]["result"], "ok")
+            if sys.platform == "win32":
+                self.assertEqual(record["last_end"]["result"], "terminated")
+                self.assertEqual(record["last_end"]["reason"], "quit")
+            else:
+                self.assertEqual(record["last_end"]["result"], "ok")
             self.assertFalse(record["notes"]["budget_cut"])
             self.assertEqual([record["repos"][name]["status"] for name in ("local/chat", "local/second")],
                              ["partial", "skipped"])

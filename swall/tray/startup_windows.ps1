@@ -20,6 +20,7 @@ function Get-DotBridgePaths([string]$Directory, [string]$ScanTask) {
     $programs = [Environment]::GetFolderPath('Programs')
     if (-not $programs) { throw (Get-DotBridgeText '找不到当前用户的开始菜单。' "Cannot find the Start menu of the current user." "現在のユーザーのスタートメニューが見つかりません。") }
     # Windows 桌面（跟随 OneDrive 等重定向）；找不到时跳过桌面快捷方式。
+    $startup = [Environment]::GetFolderPath('Startup')
     $desktop = [Environment]::GetFolderPath('Desktop')
     # 开始菜单和桌面快捷方式共用的显示名，只在这里定义。改名不止改这一处：已有安装的记录里 link 是旧名字的路径，
     # Get-DotBridgeRecord 会判不匹配，所以还要像下面的 Legacy 那样认旧记录，并删掉旧名字的快捷方式。
@@ -32,6 +33,8 @@ function Get-DotBridgePaths([string]$Directory, [string]$ScanTask) {
         Name = $name
         Link = Join-Path $programs "$name.lnk"
         # 桌面上的快捷方式。代码里的 “Desktop”（如 Remove-DotBridgeDesktop）指开始菜单入口加托盘任务，不是这个文件夹。
+        Startup = $(if ($startup) { Join-Path $startup "$name.lnk" })
+        Receipt = Join-Path $directory 'data\startup.sha256'
         Shortcut = $(if ($desktop) { Join-Path $desktop "$name.lnk" })
         Record = Join-Path $directory 'data\dotbridge-desktop.json'
         # 两个快捷方式都带上审核窗口进程的 AppUserModelID（swall/webui.py 的 _APP_ID，测试核对两处相同），
@@ -165,30 +168,12 @@ function Assert-DotBridgeObjects($Objects, [switch]$CheckLink) {
     if ($CheckLink -and $Objects.Link -and -not $Objects.OwnLink) { throw (Get-DotBridgeText "开始菜单中的 $($Objects.Link.FullName) 与本安装记录不匹配。" "$($Objects.Link.FullName) in the Start menu does not match this installation's record." "スタートメニューの $($Objects.Link.FullName) がこのインストールの記録と一致しません。") }
 }
 
-function New-DotBridgeTaskXml($Paths) {
-    $command = [Security.SecurityElement]::Escape($Paths.Exe)
-    $entry = [Security.SecurityElement]::Escape($Paths.Main)
-    $working = [Security.SecurityElement]::Escape($Paths.Root)
-    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    @"
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <Triggers><LogonTrigger><UserId>$sid</UserId></LogonTrigger></Triggers>
-  <Principals><Principal id="User"><UserId>$sid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
-  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit><RestartOnFailure><Interval>PT1M</Interval><Count>3</Count></RestartOnFailure>
-  </Settings>
-  <Actions Context="User"><Exec><Command>$command</Command><Arguments>-I "$entry" tray</Arguments><WorkingDirectory>$working</WorkingDirectory></Exec></Actions>
-</Task>
-"@
-}
-
 function Get-DotBridgePythonProcesses($Paths, [ValidateSet('ui','tray')][string]$Command) {
     # An isolated venv launcher may have a second, base-Python process.
     $prefix = $Paths.Root + '\'
     $main = [regex]::Escape($Paths.Main)
     $invocation = '^\s*(?:"[^"]+"|\S+)\s+(?:-[IBSEsu]+\s+)*'
-    $ending = if ($Command -eq 'ui') { '\s+ui(?:\s+--(?:stay|client|wait))*\s*$' } else { '\s+tray\s*$' }
+    $ending = if ($Command -eq 'ui') { '\s+ui(?:\s+--(?:stay|client|wait))*\s*$' } else { '\s+tray(?:\s+--autostart)?\s*$' }
     $absolute = $invocation + '(?:"' + $main + '"|' + $main + ')' + $ending
     $relative = $invocation + '"?(?:\.\\)?main\.py"?' + $ending
     $python = @(Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'")
@@ -262,12 +247,39 @@ function Stop-DotBridgeReview([string]$Directory) {
     foreach ($process in ($windows + $engines)) { Stop-DotBridgeProcess $process }
 }
 
+function Request-DotBridgeUpdateExit($Paths) {
+    # Give a resident its normal exit sequence before falling back to stopping verified processes.
+    $processes = @(Get-DotBridgePythonProcesses $Paths tray) + @(Get-DotBridgePythonProcesses $Paths ui)
+    $record = Join-Path $Paths.Root 'data\tray.json'
+    if ($processes -and (Test-DotBridgePlainFile $record)) {
+        try {
+            $app = [IO.File]::ReadAllText($record) | ConvertFrom-Json
+            if ($app.pid -in $processes.ProcessId -and $app.session -match '^[a-f0-9]{32}$' -and !$app.left) {
+                $request = Join-Path $Paths.Root 'data\tray-quit.json'
+                $body = @{session=$app.session; reason='update'} | ConvertTo-Json
+                $tmp = $request + '.' + [guid]::NewGuid()
+                try {
+                    [IO.File]::WriteAllText($tmp, $body)
+                    if (![IO.File]::Exists($request)) { [IO.File]::Move($tmp, $request) }
+                } finally { [IO.File]::Delete($tmp) }
+                if ($app.port -gt 0 -and $app.port -le 65535) {
+                    $bell = [Net.Sockets.UdpClient]::new()
+                    try { [void]$bell.Send([byte[]]@(0), 1, '127.0.0.1', [int]$app.port) }
+                    finally { $bell.Dispose() }
+                }
+                Wait-Process -Id $app.pid -Timeout 10 -ErrorAction SilentlyContinue
+            }
+        } catch { Write-Verbose $_.Exception.Message }
+    }
+}
+
 function Stop-DotBridgeTray($Paths, $Objects, [switch]$Preview) {
     Write-Output (Get-DotBridgeText "停止本安装的托盘：$($Paths.Root)" "Stopping this installation's tray · $($Paths.Root)" "このインストールのトレイを終了します · $($Paths.Root)")
     if ($Preview) { return }
     if ($Objects.OwnTask -and $Objects.Task.State -eq 'Running') {
         Stop-ScheduledTask -TaskName $Paths.Task -TaskPath '\'
     }
+    Request-DotBridgeUpdateExit $Paths
     foreach ($p in (Get-DotBridgePythonProcesses $Paths tray)) { Stop-DotBridgeProcess $p }
 }
 
@@ -314,12 +326,13 @@ namespace DotBridgeLink {
     [DotBridgeLink.AppId]::Set($Path, $AppId)
 }
 
-function Save-DotBridgeLink($Paths, [string]$Path) {
+function Save-DotBridgeLink($Paths, [string]$Path, [switch]$Startup) {
     [IO.Directory]::CreateDirectory((Split-Path -Parent $Path)) | Out-Null
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($Path)
     $shortcut.TargetPath = $Paths.Exe
-    $shortcut.Arguments = '-I "{0}" open' -f $Paths.Main
+    $shortcut.Arguments = if ($Startup) { '-I "{0}" tray --autostart' -f $Paths.Main }
+                          else { '-I "{0}" open' -f $Paths.Main }
     $shortcut.WorkingDirectory = $Paths.Root
     $shortcut.IconLocation = (Join-Path $Paths.Root 'swall\web\app.ico') + ',0'
     $shortcut.Save()
@@ -404,51 +417,100 @@ function Set-DotBridgePreference($Paths, [bool]$Enabled, [string]$Interpreter) {
 
 # 不经登录任务，现在就在托盘里启动本安装。没起来只提示：装好的照样能从开始菜单打开。
 function Start-DotBridgeTray($Paths) {
-    try { Start-Process -FilePath $Paths.Exe -ArgumentList ('-I "{0}" tray' -f $Paths.Main) -WorkingDirectory $Paths.Root }
+    try { Start-Process -FilePath $Paths.Exe -ArgumentList ('-I "{0}" tray --autostart' -f $Paths.Main) -WorkingDirectory $Paths.Root -WindowStyle Hidden }
     catch {
         Write-Warning (Get-DotBridgeText "没能启动 Dot Bridge，请从开始菜单打开它：$($_.Exception.Message)" "Could not start Dot Bridge. Open it from the Start menu. $($_.Exception.Message)" "Dot Bridge を起動できませんでした。スタートメニューから開いてください。$($_.Exception.Message)")
     }
 }
 
-# 登录系统时要不要启动。-Start：安装器停了正在用的托盘（或刚装好），登记完就启动它；应用里开关时不带，当前的托盘不动。
-function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter, [switch]$Start) {
+function Get-DotBridgeStartupState($Paths) {
+    if (!$Paths.Startup -or !$Paths.Receipt) { return 'unknown' }
+    try {
+        $hash = $null
+        if (Test-Path -LiteralPath $Paths.Receipt -ErrorAction Stop) {
+            if (!(Test-DotBridgePlainFile $Paths.Receipt)) { return 'unknown' }
+            $hash = [IO.File]::ReadAllText($Paths.Receipt).Trim()
+            if ($hash -notmatch '^[a-f0-9]{64}$') { return 'unknown' }
+        }
+        if (!(Test-Path -LiteralPath $Paths.Startup -ErrorAction Stop)) {
+            if ($hash) { return 'deleted' }
+            return 'absent'
+        }
+        if (!(Test-DotBridgePlainFile $Paths.Startup)) { return 'foreign' }
+        if ($hash -and (Get-FileHash -LiteralPath $Paths.Startup -ErrorAction Stop).Hash -ieq $hash) { return 'owned' }
+        return 'foreign'
+    } catch { return 'unknown' }
+}
+
+function Set-DotBridgeStartup($Paths, [bool]$Enabled, [string]$Interpreter, [switch]$Install) {
     $objects = Get-DotBridgeObjects $Paths
     Assert-DotBridgeObjects $objects
-    if ($Enabled -and -not $objects.Record) { throw (Get-DotBridgeText '请先运行新版安装命令，登记 Dot Bridge 入口。' "Run the current installer first to register the Dot Bridge entry." "先に新しいインストーラーを実行して Dot Bridge の項目を登録してください。") }
+    $state = Get-DotBridgeStartupState $Paths
+    $path = $Paths.Startup
+    if ($state -in 'unknown','foreign') {
+        $message = Get-DotBridgeText "无法确认启动快捷方式归属，保留 $path" "Cannot verify the Startup shortcut. Keeping $path" "スタートアップの所有者を確認できないため残します $path"
+        if (!$Install) { throw $message }
+        Write-Warning $message
+    }
+    $created = $false
+    $temp = $null
     $oldXml = if ($objects.OwnTask) { Export-ScheduledTask -TaskName $Paths.Task -TaskPath '\' }
-    $registeredHere = $false
+    if ($objects.OwnTask -and !$oldXml) {
+        throw (Get-DotBridgeText '无法备份旧登录任务，已停止迁移。' 'Cannot back up the old sign-in task. Migration stopped.' '旧ログインタスクを保存できないため移行を中止しました。')
+    }
     try {
-        if ($Enabled) {
-            Register-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Xml (New-DotBridgeTaskXml $Paths) -Force:([bool]$objects.OwnTask) | Out-Null
-            $registeredHere = $true
-            if ($Start) { Start-ScheduledTask -TaskName $Paths.Task -TaskPath '\' }
-        } elseif ($objects.OwnTask) {
+        if ($objects.OwnTask) {
+            Assert-DotBridgeObjects (Get-DotBridgeObjects $Paths)
             Unregister-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Confirm:$false
         }
-        if ($objects.Record -and $Enabled -ne $objects.Record.registered) {
-            Write-DotBridgeRecord $objects.RecordPaths $objects.Record.sha256 $Enabled $objects.Record.shortcut_sha256
+        if ($objects.Record.registered) {
+            Write-DotBridgeRecord $objects.RecordPaths $objects.Record.sha256 $false $objects.Record.shortcut_sha256
         }
-        Set-DotBridgePreference $Paths $Enabled $Interpreter
-        if ($Start -and -not $Enabled) { Start-DotBridgeTray $Paths }
+        if ($state -notin 'unknown','foreign') {
+            if ($Enabled -and $state -ne 'owned') {
+                $temp = $path -replace '\.lnk$', ('-' + [guid]::NewGuid() + '.lnk')
+                Save-DotBridgeLink $Paths $temp -Startup
+                $hash = (Get-FileHash -LiteralPath $temp -ErrorAction Stop).Hash
+                [IO.File]::Move($temp, $path)
+                $created = $true
+                [IO.File]::WriteAllText($Paths.Receipt, $hash)
+            }
+            Set-DotBridgePreference $Paths $Enabled $Interpreter
+            if (!$Enabled) {
+                if ($state -eq 'owned' -and (Get-DotBridgeStartupState $Paths) -eq 'owned') {
+                    [IO.File]::Delete($path)
+                }
+                [IO.File]::Delete($Paths.Receipt)
+            }
+        }
     } catch {
-        $current = Get-DotBridgeObjects $Paths
-        if ($current.Task -and -not ($current.OwnTask -or ($registeredHere -and $current.Matches))) { throw }
-        if ($oldXml) {
-            Register-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Xml $oldXml -Force:([bool]$current.Task) | Out-Null
-            if ($Start) { Start-ScheduledTask -TaskName $Paths.Task -TaskPath '\' }
-        } elseif ($registeredHere -and $current.Matches) {
-            if ($Start) { Stop-ScheduledTask -TaskName $Paths.Task -TaskPath '\' }
-            Unregister-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Confirm:$false
+        if ($created -and (Test-DotBridgePlainFile $path) -and (Get-FileHash -LiteralPath $path).Hash -ieq $hash) {
+            [IO.File]::Delete($path)
+            [IO.File]::Delete($Paths.Receipt)
         }
-        if ($objects.Record -and $objects.Record.registered -ne $current.Record.registered) {
-            Write-DotBridgeRecord $objects.RecordPaths $objects.Record.sha256 $objects.Record.registered $objects.Record.shortcut_sha256
+        if ($oldXml -and !(Get-DotBridgeTask $Paths.Task)) {
+            Register-ScheduledTask -TaskName $Paths.Task -TaskPath '\' -Xml $oldXml | Out-Null
+            Write-DotBridgeRecord $objects.RecordPaths $objects.Record.sha256 $true $objects.Record.shortcut_sha256
         }
         throw
+    } finally {
+        if ($temp -and [IO.File]::Exists($temp)) { [IO.File]::Delete($temp) }
     }
 }
 
 function Remove-DotBridgeDesktop($Paths, $Objects, [switch]$Preview) {
     Stop-DotBridgeTray $Paths $objects -Preview:$Preview
+    $startup = Get-DotBridgeStartupState $Paths
+    if ($startup -eq 'deleted' -and !$Preview) { [IO.File]::Delete($Paths.Receipt) }
+    if ($startup -eq 'owned') {
+        Write-Output (Get-DotBridgeText "删除启动快捷方式 $($Paths.Startup)" "Removing Startup shortcut $($Paths.Startup)" "スタートアップを削除します $($Paths.Startup)")
+        if (!$Preview) {
+            [IO.File]::Delete($Paths.Startup)
+            [IO.File]::Delete($Paths.Receipt)
+        }
+    } elseif ($startup -in 'unknown','foreign') {
+        Write-Warning (Get-DotBridgeText "保留未核实的启动快捷方式 $($Paths.Startup)" "Keeping unverified Startup shortcut $($Paths.Startup)" "未確認のスタートアップを残します $($Paths.Startup)")
+    }
     Write-Output (Get-DotBridgeText "清理本安装的托盘任务 $($Paths.Task)、开始菜单入口 $($Paths.Link) 和桌面快捷方式 $($Paths.Shortcut)" "Removing this installation's tray task $($Paths.Task), Start menu entry $($Paths.Link) and desktop shortcut $($Paths.Shortcut)" "このインストールのトレイタスク $($Paths.Task)、スタートメニュー項目 $($Paths.Link)、デスクトップのショートカット $($Paths.Shortcut) を削除します")
     if ($objects.Task -and -not $objects.OwnTask) { Write-Warning (Get-DotBridgeText "保留无法确认归属的托盘任务 $($Paths.Task)。" "Keeping the unverified tray task $($Paths.Task)." "所有者を確認できないトレイタスクを残します $($Paths.Task)") }
     if ($objects.Link -and -not $objects.OwnLink) { Write-Warning (Get-DotBridgeText "保留无法确认归属或内容已改的入口 $($Paths.Link)。" "Keeping an unverified or changed entry $($Paths.Link)." "所有者を確認できないか変更された項目を残します $($Paths.Link)") }
@@ -487,7 +549,14 @@ if ($MyInvocation.InvocationName -ne '.') {
     if ($Operation -eq 'owns-review') {
         $paths = @{Root=$Root; Main=(Join-Path $Root 'main.py')}
         foreach ($p in (@(Get-DotBridgePythonProcesses $paths ui) + @(Get-DotBridgePythonProcesses $paths tray))) {
-            if ($p.ProcessId -eq $ReviewPid -and $p.Name -ieq 'pythonw.exe') { exit 0 }
+            if ($p.ProcessId -ne $ReviewPid) { continue }
+            if ($p.Name -ieq 'pythonw.exe') { exit 0 }
+            # Console invocation of main.py tray or ui must also be the current resident.
+            $record = Join-Path $Root 'data\tray.json'
+            if ($p.Name -ieq 'python.exe' -and (Test-DotBridgePlainFile $record)) {
+                $app = [IO.File]::ReadAllText($record) | ConvertFrom-Json
+                if ($app.pid -eq $ReviewPid -and !$app.left) { exit 0 }
+            }
         }
         exit 1
     }
@@ -506,7 +575,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         Assert-DotBridgeObjects $objects
         if ($Operation -eq 'enable' -and -not $objects.Record) {
             # Explicit CLI enable on a file-only or retained installation owns
-            # just the task. A later normal install can register the Dot Bridge link.
+            # just the Startup shortcut. A later normal install can register the Dot Bridge link.
             $marker = Join-Path $paths.Root '.safety-wall-install'
             if (-not (Test-DotBridgePlainFile $marker) -or
                     ([IO.File]::ReadAllText($marker).TrimEnd() -replace '\r\n', "`n") -ine

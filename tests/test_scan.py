@@ -49,6 +49,8 @@ class ScanTests(RepositoryFixture):
 
     def setUp(self):
         super().setUp()
+        # Keep exercising the independent macOS window and reminder path.
+        self.enterContext(patch("swall.scan.resident_notifications", return_value=False))
         self.store = Store(self.folder / "data")
         self.writer, self.reader = self.clones
         self.inbox = self.writer.repo / ".bridge" / "inbox"
@@ -118,6 +120,23 @@ class ScanTests(RepositoryFixture):
         self.check_scan()
         self.assertFalse(self.store.pending())
         self.assertIn("0 条未读", self.report())
+
+    def test_resident_scan_queues_balloons_without_opening_the_windows(self):
+        app.running(self, self.store.data)
+        with patch("swall.scan.resident_notifications", return_value=True):
+            self.check_scan()
+            state = self.store.read()
+            self.assertTrue(state["scan_alerts"])
+            self.assertTrue(state["scan_mail"])
+            self.assertEqual(set(state["scan_alerts"] + state["scan_mail"]), pending_keys(state))
+            with self.store.edit() as saved:
+                saved.pop("scan_mail")
+                saved.pop("scan_alerts")
+            self.check_scan()
+            self.assertFalse(self.store.read()["scan_mail"])
+            self.assertFalse(self.store.read()["scan_alerts"])
+        self.launch.assert_not_called()
+        self.assertFalse(list((self.store.data / "ui-requests").glob("*.json")))
 
     def test_tray_gets_the_same_pending_keys_even_while_review_is_open(self):
         app.running(self, self.store.data)

@@ -14,10 +14,11 @@ import time
 from . import health
 
 RUNNING = "running"
+SYSTEM_QUIT = "system"
 QUIT = "quit"           # the user has quit it
 CLOSED = "closed"       # not opened since the user signed in, or never
 UPDATING = "updating"   # it has made way for an installer
-CRASHED = "crashed"     # it has gone on its own: the next scheduled scan starts it again
+CRASHED = "crashed"     # gone unexpectedly (only macOS can relaunch from the schedule)
 STARTS = 3              # so many starts within health.STARTS_WINDOW without one orderly end: starting again does not help
 UPDATE_TIME = 900       # seconds an installer may take until it counts as one that has failed
 ASKED = "tray-quit.json"   # the windows' process asks the tray in another process to go (desktop.quit_tray)
@@ -93,6 +94,10 @@ def _record(data):
     return tray if isinstance(tray, dict) else {}
 
 
+def crashed(tray):
+    return tray.get("left") == "error" or (not tray.get("left") and "port" in tray)
+
+
 def look(data, now=None):
     data = Path(data)
     now = now or health.now()
@@ -103,6 +108,15 @@ def look(data, now=None):
     # A lock that cannot be asked counts as held: a scan too many does less harm than letters nobody checks.
     if health.lock_held(data / health.TRAY_LOCK) is not False and not _going(data, tray):
         return State(RUNNING, at)
+    if sys.platform == "win32":
+        asked = health.read(data / ASKED)
+        reason = asked.get("reason") if isinstance(asked, dict) and quitting(data, tray) else None
+        if tray.get("left") == "session" or reason == "session":
+            return State(SYSTEM_QUIT, at)
+        if tray.get("left") == "update" or reason == "update":
+            return State(UPDATING, at)
+        if crashed(tray) and not quitting(data, tray):
+            return State(CRASHED, at)
     if not _this_sign_in(tray, last, now):
         return State(CLOSED, at)
     left = tray.get("left")
@@ -119,8 +133,40 @@ def look(data, now=None):
                  sum(type(t) in (int, float) and 0 <= now["wall"] - t < health.STARTS_WINDOW for t in starts))
 
 
+def autostart(data, saved):
+    """A shortcut removed outside Dot Bridge stays off."""
+    if sys.platform != "win32" or not saved:
+        return saved
+    receipt = Path(data) / "startup.sha256"
+    try:
+        if not receipt.is_file():
+            return saved
+        import ctypes
+        import hashlib
+        folder = ctypes.create_unicode_buffer(32768)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 7, None, 0, folder) or not folder.value:
+            return saved
+        link = Path(folder.value) / "Dot Bridge.lnk"
+        return hashlib.sha256(link.read_bytes()).hexdigest() == receipt.read_text("ascii").strip().lower()
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeError, AttributeError):
+        return saved
+
+
+def authorized(data, token):
+    if not token:
+        return False
+    data = Path(data)
+    tray = _record(data)
+    return (tray.get("session") == token and not _going(data, tray)
+            and health.lock_held(data / health.TRAY_LOCK) is True)
+
+
 def wanted(data, state):
     """It should be running although it is not: it has crashed, or it starts at sign-in and has not."""
+    if sys.platform == "win32":
+        return False
     if state.kind != CLOSED:
         return state.kind == CRASHED
     settings = health.read(Path(data) / "settings.json")
@@ -136,6 +182,8 @@ def stays_closed(data):
 def scan_may_run(data, *, start=None):
     """For the scans that the system's schedule or Dot Bridge itself starts (main.py): they check, send and show
     nothing unless it is running. If it should be, it is started instead; it scans first thing then."""
+    if sys.platform == "win32":
+        return False  # Windows only admits a token or --manual (main.entry).
     state = look(data)
     if state.kind == RUNNING:
         return True

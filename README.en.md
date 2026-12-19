@@ -150,7 +150,9 @@ HOME="$test_home" bash uninstall_mac.sh --install-dir "$test_home/dotbridge" --l
 
 On macOS, you can choose a Python interpreter with `SAFETY_WALL_PYTHON` or `--python`. If the script can't find Python 3.10–3.14, it uses curl to download the python-build-standalone `install_only` package from GitHub. The version and SHA-256 hashes for arm64 and x86_64 are fixed in `install_mac.sh`. A mismatch stops installation. Once verified, Python goes in `runtime/` under the installation folder. The virtual environment uses this copy, and future installs look for it first. This leaves PATH unchanged. Uninstalling with `--remove-files` removes it along with the folder. A dry run also downloads and checks the package, then deletes the temporary files.
 
-Follow the prompts to choose an analysis backend and whether Dot Bridge starts at sign-in. To preview first, add `-DryRun` or `--dry-run`. The installer prepares a separate copy and a virtual environment. Once self-checks pass, it registers the desktop launcher and schedules a background scan every minute. The scans only run while Dot Bridge does. Note the installation folder shown in the output. On a fresh install, `repos` in `config.json` is empty. You can join groups later.
+Follow the prompts to choose an analysis backend and whether Dot Bridge starts at sign-in. To preview first, add `-DryRun` or `--dry-run`. The installer prepares a separate copy and a virtual environment. After self-checks, it registers the desktop launcher. Windows uses a Startup shortcut and Dot Bridge schedules its own scans. macOS keeps its LaunchAgent. Note the installation folder shown in the output. On a fresh install, `repos` in `config.json` is empty. You can join groups later.
+
+Windows upgrades retire the old tasks. If a warning persists, verify the account, program and arguments of GroupchatSafetyWall and GroupchatSafetyWall-Tray in Task Scheduler. Remove only the old tasks pointing to this installation’s main.py scan or main.py tray. For a manual check use main.py scan --manual.
 
 On Windows, the installer puts Dot Bridge in your Start menu and, by default and without asking, on your desktop too. Add `-NoDesktopShortcut` to skip the desktop shortcut and remove the one this installation placed. Your choice is saved in `data/settings.json` and updates keep it. If you delete the desktop shortcut yourself, updates won't put it back. To get it back, add `-DesktopShortcut`. If your desktop already has a Dot Bridge.lnk that doesn't belong to this installation, the installer leaves it alone and only tells you. Problems with the desktop shortcut only produce a warning and never make the installation fail. Both shortcuts carry the AppUserModelID of the Dot Bridge window, so the taskbar shows the Dot Bridge name and icon instead of Python's.
 
@@ -212,7 +214,7 @@ The table shows only the arguments after `main.py`. Replace `<群键>` with the 
 | Command | What it does |
 | --- | --- |
 | `selftest [--install]`、`health [--json]` | Check your environment and group settings, or view scan status |
-| `scan`、`open`、`ui` | Scan now, open Dot Bridge or open the review window |
+| `scan --manual`、`open`、`ui` | Scan now, open Dot Bridge or open the review window |
 | `tray`、`tray --enable`、`tray --disable` | Start Dot Bridge in the tray or change whether it starts at sign-in |
 | `add-group <群键> [--branch 分支] [--workdir 目录] [--dry-run]` | Join without `--dry-run`. Optionally specify a branch (分支) and working folder (目录) |
 | `link-workdir <群键> <目录>` | Link a working folder (目录) for the same repository |

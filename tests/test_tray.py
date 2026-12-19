@@ -40,6 +40,8 @@ class TrayTests(unittest.TestCase):
         self.put("setup", {"completed_at": "2026-12-01T01:00:00+00:00"})
         self.key = Store.key("chat", "one.md", "original")
         self.tray_lock = app.running(self, self.data)
+        if sys.platform == "win32":
+            self.enterContext(patch("swall.tray.scan_job.ScanJob"))
 
     def put(self, name, value):
         write_json(self.data / (name + ".json"), value)
@@ -105,7 +107,7 @@ class TrayTests(unittest.TestCase):
             for seconds, again in ((0, {"action": "show"}), (desktop.STARTING - 1, {"action": "show"}), (1, {}), (-60, {})):
                 self.clock.wall += seconds
                 desktop.open_review(self.data, "open")
-                focus.assert_called_once_with(self.data, started_ms=ANY, **again)
+                focus.assert_called_once_with(self.data, started_ms=ANY, **({"action": "show"} if sys.platform == "win32" else again))
                 focus.reset_mock()
             self.clock.wall += 60
             desktop.open_review(self.data, "click")              # on the icon itself it is a switch from the start
@@ -242,6 +244,9 @@ class TrayTests(unittest.TestCase):
             with self.subTest(running=running, platform=platform), patch.object(sys, "platform", platform), \
                     patch.object(desktop, "ROOT", self.data.parent), patch.object(subprocess, "Popen") as popen:
                 child = launch_ui(["chat", "new.md"])
+                if platform == "win32":
+                    popen.assert_not_called()
+                    continue
                 self.assertIs(child, popen.return_value.wait.return_value)
                 self.assertEqual(json.loads(popen.call_args.kwargs["env"][desktop.SCAN_FOCUS]), ["chat", "new.md"])
                 self.assertEqual([started.args[0][2:] for started in popen.call_args_list],
@@ -261,7 +266,8 @@ class TrayTests(unittest.TestCase):
                 self.assertFalse(tray.blinking)
                 tray.act("open")
                 self.assertEqual(main.entry(["open"], data=self.data), 0)
-                self.assertEqual(focus.call_args_list, [call(self.data, started_ms=ANY)] * 3)
+                self.assertEqual(focus.call_args_list, [call(self.data, started_ms=ANY)] * 2 +
+                                 [call(self.data, started_ms=ANY, **({"action": "show"} if sys.platform == "win32" else {}))])
                 focus.reset_mock()
             launch.assert_not_called()
 
@@ -331,11 +337,10 @@ class TrayTests(unittest.TestCase):
         from swall.tray import win
         stop_icon = Event()
         tray = self.tray()
-        tray.release_icon = Mock()
 
         def shell(config, store, token, focus, resident, config_path=None):
             try:
-                launch.assert_called_once_with("scan")   # letters may have come while it was closed
+                self.assertTrue(resident.tray.scheduler.thread.is_alive())
                 # 常驻窗口要能看到命令行增删的群组，必须拿到配置文件路径。
                 self.assertEqual(config_path, main.ROOT / "config.json")
                 self.assertEqual(health.read(self.data / "ui.lock")["token"], token)
@@ -351,30 +356,11 @@ class TrayTests(unittest.TestCase):
             win.run(tray, Mock())
             self.assertIsNone(tray.error)
             start.assert_called_once()
-            tray.release_icon.assert_called_once()
-            # The windows are in a process of their own, perhaps put away: they come forward only if this start was
-            # for them, not when the tray starts at sign-in or after a crash.
-            own = webui._own_windows
-
-            def owned(*args):
-                try:
-                    return own(*args)
-                finally:
-                    stop_icon.set()
-
-            for starts, shown in (({}, []), ({desktop.TRAY_OPEN: "1"}, [call(self.data, action="show")])):
-                stop_icon.clear()
-                with FileLock(self.data / "ui.lock", None), patch.object(desktop, "focus_review") as focus, \
-                        patch.object(webui, "_own_windows", owned), patch.dict(desktop.os.environ, starts):
-                    win.run(tray, Mock())
-                    self.assertEqual(focus.call_args_list, shown)
-            self.assertEqual(icon.call_count, 3)
+            with FileLock(self.data / "ui.lock", None), patch.object(webui, "_UI_OPEN_WAIT", 0):
+                win.run(tray, Mock())
+                self.assertEqual(tray.error, "ui.lock")
+            icon.assert_called_once()
             start.assert_called_once()
-            launch.side_effect = OSError   # the schedule's next scan is the first then
-            stop_icon.clear()
-            launch.reset_mock()
-            win.run(tray, Mock())
-            self.assertEqual(start.call_count, 2)
 
     @unittest.skipUnless(sys.platform == "win32", "resident WebView2 host")
     def test_what_the_tray_was_started_for_is_not_handed_on(self):
@@ -382,7 +368,6 @@ class TrayTests(unittest.TestCase):
         # not open the sidebar or an old letter because this one did.
         from swall.tray import win
         seen, tray = [], self.tray()
-        tray.release_icon = Mock()
 
         def shell(config, store, token, focus, resident, config_path=None):
             seen.append((focus, resident.open_on_start, {desktop.TRAY_OPEN, desktop.SCAN_FOCUS} & os.environ.keys()))
@@ -491,7 +476,8 @@ class TrayTests(unittest.TestCase):
         with patch.object(subprocess, "Popen") as popen:
             desktop.launch("tray")
         argv, = popen.call_args.args
-        self.assertEqual(argv[1:], ["-I", str(desktop.ROOT / "main.py"), "tray"])
+        self.assertEqual(argv[1:], ["-I", str(desktop.ROOT / "main.py"), "tray"] +
+                         (["--autostart"] if sys.platform == "win32" else []))
         self.assertEqual(popen.call_args.kwargs["cwd"], desktop.ROOT)
         self.assertEqual(popen.call_args.kwargs["start_new_session"], sys.platform != "win32")
 
@@ -610,6 +596,8 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertEqual(self.record()["seen"], [self.key])
         tray.blink()
         self.assertEqual(tray.visible_icon, "normal")
+        tray.act("quit")
+        tray.leave()
         (self.data / "state.json").write_text("{", encoding="ascii")
         tray = self.tray()
         self.put("state", {"tray_letters": [self.key]})
@@ -769,9 +757,14 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
             self.assertEqual(tray.visible_icon, "blank")
             tray.refresh.assert_not_called()
             proc(hwnd, win.WM_POWERBROADCAST, 18, 0)
+            self.assertEqual(proc(hwnd, win.WM_QUERYENDSESSION, 0, 0), 1)
+            proc(hwnd, win.WM_ENDSESSION, 0, 0)
+            self.assertIsNone(tray.left)
+            proc(hwnd, win.WM_WTSSESSION_CHANGE, win.WTS_SESSION_UNLOCK, 0)
+            self.assertEqual(tray.scheduler.wake.set.call_count, 2)
             proc(hwnd, win.WM_TIMER, win.CHECK, 0)
             proc(hwnd, win.WM_BELL, 0, 0)
-            self.assertEqual(tray.refresh.call_count, 3)
+            self.assertEqual(tray.refresh.call_count, 4)
             with patch.object(desktop, "launch") as launch, patch.object(win, "popup", return_value="open"):
                 proc(hwnd, win.WM_TRAY, 0, 1 << 16 | win.NIN_SELECT)       # version 4: the icon ID in HIWORD
                 proc(hwnd, win.WM_TRAY, 0, 1 << 16 | win.NIN_SELECT)
@@ -789,9 +782,13 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         user.GetMessageW.side_effect = messages
         bell = Mock()
         bell.start.side_effect = lambda wake: wake()
-        with patch.object(win, "user", user), patch.object(win, "notify", notify), \
+        tray.scheduler = Mock()
+        with patch.object(win, "register_session") as register, patch.object(win, "unregister_session") as unregister, \
+                patch.object(win, "user", user), patch.object(win, "notify", notify), \
                 patch.object(win, "module_handle", return_value=1), patch.object(desktop, "dark_mode", return_value=True):
             win._run_icon(tray, bell)
+            register.assert_called_once_with(hwnd, 0)
+            unregister.assert_called_once_with(hwnd)
         self.assertEqual(shell_calls[-1][0], win.NIM_DELETE)
         user.SetTimer.assert_any_call(hwnd, win.BLINK, 500, None)
         user.SetTimer.assert_any_call(hwnd, win.CHECK, 60000, None)
@@ -961,7 +958,6 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         # Only then does a click wait for a double click (see the test above); windows elsewhere: nobody waits.
         from swall.tray import win
         tray, asked = self.tray(), []
-        tray.release_icon = Mock()
         over = Event()
 
         def icon(tray, bell, sidebar_open):

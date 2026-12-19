@@ -1,6 +1,21 @@
 """Notice center, tray and announcement texts. Pure data."""
 
 MESSAGES = {
+    "tray_hidden": ("Dot Bridge 仍在托盘运行，可从托盘菜单退出。",
+                    "Dot Bridge is still running. To quit, use the tray menu.",
+                    "Dot Bridge は引き続き動作しています。トレイメニューから終了できます。"),
+    "tray_migrated": ("已移除旧计划任务，沿用原来的登录启动设置。退出 Dot Bridge 后将停止扫描。",
+                      "Old scheduled tasks removed. Your sign-in preference is unchanged. Quitting Dot Bridge stops scans.",
+                      "以前のタスクを削除し、ログイン時の起動設定を引き継ぎました。Dot Bridge を終了するとスキャンが停止します。"),
+    "tray_restart": ("重启 Dot Bridge", "Restart Dot Bridge", "Dot Bridge を再起動"),
+    "scan_alerts": ("有 {n} 项新安全告警，请打开 Dot Bridge 查看。", "New security alerts: {n}. Open Dot Bridge to review them.",
+                    "新しいセキュリティ警告が {n} 件あります。Dot Bridge で確認してください。"),
+    "scan_mail_from": ("收到 {n} 封新信。发件人包括 {names}。", "New letters: {n}. Senders include {names}.",
+                       "新着の手紙が {n} 件あります。差出人には {names} が含まれます。"),
+    "scan_mail": ("收到 {n} 封新信。", "New letters: {n}.", "新着の手紙が {n} 件あります。"),
+    "session_recheck": ("（确认前请打开 Dot Bridge，或在托盘菜单点“立即扫描”）",
+                        " (Before confirming, open Dot Bridge or choose Scan now in the tray menu.)",
+                        "（確認前に Dot Bridge を開くか、トレイメニューで「今すぐスキャン」を選択してください）"),
     # The tray: the balloon title, and the tooltip: the status line (a whole sentence) with the pending count, which
     # comes first when the two do not fit in the Windows notification area.
     "notice_tray_title": ("Dot Bridge 通知", "Dot Bridge notification", "Dot Bridge の通知"),

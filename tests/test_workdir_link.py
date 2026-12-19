@@ -65,6 +65,21 @@ class WorkdirFixture(GroupAdminFixture):
 
 
 class LinkChangeUnlinkTests(WorkdirFixture):
+    def test_modified_hook_and_backup_are_kept(self):
+        self.add()
+        work = self.work.repo.resolve()
+        path = work / ".claude/settings.local.json"
+        path.parent.mkdir()
+        write_json(path, {"permissions": {"allow": ["Read"]}})
+        admin.link_workdir(self.config, self.store, KEY, work)
+        merged = read_json(path)
+        merged["hooks"]["SessionStart"][0]["hooks"][0]["timeout"] = 90
+        write_json(path, merged)
+        backup = path.with_suffix(".json.bak")
+        before = path.read_bytes(), backup.read_bytes()
+        admin.unlink_workdir(self.config, self.store, KEY)
+        self.assertEqual((path.read_bytes(), backup.read_bytes()), before)
+
     def test_link_change_and_unlink_write_and_take_back_the_settings(self):
         self.add()
         api = self.api()

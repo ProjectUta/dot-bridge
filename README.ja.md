@@ -150,7 +150,9 @@ HOME="$test_home" bash uninstall_mac.sh --install-dir "$test_home/dotbridge" --l
 
 macOS では `SAFETY_WALL_PYTHON` または `--python` で使用する Python を指定できます。3.10–3.14 が見つからないと、スクリプトは curl を使って GitHub から python-build-standalone の `install_only` パッケージをダウンロードします。バージョンと arm64、x86_64 用の SHA-256 の値は `install_mac.sh` に記載されており、一致しなければインストールを中止します。検証後はインストール先の `runtime/` に配置し、この Python で仮想環境を作ります。次回以降の再インストールでも優先して使われます。PATH は変更されません。`--remove-files` を付けてアンインストールすると、フォルダーごと削除されます。プレビューでもダウンロードと検証を行い、最後に一時ファイルを削除します。
 
-画面に従って分析用のバックエンドと、ログイン時に Dot Bridge を起動するかどうかを選びます。先にプレビューするには `-DryRun` または `--dry-run` を付けます。インストーラーは専用のコピーと仮想環境を準備し、自己診断に合格してから、アプリの起動項目と毎分のバックグラウンドスキャンを登録します。スキャンは Dot Bridge の動作中だけ行われます。表示されたインストール先を控えておいてください。新規インストール時は `config.json` の `repos` が空です。グループには後から参加できます。
+画面に従って分析用のバックエンドと、ログイン時に Dot Bridge を起動するかどうかを選びます。先にプレビューするには `-DryRun` または `--dry-run` を付けます。インストーラーは専用のコピーと仮想環境を準備し、自己診断後にアプリの起動項目を登録します。Windows はスタートアップのショートカットを使い、Dot Bridge がスキャンを管理します。macOS では引き続き LaunchAgent を使います。表示されたインストール先を控えておいてください。新規インストール時は `config.json` の `repos` が空です。グループには後から参加できます。
+
+Windows の更新時に古いタスクを削除します。警告が続く場合はタスクスケジューラで GroupchatSafetyWall と GroupchatSafetyWall-Tray のユーザー、パス、引数を確認し、このインストールの main.py scan または main.py tray を指す古いタスクだけ削除してください。手動確認には main.py scan --manual を使います。
 
 Windows のインストーラーは、現在のユーザーのスタートメニューに Dot Bridge を登録し、初期設定では確認なしでデスクトップにもショートカットを作成します。`-NoDesktopShortcut` を付けると作成せず、このインストールが作成したショートカットを削除します。選択は `data/settings.json` に保存され、更新時も引き継がれます。デスクトップの Dot Bridge をご自身で削除した場合、更新しても再作成されません。元に戻すには `-DesktopShortcut` を付けます。このインストールに属さない Dot Bridge.lnk がデスクトップにすでにある場合は、上書きも削除もせず、通知だけを表示します。デスクトップのショートカットで問題が起きても警告が表示されるだけで、インストールは失敗しません。どちらのショートカットにも Dot Bridge のウィンドウと同じ AppUserModelID が設定されるため、タスクバーには Python ではなく Dot Bridge の名前とアイコンが表示されます。
 
@@ -212,7 +214,7 @@ Claude を選び、フォルダーを連携すると、Dot Bridge はそのフ�
 | コマンド | 用途 |
 | --- | --- |
 | `selftest [--install]`、`health [--json]` | 環境とグループ設定の自己診断、スキャン状況の確認 |
-| `scan`、`open`、`ui` | 今すぐスキャン、Dot Bridge の起動、レビュー画面の表示 |
+| `scan --manual`、`open`、`ui` | 今すぐスキャン、Dot Bridge の起動、レビュー画面の表示 |
 | `tray`、`tray --enable`、`tray --disable` | トレイで Dot Bridge を起動、ログイン時に起動するかの設定 |
 | `add-group <群键> [--branch 分支] [--workdir 目录] [--dry-run]` | `--dry-run` を外して参加。ブランチ（分支）や作業フォルダー（目录）も指定可能 |
 | `link-workdir <群键> <目录>` | 同じリポジトリの作業フォルダー（目录）を連携 |

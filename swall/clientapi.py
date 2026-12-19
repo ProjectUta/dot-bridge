@@ -1053,7 +1053,11 @@ class ClientApi(SetupApi):
         lang = self._lang()
         if backends.selection(self._config, settings=self._settings())[0] == "none":
             extra.append(i18n.t("no_ai", lang))
-        return {"level": level, "line": verdict.first_line(result, now, lang=lang).removeprefix("[bridge] "),
+        finding = next(iter(result.red or result.hints), None)
+        if sys.platform == "win32" and result.red and finding.code in verdict.RESIDENT_FIXES:
+            extra.append(i18n.t(verdict.RESIDENT_FIXES[finding.code], lang))
+        return {"level": level, "code": finding.code if finding else level,
+                "line": verdict.first_line(result, now, lang=lang).removeprefix("[bridge] "),
                 "extra": extra + [verdict.reason(f, now, lang=lang) for f in result.more] +
                          [verdict.hint_text(f, now, lang=lang) for f in result.hints if f is not result.app]}
 
@@ -1076,7 +1080,7 @@ class ClientApi(SetupApi):
             raise ValueError(i18n.t("arg_invalid", self._lang()))
         from .tray.core import configure_startup
         configure_startup(self._store.data, "enable" if enabled else "disable")
-        return {"ok": True}
+        return {"ok": True, "code": "ok"}
 
     @staticmethod
     def _close_action(settings):
@@ -1163,7 +1167,7 @@ class ClientApi(SetupApi):
 
     def client_scan_now(self):
         desktop.scan_now(self._store.data)
-        return {"ok": True}
+        return {"ok": True, "code": "ok"}
 
     def client_open_group(self, group, target_filename=None):
         return self.open_chat(group, target_filename)

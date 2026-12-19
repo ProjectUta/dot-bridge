@@ -434,9 +434,9 @@ _MESSAGES = {
         "返信は Dot Bridge でプレビューして確認後にのみ送信してください。作業ブランチでブリッジファイルをコミットしないでください。",
     ),
     "session_scan": (
-        "尚无安全墙已检查的提交，请先运行安全墙扫描。",
-        "Run a Dot Bridge scan first. No checked commit is available.",
-        "確認済みコミットがありません。先に Dot Bridge でスキャンしてください。",
+        "尚无安全墙已检查的提交，请打开 Dot Bridge，或在托盘菜单点“立即扫描”。",
+        "Open Dot Bridge or choose Scan now in the tray menu. No checked commit is available.",
+        "確認済みコミットがありません。Dot Bridge を開くか、トレイメニューで「今すぐスキャン」を選択してください。",
     ),
     "send_group": (
         "无法唯一确定群组，请用 --group 指定群组键。可选项为 {keys}",

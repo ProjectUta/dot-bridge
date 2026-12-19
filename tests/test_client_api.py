@@ -406,8 +406,11 @@ class ClientApiTests(unittest.TestCase):
                     patch.object(verdict, "one_shot", return_value=result) as evaluate, \
                     patch.object(verdict, "first_line", return_value="[bridge] original") as line:
                 status = self.api.client_status()
-                self.assertEqual(status, {"level": level, "line": "original",
-                                          "extra": [verdict.hint_text(hint, {})] if result.hints else []})
+                expected = [verdict.hint_text(hint, {})] if result.hints else []
+                if level == "red" and sys.platform == "win32":
+                    expected.insert(0, verdict.FIXES["STOPPED"])
+                code = {"red": "STOPPED", "amber": "MENTION_FAILED"}.get(level, level)
+                self.assertEqual(status, {"level": level, "code": code, "line": "original", "extra": expected})
                 evaluate.assert_called_once_with(self.store.data, {})
                 line.assert_called_once_with(result, {}, lang="zh")
 
@@ -533,7 +536,7 @@ class ClientApiTests(unittest.TestCase):
 
         with patch.object(core, "configure_startup", side_effect=configure) as startup:
             for enabled, operation in ((True, "enable"), (False, "disable")):
-                self.assertEqual(self.api.set_tray_enabled(enabled), {"ok": True})
+                self.assertEqual(self.api.set_tray_enabled(enabled), {"ok": True, "code": "ok"})
                 startup.assert_called_with(data, operation)
                 self.assertIs(self.api.get_settings()["tray_enabled"], enabled)
             startup.reset_mock()
@@ -546,7 +549,7 @@ class ClientApiTests(unittest.TestCase):
         for original in (True, False):
             webui.backends.update_setting(data, "tray_enabled", original)
             with patch.object(core, "configure_startup", side_effect=RuntimeError("login item is busy")) as startup:
-                self.assertEqual(self.api.set_tray_enabled(not original), {"ok": False, "error": "login item is busy"})
+                self.assertEqual(self.api.set_tray_enabled(not original), {"ok": False, "error": "login item is busy", "code": "tray_failed"})
                 startup.assert_called_once_with(data, "disable" if original else "enable")
             self.assertEqual(webui.backends.read_settings(data), {"language": "en", "tray_enabled": original})
 
@@ -591,6 +594,7 @@ class ClientApiTests(unittest.TestCase):
             self.assertFalse(self.api.set_hotkey("Alt+Z")["ok"])
             self.assertFalse(self.api.set_remarks({"a": "b"})["ok"])
 
+    @patch("swall.scan.resident_notifications", lambda: False)
     def test_reminder_mode_persists_rings_tray_triggers_scan_and_suppresses_dnd_popup(self):
         from swall import scan
         self.assertEqual(self.api.get_settings()["reminder_mode"], "normal")
@@ -606,12 +610,12 @@ class ClientApiTests(unittest.TestCase):
         with self.api._write_lock:
             self.assertFalse(self.api.set_reminder_mode("focus")["ok"])
 
-        with patch("swall.clientapi.desktop.launch") as launch_cmd:
-            self.assertEqual(self.api.client_scan_now(), {"ok": True})
+        with patch("sys.platform", "darwin"), patch("swall.clientapi.desktop.launch") as launch_cmd:
+            self.assertEqual(self.api.client_scan_now(), {"ok": True, "code": "ok"})
             launch_cmd.assert_called_once_with("tray")                   # it has crashed: it starts with a scan
             launch_cmd.reset_mock()
             with health.hold(self.store.data / health.TRAY_LOCK):
-                self.assertEqual(self.api.client_scan_now(), {"ok": True})
+                self.assertEqual(self.api.client_scan_now(), {"ok": True, "code": "ok"})
             launch_cmd.assert_called_once_with("scan")
 
         # DND suppresses automatic review popup while still keeping pending items queued.
@@ -656,6 +660,7 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual(api.get_settings(first)["group_reminder_mode"], "follow")
         self.assertEqual(webui.backends.read_settings(self.store.data)["group_reminder_modes"], {})
 
+    @patch("swall.scan.resident_notifications", lambda: False)
     def test_popup_filters_letters_and_warnings_by_group_mode(self):
         from swall.scan import maybe_launch_ui
         first, second = "acme/chat", "demo/proj"

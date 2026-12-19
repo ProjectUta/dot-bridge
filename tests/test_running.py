@@ -80,6 +80,7 @@ class RunningCase(unittest.TestCase):
 
 
 class LookTests(RunningCase):
+    @patch.object(sys, "platform", "darwin")
     def test_the_lock_says_that_it_runs_and_the_record_why_it_does_not(self):
         self.assertEqual(running.look(self.data), running.State(running.CLOSED))     # never opened
         with self.tray():
@@ -100,6 +101,7 @@ class LookTests(RunningCase):
             with patch.object(health, "lock_held", return_value=None):
                 self.assertEqual(self.kind(), kind)
 
+    @patch.object(sys, "platform", "darwin")
     def test_after_the_next_sign_in_it_has_simply_not_been_opened(self):
         for how in ("crash", "quit", "update", "session"):
             for reboot in (True, False):
@@ -111,6 +113,7 @@ class LookTests(RunningCase):
                     with patch.object(running, "sign_in", lambda: 1 if reboot else 2):
                         self.assertEqual(running.look(self.data), running.State(running.CLOSED, ANY))
 
+    @patch.object(sys, "platform", "darwin")
     def test_setting_the_clock_is_no_sign_in(self):
         # Nor is the drift of weeks: Dot Bridge must not open by itself after the user has quit it.
         self.settings(tray_enabled=True)
@@ -132,6 +135,7 @@ class LookTests(RunningCase):
         with patch.object(running, "sign_in", lambda: 2):
             self.assertEqual(self.kind(), running.CLOSED)
 
+    @patch.object(sys, "platform", "darwin")
     def test_an_update_that_never_ends_counts_as_a_crash(self):
         self.open_and("update")
         self.clock.advance(running.UPDATE_TIME - 1)
@@ -139,6 +143,7 @@ class LookTests(RunningCase):
         self.clock.advance(1)
         self.assertEqual(self.kind(), running.CRASHED)
 
+    @patch.object(sys, "platform", "darwin")
     def test_records_of_earlier_versions(self):
         last = self.clock()
         for record, kind in (({"session": "s", "last_check": last}, running.CLOSED),                 # quit in its menu
@@ -205,7 +210,7 @@ class LookTests(RunningCase):
         self.assertEqual(self.kind(), running.QUIT)
 
     def test_why_the_tray_goes(self):
-        for update, asked, error, left in ((False, False, None, "quit"), (True, False, None, "update"),
+        for update, asked, error, left in ((False, False, None, "error"), (True, False, None, "update"),
                                            (True, True, None, "quit"), (False, True, "broken", "quit"),
                                            (False, False, "broken", "error"), (True, False, "broken", "update")):
             with self.subTest(update=update, asked=asked, error=error), self.tray() as tray:
@@ -219,6 +224,11 @@ class LookTests(RunningCase):
 
 
 class ScheduledScanTests(RunningCase):
+    """The LaunchAgent still schedules macOS scans."""
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(sys, "platform", "darwin"))
+
     def everything(self):
         return {path.relative_to(self.data): path.read_bytes() for path in self.data.rglob("*") if path.is_file()
                 and path.name != health.TRAY_LOCK}
@@ -303,8 +313,7 @@ class ScheduledScanTests(RunningCase):
             self.settings(tray_enabled=tray_enabled)
             self.open_and(how)
             self.assertIs(desktop.stays_closed(self.data), closed)
-            for platform, started in (("win32", [call("tray-review", focus=focus)]),
-                                      ("darwin", [call("tray"), call("review", focus=focus)])):
+            for platform, started in (("darwin", [call("tray"), call("review", focus=focus)]),):
                 with self.subTest(how=how, tray_enabled=tray_enabled, platform=platform), \
                         patch.object(sys, "platform", platform), patch.object(desktop, "ROOT", self.data.parent):
                     self.launch.reset_mock()
@@ -355,6 +364,7 @@ class ReportTests(RunningCase):
         v = verdict.one_shot(self.data, self.clock())
         return v.codes(), [f.code for f in v.hints], v.ok
 
+    @patch.object(sys, "platform", "darwin")
     def test_not_running_is_a_hint_and_comes_first(self):
         self.assertEqual(self.codes(), ([], ["CLOSED"], False))
         self.assertIn("Dot Bridge 未运行（还没有打开过），新信和仓库改动没有经过检查", self.line())
@@ -371,7 +381,7 @@ class ReportTests(RunningCase):
                 if how == "quit":
                     self.assertIn(" 退出），之后的新信", line)
                     self.assertIn("请打开 Dot Bridge（", line)
-                    self.assertIn("或运行 main.py open）", line)
+                    self.assertIn("main.py open", line)
         self.open_and("quit")
         self.clock.reboot()
         self.assertIn("这次登录后还没打开，上次运行到", self.line())
@@ -410,6 +420,7 @@ class ReportTests(RunningCase):
         self.assertIn("未运行", lines[0])
         self.assertTrue(lines[1].startswith("[bridge] 安全墙还有：一次扫描从"), lines)
 
+    @patch.object(sys, "platform", "darwin")
     def test_a_crash_is_red_once_nobody_starts_it_again_or_it_does_not_help(self):
         self.open_and("crash")
         self.clock.advance(health.T_STALE - 1)
@@ -456,6 +467,7 @@ class ReportTests(RunningCase):
         self.assertEqual(len(seen), 1)                           # judged once, after its record was written
         self.assertEqual(self.kind(), running.CRASHED)
 
+    @patch.object(sys, "platform", "darwin")
     def test_the_footer_of_windows_without_their_tray(self):
         from swall import webui
         from swall.i18n import LANGS
@@ -526,6 +538,165 @@ class TrayStartTests(RunningCase):
             queue.assert_called_once_with(self.data, owner, "quit")
             queue.side_effect = TimeoutError
             tray.act("quit")                                                           # the icon goes all the same
+
+
+
+@patch.object(sys, "platform", "win32")
+class ResidentTests(RunningCase):
+    def setUp(self):
+        super().setUp()
+        write_json(self.data / "setup.json", {"completed_at": "2026-01-01T00:00:00"})
+
+    def test_platform_failure_does_not_record_a_user_quit(self):
+        platform = Mock()
+        platform.run.side_effect = RuntimeError("unexpected")
+        with patch.object(core, "_platform", return_value=platform), self.assertRaises(RuntimeError):
+            core.run(self.data)
+        self.assertEqual(self.kind(), running.CRASHED)
+        self.assertEqual(health.read(self.data / "tray.json")["left"], "error")
+        self.launch.assert_not_called()
+
+    def test_manual_token_and_retired_task(self):
+        with patch.object(main, "main", return_value=0) as scan, patch.object(health, "_arm"), \
+                patch.object(health, "_disarm"), self.tray() as tray:
+            for token in ("", "old", tray.session):
+                with patch.dict(os.environ, DOTBRIDGE_RUN=token):
+                    self.assertEqual(main.entry(["scan"], data=self.data), 0)
+            scan.assert_called_once()
+            self.assertEqual(main.entry(["scan", "--manual"], data=self.data), 0)
+            self.assertEqual(scan.call_count, 2)
+            self.launch.assert_not_called()
+            (self.data / "setup.json").unlink()
+            main.entry(["scan", "--manual"], data=self.data)
+            self.assertEqual(scan.call_count, 2)
+
+    def test_exit_reasons_and_crash_only_on_next_open(self):
+        for why, code in (("quit", "QUIT"), ("session", "SYSTEM_QUIT"), ("update", "UPDATING")):
+            self.open_and(why)
+            self.assertEqual(verdict.one_shot(self.data, self.clock()).app.code, code)
+            self.assertIn("Dot Bridge 未运行", self.line())
+        for enabled in (True, False):
+            self.settings(tray_enabled=enabled)
+            with self.tray() as tray:
+                tray.leave()
+            v = verdict.one_shot(self.data, self.clock())
+            self.assertEqual(v.app.code, "APP_CRASHED")
+            self.assertEqual(bool(v.red), enabled)
+            self.assertIn("Dot Bridge 未运行", self.line())
+            with self.tray() as tray:
+                self.assertEqual(tray.icon == "red", enabled)
+                self.assertEqual("restart" in dict(tray.menu()), enabled)
+                self.assertNotIn("uninstall", dict(tray.menu()))
+                tray.act("quit")
+                tray.leave()
+            with self.tray() as tray:
+                self.assertNotEqual(tray.icon, "red")
+                tray.leave("quit")
+
+    @unittest.skipUnless(os.name == "nt", "Windows Job object")
+    def test_job_terminates_scan_and_its_descendant(self):
+        import _winapi
+        import time
+        from swall.tray.scan_job import ScanJob
+        root = self.data.parent
+        (root / "main.py").write_text("""
+import os, sys, subprocess, time
+from pathlib import Path
+p = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"])
+Path("pids").write_text(str(os.getpid()) + " " + str(p.pid))
+time.sleep(60)
+""", "ascii")
+        # Use only the suite's console interpreter for the dummy job.
+        with patch.object(Path, "with_name", return_value=Path(sys.executable)):
+            job = ScanJob(root, "session", "01234567")
+        handles = []
+        try:
+            try:
+                deadline = time.monotonic() + 15
+                while not (root / "pids").exists() and not job.done(0.05) and time.monotonic() < deadline:
+                    pass
+                for pid in (root / "pids").read_text().split():
+                    handles.append(_winapi.OpenProcess(0x100000, False, int(pid)))
+                self.assertEqual(len(handles), 2)
+                for handle in handles:
+                    self.assertNotEqual(_winapi.WaitForSingleObject(handle, 0), 0)
+            finally:
+                job.close()
+            for handle in handles:
+                self.assertEqual(_winapi.WaitForSingleObject(handle, 5000), 0)
+        finally:
+            for handle in handles:
+                _winapi.CloseHandle(handle)
+
+    def test_beats_wake_lock_focus_setup_and_hang(self):
+        from swall.tray.scheduler import Scheduler
+        from swall.state import FileLock
+        job = Mock()
+        job.done.return_value = False
+        launch = Mock(return_value=job)
+        scheduler = Scheduler(self.data, "token", launch)
+        scheduler.tick(0)
+        scheduler.tick(60)
+        launch.assert_called_once()
+        job.done.return_value = True
+        scheduler.tick(61)
+        launch.assert_called_once()
+        scheduler.tick(62, force=True)
+        self.assertEqual(launch.call_count, 2)
+        self.settings(reminder_mode="focus")
+        with FileLock(self.data / "scan.lock"):
+            scheduler.tick(72)
+        scheduler.tick(81)
+        self.assertEqual(launch.call_count, 2)
+        scheduler.tick(82)
+        self.assertEqual(launch.call_count, 3)
+        job.done.return_value = False
+        scheduler.tick(82 + health.T_HANG)
+        self.assertIsNone(scheduler.child)
+        self.assertEqual(health.read(self.data / health.HEALTH)["last_end"]["reason"], "hang")
+        (self.data / "setup.json").unlink()
+        scheduler.tick(5000, force=True)
+        self.assertEqual(launch.call_count, 3)
+
+    def test_quit_cancels_wizard_and_kills_hung_job(self):
+        from swall.tray.scheduler import Scheduler
+        with self.tray() as tray:
+            write_json(self.data / "setup.lock", dict(token="wizard"))
+            job = Mock()
+            job.done.return_value = False
+            scheduler = tray.scheduler = Scheduler(self.data, tray.session, Mock(return_value=job))
+            scheduler.tick(0)
+            self.assertTrue(running.authorized(self.data, tray.session))
+            tray.act("quit")
+            self.assertFalse(running.authorized(self.data, tray.session))
+            self.assertEqual(health.read(self.data / "setup-focus.json"), dict(token="wizard", quit=True))
+            scheduler.run()
+            self.assertTrue(4 <= job.done.call_args.args[0] <= 5)
+            job.close.assert_called_once()
+            self.assertEqual(health.read(self.data / health.HEALTH)["last_end"]["reason"], "quit")
+
+    def test_security_bypasses_dnd_and_mail_never_opens_a_window(self):
+        from swall.scan import maybe_launch_ui
+        store = Store(self.data)
+        with self.tray() as tray:
+            tray.scheduler = Mock()
+            self.settings(reminder_mode="dnd")
+            with store.edit() as state:
+                state["repos"]["local/chat"] = dict(pending_warnings=["file"], last_sha="a" * 40)
+            repos = [dict(github="local/chat", name="chat")]
+            maybe_launch_ui(store, repos, self.launch)
+            self.assertIn("安全告警", tray.group_notice("zh")[1])
+            maybe_launch_ui(store, repos, self.launch)
+            self.assertFalse(store.read()["scan_alerts"])
+            self.settings(reminder_mode="daily")
+            store.put(dict(repo="local/chat", filename="one.md", pinned="a" * 40, fingerprint="b" * 64,
+                           parsed={"sender": "member", "body": "private text"}))
+            maybe_launch_ui(store, repos, self.launch)
+            message = tray.group_notice("zh")[1]
+            self.assertIn("新信", message)
+            self.assertIn("member", message)
+            self.assertNotIn("private text", message)
+            self.launch.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -489,7 +489,12 @@ function Write-DotBridgeDetection([string]$Directory) {
             Assert-DotBridgePlainPath $data $true
             $settings = Read-DotBridgeMetadata (Join-Path $data 'settings.json')
         }
+        # Detection reports an existing choice. Setup offers sign-in by default on a fresh install.
         $info.tray = $settings.tray_enabled -is [bool] -and $settings.tray_enabled
+        if (Test-Path -LiteralPath (Join-Path $Directory 'data\startup.sha256')) {
+            $startupPaths = Get-DotBridgePaths $Directory $taskName
+            if ((Get-DotBridgeStartupState $startupPaths) -eq 'deleted') { $info.tray = $false }
+        }
         # 存的值坏了就停（同 --shortcut-choice），不替使用者改。
         if ($settings -and $settings.PSObject.Properties['desktop_shortcut'] -and $settings.desktop_shortcut -isnot [bool]) {
             throw (Get-DotBridgeText 'settings.json 的 desktop_shortcut 必须为布尔值，请备份后修复设置。' "desktop_shortcut in settings.json must be true or false. Back up and repair the settings." "settings.json の desktop_shortcut は true か false にしてください。バックアップしてから設定を修復してください。")
@@ -531,14 +536,6 @@ function Save-DotBridgeState([string]$File) {
 }
 
 function Restore-DotBridgeState {
-    if ($newTask) {
-        $current = Get-DotBridgeTask $taskName
-        if ($current) {
-            if (-not (Test-DotBridgeScanTask $current $workingDir)) { throw (Get-DotBridgeText '计划任务已改变，无法安全回滚。' "Task changed. Unsafe to roll back." "タスク変更のため復元できません。") }
-            Stop-ScheduledTask -TaskPath '\' -TaskName $taskName
-            Unregister-ScheduledTask -TaskPath '\' -TaskName $taskName -Confirm:$false
-        }
-    }
     if ($published) {
         & $python -ISB $helper --rollback $workingDir $transaction
         if ($LASTEXITCODE) { throw (Get-DotBridgeText '恢复程序文件失败。' "Program restore failed." "プログラムの復元に失敗しました。") }
@@ -575,7 +572,7 @@ function Restore-DotBridgeState {
 $changes = @{}
 $saved = @{}
 $transaction = $null
-$newTask = $retiredTask = $published = $wroteLocation = $committed = $false
+$retiredTask = $published = $wroteLocation = $committed = $false
 $before = $null
 $previousLanguage = $env:DOTBRIDGE_LANG
 try {
@@ -654,6 +651,7 @@ if ($NoTask) {
     if ($LASTEXITCODE -ne 0 -or $selected -notin 'on','off') { throw (Get-DotBridgeText '请让使用者选择登录系统时是否启动 Dot Bridge，再指定 -Tray 或 -NoTray。' "Ask the user to choose -Tray or -NoTray." "利用者が -Tray または -NoTray を選択してください。") }
     $objects = Get-DotBridgeObjects $paths
     Assert-DotBridgeObjects $objects -CheckLink
+    if (!$Tray -and $paths.Startup -and (Get-DotBridgeStartupState $paths) -eq 'deleted') { $selected = 'off' }
     # 升级完照升级前恢复：在用的接着用，使用者退出了的不替他打开。问不出时按在用算，免得装完没人收信。
     # 全新安装按登录时启动的选择。
     $before = if ($existingDir) { & $python -ISB $helper --app-state $workingDir }
@@ -696,6 +694,7 @@ if (-not $DryRun) {
         if ($current.State -eq 'Running') {
             Write-DotBridgePhase (Get-DotBridgeText 'Waiting for the current scan / 等待本次扫描结束' "Waiting for the current scan to finish" "実行中のスキャンの終了を待っています")
             Disable-ScheduledTask -TaskName $taskName -TaskPath '\' | Out-Null
+            Request-DotBridgeUpdateExit $paths
             $deadline = (Get-Date).AddSeconds($ScanWaitSeconds)
             do {
                 Start-Sleep -Milliseconds 500
@@ -705,6 +704,9 @@ if (-not $DryRun) {
                 if ($current) { Enable-ScheduledTask -TaskName $taskName -TaskPath '\' | Out-Null }
                 throw (Get-DotBridgeText '扫描任务仍在运行，请稍后重试。' "Scan still running. Retry later." "スキャンがまだ実行中です。後ほど再試行してください。")
             }
+        }
+        if (!(Test-DotBridgeScanTask (Get-DotBridgeTask $taskName) $workingDir)) {
+            throw (Get-DotBridgeText '扫描任务已改变，请稍后重试。' "Scan task changed. Retry later." "スキャンタスクが変わりました。後ほど再試行してください。")
         }
         Unregister-ScheduledTask -TaskName $taskName -TaskPath '\' -Confirm:$false
         $retiredTask = $true
@@ -735,42 +737,8 @@ if (-not $inPlace) {
     & $python -I -B $helper --config-only @configArgs
     if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '配置失败。' "Configuration failed." "設定に失敗しました。") }
 }
-$pythonw = Join-Path $workingDir 'venv\Scripts\pythonw.exe'
-$commandXml = [Security.SecurityElement]::Escape($pythonw)
-$workingDirXml = [Security.SecurityElement]::Escape($workingDir)
-$entryXml = [Security.SecurityElement]::Escape((Join-Path $workingDir 'main.py'))
-$userSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-$start = '2000-01-01T00:00:00'
-$xml = @"
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <Triggers>
-    <TimeTrigger><Repetition><Interval>PT1M</Interval></Repetition><StartBoundary>$start</StartBoundary></TimeTrigger>
-    <LogonTrigger><UserId>$userSid</UserId></LogonTrigger>
-    <SessionStateChangeTrigger><UserId>$userSid</UserId><StateChange>SessionUnlock</StateChange></SessionStateChangeTrigger>
-    <EventTrigger><Subscription><![CDATA[<QueryList><Query Id="0" Path="System"><Select Path="System">*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]</Select></Query></QueryList>]]></Subscription></EventTrigger>
-  </Triggers>
-  <Principals><Principal id="User">
-    <UserId>$userSid</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel>
-  </Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT15M</ExecutionTimeLimit>
-  </Settings>
-  <Actions Context="User"><Exec>
-    <Command>$commandXml</Command><Arguments>-I "$entryXml" scan</Arguments><WorkingDirectory>$workingDirXml</WorkingDirectory>
-  </Exec></Actions>
-</Task>
-"@
 if ($DryRun -and -not $NoTask) {
-    Write-Output $xml
-    if ($selected -eq 'on') {
-        Write-Output $(if ($startTray) { Get-DotBridgeText "注册并立即启动 $($paths.Task)" "Register and start $($paths.Task)" "登録して起動します $($paths.Task)" }
-                       else { Get-DotBridgeText "注册 $($paths.Task)" "Register $($paths.Task)" "登録します $($paths.Task)" })
-        Write-Output (New-DotBridgeTaskXml $paths)
-    } else { Write-Output (Get-DotBridgeText "移除本安装的 $($paths.Task)" "Remove task $($paths.Task)" "タスクを削除します $($paths.Task)") }
+    Write-Output (Get-DotBridgeText "登录启动快捷方式 $($paths.Startup)：$selected" "Startup shortcut $($paths.Startup) · $selected" "スタートアップ $($paths.Startup) · $selected")
 } elseif (-not $DryRun) {
     Assert-DotBridgeDesktopRuntime $interactive
     Write-DotBridgePhase (Get-DotBridgeText 'Self-test / 检查 Python、venv 和界面' "Checking Python, venv and UI" "Python、venv、画面を確認中")
@@ -787,15 +755,19 @@ if ($DryRun -and -not $NoTask) {
         throw (Get-DotBridgeText "安装自检失败，请查看上方输出（退出码 $LASTEXITCODE）。" "Self-test failed (exit $LASTEXITCODE). See above." "自己テスト失敗（終了コード $LASTEXITCODE）。上の出力を確認してください。")
     }
     if (-not $NoTask) {
-        Write-DotBridgePhase (Get-DotBridgeText 'Registering desktop and tasks / 登记桌面入口和任务' "Registering desktop and tasks" "ショートカットとタスクを登録中")
+        Write-DotBridgePhase (Get-DotBridgeText 'Registering shortcuts / 登记快捷方式' "Registering shortcuts" "ショートカットを登録中")
         Install-DotBridgeLink $paths
         if (-not (Test-Path -LiteralPath $locationKey)) { New-Item -Path $locationKey -Force | Out-Null }
         Set-ItemProperty -LiteralPath $locationKey -Name InstallDir -Value $workingDir
         $wroteLocation = $true
-        # Never use -Force. Even a task created between detection and registration must survive.
-        Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Xml $xml | Out-Null
-        $newTask = $true
-        Set-DotBridgeStartup $paths ($selected -eq 'on') $python -Start:$startTray
+        Set-DotBridgeStartup $paths ($selected -eq 'on') $python -Install
+        if ($retiredTask -or $objects.OwnTask) {
+            try {
+                $notice = [IO.File]::Open((Join-Path $workingDir 'data\startup-migrated'), 'CreateNew')
+                $notice.Dispose()
+            } catch { Write-Verbose $_.Exception.Message }
+        }
+        if ($startTray) { Start-DotBridgeTray $paths }
         # Last: the desktop shortcut only warns, so no rollback can leave behind one the restored record lacks.
         Set-DotBridgeShortcut $paths ($shortcut -eq 'on') $python
     }

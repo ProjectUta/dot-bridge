@@ -32,7 +32,7 @@ HINTS = ("OFFLINE", "ATTEMPT_FAILED", "AI_FAILED", "AI_WAITING", "STATUS_FAILED"
          "LAST_INTERRUPTED", "LAST_FAILED")
 # Dot Bridge 没在运行（swall.running，one_shot 加的，evaluate 不管）：使用者退出、这次登录后还没打开、正在更新、意外停止。
 # 只是提示，首行照说没有检查；意外停止而没人重新打开它，或者反复停止时，CRASHED 是红色，排在最前。
-APP = ("QUIT", "CLOSED", "UPDATING", "CRASHED")
+APP = ("QUIT", "CLOSED", "UPDATING", "CRASHED", "APP_CRASHED", "SYSTEM_QUIT")
 TRAY = ("STUCK", "IMPORT_ERROR", "NO_ICON", "OLD_VERSION", "RESTARTS")
 
 CLASS_TEXT = health.CLASS_TEXT
@@ -49,18 +49,18 @@ CUT_TEXT = {"analysis": "AI 预检", "analysis_count": "AI 预检", "changes": "
 # 会话那一行的修法（E 之前统一这一句：原因探查、修法按钮在 E）。
 SESSION_FIX = "运行 main.py health 查看原因；常见修法是重新运行安装命令"  # i18n: cli
 FIXES = {
+    "APP_CRASHED": "打开 Dot Bridge，或在托盘菜单点“重启 Dot Bridge”",  # i18n: cli
     "CRASHED": "运行 main.py open 重新打开；反复停止时重新运行安装命令，仍不行把 data/logs 里的日志发到群里（发之前删掉里面的"  # i18n: cli
                "本机路径和用户名）",
     "NO_FILE": "重新运行安装命令（README 里那一行）",  # i18n: cli
-    "STOPPED": "看任务计划程序里的 GroupchatSafetyWall（macOS：LaunchAgent）是否被停用或删除；常见修法是重新运行安装命令",  # i18n: cli
-    "HUNG": "在任务计划程序里结束 GroupchatSafetyWall 再运行它；不是计划任务启动的（例如在终端里手动运行），请在那里结束它",  # i18n: cli
+    "STOPPED": "在托盘菜单点“立即扫描”，仍未恢复时点“重启 Dot Bridge”",  # i18n: cli
+    "HUNG": "在托盘菜单点“重启 Dot Bridge”以结束卡住的扫描，再点“立即扫描”",  # i18n: cli
     "FAILING": "按上面的原文修好；config.json 有错时改正它或重新运行安装命令，程序出错时把这段话发到群里（发之前删掉"  # i18n: cli
                "里面的本机路径和用户名）",
     "INTERRUPTED": "打开 data/logs，把这段话和 scan-hang.log 发到群里（发之前删掉里面的本机路径和用户名）",  # i18n: cli
     "BEHIND": "看错误原因；常见的是安全墙运行时没有你终端里的代理设置",  # i18n: cli
     "REPO_FAIL": "auth：在终端运行 git fetch，看是否要重新登录；roster：检查 config.json 的 me；disk：腾出空间或检查权限",  # i18n: cli
-    "UI_BROKEN": "按原文修好后再打开审核窗口（main.py ui）；刚打开就退出时把 data/logs 里的日志发到群里（发之前删掉里面的"  # i18n: cli
-                 "本机路径和用户名）",
+    "UI_BROKEN": "在托盘菜单点“重启 Dot Bridge”，若图标消失请重新打开 Dot Bridge",  # i18n: cli
     "NO_SUCCESS": "打开 data/logs 看最近的错误",  # i18n: cli
 }
 STALE_SPLIT = 120 * 60   # 不到这么久用“N 分钟”，再久用“N 小时”
@@ -117,12 +117,13 @@ class Verdict:
     @property
     def app(self):
         """Dot Bridge 没在运行时说这件事的那条提示（首行就是它），否则 None。"""
-        return next((f for f in self.hints if f.code in APP), None)
+        return next((f for f in self.hints + self.red if f.code in APP and not f.facts.get("previous")
+                     and (f.level == "hint" or f.code == "APP_CRASHED")), None)
 
     @property
     def more(self):
         """首行没说到的红色。"""
-        return self.red if self.app else self.red[1:]
+        return [f for f in self.red if f is not self.app] if self.app else self.red[1:]
 
 
 # ---- 时间 ----
@@ -305,7 +306,7 @@ def evaluate(h, now, anchor, *, alive):
             deadline(health.T_HANG - entry_age)
     start_age = age(start["at"], now, anchor)
     # 多久没有运行：从最后一次开始或结束算起，取较晚的。一次长的扫描（AI 预检、改动解读，最长约 13 分钟）跑着时
-    # 计划任务不会再开新的（Windows IgnoreNew，launchd 也跳过 StartInterval），下一次最晚在它结束后一分钟开始。
+    # 调度器跳过这一拍，下一次最晚在它结束后一分钟开始。
     quiet, last, ended = start_age, start["at"], False
     if end is not None:
         end_age = age(end["at"], now, anchor)
@@ -449,7 +450,7 @@ def for_repo(v, repo):
         if f.code in ("AI_WAITING", "MENTION_FAILED"):
             if repo and repo in (f.facts.get("repos") or ()):
                 hints.append(Finding(f.code, f.level, None, dict(f.facts, repos=[repo], count=None)))
-        elif f.code in ("LAST_FAILED", "LAST_INTERRUPTED", *APP) or (f.repo is not None and f.repo == repo):
+        elif f.code in ("LAST_FAILED", "LAST_INTERRUPTED", "OLD_SCAN_TASK", *APP) or (f.repo is not None and f.repo == repo):
             hints.append(f)
     scoped.hints = hints
     scoped.attempt_failed = [name for name in v.attempt_failed if name == repo]
@@ -547,12 +548,25 @@ def _late_start(h, now, alive):
         return None
 
 
-def _not_running(v, app):
+def _crash(data, at, previous=False):
+    settings = health.read(data / "settings.json")
+    enabled = not isinstance(settings, dict) or settings.get("tray_enabled", True)
+    return Finding("APP_CRASHED", "red" if running.autostart(data, enabled) else "hint",
+                   facts=dict(at=at, starts=0, previous=previous, current=True))
+
+
+def _not_running(v, app, data):
     """Dot Bridge 没在运行时本来就不扫描：“多久没扫描”和退出前的结果都不算问题，只说它没在运行、没有检查。卡住的扫描
     进程可能比它活得久，照报。"""
-    lost = app.kind == running.CRASHED and (app.starts >= running.STARTS or app.idle >= health.T_STALE)
+    lost = app.kind == running.CRASHED and (app.starts >= running.STARTS or (app.idle or 0) >= health.T_STALE)
     found = Finding({running.QUIT: "QUIT", running.UPDATING: "UPDATING", running.CRASHED: "CRASHED"}.get(app.kind, "CLOSED"),
                     "red" if lost else "hint", None, {"at": app.at, "starts": app.starts, "current": True})
+    if sys.platform == "win32":
+        if app.kind == running.CRASHED:
+            found = _crash(data, app.at)
+        elif app.kind == running.SYSTEM_QUIT:
+            found.code = "SYSTEM_QUIT"
+        lost = found.level == "red"
     v.red = [found] * lost + [f for f in v.red if f.code == "HUNG"]
     v.hints = [] if lost else [found]
     v.confirming, v.attempt_failed = None, []
@@ -584,7 +598,28 @@ def one_shot(data, now, *, alive=None, report=_UNREAD):
             v.confirming = {"why": "wake", "seconds": stopped.facts["seconds"]}
     app = running.look(data, now)
     if app.kind != running.RUNNING:
-        _not_running(v, app)
+        _not_running(v, app, data)
+    elif sys.platform == "win32":
+        tray = health.read(data / "tray.json")
+        previous = tray.get("previous_crash") if isinstance(tray, dict) else None
+        if isinstance(previous, dict) and _number(previous.get("wall")):
+            crash = _crash(data, previous["wall"], previous=True)
+            (v.red if crash.level == "red" else v.hints).insert(0, crash)
+        if v.last and fresh(v.last["at"], now, anchor):
+            ended = v.last.get("reason")
+            if ended in ("hang", "launch"):
+                v.red.insert(0, Finding("SCAN_ENDED", "red", facts={"reason": ended}))
+            elif v.last["result"] in ("failed", "crash", "config") and "FAILING" not in v.codes():
+                v.red.append(Finding("FAILING", "red", facts=dict(count=max(1, h["streak"]["failed"]),
+                                     result=v.last["result"], error=v.last["error"])))
+            if ended in ("quit", "hang", "launch") or "FAILING" in v.codes():
+                v.hints = [finding for finding in v.hints if finding.code != "LAST_FAILED"]
+    if sys.platform == "win32":
+        retired = health.read(data / "retired-scan.json")
+        if isinstance(retired, dict) and retired.get("code") == "SCAN_TOKEN_REQUIRED":
+            at = retired.get("at")
+            if isinstance(at, dict) and _number(at.get("wall")) and 0 <= now["wall"] - at["wall"] < health.T_STALE:
+                v.hints.append(Finding("OLD_SCAN_TASK", "hint"))
     state = health.read(data / "state.json")
     update = state.get("update") if isinstance(state, dict) else None
     if isinstance(update, dict) and update.get("verification_failed"):
@@ -657,7 +692,18 @@ def pause_until(data, now):
 # 界面传 zh/en/ja，按同一个键从 i18n 目录（swall/catalog/verdict.py）取那种语言的整句。两边的中文必须逐字相同
 # （tests/test_i18n_status.py 核对）。
 
+RESIDENT_FIXES = {"STOPPED": "vd_fix_stopped", "HUNG": "vd_fix_hung", "UI_BROKEN": "vd_fix_ui",
+                  "APP_CRASHED": "vd_fix_crash", "SCAN_ENDED": "vd_fix_stopped"}
+
 _ZH = {
+    **{key: FIXES[code] for code, key in RESIDENT_FIXES.items() if code in FIXES},
+    "vd_old_scan": "旧扫描任务可能仍在运行。请按 README 清理旧任务，手动检查请用 main.py scan --manual",  # i18n: cli
+    "vd_scan_launch": "无法启动扫描，请重启 Dot Bridge",  # i18n: cli
+    "vd_scan_hang": "已结束卡住的扫描，下一轮会重试",  # i18n: cli
+    "vd_system": "安全墙：Dot Bridge 未运行，已随系统退出。请打开 Dot Bridge 开始检查。",  # i18n: cli
+    "vd_app_off": "安全墙：Dot Bridge 未运行，上次意外停止。请重新打开以继续检查。",  # i18n: cli
+    "vd_previous": "安全墙：Dot Bridge 上次意外停止，现已重新打开。",  # i18n: cli
+    "vd_tray_stuck": "托盘没有响应，请结束 main.py tray 进程并重新打开 Dot Bridge",  # i18n: cli
     "vd_time_unknown": "时间不明",  # i18n: cli
     "vd_dur_under_minute": "不到 1 分钟",  # i18n: cli
     "vd_dur_minutes": "{n} 分钟",  # i18n: cli
@@ -751,7 +797,6 @@ _ZH = {
     "vd_last_failed": "上一次扫描没成功（{result}）",  # i18n: cli
     "vd_last_failed_before": "上一次扫描没成功（{result}；再上一次出错）",  # i18n: cli
     "vd_last_failed_error": "上一次扫描没成功（{result}）：{error}",  # i18n: cli
-    "vd_tray_stuck": "托盘没有响应（卡住了？）。结束 main.py tray 进程，它会自动重启",  # i18n: cli
     "vd_tray_start_failed_plain": "托盘启动失败",  # i18n: cli
     "vd_tray_start_failed": "托盘启动失败：{text}",  # i18n: cli
     "vd_tray_no_icon": "托盘在运行，但图标没显示（被拖出菜单栏 / 没能加到通知区域）",  # i18n: cli
@@ -783,7 +828,7 @@ _ZH = {
                      "要开始检查，请打开 Dot Bridge（开始菜单或桌面，或运行 main.py open）。",
     "vd_line_never_mac": "安全墙：Dot Bridge 未运行（还没有打开过），新信和仓库改动没有经过检查。"  # i18n: cli
                          "要开始检查，请打开 Dot Bridge（“应用程序”里，或运行 main.py open）。",
-    "vd_line_updating": "安全墙：Dot Bridge 正在更新，更新完会重新打开；这期间新信和仓库改动没有经过检查。",  # i18n: cli
+    "vd_line_updating": "安全墙：Dot Bridge 未运行，正在更新。更新完会重新打开，这期间新信和仓库改动没有经过检查。",  # i18n: cli
     "vd_line_crashed": "安全墙：Dot Bridge 意外停止了（约 {hm}），一分钟内会自动重新打开；在那之前新信和仓库改动没有经过检查。",  # i18n: cli
     "vd_line_clock": "安全墙：状态读不出（本机的时钟读不出，没法判断扫描是否按时）。",  # i18n: cli
     "vd_line_red": "安全墙异常：{reason}。运行 main.py health 查看原因；常见修法是重新运行安装命令。修好之前，新信没有经过安全墙。",  # i18n: cli
@@ -921,7 +966,11 @@ def _detail(text, lang, limit, missing="vd_original_missing", closed=False):
 def reason(f, now, *, localtime=time.localtime, plain=False, lang=None):
     """红色代码的原因（不带句号）。plain：会话里的写法，只有固定类别、时间和次数，不带原文（原文在 main.py health）。"""
     x = f.facts
-    if f.code == "CRASHED":
+    if f.code == "SCAN_ENDED":
+        return _say(lang, "vd_scan_" + x["reason"])
+    if f.code == "APP_CRASHED" and x.get("previous"):
+        return _say(lang, "vd_previous")[:-1]
+    if f.code in ("CRASHED", "APP_CRASHED"):
         hm = _hm(x["at"], now, localtime, lang)
         if x["starts"] >= running.STARTS:
             return _say(lang, "vd_app_crashed_often", x["starts"], hm=hm)
@@ -993,6 +1042,8 @@ def hint_text(f, now, *, localtime=time.localtime, plain=False, lang=None):
     x = f.facts
     if f.code in APP:
         return _app_line(f, now, localtime, lang)[:-1]
+    if f.code == "OLD_SCAN_TASK":
+        return _say(lang, "vd_old_scan")
     if f.code == "UPDATE_UNVERIFIED":
         return _say(lang, "vd_update_unverified")
     if f.code == "MISSING_GITHUB":
@@ -1098,6 +1149,10 @@ def _confirm_text(confirming, *, lang=None):
 
 def _app_line(f, now, localtime, lang):
     at = f.facts["at"]
+    if f.code == "APP_CRASHED":
+        return _say(lang, "vd_previous" if f.facts.get("previous") else "vd_app_off")
+    if f.code == "SYSTEM_QUIT":
+        return _say(lang, "vd_system")
     if f.code == "CLOSED" and at is None:
         return _say(lang, "vd_line_never")
     if f.code == "UPDATING":
@@ -1110,12 +1165,20 @@ def first_line(v, now, *, localtime=time.localtime, lang=None):
     """会话那一行的正文（不带 [bridge] 前缀）：异常、正在确认、离线、在运行但拉取失败、正常，只有一种。原因都是
     会话里的写法（plain：固定类别、时间和次数，原文在 main.py health 的详情行）；v.unscoped 时不说“正常”。
     Dot Bridge 没在运行时首先说这件事。"""
+    if v.red and v.red[0].facts.get("previous"):
+        return _app_line(v.red[0], now, localtime, lang)
     if v.app:
         return _app_line(v.app, now, localtime, lang)
+    if v.hints and v.hints[0].facts.get("previous") and not v.red:
+        return _app_line(v.hints[0], now, localtime, lang)
     if v.state == "clock" and "CRASHED" not in v.codes():
         return _say(lang, "vd_line_clock")
     if v.red:
-        return _say(lang, "vd_line_red", reason=reason(v.red[0], now, localtime=localtime, plain=True, lang=lang))
+        # Keep the existing, non-diagnostic session line for a single failed check.
+        first = v.red[0]
+        if first.code == "FAILING" and first.facts["count"] == 1:
+            return _say(lang, "vd_line_last_failed", result=_result(first.facts["result"], lang, "vd_result_unknown"))
+        return _say(lang, "vd_line_red", reason=reason(first, now, localtime=localtime, plain=True, lang=lang))
     if v.confirming:
         return _say(lang, "vd_line_checking", why=_confirm_text(v.confirming, lang=lang))
     hint = {f.code: f for f in reversed(v.hints)}   # 每种取第一条
@@ -1183,6 +1246,7 @@ def report_lines(data, now, *, repo=None, display_repo=None, localtime=time.loca
             if v.attempt_failed:
                 v.attempt_failed = [display_repo]
     lines = [first_line(v, now, localtime=localtime)]
+    lines.extend(_say(None, "vd_old_scan") for f in v.hints if f.code == "OLD_SCAN_TASK")
     lines += [f"安全墙还有：{reason(f, now, localtime=localtime, plain=True)}。" for f in v.more]  # i18n: cli
     try:
         lines += _extras(data, now, localtime, plain=True)

@@ -194,6 +194,20 @@ class ReportTests(unittest.TestCase):
                 self.assertTrue(lines[0].startswith(UNSCOPED), lines)
                 self.assertEqual(lines[1:], [f"[bridge] 会话报告出错：{text}"])
 
+    def test_first_line_when_closed_for_both_repository_scopes(self):
+        self.tray_lock.close()
+        self.put("tray.json", {"left": "quit", "last_check": health.now()})
+        for scope in ("bridge", "whole"):
+            with self.subTest(scope=scope), patch.object(tool, "main", return_value=0):
+                repo = self.config["repos"][0]
+                if scope == "bridge":
+                    repo["scope"] = scope
+                else:
+                    repo.pop("scope", None)
+                code, lines, _ = self.report("--repo", str(self.checkout), config=self.config, store=Store(self.data))
+                self.assertEqual(code, 0)
+                self.assertIn("Dot Bridge 未运行", lines[0])
+
     def test_sr4_pause_line_and_not_running_first_line(self):
         now = health.now()
         self.put(health.HEALTH, healthy(now))
@@ -1021,7 +1035,7 @@ class ScopeTests(RepositoryFixture):
         lines = self.report(self.reader.repo)   # 没有已扫描的告警：这一段全是这次 fetch 看到的
         self.assertNotEqual(self.reader.pin("main"), self.pin)   # 正对照：报告自己的 fetch 拉到了新提交
         self.assertFalse(any(path in "\n".join(lines) for path in paths))
-        self.assertIn("其他 15 个。具体内容请在审核窗口查看。（请先运行 main.py scan，再确认此提交）", "\n".join(lines))
+        self.assertIn("其他 15 个。具体内容请在审核窗口查看。（确认前请打开 Dot Bridge，或在托盘菜单点“立即扫描”）", "\n".join(lines))
 
     def test_sc23_long_warning_paths_and_authors_stay_in_review(self):
         self.put(two_projects(health.now()))

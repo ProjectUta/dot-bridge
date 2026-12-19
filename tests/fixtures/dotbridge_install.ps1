@@ -11,6 +11,7 @@ $env:LOCALAPPDATA = Join-Path $Fixture 'LocalAppData'
 $env:DOTBRIDGE_TEST_BASE = Join-Path $Fixture 'base\python.exe'
 $env:DOTBRIDGE_TEST_FAIL = [int][bool]$FailSetting
 $env:DOTBRIDGE_TEST_PROGRAMS = Join-Path $Fixture 'Programs'
+$env:DOTBRIDGE_TEST_STARTUP = Join-Path $Fixture 'Startup'
 $env:DOTBRIDGE_TEST_DESKTOP = Join-Path $Fixture 'Desktop'
 # The tests read UTF-8, which the installer switches to itself; the tray script run on its own writes the console's.
 if ([Console]::IsOutputRedirected) { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false }

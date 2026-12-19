@@ -360,7 +360,7 @@ def _unmerge(root, folder, rollback):
     for item, original in saved.items():
         rollback.callback(_restore, item, original)
     with redirect_stdout(sys.stderr):   # its notes are for the uninstaller's console; the CLI prints JSON
-        installer.unmerge_settings(root, folder, False, False)
+        installer.unmerge_settings(root, folder, False, False, exact_entry=True)
 
 
 def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, dry_run=False, gh_runner=None,

@@ -93,7 +93,8 @@ class CommandLine(argparse.ArgumentParser):
 def cli():
     parser = CommandLine(description="本机群聊安全墙")
     sub = parser.add_subparsers(title="命令", required=True, dest="command")
-    sub.add_parser("scan", help="检查新信并打开审核窗口（Dot Bridge 没在运行时只扫描一次、不打开窗口）")
+    scan = sub.add_parser("scan", help="scan --manual")
+    scan.add_argument("--manual", action="store_true")
     sub.add_parser("setup", help="打开 Dot Bridge 安装引导")
     ui = sub.add_parser("ui", help="打开审核窗口")
     ui.add_argument("--stay", action="store_true", help="兼容旧命令，打开抽屉")
@@ -101,6 +102,7 @@ def cli():
     ui.add_argument("--wait", action="store_true", help="上一个窗口还在关时等它关完再打开（最多 30 秒）")
     tray = sub.add_parser("tray", help="在托盘里启动 Dot Bridge，或设置登录系统时启动")
     switch = tray.add_mutually_exclusive_group()
+    switch.add_argument("--autostart", action="store_true", help=argparse.SUPPRESS)
     switch.add_argument("--enable", dest="startup", action="store_const", const="enable")
     switch.add_argument("--disable", dest="startup", action="store_const", const="disable")
     sub.add_parser("open", help="打开 Dot Bridge（没在运行时连同托盘一起启动），已有窗口时将其前置")
@@ -520,6 +522,9 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
         return health_command(options.json, data)
     if args[:1] == ["session-report"]:
         return session_report_command(args, data=data, config=config, store=store, gh_runner=gh_runner)
+    if sys.platform == "win32" and args[:1] == ["ui"]:
+        cli().parse_args(args)
+        args = ["tray"]
     if args[:1] in (["tray"], ["open"]):
         return desktop_command(cli().parse_args(args), data)
     if args[:1] != ["scan"]:
@@ -530,6 +535,22 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
         except SystemExit as e:
             return e.code
     unasked = _unasked_scan()
+    if sys.platform == "win32":
+        from swall import health, running, desktop
+        token = os.environ.pop("DOTBRIDGE_RUN", None)
+        rid = os.environ.pop("DOTBRIDGE_SCAN_ID", "")
+        manual = args == ["scan", "--manual"]
+        if not manual and not running.authorized(data, token):
+            if args == ["scan"]:
+                health.write(Path(data) / "retired-scan.json", {"at": health.now(), "code": "SCAN_TOKEN_REQUIRED"})
+                return 0
+            return 1
+        if not desktop.setup_complete(Path(data)):
+            return 0
+        run = health.begin(data, run_id=rid if not manual and re.fullmatch("[a-f0-9]{8}", rid) else None)
+        if not manual:
+            run.quit = lambda: not running.authorized(data, token)
+        return _run_scan(run, health, args, config, store, gh_runner)
     try:
         from swall import health, running
         if unasked and not running.scan_may_run(data):   # Dot Bridge 没在运行：什么都不做，也不留下记录
@@ -539,6 +560,10 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
             run.quit = lambda: running.look(data).kind != running.RUNNING
     except Exception:   # health 本身坏了也照常扫描，只是没人记录
         return main(args, config=config, store=store, gh_runner=gh_runner)
+    return _run_scan(run, health, args, config, store, gh_runner)
+
+
+def _run_scan(run, health, args, config, store, gh_runner):
     code = error = None
     try:
         code = main(args, config=config, store=store, gh_runner=gh_runner)
@@ -558,6 +583,12 @@ def desktop_command(args, data):
         elif args.startup:
             core.configure_startup(Path(data), args.startup)
         else:
+            if sys.platform == "win32" and not args.autostart:
+                os.environ[core.desktop.TRAY_OPEN] = "1"
+                try:
+                    return core.run(data)
+                finally:
+                    os.environ.pop(core.desktop.TRAY_OPEN, None)
             return core.run(data)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         _say(f"Dot Bridge：{error}")

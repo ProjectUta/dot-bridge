@@ -45,10 +45,13 @@ class DotBridgeDesktopTests(unittest.TestCase):
         uninstall.write_text(uninstall.read_text("utf-8-sig").replace(
             "    # 要不要删除本机全部文件。", "    $interactive = [bool]$RemoveFiles"), "utf-8-sig")
         contents = helper.read_text("utf-8-sig")
-        for folder in ("Programs", "Desktop"):
+        self.startup = self.fixture / "Startup/Dot Bridge.lnk"
+        for folder in ("Programs", "Desktop", "Startup"):
             call = f"[Environment]::GetFolderPath('{folder}')"
             self.assertIn(call, contents)
             contents = contents.replace(call, f"$env:DOTBRIDGE_TEST_{folder.upper()}")
+        # Independent fixture installs must not contend with each other or a real user installation.
+        contents = contents.replace("GroupchatSafetyWall-DotBridge-$sid", f"DotBridge-Test-{self.fixture.name}-$sid")
         helper.write_text(contents, "utf-8-sig")
         (self.wall / ".safety-wall-install").write_text(marker_text(self.wall), "utf-8")
         (self.wall / "installed_commit.txt").touch()
@@ -173,8 +176,39 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
                 self.assertIn(message, output)
         self.assertFalse(self.task.exists())
 
+    def old_task(self, command):
+        sid = subprocess.check_output(["powershell.exe", "-NoProfile", "-Command",
+                                       "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value"]).decode().strip()
+        xml = ET.Element("Task", xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task")
+        principal = ET.SubElement(ET.SubElement(xml, "Principals"), "Principal")
+        ET.SubElement(principal, "UserId").text = sid
+        action = ET.SubElement(ET.SubElement(xml, "Actions"), "Exec")
+        ET.SubElement(action, "Command").text = str(self.wall / "venv/Scripts/pythonw.exe")
+        ET.SubElement(action, "Arguments").text = f'-I "{self.wall / "main.py"}" {command}'
+        ET.SubElement(action, "WorkingDirectory").text = str(self.wall)
+        path = self.task if command == "tray" else self.scan
+        path.write_bytes(ET.tostring(xml))
+        if command == "tray":
+            self.record.write_text(json.dumps(dict(json.loads(self.record.read_text("utf-8")), registered=True)), "utf-8")
+
+    def test_migration_and_deleted_or_foreign_startup(self):
+        self.invoke("install", "-WithTray")
+        self.old_task("scan")
+        self.old_task("tray")
+        self.invoke("install")
+        self.assertFalse(self.task.exists() or self.scan.exists())
+        self.assertTrue((self.wall / 'data/startup-migrated').exists())
+        self.startup.unlink()
+        self.invoke("install")
+        self.assertFalse(self.startup.exists() or self.saved("tray_enabled"))
+        self.startup.write_bytes(b"changed")
+        self.invoke("enable", expected=1)
+        self.invoke("uninstall")
+        self.assertEqual(self.startup.read_bytes(), b"changed")
+
     def test_unverifiable_scan_is_never_replaced(self):
         self.invoke("install", "-WithoutTray")
+        self.old_task("scan")
         original = self.scan.read_bytes()
         locator = self.fixture / "InstallDir"
         locator.write_text(str(self.fixture / "another"))
@@ -255,7 +289,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
 
     def started(self, output):
         """How the installer has started Dot Bridge: through the sign-in task, or the tray on its own."""
-        own = f'START {self.wall / "venv/Scripts/pythonw.exe"} -I "{self.wall / "main.py"}" tray in {self.wall}'
+        own = f'START {self.wall / "venv/Scripts/pythonw.exe"} -I "{self.wall / "main.py"}" tray --autostart in {self.wall}'
         marker = self.task.with_suffix(".xml.running")
         found = ["task"] * marker.exists() + ["tray"] * output.splitlines().count(own)
         self.assertEqual(output.count("START "), found.count("tray"), output)
@@ -265,7 +299,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
     def test_dot_bridge_runs_after_an_upgrade_if_it_ran_before(self):
         self.from_source()
         self.assertEqual(self.started(self.invoke("install", "-FromSource", "-WithoutTray")), [])   # a first install
-        for tray, how in (("-WithTray", "task"), ("-WithoutTray", "tray")):
+        for tray, how in (("-WithTray", "tray"), ("-WithoutTray", "tray")):
             for before, again in (("running", True), ("crash", True), ("update", True), ("quit", False),
                                   ("session", False), ("never", False), ("older version", True)):
                 with self.subTest(tray=tray, before=before):
@@ -285,13 +319,13 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
                         if before == "older version":
                             (self.fixture / "kept.py").rename(module)
                     self.assertEqual(self.started(output), [how] * again)
-                    self.assertEqual(self.task.exists(), tray == "-WithTray")
+                    self.assertEqual(self.startup.exists(), tray == "-WithTray")
         self.invoke("uninstall")
         self.ran("quit")                                         # installed anew over the kept files: as a first time
-        self.assertEqual(self.started(self.invoke("install", "-FromSource", "-WithTray")), ["task"])
+        self.assertEqual(self.started(self.invoke("install", "-FromSource", "-WithTray")), ["tray"])
 
     def test_a_failed_upgrade_starts_again_what_it_has_stopped(self):
-        for tray, how in (("-WithTray", "task"), ("-WithoutTray", "tray")):
+        for tray, how in (("-WithTray", "tray"), ("-WithoutTray", "tray")):
             self.invoke("install", tray)
             self.started("")
             for before, again in ((None, True), ("quit", False)):
@@ -304,6 +338,9 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
     def test_the_scans_end_before_the_tray_does(self):
         # Otherwise the next scheduled scan could take the tray for crashed and start it again.
         self.invoke("install", "-WithTray")
+        self.old_task("scan")
+        self.old_task("tray")
+        self.task.with_suffix(".xml.running").touch()
         output = self.invoke("uninstall")
         self.assertLess(output.index("删除计划任务 GroupchatSafetyWall。"), output.index("STOP GroupchatSafetyWall-Tray"))
 
@@ -479,7 +516,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
         output = self.invoke("install", "-WithoutTray")
         self.assertIn("桌面快捷方式没有设好，安装照常继续", output)
         self.assertNotIn('"Delete"', output)  # The warning gives the real cause, not the temporary file's cleanup.
-        for path in (self.link, self.scan):
+        for path in (self.link,):
             self.assertTrue(path.exists(), path)
         self.assertIs(self.saved("tray_enabled"), False)
 
@@ -511,6 +548,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
         before = [path.read_bytes() for path in (self.desktop, self.record, self.settings)]
         self.assertIn(f"删除本安装的桌面快捷方式 {self.desktop}", self.invoke("install", "-Preview", "-NoDesktopShortcut"))
         file_only = (("-FileOnly", "-NoDesktopShortcut"), ("-FileOnly", "-DesktopShortcut", "-NoDesktopShortcut"))
+        self.old_task("scan")
         # -NoTask refuses to update an installation that has a scan task; without one it installs the files.
         for options in file_only:
             self.assertIn("已有扫描任务", self.invoke("install", *options, expected=1))
@@ -556,8 +594,8 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
         self.assertEqual((Path(start["exe"]), start["id"]), (self.wall / "venv/Scripts/pythonw.exe", _APP_ID))
         digest = json.loads(self.record.read_text("utf-8"))["shortcut_sha256"]
         self.assertEqual(digest.lower(), hashlib.sha256(self.desktop.read_bytes()).hexdigest())
-        self.assertTrue(self.task.exists())
-        self.assertEqual(ET.parse(self.scan).findtext(".//{*}WorkingDirectory"), str(self.wall))
+        self.assertTrue(self.startup.exists())
+        self.assertFalse(self.scan.exists() or self.task.exists())
 
     def test_update_from_source_keeps_the_choices_saved_in_the_install_dir(self):
         self.from_source()
@@ -640,33 +678,33 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
     def test_explicit_enable_after_file_only_registers_just_tray(self):
         self.invoke("install", "-FileOnly")
         self.invoke("enable")
-        self.assertTrue(self.task.exists())
+        self.assertTrue(self.startup.exists())
         self.assertFalse(self.scan.exists())
         self.assertFalse(self.link.exists())
         self.invoke("disable")
-        self.assertFalse(self.task.exists())
+        self.assertFalse(self.startup.exists())
 
     def test_setting_failure_restores_previous_task_and_ownership(self):
         self.assertIn("PROVISION close_review=1", self.invoke("install", "-WithoutTray"))
         self.invoke("enable", "-FailSetting", expected=1)
-        self.assertFalse(self.task.exists())
+        self.assertFalse(self.startup.exists())
         self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], False)
         self.invoke("enable")
-        original = self.task.read_bytes()
+        original = self.startup.read_bytes()
         self.invoke("disable", "-FailSetting", expected=1)
-        self.assertEqual(self.task.read_bytes(), original)
-        self.assertFalse(self.task.with_suffix(".xml.running").exists())
+        self.assertEqual(self.startup.read_bytes(), original)
+        self.assertFalse(self.startup.with_suffix(".xml.running").exists())
         self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], True)
         self.invoke("disable")
-        self.assertFalse(self.task.exists())
+        self.assertFalse(self.startup.exists())
         # Rolling the record back kept the desktop shortcut this installation's.
         self.invoke("uninstall")
         self.assertFalse(self.desktop.exists())
 
     def test_update_controls_and_uninstall_keep_files(self):
         self.invoke("install", "-WithoutTray")
-        self.assertTrue(self.scan.exists())
-        self.assertFalse(self.task.exists())
+        self.assertFalse(self.scan.exists())
+        self.assertFalse(self.startup.exists())
         self.assertTrue(self.link.exists())
         self.invoke("install")
         self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], False)
@@ -678,32 +716,27 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
         for action in ("enable", "install"):
             self.assertEqual(self.started(self.invoke(action)), [])      # only from the next sign-in on
             self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], True)
-            xml = ET.parse(self.task)
-            def field(tag):
-                return xml.findtext(".//{*}" + tag)
-            self.assertEqual(field("Command"), str(self.wall / "venv/Scripts/pythonw.exe"))
-            self.assertEqual(field("Arguments"), f'-I "{self.wall / "main.py"}" tray')
-            self.assertEqual(field("WorkingDirectory"), str(self.wall))
-            self.assertEqual(field("LogonType"), "InteractiveToken")
-            self.assertEqual(xml.findtext(".//{*}LogonTrigger/{*}UserId"), xml.findtext(".//{*}Principal/{*}UserId"))
-            self.assertEqual((field("ExecutionTimeLimit"), field("Interval"), field("Count")), ("PT0S", "PT1M", "3"))
-        self.task.with_suffix(".xml.running").touch()
+            shortcut = self.read_link(self.startup)
+            self.assertEqual(shortcut["arguments"], f'-I "{self.wall / "main.py"}" tray --autostart')
+            self.assertEqual(Path(shortcut["exe"]), self.wall / "venv/Scripts/pythonw.exe")
+            self.assertEqual((self.wall / "data/startup.sha256").read_text().lower(),
+                             hashlib.sha256(self.startup.read_bytes()).hexdigest())
+            self.assertFalse(self.task.exists() or self.scan.exists())
         self.assertNotIn("STOP", self.invoke("disable"))                 # the tray that runs stays
-        self.assertFalse(self.task.exists())
+        self.assertFalse(self.startup.exists())
         self.assertIs(json.loads(self.settings.read_text("utf-8"))["tray_enabled"], False)
         self.assertTrue(self.link.exists())
         self.invoke("install", "-WithTray")
-        self.task.with_suffix(".xml.running").touch()
         preview = self.invoke("uninstall", "-Preview")
         self.assertIn("Dot Bridge.lnk", preview)
         self.assertIn(f"桌面快捷方式 {self.desktop}", preview)
         self.assertTrue(self.link.exists())
         self.assertTrue(self.desktop.exists())
-        self.assertTrue(self.task.exists())
-        self.assertIn("STOP GroupchatSafetyWall-Tray", self.invoke("uninstall"))
+        self.assertTrue(self.startup.exists())
+        self.assertNotIn("STOP GroupchatSafetyWall-Tray", self.invoke("uninstall"))
         self.assertFalse(self.link.exists())
         self.assertFalse(self.desktop.exists())
-        self.assertFalse(self.task.exists())
+        self.assertFalse(self.startup.exists())
         self.assertFalse(self.scan.exists())
         self.assertTrue((self.wall / "main.py").exists())
         # Files and the saved choice stay, so a reinstall brings the shortcut back.
@@ -728,30 +761,30 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
         link, record = self.legacy_desktop()
         self.assertIn(str(link), self.invoke("install", "-Preview"))
         self.assertTrue(link.exists() and record.exists())
-        self.assertIn("STOP GroupchatSafetyWall-Tray", self.invoke("install"))
+        self.assertNotIn("STOP GroupchatSafetyWall-Tray", self.invoke("install"))
         self.assertFalse(link.exists() or record.exists())
-        self.assertTrue(self.link.is_file() and self.task.is_file())
+        self.assertTrue(self.link.is_file() and self.startup.is_file())
         self.assertTrue(json.loads(self.settings.read_text("utf-8"))["tray_enabled"])
         self.invoke("uninstall")
-        self.assertFalse(self.link.exists() or self.task.exists())
+        self.assertFalse(self.link.exists() or self.startup.exists())
 
     def test_modified_legacy_shortcut_survives_upgrade(self):
         link, _ = self.legacy_desktop()
         link.write_bytes(b"another program")
         self.invoke("install", "-WithoutTray")
         self.assertTrue(self.link.exists())
-        self.assertFalse(self.task.exists())
+        self.assertFalse(self.startup.exists())
         self.assertEqual(link.read_bytes(), b"another program")
 
     def test_uninstall_legacy_without_upgrade(self):
         link, record = self.legacy_desktop()
         self.invoke("uninstall")
-        self.assertFalse(link.exists() or record.exists() or self.task.exists())
+        self.assertFalse(link.exists() or record.exists() or self.startup.exists())
 
     def test_uninstall_both_desktop_records(self):
         link, record = self.legacy_desktop(both=True)
         self.invoke("uninstall")
-        self.assertFalse(link.exists() or record.exists() or self.task.exists() or self.link.exists())
+        self.assertFalse(link.exists() or record.exists() or self.startup.exists() or self.link.exists())
 
     def test_legacy_record_never_owns_the_desktop_shortcut(self):
         # A record under the previous name vouches only for its own entries. Even with the digest of the desktop
@@ -781,7 +814,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
         self.invoke("install", "-WithTray")
         (self.wall / "data/dotbridge-desktop.json").write_text("{", "ascii")
         self.assertIn("保留开始菜单入口、桌面快捷方式和托盘任务", self.invoke("uninstall"))
-        self.assertTrue(self.task.exists())
+        self.assertTrue(self.startup.exists())
         self.assertTrue(self.link.exists())
         self.assertTrue(self.desktop.exists())
         self.assertFalse(self.scan.exists())
@@ -807,6 +840,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
 
     def test_foreign_task_and_modified_link_survive_uninstall(self):
         self.invoke("install", "-WithTray")
+        self.old_task("tray")
         self.task.write_text(self.task.read_text("utf-8").replace(' tray</Arguments>', ' scan</Arguments>'), "utf-8")
         self.link.write_bytes(b"user replacement")
         self.desktop.write_bytes(b"user replacement")
@@ -817,6 +851,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
 
     def test_unregistered_task_is_preserved_even_if_its_action_matches(self):
         self.invoke("install", "-WithTray")
+        self.old_task("tray")
         task = self.task.read_bytes()
         self.assertNotIn("STOP", self.invoke("disable"))
         self.assertFalse(self.task.exists())
@@ -843,8 +878,19 @@ class UninstallTests(unittest.TestCase):
         self.python.parent.mkdir(parents=True)
 
     def dry_run(self, mode, *, remove=False, probe=0, cleanup=0, expected=0, lang="zh", language="", culture=""):
-        script = Path(__file__).resolve().parents[1] / "uninstall_windows.ps1"
+        source = Path(__file__).resolve().parents[1]
+        script = self.root / "uninstall_windows.ps1"
         harness = Path(__file__).parent / "fixtures/uninstall_dry_run.ps1"
+        # Sandbox accounts need not have shell folders. Always preview against fictional ones.
+        shutil.copyfile(source / script.name, script)
+        helper = self.root / "swall/tray/startup_windows.ps1"
+        helper.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / "swall/tray/text_windows.ps1", helper.with_name("text_windows.ps1"))
+        contents = (source / "swall/tray/startup_windows.ps1").read_text("utf-8-sig")
+        for folder in ("Programs", "Desktop", "Startup"):
+            contents = contents.replace(f"[Environment]::GetFolderPath('{folder}')",
+                                        f"(Join-Path $env:FIXTURE '{folder}')")
+        helper.write_text(contents, "utf-8-sig")
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
              "-File", str(harness)],

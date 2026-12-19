@@ -219,6 +219,7 @@ class WindowTests(unittest.TestCase):
         # "linux": windows without the native extras of Windows and macOS.
         for target, name, value in (
                 (sys, "platform", "linux"), (leaving, "STEP", .01), (leaving, "SETTLED", .05),
+                (webui, "_register_chat_drop", lambda window: None),
                 (webui, "_webview_backend", self.backend), (webui, "Api", self.remember(webui.Api)),
                 (webui, "_Wizard", self.remember(webui._Wizard)), (desktop, "launch", self.launch)):
             patcher = patch.object(target, name, value)
@@ -624,6 +625,8 @@ class ShellTests(WindowTests):
         for trigger, chat in (("click", True), ("click", False), ("menu", True), ("open", True), ("hotkey", True),
                               ("hotkey", False), ("ui", True), ("show", True), ("show", False)):
             with self.subTest(trigger=trigger, chat=chat):
+                # Opening a group saves it for the next launch. Start each scenario independently.
+                webui.backends.update_setting(self.store.data, "last_chat_group", None)
                 process = self.sidebar(chat=chat)
                 work = self.download(process)
                 self.close(process, 0, "button")
@@ -878,6 +881,9 @@ class ShellTests(WindowTests):
         time.sleep(.1)
         self.assertTrue(process.window(0).visible and process.window(1).visible, "they were put away")
 
+    # Use the normal settling interval here. Two 200 ms waits otherwise make the two
+    # guard contenders race on the same 50 ms Windows retry boundary.
+    @patch.object(leaving, "SETTLED", .5)
     def test_the_windows_go_at_once_while_somebody_holds_the_guard(self):
         process = self.sidebar()
         with held(self.store.data / ".locks.guard"):
@@ -1074,6 +1080,15 @@ class WizardTests(WindowTests):
                     self.assertIsNone(self.lock("setup.lock"))
                     self.assertFalse((self.store.data / "setup.json").exists())
                     self.assertEqual(self.launched, [])
+
+    def test_tray_quit_closes_the_separate_wizard_and_cancels_sign_in(self):
+        process = self.wizard()
+        with patch.object(process.api, "_stop_sign_in") as cancel:
+            write_json(self.store.data / "setup-focus.json", dict(token=self.lock("setup.lock")["token"], quit=True))
+            self.assertTrue(process.joined())
+            cancel.assert_any_call(closing=True)
+        self.assertIsNone(self.lock("setup.lock"))
+        self.assertFalse(self.launched)
 
     def test_running_setup_again_while_a_download_goes_on_brings_it_back(self):
         process = self.wizard()

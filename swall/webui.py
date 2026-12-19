@@ -100,6 +100,7 @@ def _batch_result(keys, errors, summary, lang):
 def _with_result_code(operation):
     """Keep existing domain codes, including errors raised through i18n.coded."""
     fallback = {
+        "client_scan_now": "scan_failed", "set_tray_enabled": "tray_failed",
         "client_search_messages": "search_failed",
         "client_add_group_check": "join_failed", "client_add_group": "join_failed",
         "client_create_bridge_preview": "join_failed", "client_create_bridge_confirm": "join_failed",
@@ -587,7 +588,8 @@ class Api(ClientApi):
                 option["detail"] = i18n.diagnostic(option["detail"], lang)
         target, saved = handoff_target(self._store.data, backend, targets)
         saved_settings = self._settings()
-        tray_enabled = saved_settings.get("tray_enabled") is True
+        from . import running
+        tray_enabled = running.autostart(self._store.data, saved_settings.get("tray_enabled") is True)
         close_action = self._close_action(saved_settings)
         hotkey = saved_settings.get("hotkey", "Alt+Z")
         if not isinstance(hotkey, str):
@@ -1950,7 +1952,9 @@ def _scan_open(api, focus):
 
 def _deliver_outbox(api, stop):
     def quitting():   # whatever else is still finished: the rest goes out at the next start
-        return stop.is_set() or api._leaving.hidden or api._leaving.over
+        resident = getattr(api, "_resident", None)
+        return (stop.is_set() or api._leaving.hidden or api._leaving.over
+                or bool(resident and resident.tray.scheduler and resident.tray.scheduler.stop.is_set() is True))
 
     last_mentions = 0
     while not stop.is_set():
@@ -2383,6 +2387,12 @@ def _start_shell(webview, api, token, gui, scan_focus):
         api.toggle_drawer(False)
         _dismiss(drawer)
         _dismiss(chat)
+        if sys.platform == "win32" and api._resident:
+            data = api._store.data
+            with suppress(OSError):
+                if not (data / "tray-hidden-seen").exists():
+                    (data / "tray-hidden").touch()
+                    health.ring(data)
 
     def quit_shell():
         """Both windows go, and their process once nothing is left to do (Leaving)."""
@@ -2669,6 +2679,11 @@ def _watch_setup(api, window, request, token, stop):
             step = focus.get("step") if isinstance(focus, dict) else None
             if (focus.get("token") if isinstance(focus, dict) else focus) != token:
                 continue
+            if isinstance(focus, dict) and focus.get("quit") is True:
+                request.unlink()
+                if api._close():
+                    window.destroy()
+                return
             with api._leaving.lock:
                 api._leaving.reopen()
                 _post_setup(window, show)

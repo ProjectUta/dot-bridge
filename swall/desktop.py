@@ -56,6 +56,8 @@ def launch(command, *, wait=False, focus=None, ready=None, step=None):
             raise ValueError("Only the review window can wait")
         args = [*args, "--wait"]
     exe = Path(sys.executable)
+    if command == "tray" and sys.platform == "win32":
+        args.append("--autostart")
     if command == "setup":
         exe = ROOT / ("venv/Scripts/pythonw.exe" if os.name == "nt" else "venv/bin/python")
     if sys.platform == "darwin" and args[0] == "ui":
@@ -104,7 +106,7 @@ def ensure_tray(data):
 
 
 def launch_review(focus):
-    """A scan has something to show and there are no windows. On Windows the process of the tray hosts them. None, and
+    """A scan has something to show and there are no windows. Only macOS launches review from a scan. None, and
     nothing is started, if Dot Bridge is closed until the user opens it: somebody has run the scan by hand, or the user
     has quit during its last step."""
     from . import running
@@ -114,7 +116,7 @@ def launch_review(focus):
     if not there and not running.wanted(data, state):
         return None
     if sys.platform == "win32":
-        return launch("review" if there else "tray-review", focus=focus)
+        return None
     if not there:
         launch("tray")
     return launch("review", focus=focus)
@@ -122,6 +124,14 @@ def launch_review(focus):
 
 def scan_now(data):
     """"Check now" in the windows. Without the tray (it has crashed) no scan would run: it starts with one."""
+    if sys.platform == "win32":
+        from . import health
+        from .state import write_json
+        record = health.read(data / "tray.json")
+        if isinstance(record, dict) and is_running(data):
+            write_json(data / "scan-now.json", {"session": record.get("session")})
+            health.ring(data)
+        return
     launch("scan" if is_running(data) else "tray")
 
 
@@ -200,7 +210,7 @@ def _canonical_windows_owner(root, pid, *, setup=False):
         # Match the complete canonical invocation, including the installer's
         # quotes around paths without spaces. Legacy launchers use the fallback.
         main = re.escape(str(root / "main.py"))
-        mode = "setup" if setup else r"(?:ui(?:\s+--wait)?|tray)"
+        mode = "setup" if setup else r"(?:ui(?:\s+--wait)?|tray(?:\s+--autostart)?)"
         return bool(re.fullmatch(rf'\s*(?:"[^"]+"|\S+)\s+-I\s+(?:"{main}"|{main})\s+{mode}\s*',
                                  command, re.IGNORECASE))
     finally:
@@ -298,6 +308,8 @@ def open_review(data, trigger, *, blinking=False, panel=None):
     if trigger not in ("open", "setup", "menu", "click", "hotkey", "show"):
         raise ValueError("Unknown review trigger")
     if not setup_complete(data):
+        if trigger == "open" and sys.platform == "win32":
+            ensure_tray(data)
         return launch_setup(data)
     start_tray = False
     show = trigger == "show"
@@ -310,11 +322,15 @@ def open_review(data, trigger, *, blinking=False, panel=None):
         started = started.get("wall") if isinstance(started, dict) else None
         # Started anew, done with setup, or clicked again because nothing was there yet: the windows are wanted,
         # also if they are on the screen by now.
-        show = (start_tray or trigger == "setup"
+        show = (sys.platform == "win32" or start_tray or trigger == "setup"
                 or type(started) in (int, float) and 0 <= time.time() - started < STARTING)
 
     result = "launch_failed"
     try:
+        if sys.platform == "win32" and start_tray and health.lock_held(data / health.TRAY_LOCK):
+            launch("tray-open")
+            result = "queued"
+            return
         if FileLock(data / "ui.lock", None).observed_active(read=health.read):
             result = "focus_failed"
             if trigger == "hotkey":

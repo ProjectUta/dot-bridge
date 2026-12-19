@@ -117,6 +117,8 @@ class Tray:
         self.port = port
         self.session = uuid.uuid4().hex
         self.sign_in = running.sign_in()
+        self.restart = False
+        self.scheduler = None
         self.exit_for_update = False
         self.exit_asked = False   # by the user: the menu, or the windows (ResidentTray.quit, desktop.quit_tray)
         self.left = None          # why it goes, for running.look
@@ -130,6 +132,9 @@ class Tray:
         self.hotkey_failed = None   # the global hotkey that another program holds (Windows), for drawer_data
         self.notice = None          # the row of the last balloon
         record = self._record()
+        self.previous_crash = None
+        if sys.platform == "win32" and running.crashed(record) and not running.quitting(self.data, record):
+            self.previous_crash = record.get("last_check")
         seen = record.get("seen")
         self.seen = {k for k in seen if isinstance(k, str)} if isinstance(seen, list) else set()
         self.current = self.seen.copy()  # Preserve acknowledgements across an unreadable first snapshot.
@@ -153,7 +158,29 @@ class Tray:
         from ..state import Store
         try:
             lang = lang or self._lang()
-            row = pop_notice(Store(self.data), full=True)
+            store = Store(self.data)
+            if getattr(self, "scheduler", None):
+                state = store.read()
+                for field in ("scan_alerts", "scan_mail"):
+                    if state.get(field):
+                        with store.edit() as live:
+                            keys = live.pop(field, [])
+                            senders = live.pop("scan_senders", []) if field == "scan_mail" else []
+                        if keys:
+                            self.notice = None
+                            message = (i18n.t("scan_mail_from", lang, n=len(keys), names=", ".join(senders))
+                                       if senders else i18n.t(field, lang, n=len(keys)))
+                            return i18n.t("notice_tray_title", lang), message
+                for path, key in (("startup-migrated", "tray_migrated"), ("tray-hidden", "tray_hidden")):
+                    marker = self.data / path
+                    if marker.is_file():
+                        if key == "tray_hidden":
+                            marker.replace(self.data / "tray-hidden-seen")
+                        else:
+                            marker.unlink()
+                        self.notice = None
+                        return i18n.t("notice_tray_title", lang), i18n.t(key, lang)
+            row = pop_notice(store, full=True)
             message = render(row, lang)["text"] if row else None
             if message:
                 self.notice = row
@@ -169,7 +196,8 @@ class Tray:
         record = self._record()
         self.starts = [t for t in self.starts if type(t) in (int, float)
                        and 0 <= now["wall"] - t < health.STARTS_WINDOW]
-        record.update(session=self.session, status="ok", last_check=now, starts=self.starts, icon_ok=self.icon_ok,
+        record.update(session=self.session, pid=os.getpid(), previous_crash=self.previous_crash,
+                      status="ok", last_check=now, starts=self.starts, icon_ok=self.icon_ok,
                       code=self.code, seen=sorted(self.seen), blinking=self.blinking, anchor=self.anchor,
                       sign_in=self.sign_in)
         if self.left is None:
@@ -201,13 +229,24 @@ class Tray:
             self.hotkey_failed = name
             self._save(health.now())
 
+    def request_exit(self, reason="quit"):
+        self.exit_asked = reason == "quit"
+        self.exit_for_update = reason == "update"
+        if self.scheduler:
+            with contextlib.suppress(OSError):
+                write_json(self.data / running.ASKED, {"session": self.session, "reason": reason})
+            self.scheduler.request_stop(system=reason == "session")
+            owner = health.read(self.data / "setup.lock")
+            if isinstance(owner, dict) and owner.get("token"):
+                with contextlib.suppress(OSError):
+                    write_json(self.data / "setup-focus.json", dict(token=owner["token"], quit=True))
+
     def leave(self, why=None):
         """Write down that the tray goes, and why, while its lock still says that it is there: "quit", "update" or
         "session" (the user signs out or the computer shuts down). An end without this record is a crash."""
         if self.left is not None:
             return
-        self.left = why or ("quit" if self.exit_asked else "update" if self.exit_for_update
-                            else "error" if self.error is not None else "quit")
+        self.left = why or ("quit" if self.exit_asked else "update" if self.exit_for_update else "error")
         self.port = None
         self.icon_ok = False
         if self.left != "error":
@@ -235,7 +274,18 @@ class Tray:
         if acknowledge:
             self.seen = self.current.copy()
 
-        self.exit_asked = self.exit_asked or running.quitting(self.data, {"session": self.session})
+        if self.scheduler and not self.scheduler.stop.is_set():
+            request = self.data / "scan-now.json"
+            if health.read(request) == {"session": self.session}:
+                with contextlib.suppress(OSError):
+                    request.unlink()
+                self.scheduler.wake.set()
+        if running.quitting(self.data, {"session": self.session}):
+            request = health.read(self.data / running.ASKED)
+            if isinstance(request, dict) and request.get("reason") == "update":
+                self.exit_for_update = True
+            elif not self.exit_for_update:
+                self.exit_asked = True
 
         self.icon = "red" if result.red else "normal"
         blinking = not result.red and not self.current.issubset(self.seen)
@@ -260,12 +310,16 @@ class Tray:
 
     def menu(self):
         lang = self._lang()
-        return [(key, i18n.t("tray_" + key, lang)) for key in ("open", "scan", "update", "quit")]
+        keys = ["open", "scan", "update"]
+        if sys.platform == "win32" and self.icon == "red":
+            keys.append("restart")
+        return [(key, i18n.t("tray_" + key, lang)) for key in [*keys, "quit"]]
 
     def act(self, action):
-        if action == "quit":
+        if action in ("quit", "restart"):
+            self.restart = action == "restart"
             # Native menu handlers exit their event loop. Windows in a process of their own close with the tray.
-            self.exit_asked = True
+            self.request_exit()
             owner = health.read(self.data / "ui.lock")
             if isinstance(owner, dict) and owner.get("pid") != os.getpid():
                 with contextlib.suppress(OSError, TimeoutError):
@@ -276,7 +330,10 @@ class Tray:
             with contextlib.suppress(OSError):  # An unavailable tray record must not swallow the click.
                 self.refresh(acknowledge=True)
         elif action == "scan":
-            desktop.launch("scan")
+            if self.scheduler:
+                self.scheduler.wake.set()
+            else:
+                desktop.launch("scan")
         elif action == "update":
             Thread(target=_check_updates, args=(self.data,), daemon=True).start()
         elif action == "notice" and self.notice is not None:
@@ -354,12 +411,15 @@ def run(data):
         lifetime.enter_context(lock)
         bell = lifetime.enter_context(contextlib.closing(Doorbell()))
         tray = Tray(data, bell.address[1])
+        with contextlib.suppress(OSError):
+            (data / running.ASKED).unlink(missing_ok=True)
         lifetime.callback(tray.leave)
-        tray.release_icon = lifetime.close
         try:
             platform = _platform()
         except Exception as error:
             tray.error = str(error)[:200]
         else:
             platform.run(tray, bell)
+    if tray.restart:
+        desktop.launch("tray-open")
     return int(tray.error is not None)

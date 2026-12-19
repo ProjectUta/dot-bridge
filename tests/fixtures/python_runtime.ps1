@@ -58,6 +58,7 @@ function Invoke-FixtureInterpreter($exePath) {
         $setup = @'
 import sys, sysconfig, os
 sys.version = os.environ['TEST_VERSION']
+sys.prefix = sys.base_prefix  # Simulate a standalone PBS even when tests run inside a venv.
 sys._base_executable = sys.argv[2]
 sysconfig.get_platform = lambda: os.environ['TEST_PLATFORM']
 '@

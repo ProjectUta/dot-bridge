@@ -6,6 +6,7 @@ import json
 import re
 import stat
 import subprocess
+import sys
 import time
 from collections import Counter, defaultdict
 from functools import cache, partial
@@ -327,6 +328,8 @@ class Snapshot:
                 kwargs["body"] = body
             if keywords or "title" in params:
                 kwargs["title"] = letter_timestamp_and_title(name)[1]
+            if _quitting():
+                return None, None
             return analyzer(raw, config, **kwargs)
         except (GitError, OSError, ValueError) as error:
             return None, f"信件分析失败：{error}"
@@ -386,6 +389,10 @@ def launch_ui(focus=None):
         return None
 
 
+def resident_notifications():
+    return sys.platform == "win32"
+
+
 def maybe_launch_ui(store, repos, launch):
     # The tray needs fresh letter identities even while the review window is open.
     state, items = store.snapshot(tray_repos=[group_key(repo) for repo in repos])
@@ -393,6 +400,30 @@ def maybe_launch_ui(store, repos, launch):
         settings = backends.read_settings(store.data)
     except (OSError, ValueError):
         settings = {}
+
+    if resident_notifications():
+        # The resident consumes identities, never untrusted message bodies. Manual checks when
+        # closed leave them for the next launch. Security alerts bypass per-group quiet mode.
+        if not desktop.is_running(store.data):
+            return
+        pending = pending_keys(state)
+        errors = {store.item_key(item) for item in items if item.get("format_error")}
+        security = pending.difference(state.get("tray_letters", ())) | errors
+        mail = {store.item_key(item) for item in items
+                if backends.reminder_setting(settings, item["repo"])[0] != "dnd"} - security
+        previous = set((state.get("last_ui_launch") or {}).get("attention", ()))
+        with store.edit() as live:
+            live["last_ui_launch"] = {"time": time.time(), "attention": sorted(security | mail)}
+            live.pop("attention_before_ack", None)
+            live["scan_alerts"] = sorted((set(live.get("scan_alerts", ())) | (security - previous)) & security)
+            live["scan_mail"] = sorted((set(live.get("scan_mail", ())) | (mail - previous)) & mail)
+            # Only short, single-line sender IDs go into the fixed balloon template.
+            queued = set(live["scan_mail"])
+            senders = {(item.get("parsed") or {}).get("sender") for item in items if store.item_key(item) in queued}
+            live["scan_senders"] = sorted(name for name in senders if isinstance(name, str)
+                                          and re.fullmatch(r"[\w.@-]{1,40}", name))[:3]
+        _hook("note_ui", "ok")
+        return
 
     # 托盘保留完整队列，只有允许提醒的群参与弹窗去重和焦点选择。
     groups = {group for group in state["tray_repos"]
@@ -544,7 +575,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                 git = record = None
                 try:
                     state, pending = store.snapshot()
-                    if any(row["group"] == group and row["status"] == "pending" for row in state["outbox"].values()):
+                    if not _quitting() and any(row["group"] == group and row["status"] == "pending" for row in state["outbox"].values()):
                         from .outbox import drain_group
                         if drain_group(config, repo, store, config_path=config_path, quitting=_quitting):
                             state, pending = store.snapshot()
@@ -601,7 +632,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         change_budget = _analyze_changes(store, group, record, config, change_budget,
                                                          change_analyzer, lock.refresh)
                         owed = list(owed_mentions(state, store, repo))
-                        if owed:
+                        if owed and not _quitting():
                             retry_mentions(config, repo, store, git, record["last_sha"], gh_runner,
                                            _budgeted("mention", owed), refresh=lock.refresh)
                         if not _quitting():
@@ -708,7 +739,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                 name, raw, parsed.sender, repo["me"], config, analyzer, backend, store.data,
                                 lang=lang, body=parsed.body)
                             lock.refresh()
-                            due = backend == "none"  # The local selection can change during a scan.
+                            due = backend == "none" or (item["analysis"] is None and _quitting())
                         if same and item["analysis"] is None:
                             risk = prior_risk(old, repo["me"])
                             if risk:
@@ -755,7 +786,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             }
                             suspicious_status.append(sname)
                             continue
-                        if no_ai:
+                        if no_ai or _quitting():
                             # UTF-8 and size checks still apply. Never certify an unchecked file.
                             status_pending = True
                             continue
@@ -819,7 +850,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     change_budget = _analyze_changes(store, group, record, config, change_budget,
                                                      change_analyzer, lock.refresh)
                     owed = _budgeted("mention", owed_mentions(store.read(), store, repo))
-                    retry_mentions(config, repo, store, git, pin, gh_runner, owed, refresh=lock.refresh)
+                    if not _quitting():
+                        retry_mentions(config, repo, store, git, pin, gh_runner, owed, refresh=lock.refresh)
                     store.log("扫描完成", group)  # i18n: log
                     if not _quitting():
                         bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner)
@@ -909,7 +941,7 @@ def _snapshot_report(config, repo, store, git, gh_runner):
     warnings, _, _ = warnings_since(git, previous, pin, config, repo, gh_runner, include_pending=False)
     observed = warning_line(group_key(repo), previous.get("last_sha"), pin, warnings)
     if observed:
-        banner = (banner + "\n" + observed + "（请先运行 main.py scan，再确认此提交）").lstrip()  # i18n: cli
+        banner = (banner + "\n" + observed + i18n.t("session_recheck", lang)).lstrip()  # i18n: cli
     bridge = repo.get("scope") == "bridge"
     if bridge:
         folder = str(Path(repo["path"]) / ".bridge")
@@ -1203,7 +1235,20 @@ def _analyze_changes(store, group, record, config, budget, analyzer, refresh):
         cap = budget if fit >= needed else max(0, fit)
     except Exception:
         cap = budget
-    left = changes.analyze_pending(store, group, record, config, cap, analyzer, refresh)
+
+    class Cancelled(Exception):
+        pass
+
+    def checked(*args, **kwargs):
+        if _quitting():
+            raise Cancelled
+        return analyzer(*args, **kwargs)
+
+    try:
+        callback = checked if _hook("current") is not None else analyzer
+        left = changes.analyze_pending(store, group, record, config, cap, callback, refresh)
+    except Cancelled:
+        return budget
     return budget - (cap - left)
 
 

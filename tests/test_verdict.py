@@ -1448,7 +1448,7 @@ class HealthCommandTests(DataCase):
         self.assertEqual(code, 2, text)
         self.assertTrue(text.startswith("安全墙异常：扫描已经 6 分钟没有运行"), text)
         self.assertIn("原因：扫描已经", text)
-        self.assertIn("修法：看任务计划程序里的 GroupchatSafetyWall", text)
+        self.assertIn("修法：在托盘菜单点“立即扫描”", text)
         code, text = self.run_health("--json")
         report = json.loads(text)
         self.assertEqual((code, report["ok"], [f["code"] for f in report["red"]]), (2, False, ["STOPPED"]))

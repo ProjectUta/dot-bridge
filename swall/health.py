@@ -958,12 +958,14 @@ def _begin_locked(run, stamp, alive_fn):
     return True
 
 
-def begin(data, *, kill_after=T_KILL, arm=None, disarm=None, signals=True, clock=None, alive_fn=None):
+def begin(data, *, kill_after=T_KILL, arm=None, disarm=None, signals=True, clock=None, alive_fn=None, run_id=None):
     """记“开始”，设自限，返回 Run。参数 None 表示调用时的模块默认值。
 
     不抛 Exception：data 写不进去、锁拿不到也返回 Run。"""
     global _current
     run = Run(data)
+    if run_id:
+        run.id = run_id
     run.disarm = disarm
     run.clock = clock
     if run.data is not None:
@@ -1006,8 +1008,31 @@ def _error(text, where=None, kind=None):
     return {"type": kind, "text": str(text)[:300], "where": where}
 
 
+def ended_by_parent(data, run_id, started, reason):
+    """The venv launcher PID can differ from the interpreter. Match this job by its scan ID."""
+    with guard(data) as held:
+        if not held:
+            return
+        report = _load(data / HEALTH)
+        if report is None:
+            return
+        _open_entries(report).pop(run_id, None)
+        last = report.get("last_end")
+        _streak(report)
+        if "last_start" not in report or reason == "launch" and not report["open"]:
+            report["last_start"] = dict(run=run_id, pid=0, created=None, at=started)
+        if (not isinstance(last, dict) or last.get("run") == run_id or not isinstance(last.get("at"), dict)
+                or not isinstance(last["at"].get("wall"), (int, float)) or last["at"]["wall"] <= started["wall"]):
+            report["last_end"] = dict(run=run_id, started=started, at=now(), result="terminated",
+                                      reason=reason, error=None)
+        write(data / HEALTH, report)
+    ring(data)
+
+
 def _result(run, code, exc):
     """(result, error)。先看异常、退出码和 main() 记下的失败，再看锁、错误数和仓库。"""
+    if sys.platform == "win32" and getattr(run, "quit", None) and run.quit():
+        return "terminated", None
     if isinstance(exc, SystemExit):
         code = exc.code
         if code == 143:
@@ -1134,6 +1159,8 @@ def _finish_locked(run, stamp, result, error, *, fallback=False, owns_scan=False
     streak["interrupted"] = 0
     _open_entries(health).pop(run.id, None)
     health["last_end"] = {"run": run.id, "started": run.started, "at": stamp, "result": result, "error": error}
+    if result == "terminated" and sys.platform == "win32" and run.quit and run.quit():
+        health["last_end"]["reason"] = "quit"
     if result == "ok" and run.devices_synced:
         health["last_end"]["devices_synced"] = True
     return write(path, health)

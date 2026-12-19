@@ -567,7 +567,7 @@ function Get-DotBridgePaths { @{} }
 function Get-DotBridgeObjects { @{} }
 function Assert-DotBridgeObjects {}
 function Stop-DotBridgeTray {}
-function Register-ScheduledTask {}
+function Start-DotBridgeTray {}
 function Install-DotBridgeLink {}
 function Set-DotBridgeShortcut {}
 function Set-DotBridgeStartup {}

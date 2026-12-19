@@ -2,6 +2,27 @@
 
 MESSAGES = {
     # Pieces shown inside a sentence: time, durations and labels.
+    "vd_fix_stopped": ("在托盘菜单点“立即扫描”，仍未恢复时点“重启 Dot Bridge”",
+                       "Choose Scan now in the tray menu. If checks still do not resume, choose Restart Dot Bridge.",
+                       "トレイメニューで「今すぐスキャン」を選び、復旧しない場合は「Dot Bridge を再起動」を選んでください。"),
+    "vd_fix_hung": ("在托盘菜单点“重启 Dot Bridge”以结束卡住的扫描，再点“立即扫描”",
+                    "Choose Restart Dot Bridge in the tray menu to end the stalled scan, then choose Scan now.",
+                    "トレイメニューの「Dot Bridge を再起動」で停止したスキャンを終了し、「今すぐスキャン」を選んでください。"),
+    "vd_fix_ui": ("在托盘菜单点“重启 Dot Bridge”，若图标消失请重新打开 Dot Bridge",
+                  "Choose Restart Dot Bridge in the tray menu. If the icon is gone, open Dot Bridge again.",
+                  "トレイメニューで「Dot Bridge を再起動」を選んでください。アイコンが消えた場合は Dot Bridge を開き直してください。"),
+    "vd_fix_crash": ("打开 Dot Bridge，或在托盘菜单点“重启 Dot Bridge”",
+                     "Open Dot Bridge or choose Restart Dot Bridge in the tray menu.",
+                     "Dot Bridge を開くか、トレイメニューで「Dot Bridge を再起動」を選んでください。"),
+    "vd_old_scan": ("旧扫描任务可能仍在运行。请按 README 清理旧任务，手动检查请用 main.py scan --manual",
+                    "An old scan task may still be active. See the README to remove it. Use main.py scan --manual for a manual check.",
+                    "古いスキャンタスクが残っている可能性があります。README に従って削除してください。手動確認は main.py scan --manual を使います。"),
+    "vd_scan_launch": ("无法启动扫描，请重启 Dot Bridge", "Scan could not start. Restart Dot Bridge", "スキャンを開始できません。Dot Bridge を再起動してください"),
+    "vd_scan_hang": ("已结束卡住的扫描，下一轮会重试", "Hung scan stopped. The next scan will retry", "応答のないスキャンを終了しました。次のスキャンで再試行します"),
+    "vd_system": ("安全墙：Dot Bridge 未运行，已随系统退出。请打开 Dot Bridge 开始检查。", "Safety wall: Dot Bridge is not running. It closed with Windows. Open it to resume checks.", "安全ウォール：Dot Bridge は Windows とともに終了し、動作していません。開いて確認を再開してください。"),
+    "vd_app_off": ("安全墙：Dot Bridge 未运行，上次意外停止。请重新打开以继续检查。", "Safety wall: Dot Bridge is not running. It stopped unexpectedly. Reopen it to resume checks.", "安全ウォール：Dot Bridge は予期せず終了し、動作していません。再度開いて確認を再開してください。"),
+    "vd_previous": ("安全墙：Dot Bridge 上次意外停止，现已重新打开。", "Safety wall: Dot Bridge reopened after an unexpected stop.", "安全ウォール：前回 Dot Bridge が予期せず終了し、再度開かれました。"),
+    "vd_tray_stuck": ("托盘没有响应，请结束 main.py tray 进程并重新打开 Dot Bridge", "Tray unresponsive. End main.py tray and reopen Dot Bridge", "トレイが応答しません。main.py tray を終了し、Dot Bridge を開き直してください"),
     "vd_time_unknown": ("时间不明", "time unknown", "時刻不明"),
     "vd_dur_under_minute": ("不到 1 分钟", "less than a minute", "1 分未満"),
     "vd_dur_minutes": ("{n} 分钟", {"one": "{n} minute", "other": "{n} minutes"}, "{n} 分間"),
@@ -223,9 +244,6 @@ MESSAGES = {
                              "前回のスキャンは成功しませんでした（{result}）：{error}"),
 
     # tray_text(): what readers know about the tray process.
-    "vd_tray_stuck": ("托盘没有响应（卡住了？）。结束 main.py tray 进程，它会自动重启",
-                      "The tray is not responding (stuck?). End the main.py tray process; it restarts automatically",
-                      "トレイが応答しません（停止している？）。main.py tray のプロセスを終了すると自動で再起動します"),
     "vd_tray_start_failed_plain": ("托盘启动失败", "The tray failed to start", "トレイを起動できませんでした"),
     "vd_tray_start_failed": ("托盘启动失败：{text}", "The tray failed to start: {text}", "トレイを起動できませんでした：{text}"),
     "vd_tray_no_icon": ("托盘在运行，但图标没显示（被拖出菜单栏 / 没能加到通知区域）",
@@ -326,10 +344,10 @@ MESSAGES = {
                           "not checked. To start checking, open Dot Bridge (from Applications, or with main.py open).",
                           "安全ウォール：Dot Bridge は動作していません（まだ一度も開かれていません）。新しい手紙とリポジトリの変更は"
                           "確認されていません。確認を始めるには、Dot Bridge を開いてください（「アプリケーション」、または main.py open）。"),
-    "vd_line_updating": ("安全墙：Dot Bridge 正在更新，更新完会重新打开；这期间新信和仓库改动没有经过检查。",
-                         "Safety wall: Dot Bridge is being updated and will open again afterwards. New letters and "
+    "vd_line_updating": ("安全墙：Dot Bridge 未运行，正在更新。更新完会重新打开，这期间新信和仓库改动没有经过检查。",
+                         "Safety wall: Dot Bridge is not running. It will reopen after the update. New letters and "
                          "repository changes are not checked meanwhile.",
-                         "安全ウォール：Dot Bridge を更新中です。完了すると再び起動します。その間、新しい手紙とリポジトリの変更は確認されません。"),
+                         "安全ウォール：Dot Bridge は動作していません。更新中です。完了すると再び起動します。その間、新しい手紙とリポジトリの変更は確認されません。"),
     "vd_line_crashed": ("安全墙：Dot Bridge 意外停止了（约 {hm}），一分钟内会自动重新打开；在那之前新信和仓库改动没有经过检查。",
                         "Safety wall: Dot Bridge stopped unexpectedly (around {hm}) and opens again by itself within a "
                         "minute. Until then, new letters and repository changes are not checked.",
