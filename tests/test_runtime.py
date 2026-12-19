@@ -53,9 +53,10 @@ class RuntimeTests(unittest.TestCase):
         self.config = self.root / "config.json"
         self.config.write_bytes(b'{"repos":[],"other":3}')
 
-    def attempt(self, content, *, name="gh", tar=False, bad_hash=False, version=None,
+    def attempt(self, content, *, name="gh", bad_hash=False, version=None,
                 length=None, expected=None, **kwargs):
-        target = "macos-aarch64" if tar else "windows-x86_64"
+        # Only the Mac installer still downloads archives (Git tar and gh ZIP).
+        target = "macos-aarch64"
         with patch.object(runtime, "host", return_value=target):
             pin = runtime.package(name)
         if not bad_hash:
@@ -88,17 +89,30 @@ class RuntimeTests(unittest.TestCase):
             pin = runtime.MANIFEST[source]
             self.assertEqual(pin["release_date"], date)
             self.assertEqual(len(pin["artifacts"]), count)
-            for asset in pin["artifacts"].values():
+            for target, asset in pin["artifacts"].items():
                 self.assertTrue(0 < asset["size_bytes"] <= runtime.MAX_DOWNLOAD)
-                line, = [line for line in research.splitlines() if "](" + asset["url"] + ")" in line]
+                line, = [line for line in research.splitlines() if "[" + asset["archive"] + "](" in line]
                 self.assertIn(asset["sha256"], line)
-                self.assertTrue(asset["url"].endswith("/" + asset["archive"]))
+                if target.startswith("windows"):
+                    self.assertNotIn("url", asset)
+                else:
+                    self.assertIn("](" + asset["url"] + ")", line)
+                    self.assertTrue(asset["url"].endswith("/" + asset["archive"]))
                 self.assertNotIn("verified", asset)
+
+    def test_windows_requires_complete_bundle(self):
+        with patch.object(runtime, "build_opener", side_effect=AssertionError("offline")):
+            for target in ("windows-x86_64", "windows-aarch64"):
+                for name in ("git", "gh"):
+                    with self.subTest(target=target, name=name), patch.object(runtime, "host", return_value=target):
+                        with self.assertRaisesRegex(runtime.SetupError, "完整的 Dot Bridge 便携包"):
+                            runtime.install(self.root, name)
+                        self.clean()
 
     def test_hash_before_extraction(self):
         with patch.object(runtime, "_extract", side_effect=AssertionError), \
                 self.assertRaisesRegex(runtime.SetupError, "SHA-256"):
-            self.attempt(archive("bin/gh.exe"), bad_hash=True)
+            self.attempt(archive("bin/gh"), bad_hash=True)
         self.clean()
 
     def test_verified_archive_cannot_be_swapped_on_disk(self):
@@ -107,7 +121,7 @@ class RuntimeTests(unittest.TestCase):
                 tmp, = self.root.glob(".setup-*")
                 self.assertFalse(list(tmp.iterdir()))
                 (tmp / runtime.package("gh")["archive"]).write_bytes(b"swapped")
-        result = self.attempt(archive("bin/gh.exe"), report=swap)
+        result = self.attempt(archive("bin/gh"), report=swap)
         self.assertEqual(Path(result["gh_path"]).read_bytes(), b"target")
 
     def test_truncation_precedes_hash_with_or_without_content_length(self):
@@ -170,7 +184,7 @@ class RuntimeTests(unittest.TestCase):
                                ("C:/escape", False), ("link", True)]:
                 with self.subTest(tar=tar, name=name), self.assertRaisesRegex(
                         runtime.SetupError, "链接" if link else "路径"):
-                    self.attempt(archive(name, tar=tar, link=link), tar=tar, name="git")
+                    self.attempt(archive(name, tar=tar, link=link), name="git" if tar else "gh")
                 self.clean()
 
     def test_dugite_internal_relative_link_and_hardlink(self):
@@ -187,7 +201,7 @@ class RuntimeTests(unittest.TestCase):
                 # Unprivileged Windows builders cannot create real macOS symlinks.
                 os.link(path.parent / target, path)
         with patch.object(Path, "symlink_to", autospec=True, side_effect=create) as link:
-            result = self.attempt(data, tar=True, name="git")
+            result = self.attempt(data, name="git")
         link.assert_called_once()
         git = Path(result["git_path"])
         remote = git.parents[1] / "libexec/git-core/git-remote-https"
@@ -203,7 +217,7 @@ class RuntimeTests(unittest.TestCase):
             with self.subTest(kind=kind, target=target), self.assertRaisesRegex(runtime.SetupError, "链接"), \
                     patch.object(Path, "symlink_to", side_effect=AssertionError), \
                     patch.object(os, "link", side_effect=AssertionError):
-                self.attempt(tar_members(("bin/other", kind, target)), tar=True, name="git")
+                self.attempt(tar_members(("bin/other", kind, target)), name="git")
             self.clean()
 
     def test_tar_link_rechecked_after_all_links_exist(self):
@@ -220,14 +234,14 @@ class RuntimeTests(unittest.TestCase):
         data = tar_members(("alias", tarfile.SYMTYPE, "bin"), ("alias/file", tarfile.REGTYPE, ""),
                            ("bin/git", tarfile.REGTYPE, ""))
         with self.assertRaisesRegex(runtime.SetupError, "链接"):
-            self.attempt(data, tar=True, name="git")
+            self.attempt(data, name="git")
         self.clean()
 
     def test_cancel_each_phase(self):
         for phase in ("download", "verify", "extract", "check", "publish"):
             seen = []
             with self.subTest(phase=phase), self.assertRaises(runtime.Cancelled):
-                self.attempt(archive("bin/gh.exe"), report=lambda **state: seen.append(state["phase"]),
+                self.attempt(archive("bin/gh"), report=lambda **state: seen.append(state["phase"]),
                              cancelled=lambda: phase in seen)
             self.clean()
 
@@ -236,21 +250,22 @@ class RuntimeTests(unittest.TestCase):
             self.attempt(archive("other"))
         self.clean()
         with self.assertRaisesRegex(runtime.SetupError, "版本"):
-            self.attempt(archive("bin/gh.exe"), version="2.106.0")
+            self.attempt(archive("bin/gh"), version="2.106.0")
         self.clean()
         with patch.object(runtime, "write_json", side_effect=OSError), self.assertRaises(OSError):
-            self.attempt(archive("bin/gh.exe"))
+            self.attempt(archive("bin/gh"))
         self.clean()
         with self.assertRaisesRegex(runtime.SetupError, "Gatekeeper"):
-            self.attempt(archive("bin/git", tar=True), name="git", tar=True, version="2.55.0")
+            self.attempt(archive("bin/git", tar=True), name="git", version="2.55.0")
         self.clean()
 
     def test_publish_both_and_preserve_config(self):
-        self.attempt(archive("cmd/git.exe"), name="git")
-        config = self.attempt(archive("bin/gh.exe"))
+        self.attempt(tar_members(("bin/git", tarfile.REGTYPE, ""),
+                                  ("libexec/git-core/git-remote-https", tarfile.REGTYPE, "")), name="git")
+        config = self.attempt(archive("bin/gh"))
         self.assertEqual(config["other"], 3)
         self.assertEqual(config, json.loads(self.config.read_text("utf-8")))
-        for name, source in (("git", "mingit"), ("gh", "gh")):
+        for name, source in (("git", "dugite-native"), ("gh", "gh")):
             pin = runtime.MANIFEST[source]
             path = Path(config[name + "_path"])
             self.assertTrue(path.is_file())
@@ -272,18 +287,24 @@ class RuntimeTests(unittest.TestCase):
             else:
                 self.assertEqual(runtime.version(tools, "gh"), "2.107.0")
 
+    def bundled_git(self):
+        pin = runtime.package("git")
+        folder = self.root / "runtime" / ("git-" + pin["version"])
+        (folder / "cmd").mkdir(parents=True)
+        (folder / "cmd/git.exe").touch()
+        (folder / ".dotbridge-sha256").write_text(pin["sha256"], "ascii")
+        return pin, folder
+
     def test_detect_private_before_path_and_never_bypass_failed_check(self):
-        self.attempt(archive("cmd/git.exe"), name="git")
         with patch.object(runtime, "host", return_value="windows-x86_64"), \
                 patch.object(runtime.toolrun.Tools, "run") as run:
-            pin = runtime.package("git")
-            folder = self.root / "runtime" / ("git-" + pin["version"])
-            (folder / ".dotbridge-sha256").write_text(pin["sha256"], "ascii")
+            pin, folder = self.bundled_git()
             self.assertEqual(runtime.toolrun.Tools({}, root=self.root).path("git"), str(folder / "cmd/git.exe"))
             run.return_value = subprocess.CompletedProcess([], 0, b"git version 2.56.1.windows.2\n")
             row = runtime.detect(self.root, {}, "git")
             self.assertTrue(row["available"])
             self.assertTrue(row["private"])
+            self.assertIsNone(row["download"])
             self.assertEqual(row["release_date"], pin["release_date"])
             self.assertEqual(run.call_args.args, ("git", ["--version"]))
             run.return_value = subprocess.CompletedProcess([], 0, b"git version 2.56.1.windows.1\n")
@@ -294,15 +315,10 @@ class RuntimeTests(unittest.TestCase):
             run.assert_not_called()
 
     def test_previous_receipt_still_works_but_cannot_override_a_new_one(self):
-        self.attempt(archive("cmd/git.exe"), name="git")
         with patch.object(runtime, "host", return_value="windows-x86_64"):
-            pin = runtime.package("git")
-            folder = self.root / "runtime" / ("git-" + pin["version"])
+            _, folder = self.bundled_git()
             receipt = folder / ".dotbridge-sha256"
-            # attempt() pins the generated fixture ZIP for just the install call.
-            # Simulate the original user's receipt for the released package.
             self.assertTrue(receipt.is_file())
-            receipt.write_text(pin["sha256"], "ascii")
             receipt.rename(folder / ".sage-sha256")
             self.assertEqual(runtime.private_entry(self.root, "git"), str(folder / "cmd/git.exe"))
             receipt.write_text("invalid", "ascii")

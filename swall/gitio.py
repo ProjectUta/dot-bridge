@@ -71,7 +71,7 @@ class Git:
             env.update(GIT_AUTHOR_NAME=row["name"], GIT_AUTHOR_EMAIL=row["email"],
                        GIT_COMMITTER_NAME=row["name"], GIT_COMMITTER_EMAIL=row["email"])
         url = self._network_url(args)
-        credentials = self.tools.credentials(url)
+        credentials = self.tools.credentials(url, env=env)
         if https_only or credentials:
             env["GIT_ALLOW_PROTOCOL"] = "https"
         if index_file is not None:
@@ -128,6 +128,12 @@ class Git:
                     result = _read_prefix([self.program, *command], env, max_output, timeout, stdin=requests)
         except subprocess.TimeoutExpired as error:
             raise GitError(f"Git 操作超时（{args[0]}，{timeout} 秒）") from error
+        if env.get("GH_TOKEN"):
+            token = env["GH_TOKEN"].encode("ascii")
+            if result.stderr:
+                result.stderr = result.stderr.replace(token, b"[redacted]")
+            if result.stdout:
+                result.stdout = result.stdout.replace(token, b"[redacted]")
         if check and result.returncode:
             detail = result.stderr.decode("utf-8", "replace").strip()
             raise GitError(f"Git 操作失败（{args[0]}）：{detail or result.returncode}")

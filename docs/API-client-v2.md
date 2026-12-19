@@ -1528,6 +1528,17 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 }
 ```
 
+### `client_uninstall()`
+
+仅 Windows 便携安装。启动本目录的 Uninstall.exe，并显示卸载清单。用户在原生窗口确认后才执行。成功表示已启动，失败返回 uninstall_unavailable 或 uninstall_failed。
+
+```json
+{
+  "args": [],
+  "result": {"ok": true, "code": "ok"}
+}
+```
+
 ### `set_tray_enabled(enabled)`
 
 写锁。`enabled` 为布尔值：登录系统时是否在托盘里启动 Dot Bridge。只管登录时，这一次的托盘开着还是没开着都不变。

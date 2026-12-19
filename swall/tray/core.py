@@ -350,7 +350,8 @@ def _check_updates(data):
     from .. import updates
     from ..state import Store
     try:
-        config = json.loads((data.parent / "config.json").read_text("utf-8-sig"))
+        from ..portable import config_at
+        config = config_at(data.parent / "config.json")
         updates.check(Store(data), config, manual=True)
     except (ValueError, OSError, RuntimeError):
         pass   # what it found, or that it could not check, is in the update panel
@@ -369,6 +370,17 @@ def configure_startup(data, operation):
     if operation not in ("enable", "disable"):
         raise ValueError("未知的托盘操作")
     if sys.platform == "win32":
+        from ..portable import bundled
+        if bundled(root):
+            from .. import startup, backends
+            enabled = operation == "enable"
+            existed = startup.change(root, enabled)
+            try:
+                backends.update_setting(data, "tray_enabled", enabled)
+            except Exception:
+                startup.change(root, existed)
+                raise
+            return
         shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
         cmd = [str(shell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                str(root / "swall/tray/startup_windows.ps1"), "-Operation", operation, "-Root", str(root)]

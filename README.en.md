@@ -24,7 +24,7 @@ Under **Assets** on the [latest release](https://github.com/ProjectUta/dot-bridg
 
 A hash from the same release page can tell you whether the file is intact. It cannot verify the publisher's identity. Stop if the hash differs, you're unsure where the file came from or your organization's policy blocks it. Don't bypass restrictions.
 
-The installer sets up Dot Bridge for your user account only. On first install, you can browse for a folder. By default Dot Bridge starts when you sign in and runs in the tray. The installer puts Dot Bridge in your Start menu. On the **Installation options** page, **Create a desktop shortcut** is selected on first install. Upgrades and in-app updates keep your last choice, which starts unselected if an older version never placed one. If you delete the desktop shortcut, updates won't put it back. At the end, select **Launch Dot Bridge** to open the setup wizard.
+Setup includes Python, Git and gh. It defaults to Dot Bridge at the root of the Setup drive and registers in Windows Apps. If system WebView2 is missing, it asks before downloading and verifying Microsoft’s signature. You can disable startup in Settings.
 
 The installer is unsigned. If SmartScreen appears, first confirm that the file came from the official release page above and passed the check. Then follow the two steps shown below, **More info** (更多信息) → **Run anyway** (仍要运行).
 
@@ -35,82 +35,23 @@ The installer is unsigned. If SmartScreen appears, first confirm that the file c
 └──────────────────────────┘       └──────────────────────────┘
 ```
 
-You can uninstall Dot Bridge from **Settings → Apps** in Windows. By default, this keeps the program files, settings, data, private copy of Python, API keys, Claude SessionStart hooks and BRIDGE_ME. It sends no group notifications. To remove everything, you must type the folder path yourself in the confirmation window. To notify or leave your groups, use the uninstall script described below.
+Choose Uninstall Dot Bridge in Settings or run Uninstall.exe. After confirmation it removes integrations, software, configuration and encrypted credentials. User files are kept by default. Scripts below apply to source installs.
 
-### 2. Install or update from the command line (Windows / macOS)
+### 2. Windows updates
 
-If you already have Dot Bridge, run the command for your system again to update it in place. You can leave out the folder path. Each user can have one installation. If you're upgrading from Sage, use its existing folder too.
-
-To change locations, don't move the old folder or copy `config.json` and `data`. API keys are tied to the original path, and the repository copies Dot Bridge manages use absolute paths. Make a backup and check that you can retrieve your keys again. Uninstall with `-NoNotify` on Windows or `--no-notify` on macOS to keep the old files and unregister scheduled tasks. Install into an empty folder, rejoin each group, reconnect your working folders and re-enter your keys. Check your repository copies, changes you haven't pushed and history before deciding whether to delete the old installation. History doesn't move automatically.
-
-Copy the whole block for your system. It downloads the ZIP and checksum file from the [latest release](https://github.com/ProjectUta/dot-bridge/releases/latest), checks the SHA-256 hash, then unpacks the ZIP into a new folder and starts the installer if the check passes. Review and confirm the prompts yourself.
-
-**Windows · PowerShell**
-
-```powershell
-& {
-    $ErrorActionPreference = 'Stop'
-    $tag = (Invoke-RestMethod 'https://api.github.com/repos/ProjectUta/dot-bridge/releases/latest').tag_name
-    if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release tag' }
-    $url = "https://github.com/ProjectUta/dot-bridge/releases/download/$tag"
-    $zip = "dot-bridge-$($tag.Substring(1)).zip"
-    $dir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))
-    Push-Location $dir.FullName
-    try {
-        Invoke-WebRequest -UseBasicParsing "$url/$zip" -OutFile $zip
-        Invoke-WebRequest -UseBasicParsing "$url/$zip.sha256" -OutFile "$zip.sha256"
-        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-        if ((Get-Content "$zip.sha256" -Raw).Trim() -ne "$hash  $zip") { throw 'SHA-256 mismatch' }
-        Expand-Archive $zip -DestinationPath dotbridge
-        Set-Location dotbridge
-        powershell -ExecutionPolicy Bypass -File .\install_windows.ps1
-        if ($LASTEXITCODE) { throw "Dot Bridge failed ($LASTEXITCODE). See diagnostics above." }
-    } finally {
-        Pop-Location
-        Remove-Item -LiteralPath $dir.FullName -Force -Recurse
-    }
-}
-```
-
-**macOS · Terminal**
-
-```bash
-(
-  set -e
-  tmp=$(mktemp -d)
-  trap 'rm -rf -- "$tmp"' EXIT
-  cd "$tmp"
-  base=https://github.com/ProjectUta/dot-bridge/releases
-  latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$base/latest")
-  tag=${latest##*/}
-  [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-  zip="dot-bridge-${tag#v}.zip"
-  curl -fsSL -o "$zip" "$base/download/$tag/$zip"
-  curl -fsSL -o "$zip.sha256" "$base/download/$tag/$zip.sha256"
-  hash=$(cut -d ' ' -f1 < "$zip.sha256")
-  [[ $hash =~ ^[[:xdigit:]]{64}$ && $(cat "$zip.sha256") == "$hash  $zip" ]] || exit 1
-  printf '%s  %s\n' "$hash" "$zip" | shasum -a 256 -c -
-  unzip -q "$zip" -d dotbridge
-  cd dotbridge
-  bash install_mac.sh
-)
-```
-
-If anything fails, save the terminal output. If installation succeeded but setup didn't finish, reopen Dot Bridge or run `venv\Scripts\python.exe -I main.py setup` on Windows or `venv/bin/python -I main.py setup` on macOS from the installation folder. If the settings file is damaged, back up `data/settings.json` first. Check the backup, rename the original file yourself, then reinstall and select an AI backend.
-
-If Windows can't verify GroupchatSafetyWall or GroupchatSafetyWall-Tray, open Task Scheduler. Check which account runs the task, that it has just one action, which Python it runs and the **Start in** folder. Check `.safety-wall-install` in the original folder too. If you can't tell which installation owns the task, stop and ask whoever managed the original installation to fix it. Don't force a replacement of a task with the same name. If the old Python is gone, you can choose to download a private copy verified with SHA-256. If the installer detects a downgrade, check the version and your backup first. It declines downgrades by default.
+Use full Setup in the same folder to upgrade. ZIP files cannot install the app alone. Quit before moving the whole folder, then open Dot Bridge.exe. GitHub sign-in is separate. DPAPI encrypts keys and tokens for the current Windows user. On macOS use the source instructions below.
 
 **GitHub sign-in timed out.** If your browser can reach GitHub but the wizard never shows a code, check the connection used by GitHub CLI (gh). With only a system proxy, gh may still connect directly. Set `HTTPS_PROXY` to the HTTP proxy address supplied by your proxy app in the environment that launches Dot Bridge, or use the app’s TUN mode. Quit Dot Bridge completely, reopen it from the same environment and sign in again for a new code. Enter the code only on GitHub’s device authorization page.
 
 ### 3. Install step by step with AI
 
-Download [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md) and copy the full set of instructions in your preferred language into Claude, Codex or Antigravity. Your assistant will check for an existing installation, ask in turn about the location, AI backend and whether it starts at sign-in, and wait for your confirmation before installing.
+Download [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md) and copy the full set of instructions in your preferred language into Claude, Codex or Antigravity. Confirm the destination with your assistant, then launch Dot Bridge yourself to complete sign-in.
 
 ### Install from source (advanced)
 
 Install Git and GitHub CLI. Run `gh auth login` with an account that can access the group repository. Check that Git can reach it over HTTPS. For AI analysis, install and sign in to the Claude, Codex or Antigravity CLI of your choice.
 
-- Windows requires .NET Framework 4.8 and WebView2. The installer can download and verify a dedicated copy of Python, or you can specify Python 3.11–3.14 with `pythonw.exe`.
+- Windows requires .NET Framework 4.8, WebView2 and Python 3.11–3.14 with pythonw.exe.
 - On macOS, use Python 3.10–3.14 from uv or python.org. If neither is available, the installer prompts you before downloading a specific standalone version (see below). You don't need administrator access. The installer doesn't support the system Python or conda Python.
 
 Download and unzip the ZIP from [ProjectUta/dot-bridge](https://github.com/ProjectUta/dot-bridge), or clone the application repository.
@@ -125,7 +66,7 @@ After reviewing the source, run the command for your system from the **root of t
 **Windows · PowerShell**
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install_windows.ps1
+powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Python $env:SAFETY_WALL_PYTHON -InstallDir (Read-Host "Install folder")
 ```
 
 **macOS · Terminal**

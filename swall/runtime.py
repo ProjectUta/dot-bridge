@@ -67,6 +67,8 @@ def package(name):
     target = host()
     if not target:
         return None
+    if target.startswith("windows"):
+        target = "windows-x86_64"  # Also under Windows 11 x64 emulation.
     source = "gh" if name == "gh" else "mingit" if target.startswith("windows") else "dugite-native"
     pin = MANIFEST[source]
     return dict(pin["artifacts"][target], source=source, version=pin["version"],
@@ -82,7 +84,9 @@ def python_status(root):
     # W1 records the PBS build date in the base interpreter directory on both platforms.
     base = Path(sys.base_prefix).resolve()
     release = None
-    if base.is_relative_to(root / "runtime"):
+    if base == root / "runtime/cpython":
+        release = MANIFEST["python"]["release_date"]
+    elif base.is_relative_to(root / "runtime"):
         match = re.search(r"cpython-[\d.]+\+(\d{4})(\d\d)(\d\d)-", str(base))
         if match:
             release = "-".join(match.groups())
@@ -293,7 +297,7 @@ def private_entry(root, name):
 
 def detect(root, config, name):
     pin = package(name)
-    result = dict(available=False, download=pin, version=None, **age(None))
+    result = dict(available=False, download=pin if pin and "url" in pin else None, version=None, **age(None))
     try:
         folder = _folder(root, name, pin) if pin else None
         tools = toolrun.Tools(config, root=root)
@@ -324,6 +328,8 @@ def install(root, name, *, report=lambda **kw: None, cancelled=lambda: False, gu
     pin = package(name)
     if not pin:
         raise SetupError("暂不支持此平台")
+    if pin["target"].startswith("windows") or "url" not in pin:
+        raise SetupError("请重新解压完整的 Dot Bridge 便携包")
     root = root.resolve()
     dest = _folder(root, name, pin)
     runtime = dest.parent

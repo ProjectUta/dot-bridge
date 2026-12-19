@@ -17,6 +17,7 @@ from .gitio import Git, GitError
 from .groups import delivery_guard, group_key, group_label, normalize
 from .parser import MEMBER_NAME, parse_absent
 from .send import check_origin, gh_command
+from .portable import config_at
 from .state import FileLock, _plain_directory, _mutex, read_json, safe_child as _safe_child, write_json
 
 
@@ -182,7 +183,7 @@ def _find(config, key):
 
 
 def _read_config(path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    return config_at(path)
 
 
 def _lookup(config, link, runner, *, for_invite=False):

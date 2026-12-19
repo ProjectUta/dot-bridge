@@ -111,17 +111,20 @@ def ensure(tools, login=None):
             else:
                 row = None
             if row:
-                empty = path.parent / "git-empty"
+                from .portable import bundled
+                portable = bundled(tools.root)
+                empty = path.parent / ("git-home/git-empty" if portable else "git-empty")
                 if empty.resolve() != empty:
                     raise PermissionError
                 if not empty.exists():
                     empty.touch(mode=0o600, exist_ok=False)
                 if not empty.is_file() or empty.stat().st_size:
                     raise ValueError
+                target = "~/git-empty" if portable else empty.as_posix()
                 # Migrate older private configurations under the same identity lock.
                 if not ("name" in current and "email" in current and
-                        current.get("attributesfile") == current.get("excludesfile") == empty.as_posix()):
-                    _save(tools, path, row, empty.as_posix())
+                        current.get("attributesfile") == current.get("excludesfile") == target):
+                    _save(tools, path, row, target)
                 return row
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         # Do not expose command lines, account responses or config contents in errors/logs.

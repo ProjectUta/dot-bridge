@@ -262,7 +262,12 @@ def _cached(record, config, current):
         return manifest
 
 
-def _installable(m, current, record):
+def _installable(m, current, record, root):
+    from .portable import bundled
+    # The old Setup supervisor lives inside the venv it replaces. Portable
+    # installs need the separate code/component worker before enabling Apply.
+    if bundled(root):
+        return False
     minimum = m["min_upgrade_from"]
     name = _platform_asset(m, sys.platform)
     return (name in m["assets"] and name in record["urls"]
@@ -280,7 +285,7 @@ def status(store, config, lang):
         m = _cached(record, config, current)
         if m:
             result.update(available=m["version"], notes=m["notes"][lang],
-                          can_install=_installable(m, current, record))
+                          can_install=_installable(m, current, record, store.data.parent))
     except Unverified:
         result.update(error="unverified")
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -323,7 +328,7 @@ def _plan(store, config, lang):
     binding = [source(config), current, sys.platform, lang, record["raw"], files]
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
     preview = dict(ok=True, version=m["version"], notes=m["notes"][lang], files=files,
-                   can_install=_installable(m, current, record), preview_hash=digest)
+                   can_install=_installable(m, current, record, store.data.parent), preview_hash=digest)
     return preview, m, record
 
 

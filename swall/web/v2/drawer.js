@@ -72,6 +72,8 @@
   var settingApiSaveEl = document.getElementById("setting-api-save");
   var settingHandoffEl = document.getElementById("setting-handoff");
   var settingCloseEl = document.getElementById("setting-close");
+  var uninstallRow = document.getElementById("setting-uninstall");
+  var uninstallButton = document.getElementById("setting-uninstall-btn");
   var settingTrayBtnEl = document.getElementById("setting-tray-btn");
   var settingTrayLabelEl = document.getElementById("setting-tray-label");
   var settingTrayHintEl = document.getElementById("setting-tray-hint");
@@ -4309,7 +4311,7 @@
     if (settingApiUrlHintEl) settingApiUrlHintEl.textContent = DF("ai_url_hint", { path: fmt.path });
     if (settingApiModelLabelEl) settingApiModelLabelEl.textContent = DF("ai_model_label");
     if (settingApiKeyLabelEl) settingApiKeyLabelEl.textContent = DF("ai_key_label");
-    if (settingApiKeyHintEl) settingApiKeyHintEl.textContent = DF("ai_key_hint");
+    if (settingApiKeyHintEl) settingApiKeyHintEl.textContent = DF(state.settings && state.settings.portable ? "ai_key_hint_local" : "ai_key_hint");
 
     /* Key status shows ONLY saved or not saved; never displays any key characters */
     if (settingApiSavedPillEl) {
@@ -4482,7 +4484,7 @@
       build: function (body) {
         var p = document.createElement("div");
         p.className = "device-dialog-hint";
-        p.textContent = DF("ai_delete_body");
+        p.textContent = DF(state.settings && state.settings.portable ? "ai_delete_body_local" : "ai_delete_body");
         body.appendChild(p);
       },
       onConfirm: function (modal) {
@@ -4552,6 +4554,11 @@
     }
     renderCloseSelect(settings.close_action);
     renderTraySwitch(Boolean(settings.tray_enabled));
+    if (uninstallRow && uninstallButton) {
+      uninstallRow.classList.toggle("is-hidden-el", !settings.portable);
+      setKeyText(uninstallButton, "shell.uninstall");
+      setKeyText(document.getElementById("setting-uninstall-info"), "shell.uninstall_info");
+    }
   }
 
   function openSettingsModal(instant) {
@@ -10462,6 +10469,13 @@
         return;
       }
       if (state.settings) state.settings.close_action = next;
+    });
+  });
+
+  if (uninstallButton) uninstallButton.addEventListener("click", function () {
+    window.DotBridgeData.uninstall().then(function (res) {
+      if (!res || !res.ok) showToast(T("shell.uninstall_failed"));
+      else if (res.code === "preview") showToast(T("shell.uninstall_info"));
     });
   });
 

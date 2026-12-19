@@ -1059,7 +1059,10 @@ def install_selftest(config, store, lang="zh"):
         return i18n.t("install_check_" + key, lang, **fields)
 
     lines = [say("python", version=sys.version.split()[0], path=sys.executable)]
-    good = sys.prefix != sys.base_prefix and Path(sys.prefix).resolve() == (store.data.parent / "venv").resolve()
+    from .portable import bundled
+    root = store.data.parent
+    good = (Path(sys.executable).resolve().parent == root / "runtime/cpython" if bundled(root)
+            else sys.prefix != sys.base_prefix and Path(sys.prefix).resolve() == (root / "venv").resolve())
     lines.append(say("venv_ok" if good else "venv_other"))
     try:
         gh, _ = gh_command(config, None, timeout=20)

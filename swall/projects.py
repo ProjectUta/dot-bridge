@@ -24,6 +24,9 @@ def edit(store):
 
 
 def identifier(path):
+    from .portable import ROOT, bundled, local_path
+    if bundled(ROOT):
+        path = local_path(str(path), ROOT, False)
     return hashlib.sha256(os.fsencode(os.path.normcase(str(path)))).hexdigest()[:32]
 
 

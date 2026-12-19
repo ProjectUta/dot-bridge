@@ -24,7 +24,7 @@ Dot Bridge は、GitHub リポジトリで Markdown のメッセージをやり�
 
 同じリリースページにあるハッシュ値でファイルの破損は確認できますが、発行元の身元は確認できません。値が一致しない場合、入手元が不明な場合、組織のポリシーでブロックされた場合は、すぐに中止してください。制限を回避しないでください。
 
-現在のユーザーだけが使えるようにインストールされます。初回は「参照」からインストール先を選べます。初期設定ではログイン時に Dot Bridge が起動し、トレイで動作します。スタートメニューには Dot Bridge が作成されます。「インストールオプション」の「デスクトップにショートカットを作成する」は、初回は選択された状態です。更新時はアプリ内の更新も含めて前回の選択を引き継ぎ、旧バージョンで作成されていなかった場合は選択されません。デスクトップのショートカットを削除すると、以降の更新では作成されません。最後に「Dot Bridge を起動する」にチェックを入れると、セットアップウィザードが開きます。
+Python、Git、gh は同梱されています。既定の保存先は Setup と同じドライブ直下の Dot Bridge です。Windows のアプリ一覧に登録します。WebView2 がない場合は同意後にダウンロードし、Microsoft の署名を確認します。自動起動は設定で解除できます。
 
 インストーラーには電子署名がありません。SmartScreen の警告が表示されたら、上記の公式リリースページから入手したファイルで、検証にも成功したことを確認します。そのうえで、図の順に **「詳細情報」（更多信息）→「実行」（仍要运行）** を選びます。
 
@@ -35,82 +35,23 @@ Dot Bridge は、GitHub リポジトリで Markdown のメッセージをやり�
 └──────────────────────────┘       └──────────────────────────┘
 ```
 
-Windows の「設定 → アプリ」から Dot Bridge をアンインストールできます。初期設定では、プログラム、設定、データ、専用の Python、API キー、Claude の SessionStart フック、BRIDGE_ME が残ります。グループへの通知はありません。すべて削除するには、確認画面でご自身がフォルダーのパスを入力する必要があります。グループへの通知や退会も行う場合は、後述のアンインストールスクリプトを使ってください。
+設定からアンインストールを選ぶか Uninstall.exe を実行します。確認後に連携、プログラム、設定、暗号化した認証情報を削除します。ユーザーファイルは既定で残します。以下のスクリプトはソース版用です。
 
-### 2. コマンドでインストールまたは更新する（Windows / macOS）
+### 2. Windows の更新
 
-インストール済みの場合は、お使いの OS のコマンドをもう一度実行すると、元の場所で更新できます。フォルダーの指定は不要です。インストールできるのはユーザーごとに 1 つです。Sage をお使いの方も同じ場所で更新してください。
-
-場所を変えるときは、元のフォルダーを移動したり、`config.json` と `data` をコピーしたりしないでください。API キーは元のパスに紐づいており、アプリが管理するリポジトリのコピー（クローン）は絶対パスを使います。まずバックアップを取り、キーを再取得できることを確認します。Windows では `-NoNotify`、macOS では `--no-notify` を付けてアンインストールし、ファイルを残したままタスクの登録を解除します。空のフォルダーに新規インストールし、各グループへの再参加、作業フォルダーの再連携、キーの再入力を行います。クローン、まだプッシュしていない変更、履歴を確認してから、元のインストール先を削除するか決めてください。履歴は自動で移行されません。
-
-お使いの OS に合うコマンドを、枠内すべてコピーして実行します。[最新リリース](https://github.com/ProjectUta/dot-bridge/releases/latest)から ZIP と検証用ファイルをダウンロードし、SHA-256 の値が一致すると、新しいフォルダーに展開してインストーラーを起動します。確認画面の操作はご自身で行ってください。
-
-**Windows · PowerShell**
-
-```powershell
-& {
-    $ErrorActionPreference = 'Stop'
-    $tag = (Invoke-RestMethod 'https://api.github.com/repos/ProjectUta/dot-bridge/releases/latest').tag_name
-    if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release tag' }
-    $url = "https://github.com/ProjectUta/dot-bridge/releases/download/$tag"
-    $zip = "dot-bridge-$($tag.Substring(1)).zip"
-    $dir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))
-    Push-Location $dir.FullName
-    try {
-        Invoke-WebRequest -UseBasicParsing "$url/$zip" -OutFile $zip
-        Invoke-WebRequest -UseBasicParsing "$url/$zip.sha256" -OutFile "$zip.sha256"
-        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-        if ((Get-Content "$zip.sha256" -Raw).Trim() -ne "$hash  $zip") { throw 'SHA-256 mismatch' }
-        Expand-Archive $zip -DestinationPath dotbridge
-        Set-Location dotbridge
-        powershell -ExecutionPolicy Bypass -File .\install_windows.ps1
-        if ($LASTEXITCODE) { throw "Dot Bridge failed ($LASTEXITCODE). See diagnostics above." }
-    } finally {
-        Pop-Location
-        Remove-Item -LiteralPath $dir.FullName -Force -Recurse
-    }
-}
-```
-
-**macOS · ターミナル**
-
-```bash
-(
-  set -e
-  tmp=$(mktemp -d)
-  trap 'rm -rf -- "$tmp"' EXIT
-  cd "$tmp"
-  base=https://github.com/ProjectUta/dot-bridge/releases
-  latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$base/latest")
-  tag=${latest##*/}
-  [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-  zip="dot-bridge-${tag#v}.zip"
-  curl -fsSL -o "$zip" "$base/download/$tag/$zip"
-  curl -fsSL -o "$zip.sha256" "$base/download/$tag/$zip.sha256"
-  hash=$(cut -d ' ' -f1 < "$zip.sha256")
-  [[ $hash =~ ^[[:xdigit:]]{64}$ && $(cat "$zip.sha256") == "$hash  $zip" ]] || exit 1
-  printf '%s  %s\n' "$hash" "$zip" | shasum -a 256 -c -
-  unzip -q "$zip" -d dotbridge
-  cd dotbridge
-  bash install_mac.sh
-)
-```
-
-失敗した場合は、ターミナルの出力を保存してください。インストール後に初期設定が完了しなかった場合は、Dot Bridge を開き直すか、インストール先で Windows なら `venv\Scripts\python.exe -I main.py setup`、macOS なら `venv/bin/python -I main.py setup` を実行します。設定の破損が検出されたら、まず `data/settings.json` のバックアップを取ります。バックアップを確認してから元のファイル名を手動で変更し、再インストールして分析に使う AI（バックエンド）を選び直してください。
-
-Windows で GroupchatSafetyWall または GroupchatSafetyWall-Tray を確認できないと表示されたら、タスク スケジューラを開きます。実行ユーザー、登録された操作が 1 つだけであること、使用する Python、開始フォルダーを確認します。元のフォルダーの `.safety-wall-install` も確認してください。どのインストールに属するタスクか分からない場合は作業を中止し、元のインストールを管理していた方に修復を依頼してください。同名のタスクを強制的に上書きしないでください。以前の Python が削除されている場合は、SHA-256 で検証する専用の Python をダウンロードできます。ダウングレードが検出されたら、先にバージョンとバックアップを確認してください。初期設定ではダウングレードは拒否されます。
+更新は完全版 Setup で元のフォルダーを選びます。ZIP 単体ではインストールできません。終了後フォルダーごと移動し Dot Bridge.exe で起動します。GitHub ログインは個別で、キーとトークンは現在のユーザーの DPAPI で暗号化します。macOS は下記ソース版の手順を使用してください。
 
 **GitHub へのログインがタイムアウトした場合**　ブラウザーで GitHub を開けても認証コードが表示されない場合は、GitHub CLI（gh）の接続を確認してください。システムのプロキシ設定だけでは、gh が直接接続することがあります。Dot Bridge を起動する環境の `HTTPS_PROXY` にプロキシアプリの HTTP プロキシアドレスを設定するか、アプリの TUN モードを使ってください。Dot Bridge を完全に終了し、同じ環境から起動して、もう一度ログインして新しいコードを取得します。コードは GitHub のデバイス認証ページにだけ入力してください。
 
 ### 3. AI と一緒に一つずつ進める
 
-[INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md) をダウンロードし、使いたい言語の指示をまとめてコピーして、Claude、Codex、Antigravity のいずれかに渡します。アシスタントがインストール済みかどうかを調べ、インストール先、バックエンド、ログイン時に起動するかを順に尋ねます。ご自身が承認してからインストールが始まります。
+[INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md) をダウンロードし、使いたい言語の指示をまとめてコピーして、Claude、Codex、Antigravity のいずれかに渡します。アシスタントと保存先を確認したら、ご自身で Dot Bridge を起動してログインしてください。
 
 ### ソースからインストールする（上級者向け）
 
 Git と GitHub CLI を用意し、`gh auth login` で対象リポジトリにアクセスできるアカウントにログインします。Git から HTTPS でそのリポジトリにアクセスできることを確認してください。AI 分析を使う場合は、Claude、Codex、Antigravity の中から使いたい CLI をインストールしてログインします。
 
-- Windows では .NET Framework 4.8 と WebView2 が必要です。インストーラーに専用の Python をダウンロードして検証させるか、`pythonw.exe` を含む Python 3.11–3.14 を指定できます。
+- Windows では .NET Framework 4.8、WebView2、pythonw.exe を含む Python 3.11–3.14 が必要です。
 - macOS では uv または python.org の Python 3.10–3.14 を使います。どちらもない場合は、確認のうえ、決められたバージョンのスタンドアロン版 Python をダウンロードします（後述）。管理者権限は不要です。OS 付属の Python と conda の Python には対応していません。
 
 [ProjectUta/dot-bridge](https://github.com/ProjectUta/dot-bridge) から ZIP をダウンロードして展開するか、アプリのリポジトリをクローンします。
@@ -125,7 +66,7 @@ cd dot-bridge
 **Windows · PowerShell**
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install_windows.ps1
+powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Python $env:SAFETY_WALL_PYTHON -InstallDir (Read-Host "Install folder")
 ```
 
 **macOS · ターミナル**

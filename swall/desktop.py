@@ -59,7 +59,8 @@ def launch(command, *, wait=False, focus=None, ready=None, step=None):
     if command == "tray" and sys.platform == "win32":
         args.append("--autostart")
     if command == "setup":
-        exe = ROOT / ("venv/Scripts/pythonw.exe" if os.name == "nt" else "venv/bin/python")
+        exe = (ROOT / "runtime/cpython/pythonw.exe" if (ROOT / "runtime/portable.json").is_file()
+               else ROOT / ("venv/Scripts/pythonw.exe" if os.name == "nt" else "venv/bin/python"))
     if sys.platform == "darwin" and args[0] == "ui":
         exe = _mac_bundle_python() or exe
     flags = 0

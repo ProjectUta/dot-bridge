@@ -3,7 +3,12 @@
   #error Use Inno Setup 6.7.4
 #endif
 
+#define AppKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectUta.DotBridge_is1"
+
 [Setup]
+ShowLanguageDialog=no
+LanguageDetectionMethod=uilanguage
+UsePreviousLanguage=no
 AppId=ProjectUta.DotBridge
 AppName=Dot Bridge
 AppVersion={#AppVersion}
@@ -11,289 +16,325 @@ AppPublisher=ProjectUta
 PrivilegesRequired=lowest
 WizardStyle=modern
 DisableWelcomePage=no
-DisableDirPage=yes
+ArchitecturesAllowed=x64compatible
+DefaultDirName={code:DefaultFolder}
+AppendDefaultDirName=no
+DisableDirPage=no
 DisableProgramGroupPage=yes
-DisableReadyPage=yes
-CreateAppDir=no
-Uninstallable=yes
-UninstallLogMode=overwrite
-UninstallDisplayName=Dot Bridge
-UninstallFilesDir={localappdata}\ProjectUta\DotBridge\Uninstall
+UsePreviousAppDir=no
+DirExistsWarning=no
+Uninstallable=no
+CreateUninstallRegKey=no
 OutputBaseFilename=DotBridge-Setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=no
 
 [Languages]
-; English first: when the system language matches none of these, Setup uses the first one, and Setup's
-; language becomes the app's language on a new installation. The app falls back to English too.
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "zhCN"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
 Name: "ja"; MessagesFile: "compiler:Languages\Japanese.isl"
 
 [CustomMessages]
-zhCN.Location=安装位置
-en.Location=Installation folder
-ja.Location=インストール先
-zhCN.Choose=选择 Dot Bridge 安装目录
-en.Choose=Choose where to install Dot Bridge
-ja.Choose=Dot Bridge のインストール先を選んでください
-zhCN.Upgrade=将在原位置升级 %1
-en.Upgrade=Dot Bridge will be upgraded in place at %1
-ja.Upgrade=現在の場所でアップグレードします %1
-zhCN.Options=安装选项
-en.Options=Installation options
-ja.Options=インストールオプション
-zhCN.Runtime=如有需要，将下载并校验 Dot Bridge 专用的 Python。
-en.Runtime=Setup will download and verify a private Python if needed.
-ja.Runtime=必要に応じて専用の Python をダウンロードして検証します。
-zhCN.Tray=开机时启动 Dot Bridge
-en.Tray=Start Dot Bridge at sign-in
-ja.Tray=サインイン時に Dot Bridge を起動する
-zhCN.DesktopShortcut=在桌面放快捷方式
-en.DesktopShortcut=Create a desktop shortcut
-ja.DesktopShortcut=デスクトップにショートカットを作成する
-zhCN.Wait=正在安装 Dot Bridge，可能需要几分钟。
-en.Wait=Installing Dot Bridge. This may take a few minutes.
-ja.Wait=Dot Bridge をインストールしています。数分かかることがあります。
-zhCN.Failed=安装失败。%1%n日志文件 %2
-en.Failed=Installation failed. %1%nLog file %2
-ja.Failed=インストールに失敗しました。%1%nログファイル %2
-zhCN.Launch=启动 Dot Bridge
-en.Launch=Launch Dot Bridge
-ja.Launch=Dot Bridge を起動する
-zhCN.Retry=重试
-en.Retry=Retry
-ja.Retry=再試行
-zhCN.OpenLog=打开日志
-en.OpenLog=Open log
-ja.OpenLog=ログを開く
-zhCN.Downgrade=检测到较新版本。确认降级吗？
-en.Downgrade=A newer version is installed. Downgrade?
-ja.Downgrade=新しいバージョンが入っています。ダウングレードしますか？
-zhCN.Remove=同时删除 %1 中的程序、配置、数据和本安装的 API 密钥吗？默认保留这些项目、Claude SessionStart hooks 和 BRIDGE_ME。共享 gh 登录与外部工作目录始终保留。选择“是”后须输入完整路径确认。此操作不会通知群组。
-en.Remove=Also delete the program, configuration, data and API keys for %1? By default these items, Claude SessionStart hooks and BRIDGE_ME are kept. Shared gh login and external work folders are always kept. If you choose Yes, type the full path to confirm. Groups will not be notified.
-ja.Remove=%1 のプログラム、構成、データと専用の API キーも削除しますか？既定ではこれらと Claude の SessionStart フック、BRIDGE_ME を残します。共有 gh ログインと外部作業フォルダーも残ります。「はい」の場合はフルパスを入力して確認します。グループには通知しません。
-en.Incomplete=Dot Bridge is installed at %1. Windows could not finish registering the uninstaller. Run Setup again to repair the Apps entry.
-zhCN.Incomplete=Dot Bridge 已安装在 %1。Windows 未完成卸载程序登记，请重新运行安装程序修复应用列表。
-ja.Incomplete=Dot Bridge は %1 にインストールされました。アンインストーラーの登録に失敗したため、セットアップを再実行してください。
-zhCN.RemoveFailed=卸载未完成。请检查安装目录并重试。
-en.RemoveFailed=Uninstall did not finish. Check the installation folder and try again.
-ja.RemoveFailed=アンインストールが完了しませんでした。インストール先を確認して再試行してください。
+zhCN.Running=请退出原目录中的 Dot Bridge，再重试。
+en.Running=Quit Dot Bridge in the selected folder and try again.
+ja.Running=選択先の Dot Bridge を終了して再試行してください。
+zhCN.Occupied=目录已被占用或包含链接，请另选空目录。
+en.Occupied=Folder in use or contains links. Choose an empty folder.
+ja.Occupied=使用中またはリンクを含むため、空のフォルダーを選んでください。
+
+zhCN.Register=会在 Windows 应用列表登记。
+en.Register=Dot Bridge will be registered in the Windows apps list.
+ja.Register=Windows のアプリ一覧に登録します。
+zhCN.Upgrade=检测到 Dot Bridge 已安装在 %1（版本 %2），将升级到 %3。
+en.Upgrade=Found Dot Bridge in %1 (version %2). Upgrading to %3.
+ja.Upgrade=%1 に Dot Bridge（バージョン %2）が見つかりました。%3 に更新します。
 
 [Files]
-Source: "run-setup.ps1"; Flags: dontcopy
-Source: "{#Bundle}"; DestName: "release.zip"; Flags: dontcopy nocompression
+Source: "{#Payload}\*"; Excludes: "\runtime\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+Source: "{#Payload}\runtime\cpython\*"; DestDir: "{app}\runtime\cpython"; Flags: ignoreversion recursesubdirs; Check: CopyPython
+Source: "{#Payload}\runtime\git-{#mingitVersion}\*"; DestDir: "{app}\runtime\git-{#mingitVersion}"; Flags: ignoreversion recursesubdirs; Check: CopyGit
+Source: "{#Payload}\runtime\gh-{#ghVersion}\*"; DestDir: "{app}\runtime\gh-{#ghVersion}"; Flags: ignoreversion recursesubdirs; Check: CopyGh
+Source: "{#Payload}\runtime\portable.json"; DestDir: "{app}\runtime"; Flags: ignoreversion
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectUta.DotBridge_is1"; ValueType: string; ValueName: "DotBridgeRoot"; ValueData: "{code:InstallPath}"; Flags: uninsdeletevalue; AfterInstall: InstallPayload
+Root: HKCU; Subkey: "{#AppKey}"; ValueType: string; ValueName: "DisplayName"; ValueData: "Dot Bridge"
+Root: HKCU; Subkey: "{#AppKey}"; ValueType: string; ValueName: "DisplayVersion"; ValueData: "{#AppVersion}"
+Root: HKCU; Subkey: "{#AppKey}"; ValueType: string; ValueName: "Publisher"; ValueData: "ProjectUta"
+Root: HKCU; Subkey: "{#AppKey}"; ValueType: string; ValueName: "InstallLocation"; ValueData: "{app}"
+Root: HKCU; Subkey: "{#AppKey}"; ValueType: string; ValueName: "UninstallString"; ValueData: """{app}\Uninstall.exe"""
+Root: HKCU; Subkey: "{#AppKey}"; ValueType: string; ValueName: "DisplayIcon"; ValueData: "{app}\Dot Bridge.exe"
 
 [Run]
-Filename: "{code:PythonWindow}"; Parameters: "{code:LaunchArgs}"; WorkingDir: "{code:InstallPath}"; Description: "{cm:Launch}"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\Dot Bridge.exe"; WorkingDir: "{app}"; Flags: nowait skipifsilent
 
 [Code]
 var
-  Location: TInputDirWizardPage;
-  Options: TInputOptionWizardPage;
-  Progress: TOutputProgressWizardPage;
-  Upgrade, PendingChoice, AllowDowngrade, PayloadInstalled, Finished: Boolean;
-  Phase: Integer;
-  Backend, LogFile: String;
+  Versions: String;
+  Notice: TNewStaticText;
 
-function PowerShell: String;
+function DefaultFolder(Param: String): String;
 begin
-  if IsWin64 then
-    Result := ExpandConstant('{sysnative}\WindowsPowerShell\v1.0\powershell.exe')
-  else
-    Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  Result := ExtractFileDrive(ExpandConstant('{srcexe}')) + '\Dot Bridge';
 end;
 
-function InstallPath(Param: String): String;
+function Installed(Dir: String): Boolean;
 begin
-  Result := RemoveBackslashUnlessRoot(Trim(Location.Values[0]));
+  Result := (Length(Dir) > 3) and (Copy(Dir, 2, 2) = ':\') and (Pos('"', Dir) = 0) and
+    FileExists(AddBackslash(Dir) + 'installed_commit.txt') and FileExists(AddBackslash(Dir) + 'main.py');
 end;
 
-function PythonWindow(Param: String): String;
+function CopyPython: Boolean;
 begin
-  Result := InstallPath('') + '\venv\Scripts\pythonw.exe';
+  Result := (Pos('"python":"{#pythonVersion}"', Versions) = 0) or
+    not FileExists(AddBackslash(WizardDirValue) + 'runtime\cpython\pythonw.exe');
 end;
 
-function LaunchArgs(Param: String): String;
+function CopyGit: Boolean;
 begin
-  Result := '-I "' + InstallPath('') + '\install_snapshot.py" --launch "' + InstallPath('') + '"';
+  Result := (Pos('"mingit":"{#mingitVersion}"', Versions) = 0) or
+    not FileExists(AddBackslash(WizardDirValue) + 'runtime\git-{#mingitVersion}\cmd\git.exe');
 end;
 
-procedure OnOutput(const S: String; const Error, FirstLine: Boolean);
+function CopyGh: Boolean;
 begin
-  if Pos('PHASE ', S) = 1 then begin
-    Phase := Phase + 1;
-    Progress.SetText(Copy(S, 7, Length(S)), InstallPath(''));
-    Progress.SetProgress(Phase, 6);
-  end;
+  Result := (Pos('"gh":"{#ghVersion}"', Versions) = 0) or
+    not FileExists(AddBackslash(WizardDirValue) + 'runtime\gh-{#ghVersion}\bin\gh.exe');
 end;
 
-function RunInstaller(Args: String; var Lines: TArrayOfString): String;
+function Attributes(Name: String): Cardinal;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+function PlainTree(Dir: String): Boolean;
 var
-  ExitCode, Choice, I: Integer;
-  Started: Boolean;
-  Reply, Reason: String;
+  Item: TFindRec;
 begin
-  Reply := ExpandConstant('{tmp}\result.txt');
-  repeat
-    DeleteFile(Reply);
-    SetArrayLength(Lines, 0);
-    Phase := 0;
-    Started := ExecAndLogOutput(PowerShell, '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
-      ExpandConstant('{tmp}\run-setup.ps1') + '" -LogFile "' + LogFile + '" ' + Args,
-      ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, ExitCode, @OnOutput);
-    LoadStringsFromFile(Reply, Lines);
-    Result := '';
-    if Started and (ExitCode = 0) then exit;
-    Reason := '';
-    for I := 0 to GetArrayLength(Lines) - 1 do Reason := Reason + Lines[I] + #13#10;
-    if Reason = '' then Reason := SysErrorMessage(ExitCode);
-    Result := FmtMessage(CustomMessage('Failed'), [Reason, LogFile]);
-    if WizardSilent then exit;
-    repeat
-      Choice := TaskDialogMsgBox('Dot Bridge', Result, mbError, MB_YESNOCANCEL, [CustomMessage('Retry'), CustomMessage('OpenLog')], IDYES);
-      if Choice = IDNO then
-        Exec(ExpandConstant('{sys}\notepad.exe'), '"' + LogFile + '"', '', SW_SHOW, ewNoWait, ExitCode);
-    until Choice <> IDNO;
-  until Choice <> IDYES;
+  Result := (Attributes(Dir) and $400) = 0;
+  if not Result then exit;
+  if FindFirst(AddBackslash(Dir) + '*', Item) then
+    try
+      repeat
+        if (Item.Name <> '.') and (Item.Name <> '..') then begin
+          Result := (Item.Attributes and $400) = 0;
+          if Result and ((Item.Attributes and $10) <> 0) then
+            Result := PlainTree(AddBackslash(Dir) + Item.Name);
+          if not Result then exit;
+        end;
+      until not FindNext(Item);
+    finally
+      FindClose(Item);
+    end;
+end;
+
+function EmptyFolder(Dir: String): Boolean;
+var
+  Item: TFindRec;
+begin
+  Result := True;
+  if FindFirst(AddBackslash(Dir) + '*', Item) then
+    try
+      repeat
+        if (Item.Name <> '.') and (Item.Name <> '..') then begin
+          Result := False;
+          exit;
+        end;
+      until not FindNext(Item);
+    finally
+      FindClose(Item);
+    end;
+end;
+
+function Available(Dir: String): Boolean;
+begin
+  Result := False;
+  if (Copy(Dir, 2, 2) <> ':\') or
+     (Pos(Lowercase(ExtractFileDrive(ExpandConstant('{win}')) + '\Users\'), Lowercase(AddBackslash(Dir))) = 1) then exit;
+  if FileExists(Dir) or (Dir = ExtractFileDrive(Dir) + '\') then exit;
+  if not DirExists(Dir) then begin
+    Result := True;
+    exit;
+  end;
+  if (Attributes(Dir) and $400) <> 0 then exit;
+  Result := EmptyFolder(Dir) or
+    (FileExists(AddBackslash(Dir) + 'installed_commit.txt') and
+     FileExists(AddBackslash(Dir) + 'main.py'));
+end;
+
+function ResolveFolder: Boolean;
+var
+  Dir: String;
+begin
+  Dir := RemoveBackslashUnlessRoot(WizardDirValue);
+  if not Available(Dir) then Dir := AddBackslash(Dir) + 'Dot Bridge';
+  Result := Available(Dir);
+  if Result then WizardForm.DirEdit.Text := Dir;
+end;
+
+procedure ShowUpgrade(Sender: TObject);
+var
+  Dir: String;
+  Version: AnsiString;
+begin
+  Dir := WizardForm.DirEdit.Text;
+  Notice.Caption := CustomMessage('Register');
+  if Installed(Dir) then begin
+    if not LoadStringFromFile(AddBackslash(Dir) + 'swall\VERSION', Version) then
+      LoadStringFromFile(AddBackslash(Dir) + 'installed_commit.txt', Version);
+    Notice.Caption := FmtMessage(CustomMessage('Upgrade'), [Dir, Trim(String(Version)), '{#AppVersion}']) + #13#10 + CustomMessage('Register');
+  end;
 end;
 
 procedure InitializeWizard;
 var
-  Lines: TArrayOfString;
-  Error, Prompt, ExpectedRoot: String;
+  Dir: String;
 begin
-  LogFile := AddBackslash(GetEnv('TEMP')) + 'DotBridge-Setup-' +
-    GetDateTimeString('yyyymmdd-hhnnss', '-', '-') + '.log';
-  ExtractTemporaryFile('run-setup.ps1');
-  ExtractTemporaryFile('release.zip');
-  { The installer speaks Setup's language; a new installation also saves it for the app. }
-  Error := RunInstaller('-Detect -Language ' + ActiveLanguage, Lines);
-  if Error <> '' then RaiseException(Error);
-  if GetArrayLength(Lines) < 9 then
-    RaiseException(FmtMessage(CustomMessage('Failed'), ['-Detect', LogFile]));
-  if GetArrayLength(Lines) > 4 then
-    if Lines[4] <> '' then MsgBox(Lines[4], mbInformation, MB_OK);
-  Upgrade := Lines[0] = '1';
-  { In-app updates may never fall through to a fresh install or a different root. }
-  ExpectedRoot := ExpandConstant('{param:UPDATEFROM|}');
-  if (ExpectedRoot <> '') and ((not Upgrade) or (CompareText(ExpectedRoot, Lines[1]) <> 0)) then
-    RaiseException(CustomMessage('Choose'));
-  Backend := Lines[2];
-  PendingChoice := Lines[6] = '1';
-  if GetArrayLength(Lines) > 7 then
-    if Lines[7] <> '' then begin
-      if SuppressibleMsgBox(CustomMessage('Downgrade') + #13#10 + Lines[7],
-          mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) <> IDYES then Abort;
-      AllowDowngrade := True;
+  Notice := TNewStaticText.Create(WizardForm);
+  Notice.Parent := WizardForm.SelectDirPage;
+  Notice.AutoSize := False;
+  Notice.WordWrap := True;
+  Notice.SetBounds(WizardForm.DirEdit.Left, WizardForm.DirEdit.Top + WizardForm.DirEdit.Height + ScaleY(12),
+                   WizardForm.SelectDirPage.ClientWidth, ScaleY(90));
+  if RegQueryStringValue(HKCU, '{#AppKey}', 'InstallLocation', Dir) and Installed(Dir) and
+     (ExpandConstant('{param:DIR|}') = '') then
+    WizardForm.DirEdit.Text := RemoveBackslashUnlessRoot(Dir);
+  WizardForm.DirEdit.OnChange := @ShowUpgrade;
+  ShowUpgrade(nil);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID = wpSelectDir then begin
+    Result := ResolveFolder;
+    if not Result then MsgBox(CustomMessage('Occupied'), mbError, MB_OK);
+  end;
+end;
+
+function UnderDir(Text, Dir: String): Boolean;
+begin
+  Result := (Text <> '') and (Pos(Lowercase(AddBackslash(Dir)), Lowercase(Text)) > 0);
+end;
+
+// An older install keeps tasks that relaunch it every minute. Turn off (never create
+// or delete) the ones that run from this folder; the app's first-run migration removes them.
+procedure PauseTasksRunningFrom(Dir: String);
+var
+  Service, Tasks, Task, Actions, Action: Variant;
+  I, J: Integer;
+  Hit: Boolean;
+begin
+  try
+    Service := CreateOleObject('Schedule.Service');
+    Service.Connect();
+    Tasks := Service.GetFolder('\');
+    Tasks := Tasks.GetTasks(1);
+    for I := 1 to Tasks.Count do begin
+      Task := Tasks.Item(I);
+      if (CompareText(Task.Name, 'GroupchatSafetyWall') <> 0) and
+         (CompareText(Task.Name, 'GroupchatSafetyWall-Tray') <> 0) then continue;
+      Hit := False;
+      Actions := Task.Definition;
+      Actions := Actions.Actions;
+      for J := 1 to Actions.Count do
+        try
+          Action := Actions.Item(J);
+          if UnderDir(Action.Path + ' ' + Action.Arguments, Dir) then Hit := True;
+        except
+        end;
+      if Hit then
+        try
+          Task.Enabled := False;
+          Task.Stop(0);
+        except
+        end;
     end;
-  Prompt := CustomMessage('Choose');
-  if Upgrade then Prompt := FmtMessage(CustomMessage('Upgrade'), [Lines[1]]);
-  Location := CreateInputDirPage(wpWelcome, CustomMessage('Location'), CustomMessage('Choose'),
-    Prompt, False, '');
-  Location.Add('');
-  if Upgrade then begin
-    Location.Values[0] := Lines[1];
-    Location.Edits[0].ReadOnly := True;
-    Location.Buttons[0].Enabled := False;
-  end else Location.Values[0] := ExpandConstant('{localappdata}\GroupchatSafetyWall');
-  Options := CreateInputOptionPage(Location.ID, CustomMessage('Options'), 'Dot Bridge',
-    CustomMessage('Runtime') + #13#10 + Lines[5], False, False);
-  Options.Add(CustomMessage('Tray'));
-  Options.Add(CustomMessage('DesktopShortcut'));
-  Options.Values[0] := (not Upgrade) or (Lines[3] = '1');
-  { A silent in-app update keeps these initial values. An upgrade keeps the desktop shortcut only where
-    -Detect reports it as still chosen; installations from before the desktop shortcut (0.10.1 and
-    earlier) never had one. }
-  Options.Values[1] := (not Upgrade) or (Lines[8] = '1');
-  Progress := CreateOutputProgressPage('Dot Bridge', CustomMessage('Wait'));
+  except
+  end;
+end;
+
+// The resident holds tray.lock throughout shutdown, including its child grace period.
+function OpenExclusive(Name: String; Access, Sharing, Security, Disposition, Flags, Template: Cardinal): Integer;
+  external 'CreateFileW@kernel32.dll stdcall';
+function CloseExclusive(Handle: Integer): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function TrayBusy(Dir: String): Boolean;
+var
+  Handle: Integer;
+  Lock: String;
+begin
+  Lock := AddBackslash(Dir) + 'data\tray.lock';
+  Result := FileExists(Lock);
+  if not Result then exit;
+  Handle := OpenExclusive(Lock, $80000000, 0, 0, 3, 0, 0);
+  Result := Handle = -1;
+  if not Result then CloseExclusive(Handle);
+end;
+
+function CloseResident(Dir: String): Boolean;
+var
+  Data: String;
+  I: Integer;
+begin
+  Result := not TrayBusy(Dir);
+  if Result then exit;
+  Data := AddBackslash(Dir) + 'data\';
+  // The 3a quit protocol compares the session field and ignores other fields.
+  if not FileCopy(Data + 'tray.json', Data + 'tray-quit.json', False) then exit;
+  for I := 1 to 100 do begin
+    Sleep(200);
+    Result := not TrayBusy(Dir);
+    if Result then exit;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-begin
-  Result := '';
-  if (Length(InstallPath('')) <= 3) or (Pos('"', InstallPath('')) > 0) then
-    Result := CustomMessage('Choose');
-end;
-
-{ Run inside Inno's installation step, after it has written the binding.
-  Abort here rolls back the Inno entries as well as the child's own rollback. }
-procedure InstallPayload;
 var
-  Lines: TArrayOfString;
-  Args, Error, Bound: String;
+  Dir, Parent, Command, OldFolder, Name: String;
+  Raw: AnsiString;
 begin
-  if not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectUta.DotBridge_is1',
-      'DotBridgeRoot', Bound) or (CompareText(Bound, InstallPath('')) <> 0) then
-    RaiseException(CustomMessage('Choose'));
-  { run-setup.ps1 forwards these arguments to the extracted install_windows.ps1. }
-  Args := '-InstallDir "' + InstallPath('') + '" -Language ' + ActiveLanguage;
-  { Let the installer resolve an unknown choice or preserve a saved skip on upgrade. }
-  if (not Upgrade) or ((Backend <> '') and (Backend <> 'none')) then begin
-    Args := Args + ' -Backend ' + Backend;
-    if PendingChoice then Args := Args + ' -PendingChoice';
+  Result := CustomMessage('Occupied');
+  if ExpandConstant('{param:UPDATEFROM|}') <> '' then begin
+    Dir := ExpandConstant('{param:UPDATEFROM|}');
+    if not FileExists(AddBackslash(Dir) + 'installed_commit.txt') or
+       not FileExists(AddBackslash(Dir) + 'main.py') then exit;
+    WizardForm.DirEdit.Text := Dir;
+  end else if WizardSilent then begin
+    if not ResolveFolder then exit;
   end;
-  if AllowDowngrade then Args := Args + ' -AllowDowngrade';
-  if Options.Values[0] then Args := Args + ' -Tray' else Args := Args + ' -NoTray';
-  if Options.Values[1] then Args := Args + ' -DesktopShortcut' else Args := Args + ' -NoDesktopShortcut';
-  Progress.Show;
-  try
-    Progress.SetText(InstallPath(''), '');
-    Progress.SetProgress(0, 6);
-    Error := RunInstaller(Args, Lines);
-    if Error <> '' then begin
-      Log(Error);
-      Abort;
+  Dir := WizardDirValue;
+  if not Available(Dir) then exit;
+  Parent := Dir;
+  repeat
+    if DirExists(Parent) then
+      if (Attributes(Parent) and $400) <> 0 then exit;
+    Dir := Parent;
+    Parent := ExtractFileDir(Dir);
+  until Parent = Dir;
+  Dir := WizardDirValue;
+  if DirExists(Dir) then begin
+    if not PlainTree(Dir) then exit;
+    Versions := '';
+    if Installed(Dir) then begin
+      if not CloseResident(Dir) then begin
+        Result := CustomMessage('Running');
+        exit;
+      end;
+      if FileExists(AddBackslash(Dir) + 'venv\Scripts\pythonw.exe') then PauseTasksRunningFrom(Dir);
+      if LoadStringFromFile(AddBackslash(Dir) + 'runtime\portable.json', Raw) then begin
+        Versions := String(Raw);
+        StringChangeEx(Versions, ' ', '', True);
+      end;
+      // Preserve the verified legacy basename before [Registry] replaces the command.
+      OldFolder := ExpandConstant('{localappdata}\ProjectUta\DotBridge\Uninstall');
+      if RegQueryStringValue(HKCU, '{#AppKey}', 'UninstallString', Command) then begin
+        Command := RemoveQuotes(Command);
+        Name := ExtractFileName(Command);
+        if (CompareText(ExtractFileDir(Command), OldFolder) = 0) and
+           (Pos('unins', Lowercase(Name)) = 1) and (CompareText(ExtractFileExt(Name), '.exe') = 0) then
+          if not SaveStringToFile(AddBackslash(Dir) + '.legacy-uninstaller', AnsiString(Name), False) then exit;
+      end;
     end;
-    PayloadInstalled := True;
-    Progress.SetProgress(6, 6);
-  finally
-    Progress.Hide;
   end;
-end;
-
-procedure CurStepChanged(Step: TSetupStep);
-begin
-  if Step = ssPostInstall then Finished := True;
-end;
-
-procedure DeinitializeSetup;
-begin
-  if PayloadInstalled and not Finished then
-    SuppressibleMsgBox(FmtMessage(CustomMessage('Incomplete'), [InstallPath('')]), mbError, MB_OK, IDOK);
-end;
-
-procedure CurUninstallStepChanged(Step: TUninstallStep);
-var
-  Root, Current, Args, Command: String;
-  ExitCode, Choice, ShowMode: Integer;
-begin
-  if Step <> usUninstall then exit;
-  if not RegQueryStringValue(HKCU, 'Software\ProjectUta\DotBridge', 'InstallDir', Current) then
-    RaiseException(CustomMessage('RemoveFailed'));
-  if not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectUta.DotBridge_is1',
-      'DotBridgeRoot', Root) or (CompareText(Current, Root) <> 0) then
-    RaiseException(CustomMessage('RemoveFailed'));
-  if not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectUta.DotBridge_is1',
-      'UninstallString', Command) or
-      (CompareText(RemoveQuotes(Command), ExpandConstant('{uninstallexe}')) <> 0) then
-    RaiseException(CustomMessage('RemoveFailed'));
-  if (Root = '') or (Pos('"', Root) > 0) or not FileExists(Root + '\.safety-wall-install') then
-    RaiseException(CustomMessage('RemoveFailed'));
-  Choice := SuppressibleMsgBox(FmtMessage(CustomMessage('Remove'), [Root]),
-    mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO);
-  Args := '-NoProfile -ExecutionPolicy Bypass ';
-  ShowMode := SW_HIDE;
-  if Choice = IDNO then Args := Args + '-NonInteractive ';
-  Args := Args + '-File "' + Root + '\uninstall_windows.ps1" -InstallDir "' + Root + '" -NoNotify -FromApps -Language ' + ActiveLanguage;
-  if Choice = IDYES then begin
-    Args := Args + ' -RemoveFiles';
-    ShowMode := SW_SHOW;
-  end;
-  if not Exec(PowerShell, Args, ExpandConstant('{tmp}'), ShowMode, ewWaitUntilTerminated, ExitCode)
-    or (ExitCode <> 0) then RaiseException(CustomMessage('RemoveFailed'));
+  Result := '';
 end;

@@ -100,7 +100,7 @@ def _batch_result(keys, errors, summary, lang):
 def _with_result_code(operation):
     """Keep existing domain codes, including errors raised through i18n.coded."""
     fallback = {
-        "client_scan_now": "scan_failed", "set_tray_enabled": "tray_failed",
+        "client_scan_now": "scan_failed", "set_tray_enabled": "tray_failed", "client_uninstall": "uninstall_failed",
         "client_search_messages": "search_failed",
         "client_add_group_check": "join_failed", "client_add_group": "join_failed",
         "client_create_bridge_preview": "join_failed", "client_create_bridge_confirm": "join_failed",
@@ -399,6 +399,7 @@ class Api(ClientApi):
     client_link_workdir = _write(ClientApi.client_link_workdir)
     client_unlink_workdir = _write(ClientApi.client_unlink_workdir)
     set_theme = _persist(ClientApi.set_theme)
+    client_uninstall = _write(ClientApi.client_uninstall)
     set_tray_enabled = _persist(ClientApi.set_tray_enabled)
     set_close_action = _persist(ClientApi.set_close_action)
     set_hotkey = _persist(ClientApi.set_hotkey)
@@ -589,6 +590,7 @@ class Api(ClientApi):
         target, saved = handoff_target(self._store.data, backend, targets)
         saved_settings = self._settings()
         from . import running
+        from .portable import bundled
         tray_enabled = running.autostart(self._store.data, saved_settings.get("tray_enabled") is True)
         close_action = self._close_action(saved_settings)
         hotkey = saved_settings.get("hotkey", "Alt+Z")
@@ -610,6 +612,7 @@ class Api(ClientApi):
         reminder_mode, _ = backends.reminder_setting(saved_settings)
         return {"backend": backend if saved_settings.get("ai_backend") == backend and saved_settings.get("ai_choice_pending", False) is False else None,
                 "skip_notice": t("no_ai_confirm", lang), "options": options, "language": lang, "tray_enabled": tray_enabled,
+                "portable": bundled(self._store.data.parent),
                 "close_action": close_action, "hotkey": hotkey, "remarks": remarks, "reminder_mode": reminder_mode, **group_settings,
                 "handoff": target, "handoff_saved": saved,
                 "handoff_options": [{"id": k, "label": target_label(k, lang)} for k in targets],
@@ -1604,7 +1607,12 @@ def _webview_storage(data, folder="webview"):
     """A fresh WebView2 profile for this window. Called while holding its window lock, so every
     other entry belongs to a window that has closed or is still closing: sharing its profile attaches the
     new window to a browser process that is exiting, or to a folder pywebview is deleting."""
+    from .portable import bundled
     root = data / folder
+    if bundled(data.parent):
+        root = data / "webview" / ("setup" if folder == "setup-webview" else "review")
+        if root.resolve() != root:
+            raise ValueError(root)
     root.mkdir(parents=True, exist_ok=True)
     for entry in root.iterdir():
         try:

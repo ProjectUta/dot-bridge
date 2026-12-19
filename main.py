@@ -22,8 +22,8 @@ MAX_ANALYSIS_TIMEOUT = 600   # 更长的分析放不进 14 分钟的自限（swa
 
 
 def _read_config():
-    with (ROOT / "config.json").open(encoding="utf-8-sig") as f:
-        return json.load(f)
+    from swall.portable import config_at
+    return config_at(ROOT / "config.json")
 
 
 def load_config():
@@ -819,6 +819,9 @@ def utf8_stdio():
 
 if __name__ == "__main__":
     utf8_stdio()
+    if sys.platform == "win32" and (ROOT / "runtime/portable.json").is_file():
+        from swall import portable
+        portable.prepare(ROOT, sys.argv[1:])
     code = entry()
     if sys.platform == "darwin" and sys.argv[1:2] in (["ui"], ["setup"]):
         # pywebview's Cocoa evaluate_js() can leave a non-daemon bridge thread blocked on

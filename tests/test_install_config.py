@@ -751,8 +751,8 @@ function Set-DotBridgeStartup {}
         # Upgrade from a release predating the install marker, without -Python or download consent.
         (self.destination / MARKER).unlink()
         output = self.invoke(self.program, explicit=False, expected=1)
-        self.assertIn("重建 venv", output)
-        self.assertIn("-InstallPython", output)
+        self.assertIn("-Python", output)
+        self.assertNotIn("-InstallPython", output)
         self.assertEqual(cfg.read_bytes(), before)
         self.assertFalse((self.destination / "runtime").exists())
 

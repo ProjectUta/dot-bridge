@@ -351,7 +351,8 @@ def _missing_report(root):
 
 
 def venv_python(root):
-    return root / ("venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python")
+    return (root / "runtime/cpython/python.exe" if (root / "runtime/portable.json").is_file()
+            else root / ("venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python"))
 
 
 def invalid_constant(value):
@@ -664,8 +665,8 @@ def _startup_residue(root, preview):
     return []
 
 
-def unmerge_all(root, drop_identity, preview, aliases=()):
-    residue = _startup_residue(root, preview)
+def unmerge_all(root, drop_identity, preview, aliases=(), *, portable=False):
+    residue = [] if portable else _startup_residue(root, preview)
     registry = root / "data/projects.json"
     if registry.is_file():
         try:
@@ -684,7 +685,8 @@ def unmerge_all(root, drop_identity, preview, aliases=()):
         except (OSError, ValueError, RuntimeError) as error:
             residue.append(dict(path=str(root / "data"), reason=str(error)))
     try:
-        data = json.loads((root / "config.json").read_text("utf-8-sig"))
+        from swall.portable import config_at
+        data = config_at(root / "config.json")
     except (OSError, ValueError) as error:
         return residue + [dict(path=str(root / "config.json"), reason=str(error))]
     folders = set()
@@ -696,7 +698,7 @@ def unmerge_all(root, drop_identity, preview, aliases=()):
                 path = folder / ".claude/settings.local.json"
                 try:
                     note = unmerge_settings(root, folder, drop_identity, preview, aliases=aliases,
-                                            raise_on_warning=not preview)
+                                            raise_on_warning=not preview, exact_entry=portable)
                     print(note)
                     if preview:
                         continue

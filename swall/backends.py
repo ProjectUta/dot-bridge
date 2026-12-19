@@ -27,7 +27,7 @@ REMINDER_MODES = ("focus", "normal", "dnd")
 MAC_AGY_FALLBACK = Path("/Applications/Gemini.app/Contents/Helpers/agy")
 COMMON_ENV = {
     "SYSTEMROOT", "WINDIR", "PATH", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA",
-    "TEMP", "TMP", "TMPDIR", "USERNAME", "USER", "LOGNAME", "COMSPEC", "PATHEXT", "LANG",
+    "PIP_CACHE_DIR", "TEMP", "TMP", "TMPDIR", "USERNAME", "USER", "LOGNAME", "COMSPEC", "PATHEXT", "LANG",
 }
 AUTH_ENV = {
     "claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"},
@@ -63,7 +63,9 @@ def _json(raw):
 
 def read_settings(data=None):
     directory = ROOT / "data" if data is None else data
-    settings = _json((directory / "settings.json").read_bytes())
+    from .portable import paths
+    path = directory / "settings.json"
+    settings = paths(path, _json(path.read_bytes()), loading=True)
     if not isinstance(settings, dict):
         raise ValueError("settings.json")
     return settings

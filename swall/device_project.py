@@ -81,7 +81,8 @@ def workspace(config, store, project, folder=None, *, confirm=False):
         url = "https://github.com/" + key + ".git"
         tools = Tools(config)
         args = ["clone", "--single-branch", "--no-tags", "--branch", project["branch"], "--", url, str(path)]
-        result = tools.run("git", tools.credentials(url) + args, timeout=600)
+        env = tools.environment()
+        result = tools.run("git", tools.credentials(url, env=env) + args, env=env, timeout=600)
         require(result.returncode == 0, UNREADABLE)
     root = groupadmin._workdir(path, key)
     # Also check the effective URL after Git's insteadOf expansion.

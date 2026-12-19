@@ -5,6 +5,7 @@ from contextlib import ExitStack
 
 from . import backends, changes
 from .groups import group_key, normalize
+from .portable import config_at
 from .state import Store, _mutex, read_json, write_json, write_text_atomic
 
 
@@ -45,7 +46,7 @@ def _plan(store, repos, config_path):
     writes, moves, removals = {}, {}, []
     retry = []
     if config_path is not None:
-        config = json.loads(config_path.read_text(encoding="utf-8-sig"))
+        config = config_at(config_path)
         updated = copy.deepcopy(config)
         for entry in updated["repos"]:
             normalize(entry)

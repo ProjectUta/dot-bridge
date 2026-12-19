@@ -1,4 +1,5 @@
 """GitHub device login. Keep only typed status fields and the short-lived device code."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,8 @@ import tempfile
 import webbrowser
 from threading import Event, Lock, Thread, Timer
 
+from . import portable, credstore
+from .state import _mutex
 from .runtime import Cancelled, SetupError
 
 DEVICE_URL = "https://github.com/login/device"
@@ -22,6 +25,8 @@ CODE = re.compile(r"(?i)\bone[- ]time code(?::\s*|\s*\(\s*)([A-Z0-9]{4}-[A-Z0-9]
 
 
 def hosts_file():
+    if portable.bundled(portable.ROOT):
+        return portable.ROOT / "data/gh/hosts.yml"
     # toolrun pins GH_CONFIG_DIR to this location before isolating Git's HOME.
     if os.environ.get("XDG_CONFIG_HOME"):
         return Path(os.environ["XDG_CONFIG_HOME"]) / "gh/hosts.yml"
@@ -86,7 +91,19 @@ def parse_status(raw):
     return account[0] if account else None
 
 
+def _portable(tools):
+    return isinstance(tools.root, Path) and portable.bundled(tools.root)
+
+
 def status(tools, *, timeout=20):
+    private = _portable(tools)
+    if private:
+        signed_out = dict(logged_in=False, login=None, plaintext=False, offline=False)
+        try:
+            if not credstore._access("github", "load", root=tools.root):
+                return signed_out
+        except ValueError:
+            return dict(signed_out, error="无法解密 GitHub 凭据，请重新登录")
     login = source = None
     offline = True
     try:
@@ -109,6 +126,11 @@ def status(tools, *, timeout=20):
             offline = not signed_out
     except (OSError, SetupError, subprocess.SubprocessError, ValueError, AttributeError, TypeError):
         pass
+    if private:
+        row = dict(logged_in=bool(login), login=login, plaintext=False, offline=offline)
+        if offline:
+            row["error"] = "无法验证 GitHub 登录，请检查网络后重新检测"
+        return row
     insecure = plaintext(login)
     if isinstance(source, str) and source.lower().endswith("hosts.yml"):
         insecure = True
@@ -183,6 +205,43 @@ def _open_device_page(browse, cancelled):
         pass  # The device panel retains the manual URL.
 
 
+def cleanup_login(root):
+    """Recover if the app was terminated after gh wrote its login result."""
+    folder = root / "data/gh"
+    hosts = folder / "hosts.yml"
+    if hosts.is_file() and hosts.resolve() == hosts:
+        try:
+            with _mutex(folder / ".login.guard", wait=0.01):
+                hosts.unlink(missing_ok=True)
+        except TimeoutError:
+            pass  # Active login in another process.
+
+
+@contextmanager
+def _capture_login(tools, sign_in):
+    if not _portable(tools):
+        yield
+        return
+    folder = tools.root / "data/gh"
+    hosts = folder / "hosts.yml"
+    folder.mkdir(parents=True, exist_ok=True)
+    if folder.resolve() != folder or hosts.resolve() != hosts:
+        raise SetupError("私有 gh 配置不允许链接")
+    with _mutex(folder / ".login.guard", wait=0):
+        # Discard stale output from an interrupted login. Never import a
+        # shared hosts file or reuse its token after a failed login.
+        hosts.unlink(missing_ok=True)
+        try:
+            completed = Event()
+            yield completed
+            if completed.is_set() and not sign_in.cancelled.is_set() and hosts.is_file() and hosts.resolve() == hosts:
+                tokens = set(re.findall(rb"(?m)^ +oauth_token: *([A-Za-z0-9_-]+) *\r?$", hosts.read_bytes()))
+                if len(tokens) == 1:
+                    credstore._access("github", "save", tokens.pop(), root=tools.root)
+        finally:
+            hosts.unlink(missing_ok=True)
+
+
 def login(tools, report, sign_in=None):
     sign_in = sign_in or SignIn()
     prior = status(tools)
@@ -190,7 +249,7 @@ def login(tools, report, sign_in=None):
         return prior
     data = tools.root / "data"
     data.mkdir(exist_ok=True)
-    with sign_in, tempfile.TemporaryDirectory(dir=data) as cwd, tools.login(cwd) as child:
+    with sign_in, _capture_login(tools, sign_in) as completed, tempfile.TemporaryDirectory(dir=data) as cwd, tools.login(cwd) as child:
         sign_in.follow(child)
         expired = Event()
 
@@ -219,7 +278,8 @@ def login(tools, report, sign_in=None):
                         break
                     Thread(target=_open_device_page, args=(webbrowser.open, sign_in.cancelled),
                            name="dotbridge-browser", daemon=True).start()
-            child.wait()
+            if child.wait() == 0 and completed is not None:
+                completed.set()
         finally:
             timer.cancel()
             timer.join()

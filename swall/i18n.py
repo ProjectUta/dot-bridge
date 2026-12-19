@@ -12,6 +12,21 @@ from .backends import read_settings, setdefault_setting, update_setting
 LANGS = {"zh": "中文", "en": "English", "ja": "日本語"}
 
 _MESSAGES = {
+    "portable_open_failed": ("无法打开 Dot Bridge，请检查安装目录。", "Cannot open Dot Bridge. Check the installation folder.", "Dot Bridge を起動できません。インストール先を確認してください。"),
+    "portable_start_failed": ("无法设置开机启动，请在设置中检查。", "Could not set up startup. Check Settings.", "自動起動を設定できません。設定をご確認ください。"),
+    "evergreen_prompt": ("需要 Microsoft Edge WebView2 运行时，是否现在下载安装？微软会将它安装到系统位置并自动更新。",
+                         "Microsoft Edge WebView2 Runtime is required. Download and install it now? Microsoft installs it in a system location and updates it automatically.",
+                         "Microsoft Edge WebView2 ランタイムが必要です。今すぐダウンロードしてインストールしますか？ Microsoft がシステム領域にインストールし、自動更新します。"),
+    "evergreen_progress": ("正在下载、验证并安装 WebView2…", "Downloading, verifying and installing WebView2…", "WebView2 をダウンロード、検証、インストール中…"),
+    "evergreen_failed": ("WebView2 安装失败，请重新启动后重试。", "WebView2 installation failed. Restart Dot Bridge to retry.", "WebView2 のインストールに失敗しました。再起動して再試行してください。"),
+    "tray_uninstall": ("卸载 Dot Bridge", "Uninstall Dot Bridge", "Dot Bridge をアンインストール"),
+    "remove_stop": ("退出托盘和窗口", "Stop tray and close windows", "トレイと画面を終了"),
+    "remove_hooks": ("撤销 Claude、Codex、Antigravity 规则、项目排除项和会话钩子，恢复备份", "Remove Claude, Codex and Antigravity rules, project exclusions and session hooks. Restore backups.", "Claude・Codex・Antigravity のルール、除外設定、フックを解除しバックアップを復元"),
+    "remove_links": ("移除开机启动、快捷方式和 Windows 应用登记", "Remove startup and other shortcuts and the Windows apps entry", "ログイン項目、ショートカット、Windows のアプリ登録を削除"),
+    "remove_app": ("删除程序、设置、本地凭据和 tools/ 下的 AI 命令行", "Delete program, settings, local credentials and AI tools in tools/", "プログラム、設定、ローカル認証情報と tools/ の AI ツールを削除"),
+    "remove_keep": ("保留 GitHub 仓库、设备仓库和外部工具", "Keep GitHub repositories, device repositories and external tools", "GitHub とデバイスのリポジトリ、外部ツールは保持"),
+    "remove_all": ("一并删除以下文件和项目", "Also delete these files and projects", "以下のファイルとプロジェクトも削除"),
+    "remove_manual": ("请关闭程序，检查权限并手动处理", "Close Dot Bridge, check permissions and resolve manually", "終了後に権限を確認し手動で処理してください"),
     "warning_first_scan": ("首次运行，请确认整个仓库", "First scan. Review the whole repository.",
                            "初回スキャンです。リポジトリ全体を確認してください。"),
     "warning_first_bridge": ("首次加入，请确认整个 .bridge/", "First time joining. Review the entire .bridge/ directory.",

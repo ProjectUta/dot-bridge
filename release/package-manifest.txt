@@ -10,19 +10,14 @@ INSTALL-WITH-AI.md
 SPEC.md
 config.example.json
 main.py
-install_snapshot.py
-install_venv.py
-install_windows.ps1
-install_mac.sh
-uninstall_windows.ps1
-uninstall_mac.sh
-requirements-ui.txt
-requirements-ui-build.txt
+# Dot Bridge.exe and Uninstall.exe are built from release/Launcher.cs.
+# The builder adds installed_commit.txt and swall/update_snapshot.json.
+# runtime/ ships separately and is included in full Setup only.
 bridge-template/
 swall/
-tests/
 docs/API-client-v2.md
 docs/multigroup.md
 docs/icon/make_icon.py
 docs/icon/make_tray_icons.py
 docs/icon/dotbridge-vase.json
+install_snapshot.py

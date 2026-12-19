@@ -110,7 +110,8 @@ def _alive(pid):
 def read_json(path, default=None):
     try:
         with path.open(encoding="utf-8") as f:
-            return json.load(f)
+            from .portable import paths
+            return paths(path, json.load(f), loading=True)
     except FileNotFoundError:
         return default
 
@@ -131,6 +132,8 @@ def write_text_atomic(path, text, *, errors="strict"):
 
 def write_json(path, value):
     # Git paths can contain surrogateescaped bytes. Store them as JSON escapes.
+    from .portable import paths
+    value = paths(path, value, loading=False)
     write_text_atomic(path, json.dumps(value, ensure_ascii=False, indent=2) + "\n", errors="backslashreplace")
 
 

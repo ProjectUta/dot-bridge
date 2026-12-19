@@ -10,7 +10,8 @@ import sys
 import warnings
 
 from .executable import ROOT
-from .state import _mutex
+from .state import _mutex, write_text_atomic
+from .portable import bundled
 
 
 PROVIDERS = ("api-anthropic", "api-openai", "api-gemini")
@@ -96,8 +97,102 @@ def _mac(action, target, blob):
         return proc.stdout.rstrip(b"\r\n")
 
 
+class _Blob(ct.Structure):
+    _fields_ = [("size", ct.c_uint32), ("data", ct.c_void_p)]
+
+
+def _dpapi(value, encrypt):
+    api = ct.WinDLL("crypt32.dll", use_last_error=True)
+    free = ct.WinDLL("kernel32.dll").LocalFree
+    free.argtypes = [ct.c_void_p]
+    free.restype = ct.c_void_p
+    crypt = api.CryptProtectData if encrypt else api.CryptUnprotectData
+    crypt.argtypes = [ct.POINTER(_Blob), ct.c_void_p, ct.c_void_p, ct.c_void_p,
+                      ct.c_void_p, ct.c_uint32, ct.POINTER(_Blob)]
+    buf = ct.create_string_buffer(value)
+    source = _Blob(len(value), ct.addressof(buf))
+    result = _Blob()
+    # CRYPTPROTECT_UI_FORBIDDEN only. Never use LOCAL_MACHINE.
+    if not crypt(ct.byref(source), None, None, None, None, 1, ct.byref(result)):
+        raise ct.WinError(ct.get_last_error())
+    try:
+        return ct.string_at(result.data, result.size)
+    finally:
+        ct.memset(result.data, 0, result.size)
+        free(result.data)
+
+
+class Unreadable(ValueError):
+    pass
+
+
+def _file(root, provider):
+    if provider not in (*PROVIDERS, "github"):
+        raise ValueError("无效的 API 服务商")
+    if sys.platform not in ("darwin", "win32"):
+        raise ValueError("当前系统不支持 Dot Bridge API 凭据库")
+    path = root / "data" / (provider + ".enc")
+    if path.resolve() != path or (path.parent / ".vault.guard").resolve() != path.parent / ".vault.guard":
+        raise ValueError("凭据目录不允许链接")
+    return path
+
+
+def _read(path):
+    if not path.exists():
+        return None
+    try:
+        stored = path.read_bytes()
+        if stored == b"deleted":
+            return None
+        raw = base64.b64decode(stored, validate=True)
+        value = _dpapi(raw, False)
+        prefix = path.stem.encode() + b"\0"
+        if value.startswith(prefix):
+            return value[len(prefix):]
+    except Exception:
+        pass
+    raise Unreadable("无法解密凭据，请重新输入密钥或重新登录")
+
+
+def _write(path, blob):
+    previous = path.read_bytes() if path.exists() else None
+    raw = _dpapi(path.stem.encode() + b"\0" + blob, True)
+    write_text_atomic(path, base64.b64encode(raw).decode())
+    try:
+        if _read(path) != blob:
+            raise OSError
+    except Exception:
+        if previous is None:
+            path.unlink()
+        else:
+            write_text_atomic(path, previous.decode("ascii", "surrogateescape"), errors="surrogateescape")
+        raise
+
+
+def _local_access(provider, action, blob=None, *, root=None):
+    path = _file(root or ROOT, provider)
+    try:
+        with _mutex(path.parent / ".vault.guard"):
+            if action == "load":
+                return _read(path)
+            if action == "delete":
+                path.unlink(missing_ok=True)
+            elif action == "save":
+                _write(path, blob)
+            else:
+                raise ValueError
+            return
+    except Unreadable:
+        raise
+    except Exception:
+        pass
+    raise ValueError("系统凭据库操作失败，请检查访问权限或解锁钥匙串")
+
+
 def _access(provider, action, blob=None, *, root=None):
     root = root or ROOT
+    if sys.platform == "win32" and bundled(root):
+        return _local_access(provider, action, blob, root=root)
     target = _target(provider, root=root)
     if sys.platform not in ("darwin", "win32"):
         raise ValueError("当前系统不支持 Dot Bridge API 凭据库")

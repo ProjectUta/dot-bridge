@@ -26,6 +26,12 @@ FIELDS = {"errno": r"-?[0-9]+", "log_error": ".*", "lock_wait": r"[0-9]+(?:\.[0-
           "failed_group": r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+"}
 
 DIAGNOSTICS = {
+    "凭据目录不允许链接": ("Links in the credential folder are not allowed.", "認証情報フォルダーのリンクは使用できません。"),
+    "无法解密凭据，请重新输入密钥或重新登录": ("Cannot decrypt credentials. Enter the key again or sign in.", "復号できません。キーを再入力するか再ログインしてください。"),
+    "无法解密 GitHub 凭据，请重新登录": ("Cannot decrypt GitHub credentials. Sign in again.", "GitHub の認証情報を復号できません。再ログインしてください。"),
+    "私有 gh 配置不允许链接": ("Links in private gh settings are not allowed.", "専用 gh 設定のリンクは使用できません。"),
+    "请重新解压完整的 Dot Bridge 便携包": ("Reinstall with the full Dot Bridge Setup.", "完全版の Dot Bridge Setup で再インストールしてください。"),
+    "请先登录 GitHub": ("Sign in to GitHub first.", "先に GitHub にログインしてください。"),
     # clientapi.py
     "config.json 的 api_backends 必须是对象": ("api_backends in config.json must be an object.",
                                           "config.json の api_backends はオブジェクトにしてください。"),

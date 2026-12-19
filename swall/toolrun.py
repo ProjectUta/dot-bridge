@@ -11,6 +11,7 @@ from contextlib import suppress
 from io import BytesIO
 from threading import Event, Lock, Timer
 
+from .portable import bundled, environment, config_at
 from .executable import ROOT, resolve_executable
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -33,7 +34,7 @@ def _suppress_dialogs():
 
 def configuration(root):
     try:
-        return json.loads((root / "config.json").read_text("utf-8-sig"))
+        return config_at(root / "config.json")
     except FileNotFoundError:
         return {}
 
@@ -173,9 +174,14 @@ class Tools:
         if name not in self._paths:
             key = name + "_path"
             value = self.config.get(key, name)
-            if not isinstance(value, str) or (key in self.config and not Path(value).is_absolute()):
+            if bundled(self.root):
+                from .runtime import private_entry
+                value = private_entry(self.root, name)
+                if not value:
+                    raise FileNotFoundError(f"Missing bundled {name}")
+            elif not isinstance(value, str) or (key in self.config and not Path(value).is_absolute()):
                 raise FileNotFoundError(f"{key} 需要绝对路径")
-            if key not in self.config and (self.root / "runtime").is_dir():
+            elif key not in self.config and (self.root / "runtime").is_dir():
                 # Legacy installs may lack a path. Never bypass a broken private
                 # package by substituting a system binary.
                 from .runtime import private_entry
@@ -223,15 +229,13 @@ class Tools:
         # Only the two local 'git config --global --get user.*' probes need
         # the original profile. Network commands and their helpers never do.
         if not import_identity:
-            from .ghauth import hosts_file
             home = private.parent / "git-home"
             if home.resolve() != home or any(os.path.lexists(home / f) for f in (".netrc", "_netrc")):
                 raise PermissionError("私有 Git 主目录不允许链接或 netrc")
             # A snapshot preview can run before the destination exists.
             if private.parent.is_dir():
                 home.mkdir(mode=0o700, exist_ok=True)
-            env.update(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home),
-                       GH_CONFIG_DIR=str(hosts_file().parent))
+            env.update(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home))
             if os.name == "nt":
                 env["HOMEDRIVE"], env["HOMEPATH"] = os.path.splitdrive(home)
         env.update(PATH=os.pathsep.join(paths), GIT_CONFIG_GLOBAL=str(private),
@@ -239,34 +243,71 @@ class Tools:
                    GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", GH_NO_EXTENSION_UPDATE_NOTIFIER="1",
                    GIT_LITERAL_PATHSPECS="1", GIT_NO_REPLACE_OBJECTS="1",
                    GIT_EDITOR="false", GIT_SEQUENCE_EDITOR="false", GIT_OPTIONAL_LOCKS="0")
+        if bundled(self.root):
+            folder = self.root / "data/gh"
+            for path in (folder, folder / "config.yml", folder / "hosts.yml"):
+                if path.resolve() != path:
+                    raise PermissionError("私有 gh 配置不允许链接")
+            env.update(environment(self.root))
+            # Reset helpers inherited from repositories, including for Git
+            # children started by gh. Network commands add the scoped helper.
+            env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="credential.helper",
+                       GIT_CONFIG_VALUE_0="")
+            if require_git:
+                env["PATH"] = str(Path(self.path("gh")).parent) + os.pathsep + env["PATH"]
+        elif not import_identity:
+            from .ghauth import hosts_file
+            env["GH_CONFIG_DIR"] = str(hosts_file().parent)
         return env
 
-    def credentials(self, url):
+    def credentials(self, url, *, env):
         if not GITHUB.fullmatch(url):
             return []
         # Git evaluates ! helpers with sh. Escape even literal $ and backticks in install paths.
         gh = Path(self.path("gh")).as_posix()
+        if bundled(self.root):
+            self.authorize(env)
+            env["GIT_ALLOW_PROTOCOL"] = "https"
         quoted = re.sub(r'(["\\$`])', r'\\\1', gh)
         return ["-c", "credential.helper=", "-c",
                 f'credential.https://github.com.helper=!"{quoted}" auth git-credential',
                 "-c", "credential.interactive=false", "-c", "http.extraHeader="]
 
+    def authorize(self, env):
+        from .credstore import _access
+        token = _access("github", "load", root=self.root)
+        if token is None:
+            raise ValueError("请先登录 GitHub")
+        env["GH_TOKEN"] = token.decode("ascii")
+
     def run(self, name, args, *, timeout, cwd=None, env=None, **kwargs):
         program = self.path(name)
         if env is None:
             env = self.environment(require_git=name == "git" or (args != ["--version"] and args[-1:] != ["--help"]))
+        if name == "gh" and bundled(self.root) and args != ["--version"] and args[-1:] != ["--help"]:
+            self.authorize(env)
         if kwargs.get("input") is None:
             kwargs.setdefault("stdin", subprocess.DEVNULL)
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)
         _suppress_dialogs()
-        return subprocess.run([program, *args], cwd=cwd or ROOT, env=env, timeout=timeout,
-                              creationflags=NO_WINDOW, **kwargs)
+        result = subprocess.run([program, *args], cwd=cwd or ROOT, env=env, timeout=timeout,
+                                creationflags=NO_WINDOW, **kwargs)
+        if name == "gh" and env.get("GH_TOKEN"):
+            token = env["GH_TOKEN"]
+            for stream in ("stdout", "stderr"):
+                output = getattr(result, stream)
+                if isinstance(output, bytes):
+                    setattr(result, stream, output.replace(token.encode(), b"[redacted]"))
+                elif isinstance(output, str):
+                    setattr(result, stream, output.replace(token, "[redacted]"))
+        return result
 
     def login(self, cwd):
         _suppress_dialogs()
         return _Tree([self.path("gh"), "auth", "login", "--hostname", "github.com",
-                      "--git-protocol", "https", "--web"], cwd=cwd, env=self.environment(),
+                      "--git-protocol", "https", "--web",
+                      *(["--insecure-storage"] if bundled(self.root) else [])], cwd=cwd, env=self.environment(),
                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 

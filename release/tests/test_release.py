@@ -25,6 +25,7 @@ from bridge_catalog import catalog
 VERSION = "1.2.3-rc.1+build.07"
 ZIP = f"dot-bridge-{VERSION}.zip"
 GUIDE = "INSTALL-WITH-AI.md"
+COMPONENTS = {f"runtime-{key}-1.0.zip" for key in release.COMPONENTS.values()}
 
 
 def scan(tree):
@@ -115,6 +116,22 @@ class ReleaseTests(unittest.TestCase):
         fixture = patch.object(public_check, "REPO", repo)
         fixture.start()
         cls.addClassCleanup(fixture.stop)
+        offline = patch.object(release.windows_bundle, "bundle", autospec=True)
+        def runtime(files, tree):
+            for launcher in ("Dot Bridge.exe", "Uninstall.exe"):
+                (tree / launcher).write_bytes(b"MZfixture")
+            (tree / "installed_commit.txt").write_bytes((tree / "swall/VERSION").read_bytes())
+            folder = tree / "runtime"
+            versions = {}
+            for key, component in release.COMPONENTS.items():
+                versions[key] = "1.0"
+                path = folder / (component if key == "python" else component + "-1.0")
+                path.mkdir(parents=True)
+                (path / "tool").write_bytes(b"fixture")
+            (folder / "portable.json").write_bytes(json.dumps(versions).encode())
+        cls.bundle = offline.start()
+        cls.bundle.side_effect = runtime
+        cls.addClassCleanup(offline.stop)
         cls.out = cls.root / "first"
         with redirect_stderr(io.StringIO()) as warnings:
             release.main([cls.tree, str(cls.out), "--version", VERSION])
@@ -127,13 +144,11 @@ class ReleaseTests(unittest.TestCase):
         release.main([self.tree, str(other), "--version", VERSION])
         self.assertEqual(self.data, (other / ZIP).read_bytes())
         with zipfile.ZipFile(self.out / ZIP) as archive:
-            self.assertEqual(archive.namelist(), sorted([*self.selected, "swall/VERSION", "swall/update_snapshot.json"]))
+            self.assertEqual(archive.namelist(), sorted([*self.selected, "Dot Bridge.exe", "Uninstall.exe",
+                                                        "installed_commit.txt", "swall/VERSION", "swall/update_snapshot.json"]))
             for entry in archive.infolist():
                 self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
-            for name in ("install_mac.sh", "uninstall_mac.sh"):
-                entry = archive.getinfo(name)
-                self.assertEqual(entry.create_system, 3)
-                self.assertEqual(stat.S_IMODE(entry.external_attr >> 16), 0o755)
+            self.assertNotIn("install_mac.sh", archive.namelist())
             self.assertEqual(archive.getinfo("README.md").external_attr >> 16 & 0o111, 0)
 
     def test_release_checks_archived_template(self):
@@ -147,36 +162,19 @@ class ReleaseTests(unittest.TestCase):
             release.main([self.tree, str(self.root / "stale"), "--version", VERSION])
 
     def test_release_attachments(self):
-        self.assertEqual({p.name for p in self.out.iterdir()}, {ZIP, ZIP + ".sha256", GUIDE, "RELEASE-NOTES.md", "release.json"})
+        self.assertEqual({p.name for p in self.out.iterdir()}, COMPONENTS | {ZIP, ZIP + ".sha256", GUIDE, "RELEASE-NOTES.md", "release.json"})
         self.assertEqual((self.out / (ZIP + ".sha256")).read_bytes(),
                          f"{self.digest}  {ZIP}\n".encode("ascii"))
-        guide = (self.out / GUIDE).read_text("utf-8")
-        self.assertNotRegex(guide, r"\{\{|\}\}")
-        self.assertEqual(guide.count("```text"), 3)
-        for lang in ("zh", "en", "ja"):
-            with self.subTest(lang=lang):
-                block = guide.split(f"## {lang}\n")[1].split("```text\n")[1].split("```")[0]
-                self.assertIn(f"https://github.com/ProjectUta/dot-bridge/releases/download/v{VERSION}/{ZIP}", block)
-                self.assertEqual(block.count(self.digest), 2)
-                self.assertIn("Get-FileHash", block)
-                self.assertIn("shasum -a 256 -c -", block)
-                self.assertIn(r"powershell -ExecutionPolicy Bypass -File .\install_windows.ps1", block)
-                self.assertIn("bash install_mac.sh", block)
-
-                self.assertEqual(re.findall(r"^(\d)\. ", block, re.M), list("1234567"))
-                for token in ("-Detect", "--detect", "commit", "%LOCALAPPDATA%", "~/groupchat-safety-wall",
-                              "(claude)", "(codex)", "(agy)", "(none)", "-InstallDir", "--install-dir",
-                              "-Backend", "--backend", "-Tray", "-NoTray", "--tray", "--no-tray",
-                              "-InstallPython", "-NonInteractive", "-OpenWizard", "--open-wizard", "PATH", "exe", "SAFETY_WALL_PYTHON", "api-openai", "api-anthropic", "api-gemini"):
-                    self.assertIn(token, block)
-                steps = re.split(r"(?m)^\d\. ", block)
-                for step, token in enumerate({
-                    "zh": ["每次只问一个问题", "核对", "在原位置升级", "先跳过", "登录时", "明确确认", "立即停止", "安装引导窗口"],
-                    "en": ["one question at a time", "verify", "Upgrade in place", "skip for now", "sign-in",
-                           "explicit confirmation", "stop immediately", "setup wizard"],
-                    "ja": ["一度に一つだけ", "照合", "同じ場所で", "スキップ", "ログイン時", "承認", "中止", "ウィザード"],
-                }[lang]):
-                    self.assertIn(token, steps[step])
+        reused = self.root / "reused"
+        release.main([self.tree, str(reused), "--version", "2.0.0",
+                      "--previous-manifest", str(self.out / "release.json")])
+        self.assertFalse(list(reused.glob("runtime-*.zip")))
+        previous = json.loads((self.out / "release.json").read_bytes())
+        current = json.loads((reused / "release.json").read_bytes())
+        self.assertEqual(previous["runtime"], current["runtime"])
+        for info in current["runtime"].values():
+            self.assertEqual(info["release"], VERSION)
+            self.assertEqual(info["sha256"], release.file_hash(self.out / info["name"]))
 
     def check_release_notes(self, folder, *, setup):
         notes = (folder / "RELEASE-NOTES.md").read_text("utf-8")
@@ -186,7 +184,7 @@ class ReleaseTests(unittest.TestCase):
         rows = [f"| [{p.name}]({release.DOWNLOAD}/v{VERSION}/{p.name}) | "
                 f"`{hashlib.sha256(p.read_bytes()).hexdigest()}` |" for p in assets]
         blocks = re.findall(r"^```.+?^```", sections[0], re.M | re.S)
-        self.assertEqual(len(blocks), 3 if setup else 2)
+        self.assertEqual(len(blocks), 1 if setup else 0)
         for section in sections:
             self.assertEqual(re.findall(r"^\| \[.+$", section, re.M), rows)
             self.assertEqual(re.findall(r"^```.+?^```", section, re.M | re.S), blocks)
@@ -202,19 +200,26 @@ class ReleaseTests(unittest.TestCase):
         self.assertIsNone(manifest["min_upgrade_from"])
         self.assertRegex(manifest["published"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(set(manifest["notes"]), {"zh", "en", "ja"})
-        self.assertEqual(set(manifest["assets"]), {ZIP, GUIDE})
+        self.assertEqual(set(manifest["assets"]), COMPONENTS | {ZIP, GUIDE})
         with zipfile.ZipFile(self.out / ZIP) as archive:
             expected = {name: hashlib.sha256(archive.read(name)).hexdigest() for name in archive.namelist()}
             self.assertEqual(manifest["files"], expected)
             expected.pop("swall/update_snapshot.json")
             self.assertEqual(json.loads(archive.read("swall/update_snapshot.json")), expected)
 
+    # A portable development TEMP can be inside the checkout. Simulate an
+    # external key directory only for these disposable signing fixtures.
+    def generate_fixture_key(self, key, **kwargs):
+        self.assertEqual(key.parent, self.root)
+        with patch.object(keys, "inside_git_checkout", return_value=False):
+            keys.generate(key, **kwargs)
+
     def test_notes_and_key_input(self):
         with self.assertRaises(SystemExit):
             release.note_sections("## zh\n内容\n## en\nNotes")
         key = self.root / "unused.pem"
         with patch("getpass.getpass", side_effect=["one", "two"]), self.assertRaises(SystemExit):
-            keys.generate(key, passphrase=True)
+            self.generate_fixture_key(key, passphrase=True)
         self.assertFalse(key.exists())
         key.write_bytes(b"invalid")
         with patch("getpass.getpass") as prompt, self.assertRaises(SystemExit):
@@ -228,7 +233,7 @@ class ReleaseTests(unittest.TestCase):
         notes.write_bytes("## zh\n你好\n## en\nHi\n## ja\nこんにちは\n".encode())
         out = self.root / "signed"
         with patch("getpass.getpass", return_value=os.urandom(16).hex()) as prompt, redirect_stdout(io.StringIO()):
-            keys.generate(key, passphrase=True)
+            self.generate_fixture_key(key, passphrase=True)
             release.main([self.tree, str(out), "--version", "1.0.0", "--notes-file", str(notes),
                           "--min-upgrade-from", "0.10.0", "--sign-key", str(key)])
         self.assertEqual(prompt.call_count, 3)
@@ -246,7 +251,7 @@ class ReleaseTests(unittest.TestCase):
         from swall.updates import verify_manifest
         key = self.root / "plain.pem"
         with patch("getpass.getpass") as prompt, redirect_stdout(io.StringIO()):
-            keys.generate(key)
+            self.generate_fixture_key(key)
             signed = keys.sign(key, b"example")
         prompt.assert_not_called()
         self.assertTrue(key.read_bytes().startswith(b"-----BEGIN PRIVATE KEY-----"))
@@ -258,57 +263,36 @@ class ReleaseTests(unittest.TestCase):
     def test_zip_only_notes(self):
         self.check_release_notes(self.out, setup=False)
 
-    def test_setup_is_per_user_and_delegates_install_and_removal(self):
-        setup = Path(release.__file__).parent / "setup"
-        iss = (setup / "DotBridge.iss").read_text("utf-8-sig")
-        wrapper = (setup / "run-setup.ps1").read_text("utf-8-sig")
-        for token in ("PrivilegesRequired=lowest", "ChineseSimplified.isl", "Default.isl", "Japanese.isl",
-                      "UninstallDisplayName=Dot Bridge", "uninstall_windows.ps1", "MB_DEFBUTTON2", "-RemoveFiles",
-                      "-Detect", "-InstallDir", "-Backend", "-Tray", "-NoTray", "SW_HIDE", "LogFile",
-                      "ReadOnly := True", "启动 Dot Bridge", "--launch", "DotBridgeRoot", "CompareText(Current, Root)", "Open log",
-                      "Retry", "ExecAndLogOutput", "Progress.SetText", "AllowDowngrade", "{#Bundle}"):
+    def test_setup_registration_upgrade_and_runtime_checks(self):
+        iss = (Path(release.__file__).parent / "setup/DotBridge.iss").read_text("utf-8-sig")
+        for token in ("PrivilegesRequired=lowest", "Uninstallable=no", "CreateUninstallRegKey=no",
+                      "installed_commit.txt", "main.py", "EmptyFolder", "Dot Bridge", "recursesubdirs"):
             self.assertIn(token, iss)
-        self.assertIn("{param:UPDATEFROM|}", iss)
-        self.assertIn("CompareText(ExpectedRoot, Lines[1])", iss)
-        self.assertIn("AfterInstall: InstallPayload", iss)
-        self.assertLess(iss.index("procedure InstallPayload;"), iss.index("RunInstaller(Args, Lines)"))
-        self.assertIn("CompareText(Bound, InstallPath(''))", iss)
-        self.assertIn("PayloadInstalled and not Finished", iss)
-        self.assertIn("Backend := Lines[2];", iss)
-        # Setup's language reaches the installer both when detecting and when installing.
-        self.assertIn("RunInstaller('-Detect -Language ' + ActiveLanguage, Lines)", iss)
-        self.assertIn("Args := '-InstallDir \"' + InstallPath('') + '\" -Language ' + ActiveLanguage;", iss)
-        self.assertRegex(iss, r"if \(not Upgrade\) or \(\(Backend <> ''\) and \(Backend <> 'none'\)\) then begin\s+"
-                              r"Args := Args \+ ' -Backend ' \+ Backend;\s+"
-                              r"if PendingChoice then Args := Args \+ ' -PendingChoice';\s+end;")
-        for token in ("install_windows.ps1", "-Detect", "-InstallDir", "-Backend", "-Tray", "-NoTray",
-                      "-InstallPython", "-NonInteractive", "StandardOutput", "StandardError", "-Language",
-                      "$child.ExitCode -eq 3"):
-            self.assertIn(token, wrapper)
-        # The self-test failure is recognised by its exit code, not by text that changes with the language.
-        self.assertIsNone(re.search(r"[\u4e00-\u9fff]", wrapper))
-        # The desktop shortcut option: checked for a new installation, otherwise what -Detect reports. A silent
-        # in-app update shows no pages and passes these initial values, so it never adds one unasked.
-        self.assertIn("Options.Add(CustomMessage('DesktopShortcut'));", iss)
-        self.assertIn("if GetArrayLength(Lines) < 9 then", iss)
-        self.assertIn("Options.Values[1] := (not Upgrade) or (Lines[8] = '1');", iss)
-        self.assertIn("if Options.Values[1] then Args := Args + ' -DesktopShortcut' else "
-                      "Args := Args + ' -NoDesktopShortcut';", iss)
-        # English comes first: Setup uses the first language when the system's matches none, and a new
-        # installation saves Setup's language for the app, so the fallback is English as in the app.
-        languages = iss.split("[Languages]", 1)[1].split("\n[", 1)[0]
-        self.assertEqual(re.findall(r'^Name: "(\w+)"', languages, re.M), ["en", "zhCN", "ja"])
-        # Every option and message has its Chinese, English and Japanese text.
-        messages = iss.split("[CustomMessages]", 1)[1].split("\n[", 1)[0]
-        names = {}
-        for language, name in re.findall(r"^(\w+)\.(\w+)=.+$", messages, re.M):
-            names.setdefault(language, set()).add(name)
-        self.assertEqual(sorted(names), ["en", "ja", "zhCN"])
-        self.assertEqual(names["en"], names["zhCN"])
-        self.assertEqual(names["en"], names["ja"])
-        self.assertIn("DesktopShortcut", names["en"])
-        self.assertIn("SPDX-License-Identifier", (setup / "ChineseSimplified.isl").read_text("utf-8-sig"))
-        self.assertFalse(any(p.endswith((".isl", ".iss", "run-setup.ps1")) for p in self.selected))
+        for token in ("[Icons]", "PowerShell", "InstallPython", "https://"):
+            self.assertNotIn(token, iss)
+        self.assertIn("RegQueryStringValue(HKCU, '{#AppKey}', 'InstallLocation'", iss)
+        self.assertNotIn(r"Software\ProjectUta\DotBridge", iss)
+        self.assertIn("and Installed(Dir)", iss)
+        detection = iss.split("function Installed(", 1)[1].split("end;", 1)[0]
+        self.assertIn("FileExists(AddBackslash(Dir) + 'installed_commit.txt')", detection)
+        self.assertIn("FileExists(AddBackslash(Dir) + 'main.py')", detection)
+        self.assertIn("ExtractFileDrive(ExpandConstant('{srcexe}'))", iss)
+        self.assertIn("DisableDirPage=no", iss)
+        self.assertIn("LanguageDetectionMethod=uilanguage", iss)
+        self.assertIn(r'Excludes: "\runtime\*"', iss)
+        self.assertIn(r"runtime\portable.json", iss)
+        self.assertIn("'.legacy-uninstaller'", iss)
+        for name in ("Python", "Git", "Gh"):
+            self.assertIn("Check: Copy" + name, iss)
+        self.assertNotRegex(iss, r"RegWrite|RegDelete")
+        # Before copying: turns off old tasks running from the folder (never creates or
+        # deletes one) and closes programs started from it, so locked files can be replaced.
+        self.assertIn("Task.Enabled := False", iss)
+        self.assertIn("CloseResident(Dir)", iss)
+        self.assertIn("tray-quit.json", iss)
+        self.assertNotIn("Proc.Terminate()", iss)
+        self.assertIn("\\Users\\", iss)
+        self.assertNotRegex(iss, r"RegisterTask|DeleteTask|\.Run\(")
 
     def test_setup_exe_uses_exact_release_zip_and_writes_checksum(self):
         out = self.root / "with setup"
@@ -318,8 +302,15 @@ from pathlib import Path
 version, bundle, output, name, source = sys.argv[1:]
 assert version == '/DAppVersion=' + name.split('Setup-')[1]
 assert Path(source).name == 'DotBridge.iss' and Path(source).exists()
-assert bundle.startswith('/DBundle=') and output.startswith('/O') and name.startswith('/F')
-(Path(output[2:]) / (name[2:] + '.exe')).write_bytes(b'MZ' + Path(bundle[9:]).read_bytes())
+assert bundle.startswith('/DPayload=') and output.startswith('/O') and name.startswith('/F')
+import zipfile
+payload = Path(bundle[10:])
+archive, = payload.parent.glob("*.zip")
+with zipfile.ZipFile(archive) as z:
+    assert sorted(p.relative_to(payload).as_posix() for p in payload.rglob("*") if p.is_file() and "runtime" not in p.parts) == z.namelist()
+    assert (payload / "runtime/portable.json").is_file()
+    assert all((payload / n).read_bytes() == z.read(n) for n in z.namelist())
+(Path(output[2:]) / (name[2:] + '.exe')).write_bytes(b'MZ' + archive.read_bytes())
 """, "utf-8")
         if os.name == "nt":
             compiler = self.root / "ISCC.cmd"
@@ -338,137 +329,19 @@ assert bundle.startswith('/DBundle=') and output.startswith('/O') and name.start
         self.assertEqual(manifest["assets"][name], dict(sha256=digest, size=(out / name).stat().st_size))
         notes = (out / "RELEASE-NOTES.md").read_text("utf-8")
         self.assertNotIn("latest", notes)
-        for text in ("SmartScreen", "unsigned", "Sage", name, digest, GUIDE, self.digest,
-                     f"tag=v{VERSION}", f"$tag = 'v{VERSION}'", "install_windows.ps1", "install_mac.sh"):
+        for text in ("SmartScreen", "unsigned", "full Setup", "portable folder", name, digest, GUIDE, self.digest,
+                     "WebView2"):
             self.assertIn(text, notes)
         for path in out.iterdir():
             if path.name not in ("RELEASE-NOTES.md", "release.json"):
                 self.assertIn(hashlib.sha256(path.read_bytes()).hexdigest(), notes)
+        guide = (out / GUIDE).read_text("utf-8")
+        self.assertEqual(guide.count(digest), 3)
+        self.assertEqual(guide.count(f"{release.DOWNLOAD}/v{VERSION}/{name}"), 3)
         for path in self.out.iterdir():
-            if path.name in ("RELEASE-NOTES.md", "release.json"):
+            if path.name in ("RELEASE-NOTES.md", "release.json", GUIDE):
                 continue
             self.assertEqual(path.read_bytes(), (out / path.name).read_bytes())
-
-    @unittest.skipUnless(os.name == "nt", "Windows PowerShell")
-    def test_hidden_runner_detection_arguments_and_failure_log(self):
-        folder = self.root / "setup tmp"
-        folder.mkdir()
-        wrapper = Path(release.__file__).parent / "setup/run-setup.ps1"
-        shutil.copy(wrapper, folder)
-        target = folder / "目录 with spaces & punctuation"
-        log = folder / "output.log"
-        reply = folder / "result.txt"
-        with zipfile.ZipFile(folder / "release.zip", "w") as bundle:
-            bundle.writestr("swall/VERSION", "1.9.0")
-            bundle.writestr("swall/runtime_manifest.json", (public_check.REPO / "swall/runtime_manifest.json").read_bytes())
-            bundle.writestr("install_windows.ps1", r"""
-param([switch]$Detect, $InstallDir, $Backend, [switch]$Tray, [switch]$NoTray, [switch]$DesktopShortcut,
-      [switch]$NoDesktopShortcut, [switch]$InstallPython, [switch]$PendingChoice, [string]$Language)
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-if ($Detect) {
-    $info = @{version="1.10.0";installed=($env:TEST_FRESH -ne '1');dir='C:\中文 folder';commit='';
-              backend=$env:TEST_BACKEND;pending=(!$env:TEST_BACKEND);tray=$false}
-    if ($env:TEST_DESKTOP) { $info.desktop_shortcut = $env:TEST_DESKTOP -eq '1' }
-    if ($Language) { [Console]::Error.WriteLine("Language=[$Language]") }
-    $info | ConvertTo-Json -Compress
-    exit 0
-}
-Write-Output "$InstallDir $Backend $Tray $NoTray $InstallPython"
-Write-Output "Bound=$($PSBoundParameters.ContainsKey('Backend')) Backend=[$Backend] Pending=$PendingChoice"
-Write-Output "Desktop=$DesktopShortcut NoDesktop=$NoDesktopShortcut"
-Write-Output "Language=[$Language] LanguageBound=$($PSBoundParameters.ContainsKey('Language'))"
-if ($env:TEST_EXIT) {
-    1..20 | ForEach-Object { Write-Output ('check {0:D2}' -f $_) }
-    [Console]::Error.WriteLine($env:TEST_REASON)
-    exit ([int]$env:TEST_EXIT)
-}
-if ($NoTray) { [Console]::Error.WriteLine('测试失败'); [Console]::Error.WriteLine('https://example.invalid/help'); exit 9 }
-""".encode("utf-8-sig"))
-
-        def run(*args, backend="none", fresh=False, desktop="0", **extra):
-            return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy",
-                                   "Bypass", "-File", str(folder / wrapper.name), "-LogFile", str(log), *args],
-                                  env=dict(os.environ, TEST_BACKEND=backend, TEST_FRESH=str(int(fresh)),
-                                           TEST_DESKTOP=desktop, **extra),
-                                  capture_output=True, timeout=30).returncode
-
-        self.assertEqual(run("-Detect"), 0)
-        self.assertEqual(run("-Detect"), 0)  # Retry reuses a complete payload.
-        self.assertIn("1.10.0 -> 1.9.0", reply.read_text("utf-8-sig"))
-        self.assertIn("github.com/astral-sh/python-build-standalone", reply.read_text("utf-8-sig"))
-        self.assertEqual(reply.read_text("utf-8-sig").splitlines()[:4], ["1", r"C:\中文 folder", "none", "0"])
-        # The desktop shortcut choice comes last, after the downgrade line, which may be empty.
-        for desktop in ("1", "0"):
-            self.assertEqual(run("-Detect", desktop=desktop), 0)
-            self.assertEqual(reply.read_text("utf-8-sig").splitlines()[7:], ["1.10.0 -> 1.9.0", desktop])
-        version = folder / "payload/swall/VERSION"
-        version.write_text("1.10.0", "ascii")
-        self.assertEqual(run("-Detect", desktop="1"), 0)
-        self.assertEqual(reply.read_text("utf-8-sig").splitlines()[7:], ["", "1"])
-        version.write_text("1.9.0", "ascii")
-        self.assertEqual(run("-Detect", desktop=""), 1)  # A -Detect without the choice is from another build.
-        self.assertIn("Invalid -Detect result", reply.read_text("utf-8-sig"))
-        for fresh, backend, reported, flags, expected in (
-                (False, "claude", "claude", ["-Backend", "claude"], "Bound=True Backend=[claude] Pending=False"),
-                (False, "", "", [], "Bound=False Backend=[] Pending=False"),
-                (True, "", "none", ["-Backend", "none", "-PendingChoice"], "Bound=True Backend=[none] Pending=True")):
-            with self.subTest(fresh=fresh, backend=backend):
-                self.assertEqual(run("-Detect", backend=backend, fresh=fresh), 0)
-                lines = reply.read_text("utf-8-sig").splitlines()
-                self.assertEqual((lines[0], lines[2], lines[6]), (str(int(not fresh)), reported, str(int(not backend))))
-                self.assertEqual(run("-InstallDir", str(target), *flags, "-Tray", "-DesktopShortcut"), 0)
-                self.assertIn(expected, log.read_text("utf-8-sig"))
-        args = ["-InstallDir", str(target), "-Backend", "none"]
-        self.assertEqual(run(*args, "-Tray", "-NoDesktopShortcut"), 0)
-        self.assertIn("Desktop=False NoDesktop=True", log.read_text("utf-8-sig"))
-        self.assertEqual(run(*args, "-Tray", "-DesktopShortcut"), 0)
-        self.assertIn("Desktop=True NoDesktop=False", log.read_text("utf-8-sig"))
-        # Setup always states the desktop choice, exactly once, like the tray choice.
-        for flags in ((), ("-DesktopShortcut", "-NoDesktopShortcut")):
-            started = log.read_text("utf-8-sig").count("Desktop=")
-            self.assertEqual(run(*args, "-Tray", *flags), 1)
-            self.assertIn("Invalid installer arguments", reply.read_text("utf-8-sig"))
-            self.assertEqual(log.read_text("utf-8-sig").count("Desktop="), started)
-        self.assertEqual(run(*args, "-NoTray", "-NoDesktopShortcut"), 1)
-        self.assertIn("测试失败", reply.read_text("utf-8-sig"))
-        self.assertIn("https://example.invalid/help", reply.read_text("utf-8-sig"))
-        output = log.read_text("utf-8-sig")
-        self.assertIn(f"{target} none True False True", output)
-        self.assertIn(f"{target} none False True True", output)
-        self.assertIn("测试失败", output)
-        self.assertIn("Language=[] LanguageBound=False", output)
-
-        # Setup's language is passed on as given, when detecting and when installing; anything but letters is refused.
-        for language in ("zhCN", "en", "ja"):
-            with self.subTest(language=language):
-                self.assertEqual(run("-Detect", "-Language", language), 0)
-                self.assertEqual(reply.read_text("utf-8-sig").splitlines()[4], f"Language=[{language}]")
-                self.assertEqual(run(*args, "-Tray", "-DesktopShortcut", "-Language", language), 0)
-                self.assertIn(f"Language=[{language}] LanguageBound=True", log.read_text("utf-8-sig"))
-        self.assertEqual(run("-Detect"), 0)
-        self.assertEqual(reply.read_text("utf-8-sig").splitlines()[4], "")
-        for language in ("en -Backend codex", 'ja"', "zh-CN"):
-            with self.subTest(language=language):
-                started = log.read_text("utf-8-sig").count("LanguageBound=")
-                self.assertEqual(run(*args, "-Tray", "-DesktopShortcut", "-Language", language), 1)
-                self.assertIn("Invalid installer arguments", reply.read_text("utf-8-sig"))
-                self.assertEqual(log.read_text("utf-8-sig").count("LanguageBound="), started)
-
-        # Exit code 3 (the self-test failed) adds the last lines the self-test printed, whatever the language of
-        # the message; any other failure gives the message alone, even one that mentions the self-test.
-        for code, reason, shown in (
-                ("3", "Self-test failed (exit 1). See above.", True),
-                ("3", "自己テスト失敗（終了コード 1）。上の出力を確認してください。", True),
-                ("3", "安装自检失败，请查看上方输出（退出码 1）。", True),
-                ("9", "安装自检失败，请查看上方输出（退出码 1）。", False),
-                ("1", "Self-test failed (exit 1). See above.", False)):
-            with self.subTest(code=code, reason=reason):
-                self.assertEqual(run(*args, "-Tray", "-DesktopShortcut", TEST_EXIT=code, TEST_REASON=reason), 1)
-                text = reply.read_text("utf-8-sig")
-                self.assertTrue(text.startswith(f"[{code}] "))
-                self.assertIn(reason, text)
-                self.assertEqual("check 10" in text and "check 20" in text, shown)
-                self.assertNotIn("check 09", text)
 
     def test_package_is_clean_and_readme_starts_with_release(self):
         tree = self.root / "extracted"
@@ -484,16 +357,16 @@ if ($NoTray) { [Console]::Error.WriteLine('测试失败'); [Console]::Error.Writ
         self.assertNotIn("{{", (tree / GUIDE).read_text("utf-8"))
         self.assertIn(f"/v{VERSION}/{GUIDE}", (tree / GUIDE).read_text("utf-8"))
         self.assertEqual((tree / "swall/VERSION").read_text().strip(), VERSION)
-        self.assertIn("tests/fixtures/runtime-digests.txt", self.selected)
+        self.assertFalse(any(n.startswith(("tests/", "install_windows", "install_mac", "uninstall_", "requirements-")) for n in self.selected))
+        self.assertIn("install_snapshot.py", self.selected)
         readme = (tree / "README.md").read_text("utf-8").split("git clone")[0]
         self.assertIn("releases/latest/download/INSTALL-WITH-AI.md", readme)
         self.assertIn("更多信息 → 仍要运行", readme)
         self.assertLess(readme.index("DotBridge-Setup-"), readme.index("Get-FileHash"))
-        self.assertLess(readme.index("bash install_mac.sh"), readme.index(GUIDE))
-        for check, extract, install in (("Get-FileHash", "Expand-Archive", "install_windows.ps1"),
-                                        ("shasum -a 256 -c", "unzip", "bash install_mac.sh")):
-            self.assertLess(readme.index(check), readme.index(extract))
-            self.assertLess(readme.index(extract), readme.index(install))
+        portable = readme.split("### 2.", 1)[1].split("### 3.", 1)[0]
+        self.assertNotIn("install_windows.ps1", portable)
+        self.assertNotIn("Expand-Archive", portable)
+        self.assertIn("ZIP 不能单独安装", portable)
 
     def test_invalid_versions_never_build(self):
         with patch.object(release, "snapshot") as build, redirect_stderr(io.StringIO()):

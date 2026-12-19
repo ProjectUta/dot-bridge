@@ -38,11 +38,11 @@ For a Windows installer, use Inno Setup **6.7.4** with its Japanese language fil
 python release/release.py HEAD dist/1.2.3 --version 1.2.3 --setup-exe "$env:ISCC"
 ```
 
-The builder checks the working tree and the requested Git snapshot, then uses `git archive` to assemble the package. The manifest, binary reviews and installer sources come from that revision. For earlier snapshots with no `release/` directory, these build inputs come from the checkout. Program files always come from the specified revision.
+Build on Windows x64. The builder checks the working tree and requested Git snapshot, then uses the snapshot’s manifest, binary reviews and installer sources. It compiles the two launchers with Framework64 csc, downloads CPython, MinGit and gh from the pins in `release/windows.json`, verifies sizes and hashes, and installs the locked UI dependencies into the staged interpreter. The client uses system Evergreen WebView2.
 
-The builder checks the bridge catalog, writes `swall/VERSION` and puts a versioned guide link inside the ZIP. The separate `INSTALL-WITH-AI.md` contains the finished ZIP digest. The installer embeds that same ZIP.
+The code ZIP contains the launchers and code receipt. Full Setup extracts the same files plus the runtime. The rendered guide verifies the Setup executable. Use `--previous-manifest <release.json>` to reuse previously published component archives when their versions and hashes match.
 
-Verify each ZIP and optional EXE against its `.sha256` file. Review the English, Chinese and Japanese instructions in `RELEASE-NOTES.md`. The build runs locally. For publication, use the matching tag (for example `v1.2.3`), use the notes as the release body and attach the ZIP, optional EXE, corresponding checksum files and rendered installation guide.
+Verify the code ZIP and Setup against their checksum files. Review all three languages in `RELEASE-NOTES.md`. Publish the release assets, including new runtime archives, the guide and the signed manifest, under the matching tag.
 
 ## Sign a release for in-app updates
 

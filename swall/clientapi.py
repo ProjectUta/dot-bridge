@@ -38,7 +38,7 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
                   "client_groups", "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
-                  "set_theme", "set_tray_enabled", "set_close_action", "set_hotkey", "set_remarks",
+                  "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks",
                   "set_reminder_mode", "set_group_label", "client_unlink_workdir",
                   "client_choose_workdir", "client_scan_now",
                   "client_open_group", "client_chat_target", "client_chat_focus",
@@ -1073,6 +1073,15 @@ class ClientApi(SetupApi):
 
     def client_open_review(self, queue_key):
         return self.select(queue_key)
+
+    def client_uninstall(self):
+        """Only launch the native preview. Consent never comes from the webview."""
+        from . import maintenance, portable
+        root = self._store.data.parent
+        if sys.platform != "win32" or not portable.bundled(root):
+            return {"ok": False, "code": "uninstall_unavailable"}
+        maintenance.launch_uninstall(root)
+        return {"ok": True, "code": "ok"}
 
     def set_tray_enabled(self, enabled):
         """Start at sign-in. The tray that runs now stays as it is."""

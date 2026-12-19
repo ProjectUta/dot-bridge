@@ -9,3 +9,6 @@ f3569be2075cc7156460cd158ee99601f6ce9a8c880a41e922a2ad328c9932a9  swall/web/tray
 39a7bf4a4aa1b3d2c6940878547a984f49dbbdde120db3571ab4900c939134c5  swall/web/tray/normal.ico
 0cf06536e8785c6f254e53aaab3db733045e55f75bddee918467c73effa5968c  swall/web/tray/red-dark.ico
 942274fc2640fc0751fa121be3df78ab88c290e385993024ef6d4bb6a616d464  swall/web/tray/red.ico
+574ba73ee3938dca850fa6962721f4a4fb93b40c837c7fae8ea09e6a35598ee3  release/downloads/cpython-3.13.18+20261210-x86_64-pc-windows-msvc-install_only.tar.gz
+e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28  release/downloads/MinGit-2.56.1.2-64-bit.zip
+c3614688f33174151507c695fecdcf6cb66455106a6c6bcd765d6b1ef71c2135  release/downloads/gh_2.107.0_windows_amd64.zip

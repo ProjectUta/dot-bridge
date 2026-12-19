@@ -118,7 +118,8 @@ def _record_id(record):
 
 def _invocation(*args, runtime=False):
     windows = sys.platform == "win32"
-    python = ROOT / ("venv/Scripts/python.exe" if windows else "venv/bin/python")
+    python = (ROOT / "runtime/cpython/python.exe" if (ROOT / "runtime/portable.json").is_file()
+              else ROOT / ("venv/Scripts/python.exe" if windows else "venv/bin/python"))
     if runtime:
         python = Path(sys.executable).absolute()
         if python.name.lower() == "pythonw.exe":

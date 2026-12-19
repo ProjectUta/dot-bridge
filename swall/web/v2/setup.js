@@ -132,6 +132,10 @@
       gh_retry_btn: "重新登录 GitHub",
       gh_cancel_btn: "取消登录",
       gh_cancelling: "正在取消…",
+      gh_local_note: "每个安装单独登录。GitHub 令牌由 Windows 为当前用户加密，保存在 data 中。",
+      gh_local_points: ["仅授权本安装，不影响系统 gh。", "登录时 gh 临时写入令牌，完成后加密保存。卸载会删除本地登录。"],
+      tools_local: "Git 和 GitHub CLI 随安装包提供，不修改系统 PATH。",
+      ai_local: "密钥加密保存在 data 目录中，更换地址后请重新输入。",
       gh_shared_note: "Dot Bridge 要求 gh 使用系统凭据库。此登录与本机其他 gh 共用，卸载后仍会保留。",
       gh_confirm_title: "确认登录 GitHub",
       gh_confirm_body: "即将调用 GitHub CLI 进行浏览器设备授权。请注意：",
@@ -391,6 +395,10 @@
       gh_retry_btn: "Sign in to GitHub again",
       gh_cancel_btn: "Cancel sign-in",
       gh_cancelling: "Cancelling…",
+      gh_local_note: "Each installation signs in separately. Windows encrypts the GitHub token for this user in data.",
+      gh_local_points: ["Only this installation signs in. System gh is unaffected.", "gh briefly writes the token during sign-in. It is then encrypted and removed on uninstall."],
+      tools_local: "Git and GitHub CLI are included. System PATH stays unchanged.",
+      ai_local: "Keys are encrypted in the data folder. Re-enter after changing the URL.",
       gh_shared_note: "Dot Bridge requires gh to use the system credential store. The login is shared with other gh installations and survives uninstall.",
       gh_confirm_title: "Confirm GitHub sign-in",
       gh_confirm_body: "Dot Bridge will start GitHub CLI browser device authentication. Please note:",
@@ -650,6 +658,10 @@
       gh_retry_btn: "GitHub に再ログイン",
       gh_cancel_btn: "ログインをキャンセル",
       gh_cancelling: "キャンセル中…",
+      gh_local_note: "インストールごとにログインします。GitHub トークンは Windows がこのユーザー用に暗号化し data に保存します。",
+      gh_local_points: ["このインストール先のみでログインします。システムの gh には影響しません。", "gh が一時保存したトークンは暗号化され、アンインストール時に削除されます。"],
+      tools_local: "Git と GitHub CLI は同梱されます。システムの PATH は変更しません。",
+      ai_local: "キーは data 内で暗号化されます。URL 変更後は再入力してください。",
       gh_shared_note: "システム認証情報ストアの使用が必要です。ログインは他の gh と共有され、アンインストール後も残ります。",
       gh_confirm_title: "GitHub ログインの確認",
       gh_confirm_body: "GitHub CLI によるブラウザデバイス認証を開始します。以下をご確認ください：",
@@ -2150,7 +2162,7 @@
   }
 
   function renderToolsStep() {
-    toolsIsolationNoteEl.textContent = t("tools_isolation_note");
+    toolsIsolationNoteEl.textContent = t(state.status && state.status.portable ? "tools_local" : "tools_isolation_note");
     var gitInfo = (state.status && state.status.git) || null;
     var ghInfo = (state.status && state.status.gh) || null;
     renderToolCard("git", gitInfo);
@@ -2318,7 +2330,7 @@
     ghPlaintextCalloutEl.classList.toggle("is-hidden-el", !plaintextIssue || !github.error);
 
     ghAuthTitleEl.textContent = t("gh_auth_title");
-    ghSharedNoteEl.textContent = t("gh_shared_note");
+    ghSharedNoteEl.textContent = t(state.status && state.status.portable ? "gh_local_note" : "gh_shared_note");
 
     if (plaintextIssue) {
       ghAuthPillEl.className = "setup-pill setup-pill--danger";
@@ -2339,7 +2351,7 @@
     } else {
       ghAuthPillEl.className = "setup-pill setup-pill--warn";
       setText(ghAuthPillEl, t("gh_logged_out"));
-      ghAuthDescEl.textContent = t("gh_auth_desc_out");
+      ghAuthDescEl.textContent = github.error || t("gh_auth_desc_out");
     }
 
     ghAuthDescEl.classList.toggle("is-hidden-el", !ghAuthDescEl.textContent);
@@ -2727,7 +2739,7 @@
 
         var ul = document.createElement("ul");
         ul.className = "setup-dialog-list";
-        t("gh_confirm_points").forEach(function (pt) {
+        t(state.status && state.status.portable ? "gh_local_points" : "gh_confirm_points").forEach(function (pt) {
           var li = document.createElement("li");
           li.textContent = pt;
           ul.appendChild(li);
@@ -3019,7 +3031,7 @@
       aiApiDeleteBtnEl.disabled = state.apiBusy;
 
       aiApiKeyLabelEl.textContent = t("ai_api_key_label");
-      aiApiKeyHintEl.textContent = t("ai_api_key_hint");
+      aiApiKeyHintEl.textContent = t(state.status && state.status.portable ? "ai_local" : "ai_api_key_hint");
       aiApiModelLabelEl.textContent = t("ai_api_model_label");
       aiApiUrlLabelEl.textContent = t("ai_api_url_label");
 

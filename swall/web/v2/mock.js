@@ -3394,6 +3394,7 @@
         options: options,
         language: mockState.language,
         tray_enabled: mockState.tray_enabled,
+        portable: getQueryParam("portable") === "1",
         close_action: mockState.close_action,
         hotkey: mockState.hotkey,
         remarks: mockState.remarks[group || mockState.active_group] || {},
@@ -4309,6 +4310,11 @@
       return Promise.resolve({ ok: true, remarks: clone(stored) });
     },
 
+    uninstall: function () {
+      if (isPywebviewPresent()) return callApi("client_uninstall", []);
+      return Promise.resolve({ ok: true, code: "preview" });
+    },
+
     setTray: function (enabled) {
       var flag = Boolean(enabled);
       if (isPywebviewPresent()) {
@@ -4822,6 +4828,7 @@
         python: setupMock.python,
         git: setupMock.git,
         gh: setupMock.gh,
+        portable: getQueryParam("portable") === "1",
         github: ghCopy,
         identity: setupMock.identity,
         cli: setupMock.cli.map(function (c) { return Object.assign({}, c, {ready: Boolean(c.installed && c.logged_in === true && c.version)}); }),

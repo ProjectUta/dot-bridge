@@ -1,0 +1,26 @@
+{
+  "python": {
+    "version": "3.13.18",
+    "archive": "cpython-3.13.18+20261210-x86_64-pc-windows-msvc-install_only.tar.gz",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261210/cpython-3.13.18%2B20261210-x86_64-pc-windows-msvc-install_only.tar.gz",
+    "size_bytes": 48669030,
+    "sha256": "574ba73ee3938dca850fa6962721f4a4fb93b40c837c7fae8ea09e6a35598ee3",
+    "size_mb": 46.4
+  },
+  "mingit": {
+    "version": "2.56.1.windows.2",
+    "archive": "MinGit-2.56.1.2-64-bit.zip",
+    "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
+    "size_bytes": 52686313,
+    "sha256": "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28",
+    "size_mb": 50.2
+  },
+  "gh": {
+    "version": "2.107.0",
+    "archive": "gh_2.107.0_windows_amd64.zip",
+    "url": "https://github.com/cli/cli/releases/download/v2.107.0/gh_2.107.0_windows_amd64.zip",
+    "size_bytes": 15381716,
+    "sha256": "c3614688f33174151507c695fecdcf6cb66455106a6c6bcd765d6b1ef71c2135",
+    "size_mb": 14.7
+  }
+}

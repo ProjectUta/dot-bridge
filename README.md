@@ -24,7 +24,7 @@ Dot Bridge 让团队在 GitHub 仓库里用 Markdown 信件协作。每个群把
 
 同一发布页上的哈希只能核对文件完整性，不能证明发布者身份。校验不符、来源不明或组织策略阻止时请立即停止，不要绕过限制。
 
-安装仅面向当前用户。首次安装可浏览选择目录，默认登录系统时启动 Dot Bridge，在托盘里运行。安装程序在开始菜单放 Dot Bridge，「安装选项」页的「在桌面放快捷方式」首次安装默认勾选。升级和应用内更新沿用上次的选择（旧版没放过的不勾），桌面上的自己删掉后，更新不再放回。完成时勾选「启动 Dot Bridge」打开安装引导。
+Setup 随包提供 Python、Git 和 gh。默认装在安装包所在盘的 `Dot Bridge` 文件夹，并在 Windows 应用列表登记。缺少系统 WebView2 时先询问，再下载并验证微软签名。开机启动可在设置中关闭。
 
 安装程序未签名。若出现 SmartScreen，确认文件来自上面的官方发布页并且校验通过后，按图中顺序操作 **更多信息 → 仍要运行**。
 
@@ -35,80 +35,23 @@ Dot Bridge 让团队在 GitHub 仓库里用 Markdown 信件协作。每个群把
 └──────────────────────────┘       └──────────────────────────┘
 ```
 
-可在 Windows「设置 → 应用」中卸载 Dot Bridge。默认保留程序、配置、数据、私有 Python、API 密钥、Claude SessionStart hooks 和 BRIDGE_ME，不向群组发通知。完整删除需要本人在交互窗口输入目录。需要通知或退出群组时，请使用下文的卸载脚本。
+在设置中选择「卸载 Dot Bridge」，或运行 Uninstall.exe。确认后移除本安装的集成、程序、配置和加密凭据，默认保留用户文件。下文脚本仅供源码安装。
 
-### 2. 命令安装或升级（Windows / macOS）
+### 2. Windows 更新
 
-已安装时，直接重跑对应命令即可在原位置升级，无需指定目录。每位用户只能安装一份。Sage 用户也请在原位置升级。换位置时不要移动旧目录或复制 config.json 和 data。API 密钥绑定原路径，托管克隆使用绝对路径。先备份并确认能重新取得密钥，使用 Windows 的 -NoNotify 或 macOS 的 --no-notify 保留旧文件并释放任务，再在空目录全新安装。重新加入各群、关联工作目录、重新输入密钥，核对克隆、未推送改动和历史记录后才考虑删除旧安装。旧历史不会自动迁移。
-
-复制对应系统的整段命令。它会下载[最新 Release](https://github.com/ProjectUta/dot-bridge/releases/latest) 的 ZIP 和校验文件，核对 SHA-256，通过后解压到新文件夹并启动安装器。请自己点击确认窗口。
-
-**Windows · PowerShell**
-
-```powershell
-& {
-    $ErrorActionPreference = 'Stop'
-    $tag = (Invoke-RestMethod 'https://api.github.com/repos/ProjectUta/dot-bridge/releases/latest').tag_name
-    if ($tag -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Invalid release tag' }
-    $url = "https://github.com/ProjectUta/dot-bridge/releases/download/$tag"
-    $zip = "dot-bridge-$($tag.Substring(1)).zip"
-    $dir = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid()))
-    Push-Location $dir.FullName
-    try {
-        Invoke-WebRequest -UseBasicParsing "$url/$zip" -OutFile $zip
-        Invoke-WebRequest -UseBasicParsing "$url/$zip.sha256" -OutFile "$zip.sha256"
-        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-        if ((Get-Content "$zip.sha256" -Raw).Trim() -ne "$hash  $zip") { throw 'SHA-256 mismatch' }
-        Expand-Archive $zip -DestinationPath dotbridge
-        Set-Location dotbridge
-        powershell -ExecutionPolicy Bypass -File .\install_windows.ps1
-        if ($LASTEXITCODE) { throw "Dot Bridge failed ($LASTEXITCODE). See diagnostics above." }
-    } finally {
-        Pop-Location
-        Remove-Item -LiteralPath $dir.FullName -Force -Recurse
-    }
-}
-```
-
-**macOS · 终端**
-
-```bash
-(
-  set -e
-  tmp=$(mktemp -d)
-  trap 'rm -rf -- "$tmp"' EXIT
-  cd "$tmp"
-  base=https://github.com/ProjectUta/dot-bridge/releases
-  latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$base/latest")
-  tag=${latest##*/}
-  [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-  zip="dot-bridge-${tag#v}.zip"
-  curl -fsSL -o "$zip" "$base/download/$tag/$zip"
-  curl -fsSL -o "$zip.sha256" "$base/download/$tag/$zip.sha256"
-  hash=$(cut -d ' ' -f1 < "$zip.sha256")
-  [[ $hash =~ ^[[:xdigit:]]{64}$ && $(cat "$zip.sha256") == "$hash  $zip" ]] || exit 1
-  printf '%s  %s\n' "$hash" "$zip" | shasum -a 256 -c -
-  unzip -q "$zip" -d dotbridge
-  cd dotbridge
-  bash install_mac.sh
-)
-```
-
-失败时请保存终端输出。已安装但未完成引导时，重新打开 Dot Bridge，或在安装目录运行 Windows 的 `venv\Scripts\python.exe -I main.py setup` 或 macOS 的 `venv/bin/python -I main.py setup`。检测到设置损坏时先备份 data/settings.json，确认后手动改名，再重新安装并选择后端。
-
-如果 Windows 报告无法核实 GroupchatSafetyWall 或 GroupchatSafetyWall-Tray，请在任务计划程序中核对运行用户、唯一操作、解释器和起始目录，核对原目录中的 .safety-wall-install。无法确认归属时请停止，请原安装的管理者修复。不要强行覆盖同名任务。旧 Python 已移除时可选择下载经 SHA-256 核验的私有 Python。安装器检测到降级时请先核对版本和备份，默认拒绝降级。
+重装或升级用完整 Setup，选择原目录。ZIP 不能单独安装。退出后可整体移动文件夹，用 Dot Bridge.exe 启动。GitHub 单独登录，密钥和令牌由当前 Windows 用户的 DPAPI 加密。macOS 继续使用下方源码安装。
 
 **GitHub 登录超时**　如果浏览器能访问 GitHub，但安装引导一直拿不到验证码，请检查 GitHub CLI（gh）的网络连接。只打开系统代理时，gh 可能仍在直连。可在启动 Dot Bridge 的环境中设置 `HTTPS_PROXY`，填入代理软件提供的 HTTP 代理地址，或使用代理软件的 TUN 模式。完全退出 Dot Bridge 后从同一环境重新启动，点「登录 GitHub」获取新验证码。只在 GitHub 的设备授权页输入验证码。
 
 ### 3. 让 AI 逐步安装
 
-下载 [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md)，把其中一种语言的整段指令复制给 Claude、Codex 或 Antigravity。助手会先检测已有安装，逐项询问位置、后端和登录时是否启动，经你确认后才安装。
+下载 [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md)，把其中一种语言的整段指令复制给 Claude、Codex 或 Antigravity。与助手确认安装目录后，请自行打开 Dot Bridge 完成登录。
 
 ### 从源码安装（进阶）
 
 准备 Git 和 GitHub CLI，用 `gh auth login` 登录有权访问目标仓库的账号，确保 Git 能通过 HTTPS 访问该仓库。若使用 AI 分析，请安装并登录所选的 Claude、Codex 或 Antigravity CLI。
 
-- Windows 需要 .NET Framework 4.8 和 WebView2。安装器可下载并校验专用 Python，也可指定带 `pythonw.exe` 的 Python 3.11–3.14。
+- Windows 需要 .NET Framework 4.8、WebView2 和带 pythonw.exe 的 Python 3.11–3.14。
 - macOS 使用 uv 或 python.org 的 Python 3.10–3.14；都没有时安装器提示后下载固定版本的独立 Python（见下文），不需要管理员。安装器不支持系统自带或 conda 的 Python。
 
 从 [ProjectUta/dot-bridge](https://github.com/ProjectUta/dot-bridge) 下载并解压 ZIP，或克隆程序仓库。
@@ -123,7 +66,7 @@ cd dot-bridge
 **Windows · PowerShell**
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\install_windows.ps1
+powershell -ExecutionPolicy Bypass -File .\install_windows.ps1 -Python $env:SAFETY_WALL_PYTHON -InstallDir (Read-Host "Install folder")
 ```
 
 **macOS · 终端**

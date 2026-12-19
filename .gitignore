@@ -19,4 +19,6 @@ Thumbs.db
 /dist/
 /build/
 /runtime/
+/cache/
+/tmp/
 /swall/VERSION

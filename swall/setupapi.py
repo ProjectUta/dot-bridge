@@ -134,7 +134,8 @@ def _required_status(root, config, *, initialize):
         author = identity.ensure(tools, account) if initialize else identity.existing(tools)
     ready = (author["source"] != "missing" and python["available"] and git["available"] and gh["available"]
              and login["logged_in"] and login["plaintext"] is False)
-    return dict(ok=True, ready=ready, python=python, git=git, gh=gh, github=login, identity=author)
+    from .portable import bundled
+    return dict(ok=True, code="ok", portable=bundled(root), ready=ready, python=python, git=git, gh=gh, github=login, identity=author)
 
 
 def required_ready(root, config=None):
