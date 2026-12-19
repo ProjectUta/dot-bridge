@@ -3507,11 +3507,11 @@
       var rect = menu.getBoundingClientRect();
       var menuW = menu.offsetWidth || rect.width;
       var menuH = menu.offsetHeight || rect.height;
-      var pad = 8;
+      var pad = window.DotBridgeData.themePx("--menu-pad");
       var left = Math.min(Math.max(pad, x), Math.max(pad, window.innerWidth - menuW - pad));
       var top = Math.min(Math.max(pad, y), Math.max(pad, window.innerHeight - menuH - pad));
-      menu.style.left = left + "px";
-      menu.style.top = top + "px";
+      menu.style.setProperty("--menu-x", left + "px");
+      menu.style.setProperty("--menu-y", top + "px");
     }
 
     function fileStatusText(file) {

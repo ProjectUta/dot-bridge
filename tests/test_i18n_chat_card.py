@@ -12,6 +12,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from tests.ui_css import sheet
 from tests.i18n_node import assert_switch_matches_direct
 
 WEB = Path(__file__).resolve().parents[1] / "swall" / "web" / "v2"
@@ -485,7 +486,7 @@ run(async () => {
 
     def test_english_tallies_move_below_before_they_squeeze_the_folder_name(self):
         # Layout is not run here (screenshots check it): the English rule follows the folder name's own rule.
-        css = (WEB / "dotbridge.css").read_text("utf-8")
+        css = sheet("dotbridge.css")
         self.assertRegex(css, r"\n\.warning-group-main \{[^}]*flex: 1 1 140px;[^}]*\}\n/\*[^*]*\*/\n"
                               r":root:lang\(en\) \.warning-group-main \{\s*flex-basis: 200px;\s*\}")
 

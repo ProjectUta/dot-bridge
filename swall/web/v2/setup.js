@@ -3238,7 +3238,7 @@
       confirmLabel: t(save ? "ai_api_save_btn" : "ai_api_test_btn"),
       buildBody: function (body) {
         var destination = document.createElement("strong");
-        destination.style.overflowWrap = "anywhere";
+        destination.className = "setup-api-host";
         destination.textContent = new URL(url).host;
         body.appendChild(destination);
         var details = document.createElement("div");

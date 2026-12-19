@@ -12,7 +12,7 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
     const children = [];
     const classes = new Set();
     return {
-      children, style: {}, dataset: {}, value: "", textContent: "",
+      children, style: {setProperty(key, value) { this[key] = value; }}, dataset: {}, value: "", textContent: "",
       get firstChild() { return children[0]; },
       appendChild(child) { children.push(child); },
       removeChild(child) { children.splice(children.indexOf(child), 1); },

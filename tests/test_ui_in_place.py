@@ -11,6 +11,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from tests.ui_css import sheet
+
 WEB = Path(__file__).resolve().parents[1] / "swall" / "web" / "v2"
 
 HEAD = r"""
@@ -358,7 +360,7 @@ run(async () => {
 """)
 
     def test_places_and_widths_are_kept_by_the_style_sheet(self):
-        css = (WEB / "dotbridge.css").read_text("utf-8")
+        css = sheet("dotbridge.css")
 
         def rule(selector):
             found = re.search(r"(?:^|\n)" + re.escape(selector) + r" \{([^}]*)\}", css)
@@ -380,7 +382,7 @@ run(async () => {
         self.assertIn("container-type: inline-size;", rule(".chat-feed-wrap"))
         self.assertIn("overflow: hidden auto;\n  padding: 20px 24px 24px;", rule(".chat-feed"))
         self.assertIn("margin-right: calc(100% + 48px - 100cqw);", rule(".chat-feed > *"))
-        self.assertIn("min-height: 24px;", rule(".msg-meta"))
+        self.assertIn("min-height: var(--meta-height, 24px);", rule(".msg-meta"))
         self.assertIn("flex: 0 1 auto;", rule(".to-picker"))
         self.assertIn("min-height: 1.45em;", rule(".card-error"))
         # The rule works on what follows the error, so the error comes first in the markup of each note.
@@ -535,7 +537,7 @@ run(async () => {
   assert.deepEqual([shown(), settingsOpen()], [false, true]);            // only the card
 });
 """)
-        css = (WEB / "dotbridge.css").read_text("utf-8")
+        css = sheet("dotbridge.css")
         self.assertIn(".close-ask-backdrop {\n  z-index: 200;", css)
         # Enter goes to the main button only if that has the focus, and what is hidden cannot take it: the card and the
         # two other questions are visible from their first frame, and only fade in.
@@ -768,15 +770,15 @@ run(async () => {
   };
   await event(1, {pending: false, unread: false, queue_key: null, read_by_me: true, read_pending: true});
   assert.ok(cards()[2] === second);
-  assert.deepEqual([pill(), marks(), title().style.minHeight], [null, ["Read · Syncing"], "44px"]);
+  assert.deepEqual([pill(), marks(), title().style["--meta-height"]], [null, ["Read · Syncing"], "44px"]);
   await event(2, {read_pending: false});
-  assert.deepEqual([marks(), title().style.minHeight, toast()], [["Read"], "44px", ""]);
+  assert.deepEqual([marks(), title().style["--meta-height"], toast()], [["Read"], "44px", ""]);
   const resize = () => window.dispatchEvent(page.event("resize", {}));
   resize();                                                            // only higher: the cards are as wide as before
-  assert.equal(title().style.minHeight, "44px");
+  assert.equal(title().style["--meta-height"], "44px");
   $("chat-feed").clientWidth = 700;
   resize();
-  assert.equal(title().style.minHeight, "");
+  assert.equal(title().style["--meta-height"], "");
 });
 """)
 
@@ -792,9 +794,9 @@ run(async () => {
   Object.assign(chat.messages[1], {pending: false, unread: false, queue_key: null, read_pending: true});
   await window.DotBridgeV2.refresh();
   await page.settle();
-  assert.equal(title().style.minHeight, "44px");
+  assert.equal(title().style["--meta-height"], "44px");
   await open(page, "Title 1.md");
-  assert.equal(title().style.minHeight, "");
+  assert.equal(title().style["--meta-height"], "");
 });
 """)
 

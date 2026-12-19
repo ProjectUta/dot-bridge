@@ -1,0 +1,117 @@
+{
+  "swall/web/v2/chat.html": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/chat.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/devices.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/dotbridge.css": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/drawer.html": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/drawer.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/chat.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/common.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/devices.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/folders.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/groupadmin.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/mock.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/notices.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/preview.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/rules.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/shell.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/transfer.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/i18n/wizard.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/mock.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/setup.css": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/setup.html": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  },
+  "swall/web/v2/setup.js": {
+    "color": 0,
+    "size": 0,
+    "style": 0
+  }
+}

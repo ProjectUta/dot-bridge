@@ -12,6 +12,7 @@ import unittest.mock
 from pathlib import Path
 
 from swall import i18n, runtime
+from tests.ui_css import sheet
 from tests.i18n_node import V2
 
 HEAD = r"""
@@ -33,7 +34,7 @@ def node(test, body):
 
 
 def css(name):
-    return re.sub(r"/\*.*?\*/", "", (V2 / name).read_text("utf-8"), flags=re.S)
+    return re.sub(r"/\*.*?\*/", "", sheet(name), flags=re.S)
 
 
 def rule(sheet, selector):
@@ -778,6 +779,7 @@ for (const [lang, [says, wrong]] of Object.entries(WORDS)) {
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
 class SidebarTests(unittest.TestCase):
     def test_a_toast_stands_above_the_buttons_of_what_is_open(self):
+        self.assertIn("bottom: max(8px, calc(var(--toast-offset) + 10px));", rule("dotbridge.css", ".toast.is-anchored"))
         node(self, r"""
 const page = openPage("drawer.html", {search: "?preview=1&lang=en", hash: ""});
 await page.ready;
@@ -786,14 +788,16 @@ at("drawer-footer", 740, 60);
 at("notice-footer", 720, 80);
 page.fire($("drawer-scan-btn"), "click");
 await page.settle();
-assert.equal($("toast").style.bottom, "70px");                  // 800 - 740 + 10
+assert.equal($("toast").style["--toast-offset"], "60px");  // 800 - 740, CSS adds the gap
+assert.ok($("toast").classList.contains("is-anchored"));
 page.fire($("drawer-notice-btn"), "click");
 await page.settle();
-$("toast").style.bottom = "";
+$("toast").style["--toast-offset"] = "";
 window.DotBridgeData.placeToast($("toast"), [$("add-group-footer"), $("notice-footer")]);   // the first one on screen counts
-assert.equal($("toast").style.bottom, "90px");
+assert.equal($("toast").style["--toast-offset"], "80px");
 window.DotBridgeData.placeToast($("toast"), [null, $("add-group-footer")]);
-assert.equal($("toast").style.bottom, "");
+assert.equal($("toast").style["--toast-offset"], "");
+assert.ok(!$("toast").classList.contains("is-anchored"));
 """)
 
     def test_the_bell_does_not_take_away_what_is_being_written_or_sent(self):

@@ -19,6 +19,7 @@ from swall import health, verdict, webui
 from swall.analyze import END, SCHEMA_VERSION, START
 from swall.send import Preview, PreviewExpired
 from swall.state import FileLock, Store
+from tests.ui_css import sheet
 from tests.i18n_node import page_element, prelude as i18n_prelude
 from tests.test_analyze import VALID
 
@@ -956,8 +957,8 @@ class ReviewTests(unittest.TestCase):
                              ("button", "button", label, label))
         self.assertIn('<path d="M6 12h12"/></svg>', head)       # the sidebar's glyphs
         self.assertIn('<path d="M7 7l10 10M17 7L7 17"/></svg>', head)
-        css = (WEB / "v2/setup.css").read_text("utf-8")
-        shared = (WEB / "v2/dotbridge.css").read_text("utf-8")
+        css = sheet("setup.css")
+        shared = sheet("dotbridge.css")
 
         def block(sheet, selector):
             found = re.search(r"\n" + re.escape(selector) + r" \{\n([^}]*)\}", sheet)
@@ -1896,7 +1897,7 @@ const elements = new Map();
 function element() {
   const classes = new Set();
   return {
-    style: {}, attrs: {}, classes,
+    style: {setProperty(key, value) { this[key] = value; }}, attrs: {}, classes,
     classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
                 toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
     addEventListener(name, fn) { this["on" + name] = fn; },
@@ -1973,7 +1974,7 @@ require("./drawer.js");
         self.assertEqual((tag, attrs.get("type"), attrs.get("aria-label"), attrs.get("title")),
                          ("button", "button", "关闭侧边栏和聊天卡片", "关闭侧边栏和聊天卡片"))
         # Styled like the other icon buttons, and shown: a rule hiding them would leave no visible way to close.
-        css = (WEB / "v2/dotbridge.css").read_text("utf-8")
+        css = sheet("dotbridge.css")
         self.assertRegex(css, r"\n\.window-controls \{[^}]*\bdisplay: inline-flex;")
         self.assertRegex(css, r"\n\.window-btn \{[^}]*\bdisplay: inline-flex;[^}]*\bwidth: 28px;\s*height: 28px;")
         self.assertRegex(css, r"\n\.window-btn:hover \{[^}]*\bbackground: var\(--surface-hover\);")
@@ -2101,7 +2102,7 @@ const elements = new Map();
 function element() {
   const classes = new Set();
   return {
-    style: {}, attrs: {}, classes,
+    style: {setProperty(key, value) { this[key] = value; }}, attrs: {}, classes,
     classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
                 toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
     addEventListener(name, fn) { this["on" + name] = fn; },
@@ -2170,7 +2171,7 @@ require("./drawer.js");
 
     def test_chat_head_ends_with_the_sidebars_minimize_and_close(self):
         page = (WEB / "v2/chat.html").read_text("utf-8")
-        css = (WEB / "v2/dotbridge.css").read_text("utf-8")
+        css = sheet("dotbridge.css")
         # A device chat hides what only a group chat has, the two filters too, but never the window buttons:
         # the card keeps its minimize and close buttons in both modes.
         self.assertRegex(css, r"\n\.chat-window\.is-device-mode \.group-only-el \{\s*display: none")
@@ -2420,7 +2421,7 @@ const elements = new Map();
 function element() {
   const classes = new Set();
   return {
-    style: {}, attrs: {}, classes, children: [], dataset: {}, textContent: "", className: "",
+    style: {setProperty(key, value) { this[key] = value; }}, attrs: {}, classes, children: [], dataset: {}, textContent: "", className: "",
     content: {firstElementChild: {cloneNode: element}},
     classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
                 toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
@@ -2505,7 +2506,7 @@ const elements = new Map();
 function element() {
   const classes = new Set();
   return {
-    style: {}, attrs: {}, classes, children: [], dataset: {}, textContent: "", className: "",
+    style: {setProperty(key, value) { this[key] = value; }}, attrs: {}, classes, children: [], dataset: {}, textContent: "", className: "",
     content: {firstElementChild: {cloneNode: element}},
     classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
                 toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
@@ -2563,7 +2564,7 @@ const elements = new Map();
 function element() {
   const classes = new Set();
   return {
-    style: {}, attrs: {}, classes, children: [], dataset: {}, textContent: "", className: "",
+    style: {setProperty(key, value) { this[key] = value; }}, attrs: {}, classes, children: [], dataset: {}, textContent: "", className: "",
     content: {firstElementChild: {cloneNode: element}},
     classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
                 toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
@@ -2631,7 +2632,7 @@ const elements = new Map();
 function element() {
   const classes = new Set();
   return {
-    style: {}, attrs: {}, classes, children: [],
+    style: {setProperty(key, value) { this[key] = value; }}, attrs: {}, classes, children: [],
     classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
                 toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
     addEventListener(name, fn) { this["on" + name] = fn; },
@@ -2708,7 +2709,7 @@ const elements = new Map();
 function element() {
   const classes = new Set();
   return {
-    style: {}, attrs: {}, classes, children: [], dataset: {},
+    style: {setProperty(key, value) { this[key] = value; }}, attrs: {}, classes, children: [], dataset: {},
     classList: {add(c) { classes.add(c); }, remove(c) { classes.delete(c); }, contains: c => classes.has(c),
                 toggle(c, on) { if (on === undefined ? !classes.has(c) : on) classes.add(c); else classes.delete(c); }},
     addEventListener(name, fn) { this["on" + name] = fn; },
@@ -2881,7 +2882,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const elements = new Map();
 function element() {
   return {
-    style: {}, classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
+    style: {setProperty(key, value) { this[key] = value; }}, classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
     addEventListener(name, fn) { this["on" + name] = fn; },
     setAttribute() {}, getAttribute() {}, querySelector() {}, querySelectorAll() { return []; },
     children: [], childNodes: [], appendChild() {}, insertBefore() {}

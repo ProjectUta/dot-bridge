@@ -12,6 +12,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from tests.ui_css import sheet
 from tests.i18n_node import assert_switch_matches_direct
 
 WEB = Path(__file__).resolve().parents[1] / "swall" / "web" / "v2"
@@ -344,7 +345,7 @@ class WorkdirCardTests(unittest.TestCase):
     def test_nothing_in_the_card_moves_when_its_state_changes(self):
         # Unlink keeps its place when there is nothing to unlink, the folder takes one line whatever it is, and the
         # failure takes the place of the note under the field (its rule needs the error first in the markup).
-        css = (WEB / "dotbridge.css").read_text("utf-8")
+        css = sheet("dotbridge.css")
 
         def rule(selector):
             found = re.search(r"(?:^|\n)" + re.escape(selector) + r" \{([^}]*)\}", css)

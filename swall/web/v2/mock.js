@@ -2125,8 +2125,8 @@
     // Full travel: the drawer slides in from / out past the screen edge, the
     // chat card rises and fades.
     var inset = chat
-      ? { transform: "translate3d(0,24px,0) scale(0.97)", opacity: 0 }
-      : { transform: "translate3d(calc(100% + 28px),0,0)", opacity: 0 };
+      ? { transform: "translate3d(0,var(--df-size-24),0) scale(0.97)", opacity: 0 }
+      : { transform: "translate3d(calc(100% + var(--df-size-28)),0,0)", opacity: 0 };
     if (cardMotion) cardMotion.cancel();
     var duration = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : (opened ? 500 : 300);
     cardMotion = card.animate(opened ? [inset, rest] : [rest, inset], {
@@ -2332,6 +2332,11 @@
   var mockStages = new Map();
   var mockStageId = 0;
   var DotBridgeData = {
+    // Menu placement needs the same pixel lengths as the stylesheet.
+    themePx: function (name) {
+      var style = window.getComputedStyle(document.documentElement);
+      return parseFloat(style.getPropertyValue(name)) || 0;
+    },
     DEVICE_TARGET_KEY: DEVICE_TARGET_KEY,
     openDeviceChat: function (peer) {
       if (isPywebviewPresent()) return callApi("open_device_chat", [peer]);
@@ -2756,7 +2761,8 @@
         top = box.top;
         return true;
       });
-      toastEl.style.bottom = top === null ? "" : Math.max(8, Math.round(window.innerHeight - top + 10)) + "px";
+      toastEl.style.setProperty("--toast-offset", top === null ? "" : Math.round(window.innerHeight - top) + "px");
+      toastEl.classList.toggle("is-anchored", top !== null);
     },
 
     onReady: function (fn) {

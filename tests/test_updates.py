@@ -304,7 +304,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const elements = new Map();
 function element() {
   return {
-    children: [], style: {}, classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
+    children: [], style: {setProperty(key, value) { this[key] = value; }}, classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
     addEventListener(name, fn) { this["on" + name] = fn; },
     setAttribute() {}, getAttribute() {}, querySelector() {}, querySelectorAll() { return []; },
     get childNodes() { return this.children; }, get firstChild() { return this.children[0]; },

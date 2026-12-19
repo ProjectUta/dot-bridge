@@ -2290,13 +2290,13 @@
 
   function positionContextMenu(clientX, clientY) {
     if (!contextMenuEl) return;
-    contextMenuEl.style.left = "0px";
-    contextMenuEl.style.top = "0px";
-    var pad = 8;
-    var menuW = contextMenuEl.offsetWidth || 180;
-    var menuH = contextMenuEl.offsetHeight || 84;
-    var vw = window.innerWidth || 320;
-    var vh = window.innerHeight || 600;
+    contextMenuEl.style.setProperty("--menu-x", "");
+    contextMenuEl.style.setProperty("--menu-y", "");
+    var pad = window.DotBridgeData.themePx("--menu-pad");
+    var menuW = contextMenuEl.offsetWidth || window.DotBridgeData.themePx("--menu-fallback-width");
+    var menuH = contextMenuEl.offsetHeight || window.DotBridgeData.themePx("--menu-fallback-height");
+    var vw = window.innerWidth || window.DotBridgeData.themePx("--menu-viewport-width");
+    var vh = window.innerHeight || window.DotBridgeData.themePx("--menu-viewport-height");
 
     var x = clientX;
     if (x + menuW + pad > vw) {
@@ -2311,8 +2311,8 @@
     }
     y = Math.max(pad, y);
 
-    contextMenuEl.style.left = Math.round(x) + "px";
-    contextMenuEl.style.top = Math.round(y) + "px";
+    contextMenuEl.style.setProperty("--menu-x", Math.round(x) + "px");
+    contextMenuEl.style.setProperty("--menu-y", Math.round(y) + "px");
   }
 
   function openContextMenu(clientX, clientY) {
@@ -2556,8 +2556,8 @@
     var hadOpen = !groupContextMenuEl.classList.contains("is-hidden-el");
     groupContextMenuEl.classList.add("is-hidden-el");
     groupContextMenuEl.classList.remove("is-flip-up");
-    groupContextMenuEl.style.left = "";
-    groupContextMenuEl.style.top = "";
+    groupContextMenuEl.style.setProperty("--menu-x", "");
+    groupContextMenuEl.style.setProperty("--menu-y", "");
     clearChildren(groupContextMenuEl);
     state.menuGroup = null;
     if (hadOpen) {
@@ -2753,8 +2753,8 @@
     }));
 
     groupContextMenuEl.classList.remove("is-flip-up");
-    groupContextMenuEl.style.left = "0px";
-    groupContextMenuEl.style.top = "0px";
+    groupContextMenuEl.style.setProperty("--menu-x", "");
+    groupContextMenuEl.style.setProperty("--menu-y", "");
     groupContextMenuEl.classList.remove("is-hidden-el");
 
     var drawerRect = drawerEl.getBoundingClientRect();
@@ -2763,7 +2763,7 @@
     var menuRect = groupContextMenuEl.getBoundingClientRect();
     var menuW = groupContextMenuEl.offsetWidth || menuRect.width;
     var menuH = groupContextMenuEl.offsetHeight || menuRect.height;
-    var pad = 8;
+    var pad = window.DotBridgeData.themePx("--menu-pad");
 
     var left;
     var top;
@@ -2780,9 +2780,10 @@
         left = anchorLeft;
       }
 
-      var downTop = anchorBottom + 4;
+      var gap = window.DotBridgeData.themePx("--menu-anchor-gap");
+      var downTop = anchorBottom + gap;
       if (downTop + menuH > cardH - pad) {
-        top = anchorTop - menuH - 4;
+        top = anchorTop - menuH - gap;
         flipUp = true;
       } else {
         top = downTop;
@@ -2811,8 +2812,8 @@
     top = Math.max(pad, Math.min(top, maxTop));
 
     groupContextMenuEl.classList.toggle("is-flip-up", flipUp);
-    groupContextMenuEl.style.left = Math.round(left) + "px";
-    groupContextMenuEl.style.top = Math.round(top) + "px";
+    groupContextMenuEl.style.setProperty("--menu-x", Math.round(left) + "px");
+    groupContextMenuEl.style.setProperty("--menu-y", Math.round(top) + "px");
   }
 
   // A language switch while the group menu is open, after the lists were drawn again: the menu is drawn in the
@@ -2901,7 +2902,7 @@
       if (state.renamingGroup === gid) {
         var renameRow = document.createElement("div");
         renameRow.className = "group-rename-row";
-        if (renameRowHeight) renameRow.style.height = renameRowHeight + "px";
+        if (renameRowHeight) renameRow.style.setProperty("--rename-height", renameRowHeight + "px");
         var renameInput = document.createElement("input");
         renameInput.className = "group-rename-input";
         renameInput.type = "text";

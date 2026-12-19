@@ -2344,7 +2344,7 @@
   function keepTitleRow(card, height) {
     card.dotBridgeTitleHeight = height;
     feedWidth = chatFeedEl.clientWidth;
-    card.querySelector(".msg-meta").style.minHeight = height ? height + "px" : "";
+    card.querySelector(".msg-meta").style.setProperty("--meta-height", height ? height + "px" : "");
   }
 
   function releaseTitleRows() {

@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from swall import changes, scan, webui
 from swall.state import Store
+from tests.ui_css import sheet
 from tests.i18n_node import page_element, prelude as i18n_prelude
 
 WEB = Path(__file__).resolve().parents[1] / "swall" / "web" / "v2"
@@ -596,7 +597,7 @@ run(async () => {
         mention = part(script, "function mentionsMe(msg) {", "function setToDropdownOpen(")
         self.assertIn("msg.mention === true && me && senderId !== me && Array.isArray(msg.to) && "
                       "msg.to.indexOf(me) !== -1", mention)
-        css = read("dotbridge.css")
+        css = sheet("dotbridge.css")
         self.assertRegex(css, r"\n\.msg-to \{[^}]*font-size: 11\.5px;[^}]*color: var\(--ink-muted\);")
         self.assertRegex(css, r"\n\.msg-mention-tag \{\s*color: var\(--blue\);")
         self.assertLess(css.index("\n.msg-to {"), css.index("\n.msg-time {"))
