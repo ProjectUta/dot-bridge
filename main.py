@@ -548,13 +548,13 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
             return 1
         if not desktop.setup_complete(Path(data)):
             return 0
-        if manual:
-            try:
-                run = health.begin(data)
-            except Exception:
-                return main(args, config=config, store=store, gh_runner=gh_runner)
-        else:
-            run = health.begin(data, run_id=rid)
+        try:
+            run = health.begin(data) if manual else health.begin(data, run_id=rid)
+        except Exception as error:   # health 本身坏了也照常扫描；Dot Bridge 自己起的这一次在日志里记下
+            if not manual:
+                _unrecorded_scan(data, rid, error)
+            return main(args, config=config, store=store, gh_runner=gh_runner)
+        if not manual:
             run.quit = lambda: not running.authorized(data, token)
         return _run_scan(run, health, args, config, store, gh_runner)
     try:
@@ -567,6 +567,15 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
     except Exception:   # health 本身坏了也照常扫描，只是没人记录
         return main(args, config=config, store=store, gh_runner=gh_runner)
     return _run_scan(run, health, args, config, store, gh_runner)
+
+
+def _unrecorded_scan(data, rid, error):
+    """health.json 记不下开始的那次扫描照常扫：在日志里留一行，说明安全墙状态这次没有记录。"""
+    try:
+        from swall.state import Store
+        Store(Path(data)).log_event("扫描未能记下开始", run=rid, error=type(error).__name__)  # i18n: log
+    except Exception:
+        pass   # 日志也写不进：照样扫描
 
 
 def _run_scan(run, health, args, config, store, gh_runner):

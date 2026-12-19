@@ -1322,6 +1322,30 @@ class EntryTests(RunCase):
         begin.assert_called_once_with(self.data)
         finish.assert_called_once_with("run", code=0, exc=None, fallback=True)
 
+    def test_h23_a_scan_that_dot_bridge_starts_runs_even_if_begin_fails(self):
+        # Its scheduler (Windows) starts a scan each minute: health that cannot record it must not stop the checks.
+        import main as tool
+        from swall import running
+        self.data.mkdir()
+        (self.data / "setup.json").write_text('{"completed_at":"2026-01-01T00:00:00"}', encoding="utf-8")
+        env = {"DOTBRIDGE_RUN": "session", "DOTBRIDGE_SCAN_ID": "0123abcd"}
+        with patch.object(sys, "platform", "win32"), patch.object(running, "authorized", return_value=True), \
+                patch.dict(os.environ, env), patch.object(health, "finish") as finish, \
+                patch.object(tool, "main", return_value=0) as body:
+            with patch.object(health, "begin", side_effect=RuntimeError("心跳坏了")):
+                self.assertEqual(tool.entry(["scan"], data=self.data), 0)
+            body.assert_called_once()
+            finish.assert_not_called()
+            logs = [json.loads(line) for path in (self.data / "logs").glob("*.log")
+                    for line in path.read_text("utf-8").splitlines()]
+            self.assertEqual([(r["event"], r["run"], r["error"]) for r in logs],
+                             [("扫描未能记下开始", "0123abcd", "RuntimeError")])
+            # 正对照：begin 正常时同一条路径照常记开始和结束。
+            with patch.object(health, "begin", return_value=Mock()) as begin:
+                self.assertEqual(tool.entry(["scan"], data=self.data), 0)
+            begin.assert_called_once_with(self.data, run_id=None)
+            finish.assert_called_once()
+
     def test_h23_broken_config_and_broken_module(self):
         copy = self.copy_tool()
         (copy / "config.json").write_text("{", encoding="utf-8")
