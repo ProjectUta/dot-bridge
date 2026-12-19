@@ -231,6 +231,40 @@ class DockStateTests(unittest.TestCase):
         at = self.left()
         self.assertIsNone(self.state.tick(at + 60))
 
+    def test_it_tells_whether_the_pointer_has_tucked_it_away_since_a_moment(self):
+        # A toggle given while it was out that arrives after the pointer has tucked it away asked for that: the tray
+        # waits for a double click, and a request takes a moment (webui._overtaken).
+        at = self.left()
+        self.assertFalse(self.state.tucked_since(at))               # out
+        self.assertEqual(self.state.tick(at + HIDE_DELAY), "collapse")
+        for moment, since in ((at, True), (at + HIDE_DELAY, True), (at + HIDE_DELAY + 0.001, False)):
+            self.assertIs(self.state.tucked_since(moment), since, moment)
+        self.state.settled(False)
+        self.assertTrue(self.state.tucked_since(at))
+        # Brought out by a command, then tucked away by one: that is no tuck of the pointer's.
+        self.assertTrue(self.state.opened())
+        self.assertEqual((self.state.tucked_since(at), self.state.tucked_at), (False, None))
+        self.state.settled(True)
+        self.assertTrue(self.state.tuck())
+        self.assertFalse(self.state.tucked_since(at))
+        # Out again by the pointer on the tab, by floating, or closed: none either.
+        for out in ("tab", "floats", "closed"):
+            with self.subTest(out):
+                self.setUp()
+                self.tucked()
+                self.assertTrue(self.state.tucked_since(0))
+                if out == "tab":
+                    moment = self.now(1)
+                    self.state.tab(True, moment)
+                    self.assertEqual(self.state.tick(moment + REVEAL_DWELL + 0.001), "expand")
+                elif out == "floats":
+                    self.docked = False
+                    self.assertTrue(self.state.undocked())
+                else:
+                    self.state.closed()
+                self.assertFalse(self.state.tucked_since(0))
+                self.assertIsNone(self.state.tucked_at)
+
     def test_nothing_happens_while_closed(self):
         self.state.closed()
         at = self.now()

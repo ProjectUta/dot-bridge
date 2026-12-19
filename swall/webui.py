@@ -2516,6 +2516,19 @@ def _drawer_elsewhere(api, in_sight):
 
 
 _RAISE_AGAIN = 1.5  # seconds: asked again this soon after a raise and still covered, the sidebar is put away
+_OVERTAKEN = 5.0    # seconds: a toggle older than this when it arrives (or a time that is none) is not compared
+
+
+def _overtaken(api, started_ms):
+    """A toggle given while the docked sidebar was out, which the pointer has tucked away at its edge since: the
+    pointer is away from it meanwhile (on the tray icon, the menu bar), and a request takes a moment to arrive
+    (the Windows tray, which first waits for a double click, sends it only while the sidebar is still out). What
+    the toggle asked for is done; brought out now, the sidebar would stay out, the pointer being elsewhere.
+    started_ms is on the wall clock, the dock's times are monotonic."""
+    if started_ms is None:
+        return False
+    ago = (time.time_ns() - started_ms * 1_000_000) / 1e9
+    return 0 <= ago <= _OVERTAKEN and api._dock.tucked_since(time.monotonic() - ago)
 
 
 @_windows_only
@@ -2539,6 +2552,8 @@ def _toggle_requested(api, started_ms, *, hotkey=False, in_sight=None):
         api._drawer_card.reappear(started_ms)
         _dock_follow(api, True)
         return {"ok": True}
+    elif api._drawer_open and _overtaken(api, started_ms):
+        return {"ok": True}   # out when this was asked for, and tucked away by the pointer since: done
     elif _untuck(api, started_ms):
         return {"ok": True}   # tucked away at its edge: out again, until the pointer has been on it and left
     elif api._drawer_open and in_sight is False:

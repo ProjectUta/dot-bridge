@@ -128,8 +128,9 @@ class ResidentTray:
         self.windows = None   # their ClientApi once they run here (webui._run_locked); None: they run elsewhere
 
     def sidebar_open(self):
-        """Whether the windows in this process show the sidebar: a click on it waits for a double click (_run_icon).
-        False while nobody here knows, and while it is tucked away at its edge (a click brings it out at once)."""
+        """Whether the windows in this process show the sidebar: a click on it waits for a double click, and is sent
+        only if they still do then (_run_icon). False while nobody here knows, and while it is tucked away at its
+        edge (a click brings it out at once)."""
         windows = self.windows
         dock = getattr(windows, "_dock", None)
         return windows is not None and windows._drawer_open is True and not (dock is not None and dock.tucked)
@@ -385,7 +386,13 @@ def _run_icon(tray, bell, sidebar_open=lambda: False):
             user.KillTimer(hwnd, CLICK)
             if click_waits:   # no double click has come: the click puts the sidebar away (a tick queued before is not)
                 click_waits = False
-                tray.act("click")
+                if sidebar_open():
+                    tray.act("click")
+                else:
+                    # Meanwhile the pointer, gone to this icon, has tucked a docked sidebar away at its edge (or it
+                    # has been closed): put away, as asked. A toggle now would bring it out again, to stay.
+                    with suppress(OSError):
+                        tray.refresh(acknowledge=True)   # the click has been seen, as by act
                 draw()
         elif msg == WM_QUERYENDSESSION:
             return 1  # Never veto shutdown. A cancelled shutdown leaves normal operation intact.

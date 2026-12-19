@@ -26,6 +26,7 @@ class DockState:
         self.entered = False        # the pointer has been on it since it was last brought out by a command
         self.left_at = None         # when the pointer was first seen away from it, while it is out
         self.tab_at = None          # when the pointer was first seen on the tab, while it is tucked away
+        self.tucked_at = None       # when the pointer tucked it away, while it is tucked away (not a command's tuck)
         self.generation = 0         # the page that reported its holds last (a later load has a larger one)
         self.sequence = 0           # and the number of its report (each one has a larger one)
         self._page = frozenset()
@@ -42,12 +43,19 @@ class DockState:
         """Out of sight at its edge, or on the way there."""
         return self.phase in ("collapsing", "collapsed")
 
+    def tucked_since(self, moment):
+        """Whether the pointer has tucked it away at moment or later and it is still tucked away. A command given at
+        moment, while it was out, asked for that (the tray waits for a double click, and a request takes a moment
+        to arrive, while the pointer is away on the tray icon): it is done."""
+        with self._lock:
+            return self.tucked and self.tucked_at is not None and self.tucked_at >= moment
+
     def opened(self):
         """A command (start, tray, shortcut, notification, scan) shows the sidebar. Until the pointer has been on
         it, it stays out. True when it was tucked away: the caller brings it out (expand)."""
         with self._lock:
             tucked = self.tucked
-            self.entered, self.left_at, self.tab_at = False, None, None
+            self.entered, self.left_at, self.tab_at, self.tucked_at = False, None, None, None
             if tucked:
                 self.phase = "expanding"
             elif self.phase == "closed":
@@ -58,7 +66,7 @@ class DockState:
         """The sidebar has been closed (tray, quit) or put out of reach. True when its tab may be on the screen."""
         with self._lock:
             tab = self.phase in ("collapsing", "collapsed", "expanding")
-            self.phase, self.entered, self.left_at, self.tab_at = "closed", False, None, None
+            self.phase, self.entered, self.left_at, self.tab_at, self.tucked_at = "closed", False, None, None, None
             return tab
 
     def tuck(self):
@@ -66,7 +74,7 @@ class DockState:
         does: the caller slides it out."""
         with self._lock:
             if self.phase in ("shown", "expanding") and self.docked():
-                self.phase, self.left_at = "collapsing", None
+                self.phase, self.left_at, self.tucked_at = "collapsing", None, None
                 return True
             return False
 
@@ -75,7 +83,7 @@ class DockState:
         brings it out; floating, it is never tucked away."""
         with self._lock:
             if self.tucked:
-                self.phase, self.tab_at = "expanding", None
+                self.phase, self.tab_at, self.tucked_at = "expanding", None, None
                 return True
             return False
 
@@ -139,11 +147,11 @@ class DockState:
         with self._lock:
             if (self.phase == "shown" and self.entered and self.left_at is not None
                     and now - self.left_at >= HIDE_DELAY and not self.holds and self.docked()):
-                self.phase, self.left_at = "collapsing", None
+                self.phase, self.left_at, self.tucked_at = "collapsing", None, now
                 return "collapse"
             if self.phase == "collapsed" and self.tab_at is not None and now - self.tab_at >= REVEAL_DWELL:
                 # Brought out by the pointer, which is on its edge: away again, it slides back.
-                self.phase, self.tab_at, self.entered = "expanding", None, True
+                self.phase, self.tab_at, self.entered, self.tucked_at = "expanding", None, True, None
                 return "expand"
             return None
 

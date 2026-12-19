@@ -4416,6 +4416,82 @@ function load(platform, hash, search = "") {
             card.reappear.assert_not_called()
             self.assertEqual((api._dock.phase, api._drawer_open), ("collapsing", True))
 
+    def test_a_click_that_the_pointer_has_overtaken_leaves_the_sidebar_tucked_away(self):
+        # A click on the tray icon to tuck a docked sidebar away. The pointer, gone to the icon, tucks it away by
+        # itself half a second after it left, maybe before the click gets here: on Windows the click waits for the
+        # double click time while the sidebar is out, and a request takes a moment (on macOS the menu bar's click
+        # looks at the spaces first). Brought out again by the click, it would stay out, the pointer being elsewhere.
+        card, native = Mock(visible=True, closing=False, motion=Mock(origin=None)), self._Native()
+        api = self.api
+        api._drawer_card, api._present_chat, api._dock_native = card, Mock(), native
+        api._drawer_dock = [0, 0, 1280, 800]
+        now, wall = [0.], 1_766_000_000_000              # monotonic seconds; the wall clock's ms at monotonic 0
+        away, on, pressed = (False, False, False), (True, False, False), (False, True, False)
+
+        def out():
+            """What the Windows tray asks when a click comes, and again before it sends one that has waited
+            (ResidentTray.sidebar_open, test_tray)."""
+            return api._drawer_open is True and not api._dock.tucked
+
+        def steps(samples, moments):
+            native.samples = list(samples)
+            for moment in moments:
+                now[0] = moment
+                webui._dock_step(api, moment)
+
+        def sent(at):
+            """The tray's toggle, sent at monotonic at (desktop.open_review takes the wall clock), arrives now."""
+            return webui._toggle_requested(api, wall + round(at * 1000))
+
+        def opened():
+            card.reset_mock()
+            card.visible, api._drawer_open = True, True
+            api._dock.opened()
+            api._dock.settled(True)
+            steps([on], (10.,))                           # the user works in it
+
+        with patch.object(webui, "_monitors", return_value=[((0, 0, 1280, 800), (0, 0, 1280, 752))]), \
+                patch.object(webui, "_drawer_buried", return_value=False), \
+                patch.object(webui.time, "monotonic", side_effect=lambda: now[0]), \
+                patch.object(webui.time, "time_ns", side_effect=lambda: (wall * 1000 + round(now[0] * 1e6)) * 1000):
+            # A short click, between two looks at the pointer: the sidebar slides out 0.5 s after the pointer left
+            # it, before the double click time is over. Then the tray sends nothing (test_tray).
+            opened()
+            steps([away] * 3, (10.1, 10.2, 10.3))         # released at 10.3: out, so the click waits
+            self.assertTrue(out())
+            steps([away] * 4, (10.4, 10.5, 10.6, 10.7))
+            self.assertEqual((api._dock.phase, out()), ("collapsing", False))   # at 10.8, when the wait is over
+            # A press that a look saw: the double click time is over first, and the click is sent while it is out,
+            # but the pointer tucks it away before the request arrives.
+            opened()
+            steps([pressed, away, away], (10.2, 10.3, 10.7))   # away from 10.3 on
+            now[0] = 10.75
+            self.assertTrue(out())                         # the double click time is over: sent
+            steps([away], (10.81,))
+            self.assertEqual(api._dock.phase, "collapsing")
+            now[0] = 10.83                                 # the request arrives
+            self.assertTrue(sent(10.75)["ok"])
+            card.request.assert_called_once_with(False, started_ms=None, fresh=True)   # the pointer's tuck only
+            self.assertEqual(api._dock.phase, "collapsing")
+            # Control: a click on a sidebar that the pointer had tucked away before it brings it out.
+            card.visible = False
+            steps([away], (10.9,))
+            self.assertEqual(api._dock.phase, "collapsed")
+            now[0] = 11.5
+            self.assertFalse(out())                        # sent at once
+            sent(11.5)
+            card.request.assert_called_with(True, started_ms=wall + 11500)
+            self.assertEqual((api._dock.phase, api._dock.entered), ("expanding", False))
+            # Nor is a toggle overtaken whose time is none, or that is older than _OVERTAKEN.
+            for started_ms in (5, wall + 10750 - round(webui._OVERTAKEN * 1000) - 1):
+                opened()
+                steps([away] * 7, (10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7))
+                self.assertEqual(api._dock.phase, "collapsing")
+                now[0] = 10.75
+                webui._toggle_requested(api, started_ms)
+                card.request.assert_called_with(True, started_ms=started_ms)
+                self.assertEqual(api._dock.phase, "expanding")
+
     def test_a_scan_brings_a_tucked_away_sidebar_out_with_the_card(self):
         card = Mock(visible=False, closing=True, motion=None)
         api = self.api
