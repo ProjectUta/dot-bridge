@@ -11468,7 +11468,9 @@
       ev.preventDefault();
       closeContextMenu();
       var nextOpen = !drawerEl.classList.contains("is-open");
-      window.DotBridgeData.toggleDrawer(nextOpen).then(function (res) {
+      // The backend toggles: a docked sidebar is tucked away at its edge then, as with the global shortcut (macOS has
+      // none; this one is the shortcut there).
+      window.DotBridgeData.toggleDrawer(window.DotBridgeData.hasBackend() ? null : nextOpen).then(function (res) {
         if (res && res.ok === false) {
           showToast(res.error || T("notices.sidebar_toggle_failed"));
           return;

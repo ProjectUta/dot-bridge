@@ -4313,6 +4313,10 @@ function load(platform, hash, search = "") {
             api._dock.settled(True)
             self.assertTrue(api.toggle_drawer(True)["drawer_open"])   # a balloon or a double click: it stays out
             self.assertEqual(card.request.call_count, 2)
+            self.assertEqual(api.toggle_drawer(), {"ok": True, "drawer_open": True})   # the page's shortcut: tucked
+            card.request.assert_called_with(False, started_ms=None, fresh=True)
+            self.assertEqual((api._dock.phase, api._chat_open), ("collapsing", True))
+            api._dock.settled(False)
             api._dock.tuck()
             self.assertEqual(api.toggle_drawer(), {"ok": True, "drawer_open": True})   # out again
             card.request.assert_called_with(True, started_ms=None)
@@ -4325,6 +4329,8 @@ function load(platform, hash, search = "") {
             webui._toggle_requested(api, 7)
             card.request.assert_called_with(False, started_ms=7)
             self.assertEqual((api._drawer_open, api._chat_open, api._dock.phase), (False, False, "closed"))
+            api.toggle_drawer(True)
+            self.assertEqual(api.toggle_drawer(), {"ok": True, "drawer_open": False})   # and so does the page's
 
     def test_in_another_space_one_click_brings_a_docked_sidebar_out(self):
         # macOS, the user in a full-screen app and the docked sidebar on the desktop: tucking it away there, where
@@ -4731,6 +4737,31 @@ run(async () => {
   await page.settle();
   page.runTimers();
   assert.deepEqual(sent.slice(count + 2), [["toast", generation + 5001, 2], ["toast", generation + 5002, 1]]);
+});
+"""
+        result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True,
+                                encoding="utf-8", timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_the_shortcut_in_the_page_leaves_the_toggle_to_the_backend(self):
+        # macOS has no global shortcut: the page's is the shortcut there, and a docked sidebar is tucked away by it
+        # as by the tray (the backend knows whether it is docked).
+        script = r"""
+const assert = require("node:assert/strict");
+const {openPage, run} = require("../../../tests/fake_dom.js");
+run(async () => {
+  const asked = [];
+  const page = openPage("drawer.html", {api: {
+    client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, group: null}),
+    drawer_data: () => ({ok: true, language: "en", groups: [{group: "o/a"}], pending: [], starred: [], status: {},
+                         hotkey: "Alt+Z", hotkey_ready: false}),
+    client_drawer_hold: (reasons, generation, sequence) => ({ok: true, current: true, generation, sequence}),
+    toggle_drawer: force => { asked.push(force); return {ok: true, drawer_open: true}; }}});
+  await page.ready;
+  page.fire(document.body, "keydown", {key: "z", code: "KeyZ", altKey: true, ctrlKey: false, shiftKey: false, metaKey: false});
+  await page.settle();
+  assert.deepEqual(asked, [null]);
 });
 """
         result = subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", capture_output=True,

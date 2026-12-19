@@ -915,11 +915,15 @@ class Api(ClientApi):
     @_windows_only
     def toggle_drawer(self, force=None):
         """ClientApi.toggle_drawer. A sidebar tucked away at its edge is open all the same: showing it, or a
-        toggle, brings it out; false closes it."""
+        toggle, brings it out; false closes it. A toggle tucks a docked one that is out away, as the tray and the
+        shortcut do (the page's shortcut toggles)."""
         if force is not None and type(force) is not bool:
             raise ValueError(t("arg_invalid", self._lang()))
         self._drawer_quiet = False
         if force is not False and _untuck(self):
+            return {"ok": True, "drawer_open": True}
+        if force is None and self._drawer_open and self._dock_native is not None and self._dock.tuck():
+            _tuck(self)
             return {"ok": True, "drawer_open": True}
         result = ClientApi.toggle_drawer(self, force)
         _dock_follow(self, result["drawer_open"])
