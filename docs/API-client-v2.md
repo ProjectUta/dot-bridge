@@ -100,7 +100,7 @@
 
 ### `client_preferences()`
 
-读取本机引导偏好，不写文件。没有存过语言时，`language` 是系统显示语言，认不出时为英文（`client_handshake` 会把它存下来）。没有可用的桌面应用或 CLI 时，`handoff_options` 为空，`handoff_target` 为 null，显示“暂不设置”。`handoff_saved` 区分已保存的目标和自动推荐。
+读取本机引导偏好，不写文件。没有存过语言时，`language` 是系统显示语言，认不出时为英文（`client_handshake` 会把它存下来）。`handoff_targets` 是转交去处（见“转交去处（TargetView）”），引导里“按推荐（X）”对应没有保存的 `default`，保存的去处本机已没有时显示“X（本机已没有）”，不能选。
 
 引导以 `choice_required` 判断是否仍需用户选择分析方式。新安装时 `backend` 为 null，停留在选择页。工具检测的 `ready` 和旧配置的默认后端均不能代替这一步。
 
@@ -110,8 +110,15 @@
   "result": {
     "ok": true, "code": "ok", "language": "zh",
     "languages": [{"id":"zh","label":"中文"},{"id":"en","label":"English"},{"id":"ja","label":"日本語"}],
-    "handoff_options": [{"id":"codex-cli","label":"Codex CLI"}],
-    "handoff_target":"codex-cli", "handoff_saved":false, "default_workdir":null,
+    "handoff_targets": {
+        "options": [
+          {"id": "codex-cli", "label": "Codex CLI", "kind": "cli", "folder": "yes", "modes": ["new"], "logged_in": null},
+          {"id": "file", "label": "只打开交接单所在文件夹", "kind": "file", "folder": "no", "modes": ["folder"], "logged_in": null},
+          {"id": "clipboard", "label": "复制交接提示，自己粘贴到正在用的会话", "kind": "clipboard", "folder": "no", "modes": ["clipboard"], "logged_in": null}
+        ],
+        "default": null, "default_missing": null, "default_missing_label": null, "suggested": "codex-cli"
+      },
+    "default_workdir":null,
     "device_save_dir":null, "device_save_path":"/demo/文件",
     "backend":null, "choice_required":true,
     "skip_notice":"跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。请确认是否跳过。"
@@ -127,11 +134,10 @@
 
 - `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
 - `project_instructions` 仅接受布尔值，默认为 true。它控制关联目录中 Claude 后端的会话提示（`.claude/settings.local.json`）和本机交接规则（`CLAUDE.local.md`）。「接着做」只写交接规则。此开关也控制 Claude Code 全局 `CLAUDE.md`、Codex CLI 全局 `AGENTS.md` 和 Antigravity 全局 `GEMINI.md` 的交接块。关闭会清理全局和项目中的相应内容。
-- `handoff_target` 必须是此时本机检测到的目标 ID，传 null 清除选择。
 - `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
 
 ```json
-{"args":[{"language":"ja","handoff_target":"codex-cli","default_workdir":"/Users/alice/project"}],"result":{"ok":true,"code":"ok"}}
+{"args":[{"language":"ja","default_workdir":"/Users/alice/project"}],"result":{"ok":true,"code":"ok"}}
 ```
 
 ### `client_set_backend(id, confirmed=false)`
@@ -607,6 +613,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 `messages[].seen` 表示本机已打开当前 inbox 信件的这个 blob。归档行返回 false。`unread` 由本人回执决定，展开信件后仍可为 true。
 
+`messages[].handoffs` 是这封信的转交记录（从早到晚，见 `handoff_confirm`）。还在待审的信只列待审的这一版的记录：发信人改了信以后，转出去的是旧版，新版的卡片上不写“已转给”。不在待审的信列出各版的记录。
+
 有效信件的 `read_by` 按原信回执顺序列出已勾选的在群成员 ID，`readers_total` 是在群收件人数，`readers` 按原顺序列出这些收件人。格式错误项省略这三个字段。
 
 `me` 为当前用户在这个群的成员标识，供群聊卡片渲染成员和收件人。
@@ -676,8 +684,9 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
         "unread": true,
         "seen": false,
         "queue_key": "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]",
-        "handed_off": false,
         "pending": true,
+        "handoffs": [{"id": "0123456789abcdef0123456789abcdef", "at": 1767315600.0, "target": "codex-cli",
+                      "label": "Codex CLI", "mode": "new", "outcome": "started", "code": null, "note": true}],
         "risk_level": "low",
         "sender": "Pal",
         "display_name": "风筝",
@@ -932,7 +941,6 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
         "readers_total": 1,
         "unread": true,
         "queue_key": "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]",
-        "handed_off": false,
         "pending": true,
         "risk_level": "low"
       }
@@ -1051,7 +1059,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 `letters[].departed` 与详情中的 `letter.departed` 表示发件人已退出，`can_reply_all` 只考虑其他在群收件人。
 
-不占用 UI 写锁。当前审核详情。没有选中信件时 `letter` / `current` 为 null。`handoff` 可含 `opened`、`path`、`backend_label`。首次扫描告警没有文件列表。不同语言或失效分析不会显示风险结论。
+不占用 UI 写锁。当前审核详情。没有选中信件时 `letter` / `current` 为 null。`handoff_targets` 是转交去处（TargetView，60 秒内的检测结果）。首次扫描告警没有文件列表。不同语言或失效分析不会显示风险结论。
 
 ```json
 {
@@ -1063,9 +1071,13 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
       "id": "claude",
       "label": "Claude"
     },
-    "handoff_target": {
-      "id": "claude-cli",
-      "label": "Claude Code CLI"
+    "handoff_targets": {
+      "options": [
+        {"id": "codex-cli", "label": "Codex CLI", "kind": "cli", "folder": "yes", "modes": ["new"], "logged_in": null},
+        {"id": "file", "label": "只打开交接单所在文件夹", "kind": "file", "folder": "no", "modes": ["folder"], "logged_in": null},
+        {"id": "clipboard", "label": "复制交接提示，自己粘贴到正在用的会话", "kind": "clipboard", "folder": "no", "modes": ["clipboard"], "logged_in": null}
+      ],
+      "default": null, "default_missing": null, "default_missing_label": null, "suggested": "codex-cli"
     },
     "me": "Me",
     "letters": [
@@ -1118,8 +1130,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
         "suspicious_instructions": []
       },
       "analysis_backend_label": "Claude",
-      "analysis_error": null,
-      "handoff": null
+      "analysis_error": null
     },
     "warnings": [
       {
@@ -1247,40 +1258,83 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 {"args":["example-org/team-chat","YYYYMMDD-0900-接口.md"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"]}}
 ```
 
-### `handoff(key)`
+### 转交去处（TargetView）
 
-写锁。只从待审信的审核视图调用。目标不可自动打开时读取返回的提示。格式错误时拒绝转交。启用分析时，分析排队中、失败或报告过期也会拒绝转交。仅 `none` 模式允许无报告转交，交接单开头提醒用户自行核对。
+`get_settings`、`client_preferences`、`get_state`、`handoff_preview`、`set_handoff_default` 和设备转交预览都用同一个结构 `handoff_targets`（预览里叫 `targets`），由 `swall/handoff.py` 的 `targets()` 一处给出：
 
-成功打开助手会话后保留交接记录，同时按 `client_mark_read` 的规则将本人回执入队，立即更新未读数。回执同步失败不撤销交接。仅生成交接单或打开文件夹时不勾选回执。
+- `options` 先列本机检测到的 AI（桌面应用按 URL 协议登记，CLI 按能否找到可执行文件），再固定列出 `file`（只打开交接单所在文件夹，那是 Dot Bridge 自己的文件夹）和 `clipboard`（复制交接提示，由用户粘贴到正在用的会话）。`kind` 为 `app`、`cli`、`file`、`clipboard`。`folder` 说明这个去处会不会切到工作目录：`yes`、`no`（Antigravity 桌面版的链接没有文件夹参数）、`unverified`（Claude 桌面版的 `folder` 参数没有公开文档）。config.json 设了 `antigravity_project` 时，Antigravity 桌面版那一项另有 `project`（群信会在这个项目里打开，对话框照写；设备消息不用它，它的预览里没有）。`modes` 本版只有 `new`、`folder`、`clipboard`。`logged_in` 本版为 null（未检测）。只有设备交接卡片的对话框（`client_device_card_continue_options`）另把已配置的 API 列在最后：`kind` 为 `api`、`modes` 为 `advice`、`host` 是交接单会发去的主机；它只请 API 给建议，不检出、不打开，永远不是 `default` 或 `suggested`。
+- `default` 是保存的默认去处，本机还有时才给。`default_missing` 是保存了、本机却已经没有的那个，`default_missing_label` 是它的名字；这时不会换成别的去处，对话框不预选并说明。没有保存时对话框预选 `suggested`（按分析后端推荐）。
+- 保存只经 `set_handoff_default`。旧版存成 null 的“未设置”在迁移时删掉这个键。
 
-交接单内的 `main.py verify-handoff --id <编号>` 只接受 Dot Bridge 本机生成的 24 位小写十六进制编号。退出码 0 表示匹配，1 表示仅本人回执变化，2 表示不符，3 表示无法验证。后两种情况须回到 Dot Bridge 重新审核。整仓群可在用户确认后运行 `main.py ff-reviewed --id <编号>`，或用 `--yes` 明确确认。只快进到该交接记录指定的提交。
+### `handoff_preview(refs)`
+
+不占用 UI 写锁，不写文件。单封、批量（侧边栏右键）共用。`refs` 为 1 至 50 个 `{group, filename, blob}`，`blob` 可为 null；同一封信不能出现两次。
+
+- 待审信照旧要求格式、分析结果（`none` 模式除外）和 Git 指纹有效，只读群和未完成首次审核的群在没有分析时不能转。点击时看到的版本（`blob`）与待审项不同时拒绝。
+- 已经不在待审里的信（标为已读、旧版转交时自动标了已读、忽略）只要有转交记录就能再转：交接单还在时直接用它（`source: "note"`），不在了就从已审副本（inbox 或 archive，当前已核对的提交）按记录里的指纹重建（`source: "rebuild"`），重建的交接单开头写明“上次的安全墙分析已不在本机，原文没有重新分析”。从没转过的、或者另有一版正在等待核对的，列进 `blocked`。
+- `groups` 给出每个群 AI 会在哪里打开：`workspace` 是关联的工作目录（旧的整仓群是它自己的克隆），`workspace_state` 为 `linked`、`missing`（没关联）或 `invalid`（关联的文件夹找不到或不能用）。工作区永远不在 Dot Bridge 的数据目录或安装目录里。`reviewed_copy` 是交接单引用的已审副本 `.bridge` 文件夹。
+- `token` 绑定这次的信件版本、来源、工作区和去处列表，交给 `handoff_confirm`。`sessions` 本版为空。
 
 ```json
 {
-  "args": [
-    "[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]"
-  ],
+  "args": [[{"group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "blob": null}]],
   "result": {
-    "ok": true,
-    "queued": true, "groups": ["example-org/team-chat"],
-    "message": "已交给 Claude 处理"
+    "ok": true, "token": "0123456789abcdef0123456789abcdef",
+    "letters": [{"group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "source": "pending", "title": "接口"}],
+    "groups": [{"group": "example-org/team-chat", "label": "讨论组", "workspace": "/work/team-chat",
+                "workspace_state": "linked", "reviewed_copy": "/opt/dot-bridge/data/groups/0a1b/repo/.bridge"}],
+    "targets": {
+        "options": [
+          {"id": "codex-cli", "label": "Codex CLI", "kind": "cli", "folder": "yes", "modes": ["new"], "logged_in": null},
+          {"id": "file", "label": "只打开交接单所在文件夹", "kind": "file", "folder": "no", "modes": ["folder"], "logged_in": null},
+          {"id": "clipboard", "label": "复制交接提示，自己粘贴到正在用的会话", "kind": "clipboard", "folder": "no", "modes": ["clipboard"], "logged_in": null}
+        ],
+        "default": null, "default_missing": null, "default_missing_label": null, "suggested": "codex-cli"
+      },
+    "sessions": [], "blocked": []
   }
 }
 ```
 
-### `handoff_many(keys)`
+### `handoff_confirm(token, target, mode=null)`
 
-参数校验、写锁、刷新和返回字段同 `mark_read_many(keys)`。每封信须通过单封交接的分析和 Git 指纹检查。每个仓库生成一份合并交接单，按传入顺序保留该仓库每封信的完整交接单，仅调用一次打开操作。AI 会话打开成功后，逐封记录交接去处和状态，并按单封交接的规则同步回执。需要手动打开时，该组每封信保留待审状态，`failed` 中的 `error` 提示手动打开交接单。
+写锁。把预览里的信交给用户选的去处（`targets.options` 里的 `id`）。`mode` 可省略，给出时必须是该去处的 `modes` 之一。
+
+- **转交不算已读**：任何结果都不排回执、不改已读、不把信移出待审；每封信在 `handoffs[信件键]` 追加一条记录（去处、方式、时间、工作区、交接单、结果），失败的尝试也记。信可以再转、换去处，处理完由用户“标为已读”。
+- AI 去处（`app`、`cli`）只在 `groups[].workspace` 里打开；没有工作区时结果为 `failed` 加 `no_workspace`，不会在别处打开。`file` 打开交接单所在文件夹（每个群一个子文件夹，不含别的群的交接单），`clipboard` 把交接提示放进剪贴板。
+- 同一群的多封信合成一份交接单、打开一次；单封用它自己的交接单。跨群时每个群的 AI 都在该群自己的工作区里打开；`clipboard` 只复制一次，一段提示里列出每个群的交接单（逐个复制会让后一个顶掉前一个）。交接单写已审副本里信件和 `PROTOCOL.md` 的绝对路径，提醒 AI 不要勾回执、不要归档、回信里不要写本机路径。
+- 返回 HandoffResult：`target`、`mode`、逐封的 `results`（`outcome` 为 `prefilled`（桌面应用只预填、要用户按发送）、`started`（新终端里的 CLI）、`folder`、`clipboard` 或 `failed`，失败时带 `code` 和 `error`）、`blocked`、`groups`；只有一个群时另有 `workspace` 和 `note_path`。至少一封成功时 `ok` 为 true；全部失败时 `ok` 为 false，另给第一处失败的 `code`、`error`。`code` 取 `no_workspace`、`target_missing`、`open_failed`、`preview_changed`（预览之后信件、工作区或去处变了，或预览已用过，须重新预览）、`blocked`。失败时预览仍可用，换个去处再确认即可。
+
+交接单内的 `main.py verify-handoff --id <编号>` 只接受 Dot Bridge 本机生成的 24 位小写十六进制编号。退出码 0 表示匹配，1 表示仅本人回执变化，2 表示不符，3 表示无法验证（交接记录已被清理时提示“交接单已过期，请在 Dot Bridge 里重新转交”）。2、3 须回到 Dot Bridge 重新审核。整仓群可在用户确认后运行 `main.py ff-reviewed --id <编号>`，或用 `--yes` 明确确认。只快进到该交接记录指定的提交。
+
+交接单的寿命：信还在待审、或者有记录引用的，留到信不再待审之后 30 天；没有记录引用的 7 天后删除。信不再待审满 90 天后，它的转交记录也删除。转交后 24 小时还没标为已读，提醒一次（通知），24 小时内不触发托盘闪烁和自动弹出，待审数照常计算。从旧版迁移来的记录（`outcome` 为 `legacy`）不再提醒。
 
 ```json
 {
-  "args": [["[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]"]],
+  "args": ["0123456789abcdef0123456789abcdef", "codex-cli"],
   "result": {
-    "ok": true, "done": 1, "failed": [],
-    "queued": true, "groups": ["example-org/team-chat"],
-    "message": "已交接 1 封，0 封失败。"
+    "ok": true, "target": {"id": "codex-cli", "label": "Codex CLI"}, "mode": "new",
+    "results": [{"group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "blob": null, "outcome": "started"}],
+    "blocked": [], "groups": ["example-org/team-chat"],
+    "workspace": "/work/team-chat", "note_path": "/opt/dot-bridge/data/handoff/g-0123456789abcdef/0123456789abcdef01234567.md"
   }
 }
+```
+
+### `client_open_handoff_note(record_id)`
+
+不占用 UI 写锁。用系统的默认程序打开一条转交记录（`handoffs[].id`）的交接单（群信与设备消息的记录都可以）。交接单已被清理时返回 `code: "note_missing"`，可以再转一次重新生成。
+
+```json
+{"args": ["0123456789abcdef0123456789abcdef"], "result": {"ok": true}}
+```
+
+### `client_set_device_handoff_folder(folder)`
+
+写锁。设备消息没有群的工作目录：转给 AI 时在这里选的文件夹里打开（对话框里的“选择文件夹…”）。规则同工作目录：已存在的绝对路径，不能是主目录、磁盘根目录，也不能与 Dot Bridge 的数据目录或安装目录重叠；不合格时返回 `code: "workdir_invalid"`。
+
+```json
+{"args": ["/work/notes"], "result": {"ok": true, "folder": "/work/notes"}}
 ```
 
 ### `ignore(key)`
@@ -1393,7 +1447,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 `reminder_mode` 始终返回全局模式。显式传入群键时，额外返回 `group_reminder_mode`，值为该群的覆盖模式或 `"follow"`。
 
-`handoff_options` 只列本机可用的 AI。已保存的去处为 `file` 或已失效时，`handoff` 取第一个可用选项，`handoff_saved` 为 false。没有可用 AI 时，选项数组为空，内部以 `file` 打开交接单目录。
+`handoff_targets` 是转交去处（见“转交去处（TargetView）”）：保存的去处失效时不会换成别的，`default` 为 null、`default_missing` 给出它。
 
 不占用 UI 写锁。选择框的 ID 和文字使用各 options 数组。无效或未保存的选项使用本机默认值。
 
@@ -1419,14 +1473,14 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
     },
     "reminder_mode": "normal",
     "group_reminder_mode": "follow",
-    "handoff": "claude-cli",
-    "handoff_saved": true,
-    "handoff_options": [
-      {
-        "id": "claude-cli",
-        "label": "Claude Code CLI"
-      }
-    ],
+    "handoff_targets": {
+      "options": [
+        {"id": "codex-cli", "label": "Codex CLI", "kind": "cli", "folder": "yes", "modes": ["new"], "logged_in": null},
+        {"id": "file", "label": "只打开交接单所在文件夹", "kind": "file", "folder": "no", "modes": ["folder"], "logged_in": null},
+        {"id": "clipboard", "label": "复制交接提示，自己粘贴到正在用的会话", "kind": "clipboard", "folder": "no", "modes": ["clipboard"], "logged_in": null}
+      ],
+      "default": null, "default_missing": null, "default_missing_label": null, "suggested": "codex-cli"
+    },
     "languages": [
       {
         "id": "zh",
@@ -1575,7 +1629,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 「更多设置」折叠区与引导共用 `client_preferences`、`client_setup_status`、`client_set_backend`、`client_api_providers`、`client_api_save`、`client_api_test`、`client_api_delete`。对应的 JS 方法为 `preferences`、`setupStatus`、`setSetupBackend`、`apiProviders`、`apiSave`、`apiTest`、`apiDelete`。用 `configured` 判断凭据状态。兼容旧引导的 `masked_tail` 仅为固定占位符或 null，不含密钥字符。
 
-返回当前分析后端和三种 API 协议的状态。引导和设置页用 `options` 显示可选的 CLI、API 和 `none`，当前后端即使不可用也列出。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处。
+返回当前分析后端和三种 API 协议的状态。引导和设置页用 `options` 显示可选的 CLI、API 和 `none`，当前后端即使不可用也列出。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处；设备交接卡片可以另请已配置的 API 给建议（见 `client_device_card_continue`），不检出、不在本机打开。
 
 ```json
 {
@@ -1644,18 +1698,23 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 }
 ```
 
-### `set_handoff(id)`
+### `set_handoff_default(id)`
 
-写锁。传 `handoff_options` 中可用的 AI ID。传 `file` 返回参数错误。
+写锁。唯一保存默认去处的接口：传 `handoff_targets.options` 里的 `id`（含 `file`、`clipboard`），对话框以后先选好它；传 null 删掉保存的值，回到推荐。返回新的 `targets`。安装引导也用它。
 
 ```json
 {
-  "args": [
-    "claude-cli"
-  ],
+  "args": ["codex-cli"],
   "result": {
-    "ok": true,
-    "message": "之后“转到”会打开 Claude Code CLI"
+    "ok": true, "message": "转交时会先选好 Codex CLI",
+    "targets": {
+        "options": [
+          {"id": "codex-cli", "label": "Codex CLI", "kind": "cli", "folder": "yes", "modes": ["new"], "logged_in": null},
+          {"id": "file", "label": "只打开交接单所在文件夹", "kind": "file", "folder": "no", "modes": ["folder"], "logged_in": null},
+          {"id": "clipboard", "label": "复制交接提示，自己粘贴到正在用的会话", "kind": "clipboard", "folder": "no", "modes": ["clipboard"], "logged_in": null}
+        ],
+        "default": "codex-cli", "default_missing": null, "default_missing_label": null, "suggested": "codex-cli"
+      }
   }
 }
 ```
@@ -1966,7 +2025,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |
 | send | `{to,body}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |
 | read | `{id}` | 来信 ID，核对原文后将本机签名回执入队 |
-| handoff | `{id,target}` | 普通消息概述。目标为可用 AI 或 file |
+| handoff | `{id,target}` | 普通消息概述。目标取转交去处（TargetView）的 `options`。预览另给 `targets`、`workspace`、`workspace_state`：消息带的项目标签对上本机已登记项目时用那个项目的文件夹，否则用为设备消息选的文件夹（`client_set_device_handoff_folder`），都不会是 Dot Bridge 的数据目录或安装目录。确认的结果同 `handoff_confirm` 的 `outcome`、`code`、`error`，不排回执，消息保持原样，可以再转 |
 
 #### `client_devices_start_preview(action, values)`
 
@@ -2020,7 +2079,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 {"args":["<对端 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":1,"body":"列出交付清单","read":false,"delivery":"published","handoff_ready":false}]}}
 ```
 
-会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。卡片行另含 `card`、`card_state`（收到为 pending，接手后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。接手后另有 `continued_at` 和 `continued_by`（目标 ID）。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
+会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。转交和接手都不算已读：不排回执，来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），已读的消息转交过也能再转（`handoff_ready`），回执还在同步或同步失败时也一样。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
 
 #### 文件气泡与管理
 
@@ -2056,18 +2115,22 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 
 #### `client_device_card_continue_options(card_id)`
 
-仅列本机可用目标和手动选项。优先使用本机上次成功接手的目标。优先检查已登记项目，然后检查记住的路径、已关联的克隆、默认工作目录和安装目录的 `项目` 子目录，匹配 origin 后复用，未找到则建议 `项目/<仓库名>`。
+`targets` 是转交去处（TargetView，见“转交去处（TargetView）”），另把已配置的 API 列在最后：`kind` 为 `api`，`host` 是审核内容会发去的主机。界面预选这张卡片上次接手成功的目标（只给过建议的 API 不预选）。做过一次也照样返回，可以再接着做。工作目录建议优先检查已登记项目，然后检查记住的路径、已关联的克隆、默认工作目录和安装目录的 `项目` 子目录，origin（origin 指向别处时是 Dot Bridge 另加的远端 `dotbridge`）就是该仓库的复用，未找到则建议 `项目/<仓库名>`。
 
 ```json
-{"args":["<卡片 ID>"],"result":{"ok":true,"targets":[{"id":"codex","label":"Codex"},{"id":"manual","label":"手动"}],"default":"codex","workspace":"/demo/项目/orchard"}}
+{"args":["<卡片 ID>"],"result":{"ok":true,"targets":{"options":[{"id":"codex","label":"Codex","kind":"app","folder":"yes","modes":["new"],"logged_in":null},{"id":"file","label":"只打开交接单所在文件夹","kind":"file","folder":"no","modes":["folder"],"logged_in":null},{"id":"clipboard","label":"复制交接提示，自己粘贴到正在用的会话","kind":"clipboard","folder":"no","modes":["clipboard"],"logged_in":null},{"id":"api-openai","label":"OpenAI 兼容 API","kind":"api","folder":"no","modes":["advice"],"logged_in":null,"host":"api.openai.com"}],"default":null,"default_missing":null,"default_missing_label":null,"suggested":"codex"},"workspace":"/demo/项目/orchard"}}
 ```
 
 #### `client_device_card_continue(card_id, target, workspace, preview_hash=null, confirmed=false)`
 
-先传前三项，展示返回的原文、分析结果、目标和工作目录。用户同意后原参数追加 `preview_hash,true`。确认后复核签名、分析和分支，检查或克隆指定目录。有未提交改动时停止。fetch 后检出指定提交到 `handoff-<SHA 前七位>`，重试仅复用指向同一提交的同名分支。成功返回 `card_state,continued_at,continued_by`。桌面或 CLI 目标启动 AI，`manual` 打开目录并返回 `sheet` 供界面复制。API 目标将交接单发送至配置的服务并返回 `response` 供显示，服务无法直接访问本地文件。交接单末尾带 `--continues` 指令。
+先传前三项，展示返回的原文、分析结果、目标和工作目录。用户同意后原参数追加 `preview_hash,true`。`target` 取 `client_device_card_continue_options` 的 `targets.options`。
+
+- 本机去处（桌面应用、CLI、`file`、`clipboard`）：确认后复核签名、分析和分支，检查或克隆指定目录。目录已在 `handoff-<SHA 前七位>` 分支上且含指定提交（在这里接着做过）时不再 fetch、不再检出，前一个 AI 的改动留着；否则有未提交改动时停止，从该仓库的远端（origin 或 `dotbridge`）fetch 后检出指定提交到 `handoff-<SHA 前七位>`，重试仅复用指向同一提交的同名分支。然后写交接单（末尾带 `--continues` 指令），按去处打开：AI 只在这个目录里打开，`file` 打开交接单所在文件夹，`clipboard` 复制交接提示。
+- API（`kind:"api"`）：预览返回 `host`，不传也不检查工作目录。确认后不检出、不在本机打开任何东西，只把审核内容（来信原文、安全墙分析和固定说明，不含本机路径、命令和设备名单）发给 `host`，返回 `outcome:"advised"` 和 `response`。回复连同发出的内容存在交接单旁边，记录行可以再打开。
+- 每次确认都追加一条转交记录（失败也记），返回 `ok`、`outcome`、`launched`、`queued:false`、`record`，失败另有 `code`、`error`。不排回执，卡片保持原样，可以再接着做、换去处。
 
 ```json
-{"args":["<卡片 ID>","manual","/demo/项目/orchard"],"result":{"ok":true,"action":"continue","target":"manual","workspace":"/demo/项目/orchard","raw":"…","analysis":null,"preview_hash":"<预览哈希>"}}
+{"args":["<卡片 ID>","file","/demo/项目/orchard"],"result":{"ok":true,"action":"continue","target":"file","workspace":"/demo/项目/orchard","workspace_state":"linked","raw":"…","analysis":null,"preview_hash":"<预览哈希>"}}
 ```
 
 #### `client_device_pick_files()`
