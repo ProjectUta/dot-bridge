@@ -4109,6 +4109,9 @@ function load(platform, hash, search = "") {
         def close(self):
             self.tabs.append("closed")
 
+        def recolor(self, color):
+            self.tabs.append(("color", color))
+
     def _until(self, condition, what):
         done = Event()
         for _ in range(500):
@@ -4495,6 +4498,32 @@ function load(platform, hash, search = "") {
         with patch.object(sys, "platform", "darwin"), patch.object(webui, "_redock") as redock:
             webui._watch_ui(api, "token", stop)
         redock.assert_called_once_with(api)
+
+    def test_the_tab_takes_the_accent_of_a_new_theme_at_once(self):
+        # R-N2: made in the theme of the start, it follows a change of theme (the settings file changed) on both
+        # systems, and only a change.
+        from types import SimpleNamespace as NS
+        api = self.api
+        api._drawer_open = True
+        api._window = api._chat_window = Mock(native=None)
+        clock = iter(range(0, 10000, 10))
+        for platform, index in (("darwin", 1), ("win32", 0)):
+            native = api._dock_native = self._Native()
+            stop = Mock()
+            stop.wait.side_effect = [False] * 5 + [True]
+            with patch.object(sys, "platform", platform), patch.object(webui, "_redock"), \
+                    patch.object(api, "_refresh"), patch.object(webui.time, "monotonic", side_effect=lambda: next(clock)), \
+                    patch.object(api, "client_theme", side_effect=["light", "light", "dark", "dark", "light"]), \
+                    patch.dict(sys.modules, {"System": NS(Action=lambda fn: fn)}):
+                webui._watch_ui(api, "token", stop)
+            light, dark = webui._TAB_COLORS[False][index], webui._TAB_COLORS[True][index]
+            self.assertEqual(native.tabs, [("color", light), ("color", dark), ("color", light)], platform)
+        # The accent is the page's (dotbridge.css --blue of each theme), as a COLORREF and as sRGB components.
+        css = (WEB / "v2/dotbridge.css").read_text("utf8")
+        for colorref, rgb in webui._TAB_COLORS.values():
+            parts = (colorref & 0xFF, colorref >> 8 & 0xFF, colorref >> 16 & 0xFF)
+            self.assertEqual(tuple(round(part * 255) for part in rgb), parts)
+            self.assertIn("--blue: #{:02X}{:02X}{:02X};".format(*parts), css)
 
     def test_macos_places_a_docked_sidebar_only_out_of_the_dock(self):
         card = Mock(visible=True, closing=False, motion=Mock(origin=None))

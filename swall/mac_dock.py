@@ -122,6 +122,19 @@ class MacDock:
         self._dispatch(apply)
         return rect is None or not self._broken
 
+    def recolor(self, color):
+        """The theme changed: the tab takes color (sRGB components) at once, shown or not; one not made yet is made
+        with it."""
+        if tuple(color) == tuple(self.color):
+            return
+        self.color = color
+
+        def apply():
+            import AppKit
+            if self._panel is not None:
+                self._panel.setBackgroundColor_(AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(*color, 1.))
+        self._dispatch(apply)
+
     def _make(self, AppKit):
         style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
         panel = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(

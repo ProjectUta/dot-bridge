@@ -2409,15 +2409,18 @@ def _watch_ui(api, token, stop, wait_request=None):
                     api._refresh(kinds=["devices"])
                 else:
                     api._refresh()
-            if sys.platform == "win32" and time.monotonic() >= next_theme_check:
+            if sys.platform in ("win32", "darwin") and time.monotonic() >= next_theme_check:
                 next_theme_check = time.monotonic() + 5
                 dark = _dark(api.client_theme())
                 if dark != previous_dark:
-                    from System import Action
-                    for win in (api._window, api._chat_window):
-                        if win.native is not None and win.events.loaded.is_set():
-                            form = win.native
-                            form.Invoke(Action(lambda: _surface(form, dark)))
+                    if sys.platform == "win32":
+                        from System import Action
+                        for win in (api._window, api._chat_window):
+                            if win.native is not None and win.events.loaded.is_set():
+                                form = win.native
+                                form.Invoke(Action(lambda: _surface(form, dark)))
+                    if api._dock_native is not None:   # the tab of a tucked-away sidebar, in the theme's accent
+                        api._dock_native.recolor(_TAB_COLORS[dark][1 if sys.platform == "darwin" else 0])
                     previous_dark = dark
             if sys.platform in ("win32", "darwin") and time.monotonic() >= next_display_check:
                 next_display_check = time.monotonic() + 2  # taskbar, Dock, scale and display changes

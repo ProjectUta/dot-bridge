@@ -6,7 +6,8 @@ system DPI aware process), never with pywebview's logical ones. The pointer is o
 be seen: WindowFromPoint there gives the window itself, its WebView or a popup it owns, not another application's
 window that covers it (the chat card is not on top). The tab is a plain Win32 window without a WebView, on
 a thread of its own: always on top, no taskbar button, never activated (WS_EX_TOPMOST | WS_EX_TOOLWINDOW |
-WS_EX_NOACTIVATE), painted with its class brush by DefWindowProc. It is hidden while a full-screen window of another
+WS_EX_NOACTIVATE), painted with its class brush by DefWindowProc; a change of theme gives the class another brush
+and paints it again (recolor). It is hidden while a full-screen window of another
 application is in front on its display (a video, a presentation, a game): one that is on the screen (visible, not
 cloaked) and covers the whole display without a title bar, not merely maximized. A maximized window covers it, too,
 where the taskbar hides itself; the shell's own windows (Start, search) are cloaked while they are not shown.
@@ -27,6 +28,7 @@ WS_POPUP, WS_CAPTION = 0x80000000, 0x00C00000
 WS_EX_TOPMOST, WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x8, 0x80, 0x08000000
 WM_QUIT = 0x12
 MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTONEAREST = 0, 2
+GCLP_HBRBACKGROUND = -10
 GA_ROOTOWNER = 3                 # GetAncestor: up the parents and the owners to the top
 
 
@@ -59,6 +61,14 @@ def _dwmapi():
 
 
 @lru_cache(maxsize=None)
+def _gdi32():
+    gdi = ctypes.WinDLL("gdi32")
+    gdi.CreateSolidBrush.restype, gdi.CreateSolidBrush.argtypes = wintypes.HBRUSH, (wintypes.DWORD,)
+    gdi.DeleteObject.restype, gdi.DeleteObject.argtypes = wintypes.BOOL, (wintypes.HGDIOBJ,)
+    return gdi
+
+
+@lru_cache(maxsize=None)
 def _user32():
     """user32 with full prototypes, private to this module (pywebview shares ctypes.windll.user32)."""
     H, U, TEXT = wintypes.HANDLE, wintypes.UINT, wintypes.LPCWSTR
@@ -82,6 +92,9 @@ def _user32():
             ("GetDpiForSystem", (), U),
             ("ShowWindow", (H, ctypes.c_int), wintypes.BOOL),
             ("SetWindowPos", (H, H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, U), wintypes.BOOL),
+            ("SetClassLongPtrW", (H, ctypes.c_int, ctypes.c_ssize_t), ctypes.c_size_t),
+            ("GetClassLongPtrW", (H, ctypes.c_int), ctypes.c_size_t),
+            ("InvalidateRect", (H, ctypes.c_void_p, wintypes.BOOL), wintypes.BOOL),
             ("LoadCursorW", (H, wintypes.LPVOID), H),
             ("RegisterClassW", (ctypes.POINTER(WindowClass),), wintypes.ATOM),
             ("UnregisterClassW", (TEXT, H), wintypes.BOOL),
@@ -122,12 +135,12 @@ def show_quietly(hwnd, user=None):
 
 
 class WinDock:
-    def __init__(self, windows, color=0x00EB6325, user=None, dwm=None):
+    def __init__(self, windows, color=0x00EB6325, user=None, dwm=None, gdi=None):
         """windows(): the native handles of the sidebar and of the chat card (int, or None for one not made yet).
         color: the tab's COLORREF (0x00BBGGRR), the accent of the light theme by default."""
         self.windows = windows
         self.color = color
-        self._user, self._dwm = user, dwm
+        self._user, self._dwm, self._gdi = user, dwm, gdi
         self._lock = Lock()
         self._tab = None            # the tab window, made when it is first wanted
         self._thread = None         # the id of its thread
@@ -140,6 +153,12 @@ class WinDock:
         if self._user is None:
             self._user = _user32()
         return self._user
+
+    @property
+    def gdi(self):
+        if self._gdi is None:
+            self._gdi = _gdi32()
+        return self._gdi
 
     def _cloaked(self, hwnd):
         dwm = self._dwm = self._dwm or _dwmapi()
@@ -227,6 +246,30 @@ class WinDock:
             self._place()
             return rect is None or bool(self._tab)
 
+    def recolor(self, color):
+        """The theme changed: the tab takes color (a COLORREF) at once, shown or not. Its class gets a brush of that
+        colour (the old one is deleted) and the tab is painted again; one not made yet is made with it. self.color
+        is the colour the tab has: a brush that cannot be made or is not taken changes nothing, and the next change
+        tries again."""
+        with self._lock:
+            if color == self.color:
+                return
+            if not self._tab:
+                self.color = color
+                return
+            gdi = self.gdi
+            brush = gdi.CreateSolidBrush(color)
+            if not brush:
+                return
+            old = self.user.SetClassLongPtrW(self._tab, GCLP_HBRBACKGROUND, brush)
+            if self.user.GetClassLongPtrW(self._tab, GCLP_HBRBACKGROUND) != brush:
+                gdi.DeleteObject(brush)
+                return
+            if old:
+                gdi.DeleteObject(old)
+            self.color = color
+            self.user.InvalidateRect(self._tab, None, True)
+
     def _place(self):
         user = self.user
         if not self._tab:
@@ -252,9 +295,8 @@ class WinDock:
     def _run(self, made):
         proc, WindowClass, Message, _ = _types()
         user = self.user
-        kernel, gdi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("gdi32")
+        kernel, gdi = ctypes.WinDLL("kernel32"), self.gdi
         kernel.GetModuleHandleW.restype, kernel.GetModuleHandleW.argtypes = wintypes.HMODULE, (wintypes.LPCWSTR,)
-        gdi.CreateSolidBrush.restype, gdi.CreateSolidBrush.argtypes = wintypes.HBRUSH, (wintypes.DWORD,)
         name = "DotBridgeTab_%d" % os.getpid()
         instance = kernel.GetModuleHandleW(None)
         hwnd = None

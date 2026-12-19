@@ -252,6 +252,7 @@ class FakeUser32:
         self.topmost, self.zoomed, self.styles = set(), set(), {}
         self.front_first = None          # hwnds from the front; None: those of rects, in their order
         self.roots = {}                  # hwnd: its top parent or owner (GetAncestor GA_ROOTOWNER), else itself
+        self.brush, self.refuse_brush = 500, False   # the tab's class brush; SetClassLongPtrW not taking one
         self.calls = []
 
     def GetCursorPos(self, point):
@@ -320,6 +321,20 @@ class FakeUser32:
 
     def SetWindowPos(self, hwnd, after, x, y, width, height, flags):
         self.calls.append(("pos", hwnd, after, x, y, width, height, flags))
+        return True
+
+    def SetClassLongPtrW(self, hwnd, index, value):
+        self.calls.append(("class", hwnd, index, value))
+        if self.refuse_brush:
+            return 0
+        old, self.brush = self.brush, value
+        return old                                   # the brush it had
+
+    def GetClassLongPtrW(self, hwnd, index):
+        return self.brush
+
+    def InvalidateRect(self, hwnd, rect, erase):
+        self.calls.append(("paint", hwnd, rect, erase))
         return True
 
 
@@ -445,6 +460,36 @@ class WinDockTests(unittest.TestCase):
         self.assertIs(self.dock.tab(None), True)
         with self.made():
             self.assertIs(self.dock.tab([1916, 0, 4, 1040]), True)
+
+    def test_a_new_theme_gives_the_tab_its_colour_at_once(self):
+        user, gdi = self.user, unittest.mock.Mock()
+        gdi.CreateSolidBrush.side_effect = [701, 702]
+        self.dock._gdi = gdi
+        self.dock.recolor(0x00FAA560)                             # not made yet: made in that colour
+        self.assertEqual((self.dock.color, user.calls, gdi.mock_calls), (0x00FAA560, [], []))
+        with self.made():
+            self.dock.tab([1916, 0, 4, 1040])
+        user.calls.clear()
+        self.dock.recolor(0x00FAA560)                             # the same: nothing to do
+        self.dock.recolor(0x00EB6325)
+        self.assertEqual(user.calls, [("class", 99, -10, 701), ("paint", 99, None, True)])
+        gdi.CreateSolidBrush.assert_called_once_with(0x00EB6325)
+        gdi.DeleteObject.assert_called_once_with(500)             # the brush it had goes
+        self.assertEqual(self.dock.color, 0x00EB6325)
+        # A brush that cannot be made, or is not taken, changes nothing: the same theme again tries again.
+        user.calls.clear()
+        gdi.reset_mock()
+        gdi.CreateSolidBrush.side_effect = [0, 703, 704]
+        self.dock.recolor(0x00FAA560)
+        self.assertEqual((self.dock.color, user.calls), (0x00EB6325, []))
+        user.refuse_brush = True
+        self.dock.recolor(0x00FAA560)
+        self.assertEqual((self.dock.color, user.calls), (0x00EB6325, [("class", 99, -10, 703)]))
+        gdi.DeleteObject.assert_called_once_with(703)             # not taken: not left behind
+        user.refuse_brush = False
+        self.dock.recolor(0x00FAA560)
+        self.assertEqual((self.dock.color, user.calls[-1]), (0x00FAA560, ("paint", 99, None, True)))
+        gdi.DeleteObject.assert_called_with(701)                  # the brush it had then
 
     def test_a_quiet_show_does_not_activate(self):
         user = self.user
@@ -601,6 +646,16 @@ class MacDockTests(unittest.TestCase):
         self.assertEqual(self.panel.calls[-1], ("orderOut_", None))
         self.assertEqual(self.dock.sample()[2], False)
         self.assertEqual(len(self.made), 1)
+
+    def test_a_new_theme_gives_the_tab_its_colour_at_once(self):
+        self.dock.recolor((0.376, 0.647, 0.98))                   # not made yet: made in that colour
+        self.dock.tab([1436, 25, 4, 875])
+        self.assertIn(("setBackgroundColor_", ("color", (0.376, 0.647, 0.98, 1.))), self.panel.calls)
+        self.panel.calls.clear()
+        self.dock.recolor((0.376, 0.647, 0.98))                   # the same: nothing to do
+        self.assertEqual(self.panel.calls, [])
+        self.dock.recolor((0.145, 0.388, 0.922))
+        self.assertEqual(self.panel.calls, [("setBackgroundColor_", ("color", (0.145, 0.388, 0.922, 1.)))])
 
     def test_a_panel_that_cannot_be_made_is_said(self):
         def broken(*args):
