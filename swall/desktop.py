@@ -61,7 +61,7 @@ def launch(command, *, wait=False, focus=None, ready=None, step=None):
     if command == "setup":
         exe = (ROOT / "runtime/cpython/pythonw.exe" if (ROOT / "runtime/portable.json").is_file()
                else ROOT / ("venv/Scripts/pythonw.exe" if os.name == "nt" else "venv/bin/python"))
-    if sys.platform == "darwin" and args[0] == "ui":
+    if sys.platform == "darwin" and args[0] in ("ui", "setup"):
         exe = _mac_bundle_python() or exe
     flags = 0
     if os.name == "nt":
@@ -150,7 +150,7 @@ def quit_tray(data, reason=None):
 
 
 def _mac_bundle_python():
-    """Dot Bridge.app 里指向本安装 venv 的 python。从它启动的审核窗口，菜单栏应用名是 Dot Bridge 而不是 python。
+    """Dot Bridge.app 里指向本安装 venv 的 python。从它启动的审核窗口和安装引导，菜单栏和 Dock 上的应用名是 Dot Bridge 而不是 python。
     链接不在、指向别的安装或别的 venv，或 bundle 的 pyvenv.cfg 不是普通文件、与本安装 venv 的不一致
     （例如 venv 重建过而 Dot Bridge.app 没跟着更新）时返回 None，照旧用 venv 的 python。"""
     contents = Path.home() / "Applications/Dot Bridge.app/Contents"
@@ -239,9 +239,23 @@ def _focus_mac(pid):
     return bool(app and app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps))
 
 
-def queue_ui_request(data, owner, action, focus=None, *, started_ms=None, panel=None):
+def _mac_in_sight(pid):
+    """Whether a window of that process is on the screen now, in the space of some display. Windows left on the
+    desktop are not while another app's full-screen space is in front. None: cannot tell."""
+    try:
+        import Quartz
+        rows = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, Quartz.kCGNullWindowID)
+        if rows is None:
+            return None
+        return any(row.get("kCGWindowOwnerPID") == pid and row.get("kCGWindowAlpha", 1) > 0 for row in rows)
+    except Exception:  # noqa: BLE001 - then the click toggles, as without this check
+        return None
+
+
+def queue_ui_request(data, owner, action, focus=None, *, started_ms=None, panel=None, in_sight=None):
     """Atomically address one running shell. A replacement shell ignores the old token. panel goes with "show": what
-    the sidebar shows on top ("notices", "update").
+    the sidebar shows on top ("notices", "update"). in_sight: see _mac_in_sight; left out when it is not known.
 
     True means that it will act: a shell about to end looks for requests and marks its lock as closing under the
     same guard (webui._last_look), so a request is either seen by it or refused here."""
@@ -254,6 +268,8 @@ def queue_ui_request(data, owner, action, focus=None, *, started_ms=None, panel=
         request["started_ms"] = started_ms
     if panel is not None:
         request["panel"] = panel
+    if in_sight is not None:
+        request["in_sight"] = in_sight
     with _mutex(data / ".locks.guard"):
         if read_json(data / "ui.lock") != owner:
             return False
@@ -286,11 +302,15 @@ def focus_review(data, *, started_ms=None, action="toggle", panel=None):
             return None if live is None or live.get("closing") else False
         if record.get("closing"):
             return None
+        extra = {}
         if sys.platform == "win32":
             _focus_windows(pid)
         elif sys.platform == "darwin":
+            seen = _mac_in_sight(pid)   # first: activating it can already switch to the space of its windows
+            if seen is not None:
+                extra["in_sight"] = seen
             _focus_mac(pid)
-        if queue_ui_request(data, record, action, started_ms=started_ms, panel=panel):
+        if queue_ui_request(data, record, action, started_ms=started_ms, panel=panel, **extra):
             return True
         live = health.read(lock)
         if live is None or (live.get("token") == record.get("token") and live.get("closing")):

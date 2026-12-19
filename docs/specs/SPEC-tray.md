@@ -52,7 +52,7 @@
 - **左键**：停止闪烁 → 启动 `main.py ui --stay`（同一个解释器；Windows 用 pythonw，`DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`；Mac `start_new_session=True`，参数和环境照扫描启动 ui 的那段代码，抽成共用函数）。`ui.lock` 已被持有（窗口开着）时这一版什么都不做（"跳到最前面"留到 P1）。
 - `main.py ui --stay`：只有一点改动——没有待审时**不自动关窗**，空状态的副标题换成安全墙状态那一行（`verdict.first_line` 去前缀）。后端在 `get_state`（或现有的初始数据接口）里多给 `stay: true` 和 `status_line`；`app.js` 只改逻辑（`stay` 为真时跳过自动关闭、副标题用 `status_line`），**不改样式和布局**。不带 `--stay` 时行为完全不变。
 - **右键菜单**（文字走 `swall.i18n`，中 / 英 / 日三套，语言取 `settings.json` 的设置，没存过时用系统显示语言，同审核窗口）：
-  - 展开或收起侧边栏（同左键）
+  - 展开或收起侧边栏（同左键；只在 Windows，macOS 的菜单不重复左键的功能）
   - 立即扫描：启动 `main.py scan`（同上的分离方式）；扫描自己的锁会挡住重复。
   - 退出 Dot Bridge：窗口和图标都消失，不再扫描，直到下次打开（§18）。不改登录时启动的设置。
 

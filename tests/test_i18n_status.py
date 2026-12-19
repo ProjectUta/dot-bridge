@@ -4,6 +4,7 @@ import ast
 import itertools
 from pathlib import Path
 import re
+import sys
 from tempfile import TemporaryDirectory
 import time
 from types import SimpleNamespace
@@ -332,7 +333,8 @@ class TrayLanguageTests(unittest.TestCase):
                     write_json(self.data / "settings.json", {"language": lang})
                     menu = tray.menu()
                     self.assertEqual(menu, [(key, i18n.t("tray_" + key, lang))
-                                            for key in ("open", "scan", "update", "quit")])
+                                            for key in (("scan", "update", "quit") if sys.platform == "darwin"
+                                                        else ("open", "scan", "update", "quit"))])
                     tray.refresh()
                     now = self.clock()
                     line = verdict.first_line(verdict.one_shot(self.data, now), now, lang=lang)
@@ -348,7 +350,7 @@ class TrayLanguageTests(unittest.TestCase):
                                          + "待审 3 封。")
                     elif lang == "en":
                         self.assertEqual(["".join(CJK.findall(text)) for text in shown],
-                                         ["", "", "星图", "", "", "", "", ""])   # only the group's own name
+                                         ["", "", "星图", ""] + [""] * len(menu))   # only the group's own name
                     else:
                         self.assertTrue(all(KANA.search(text) for text in shown), shown)
         self.assertEqual([row["text"] for row in self.store.read()["notices"]],
@@ -362,7 +364,7 @@ class TrayLanguageTests(unittest.TestCase):
             with self.subTest(system=system, saved=saved), self.system(system):
                 write_json(self.data / "settings.json", {} if saved is None else {"language": saved})
                 self.assertEqual(tray._lang(), lang)
-                self.assertEqual(tray.menu()[0][1], i18n.t("tray_open", lang))
+                self.assertEqual(tray.menu()[-1][1], i18n.t("tray_quit", lang))
                 with patch.object(verdict, "first_line", wraps=verdict.first_line) as first:
                     tray.refresh()
                 self.assertEqual(first.call_args.kwargs["lang"], lang)

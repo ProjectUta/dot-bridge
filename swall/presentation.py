@@ -82,6 +82,19 @@ class Card:
         if self.ready:
             self._present()
 
+    def reappear(self, started_ms=None):
+        """Open a card again that is open in another macOS space: put it away at once, unseen, and show it as if it
+        had been closed. Only raising it leaves a full-screen space in front if the card is pinned (see conceal)."""
+        self.refreshable.clear()
+        self.queue.put((self._reappear, (started_ms or time.time_ns() // 1_000_000,)))
+
+    def _reappear(self, started_ms):
+        if self.ready and self.visible and not (self.failed or self.paint_failed or self.closing
+                                                or self.motion and self.motion.origin is not None):
+            self.window.hide()
+            self.visible = False
+        self._request(True, None, started_ms)
+
     def _async(self, js, next_step):
         revision = self.revision
         self.window.evaluate_js(js, lambda value: self.queue.put((next_step, (revision, value))))

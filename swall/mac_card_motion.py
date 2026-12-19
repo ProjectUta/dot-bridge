@@ -135,6 +135,10 @@ class MacWindowMotion:
         """Whether the window is in the Dock; None if the main thread did not answer."""
         return self._dispatch(lambda native: bool(native.isMiniaturized()), recovery=True)
 
+    def on_active_space(self):
+        """Whether the window is in the space that is in front; None if the main thread did not answer."""
+        return self._dispatch(lambda native: bool(native.isOnActiveSpace()), recovery=True)
+
     @staticmethod
     def _reduce_motion():
         try:

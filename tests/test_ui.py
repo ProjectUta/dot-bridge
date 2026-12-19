@@ -1097,6 +1097,22 @@ class ReviewTests(unittest.TestCase):
         spawn.return_value.wait.assert_not_called()
         spawn.return_value.communicate.assert_not_called()
 
+    def test_reopen_setup_on_a_portable_install_uses_its_bundled_python(self):
+        # A portable install has no venv: Setup starts with runtime\cpython. Merging the macOS change to the same
+        # lines (Setup from Dot Bridge.app) must keep this.
+        import subprocess
+        import sys
+        if sys.platform == "darwin":
+            self.skipTest("macOS starts Setup from Dot Bridge.app when it can")
+        root = self.store.data / "Dot Bridge Portable"
+        (root / "runtime").mkdir(parents=True)
+        (root / "runtime/portable.json").write_text("{}", "utf-8")
+        with patch.object(webui.desktop, "ROOT", root), patch.object(subprocess, "Popen") as spawn:
+            self.assertEqual(self.api.open_setup_wizard(), {"ok": True, "code": "ok"})
+        spawn.assert_called_once()
+        self.assertEqual(spawn.call_args.args[0],
+                         [str(root / "runtime/cpython/pythonw.exe"), "-I", str(root / "main.py"), "setup"])
+
     def test_setup_step_is_validated_and_forwarded_to_existing_window(self):
         with patch.object(webui.desktop, "launch") as launch:
             self.assertFalse(self.api.open_setup_wizard("ai&preview=1")["ok"])
@@ -3771,6 +3787,49 @@ function load(platform, hash, search = "") {
             webui._toggle_requested(self.api, 9)              # 1.5 s on: a raise again
             self.api._drawer_card.request.assert_called_with(True, started_ms=9)
             self.assertTrue(self.api._drawer_open)
+
+    def test_one_click_brings_the_sidebar_out_of_another_space(self):
+        # macOS: it is open on the desktop while the user is in a full-screen app. The first click used to put it
+        # away there, unseen, and only the second one showed it.
+        card = Mock(visible=True, closing=False, motion=Mock(origin=None))
+        card.motion.miniaturized.return_value = False
+        self.api._drawer_card, self.api._present_chat = card, Mock()
+        self.api._drawer_open, self.api._chat_open = True, True
+        with patch.object(sys, "platform", "darwin"):
+            for in_sight, here in ((False, False), (False, True), (None, False), (True, False)):
+                card.reset_mock()
+                card.motion.on_active_space.return_value = here   # True: the click has switched spaces already
+                webui._toggle_requested(self.api, 5, in_sight=in_sight)
+                card.reappear.assert_called_once_with(5)
+                card.request.assert_not_called()
+            card.reset_mock()
+            card.visible = False                                  # clicked again while it is on its way
+            webui._toggle_requested(self.api, 6, in_sight=False)
+            card.reappear.assert_not_called()
+            card.request.assert_not_called()
+            self.assertTrue(self.api._drawer_open and self.api._chat_open)
+            self.api._present_chat.assert_not_called()
+            card.visible, card.motion.on_active_space.return_value = True, True
+            webui._toggle_requested(self.api, 7, in_sight=True)   # in front of the user: put away
+            card.request.assert_called_once_with(False, started_ms=7)
+            self.assertFalse(self.api._drawer_open)
+
+    def test_reappearing_card_is_put_away_and_shown_as_from_closed(self):
+        from swall.presentation import Card
+        events, window = [], Mock()
+        window.hide.side_effect = lambda: events.append("hide")
+        card = Card(window, "drawer", self.store, lambda: events.append("show"))
+        self.addCleanup(card.close)
+        card.motion = Mock(origin=None)
+        card.motion.conceal.side_effect = lambda: events.append("conceal")   # leaves the full-screen space
+        card.motion.frames.side_effect = lambda opened: iter(())
+        card.ready = card.visible = card.opened = True
+        card.reappear(5)
+        done = Event()
+        card.queue.put((done.set, ()))
+        self.assertTrue(done.wait(2))
+        self.assertEqual(events, ["hide", "conceal", "show"])
+        self.assertTrue(card.visible and card.opened)
 
     def test_only_a_settled_open_sidebar_can_be_buried(self):
         card = Mock(visible=True, closing=False, motion=Mock(origin=None, hwnd=77))
