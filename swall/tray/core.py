@@ -261,8 +261,25 @@ class Tray:
         with contextlib.suppress(OSError):
             (self.data / running.ASKED).unlink(missing_ok=True)
 
+    def _crash_told(self, now):
+        """The unexpected stop before this start has been reported (red, once, on this start): a scan has gone through
+        since, or it has been said for health.T_STALE. From then on the icon, its blinking and the first line of the
+        session report are about now."""
+        try:
+            if now["awake"] - self.anchor["awake"] >= health.T_STALE:
+                return True
+            report = health.read(self.data / health.HEALTH)
+            last = report.get("last_end") if isinstance(report, dict) else None
+            return (isinstance(last, dict) and last.get("result") in verdict.DONE
+                    and verdict.fresh(last.get("at"), now, self.anchor["awake"]))
+        except (TypeError, KeyError):
+            return False
+
     def refresh(self, now=None, *, acknowledge=False, lang=None):
         now = now or health.now()
+        if self.previous_crash is not None and self._crash_told(now):
+            self.previous_crash = None
+            self._save(now)   # what the verdict reads (tray.json), before it is judged
         # TODO(B1): tray-owned wake anchors, confirmation and hysteresis.
         result = verdict.one_shot(self.data, now)
 

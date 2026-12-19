@@ -866,6 +866,32 @@ class AskedScanTests(AskedScanCase):
             self.assertTrue(schedule.lock_held(self.data))   # held: by whoever holds it now
         self.assertEqual(health.read(lock)["token"], "3" * 32)
 
+    def test_an_unexpected_stop_is_red_once_and_a_good_scan_ends_it(self):
+        self.settings(tray_enabled=True)
+        write_json(self.data / "state.json", {"tray_letters": [Store.key("chat", "one.md", "original")]})
+        for scanned in (True, False):
+            with self.subTest(scanned=scanned):
+                self.open_and("crash")
+                with self.tray() as tray:
+                    self.assertEqual(tray.icon, "red")                  # said on this start
+                    self.assertIn("上次意外停止", self.line())
+                    self.assertFalse(tray.blinking)
+                    self.clock.advance(30)
+                    tray.refresh()
+                    self.assertEqual(tray.icon, "red")                  # not yet: nothing has been scanned since
+                    if scanned:
+                        self.ended("0123abcd")
+                    else:
+                        self.clock.advance(health.T_STALE)
+                    tray.refresh()
+                    self.assertIsNone(health.read(self.data / "tray.json")["previous_crash"])
+                    self.assertNotIn("意外停止", self.line())
+                    if scanned:
+                        self.assertEqual(tray.icon, "normal")
+                        self.assertTrue(tray.blinking)                  # the letter that came makes it blink again
+                    tray.leave("quit")
+                write_json(self.data / "health.json", healthy(self.clock()))
+
     def test_opening_it_again_while_it_runs_scans(self):
         from swall.state import FileLock
         request = self.data / desktop.SCAN_REQUEST
