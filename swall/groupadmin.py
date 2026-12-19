@@ -141,9 +141,10 @@ def _check_locations(store, repos, dest, folder=None, current=None):
         raise i18n.coded(ValueError("工作目录与 Dot Bridge 克隆重叠"), "workdir_overlap")
 
 
-def _workdir(value, key=None):
+def _workdir(value, key=None, *, remote="origin"):
     """A folder chosen as a group's working folder: the root of a clone of the group's repository, not the home
-    folder, a drive root or install files. The installation's work subtree is reserved for workspaces."""
+    folder, a drive root or install files. The installation's work subtree is reserved for workspaces. remote: the
+    remote that is the repository (a device card's project folder may have it as Dot Bridge's own remote)."""
     if not isinstance(value, (str, Path)) or not str(value).strip():
         raise i18n.coded(ValueError("请选择 Git 工作树根目录"), "workdir_invalid")
     try:
@@ -156,10 +157,10 @@ def _workdir(value, key=None):
         raise i18n.coded(ValueError("工作目录不能是用户主目录或磁盘根目录"), "workdir_invalid")
     if _overlap(path, ROOT) and not path.is_relative_to(ROOT / "work"):
         raise i18n.coded(ValueError("工作目录不能与 Dot Bridge 安装目录重叠"), "workdir_overlap")
-    return _clone_root(path, key)
+    return _clone_root(path, key, remote)
 
 
-def _clone_root(path, key):
+def _clone_root(path, key, remote="origin"):
     git = Git(path, create_hooks=False)
     try:
         top = git.text("rev-parse", "--show-toplevel")
@@ -167,7 +168,7 @@ def _clone_root(path, key):
         top = ""
     if not top or Path(top).resolve() != path:
         raise i18n.coded(ValueError("请选择 Git 工作树根目录"), "workdir_invalid")
-    origin = git.run("config", "--get", "remote.origin.url", check=False).stdout.decode("utf-8", "replace").strip()
+    origin = git.run("config", "--get", f"remote.{remote}.url", check=False).stdout.decode("utf-8", "replace").strip()
     if not origin.startswith(("https://github.com/", "git@github.com:")):
         raise i18n.coded(ValueError("工作目录的 origin 与群组不符"), "workdir_mismatch")
     actual = parse_link(origin)
@@ -572,7 +573,8 @@ def _remove_plan(store, config, entry, *, include_clone=True):
     files = set()
 
     def handoff(item):
-        path = store.handoff_path(item)
+        # Where a handoff file was before each group had a folder of its own (the folder goes as a whole below).
+        path = store.data.absolute() / "handoff" / store.handoff_path(item).name
         files.update((path, path.with_suffix(".command")))
 
     for path in _safe_child(store.data, "handoff").glob("*.json"):
@@ -600,13 +602,13 @@ def _remove_plan(store, config, entry, *, include_clone=True):
         state["notices"] = [row for row in state["notices"] if row["key"] not in aliases]
         ids = {row["id"] for row in state["notices"]}
         state["notice_tray"] = [i for i in state.get("notice_tray", []) if i in ids]
-    for field in ("handled", "handed_off_at", "handoff_backends", "plans", "mentions", "mention_retries", "seen", "shown",
-                  "own_status_commits"):
+    for field in ("handled", "handed_off_at", "handoff_backends", "handoffs", "plans", "mentions", "mention_retries",
+                  "seen", "shown", "own_status_commits"):
         mapping = state.get(field, {})
         for token in list(mapping):
             parts = json.loads(token)
             if parts[0] in aliases:
-                if field in ("handled", "handed_off_at", "handoff_backends") and len(parts) == 3:
+                if field in ("handled", "handed_off_at", "handoff_backends", "handoffs") and len(parts) == 3:
                     handoff(dict(zip(("repo", "filename", "fingerprint"), parts)))
                 del mapping[token]
 
@@ -629,7 +631,7 @@ def _remove_plan(store, config, entry, *, include_clone=True):
         for alias in aliases:
             settings.get(field, {}).pop(alias, None)
     for alias in aliases:
-        files.update((changes._directory(store, alias), history._cache_path(store.data, alias)))
+        files.update((changes._directory(store, alias), history._cache_path(store.data, alias), store.handoff_dir(alias)))
     from .bridgeadmin import _receipt
     for operation in ("invite", "join-roster", "announce", "leave", "create", "upgrade"):
         files.add(_receipt(store, operation, key))

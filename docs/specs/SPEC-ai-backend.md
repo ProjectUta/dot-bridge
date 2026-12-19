@@ -101,27 +101,27 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
   - **codex**（Codex 桌面软件，已实测）：`codex://new?prompt=<提示词>&path=<仓库绝对路径>`。官方文档：<https://learn.chatgpt.com/docs/reference/commands>。
   - **agy**（Antigravity 桌面软件，已实测）：`antigravity://new?prompt=<提示词>`。
     - 这个格式没有文档，是从 Antigravity 2.38 的界面代码里查到的：任意 host 都行，读取 `prompt` 和 `project`（或 `section`）参数。
-    - `project` 要填 Antigravity 内部的项目 ID，填路径或名字都选不中，还会弹出项目列表。不带这个参数时，沿用当前选中的项目。所以配置里新增可选项 `antigravity_project`：有值才加 `&project=<值>`，默认不加。
+    - `project` 要填 Antigravity 内部的项目 ID，填路径或名字都选不中，还会弹出项目列表。不带这个参数时，沿用当前选中的项目。所以配置里新增可选项 `antigravity_project`：有值才加 `&project=<值>`，默认不加。群信转给它时链接里没有工作目录，有这个值就在那个项目里打开：转交去处里这一项带上 `project`，对话框照写“会在 Antigravity 的项目 X 里打开”（2026-12 转交重做）。设备消息不加这个参数。
     - 输入框里已有文字时，新提示词会追加在后面（`appendToExisting`），README 写明。
   - 参数一律用 `urllib.parse.quote(..., safe="")` 编码，通过现有的 `opener`（Windows 上是 `os.startfile`，macOS 上是 `/usr/bin/open`）打开，不经过 shell。
   - 选 CLI 时在仓库目录开新终端，Windows 用 `CREATE_NEW_CONSOLE`，macOS 用 Terminal 打开 `.command` 脚本。
   - 交接单路径必须在 `store` 的交接目录之下，并且只含可打印字符，否则拒绝（保留 `_check_path`）。
-  - opener 抛错时，沿用现有的退路：打开交接单所在目录，返回 False。
-- 交接成功后，`handoff_backend` 记录当时的去处 id（桌面应用沿用后端 id，CLI 为 `<后端>-cli`）。
-- **已定**：设置里单独选“转到”的去处。列表先列本机装了的桌面应用，再列可用的 CLI，两组内都按 Claude、Codex、Antigravity 排序，最后总有“只打开交接单所在文件夹”。
-  - 已保存的去处仍可用就用它。没选过或已选去处不可用时，依次取当前分析后端的桌面应用、同一后端的 CLI、列表里的第一个去处。例如用 Claude 分析，只装了 Claude CLI 和 Codex 桌面应用时，默认转到 Claude CLI。
+  - opener 抛错时返回 `failed` 和 `open_failed`，由用户在对话框里换个去处，不再改开文件夹或别的去处（2026-12 转交重做）。
+- 每次转交在 `handoffs[信件键]` 记一条记录（去处 id、方式、时间、结果），不再写 `handoff_backend`；转交不算已读。
+- **已定（2026-12 改）**：每次转交在对话框里选去处。列表先列本机装了的桌面应用，再列可用的 CLI，两组内都按 Claude、Codex、Antigravity 排序，最后总有“只打开交接单所在文件夹”和“复制交接提示”。设置里只选对话框先选好的那个（`set_handoff_default`）。
+  - 已保存的去处仍可用就先选好它；已选去处本机没有了时不预选、不替换，并说明。没选过时推荐当前分析后端的桌面应用、同一后端的 CLI、列表里的第一个去处。
   - 点击当前显示的默认去处也会保存。切换分析后端后重新读取设置：已选去处仍可用时继续用它，使用默认去处时按新后端重算。
   - 分析后端列表只列可用的 CLI，当前后端是例外：即使找不到也列出，置灰并说明原因。详见 [UI 接口的 AI 后端一节](../API-client-v2.md)。
 
 ### 2.6 webui 与诊断
 
 - `get_state()` 顶层新增 `"backend": {"id": "codex", "label": "Codex"}`，表示当前设置的后端。
-- `get_state().handoff_target` 给出当前交接去处的 id 和显示名。`letter.handoff.backend_label` 取交接时记录的去处；旧记录没有这项时填 `"Claude"`。
+- `get_state()`、`get_settings()`、`client_preferences()` 都给同一个 `handoff_targets`（TargetView）。不认识的去处显示“未知去处”，不再当成 Claude。
 - `letter` 新增 `analysis_backend_label`，表示这份分析由哪个后端生成；旧缓存没有这项时填 `"Claude"`。
-- 格式正确的信成功转到 AI 时提示 `已交给 <label> 处理`，由 Dot Bridge 在后台同步本人回执。只打开文件夹时提示手动打开交接单，信件留在待审队列。
+- 转到 AI 后按结果如实提示（桌面应用只预填，要用户切过去按发送；CLI 在新终端里启动；只打开文件夹；复制了提示）。任何结果都不同步回执，信件留在待审队列。
 - 新增方法，并加入 `_METHODS`：
-  - `get_settings()`：只读，完整示例见 `docs/API-client-v2.md`。`backend` 和 `options` 给出分析后端及选项，`available` 表示能否解析出可执行文件。`handoff` 是当前生效的去处，`handoff_saved` 表示它是否来自已保存的选择，`handoff_options` 列出可选去处。
-  - `set_handoff(id)`：接受当前可用的去处，保存到 `data/settings.json` 的 `handoff_target`。
+  - `get_settings()`：只读，完整示例见 `docs/API-client-v2.md`。`backend` 和 `options` 给出分析后端及选项，`available` 表示能否解析出可执行文件。`handoff_targets` 是转交去处（TargetView）。
+  - `set_handoff_default(id)`：接受当前可用的去处（含 `file`、`clipboard`），保存到 `data/settings.json` 的 `handoff_target`；传 null 删掉。
   - `set_backend(id)`：写操作，与其他写操作共用写锁。`id` 不合法或对应后端不可用时，返回 `{"ok": false, "error": ...}`；成功时写入 `data/settings.json`，返回 `{"ok": true, "message": "已切换到 <label>，之后的分析都用它"}`。
 - 切换后端后**不重做已有的分析缓存**，新信和新改动用新后端。
 - `scan.py` 的诊断（`Claude 路径：…`）改为输出当前后端名和它的解析结果。session-report 的第一行补上"AI 后端：<label>"。
@@ -144,7 +144,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 
 ### 3.1 接口（冻结）
 
-见第 2.6 节：`get_state().backend`、`get_state().handoff_target`、`letter.handoff.backend_label`、`letter.analysis_backend_label`、`get_settings()`、`set_backend(id)`、`set_handoff(id)`。
+见第 2.6 节：`get_state().backend`、`get_state().handoff_targets`、`letter.analysis_backend_label`、`get_settings()`、`set_backend(id)`、`set_handoff_default(id)`（2026-12 转交重做后；`handoff_target`、`letter.handoff`、`set_handoff` 已删）。
 
 ### 3.2 界面
 
@@ -152,10 +152,9 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 - 点击后弹出一个小面板，标题"AI 助手"：
   - 分析后端和“转到”各有一组单选项，按第 2.5 节列出。
   - 分析后端选项下方用小字显示 `detail`；`available: false` 的选项置灰，不能选。
-  - 点选后调用对应的 `set_backend` 或 `set_handoff`，用现有的提示样式显示返回的 `message` 或 `error`。
+  - 点选后调用对应的 `set_backend` 或 `set_handoff_default`，用现有的提示样式显示返回的 `message` 或 `error`。
   - 点面板外部或按 Esc 关闭面板。
-- 交接按钮写“转到 <当前去处>”，选 `file` 时写“打开交接单”。格式错误信的说明也写当前去处，选 `file` 时说明可以打开交接单所在文件夹。
-- 交接横幅（约 361、786、830 行）的"已转到 Claude"改为 `已转到 ${letter.handoff.backend_label}`。
+- 交接按钮写“转到 AI…”，点了弹出对话框每次选去处（2026-12 改）。卡片在按钮下方写最近一次“已转给 <去处> · 时间”和“打开交接单”。
 - 分析卡片的角落用小字显示"由 ${analysis_backend_label} 分析"。
 - 预览用的模拟数据同步设置和交接接口，方便脱离后端预览。
 - `tests/test_web_static.py` 如果会检查静态文本，同步修改。

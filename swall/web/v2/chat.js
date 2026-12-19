@@ -700,6 +700,24 @@
     return null;
   }
 
+  // The one handoff dialog (handoff_dialog.js) for this letter; the last target it reached is preselected again.
+  function openHandoffDialog(msg, btn) {
+    btn.disabled = true;
+    var ref = { group: msg.group || state.groupId, filename: msg.filename, blob: msg.blob || null };
+    window.DotBridgeHandoff.open({
+      refs: [ref],
+      lastTarget: window.DotBridgeHandoff.lastTarget(msg.handoffs),
+      onDone: function (res) {
+        refreshLocal();
+        showToast(window.DotBridgeHandoff.outcomeText(res), 4000);
+      },
+      onSettled: refreshLocal
+    }).then(function (res) {
+      btn.disabled = false;
+      if (res && res.ok === false) showToast(res.error || T("chat.handoff_failed"));
+    });
+  }
+
   function canMarkMessageRead(msg) {
     return Boolean(msg && msg.folder === "inbox" && msg.unread && !msg.delivery_failed);
   }
@@ -1946,25 +1964,28 @@
       offer("read", readBtn, "chat.mark_read_btn");
     }
 
-    if (msg.pending && msg.queue_key) {
+    var handoffs = Array.isArray(msg.handoffs) ? msg.handoffs : [];
+    var lastHandoff = handoffs.length ? handoffs[handoffs.length - 1] : null;
+    // Handing off is not reading: a waiting letter keeps its button, and one that is no longer waiting can go
+    // again from its record (its handoff file, made again from the reviewed copy when it has gone).
+    if ((msg.pending && msg.queue_key) || (lastHandoff && !msg.format_error)) {
       var aiBtn = document.createElement("button");
       aiBtn.className = "btn-soft";
       aiBtn.type = "button";
-      aiBtn.disabled = msg.format_error || (msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true);
-      var aiLabel = aiBtn.disabled ? "chat.handoff_wait" : (msg.handed_off ? "chat.handoff_again" : "chat.handoff_btn");
+      aiBtn.disabled = msg.pending ? Boolean(msg.format_error
+        || (msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true)) : false;
+      // Read while it is open, the button keeps its words (and its width): nothing next to it moves.
+      var aiLabel = aiBtn.disabled ? "chat.handoff_wait"
+        : (msg.pending || offered.handoff === "chat.handoff_btn" ? "chat.handoff_btn" : "chat.handoff_again");
       aiBtn.textContent = T(aiLabel);
       aiBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
-        window.DotBridgeData.handoff(msg.queue_key).then(function (res) {
-          if (res && res.ok === false) {
-            showToast(res.error || T("chat.handoff_failed"));
-            return;
-          }
-          refreshLocal();
-          showToast((res && res.message) || T("chat.handoff_done"));
-        });
+        openHandoffDialog(msg, aiBtn);
       });
       offer("handoff", aiBtn, aiLabel);
+    }
+
+    if (msg.pending && msg.queue_key) {
 
       var ignoreBtn = document.createElement("button");
       ignoreBtn.className = "btn-soft";
@@ -2038,6 +2059,16 @@
       if (btn) acts.appendChild(btn);
     });
     dig.appendChild(acts);
+
+    // Where the letter went last, below the buttons. A letter that can be handed off keeps the line, empty until
+    // then, and so does an open letter that had it (read meanwhile): nothing moves when a record comes or the
+    // letter is marked as read (the feed keeps its end in view).
+    if (lastHandoff || (msg.pending && msg.queue_key) || offered.handoffLine) {
+      offered.handoffLine = true;
+      var handoffLine = window.DotBridgeHandoff.recordLine(lastHandoff, function (text) { showToast(text); });
+      part(handoffLine, "handoff");
+      dig.appendChild(handoffLine);
+    }
 
     if (state.fullBodyOpen[msgKey]) {
       var bodyBox = document.createElement("div");
@@ -3194,7 +3225,10 @@
         pending: Boolean(m.pending),
         unread: Boolean(m.unread),
         seen: Boolean(m.seen),
-        handed_off: Boolean(m.handed_off),
+        // Every handoff record shows on the card: a new one (handed off again) or a handoff file gone redraws it.
+        handoffs: (Array.isArray(m.handoffs) ? m.handoffs : []).map(function (r) {
+          return [r.id, r.outcome, r.note, r.label];
+        }),
         starred: Boolean(m.starred),
         risk_level: m.risk_level || null,
         suspicious_instructions: m.suspicious_instructions || [],

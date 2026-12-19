@@ -452,7 +452,7 @@ def pending_index(store, items=None, *, reader=None, lang="zh", with_points=Fals
         _, items = store.snapshot()
     index = {}
     for item in items:
-        entry = dict(queue_key=store.item_key(item), handed_off=bool(item.get("handed_off")))
+        entry = dict(queue_key=store.item_key(item))
         if reader is not None:
             report, error = analyze.cached_analysis(item, reader, lang)
             risk = analyze.prior_risk(item, reader)

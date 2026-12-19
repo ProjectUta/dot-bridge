@@ -7,19 +7,13 @@ MESSAGES = {
     "archive_scan": ('扫描待推送内容', 'Scan outgoing changes', 'プッシュする内容を検査'),
     "archive_branch": ('创建分支 {value}', 'Create branch {value}', 'ブランチ {value} を作成'),
     "archive_orphan": ('创建无历史分支 {value}', 'Create orphan branch {value}', '履歴のないブランチ {value} を作成'),
-    "archive_remote": ('添加远端 origin {value}', 'Add origin {value}', 'リモート origin に {value} を追加'),
+    "archive_remote": ('添加远端 {remote}：{value}', 'Add remote {remote}: {value}', 'リモート {remote} に {value} を追加'),
     "archive_private": ('创建私有仓库 {value}', 'Create private repository {value}', '非公開リポジトリ {value} を作成'),
-    "archive_rename": ('将 origin 改名为 {value}', 'Rename origin to {value}', 'origin を {value} に変更'),
     "archive_ignore": ('写入 .gitignore', 'Write .gitignore', '.gitignore を作成'),
     'card_confirm': (
         '向用户展示完整预览，同意后才运行 handoff --confirm {digest}',
         'Show the full preview. Only after approval run handoff --confirm {digest}',
         '全文を示し、同意後にのみ handoff --confirm {digest} を実行してください。',
-    ),
-    'card_manual': (
-        '手动',
-        'Manual',
-        '手動',
     ),
     'device_checkout': (
         '从这里接着做，先核对交接单与代码是否一致。工作目录「{folder}」，已检出 {commit}。',

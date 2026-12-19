@@ -4,7 +4,6 @@ import copy
 import hashlib
 import json
 import re
-import stat
 import subprocess
 import sys
 import time
@@ -21,7 +20,8 @@ from .analyze import SCHEMA_VERSION, analysis_cache_matches, analyze_letter, gat
 from .gitio import Git, GitError, checked_sha
 from .parser import FormatError, parse_absent, parse_departed, parse_roster, parse_letter, same_except_ticks, valid_filename
 from .send import gh_command, letter_timestamp_and_title, owed_mentions, retry_mentions
-from .state import FileLock, LockBusy, device_keys, pending_keys, read_json
+from .locations import reviewed_copy
+from .state import FileLock, LockBusy, device_keys, handed, pending_keys, read_json
 
 try:
     from . import health
@@ -543,17 +543,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
             _hook("note_locked")
             migrate(store, config["repos"], config_path)
             sleep = _refreshing(sleep, lock.refresh)
-            cutoff = time.time() - 7 * 24 * 3600
-            handoff = store.data / "handoff"
-            for path in (() if handoff.is_symlink() else handoff.glob("*")):
-                if not re.fullmatch(r"[0-9a-f]{24}\.(?:md|json)", path.name):
-                    continue
-                try:
-                    info = path.lstat()
-                    if stat.S_ISREG(info.st_mode) and info.st_mtime < cutoff:
-                        path.unlink(missing_ok=True)
-                except OSError as error:
-                    failures.append(f"清理交接单 {path.name} 失败：{error}")
+            from .handoff import sweep
+            failures.extend(sweep(store))
             migrating = store.read().get("version", 0) < STATE_VERSION
             if migrating:
                 with store.edit() as state:
@@ -881,6 +872,11 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                 lock.refresh()
                 with store.edit() as state:
                     state["version"] = STATE_VERSION
+            try:
+                from .handoff import remind
+                remind(store, config["repos"])   # a letter handed off a day ago and still not marked as read
+            except (OSError, ValueError):
+                pass   # a reminder never stops the scan; the next one tries again
             _hook("note_summary", partial(_summary, store, config["repos"], no_ai=no_ai))
             if not _quitting():   # what is new is shown at the next start: nothing is noted as shown here
                 maybe_launch_ui(store, config["repos"], launch)
@@ -944,7 +940,7 @@ def _snapshot_report(config, repo, store, git, gh_runner):
         banner = (banner + "\n" + observed + i18n.t("session_recheck", lang)).lstrip()  # i18n: cli
     bridge = repo.get("scope") == "bridge"
     if bridge:
-        folder = str(Path(repo["path"]) / ".bridge")
+        folder = str(reviewed_copy(repo))
         pin = previous.get("approved_sha") or checked_sha(previous)
         if not pin:
             steps = (i18n.t("session_scan", lang), i18n.t("session_bridge_wait", lang, folder=folder),
@@ -1264,9 +1260,12 @@ def _summary(store, repos, *, no_ai=False):
         explain = sum(1 for repo in repos
                       for entry in state["repos"].get(group_key(repo), {}).get("warning_changes", {}).values()
                       if entry.get("explain_status") == "error")
+        handoffs = state.get("handoffs", {})
         return {"attention": {"letters": len(pending) + len(device_keys(state)),
                               "warnings": sum(len(paths) for _, paths, _ in warnings),
-                              "handed_off": sum(1 for status in state["handled"].values() if status == "handed_off")},
+                              # Handed off to an AI and still not marked as read.
+                              "handed_off": sum(1 for item in pending
+                                                if any(map(handed, handoffs.get(store.item_key(item), ()))))},
                 "notes": {"analysis_errors": len(errors),
                           "analysis_error_text": str(errors[0]["analysis_error"])[:200] if errors else None,
                           "analysis_waiting": 0 if no_ai else sum(1 for item in pending if item.get("analysis_pending")),

@@ -419,7 +419,7 @@ class DevicesTests(RepositoryFixture):
         row = p.parse(Git(self.origin).blob("main", path))
         self.edit(remote.LETTERS + "/" + a + "-2.json", p.canonical(dict(row, seq=2, body="fake")))
         open_target = handoff.open_handoff
-        with patch("swall.handoff.open_handoff", return_value=True) as launch, \
+        with patch("swall.handoff.open_handoff", return_value={"outcome": "prefilled"}) as launch, \
                 patch("swall.handoff.available_targets", return_value=["codex"]):
             with patch("swall.updates.check"):
                 popup = Mock()
@@ -448,10 +448,19 @@ class DevicesTests(RepositoryFixture):
             self.assertNotIn("main.py", note)
             opened = Mock()
             repo, path, target = launch.call_args.args
-            self.assertTrue(open_target(repo, path, target, data=self.b._store.data, opener=opened))
-            self.assertIn("device-workspace", opened.call_args.args[0])
-            self.assertNotIn("description", opened.call_args.args[0])
-            self.assertTrue(self.b._store.read()["outbox"])
+            # No folder chosen for device messages: no AI is opened anywhere (never in the data folder).
+            self.assertIsNone(launch.call_args.kwargs["workspace"])
+            result = open_target(repo, path, target, data=self.b._store.data, opener=opened, workspace=None,
+                                 available=["codex"])
+            self.assertEqual(result["code"], "no_workspace")
+            opened.assert_not_called()
+            # A handoff is not a read: no receipt is queued, the message stays unread and can go again.
+            state = self.b._store.read()
+            self.assertEqual(state["outbox"], {})
+            self.assertEqual(state["handoffs"][self.b._store.key("devices", item["id"])][-1]["outcome"], "prefilled")
+            again, = self.b.client_devices_messages(a)["messages"]
+            self.assertTrue(again["handoff_ready"] and not again["read"])
+            self.assertEqual([r["outcome"] for r in again["handoffs"]], ["prefilled"])
 
     def test_rename_requires_fresh_analysis_and_review_of_the_same_envelope(self):
         a, b = self.pair()
@@ -485,7 +494,7 @@ class DevicesTests(RepositoryFixture):
         self.assertEqual(raw, old["raw"].replace("Notebook", "书房电脑"))
         self.assertIn("Desk → 书房电脑", raw)
         self.assertNotIn(handoff.END, raw)
-        with patch("swall.handoff.open_handoff", return_value=False) as launch:
+        with patch("swall.handoff.open_handoff", return_value={"outcome": "folder"}) as launch:
             result = self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)
             self.assertTrue(result["ok"], result)
             note = launch.call_args.args[1].read_bytes().decode("utf-8")

@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 
 import swall
 from main import main
-from swall import changes, desktop, gitio, health, running, verdict
+from swall import changes, desktop, gitio, handoff, health, running, verdict
 from swall import scan as scanner
 from swall.gitio import Git, GitError
 from swall.scan import fetch_with_retry, scan
@@ -891,7 +891,9 @@ class SummaryTests(ScanHealthCase):
                                            "analysis_waiting": 0, "explain_errors": 0, "status_errors": 0,
                                            "mention_failures": 0, "budget_cut": False, "hook_errors": []})
         self.assertEqual(self.ack(self.reader.pin("main")), 0)
-        self.store.finish(self.pending()[ONE], "handed_off")
+        # Handed off to an AI and not marked as read: still waiting, and counted as such.
+        one = self.store.item_key(self.pending()[ONE])
+        handoff.add_records(self.store, [(one, handoff.new_record("codex", {"outcome": "prefilled"}, at=time.time()))])
         (self.writer.repo / "notes.txt").write_bytes(b"new")
         self.publish()
         self.change_analyzer.return_value = (None, "解读失败")
@@ -901,10 +903,11 @@ class SummaryTests(ScanHealthCase):
         with patch("swall.scan.retry_mentions"):
             _, record = self.run_scan()
         attention, notes = record["attention"], record["notes"]
-        self.assertEqual(attention, {"letters": 2, "warnings": 1, "handed_off": 1, "run": record["last_end"]["run"]})
+        self.assertEqual(attention, {"letters": 3, "warnings": 1, "handed_off": 1, "run": record["last_end"]["run"]})
         self.assertEqual((notes["analysis_errors"], notes["explain_errors"], notes["mention_failures"]), (1, 1, 1))
         # 摘要出错：结果和扫描交付的东西不变，保留上次的摘要。
-        self.store.finish(self.pending()[TWO], "handed_off")
+        for name in (ONE, TWO):
+            self.store.finish(self.pending()[name], "marked_read")
         with patch("swall.scan._summary", side_effect=RuntimeError("摘要坏了")), patch("swall.scan.retry_mentions"):
             errors, record = self.run_scan()
         self.assertEqual((errors, record["last_end"]["result"]), ([], "ok"))

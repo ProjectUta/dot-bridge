@@ -371,12 +371,12 @@ class HistoryTests(RepositoryFixture):
         with store.edit() as state:
             state["repos"]["chat"] = self.record
         api = Api({"repos": [self.repo, dict(self.repo, name="other")]}, store)
-        item = dict(repo="chat", filename=NEW, fingerprint="f", pinned=self.sha, handed_off=True,
+        item = dict(repo="chat", filename=NEW, fingerprint="f", pinned=self.sha,
                     analysis_version=analyze.SCHEMA_VERSION, analysis_language="zh", analysis=VALID)
         store.put(item)
         # An incomplete scan has already queued a replacement for another filename.
         store.put(dict(item, filename=OWN, pinned="b" * 40))
-        entry = dict(queue_key=store.item_key(item), handed_off=True)
+        entry = dict(queue_key=store.item_key(item))
         self.assertEqual(history.pending_index(store)[("chat", NEW)], entry)
         old, new, _, own, _ = api.client_letters("chat")["letters"]
         self.assertEqual({k: new[k] for k in entry}, entry)

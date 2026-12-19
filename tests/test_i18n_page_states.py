@@ -370,14 +370,19 @@ class SetupPreferenceTests(unittest.TestCase):
     WIZARD = r"""
 const calls = [];
 let answer = () => ({ok: true});
-let prefs = {ok: true, language: "en", languages: [], default_workdir: null, handoff_saved: false, handoff_target: null,
-             handoff_options: [{id: "codex-cli", label: "Codex CLI"}, {id: "claude-cli", label: "Claude Code CLI"}]};
+// The one TargetView; saved through set_handoff_default, recorded in calls like the other preferences.
+const view = saved => ({options: [{id: "codex-cli", label: "Codex CLI", kind: "cli"}, {id: "claude-cli", label: "Claude Code CLI", kind: "cli"},
+                                  {id: "file", label: "Just open the handoff folder", kind: "file"},
+                                  {id: "clipboard", label: "Copy the handoff prompt", kind: "clipboard"}],
+                        default: saved, default_missing: null, suggested: "codex-cli"});
+let prefs = {ok: true, language: "en", languages: [], default_workdir: null, handoff_targets: view(null)};
 let left = 0;
 const page = openPage("setup.html", {api: {
   client_handshake: () => ({ok: true, language: "en"}), client_preferences: () => prefs,
   client_setup_status: () => ({ok: true, ready: false, git: {available: true}, gh: {available: true}, github: {},
                                identity: {}, cli: [], api: [], options: []}),
   client_set_preferences: values => { calls.push(values); return answer(values); },
+  set_handoff_default: id => { calls.push({handoff_target: id}); return Object.assign({targets: view(id)}, answer({handoff_target: id})); },
   setup_later: () => { left++; return {ok: true}; }}});
 await page.settle();
 const chip = at => $("pref-handoff-list").children[at];
@@ -389,7 +394,7 @@ const shown = id => hidden($(id)) ? "" : $(id).textContent;
     def test_a_choice_is_saved_when_it_is_made(self):
         node(self, self.WIZARD + r"""
 assert.equal($("pref-save-btn"), null);
-prefs = Object.assign({}, prefs, {handoff_target: "codex-cli", handoff_saved: true});
+prefs = Object.assign({}, prefs, {handoff_targets: view("codex-cli")});
 const first = chip(0);
 first.focus();
 page.fire(first, "click");
@@ -412,6 +417,40 @@ await page.settle();
 assert.deepEqual(calls.slice(2), [{default_workdir: null}]);
 // Every choice is on screen by itself: nothing says that it was saved.
 assert.ok(!visibleTexts("").some(text => /saved|saving|recommended/i.test(text)), visibleTexts("").join("|"));
+""")
+
+    def test_the_saved_target_is_named_as_in_the_sidebar_and_a_lost_one_is_never_replaced(self):
+        node(self, self.WIZARD + r"""
+const words = () => [$("pref-handoff-label").textContent, $("pref-handoff-hint").textContent,
+                     [...$("pref-handoff-list").children].map(el => el.textContent.trim())];
+assert.deepEqual(words(), ["Preselected handoff target", "Each handoff still asks where it goes; this only preselects one.",
+  ["Codex CLI", "Claude Code CLI", "Just open the handoff folder", "Copy the handoff prompt", "Suggested (Codex CLI)"]]);
+assert.equal($("pref-handoff-label").textContent, DotBridgeI18n.T("shell.settings_handoff_label"));
+// Saved, then gone from this device: said so, chosen and greyed, not taken for the suggestion.
+await page.settle();
+prefs = Object.assign({}, prefs, {handoff_targets: Object.assign(view(null), {default_missing: "agy-cli",
+                                                                             default_missing_label: "Antigravity CLI"})});
+const second = openPage("setup.html", {api: {
+  client_handshake: () => ({ok: true, language: "en"}), client_preferences: () => prefs,
+  client_setup_status: () => ({ok: true, ready: false, git: {available: true}, gh: {available: true}, github: {},
+                               identity: {}, cli: [], api: [], options: []}),
+  set_handoff_default: id => {
+    calls.push({handoff_target: id});
+    prefs = Object.assign({}, prefs, {handoff_targets: view(id)});   // saved: the lost one is no longer the saved one
+    return {ok: true, targets: view(id)};
+  }}});
+await second.settle(60);
+const list = () => [...$("pref-handoff-list").children];
+const gone = list()[list().length - 1];
+assert.equal(gone.textContent.trim(), "Antigravity CLI (no longer on this device)");
+assert.deepEqual([gone.disabled, gone.getAttribute("aria-checked")], [true, "true"]);
+assert.equal(list().filter(el => el.getAttribute("aria-checked") === "true").length, 1);
+const count = list().length;
+second.fire(list()[0], "click");
+await second.settle();
+assert.deepEqual(calls, [{handoff_target: "codex-cli"}]);
+assert.equal(list().length, count);                            // the greyed one stays: nothing moves
+assert.equal(list()[count - 1].getAttribute("aria-checked"), "false");
 """)
 
     def test_a_refused_folder_keeps_the_input_and_says_why_beside_it(self):
@@ -718,6 +757,144 @@ for (const [lang, heading, read] of [["en", "Working folder note (does not grant
     assert.equal(confirmed[0][2], "h");
   }
 }
+""")
+
+    def test_a_device_message_handed_off_says_where_it_went(self):
+        # As on a letter's card: the last record and its handoff file under the buttons, the line kept while empty.
+        node(self, r"""
+const opened = [];
+const message = (id, extra) => Object.assign({id, from: "b", to: "a", at: "2032-04-11T10:00:00Z", body: "Body " + id,
+  task: false, directory: "", delivery: "published", handoff_ready: true}, extra);
+const page = openPage("chat.html", {api: {
+  client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
+  client_preferences: () => ({ok: true, language: "en"}), client_theme: () => "light",
+  client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
+  client_devices_messages: () => ({ok: true, messages: [
+    message("m1", {handoffs: [{id: "r1", at: 1767315600, target: "codex-cli", label: "Codex CLI", mode: "new",
+                               outcome: "started", code: null, note: true}]}),
+    message("m2"), message("m3", {handoff_ready: false, read: true})]}),
+  client_open_handoff_note: id => { opened.push(id); return {ok: true}; }}});
+await page.ready;
+await page.settle();
+const lines = [...document.querySelectorAll(".device-msg-card")].map(card => {
+  const line = card.querySelector(".msg-handoff");
+  return line ? line.querySelector(".msg-handoff-text").textContent.split(" · ")[0] : null;
+});
+assert.deepEqual(lines, ["Handed off to Codex CLI", "", null]);
+page.fire(document.querySelector(".device-msg-card .msg-handoff-note"), "click");
+await page.settle();
+assert.deepEqual(opened, ["r1"]);
+""")
+
+    def test_a_device_card_can_be_continued_again_and_an_api_only_advises(self):
+        # Continuing is not reading: the card keeps "Continue again…" and its own "Mark as read"; its dialog is the
+        # target picker of every handoff, where an API says what it is sent and to which host, and uses no folder.
+        node(self, r"""
+const calls = [];
+const card = {repo: "example-org/orchard", branch: "main", commit: "c".repeat(40), from_ai: "AI",
+              done: ["Sorted the pears"], unfinished: [], next: ["Check the tests"], notes: []};
+const record = {id: "r1", at: 1767315600, target: "codex", label: "Codex", mode: "new", outcome: "prefilled",
+                code: null, note: true};
+const message = (id, extra) => Object.assign({id, from: "b", to: "a", at: "2032-04-11T10:00:00Z", seq: 1, body: "", card,
+  delivery: "published", read: false, handoff_ready: true, chain: [], card_state: "pending"}, extra);
+let advised = false;
+const view = {options: [{id: "codex", label: "Codex", kind: "app", folder: "yes", modes: ["new"]},
+                        {id: "file", label: "Just open the handoff folder", kind: "file", folder: "no", modes: ["folder"]},
+                        {id: "api-openai", label: "OpenAI API", kind: "api", folder: "no", modes: ["advice"],
+                         host: "api.example.invalid"}],
+              default: null, default_missing: null, default_missing_label: null, suggested: "codex"};
+const page = openPage("chat.html", {api: {
+  client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
+  client_preferences: () => ({ok: true, language: "en"}), client_theme: () => "light",
+  client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
+  client_devices_messages: () => ({ok: true, messages: [
+    message("c1", {card_state: "continued", continued_by: "codex", continued_at: "2032-04-11T11:00:00Z", read: true,
+                   handoffs: advised ? [record, Object.assign({}, record, {id: "r2", target: "api-openai",
+                     label: "OpenAI API", mode: "advice", outcome: "advised"})] : [record]}),
+    message("c2", {seq: 2})]}),
+  client_device_card_continue_options: id => ({ok: true, targets: view, workspace: "/demo/orchard"}),
+  client_device_card_continue: (id, target, workspace, hash, confirmed) => {
+    calls.push([id, target, workspace, hash, confirmed]);
+    if (!hash) return {ok: true, preview_hash: "h", target, workspace, host: target === "api-openai" ? "api.example.invalid" : undefined,
+                       card, raw: "Desk → Here"};
+    advised = true;
+    return {ok: true, outcome: "advised", response: "Check the headers first.", queued: false, launched: false};
+  }}});
+await page.ready;
+await page.settle();
+const cards = () => [...document.querySelectorAll(".device-handoff-card")];
+const buttons = c => [...c.querySelectorAll(".device-hc-actions button")].map(b => b.textContent);
+assert.deepEqual(buttons(cards()[0]), ["Continue again…"]);
+assert.deepEqual(buttons(cards()[1]), ["Continue…", "Mark as read"]);
+assert.equal(cards()[0].querySelector(".msg-handoff-text").textContent.split(" · ")[0], "Handed off to Codex");
+assert.equal(cards()[1].querySelector(".msg-handoff-text").textContent, "");     // kept, empty: nothing moves
+page.fire(cards()[0].querySelector(".device-handoff-btn"), "click");
+await page.settle();
+const dialog = () => document.querySelector(".device-modal");
+const select = dialog().querySelector(".device-handoff-select");
+assert.deepEqual([...select.options].map(o => o.value), ["", "codex", "file", "api-openai"]);
+assert.equal(select.value, "codex");                     // where it went last
+const ws = dialog().querySelector(".device-hc-ws-input");
+assert.equal(ws.disabled, false);
+select.value = "api-openai";
+page.fire(select, "change");
+await page.settle();
+const hint = dialog().querySelector(".handoff-target-hint").textContent;
+assert.ok(hint.includes("api.example.invalid") && hint.includes("checks out nothing"), hint);
+assert.equal(ws.disabled, true);                         // kept in place, unused: nothing is checked out
+page.fire(dialog().querySelector(".device-hc-preview-btn"), "click");
+await page.settle();
+assert.deepEqual(calls[0], ["c1", "api-openai", null, null, false]);
+const summary = dialog().querySelector(".device-hc-preview-summary").textContent;
+assert.ok(summary.includes("api.example.invalid") && summary.includes("without the handoff file, local paths"), summary);
+page.fire(dialog().querySelector(".device-modal-confirm"), "click");
+await page.settle();
+assert.deepEqual(calls[1], ["c1", "api-openai", null, "h", true]);
+assert.ok(dialog().textContent.includes("Check the headers first."));
+const line = cards()[0].querySelector(".msg-handoff");
+assert.equal(line.querySelector(".msg-handoff-text").textContent.split(" · ")[0], "Asked OpenAI API for advice");
+assert.equal(line.querySelector(".msg-handoff-note").textContent, "Open answer");
+""")
+
+    def test_a_card_reopened_after_advice_preselects_the_ai_and_its_badge_names_what_continued_it(self):
+        # Reopening the dialog of a card an API last advised on preselects the AI that continued it, never the API
+        # (a quick preview and confirm would send the message out again). The badge names the record's AI; the
+        # handoff folder and the clipboard name none.
+        node(self, r"""
+const card = {repo: "example-org/orchard", branch: "main", commit: "c".repeat(40), from_ai: "AI",
+              done: ["Sorted the pears"], unfinished: [], next: ["Check the tests"], notes: []};
+const record = (id, target, label, outcome) => ({id, at: 1767315600, target, label, mode: "new", outcome, code: null,
+                                                 note: true});
+const message = (id, seq, continued_by, handoffs) => ({id, from: "b", to: "a", at: "2032-04-11T10:00:00Z", seq,
+  body: "", card, delivery: "published", read: false, handoff_ready: true, chain: [], card_state: "continued",
+  continued_by, continued_at: "2032-04-11T11:00:00Z", handoffs});
+const view = {options: [{id: "codex", label: "Codex", kind: "app", folder: "yes", modes: ["new"]},
+                        {id: "claude-cli", label: "Claude Code CLI", kind: "cli", folder: "yes", modes: ["new"]},
+                        {id: "file", label: "Just open the handoff folder", kind: "file", folder: "no", modes: ["folder"]},
+                        {id: "api-openai", label: "OpenAI API", kind: "api", folder: "no", modes: ["advice"],
+                         host: "api.example.invalid"}],
+              default: null, default_missing: null, default_missing_label: null, suggested: "file"};
+const page = openPage("chat.html", {api: {
+  client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
+  client_preferences: () => ({ok: true, language: "en"}), client_theme: () => "light",
+  client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
+  client_devices_messages: () => ({ok: true, messages: [
+    message("c1", 1, "codex", [record("r1", "codex", "Codex", "prefilled"),
+                               record("r2", "api-openai", "OpenAI API", "advised")]),
+    message("c2", 2, "claude-cli", [record("r3", "claude-cli", "Claude Code CLI", "started")]),
+    message("c3", 3, "file", [record("r4", "file", "Just open the handoff folder", "folder")])]}),
+  client_device_card_continue_options: id => ({ok: true, targets: view, workspace: "/demo/orchard"})}});
+await page.ready;
+await page.settle();
+const cards = [...document.querySelectorAll(".device-handoff-card")];
+const badge = c => c.querySelector(".device-hc-badge").textContent.split(" · ");
+assert.equal(badge(cards[0]).slice(-1)[0], "Codex");
+assert.equal(badge(cards[1]).slice(-1)[0], "Claude Code CLI");
+assert.equal(badge(cards[2]).length, 2);                    // "Continued · time": no "Manual"
+assert.ok(!cards[2].querySelector(".device-hc-badge").textContent.includes("Manual"));
+page.fire(cards[0].querySelector(".device-handoff-btn"), "click");
+await page.settle();
+assert.equal(document.querySelector(".device-modal .device-handoff-select").value, "codex");
 """)
 
     def test_readers_who_have_not_read_are_marked(self):

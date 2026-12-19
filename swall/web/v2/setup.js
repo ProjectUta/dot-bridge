@@ -56,7 +56,7 @@
         "安装检查与完成"
       ],
       step_descs: [
-        "设置界面语言、转交软件与工作文件夹，之后随时可在设置中修改。",
+        "设置界面语言、转交时先选好的去处与工作文件夹，之后随时可在设置中修改。",
         "Dot Bridge 使用独立的私有 Git 与 GitHub CLI，不修改全局 Git 配置。",
         "登录 GitHub 账号以便收发群聊信件，并确认用于提交的署名信息。",
         "选择本机已有的 AI 命令行工具，或模型 API。",
@@ -70,9 +70,7 @@
       /* Step 1 */
       pref_lang_label: "界面语言",
       pref_lang_hint: "Dot Bridge 主界面也会一起切换。",
-      pref_handoff_label: "转交给哪个软件",
-      pref_handoff_hint: "仅列出本机检测到的桌面应用或 CLI。",
-      pref_handoff_none: "暂不设置",
+      pref_handoff_hint: "每次转交仍会问去处，这里只是先选好。",
       pref_handoff_none_hint: "当前未检测到可用的桌面应用或 CLI。",
       pref_workdir_label: "默认工作文件夹（可选）",
       pref_workdir_placeholder: "留空，或填绝对路径",
@@ -319,7 +317,7 @@
         "Summary and finish"
       ],
       step_descs: [
-        "Choose your interface language, handoff target and default working folder. You can change them later in Settings.",
+        "Choose your interface language, preselected handoff target and default working folder. You can change them later in Settings.",
         "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your global Git config.",
         "Sign in to GitHub to send and receive group letters, and verify your Git commit identity.",
         "Choose an AI command-line tool on this device, or a model API.",
@@ -333,9 +331,7 @@
       /* Step 1 */
       pref_lang_label: "Interface language",
       pref_lang_hint: "Dot Bridge itself switches too.",
-      pref_handoff_label: "Handoff target",
-      pref_handoff_hint: "Only desktop apps and CLIs detected on this device are listed.",
-      pref_handoff_none: "Not set",
+      pref_handoff_hint: "Each handoff still asks where it goes; this only preselects one.",
       pref_handoff_none_hint: "No available desktop app or CLI was detected yet.",
       pref_workdir_label: "Default working folder (optional)",
       pref_workdir_placeholder: "Leave empty, or a full path",
@@ -582,7 +578,7 @@
         "確認と完了"
       ],
       step_descs: [
-        "表示言語、引き継ぎ先ソフト、デフォルト作業フォルダーを設定します。後から設定でいつでも変更できます。",
+        "表示言語、あらかじめ選ぶ引き継ぎ先、デフォルト作業フォルダーを設定します。後から設定でいつでも変更できます。",
         "Dot Bridge 専用の Git と GitHub CLI を利用します。グローバル Git 設定は変更しません。",
         "グループの手紙の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
         "この端末にある AI のコマンドラインツールか、モデル API を選びます。",
@@ -596,9 +592,7 @@
       /* Step 1 */
       pref_lang_label: "表示言語",
       pref_lang_hint: "Dot Bridge 本体の表示も切り替わります。",
-      pref_handoff_label: "引き継ぎ先ソフト",
-      pref_handoff_hint: "この端末で検出されたデスクトップアプリまたは CLI のみ表示します。",
-      pref_handoff_none: "設定しない",
+      pref_handoff_hint: "引き継ぐたびに引き継ぎ先を確認します。ここではあらかじめ選んでおくだけです。",
       pref_handoff_none_hint: "利用可能なアプリや CLI が検出されていません。",
       pref_workdir_label: "デフォルト作業フォルダー（任意）",
       pref_workdir_placeholder: "空欄、または絶対パス",
@@ -1128,11 +1122,18 @@
 
         btn.appendChild(textEl);
         btn.appendChild(dotEl);
-        btn.addEventListener("click", function () { pick(opt.id); });
+        btn.disabled = Boolean(opt.disabled);
+        btn.addEventListener("click", function () { if (!opt.disabled) pick(opt.id); });
         listEl.appendChild(btn);
       });
     });
     markChosen(listEl, options, chosen);
+  }
+
+  // "Suggested (X)": nothing saved, the handoff dialog preselects the backend's suggestion (as the sidebar says).
+  function handoffAutoLabel(view) {
+    var suggested = ((view && view.options) || []).filter(function (o) { return o.id === (view && view.suggested); })[0];
+    return DotBridgeI18n.T("shell.handoff_auto", { label: suggested ? suggested.label : "" });
   }
 
   function markChosen(listEl, options, chosen) {
@@ -1321,7 +1322,7 @@
         draft.dirty = { handoff: false, workdir: false };
         draft.errors = { handoff: "", workdir: "" };
       }
-      if (!draft.dirty.handoff) draft.handoff_target = state.prefs.handoff_target || null;
+      if (!draft.dirty.handoff) draft.handoff_target = (state.prefs.handoff_targets || {}).default || null;
       if (!draft.dirty.workdir) draft.default_workdir = state.prefs.default_workdir || "";
     }
     if (state.status && Array.isArray(state.status.api)) {
@@ -1651,7 +1652,7 @@
   function renderPrefsStep() {
     prefLangLabelEl.textContent = t("pref_lang_label");
     prefLangHintEl.textContent = t("pref_lang_hint");
-    prefHandoffLabelEl.textContent = t("pref_handoff_label");
+    prefHandoffLabelEl.textContent = DotBridgeI18n.T("shell.settings_handoff_label");
     prefWorkdirLabelEl.textContent = t("pref_workdir_label");
     prefWorkdirInputEl.placeholder = t("pref_workdir_placeholder");
     prefWorkdirHintEl.textContent = DotBridgeI18n.T("groupadmin.workspace_hint");
@@ -1693,34 +1694,32 @@
     });
     markChosen(prefLangGridEl, langs, state.lang);
 
-    /* Handoff targets */
-    var handoffOpts = (state.prefs && Array.isArray(state.prefs.handoff_options))
-      ? state.prefs.handoff_options
-      : [];
-
-    if (!handoffOpts.length) {
-      prefHandoffHintEl.textContent = t("pref_handoff_none_hint");
-      redraw(prefHandoffListEl, { only: t("pref_handoff_none") }, function () {
-        var emptyChip = document.createElement("div");
-        emptyChip.className = "setup-option-chip is-active";
-        var emptyText = document.createElement("span");
-        emptyText.textContent = t("pref_handoff_none");
-        var emptyDot = document.createElement("span");
-        emptyDot.className = "setup-option-dot";
-        emptyChip.appendChild(emptyText);
-        emptyChip.appendChild(emptyDot);
-        prefHandoffListEl.appendChild(emptyChip);
-      });
-    } else {
-      prefHandoffHintEl.textContent = t("pref_handoff_hint");
-      renderChoices(prefHandoffListEl, handoffOpts.map(function (opt) {
-        return { id: opt.id || null, label: opt.label };
-      }).concat([{ id: null, label: t("pref_handoff_none") }]), state.prefDraft.handoff_target || null, function (id) {
-        changePref("handoff", id);
-        renderPrefsStep();
-        savePreferences();
-      });
+    /* Handoff targets: the target the handoff dialog preselects (the backend's TargetView, its labels and its
+       order), in the sidebar's words. Nothing saved: its suggestion. A saved one this device no longer has is
+       shown as such and cannot be chosen. Each handoff still asks where it goes. */
+    var handoffView = (state.prefs && state.prefs.handoff_targets) || {};
+    var handoffOpts = Array.isArray(handoffView.options) ? handoffView.options : [];
+    var handoffAi = handoffOpts.some(function (opt) { return opt.kind === "app" || opt.kind === "cli"; });
+    prefHandoffHintEl.textContent = t(handoffAi ? "pref_handoff_hint" : "pref_handoff_none_hint");
+    var handoffChoices = handoffOpts.map(function (opt) {
+      return { id: opt.id || null, label: opt.label };
+    }).concat([{ id: null, label: handoffAutoLabel(handoffView) }]);
+    var handoffChosen = state.prefDraft.handoff_target || null;
+    // Once shown it stays, last and greyed, for as long as the page is open: choosing another moves nothing.
+    if (handoffView.default_missing) {
+      state.handoffGone = { id: handoffView.default_missing,
+        label: handoffView.default_missing_label || handoffView.default_missing };
     }
+    if (state.handoffGone) {
+      handoffChoices.push({ id: state.handoffGone.id, disabled: true,
+        label: DotBridgeI18n.T("shell.handoff_missing", { label: state.handoffGone.label }) });
+      if (handoffView.default_missing && !state.prefDraft.dirty.handoff) handoffChosen = handoffView.default_missing;
+    }
+    renderChoices(prefHandoffListEl, handoffChoices, handoffChosen, function (id) {
+      changePref("handoff", id);
+      renderPrefsStep();
+      savePreferences();
+    });
 
     renderPrefStatus();
   }
@@ -1882,8 +1881,8 @@
       return item === "handoff" ? (draft.handoff_target || null) : ((draft.default_workdir || "").trim() || null);
     }
     var value = current();
-    return Promise.resolve(window.DotBridgeData.setPreferences(item === "handoff"
-      ? { handoff_target: value } : { default_workdir: value })).catch(function () { return null; }).then(function (res) {
+    return Promise.resolve(item === "handoff" ? window.DotBridgeData.setHandoffDefault(value)
+      : window.DotBridgeData.setPreferences({ default_workdir: value })).catch(function () { return null; }).then(function (res) {
       var done = Boolean(res && res.ok !== false);
       // Changed again while this was on its way: the newer choice saves itself, and this answer is not about it.
       if (current() !== value) return done;
@@ -1894,7 +1893,8 @@
         return false;
       }
       draft.dirty[item] = false;
-      if (state.prefs) state.prefs[item === "handoff" ? "handoff_target" : "default_workdir"] = value;
+      if (state.prefs && item === "handoff") state.prefs.handoff_targets = res.targets || state.prefs.handoff_targets;
+      else if (state.prefs) state.prefs.default_workdir = value;
       return reloadPrefs();
     });
   }
@@ -3404,9 +3404,12 @@
     }
 
     var langMap = { zh: "中文", en: "English", ja: "日本語" };  // i18n: lang-name
-    var handoffLabel = t("pref_handoff_none");
-    if (pr.handoff_target && Array.isArray(pr.handoff_options)) {
-      var matchH = pr.handoff_options.find(function (h) { return h && h.id === pr.handoff_target; });
+    var savedView = pr.handoff_targets || {};
+    var handoffLabel = savedView.default_missing
+      ? DotBridgeI18n.T("shell.handoff_missing", { label: savedView.default_missing_label || savedView.default_missing })
+      : handoffAutoLabel(savedView);
+    if (savedView.default && Array.isArray(savedView.options)) {
+      var matchH = savedView.options.find(function (h) { return h && h.id === savedView.default; });
       if (matchH) handoffLabel = matchH.label;
     }
     var prefsDetail = t("sum_prefs_detail")

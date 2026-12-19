@@ -57,6 +57,7 @@
    - 校验它是同一个仓库的克隆（`origin` 解析出同一个 `owner/name`）。
    - 按 `SPEC-auto-setup.md` §2 合并它的 `.claude/settings.local.json`：`env.BRIDGE_ME`、session-report hook（`--repo` 指向这个工作目录）。备份、原子写入、非法 JSON 不动，规则不变。
    - 不关联也能在侧边栏正常收发。
+   - 转给 AI（各家的桌面版与命令行）用的就是这个工作目录：AI 在这里开会话；Dot Bridge 自己的克隆在数据目录里，不给 AI 当工作区。没关联时，“转到 AI…”对话框里有“关联工作目录…”，关联好就接着转；只打开交接单、复制提示不需要它。见 `docs/API-client-v2.md` 的 `handoff_preview`。
    - 加入以后也能关联、更改或解除：侧边栏群名旁“⋯”菜单的“工作目录…”（只读群也有，它只改本机），命令行 `link-workdir`。规则与加入时相同，另外不能选用户主目录、磁盘根目录或与 Dot Bridge 安装目录重叠的文件夹。更改等于先解除旧的再关联新的。解除时照卸载（保留群聊）的规则撤掉本安装合并进 settings.local.json 的钩子，`BRIDGE_ME` 保留，只差这几项的备份删掉；设置里没有本安装的钩子时不动它（是链接、读不懂也照常解除），还有钩子却读不懂或是链接时不解除。见 `docs/API-client-v2.md` 的 `client_link_workdir`、`client_unlink_workdir`。
 6. 写入配置条目：`{"key","label","github","path"(Dot Bridge 克隆),"workdir"(可空),"me","branch","scope"}`。写配置用临时文件 + 原子替换，保留其他字段。
 

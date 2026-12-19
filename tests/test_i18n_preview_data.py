@@ -197,7 +197,8 @@ const fetchAll = async () => {
   const warnings = (await D.drawer()).pending.filter(p => p.kind === "warning").map(p => p.title);
   const note = (await D.getChange("moonfen/field-notes", SHA, "scripts/plot-levels.sh")).diff_note;
   return {notices, history, groups, warnings, note, read: (await D.markRead(M3)).error,
-          handoff: (await D.handoff(M3)).error};
+          handoff: (await D.handoffPreview([{group: JSON.parse(M3)[0], filename: JSON.parse(M3)[1], blob: null}]))
+            .blocked[0].error};
 };
 run(async () => {
   const page = openPage("drawer.html", {search: "?preview=1&lang=zh&update=available", hash: ""});

@@ -80,6 +80,18 @@ def update_settings(data, values):
         _update_settings_locked(data, values)
 
 
+def remove_setting(data, key):
+    """Drop one key, so that its default applies again. A missing file or key is left as it is."""
+    with _mutex(data / ".settings.guard"):
+        try:
+            settings = read_settings(data)
+        except FileNotFoundError:
+            return
+        if key in settings:
+            del settings[key]
+            write_json(data / "settings.json", settings)
+
+
 def setdefault_setting(data, key, value):
     """在同一设置锁中：已有 key 时不动，返回已存的值；没有时写入 value 并返回它。"""
     with _mutex(data / ".settings.guard"):

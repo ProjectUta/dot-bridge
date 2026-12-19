@@ -1287,7 +1287,7 @@ def cli_lines(data, now, *, verdict=None, localtime=time.localtime):
     lines += [f"提示：{hint_text(f, now, localtime=localtime)}。" for f in v.hints if f.code not in APP]  # i18n: cli
     if h is not None and isinstance(h.get("attention"), dict) and v.pending is not None:
         handed = h["attention"].get("handed_off")
-        lines.append(f"待审 {v.pending} 封（含告警）" + (f"，交给 AI 助手还没处理完 {handed} 封" if _int(handed) and handed  # i18n: cli
+        lines.append(f"待审 {v.pending} 封（含告警）" + (f"，其中已转交、还没标为已读 {handed} 封" if _int(handed) and handed  # i18n: cli
                                                      else "") + "。")  # i18n: cli
     try:
         lines += _extras(data, now, localtime)

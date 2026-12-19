@@ -257,8 +257,23 @@ def device_keys(state):
     return keys
 
 
-def pending_keys(state):
-    """The same letter and warning identities for scan reminders and tray blinking."""
+def handed(record):
+    """A handoffs[key] record of a handoff that reached its target (one that failed does not count)."""
+    return isinstance(record, dict) and record.get("outcome") not in (None, "failed")
+
+
+def recently_handed(state, now=None, *, seconds=HANDOFF_REMIND_SECONDS):
+    """Letters handed off within seconds. They stay waiting and counted, but make neither the tray blink nor the
+    window come up again; after that one notice says they are still not marked as read (handoff.remind)."""
+    now = time.time() if now is None else now
+    records = state.get("handoffs", {})
+    return {key for key, rows in (records.items() if isinstance(records, dict) else ())
+            if isinstance(rows, list) and any(handed(r) and 0 <= now - (r.get("at") or 0) < seconds for r in rows)}
+
+
+def pending_keys(state, now=None):
+    """The same letter and warning identities for scan reminders and tray blinking. A letter just handed off to an
+    AI is left out for a day (recently_handed)."""
     letters = state.get("tray_letters")
     if letters is None:
         # Before the first upgraded scan, use known letter identities from step 6.
@@ -272,7 +287,7 @@ def pending_keys(state):
                 letters.append(key)
     if not isinstance(letters, list) or not all(isinstance(key, str) for key in letters):
         raise ValueError("Invalid tray letter index")
-    keys = set(letters).difference(state.get("handled", {}))
+    keys = set(letters).difference(state.get("handled", {}), recently_handed(state, now))
     records = state.get("repos", {})
     for group in state.get("tray_repos", records):
         record = records.get(group, {})
@@ -348,9 +363,14 @@ class Store:
         path.unlink(missing_ok=True)
         path.with_suffix(".command").unlink(missing_ok=True)
 
+    def handoff_dir(self, group):
+        """Each group's handoff files are in a folder of their own: opening one shows no other group's."""
+        digest = hashlib.sha256(self.key(group).encode("utf-8", "surrogatepass")).hexdigest()[:16]
+        return self.data.absolute() / "handoff" / ("g-" + digest)
+
     def handoff_path(self, item):
         digest = hashlib.sha256(self.item_key(item).encode("utf-8", "surrogatepass")).hexdigest()[:24]
-        return self.data.absolute() / "handoff" / (digest + ".md")
+        return self.handoff_dir(item["repo"]) / (digest + ".md")
 
     def _read_state(self):
         state = read_json(self.path, {})
@@ -509,12 +529,6 @@ class Store:
                 write_json(self.path, state)
             return status == "handed_off"
 
-    def mark_handed_off(self, item):
-        with _mutex(self.guard):
-            path, current = self._queue_path(item["repo"], item["filename"])
-            if current and current["fingerprint"] == item["fingerprint"]:
-                write_json(path, dict(current, handed_off=True, handoff_backend=item.get("handoff_backend", "claude")))
-
     def _discard(self, item):
         path, current = self._queue_path(item["repo"], item["filename"])
         if current and current["fingerprint"] == item["fingerprint"]:
@@ -543,8 +557,10 @@ class Store:
 
     @contextlib.contextmanager
     def finishing(self, item, status, *, require_pending=False, delivery=None):
-        """Allow a receipt to be queued against the pending item in the same state write."""
-        if status not in ("replied", "marked_read", "ignored", "handed_off", "read_elsewhere"):
+        """Allow a receipt to be queued against the pending item in the same state write. A handoff is not one of
+        these: it only adds to handoffs[key] (handoff.add_records). "handed_off" is still read in an older state
+        until the migration has moved it (migration.migrate_handoffs)."""
+        if status not in ("replied", "marked_read", "ignored", "read_elsewhere"):
             raise ValueError("未知的处理状态")
         with _mutex(self.guard), self._observe_write():
             state = self._read_state()
@@ -570,13 +586,7 @@ class Store:
                             and (delivery is not None or status == "read_elsewhere"))
             if not different_blob and not keep_handoff and (status != "read_elsewhere" or key not in state["handled"]):
                 state["handled"][key] = status
-            if status == "handed_off":
-                state["handed_off_at"][key] = time.time()
-                state.setdefault("handoff_backends", {})[key] = item.get("handoff_backend", "claude")
-                if item.get("blob_id"):
-                    # Handing a letter off counts as having seen it.
-                    state["seen"].setdefault(self.key(item["repo"], item["filename"], item["blob_id"]), time.time())
-            elif not different_blob and not keep_handoff:
+            if not different_blob and not keep_handoff:
                 state["handed_off_at"].pop(key, None)
                 state.get("handoff_backends", {}).pop(key, None)
             if status == "read_elsewhere" and not keep_handoff:

@@ -12,7 +12,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 import zipfile
 
 import main
@@ -777,7 +777,7 @@ class Delivery(unittest.TestCase):
         data["messages"] = {item["id"]: item}
         snap.directories[mail.remote.LETTERS] = {mail.filename(row): entry}
         args = self.config, self.store, data, snap
-        values = dict(id=item["id"], target="manual")
+        values = dict(id=item["id"], target="file")
         with patch.object(mail.remote, "read_file", return_value=raw), \
                 patch.object(project, "check", side_effect=[ValueError(project.UNPUSHED), self.project,
                                                             ValueError(project.UNPUSHED)]) as check, \
@@ -1038,6 +1038,60 @@ class Delivery(unittest.TestCase):
         self.assertEqual(task["envelope"]["project"], dict(name="garden", repo="Fern/library"))
         self.assertEqual(task["envelope"]["card"]["commit"], self.git.text("rev-parse", "HEAD"))
 
+    def test_a_project_with_its_own_origin_keeps_it_and_its_upstream(self):
+        self.archive_fixture()
+        self.git.run("init", "-b", "main")
+        self.git.run("add", ".")
+        self.git.run("commit", "-m", "initial")
+        own = "https://git.example.invalid/fern/garden.git"
+        self.git.run("remote", "add", "origin", own)
+        self.git.run("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git.run("branch", "--set-upstream-to", "origin/main")
+        plan = self.preview_folder("new")
+        self.assertEqual(plan["remote"], "dotbridge")
+        self.assertNotIn("backup", plan)
+        self.assertFalse(plan["track"])
+        self.assertIn("Add remote dotbridge: " + plan["repo"], plan["steps"])   # as shown, in the settings' language
+        self.assertFalse(any("origin" in step for step in plan["steps"]))
+        with patch.object(project_archive, "_push", side_effect=RuntimeError):
+            with self.assertRaisesRegex(ValueError, "推送失败"):
+                self.confirm_folder(plan)
+        for _ in range(2):
+            self.assertEqual(self.git.text("remote", "get-url", "origin"), own)
+            self.assertEqual(self.git.text("remote", "get-url", "dotbridge"), "https://github.com/" + plan["repo"] + ".git")
+            self.assertEqual(self.git.text("rev-parse", "--abbrev-ref", "@{upstream}"), "origin/main")
+            retry = self.preview_folder()
+            self.assertEqual((retry["remote"], retry["repo"], retry["track"]), ("dotbridge", plan["repo"], False))
+            self.confirm_folder(retry)
+        self.assertEqual(self.created, [plan["repo"]])
+        # Its card coming back to this device is continued in this folder, from Dot Bridge's remote.
+        target = dict(repo=plan["repo"], branch="main", commit=self.git.text("rev-parse", "HEAD"))
+        self.assertEqual(project.remote_of(self.folder, plan["repo"]), ("dotbridge", plan["repo"]))
+        self.assertEqual(project.workspace(self.config, self.store, target, str(self.folder)), str(self.folder))
+        self.assertEqual(project.suggest(self.config, self.store, target), str(self.folder))
+        self.assertEqual(projects.origin(self.folder), plan["repo"])
+        # Positive control: the same folder without that remote is no clone of the card's repository.
+        self.git.run("remote", "remove", "dotbridge")
+        self.assertEqual(project.remote_of(self.folder, plan["repo"]), (None, None))
+        with self.assertRaisesRegex(ValueError, "origin"):
+            project.workspace(self.config, self.store, target, str(self.folder))
+
+    def test_a_project_with_no_remote_gets_origin_and_takes_its_card_back(self):
+        self.archive_fixture()
+        self.git.run("init", "-b", "main")
+        self.git.run("add", ".")
+        self.git.run("commit", "-m", "initial")
+        plan = self.preview_folder("new")
+        self.assertEqual(plan["remote"], "origin")     # there is no origin of the user's to keep
+        self.assertIn("Add remote origin: " + plan["repo"], plan["steps"])
+        self.confirm_folder(plan)
+        self.assertEqual(self.git.text("remote").split(), ["origin"])
+        self.assertEqual(self.git.text("rev-parse", "--abbrev-ref", "@{upstream}"), "origin/main")
+        target = dict(repo=plan["repo"], branch="main", commit=self.git.text("rev-parse", "HEAD"))
+        self.assertEqual(project.workspace(self.config, self.store, target, str(self.folder)), str(self.folder))
+        self.assertEqual(project.suggest(self.config, self.store, target), str(self.folder))
+        self.assertEqual(projects.origin(self.folder), plan["repo"])
+
     def test_forced_secret_and_size_scan(self):
         self.archive_fixture()
         self.git.run("init", "-b", "main")
@@ -1250,7 +1304,7 @@ class Delivery(unittest.TestCase):
                      "handoff --confirm", "send-status", *self.sections):
             self.assertIn(part, text)
 
-    def test_card_options_manual_and_chain(self):
+    def test_card_continues_again_with_a_record_each_time_and_no_receipt(self):
         api = webui.Api(self.config, self.store)
         messages = {}
         for index, (sender, recipient) in enumerate([(self.peer, self.me), (self.me, self.peer), (self.peer, self.me)]):
@@ -1261,7 +1315,6 @@ class Delivery(unittest.TestCase):
             raw = p.canonical(p.sign(p.load_seed(self.store, sender), "letter", row))
             item = mail.original(self.config, self.repo, self.snap, mail.filename(row), (0, 0, "a"*40), raw)
             messages[item["id"]] = item
-        item["read"] = True
         with self.store.edit() as state:
             state["devices"]["messages"] = messages
             state["devices"]["limit"] = self.config["max_letter_bytes"]
@@ -1273,7 +1326,8 @@ class Delivery(unittest.TestCase):
         self.config["repos"].append(dict(workdir=str(folder), scope="bridge"))
         folder.mkdir(parents=True)
         with patch.object(project, "Git") as git, \
-                patch.object(handoff, "card_targets", return_value=["codex", "manual"]), \
+                patch.object(handoff, "available_targets", return_value=["codex"]), \
+                patch.object(api, "_available_targets", return_value=["codex"]), \
                 patch.object(project.groupadmin, "_workdir", return_value=folder) as match, \
                 patch.object(mail.remote, "current", return_value=self.snap), patch.object(mail, "check_original"), \
                 patch.object(device_rules, "update") as update_rules, \
@@ -1285,50 +1339,325 @@ class Delivery(unittest.TestCase):
             git.return_value.text.return_value = "https://github.com/Fern/sample.git"
             options = api.client_device_card_continue_options(item["id"])
             self.assertEqual(options["workspace"], str(folder))
-            match.assert_called_with(folder, "Fern/sample")
-            self.assertEqual(options["default"], "codex")
-            args = item["id"], "manual", str(folder)
-            preview = api.client_device_card_continue(*args)
-            self.assertTrue(preview["ok"], preview)
-            checkout.assert_not_called()
-            update_rules.assert_not_called()
-            self.assertFalse(api.client_device_card_continue(*args, preview["preview_hash"], False)["ok"])
-            result = api.client_device_card_continue(*args, preview["preview_hash"], True)
-            self.assertTrue(result["ok"], result)
-            self.assertFalse(result["queued"])  # Already read, no duplicate receipt.
-            self.assertIn("--continues " + item["id"], result["sheet"])
-            self.assertIn("check tests", result["sheet"])
-            update_rules.assert_called_once_with(self.store, str(folder))
-            opened.assert_called_once_with(str(folder))
-            checkout.assert_called_once_with(self.config, str(folder), self.project)
-            last = mail.messages(self.store, self.peer["id"])["messages"][-1]
-            self.assertEqual(last["continued_by"], "manual")
-            self.assertTrue(last["continued_at"])
-            self.assertEqual(api.client_device_card_continue_options(rows[0]["id"])["default"], "manual")
+            match.assert_called_with(folder, "Fern/sample", remote="origin")
+            # The TargetView of every handoff: no API is set up here, and "manual" is gone.
+            self.assertEqual([o["id"] for o in options["targets"]["options"]], ["codex", "file", "clipboard"])
+            key = self.store.key("devices", item["id"])
+            for count, target in enumerate(("file", "codex"), 1):
+                args = item["id"], target, str(folder)
+                preview = api.client_device_card_continue(*args)
+                self.assertTrue(preview["ok"], preview)
+                self.assertEqual(checkout.call_count, count - 1)
+                self.assertFalse(api.client_device_card_continue(*args, preview["preview_hash"], False)["ok"])
+                result = api.client_device_card_continue(*args, preview["preview_hash"], True)
+                self.assertTrue(result["ok"], result)
+                # Continuing is not reading: no receipt is queued, the card stays unread.
+                self.assertFalse(result["queued"])
+                self.assertEqual(self.store.read()["outbox"], {})
+                self.assertFalse(self.store.read()["devices"]["messages"][item["id"]]["read"])
+                records = self.store.read()["handoffs"][key]
+                self.assertEqual(len(records), count)
+                self.assertEqual((records[-1]["target"], records[-1]["workspace"]), (target, str(folder)))
+                last = mail.messages(self.store, self.peer["id"])["messages"][-1]
+                self.assertEqual((last["card_state"], last["continued_by"]), ("continued", target))
+                self.assertTrue(last["continued_at"] and last["handoff_ready"])
+                self.assertEqual(len(last["handoffs"]), count)
+                # Still offered: it can be continued again, elsewhere.
+                self.assertTrue(api.client_device_card_continue_options(item["id"])["ok"])
+            note = handoff.note_path(self.store, records[-1]["note"]).read_text(encoding="utf-8")
+            self.assertIn("--continues " + item["id"], note)
+            self.assertIn("check tests", note)
+            self.assertEqual(update_rules.call_count, 2)
+            update_rules.assert_called_with(self.store, str(folder))
+            checkout.assert_called_with(self.config, str(folder), self.project)
+            first, second = opened.call_args_list
+            self.assertEqual(first.args, (str(handoff.note_path(self.store, records[0]["note"]).parent),))
+            self.assertTrue(second.args[0].startswith("codex://new?") and "&path=" in second.args[0])
 
     def test_dirty_stop_and_exact_checkout(self):
-        with patch.object(project, "Git") as constructor:
+        with patch.object(project, "Git") as constructor, \
+                patch.object(project, "remote_of", return_value=("origin", "Fern/sample")) as remote:
             git = constructor.return_value
-            git.text.return_value = "?? untracked"
+            git.text.side_effect = ["main", "?? untracked"]
             with self.assertRaisesRegex(ValueError, "未提交"):
                 project.checkout(self.config, self.root, self.project)
             git.fetch.assert_not_called()
             git.run.assert_not_called()
-            git.text.side_effect = ["", "", "c"*40, "handoff-ccccccc"]
+            git.text.side_effect = ["main", "", "", "c"*40, "handoff-ccccccc"]
             git.run.return_value.returncode = 1
             project.checkout(self.config, self.root, self.project)
+            remote.assert_called_once_with(self.root, "Fern/sample")
             git.fetch.assert_called_once_with("feature/work")
             git.is_ancestor.assert_called_once_with("c"*40, "refs/remotes/origin/feature/work")
             git.run.assert_called_with("checkout", "--no-overwrite-ignore", "-b", "handoff-ccccccc", "c"*40)
 
-    def test_detected_card_targets_and_api_sheet(self):
+    def test_a_card_continued_in_a_folder_before_goes_again_there_with_the_work_on_it(self):
+        self.archive_fixture()
+        self.git.run("init", "-b", "main")
+        self.git.run("add", ".")
+        self.git.run("commit", "-m", "initial")
+        sha = self.git.text("rev-parse", "HEAD")
+        card = dict(repo="Fern/garden", branch="main", commit=sha)
+        self.git.run("checkout", "-b", "handoff-" + sha[:7])
+        # What the AI it went to did: a change not committed, a new file, then a commit on the card's branch.
+        (self.folder / "tree.txt").write_text("pruned")
+        (self.folder / "notes.txt").write_text("next")
+        before = self.git.text("status", "--porcelain", "--untracked-files=all")
+        project.checkout(self.config, self.folder, card)        # no remote here: nothing is fetched
+        self.assertEqual(self.git.text("status", "--porcelain", "--untracked-files=all"), before)
+        self.git.run("add", ".")
+        self.git.run("commit", "-m", "pruned")
+        project.checkout(self.config, self.folder, card)
+        self.assertEqual(self.git.text("branch", "--show-current"), "handoff-" + sha[:7])
+        self.assertEqual(self.git.text("rev-parse", "HEAD~1"), sha)
+        # Positive control: the same work on another branch is checked as any folder, and a change stops it.
+        self.git.run("checkout", "-b", "elsewhere")
+        (self.folder / "tree.txt").write_text("cut")
+        with self.assertRaisesRegex(ValueError, "未提交"):
+            project.checkout(self.config, self.folder, card)
+
+    def test_a_card_is_fetched_from_dot_bridges_own_remote_beside_the_users_origin(self):
+        with patch.object(project, "Git") as constructor, \
+                patch.object(project, "remote_of", return_value=("dotbridge", "Fern/sample")):
+            git = constructor.return_value
+            git.text.side_effect = ["main", "", "", "c"*40, "handoff-ccccccc"]
+            git.run.return_value.returncode = 1
+            project.checkout(self.config, self.root, self.project)
+            git.fetch.assert_not_called()     # Git.fetch is origin's
+            self.assertIn(call("fetch", "--refmap=", "https://github.com/Fern/sample.git",
+                               "+refs/heads/feature/work:refs/remotes/dotbridge/feature/work"), git.run.call_args_list)
+            git.is_ancestor.assert_called_once_with("c"*40, "refs/remotes/dotbridge/feature/work")
+        with patch.object(project, "Git") as constructor, patch.object(project, "remote_of", return_value=(None, None)):
+            constructor.return_value.text.side_effect = ["main", ""]
+            with self.assertRaisesRegex(ValueError, "origin"):
+                project.checkout(self.config, self.root, self.project)
+            constructor.return_value.fetch.assert_not_called()
+
+    def card_item(self):
+        row = {"from": self.peer["id"], "to": self.me["id"], "seq": 1, "at": p.now(), "body": "", "card": self.card}
+        raw = p.canonical(p.sign(p.load_seed(self.store, self.peer), "letter", row))
+        item = mail.original(self.config, self.repo, self.snap, mail.filename(row), (0, 0, "a"*40), raw)
+        with self.store.edit() as state:
+            state["devices"]["messages"] = {item["id"]: item}
+            state["devices"]["limit"] = self.config["max_letter_bytes"]
+        return item
+
+    def test_an_api_is_listed_for_cards_only_and_only_advises_without_local_paths(self):
         provider = next(iter(handoff.apibackends.LABELS))
-        with patch.object(handoff, "available_targets", return_value=["codex-cli"]), \
-                patch.object(handoff.backends, "option", side_effect=lambda _, key: dict(available=key == provider)):
-            self.assertEqual(handoff.card_targets(self.config), ["codex-cli", provider, "manual"])
-        with patch.object(handoff.apibackends, "analyze", return_value={"response": "Review changes"}) as request:
-            self.assertEqual(handoff.api_continue(self.config, provider, self.source), "Review changes")
-            self.assertEqual(request.call_args.args[-1], self.source.read_bytes())
+        host = dict(base_url="https://api.example.invalid/v1")
+        self.enterContext(patch.object(handoff, "available_targets", return_value=["codex-cli"]))
+        self.enterContext(patch.object(handoff.backends, "option", side_effect=lambda _, key: dict(available=key == provider)))
+        self.enterContext(patch.object(handoff.apibackends, "status", return_value=host))
+        view = handoff.targets(self.config, self.store.data, devices=True, cards=True)
+        self.assertEqual([o["id"] for o in view["options"]], ["codex-cli", "file", "clipboard", provider])
+        self.assertEqual({k: view["options"][-1][k] for k in ("kind", "folder", "host")},
+                         dict(kind="api", folder="no", host="api.example.invalid"))
+        self.assertNotEqual(view["suggested"], provider)
+        for plain in (handoff.targets(self.config, self.store.data, devices=True),
+                      handoff.targets(self.config, self.store.data)):
+            self.assertNotIn(provider, [o["id"] for o in plain["options"]])
+        item = self.card_item()
+        api = webui.Api(self.config, self.store)
+        with patch.object(mail.remote, "current", return_value=self.snap), patch.object(mail, "check_original"), \
+                patch.object(mail, "check_handoff"), patch.object(project, "check") as check, \
+                patch.object(project, "checkout") as checkout, patch.object(handoff, "_open_target") as opened, \
+                patch.object(handoff.apibackends, "analyze", return_value={"response": "Review changes"}) as request:
+            preview = api.client_device_card_continue(item["id"], provider, None)
+            self.assertTrue(preview["ok"], preview)
+            self.assertEqual((preview["host"], preview["workspace"]), ("api.example.invalid", None))
+            result = api.client_device_card_continue(item["id"], provider, None, preview["preview_hash"], True)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual((result["outcome"], result["response"], result["queued"]), ("advised", "Review changes", False))
+            # Nothing is checked, checked out or opened for an API, and it is sent nothing local.
+            check.assert_not_called()
+            checkout.assert_not_called()
+            opened.assert_not_called()
+            sent = request.call_args.args[-1].decode("utf-8")
+            self.assertIn("check tests", sent)
+            # It is asked for next steps, as its prompt says, not for a summary.
+            self.assertIn(handoff.t("device_plan", "en"), sent)
+            self.assertNotIn(handoff.t("device_brief", "en"), sent)
+            for local in (sys.executable, str(Path(main.__file__).resolve()), str(self.root), "handoff --to DEVICE"):
+                self.assertNotIn(local, sent)
+        record, = self.store.read()["handoffs"][self.store.key("devices", item["id"])]
+        self.assertEqual((record["target"], record["outcome"], record["mode"]), (provider, "advised", "advice"))
+        reply = handoff.note_path(self.store, record["note"]).read_text(encoding="utf-8")
+        self.assertTrue(reply.startswith("# Advice from ") and "Review changes" in reply and "check tests" in reply)
+        row, = mail.messages(self.store, self.peer["id"])["messages"]
+        # Advice does not continue the card; it is still unread and can be continued.
+        self.assertEqual((row["card_state"], row["read"], row["handoffs"][0]["outcome"]), ("pending", False, "advised"))
+        self.assertEqual(self.store.read()["outbox"], {})
+
+    def test_a_card_goes_to_an_api_an_ai_and_again_after_it_is_marked_as_read(self):
+        provider = next(iter(handoff.apibackends.LABELS))
+        item = self.card_item()
+        key = self.store.key("devices", item["id"])
+        api = webui.Api(self.config, self.store)
+        folder = self.root / "linked" / "sample"
+        folder.mkdir(parents=True)
+        data = lambda: self.store.read()["devices"]
+        state = lambda: mail.messages(self.store, self.peer["id"])["messages"][0]["card_state"]
+        with patch.object(handoff, "available_targets", return_value=["codex"]), \
+                patch.object(api, "_available_targets", return_value=["codex"]), \
+                patch.object(handoff.backends, "option", side_effect=lambda _, k: dict(available=k == provider)), \
+                patch.object(handoff.apibackends, "status", return_value=dict(base_url="https://api.example.invalid/v1")), \
+                patch.object(handoff.apibackends, "analyze", return_value={"response": "Advice"}), \
+                patch.object(project, "Git") as git, patch.object(project.groupadmin, "_workdir", return_value=folder), \
+                patch.object(mail.remote, "current", return_value=self.snap), patch.object(mail, "check_original"), \
+                patch.object(device_rules, "update"), patch.object(project, "check"), \
+                patch.object(project, "checkout") as checkout, patch.object(mail, "check_handoff"), \
+                patch.object(handoff, "_open_target") as opened, patch.object(handoff, "_copy_text") as copied:
+            git.return_value.text.return_value = "https://github.com/Fern/sample.git"
+
+            def go(target):
+                ws = None if target == provider else str(folder)
+                preview = api.client_device_card_continue(item["id"], target, ws)
+                self.assertTrue(preview["ok"], preview)
+                result = api.client_device_card_continue(item["id"], target, ws, preview["preview_hash"], True)
+                return result["outcome"], state()
+            steps = [go(provider), go("codex")]
+            plan, original = mail.plan(self.config, self.store, data(), self.snap, "read", dict(id=item["id"]),
+                                       preview=False)
+            self.assertTrue(mail.confirm(self.config, self.store, data(), self.snap, plan, original)["queued"])
+            steps.append(go("file"))                                 # its receipt is on its way
+            with self.store.edit() as saved:                         # the receipt went out
+                saved["outbox"] = {}
+                saved["devices"]["messages"][item["id"]]["read"] = True
+            self.assertTrue(mail.messages(self.store, self.peer["id"])["messages"][0]["handoff_ready"])
+            steps.append(go("clipboard"))
+            self.assertEqual(steps, [("advised", "pending"), ("prefilled", "continued"), ("folder", "continued"),
+                                     ("clipboard", "continued")])
+            self.assertEqual(checkout.call_count, 3)                  # not for the API
+            self.assertEqual(copied.call_count, 1)
+            self.assertEqual([r["outcome"] for r in self.store.read()["handoffs"][key]],
+                             ["advised", "prefilled", "folder", "clipboard"])
+            ai, opened_folder = [c.args[0] for c in opened.call_args_list]
+            self.assertTrue(ai.startswith("codex://new?") and handoff.quote(str(folder), safe="") in ai)
+            self.assertTrue(opened_folder.startswith(str(self.store.data / "handoff")))   # file: its own folder
+            self.assertEqual(self.store.read()["outbox"], {})
+
+    def test_a_card_continued_by_the_previous_version_is_still_continued_and_can_go_again(self):
+        from swall import migration
+        item = self.card_item()
+        asked = "e" * 64
+        with self.store.edit() as state:
+            state["card_history"] = {item["id"]: dict(card_state="continued", continued_at="2026-01-02T03:04:05Z",
+                                                      continued_by="codex"),
+                                     asked: dict(card_state="continued", continued_by="api-openai")}
+            state["last_card_target"] = "codex"
+        migration.migrate_handoffs(self.store, [])
+        state = self.store.read()
+        self.assertNotIn("card_history", state)
+        self.assertNotIn("last_card_target", state)
+        record, = state["handoffs"][self.store.key("devices", item["id"])]
+        self.assertEqual((record["outcome"], record["target"], record["at"]),
+                         ("legacy", "codex", p.timestamp("2026-01-02T03:04:05Z")))
+        # One an API answered was not continued by it: advice, as an API gives now.
+        record, = state["handoffs"][self.store.key("devices", asked)]
+        self.assertEqual((record["outcome"], record["mode"], record["target"]), ("advised", "advice", "api-openai"))
+        before = self.store.path.read_bytes()
+        migration.migrate_handoffs(self.store, [])
+        self.assertEqual(self.store.path.read_bytes(), before)
+        row, = mail.messages(self.store, self.peer["id"])["messages"]
+        self.assertEqual((row["card_state"], row["continued_by"], row["handoff_ready"]), ("continued", "codex", True))
+        self.assertEqual(row["handoffs"][0]["label"], handoff.target_label("codex"))
+
+    def test_a_read_device_message_handed_off_before_can_go_again(self):
+        message = self.incoming()[:-2]
+        with self.store.edit() as state:
+            state["devices"]["messages"][message]["read"] = True
+            state["devices"]["limit"] = self.config["max_letter_bytes"]
+        row, = mail.messages(self.store, self.peer["id"])["messages"]
+        self.assertFalse(row["handoff_ready"])               # read and never handed off: no button
+        with self.store.edit() as state:
+            state["handoffs"] = {self.store.key("devices", message): [dict(
+                id="r", at=1.0, target="file", mode="folder", workspace=None, note=None, token=None, outcome="folder",
+                session=None, claimed_at=None)]}
+        row, = mail.messages(self.store, self.peer["id"])["messages"]
+        self.assertTrue(row["handoff_ready"])
+        data = self.store.read()["devices"]
+        with patch.object(mail, "check_original"):
+            plan, _ = mail.plan(self.config, self.store, data, self.snap, "handoff", dict(id=message, target="file"))
+            self.assertEqual((plan["target"], plan["workspace_state"]), ("file", "missing"))
+            with self.assertRaises(ValueError):                # marking it as read again is refused
+                mail.plan(self.config, self.store, data, self.snap, "read", dict(id=message))
+
+    def test_a_device_message_handed_off_goes_again_while_its_receipt_is_on_its_way(self):
+        message = self.incoming()[:-2]
+        with self.store.edit() as state:
+            state["devices"]["limit"] = self.config["max_letter_bytes"]
+        key = self.store.key("devices", message)
+        args = lambda: (self.config, self.store, self.store.read()["devices"], self.snap)
+        row = lambda: mail.messages(self.store, self.peer["id"])["messages"][0]
+
+        def go(action, **values):
+            plan, item = mail.plan(*args(), action, dict(values, id=message), preview=False)
+            return mail.confirm(*args(), plan, item)
+        with patch.object(mail, "check_original"), patch.object(mail, "check_handoff"), \
+                patch.object(handoff, "_open_target") as opened:
+            # Positive control: marked as read and never handed off, it has no handoff (as once it is read).
+            self.assertTrue(go("read")["queued"])
+            self.assertEqual((row()["receipt"], row()["handoff_ready"]), ("pending", False))
+            with self.store.edit() as state:
+                state["outbox"] = {}
+            self.assertTrue(go("handoff", target="file")["ok"])
+            self.assertEqual(self.store.read()["outbox"], {})
+            # Handed off, then marked as read: while the receipt is on its way (or kept after a failure) it goes again.
+            self.assertTrue(go("read")["queued"])
+            for status in ("pending", "failed"):
+                with self.store.edit() as state:
+                    task, = state["outbox"].values()
+                    task["status"] = status
+                self.assertEqual((row()["receipt"], row()["handoff_ready"]), (status, True))
+                result = go("handoff", target="file")
+                self.assertTrue(result["ok"] and not result["queued"], result)
+            self.assertEqual(len(self.store.read()["handoffs"][key]), 3)
+            self.assertEqual(len(self.store.read()["outbox"]), 1)    # still only the one receipt
+            self.assertEqual(opened.call_count, 3)
+            with self.assertRaisesRegex(ValueError, "回执已在队列"):  # marking it as read again is what waits
+                go("read")
+
+    def test_a_device_messages_records_stay_while_the_message_does(self):
+        item = self.card_item()
+        old = dict(id="r", at=1.0, target="codex", mode="new", workspace=None, note=None, token=None,
+                   outcome="prefilled", session=None, claimed_at=None)
+        (self.store.data / "handoff").mkdir()
+        with self.store.edit() as state:
+            state["handoffs"] = {self.store.key("devices", item["id"]): [old], self.store.key("devices", "f" * 64): [old]}
+        handoff.sweep(self.store)
+        self.assertEqual(list(self.store.read()["handoffs"]), [self.store.key("devices", item["id"])])
+        self.assertEqual(mail.messages(self.store, self.peer["id"])["messages"][0]["card_state"], "continued")
+
+    def test_a_device_message_opens_in_its_tagged_project_never_in_the_data_folder(self):
+        folder = self.root / "work" / "sample"
+        folder.mkdir(parents=True)
+        projects.register(self.store, folder, "user", "Fern/sample")
+        inside = self.store.data / "inside"
+        inside.mkdir()
+        projects.register(self.store, inside, "user", "Fern/inside")
+        key = self.incoming(tag=dict(name="sample", repo="Fern/sample"))
+        item = self.store.read()["devices"]["messages"][key[:-2]]
+        self.assertEqual(handoff.device_folder(self.store, item), (folder, "linked"))
+        untagged = {k: v for k, v in item.items() if k != "project"}
+        self.assertEqual(handoff.device_folder(self.store, untagged), (None, "missing"))
+        self.assertEqual(handoff.device_folder(self.store, dict(item, project=dict(name="inside", repo="Fern/inside"))),
+                         (None, "missing"))
+        chosen = self.root / "chosen"
+        chosen.mkdir()
+        settings = dict(device_handoff_folder=str(chosen))
+        self.assertEqual(handoff.device_folder(self.store, untagged, settings), (chosen, "linked"))
+        self.assertEqual(handoff.device_folder(self.store, item, settings), (folder, "linked"))
+        note = self.store.handoff_path(dict(item, repo="Fern/devices"))
+        note.parent.mkdir(parents=True)
+        note.write_text("note", encoding="utf-8")
+        opener = Mock()
+        for workspace in (None, self.store.data, inside):
+            outcome = handoff.open_handoff(dict(kind="devices"), note, "codex", data=self.store.data,
+                                           workspace=workspace, available=["codex"], opener=opener)
+            self.assertEqual(outcome["code"], "no_workspace")
+        opener.assert_not_called()
+
+    def test_send_steps_name_the_card_command(self):
         for lang in ("zh", "en", "ja"):
             hint = handoff.send_steps(self.repo, lang)
             for part in ("handoff --to DEVICE --stdin", *self.sections):

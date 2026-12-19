@@ -82,8 +82,6 @@
       rename_btn: "改名",
       remove_btn: "移除",
       rename_title: "修改设备名称",
-      handoff_target_file: "仅生成交接单",
-      handoff_manual_done: "已生成交接单（消息保持未读）",
       name_invalid: "请填写 1 至 40 个可显示字符",
       peer_offline_feed: "设备当前未处于可用状态，无法加载或发送消息。"
     },
@@ -162,8 +160,6 @@
       rename_btn: "Rename",
       remove_btn: "Remove",
       rename_title: "Rename device",
-      handoff_target_file: "Generate handoff file only",
-      handoff_manual_done: "Handoff file generated (message remains unread)",
       name_invalid: "Enter 1 to 40 printable characters",
       peer_offline_feed: "Messaging is unavailable in the current device state."
     },
@@ -242,8 +238,6 @@
       rename_btn: "名前変更",
       remove_btn: "削除",
       rename_title: "端末名を変更",
-      handoff_target_file: "引き継ぎファイルのみ生成",
-      handoff_manual_done: "引き継ぎファイルを生成しました（未読のまま保持されます）",
       name_invalid: "1 から 40 文字の表示可能な文字を入力してください",
       peer_offline_feed: "現在の端末状態ではメッセージを読み込みまたは送信できません。"
     }
@@ -3738,6 +3732,17 @@
       return map[id] ? t(map[id]) : id;
     }
 
+    // What a continued card's badge names: the AI of the last record that continued it, as the record line does
+    // ("Claude Code CLI" is not "Claude Code"). The handoff folder and the clipboard are no AI: only the time shows.
+    function continuedLabel(msg) {
+      var done = (Array.isArray(msg.handoffs) ? msg.handoffs : []).filter(function (r) {
+        return r && ["prefilled", "started", "folder", "clipboard", "legacy"].indexOf(r.outcome) >= 0;
+      });
+      var last = done.length ? done[done.length - 1] : { target: msg.continued_by };
+      if (!last.target || last.target === "file" || last.target === "clipboard") return "";
+      return (typeof last.label === "string" && last.label.trim()) || formatTargetLabel(last.target);
+    }
+
     function scrollToCardById(cardId) {
       if (!cardId || !host.chatFeedEl) return;
       var nodes = host.chatFeedEl.querySelectorAll("[data-card-id]");
@@ -3997,7 +4002,7 @@
       if (isContinued) {
         stateBadge.classList.add("device-hc-badge--continued");
         var contTime = msg.continued_at ? formatMessageTime(msg.continued_at) : "";
-        var contAi = formatTargetLabel(msg.continued_by);
+        var contAi = continuedLabel(msg);
         if (contTime && contAi) {
           stateBadge.textContent = t("card_state_continued_detail", { time: contTime, ai: contAi });
         } else if (contAi) {
@@ -4045,15 +4050,31 @@
         }
       }
 
-      if (isPending && msg.delivery === "published") {
+      if (!isMine && msg.delivery === "published") {
+        // Continuing is not reading: a card continued before can be continued again, elsewhere, and marking it as
+        // read is its own button.
         var acts = el("div", "msg-actions device-hc-actions");
-        var continueBtn = el("button", "device-handoff-btn", t("card_continue_btn"));
+        // Unread, it keeps its words when continued (and its width): the button beside it does not move.
+        var continueBtn = el("button", "device-handoff-btn", !msg.handoff_ready ? t("handoff_wait_analysis")
+          : t(isContinued && msg.read ? "card_continue_again" : "card_continue_btn"));
+        continueBtn.disabled = !msg.handoff_ready;
         continueBtn.addEventListener("click", function (ev) {
           ev.stopPropagation();
           if (!continueBtn.disabled) openContinueCardModal(msg, continueBtn);
         });
         acts.appendChild(continueBtn);
+        if (!msg.read && msg.receipt !== "pending") {
+          var cardReadBtn = el("button", "btn-soft", t("mark_read_btn"));
+          cardReadBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            if (!cardReadBtn.disabled) promptMarkRead(msg, cardReadBtn);
+          });
+          acts.appendChild(cardReadBtn);
+        }
         article.appendChild(acts);
+        var cardRecords = Array.isArray(msg.handoffs) ? msg.handoffs : [];
+        article.appendChild(window.DotBridgeHandoff.recordLine(
+          cardRecords.length ? cardRecords[cardRecords.length - 1] : null, function (text) { toast(text); }));
       }
 
       return article;
@@ -4141,7 +4162,7 @@
         var hasActs = false;
 
         if (msg.handoff_ready) {
-          var softHandoff = el("button", "btn-soft", t("handoff_btn"));
+          var softHandoff = el("button", "btn-soft", t(msg.read ? "handoff_again" : "handoff_btn"));
           softHandoff.addEventListener("click", function (ev) {
             ev.stopPropagation();
             if (!softHandoff.disabled) openHandoffModal(msg, softHandoff);
@@ -4161,6 +4182,12 @@
         }
 
         if (hasActs) card.appendChild(acts);
+        // Where it was handed off last, as on a letter's card: kept, empty, while it can be handed off.
+        var records = Array.isArray(msg.handoffs) ? msg.handoffs : [];
+        if (records.length || msg.handoff_ready) {
+          card.appendChild(window.DotBridgeHandoff.recordLine(records.length ? records[records.length - 1] : null,
+            function (text) { toast(text); }));
+        }
       }
 
       return card;
@@ -4224,29 +4251,31 @@
       });
     }
 
+    // The saved handoff target and what this device has (the one TargetView of every handoff), before the first
+    // preview: that preview needs a target, and a saved one that has gone is never swapped for another.
     function fetchHandoffTargets() {
-      var req = (window.DotBridgeData && typeof window.DotBridgeData.preferences === "function")
-        ? window.DotBridgeData.preferences()
-        : window.DotBridgeData.getSettings();
-      return Promise.resolve(req).then(function (res) {
-        var opts = (res && Array.isArray(res.handoff_options)) ? res.handoff_options.slice() : [];
-        var def = (res && (res.handoff_target || res.handoff)) || (opts[0] && opts[0].id) || "file";
-        if (!opts.some(function (o) { return o && o.id === "file"; })) {
-          opts.push({ id: "file", label: t("handoff_target_file") });
-        }
-        if (!opts.some(function (o) { return o && o.id === def; })) {
-          def = (opts[0] && opts[0].id) || "file";
-        }
-        return { options: opts, target: def };
+      return Promise.resolve(window.DotBridgeData.preferences()).then(function (res) {
+        return (res && res.ok !== false && res.handoff_targets) || null;
       }).catch(function () {
-        return { options: [{ id: "file", label: t("handoff_target_file") }], target: "file" };
+        return null;
       });
+    }
+
+    function initialTarget(view) {
+      var ids = ((view && view.options) || []).map(function (o) { return o.id; });
+      if (view && view.default && ids.indexOf(view.default) !== -1) return view.default;
+      if (view && view.default_missing) return "";
+      return view && ids.indexOf(view.suggested) !== -1 ? view.suggested : "";
     }
 
     /* ====== Handoff Card Continue Dialog (Step 3) ====== */
 
+    // Continue a card's work: the target picker of every handoff (the TargetView; each API that is set up is
+    // listed as its own kind, which is only sent the handoff file for advice), the folder the card's commit is
+    // checked out in, a preview, then the confirmation. Each time adds one record; none of it is a read.
     function openContinueCardModal(msg, triggerBtn) {
       if (!msg || !msg.id || msg.from !== st.activePeerId || modalHost.isOpen()) return;
+      var Handoff = window.DotBridgeHandoff;
       var ticket = ++st.actionSerial;
       if (triggerBtn) triggerBtn.disabled = true;
 
@@ -4258,32 +4287,17 @@
           return;
         }
 
-        var targets = Array.isArray(opts.targets) ? opts.targets : [];
-        var defaultTarget = typeof opts.default === "string" ? opts.default : "";
-        var selectedTarget = "";
-        for (var i = 0; i < targets.length; i += 1) {
-          if (targets[i] && targets[i].id === defaultTarget && targets[i].available !== false) {
-            selectedTarget = targets[i].id;
-            break;
-          }
-        }
-        if (!selectedTarget) {
-          for (var j = 0; j < targets.length; j += 1) {
-            if (targets[j] && targets[j].available !== false) {
-              selectedTarget = targets[j].id;
-              break;
-            }
-          }
-        }
-
+        var view = opts.targets || { options: [] };
+        // Continued before: the target it reached last, when this device still has it (as for a letter). An API it
+        // asked for advice is not preselected again: that did not continue it.
+        var picker = Handoff.targetPicker(view, Handoff.lastTarget((Array.isArray(msg.handoffs) ? msg.handoffs : [])
+          .filter(function (r) { return r && r.outcome !== "advised"; })));
         var activePreview = null;
         var previewKey = "";
         var busy = false;
         var reqSeq = 0;
         var wsInput = null;
         var chooseBtn = null;
-        var radioEls = [];
-        var radioLabels = [];
         var errBox = null;
         var previewWrap = null;
         var previewSummaryEl = null;
@@ -4309,58 +4323,16 @@
               body.appendChild(summaryEl);
             }
 
-            /* Target AI radio group */
-            var targetField = el("div", "device-dialog-field");
-            targetField.appendChild(el("div", "device-dialog-label", t("card_continue_target_label")));
-            var radioGroup = el("div", "device-hc-radio-list");
-            radioGroup.setAttribute("role", "radiogroup");
-            radioGroup.setAttribute("aria-label", t("card_continue_target_label"));
-            var groupName = "device-card-target-" + Date.now();
+            /* Where it goes: the picker of every handoff, and what the chosen one does */
+            body.appendChild(picker.row);
+            body.appendChild(picker.hint);
+            body.appendChild(picker.missing);
+            picker.select.addEventListener("change", function () {
+              if (busy) return;
+              invalidatePreview();
+            });
 
-            if (!targets.length) {
-              radioGroup.appendChild(el("div", "device-dialog-hint", t("card_continue_no_target")));
-            } else {
-              targets.forEach(function (opt) {
-                if (!opt || !opt.id) return;
-                var unavailable = opt.available === false;
-                var isSelected = !unavailable && opt.id === selectedTarget;
-                var row = el("label", "device-hc-radio-opt" +
-                  (isSelected ? " is-selected" : "") +
-                  (unavailable ? " is-disabled" : ""));
-                var radio = document.createElement("input");
-                radio.type = "radio";
-                radio.className = "device-hc-radio-input";
-                radio.name = groupName;
-                radio.value = opt.id;
-                radio.checked = isSelected;
-                radio.disabled = unavailable;
-
-                var copy = el("div", "device-hc-radio-copy");
-                copy.appendChild(el("span", "device-hc-radio-title", opt.label || formatTargetLabel(opt.id)));
-                if (unavailable) {
-                  var reasonText = (typeof opt.reason === "string" && opt.reason.trim())
-                    ? opt.reason.trim()
-                    : t("card_continue_unavail");
-                  copy.appendChild(el("span", "device-hc-radio-reason", reasonText));
-                }
-
-                row.appendChild(radio);
-                row.appendChild(copy);
-                radio.addEventListener("change", function () {
-                  if (!radio.checked || busy) return;
-                  selectedTarget = opt.id;
-                  syncRadioSelection();
-                  invalidatePreview();
-                });
-                radioEls.push({ input: radio, unavailable: unavailable });
-                radioLabels.push({ el: row, id: opt.id });
-                radioGroup.appendChild(row);
-              });
-            }
-            targetField.appendChild(radioGroup);
-            body.appendChild(targetField);
-
-            /* Workspace folder input + Choose folder button */
+            /* Workspace folder input + Choose folder button (not used by an API: nothing is checked out) */
             var wsField = el("div", "device-dialog-field");
             wsField.appendChild(el("label", "device-dialog-label", t("card_continue_ws_label")));
             var wsRow = el("div", "device-hc-ws-row");
@@ -4424,12 +4396,14 @@
         if (!modal) return;
 
         function targetLabel(targetId) {
-          for (var k = 0; k < targets.length; k += 1) {
-            if (targets[k] && targets[k].id === targetId && typeof targets[k].label === "string" && targets[k].label.trim()) {
-              return targets[k].label.trim();
-            }
-          }
-          return formatTargetLabel(targetId) || String(targetId || "");
+          var found = (view.options || []).filter(function (o) { return o && o.id === targetId; })[0];
+          return (found && typeof found.label === "string" && found.label.trim()) || formatTargetLabel(targetId)
+            || String(targetId || "");
+        }
+
+        function isApi() {
+          var option = picker.option();
+          return Boolean(option && option.kind === "api");
         }
 
         function firstNonEmpty() {
@@ -4475,11 +4449,19 @@
           var refText = repo && branch ? (repo + " @ " + branch) : (repo || branch);
 
           var planBox = el("div", "device-hc-preview-plan");
-          planBox.appendChild(el("div", "device-hc-preview-line", t("card_continue_preview_plan", {
-            target: targetLabel(effTarget),
-            workspace: effWs
-          })));
-          if (refText && shortCommit) {
+          if (res && res.host) {
+            // An API: it is sent the handoff file and answers; nothing is checked out or opened here.
+            planBox.appendChild(el("div", "device-hc-preview-line", t("card_continue_preview_api", {
+              target: targetLabel(effTarget),
+              host: res.host
+            })));
+          } else {
+            planBox.appendChild(el("div", "device-hc-preview-line", t("card_continue_preview_plan", {
+              target: targetLabel(effTarget),
+              workspace: effWs
+            })));
+          }
+          if (refText && shortCommit && !(res && res.host)) {
             var checkoutEl = el("div", "device-hc-preview-line device-hc-preview-checkout", t("card_continue_preview_checkout", {
               ref: refText,
               commit: shortCommit
@@ -4527,13 +4509,7 @@
         }
 
         function currentKey() {
-          return JSON.stringify([selectedTarget, wsInput ? wsInput.value.trim() : ""]);
-        }
-
-        function syncRadioSelection() {
-          radioLabels.forEach(function (item) {
-            item.el.classList.toggle("is-selected", item.id === selectedTarget);
-          });
+          return JSON.stringify([picker.value(), isApi() ? "" : (wsInput ? wsInput.value.trim() : "")]);
         }
 
         function showErr(text) {
@@ -4544,8 +4520,8 @@
         }
 
         function syncButtons() {
-          var hasTarget = Boolean(selectedTarget);
-          var hasWs = Boolean(wsInput && wsInput.value.trim());
+          var hasTarget = Boolean(picker.value());
+          var hasWs = isApi() || Boolean(wsInput && wsInput.value.trim());
           var previewValid = Boolean(activePreview && activePreview.preview_hash && previewKey === currentKey());
           if (previewBtn) {
             previewBtn.disabled = busy || !hasTarget || !hasWs;
@@ -4555,11 +4531,10 @@
             confirmBtn.disabled = busy || !previewValid;
             confirmBtn.textContent = busy && previewValid ? t("processing") : t("card_continue_confirm_btn");
           }
-          radioEls.forEach(function (item) {
-            item.input.disabled = busy || item.unavailable;
-          });
-          if (wsInput) wsInput.disabled = busy;
-          if (chooseBtn) chooseBtn.disabled = busy;
+          picker.select.disabled = busy;
+          // Kept in place for an API (nothing moves), unused: it is checked out in no folder.
+          if (wsInput) wsInput.disabled = busy || isApi();
+          if (chooseBtn) chooseBtn.disabled = busy || isApi();
           if (modal.cancelBtn) modal.cancelBtn.disabled = busy;
         }
 
@@ -4600,13 +4575,10 @@
         previewBtn = el("button", "btn-soft device-hc-preview-btn", t("preview_btn"));
         previewBtn.addEventListener("click", function () {
           if (busy || !modal.isOpen()) return;
-          var ws = wsInput ? wsInput.value.trim() : "";
-          var targetAtReq = selectedTarget;
-          if (!targetAtReq) {
-            showErr(t("card_continue_no_target"));
-            return;
-          }
-          if (!ws) {
+          var ws = isApi() ? null : (wsInput ? wsInput.value.trim() : "");
+          var targetAtReq = picker.value();
+          if (!targetAtReq) return;
+          if (ws === "") {
             showErr(t("card_continue_ws_required"));
             if (wsInput) wsInput.focus();
             return;
@@ -4649,8 +4621,8 @@
         confirmBtn.addEventListener("click", function () {
           if (busy || !modal.isOpen()) return;
           if (!activePreview || !activePreview.preview_hash || previewKey !== currentKey()) return;
-          var ws = wsInput ? wsInput.value.trim() : "";
-          var chosenTarget = selectedTarget;
+          var ws = isApi() ? null : (wsInput ? wsInput.value.trim() : "");
+          var chosenTarget = picker.value();
           var hash = activePreview.preview_hash;
           var seq = ++reqSeq;
           busy = true;
@@ -4660,35 +4632,22 @@
           window.DotBridgeData.deviceCardContinue(msg.id, chosenTarget, ws, hash, true).then(function (res) {
             if (seq !== reqSeq || !modal.isOpen()) return;
             busy = false;
-            if (!res || res.ok === false) {
-              showErr((res && res.error) || t("op_failed"));
-              syncButtons();
+            refresh();   // a record was added (a failed try is one too); the card shows it
+            if (res && res.ok !== false && res.outcome === "advised") {
+              renderApiResponseView(typeof res.response === "string" ? res.response : "");
               return;
             }
-            if (chosenTarget === "manual") {
-              if (typeof res.sheet === "string" && res.sheet) {
-                copyTextToClipboard(res.sheet).then(function (copied) {
-                  if (modal.isOpen()) modal.close();
-                  toast(copied ? t("card_continue_manual_copied") : t("card_continue_manual_copy_fail"), 4000);
-                  refresh();
-                });
-                return;
-              }
+            if (res && res.ok !== false) {
               modal.close();
-              toast(t("card_continue_done"), 4000);
-              refresh();
+              toast(Handoff.outcomeText(Object.assign({ target: { label: targetLabel(chosenTarget) } }, res)), 4000);
               return;
             }
-            var isApiTarget = chosenTarget.indexOf("api-") === 0;
-            if (typeof res.response === "string" && (res.response.trim() || isApiTarget)) {
-              renderApiResponseView(res.response);
-              refresh();
-              return;
-            }
-            modal.close();
-            var chosenLabel = targetLabel(chosenTarget);
-            toast(chosenLabel ? t("card_continue_started", { target: chosenLabel }) : t("card_continue_done"), 4000);
-            refresh();
+            // Nothing was opened anywhere else, and its review was used up: another preview for another try.
+            activePreview = null;
+            previewKey = "";
+            if (previewWrap) previewWrap.classList.add("is-hidden-el");
+            showErr(res && res.outcome ? Handoff.outcomeText(res) : ((res && res.error) || t("op_failed")));
+            syncButtons();
           }).catch(function () {
             if (seq !== reqSeq || !modal.isOpen()) return;
             busy = false;
@@ -5165,36 +5124,53 @@
     function openHandoffModal(msg, btn) {
       if (msg.from !== st.activePeerId || modalHost.isOpen()) return;
       var ticket = ++st.actionSerial;
+      var Handoff = window.DotBridgeHandoff;
       btn.disabled = true;
-      fetchHandoffTargets().then(function (cfg) {
+      fetchHandoffTargets().then(function (view) {
         if (ticket !== st.actionSerial) {
           btn.disabled = false;
           return;
         }
-        var currentTarget = cfg.target;
-        var currentValues = { id: msg.id, target: currentTarget };
-        var activePreview = null;
-        var reqSeq = 0;
-
-        function buildModalWithPreview(initialPreview) {
-          activePreview = initialPreview || null;
-
-          var selectEl = el("select", "remark-input setting-select device-handoff-select");
-          selectEl.setAttribute("aria-label", t("handoff_target_label"));
-          cfg.options.forEach(function (opt) {
-            var o = document.createElement("option");
-            o.value = opt.id;
-            o.textContent = opt.label || opt.id;
-            selectEl.appendChild(o);
-          });
-          selectEl.value = currentTarget;
-
+        // Handed off before: the target it reached last, when this device still has it (as on a letter's card).
+        var again = Handoff.lastTarget(msg.handoffs);
+        var chosen = again && ((view && view.options) || []).some(function (o) { return o.id === again; })
+          ? again : initialTarget(view);
+        // Nothing chosen yet (the saved target has gone): the preview is made for "file", which is always there,
+        // and the picker shows no choice until one is made.
+        var currentValues = { id: msg.id, target: chosen || "file" };
+        return window.DotBridgeData.devicesPreview("handoff", currentValues).then(function (firstPreview) {
+          btn.disabled = false;
+          if (ticket !== st.actionSerial) return;
+          if (!firstPreview || firstPreview.ok === false) {
+            toast((firstPreview && firstPreview.error) || t("op_failed"));
+            return;
+          }
+          var activePreview = firstPreview;
+          var reqSeq = 0;
+          var picker = Handoff.targetPicker(firstPreview.targets || view, chosen);
           var goalEl = el("div", "device-dialog-hint");
           var cautionEl = el("div", "device-handoff-caution");
+          var folderEl = el("div", "device-dialog-field");
           var rawEl = el("pre", "device-raw-pre");
           var errEl = el("div", "device-dialog-error is-hidden-el");
           errEl.setAttribute("role", "alert");
-          var modalRef = null;
+          var modal = null;
+
+          function showError(text) {
+            errEl.textContent = text || "";
+            errEl.classList.toggle("is-hidden-el", !text);
+          }
+
+          function ready() {
+            var option = picker.option();
+            return Boolean(option && activePreview && activePreview.preview_hash
+              && currentValues.target === option.id
+              && (!Handoff.needsFolder(option) || activePreview.workspace_state === "linked"));
+          }
+
+          function syncConfirm() {
+            if (modal && modal.confirmBtn && !modal.isBusy()) modal.confirmBtn.disabled = !ready();
+          }
 
           function paintPreview(p) {
             goalEl.textContent = t("handoff_goal_brief");
@@ -5213,108 +5189,111 @@
               cautionEl.classList.toggle("is-low", risk === "low" && !flags);
             }
             rawEl.textContent = shownRaw(p && p.raw, msg.directory) || msg.body || "";
+            while (folderEl.firstChild) folderEl.removeChild(folderEl.firstChild);
+            folderEl.appendChild(Handoff.folderRow(p, {
+              buttonLabel: t("handoff_folder_btn"),
+              missingText: t("handoff_folder_none"),
+              onLink: function (linkBtn) {
+                linkBtn.disabled = true;
+                Handoff.chooseAndLink(p.workspace, function (folder) {
+                  return window.DotBridgeData.setDeviceHandoffFolder(folder);
+                }, function (error, cancelled) {
+                  linkBtn.disabled = false;
+                  if (cancelled) return;
+                  if (error) {
+                    showError(error);
+                    return;
+                  }
+                  repreview(currentValues.target);
+                });
+              }
+            }));
+            syncConfirm();
           }
 
-          function requestPreview(nextTarget) {
-            if (!modalRef || !modalRef.isOpen()) return;
-            var nextValues = { id: msg.id, target: nextTarget };
+          // A preview for the chosen target (it binds the target, the folder and the TargetView to the review).
+          function repreview(target) {
+            var nextValues = { id: msg.id, target: target || "file" };
             var seq = ++reqSeq;
-            errEl.classList.add("is-hidden-el");
-            activePreview = null;
-            selectEl.disabled = true;
-            modalRef.setBusy(true, t("processing"));
-            window.DotBridgeData.devicesPreview("handoff", nextValues).then(function (nextP) {
-              if (seq !== reqSeq || !modalRef.isOpen()) return;
-              selectEl.disabled = false;
-              modalRef.setBusy(false, t("handoff_confirm_btn"));
-              if (!nextP || nextP.ok === false || !nextP.preview_hash) {
+            if (modal) modal.setBusy(true, t("processing"));
+            return window.DotBridgeData.devicesPreview("handoff", nextValues).then(function (nextP) {
+              if (seq !== reqSeq || !modal || !modal.isOpen()) return;
+              modal.setBusy(false, t("handoff_confirm_btn"));
+              if (!nextP || nextP.ok === false) {
+                showError((nextP && nextP.error) || t("op_failed"));
                 activePreview = null;
-                errEl.textContent = (nextP && nextP.error) || t("op_failed");
-                errEl.classList.remove("is-hidden-el");
-                if (modalRef.confirmBtn) modalRef.confirmBtn.disabled = true;
+                syncConfirm();
                 return;
               }
-              currentTarget = nextTarget;
               currentValues = nextValues;
               activePreview = nextP;
+              picker.set(nextP.targets, picker.value());
               paintPreview(activePreview);
-              if (modalRef.confirmBtn) modalRef.confirmBtn.disabled = false;
             }).catch(function () {
-              if (seq !== reqSeq || !modalRef.isOpen()) return;
-              selectEl.disabled = false;
-              modalRef.setBusy(false, t("handoff_confirm_btn"));
+              if (seq !== reqSeq || !modal || !modal.isOpen()) return;
+              modal.setBusy(false, t("handoff_confirm_btn"));
+              showError(t("op_failed"));
               activePreview = null;
-              errEl.textContent = t("op_failed");
-              errEl.classList.remove("is-hidden-el");
-              if (modalRef.confirmBtn) modalRef.confirmBtn.disabled = true;
+              syncConfirm();
             });
           }
 
-          paintPreview(activePreview);
-
-          modalHost.open({
+          modal = modalHost.open({
             title: t("handoff_title"),
             confirmLabel: t("handoff_confirm_btn"),
             blockEnter: true,
-            build: function (body, modal) {
-              modalRef = modal;
-              var senderName = (activePreview && activePreview.sender && activePreview.sender.name) ||
+            build: function (body, api) {
+              var senderName = (activePreview.sender && activePreview.sender.name) ||
                 ((findDevice(msg.from) || {}).name) || "";
               if (senderName) {
                 var senderGrid = el("div", "device-kv-grid");
                 addKv(senderGrid, t("kv_sender"), senderName, { full: true });
                 body.appendChild(senderGrid);
               }
-
-              var row = el("div", "device-handoff-row");
-              row.appendChild(el("span", "device-dialog-label", t("handoff_target_label")));
-              row.appendChild(selectEl);
-              body.appendChild(row);
+              body.appendChild(picker.row);
+              body.appendChild(picker.hint);
+              body.appendChild(picker.missing);
+              body.appendChild(folderEl);
               body.appendChild(goalEl);
               body.appendChild(cautionEl);
               body.appendChild(rawEl);
               body.appendChild(el("div", "device-dialog-hint", t("handoff_note")));
               body.appendChild(errEl);
 
-              if (!activePreview || !activePreview.preview_hash) {
-                if (modal.confirmBtn) modal.confirmBtn.disabled = true;
-              }
-
-              selectEl.addEventListener("change", function () {
-                if (!modal.isOpen() || selectEl.disabled) return;
-                requestPreview(selectEl.value);
+              picker.select.addEventListener("change", function () {
+                if (!api.isOpen() || picker.select.disabled) return;
+                showError("");
+                repreview(picker.value());
               });
             },
-            onConfirm: function (modal) {
-              if (!activePreview || !activePreview.preview_hash || selectEl.value !== currentTarget) return;
-              selectEl.disabled = true;
-              modal.setBusy(true, t("processing"));
+            onConfirm: function (api) {
+              if (!ready()) return;
+              var option = picker.option();
+              picker.select.disabled = true;
+              api.setBusy(true, t("processing"));
               window.DotBridgeData.devicesConfirm("handoff", currentValues, activePreview.preview_hash, true).then(function (res) {
-                if (!modal.isOpen()) return;
-                modal.close();
-                if (!res || res.ok === false) {
-                  toast((res && res.error) || t("op_failed"));
+                if (!api.isOpen()) return;
+                picker.select.disabled = false;
+                if (res && res.ok) {
+                  api.close();
+                  toast(Handoff.outcomeText(Object.assign({ target: { label: option.label } }, res)), 4000);
+                  refresh();
                   return;
                 }
-                toast(res.launched ? t("handoff_launched") : t("handoff_manual_done"), 4000);
+                // Nothing was opened anywhere else. Its review was used up: a new one for another try.
+                api.setBusy(false, t("handoff_confirm_btn"));
+                showError(res && res.outcome ? Handoff.outcomeText(res) : ((res && res.error) || t("op_failed")));
                 refresh();
+                repreview(currentValues.target);
               }).catch(function () {
-                if (!modal.isOpen()) return;
-                modal.close();
-                toast(t("op_failed"));
+                if (!api.isOpen()) return;
+                picker.select.disabled = false;
+                api.setBusy(false, t("handoff_confirm_btn"));
+                showError(t("op_failed"));
               });
             }
           });
-        }
-
-        return window.DotBridgeData.devicesPreview("handoff", currentValues).then(function (firstPreview) {
-          btn.disabled = false;
-          if (ticket !== st.actionSerial) return;
-          if (!firstPreview || firstPreview.ok === false) {
-            toast((firstPreview && firstPreview.error) || t("op_failed"));
-            return;
-          }
-          buildModalWithPreview(firstPreview);
+          paintPreview(activePreview);
         });
       }).catch(function () {
         btn.disabled = false;
@@ -5578,6 +5557,7 @@
   window.DotBridgeDevices = {
     t: translate,
     systemIcon: systemIcon,
+    createModalHost: createModalHost,
     createDrawerController: createDrawerController,
     createChatController: createChatController
   };

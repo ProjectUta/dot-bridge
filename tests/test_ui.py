@@ -79,7 +79,7 @@ class ReviewTests(unittest.TestCase):
             clock.today.return_value = date(2026, 1, 2)
             state = self.api.get_state()
         self.assertEqual(set(state), {"me", "letter", "letters", "current", "warnings", "busy", "backend", "language",
-                                      "handoff_target", "mode"})
+                                      "handoff_targets", "mode"})
         self.assertEqual(state["current"], self.key)
         self.assertEqual(state["me"], "Me")
         self.assertFalse(state["busy"])
@@ -93,7 +93,7 @@ class ReviewTests(unittest.TestCase):
             "repo": "org/chat", "filename": self.item["filename"], "commit": self.item["pinned"],
             "body": [{"type": "paragraph", "inlines": [{"text": "正文", "bold": False, "code": False}]}],
             "translated_body": None, "translation_status": "same", "translation_error": None,
-            "can_reply_all": True, "analysis": self.public_analysis, "analysis_error": None, "analysis_backend_label": "Claude", "handoff": None})
+            "can_reply_all": True, "analysis": self.public_analysis, "analysis_error": None, "analysis_backend_label": "Claude"})
         old = dict(self.item, analysis={"summary": "旧缓存"}, analysis_version=1)
         self.store.put(old)
         self.assertIsNone(self.api.get_state()["letter"]["analysis"])
@@ -180,7 +180,7 @@ class ReviewTests(unittest.TestCase):
     def test_key_validation_and_stale_queue(self):
         self.store.finish(self.item, "read_elsewhere")
         for key in (self.key, "", None, ["org/chat"], "../../state.json", "x" * 65537):
-            for method in ("send", "mark_read", "handoff", "ignore", "select", "open_letter"):
+            for method in ("send", "mark_read", "ignore", "select", "open_letter"):
                 with self.subTest(method=method, key_type=type(key)), patch.object(webui, "deliver") as deliver:
                     args = (key, "回复", False, True) if method == "send" else (key,)
                     self.assertFalse(getattr(self.api, method)(*args)["ok"])
@@ -217,12 +217,38 @@ class ReviewTests(unittest.TestCase):
     def test_batch_rejects_invalid_lists_before_processing_any_key(self):
         invalid = (None, self.key, (self.key,), [], [self.key, ""], [self.key, []],
                    [self.key, self.key], [self.key, *map(str, range(50))])
-        for method in (self.api.mark_read_many, self.api.handoff_many):
-            with patch.object(self.api, "_repo_item") as lookup:
-                for keys in invalid:
-                    with self.subTest(method=method.__name__, keys=keys):
-                        self.assertEqual(method(keys), {"ok": False, "error": webui.t("bad_args", "zh")})
-                lookup.assert_not_called()
+        with patch.object(self.api, "_repo_item") as lookup:
+            for keys in invalid:
+                with self.subTest(keys=keys):
+                    self.assertEqual(self.api.mark_read_many(keys), {"ok": False, "error": webui.t("bad_args", "zh")})
+            lookup.assert_not_called()
+        ref = {"group": "org/chat", "filename": self.item["filename"], "blob": None}
+        with patch.object(self.api, "_handoff_plan") as plan:
+            for refs in (None, ref, [], [ref, ref], [dict(ref, blob=1)], [dict(ref, extra=1)], [{"group": "org/chat"}],
+                         [dict(ref, filename="x" * 1025)], [dict(ref, filename=str(i)) for i in range(51)]):
+                with self.subTest(refs=refs):
+                    self.assertEqual(self.api.handoff_preview(refs), {"ok": False, "error": webui.t("bad_args", "zh")})
+            plan.assert_not_called()
+
+    def hand(self, refs=None, target="file"):
+        """The handoff dialog: preview, then confirm with target. Nothing is really opened."""
+        refs = refs or [{"group": "org/chat", "filename": self.item["filename"], "blob": None}]
+        preview = self.api.handoff_preview(refs)
+        self.assertTrue(preview["ok"], preview)
+        with patch.object(webui.handoff, "_open_target") as opener, \
+                patch.object(webui.handoff, "_launch_cli") as launcher, patch.object(webui.handoff, "_copy_text"):
+            result = self.api.handoff_confirm(preview["token"], target)
+        return preview, result, opener, launcher
+
+    def link_work(self):
+        """A working folder for the group (outside the data folder, where its clone is in these tests)."""
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        folder = Path(work.name) / "chat"
+        (folder / ".git").mkdir(parents=True)
+        self.repo["workdir"] = str(folder)
+        self.api = webui.Api(self.config, self.store)
+        return folder.resolve()
 
     def same_letter_in_another_group(self):
         repo = dict(self.repo, github="another/chat", path=str(self.store.data / "another"))
@@ -252,74 +278,61 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual([c.args[-1] for c in prepare.call_args_list], [self.key, self.store.item_key(second)])
         refresh.assert_called_once_with(groups=[second["repo"]], kinds=["pending", "history"])
 
-    def test_handoff_many_merges_complete_notes_in_request_order(self):
+    def test_handoff_merges_complete_notes_in_request_order(self):
         second = dict(self.item, filename="20260102-1100-second.md", raw=self.item["raw"].replace("正文", "第二封"))
         self.store.put(second)
-        with self.store.edit() as state:
-            state["repos"][second["repo"]]["inbox_oids"][second["filename"]] = second["blob_id"]
-        keys = [self.store.item_key(second), self.key]
-        webui.backends.update_setting(self.store.data, "handoff_target", "codex")
-        with patch.object(webui, "open_handoff", side_effect=[False, True]) as launch:
-            manual = self.api.handoff_many(keys[::-1])
-            self.assertEqual(manual, {"ok": False, "done": 0, "message": "已交接 0 封，2 封失败。",
-                                      "error": "已交接 0 封，2 封失败。",
-                                      "failed": [{"key": k, "error": webui.t("manual_open", "zh")} for k in keys[::-1]]})
-            self.assertEqual({self.store.item_key(i) for i in self.store.pending()}, set(keys))
-            self.assertEqual(self.store.read()["outbox"], {})
-            launch.assert_called_once()
-            previous_path = launch.call_args.args[1]
-            launch.reset_mock()
-            result = self.api.handoff_many(keys)
-            launch.assert_called_once_with(self.repo, previous_path, "codex", config=self.config, data=self.store.data)
-        self.assertEqual(result, {"ok": True, "done": 2, "failed": [], "message": "已交接 2 封，0 封失败。",
-                                  "queued": True, "groups": [self.item["repo"]]})
-        self.assertEqual(previous_path.parent, self.store.data.resolve() / "handoff")
-        self.assertRegex(previous_path.name, r"^batch-[0-9a-f]{24}\.md$")
-        merged = previous_path.read_text("utf-8")
+        refs = [{"group": "org/chat", "filename": item["filename"], "blob": None} for item in (second, self.item)]
+        preview, result, opener, _ = self.hand(refs)
+        self.assertTrue(result["ok"], result)
+        path = Path(result["note_path"])
+        self.assertEqual(path.parent, self.store.handoff_dir("org/chat").resolve())
+        self.assertRegex(path.name, r"^batch-[0-9a-f]{24}\.md$")
+        opener.assert_called_once_with(str(path.parent))
+        merged = path.read_text("utf-8")
         self.assertTrue(merged.startswith(webui.t("batch_handoff_header", "zh", count=2)))
         self.assertEqual((merged.count(START), merged.count(END)), (2, 2))
         notes = [self.store.handoff_path(item).read_text("utf-8") for item in (second, self.item)]
         self.assertLess(merged.index(notes[0]), merged.index(notes[1]))
         state = self.store.read()
-        self.assertEqual(state["handled"], dict.fromkeys(keys, "handed_off"))
-        self.assertEqual(state["handoff_backends"], dict.fromkeys(keys, "codex"))
-        self.assertEqual({r["queue_key"] for r in state["outbox"].values()}, set(keys))
+        keys = [self.store.item_key(item) for item in (second, self.item)]
+        self.assertEqual((state["handled"], state["outbox"]), ({}, {}))   # not a read
+        self.assertEqual({key: state["handoffs"][key][-1]["note"] for key in keys},
+                         dict.fromkeys(keys, webui.handoff.note_name(self.store, path)))
+        self.assertEqual({self.store.item_key(i) for i in self.store.pending()}, set(keys))
 
-    def test_handoff_many_opens_each_repo_and_isolates_open_failures(self):
+    def test_handoff_opens_each_group_once_and_isolates_open_failures(self):
         other_repo, other = self.same_letter_in_another_group()
         other_key = self.store.item_key(other)
-        with patch.object(webui, "open_handoff", side_effect=[OSError("open failed"), True]) as launch:
-            result = self.api.handoff_many([self.key, other_key])
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["done"], 1)
-        self.assertEqual(result["failed"], [{"key": self.key, "error": "open failed"}])
-        self.assertEqual([c.args[0] for c in launch.call_args_list], [self.repo, other_repo])
-        paths = [c.args[1] for c in launch.call_args_list]
-        self.assertNotEqual(*paths)
-        for path, item in zip(paths, (self.item, other)):
-            self.assertEqual(path.read_text("utf-8").count(START), 1)
-            self.assertIn(self.store.handoff_path(item).read_text("utf-8"), path.read_text("utf-8"))
-        self.assertEqual(self.store.read()["handled"], {other_key: "handed_off"})
-        task, = self.store.read()["outbox"].values()
-        self.assertEqual(task["queue_key"], other_key)
+        refs = [{"group": "org/chat", "filename": self.item["filename"], "blob": None},
+                {"group": other["repo"], "filename": other["filename"], "blob": None}]
+        preview = self.api.handoff_preview(refs)
+        with patch.object(webui.handoff, "_open_target", side_effect=[OSError("open failed"), None]) as opener:
+            result = self.api.handoff_confirm(preview["token"], "file")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual([(r["outcome"], r.get("code")) for r in result["results"]],
+                         [("failed", "open_failed"), ("folder", None)])
+        folders = [Path(c.args[0]) for c in opener.call_args_list]
+        self.assertEqual(folders, [self.store.handoff_dir(g).resolve() for g in ("org/chat", other["repo"])])
+        state = self.store.read()
+        self.assertEqual(state["handled"], {})
+        self.assertEqual([state["handoffs"][k][-1]["outcome"] for k in (self.key, other_key)], ["failed", "folder"])
 
-    def test_handoff_many_skips_unanalyzed_and_missing_blob_before_writing(self):
+    def test_handoff_skips_unanalyzed_and_missing_blob_before_writing(self):
         pending = dict(self.item, filename="20260102-1100-pending.md", analysis=None)
         missing = dict(self.item, filename="20260102-1200-missing.md", blob_id=None)
         for item in (pending, missing):
             self.store.put(item)
-        keys = [self.store.item_key(i) for i in (pending, missing)]
-        with patch.object(webui, "open_handoff", return_value=True) as launch, \
-                patch.object(webui, "write_handoff", wraps=webui.write_handoff) as write:
-            result = self.api.handoff_many([*keys, self.key])
+        refs = [{"group": "org/chat", "filename": i["filename"], "blob": None} for i in (pending, missing, self.item)]
+        with patch.object(webui.handoff, "handoff_note", wraps=webui.handoff.handoff_note) as write:
+            preview, result, opener, _ = self.hand(refs)
+        self.assertEqual([(b["filename"], b["error"]) for b in preview["blocked"]],
+                         [(pending["filename"], webui.t("handoff_requires_analysis", "zh")),
+                          (missing["filename"], webui.t("missing_oid", "zh"))])
         write.assert_called_once()
         self.assertEqual(write.call_args.args[1]["filename"], self.item["filename"])
-        launch.assert_called_once()
-        self.assertTrue(result["ok"])
-        self.assertEqual(result["done"], 1)
-        self.assertEqual(result["failed"], [{"key": key, "error": webui.t(reason, "zh")}
-                         for key, reason in zip(keys, ("handoff_requires_analysis", "missing_oid"))])
-        self.assertEqual({self.store.item_key(i) for i in self.store.pending()}, set(keys))
+        opener.assert_called_once()
+        self.assertEqual([r["filename"] for r in result["results"]], [self.item["filename"]])
+        self.assertEqual(len(self.store.pending()), 3)
 
     def test_restore_compares_body_and_both_switches_then_sends_exact_candidate(self):
         saved = Preview("saved.md", "上次的提交", ("原稿", True, False))
@@ -357,8 +370,9 @@ class ReviewTests(unittest.TestCase):
                 self.assertTrue(entered.wait(3))
                 self.assertTrue(self.api.get_state()["busy"])
                 operations = ((self.api.send, (self.key, "正文", False, True)), (self.api.ack, ("org/chat", "b" * 40)),
+                              (self.api.handoff_confirm, ("0" * 32, "file")), (self.api.set_handoff_default, ("file",)),
                               *((getattr(self.api, m), (self.key,)) for m in
-                                ("ignore", "select", "handoff", "mark_read", "open_letter")))
+                                ("ignore", "select", "mark_read", "open_letter")))
                 for operation, args in operations:
                     self.assertEqual(operation(*args), {"ok": False, "error": "正在处理上一个操作"})
                 self.assertEqual(self.api.close(), {"ok": True, "drawer_open": False})  # the windows do not wait
@@ -422,7 +436,7 @@ class ReviewTests(unittest.TestCase):
             self.assertTrue(self.api.open_letter(self.key)["ok"])
             opener.assert_called_once_with("https://github.com/org/chat/blob/main/.bridge/inbox/"
                                            "20260102-1024-%E9%97%AE%E5%80%99.md")
-        self.assertFalse(self.api.handoff(self.key)["ok"])
+        self.assertFalse(self.hand()[1]["ok"])
         self.assertFalse(self.store.handoff_path(broken).exists())
         self.assertTrue(self.api.close()["ok"])
         self.assertEqual(len(self.store.pending()), 1)
@@ -431,94 +445,80 @@ class ReviewTests(unittest.TestCase):
         (self.store.data / "settings.json").unlink()
         item = dict(self.item, analysis=None, analysis_pending=True, analysis_backend="none", ai_backend="none")
         self.store.put(item)
-        self.assertFalse(self.api.handoff(self.key)["ok"])
+        self.assertFalse(self.hand()[1]["ok"])
         webui.backends.update_settings(self.store.data, dict(ai_backend="none", ai_choice_pending=True))
         self.assertFalse(self.api.get_state()["letter"]["handoff_ready"])
-        self.assertFalse(self.api.handoff(self.key)["ok"])
+        self.assertFalse(self.hand()[1]["ok"])
         self.assertTrue(self.api.client_set_backend("none", True)["ok"])
-        with patch.object(webui, "open_handoff", return_value=False) as opened:
-            for lang in ("zh", "en", "ja"):
-                self.assertEqual(self.api.set_language(lang)["message"],
-                                 webui.t("language_saved", lang, label=webui.i18n.LANGS[lang]))
-                notice = webui.t("no_ai_notice", lang)
-                state = self.api.get_state()
-                self.assertEqual(state["backend"]["label"], webui.t("no_ai", lang))
-                self.assertEqual(state["letter"]["analysis_notice"], notice)
-                self.assertIsNone(state["letter"]["analysis"])
-                self.assertTrue(state["letter"]["handoff_ready"])
-                self.assertTrue(self.api.handoff(self.key)["ok"])
-                path = opened.call_args.args[1]
-                text = path.read_text("utf8")
-                self.assertTrue(text.startswith(notice))
-                self.assertIn("verify-handoff --id ", text)
-                self.assertNotIn(webui.t("analysis_title", lang), text)
-                self.api.handoff_many([self.key])
-                self.assertTrue(opened.call_args.args[1].read_text("utf8").startswith(notice))
-            self.store.put(dict(item, format_error="bad"))
-            self.assertFalse(self.api.handoff(self.key)["ok"])
-            self.store.put(item)
-            self.api._repos["org/chat"]["readonly"] = True
-            self.assertFalse(self.api.handoff(self.key)["ok"])
-            self.api._repos["org/chat"].pop("readonly")
-            self.config["claude_path"] = sys.executable
-            self.assertTrue(self.api.set_backend("claude")["ok"])
-            self.assertFalse(self.api.handoff(self.key)["ok"])
+        for lang in ("zh", "en", "ja"):
+            self.assertEqual(self.api.set_language(lang)["message"],
+                             webui.t("language_saved", lang, label=webui.i18n.LANGS[lang]))
+            notice = webui.t("no_ai_notice", lang)
+            state = self.api.get_state()
+            self.assertEqual(state["backend"]["label"], webui.t("no_ai", lang))
+            self.assertEqual(state["letter"]["analysis_notice"], notice)
+            self.assertIsNone(state["letter"]["analysis"])
+            self.assertTrue(state["letter"]["handoff_ready"])
+            _, result, _, _ = self.hand()
+            self.assertTrue(result["ok"], result)
+            text = Path(result["note_path"]).read_text("utf8")
+            self.assertTrue(text.startswith(notice))
+            self.assertIn("verify-handoff --id ", text)
+            self.assertNotIn(webui.t("analysis_title", lang), text)
+        self.store.put(dict(item, format_error="bad"))
+        self.assertFalse(self.hand()[1]["ok"])
+        self.store.put(item)
+        self.api._repos["org/chat"]["readonly"] = True
+        self.assertFalse(self.hand()[1]["ok"])
+        self.api._repos["org/chat"].pop("readonly")
+        self.config["claude_path"] = sys.executable
+        self.assertTrue(self.api.set_backend("claude")["ok"])
+        self.assertFalse(self.hand()[1]["ok"])
 
     def test_handoff_requires_success_before_write_or_open(self):
-        with patch.object(webui, "write_handoff") as write, patch.object(webui, "open_handoff") as launch:
+        with patch.object(webui.handoff, "handoff_note") as write, patch.object(webui, "open_handoff") as launch:
             for lang in ("zh", "en", "ja"):
                 webui.i18n.save(self.store.data, lang)
                 for fields in ({"analysis": None, "analysis_pending": True}, {"analysis_error": "timeout"},
                                {"analysis_version": 1}, {"format_error": "broken"}):
                     with self.subTest(lang=lang, fields=fields):
                         self.store.put(dict(self.item, analysis_language=lang) | fields)
-                        self.assertEqual(self.api.handoff(self.key),
-                                         {"ok": False, "error": webui.t("handoff_requires_analysis", lang)})
+                        preview, result, _, _ = self.hand()
+                        self.assertEqual(preview["blocked"][0]["error"], webui.t("handoff_requires_analysis", lang))
+                        self.assertEqual((result["ok"], result["code"]), (False, "blocked"))
             write.assert_not_called()
             launch.assert_not_called()
         self.assertEqual(len(self.store.pending()), 1)
 
-    def test_handoff_survives_refused_receipt(self):
+    def test_handoff_queues_no_receipt_even_with_a_reply_waiting(self):
         with self.store.edit() as state:
             state["plans"][self.key] = {"filename": "reply.md"}
-        with patch.object(webui, "open_handoff", return_value=True):
-            result = self.api.handoff(self.key)
+        _, result, _, _ = self.hand()
         self.assertTrue(result["ok"], result)
-        self.assertFalse(result.get("queued"))
+        self.assertNotIn("queued", result)
         state = self.store.read()
-        self.assertEqual(state["handled"][self.key], "handed_off")
-        self.assertFalse(state["outbox"])
-        self.assertIn("已有待推送的回复", state["notices"][0]["text"])
+        self.assertEqual((state["handled"], state["outbox"], state["notices"]), ({}, {}, []))
 
-    def test_handoff_manual_retry_finishes_locally_and_advances(self):
+    def test_handoff_works_while_a_scan_runs_and_leaves_the_letter_where_it_was(self):
         # Handoff must succeed immediately even while scan.lock is held.
-        with (FileLock(self.store.data / "scan.lock"),
-              patch.object(webui, "open_handoff", return_value=False), patch.object(webui, "deliver") as mark):
-            result = self.api.handoff(self.key)
-            self.assertTrue(result["ok"])
-            self.assertIn("手动打开", result["message"])
+        with FileLock(self.store.data / "scan.lock"), patch.object(webui, "deliver") as mark:
+            _, result, _, _ = self.hand()
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["results"][0]["outcome"], "folder")
             self.assertFalse(self.store.read()["outbox"])
             mark.assert_not_called()
-        path = self.store.handoff_path(self.item)
-        self.assertEqual(self.api.get_state()["letter"]["handoff"],
-                         {"path": str(path), "opened": False, "backend_label": "Claude"})
-        self.assertTrue(path.is_file())
+        self.assertTrue(self.store.handoff_path(self.item).is_file())
+        self.assertNotIn("handoff", self.api.get_state()["letter"])
         next_item = dict(self.item, filename="20260102-1200-信.md")
         self.store.put(next_item)
-        with self.store.edit() as state:
-            state["repos"][next_item["repo"]]["inbox_oids"][next_item["filename"]] = next_item["blob_id"]
-        with patch.object(webui, "open_handoff", return_value=True), patch.object(webui, "deliver") as mark:
-            self.assertEqual(self.api.handoff(self.key),
-                             {"ok": True, "message": "已交给 Claude 处理", "queued": True, "groups": ["org/chat"]})
-            self.assertEqual(self.store.read()["handled"][self.key], "handed_off")
-            self.assertTrue(path.is_file())
-            next_key = self.store.item_key(next_item)
-            self.assertEqual(self.api.get_state()["current"], next_key)
-            self.assertTrue(self.api.handoff(next_key)["ok"])
-            self.assertEqual(self.api.get_state()["letters"], [])
-            mark.assert_not_called()
+        self.assertEqual(self.api.get_state()["current"], self.key)   # still waiting: nothing moves on
+        _, again, _, _ = self.hand(target="clipboard")
+        self.assertTrue(again["ok"], again)
+        self.assertEqual([r["outcome"] for r in self.store.read()["handoffs"][self.key]], ["folder", "clipboard"])
+        self.assertEqual(len(self.api.get_state()["letters"]), 2)
 
     def test_switch_backend_keeps_cached_analysis_and_handoff_source(self):
+        from urllib.parse import quote
         (self.store.data / "settings.json").unlink()
         self.config.update(codex_path=sys.executable, agy_path=str(self.store.data / "missing-agy"),
                            claude_path=str(self.store.data / "missing-claude"))
@@ -535,84 +535,71 @@ class ReviewTests(unittest.TestCase):
         # Backends that are not installed are not listed at all.
         self.assertEqual([o["id"] for o in settings["options"]], ["codex", "none"])
         self.assertTrue(settings["options"][0]["available"])
-        self.assertEqual(settings["handoff"], "codex")
-        self.assertEqual([o["id"] for o in settings["handoff_options"]], ["claude", "codex", "agy", "codex-cli"])
+        targets = settings["handoff_targets"]
+        self.assertEqual(targets["suggested"], "codex")
+        self.assertEqual([o["id"] for o in targets["options"]], ["claude", "codex", "agy", "codex-cli", "file", "clipboard"])
         state = self.api.get_state()
         self.assertEqual(state["backend"], {"id": "codex", "label": "Codex"})
         self.assertEqual(state["letter"]["analysis_backend_label"], "Claude")
         self.assertEqual(state["letter"]["analysis"], self.public_analysis)
         updated = dict(self.item, analysis_backend="agy")
         self.store.put(updated)
-        with patch.object(webui, "open_handoff", return_value=True) as launch:
-            self.assertTrue(self.api.handoff(self.key)["ok"])
-            self.assertEqual(launch.call_args.args[2], "codex")
-        self.config["claude_path"] = sys.executable
-        self.assertTrue(self.api.set_backend("claude")["ok"])
-        with self.store.edit() as state:
-            state["handed_off_at"][self.key] = 0
-            task, = state["outbox"].values()
-            task["status"] = "failed"
-        self.store.put(updated)
-        letter = self.api.get_state()["letter"]
-        self.assertEqual(letter["analysis_backend_label"], "Antigravity")
-        self.assertEqual(letter["handoff"]["backend_label"], "Codex")
+        work = self.link_work()
+        _, result, opener, _ = self.hand(target="codex")
+        self.assertEqual(result["results"][0]["outcome"], "prefilled")
+        self.assertIn("path=" + quote(str(work), safe=""), opener.call_args.args[0])
+        self.assertEqual(self.api.get_state()["letter"]["analysis_backend_label"], "Antigravity")
+        self.assertEqual(self.store.read()["handoffs"][self.key][-1]["target"], "codex")
 
-    def test_inferred_handoff_follows_backend_until_selected(self):
+    def test_suggestion_follows_the_backend_until_a_default_is_saved(self):
         self.apps = {"codex"}
         self.config.update(claude_path=sys.executable, codex_path=sys.executable)
 
-        def check(target, saved):
-            settings = self.api.get_settings()
-            self.assertEqual((settings["handoff"], settings["handoff_saved"]), (target, saved))
-            self.assertEqual(self.api.get_state()["handoff_target"]["id"], target)
+        def check(default, suggested, missing=None):
+            view = self.api.get_settings()["handoff_targets"]
+            self.assertEqual((view["default"], view["suggested"], view["default_missing"]), (default, suggested, missing))
+            self.assertEqual(self.api.get_state()["handoff_targets"], view)
 
-        check("claude-cli", False)
+        check(None, "claude-cli")
         self.assertTrue(self.api.set_backend("codex")["ok"])
-        check("codex", False)
-        self.assertTrue(self.api.set_handoff("codex")["ok"])
+        check(None, "codex")
+        self.assertTrue(self.api.set_handoff_default("codex")["ok"])
         self.assertTrue(self.api.set_backend("claude")["ok"])
         self.api = webui.Api(self.config, self.store)
-        check("codex", True)
+        check("codex", "claude-cli")
         self.apps.clear()
-        check("claude-cli", False)
+        check(None, "claude-cli", "codex")   # gone from this device: said, never replaced by another
 
-    def test_handoff_offers_available_ais_and_falls_back_when_none_remain(self):
+    def test_handoff_offers_what_this_device_has_and_never_replaces_a_lost_choice(self):
         self.apps = set()
         self.config.update(claude_path=sys.executable, codex_path=str(self.store.data / "missing-codex"),
                            agy_path=str(self.store.data / "missing-agy"))
-        settings = self.api.get_settings()
-        self.assertEqual(settings["handoff"], "claude-cli")  # no desktop app: the CLI of the same AI
-        self.assertEqual(settings["handoff_options"],
-                         [{"id": "claude-cli", "label": "Claude Code CLI"}])
-        self.assertEqual(self.api.get_state()["handoff_target"], {"id": "claude-cli", "label": "Claude Code CLI"})
-        self.assertFalse(self.api.set_handoff("codex-cli")["ok"])
-        self.assertFalse(self.api.set_handoff(["file"])["ok"])
-        with patch.object(webui, "open_handoff", return_value=True) as launch:
-            self.assertEqual(self.api.handoff(self.key)["message"],
-                             "已交给 Claude Code CLI 处理")
-            self.assertEqual(launch.call_args.args[2], "claude-cli")
-        self.assertEqual(self.store.read()["handoff_backends"][self.key], "claude-cli")
-
-        second = dict(self.item, filename="20260102-1200-信.md")
-        self.store.put(second)
-        self.assertFalse(self.api.set_handoff("file")["ok"])
+        view = self.api.get_settings()["handoff_targets"]
+        self.assertEqual([o["id"] for o in view["options"]], ["claude-cli", "file", "clipboard"])
+        self.assertEqual(view["suggested"], "claude-cli")   # no desktop app: the CLI of the same AI
+        self.assertEqual(self.api.get_state()["handoff_targets"], view)
+        self.assertFalse(self.api.set_handoff_default("codex-cli")["ok"])
+        self.assertFalse(self.api.set_handoff_default(["file"])["ok"])
+        work = self.link_work()
+        _, result, _, launcher = self.hand(target="claude-cli")
+        self.assertEqual(result["results"][0]["outcome"], "started")
+        self.assertEqual(launcher.call_args.args[1], work)
         self.config["claude_path"] = str(self.store.data / "missing-claude")
-        self.assertEqual(self.api.get_settings()["handoff_options"], [])
-        self.assertEqual(self.api.get_state()["handoff_target"]["id"], "file")
-        with patch.object(webui, "open_handoff", return_value=False) as launch:
-            self.assertIn("手动打开", self.api.handoff(self.store.item_key(second))["message"])
-            self.assertEqual(launch.call_args.args[2], "file")
-        self.assertEqual(len(self.store.pending()), 1)  # only opening the file does not count as handed off
-
-        # The saved choice no longer exists (an app was uninstalled): fall back without failing.
+        view = self.api.get_settings()["handoff_targets"]
+        self.assertEqual([o["id"] for o in view["options"]], ["file", "clipboard"])
+        self.assertEqual(view["suggested"], "file")
+        self.assertEqual(self.hand(target="claude-cli")[1]["code"], "target_missing")
+        self.assertEqual(len(self.store.pending()), 1)
+        # The saved choice no longer exists (an app was uninstalled): said, never replaced.
         webui.backends.update_setting(self.store.data, "handoff_target", "codex")
         self.config["claude_path"] = sys.executable
-        self.assertEqual(self.api.get_settings()["handoff"], "claude-cli")
+        view = self.api.get_settings()["handoff_targets"]
+        self.assertEqual((view["default"], view["default_missing"], view["suggested"]), (None, "codex", "claude-cli"))
 
     def test_state_does_not_probe_installed_ais_on_every_poll(self):
         with patch.object(webui, "available_targets", return_value=["codex"]) as probe:
             for _ in range(3):
-                self.assertEqual(self.api.get_state()["handoff_target"]["id"], "codex")
+                self.assertEqual(self.api.get_state()["handoff_targets"]["suggested"], "codex")
             self.assertEqual(probe.call_count, 1)
             self.api.get_settings()
             self.assertEqual(probe.call_count, 2)
@@ -685,7 +672,7 @@ class ReviewTests(unittest.TestCase):
         window = binding.create_window.return_value
         expected = {
             "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
-            "client_setup_status", "client_setup_install", "client_setup_install_poll",
+            "set_handoff_default", "client_setup_status", "client_setup_install", "client_setup_install_poll",
             "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
             "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
             "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
@@ -1132,9 +1119,11 @@ class ReviewTests(unittest.TestCase):
         binding = Mock(screens=[])  # macOS 分支读 webview.screens，替身要像真的一样是列表
         platforms = Mock()
         platforms.winforms.renderer = "edgechromium"
-        expected = {"select", "get_state", "send", "mark_read", "handoff", "ignore", "open_letter", "ack",
-                    "mark_read_many", "handoff_many", "client_retry_outbox", "client_discard_outbox", "client_outbox_draft",
-                    "close", "get_change", "get_settings", "set_backend", "set_handoff", "set_language",
+        expected = {"select", "get_state", "send", "mark_read", "handoff_preview", "handoff_confirm",
+                    "client_open_handoff_note", "client_set_device_handoff_folder", "set_handoff_default", "ignore",
+                    "open_letter", "ack",
+                    "mark_read_many", "client_retry_outbox", "client_discard_outbox", "client_outbox_draft",
+                    "close", "get_change", "get_settings", "set_backend", "set_language",
                     "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
                     "client_setup_health", "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
                     "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
@@ -1320,9 +1309,15 @@ const assert = require("node:assert/strict");
     assert.equal((await api.setPreferences({project_instructions: false})).ok, true);
     assert.equal((await api.preferences()).project_instructions, false);
     const options = await api.deviceCardContinueOptions(pending.id);
-    const args = [pending.id, "manual", options.workspace];
-    const plan = await api.deviceCardContinue(...args);
-    assert.ok((await api.deviceCardContinue(...args, plan.preview_hash, true)).sheet.includes(pending.id));
+    assert.deepEqual(options.targets.options.map(o => o.kind).slice(-3), ["file", "clipboard", "api"]);
+    for (const [target, outcome, records] of [["file", "folder", 1], ["file", "folder", 2], ["api-openai", "advised", 3]]) {
+      const args = [pending.id, target, target === "api-openai" ? null : options.workspace];
+      const plan = await api.deviceCardContinue(...args);
+      const done = await api.deviceCardContinue(...args, plan.preview_hash, true);
+      assert.deepEqual([done.ok, done.outcome, done.queued], [true, outcome, false]);
+      const row = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
+      assert.deepEqual([row.handoffs.length, row.card_state, row.read], [records, "continued", false]);
+    }
     const paste = await api.deviceCardPreview(peer, JSON.stringify(pending.card));
     assert.ok((await api.deviceCardConfirm(paste.preview_hash)).ok);
     assert.ok(rows.some(m => m.read));
@@ -1417,10 +1412,12 @@ require("./mock.js");
         message = methods["chat_data"]["result"]["messages"][0]
         self.assertEqual((message["read_by"], message["readers_total"]), ([], 1))
         self.assertIs(methods["client_chat_target"]["result"]["chat_open"], True)
-        options = methods["get_settings"]["result"]["handoff_options"]
+        options = methods["get_settings"]["result"]["handoff_targets"]["options"]
         ids = [option["id"] for option in options]
-        self.assertNotIn("file", ids)
-        self.assertIn(methods["set_handoff"]["args"][0], ids)
+        self.assertEqual(ids[-2:], ["file", "clipboard"])
+        self.assertIn(methods["set_handoff_default"]["args"][0], ids)
+        result = methods["handoff_confirm"]["result"]
+        self.assertEqual(result["results"][0]["outcome"], "started")
 
     def test_geometry_150_percent_primary_work_area_and_adjacent_monitor(self):
         from types import SimpleNamespace
@@ -5194,7 +5191,7 @@ run(async () => {
   chat.sha = "s2";
   await window.DotBridgeV2.refresh();
   await page.settle();
-  assert.deepEqual(first(), ["转到 AI 助手", false]);
+  assert.deepEqual(first(), ["转到 AI…", false]);
 });
 """
         result = subprocess.run(["node", "-e", page], cwd=WEB / "v2", capture_output=True, encoding="utf-8",

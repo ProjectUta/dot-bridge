@@ -156,6 +156,8 @@ DIAGNOSTICS = {
     "此平台需要手动打开交接单": ("On this platform, open the handoff file yourself.",
                        "この環境では引き継ぎファイルを手動で開いてください。"),
     "只打开交接单": ("Open only the handoff file.", "引き継ぎファイルだけを開きます。"),
+    "剪贴板正被其他程序使用": ("Another program is using the clipboard.", "クリップボードを別のプログラムが使用しています。"),
+    "无法写入剪贴板": ("Could not write to the clipboard.", "クリップボードに書き込めませんでした。"),
     # state.py
     "等了 {lock_wait} 秒仍拿不到锁：{name}": ("Could not get the lock {name} within {lock_wait} seconds.",
                                     "{lock_wait} 秒待ってもロック {name} を取得できませんでした。"),

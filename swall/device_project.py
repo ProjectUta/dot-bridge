@@ -9,12 +9,44 @@ from . import backends, groupadmin, send
 from .device_attachments import basename
 from .device_paths import clone_folder
 from .device_protocol import require
-from .gitio import Git
+from .gitio import Git, GitError
 from .toolrun import Tools
 
 INVALID = "请同时提供有效的仓库、分支和完整提交哈希"
 UNREADABLE = "无法读取仓库或分支，请检查权限和分支名"
 UNPUSHED = "提交不在该分支上，请先推送"
+MISMATCH = "工作目录的 origin 与群组不符"
+GITHUB = ("https://github.com/", "git@github.com:")
+# The remote project_archive adds beside a user's own origin that points elsewhere (it is never renamed).
+OWN_REMOTE = re.compile(r"dotbridge(?:-[0-9]+)?")
+
+
+def remote_of(folder, key=None):
+    """(name, "owner/name") of the remote that is a project folder's GitHub repository, else (None, None): origin
+    when it is on GitHub, else Dot Bridge's own remote (dotbridge, dotbridge-2, ...) added when the project was sent
+    as a card. key: only that repository. URLs are read as Git uses them, after insteadOf expansion."""
+    git = Git(Path(folder), create_hooks=False)
+
+    def repo(name):
+        try:
+            url = git.text("remote", "get-url", "--all", name)
+        except GitError:
+            return None
+        if url.startswith(GITHUB):
+            found = groupadmin.parse_link(url)
+            if key is None or found.casefold() == key.casefold():
+                return found
+        return None
+
+    try:
+        if found := repo("origin"):
+            return "origin", found
+        for name in sorted(n for n in git.text("remote").split() if OWN_REMOTE.fullmatch(n)):
+            if found := repo(name):
+                return name, found
+    except (GitError, ValueError):
+        pass
+    return None, None
 
 
 def validate(value):
@@ -84,11 +116,11 @@ def workspace(config, store, project, folder=None, *, confirm=False):
         env = tools.environment()
         result = tools.run("git", tools.credentials(url, env=env) + args, env=env, timeout=600)
         require(result.returncode == 0, UNREADABLE)
-    root = groupadmin._workdir(path, key)
-    # Also check the effective URL after Git's insteadOf expansion.
-    origin = Git(root, create_hooks=False).text("remote", "get-url", "--all", "origin")
-    require(origin.startswith(("https://github.com/", "git@github.com:"))
-            and groupadmin.parse_link(origin).casefold() == key.casefold(), "工作目录的 origin 与群组不符")
+    # The remote that is the card's repository: origin, or Dot Bridge's own beside the user's origin (the project the
+    # card was sent from). Its configured URL is checked with the folder rules, its effective one here.
+    remote = remote_of(path, key)[0]
+    root = groupadmin._workdir(path, key, remote=remote or "origin")
+    require(remote, MISMATCH)
     return str(root)
 
 
@@ -153,9 +185,8 @@ def parse_card(value, args=None, *, draft=False):
             git = Git(Path.cwd(), create_hooks=False)
         repo = args.repo
         if repo is None:
-            origin = git.text("remote", "get-url", "origin")
-            require(origin.startswith(("https://github.com/", "git@github.com:")), INVALID)
-            repo = groupadmin.parse_link(origin)
+            repo = remote_of(Path.cwd())[1]
+            require(repo, INVALID)
         card.update(repo=repo, branch=git.text("branch", "--show-current") if args.branch is None else args.branch,
                     commit=git.text("rev-parse", "HEAD") if args.commit is None else args.commit)
         if args.from_ai is not None:
@@ -202,10 +233,22 @@ def checkout(config, folder, project):
     git = Git(folder, tools=Tools(config))
     sha = project["commit"]
     name = "handoff-" + sha[:7]
+    # Continued here before: the folder is on this card's branch, at its commit or past it (what the AI it went to
+    # did, committed or not). Nothing is fetched or checked out again, and that work stays for the next target.
+    if (git.text("branch", "--show-current") == name
+            and git.run("merge-base", "--is-ancestor", sha, "HEAD", check=False).returncode == 0):
+        return
     dirty = "工作区有未提交的改动，请先处理后再接手"
     require(not git.text("status", "--porcelain", "--untracked-files=all"), dirty)
-    git.fetch(project["branch"])
-    require(git.is_ancestor(sha, "refs/remotes/origin/" + project["branch"]), UNPUSHED)
+    remote = remote_of(folder, project["repo"])[0]
+    require(remote, MISMATCH)
+    if remote == "origin":
+        git.fetch(project["branch"])
+    else:
+        # Dot Bridge's own remote: fetched by the repository's address, which carries the GitHub credentials.
+        git.run("fetch", "--refmap=", "https://github.com/" + project["repo"] + ".git",
+                f"+refs/heads/{project['branch']}:refs/remotes/{remote}/{project['branch']}")
+    require(git.is_ancestor(sha, f"refs/remotes/{remote}/" + project["branch"]), UNPUSHED)
     require(not git.text("status", "--porcelain", "--untracked-files=all"), dirty)
     # Retry after a failed launch without resetting an existing branch.
     if git.run("show-ref", "--verify", "--quiet", "refs/heads/" + name, check=False).returncode == 0:

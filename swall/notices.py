@@ -12,12 +12,13 @@ LIFETIME = 30 * 86400
 # 存进行里的中文标题（旧版本也读）；显示时 render() 按 kind 换成读者的语言。
 TITLES = dict(invite_accepted="邀请已接受", invite_declined="邀请已结束", member_joined="成员加入",  # i18n: wire
               member_left="成员退出", write_granted="已获得写权限", joined_group="已加入群组",  # i18n: wire
-              announcement="管理员公告", update="更新", delivery_failed="投递失败")  # i18n: wire
+              announcement="管理员公告", update="更新", delivery_failed="投递失败",  # i18n: wire
+              handoff="转交后还没标为已读")  # i18n: wire
 TITLE_KEYS = dict(invite_accepted="notice_title_invite_accepted", invite_declined="notice_title_invite_declined",
                   member_joined="notice_title_member_joined", member_left="notice_title_member_left",
                   write_granted="notice_title_write_granted", joined_group="notice_title_joined_group",
                   announcement="notice_title_announcement", update="notice_title_update",
-                  delivery_failed="notice_title_delivery_failed")
+                  delivery_failed="notice_title_delivery_failed", handoff="notice_title_handoff")
 # 写入方自己定的标题（没有 title_key 的旧行）：中文原文 → 键。
 OTHER_TITLES = ("notice_title_read_unsynced", "notice_title_letter_unsent")
 # 没有 text_key 的旧行：按 kind 只试这几句的中文模板，认出来就按键显示；公告的正文是用户内容，从不翻。

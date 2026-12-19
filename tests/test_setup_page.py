@@ -150,7 +150,7 @@ let page = await open("step=prefs&state=logged-in");
 let before = elements();
 for (const at of [2, 3, 0]) {
   await page.press($("pref-handoff-list").children[at]);
-  assert.deepEqual(chosen("pref-handoff-list"), [["Claude", "Claude Code CLI", "Codex CLI", "Not set"][at]]);
+  assert.deepEqual(chosen("pref-handoff-list"), [["Claude", "Claude Code CLI", "Codex CLI", "Just open the handoff folder"][at]]);
 }
 await page.press($("pref-workdir-choose-btn"));
 assert.ok($("pref-workdir-input").value);
@@ -255,7 +255,7 @@ await page.press($("ai-default-options").children[1]);
 await page.press($("setup-step-list").children[3].children[0]);   // the open step
 assert.equal(body.scrollTop, 190);                                // nothing but another step scrolls the page
 page = await open("step=prefs&state=mixed");
-const saves = hold("setPreferences");
+const saves = hold("setHandoffDefault");
 page.fire($("pref-handoff-list").children[1], "click");           // Next waits for it
 $("setup-body").scrollTop = 40;
 await page.press($("next-btn"));
@@ -594,7 +594,7 @@ assert.equal(left, 1);
     def test_a_check_asked_for_while_a_choice_is_saved_does_not_undo_it(self):
         node(self, PAGE + r"""
 for (const [step, state, list, at, method] of [["ai", "mixed", "ai-default-options", 1, "setSetupBackend"], ["ai", "logged-in", "ai-default-options", 0, "setSetupBackend"],
-    ["prefs", "mixed", "pref-handoff-list", 2, "setPreferences"], ["prefs", "mixed", "pref-lang-grid", 2, "setPreferences"]]) {
+    ["prefs", "mixed", "pref-handoff-list", 2, "setHandoffDefault"], ["prefs", "mixed", "pref-lang-grid", 2, "setPreferences"]]) {
   const page = await open("step=" + step + "&state=" + state), option = $(list).children[at];
   const saves = hold(method), checks = hold("setupStatus"), seen = new Set();
   const look = async () => { for (let round = 0; round < 10; round += 1) { seen.add(chosen(list).join() + "|" + $("next-btn").disabled); await page.settle(1); } };
@@ -962,7 +962,8 @@ for (const option of options) {
     def test_the_handoff_target_is_read_again_when_the_backend_changes(self):
         node(self, PAGE + r"""
 const page = await open("step=ai&state=mixed"), D = window.DotBridgeData, read = D.preferences.bind(D);
-D.preferences = () => read().then(now => Object.assign({}, now, {handoff_target: "codex-cli"}));
+D.preferences = () => read().then(now => Object.assign({}, now, {handoff_targets: Object.assign({}, now.handoff_targets,
+  {default: "codex-cli"})}));
 await page.press($("ai-default-options").children[1]);
 assert.deepEqual(chosen("pref-handoff-list"), ["Codex CLI"]);
 """)

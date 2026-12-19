@@ -8,7 +8,6 @@ from subprocess import SubprocessError
 
 from . import device_protocol as p
 from .device_attachments import basename
-from .gitio import Git
 from .state import _mutex, read_json, write_json
 
 
@@ -55,12 +54,11 @@ def tag(row):
 
 
 def origin(folder):
-    from .groupadmin import parse_link
+    """The GitHub repository of a project folder: its origin's, or Dot Bridge's own remote's (device_project)."""
+    from .device_project import remote_of
     if (folder / ".git").exists():
         try:
-            url = Git(folder, create_hooks=False).text("remote", "get-url", "--all", "origin")
-            if url.startswith(("https://github.com/", "git@github.com:")):
-                return parse_link(url)
+            return remote_of(folder)[1]
         except (ValueError, RuntimeError, OSError, SubprocessError):
             pass
 
