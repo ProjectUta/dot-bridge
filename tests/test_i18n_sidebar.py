@@ -179,7 +179,7 @@ run(async () => {
     const direct = card();
     assert.deepEqual(switched, direct);
     for (const want of ["More settings", "Language", "AI analysis backend", "Handoff target", "Shortcut",
-                        "Start at sign-in", "When closing the window", "Codex (unavailable)", handoff ? "Not set" : "No AI tools found"]) {
+                        "Start Dot Bridge at sign-in", "When closing the window", "Codex (unavailable)", handoff ? "Not set" : "No AI tools found"]) {
       assert.ok(direct[0].includes(want), want + " in " + direct[0].join(" | "));
     }
     assert.deepEqual(direct[0].filter(t => CJK.test(t)), ["中文", "日本語"]);   // the language names stay

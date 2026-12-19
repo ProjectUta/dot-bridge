@@ -10,6 +10,7 @@ from tests import test_uninstall_windows
 @unittest.skipUnless(os.name == "nt", "Windows PowerShell uninstaller")
 class UninstallGuardTests(unittest.TestCase):
     setUp = test_uninstall_windows.UninstallTests.setUp
+    sandbox_script = test_uninstall_windows.UninstallTests.sandbox_script
 
     def uninstall(self, mode, *, preview=False, remove=True, farewell=0, cleanup=0,
                   task="own", link_marker=False, expected=0):
@@ -17,7 +18,7 @@ class UninstallGuardTests(unittest.TestCase):
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
              "-File", str(tests / "fixtures/uninstall_windows.ps1")],
-            env=dict(os.environ, FIXTURE=str(self.root), SCRIPT=str(tests.parent / "uninstall_windows.ps1"),
+            env=dict(os.environ, FIXTURE=str(self.root), SCRIPT=str(self.sandbox_script()),
                      MODE=mode, REMOVE=str(int(remove)), PROBE="0", CLEANUP=str(cleanup),
                      PREVIEW=str(int(preview)), FAREWELL=str(farewell), TASK_OWNER=task,
                      LINK_MARKER=str(int(link_marker)), DOTBRIDGE_LANG="zh"), stdin=subprocess.DEVNULL,

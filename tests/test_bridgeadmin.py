@@ -473,7 +473,9 @@ class BridgeAdminTests(GroupAdminFixture):
         raw = parser.invite_row(self.writer.contracts("HEAD"), "bob", platform="Linux")
         self.reviewed_tip(self.publish(bridge.CONTRACTS, raw))
         entry, = read_json(self.config)["repos"]
-        linked = self.settings.read_bytes()
+        self.assertEqual(read_json(self.settings)["env"]["BRIDGE_ME"], "alice")
+        personal = self.work.repo / "personal.txt"
+        personal.write_bytes(b"keep")
         with patch.dict("os.environ", BRIDGE_ME="alice"):
             preview = groupadmin.leave_group(self.config, self.store, KEY)
             self.assertFalse(preview["local_only"])
@@ -483,7 +485,8 @@ class BridgeAdminTests(GroupAdminFixture):
         remote = Git(self.origin)
         self.assertIn("alice", parser.parse_departed(remote.contracts("main").decode()))
         self.assertEqual(set(remote.diff_modes("main^", "main")), {bridge.CONTRACTS})
-        self.assertEqual(self.settings.read_bytes(), linked)
+        self.assertEqual(read_json(self.settings), {})
+        self.assertEqual(personal.read_bytes(), b"keep")
         self.assertFalse(Path(entry["path"]).parent.exists())
         self.assertFalse(read_json(self.config)["repos"])
 

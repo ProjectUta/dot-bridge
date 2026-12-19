@@ -1252,11 +1252,17 @@ class EntryTests(RunCase):
         copy = self.root / "tool"
         shutil.copytree(health.ROOT / "swall", copy / "swall", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(health.ROOT / "main.py", copy / "main.py")
+        (copy / "data").mkdir()
+        (copy / "data/setup.json").write_text('{"completed_at":"2026-01-01T00:00:00"}', encoding="utf-8")
         return copy
 
     def scan_copy(self, copy, name, *extra):
-        code = proc.run_bounded([*proc.PYTHON, copy / "main.py", "scan", *extra], 60, self.root / f"{name}.out",
-                                cwd=self.root)
+        from swall.tray import core
+        data = copy / "data"
+        with health.hold(data / health.TRAY_LOCK):
+            tray = core.Tray(data, 12345)
+            code = proc.run_bounded([*proc.PYTHON, copy / "main.py", "scan", *extra], 60, self.root / f"{name}.out",
+                                    cwd=self.root, env=dict(os.environ, DOTBRIDGE_RUN=tray.session))
         return code, json.loads((copy / "data" / "health.json").read_text(encoding="utf-8"))
 
     def test_h23_main_wiring_records_phase_and_scan_errors(self):
@@ -1302,15 +1308,17 @@ class EntryTests(RunCase):
 
     def test_h23_scan_runs_even_if_begin_fails(self):
         import main as tool
+        self.data.mkdir()
+        (self.data / "setup.json").write_text('{"completed_at":"2026-01-01T00:00:00"}', encoding="utf-8")
         with patch.object(health, "begin", side_effect=RuntimeError("心跳坏了")), \
                 patch.object(health, "finish") as finish, patch.object(tool, "main", return_value=0) as body:
-            self.assertEqual(tool.entry(["scan"], data=self.data), 0)
+            self.assertEqual(tool.entry(["scan", "--manual"], data=self.data), 0)
         body.assert_called_once()
         finish.assert_not_called()
         # 正对照：begin 正常时同一条路径会记开始和结束。
         with patch.object(health, "begin", return_value="run") as begin, \
                 patch.object(health, "finish") as finish, patch.object(tool, "main", return_value=0):
-            self.assertEqual(tool.entry(["scan"], data=self.data), 0)
+            self.assertEqual(tool.entry(["scan", "--manual"], data=self.data), 0)
         begin.assert_called_once_with(self.data)
         finish.assert_called_once_with("run", code=0, exc=None, fallback=True)
 

@@ -236,8 +236,12 @@ class SetupMarkTests(unittest.TestCase):
         svg = svg[:svg.index("</svg>")]
         self.assertIn('viewBox="2 0 12 16" shape-rendering="crispEdges"', svg)
         cells = {}
-        for outline, fill, runs in re.findall(r'<path( class="setup-brand-outline")? fill="(#\w{6})" d="([^"]+)"/>', svg):
-            self.assertEqual(bool(outline), fill == source["palette"]["o"])
+        theme = (web / "dotbridge.css").read_text("utf-8")
+        colors = dict(re.findall(r"(--df-[\w-]+):\s*(#\w{6});", theme))
+        for part, runs in re.findall(r'<path class="setup-brand-(\w+)" d="([^"]+)"/>', svg):
+            self.assertIn(f".setup-brand-{part} {{ fill: var(--df-brand-{part}); }}", css)
+            fill = colors[f"--df-brand-{part}"]
+            self.assertEqual(part == "outline", fill == source["palette"]["o"])
             for x, y, wide, back in re.findall(r"M(\d+) (\d+)h(\d+)v1h-(\d+)z", runs):
                 self.assertEqual(wide, back)
                 for at in range(int(x), int(x) + int(wide)):
@@ -247,7 +251,8 @@ class SetupMarkTests(unittest.TestCase):
         self.assertEqual(cells, want)
         self.assertEqual((min(x for x, _ in want), max(x for x, _ in want)), (2, 13))  # what the viewBox shows
         self.assertEqual(list(source["palette_dark"]), ["o"])
-        self.assertRegex(css, r'html\[data-theme="dark"\] \.setup-brand-outline \{\s*fill: %s;' % source["palette_dark"]["o"])
+        self.assertRegex(css, r'html\[data-theme="dark"\] \.setup-brand-outline \{\s*fill: var\(--df-color-brand-outline-dark\);')
+        self.assertEqual(colors["--df-color-brand-outline-dark"], source["palette_dark"]["o"])
 
 
 if __name__ == "__main__":

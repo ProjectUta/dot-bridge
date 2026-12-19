@@ -1,5 +1,6 @@
 """多群隔离和旧群键迁移的回归测试，只用临时本地仓库。"""
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -149,6 +150,11 @@ class GroupScanTests(RepositoryFixture):
                            claude_path=sys.executable, gh_path="unused")
         confirm_backend(self.config, self.store.data)
         validate_config(self.config)
+        # Give each installation its own instruction files, including across API restarts.
+        home = self.folder / "home"
+        (home / ".claude").mkdir(parents=True, exist_ok=True)
+        self.enterContext(patch.dict(os.environ, HOME=str(home), USERPROFILE=str(home),
+                                     CLAUDE_CONFIG_DIR=str(home / ".claude"), CODEX_HOME=str(home / ".codex")))
         self.api = Api(self.config, self.store)
 
     def publish(self, i, files):

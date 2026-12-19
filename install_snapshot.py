@@ -856,7 +856,7 @@ def release_entries(archive, tree, include=None):
     files = {}
     dirs = set()
     prefix = archive_prefix(tree)
-    excluded = {".gitignore", "config.json", "data", "venv", "tests", "installed_commit.txt", ".install.lock", MARKER,
+    excluded = {".gitignore", "config.json", "data", "venv", "tests", "tools", "installed_commit.txt", ".install.lock", MARKER,
                 *(name.lower() for name in NOT_INSTALLED)}
     is_reserved = getattr(os.path, "isreserved", lambda name: Path(name).is_reserved())
     for member in archive.infolist():

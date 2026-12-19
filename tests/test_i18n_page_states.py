@@ -55,10 +55,10 @@ class StyleTests(unittest.TestCase):
             self.assertRegex(rule("dotbridge.css", selector), r"position: fixed;\s*inset: var\(--under-top-bar\) 0 0;", selector)
         self.assertIn("height: var(--top-bar);", rule("dotbridge.css", ".drawer-top"))
         self.assertIn("height: var(--chat-bar);", rule("dotbridge.css", ".chat-head"))
-        # The windows of the app: the sidebar and the card fill them, so the bar's height is the whole offset.
-        self.assertIn("--under-top-bar: var(--top-bar);", rule("dotbridge.css", ".drawer:target ~ *"))
-        self.assertIn("--under-top-bar: var(--chat-bar);",
-                      rule("dotbridge.css", 'html:not([data-preview="1"]) .chat-window:target ~ *'))
+        # On Windows the sidebar and card fill the window outside preview mode.
+        windows = 'html[data-windows="1"]:not([data-preview="1"])'
+        self.assertIn("--under-top-bar: var(--top-bar);", rule("dotbridge.css", f"{windows} .drawer ~ *"))
+        self.assertIn("--under-top-bar: var(--chat-bar);", rule("dotbridge.css", f"{windows} .chat-window ~ *"))
         # The backdrops come after the card in the page, which those rules count on.
         drawer = (V2 / "drawer.html").read_text("utf-8")
         for name in ("upgrade-modal-backdrop", "upgrade-confirm-backdrop", "app-update-modal-backdrop"):

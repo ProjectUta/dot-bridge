@@ -180,12 +180,21 @@ class PlatformWordTests(unittest.TestCase):
         for name, marks, word, others in (
                 ("install_mac.sh", ("--tray / --no-tray sets", "--tray / --no-tray で"), ("login", "ログイン"),
                  ("sign-in", "サインイン")),
-                ("release/setup/DotBridge.iss", ("en.Tray=", "ja.Tray="), ("sign-in", "サインイン"),
+                ("install_snapshot.py", ("en", "ja"), ("sign-in", "サインイン"),
                  ("login", "ログイン"))):
             lines = (root / name).read_text(encoding="utf-8-sig").splitlines()
             for mark, wanted, other in zip(marks, word, others):
                 with self.subTest(file=name, mark=mark):
-                    line, = [row for row in lines if row.startswith(mark)]
+                    if name == "install_snapshot.py":
+                        import install_snapshot
+                        from io import StringIO
+                        with TemporaryDirectory() as root_dir, patch("builtins.input", return_value=""), \
+                                patch.object(install_snapshot, "_installer_language", return_value=mark), \
+                                patch("sys.stderr", new_callable=StringIO) as output:
+                            install_snapshot.tray_choice(Path(root_dir), "ask", True)
+                            line = output.getvalue()
+                    else:
+                        line, = [row for row in lines if row.startswith(mark)]
                     self.assertIn(wanted, line)
                     self.assertNotIn(other, line)
 

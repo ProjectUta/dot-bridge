@@ -303,6 +303,28 @@ class Tools:
                     setattr(result, stream, output.replace(token, "[redacted]"))
         return result
 
+    def import_windows_login(self):
+        """Bootstrap the local login before run() can authorize gh with a stored token."""
+        _suppress_dialogs()
+        env = self.environment()
+        source = env.copy()
+        source["GH_CONFIG_DIR"] = str(Path(os.environ["APPDATA"]) / "GitHub CLI")
+        gh = self.path("gh")
+        result = subprocess.run([gh, "auth", "token", "--hostname", "github.com"],
+                                stdin=subprocess.DEVNULL, capture_output=True, env=source,
+                                cwd=self.root, timeout=15, creationflags=NO_WINDOW)
+        token = result.stdout.strip()
+        if result.returncode or not re.fullmatch(rb"[A-Za-z0-9_-]+", token):
+            raise ValueError("github")
+        login = subprocess.run([gh, "auth", "login", "--hostname", "github.com",
+                               "--git-protocol", "https", "--with-token", "--insecure-storage"],
+                              input=token + b"\n", env=env, cwd=self.root, timeout=45,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              creationflags=NO_WINDOW)
+        if login.returncode:
+            raise ValueError("github")
+        return token
+
     def login(self, cwd):
         _suppress_dialogs()
         return _Tree([self.path("gh"), "auth", "login", "--hostname", "github.com",

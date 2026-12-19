@@ -1,4 +1,4 @@
-"""本体只在安装目录的 data/ 里落文件，一次性读者（health、session-report）什么都不写（TST-1）；计划任务的 StartBoundary 是固定的过去时刻（F3c）。"""
+"""Scan writes only under data, readers write nothing and the installer creates no scan task."""
 import json
 import os
 import re
@@ -13,7 +13,7 @@ from tests.helpers import proc
 ROOT = health.ROOT
 SANDBOXED = ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR")
 FORBIDDEN = ("tempfile", "Path.home(", "expanduser(", "winreg", "APPDATA", "LOCALAPPDATA", "print(")
-DATA_FILES = {"data", "data/health.json", "data/.health.guard", "data/logs"}
+DATA_FILES = {"data/health.json", "data/.health.guard", "data/logs"}
 
 
 def forbidden(source):
@@ -56,8 +56,10 @@ class FootprintTests(unittest.TestCase):
         shutil.copytree(ROOT / "swall", copy / "swall", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copy2(ROOT / "main.py", copy / "main.py")
         (copy / "config.json").write_text("{", encoding="utf-8")
+        (copy / "data").mkdir()
+        (copy / "data/setup.json").write_text('{"completed_at":"2026-01-01T00:00:00"}', encoding="utf-8")
         before = tree(copy)
-        code, output = self.run_child([copy / "main.py", "scan"], "scan")
+        code, output = self.run_child([copy / "main.py", "scan", "--manual"], "scan")
         self.assertEqual(code, 1, output)
         self.assertEqual(self.leftovers(), [])
         after = tree(copy)
@@ -87,11 +89,13 @@ class FootprintTests(unittest.TestCase):
                   "os.environ['LOCALAPPDATA']\nprint('x')\n")
         self.assertEqual(forbidden(sample), list(FORBIDDEN))   # 正对照
 
-    def test_ft3_scan_task_start_boundary_is_fixed(self):
+    def test_ft3_installer_only_restores_a_previous_task(self):
         text = (ROOT / "install_windows.ps1").read_text(encoding="utf-8-sig")
-        self.assertEqual(re.findall(r"(?m)^\$start = .*$", text), ["$start = '2000-01-01T00:00:00'"])
-        self.assertNotIn("Get-Date -Format s", text)
-        self.assertEqual(text.count("<StartBoundary>$start</StartBoundary>"), 1)
+        self.assertNotIn("<StartBoundary>", text)
+        registrations = re.findall(r"(?im)^\s*Register-ScheduledTask\b(.*)$", text)
+        self.assertEqual(len(registrations), 1)
+        self.assertIn("-Xml $oldXml", registrations[0])
+        self.assertIn("$oldXml = Export-ScheduledTask", text)
 
 
 if __name__ == "__main__":

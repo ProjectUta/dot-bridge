@@ -547,8 +547,13 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
             return 1
         if not desktop.setup_complete(Path(data)):
             return 0
-        run = health.begin(data, run_id=rid if not manual and re.fullmatch("[a-f0-9]{8}", rid) else None)
-        if not manual:
+        if manual:
+            try:
+                run = health.begin(data)
+            except Exception:
+                return main(args, config=config, store=store, gh_runner=gh_runner)
+        else:
+            run = health.begin(data, run_id=rid if re.fullmatch("[a-f0-9]{8}", rid) else None)
             run.quit = lambda: not running.authorized(data, token)
         return _run_scan(run, health, args, config, store, gh_runner)
     try:

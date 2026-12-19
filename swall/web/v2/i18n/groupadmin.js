@@ -124,7 +124,7 @@ DotBridgeI18n.add("groupadmin", {
     "clone_default": "Leave blank to store in the installation folder",
     "clone_hint": "Choose a new or empty folder, or the root of an existing clone of this repository.",
     "clone_reuse": "Existing clone will be reused. Local files will be kept.",
-    "workspace_hint": "When adding a group, look for a matching GitHub clone here or under owner/name. Saving creates no folders.",
+    "workspace_hint": "When adding a group, look for a matching GitHub clone here or under owner/name. Setting this path creates no folders.",
     "branch_label": "Branch (leave blank for the default branch)",
     "workdir_label": "Link a working folder (optional)",
     "workdir_placeholder": "Leave blank, or enter a local path",

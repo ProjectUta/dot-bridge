@@ -877,10 +877,9 @@ class UninstallTests(unittest.TestCase):
         self.python = self.root / "venv/Scripts/python.exe"
         self.python.parent.mkdir(parents=True)
 
-    def dry_run(self, mode, *, remove=False, probe=0, cleanup=0, expected=0, lang="zh", language="", culture=""):
+    def sandbox_script(self):
         source = Path(__file__).resolve().parents[1]
         script = self.root / "uninstall_windows.ps1"
-        harness = Path(__file__).parent / "fixtures/uninstall_dry_run.ps1"
         # Sandbox accounts need not have shell folders. Always preview against fictional ones.
         shutil.copyfile(source / script.name, script)
         helper = self.root / "swall/tray/startup_windows.ps1"
@@ -891,6 +890,11 @@ class UninstallTests(unittest.TestCase):
             contents = contents.replace(f"[Environment]::GetFolderPath('{folder}')",
                                         f"(Join-Path $env:FIXTURE '{folder}')")
         helper.write_text(contents, "utf-8-sig")
+        return script
+
+    def dry_run(self, mode, *, remove=False, probe=0, cleanup=0, expected=0, lang="zh", language="", culture=""):
+        script = self.sandbox_script()
+        harness = Path(__file__).parent / "fixtures/uninstall_dry_run.ps1"
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
              "-File", str(harness)],
