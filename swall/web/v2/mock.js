@@ -3452,6 +3452,24 @@
       return Promise.resolve({ ok: true, on_top: mockState.drawer_on_top !== false });
     },
 
+    // What keeps a docked sidebar out while the pointer is away, all of it (reasons) for the page loaded at
+    // generation, in its report number sequence. Sent at once when the bridge is up: the native dialog it may
+    // announce stops the page right after.
+    drawerHold: function (reasons, generation, sequence) {
+      var api = pywebviewReady && window.pywebview && window.pywebview.api;
+      if (api && typeof api.client_drawer_hold === "function") {
+        try {
+          return Promise.resolve(api.client_drawer_hold(reasons, generation, sequence)).catch(function () { return { ok: false }; });
+        } catch (_err) {
+          return Promise.resolve({ ok: false });
+        }
+      }
+      if (isPywebviewPresent()) {
+        return callApi("client_drawer_hold", [reasons, generation, sequence]);
+      }
+      return Promise.resolve({ ok: true, current: true });
+    },
+
     setDrawerOnTop: function (onTop) {
       var flag = onTop === true;
       if (isPywebviewPresent()) {

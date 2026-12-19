@@ -12,10 +12,18 @@ MINIMUM = (480, 520)
 
 
 class PlacementTests(unittest.TestCase):
-    def test_docked_sidebar_keeps_fourteen_pixel_margins_on_the_work_area(self):
-        self.assertEqual(placement.docked(PRIMARY[1]), [946, 14, 320, 724])
-        self.assertEqual(placement.docked(LEFT[1]), [-394, -86, 320, 1052])
-        self.assertEqual(placement.docked((0, 0, 200, 20)), [14, 14, 172, 1])
+    def test_docked_sidebar_fills_its_edge_of_the_work_area_without_a_gap(self):
+        self.assertEqual(placement.docked(PRIMARY[1]), [960, 0, 320, 752])
+        self.assertEqual(placement.docked(PRIMARY[1], "left"), [0, 0, 320, 752])
+        self.assertEqual(placement.docked(LEFT[1]), [-380, -100, 320, 1080])          # against its taskbar
+        self.assertEqual(placement.docked(LEFT[1], "left"), [-1920, -100, 320, 1080])
+        self.assertEqual(placement.docked((0, 0, 200, 20)), [0, 0, 200, 20])
+        self.assertEqual(placement.docked(PRIMARY[1], "up"), [960, 0, 320, 752])      # anything else is the right
+
+    def test_tucked_away_sidebar_leaves_a_thin_tab_on_its_edge(self):
+        self.assertEqual(placement.tab_rect(PRIMARY[1]), [1280 - placement.PEEK, 0, placement.PEEK, 752])
+        self.assertEqual(placement.tab_rect(PRIMARY[1], "left"), [0, 0, placement.PEEK, 752])
+        self.assertEqual(placement.tab_rect(LEFT[1]), [-60 - placement.PEEK, -100, placement.PEEK, 1080])  # beside the taskbar
 
     def test_window_belongs_to_the_display_showing_most_of_it_else_the_nearest(self):
         self.assertIs(placement.monitor_of([1100, 40, 320, 700], DISPLAYS), PRIMARY)   # partly off the right
@@ -23,23 +31,61 @@ class PlacementTests(unittest.TestCase):
         self.assertIs(placement.monitor_of([-5000, 0, 100, 100], DISPLAYS), LEFT)
         self.assertIs(placement.monitor_of([3000, 3000, 100, 100], DISPLAYS), PRIMARY)
 
-    def test_release_within_eight_pixels_of_the_docked_place_docks(self):
-        # The docked sidebar's right edge is 14 px inside the work area: within 8 px of it, or further right.
-        self.assertIs(placement.snap([752 + 200 - 320, 300, 320, 400], DISPLAYS), None)   # 328 px away
-        self.assertIs(placement.snap([1280 - 14 - 320 - 9, 300, 320, 400], DISPLAYS), None)
-        self.assertIs(placement.snap([1280 - 14 - 320 - 8, 300, 320, 400], DISPLAYS), PRIMARY)
-        self.assertIs(placement.snap([946, 14, 320, 724], DISPLAYS), PRIMARY)              # put back where it was
-        self.assertIs(placement.snap([945, 114, 320, 724], DISPLAYS), PRIMARY)             # dragged along the edge
-        self.assertIs(placement.snap([1100, 300, 320, 400], DISPLAYS), PRIMARY)            # past the edge
-        # The left display's work area ends at its taskbar, 60 px before the display edge, but the
-        # primary display continues to its right: an inner edge never docks.
-        self.assertIs(placement.snap([-60 - 320, 300, 320, 400], DISPLAYS), None)
+    def test_release_within_eight_pixels_of_either_edge_docks_there(self):
+        self.assertIsNone(placement.snap([752 + 200 - 320, 300, 320, 400], DISPLAYS))   # 328 px from the right
+        self.assertIsNone(placement.snap([1280 - 320 - 9, 300, 320, 400], DISPLAYS))
+        self.assertEqual(placement.snap([1280 - 320 - 8, 300, 320, 400], DISPLAYS), (PRIMARY, "right"))
+        self.assertEqual(placement.snap([960, 0, 320, 752], DISPLAYS), (PRIMARY, "right"))     # put back
+        self.assertEqual(placement.snap([959, 100, 320, 752], DISPLAYS), (PRIMARY, "right"))   # dragged along it
+        self.assertEqual(placement.snap([1100, 300, 320, 400], DISPLAYS), (PRIMARY, "right"))  # past the edge
+        # The left display's left edge is an outer one, mirrored.
+        self.assertIsNone(placement.snap([-1920 + 9, 300, 320, 400], DISPLAYS))
+        self.assertEqual(placement.snap([-1920 + 8, 300, 320, 400], DISPLAYS), (LEFT, "left"))
+        self.assertEqual(placement.snap([-2000, 300, 320, 400], DISPLAYS), (LEFT, "left"))    # past the edge
+        alone = [PRIMARY]
+        self.assertEqual(placement.snap([3, 100, 320, 500], alone), (PRIMARY, "left"))
+        self.assertEqual(placement.snap([0, 0, 320, 752], alone), (PRIMARY, "left"))
+        self.assertIsNone(placement.snap([9, 100, 320, 500], alone))
+        # Near both edges of a narrow work area: the nearer one.
+        narrow = [((0, 0, 330, 500), (0, 0, 330, 500))]
+        self.assertEqual(placement.snap([2, 0, 320, 500], narrow)[1], "left")
+        self.assertEqual(placement.snap([9, 0, 320, 500], narrow)[1], "right")
 
-    def test_inner_edge_counts_only_beside_the_next_display(self):
-        right = ((1280, 400, 2560, 1200), (1280, 400, 2560, 1152))
-        displays = [PRIMARY, right]
-        self.assertIs(placement.snap([960, 450, 320, 300], displays), None)     # beside the right display
-        self.assertIs(placement.snap([960, 20, 320, 300], displays), PRIMARY)   # above it: an outer edge
+    def test_inner_edges_never_dock(self):
+        # The left display's work area ends at its taskbar, 60 px before the display edge, but the primary
+        # display continues to its right; the primary display's left edge has the left display beside it.
+        self.assertIsNone(placement.snap([-60 - 320, 300, 320, 400], DISPLAYS))
+        self.assertIsNone(placement.snap([0, 300, 320, 400], DISPLAYS))
+        self.assertIsNone(placement.snap([-8, 300, 320, 400], DISPLAYS))
+        self.assertEqual(placement.outer_sides(PRIMARY, DISPLAYS), {"right"})
+        self.assertEqual(placement.outer_sides(LEFT, DISPLAYS), {"left"})
+
+    def test_an_edge_is_inner_where_a_display_continues_beside_its_work_area(self):
+        beside = ((1280, 400, 2560, 1200), (1280, 400, 2560, 1152))     # beside the lower part of the work area
+        self.assertEqual(placement.outer_sides(PRIMARY, [PRIMARY, beside]), {"left"})
+        self.assertIsNone(placement.snap([960, 20, 320, 300], [PRIMARY, beside]))   # it would fill the edge
+        below = ((1280, 752, 2560, 1552), (1280, 752, 2560, 1504))      # only beside the taskbar
+        self.assertEqual(placement.snap([960, 20, 320, 300], [PRIMARY, below]), (PRIMARY, "right"))
+        # Stacked above or below: both sides stay outer.
+        above = ((0, -1080, 1920, 0), (0, -1080, 1920, -40))
+        self.assertEqual(placement.outer_sides(PRIMARY, [PRIMARY, above]), {"left", "right"})
+        self.assertEqual(placement.outer_sides(above, [PRIMARY, above]), {"left", "right"})
+        self.assertEqual(placement.snap([2, 20, 320, 300], [PRIMARY, above]), (PRIMARY, "left"))
+
+    def test_docked_place_follows_the_display_or_floats_where_its_side_is_no_longer_outer(self):
+        self.assertEqual(placement.docked_on([0, 0, 1280, 800], "right", DISPLAYS),
+                         ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
+        self.assertEqual(placement.docked_on([-1920, -100, 0, 980], "left", DISPLAYS),
+                         ([-1920, -100, 320, 1080], [-1920, -100, 0, 980], "left"))
+        # Unplugged: the primary display, at the same side if that is outer, else floating where it would dock.
+        self.assertEqual(placement.docked_on([1280, 0, 2560, 1024], "right", DISPLAYS),
+                         ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
+        self.assertEqual(placement.docked_on([1280, 0, 2560, 1024], "left", DISPLAYS),
+                         ([0, 0, 320, 752], None, "left"))
+        # A display added beside it.
+        self.assertEqual(placement.docked_on([-1920, -100, 0, 980], "right", DISPLAYS),
+                         ([-380, -100, 320, 1080], None, "right"))
+        self.assertEqual(placement.docked_on(None, None, DISPLAYS), ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
 
     def test_docked_display_is_found_again_or_falls_back_to_the_primary(self):
         self.assertIs(placement.find([-1920, -100, 0, 980], DISPLAYS), LEFT)
@@ -75,18 +121,43 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(placement.floating([-1990, 100, 320, 600], DISPLAYS), [-1990, 100, 320, 600])  # 250 px left
 
     def test_sidebar_opens_where_it_was_left(self):
-        self.assertEqual(placement.sidebar({}, DISPLAYS), ([946, 14, 320, 724], [0, 0, 1280, 800]))
-        docked = {"drawer_docked": {"monitor": [-1920, -100, 0, 980]}, "drawer_bounds": [5, 5, 320, 700]}
-        self.assertEqual(placement.sidebar(docked, DISPLAYS), ([-394, -86, 320, 1052], [-1920, -100, 0, 980]))
+        self.assertEqual(placement.sidebar({}, DISPLAYS), ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
+        docked = {"drawer_docked": {"monitor": [-1920, -100, 0, 980], "side": "left"}, "drawer_bounds": [5, 5, 320, 700]}
+        self.assertEqual(placement.sidebar(docked, DISPLAYS),
+                         ([-1920, -100, 320, 1080], [-1920, -100, 0, 980], "left"))
+        right = {"drawer_docked": {"monitor": [0, 0, 1280, 800], "side": "right"}}
+        self.assertEqual(placement.sidebar(right, DISPLAYS), ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
+        # Saved before there were sides: the right one. On the left display that is an inner edge: it floats.
+        older = {"drawer_docked": {"monitor": [0, 0, 1280, 800]}}
+        self.assertEqual(placement.sidebar(older, DISPLAYS), ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
+        inner = {"drawer_docked": {"monitor": [-1920, -100, 0, 980]}, "drawer_bounds": [5, 5, 320, 700]}
+        self.assertEqual(placement.sidebar(inner, DISPLAYS), ([-380, -100, 320, 1080], None, "right"))
         gone = {"drawer_docked": {"monitor": [1280, 0, 2560, 1024]}}
-        self.assertEqual(placement.sidebar(gone, DISPLAYS), ([946, 14, 320, 724], [0, 0, 1280, 800]))
+        self.assertEqual(placement.sidebar(gone, DISPLAYS), ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
         floating = {"drawer_docked": False, "drawer_bounds": [-900, 200, 320, 700]}
-        self.assertEqual(placement.sidebar(floating, DISPLAYS), ([-900, 200, 320, 700], None))
+        self.assertEqual(placement.sidebar(floating, DISPLAYS), ([-900, 200, 320, 700], None, "right"))
         lost = {"drawer_docked": False, "drawer_bounds": [5000, 200, 320, 700]}
-        self.assertEqual(placement.sidebar(lost, DISPLAYS), ([946, 14, 320, 724], [0, 0, 1280, 800]))
-        for value in (True, None, "right", {"monitor": "x"}):
+        self.assertEqual(placement.sidebar(lost, DISPLAYS), ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
+        # Floating, it keeps the side it was docked to last (drawer_side) for a later dock on the primary display;
+        # its place lost, it docks there now. Where that side of the primary display is inner (the left here) it
+        # goes where it went before there were sides: the right, docked, or floating there if that is inner, too.
+        self.assertEqual(placement.sidebar(dict(floating, drawer_side="left"), DISPLAYS),
+                         ([-900, 200, 320, 700], None, "left"))
+        self.assertEqual(placement.sidebar(dict(lost, drawer_side="left"), [PRIMARY]),
+                         ([0, 0, 320, 752], [0, 0, 1280, 800], "left"))
+        self.assertEqual(placement.sidebar(dict(lost, drawer_side="left"), DISPLAYS),
+                         ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
+        between = DISPLAYS + [((1280, 0, 2560, 1024), (1280, 0, 2560, 984))]
+        for side in ("left", "right"):
+            self.assertEqual(placement.sidebar(dict(lost, drawer_side=side), between),
+                             ([960, 0, 320, 752], None, "right"))
+        for side in ("up", None, 3):
+            self.assertEqual(placement.sidebar(dict(floating, drawer_side=side), DISPLAYS)[2], "right")
+        docked_left = dict(docked, drawer_side="right")   # docked, drawer_docked says the side
+        self.assertEqual(placement.sidebar(docked_left, DISPLAYS)[2], "left")
+        for value in (True, None, "right", {"monitor": "x"}, {"monitor": [0, 0, 1280, 800], "side": "up"}):
             self.assertEqual(placement.sidebar({"drawer_docked": value, "drawer_bounds": [-900, 200, 320, 700]},
-                                               DISPLAYS)[1], [0, 0, 1280, 800])
+                                               DISPLAYS), ([960, 0, 320, 752], [0, 0, 1280, 800], "right"))
 
     def test_chat_card_opens_where_it_was_left(self):
         docked = [946, 14, 320, 724]

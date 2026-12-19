@@ -883,7 +883,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         user.CreateWindowExW.return_value = hwnd
         user.LoadImageW.return_value = 555
         user.GetDoubleClickTime.return_value = 500
-        clock, added, acted, menus = [100.0], [], [], []
+        clock, added, acted, menus, refreshed = [100.0], [], [], [], []
 
         def run(version4, script, chosen, sidebar_open=False):
             tray, shell = self.tray(), Mock()
@@ -913,8 +913,9 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
             with patch.object(win, "user", user), patch.object(win, "notify", shell), \
                     patch.object(win, "popup", side_effect=popup), patch.object(win, "time", Mock(monotonic=lambda: clock[0])), \
                     patch.object(win, "module_handle", return_value=1), patch.object(desktop, "dark_mode", return_value=False), \
-                    patch.object(tray, "act", side_effect=acted.append):
-                win._run_icon(tray, Mock(), lambda: sidebar_open)
+                    patch.object(tray, "act", side_effect=acted.append), \
+                    patch.object(tray, "refresh", side_effect=lambda **options: refreshed.append(options)):
+                win._run_icon(tray, Mock(), sidebar_open if callable(sidebar_open) else lambda: sidebar_open)
 
         def version_4(tell, shell):
             tell(0x201, win.WM_LBUTTONUP, win.NIN_SELECT)                     # a click: NIN_SELECT after the release
@@ -983,6 +984,24 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertEqual(menus, [])
         self.assertEqual(added, [(win.ICON_FLAGS, win.NOTIFYICON_VERSION_4)] * 3)
         self.assertTrue(win.ICON_FLAGS & win.NIF_SHOWTIP)   # version 4 shows the plain tooltip only with it
+        self.assertEqual(refreshed, [])
+
+        def tucked_meanwhile(tell, shell):
+            # While the click waits, the pointer, gone to the icon, tucks a docked sidebar away at its edge: what the
+            # click asked for is done. Sent now, it would bring the sidebar out again, to stay.
+            out[0] = True
+            tell(win.NIN_SELECT)
+            out[0] = False
+            tell.timer(win.CLICK)
+            self.assertEqual((acted, refreshed), ([], [{"acknowledge": True}]))   # seen, as a click is
+            out[0] = True
+            tell(win.NIN_SELECT)
+            tell.timer(win.CLICK)                                               # still out: put away
+            self.assertEqual((acted, len(refreshed)), (["click"], 1))
+
+        del acted[:]
+        out = [False]
+        run(True, tucked_meanwhile, [], sidebar_open=lambda: out[0])
 
     @unittest.skipUnless(sys.platform == "win32", "resident WebView2 host")
     def test_the_icon_asks_the_windows_in_its_process_whether_the_sidebar_is_open(self):
@@ -1014,6 +1033,13 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         for opened in (True, False):
             api._drawer_open = opened
             self.assertIs(win.ResidentTray.sidebar_open(resident), opened)
+        # Tucked away at its edge it is open but out of sight: a click brings it out at once.
+        api._drawer_open, api._drawer_dock = True, [0, 0, 1280, 800]
+        api._dock.opened()
+        self.assertTrue(api._dock.tuck())
+        self.assertIs(win.ResidentTray.sidebar_open(resident), False)
+        api._dock.opened()
+        self.assertIs(win.ResidentTray.sidebar_open(resident), True)
 
     @unittest.skipUnless(sys.platform == "win32", "uses the Windows message loop")
     def test_signing_out_is_written_down_only_once_it_is_certain(self):

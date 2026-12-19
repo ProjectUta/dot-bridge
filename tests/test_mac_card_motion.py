@@ -181,6 +181,35 @@ class MacWindowMotionTests(unittest.TestCase):
         self.run_frames(self.motion, True)
         self.assertEqual(next(v for k, v in self.native.log if k == "origin"), (1440, 40))
 
+    def test_a_drawer_docked_on_the_left_slides_past_the_left_edge(self):
+        self.native.x = 0
+        self.motion.docked = lambda: "left"
+        self.motion.conceal()
+        self.run_frames(self.motion, True)
+        self.assertEqual(next(v for k, v in self.native.log if k == "origin"), (-320, 40))   # just past the edge
+        self.assertEqual((self.native.x, self.native.alpha), (0, 1.))
+        self.motion.settle()
+        self.run_frames(self.motion, False)
+        self.assertEqual((self.native.x, self.native.alpha), (-320, 0.))
+        self.motion.settle()
+        self.use_appkit([self.screen, Screen(-1920, 0, 1920, 1080)])   # a display to the left
+        self.native.log.clear()
+        self.motion.conceal()
+        self.run_frames(self.motion, True)
+        first = next(v for k, v in self.native.log if k == "origin")
+        self.assertEqual(first, (-mac_card_motion.NEIGHBOUR_TRAVEL, 40))
+        self.use_appkit([self.screen, Screen(1440, 0, 1920, 1080)])    # one to the right does not matter here
+        self.motion.settle()
+        self.native.log.clear()
+        self.motion.conceal()
+        self.run_frames(self.motion, True)
+        self.assertEqual(next(v for k, v in self.native.log if k == "origin"), (-320, 40))
+
+    def test_order_front_shows_without_activating_on_the_main_thread(self):
+        self.native.orderFrontRegardless = lambda: self.native.log.append(("front", None))
+        self.motion.order_front()
+        self.assertEqual(self.native.log, [("front", None)])
+
     def test_pin_changes_the_level_at_once_when_no_open_is_in_flight(self):
         self.motion.pin(True)
         self.assertEqual(self.native.level(), mac_card_motion.PINNED_LEVEL)
