@@ -284,6 +284,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("'.legacy-uninstaller'", iss)
         for name in ("Python", "Git", "Gh"):
             self.assertIn("Check: Copy" + name, iss)
+        # A same-version upgrade skips Python only when the stdlib is really there:
+        # old test builds left runtime\cpython with the executables alone.
+        python = iss.split("function CopyPython:", 1)[1].split("end;", 1)[0]
+        self.assertIn(r"runtime\cpython\Lib\encodings\__init__.py", python)
+        self.assertIn(r"runtime\cpython\DLLs", python)
         self.assertNotRegex(iss, r"RegWrite|RegDelete")
         # Before copying: turns off old tasks running from the folder (never creates or
         # deletes one) and closes programs started from it, so locked files can be replaced.

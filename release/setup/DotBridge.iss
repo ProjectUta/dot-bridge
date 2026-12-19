@@ -86,8 +86,12 @@ end;
 
 function CopyPython: Boolean;
 begin
+  // Old test builds kept the stdlib in a versioned folder and left only the
+  // executables in runtime\cpython, so the exe alone does not prove a usable runtime.
   Result := (Pos('"python":"{#pythonVersion}"', Versions) = 0) or
-    not FileExists(AddBackslash(WizardDirValue) + 'runtime\cpython\pythonw.exe');
+    not FileExists(AddBackslash(WizardDirValue) + 'runtime\cpython\pythonw.exe') or
+    not FileExists(AddBackslash(WizardDirValue) + 'runtime\cpython\Lib\encodings\__init__.py') or
+    not DirExists(AddBackslash(WizardDirValue) + 'runtime\cpython\DLLs');
 end;
 
 function CopyGit: Boolean;
