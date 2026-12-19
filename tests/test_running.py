@@ -828,6 +828,22 @@ class AskedScanTests(AskedScanCase):
             scheduler.run()                                   # what it has shown goes with it
             self.assertFalse((self.data / desktop.SCAN_ASKED).exists())
 
+    def test_a_scan_that_fails_says_so_and_why(self):
+        from swall import webui
+        api = webui.Api({"repos": []}, Store(self.data))
+        self.settings(language="en")
+        with self.tray():
+            self.clock.advance(5)
+            report = health.read(self.data / health.HEALTH)
+            report["last_end"] = dict(report["last_end"], run="0123abcd", at=self.clock(), result="failed",
+                                      error={"type": None, "text": "fatal: unable to access the remote", "where": None})
+            report["streak"]["failed"] = 1
+            write_json(self.data / health.HEALTH, report)
+            status = api.client_status()
+        self.assertEqual(status["level"], "red")
+        self.assertIn("the last scan did not succeed", status["line"])                  # the footer
+        self.assertTrue(any("fatal: unable to access the remote" in text for text in status["extra"]), status)
+
     def test_a_lock_left_behind_does_not_stop_the_scans(self):
         import time
         from swall.state import FileLock
