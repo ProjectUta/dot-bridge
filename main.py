@@ -125,6 +125,17 @@ def cli():
     invite.add_argument("--confirm", metavar="预览哈希")
     send = sub.add_parser("send", allow_abbrev=False, help="预览或确认发信")
     send.add_argument("--group", metavar="KEY")
+    send.add_argument("--device")
+    send.add_argument("--file", nargs="+", action="extend", default=[], metavar="PATH")
+    card = sub.add_parser("handoff", allow_abbrev=False, help="预览或确认 AI 交接卡片")
+    for option in ("to", "from-ai", "continues", "repo", "branch", "commit"):
+        card.add_argument("--" + option)
+    card.add_argument("--path")
+    card.add_argument("--repo-mode", choices=("new", "shared", "existing"))
+    source = card.add_mutually_exclusive_group(required=True)
+    source.add_argument("--stdin", action="store_true")
+    source.add_argument("--confirm", metavar="HASH")
+    card.add_argument("--json", action="store_true")
     send.add_argument("--reply-to", metavar="FILENAME")
     send.add_argument("--to", metavar="NAME,NAME|all")
     send.add_argument("--type", metavar="TYPE")
@@ -498,7 +509,7 @@ def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
     args = sys.argv[1:] if argv is None else list(argv)
     if data is None:
         data = store.data if store is not None else ROOT / "data"
-    if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["set-backend"], ["send"], ["send-status"]):
+    if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["set-backend"], ["send"], ["handoff"], ["send-status"]):
         from swall.state import Store
         return main(args, config=config, store=store or Store(data), gh_runner=gh_runner)
     if args[:1] == ["health"]:
@@ -592,10 +603,10 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
         from swall.scan import ack, scan, selftest, session_report
         from swall.state import Store
         store = store if store is not None else Store(ROOT / "data")
-        if args.command in ("send", "send-status"):
+        if args.command in ("send", "handoff", "send-status"):
             from swall import sendcli
             cwd_repo = None
-            if args.command == "send" and args.group is None and args.confirm is None:
+            if args.command == "send" and args.group is None and args.confirm is None and args.device is None:
                 cwd_repo, _ = _report_project(Path.cwd(), config)
             return sendcli.run(args, config, store, config_path, cwd_repo, gh_runner)
         if args.command == "set-backend":

@@ -158,6 +158,10 @@ async function opened(language, handoff) {
   await page.ready;
   page.fire(byId("open-settings-btn"), "click");
   await page.settle();
+  assert.equal(byId("setting-ai-toggle").getAttribute("aria-expanded"), "false");
+  assert.equal(byId("open-setup-wizard-btn"), null);
+  page.fire(byId("setting-ai-toggle"), "click");
+  await page.settle();
   return page;
 }
 run(async () => {
@@ -174,7 +178,7 @@ run(async () => {
     page = await opened("en", handoff);
     const direct = card();
     assert.deepEqual(switched, direct);
-    for (const want of ["More settings", "Language", "AI backend", "Handoff target", "Shortcut", "Open Setup again",
+    for (const want of ["More settings", "Language", "AI analysis backend", "Handoff target", "Shortcut",
                         "Start at sign-in", "When closing the window", "Codex (unavailable)", handoff ? "Not set" : "No AI tools found"]) {
       assert.ok(direct[0].includes(want), want + " in " + direct[0].join(" | "));
     }

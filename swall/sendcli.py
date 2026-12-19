@@ -10,6 +10,9 @@ from time import time
 
 from . import bridgeadmin, bridgeupgrade, desktop, groupadmin, history, i18n, outbox, parser, richtext, send
 from .gitio import Git
+from . import device_attachments, device_mail, device_project, device_protocol as protocol, device_repo
+from .state import FileLock
+from . import projects, project_archive
 from .groups import group_key, group_label, require_writable
 
 _LIFETIME = 15 * 60
@@ -148,9 +151,96 @@ def _fresh(saved):
     return type(created) in (int, float) and 0 <= time() - created < _LIFETIME
 
 
+def _device_send(config, store, runner, saved, confirm=None):
+    options = saved["options"]
+    if "card" in options:
+        device_project.validate_card(options["card"])
+        if "archive" not in options:
+            device_project.check(config, **device_project.coordinates(options["card"]), runner=runner)
+    sources = device_attachments.manifest(options["paths"])
+    with FileLock(store.data / "devices.lock", stale_after=None, wait=3):
+        data = store.read().get("devices", {})
+        protocol.require(data.get("status") == "active", device_mail.STALE)
+        repo = data["repo"]
+        snap = device_repo.current(config, store, data, runner)
+        protocol.require(snap.status == "active" and snap.roster.tail == data["tail"], device_mail.STALE)
+        members = snap.roster.members
+        target = options["device"].casefold()
+        matches = [m for m in members.values() if target in (m["id"], m["name"].casefold())]
+        protocol.require(len(matches) == 1 and ("card" not in options or matches[0]["id"] != repo["me"]), "无效的设备标识")
+        values = dict(options, to=matches[0]["id"], sources=sources)
+        row = device_mail._compose(config, data, members, values)
+        digest = bridgeadmin._hash([saved["nonce"], saved["created"], options, repo, data["tail"],
+                                    matches[0], row, sources])
+        plan = options.get("archive")
+        if plan and confirm is not None:
+            protocol.require(store.read().get("device_send_preview") == saved and _fresh(saved)
+                             and confirm == digest, _CHANGED)
+            sha = project_archive.execute(config, store, plan, runner)
+            row["card"] = dict(row["card"], commit=sha)
+            projects.register(store, plan["folder"], "handoff", plan["repo"], branch=plan["branch"],
+                              name=options["project"]["name"])
+        with store.edit() as state:
+            live = state["devices"]
+            protocol.require(live["repo"] == repo and live["tail"] == data["tail"]
+                             and live["seq"] == data["seq"] and live["status"] == "active", _CHANGED)
+            if confirm is None:
+                state["device_send_preview"] = dict(saved, preview_hash=digest)
+                return dict(ok=True, device=matches[0], preview_hash=digest, body=row["body"],
+                            **({"card": dict(row["card"], commit=None) if plan and plan["commit_message"]
+                                else row["card"], "project": row["project"]} if "card" in row else {}),
+                            **(plan or {}),
+                            files=[dict(name=s["name"], size=s["size"], sha256=s["sha256"]) for s in sources])
+            protocol.require(state.get("device_send_preview") == saved and _fresh(saved)
+                             and confirm == digest, _CHANGED)
+            result = device_mail._queue_letter(config, store, state, members, row, snap.pin, sources)
+            del state["device_send_preview"]
+    if "card" in row:
+        projects.follow(store, row["to"], repo=row["card"].get("repo"), folder=plan["folder"] if plan else None)
+    from . import devices
+    try:
+        devices.sync(config, store, runner)
+    except _ERRORS:
+        pass
+    return _status(store.read(), result["job"])
+
+
+def card_preview(config, store, device, card, runner=None, *, path=None, repo_mode=None, repo=None):
+    protocol.require(isinstance(device, str) and device.strip(), "无效的设备标识")
+    options = dict(device=device, body="", paths=[])
+    if not set(device_project.PROJECT).intersection(card):
+        plan = project_archive.preview(config, store, path, repo_mode, repo, runner)
+        if plan.get("needs_choice"):
+            return project_archive.display(dict(plan, code="needs_choice"), i18n.current(store.data))
+        if not plan["scan"]["ok"]:
+            blocked = dict(plan, ok=False, code="scan_blocked", blocked=True, error="扫描未通过，未推送")
+            return project_archive.display(blocked, i18n.current(store.data))
+        options["archive"] = plan
+        card = dict(card, repo=plan["repo"], branch=plan["branch"], commit=plan["head"] or "0"*40)
+        name = next((r["name"] for r in projects.listing(store) if r["path"] == plan["folder"]),
+                    Path(plan["folder"]).name[:100].strip())
+    else:
+        protocol.require(path is None and repo_mode is None and repo is None, _CHANGED)
+        name = card["repo"].split("/")[-1][:100]
+    options.update(card=card, project=dict(name=name, repo=card["repo"]))
+    saved = dict(options=options, nonce=secrets.token_hex(16), created=time())
+    return project_archive.display(_device_send(config, store, runner, saved), i18n.current(store.data))
+
+
+def card_confirm(config, store, digest, runner=None):
+    saved = store.read().get("device_send_preview")
+    protocol.require(saved and "card" in saved["options"] and saved["preview_hash"] == digest and _fresh(saved),
+                     _UNKNOWN)
+    return _device_send(config, store, runner, saved, digest)
+
+
 def _confirm(args, config, store, config_path, gh_runner):
     if any(v is not None for v in (args.reply_to, args.to, args.type, args.subject, args.mention)):
         raise ValueError(_UNKNOWN)
+    device = store.read().get("device_send_preview")
+    if device and device["preview_hash"] == args.confirm:
+        protocol.require("card" not in device["options"] and args.group is None and _fresh(device), _UNKNOWN)
+        return _device_send(config, store, gh_runner, device, args.confirm)
     previews = store.read().get("send_previews", {})
     group = next((key for key, row in previews.items() if row.get("preview_hash") == args.confirm), None)
     if not group or (args.group is not None and args.group.casefold() != group.casefold()):
@@ -187,7 +277,7 @@ def _confirm(args, config, store, config_path, gh_runner):
 
 def _status(state, task_id):
     task = state["outbox"].get(task_id)
-    if task and task["kind"] == "compose":
+    if task and task["kind"] in ("compose", "device"):
         status = "failed" if task["status"] == "failed" else "queued"
         return dict(ok=True, task_id=task_id, status=status, sha=None)
     for receipts in state.get("send_receipts", {}).values():
@@ -224,6 +314,9 @@ def _print(result, lang):
         if "filename" in result:
             print(result["filename"], t(result["mention"]))
         return
+    if "device" in result or result.get("needs_choice") or result.get("blocked"):
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
     print(t("summary", group=result["group"], label=result["label"], to=", ".join(result["to"]),
             excluded=", ".join(result["excluded"]) or "—", departed=", ".join(result["departed"]) or "—",
             kind=result["type"], subject=result["subject"], mention="yes" if result["mention"] else "no"))
@@ -243,6 +336,27 @@ def run(args, config, store, config_path, cwd_repo, gh_runner):
     try:
         if args.command == "send-status":
             result = _status(store.read(), args.task_id)
+        elif args.command == "handoff":
+            if args.confirm is None:
+                explicit = bool(args.branch or args.commit or (args.repo and not args.repo_mode))
+                card = device_project.parse_card(_body(None), args, draft=not explicit)
+                result = card_preview(config, store, args.to, card, gh_runner, path=args.path,
+                                      repo_mode=args.repo_mode, repo=None if explicit else args.repo)
+                if "preview_hash" in result:
+                    result["instructions"] = i18n.t("card_confirm", lang, digest=result["preview_hash"])
+            else:
+                protocol.require(all(v is None for v in (args.to, args.from_ai, args.continues, args.repo,
+                                                         args.branch, args.commit, args.path, args.repo_mode)), _UNKNOWN)
+                result = card_confirm(config, store, args.confirm, gh_runner)
+        elif args.device is not None and args.confirm is None:
+            protocol.require(args.body_stdin and all(v is None for v in (
+                args.group, args.reply_to, args.to, args.type, args.subject, args.mention)), "设备数据无效")
+            options = dict(device=args.device, body=_body(None), paths=[str(Path(v).absolute()) for v in args.file])
+            saved = dict(options=options, nonce=secrets.token_hex(16), created=time())
+            result = _device_send(config, store, gh_runner, saved)
+            result["instructions"] = i18n.t("send_confirm", lang, digest=result["preview_hash"])
+        elif args.device is not None or args.file:
+            raise ValueError("设备数据无效")
         elif args.confirm is not None:
             result = _confirm(args, config, store, config_path, gh_runner)
         else:

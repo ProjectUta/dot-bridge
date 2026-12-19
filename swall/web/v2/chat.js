@@ -20,12 +20,24 @@
   var sendCancelBtnEl = document.getElementById("send-cancel-btn");
   var sendConfirmBtnEl = document.getElementById("send-confirm-btn");
   var deviceToChipEl = document.getElementById("device-to-chip");
-  var deviceTaskChipEl = document.getElementById("device-task-chip");
-  var deviceDirBarEl = document.getElementById("device-dir-bar");
-  var deviceDirLabelEl = document.getElementById("device-dir-label");
-  var deviceDirInputEl = document.getElementById("device-dir-input");
-  var deviceDirCountEl = document.getElementById("device-dir-count");
+  var deviceSidebarEl = document.getElementById("device-sidebar");
+  var deviceSidebarListEl = document.getElementById("device-sidebar-list");
+  var deviceSidebarAddBtnEl = document.getElementById("device-sidebar-add-btn");
+  var deviceFilterBarEl = document.getElementById("device-filter-bar");
+  var deviceProjectPickerEl = document.getElementById("device-project-picker");
+  var deviceProjectBtnEl = document.getElementById("device-project-btn");
+  var deviceProjectLabelEl = document.getElementById("device-project-label");
+  var deviceProjectMenuEl = document.getElementById("device-project-menu");
   var deviceLockedNoticeEl = document.getElementById("device-composer-locked");
+  var devicePendingFilesEl = document.getElementById("device-pending-files");
+  var deviceFileInputEl = document.getElementById("device-file-input");
+  var deviceAttachBtnEl = document.getElementById("device-attach-btn");
+  var devicePasteCardBtnEl = document.getElementById("device-paste-card-btn");
+  var deviceDropOverlayEl = document.getElementById("device-drop-overlay");
+  var deviceDropIconEl = document.getElementById("device-drop-icon");
+  var deviceDropTitleEl = document.getElementById("device-drop-title");
+  var deviceDropSubEl = document.getElementById("device-drop-sub");
+  var deviceFileMenuEl = document.getElementById("device-file-menu");
   var chipMentionEl = document.getElementById("chip-mention");
   var toPickerEl = document.getElementById("to-picker");
   var chipToEl = document.getElementById("chip-to");
@@ -3280,12 +3292,24 @@
         composerInputEl: composerInputEl,
         composerSendEl: composerSendEl,
         deviceToChipEl: deviceToChipEl,
-        deviceTaskChipEl: deviceTaskChipEl,
-        deviceDirBarEl: deviceDirBarEl,
-        deviceDirLabelEl: deviceDirLabelEl,
-        deviceDirInputEl: deviceDirInputEl,
-        deviceDirCountEl: deviceDirCountEl,
+        deviceSidebarEl: deviceSidebarEl,
+        deviceSidebarListEl: deviceSidebarListEl,
+        deviceSidebarAddBtnEl: deviceSidebarAddBtnEl,
+        deviceFilterBarEl: deviceFilterBarEl,
+        deviceProjectPickerEl: deviceProjectPickerEl,
+        deviceProjectBtnEl: deviceProjectBtnEl,
+        deviceProjectLabelEl: deviceProjectLabelEl,
+        deviceProjectMenuEl: deviceProjectMenuEl,
         deviceLockedNoticeEl: deviceLockedNoticeEl,
+        devicePendingFilesEl: devicePendingFilesEl,
+        deviceFileInputEl: deviceFileInputEl,
+        deviceAttachBtnEl: deviceAttachBtnEl,
+        devicePasteCardBtnEl: devicePasteCardBtnEl,
+        deviceDropOverlayEl: deviceDropOverlayEl,
+        deviceDropIconEl: deviceDropIconEl,
+        deviceDropTitleEl: deviceDropTitleEl,
+        deviceDropSubEl: deviceDropSubEl,
+        deviceFileMenuEl: deviceFileMenuEl,
         onToast: showToast,
         setChildren: setChildren,
         onUpdateJumpLatest: scheduleJumpLatestUpdate,
@@ -3968,7 +3992,11 @@
     if (!(devicesChat && devicesChat.isActive())) handleGroupShortcut(ev);
     if (findDialog.open || ev.defaultPrevented || composing || ev.isComposing) return;
     if (ev.key === "Escape") {
-      if (devicesChat && devicesChat.isModalOpen()) {
+      if (devicesChat && typeof devicesChat.closeProjectMenu === "function" && devicesChat.closeProjectMenu()) {
+        ev.preventDefault();
+      } else if (devicesChat && typeof devicesChat.closeFileMenu === "function" && devicesChat.closeFileMenu()) {
+        ev.preventDefault();
+      } else if (devicesChat && devicesChat.isModalOpen()) {
         ev.preventDefault();
         devicesChat.closeModal();
       } else if (state.toDropdownOpen) {

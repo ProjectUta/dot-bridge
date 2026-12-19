@@ -612,7 +612,7 @@ assert.equal($("ai-api-test-btn").textContent, "Test connection");
 page.fire($("ai-api-save-btn"), "click");
 page.fire($("setup-dialog-confirm"), "click");
 await page.settle();
-assert.equal($("ai-api-saved-pill").textContent, "Saved (ending 7890)");   // once, beside the name of the key
+assert.equal($("ai-api-saved-pill").textContent, "Saved");   // once, beside the name of the key
 assert.deepEqual([$("ai-api-feedback").textContent, $("toast").textContent, $("ai-api-key-input").value], ["", "", ""]);
 page.fire($("ai-skip-btn"), "click");
 page.fire($("setup-dialog-confirm"), "click");

@@ -44,8 +44,32 @@
   var hotkeyTrayNoteEl = document.getElementById("hotkey-tray-note");
 
   var settingsCardEl = document.getElementById("settings-card");
+  var settingHealthListEl = document.getElementById("setting-health-list");
   var settingLangEl = document.getElementById("setting-language");
+  var settingAiBoxEl = document.getElementById("setting-ai-box");
+  var settingAiToggleEl = document.getElementById("setting-ai-toggle");
+  var settingAiToggleTitleEl = document.getElementById("setting-ai-toggle-title");
+  var settingAiToggleCurrentEl = document.getElementById("setting-ai-toggle-current");
+  var settingAiBodyEl = document.getElementById("setting-ai-body");
+  var settingBackendLabelEl = document.getElementById("setting-backend-label");
   var settingBackendEl = document.getElementById("setting-backend");
+  var settingApiPanelEl = document.getElementById("setting-api-panel");
+  var settingApiProtocolLabelEl = document.getElementById("setting-api-protocol-label");
+  var settingApiProtocolEl = document.getElementById("setting-api-protocol");
+  var settingApiUrlLabelEl = document.getElementById("setting-api-url-label");
+  var settingApiUrlEl = document.getElementById("setting-api-url");
+  var settingApiResetEl = document.getElementById("setting-api-reset");
+  var settingApiUrlHintEl = document.getElementById("setting-api-url-hint");
+  var settingApiModelLabelEl = document.getElementById("setting-api-model-label");
+  var settingApiModelEl = document.getElementById("setting-api-model");
+  var settingApiKeyLabelEl = document.getElementById("setting-api-key-label");
+  var settingApiSavedPillEl = document.getElementById("setting-api-saved-pill");
+  var settingApiDeleteEl = document.getElementById("setting-api-delete");
+  var settingApiKeyEl = document.getElementById("setting-api-key");
+  var settingApiKeyHintEl = document.getElementById("setting-api-key-hint");
+  var settingApiFeedbackEl = document.getElementById("setting-api-feedback");
+  var settingApiTestEl = document.getElementById("setting-api-test");
+  var settingApiSaveEl = document.getElementById("setting-api-save");
   var settingHandoffEl = document.getElementById("setting-handoff");
   var settingCloseEl = document.getElementById("setting-close");
   var settingTrayBtnEl = document.getElementById("setting-tray-btn");
@@ -56,6 +80,15 @@
   var closeAskDescEl = document.getElementById("close-ask-desc");
   var closeAskTrayBtnEl = document.getElementById("close-ask-tray-btn");
   var closeAskQuitBtnEl = document.getElementById("close-ask-quit-btn");
+  var settingProjRulesLabelEl = document.getElementById("setting-proj-rules-label");
+  var settingProjRulesDescEl = document.getElementById("setting-proj-rules-desc");
+  var settingProjRulesBtnEl = document.getElementById("setting-proj-rules-btn");
+  var settingProjRulesStatusEl = document.getElementById("setting-proj-rules-status");
+  var settingProjRulesFilesWrapEl = document.getElementById("setting-proj-rules-files-wrap");
+  var settingProjRulesFilesTitleEl = document.getElementById("setting-proj-rules-files-title");
+  var settingProjRulesCopyBtnEl = document.getElementById("setting-proj-rules-copy-btn");
+  var settingProjRulesFilesEl = document.getElementById("setting-proj-rules-files");
+  var settingProjRulesEmptyEl = document.getElementById("setting-proj-rules-empty");
   var settingUpdateTitleEl = document.getElementById("setting-update-title");
   var settingUpdateVersionEl = document.getElementById("setting-update-version");
   var settingUpdateLastCheckEl = document.getElementById("setting-update-last-check");
@@ -100,6 +133,10 @@
   var addStepCheckEl = document.getElementById("add-step-check");
   var addStepBridgeFormEl = document.getElementById("add-step-bridge-form");
   var addStepBridgePreviewEl = document.getElementById("add-step-bridge-preview");
+  var addStepDoneEl = document.getElementById("add-step-done");
+  var addDoneBannerEl = document.getElementById("add-done-banner");
+  var addDoneFolderSlotEl = document.getElementById("add-done-folder-slot");
+  var branchEl = document.getElementById("add-group-branch");
   var cloneEl = document.getElementById("add-group-clone");
   var browseCloneEl = document.getElementById("add-group-browse");
   var branchEl = document.getElementById("add-group-branch");
@@ -579,6 +616,19 @@
     });
   }
 
+  var HTTPS_PREFIX = "https:" + "//";
+  var DRAWER_API_FORMATS = {
+    "api-openai": { name: "OpenAI Chat Completions", base: HTTPS_PREFIX + "api.openai.com/v1", path: "/chat/completions" },
+    "api-anthropic": { name: "Anthropic Messages", base: HTTPS_PREFIX + "api.anthropic.com/v1", path: "/messages" },
+    "api-gemini": { name: "Gemini generateContent", base: HTTPS_PREFIX + "generativelanguage.googleapis.com/v1beta", path: "/models/{model}:generateContent" }
+  };
+
+
+
+  function DF(key, vars) {
+    return DotBridgeI18n.message("folders", key, vars);
+  }
+
   var APP_UPDATE_STRINGS = {
     zh: {
       banner_region_aria: "软件更新提示",
@@ -880,6 +930,9 @@
     remarksSaving: false,
     remarksRequest: 0,
     settings: null,
+    preferences: null,
+    projRulesSaving: false,
+    projRulesSeq: 0,
     data: null,
     renamingGroup: null,
     renameBusy: false,
@@ -920,9 +973,23 @@
       link: "",
       checkResult: null,
       bridgePreview: null,
+      doneGroup: null,
+      doneLabel: "",
+      doneFolder: null,
       expandedFiles: {},
       busy: false
     },
+    setupHealth: [],
+    setupHealthSeq: 0,
+    aiSectionOpen: false,
+    apiProviders: null,
+    apiSelectedProvider: "api-openai",
+    apiDrafts: {},
+    apiFeedback: { kind: "", text: "" },
+    apiBusy: false,
+    apiPendingBackend: null,
+    projectFoldersByGroup: {},
+    activeDrawerDialog: null,
     inviteFlow: {
       open: false,
       step: "form",
@@ -1197,6 +1264,7 @@
     if (state.leaveBusy) return;
     closeContextMenu();
     resetRemarksState();
+    if (settingApiKeyEl) settingApiKeyEl.value = "";
     state.leaveRequest += 1;
     state.leaveLoading = false;
     var cards = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, workdirCardEl, cardBackdropEl];
@@ -1207,6 +1275,306 @@
     });
     state.leaveTarget = null;
     state.workdirTarget = null;
+  }
+
+  function openDrawerDialog(opts) {
+    if (state.activeDrawerDialog) {
+      state.activeDrawerDialog.close();
+    }
+    var opener = document.activeElement;
+    var backdrop = document.createElement("div");
+    backdrop.className = "device-modal-backdrop is-open";
+
+    var dialog = document.createElement("section");
+    dialog.className = "device-modal" + (opts.extraClass ? " " + opts.extraClass : "");
+    dialog.setAttribute("role", opts.danger ? "alertdialog" : "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    dialog.tabIndex = -1;
+
+    var head = document.createElement("header");
+    head.className = "device-modal-head";
+    var titleEl = document.createElement("h2");
+    titleEl.className = "device-modal-title";
+    titleEl.id = "drawer-modal-title-" + Date.now();
+    titleEl.textContent = opts.title || "";
+    dialog.setAttribute("aria-labelledby", titleEl.id);
+
+    var closeBtn = document.createElement("button");
+    closeBtn.className = "icon-close";
+    closeBtn.type = "button";
+    closeBtn.textContent = "✕";
+    closeBtn.setAttribute("aria-label", DF("close"));
+    head.appendChild(titleEl);
+    head.appendChild(closeBtn);
+
+    var body = document.createElement("div");
+    body.className = "device-modal-body";
+
+    var footer = document.createElement("footer");
+    footer.className = "device-modal-footer";
+    var controls = document.createElement("div");
+    controls.className = "device-modal-controls";
+
+    var cancelBtn = document.createElement("button");
+    cancelBtn.className = "btn-soft";
+    cancelBtn.type = "button";
+    cancelBtn.textContent = opts.cancelLabel || DF("cancel");
+    controls.appendChild(cancelBtn);
+
+    var confirmBtn = null;
+    if (!opts.hideConfirm) {
+      confirmBtn = document.createElement("button");
+      confirmBtn.className = opts.danger
+        ? "btn-danger device-modal-confirm"
+        : "composer-send sheet-primary-btn device-modal-confirm";
+      confirmBtn.type = "button";
+      confirmBtn.textContent = opts.confirmLabel || DF("confirm");
+      controls.appendChild(confirmBtn);
+    }
+    footer.appendChild(controls);
+
+    dialog.appendChild(head);
+    dialog.appendChild(body);
+    dialog.appendChild(footer);
+    backdrop.appendChild(dialog);
+
+    var busy = false;
+    var closed = false;
+
+    function doClose(force) {
+      if (closed) return;
+      if (busy && !force) return;
+      closed = true;
+      if (state.activeDrawerDialog && state.activeDrawerDialog.backdrop === backdrop) {
+        state.activeDrawerDialog = null;
+      }
+      backdrop.remove();
+      if (typeof opts.onClose === "function") opts.onClose();
+      if (opener && typeof opener.focus === "function") {
+        try {
+          opener.focus({ preventScroll: true });
+        } catch (_err) {
+          try { opener.focus(); } catch (_e2) {}
+        }
+      }
+    }
+
+    var api = {
+      backdrop: backdrop,
+      dialog: dialog,
+      body: body,
+      controls: controls,
+      cancelBtn: cancelBtn,
+      confirmBtn: confirmBtn,
+      isOpen: function () { return !closed; },
+      setBusy: function (flag, label) {
+        busy = Boolean(flag);
+        cancelBtn.disabled = busy;
+        closeBtn.disabled = busy;
+        if (confirmBtn) {
+          confirmBtn.disabled = busy;
+          if (label) confirmBtn.textContent = label;
+        }
+      },
+      close: function () { doClose(true); },
+      closeIfAllowed: function () {
+        if (busy) return false;
+        doClose(false);
+        return true;
+      }
+    };
+
+    closeBtn.addEventListener("click", function () { doClose(false); });
+    cancelBtn.addEventListener("click", function () { doClose(false); });
+    backdrop.addEventListener("click", function (ev) {
+      if (ev.target === backdrop) doClose(false);
+    });
+    if (confirmBtn && typeof opts.onConfirm === "function") {
+      confirmBtn.addEventListener("click", function () {
+        if (!busy) opts.onConfirm(api);
+      });
+    }
+
+    if (typeof opts.build === "function") {
+      opts.build(body, api);
+    }
+    document.body.appendChild(backdrop);
+    state.activeDrawerDialog = api;
+    dialog.focus();
+    return api;
+  }
+
+  /* ====== 项目文件夹卡片与关联 ====== */
+
+  function fetchGroupProjectFolders() {
+    if (!window.DotBridgeData || typeof window.DotBridgeData.groupProjectFolders !== "function") {
+      return Promise.resolve();
+    }
+    return Promise.resolve(window.DotBridgeData.groupProjectFolders()).then(function (list) {
+      var map = {};
+      if (Array.isArray(list)) {
+        list.forEach(function (item) {
+          if (item && item.group) map[item.group] = item;
+        });
+      }
+      state.projectFoldersByGroup = map;
+      return map;
+    }).catch(function () {});
+  }
+
+  function getGroupProjectFolderInfo(groupObj) {
+    var gid = groupObj && groupObj.group ? groupObj.group : (typeof groupObj === "string" ? groupObj : "");
+    var cached = gid ? state.projectFoldersByGroup[gid] : null;
+    if (cached) return cached;
+    return {
+      group: gid,
+      label: (groupObj && groupObj.label) || getGroupLabel(gid) || gid,
+      path: null,
+      linked: false,
+      exists: false
+    };
+  }
+
+  function promptLinkProjectFolder(groupKey, groupLabel) {
+    if (state.activeDrawerDialog) state.activeDrawerDialog.close();
+    closeAllSheets(true);
+    openWorkdirCard({group: groupKey, label: groupLabel}, false);
+  }
+
+  function buildProjectFolderCard(folderObj, opts) {
+    var o = opts || {};
+    var info = folderObj || {};
+    var groupKey = info.group || "";
+    var groupLabel = info.label || getGroupLabel(groupKey) || groupKey;
+    var linked = Boolean(info.linked && info.path);
+    var exists = Boolean(linked && info.exists !== false);
+
+    var card = document.createElement("div");
+    card.className = "project-folder-card";
+
+    var head = document.createElement("div");
+    head.className = "project-folder-head";
+    var headLeft = document.createElement("div");
+    headLeft.className = "project-folder-title-wrap";
+    var ic = cloneTemplateIcon("icon-folder-tpl");
+    if (ic) headLeft.appendChild(ic);
+    var titleSpan = document.createElement("span");
+    titleSpan.className = "project-folder-title";
+    titleSpan.textContent = o.showGroupLabel ? groupLabel : DF("pf_title");
+    headLeft.appendChild(titleSpan);
+    head.appendChild(headLeft);
+
+    if (linked && !exists) {
+      var missTag = document.createElement("span");
+      missTag.className = "status-pill status-pill--warn";
+      missTag.textContent = DF("pf_missing");
+      head.appendChild(missTag);
+    }
+    card.appendChild(head);
+
+    if (linked) {
+      var pathEl = document.createElement("div");
+      pathEl.className = "project-folder-path";
+      pathEl.textContent = info.path;
+      pathEl.title = info.path;
+      card.appendChild(pathEl);
+
+      var actions = document.createElement("div");
+      actions.className = "project-folder-actions";
+
+      var openBtn = document.createElement("button");
+      openBtn.className = "composer-send sheet-primary-btn project-folder-btn";
+      openBtn.type = "button";
+      openBtn.textContent = DF("pf_open_btn");
+      openBtn.disabled = !exists;
+      openBtn.addEventListener("click", function () {
+        if (!exists || !window.DotBridgeData || typeof window.DotBridgeData.openProjectFolder !== "function") return;
+        window.DotBridgeData.openProjectFolder(groupKey).then(function (res) {
+          if (res && res.ok === false) {
+            showToast(res.error || DF("pf_open_fail"), 3200);
+            return;
+          }
+          if (!window.DotBridgeData.hasBackend()) {
+            showToast(DF("pf_opened_preview"));
+          }
+        }).catch(function () {
+          showToast(DF("pf_open_fail"), 3200);
+        });
+      });
+      actions.appendChild(openBtn);
+
+      var copyBtn = document.createElement("button");
+      copyBtn.className = "btn-soft project-folder-btn";
+      copyBtn.type = "button";
+      copyBtn.textContent = DF("pf_copy_btn");
+      copyBtn.addEventListener("click", function () {
+        copyDrawerText(info.path).then(function (ok) {
+          showToast(DF(ok ? "pf_copied" : "pf_copy_fail"));
+        });
+      });
+      actions.appendChild(copyBtn);
+
+      if (!exists) {
+        var relinkBtn = document.createElement("button");
+        relinkBtn.className = "btn-soft project-folder-btn";
+        relinkBtn.type = "button";
+        relinkBtn.textContent = DF("pf_change_btn");
+        relinkBtn.addEventListener("click", function () {
+          promptLinkProjectFolder(groupKey, groupLabel);
+        });
+        actions.appendChild(relinkBtn);
+      }
+
+      card.appendChild(actions);
+
+      var hint = document.createElement("div");
+      hint.className = "project-folder-hint";
+      hint.textContent = DF("pf_hint");
+      card.appendChild(hint);
+    } else {
+      var unlinkedEl = document.createElement("div");
+      unlinkedEl.className = "project-folder-unlinked";
+      unlinkedEl.textContent = DF("pf_unlinked");
+      card.appendChild(unlinkedEl);
+
+      var chooseActions = document.createElement("div");
+      chooseActions.className = "project-folder-actions";
+      var chooseBtn = document.createElement("button");
+      chooseBtn.className = "btn-soft project-folder-btn";
+      chooseBtn.type = "button";
+      chooseBtn.textContent = DF("pf_choose_btn");
+      chooseBtn.addEventListener("click", function () {
+        promptLinkProjectFolder(groupKey, groupLabel);
+      });
+      chooseActions.appendChild(chooseBtn);
+      card.appendChild(chooseActions);
+    }
+
+    return card;
+  }
+
+  function openGroupProjectFolderModal(groupObj) {
+    if (!groupObj || !groupObj.group) return;
+    closeGroupMenu();
+    var gid = groupObj.group;
+    var gLabel = groupObj.label || gid;
+    var modal = openDrawerDialog({
+      title: gLabel + " · " + DF("pf_title"),
+      hideConfirm: true,
+      cancelLabel: DF("close"),
+      build: function (body) {
+        function renderIntoBody() {
+          clearChildren(body);
+          body.appendChild(buildProjectFolderCard(getGroupProjectFolderInfo(groupObj), {
+            showGroupLabel: false
+          }));
+        }
+        renderIntoBody();
+        fetchGroupProjectFolders().then(function () {
+          if (modal && modal.isOpen()) renderIntoBody();
+        });
+      }
+    });
   }
 
   function cloneTemplateIcon(id) {
@@ -2289,9 +2657,9 @@
       }
     }));
 
-    // Only this device's settings change, so a read-only group has it too.
     groupContextMenuEl.appendChild(createMenuItem({
       label: T("shell.menu_workdir"),
+      iconId: "icon-folder-tpl",
       onClick: function () {
         openWorkdirCard(groupObj, false);
       }
@@ -2712,6 +3080,19 @@
         });
       }
 
+      var folderBtn = document.createElement("button");
+      folderBtn.className = "group-folder-btn";
+      folderBtn.type = "button";
+      var folderSvg = cloneTemplateIcon("icon-folder-tpl");
+      if (folderSvg) folderBtn.appendChild(folderSvg);
+      folderBtn.title = DF("pf_title");
+      folderBtn.setAttribute("aria-label", DF("pf_btn_aria", { label: labelText }));
+      folderBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        closeGroupMenu();
+        openGroupProjectFolderModal(g);
+      });
+
       var moreBtn = document.createElement("button");
       moreBtn.className = "group-more-btn";
       moreBtn.type = "button";
@@ -2740,6 +3121,7 @@
       if (upgBadgeBtn) {
         row.appendChild(upgBadgeBtn);
       }
+      row.appendChild(folderBtn);
       row.appendChild(moreBtn);
       return row;
     }
@@ -3622,6 +4004,514 @@
     }
   }
 
+
+
+  function PR(key, vars) {
+    return DotBridgeI18n.message("rules", key, vars);
+  }
+
+  function copyDrawerText(str) {
+    var text = String(str || "");
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      return navigator.clipboard.writeText(text).then(function () { return true; }, function () {
+        return fallbackCopyDrawerText(text);
+      });
+    }
+    return Promise.resolve(fallbackCopyDrawerText(text));
+  }
+
+  function fallbackCopyDrawerText(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "readonly");
+      ta.className = "device-sr-copy";
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = document.execCommand("copy");
+      ta.remove();
+      return Boolean(ok);
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function renderProjectInstructionsSection() {
+    if (!settingProjRulesBtnEl) return;
+    var prefs = state.preferences || {};
+    var enabled = prefs.project_instructions !== false;
+    var statusText = typeof prefs.project_instructions_status === "string"
+      ? prefs.project_instructions_status.trim()
+      : "";
+    var files = Array.isArray(prefs.project_instructions_files)
+      ? prefs.project_instructions_files.filter(function (p) { return typeof p === "string" && p.trim(); })
+      : [];
+
+    if (settingProjRulesLabelEl) {
+      settingProjRulesLabelEl.textContent = PR("label");
+    }
+    if (settingProjRulesDescEl) {
+      settingProjRulesDescEl.textContent = PR("desc");
+    }
+    settingProjRulesBtnEl.classList.toggle("is-on", enabled);
+    settingProjRulesBtnEl.setAttribute("aria-checked", enabled ? "true" : "false");
+    settingProjRulesBtnEl.setAttribute("aria-label", PR("label"));
+    settingProjRulesBtnEl.disabled = Boolean(state.projRulesSaving);
+
+    if (settingProjRulesStatusEl) {
+      settingProjRulesStatusEl.textContent = statusText;
+      settingProjRulesStatusEl.classList.toggle("is-hidden-el", !statusText || !enabled);
+    }
+
+    if (settingProjRulesFilesWrapEl && settingProjRulesFilesEl) {
+      clearChildren(settingProjRulesFilesEl);
+      if (files.length > 0) {
+        if (settingProjRulesFilesTitleEl) {
+          settingProjRulesFilesTitleEl.textContent = PR("files_title", { count: files.length });
+        }
+        if (settingProjRulesCopyBtnEl) {
+          settingProjRulesCopyBtnEl.textContent = PR("copy_all");
+          settingProjRulesCopyBtnEl.disabled = false;
+        }
+        files.forEach(function (filePath) {
+          var li = document.createElement("li");
+          li.className = "setting-proj-rules-file-item";
+          li.textContent = filePath;
+          li.title = filePath;
+          settingProjRulesFilesEl.appendChild(li);
+        });
+        var open = Boolean(state.projRulesOpen);
+        settingProjRulesFilesEl.classList.toggle("is-hidden-el", !open);
+        if (settingProjRulesCopyBtnEl) settingProjRulesCopyBtnEl.classList.toggle("is-hidden-el", !open);
+        if (settingProjRulesFilesTitleEl) settingProjRulesFilesTitleEl.setAttribute("aria-expanded", open ? "true" : "false");
+        settingProjRulesFilesWrapEl.classList.remove("is-hidden-el");
+        if (settingProjRulesEmptyEl) settingProjRulesEmptyEl.classList.add("is-hidden-el");
+      } else {
+        settingProjRulesFilesWrapEl.classList.add("is-hidden-el");
+        if (settingProjRulesEmptyEl) {
+          settingProjRulesEmptyEl.textContent = PR("files_empty");
+          settingProjRulesEmptyEl.classList.add("is-hidden-el");
+        }
+      }
+    }
+  }
+
+  function fetchProjectInstructionsPreferences() {
+    if (!window.DotBridgeData || typeof window.DotBridgeData.preferences !== "function") {
+      return Promise.resolve(null);
+    }
+    var seq = ++state.projRulesSeq;
+    return Promise.resolve(window.DotBridgeData.preferences()).then(function (prefs) {
+      if (seq !== state.projRulesSeq) return prefs;
+      if (prefs && prefs.ok !== false) {
+        state.preferences = prefs;
+        renderProjectInstructionsSection();
+      }
+      return prefs;
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  function getDrawerApiProvider(id) {
+    var list = (state.apiProviders && Array.isArray(state.apiProviders.providers))
+      ? state.apiProviders.providers
+      : [];
+    var targetId = id || state.apiSelectedProvider;
+    for (var i = 0; i < list.length; i += 1) {
+      if (list[i] && list[i].id === targetId) return list[i];
+    }
+    return list[0] || null;
+  }
+
+  function getActiveBackendLabel() {
+    var activeId = (state.settings && state.settings.backend) ||
+      (state.apiProviders && state.apiProviders.backend) || "";
+    if (!activeId) return DF("ai_unset");
+    var opts = [];
+    if (state.settings && Array.isArray(state.settings.options)) opts = opts.concat(state.settings.options);
+    if (state.apiProviders && Array.isArray(state.apiProviders.options)) opts = opts.concat(state.apiProviders.options);
+    for (var i = 0; i < opts.length; i += 1) {
+      if (opts[i] && opts[i].id === activeId && opts[i].label) return opts[i].label;
+    }
+    if (DRAWER_API_FORMATS[activeId]) return DRAWER_API_FORMATS[activeId].name;
+    return activeId;
+  }
+
+  function renderSettingsHealth() {
+    if (!settingHealthListEl) return;
+    var items = Array.isArray(state.setupHealth) ? state.setupHealth.filter(function (x) { return x && x.message; }) : [];
+    clearChildren(settingHealthListEl);
+    if (!items.length) {
+      settingHealthListEl.classList.add("is-hidden-el");
+      return;
+    }
+    settingHealthListEl.classList.remove("is-hidden-el");
+    settingHealthListEl.setAttribute("aria-label", DF("health_region_aria"));
+    items.forEach(function (item) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "setting-health-row";
+      btn.title = DF("health_fix_aria");
+      btn.setAttribute("aria-label", item.message + " " + DF("health_fix_aria"));
+
+      var iconWrap = document.createElement("span");
+      iconWrap.className = "setting-health-icon";
+      var warnSvg = cloneTemplateIcon("icon-warn-tpl");
+      if (warnSvg) iconWrap.appendChild(warnSvg);
+      btn.appendChild(iconWrap);
+
+      var msgEl = document.createElement("span");
+      msgEl.className = "setting-health-msg";
+      msgEl.textContent = item.message;
+      btn.appendChild(msgEl);
+
+      var chev = document.createElement("span");
+      chev.className = "setting-chevron";
+      chev.setAttribute("aria-hidden", "true");
+      chev.textContent = "›";
+      btn.appendChild(chev);
+
+      btn.addEventListener("click", function () {
+        if (!window.DotBridgeData || typeof window.DotBridgeData.openSetupWizard !== "function") return;
+        window.DotBridgeData.openSetupWizard(item.step || null).then(function (res) {
+          if (res && res.ok === false) {
+            showToast(res.error || DF("ai_op_fail"), 3000);
+            return;
+          }
+          closeAllCards();
+          if (res && res.message) showToast(res.message);
+        }).catch(function () {
+          showToast(DF("ai_op_fail"), 3000);
+        });
+      });
+
+      settingHealthListEl.appendChild(btn);
+    });
+  }
+
+  function fetchSetupHealth() {
+    if (!window.DotBridgeData || typeof window.DotBridgeData.setupHealth !== "function") {
+      return Promise.resolve([]);
+    }
+    var seq = ++state.setupHealthSeq;
+    return Promise.resolve(window.DotBridgeData.setupHealth()).then(function (list) {
+      if (seq !== state.setupHealthSeq) return list;
+      state.setupHealth = Array.isArray(list) ? list : [];
+      renderSettingsHealth();
+      return state.setupHealth;
+    }).catch(function () {
+      return [];
+    });
+  }
+
+  function fetchApiProviders() {
+    if (!window.DotBridgeData || typeof window.DotBridgeData.apiProviders !== "function") {
+      return Promise.resolve(null);
+    }
+    return Promise.resolve(window.DotBridgeData.apiProviders()).then(function (res) {
+      if (res && res.ok !== false) {
+        state.apiProviders = res;
+        var active = (state.settings && state.settings.backend) || res.backend;
+        if (active && DRAWER_API_FORMATS[active] && !state.apiPendingBackend) {
+          state.apiSelectedProvider = active;
+        }
+        renderSettingsAiSection();
+      }
+      return res;
+    }).catch(function () {
+      return null;
+    });
+  }
+
+  function updateDrawerApiKeyPlaceholder(prov) {
+    if (!settingApiKeyEl || !prov) return;
+    var urlChanged = settingApiUrlEl && settingApiUrlEl.value.trim() !== (prov.base_url || "");
+    settingApiKeyEl.placeholder = (prov.configured && !urlChanged)
+      ? DF("ai_key_placeholder_saved")
+      : DF("ai_key_placeholder_new");
+  }
+
+  function renderSettingsAiSection() {
+    if (!settingAiBoxEl) return;
+    var open = Boolean(state.aiSectionOpen);
+    if (settingAiToggleTitleEl) settingAiToggleTitleEl.textContent = DF("ai_section_title");
+    if (settingAiToggleCurrentEl) settingAiToggleCurrentEl.textContent = getActiveBackendLabel();
+    if (settingAiToggleEl) settingAiToggleEl.setAttribute("aria-expanded", open ? "true" : "false");
+    if (settingAiBodyEl) settingAiBodyEl.classList.toggle("is-hidden-el", !open);
+    if (settingBackendLabelEl) settingBackendLabelEl.textContent = DF("ai_backend_label");
+
+    var mergedOpts = [];
+    var seenIds = {};
+    var baseOpts = (state.settings && Array.isArray(state.settings.options)) ? state.settings.options : [];
+    baseOpts.forEach(function (opt) {
+      if (opt && opt.id && !seenIds[opt.id]) {
+        seenIds[opt.id] = true;
+        mergedOpts.push(opt);
+      }
+    });
+    var providers = (state.apiProviders && Array.isArray(state.apiProviders.providers)) ? state.apiProviders.providers : [];
+    providers.forEach(function (p) {
+      if (p && p.id && !seenIds[p.id]) {
+        seenIds[p.id] = true;
+        mergedOpts.push({ id: p.id, label: p.label || (DRAWER_API_FORMATS[p.id] && DRAWER_API_FORMATS[p.id].name) || p.id });
+      }
+    });
+
+    var shownBackend = state.apiPendingBackend || chosenBackend(state.settings);
+    if (settingBackendEl) {
+      populateSelect(settingBackendEl, mergedOpts, shownBackend);
+      if (!shownBackend) {
+        var unsetOpt = document.createElement("option");
+        unsetOpt.value = "";
+        unsetOpt.disabled = true;
+        setKeyText(unsetOpt, "shell.backend_unset");
+        settingBackendEl.insertBefore(unsetOpt, settingBackendEl.firstChild);
+        settingBackendEl.value = "";
+      }
+      settingBackendEl.disabled = state.apiBusy;
+    }
+
+    var isApiSelected = Boolean(DRAWER_API_FORMATS[shownBackend]);
+    if (settingApiPanelEl) {
+      settingApiPanelEl.classList.toggle("is-hidden-el", !isApiSelected);
+    }
+    if (!isApiSelected) return;
+
+    if (DRAWER_API_FORMATS[shownBackend] && state.apiSelectedProvider !== shownBackend) {
+      state.apiSelectedProvider = shownBackend;
+    }
+
+    var prov = getDrawerApiProvider(state.apiSelectedProvider);
+    if (settingApiProtocolLabelEl) settingApiProtocolLabelEl.textContent = DF("ai_protocol_label");
+    if (settingApiProtocolEl) {
+      clearChildren(settingApiProtocolEl);
+      Object.keys(DRAWER_API_FORMATS).forEach(function (id) {
+        var matched = providers.find(function (p) { return p && p.id === id; });
+        var opt = document.createElement("option");
+        opt.value = id;
+        opt.textContent = DRAWER_API_FORMATS[id].name + (matched && matched.configured ? " ✓" : "");
+        settingApiProtocolEl.appendChild(opt);
+      });
+      if (prov) settingApiProtocolEl.value = prov.id;
+      settingApiProtocolEl.disabled = state.apiBusy || !prov;
+    }
+
+    [settingApiUrlEl, settingApiResetEl, settingApiModelEl, settingApiKeyEl, settingApiTestEl, settingApiSaveEl].forEach(function (ctrl) {
+      if (ctrl) ctrl.disabled = state.apiBusy || !prov;
+    });
+
+    if (!prov) return;
+    var fmt = DRAWER_API_FORMATS[prov.id] || DRAWER_API_FORMATS["api-openai"];
+
+    if (settingApiUrlLabelEl) settingApiUrlLabelEl.textContent = DF("ai_url_label");
+    if (settingApiResetEl) settingApiResetEl.textContent = DF("ai_reset_btn");
+    if (settingApiUrlHintEl) settingApiUrlHintEl.textContent = DF("ai_url_hint", { path: fmt.path });
+    if (settingApiModelLabelEl) settingApiModelLabelEl.textContent = DF("ai_model_label");
+    if (settingApiKeyLabelEl) settingApiKeyLabelEl.textContent = DF("ai_key_label");
+    if (settingApiKeyHintEl) settingApiKeyHintEl.textContent = DF("ai_key_hint");
+
+    /* Key status shows ONLY saved or not saved; never displays any key characters */
+    if (settingApiSavedPillEl) {
+      settingApiSavedPillEl.textContent = DF(prov.configured ? "ai_key_saved" : "ai_key_unsaved");
+      settingApiSavedPillEl.className = "setting-api-status-pill " + (prov.configured ? "is-saved" : "is-unsaved");
+    }
+    if (settingApiDeleteEl) {
+      settingApiDeleteEl.textContent = DF("ai_delete_btn");
+      settingApiDeleteEl.classList.toggle("is-hidden-el", !prov.configured);
+      settingApiDeleteEl.disabled = state.apiBusy;
+    }
+
+    var draft = state.apiDrafts[prov.id] || {
+      model: prov.model || "",
+      base_url: prov.base_url || ""
+    };
+    state.apiDrafts[prov.id] = draft;
+
+    if (settingApiModelEl) {
+      if (document.activeElement !== settingApiModelEl) settingApiModelEl.value = draft.model;
+      settingApiModelEl.placeholder = prov.model || "";
+    }
+    if (settingApiUrlEl) {
+      if (document.activeElement !== settingApiUrlEl) settingApiUrlEl.value = draft.base_url;
+      settingApiUrlEl.placeholder = fmt.base;
+    }
+    updateDrawerApiKeyPlaceholder(prov);
+
+    if (settingApiFeedbackEl) {
+      var fbText = state.apiFeedback && state.apiFeedback.text ? state.apiFeedback.text : "";
+      settingApiFeedbackEl.textContent = fbText;
+      settingApiFeedbackEl.className = "setting-api-feedback" +
+        (fbText ? "" : " is-hidden-el") +
+        (state.apiFeedback.kind === "ok" ? " is-ok" : (state.apiFeedback.kind === "error" ? " is-error" : ""));
+    }
+
+    if (settingApiTestEl) settingApiTestEl.textContent = DF(state.apiBusy ? "ai_testing" : "ai_test_btn");
+    if (settingApiSaveEl) settingApiSaveEl.textContent = DF(state.apiBusy ? "ai_saving" : "ai_save_btn");
+  }
+
+  function confirmDrawerApiAction(save) {
+    var prov = getDrawerApiProvider(state.apiSelectedProvider);
+    if (!prov || state.apiBusy) return;
+    var key = settingApiKeyEl ? settingApiKeyEl.value.trim() : "";
+    var model = settingApiModelEl ? settingApiModelEl.value.trim() : "";
+    var url = window.DotBridgeData.apiBaseUrl(prov.id, settingApiUrlEl ? settingApiUrlEl.value.trim() : "");
+    if (!url || !model || (key && (url.indexOf(key) !== -1 || model.indexOf(key) !== -1))) {
+      state.apiFeedback = {
+        kind: "error",
+        text: DF(!url ? "ai_err_https" : (!model ? "ai_err_model" : "ai_err_no_secret"))
+      };
+      renderSettingsAiSection();
+      return;
+    }
+    if (!key && (save || !prov.configured || url !== prov.base_url)) {
+      state.apiFeedback = { kind: "error", text: DF("ai_err_need_key") };
+      renderSettingsAiSection();
+      if (settingApiKeyEl) settingApiKeyEl.focus();
+      return;
+    }
+    var hostText = "";
+    try {
+      hostText = new URL(url).host;
+    } catch (_e) {
+      hostText = url;
+    }
+    var fmt = DRAWER_API_FORMATS[prov.id] || { name: prov.id };
+    openDrawerDialog({
+      title: DF("ai_dest_title"),
+      confirmLabel: DF(save ? "ai_save_btn" : "ai_test_btn"),
+      build: function (body) {
+        var hostEl = document.createElement("div");
+        hostEl.className = "setting-api-dest-host";
+        hostEl.textContent = hostText;
+        body.appendChild(hostEl);
+
+        var detailEl = document.createElement("div");
+        detailEl.className = "setting-api-dest-detail";
+        detailEl.textContent = fmt.name + " · " + model + "\n" + url;
+        body.appendChild(detailEl);
+
+        if (save && prov.configured) {
+          var warnEl = document.createElement("div");
+          warnEl.className = "device-dialog-hint";
+          warnEl.textContent = DF("ai_replace_note");
+          body.appendChild(warnEl);
+        }
+      },
+      onConfirm: function (modal) {
+        modal.close();
+        if (state.apiBusy) return;
+        if (save) {
+          runDrawerApiSave(prov, key, model, url);
+        } else {
+          runDrawerApiTest(prov, key, model, url);
+        }
+      }
+    });
+  }
+
+  function runDrawerApiTest(prov, keyVal, modelVal, urlVal) {
+    state.apiBusy = true;
+    state.apiFeedback = { kind: "", text: DF("ai_testing") };
+    renderSettingsAiSection();
+    window.DotBridgeData.apiTest(prov.id, keyVal || null, modelVal || null, urlVal).then(function (res) {
+      state.apiBusy = false;
+      if (!res || res.ok === false) {
+        state.apiFeedback = { kind: "error", text: (res && res.error) || DF("ai_op_fail") };
+      } else {
+        state.apiFeedback = { kind: "ok", text: DF("ai_test_ok") };
+      }
+      renderSettingsAiSection();
+    }).catch(function () {
+      state.apiBusy = false;
+      state.apiFeedback = { kind: "error", text: DF("ai_op_fail") };
+      renderSettingsAiSection();
+    });
+  }
+
+  function runDrawerApiSave(prov, keyVal, modelVal, urlVal) {
+    state.apiBusy = true;
+    state.apiFeedback = { kind: "", text: DF("ai_saving") };
+    renderSettingsAiSection();
+    window.DotBridgeData.apiSave(prov.id, keyVal, modelVal || null, urlVal).then(function (res) {
+      if (!res || res.ok === false) {
+        state.apiBusy = false;
+        state.apiFeedback = { kind: "error", text: (res && res.error) || DF("ai_op_fail") };
+        renderSettingsAiSection();
+        return;
+      }
+      if (settingApiKeyEl) settingApiKeyEl.value = "";
+      delete state.apiDrafts[prov.id];
+      var switchReq = (state.settings && state.settings.backend !== prov.id)
+        ? window.DotBridgeData.setSetupBackend(prov.id, false).catch(function () { return null; })
+        : Promise.resolve(null);
+      switchReq.then(function () {
+        state.apiBusy = false;
+        state.apiPendingBackend = null;
+        state.apiFeedback = { kind: "ok", text: DF("ai_save_ok") };
+        showToast(DF("ai_save_ok"));
+        Promise.all([
+          window.DotBridgeData.getSettings().catch(function () { return null; }),
+          fetchApiProviders(),
+          fetchSetupHealth()
+        ]).then(function (arr) {
+          if (arr[0] && arr[0].ok !== false) renderSettingsModal(arr[0]);
+          renderSettingsAiSection();
+        });
+      });
+    }).catch(function () {
+      state.apiBusy = false;
+      state.apiFeedback = { kind: "error", text: DF("ai_op_fail") };
+      renderSettingsAiSection();
+    });
+  }
+
+  function promptDrawerApiDelete() {
+    var prov = getDrawerApiProvider(state.apiSelectedProvider);
+    if (!prov || state.apiBusy) return;
+    var activeBackend = state.settings && state.settings.backend;
+    if (prov.id === activeBackend) {
+      state.apiFeedback = { kind: "error", text: DF("ai_err_active_key") };
+      renderSettingsAiSection();
+      return;
+    }
+    openDrawerDialog({
+      title: DF("ai_delete_title"),
+      confirmLabel: DF("ai_delete_confirm"),
+      danger: true,
+      build: function (body) {
+        var p = document.createElement("div");
+        p.className = "device-dialog-hint";
+        p.textContent = DF("ai_delete_body");
+        body.appendChild(p);
+      },
+      onConfirm: function (modal) {
+        modal.setBusy(true);
+        window.DotBridgeData.apiDelete(prov.id).then(function (res) {
+          modal.close();
+          if (!res || res.ok === false) {
+            showToast((res && res.error) || DF("ai_op_fail"), 3400);
+            return;
+          }
+          if (settingApiKeyEl) settingApiKeyEl.value = "";
+          state.apiFeedback = { kind: "", text: "" };
+          showToast(DF("ai_deleted_toast"));
+          Promise.all([
+            window.DotBridgeData.getSettings().catch(function () { return null; }),
+            fetchApiProviders(),
+            fetchSetupHealth()
+          ]).then(function (arr) {
+            if (arr[0] && arr[0].ok !== false) renderSettingsModal(arr[0]);
+            renderSettingsAiSection();
+          });
+        }).catch(function () {
+          modal.close();
+          showToast(DF("ai_op_fail"), 3400);
+        });
+      }
+    });
+  }
+
   function renderTraySwitch(enabled) {
     var on = Boolean(enabled);
     settingTrayBtnEl.classList.toggle("is-on", on);
@@ -3642,16 +4532,10 @@
       renderHotkeyChrome();
     }
     populateSelect(settingLangEl, settings.languages || [], settings.language);
-    populateSelect(settingBackendEl, settings.options || [], settings.backend);
-    if (!chosenBackend(settings)) {
-      // Nothing chosen yet: say so instead of showing an empty field. It cannot be chosen.
-      var unsetOpt = document.createElement("option");
-      unsetOpt.value = "";
-      unsetOpt.disabled = true;
-      setKeyText(unsetOpt, "shell.backend_unset");
-      settingBackendEl.insertBefore(unsetOpt, settingBackendEl.firstChild);
-      settingBackendEl.value = "";
+    if (settings.backend && DRAWER_API_FORMATS[settings.backend] && !state.apiPendingBackend) {
+      state.apiSelectedProvider = settings.backend;
     }
+    renderSettingsAiSection();
     var handoffOpts = Array.isArray(settings.handoff_options) ? settings.handoff_options : [];
     if (handoffOpts.length) {
       settingHandoffEl.disabled = false;
@@ -3672,8 +4556,18 @@
 
   function openSettingsModal(instant) {
     closeAllCards();
+    state.aiSectionOpen = false;
+    state.apiPendingBackend = null;
+    state.apiFeedback = { kind: "", text: "" };
+    if (settingApiKeyEl) settingApiKeyEl.value = "";
+    renderSettingsHealth();
+    renderSettingsAiSection();
     renderSettingsUpdateSection();
+    renderProjectInstructionsSection();
+    fetchSetupHealth();
+    fetchApiProviders();
     fetchAppUpdateStatus(true);
+    fetchProjectInstructionsPreferences();
     if (instant) {
       showFloatingCard(settingsCardEl, true);
     }
@@ -3684,7 +4578,10 @@
         return;
       }
       renderSettingsModal(settings);
+      renderSettingsHealth();
+      renderSettingsAiSection();
       renderSettingsUpdateSection();
+      renderProjectInstructionsSection();
       if (!instant) {
         showFloatingCard(settingsCardEl, false);
       }
@@ -3900,11 +4797,38 @@
     addStepCheckEl.classList.toggle("is-hidden-el", step !== "check");
     addStepBridgeFormEl.classList.toggle("is-hidden-el", step !== "bridge-form");
     addStepBridgePreviewEl.classList.toggle("is-hidden-el", step !== "bridge-preview");
+    if (addStepDoneEl) addStepDoneEl.classList.toggle("is-hidden-el", step !== "done");
 
     // 返回箭头每一步都显示：第一步点它关闭面板，回到侧边栏。
     addGroupBackBtnEl.classList.remove("is-hidden-el");
     addGroupBackBtnEl.disabled = busy;
     addGroupCloseBtnEl.disabled = busy;
+
+    if (step === "done") {
+      addGroupTitleEl.textContent = DF("pf_add_done_title");
+      addGroupSubEl.textContent = flow.doneLabel || flow.doneGroup || "";
+      addGroupSubEl.title = flow.doneGroup || "";
+      addGroupSubEl.classList.remove("is-hidden-el");
+
+      if (addDoneBannerEl) {
+        addDoneBannerEl.textContent = DF("pf_add_done_banner", { label: flow.doneLabel || flow.doneGroup || "" });
+      }
+      if (addDoneFolderSlotEl) {
+        clearChildren(addDoneFolderSlotEl);
+        var pfInfo = flow.doneFolder || getGroupProjectFolderInfo({ group: flow.doneGroup, label: flow.doneLabel });
+        addDoneFolderSlotEl.appendChild(buildProjectFolderCard(pfInfo, {
+          showGroupLabel: false
+        }));
+      }
+
+      addGroupFooterEl.classList.remove("is-hidden-el");
+      addGroupSecondaryBtnEl.classList.remove("is-hidden-el");
+      addGroupSecondaryBtnEl.textContent = DF("pf_done_btn");
+      addGroupSecondaryBtnEl.disabled = false;
+      addGroupPrimaryBtnEl.textContent = T("groupadmin.open_group_btn");
+      addGroupPrimaryBtnEl.disabled = false;
+      return;
+    }
 
     if (step === "check") {
       addGroupTitleEl.textContent = T("groupadmin.add_group_title");
@@ -4217,6 +5141,9 @@
       }
       var newKey = res.key || (flow.checkResult && flow.checkResult.key) || link;
       var newLabel = newKey.split("/").pop() || newKey;
+      if (res.project_folder && newKey) {
+        state.projectFoldersByGroup[newKey] = res.project_folder;
+      }
       if (res.can_request) {
         // The sheet stays open, says so and offers the request for write access.
         flow.checkResult = Object.assign({}, res, {code: "already_added", status: "已添加", justJoined: true});  // i18n: wire
@@ -4224,9 +5151,19 @@
         refresh();
         return;
       }
-      // The sheet closes, the group stands in the list and its chat opens: nothing left to say.
-      closeAllSheets(true);
-      selectAndOpenNewGroup(newKey, newLabel);
+      if (!res.project_folder) {
+        closeAllSheets(true);
+        selectAndOpenNewGroup(newKey, newLabel);
+        return;
+      }
+      flow.doneGroup = newKey;
+      flow.doneLabel = newLabel;
+      flow.doneFolder = res.project_folder;
+      flow.step = "done";
+      showToast((res.code === "readonly" ? T("groupadmin.readonly_joined_pill") : DF("joined")) + " · " + newLabel);
+      renderAddGroupSheet();
+      resetSheetBodyScroll(addGroupSheetEl);
+      refresh();
     });
   }
 
@@ -4366,8 +5303,22 @@
       }
       var newKey = res.key || flow.bridgePreview.key || link;
       var newLabel = newKey.split("/").pop() || newKey;
-      closeAllSheets(true);
-      selectAndOpenNewGroup(newKey, newLabel);
+      if (res.project_folder && newKey) {
+        state.projectFoldersByGroup[newKey] = res.project_folder;
+      }
+      if (!res.project_folder) {
+        closeAllSheets(true);
+        selectAndOpenNewGroup(newKey, newLabel);
+        return;
+      }
+      flow.doneGroup = newKey;
+      flow.doneLabel = newLabel;
+      flow.doneFolder = res.project_folder;
+      flow.step = "done";
+      showToast(DF("created") + " · " + newLabel);
+      renderAddGroupSheet();
+      resetSheetBodyScroll(addGroupSheetEl);
+      refresh();
     });
   }
 
@@ -9158,6 +10109,9 @@
         (event.kinds.indexOf("groups") !== -1 || event.kinds.indexOf("scan") !== -1 || event.kinds.indexOf("config") !== -1)
       );
       refreshUpgradeStatuses(data.groups, forceUpgradeStatus);
+      if (!focusOnly) {
+        fetchGroupProjectFolders();
+      }
       var forceAppUpdateStatus = Boolean(
         !state.appUpdateStatus ||
         (event && event.kinds && !focusOnly && (
@@ -9307,25 +10261,72 @@
   });
   document.getElementById("close-settings-btn").addEventListener("click", closeAllCards);
 
-  var openSetupWizardBtnEl = document.getElementById("open-setup-wizard-btn");
-  if (openSetupWizardBtnEl) {
-    openSetupWizardBtnEl.addEventListener("click", function () {
-      if (!window.DotBridgeData || typeof window.DotBridgeData.openSetupWizard !== "function") {
-        showToast(T("notices.setup_reopen_unsupported"));
-        return;
-      }
-      window.DotBridgeData.openSetupWizard().then(function (res) {
-        if (!res || res.ok === false) {
-          showToast((res && res.error) || T("notices.setup_reopen_unsupported"), 3000);
-          return;
-        }
-        closeAllCards();
-        if (res.message) {
-          showToast(res.message);
-        }
-      }).catch(function () {
-        showToast(T("notices.setup_reopen_unsupported"), 3000);
-      });
+  if (settingAiToggleEl) {
+    settingAiToggleEl.addEventListener("click", function () {
+      state.aiSectionOpen = !state.aiSectionOpen;
+      renderSettingsAiSection();
+    });
+  }
+
+  if (settingApiProtocolEl) {
+    settingApiProtocolEl.addEventListener("change", function () {
+      var nextId = settingApiProtocolEl.value;
+      if (!DRAWER_API_FORMATS[nextId]) return;
+      state.apiSelectedProvider = nextId;
+      state.apiPendingBackend = nextId;
+      state.apiFeedback = { kind: "", text: "" };
+      if (settingApiKeyEl) settingApiKeyEl.value = "";
+      renderSettingsAiSection();
+    });
+  }
+
+  if (settingApiUrlEl) {
+    settingApiUrlEl.addEventListener("input", function () {
+      var prov = getDrawerApiProvider(state.apiSelectedProvider);
+      if (!prov) return;
+      state.apiDrafts[prov.id] = state.apiDrafts[prov.id] || { model: prov.model || "", base_url: prov.base_url || "" };
+      state.apiDrafts[prov.id].base_url = settingApiUrlEl.value;
+      if (settingApiKeyEl) settingApiKeyEl.value = "";
+      updateDrawerApiKeyPlaceholder(prov);
+    });
+  }
+
+  if (settingApiResetEl) {
+    settingApiResetEl.addEventListener("click", function () {
+      var prov = getDrawerApiProvider(state.apiSelectedProvider);
+      if (!prov || !DRAWER_API_FORMATS[prov.id] || !settingApiUrlEl) return;
+      settingApiUrlEl.value = DRAWER_API_FORMATS[prov.id].base;
+      state.apiDrafts[prov.id] = state.apiDrafts[prov.id] || { model: prov.model || "", base_url: "" };
+      state.apiDrafts[prov.id].base_url = settingApiUrlEl.value;
+      if (settingApiKeyEl) settingApiKeyEl.value = "";
+      updateDrawerApiKeyPlaceholder(prov);
+    });
+  }
+
+  if (settingApiModelEl) {
+    settingApiModelEl.addEventListener("input", function () {
+      var prov = getDrawerApiProvider(state.apiSelectedProvider);
+      if (!prov) return;
+      state.apiDrafts[prov.id] = state.apiDrafts[prov.id] || { model: prov.model || "", base_url: prov.base_url || "" };
+      state.apiDrafts[prov.id].model = settingApiModelEl.value;
+    });
+  }
+
+  if (settingApiTestEl) {
+    settingApiTestEl.addEventListener("click", function () {
+      confirmDrawerApiAction(false);
+    });
+  }
+
+  if (settingApiSaveEl) {
+    settingApiSaveEl.addEventListener("click", function () {
+      confirmDrawerApiAction(true);
+    });
+  }
+
+  if (settingApiDeleteEl) {
+    settingApiDeleteEl.addEventListener("click", function () {
+      promptDrawerApiDelete();
     });
   }
 
@@ -9352,6 +10353,10 @@
     if (state.appUpdateFlow.confirmOpen) renderAppUpdateConfirmDialog();
     if (state.noticeFlow.open) renderNoticeSheet();
     if (settingsCardEl.classList.contains("is-open")) {
+      renderProjectInstructionsSection();
+      fetchProjectInstructionsPreferences();
+      fetchSetupHealth();
+      fetchApiProviders();
       // The backend writes the option labels (AI backends, handoff targets) in the language: fetch them again.
       // A closed card fetches them when it opens.
       window.DotBridgeData.getSettings().then(function (settings) {
@@ -9377,25 +10382,61 @@
 
   settingBackendEl.addEventListener("change", function () {
     var next = settingBackendEl.value;
-    var prev = state.settings ? chosenBackend(state.settings) : next;
-    if (next === "none" && !window.confirm(state.settings.skip_notice)) {
-      settingBackendEl.value = prev;
-      return;
-    }
-    window.DotBridgeData.setSetupBackend(next, next === "none").then(function (res) {
-      if (res && res.ok === false) {
-        settingBackendEl.value = prev;
-        showToast(res.error || T("notices.backend_failed"));
+    var prev = state.settings ? state.settings.backend : next;
+    state.apiFeedback = { kind: "", text: "" };
+    if (DRAWER_API_FORMATS[next]) {
+      state.apiSelectedProvider = next;
+      if (settingApiKeyEl) settingApiKeyEl.value = "";
+      var prov = getDrawerApiProvider(next);
+      if (!prov || !prov.configured) {
+        state.apiPendingBackend = next;
+        renderSettingsAiSection();
         return;
       }
-      window.DotBridgeData.getSettings().then(function (settings) {
-        if (settings && settings.ok === false) {
-          showToast(settings.error || T("notices.settings_refresh_failed"));
+    }
+    state.apiPendingBackend = null;
+    function applyBackendChoice(confirmed) {
+      window.DotBridgeData.setSetupBackend(next, confirmed).then(function (res) {
+        if (res && res.ok === false) {
+          settingBackendEl.value = prev || "";
+          renderSettingsAiSection();
+          showToast(res.error || DF("ai_switch_fail"));
           return;
         }
-        renderSettingsModal(settings);
+        Promise.all([
+          window.DotBridgeData.getSettings().catch(function () { return null; }),
+          fetchApiProviders(),
+          fetchSetupHealth()
+        ]).then(function (arr) {
+          if (arr[0] && arr[0].ok !== false) renderSettingsModal(arr[0]);
+          renderSettingsAiSection();
+        });
       });
-    });
+    }
+    if (next === "none") {
+      openDrawerDialog({
+        title: DF("ai_skip_title"),
+        confirmLabel: DF("ai_skip_confirm"),
+        onClose: function () {
+          if (state.settings && state.settings.backend !== "none") {
+            settingBackendEl.value = prev || "";
+            renderSettingsAiSection();
+          }
+        },
+        build: function (body) {
+          var notice = document.createElement("div");
+          notice.className = "device-banner device-banner--warn";
+          notice.textContent = (state.settings && state.settings.skip_notice) || DF("ai_skip_title");
+          body.appendChild(notice);
+        },
+        onConfirm: function (modal) {
+          modal.close();
+          applyBackendChoice(true);
+        }
+      });
+      return;
+    }
+    applyBackendChoice(false);
   });
 
   settingHandoffEl.addEventListener("change", function () {
@@ -9437,6 +10478,50 @@
       if (state.settings) state.settings.tray_enabled = next;
     });
   });
+
+  if (settingProjRulesBtnEl) {
+    settingProjRulesBtnEl.addEventListener("click", function () {
+      if (state.projRulesSaving) return;
+      var prev = !state.preferences || state.preferences.project_instructions !== false;
+      var next = !prev;
+      state.projRulesSaving = true;
+      if (!state.preferences) state.preferences = {};
+      state.preferences.project_instructions = next;
+      renderProjectInstructionsSection();
+      window.DotBridgeData.setPreferences({ project_instructions: next }).then(function (res) {
+        state.projRulesSaving = false;
+        if (!res || res.ok === false) {
+          state.preferences.project_instructions = prev;
+          renderProjectInstructionsSection();
+          showToast((res && res.error) || PR("toggle_fail"));
+          return;
+        }
+        showToast(PR(next ? "toggle_on" : "toggle_off"));
+        fetchProjectInstructionsPreferences();
+      }).catch(function () {
+        state.projRulesSaving = false;
+        state.preferences.project_instructions = prev;
+        renderProjectInstructionsSection();
+        showToast(PR("toggle_fail"));
+      });
+    });
+  }
+
+  if (settingProjRulesCopyBtnEl) {
+    if (settingProjRulesFilesTitleEl) settingProjRulesFilesTitleEl.addEventListener("click", function () {
+      state.projRulesOpen = !state.projRulesOpen;
+      renderProjectInstructionsSection();
+    });
+    settingProjRulesCopyBtnEl.addEventListener("click", function () {
+      var files = (state.preferences && Array.isArray(state.preferences.project_instructions_files))
+        ? state.preferences.project_instructions_files.filter(function (p) { return typeof p === "string" && p.trim(); })
+        : [];
+      if (!files.length) return;
+      copyDrawerText(files.join("\n")).then(function (ok) {
+        showToast(PR(ok ? "copied_all" : "copy_failed"));
+      });
+    });
+  }
 
   document.getElementById("drawer-theme-btn").addEventListener("click", function () {
     var prevSetting = state.themeSetting;
@@ -9703,7 +10788,9 @@
 
   addGroupSecondaryBtnEl.addEventListener("click", function () {
     if (state.addFlow.busy) return;
-    if (state.addFlow.step === "bridge-preview") {
+    if (state.addFlow.step === "done") {
+      closeAllSheets(true);
+    } else if (state.addFlow.step === "bridge-preview") {
       state.addFlow.step = "bridge-form";
       setBoxMessage(bridgePreviewErrorEl, "");
       renderAddGroupSheet();
@@ -9716,7 +10803,12 @@
 
   addGroupPrimaryBtnEl.addEventListener("click", function () {
     if (state.addFlow.busy) return;
-    if (state.addFlow.step === "check") {
+    if (state.addFlow.step === "done") {
+      var targetKey = state.addFlow.doneGroup;
+      var targetLabel = state.addFlow.doneLabel;
+      closeAllSheets(true);
+      if (targetKey) selectAndOpenNewGroup(targetKey, targetLabel);
+    } else if (state.addFlow.step === "check") {
       submitAddGroupJoin();
     } else if (state.addFlow.step === "bridge-form") {
       requestBridgePreview();
@@ -10152,6 +11244,9 @@
       if (isCloseAskOpen()) {
         ev.preventDefault();
         closeCloseAsk();
+      } else if (state.activeDrawerDialog && state.activeDrawerDialog.isOpen()) {
+        ev.preventDefault();
+        state.activeDrawerDialog.closeIfAllowed();
       } else if (isAppUpdateConfirmOpen()) {
         ev.preventDefault();
         closeAppUpdateConfirmDialog(false);
@@ -10186,7 +11281,7 @@
       }
       return;
     }
-    if (isCloseAskOpen() || hotkeyCardEl.classList.contains("is-open") || hasOpenSheet() || isUpgradeModalOpen() || isUpgradeConfirmOpen() || isAppUpdateModalOpen() || isAppUpdateConfirmOpen() || (devicesCtrl && devicesCtrl.isModalOpen())) {
+    if (state.activeDrawerDialog || isCloseAskOpen() || hotkeyCardEl.classList.contains("is-open") || hasOpenSheet() || isUpgradeModalOpen() || isUpgradeConfirmOpen() || isAppUpdateModalOpen() || isAppUpdateConfirmOpen() || (devicesCtrl && devicesCtrl.isModalOpen())) {
       return;
     }
     var activeTag = document.activeElement && document.activeElement.tagName

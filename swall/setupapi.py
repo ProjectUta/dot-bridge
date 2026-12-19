@@ -8,15 +8,18 @@ import subprocess
 import shlex
 import shutil
 import sys
+import time
 from threading import Event, Lock, Thread
 import uuid
 
 from install_snapshot import install_command
 
-from . import apibackends, backends, ghauth, identity, leaving, runtime, toolrun
+from . import apibackends, backends, ghauth, identity, i18n, leaving, runtime, toolrun
 from .state import FileLock, _mutex
 
 
+SETUP_STEPS = ("prefs", "tools", "github", "ai", "finish")
+HEALTH_TTL = 30
 GUIDES = {"codex": "https://developers.openai.com/codex/cli/",
           "claude": "https://code.claude.com/docs/en/setup",
           "agy": "https://antigravity.google/cli"}
@@ -197,10 +200,48 @@ class SetupApi:
     _setup_job = None
     _setup_lock = Lock()
     _leaving = leaving.Leaving()   # each window process has its own (webui.Api)
+    _health_cache = None
+
+    def _cache_health(self, tools, login, cli):
+        problems = [("tools", name + "_missing") for name in ("git", "gh") if not tools[name]["available"]]
+        if not problems and login.get("logged_in") is False and not login.get("offline"):
+            problems.append(("github", "gh_login"))
+        if cli:
+            if not cli["installed"]:
+                problems.append(("ai", "cli_missing"))
+            elif cli.get("logged_in") is False:
+                problems.append(("ai", "cli_login"))
+        self._health_cache = (time.monotonic() + HEALTH_TTL, cli and cli["id"], tuple(problems))
+        return problems
+
+    def client_setup_health(self):
+        # Skip identity initialization and unrelated CLI/key probes.
+        backend, _ = backends.selection(self._config, self._store.data)
+        cli = backend if backend in backends.LABELS else None
+        cache = self._health_cache
+        if cache and cache[0] > time.monotonic() and cache[1] == cli:
+            problems = list(cache[2])
+        else:
+            root = self._group_config_path().parent.resolve()
+            tools = {name: runtime.detect(root, self._config, name) for name in ("git", "gh")}
+            login = {}
+            if all(tool["available"] for tool in tools.values()):
+                login = ghauth.status(toolrun.Tools(self._config, root=root), timeout=2)
+            problems = self._cache_health(tools, login, cli_status(self._config, cli) if cli else None)
+        if backend in apibackends.LABELS and not apibackends.status(self._config, backend)["configured"]:
+            problems.append(("ai", "key_missing"))
+        lang = self._lang()
+        label = backends.label(backend, lang)
+        return [dict(step=step, code=code, message=i18n.t("health_" + code, lang, label=label))
+                for step, code in problems]
 
     def client_setup_status(self):
         status = summary(self._group_config_path().parent.resolve(), self._config)
-        status["options"] = backends.analysis_options(self._config, self._store.data, status=status)["options"]
+        options = backends.analysis_options(self._config, self._store.data, status=status)
+        status["options"] = options["options"]
+        status["project_folders"] = self.client_group_project_folders()
+        cli = next((row for row in status["cli"] if row["id"] == options["backend"]), None)
+        self._cache_health(status, status["github"], cli)
         return status
 
     def _start_setup(self, kind, worker):

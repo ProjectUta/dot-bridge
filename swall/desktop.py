@@ -48,7 +48,7 @@ def launch_setup(data, timeout=20):
         ready.unlink(missing_ok=True)
 
 
-def launch(command, *, wait=False, focus=None, ready=None):
+def launch(command, *, wait=False, focus=None, ready=None, step=None):
     args = {"review": ["ui"], "drawer": ["ui"], "setup": ["setup"],
             "scan": ["scan"], "tray": ["tray"], "tray-open": ["tray"], "tray-review": ["tray"]}[command]
     if wait:
@@ -66,6 +66,9 @@ def launch(command, *, wait=False, focus=None, ready=None):
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     env = os.environ.copy()
     env.pop("DOTBRIDGE_SETUP_READY", None)
+    env.pop("DOTBRIDGE_SETUP_STEP", None)
+    if command == "setup" and step:
+        env["DOTBRIDGE_SETUP_STEP"] = step
     if ready:
         env["DOTBRIDGE_SETUP_READY"] = ready
     env.pop(SCAN_FOCUS, None)

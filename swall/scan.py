@@ -896,7 +896,7 @@ def session_report(config, repo, store, *, gh_runner=None):
 
 
 def _snapshot_report(config, repo, store, git, gh_runner):
-    from .handoff import send_steps, verification_steps
+    from .handoff import card_instructions, send_steps, verification_steps
     lang = i18n.current(store.data)
     backend, warning = backends.selection(config, store.data)
     mode = backends.label(backend, lang)
@@ -916,7 +916,7 @@ def _snapshot_report(config, repo, store, git, gh_runner):
         pin = previous.get("approved_sha") or checked_sha(previous)
         if not pin:
             steps = (i18n.t("session_scan", lang), i18n.t("session_bridge_wait", lang, folder=folder),
-                     i18n.t("session_send", lang))
+                     i18n.t("session_send", lang), card_instructions(lang))
             return f"[bridge] {mode} " + " ".join(steps)
     me = repo["me"]
     try:

@@ -721,7 +721,7 @@ def _compose_at_sha(config, repo, git, sha, recipients, letter_type, subject, bo
     return filename, text, data, parsed, inbox, archive
 
 
-def render_letter(config, filename, roster, me, recipients, letter_type, body, mention, reply_to):
+def render_letter(config, filename, roster, me, recipients, letter_type, body, mention, reply_to, *, memo=False):
     """Use the same checked letter format for group mail and signed device messages."""
     header_lines = [
         "---",
@@ -736,7 +736,7 @@ def render_letter(config, filename, roster, me, recipients, letter_type, body, m
     text = ("\n".join(header_lines) + "\n"
             + body + ("" if body.endswith("\n") else "\n")
             + "\n## 已读确认\n" + "".join(f"- [ ] {who}\n" for who in recipients))  # i18n: letter
-    parsed = parse_letter(filename, text, roster)
+    parsed = parse_letter(filename, text, roster, memo=memo)
     if isinstance(parsed, FormatError):
         raise ValueError(f"信件格式错误：{parsed.reason}")
     if (parsed.sender != me or parsed.type != letter_type or list(parsed.to) != recipients

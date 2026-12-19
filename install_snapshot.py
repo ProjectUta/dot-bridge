@@ -518,19 +518,24 @@ def _identity(settings):
     return value if isinstance(value, str) else None
 
 
-def unmerge_settings(root, folder, drop_identity, preview, *, aliases=()):
+def unmerge_settings(root, folder, drop_identity, preview, *, aliases=(), raise_on_warning=False):
     """撤销 merge_settings：卸载时调用。返回一行说明。
     aliases：安装目录的其他写法（例如解析链接前的路径），安装时可能用它生成了钩子命令。"""
     path = folder / ".claude/settings.local.json"
     backup = path.with_suffix(".json.bak")
+    def warning(message):
+        if raise_on_warning:
+            raise ValueError(message)
+        return message
+
     commands = _hook_commands(root, folder, aliases)
     for item in (path.parent, path, backup):
         if os.path.lexists(item):
             info = item.lstat()
             if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                return _installer_text(f"警告：{item} 是链接，未自动清理，请手动检查",
+                return warning(_installer_text(f"警告：{item} 是链接，未自动清理，请手动检查",
                                        f"Warning: {item} is a link and was not cleaned up automatically. Check it by hand",
-                                       f"警告：{item} はリンクのため自動では片付けていません。手動で確認してください")
+                                       f"警告：{item} はリンクのため自動では片付けていません。手動で確認してください"))
     notes = []
     current = None
     installed_me = None
@@ -540,11 +545,11 @@ def unmerge_settings(root, folder, drop_identity, preview, *, aliases=()):
             if not isinstance(settings, dict):
                 raise ValueError(_installer_text("需要 JSON 对象", "Expected a JSON object", "JSON オブジェクトが必要です"))
         except (ValueError, OSError) as error:
-            return _installer_text(f"警告：{path} 无法解析（{error}），未自动清理；请手动删掉其中指向 {root} 的 SessionStart 钩子",
+            return warning(_installer_text(f"警告：{path} 无法解析（{error}），未自动清理；请手动删掉其中指向 {root} 的 SessionStart 钩子",
                                    f"Warning: {path} cannot be parsed ({error}) and was not cleaned up automatically. "
                                    f"Delete the SessionStart hooks in it that point to {root} by hand",
                                    f"警告：{path} を解析できないため（{error}）、自動では片付けていません。"
-                                   f"その中の {root} を指す SessionStart フックを手動で削除してください")
+                                   f"その中の {root} を指す SessionStart フックを手動で削除してください"))
         installed_me = _identity(settings)
         current, changed = strip_settings(settings, commands, drop_identity,
                                           notice_roots=(root, root.resolve(), *aliases))
@@ -568,7 +573,15 @@ def unmerge_settings(root, folder, drop_identity, preview, *, aliases=()):
                                              f"{path} から、このインストールが統合した項目を削除します（BRIDGE_ME は残します）"))
             if not preview:
                 content = json.dumps(current, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-                write_settings_file(path, content.encode("utf-8"))
+                raw = content.encode("utf-8")
+                if drop_identity and backup.is_file():
+                    try:
+                        original = backup.read_bytes()
+                        if json.loads(original.decode("utf-8-sig"), parse_constant=invalid_constant) == current:
+                            raw = original
+                    except (OSError, ValueError):
+                        pass  # Preserve an unreadable backup for manual review.
+                write_settings_file(path, raw)
     if backup.is_file():
         try:
             saved = json.loads(backup.read_bytes().decode("utf-8-sig"), parse_constant=invalid_constant)
@@ -609,15 +622,94 @@ def hook_folder(root, entry, *, uninstall=False):
     return folder
 
 
+def _startup_residue(root, preview):
+    """Only remove an old Startup link whose target and arguments identify this install."""
+    if os.name != "nt" or not os.getenv("APPDATA"):
+        return []
+    path = Path(os.environ["APPDATA"]) / "Microsoft/Windows/Start Menu/Programs/Startup/Dot Bridge.lnk"
+    if not os.path.lexists(path):
+        return []
+    try:
+        if path.resolve() != path or not path.is_file():
+            raise ValueError(_installer_text("无法核实快捷方式归属", "Could not verify shortcut ownership",
+                                             "ショートカットの作成元を確認できません"))
+        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        script = ("$l=(New-Object -ComObject WScript.Shell).CreateShortcut($env:DB_LINK);"
+                  "[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+                  "ConvertTo-Json -Compress @($l.TargetPath,$l.Arguments)")
+        raw = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", script],
+                             env=dict(os.environ, DB_LINK=str(path)), capture_output=True, check=True,
+                             timeout=15, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+        target, args = json.loads(raw.decode("utf-8-sig"))
+        if Path(target) == root / "venv/Scripts/pythonw.exe":
+            owned = args in (f'-I "{root / "main.py"}" tray', f'-I "{root / "main.py"}" review')
+        else:
+            owned = Path(target) == root / "Dot Bridge.exe" and args in ("", "tray")
+        if not owned:
+            raise ValueError(_installer_text("快捷方式不属于本安装或参数已修改，已保留",
+                                             "Kept a shortcut for another installation or with modified arguments",
+                                             "別のインストール用、または引数が変更されたショートカットを残しました"))
+        print(_installer_text(f"移除启动快捷方式 {path}", f"Removing startup shortcut {path}",
+                              f"スタートアップのショートカット {path} を削除します"))
+        if not preview:
+            path.unlink()
+            if os.path.lexists(path):
+                raise OSError(_installer_text("快捷方式仍在", "The shortcut remains", "ショートカットが残っています"))
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return [dict(path=str(path), reason=str(error))]
+    return []
+
+
 def unmerge_all(root, drop_identity, preview, aliases=()):
-    data = json.loads((root / "config.json").read_text("utf-8-sig"))
+    residue = _startup_residue(root, preview)
+    registry = root / "data/projects.json"
+    if registry.is_file():
+        try:
+            for key in json.loads(registry.read_bytes()).get("created", {}):
+                print(_installer_text("你的 GitHub 项目仓库（保留）", "Your project repositories on GitHub (kept)",
+                                      "GitHub のプロジェクトリポジトリを残します"), key)
+        except (ValueError, OSError) as error:
+            residue.append(dict(path=str(registry), reason=str(error)))
+    if not preview and any((root / "data" / name).exists() for name in ("device_rules.json", "global_rules.json")):
+        if __name__ == "__main__":
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from swall import device_rules
+        from swall.state import Store
+        try:
+            residue.extend(device_rules.cleanup(Store(root / "data")))
+        except (OSError, ValueError, RuntimeError) as error:
+            residue.append(dict(path=str(root / "data"), reason=str(error)))
+    try:
+        data = json.loads((root / "config.json").read_text("utf-8-sig"))
+    except (OSError, ValueError) as error:
+        return residue + [dict(path=str(root / "config.json"), reason=str(error))]
     folders = set()
     for entry in data.get("repos", []):
         if isinstance(entry, dict):
             folder = hook_folder(root, entry, uninstall=True)
             if folder and folder not in folders:
-                print(unmerge_settings(root, folder, drop_identity, preview, aliases=aliases))
                 folders.add(folder)
+                path = folder / ".claude/settings.local.json"
+                try:
+                    note = unmerge_settings(root, folder, drop_identity, preview, aliases=aliases,
+                                            raise_on_warning=not preview)
+                    print(note)
+                    if preview:
+                        continue
+                    if path.exists():
+                        settings = json.loads(path.read_bytes().decode("utf-8-sig"))
+                        if strip_settings(settings, _hook_commands(root, folder, aliases), False)[1]:
+                            raise ValueError(_installer_text("SessionStart 钩子仍在", "The SessionStart hook remains",
+                                                             "SessionStart フックが残っています"))
+                    backup = path.with_suffix(".json.bak")
+                    if os.path.lexists(backup):
+                        reason = _installer_text("与当前设置不同，保留用户备份",
+                                                 "Backup retained because it differs from the current settings",
+                                                 "現在の設定と異なるためバックアップを残しました")
+                        residue.append(dict(path=str(backup), reason=reason))
+                except (OSError, ValueError) as error:
+                    residue.append(dict(path=str(path), reason=str(error)))
+    return residue
 
 
 def report_setup(root, config, *, preview, hooks=True, check=True):
@@ -1330,7 +1422,10 @@ def main():
         parser.add_argument("--dry-run", action="store_true")
         args = _parse(parser, sys.argv[2:])
         # 安装时用的是传进来的写法，没解析链接；两种都认。
-        unmerge_all(args.root.resolve(), args.drop_identity, args.dry_run, aliases=(args.root.absolute(),))
+        residue = unmerge_all(args.root.resolve(), args.drop_identity, args.dry_run, aliases=(args.root.absolute(),))
+        if residue:
+            print(json.dumps(residue, ensure_ascii=False))
+            raise SystemExit(1)
         return
     if sys.argv[1:2] == ["--config-only"]:
         parser.add_argument("root", type=Path)

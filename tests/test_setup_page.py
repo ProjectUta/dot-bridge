@@ -415,7 +415,7 @@ D.setupStatus = () => new Promise(() => {});                     // this one tak
 await page.press($("ai-api-save-btn"));
 await page.confirm();
 assert.deepEqual([$("ai-api-save-btn").textContent, $("ai-api-saved-pill").textContent, $("ai-api-key-input").value],
-  ["Save", "Saved (ending 7890)", ""]);
+  ["Save", "Saved", ""]);
 assert.ok(!hidden($("ai-default-card")) && $("ai-default-options").textContent.includes("demo-model"));
 assert.ok(!hidden($("ai-api-delete-btn")));
 await page.press($("ai-api-delete-btn"));
@@ -671,13 +671,13 @@ await page.settle();
 assert.equal(keys.length, 1);
 keys[0]();
 await page.settle();
-assert.equal(tag(), "Saved (ending 7890)");
+assert.equal(tag(), "Saved");
 checks[0](old);
 await page.settle();
-assert.deepEqual([tag(), $("recheck-btn").disabled], ["Saved (ending 7890)", false]);
+assert.deepEqual([tag(), $("recheck-btn").disabled], ["Saved", false]);
 checks[1]();
 await page.settle();
-assert.deepEqual([tag(), $("ai-api-feedback").textContent, $("toast").textContent], ["Saved (ending 7890)", "", ""]);
+assert.deepEqual([tag(), $("ai-api-feedback").textContent, $("toast").textContent], ["Saved", "", ""]);
 // Deleting waits as well.
 await page.press($("ai-default-options").children[1]);
 await page.press($("ai-default-options").children[0]);

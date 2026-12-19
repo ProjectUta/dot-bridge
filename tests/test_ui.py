@@ -689,6 +689,7 @@ class ReviewTests(unittest.TestCase):
             "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
             "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
             "setup_choose_folder", "setup_finish", "setup_later", "setup_minimize",
+            "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
         }
 
         def start(worker, **options):
@@ -710,7 +711,9 @@ class ReviewTests(unittest.TestCase):
             self.assertIn("language", webui.backends.read_settings(store.data))
             self.assertTrue(methods["client_set_backend"]("none", True)["ok"])
             with patch.object(webui.desktop, "focus_review", return_value=False) as focus, patch.object(webui.desktop, "launch") as launch:
-                self.assertTrue(methods["setup_finish"]()["ok"])
+                result = methods["setup_finish"]()
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["project_folders"], methods["client_group_project_folders"]())
                 focus.assert_called_once_with(store.data, started_ms=ANY, action="show")
                 launch.assert_called_once_with("tray")   # it was not running: its icon comes with the sidebar
             record = webui.read_json(marker)
@@ -734,6 +737,49 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(dir(kw["js_api"]), [])
         self.assertFalse(hasattr(kw["js_api"], "__class__"))
         self.assertFalse((store.data / "setup.lock").exists())
+
+    def test_device_dialogs(self):
+        root = self.store.data
+        self.api._window = Mock()
+        self.api._chat_open = True
+        self.api._chat_window = Mock()
+        dialog = self.api._chat_window.create_file_dialog
+        binding = Mock()
+        with patch.dict(sys.modules, {"webview": binding}):
+            dialog.return_value = (str(root / "a.txt"), str(root / "b.png"))
+            self.assertEqual(self.api.client_device_pick_files(), {"ok": True, "code": "ok", "files": list(dialog.return_value)})
+            dialog.assert_called_with(binding.FileDialog.OPEN, allow_multiple=True)
+            dialog.return_value = (str(root),)
+            self.assertEqual(self.api.client_devices_choose_folder(str(root)), {"code": "ok", "path": str(root)})
+            dialog.assert_called_with(binding.FileDialog.FOLDER, directory=str(root))
+            webui.backends.update_setting(root, "device_save_dir", str(root))
+            self.assertEqual(self.api.client_preferences()["device_save_path"], str(root))
+            dest = str(root / "copy.txt")
+            for selected in (dest, (dest,)):
+                dialog.return_value = selected
+                self.assertEqual(self.api.client_device_choose_save_path("a.txt"), {"code": "ok", "path": dest})
+                dialog.assert_called_with(binding.FileDialog.SAVE, directory=str(root), save_filename="a.txt")
+            dialog.return_value = None
+            self.assertEqual(self.api.client_device_choose_save_path(), {"code": "cancelled", "path": None})
+            self.assertEqual(self.api.client_devices_choose_folder(), {"code": "cancelled", "path": None})
+            self.assertEqual(self.api.client_device_pick_files(), {"ok": True, "code": "ok", "files": []})
+            dialog.reset_mock()
+            self.assertFalse(self.api.client_device_choose_save_path("../a.txt")["ok"])
+            dialog.assert_not_called()
+
+    def test_device_screenshot_paths_are_private_and_independent(self):
+        import base64
+        save = self.api.client_device_save_screenshot
+        prefix = "data:image/png;base64,"
+        for invalid in ("", prefix + "!!!", prefix + "dGV4dA=="):
+            self.assertFalse(save("s.png", invalid)["ok"])
+        data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+        paths = [Path(save("../override.png", prefix + data)["path"]) for _ in range(2)]
+        self.assertNotEqual(*paths)
+        for path in paths:
+            self.assertEqual(path.parent.parent, self.store.data)
+            self.assertRegex(path.name, r"^截图_\d{8}_\d{6}\.png$")
+            self.assertEqual(path.read_bytes(), base64.b64decode(data))
 
     def test_setup_choose_folder(self):
         (self.store.data / "settings.json").unlink()
@@ -984,6 +1030,7 @@ class ReviewTests(unittest.TestCase):
         binding.start.side_effect = start
         window.native.BeginInvoke.side_effect = lambda fn: fn()
         with patch.object(webui, "_webview_backend", return_value=(binding, None)), \
+                patch.dict(os.environ, DOTBRIDGE_SETUP_STEP="tools"), \
                 patch.object(webui, "Event", return_value=stop), \
                 patch.dict(sys.modules, {"System": SimpleNamespace(Action=lambda fn: fn)}), \
                 patch.object(webui.desktop, "_canonical_windows_owner", return_value=True) as owns, \
@@ -996,6 +1043,7 @@ class ReviewTests(unittest.TestCase):
         elif sys.platform == "darwin":
             mac.assert_called_once_with(os.getpid())
         binding.create_window.assert_called_once()
+        self.assertTrue(binding.create_window.call_args.args[1].endswith("#setup-window?step=tools"))
         window.restore.assert_called_once_with()
         window.show.assert_called_once_with()
         # A wizard minimized with its button is shown, brought back and brought to the front. In this order: one that
@@ -1033,7 +1081,7 @@ class ReviewTests(unittest.TestCase):
         import subprocess
         root = self.store.data / "Dot Bridge Install"
         with patch.object(webui.desktop, "ROOT", root), patch.object(subprocess, "Popen") as spawn:
-            self.assertEqual(self.api.open_setup_wizard(), {"ok": True})
+            self.assertEqual(self.api.open_setup_wizard(), {"ok": True, "code": "ok"})
         spawn.assert_called_once()
         args, kwargs = spawn.call_args
         exe = root / ("venv/Scripts/pythonw.exe" if os.name == "nt" else "venv/bin/python")
@@ -1048,6 +1096,19 @@ class ReviewTests(unittest.TestCase):
         spawn.return_value.wait.assert_not_called()
         spawn.return_value.communicate.assert_not_called()
 
+    def test_setup_step_is_validated_and_forwarded_to_existing_window(self):
+        with patch.object(webui.desktop, "launch") as launch:
+            self.assertFalse(self.api.open_setup_wizard("ai&preview=1")["ok"])
+            self.assertTrue(self.api.open_setup_wizard("github")["ok"])
+            launch.assert_called_once_with("setup", step="github")
+        request = self.store.data / "setup-focus.json"
+        webui.write_json(request, dict(token="owner", step="github"))
+        window, stop = Mock(), Mock()
+        stop.wait.side_effect = [False, True]
+        with patch.object(sys, "platform", "test"):
+            webui._watch_setup(self.api, window, request, "owner", stop)
+        self.assertIn('detail:"github"', window.run_js.call_args.args[0])
+
     def test_entry_aliases_create_two_shared_lock_windows_with_only_allowlisted_methods(self):
         from unittest.mock import MagicMock
         import main
@@ -1058,6 +1119,7 @@ class ReviewTests(unittest.TestCase):
                     "mark_read_many", "handoff_many", "client_retry_outbox", "client_discard_outbox", "client_outbox_draft",
                     "close", "get_change", "get_settings", "set_backend", "set_handoff", "set_language",
                     "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
+                    "client_setup_health", "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
                     "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                     "client_setup_status", "client_setup_install", "client_setup_install_poll",
                     "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
@@ -1066,6 +1128,16 @@ class ReviewTests(unittest.TestCase):
                     "client_devices_status", "client_devices_discover", "client_devices_start_preview", "client_devices_start_confirm",
                     "client_devices_messages", "client_devices_preview", "client_devices_confirm", "open_device_chat",
                     "client_devices_send", "client_devices_dismiss_notice",
+                    "client_device_file_action", "client_device_files_list", "client_device_files_delete",
+                    "client_device_pick_files", "client_devices_choose_folder", "client_device_choose_save_path",
+                    "client_device_save_screenshot",
+                    "client_device_stage_begin", "client_device_stage_chunk",
+                    "client_device_stage_finish", "client_device_stage_cancel",
+                    "client_projects_list", "client_project_add", "client_project_remove", "client_project_open",
+                    "client_device_project_get", "client_device_project_set", "client_device_card_preview",
+                    "client_device_card_confirm",
+                    "client_device_card_continue_options",
+                    "client_device_card_continue",
                     "client_create_bridge_preview", "client_create_bridge_confirm",
                     "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                     "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
@@ -1169,6 +1241,8 @@ const assert = require("node:assert/strict");
 (async function () {
   for (const status of ["disabled", "waiting", "removed", "reset", "alarm", "rejected", "expired", "active"]) {
     global.window = {location: {protocol: "file:", search: "?preview=1&devices=" + status, hash: ""}, addEventListener() {}};
+    require("./i18n.js");
+    for (const file of require("fs").readdirSync("./i18n")) require("./i18n/" + file);
     delete require.cache[require.resolve("./mock.js")];
     require("./mock.js");
     const api = window.DotBridgeData;
@@ -1179,7 +1253,20 @@ const assert = require("node:assert/strict");
       continue;
     }
     const {id: peer, name: label} = data.devices.find(d => !d.local);
-    assert.equal((await api.openDeviceChat(data.me)).ok, false);
+    assert.equal((await api.openDeviceChat(data.me)).ok, true);
+    assert.ok(data.devices.every(d => "last_at" in d && "last_preview" in d));
+    assert.equal((await api.projectsList()).projects.length, 5);
+    const draft = {done: ["demo"], next: [], notes: [], unfinished: []};
+    const choice = await api.deviceCardPreview(peer, draft, "/demo/new");
+    assert.equal(choice.needs_choice, true);
+    assert.equal(choice.code, "needs_choice");
+    for (const mode of ["new", "shared", "existing"]) {
+      const p = await api.deviceCardPreview(peer, draft, "/demo/new", mode, "Fern/sample");
+      assert.ok(p.preview_hash && p.scan.ok && p.steps.length);
+    }
+    const blocked = await api.deviceCardPreview(peer, draft, "/demo/blocked", "new");
+    assert.ok(blocked.blocked);
+    assert.equal(blocked.code, "scan_blocked");
     assert.deepEqual(await api.openDeviceChat(peer), {ok: true, device: peer, label});
     assert.deepEqual(await api.chatTarget(), {chat_open: true, device: peer, label});
     await api.openChat("moonfen/field-notes", null);
@@ -1189,11 +1276,43 @@ const assert = require("node:assert/strict");
     assert.equal((await api.devicesDismissNotice(data.notice_ids[0])).ok, true);
     assert.deepEqual((await api.devicesStatus()).notices, []);
     const rows = (await api.devicesMessages(peer)).messages;
-    assert.ok(rows.some(m => m.task && m.handoff_ready));
+    const files = rows.flatMap(m => m.files || []);
+    for (const state of ["uploading", "sending", "sent", "upload_failed", "waiting", "downloading",
+                         "scanning", "saved", "risky", "verify_failed", "cloud_deleted", "local_deleted"]) {
+      const file = files.find(f => f.state === state);
+      assert.ok(file && file.id && file.kind && file.name && file.size);
+      assert.equal(typeof file.local, "boolean");
+      assert.ok("thumb" in file && "reason" in file && "progress" in file);
+    }
+    const ids = [files.find(f => f.state === "saved").id];
+    const before = await api.deviceFilesList();
+    const deletion = await api.deviceFilesDelete(ids);
+    assert.equal((await api.deviceFilesDelete(ids, deletion.preview_hash, false)).ok, false);
+    assert.equal((await api.deviceFilesDelete(ids, deletion.preview_hash, true)).ok, true);
+    assert.ok((await api.deviceFilesList()).total < before.total);
+    const pending = rows.find(m => m.card_state === "pending");
+    assert.equal(pending.card.commit.length, 40);
+    assert.ok(pending.handoff_ready && pending.chain.length === 2);
+    assert.ok(rows.some(m => m.card_state === "continued" && m.continued_at));
+    assert.ok(rows.some(m => m.card_state === "sent" && m.from === data.me));
+    assert.equal(api.deviceHandoffInstructions, undefined);
+    assert.ok(data.project_instructions_status.includes("CLAUDE.local.md"));
+    assert.ok(data.project_instructions_status.includes("Codex"));
+    assert.ok(data.project_instructions_status.includes("Antigravity"));
+    assert.equal((await api.preferences()).project_instructions, true);
+    assert.equal((await api.setPreferences({project_instructions: false})).ok, true);
+    assert.equal((await api.preferences()).project_instructions, false);
+    const options = await api.deviceCardContinueOptions(pending.id);
+    const args = [pending.id, "manual", options.workspace];
+    const plan = await api.deviceCardContinue(...args);
+    assert.ok((await api.deviceCardContinue(...args, plan.preview_hash, true)).sheet.includes(pending.id));
+    const paste = await api.deviceCardPreview(peer, JSON.stringify(pending.card));
+    assert.ok((await api.deviceCardConfirm(paste.preview_hash)).ok);
     assert.ok(rows.some(m => m.read));
     const values = {to: peer, body: "hello"};
     const direct = {...values, me: data.me, tail: data.tail};
-    assert.equal((await api.devicesSend({...direct, to: data.me})).ok, false);
+    assert.equal((await api.devicesSend({...direct, to: data.me, project_id: "project-3"})).ok, true);
+    assert.equal((await api.devicesMessages(data.me, "garden")).messages.at(-1).body, "hello");
     assert.equal((await api.devicesSend({...direct, tail: ""})).ok, false);
     assert.equal((await api.devicesSend(direct)).queued, true);
     assert.equal((await api.devicesMessages(peer)).messages.at(-1).body, values.body);
@@ -2882,6 +3001,42 @@ require("./drawer.js");
         self.assertLess(page.index('id="ai-mode-cli-btn"'), page.index('id="ai-mode-api-btn"'))
         self.assertRegex((WEB / "v2/setup.css").read_text("utf-8"),
                          r"\n\.setup-choice-card\.is-hidden-el \+ \.setup-choice-card \{\s*grid-column: 1 / -1;\s*\}")
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+    def test_setup_health_and_project_folder_previews(self):
+        script = r"""
+const assert = require("node:assert/strict");
+(async function () {
+  for (const count of [0, 2]) {
+    const search = "?preview=1&state=mixed&health=" + count;
+    global.window = {location: {protocol: "file:", search}, addEventListener() {}};
+    require("./i18n.js");
+    for (const file of require("fs").readdirSync("./i18n")) require("./i18n/" + file);
+    delete require.cache[require.resolve("./mock.js")];
+    require("./mock.js");
+    const api = window.DotBridgeData;
+    assert.equal((await api.setupHealth()).length, count);
+    const [linked, missing, unlinked] = await api.groupProjectFolders();
+    assert.ok(linked.exists && linked.linked && !missing.exists && missing.linked);
+    assert.ok(!unlinked.linked && unlinked.path === null);
+    for (const row of [linked, missing, unlinked]) {
+      assert.equal((await api.openProjectFolder(row.group)).ok, row.exists);
+    }
+    assert.equal((await api.openProjectFolder(linked.path)).ok, false);
+    assert.equal((await api.linkWorkdir(unlinked.group, "/demo/work", false)).ok, false);
+    const result = await api.linkWorkdir(unlinked.group, "/demo/work", true);
+    assert.equal(result.project_folder.path, "/demo/work");
+    const added = await api.addGroup("example-org/demo", "/demo/project", true);
+    assert.equal(added.project_folder.path, "/demo/project");
+    assert.deepEqual((await api.setupStatus()).project_folders, await api.groupProjectFolders());
+    assert.deepEqual((await api.setupFinish()).project_folders, await api.groupProjectFolders());
+    const saved = await api.apiSave("api-openai", "canary-demo-3421", "demo", "https://example.invalid/v1");
+    assert.deepEqual(saved, {ok: true, configured: true});
+    assert.ok(!JSON.stringify(await api.apiProviders()).includes("3421"));
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        subprocess.run(["node", "-e", script], cwd=WEB / "v2", check=True, timeout=10)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
     def test_setup_preview_and_native_handshake(self):

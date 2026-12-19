@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -164,6 +165,10 @@ class GroupAdminFixture(RepositoryFixture):
 
     def setUp(self):
         super().setUp()
+        home = self.folder / "home"
+        home.mkdir(exist_ok=True)
+        self.enterContext(patch.dict(os.environ, HOME=str(home), USERPROFILE=str(home),
+                                     CODEX_HOME=str(home / ".codex"), CLAUDE_CONFIG_DIR=str(home / ".claude")))
         self.writer, self.work = self.clones
         self.work.run("remote", "set-url", "origin", "git@github.com:acme/chat.git")
         self.settings = self.work.repo / ".claude/settings.local.json"
@@ -312,6 +317,7 @@ class GroupAdminTests(GroupAdminFixture):
         original = self.settings.read_bytes()
         preview = admin.leave_group(self.config, self.store, KEY)
         self.assertTrue(preview["local_only"])
+        self.assertEqual(self.settings.read_bytes(), original)
         admin.leave_group(self.config, self.store, KEY, preview_hash=preview["preview_hash"])
         self.assertFalse(self.store.pending() or handoff.exists())
         self.assertEqual(set(self.store.read()["outbox"]), {"two"})
@@ -322,7 +328,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(self.store.read()["invite_checks"], {"other/group": 20})
         self.assertFalse(self.store.read().get("join_requests"))
         self.assertEqual(read_json(self.store.data / "settings.json")["starred"], {"other/group": ["keep"]})
-        self.assertEqual(self.settings.read_bytes(), original)
+        self.assertEqual(read_json(self.settings), {})
         self.assertEqual(self.work.text("rev-parse", "HEAD"), self.tip)
         self.assertEqual(Git(self.origin).text("rev-parse", "main"), self.tip)
 
@@ -564,7 +570,8 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(self.store.pending(), [])
         self.assertEqual(read_json(self.store.data / "settings.json")["remarks"], {other: {"alice": "A"}})
         self.assertEqual(read_json(self.settings), json.loads(original))
-        self.assertEqual(backup.read_bytes(), linked)
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.assertFalse(backup.exists())
         self.assertTrue((self.work.repo / "project.txt").exists())
         self.assertTrue(unrelated.exists())
         self.assertTrue(note.exists())
@@ -661,6 +668,54 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(original, self.config.read_bytes())
         self.assertTrue(Path(entry["path"]).is_dir())
 
+    def test_project_instructions_follow_link_preference_and_leave(self):
+        global_file = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "CLAUDE.md"
+        global_file.parent.mkdir()
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
+        path = self.work.repo / "CLAUDE.local.md"
+        added = self.add(workdir=self.work.repo)
+        self.assertEqual(added["project_folder"]["path"], str(self.work.repo))
+        self.assertNotEqual(added["project_folder"]["path"], added["path"])
+        self.assertTrue(path.exists())
+        self.assertIn(json.dumps(str(self.work.repo)), global_file.read_text("utf8"))
+        unlinked = admin.link_workdir(self.config, self.store, KEY, None)
+        self.assertIn(json.dumps({KEY: None}), global_file.read_text("utf8"))
+        self.assertFalse(unlinked["project_folder"]["linked"])
+        self.assertFalse(path.exists())
+        api = Api(read_json(self.config), self.store, config_path=self.config)
+        self.assertTrue(api.client_preferences()["project_instructions"])
+        self.assertFalse(api.client_set_preferences(dict(project_instructions=1))["ok"])
+        self.assertTrue(api.client_set_preferences(dict(project_instructions=False))["ok"])
+        before = self.settings.read_bytes()
+        for args in ((KEY, str(self.work.repo), 1), ("unknown", str(self.work.repo), True), (KEY, None, True)):
+            self.assertFalse(api.client_link_workdir(*args)["ok"])
+        self.assertFalse(api.client_group_project_folders()[0]["linked"])
+        linked = api.client_link_workdir(KEY, str(self.work.repo), True)
+        self.assertEqual(linked["project_folder"], added["project_folder"])
+        self.assertEqual(api.client_group_project_folders(), [linked["project_folder"]])
+        self.assertFalse(path.exists())
+        self.assertEqual(self.settings.read_bytes(), before)
+        api = Api(read_json(self.config), self.store, config_path=self.config)
+        self.assertTrue(api.client_set_preferences(dict(project_instructions=True))["ok"])
+        self.assertTrue(path.exists())
+        self.assertIn("SessionStart", read_json(self.settings)["hooks"])
+        self.assertIn(json.dumps(str(self.work.repo)), global_file.read_text("utf8"))
+        files = sorted(map(str, (path, path.parent / ".git/info/exclude", self.settings, global_file)))
+        self.assertEqual(api.client_preferences()["project_instructions_files"], files)
+        self.assertEqual(api.client_devices_status()["project_instructions_files"], files)
+        self.assertTrue(api.client_set_preferences(dict(project_instructions=False))["ok"])
+        self.assertEqual(api.client_devices_status()["project_instructions_files"], [])
+        self.assertFalse(path.exists())
+        self.assertNotIn("SessionStart", read_json(self.settings).get("hooks", {}))
+        self.assertTrue(api.client_set_preferences(dict(project_instructions=True))["ok"])
+        self.push = False
+        preview = api.client_leave_group_preview(KEY)
+        self.assertTrue(path.exists())
+        self.assertTrue(api.client_leave_group_confirm(KEY, preview["preview_hash"], True)["ok"])
+        self.assertFalse(path.exists())
+        self.assertFalse(global_file.exists())
+        self.assertEqual(api.client_projects_list()["projects"], [])
+
     def test_unlink_preserves_modified_hook(self):
         write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         self.add(workdir=self.work.repo)
@@ -670,6 +725,7 @@ class GroupAdminTests(GroupAdminFixture):
         hooks.append(custom)
         write_json(self.settings, settings)
         admin.remove_group(self.config, self.store, KEY)
+        self.assertFalse((self.work.repo / "CLAUDE.local.md").exists())
         self.assertEqual(read_json(self.settings), {"hooks": {"SessionStart": [{"hooks": [custom]}]}})
 
     def test_window_confirmation_and_cli(self):

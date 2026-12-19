@@ -109,7 +109,8 @@ def status(config, provider):
         row.update(fields)
         if not key:
             raise ValueError("请先保存 API 密钥")
-        row.update(configured=True, masked_tail=f"尾号 {key[-4:]}")
+        # Compatibility marker for the wizard's saved/delete controls. No key bytes.
+        row.update(configured=True, masked_tail="••••")
     except ValueError as error:
         row["error"] = str(error)
     return row

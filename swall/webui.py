@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache, partial, wraps
 from inspect import signature
 from pathlib import Path
+import base64
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import uuid
 import webbrowser
 
 from . import backends, changes, desktop, gitio, health, history, i18n, notices, outbox, placement, richtext, setupapi
+from . import device_attachments, device_files, device_rules, device_staging, private_dir
 from .groups import group_key, group_label
 from .migration import migrate
 from .gitio import checked_sha
@@ -31,7 +33,7 @@ from .leaving import Leaving
 from .parser import FormatError, parse_letter
 from .scan import ack as acknowledge
 from .send import MAX_REPLY_CHARS, deliver, inbox_url, letter_timestamp_and_title, make_preview
-from .state import FileLock, LockBusy, _mutex, _plain_directory, read_json, write_json
+from .state import FileLock, LockBusy, _mutex, _plain_directory, read_json, safe_child, write_json
 
 
 _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff", "handoff_many", "ignore", "open_letter",
@@ -46,6 +48,7 @@ _TASKBAR_ICON_SIZE = 24
 _APP_ID = "ProjectUta.GroupchatSafetyWall"
 _UI_OPEN_WAIT = 30  # seconds a new window process waits for the one whose windows have just been closed to end
 _TARGETS_TTL = 60  # Installed assistants are expensive to probe on refresh.
+_SCREENSHOT_LIMIT = 32 * 1024**2  # Bound the in-memory clipboard decode.
 
 
 class _NoBridgeAttributes:
@@ -102,13 +105,26 @@ def _with_result_code(operation):
         "client_create_bridge_preview": "join_failed", "client_create_bridge_confirm": "join_failed",
         "client_preferences": "preferences_failed", "client_set_preferences": "preferences_failed",
     }.get(operation.__name__)
+    if operation.__name__.startswith(("client_device_", "client_project", "client_devices_choose",
+                                      "client_devices_send", "client_devices_messages")):
+        fallback = "device_failed" if operation.__name__.startswith("client_device") else "project_failed"
     if not fallback:
         return operation
 
     @wraps(operation)
     def coded(*args, **kwargs):
         result = operation(*args, **kwargs)
-        result.setdefault("code", "ok" if result.get("ok") else fallback)
+        if result.get("needs_choice"):
+            code = "needs_choice"
+        elif result.get("blocked"):
+            code = "scan_blocked"
+        elif result.get("ok") is False:
+            code = fallback
+        elif "path" in result and result["path"] is None:
+            code = "cancelled"
+        else:
+            code = "ok"
+        result.setdefault("code", code)
         return result
     return coded
 
@@ -154,6 +170,8 @@ def _write(method, *, persist=False, windows=False):
                 self._refresh(groups=posted, kinds=["notices"])
         elif result.get("ok"):
             device_write = method.__name__ in ("client_devices_send", "client_devices_confirm",
+                                               "client_device_card_confirm", "client_device_card_continue",
+                                               "client_device_file_action", "client_device_files_delete",
                                                "client_devices_start_confirm")
             if device_write or method.__name__ in ("open_device_chat", "toggle_drawer", "_toggle_requested"):
                 self._device_wake.set()
@@ -267,9 +285,90 @@ def _reply_all(item, repo):
 
 
 class Api(ClientApi):
+    def _dialog(self, kind, **options):
+        window = self._chat_window if self._chat_open and self._chat_window else self._window
+        return window.create_file_dialog(kind, **options)
+
+    @_read
+    def client_devices_choose_folder(self, initial_path=None):
+        return _choose_folder(self, initial_path, chat=True)
+
+    @_read
+    def client_device_pick_files(self):
+        import webview
+
+        selected = self._dialog(webview.FileDialog.OPEN, allow_multiple=True) or ()
+        if not isinstance(selected, (tuple, list)) or not all(
+                isinstance(path, str) and Path(path).is_absolute() for path in selected):
+            raise ValueError(t("arg_invalid", self._lang()))
+        return {"ok": True, "files": list(selected)}
+
+    @_read
+    def client_device_choose_save_path(self, default_name=""):
+        import webview
+
+        if default_name != "" and device_attachments.basename(default_name) != default_name:
+            raise ValueError(device_attachments.INVALID)
+        folder = device_files.save_folder(self._store, self._settings().get("device_save_dir"))
+        folder.mkdir(exist_ok=True)
+        path = self._dialog(webview.FileDialog.SAVE, directory=str(folder), save_filename=default_name)
+        if not path:
+            return {"path": None}
+        if isinstance(path, (tuple, list)) and len(path) == 1:
+            path = path[0]
+        if not isinstance(path, str) or not path.isprintable() or not Path(path).is_absolute():
+            raise ValueError(device_attachments.INVALID)
+        return {"path": path}
+
+    @_read
+    def client_device_save_screenshot(self, name, data_url):
+        # Never use the page's localized display name as a filesystem path.
+        prefix = "data:image/png;base64,"
+        if (not isinstance(name, str) or not isinstance(data_url, str) or not data_url.startswith(prefix)
+                or len(data_url) - len(prefix) > 4 * ((_SCREENSHOT_LIMIT + 2) // 3)):
+            raise ValueError(t("arg_invalid", self._lang()))
+        try:
+            image = base64.b64decode(data_url[len(prefix):], validate=True)
+        except ValueError:
+            raise ValueError(t("arg_invalid", self._lang())) from None
+        if len(image) > _SCREENSHOT_LIMIT or not image.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError(t("arg_invalid", self._lang()))
+        # Pending sends can outlive the window. Isolate even same-second pastes.
+        directory = safe_child(self._store.data, "tmp-screenshot-" + uuid.uuid4().hex)
+        private_dir.create(directory)
+        path = directory / datetime.now().strftime("截图_%Y%m%d_%H%M%S.png")  # i18n: wire
+        try:
+            with path.open("xb") as stream:
+                stream.write(image)
+        except OSError:
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
+        return {"ok": True, "path": str(path)}
+
+    # The staging manager serializes chunks independently of unrelated UI writes.
+    @_read
+    def client_device_stage_begin(self, name, size):
+        return self._staging.begin(name, size)
+
+    @_read
+    def client_device_stage_chunk(self, stage_id, offset, data_b64):
+        return self._staging.chunk(stage_id, offset, data_b64)
+
+    @_read
+    def client_device_stage_finish(self, stage_id, sha256=None):
+        return self._staging.finish(stage_id, sha256)
+
+    @_read
+    def client_device_stage_cancel(self, stage_id):
+        return self._staging.cancel(stage_id)
+
+    client_device_files_list = _read(ClientApi.client_device_files_list)
+    client_device_card_continue_options = _read(ClientApi.client_device_card_continue_options)
     client_devices_status = _read(ClientApi.client_devices_status)
     client_devices_discover = _read(ClientApi.client_devices_discover)
     client_devices_messages = _read(ClientApi.client_devices_messages)
+    client_projects_list = _read(ClientApi.client_projects_list)
+    client_device_project_get = _read(ClientApi.client_device_project_get)
     admin_groups = _persist(ClientApi.admin_groups)
     announce_preview = _persist(ClientApi.announce_preview)
     announce_send = _persist(ClientApi.announce_send)
@@ -347,6 +446,8 @@ class Api(ClientApi):
         self._window = None
         self._config = config
         self._store = store
+        device_rules.startup(store, config)
+        self._staging = device_staging.Staging(store)
         self._repos = {group_key(r): r for r in config["repos"]}
         self._write_lock = Lock()
         self._leaving = Leaving()
@@ -518,6 +619,7 @@ class Api(ClientApi):
         i18n.save(self._store.data, id)
         if id != before:
             health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
+        device_rules.refresh(self._store, self._config)
         if self._set_title:
             self._set_title(id)   # The window's own title, in the new language.
         mode, _ = backends.selection(self._config, self._store.data)
@@ -1799,10 +1901,10 @@ def _client_result(api, name, operation, *args, **kwargs):
                 if joining:
                     row.setdefault("code", "join_failed")
             row["error"] = message
+        if "masked_tail" in row:
+            row["masked_tail"] = "••••" if row.get("configured") else None
         if row.get("id") == "api-openai":
             row["label"] = t("openai_label", lang)
-        if row.get("masked_tail"):
-            row["masked_tail"] = "•••• " + row["masked_tail"][-4:]
         if row.get("available") is False and row.get("detail"):
             row["detail"] = i18n.diagnostic(row["detail"], lang)
         return row
@@ -1963,7 +2065,7 @@ def _show_panel(api, panel):
 
 def _device_snapshot(state):
     jobs = {key: row for key, row in state["outbox"].items() if row.get("kind") == "device"}
-    return state.get("devices"), jobs
+    return state.get("devices"), jobs, state.get("device_files")
 
 
 def _watch_ui(api, token, stop, wait_request=None):
@@ -2039,7 +2141,11 @@ def _watch_ui(api, token, stop, wait_request=None):
                 device_snapshot = snapshot
             local = (previous and stamp[1:3] == previous[1:3] and stamp[4:] == previous[4:]
                      and api._store.already_broadcast((previous[0], previous[3]), (stamp[0], stamp[3])))
-            if local and not due:
+            # A long-running upload broadcasts only on completion. Surface
+            # intermediate outbox checkpoints while its worker is still busy.
+            uploading = devices_changed and any(job.get("sources") and "sig" not in job["envelope"]
+                                                 for job in device_snapshot[1].values())
+            if local and not due and not uploading:
                 previous = stamp
             if stamp != previous or due:
                 if previous is None or stamp[1] != previous[1]:
@@ -2167,6 +2273,29 @@ def _toggle_requested(api, started_ms, *, hotkey=False):
     return {"ok": True}
 
 
+def _register_chat_drop(window):
+    from webview.dom import DOMEventHandler
+
+    def dropped(event):
+        # pywebview 6 enriches the serialized event, not the browser File.
+        ticket = event.get("dotBridgeDropId")
+        if not isinstance(ticket, str):
+            return
+        paths = []
+        for item in event["dataTransfer"].get("files", []):
+            path = item.get("pywebviewFullPath")
+            with suppress(OSError, ValueError):
+                if (path and Path(path).is_absolute() and Path(path).name == item.get("name")
+                        and Path(path).is_file() and Path(path).stat().st_size == item.get("size")):
+                    paths.append(path)
+                    continue
+            paths.append(None)
+        detail = json.dumps(dict(ticket=ticket, paths=paths))
+        window.run_js(f"window.dispatchEvent(new CustomEvent('device-drop-paths', {{detail:{detail}}}))")
+
+    window.dom.document.on("drop", DOMEventHandler(dropped, prevent_default=True, stop_propagation=False))
+
+
 def _start_shell(webview, api, token, gui, scan_focus):
     monitors = _monitors(webview)
     settings = api._settings()
@@ -2200,6 +2329,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
             if sys.platform == "win32":
                 from .win_resize import register_edges
                 win.events.loaded += register_edges
+            win.events.loaded += _register_chat_drop
         else:
             api._window = win
         _expose(win, api)
@@ -2413,7 +2543,7 @@ def _run_locked(config, store, token, focus, resident=None, *, config_path=None)
     _start_shell(webview, api, token, gui, focus)
 
 
-def _choose_folder(api, start=None, *, unopened=None):
+def _choose_folder(api, start=None, *, unopened=None, chat=False):
     """The system's folder picker on the api's window, opened at start, else at the default working folder, else at
     the install folder. Only the path comes back, nothing is written: {"path": null} when it is cancelled. When the
     picker itself fails, a copy of unopened comes back if one is given; otherwise the error is raised."""
@@ -2424,7 +2554,8 @@ def _choose_folder(api, start=None, *, unopened=None):
                 and os.path.isdir(directory)):
             break
     try:
-        selected = api._window.create_file_dialog(webview.FileDialog.FOLDER, directory=directory)
+        dialog = api._dialog if chat else api._window.create_file_dialog
+        selected = dialog(webview.FileDialog.FOLDER, directory=directory)
     except Exception:
         if unopened is None:
             raise
@@ -2473,6 +2604,7 @@ class _Wizard(Api):
             "completed_at": datetime.now().astimezone().isoformat(),
             "version": health.install_code(root) or "dev",
         })
+        return {"ok": True, "code": "ok", "project_folders": self.client_group_project_folders()}
 
     @_read
     def setup_later(self):
@@ -2533,11 +2665,15 @@ def _watch_setup(api, window, request, token, stop):
 
     while not stop.wait(0.25):
         try:
-            if read_json(request) != token:
+            focus = read_json(request)
+            step = focus.get("step") if isinstance(focus, dict) else None
+            if (focus.get("token") if isinstance(focus, dict) else focus) != token:
                 continue
             with api._leaving.lock:
                 api._leaving.reopen()
                 _post_setup(window, show)
+            if step in setupapi.SETUP_STEPS:
+                window.run_js(f"window.dispatchEvent(new CustomEvent('setup-step', {{detail:{json.dumps(step)}}}))")
             request.unlink()   # only now: while it is there, the process does not end (_last_look)
         except (OSError, ValueError):
             continue
@@ -2556,6 +2692,9 @@ def _retitle_setup(window, version, lang):
 
 def run_setup(config, store, *, config_path=None):
     ready = os.environ.pop("DOTBRIDGE_SETUP_READY", "")
+    step = os.environ.pop("DOTBRIDGE_SETUP_STEP", "")
+    if step not in setupapi.SETUP_STEPS:
+        step = None
 
     def acknowledge():
         if len(ready) == 32 and all(c in "0123456789abcdef" for c in ready):
@@ -2575,7 +2714,7 @@ def run_setup(config, store, *, config_path=None):
         with _mutex(lock.guard):   # in one step, as _last_look does: see there
             closing = owner.get("closing") or read_json(lock.path) != owner
             if not closing:
-                write_json(request, owner["token"])
+                write_json(request, dict(token=owner["token"], step=step) if step else owner["token"])
         if closing:
             return False
         if ready:
@@ -2601,7 +2740,8 @@ def run_setup(config, store, *, config_path=None):
             api._drawer_open = False
             width, height, x, y = _geometry(_work_area(webview), drawer=False, chat_size=[880, 640])
             vibrant = sys.platform == "darwin" and _mac_vibrancy()
-            url = (Path(__file__).with_name("web") / "v2/setup.html").as_uri() + "#setup-window"
+            url = (Path(__file__).with_name("web") / "v2/setup.html").as_uri()
+            url += "#setup-window" + (f"?step={step}" if step else "")
             version = health.install_code(store.data.parent)
             title = _setup_title(_window_language(api), version)
             window = webview.create_window(

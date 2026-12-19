@@ -9,17 +9,32 @@
   <script src="i18n.js"></script>
   <script src="i18n/chat.js"></script>
   <script src="i18n/common.js"></script>
+  <script src="i18n/devices.js"></script>
+  <script src="i18n/folders.js"></script>
   <script src="i18n/groupadmin.js"></script>
   <script src="i18n/mock.js"></script>
   <script src="i18n/notices.js"></script>
   <script src="i18n/preview.js"></script>
+  <script src="i18n/rules.js"></script>
   <script src="i18n/shell.js"></script>
+  <script src="i18n/transfer.js"></script>
+  <script src="i18n/wizard.js"></script>
   <script src="mock.js"></script>
   <script src="devices.js" defer></script>
   <script src="chat.js" defer></script>
 </head>
 <body>
   <main class="chat-window is-open" id="chat-window">
+    <aside class="device-sidebar device-only-el" id="device-sidebar">
+      <div class="device-sidebar-scroll">
+        <div class="device-sidebar-list" id="device-sidebar-list" role="list"></div>
+        <div class="device-sidebar-add-wrap">
+          <button class="device-sidebar-add-btn" id="device-sidebar-add-btn" type="button"></button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="chat-main">
     <header class="chat-head" id="chat-head">
       <div class="chat-head-left">
         <span class="group-badge" id="chat-badge">DB</span>
@@ -47,6 +62,7 @@
     </header>
 
     <div class="chat-feed-wrap">
+        <div class="device-filter-bar is-hidden-el device-only-el" id="device-filter-bar" role="tablist"></div>
       <div class="chat-feed" id="chat-feed"></div>
       <button class="jump-latest-btn" id="jump-latest-btn" type="button" aria-label="回到最新消息" title="回到最新消息" aria-hidden="true" tabindex="-1" data-i18n-attr="aria-label:chat.jump_latest;title:chat.jump_latest">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
@@ -76,17 +92,16 @@
         </div>
         <div class="type-chip-group group-only-el" id="chip-type-group" role="radiogroup" aria-label="消息类型" data-i18n-attr="aria-label:chat.type_group_aria"></div>
         <span class="mini-chip is-locked is-hidden-el group-only-el" id="chip-type-locked" data-i18n="common.letter_type_reply">回复</span>
+          <div class="device-project-picker device-only-el" id="device-project-picker">
+            <button class="mini-chip to-picker-trigger device-project-trigger" id="device-project-btn" type="button" aria-expanded="false" aria-haspopup="menu">
+              <span class="device-project-btn-label" id="device-project-label"></span>
+              <span class="to-caret" aria-hidden="true">▾</span>
+            </button>
+            <div class="to-dropdown device-project-menu is-hidden-el" id="device-project-menu" role="menu"></div>
+          </div>
         <span class="mini-chip is-locked device-only-el" id="device-to-chip"></span>
-        <button class="mini-chip device-only-el" id="device-task-chip" type="button" aria-pressed="false" data-i18n-js>任务</button>
       </div>
 
-      <div class="device-dir-bar is-hidden-el device-only-el" id="device-dir-bar">
-        <label class="device-dir-label" id="device-dir-label" for="device-dir-input" data-i18n-js>工作目录说明（不授予访问权限）</label>
-        <div class="device-dir-input-wrap">
-          <input class="device-dir-input" id="device-dir-input" type="text" maxlength="1000" autocomplete="off">
-          <span class="device-dir-count" id="device-dir-count">0 / 1000</span>
-        </div>
-      </div>
       <div class="device-composer-locked is-hidden-el device-only-el" id="device-composer-locked" role="status"></div>
 
       <div class="send-confirm is-hidden-el" id="send-confirm" role="region" tabindex="-1" aria-label="发送前确认" data-i18n-attr="aria-label:chat.confirm_title">
@@ -105,12 +120,28 @@
         </div>
       </div>
 
+        <div class="device-pending-files is-hidden-el device-only-el" id="device-pending-files" role="region"></div>
+        <input class="is-hidden-el" id="device-file-input" type="file" multiple tabindex="-1" aria-hidden="true">
+
       <div class="composer-row">
+          <button class="device-attach-btn device-only-el" id="device-attach-btn" type="button"></button>
+          <button class="device-attach-btn device-paste-card-btn device-only-el" id="device-paste-card-btn" type="button"></button>
         <textarea class="composer-input" id="composer-input" rows="2" placeholder="写一句消息…" data-i18n-js></textarea>
         <button class="composer-send" id="composer-send" aria-keyshortcuts="Control+Enter Meta+Enter" type="button" data-i18n-js>发送</button>
       </div>
     </div>
+    </div>
+
+    <div class="device-drop-overlay is-hidden-el device-only-el" id="device-drop-overlay" aria-hidden="true">
+      <div class="device-drop-card">
+        <span class="device-drop-icon" id="device-drop-icon" aria-hidden="true"></span>
+        <div class="device-drop-title" id="device-drop-title"></div>
+        <div class="device-drop-sub" id="device-drop-sub"></div>
+      </div>
+    </div>
   </main>
+
+  <div class="context-menu device-file-menu" id="device-file-menu" role="menu" aria-hidden="true"></div>
 
   <dialog class="chat-dialog" id="chat-find" aria-labelledby="find-heading">
     <header><h2 id="find-heading"></h2><button class="icon-close" type="button" id="find-close" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button></header>

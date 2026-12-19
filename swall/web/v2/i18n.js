@@ -232,6 +232,9 @@
   var api = {
     LANGS: LANGS.slice(),
     add: add,
+    message: function (ns, key, vars, code) {
+      return format(lookup(ns + "." + key, code || lang()) || key, vars);
+    },
     has: has,
     T: T,
     TN: TN,

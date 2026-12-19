@@ -129,7 +129,7 @@ def invite_row(raw, login, *, allow_existing=False, platform=NOT_JOINED):
     return "".join(lines).encode("utf-8")
 
 
-def parse_header(lines, roster):
+def parse_header(lines, roster, *, memo=False):
     """信头验证也用于匹配往来信；正文和回执里的名字不参与匹配。"""
     if lines[0] != "---":
         return FormatError("第一行必须为 ---")
@@ -155,7 +155,7 @@ def parse_header(lines, roster):
     recipients = tuple(s.strip(" \t") for s in fields.get("to", "").split(","))
     if any(not name or name not in roster for name in recipients):
         return FormatError("to 中的每个名字都必须在成员名单内")
-    if sender in recipients or len(set(recipients)) != len(recipients):
+    if (sender in recipients and not memo) or len(set(recipients)) != len(recipients):
         return FormatError("to 不得包含发件人或重复名字")
     mention = fields.get("mention", "是")  # i18n: wire
     if mention not in {"是", "否"}:  # i18n: wire
@@ -192,7 +192,7 @@ def same_except_ticks(old, new) -> bool:
         return before[start:] == after[start:]
 
 
-def parse_letter(filename: str, text: str, roster: set[str], *, legacy: bool = False) -> Letter | FormatError:
+def parse_letter(filename: str, text: str, roster: set[str], *, legacy: bool = False, memo=False) -> Letter | FormatError:
     """legacy=True 只给 history 显示 archive/ 里的信用：协议加“## 已读确认”之前归档的旧信
     完全没有这一节，按全员已读处理，其余格式要求不变。扫描、发送、交接都不用它。"""
     if not valid_filename(filename):
@@ -203,7 +203,7 @@ def parse_letter(filename: str, text: str, roster: set[str], *, legacy: bool = F
     # 只按 LF 切行，保留原始 CR，用于正文、指纹及精确修改回执。
     raw = text.split("\n")
     lines = [line.removesuffix("\r") for line in raw]
-    header = parse_header(lines, roster)
+    header = parse_header(lines, roster, memo=memo)
     if isinstance(header, FormatError):
         return header
     end_header, fields, recipients = header

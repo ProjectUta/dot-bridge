@@ -5,11 +5,14 @@ from contextvars import ContextVar
 from datetime import date
 from functools import wraps
 from pathlib import Path
+import os
+import subprocess
 import sys
 import time
 
 from . import apibackends, credstore, device_mail, devices, updates
-from .setupapi import SetupApi
+from . import device_files, device_project, device_rules, projects
+from .setupapi import SETUP_STEPS, SetupApi
 from .groups import analysis_allowed, group_key, group_label, require_writable
 from .parser import valid_filename
 from . import analyze, announcements, outbox, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
@@ -18,14 +21,25 @@ SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferenc
                   "client_devices_status", "client_devices_discover", "client_devices_start_preview",
                   "client_devices_start_confirm", "client_setup_status", "client_setup_install", "client_setup_install_poll",
                   "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
+                  "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
                   "client_api_providers", "client_api_save", "client_api_delete", "client_api_test")
-CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_devices_preview", "client_devices_confirm",
+CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "client_devices_preview", "client_devices_confirm",
+                  "client_device_pick_files", "client_devices_choose_folder", "client_device_choose_save_path",
+                  "client_device_save_screenshot",
+                  "client_device_stage_begin", "client_device_stage_chunk",
+                  "client_device_stage_finish", "client_device_stage_cancel",
+                  "client_device_file_action", "client_device_files_list", "client_device_files_delete",
+                  "client_projects_list", "client_project_add", "client_project_remove", "client_project_open",
+                  "client_device_project_get", "client_device_project_set", "client_device_card_preview",
+                  "client_device_card_confirm",
+                  "client_device_card_continue_options",
+                  "client_device_card_continue",
                   "client_devices_messages", "client_devices_send", "client_devices_dismiss_notice", "open_device_chat",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
                   "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
                   "client_groups", "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
                   "set_theme", "set_tray_enabled", "set_close_action", "set_hotkey", "set_remarks",
-                  "set_reminder_mode", "set_group_label", "client_link_workdir", "client_unlink_workdir",
+                  "set_reminder_mode", "set_group_label", "client_unlink_workdir",
                   "client_choose_workdir", "client_scan_now",
                   "client_open_group", "client_chat_target", "client_chat_focus",
                   "client_open_review", "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
@@ -64,15 +78,103 @@ def _roster(listed):
 class ClientApi(SetupApi):
     _language_unsaved = False   # client_handshake could not save the first language
 
-    def client_devices_messages(self, peer):
-        return device_mail.messages(self._store, peer)
+    @_api_write
+    def client_device_file_action(self, id, action, path=None, confirmed=False):
+        return device_files.action(self._config, self._store, id, action, path, confirmed)
+
+    def client_device_files_list(self):
+        return device_files.listing(self._store)
+
+    @_api_write
+    def client_device_files_delete(self, ids, preview_hash=None, confirmed=False):
+        result = device_files.delete(self._config, self._store, ids, preview_hash, confirmed)
+        if result.get("warning"):
+            result["warning"] = i18n.diagnostic(result["warning"], self._lang())
+        return result
+
+    @_api_write
+    def client_device_card_preview(self, device, card_json, path=None, repo_mode=None, repo=None):
+        from . import sendcli
+        try:
+            card = device_project.parse_card(card_json)
+        except ValueError:
+            card = device_project.parse_card(card_json, draft=True)
+        return sendcli.card_preview(self._config, self._store, device, card, path=path, repo_mode=repo_mode, repo=repo)
+
+    @_api_write
+    def client_device_card_confirm(self, preview_hash):
+        from . import sendcli
+        return sendcli.card_confirm(self._config, self._store, preview_hash)
+
+    def client_device_card_continue_options(self, card_id):
+        from .handoff import card_targets, target_label
+        state = self._store.read()
+        data = state.get("devices", {})
+        item = data.get("messages", {}).get(card_id)
+        if (data.get("status") != "active" or not item or "card" not in item or item["to"] != data["repo"]["me"]
+                or card_id in state.get("card_history", {})):
+            raise ValueError(device_mail.STALE)
+        lang = self._lang()
+        ids = card_targets(self._config)
+        default = state.get("last_card_target")
+        targets = [dict(id=k, label=i18n.t("card_manual", lang) if k == "manual" else target_label(k, lang))
+                   for k in ids]
+        project = device_project.coordinates(item["card"])
+        return dict(ok=True, targets=targets, default=default if default in ids else ids[0],
+                    workspace=device_project.suggest(self._config, self._store, project))
+
+    @_api_write
+    def client_device_card_continue(self, card_id, target, workspace, preview_hash=None, confirmed=False):
+        if preview_hash is not None and (confirmed is not True or not preview_hash):
+            raise ValueError(devices.STALE)
+        values = dict(id=card_id, target=target, workspace=workspace)
+        return devices.change(self._config, self._store, "continue", values, preview_hash)
+
+    def client_projects_list(self):
+        rows = projects.listing(self._store)
+        return dict(ok=True, projects=[dict(r, exists=Path(r["path"]).is_dir()) for r in rows])
+
+    @_api_write
+    def client_project_add(self, path, preview_hash=None, confirmed=False):
+        return projects.add(self._store, path, preview_hash, confirmed)
+
+    @_api_write
+    def client_project_remove(self, id):
+        projects.lookup(self._store, id)
+        with projects.edit(self._store) as db:
+            projects.forget(db, id)
+        return dict(ok=True)
+
+    @_api_write
+    def client_project_open(self, id):
+        from .handoff import _open_target
+        folder = Path(projects.lookup(self._store, id)["path"])
+        if not folder.is_dir() or folder.resolve() != folder:
+            raise ValueError(i18n.t("project_missing", self._lang()))
+        _open_target(folder)
+        return dict(ok=True)
+
+    def client_device_project_get(self, peer):
+        from .state import read_json
+        db = read_json(self._store.data / "projects.json", {})
+        return dict(ok=True, project_id=db.get("choices", {}).get(peer))
+
+    @_api_write
+    def client_device_project_set(self, peer, project_id=None):
+        return projects.choose(self._store, peer, project_id)
+
+    def client_devices_messages(self, peer, project="all"):
+        return device_mail.messages(self._store, peer, project)
 
     @_api_write
     def client_devices_send(self, values):
-        return device_mail.enqueue(self._config, self._store, values)
+        result = device_mail.enqueue(self._config, self._store, values)
+        if result.get("queued") and values.get("files"):
+            self._staging.queued(values["files"])
+        return result
 
     def client_devices_status(self):
-        return devices.status(self._store)
+        return devices.status(self._store, self._config, self._group_config_path().parent.resolve())
 
     @_api_write
     def client_devices_dismiss_notice(self, notice_id):
@@ -120,9 +222,43 @@ class ClientApi(SetupApi):
         health.ring(self._store.data)   # The tray redraws its tooltip in this language.
         return {"ok": True, "language": lang}
 
-    def open_setup_wizard(self):
-        desktop.launch("setup")
-        return {"ok": True}
+    def open_setup_wizard(self, step=None):
+        if step is not None and step not in SETUP_STEPS:
+            return dict(ok=False, code="arg_invalid", error=i18n.t("arg_invalid", self._lang()))
+        desktop.launch("setup", step=step)
+        self._health_cache = None
+        return {"ok": True, "code": "ok"}
+
+    def client_group_project_folders(self):
+        from .groupadmin import project_folder
+        return [project_folder(repo) for repo in self._repos.values()]
+
+    def client_open_project_folder(self, group):
+        from .groupadmin import _find, _read_config, project_folder
+        repo = self._repos.get(group) if isinstance(group, str) else None
+        if repo and self._config_path is not None:
+            # A separate setup/CLI process may have removed or relinked the group.
+            try:
+                current = _find(_read_config(self._config_path), group)
+            except (OSError, ValueError):
+                current = None
+            if not current or current.get("workdir") != repo.get("workdir"):
+                repo = None
+        if not repo or not repo.get("workdir"):
+            return dict(ok=False, code="project_unlinked", error=i18n.t("project_unlinked", self._lang()))
+        row = project_folder(repo)
+        if not row["exists"]:
+            return dict(ok=False, code="project_missing", error=i18n.t("project_missing", self._lang()))
+        try:
+            if sys.platform == "win32":
+                os.startfile(row["path"], "explore")
+            elif sys.platform == "darwin":
+                subprocess.Popen(["/usr/bin/open", row["path"]])
+            else:
+                subprocess.Popen(["xdg-open", row["path"]])
+        except OSError:
+            return dict(ok=False, code="project_open_failed", error=i18n.t("project_open_failed", self._lang()))
+        return {"ok": True, "code": "ok"}
 
     def _default_workdir(self, settings):
         return settings.get("default_workdir", str(self._group_config_path().parent.resolve() / "work"))
@@ -140,13 +276,24 @@ class ClientApi(SetupApi):
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
                     handoff_target=target if target != "file" else None, handoff_saved=saved,
                     handoff_options=[dict(id=k, label=target_label(k, lang)) for k in available],
+                    project_instructions=settings.get("project_instructions", True) is True,
+                    project_instructions_status=device_rules.status(self._store, lang),
+                    project_instructions_files=device_rules.files(
+                        self._store, self._config, self._group_config_path().parent.resolve()),
+                    device_save_dir=settings.get("device_save_dir"),
+                    device_save_path=str(device_files.save_folder(self._store, settings.get("device_save_dir"))),
                     default_workdir=self._default_workdir(settings), code="ok", backend=backend if chosen else None,
                     choice_required=not chosen, skip_notice=i18n.t("no_ai_confirm", lang))
 
     def client_set_preferences(self, values):
         lang = self._lang()
         if (not isinstance(values, dict) or not values
-                or values.keys() - {"language", "handoff_target", "default_workdir"}):
+                or type(values.get("project_instructions", True)) is not bool
+                or values.keys() - {"language", "handoff_target", "default_workdir", "device_save_dir",
+                                    "project_instructions"}):
+            raise ValueError(i18n.t("arg_invalid", lang))
+        save_dir = values.get("device_save_dir")
+        if save_dir is not None and not device_files.save_folder(self._store, save_dir).is_dir():
             raise ValueError(i18n.t("arg_invalid", lang))
         language = values.get("language", lang)
         if not isinstance(language, str) or language not in i18n.LANGS:
@@ -164,6 +311,11 @@ class ClientApi(SetupApi):
             if not valid:
                 raise i18n.coded(ValueError(i18n.t("workdir_invalid", lang)), "workdir_invalid")
         backends.update_settings(self._store.data, values)
+        if "project_instructions" in values:
+            from . import groupadmin
+            groupadmin.apply_project_settings(self._group_config_path(), self._config, self._store)
+        if "language" in values:
+            device_rules.refresh(self._store, self._config)
         if "language" in values:
             if language != lang:
                 health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
@@ -197,10 +349,10 @@ class ClientApi(SetupApi):
             if not isinstance(entries, dict):
                 raise ValueError("config.json 的 api_backends 必须是对象")
             entries[provider] = fields
-            with credstore.replacing(provider, key, fields["base_url"]) as tail:
+            with credstore.replacing(provider, key, fields["base_url"]):
                 write_json(path, config)
             self._config["api_backends"] = entries
-        return dict(ok=True, masked_tail=tail)
+        return dict(ok=True, configured=True)
 
     @_api_write
     def client_api_delete(self, provider):
@@ -537,18 +689,20 @@ class ClientApi(SetupApi):
         self._reload_groups()
         return result
 
-    def client_link_workdir(self, group, folder):
+    def client_link_workdir(self, group, folder, confirmed=True):
         """Links (or changes) a group's working folder; a read-only group too: only this device's files change."""
         from .groupadmin import link_workdir
         lang = self._lang()
         if not isinstance(group, str) or group not in self._repos:
             raise ValueError(i18n.t("missing_repo", lang))
+        if confirmed is not True:
+            return dict(ok=False, code="confirm_required", error=i18n.t("project_link_confirm", lang))
         folder = folder.strip() if isinstance(folder, str) else ""
         if not folder.isprintable() or not Path(folder).expanduser().is_absolute():
             raise i18n.coded(ValueError(i18n.t("workdir_invalid", lang)), "workdir_invalid")
         result = link_workdir(self._group_config_path(), self._store, group, folder)
         self._reload_groups()
-        return dict(ok=True, group=result["key"], workdir=result["workdir"])
+        return dict(result, group=result["key"], code="linked")
 
     def client_unlink_workdir(self, group):
         from .groupadmin import unlink_workdir
@@ -556,7 +710,7 @@ class ClientApi(SetupApi):
             raise ValueError(i18n.t("missing_repo", self._lang()))
         result = unlink_workdir(self._group_config_path(), self._store, group)
         self._reload_groups()
-        return dict(ok=True, group=result["key"], workdir=None)
+        return dict(result, group=result["key"], code="unlinked")
 
     def client_create_bridge_preview(self, link, platform, agents_line=False, branch=None, workdir=None, clone_dir=None):
         from .bridgeadmin import create_bridge
@@ -1054,10 +1208,10 @@ class ClientApi(SetupApi):
 
     def _device_chat_target(self, peer):
         roster = devices.status(self._store)
-        if roster["status"] != "active" or not isinstance(peer, str) or peer == roster["me"]:
+        if roster["status"] != "active" or not isinstance(peer, str):
             return None
         for member in roster["devices"]:
-            if member["id"] == peer and not member["local"]:
+            if member["id"] == peer:
                 return {"device": peer, "label": member["name"]}
         return None
 

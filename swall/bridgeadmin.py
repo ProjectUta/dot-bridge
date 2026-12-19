@@ -140,7 +140,7 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
                 raise ValueError("群组已被另一个窗口加入")
         except Exception as error:
             raise RuntimeError(f"桥已推送，本机登记失败，请用 add-group 加入：{error}") from error
-        return dict(ok=True, key=key, code="created", status="已建桥", sha=sha, path=str(dest), reuse=reuse)  # i18n: wire
+        return dict(ok=True, key=key, code="created", status="已建桥", sha=sha, project_folder=admin.project_folder(entry), path=str(dest), reuse=reuse)  # i18n: wire
 
 
 @contextmanager

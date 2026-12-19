@@ -350,7 +350,7 @@ class BridgeTests(unittest.TestCase):
     def test_setup_status_rows_read_in_the_wizard_language(self):
         status = {"ok": True, "git": {"available": False, "error": "找不到可用的 git，请检查 dugite-native 签名、Gatekeeper 和隔离属性"},
                   "gh": {"available": False, "error": "gh 缺少必要选项，请安装 2.107.0"},
-                  "api": [{"id": "api-openai", "label": "OpenAI 兼容 API", "configured": True, "masked_tail": "尾号 4321"},
+                  "api": [{"id": "api-openai", "label": "OpenAI 兼容 API", "configured": True, "masked_tail": "••••"},
                           {"id": "api-gemini", "label": "Gemini API", "configured": False, "masked_tail": None,
                            "error": "请先保存 API 密钥"}]}
         self.use("zh")
@@ -361,13 +361,13 @@ class BridgeTests(unittest.TestCase):
                                                 "Gatekeeper and quarantine attributes.")
         self.assertEqual(shown["gh"]["error"], "Required gh flags missing. Install 2.107.0.")
         self.assertEqual([(row["label"], row["masked_tail"], row.get("error")) for row in shown["api"]],
-                         [("OpenAI-compatible API", "•••• 4321", None), ("Gemini API", None, "Save an API key first.")])
+                         [("OpenAI-compatible API", "••••", None), ("Gemini API", None, "Save an API key first.")])
         self.use("ja")
         shown = webui._client_result(self.api, "client_setup_status", lambda api: status)
         self.assertEqual(shown["git"]["error"],
                          "git が見つかりません。dugite-native の署名、Gatekeeper、隔離属性を確認してください。")
         self.assertEqual([(row["label"], row["masked_tail"], row.get("error")) for row in shown["api"]],
-                         [("OpenAI 互換 API", "•••• 4321", None), ("Gemini API", None, "先にキーを保存してください。")])
+                         [("OpenAI 互換 API", "••••", None), ("Gemini API", None, "先にキーを保存してください。")])
 
     def test_my_devices_warnings_and_errors_read_in_the_interface_language(self):
         with self.store.edit() as state:
@@ -386,7 +386,7 @@ class BridgeTests(unittest.TestCase):
                 status = self.bridge["client_devices_status"]()
                 self.assertEqual((status["warning"], status["notices"]), (warning, [notice]))
                 self.assertEqual(self.bridge["client_devices_start_preview"]("bogus", {}), {"ok": False, "error": invalid})
-                self.assertEqual(self.api.client_devices_messages("1" * 32), {"ok": False, "error": warning})
+                self.assertEqual(self.api.client_devices_messages("1" * 32), {"ok": False, "code": "device_failed", "error": warning})
 
 
 if __name__ == "__main__":

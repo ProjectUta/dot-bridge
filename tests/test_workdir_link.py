@@ -77,7 +77,9 @@ class LinkChangeUnlinkTests(WorkdirFixture):
 
         # Link: the account and the session hook are merged in, the file as it was is the backup.
         result = api.client_link_workdir(KEY, "  " + str(work) + "  ")
-        self.assertEqual(result, dict(ok=True, group=KEY, workdir=str(work)))
+        self.assertEqual((result["ok"], result["group"], result["workdir"], result["code"]),
+                         (True, KEY, str(work), "linked"))
+        self.assertEqual(result["project_folder"]["path"], str(work))
         merged = read_json(settings)
         self.assertEqual(merged["env"]["BRIDGE_ME"], "bob")
         self.assertEqual(self.hooks(merged), [self.ours(work)])
@@ -100,7 +102,8 @@ class LinkChangeUnlinkTests(WorkdirFixture):
         self.assertEqual(api.drawer_data()["groups"][0]["workdir"], str(other))
 
         # Unlink: the hook goes, BRIDGE_ME stays; the group has no working folder, in the window too.
-        self.assertEqual(api.client_unlink_workdir(KEY), dict(ok=True, group=KEY, workdir=None))
+        self.assertEqual({k: v for k, v in api.client_unlink_workdir(KEY).items() if k in ("ok", "code", "group", "workdir")},
+                         dict(ok=True, code="unlinked", group=KEY, workdir=None))
         self.assertEqual(read_json(moved), {"env": {"BRIDGE_ME": "bob"}})
         self.assertIsNone(self.entry()["workdir"])
         self.assertNotIn("workdir", api.drawer_data()["groups"][0])
@@ -278,7 +281,8 @@ class FailureTests(WorkdirFixture):
                 for path, content in files.items():
                     path.write_bytes(content)
                 self.assertTrue(api.client_link_workdir(KEY, str(work))["ok"])
-                self.assertEqual(api.client_unlink_workdir(KEY), dict(ok=True, group=KEY, workdir=None))
+                self.assertEqual({k: v for k, v in api.client_unlink_workdir(KEY).items() if k in ("ok", "code", "group", "workdir")},
+                         dict(ok=True, code="unlinked", group=KEY, workdir=None))
                 self.assertIsNone(self.entry()["workdir"])
                 self.assertTrue(api.client_link_workdir(KEY, str(work))["ok"])
                 self.assertEqual(api.client_link_workdir(KEY, str(other))["workdir"], str(other))

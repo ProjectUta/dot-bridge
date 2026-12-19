@@ -602,6 +602,7 @@
     var baseGroups = [
       {
         group: "moonfen/field-notes",
+        workdir: "/demo/moonfen/field-notes",
         label: "月沼观测站",  // i18n: preview
         me: "mistfin",
         unread: 2,
@@ -625,6 +626,8 @@
       },
       {
         group: "moonfen/trail-map",
+        workdir: "/demo/moonfen/trail-map",
+        folderMissing: true,
         label: "栈道地图组",  // i18n: preview
         me: "mistfin",
         unread: 2,
@@ -1266,7 +1269,7 @@
         skip_notice: "跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。转交的信件会标明“未经 AI 分析”。你随时可以在设置里改用 CLI 或 API。请确认是否跳过。",
         no_ai_label: "不使用 AI 分析",
         need_key: "请先保存 API 密钥",
-        tail_prefix: "尾号 ",
+        invalid_argument: "参数无效",
         invalid_job: "无效的引导任务",
         job_busy: "另一个安装或登录任务正在进行中",
         need_confirm: "请先确认后再继续",
@@ -1284,7 +1287,7 @@
         skip_notice: "Local checks will still run and block as usual, but AI analysis and result cards will be disabled. Handed-off letters will be marked as not analyzed by AI. You can switch to CLI or API anytime in Settings. Confirm skipping?",
         no_ai_label: "No AI analysis",
         need_key: "Save an API key first",
-        tail_prefix: "ending ",
+        invalid_argument: "Invalid argument",
         invalid_job: "Invalid setup job",
         job_busy: "Another install or login job is already running",
         need_confirm: "Confirmation is required before continuing",
@@ -1302,7 +1305,7 @@
         skip_notice: "スキップ後もローカル検査は通常どおり実行・ブロックされますが、AI 分析と結果カードは表示されません。引き継ぐ手紙には「AI 分析なし」と明記されます。設定からいつでも CLI や API に変更できます。スキップしますか？",
         no_ai_label: "AI 分析なし",
         need_key: "先にAPIキーを保存してください",
-        tail_prefix: "末尾 ",
+        invalid_argument: "引数が無効です",
         invalid_job: "無効なセットアップジョブです",
         job_busy: "別のインストールまたはログイン処理が実行中です",
         need_confirm: "続行する前に確認が必要です",
@@ -1327,8 +1330,6 @@
         id: "api-anthropic",
         label: "Anthropic API",
         configured: false,
-        masked_tail: null,
-        tail_digits: null,
         model: "claude-haiku-5-5",
         base_url: mockHttps("api.anthropic.com/v1"),
         default_base_url: mockHttps("api.anthropic.com/v1"),
@@ -1338,8 +1339,6 @@
         id: "api-openai",
         label: previewText("preview.provider_openai"),
         configured: false,
-        masked_tail: null,
-        tail_digits: null,
         model: "gpt-5.4-mini",
         base_url: mockHttps("api.openai.com/v1"),
         default_base_url: mockHttps("api.openai.com/v1"),
@@ -1349,8 +1348,6 @@
         id: "api-gemini",
         label: "Gemini API",
         configured: false,
-        masked_tail: null,
-        tail_digits: null,
         model: "gemini-3.6-flash",
         base_url: mockHttps("generativelanguage.googleapis.com/v1beta"),
         default_base_url: mockHttps("generativelanguage.googleapis.com/v1beta"),
@@ -1566,12 +1563,8 @@
       st.cli[2].version = "1.4.0";
       st.cli[2].logged_in = null;
       st.providers[0].configured = true;
-      st.providers[0].tail_digits = "9104";
-      st.providers[0].masked_tail = setupMockMsg(lang, "tail_prefix") + "9104";
       delete st.providers[0].error;
       st.providers[1].configured = true;
-      st.providers[1].tail_digits = "4821";
-      st.providers[1].masked_tail = setupMockMsg(lang, "tail_prefix") + "4821";
       delete st.providers[1].error;
       st.backend = "claude";
       st.choice_required = false;
@@ -1801,14 +1794,13 @@
   function localizeSetupProviders(st) {
     var lang = DotBridgeI18n.lang();  // the page's, as the provider name below (the stand-in follows the page)
     var needKey = setupMockMsg(lang, "need_key");
-    var tailPrefix = setupMockMsg(lang, "tail_prefix");
     var openAiLabel = previewText("preview.provider_openai");
     return st.providers.map(function (p) {
       var row = {
         id: p.id,
         label: p.id === "api-openai" ? openAiLabel : p.label,
         configured: Boolean(p.configured),
-        masked_tail: p.configured && p.tail_digits ? (tailPrefix + p.tail_digits) : null,
+        masked_tail: p.configured ? "••••" : null,
         model: p.model,
         base_url: p.base_url
       };
@@ -1908,6 +1900,11 @@
   function mockDisplayName(userId, group) {
     var remarks = mockState.remarks[group] || {};
     return remarks[userId] || userId;
+  }
+
+  function mockProjectFolder(g) {
+    return { group: g.group, label: g.label, path: g.workdir || null,
+      linked: Boolean(g.workdir), exists: Boolean(g.workdir && !g.folderMissing) };
   }
 
   function findMockGroup(key) {
@@ -2151,16 +2148,90 @@
   var previewCounter = 0;
   var deviceLetters = [
     {from: laptop.id, to: desk.id, id: "a".repeat(64), seq: 1, at: "2026-01-02T12:00:00Z",
-      body: "收到了。", read: true, task: false, directory: "", delivery: "published", handoff_ready: false},
+      body: "收到了。", read: true, delivery: "published", handoff_ready: false},
     {from: desk.id, to: laptop.id, id: "b".repeat(64), seq: 1, at: "2026-01-02T12:01:00Z",
-      body: "整理下一步计划", task: true, directory: "果园项目", read: false,
+      body: "请查收附件", read: false,
       delivery: "published", analysis_state: "ready", handoff_ready: true,
       analysis_error: null, prior_risk: null, analysis_notice: null,
-      analysis: {risk_level: "low", suspicious_instructions: [], said: "整理下一步计划", did: "", situation: "",
+      analysis: {risk_level: "low", suspicious_instructions: [], said: "请查收附件", did: "", situation: "",
         translated_title: "", translated_body: ""}}
   ];
   var resetBy = "新电脑";
   /* i18n-exempt-end */
+
+  function mockFile(id, name, kind, state) {
+    var reason = {
+      risky: previewText("transfer.risky"),
+      verify_failed: previewText("transfer.verification"),
+      upload_failed: previewText("transfer.upload")
+    };
+    return {id: id, name: name, size: 5557452, kind: kind, state: state,
+      progress: /^(uploading|downloading)$/.test(state) ? 37 : state === "waiting" ? 0 : 100,
+      reason: reason[state] || "", notice: "", thumb: null, local: state === "saved"};
+  }
+  var projectChoices = {}, pendingProject;
+  var mockProjects = ["group", "continue", "handoff", "user", "user"].map(function (source, i) {
+    var name = ["field", "orchard", "journal", "garden", "moved"][i];
+    return {id: "project-" + i, name: name, added_by: source, exists: i !== 4,
+      path: (i === 1 ? "/demo/projects/" : "/demo/") + name, repo: i < 3 ? "Fern/" + name : null,
+      last_used: new Date().toISOString()};
+  });
+  function projectTag(id) {
+    var row = mockProjects.find(function (p) { return p.id === id; });
+    return row && {name: row.name, repo: row.repo};
+  }
+  function thread(r, peer) { return (r.from === laptop.id ? r.to : r.from) === peer; }
+  deviceLetters[1].project = projectTag("project-0");
+  deviceLetters.push({id: "f".repeat(64), seq: 2, from: laptop.id, to: laptop.id, body: "备忘：整理项目资料",  // i18n: preview
+    at: "2026-01-03T12:00:00Z", read: true, delivery: "published", project: projectTag("project-3")});
+  var pendingCard, lastTarget = "codex";
+  function addCard(id, to, card, state) {
+    var row = {id: id, from: to === laptop.id ? desk.id : laptop.id, to: to, body: "", card: card,
+      seq: deviceLetters.length + 10, at: new Date().toISOString(), delivery: "published",
+      read: state === "continued", card_state: state, handoff_ready: state === "pending", chain: []};
+    var parent = deviceLetters.find(function (r) { return r.id === card.continues; });
+    if (parent && parent.card) row.chain = parent.chain.concat({id: parent.id,
+      device: parent.from === laptop.id ? laptop.name : desk.name, from_ai: parent.card.from_ai});
+    if (state === "continued") Object.assign(row, {continued_at: row.at, continued_by: lastTarget});
+    if (state !== "sent") Object.assign(row, {analysis_state: "none", analysis: null, analysis_error: null,
+      prior_risk: null, analysis_notice: "请核对交接单与代码是否一致"});  // i18n: preview
+    row.project = {name: card.repo.split("/").pop(), repo: card.repo};
+    deviceLetters.push(row);
+    return row;
+  }
+  var sampleCard = {repo: "Fern/orchard", branch: "feature/fruit", commit: "c".repeat(40),
+    from_ai: "Claude Code", done: ["完成果树筛选"], unfinished: ["导出功能"], next: ["补充测试"], notes: []};  // i18n: preview
+  addCard("c".repeat(64), laptop.id, sampleCard, "continued");
+  addCard("d".repeat(64), desk.id, Object.assign({}, sampleCard, {from_ai: "Codex", continues: "c".repeat(64),
+    done: ["完成导出功能"], unfinished: [], next: ["核对表头"]}), "sent");  // i18n: preview
+  addCard("e".repeat(64), laptop.id, Object.assign({}, sampleCard, {from_ai: "Antigravity", continues: "d".repeat(64),
+    done: ["核对表头"], unfinished: ["回归测试"], notes: ["使用示例数据"]}), "pending");  // i18n: preview
+
+  deviceLetters[1].files = [
+    ["waiting", "intro.mp4", "video"], ["downloading", "voice.m4a", "audio"],
+    ["scanning", "report.md", "document"], ["saved", "photo.png", "image"],
+    ["risky", "report.pdf.exe", "executable"], ["verify_failed", "notes.zip", "archive"],
+    ["cloud_deleted", "demo.pptx", "presentation"], ["local_deleted", "data.csv", "spreadsheet"]
+  ].map(function (f, i) { return mockFile("in-" + i, f[1], f[2], f[0]); });
+  ["uploading", "sending", "sent", "upload_failed"].forEach(function (state, i) {
+    deviceLetters.push({id: "out-" + i, seq: i + 2, at: "2026-01-02T12:0" + (i + 2) + ":00Z",
+      from: laptop.id, to: desk.id, body: "", read: false, handoff_ready: false,
+      delivery: state === "sent" ? "published" : state === "upload_failed" ? "failed" : "pending",
+      files: [mockFile("out-file-" + i, "sample-" + i + ".json", "code", state)]});
+  });
+
+  function mockFiles() {
+    return deviceLetters.flatMap(function (m) { return m.files || []; });
+  }
+
+  function instructionFiles() {
+    if (setupMock.project_instructions === false) return [];
+    var paths = ["/demo/project/CLAUDE.local.md", "/demo/project/.claude/settings.local.json"];
+    if (deviceMode === "active" && deviceMembers.length > 1) {
+      paths.push("/demo/.claude/CLAUDE.md", "/demo/.codex/AGENTS.md", "/demo/.gemini/GEMINI.md");
+    }
+    return paths.sort();
+  }
 
   function deviceStatus() {
     var warnings = {reset: previewText("preview.device_reset_warning", { name: resetBy }),
@@ -2169,16 +2240,21 @@
     var active = deviceMode === "active";
     var list = deviceMode === "disabled" ? [] : deviceMembers;
     return {ok: true, status: deviceMode, warning: warnings[deviceMode] || "", default_name: "Notebook",
+      project_instructions_status: DotBridgeI18n.message("transfer", "project_rules", null, setupMock.language),
+      project_instructions_files: instructionFiles(),
       default_repository: "dot-bridge-devices", key: list.length ? deviceKey : null, me: list.length ? laptop.id : null,
       code: deviceMode === "waiting" ? "482 913" : null, tail: list.length ? deviceTail : null,
       requests: active ? deviceRequests : [], synced_at: list.length ? deviceRequest.at : null,
       notices: active && !deviceNoticeDismissed ? [previewText("preview.device_dropped_notice")] : [],
       notice_ids: active && !deviceNoticeDismissed ? ["mock-notice"] : [],
       devices: list.map(function (m) {
-        return Object.assign({}, m, {local: m.id === laptop.id, last_activity: deviceRequest.at, unread: active ? deviceLetters.filter(function (r) {
-          return r.from === m.id && r.to === laptop.id && !r.read;
-        }).length : 0});
-      })};
+        var messages = deviceLetters.filter(function (r) { return active && thread(r, m.id); })
+          .sort(function (a, b) { return b.at.localeCompare(a.at) || b.seq - a.seq; });
+        var last = messages[0];
+        return Object.assign({}, m, {local: m.id === laptop.id, last_activity: deviceRequest.at,
+          last_at: last ? last.at : null, last_preview: last ? (last.body || last.card?.repo || last.files?.[0]?.name || "").slice(0, 100) : "",
+          unread: messages.filter(function (r) { return r.from !== laptop.id && r.to === laptop.id && !r.read; }).length});
+      }).sort(function (a, b) { return (b.last_at || "").localeCompare(a.last_at || "") || a.name.localeCompare(b.name); })};
   }
 
   function deviceWrite(start, action, values, hash, confirmed, confirm) {
@@ -2202,18 +2278,16 @@
       var result = {ok: true, action: action, key: deviceKey, me: laptop.id, tail: deviceTail,
         preview_hash: token, name: values.name, target: values.target || member, request: request,
         devices: deviceMembers, id: values.id, sender: sender, analysis: item && item.analysis,
-        raw: sender && recipient && (sender.name + " → " + recipient.name + "\n\n" + item.body
-          + (item.directory ? "\n\n工作目录说明（不授予访问权限）\n" + item.directory : ""))};  // i18n: preview (the letter as it is written)
+        raw: sender && recipient && (sender.name + " → " + recipient.name + "\n\n" + item.body)};
       if (action === "enable") Object.assign(result, {private: true, visibility: previewText("preview.device_repo_visibility"),
         files: [".bridge/DEVICES", ".bridge/devices/log.jsonl"]});
-      if (action === "handoff" && item) result.goal = item.task ? "plan" : "brief";
+      if (action === "handoff" && item) result.goal = "brief";
       if (action === "reset") result.warning = previewText("preview.device_reset_all_warning");
       if (request) result.warning = previewText("preview.device_pair_check");
       if (action === "send") {
         result.warnings = [];
         result.recipient = deviceMembers.find(function (m) { return m.id === values.to; });
-        result.envelope = {from: laptop.id, to: values.to, body: values.body, task: values.task || false,
-          directory: values.directory || "", seq: deviceLetters.length + 1};
+        result.envelope = {from: laptop.id, to: values.to, body: values.body, seq: deviceLetters.length + 1};
       }
       deviceReceipt.envelope = result.envelope;
       return Promise.resolve(result);
@@ -2248,10 +2322,12 @@
 
   function mockDeviceTarget(peer) {
     var member = deviceMembers.find(function (m) { return m.id === peer; });
-    if (deviceMode !== "active" || !member || member === laptop) return null;
+    if (deviceMode !== "active" || !member) return null;
     return { device: peer, label: member.name };
   }
 
+  var mockStages = new Map();
+  var mockStageId = 0;
   var DotBridgeData = {
     DEVICE_TARGET_KEY: DEVICE_TARGET_KEY,
     openDeviceChat: function (peer) {
@@ -2285,22 +2361,308 @@
     devicesConfirm: function (action, values, hash, confirmed) {
       return deviceWrite(false, action, values, hash, confirmed, true);
     },
+    projectsList: function () {
+      return isPywebviewPresent() ? callApi("client_projects_list", []) : Promise.resolve({ok: true, projects: mockProjects});
+    },
+    projectAdd: function (path, hash, confirmed) {
+      if (isPywebviewPresent()) return callApi("client_project_add", [path, hash || null, confirmed === true]);
+      if (!hash) {
+        pendingProject = {ok: true, preview_hash: (++previewCounter).toString(16).padStart(64, "0"),
+          project: {id: "user-" + previewCounter, path: path, name: path.split(/[\\/]/).pop(), repo: null, added_by: "user"}};
+        return Promise.resolve(pendingProject);
+      }
+      if (!confirmed || pendingProject?.preview_hash !== hash || pendingProject.project.path !== path) return Promise.resolve({ok: false});
+      var project = Object.assign({last_used: new Date().toISOString(), exists: true}, pendingProject.project);
+      pendingProject = null;
+      mockProjects.push(project);
+      return Promise.resolve({ok: true, project: project});
+    },
+    projectRemove: function (id) {
+      if (isPywebviewPresent()) return callApi("client_project_remove", [id]);
+      mockProjects = mockProjects.filter(function (p) { return p.id !== id; });
+      Object.keys(projectChoices).forEach(function (k) { if (projectChoices[k] === id) delete projectChoices[k]; });
+      return Promise.resolve({ok: true});
+    },
+    projectOpen: function (id) {
+      return isPywebviewPresent() ? callApi("client_project_open", [id]) :
+        Promise.resolve({ok: mockProjects.some(function (p) { return p.id === id && p.exists; })});
+    },
+    deviceProjectGet: function (peer) {
+      return isPywebviewPresent() ? callApi("client_device_project_get", [peer]) :
+        Promise.resolve({ok: true, project_id: projectChoices[peer] || null});
+    },
+    deviceProjectSet: function (peer, id) {
+      if (isPywebviewPresent()) return callApi("client_device_project_set", [peer, id || null]);
+      projectChoices[peer] = id;
+      return Promise.resolve({ok: true, project_id: id || null});
+    },
+    uninstallSummary: function () {
+      return Promise.resolve({kept: ["Fern/journal"], residue: [{path: "/demo/.claude/CLAUDE.md", reason: previewText("transfer.marker")}]});
+    },
+    deviceCardPreview: function (device, json, path, mode, repo) {
+      if (isPywebviewPresent()) return callApi("client_device_card_preview", [device, json, path || null, mode || null, repo || null]);
+      var card;
+      try { card = typeof json === "string" ? JSON.parse(json) : json; } catch (_) { card = null; }
+      if (card && !card.repo && ["done","unfinished","next","notes"].every(function (k) { return Array.isArray(card[k]); })) {
+        path = path || "/demo/garden";
+        if (!mode) return Promise.resolve({ok: true, folder: path, code: "needs_choice", needs_choice: true, recommended: "new",
+          options: ["new", "shared", "existing"]});
+        if (!["new","shared","existing"].includes(mode) || (mode === "existing" && !repo)) return Promise.resolve({ok: false});
+        var name = path.split(/[\\/]/).pop(), slug = name.replace(/[^a-z0-9_-]/ig, "-");
+        var key = mode === "new" ? "Fern/" + slug : mode === "shared" ? deviceKey : repo;
+        var branch = mode === "new" ? "main" : (mode === "shared" ? "projects/" : "dotbridge/") + slug;
+        var hits = /blocked|secret/i.test(path) ? [previewText("transfer.secret")] : [];
+        var message = previewText("transfer.archive") + new Date().toISOString();
+        var plan = {ok: !hits.length, mode: mode, folder: path, repo: key, private: true, orphan: mode !== "new",
+          branch: branch, init: true, ignore: true, push: true, files_count: 2, total_size: 512,
+          top_level: {"config.txt": 1, ".gitignore": 1}, scan: {ok: !hits.length, hits: hits, bytes: 512},
+          steps: ["git init -b main", previewText("transfer.write_ignore"),
+            mode === "new" ? previewText("transfer.create_repo", {repo: key}) : previewText("transfer.orphan", {branch: branch}),
+            previewText("transfer.origin", {repo: key}), message, previewText("transfer.scan"),
+            previewText("transfer.push", {branch: branch}), previewText("transfer.send_card")], commit_message: message};
+        if (hits.length) return Promise.resolve(Object.assign(plan, {code: "scan_blocked", blocked: true, error: previewText("transfer.blocked")}));
+        pendingCard = Object.assign(plan, {device: desk, project: {name: name, repo: key}, files: [], body: "",
+          card: Object.assign({from_ai: "AI"}, card, {repo: key, branch: branch, commit: null}),
+          preview_hash: (++previewCounter).toString(16).padStart(64, "0")});
+        return Promise.resolve(pendingCard);
+      }
+      if (!card || !card.repo || !card.branch || !/^[a-f0-9]{40}$/.test(card.commit) ||
+          !["done","unfinished","next","notes"].every(function (k) { return Array.isArray(card[k]); }) ||
+          Object.keys(card).some(function (k) { return !Object.hasOwn(sampleCard, k) && k !== "continues"; }))
+        return Promise.resolve({ok: false, error: previewText("transfer.invalid")});
+      pendingCard = {ok: true, device: desk, card: Object.assign({from_ai: "AI"}, card),
+        body: "", files: [], preview_hash: (++previewCounter).toString(16).padStart(64, "0")};
+      return Promise.resolve(pendingCard);
+    },
+    deviceCardConfirm: function (hash) {
+      if (isPywebviewPresent()) return callApi("client_device_card_confirm", [hash]);
+      if (!pendingCard || pendingCard.preview_hash !== hash) return Promise.resolve({ok: false, error: previewText("transfer.retry")});
+      if (!pendingCard.card.commit) pendingCard.card.commit = "b".repeat(40);
+      var sent = addCard(mockHexHash(hash), desk.id, pendingCard.card, "sent");
+      if (pendingCard.project) sent.project = pendingCard.project;
+      pendingCard = null;
+      return Promise.resolve({ok: true, task_id: hash, status: "delivered", queued: false});
+    },
+    deviceCardContinueOptions: function (id) {
+      if (isPywebviewPresent()) return callApi("client_device_card_continue_options", [id]);
+      return Promise.resolve({ok: true, targets: [{id: "claude-cli", label: "Claude Code"}, {id: "codex", label: "Codex"},
+        {id: "agy", label: "Antigravity"}, {id: "api-openai", label: "OpenAI API"},
+        {id: "manual", label: previewText("transfer.manual")}], default: lastTarget, workspace: "/demo/projects/orchard"});
+    },
+    deviceCardContinue: function (id, target, workspace, hash, confirmed) {
+      if (isPywebviewPresent()) return callApi("client_device_card_continue", [id, target, workspace, hash || null, confirmed === true]);
+      var row = deviceLetters.find(function (r) { return r.id === id && r.card_state === "pending"; });
+      if (!row || /bad|wrong|dirty/i.test(workspace)) return Promise.resolve({ok: false, error: previewText("transfer.workspace")});
+      var key = JSON.stringify([id, target, workspace]);
+      if (!hash) {
+        deviceReceipt = {hash: (++previewCounter).toString(16).padStart(64, "0"), identity: key};
+        return Promise.resolve({ok: true, id: id, target: target, workspace: workspace, card: row.card,
+          raw: JSON.stringify(row.card), preview_hash: deviceReceipt.hash});
+      }
+      if (!confirmed || !deviceReceipt || hash !== deviceReceipt.hash || key !== deviceReceipt.identity)
+        return Promise.resolve({ok: false, error: previewText("transfer.retry")});
+      deviceReceipt = null;
+      lastTarget = target;
+      var state = {card_state: "continued", continued_at: new Date().toISOString(), continued_by: target};
+      Object.assign(row, state, {handoff_ready: false, read: true});
+      return Promise.resolve(Object.assign({ok: true, launched: target !== "manual", queued: true,
+        sheet: target === "manual" ? JSON.stringify(row.card) + "\nhandoff --to DEVICE --stdin --continues " + id : undefined}, state));
+    },
+    deviceStageBegin: function (name, size) {
+      if (isPywebviewPresent()) return callApi("client_device_stage_begin", [name, size]);
+      var id = String(++mockStageId);
+      mockStages.set(id, { name: name, size: size, offset: 0 });
+      return Promise.resolve({ ok: true, stage_id: id });
+    },
+    deviceStageChunk: function (id, offset, data) {
+      if (isPywebviewPresent()) return callApi("client_device_stage_chunk", [id, offset, data]);
+      var stage = mockStages.get(id);
+      if (!stage || stage.offset !== offset) return Promise.resolve({ ok: false });
+      stage.offset += atob(data).length;
+      return Promise.resolve({ ok: stage.offset <= stage.size });
+    },
+    deviceStageFinish: function (id, sha256) {
+      if (isPywebviewPresent()) return callApi("client_device_stage_finish", [id, sha256 || null]);
+      var stage = mockStages.get(id);
+      if (!stage || stage.offset !== stage.size) return Promise.resolve({ ok: false });
+      mockStages.delete(id);
+      return Promise.resolve({ ok: true, path: "/mock/uploads/" + stage.name });
+    },
+    deviceStageCancel: function (id) {
+      if (isPywebviewPresent()) return callApi("client_device_stage_cancel", [id]);
+      mockStages.delete(id);
+      return Promise.resolve({ ok: true });
+    },
+    devicePickFiles: function () {
+      if (isPywebviewPresent()) {
+        return waitForPywebviewApi().then(function (api) {
+          var fn = api && (api.client_device_pick_files || api.device_pick_files || api.choose_files);
+          if (typeof fn !== "function") {
+            return { ok: false, unavailable: true, files: [] };
+          }
+          try {
+            return Promise.resolve(fn.call(api)).then(function (res) {
+              if (!res || typeof res !== "object") return { ok: false, files: [] };
+              return res;
+            }, function (err) {
+              return { ok: false, error: (err && err.message) || String(err || ""), files: [] };
+            });
+          } catch (err) {
+            return { ok: false, error: (err && err.message) || String(err || ""), files: [] };
+          }
+        });
+      }
+      return Promise.resolve({ ok: false, fallback: true, files: [] });
+    },
+    deviceChooseFolder: function (initialPath) {
+      if (isPywebviewPresent()) {
+        return waitForPywebviewApi().then(function (api) {
+          var fn = api && (api.client_devices_choose_folder || api.client_choose_folder || api.setup_choose_folder);
+          if (typeof fn !== "function") {
+            return { ok: false, unavailable: true, path: null };
+          }
+          try {
+            return Promise.resolve(initialPath ? fn.call(api, initialPath) : fn.call(api)).then(function (res) {
+              if (!res || typeof res !== "object") return { ok: false, path: null };
+              if (res.ok === false) return { ok: false, path: null, error: res.error || "" };
+              var picked = (typeof res.path === "string" && res.path.trim()) ? res.path.trim() : null;
+              return { path: picked };
+            }, function (err) {
+              return { ok: false, path: null, error: (err && err.message) || String(err || "") };
+            });
+          } catch (err) {
+            return { ok: false, path: null, error: (err && err.message) || String(err || "") };
+          }
+        });
+      }
+      var mockPath = (typeof initialPath === "string" && initialPath.trim()) ? initialPath.trim() : "/demo/Fern/orchard";
+      return Promise.resolve({ path: mockPath });
+    },
+    deviceChooseSavePath: function (defaultName) {
+      if (isPywebviewPresent()) {
+        return waitForPywebviewApi().then(function (api) {
+          var fn = api && (api.client_device_choose_save_path || api.choose_save_path);
+          if (typeof fn !== "function") {
+            return { ok: false, unavailable: true, path: null };
+          }
+          try {
+            return Promise.resolve(fn.call(api, defaultName || "")).then(function (res) {
+              if (!res || typeof res !== "object") return { ok: false, path: null };
+              if (res.ok === false) return { ok: false, path: null, error: res.error || "" };
+              var picked = (typeof res.path === "string" && res.path.trim()) ? res.path.trim() : null;
+              return { path: picked };
+            }, function (err) {
+              return { ok: false, path: null, error: (err && err.message) || String(err || "") };
+            });
+          } catch (err) {
+            return { ok: false, path: null, error: (err && err.message) || String(err || "") };
+          }
+        });
+      }
+      return Promise.resolve({ ok: false, unavailable: true, path: null });
+    },
+    deviceSaveScreenshot: function (name, dataUrl) {
+      if (isPywebviewPresent()) {
+        return waitForPywebviewApi().then(function (api) {
+          var fn = api && (api.client_device_save_screenshot || api.save_clipboard_image);
+          if (typeof fn !== "function") {
+            return { ok: false, unavailable: true, path: null };
+          }
+          try {
+            return Promise.resolve(fn.call(api, name, dataUrl)).then(function (res) {
+              return res && typeof res === "object" ? res : { ok: false, path: null };
+            }, function (err) {
+              return { ok: false, path: null, error: (err && err.message) || String(err || "") };
+            });
+          } catch (err) {
+            return { ok: false, path: null, error: (err && err.message) || String(err || "") };
+          }
+        });
+      }
+      return Promise.resolve({ ok: true, path: "/mock/screenshots/" + String(name || "screenshot.png") });
+    },
+    deviceFileAction: function (id, action, path, confirmed) {
+      if (isPywebviewPresent()) return callApi("client_device_file_action", [id, action, path || null, confirmed === true]);
+      var file = mockFiles().find(function (f) { return f.id === id; });
+      if (!file || (action === "keep_anyway" && !confirmed)) return Promise.resolve({ok: false});
+      if (["open", "reveal", "save_as"].includes(action) && !file.local) {
+        return Promise.resolve({
+          ok: false,
+          error: previewText("transfer.missing")
+        });
+      }
+      var next = {retry: "uploading", cancel: "cancelled", keep_anyway: "saved", discard: "discarded", redownload: "downloading"}[action];
+      if (next) Object.assign(file, mockFile(id, file.name, file.kind, next));
+      return Promise.resolve({ok: true});
+    },
+    deviceFilesList: function () {
+      if (isPywebviewPresent()) return callApi("client_device_files_list", []);
+      var rows = deviceLetters.flatMap(function (m) {
+        return m.delivery !== "published" ? [] : (m.files || []).filter(function (f) {
+          return f.state !== "cloud_deleted";
+        }).map(function (f) { return Object.assign({sender: m.from, to: m.to, at: m.at}, f); });
+      });
+      return Promise.resolve({ok: true, files: rows, total: rows.reduce(function (n, f) { return n + f.size; }, 0)});
+    },
+    deviceFilesDelete: function (ids, hash, confirmed) {
+      if (isPywebviewPresent()) return callApi("client_device_files_delete", [ids, hash || null, confirmed === true]);
+      var files = mockFiles().filter(function (f) { return ids.includes(f.id); });
+      if (!hash) {
+        deviceReceipt = {identity: JSON.stringify(ids), hash: (++previewCounter).toString(16).padStart(64, "0")};
+        return Promise.resolve({ok: true, files: files, preview_hash: deviceReceipt.hash,
+          warning: previewText("transfer.delete_warning")});
+      }
+      if (!confirmed || !deviceReceipt || deviceReceipt.hash !== hash || deviceReceipt.identity !== JSON.stringify(ids))
+        return Promise.resolve({ok: false});
+      deviceReceipt = null;
+      files.forEach(function (f) { f.state = "cloud_deleted"; });
+      return Promise.resolve({ok: true});
+    },
     devicesSend: function (values) {
       if (isPywebviewPresent()) return callApi("client_devices_send", [values]);
-      if (!mockDeviceTarget(values.to) || values.me !== laptop.id || values.tail !== deviceTail || !values.body) {
+      if (!mockDeviceTarget(values.to) || values.me !== laptop.id || values.tail !== deviceTail ||
+          (!values.body && !(values.files || []).length) || Object.keys(values).some(function (k) { return !["to","me","tail","files","body","project_id"].includes(k); })) {
         return Promise.resolve({ok: false, error: previewText("preview.device_message_changed")});
       }
       var id = (++previewCounter).toString(16).padStart(64, "0");
+      var kindMap = {
+        image: "jpg jpeg png gif bmp webp heic tif tiff avif ico",
+        audio: "m4a mp3 aac flac wav ogg opus",
+        video: "mp4 webm mov avi mkv m4v",
+        document: "pdf docx odt txt md rtf epub",
+        spreadsheet: "csv tsv xlsx ods",
+        presentation: "pptx odp",
+        archive: "zip rar 7z gz tar tgz bz2 xz",
+        code: "py rb go rs cpp h java ts css json xml yaml yml toml sql c swift kt lua jsx tsx",
+        executable: "exe msi bat cmd ps1 vbs js jar scr lnk app pkg dmg sh"
+      };
+      function mockKind(fname) {
+        var ext = String(fname || "").toLowerCase().split(".").pop();
+        var keys = Object.keys(kindMap);
+        for (var k = 0; k < keys.length; k += 1) {
+          if (kindMap[keys[k]].split(" ").indexOf(ext) !== -1) return keys[k];
+        }
+        return "other";
+      }
+      if ("project_id" in values) projectChoices[values.to] = values.project_id;
       deviceLetters.push({id: id, seq: deviceLetters.length + 1, from: laptop.id, to: values.to,
-        body: values.body, task: Boolean(values.task), directory: values.directory || "",
-        at: new Date().toISOString(), delivery: "pending", read: false});
+        project: projectTag(values.project_id),
+        body: values.body,
+        files: (values.files || []).map(function (path, i) {
+          var fname = String(path || "").split(/[\\/]/).pop() || ("file-" + i);
+          return mockFile(id + "-" + i, fname, mockKind(fname), "uploading");
+        }),
+        at: new Date().toISOString(), delivery: "pending", read: values.to === laptop.id});
       return Promise.resolve({ok: true, queued: true, job: id, launched: false, groups: []});
     },
-    devicesMessages: function (peer) {
-      if (isPywebviewPresent()) return callApi("client_devices_messages", [peer]);
-      if (deviceMode !== "active") return Promise.resolve({ok: false, error: previewText("preview.devices_off")});
+    devicesMessages: function (peer, project) {
+      if (isPywebviewPresent()) return callApi("client_devices_messages", [peer, project || "all"]);
+      if (deviceMode !== "active") return Promise.resolve({ok: false, error: previewText("transfer.disabled")});
       return Promise.resolve({ok: true, messages: deviceLetters.filter(function (r) {
-        return r.from === peer || r.to === peer;
+        if (!thread(r, peer)) return false;
+        if (!project || project === "all") return true;
+        if (project === "none") return !r.project;
+        return r.project?.name === (projectTag(project)?.name || project);
       })});
     },
     language: getQueryParam("lang") || mockState.language || "zh",
@@ -3180,7 +3542,8 @@
 
     // A group's working folder (the sidebar's working folder card). The preview takes any absolute path, except
     // ones that name what goes wrong: "missing" (no such folder) and "other" (a clone of another repository).
-    linkWorkdir: function (group, folder) {
+    linkWorkdir: function (group, folder, confirmed) {
+      if (confirmed !== undefined && confirmed !== true) return Promise.resolve({ok: false, code: "confirm_required"});
       if (isPywebviewPresent()) return callApi("client_link_workdir", [group, folder]);
       var groupObj = findMockGroup(group);
       if (!groupObj) {
@@ -3197,7 +3560,7 @@
         return Promise.resolve({ ok: false, code: "workdir_mismatch", error: previewText("preview.workdir_origin_mismatch") });
       }
       groupObj.workdir = path;
-      return Promise.resolve({ ok: true, group: groupObj.group, workdir: path });
+      return Promise.resolve({ ok: true, code: "linked", project_folder: mockProjectFolder(groupObj), group: groupObj.group, workdir: path });
     },
 
     unlinkWorkdir: function (group) {
@@ -3247,11 +3610,12 @@
         return Promise.resolve({
           ok: true,
           key: existing.group, code: "already_added",
+          project_folder: mockProjectFolder(existing),
           can_request: existing.readonly_reason === NO_PUSH_REASON,
           status: "已添加",  // i18n: wire
           reason: "",
           path: "/demo/moonfen/groups/existing/repo",
-          workdir: slug.includes("clone") ? "/demo/" + slug : null
+          workdir: existing.workdir || null
         });
       }
       var low = slug.toLowerCase();
@@ -3320,6 +3684,7 @@
         var nowIso = new Date().toISOString();
         mockState.groups.unshift({
           group: key,
+          workdir: cleanWorkdir,
           label: label,
           me: mockState.me,
           unread: 0,
@@ -3346,6 +3711,7 @@
           status: isReadonly ? "只读加入" : "已加入",  // i18n: wire
           reason: check.reason || "",
           path: check.path,
+          project_folder: mockProjectFolder(findMockGroup(key)),
           workdir: cleanWorkdir
         };
       });
@@ -3392,7 +3758,7 @@
         platform: plat,
         agents_line: withAgents,
         clone_dir: cloneDir || "/demo/moonfen/groups/mock-new/repo", reuse: false, code: "ready",
-        workdir: workdir || null,
+        workdir: workdir || (slug.includes("clone") ? "/demo/" + slug : null),
         files: files,
         preview_hash: previewHash
       };
@@ -3430,6 +3796,7 @@
       platforms[saved.me] = saved.platform || "Windows";
       mockState.groups.unshift({
         group: key,
+        workdir: cleanWorkdir || saved.workdir,
         label: label,
         me: saved.me,
         unread: 0,
@@ -3454,6 +3821,7 @@
         ok: true,
         key: key,
         code: "created", path: saved.clone_dir, reuse: saved.reuse, status: "已建桥",  // i18n: wire
+        project_folder: mockProjectFolder(findMockGroup(key)),
         sha: "53fd53bd14c31afdd7aa5f605bdc9f22c7ea669e"
       });
     },
@@ -4201,9 +4569,31 @@
 
     /* ====== Setup Wizard & API Backend Methods ====== */
 
-    openSetupWizard: function () {
+    setupHealth: function () {
+      if (isPywebviewPresent()) return callApi("client_setup_health", []);
+      return Promise.resolve(getQueryParam("health") === "2" ? [
+        { step: "github", code: "gh_login", message: previewText("transfer.login") },
+        { step: "ai", code: "cli_missing", message: previewText("transfer.cli") }
+      ] : []);
+    },
+
+    groupProjectFolders: function () {
+      if (isPywebviewPresent()) return callApi("client_group_project_folders", []);
+      return Promise.resolve(mockState.groups.map(mockProjectFolder));
+    },
+
+    openProjectFolder: function (group) {
+      if (isPywebviewPresent()) return callApi("client_open_project_folder", [group]);
+      var g = findMockGroup(group);
+      if (g && mockProjectFolder(g).exists) return Promise.resolve({ ok: true });
+      return Promise.resolve({ ok: false, error: g && g.workdir
+        ? previewText("transfer.folder_missing")
+        : previewText("transfer.unlinked") });
+    },
+
+    openSetupWizard: function (step) {
       if (isPywebviewPresent()) {
-        return callApi("open_setup_wizard", []);
+        return callApi("open_setup_wizard", step == null ? [] : [step]);
       }
       return Promise.resolve({
         ok: false,
@@ -4223,7 +4613,7 @@
       if (!computeSetupReady(setupMock) || setupMock.choice_required || !buildSetupBackendOptions(setupMock).options.some(function (o) { return o.id === setupMock.backend && o.available; })) {
         return Promise.resolve({ ok: false, error: previewText("preview.setup_not_ready") });
       }
-      return Promise.resolve({ ok: true });
+      return Promise.resolve({ ok: true, project_folders: mockState.groups.map(mockProjectFolder) });
     },
 
     setupLater: function () {
@@ -4289,6 +4679,11 @@
         handoff_target: setupMock.handoff_target,
         handoff_saved: Boolean(setupMock.handoff_saved),
         default_workdir: setupMock.default_workdir, code: "ok",
+        project_instructions: setupMock.project_instructions !== false,
+        project_instructions_status: DotBridgeI18n.message("transfer", "project_rules", null, setupMock.language),
+        project_instructions_files: instructionFiles(),
+        device_save_dir: setupMock.device_save_dir || null,
+        device_save_path: setupMock.device_save_dir || "/demo/files",
         backend: setupMock.backend,
         choice_required: Boolean(setupMock.choice_required),
         skip_notice: setupMockMsg(setupMock.language, "skip_notice")
@@ -4327,6 +4722,15 @@
           setupMock.handoff_target = ht;
           setupMock.handoff_saved = true;
         }
+      }
+      if (Object.prototype.hasOwnProperty.call(values, "project_instructions")) {
+        if (typeof values.project_instructions !== "boolean") {
+          return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
+        }
+        setupMock.project_instructions = values.project_instructions;
+      }
+      if (Object.prototype.hasOwnProperty.call(values, "device_save_dir")) {
+        setupMock.device_save_dir = values.device_save_dir;
       }
       if (Object.prototype.hasOwnProperty.call(values, "default_workdir")) {
         var wd = values.default_workdir;
@@ -4411,6 +4815,7 @@
       return Promise.resolve(clone({
         ok: true,
         ready: computeSetupReady(setupMock),
+        project_folders: mockState.groups.map(mockProjectFolder),
         python: setupMock.python,
         git: setupMock.git,
         gh: setupMock.gh,
@@ -4679,15 +5084,9 @@
       if (cleanModel !== null) {
         row.model = cleanModel;
       }
-      var digits = cleanKey.slice(-4);
       row.configured = true;
-      row.tail_digits = digits;
-      row.masked_tail = setupMockMsg(setupMock.language, "tail_prefix") + digits;
       delete row.error;
-      return Promise.resolve({
-        ok: true,
-        masked_tail: row.masked_tail
-      });
+      return Promise.resolve({ ok: true, configured: true });
     },
 
     apiDelete: function (provider) {
@@ -4700,8 +5099,6 @@
       }
       if (provider === setupMock.backend) return Promise.resolve({ok: false});
       row.configured = false;
-      row.tail_digits = null;
-      row.masked_tail = null;
       row.error = setupMockMsg(setupMock.language, "need_key");
       return Promise.resolve({ ok: true });
     },
@@ -4727,5 +5124,19 @@
     }
   };
 
+  // Keep preview result codes aligned with the native bridge. Pairing owns its six-digit code.
+  Object.keys(DotBridgeData).forEach(function (name) {
+    if (!/^(device[A-Z]|devices(Messages|Send|Choose)|projects?([A-Z])|openProjectFolder|openSetupWizard)/.test(name)) return;
+    var call = DotBridgeData[name];
+    DotBridgeData[name] = function () {
+      var result = call.apply(this, arguments);
+      if (isPywebviewPresent()) return result;
+      return result.then(function (row) {
+        if (!row || row.code) return row;
+        var failure = name.startsWith("device") ? "device_failed" : "project_failed";
+        return Object.assign({code: row.ok === false ? failure : row.path === null ? "cancelled" : "ok"}, row);
+      });
+    };
+  });
   window.DotBridgeData = DotBridgeData;
 })();

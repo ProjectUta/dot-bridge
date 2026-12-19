@@ -7,9 +7,10 @@ import re
 import secrets
 import time
 
-from . import device_mail, device_protocol as p, device_repo as remote, groupadmin, i18n, outbox, send
+from . import device_cloud, device_mail, device_protocol as p, device_repo as remote, groupadmin, i18n, outbox, send
 from .groups import delivery_guard
 from .state import FileLock
+from . import device_files, device_rules
 
 STALE = "设备预览已过期或内容已变化，请重新预览"
 START = ("enable", "join", "reset")
@@ -24,6 +25,8 @@ def _notice_ids(data):
 
 def dismiss_notice(store, notice_id):
     with store.edit() as state:
+        if notice_id == _failure_id(state):
+            state["dismissed_file_failure"] = notice_id
         data = state.get("devices", {})
         for text, current in _notice_ids(data).items():
             if current == notice_id:
@@ -32,13 +35,52 @@ def dismiss_notice(store, notice_id):
     return {"ok": True}
 
 
-def status(store):
-    data = store.read().get("devices", {})
-    ids = _notice_ids(data)
+def _failure_id(state):
+    failures = [(k, device_files.record(state, k).get("failure")) for k, _, _ in device_files.entries(state)
+                if device_files.record(state, k).get("state") == "verify_failed"]
+    return p.digest(p.canonical(sorted(failures))) if failures else None
+
+
+def sidebar(state, data):
+    repo = data.get("repo", {})
+    me = repo.get("me")
+    rows = {m["id"]: dict(m, local=m["id"] == me, last_preview="", last_at=None, unread=0)
+            for m in data.get("members", [])}
+    latest = {}
+    def include(item, files):
+        peer = item["to"] if item["from"] == me else item["from"]
+        if peer not in rows:
+            return
+        row = rows[peer]
+        if item["to"] == me != peer and not item.get("read"):
+            row["unread"] += 1
+        stamp = (item["at"], item["seq"])
+        if stamp > latest.get(peer, ("", 0)):
+            latest[peer] = stamp
+            title = item.get("card", {}).get("repo") or item.get("body") or (files[0]["name"] if files else "")
+            row.update(last_at=item["at"], last_preview=" ".join(title.split())[:100])
+    for item in data.get("messages", {}).values():
+        if {"from", "to", "at", "seq"} <= item.keys():
+            include(item, item.get("files"))
+    for task in state["outbox"].values():
+        if (task["kind"] == "device" and task["group"] == repo.get("key")
+                and task["identity"] == outbox._identity(repo) and "message" not in task["envelope"]):
+            include(task["envelope"], task.get("sources"))
+    ordered = sorted(rows.values(), key=lambda r: r["name"].casefold())
+    return sorted(ordered, key=lambda r: latest.get(r["id"], ("", 0)), reverse=True)
+
+
+def status(store, config=None, root=None):
+    state = store.read()
+    data = state.get("devices", {})
+    ids = dict(_notice_ids(data))
+    failure = _failure_id(state)
+    if failure and state.get("dismissed_file_failure") != failure:
+        ids[device_files.FAILED] = failure
     visible = [text for text in sorted(ids) if data.get("dismissed_notices", {}).get(text) != ids[text]]
     result = dict(ok=True, status=data.get("status", "disabled"), key=data.get("repo", {}).get("key"),
                   me=data.get("repo", {}).get("me"), warning=data.get("warning", ""),
-                  notice_ids=[ids[text] for text in visible], devices=data.get("members", []),
+                  notice_ids=[ids[text] for text in visible], devices=sidebar(state, data),
                   tail=data.get("tail"), code=data.get("code"), synced_at=data.get("synced_at"),
                   default_name=data.get("local_name") or platform.node()[:40].strip(),
                   default_repository=remote.DEFAULT)
@@ -49,6 +91,8 @@ def status(store):
         result["code"] = None
     lang = i18n.current(store.data)
     result["warning"] = i18n.diagnostic(result["warning"], lang)
+    result["project_instructions_status"] = device_rules.status(store, lang)
+    result["project_instructions_files"] = device_rules.files(store, config or {}, root or store.data.parent)
     result["notices"] = [i18n.diagnostic(note, lang) for note in visible]
     return result
 
@@ -61,7 +105,7 @@ def _keep_sequence(state, data):
     return data
 
 
-def remember(store, data, snap, messages=None, delivered=()):
+def remember(store, data, snap, messages=None, delivered=(), *, config=None):
     active = snap.status == "active"
     roster_only = active and messages is None
     if messages is None:
@@ -86,9 +130,16 @@ def remember(store, data, snap, messages=None, delivered=()):
     ids = snap.notice_ids()
     with store.edit() as state:
         for job in delivered:
-            state["outbox"].pop(job, None)
+            sent = state["outbox"].pop(job, None)
+            if sent and "message" not in sent["envelope"]:
+                state.setdefault("send_receipts", {}).setdefault(sent["group"], {})[job] = snap.pin
+                if sent.get("sources"):
+                    device_files.remember_sources(state, sent)
+                if sent.get("release"):
+                    state.get("device_drafts", {}).pop(str(sent["release"]), None)
         data = _keep_sequence(state, data)
         live = state.get("devices", {})
+        changed = live.get("tail") != snap.roster.tail or live.get("status") != snap.status
         dismissed = {}
         if live.get("repo") == data["repo"]:
             # An analysis may have finished while this fetch was in flight.
@@ -104,6 +155,8 @@ def remember(store, data, snap, messages=None, delivered=()):
                                 status=snap.status, warning=snap.warning, synced_at=p.now(),
                                 requests=list(snap.requests.values()) if active else [],
                                 notices=sorted(ids), notice_ids=ids, dismissed_notices=dismissed, messages=messages)
+    if changed:
+        device_rules.refresh(store, config or {})
 
 
 def discover(config, store, runner=None):
@@ -263,7 +316,7 @@ def _write(store, data, repo, snap, plan, config):
     current = remote.snapshot(git, repo, data)
     messages = device_mail.collect(config, data, current)
     device_mail.review(config, store, data, messages, None, 0, None)
-    remember(store, dict(data, limit=config["max_letter_bytes"]), current, messages)
+    remember(store, dict(data, limit=config["max_letter_bytes"]), current, messages, config=config)
     return status(store)
 
 
@@ -333,9 +386,31 @@ def sync(config, store, runner=None, *, analyzer=None, budget=0, refresh=lambda:
             snap, messages, delivered = _exchange(config, store, data, runner)
             # Make the verified mail and delivery state visible before slow analysis.
             device_mail.review(config, store, data, messages, None, 0, None)
-            remember(store, dict(data, limit=config["max_letter_bytes"]), snap, messages, delivered)
+            remember(store, dict(data, limit=config["max_letter_bytes"]), snap, messages, delivered, config=config)
+            state = store.read()
+            owned = state.get("device_drafts", {})
+            if snap.status == "active" and owned:
+                # Also protect envelopes hidden after removal of a former peer.
+                protected = {"dbf-" + name[:-5] for name in snap.objects(remote.LETTERS) if name.endswith(".json")}
+                # Signed local envelopes also reference immutable asset IDs. A
+                # lost push response must never turn them into orphan drafts.
+                protected.update(f["release"] for item in messages.values() for f in item.get("files", ()))
+                for job in state["outbox"].values():
+                    if job.get("sources") and "sig" in job["envelope"]:
+                        protected.add(device_cloud.tag(job["envelope"]))
+                        protected.update(f["release"] for f in job["envelope"]["files"])
+                try:
+                    removed = device_cloud.cleanup(device_cloud.Cloud(config, repo), repo["me"], protected, owned)
+                    if removed:
+                        with store.edit() as live:
+                            for rid in removed:
+                                live["device_drafts"].pop(rid, None)
+                except (OSError, RuntimeError, ValueError, device_cloud.Missing):
+                    pass  # Maintenance retries on the next verified exchange.
 
-    if analyzer and budget and any(m.get("analysis_pending") and not m["read"] for m in messages.values()):
+    if snap.status == "active":
+        device_files.sync(config, store)
+    if analyzer and budget and any(m.get("analysis_pending") and device_mail.reviewable(m) for m in messages.values()):
         left = device_mail.review(config, store, data, messages, analyzer, budget, refresh)
         if left != budget:
             device_mail.merge_reviews(store, repo, messages)
@@ -348,7 +423,8 @@ def change(config, store, action, values, token=None, runner=None):
     allowed = {"enable": {"name", "repository"}, "join": {"key", "name", "tail"},
                "reset": {"key", "name", "tail"}, "approve": {"id", "request_hash"},
                "reject": {"id", "request_hash"}, "rename": {"id", "name"}, "remove": {"id"},
-               "send": {"to", "body", "task", "directory"}, "read": {"id"}, "handoff": {"id", "target"}}
+               "send": {"to", "body"}, "read": {"id"}, "handoff": {"id", "target"},
+               "continue": {"id", "target", "workspace"}}
     p.require(action in allowed and values.keys() <= allowed[action], "无效的设备操作")
     if token is None and action in ("approve", "reject"):
         # Preview the card on screen. Confirmation still fetches and checks the
@@ -373,11 +449,11 @@ def change(config, store, action, values, token=None, runner=None):
             snap = remote.current(config, store, data, runner) if data else remote.snapshot(git, repo, {})
             if data and (snap.status != "active" or snap.roster.tail != data["tail"]):
                 # Persist every verified advance, including a removal seen during a preview.
-                remember(store, data, snap)
+                remember(store, data, snap, config=config)
                 data = store.read()["devices"]
-            if action in ("send", "read", "handoff"):
+            if action in ("send", "read", "handoff", "continue"):
                 p.require(data.get("status") == "active", STALE)
-                plan, item = device_mail.plan(config, store, data, snap, action, values)
+                plan, item = device_mail.plan(config, store, data, snap, action, values, preview=token is None)
                 preview = _preview(store, plan, token)
                 if token is None:
                     return preview

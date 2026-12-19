@@ -183,7 +183,7 @@
       ai_cli_confirm_btn: "打开终端运行",
       ai_cli_opened_toast: "已请求打开终端，完成后请点击“重新检测”",
       ai_api_billing_note: "请使用可信的接口。服务商会收到待分析的信件、上下文和改动，可能按用量收费。",
-      ai_api_saved_tag: "已保存（{tail}）",
+      ai_api_saved_tag: "已保存",
       ai_api_unsaved_tag: "未配置",
       ai_api_delete_btn: "删除密钥",
       ai_api_key_label: "API 密钥",
@@ -267,7 +267,7 @@
       dev_reset_confirm_title: "确认重置设备名单",
       dev_reset_old_heading: "以下旧设备将全部失效：",
       dev_reset_confirm_btn: "确认重置设备名单",
-      dev_reset_done: "已重置设备名单，本机已启用「我的设备」。"
+      dev_reset_done: "已重置设备名单，本机已启用「我的设备」。",
     },
     en: {
       page_title: "Dot Bridge · Setup",
@@ -442,7 +442,7 @@
       ai_cli_confirm_btn: "Open terminal",
       ai_cli_opened_toast: "Terminal requested. Click Re-check once finished.",
       ai_api_billing_note: "Your endpoint receives messages, context and changes for analysis. Use a trusted service. Usage charges may apply.",
-      ai_api_saved_tag: "Saved ({tail})",
+      ai_api_saved_tag: "Saved",
       ai_api_unsaved_tag: "Not configured",
       ai_api_delete_btn: "Delete key",
       ai_api_key_label: "API key",
@@ -526,7 +526,7 @@
       dev_reset_confirm_title: "Reset the device list?",
       dev_reset_old_heading: "All old devices below will stop working:",
       dev_reset_confirm_btn: "Reset list",
-      dev_reset_done: "Device list reset. This device is now active in My Devices."
+      dev_reset_done: "Device list reset. This device is now active in My Devices.",
     },
     ja: {
       page_title: "Dot Bridge · セットアップ",
@@ -701,7 +701,7 @@
       ai_cli_confirm_btn: "ターミナルを開く",
       ai_cli_opened_toast: "ターミナルの起動を要求しました。完了後に「再検出」を押してください。",
       ai_api_billing_note: "分析対象のメッセージ、関連情報、変更内容が送信され、従量料金が発生する場合があります。信頼できる接続先を指定してください。",
-      ai_api_saved_tag: "保存済み（{tail}）",
+      ai_api_saved_tag: "保存済み",
       ai_api_unsaved_tag: "未設定",
       ai_api_delete_btn: "キーを削除",
       ai_api_key_label: "API キー",
@@ -785,7 +785,7 @@
       dev_reset_confirm_title: "端末リストのリセット確認",
       dev_reset_old_heading: "以下の古い端末はすべて無効になります：",
       dev_reset_confirm_btn: "リセットする",
-      dev_reset_done: "端末リストをリセットし、この端末を有効にしました。"
+      dev_reset_done: "端末リストをリセットし、この端末を有効にしました。",
     }
   };
 
@@ -935,6 +935,15 @@
   var finishAgeBannerEl = document.getElementById("finish-age-banner");
   var finishChecklistTitleEl = document.getElementById("finish-checklist-title");
   var finishSummaryListEl = document.getElementById("finish-summary-list");
+  var finishFoldersCardEl = document.getElementById("finish-folders-card");
+  var finishFoldersTitleEl = document.getElementById("finish-folders-title");
+  var finishFoldersListEl = document.getElementById("finish-folders-list");
+  var finishRuntimeTitleEl = document.getElementById("finish-runtime-title");
+  var rtColNameEl = document.getElementById("rt-col-name");
+  var rtColVersionEl = document.getElementById("rt-col-version");
+  var rtColDateEl = document.getElementById("rt-col-date");
+  var rtColAgeEl = document.getElementById("rt-col-age");
+  var finishRuntimeTbodyEl = document.getElementById("finish-runtime-tbody");
 
   /* Footer & Dialog */
   var backBtnEl = document.getElementById("back-btn");
@@ -1026,6 +1035,7 @@
   var toolCardRefs = {};
 
   function t(key) {
+    if (key.startsWith("pf_")) return DotBridgeI18n.message("wizard", key, null, state.lang);
     var bundle = STRINGS[state.lang] || STRINGS.zh;
     if (Object.prototype.hasOwnProperty.call(bundle, key)) {
       return bundle[key];
@@ -2996,9 +3006,9 @@
     if (selectedProv) {
       aiApiProtocolEl.value = selectedProv.id;
       var format = API_FORMATS[selectedProv.id];
-      if (selectedProv.configured && selectedProv.masked_tail) {
+      if (selectedProv.configured) {
         aiApiSavedPillEl.className = "setup-pill setup-pill--ok";
-        setText(aiApiSavedPillEl, t("ai_api_saved_tag").replace("{tail}", selectedProv.masked_tail));
+        setText(aiApiSavedPillEl, t("ai_api_saved_tag"));
         aiApiDeleteBtnEl.classList.remove("is-hidden-el");
       } else {
         aiApiSavedPillEl.className = "setup-pill setup-pill--muted";
@@ -3292,7 +3302,7 @@
       /* Immediately clear API key field after successful save: the tag above it says that the key is kept. */
       aiApiKeyInputEl.value = "";
       delete state.apiFormDrafts[prov.id];
-      noteProvider(prov.id, { configured: true, masked_tail: res.masked_tail, model: modelVal, base_url: urlVal });
+      noteProvider(prov.id, { configured: true, model: modelVal, base_url: urlVal });
       renderAll();
       refreshStatusAndProviders();
     });
@@ -3523,6 +3533,214 @@
 
         finishSummaryListEl.appendChild(row);
       });
+    });
+    redraw(finishFoldersListEl, [state.lang, st.project_folders, pr.project_instructions], function () {
+      renderFinishProjectFolders(st.project_folders);
+    });
+  }
+
+  function promptSetupLinkFolder(groupKey, groupLabel) {
+    if (!groupKey) return;
+    function openConfirmLink(chosenPath) {
+      var cleanPath = String(chosenPath || "").trim();
+      if (!cleanPath) return;
+      var rulesOn = !state.prefs || state.prefs.project_instructions !== false;
+      openDialog({
+        title: t("pf_link_title"),
+        confirmLabel: t("pf_link_confirm"),
+        buildBody: function (body) {
+          var grid = document.createElement("div");
+          grid.className = "setup-meta-grid";
+          addMetaCell(grid, t("pf_link_group"), groupLabel || groupKey, { full: true });
+          addMetaCell(grid, t("pf_link_path"), cleanPath, { mono: true, full: true });
+          body.appendChild(grid);
+
+          var note = document.createElement("div");
+          note.className = "setup-callout setup-callout--info";
+          note.textContent = t(rulesOn ? "pf_link_rules_on" : "pf_link_rules_off");
+          body.appendChild(note);
+        },
+        onConfirm: function () {
+          setDialogBusy(true);
+          window.DotBridgeData.linkWorkdir(groupKey, cleanPath, true).then(function (res) {
+            closeDialog(true);
+            if (!res || res.ok === false) {
+              showToast((res && res.error) || t("pf_link_fail"), 3400);
+              return;
+            }
+            showToast(t("pf_link_done"));
+            loadAllData();
+          }).catch(function () {
+            closeDialog(true);
+            showToast(t("pf_link_fail"), 3400);
+          });
+        }
+      });
+    }
+
+    function openManualInput() {
+      var inputEl = null;
+      openDialog({
+        title: t("pf_manual_title"),
+        confirmLabel: t("confirm"),
+        buildBody: function (body) {
+          var field = document.createElement("div");
+          field.className = "setup-field";
+          var lbl = document.createElement("label");
+          lbl.className = "setup-label";
+          lbl.textContent = t("pf_link_path");
+          inputEl = document.createElement("input");
+          inputEl.className = "setup-input setup-input--mono";
+          inputEl.type = "text";
+          inputEl.spellcheck = false;
+          inputEl.placeholder = t("pf_manual_placeholder");
+          field.appendChild(lbl);
+          field.appendChild(inputEl);
+          body.appendChild(field);
+        },
+        onConfirm: function () {
+          var val = inputEl ? inputEl.value.trim() : "";
+          if (!val) {
+            if (inputEl) inputEl.focus();
+            return;
+          }
+          closeDialog(true);
+          openConfirmLink(val);
+        }
+      });
+      if (inputEl) inputEl.focus();
+    }
+
+    var picker = window.DotBridgeData && (window.DotBridgeData.setupChooseFolder || window.DotBridgeData.deviceChooseFolder);
+    if (typeof picker !== "function") {
+      openManualInput();
+      return;
+    }
+    Promise.resolve(picker()).then(function (picked) {
+      if (picked && typeof picked.path === "string" && picked.path.trim()) {
+        openConfirmLink(picked.path.trim());
+      } else if (picked && picked.unavailable) {
+        openManualInput();
+      } else if (picked && picked.error) {
+        showToast(picked.error, 3400);
+      }
+    }).catch(function () {
+      openManualInput();
+    });
+  }
+
+  function renderFinishProjectFolders(folders) {
+    if (!finishFoldersCardEl || !finishFoldersListEl) return;
+    var list = Array.isArray(folders) ? folders : [];
+    clearChildren(finishFoldersListEl);
+    if (!list.length) {
+      finishFoldersCardEl.classList.add("is-hidden-el");
+      return;
+    }
+    finishFoldersCardEl.classList.remove("is-hidden-el");
+    if (finishFoldersTitleEl) finishFoldersTitleEl.textContent = t("pf_title");
+
+    list.forEach(function (info) {
+      if (!info || !info.group) return;
+      var linked = Boolean(info.linked && info.path);
+      var exists = Boolean(linked && info.exists !== false);
+      var groupLabel = info.label || info.group;
+
+      var card = document.createElement("div");
+      card.className = "project-folder-card";
+
+      var head = document.createElement("div");
+      head.className = "project-folder-head";
+      var titleSpan = document.createElement("span");
+      titleSpan.className = "project-folder-title";
+      titleSpan.textContent = groupLabel;
+      head.appendChild(titleSpan);
+
+      if (linked && !exists) {
+        var missPill = document.createElement("span");
+        missPill.className = "setup-pill setup-pill--warn";
+        missPill.textContent = t("pf_missing");
+        head.appendChild(missPill);
+      }
+      card.appendChild(head);
+
+      if (linked) {
+        var pathEl = document.createElement("div");
+        pathEl.className = "project-folder-path";
+        pathEl.textContent = info.path;
+        pathEl.title = info.path;
+        card.appendChild(pathEl);
+
+        var actions = document.createElement("div");
+        actions.className = "project-folder-actions";
+
+        var openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "setup-btn setup-btn--primary setup-btn--sm";
+        openBtn.textContent = t("pf_open_btn");
+        openBtn.disabled = !exists;
+        openBtn.addEventListener("click", function () {
+          if (!exists || !window.DotBridgeData || typeof window.DotBridgeData.openProjectFolder !== "function") return;
+          window.DotBridgeData.openProjectFolder(info.group).then(function (res) {
+            if (res && res.ok === false) {
+              showToast(res.error || t("pf_open_fail"), 3200);
+              return;
+            }
+            if (!window.DotBridgeData.hasBackend()) {
+              showToast(t("pf_opened_preview"));
+            }
+          }).catch(function () {
+            showToast(t("pf_open_fail"), 3200);
+          });
+        });
+        actions.appendChild(openBtn);
+
+        var copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+        copyBtn.textContent = t("pf_copy_btn");
+        copyBtn.addEventListener("click", function () {
+          copyText(info.path);
+        });
+        actions.appendChild(copyBtn);
+
+        if (!exists) {
+          var relinkBtn = document.createElement("button");
+          relinkBtn.type = "button";
+          relinkBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+          relinkBtn.textContent = t("pf_change_btn");
+          relinkBtn.addEventListener("click", function () {
+            promptSetupLinkFolder(info.group, groupLabel);
+          });
+          actions.appendChild(relinkBtn);
+        }
+
+        card.appendChild(actions);
+
+        var hint = document.createElement("div");
+        hint.className = "project-folder-hint";
+        hint.textContent = t("pf_hint");
+        card.appendChild(hint);
+      } else {
+        var unlinked = document.createElement("div");
+        unlinked.className = "project-folder-unlinked";
+        unlinked.textContent = t("pf_unlinked");
+        card.appendChild(unlinked);
+
+        var chooseWrap = document.createElement("div");
+        chooseWrap.className = "project-folder-actions";
+        var chooseBtn = document.createElement("button");
+        chooseBtn.type = "button";
+        chooseBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
+        chooseBtn.textContent = t("pf_choose_btn");
+        chooseBtn.addEventListener("click", function () {
+          promptSetupLinkFolder(info.group, groupLabel);
+        });
+        chooseWrap.appendChild(chooseBtn);
+        card.appendChild(chooseWrap);
+      }
+
+      finishFoldersListEl.appendChild(card);
     });
   }
 
@@ -3865,7 +4083,12 @@
   applyTheme(document.documentElement.getAttribute("data-theme") || "light");
   initMockPresetSwitcher();
 
-  var initialStepParam = window.DotBridgeData.getQueryParam("step");
+  window.addEventListener("setup-step", function (event) {
+    var index = STEP_IDS.indexOf(event.detail);
+    if (index !== -1) goToStep(index);
+  });
+  var initialStepParam = window.DotBridgeData.getQueryParam("step") ||
+    new URLSearchParams((window.location.hash || "").split("?")[1] || "").get("step");
   if (initialStepParam) {
     var foundStepIdx = STEP_IDS.indexOf(initialStepParam);
     if (foundStepIdx !== -1) {

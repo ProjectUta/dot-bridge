@@ -121,7 +121,7 @@ class DevicesTests(RepositoryFixture):
             refresh.assert_called_once_with(drawer_only=True, groups=[], kinds=["focus"])
         api._chat_window.set_title.assert_called_once_with("Dot Bridge · Notebook")
         api._chat_window.show.assert_called_once_with()
-        for invalid in (me, "0" * 32, KEY, None, []):
+        for invalid in ("0" * 32, KEY, None, []):
             self.assertFalse(api.open_device_chat(invalid)["ok"])
         self.assertEqual(api.client_chat_target(True), dict(chat_open=True, version=version, **target))
         api._present_chat = Mock()
@@ -273,15 +273,14 @@ class DevicesTests(RepositoryFixture):
                 patch.object(remote, "publish", side_effect=AssertionError("no push during enqueue")), \
                 FileLock(self.a._store.data / "devices.lock", stale_after=None):
             self.assertFalse(devices.poll(self.config, self.a._store, sender))
-            for bad in (dict(me=peer), dict(tail="0"*64), dict(to=me), dict(to="0"*32),
+            for bad in (dict(me=peer), dict(tail="0"*64), dict(to="0"*32),
                         dict(to=[]), dict(body="  "), dict(extra=True), dict(directory="not a task"),
                         dict(task=True, directory="x"*1001)):
                 self.assertFalse(self.a.client_devices_send(draft | bad)["ok"], bad)
             self.assertFalse(self.a._store.read()["outbox"])
             self.assertTrue(self.a.client_devices_send(draft)["queued"])
             self.assertTrue(self.a._device_wake.is_set())
-            self.assertTrue(self.a.client_devices_send(dict(draft, body="Second", task=True,
-                                                            directory="Orchard"))["queued"])
+            self.assertTrue(self.a.client_devices_send(dict(draft, body="Second"))["queued"])
         # A background fetch based on the old snapshot cannot reuse a sequence number.
         snap = remote.snapshot(Git(sender["repo"]["path"]), sender["repo"], sender)
         devices.remember(self.a._store, sender, snap)
@@ -296,8 +295,12 @@ class DevicesTests(RepositoryFixture):
         self.assertFalse(devices.poll(self.config, self.b._store, self.b._store.read()["devices"]))
         received = self.b.client_devices_messages(me)["messages"]
         self.assertEqual([m["body"] for m in received], ["First", "Second", "Third"])
-        self.assertTrue(received[1]["task"])
-        self.assertEqual(received[1]["directory"], "Orchard")
+        self.assertEqual(received[1]["body"], "Second")
+        self.assertTrue(self.a.client_devices_send(dict(draft, to=me, body="Memo"))["queued"])
+        self.assertTrue(devices.drain(self.config, self.a._store))
+        memo, = self.a.client_devices_messages(me)["messages"]
+        self.assertEqual((memo["body"], memo["delivery"], memo["read"]), ("Memo", "published", True))
+        self.assertEqual(self.a.client_devices_status()["devices"][0]["id"], me)
         self.assertFalse(self.a._store.read()["outbox"])
 
     def test_simultaneous_messages_retry_once_without_waiting_or_duplicates(self):
@@ -369,11 +372,11 @@ class DevicesTests(RepositoryFixture):
     def test_conversations(self):
         a, b = self.pair()
         for source, target, sender, peer in [(self.a, self.b, a, b), (self.b, self.a, b, a)]:
-            draft = dict(to=peer, body="Hello", task=source is self.b)
+            draft = dict(to=peer, body="Hello")
             self.assertFalse(source.client_devices_preview("send", dict(draft, unknown=True))["ok"])
             preview = source.client_devices_preview("send", draft)
             self.assertTrue(preview["ok"], preview)
-            self.assertEqual(set(preview["envelope"]), {"from", "to", "body", "seq", "task", "directory"})
+            self.assertEqual(set(preview["envelope"]), {"from", "to", "body", "seq"})
             self.assertFalse(source.client_devices_confirm("send", draft, preview["preview_hash"])["ok"])
             self.assertFalse(source.client_devices_confirm("send", dict(draft, body="changed"),
                                                            preview["preview_hash"], True)["ok"])
@@ -394,7 +397,7 @@ class DevicesTests(RepositoryFixture):
             self.assertTrue(listed["ok"], listed)
             message, = [m for m in listed["messages"] if m["from"] == sender]
             self.assertEqual(message["body"], "Hello")
-            self.assertEqual(message["task"], draft["task"])
+            self.assertNotIn("task", message)
             self.assertEqual(message["analysis"], VALID)
             self.assertEqual(len(device_keys(target._store.read())), 1)
             review = target.client_devices_preview("read", dict(id=message["id"]))
@@ -408,9 +411,9 @@ class DevicesTests(RepositoryFixture):
             rows = source.client_devices_messages(peer)["messages"]
             self.assertTrue(next(m for m in rows if m["id"] == message["id"])["read"])
 
-    def test_task_and_forgery(self):
+    def test_message_and_forgery(self):
         a, b = self.pair()
-        self.apply(self.a, "send", to=b, body="Plan", task=True, directory="a description")
+        self.apply(self.a, "send", to=b, body="Plan")
         self.sync(self.a)
         path = remote.LETTERS + "/" + a + "-1.json"
         row = p.parse(Git(self.origin).blob("main", path))
@@ -424,12 +427,12 @@ class DevicesTests(RepositoryFixture):
                 popup.assert_not_called()
             self.assertTrue(self.b.client_devices_status()["notices"])
             item, = self.b.client_devices_messages(a)["messages"]
-            self.assertTrue(item["task"] and item["handoff_ready"])
+            self.assertTrue(item["handoff_ready"])
             args = dict(id=item["id"], target="codex")
             preview = self.b.client_devices_preview("handoff", args)
             self.assertTrue(preview["ok"], preview)
-            self.assertEqual(preview["raw"], "Desk → Notebook\n\nPlan\n\n工作目录说明（不授予访问权限）\na description")
-            self.assertEqual(preview["goal"], "plan")
+            self.assertEqual(preview["raw"], "Desk → Notebook\n\nPlan")
+            self.assertEqual(preview["goal"], "brief")
             with patch.dict(args, target="file"):
                 self.assertFalse(self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)["ok"])
             self.assertFalse(self.b.client_devices_confirm("handoff", args, "a"*64, True)["ok"])
@@ -453,7 +456,7 @@ class DevicesTests(RepositoryFixture):
     def test_rename_requires_fresh_analysis_and_review_of_the_same_envelope(self):
         a, b = self.pair()
         body = "Plan\r\n" + handoff.END
-        self.apply(self.a, "send", to=b, body=body, task=True, directory="Drafts")
+        self.apply(self.a, "send", to=b, body=body)
         self.sync(self.a)
         store = self.b._store
         confirm_backend(self.config, store.data)
@@ -481,7 +484,6 @@ class DevicesTests(RepositoryFixture):
         self.assertEqual(raw, analyzer.call_args.args[0])
         self.assertEqual(raw, old["raw"].replace("Notebook", "书房电脑"))
         self.assertIn("Desk → 书房电脑", raw)
-        self.assertIn("Drafts", raw)
         self.assertNotIn(handoff.END, raw)
         with patch("swall.handoff.open_handoff", return_value=False) as launch:
             result = self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)
@@ -490,9 +492,9 @@ class DevicesTests(RepositoryFixture):
         self.assertEqual(note.count(handoff.END), 1)
         self.assertIn(f"{handoff.START}\n{raw}\n{handoff.END}", note)
 
-    def test_task_requires_review_and_unchanged_original(self):
+    def test_message_requires_review_and_unchanged_original(self):
         a, b = self.pair()
-        self.apply(self.a, "send", to=b, body="Plan", task=True)
+        self.apply(self.a, "send", to=b, body="Plan")
         self.sync(self.a)
         confirm_backend(self.config, self.b._store.data)
         self.sync(self.b)

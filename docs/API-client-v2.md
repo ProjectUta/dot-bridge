@@ -37,12 +37,29 @@
 
 ## 安装引导
 
-### `open_setup_wizard()`
+### 多设备与项目接口的返回码
 
-设置页调用此方法，在独立进程中打开安装引导。已有引导窗口时将它切到前台，已最小化的先还原。调用成功表示启动请求已发出。
+`client_device_*`、`client_devices_messages`、`client_devices_send`、`client_devices_choose_folder`、`client_project*` 的对象响应保留原有字段并增加 `code`，以下示例可省略通用返回码。成功为 `ok`，目录和保存对话框取消为 `cancelled`，失败保留具体错误码，没有具体码时使用 `device_failed` 或 `project_failed`。配对接口的 `code` 仍表示六位配对码。页面不解析提示文案。
+
+卡片预览返回 `needs_choice` 时保留同名布尔值，须由用户选择仓库模式再预览。`scan_blocked` 保留 `blocked` 和 `scan.hits`，禁止确认。打开群项目文件夹返回 `ok`、`project_unlinked`、`project_missing` 或 `project_open_failed`。向导跳转返回 `ok` 或 `arg_invalid`，已有向导通过 `setup-step` 事件接收步骤，新窗口在 `#setup-window?step=…` 传入步骤。
+
+### `client_setup_health()`
+
+问题数组每行带 `code`，取值为 `git_missing`、`gh_missing`、`gh_login`、`cli_missing`、`cli_login` 或 `key_missing`。
+
+
+抽屉通过 `DotBridgeData.setupHealth()` 读取问题列表。正常返回 `[]`，此时隐藏工具和登录提示。每行用当前语言的 `message` 显示问题，点击时将 `step` 传给 `open_setup_wizard`。缺 Git 或 gh 对应 `tools`，gh 未登录对应 `github`，已选 CLI 缺失、未登录或所选 API 缺密钥对应 `ai`。离线或无法判定登录状态时不推断已登出。只检查已选择的 AI 后端。工具和 CLI 探测结果缓存 30 秒，gh 沿用引导的登录检查，可能联网。预览用 `?preview=1&health=2` 显示两项问题，省略 `health` 或设为 0 显示正常状态。
 
 ```json
-{"args": [], "result": {"ok": true}}
+{"args":[],"result":[{"step":"github","code":"gh_login","message":"请在 gh 中登录 GitHub。"},{"step":"ai","code":"cli_missing","message":"找不到 Codex CLI。"}]}
+```
+
+### `open_setup_wizard(step=null)`
+
+问题行调用 `DotBridgeData.openSetupWizard(step)` 启动或聚焦已有引导，定位到指定步骤。可选值为 `prefs`、`tools`、`github`、`ai`、`finish`。省略或传 null 时沿用默认行为。成功表示启动请求已发出。
+
+```json
+{"args":["github"],"result":{"ok":true}}
 ```
 
 ### `setup_choose_folder()`
@@ -68,7 +85,7 @@
 仅安装引导窗口可用，不接收参数。“稍后再说”和窗口右上角的关闭键调用它关闭引导窗口，不写 `data/setup.json`，下次从入口打开时仍进入引导。后端不保存任何选择：第 1 步未保存的转交和工作文件夹由页面在调用前先保存，其他各步的选择在操作时已经保存。GitHub 登录进行中时停掉 gh、取消登录，不再查一次登录状态。不占用写锁，总是返回成功：下载安装、“我的设备”连接此电脑等操作进行中时，窗口同样马上消失，做完后引导进程才结束，见[关闭窗口](#关闭窗口)。窗口可能在此之前又被打开，页面不要停在“正在离开”的状态。
 
 ```json
-{"args": [], "result": {"ok": true}}
+{"args": [], "result": {"ok": true, "project_folders": []}}
 ```
 
 ### `setup_minimize()`
@@ -95,17 +112,21 @@
     "languages": [{"id":"zh","label":"中文"},{"id":"en","label":"English"},{"id":"ja","label":"日本語"}],
     "handoff_options": [{"id":"codex-cli","label":"Codex CLI"}],
     "handoff_target":"codex-cli", "handoff_saved":false, "default_workdir":null,
+    "device_save_dir":null, "device_save_path":"/demo/文件",
     "backend":null, "choice_required":true,
     "skip_notice":"跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。请确认是否跳过。"
   }
 }
 ```
 
+返回的 `project_instructions` 为本机项目说明开关。`project_instructions_status` 是本地化说明，说明写入位置、未安装的工具和更新失败情况。`project_instructions_files` 是当前含交接块、Git 本地排除块或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。
+
 ### `client_set_preferences(values)`
 
 写锁。传入一个非空对象，可单独或一起修改下列字段。全部通过校验后一次保存，其他字段保持原值。
 
 - `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
+- `project_instructions` 仅接受布尔值，默认为 true。它控制关联目录中 Claude 后端的会话提示（`.claude/settings.local.json`）和本机交接规则（`CLAUDE.local.md`）。「接着做」只写交接规则。此开关也控制 Claude Code 全局 `CLAUDE.md`、Codex CLI 全局 `AGENTS.md` 和 Antigravity 全局 `GEMINI.md` 的交接块。关闭会清理全局和项目中的相应内容。
 - `handoff_target` 必须是此时本机检测到的目标 ID，传 null 清除选择。
 - `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
 
@@ -128,6 +149,9 @@
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.32 以上。gh 不看版本号，要求 `gh auth` 的 status、login、logout 支持 Dot Bridge 用到的选项。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
 `git`、`gh` 不可用时 `available` 为 false，`error` 给出原因。另有 `found`：只在找到了程序时出现，值为 true。`available` 为 false 而 `found` 为 true，表示电脑上有这个程序但用不了（版本太旧、缺少必要选项、无法运行），引导标“不可用”并显示 `error`。没有 `found` 表示没找到，引导标“未安装”。
+引导完成页在关闭窗口前从 `project_folders` 读取项目文件夹列表，与 `client_group_project_folders()` 和 `setup_finish()` 成功结果中的列表一致。
+
+仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
 `git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导只列 `installed` 为真的 CLI，没装的不显示、不提供安装；一个都没有时只显示一句不点名产品的说明。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
 
@@ -136,6 +160,7 @@
   "args": [],
   "result": {
     "ok": true, "ready": true,
+    "project_folders": [],
     "python": {"available": true, "version": "3.13.18", "release_date": "2026-12-10", "age_days": 3, "update_recommended": false},
     "git": {"available": true, "private": true, "version": "2.56.1.windows.2", "release_date": "2026-11-30", "age_days": 13, "update_recommended": false},
     "gh": {"available": true, "private": true, "version": "2.107.0", "release_date": "2026-12-10", "age_days": 3, "update_recommended": false},
@@ -294,6 +319,28 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","MistQuill","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat","status":"已邀请","github_invite":"sent","sha":null,"message":"已邀请：MistQuill"}}
 ```
 
+### `client_group_project_folders()`
+
+抽屉和引导共用 `DotBridgeData.groupProjectFolders()`，每个群返回一行。只展示关联的 `workdir`（用户的工作克隆）。加入群组结果顶层的 `path` 是 Dot Bridge 收发用的独立克隆，不能作为工作目录。加入、建桥确认及命令行 `link-workdir` 的成功结果用 `project_folder` 返回同一结构。
+
+```json
+{"args":[],"result":[
+  {"group":"example-org/team-chat","label":"团队","path":"/demo/team-chat","linked":true,"exists":true},
+  {"group":"example-org/maps","label":"地图","path":"/demo/maps","linked":true,"exists":false},
+  {"group":"example-org/notes","label":"笔记","path":null,"linked":false,"exists":false}
+]}
+```
+
+目录可用时显示「打开文件夹」「复制路径」和「在 Claude Code、Codex 或 Antigravity 里打开这个文件夹工作，AI 就能读到群聊规则并收发消息。」复制使用该行的 `path`。已关联但找不到目录时保留路径并禁用打开。未关联时提示用户关联已有工作克隆或先克隆再关联。预览数据依次包含以上三种状态。
+
+### `client_open_project_folder(group)`
+
+`DotBridgeData.openProjectFolder(group)` 只接受群组键。后端复核关联及文件夹是否存在后调用资源管理器或 Finder。未知群、未关联、关联失效或无法打开时返回 `ok=false` 和本地化的 `error`。不接收路径参数。
+
+```json
+{"args":["example-org/team-chat"],"result":{"ok":true}}
+```
+
 ### `client_add_group_check(link, branch=null, clone_dir=null)`
 
 预检接受本人尚未列入名单的群，返回 `awaiting_write`，不发送加入请求。
@@ -315,7 +362,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 用户核对预检结果并二次确认后传 `true`。重新检查远端和成员身份，成功返回“已加入”“只读加入”或“已添加”。此时若缺少桥，返回与预检相同的 `no_bridge` 结果。`.bridge/PROTOCOL.md` 不是普通文件时，失败代码为 `create_bridge`。命令行 `add-group` 同样输出含此状态的 JSON，提示可用 `create-bridge`，退出码为 1。
 
 ```json
-{"args":["example-org/team-chat",null,true],"result":{"ok":true,"key":"example-org/team-chat","status":"已加入","code":"joined","reuse":false,"reason":"","path":"data/groups/<摘要>/repo","workdir":null}}
+{"args":["example-org/team-chat",null,true],"result":{"ok":true,"key":"example-org/team-chat","status":"已加入","reason":"","path":"data/groups/<摘要>/repo","workdir":null,"project_folder":{"group":"example-org/team-chat","label":"team-chat","path":null,"exists":false,"linked":false}}}
 ```
 
 ### `set_group_label(group, label)`
@@ -326,7 +373,9 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","  讨论组  "],"result":{"ok":true,"group":"example-org/team-chat","label":"讨论组"}}
 ```
 
-### `client_link_workdir(group, folder)`
+### `client_link_workdir(group, folder, confirmed=true)`
+
+抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。项目文件夹卡片使用现有工作目录选择器；引导先展示群名、路径及项目规则设置，用户确认后再关联。
 
 写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径，是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。AI 后端是 Claude 时，按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子，原文件先备份为 `settings.local.json.bak`。命令行 `main.py link-workdir <键> <目录>` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
 
@@ -1513,6 +1562,8 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_api_providers()`
 
+「更多设置」折叠区与引导共用 `client_preferences`、`client_setup_status`、`client_set_backend`、`client_api_providers`、`client_api_save`、`client_api_test`、`client_api_delete`。对应的 JS 方法为 `preferences`、`setupStatus`、`setSetupBackend`、`apiProviders`、`apiSave`、`apiTest`、`apiDelete`。用 `configured` 判断凭据状态。兼容旧引导的 `masked_tail` 仅为固定占位符或 null，不含密钥字符。
+
 返回当前分析后端和三种 API 协议的状态。引导和设置页用 `options` 显示可选的 CLI、API 和 `none`，当前后端即使不可用也列出。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处。
 
 ```json
@@ -1527,7 +1578,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
     ],
     "providers": [
       {"id":"api-anthropic","label":"Anthropic API","configured":false,"masked_tail":null,"model":"claude-haiku-5-5","base_url":"https://api.anthropic.com/v1","error":"请先保存 API 密钥"},
-      {"id":"api-openai","label":"OpenAI 兼容 API","configured":true,"masked_tail":"尾号 1234","model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"},
+      {"id":"api-openai","label":"OpenAI 兼容 API","configured":true,"masked_tail":"••••","model":"gpt-5.4-mini","base_url":"https://api.openai.com/v1"},
       {"id":"api-gemini","label":"Gemini API","configured":false,"masked_tail":null,"model":"gemini-3.6-flash","base_url":"https://generativelanguage.googleapis.com/v1beta","error":"请先保存 API 密钥"}
     ]
   }
@@ -1536,7 +1587,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_api_save(provider, key, model=null, base_url=null)`
 
-写锁。新增或替换密钥，返回末四位。省略模型时沿用配置或默认值。保存和测试前均须显示并确认目标主机，显式传入非空地址。三种协议都支持自定义 HTTPS 基础地址，填写到版本前缀即可。拒绝附带操作路径、用户信息、查询串或片段的地址。切换协议或修改地址时清空密钥输入框。新地址必须重新输入密钥。
+写锁。新增或替换密钥，只返回保存状态。省略模型时沿用配置或默认值。保存和测试前均须显示并确认目标主机，显式传入非空地址。三种协议都支持自定义 HTTPS 基础地址，填写到版本前缀即可。拒绝附带操作路径、用户信息、查询串或片段的地址。切换协议或修改地址时清空密钥输入框。新地址必须重新输入密钥。
 
 | 协议 | `provider` | 程序追加的路径 |
 | --- | --- | --- |
@@ -1547,7 +1598,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 `config.json` 的 `api_backends` 以协议 ID 为键，每种协议保留一份配置，只写 `model` 和 `base_url`。系统凭据按安装目录和协议区分，绑定保存时的地址。Windows 使用当前用户的凭据管理器。macOS 通过管道把一条 `add-generic-password -U` 命令送给 `/usr/bin/security -i`，密钥经 Base64 编码以避免命令解析歧义，不出现在进程参数中。编码不提供加密，能读取进程内存、管道或已解锁钥匙串的本机程序仍可能取得密钥。其他系统无法保存。示例中的密钥仅为占位符。
 
 ```json
-{"args":["api-openai","<输入的密钥>","gpt-5.4-mini","https://api.openai.com/v1"],"result":{"ok":true,"masked_tail":"尾号 1234"}}
+{"args":["api-openai","<输入的密钥>","gpt-5.4-mini","https://api.openai.com/v1"],"result":{"ok":true,"configured":true}}
 ```
 
 ### `client_api_delete(provider)`
@@ -1827,7 +1878,7 @@ main.py send-status ID [--json]
 
 ## 我的设备
 
-设备操作不接受群键作为收发地址。设备名、工作目录说明、模型意见和正文都按不可信纯文本显示。调用失败返回 `{ok:false,error}`。时间用 UTC，哈希用小写十六进制。安装引导和完整客户端都可以调用前四个方法。
+设备操作不接受群键作为收发地址。设备名、卡片字段、模型意见和正文都按不可信纯文本显示。调用失败返回 `{ok:false,error}`。时间用 UTC，哈希用小写十六进制。安装引导和完整客户端都可以调用前四个方法。
 
 | 本地 API | DotBridgeData 方法 | 用途 |
 | --- | --- | --- |
@@ -1839,8 +1890,23 @@ main.py send-status ID [--json]
 | `client_devices_preview(action, values)` | `devicesPreview` | 完整客户端预览，含引导操作 |
 | `client_devices_confirm(action, values, preview_hash, confirmed=false)` | `devicesConfirm` | 确认刚核对过的操作 |
 | `open_device_chat(peer)` | `openDeviceChat(peer)` | 在聊天窗口打开设备会话 |
-| `client_devices_messages(peer)` | `devicesMessages(peer)` | 读取与指定设备 ID 的会话和投递状态 |
-| `client_devices_send(values)` | `devicesSend(values)` | 从当前设备会话直接发送文字或任务 |
+| `client_devices_messages(peer, project="all")` | `devicesMessages(peer, project)` | 读取与指定设备 ID 的会话和投递状态 |
+| `client_devices_send(values)` | `devicesSend(values)` | 从当前设备会话发送文字和文件 |
+| `client_device_file_action(id, action, path=null, confirmed=false)` | `deviceFileAction` | 操作单个附件 |
+| `client_device_stage_begin(name, size)` | `deviceStageBegin` | 创建私有暂存文件 |
+| `client_device_stage_chunk(stage_id, offset, data_b64)` | `deviceStageChunk` | 顺序写入文件块 |
+| `client_device_stage_finish(stage_id, sha256=null)` | `deviceStageFinish` | 校验并返回发送路径 |
+| `client_device_stage_cancel(stage_id)` | `deviceStageCancel` | 删除未入队的暂存文件 |
+| `client_device_pick_files()` | `devicePickFiles` | 多选本地文件 |
+| `client_devices_choose_folder(initial_path=null)` | `deviceChooseFolder` | 选择已有工作目录 |
+| `client_device_choose_save_path(default_name="")` | `deviceChooseSavePath` | 选择另存为路径 |
+| `client_device_save_screenshot(name, data_url)` | `deviceSaveScreenshot` | 暂存剪贴板截图 |
+| `client_device_files_list()` | `deviceFilesList` | 按时间倒序列出云端附件 |
+| `client_device_files_delete(ids, preview_hash=null, confirmed=false)` | `deviceFilesDelete` | 预览或确认删除云端附件 |
+| `client_device_card_preview(device, card_json, path=None, repo_mode=None, repo=None)` | `deviceCardPreview` | 预览粘贴或本地项目交接 |
+| `client_device_card_confirm(preview_hash)` | `deviceCardConfirm` | 确认发送 |
+| `client_device_card_continue_options(card_id)` | `deviceCardContinueOptions` | 本机目标和工作目录 |
+| `client_device_card_continue(card_id, target, workspace, preview_hash=null, confirmed=false)` | `deviceCardContinue` | 预览和确认接手 |
 
 ### 发现、状态和刷新
 
@@ -1859,6 +1925,8 @@ main.py send-status ID [--json]
 ```json
 {"args":[],"result":{"ok":true,"status":"active","key":"Fern/dot-bridge-devices","me":"<本机 ID>","default_name":"Desk","default_repository":"dot-bridge-devices","tail":"<尾哈希>","synced_at":"2026-01-02T12:00:00Z","code":null,"warning":"","notices":[],"notice_ids":[],"devices":[{"id":"<本机 ID>","name":"Desk","system":"Windows","public":"<公钥>","local":true,"unread":0,"last_activity":"2026-01-02T12:00:00Z"}],"requests":[{"id":"<新机 ID>","name":"Notebook","system":"Darwin","public":"<公钥>","nonce":"<随机数>","at":"2026-01-02T11:59:00Z","sig":"<签名>","code":"482 913","request_hash":"<申请哈希>"}]}}
 ```
+
+另返回与偏好设置一致的 `project_instructions_status` 和 `project_instructions_files`。
 
 状态的 `devices` 和 `requests` 就是设备列表和有效申请列表。设备 ID 是 32 个十六进制字符。`synced_at` 是本机同步时间，`last_activity` 是对端最近一次可核实的签名活动时间，未知时为 null。不要用它推断在线状态。申请卡显示 `code`，并提醒两台电脑的码一致再允许。新机显示连接请求已发送、等待另一台电脑扫描的提示和本机保存的配对码。连接后自动关闭配对窗口。已移除、拒绝或过期时可重新连接。
 
@@ -1883,9 +1951,9 @@ main.py send-status ID [--json]
 | approve、reject | `{id,request_hash}` | 核对预览的 request 及其六位码 |
 | rename | `{id,name}` | 名字可显示、1 至 40 字符、不区分大小写去重 |
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |
-| send | `{to,body,task?,directory?}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |
+| send | `{to,body}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |
 | read | `{id}` | 来信 ID，核对原文后将本机签名回执入队 |
-| handoff | `{id,target}` | 一次只转交一封。目标取 client_preferences 的 handoff_options，或 file。逐封展示 raw、analysis、goal 和目标并由用户确认 |
+| handoff | `{id,target}` | 普通消息概述。目标为可用 AI 或 file |
 
 #### `client_devices_start_preview(action, values)`
 
@@ -1902,13 +1970,13 @@ main.py send-status ID [--json]
 #### `client_devices_preview(action, values)`
 
 ```json
-{"args":["send",{"to":"<对端 ID>","body":"列出交付清单","task":true,"directory":"果园项目"}],"result":{"ok":true,"action":"send","key":"Fern/dot-bridge-devices","me":"<本机 ID>","tail":"<尾哈希>","warnings":[],"recipient":{"id":"<对端 ID>","name":"Notebook","system":"Darwin","public":"<公钥>"},"envelope":{"from":"<本机 ID>","to":"<对端 ID>","seq":1,"body":"列出交付清单","task":true,"directory":"果园项目"},"preview_hash":"<预览哈希>"}}
+{"args":["send",{"to":"<对端 ID>","body":"列出交付清单"}],"result":{"ok":true,"action":"send","key":"Fern/dot-bridge-devices","me":"<本机 ID>","tail":"<尾哈希>","warnings":[],"recipient":{"id":"<对端 ID>","name":"Notebook","system":"Darwin","public":"<公钥>"},"envelope":{"from":"<本机 ID>","to":"<对端 ID>","seq":1,"body":"列出交付清单"},"preview_hash":"<预览哈希>"}}
 ```
 
 #### `client_devices_confirm(action, values, preview_hash, confirmed=false)`
 
 ```json
-{"args":["send",{"to":"<对端 ID>","body":"列出交付清单","task":true,"directory":"果园项目"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
+{"args":["send",{"to":"<对端 ID>","body":"列出交付清单"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
 ```
 
 `queued` 只代表已入队。
@@ -1925,18 +1993,187 @@ main.py send-status ID [--json]
 
 #### `client_devices_send(values)`
 
-仅完整客户端提供。点击发送，或在设备会话中按 Ctrl / Cmd + Enter，即可把消息签名并加入本地队列。该操作不联网、不弹确认框，不占用其他操作的预览。传入当前已核验名单中的本机 ID `me`、尾哈希 `tail` 和对端 ID `to`。可选的 `task` 是布尔值，只有任务可带至多 1000 字符的 `directory` 说明。入队失败保留草稿。后台投递时重新核对接收设备和远端名单，发布后才显示已发送。转交 AI 仍需单独确认。
+仅完整客户端提供。点击发送或按 Ctrl / Cmd + Enter 即可入队，无需预览。传入当前已核验名单中的本机 ID `me`、尾哈希 `tail` 和收件 ID `to`（本机 ID 表示备忘）。可传 `project_id`。正文传 `body`。入队失败保留草稿。后台投递时重新核对接收设备和远端名单，发布后才显示已发送。
+
+可选的 `files` 是本地文件路径数组，最多 10 个普通文件，每个最多 2 GiB。有文件时允许 `body:""`。本地队列记录文件清单，上传并核验后才签名。
 
 ```json
-{"args":[{"me":"<本机 ID>","tail":"<尾哈希>","to":"<对端 ID>","body":"分镜已更新","task":false,"directory":""}],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
+{"args":[{"me":"<本机 ID>","tail":"<尾哈希>","to":"<对端 ID>","body":"分镜已更新"}],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
 ```
 
-#### `client_devices_messages(peer)`
+#### `client_devices_messages(peer, project="all")`
 
 ```json
-{"args":["<对端 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":1,"body":"列出交付清单","task":true,"directory":"果园项目","read":false,"delivery":"published","handoff_ready":false}]}}
+{"args":["<对端 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":1,"body":"列出交付清单","read":false,"delivery":"published","handoff_ready":false}]}}
 ```
 
-会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。任务卡仅在用户点击后进入转交预览，工作目录说明不授予路径权限。任务的固定指引为提议下一步计划（`plan`），普通消息只要求概述（`brief`）。打开 AI 成功时 `launched:true` 并同步回执，手动交接保留未读。
+会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。卡片行另含 `card`、`card_state`（收到为 pending，接手后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。接手后另有 `continued_at` 和 `continued_by`（目标 ID）。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
 
-本地浏览器预览可用 `?preview=1&devices=active`，把 active 换成上述任一状态或 disabled。active 含申请、任务、已读消息和丢弃提醒。mock 不访问 GitHub 或启动助手。
+#### 文件气泡与管理
+
+消息的 `files[]` 为展示对象，使用当前返回的不透明 `id`。每项含 `name`、字节数 `size`、`kind`（audio/image/video/document/spreadsheet/presentation/archive/code/executable/other）、`state`、整数百分比 `progress`、本地化 `reason`、审核说明 `notice`、`thumb`（无缩略图时为 null）和布尔值 `local`（有可用的本地副本）。私有暂存不算已保存。
+
+- 发送状态为 `uploading`、`sending`、`sent`、`upload_failed`。上传中的 `cancel` 和失败后的 `retry` 以整条消息为单位。
+- 接收或重新下载状态为 `waiting`、`downloading`、`scanning`、`saved`、`risky`、`discarded`、`verify_failed`、`local_deleted`、`cloud_deleted`。
+- `client_device_file_action` 支持已保存文件的 `open`、`reveal`、`save_as`（默认在安装目录下，可另选任意目录，传同扩展名的绝对目标路径），以及双方的 `redownload`。风险文件只能在二次确认后用 `(id,"keep_anyway",null,true)` 保存，或用 `discard` 丢弃。操作成功返回 `{ok:true}`。
+- `client_preferences` 与 `client_set_preferences` 的 `device_save_dir` 接受用户选择的任意已有目录的绝对路径，null 恢复安装目录下的 `文件`。`client_preferences` 另返回只读的 `device_save_path`，即当前生效的接收目录绝对路径。带项目时按安全化项目名分目录，否则按发件设备名分目录，不安全的设备名用设备 ID。
+- `client_device_files_list()` 返回 `{ok:true,files,total}`，每个文件另含 `sender`、`to` 和 UTC 时间 `at`，合计以字节计。调用 `client_device_files_delete(ids)` 得到 `files`、`warning` 和 `preview_hash`。展示警告后以相同顺序传 `(ids,preview_hash,true)`。成功返回 `{ok:true}`。仅删除云端附件，其他设备同步后更新状态。
+
+#### AI 交接卡片
+
+本地 AI 在项目目录运行 `main.py handoff --to DEVICE --stdin [--from-ai NAME] [--continues ID]`。可加 `--path`。无 GitHub 远端时先向用户询问三种方案，不可代选。选定后加 `--repo-mode new|shared|existing` 重跑，existing 还要加 `--repo owner/name`。也可用 `--repo owner/name --branch BRANCH --commit SHA` 覆盖。标准输入只能是包含 `done`、`unfinished`、`next`、`notes` 的 JSON 对象，分别表示已完成、未完成、建议和注意事项。每组 0 至 20 句，每句 1 至 500 个可打印字符，不能全为空白。总计 1 至 12000 字符。`from_ai` 默认为 AI，最多 100 字符。`continues` 为前一张卡片的 64 位小写十六进制 ID。拒绝未知字段。
+
+向用户展示完整卡片、目标设备和预览哈希。同意后运行 `main.py handoff --confirm HASH`，再用 `main.py send-status TASK_ID` 查询。支持 `--json`。本地交接在确认时核验预览、归档、推送并发卡。显式指定已有提交时，预览和确认均联网检查提交是远端分支头或其祖先。预览 15 分钟内有效，仅可使用一次，设备发送共用最近一次预览。`send --device DEVICE --body-stdin [--file PATH ...]` 仅发送文字和文件。
+
+#### `client_device_card_preview(device, card_json, path=None, repo_mode=None, repo=None)`
+
+传设备名或 ID 和 JSON 字符串或对象。粘贴时须另含 `repo`（GitHub owner/name，最多 140 字符）、`branch`（最多 1024 字符）、`commit`（40 位小写 SHA），可含 `from_ai` 和 `continues`。卡片单独签名发送，正文为空，不带附件。
+
+```json
+{"args":["Notebook",{"repo":"Fern/orchard","branch":"main","commit":"cccccccccccccccccccccccccccccccccccccccc","done":["完成导出"],"unfinished":[],"next":["核对表头"],"notes":[]}],"result":{"ok":true,"device":{"name":"Notebook"},"card":{"repo":"Fern/orchard","branch":"main","commit":"cccccccccccccccccccccccccccccccccccccccc","done":["完成导出"],"unfinished":[],"next":["核对表头"],"notes":[],"from_ai":"AI"},"preview_hash":"<预览哈希>","body":"","files":[]}}
+```
+
+#### `client_device_card_confirm(preview_hash)`
+
+展示完整预览，用户同意后调用。
+
+```json
+{"args":["<预览哈希>"],"result":{"ok":true,"task_id":"<投递 ID>","status":"queued","sha":null}}
+```
+
+#### `client_device_card_continue_options(card_id)`
+
+仅列本机可用目标和手动选项。优先使用本机上次成功接手的目标。优先检查已登记项目，然后检查记住的路径、已关联的克隆、默认工作目录和安装目录的 `项目` 子目录，匹配 origin 后复用，未找到则建议 `项目/<仓库名>`。
+
+```json
+{"args":["<卡片 ID>"],"result":{"ok":true,"targets":[{"id":"codex","label":"Codex"},{"id":"manual","label":"手动"}],"default":"codex","workspace":"/demo/项目/orchard"}}
+```
+
+#### `client_device_card_continue(card_id, target, workspace, preview_hash=null, confirmed=false)`
+
+先传前三项，展示返回的原文、分析结果、目标和工作目录。用户同意后原参数追加 `preview_hash,true`。确认后复核签名、分析和分支，检查或克隆指定目录。有未提交改动时停止。fetch 后检出指定提交到 `handoff-<SHA 前七位>`，重试仅复用指向同一提交的同名分支。成功返回 `card_state,continued_at,continued_by`。桌面或 CLI 目标启动 AI，`manual` 打开目录并返回 `sheet` 供界面复制。API 目标将交接单发送至配置的服务并返回 `response` 供显示，服务无法直接访问本地文件。交接单末尾带 `--continues` 指令。
+
+```json
+{"args":["<卡片 ID>","manual","/demo/项目/orchard"],"result":{"ok":true,"action":"continue","target":"manual","workspace":"/demo/项目/orchard","raw":"…","analysis":null,"preview_hash":"<预览哈希>"}}
+```
+
+#### `client_device_pick_files()`
+
+系统多选框返回本地绝对路径，取消时 `files` 为空数组。
+
+```json
+{"args":[],"result":{"ok":true,"files":["/demo/a.txt","/demo/b.png"]}}
+```
+
+#### `client_device_stage_begin(name, size)`
+
+拖放、粘贴和文件选择器取得的文件有本地路径时直接发送。否则传入文件名和总字节数（0 至 2 GiB）。后端只保留合法的末级文件名，每次创建独立的私有目录。
+
+```json
+{"args":["a.txt",5],"result":{"ok":true,"stage_id":"0123456789abcdef0123456789abcdef"}}
+```
+
+#### `client_device_stage_chunk(stage_id, offset, data_b64)`
+
+从偏移量 0 开始顺序提交纯 Base64，每块解码后 1 至 4194304 字节。偏移量必须等于已写入的字节数。空文件跳过此步。
+
+```json
+{"args":["0123456789abcdef0123456789abcdef",0,"aGVsbG8="],"result":{"ok":true}}
+```
+
+#### `client_device_stage_finish(stage_id, sha256=null)`
+
+校验总长度和可选的小写十六进制 SHA-256。将返回的路径放入 `client_devices_send` 的 `files` 数组。入队后由发件箱接管，上传完成或取消发送时删除，等待重试时保留。
+
+```json
+{"args":["0123456789abcdef0123456789abcdef",null],"result":{"ok":true,"path":"/demo/data/device-staging/0123456789abcdef0123456789abcdef/a.txt"}}
+```
+
+#### `client_device_stage_cancel(stage_id)`
+
+读取失败、移除或清空待发附件时调用，已完成读取但尚未入队的文件也可删除。重复取消成功。启动时清理超过 24 小时且无需继续上传的暂存文件。
+
+```json
+{"args":["0123456789abcdef0123456789abcdef"],"result":{"ok":true}}
+```
+
+#### `client_devices_choose_folder(initial_path=null)`
+
+省略起始路径时沿用引导页的工作目录设置。取消时返回 `{"path":null}`。
+
+```json
+{"args":["/demo"],"result":{"path":"/demo/orchard"}}
+```
+
+#### `client_device_choose_save_path(default_name="")`
+
+从当前接收目录打开“另存为”，取消时返回 `{"path":null}`。选定后再调用 `client_device_file_action` 保存文件。
+
+```json
+{"args":["a.txt"],"result":{"path":"/demo/文件/a.txt"}}
+```
+
+#### `client_device_save_screenshot(name, data_url)`
+
+传入显示名和 PNG 数据 URL（解码后最多 32 MiB）。后端在安装目录的数据区为每次粘贴创建独立的私有临时目录，按本机时间生成 `截图_YYYYMMDD_HHMMSS.png`，返回待发送文件的绝对路径。
+
+```json
+{"args":["Screenshot_20260101_120000.png","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="],"result":{"ok":true,"path":"/demo/data/tmp-screenshot-0123456789abcdef0123456789abcdef/截图_20260101_120000.png"}}
+```
+
+#### `client_device_file_action(id, action, path=null, confirmed=false)`
+
+```json
+{"args":["<附件 ID>","redownload"],"result":{"ok":true}}
+```
+
+#### `client_device_files_list()`
+
+```json
+{"args":[],"result":{"ok":true,"files":[],"total":0}}
+```
+
+#### `client_device_files_delete(ids, preview_hash=null, confirmed=false)`
+
+```json
+{"args":[["<附件 ID>"],"<预览哈希>",true],"result":{"ok":true}}
+```
+
+本地浏览器预览可用 `?preview=1&devices=active`，把 active 换成上述任一状态或 disabled。active 含申请、三段接力卡片、已读消息、丢弃提醒和文件收发状态。mock 不访问 GitHub 或启动助手。
+## 项目与设备会话
+
+client_devices_status 的 devices 包含本机，按双向最新消息排序，附 last_preview、last_at、unread。client_devices_send 可带 project_id，可发给本机。client_devices_messages(peer, project="all") 支持 none、项目 ID 或名称，消息可带 project {name, repo}。
+
+client_device_card_preview(device, card_json, path=None, repo_mode=None, repo=None) 可传四段短句和项目目录。没有 GitHub 远端时先返回 needs_choice，用户选 new、shared 或 existing 后再预览，existing 另传 repo。scan.hits 非空不能确认。确认沿用 client_device_card_confirm。
+
+### `client_projects_list()`
+```json
+{"args":[],"result":{"ok":true,"projects":[]}}
+```
+
+### `client_project_add(path, preview_hash=None, confirmed=False)`
+```json
+{"args":["/demo/sample"],"result":{"ok":true,"project":{"name":"sample"},"preview_hash":"example"}}
+```
+确认时传回同一路径、哈希和 true。
+
+### `client_project_remove(id)`
+```json
+{"args":["sample-id"],"result":{"ok":true}}
+```
+仅忘记登记。
+
+### `client_project_open(id)`
+```json
+{"args":["sample-id"],"result":{"ok":true}}
+```
+
+### `client_device_project_get(peer)`
+```json
+{"args":["device-id"],"result":{"ok":true,"project_id":null}}
+```
+
+### `client_device_project_set(peer, project_id=None)`
+```json
+{"args":["device-id","sample-id"],"result":{"ok":true,"project_id":"sample-id"}}
+```

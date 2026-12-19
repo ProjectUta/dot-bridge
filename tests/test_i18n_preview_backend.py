@@ -157,9 +157,9 @@ run(async () => {
         self.node(r"""
 run(async () => {
   for (const [lang, gh, tail, provider, labels] of [
-      ["en", "gh cannot run or is too old.", "Saved (ending 4821)", "OpenAI-compatible API",
+      ["en", "gh cannot run or is too old.", "Saved", "OpenAI-compatible API",
        ["Setup steps", "Wizard progress", "AI backend mode", "Close"]],
-      ["ja", "gh を実行できないか、バージョンが古すぎます。", "保存済み（末尾 4821）", "OpenAI 互換 API",
+      ["ja", "gh を実行できないか、バージョンが古すぎます。", "保存済み", "OpenAI 互換 API",
        ["セットアップの手順", "セットアップの進行状況", "AI バックエンドの方式", "閉じる"]]]) {
     for (const [query, wanted] of [["step=tools&state=old-gh", [gh]], ["step=ai&state=active-api", [tail, provider]]]) {
       const page = openPage("setup.html", {search: "?preview=1&lang=" + lang + "&" + query, hash: ""});

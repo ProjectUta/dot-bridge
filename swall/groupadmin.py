@@ -11,10 +11,10 @@ import tempfile
 
 import install_snapshot as installer
 
-from . import backends, bridgetemplate, changes, history, i18n
+from . import backends, bridgetemplate, changes, device_rules, history, i18n
 from .executable import ROOT
 from .gitio import Git, GitError
-from .groups import delivery_guard, group_key, normalize
+from .groups import delivery_guard, group_key, group_label, normalize
 from .parser import MEMBER_NAME, parse_absent
 from .send import check_origin, gh_command
 from .state import FileLock, _plain_directory, _mutex, read_json, safe_child as _safe_child, write_json
@@ -45,6 +45,22 @@ def parse_link(link):
 
 def _configured(path):
     return (ROOT / Path(os.path.expandvars(path)).expanduser()).resolve()
+
+
+def project_folder(entry):
+    # The transport clone (path) is separate from the user's Git worktree.
+    value = entry.get("workdir")
+    folder = Path(value) if isinstance(value, str) and value else None
+    linked = bool(folder and folder.is_absolute())
+    exists = False
+    if linked:
+        try:
+            # _workdir records canonical paths. Refuse redirected links/junctions.
+            exists = folder.resolve(strict=True) == folder and folder.is_dir()
+        except (OSError, ValueError, RuntimeError):
+            pass
+    return dict(group=group_key(entry), label=group_label(entry), path=str(folder) if linked else None,
+                exists=exists, linked=linked)
 
 
 def clone_path(store, key):
@@ -281,7 +297,17 @@ def _settings(root, folder, me, *, remove, preview, rollback):
         cleaned, changed = installer.strip_settings(settings, {installer.hook_command(root, folder)},
                                                     installer._identity(settings) == me, exact_entry=True)
         if changed and not preview:
-            installer.write_settings_file(backup, original)
+            # Never replace the user's pre-install backup with our own hook.
+            if backup.is_file():
+                try:
+                    saved = json.loads(backup.read_bytes().decode("utf-8-sig"))
+                except ValueError:
+                    saved = None
+                if isinstance(saved, dict) and installer.strip_settings(saved, set(), True)[0] == cleaned:
+                    installer.write_settings_file(path, backup.read_bytes())
+                    if path.read_bytes() == backup.read_bytes():
+                        backup.unlink()
+                    return
             write_json(path, cleaned)
     elif installer.merge_settings(root, folder, me, preview) == "Claude 设置需要手动合并":  # i18n: wire
         raise i18n.coded(ValueError("Claude 设置无法自动合并，请检查 settings.local.json"), "workdir_settings")
@@ -345,7 +371,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         branch = info.get("default_branch", "main")
     existing = _find(config, key)
     if existing:
-        return dict(ok=True, code="already_added", status="已添加", key=key,  # i18n: wire
+        return dict(ok=True, code="already_added", status="已添加", key=key, project_folder=project_folder(existing),  # i18n: wire
                     can_request=existing.get("readonly_reason") == "没有推送权限"  # i18n: wire
                     and not info["permissions"].get("push"))
     dest, reuse = clone_destination(store, key, clone_dir)
@@ -393,13 +419,14 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                       awaiting_write=False, can_request=reason == "没有推送权限", path=str(dest), workdir=entry["workdir"],  # i18n: wire
                       me=member, branch=branch, scope="bridge")
         if dry_run:
-            if folder and backends.selection(config, store.data)[0] == "claude":
+            if folder and device_rules.enabled(store) and backends.selection(config, store.data)[0] == "claude":
                 _settings(root, folder, member, remove=False, preview=True, rollback=None)
             return result
         if expected_status is not None and expected_status != result["status"]:
             raise ValueError("权限已变化，请重新检查")
         if not register_clone(config_path, store, entry, git, folder, reuse=reuse, enroll=needs_roster):
-            return dict(ok=True, code="already_added", status="已添加", key=key)  # i18n: wire
+            return dict(ok=True, code="already_added", status="已添加", key=key,  # i18n: wire
+                        project_folder=project_folder(_find(_read_config(config_path), key)))
         if needs_roster:
             from .bridgeadmin import auto_enroll
             try:
@@ -407,7 +434,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                     auto_enroll(config, entry, store, gh_runner)
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
                 store.log(f"自动加入名单待重试：{error}", key)  # i18n: log
-        return dict(result, code="readonly" if reason else "joined", status="只读加入" if reason else "已加入")  # i18n: wire
+        return dict(result, project_folder=project_folder(entry), code="readonly" if reason else "joined", status="只读加入" if reason else "已加入")  # i18n: wire
 
 
 def register_clone(config_path, store, entry, git, folder, *, created_sha=None, enroll=False, reuse=False):
@@ -456,12 +483,13 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
             state.setdefault("repos", {})[key] = dict(
                 last_sha=created_sha, checked_sha=created_sha, approved_sha=created_sha,
                 pending_warnings=[], scan_inputs={k: entry[k] for k in ("scope", "me", "path", "branch")})
-        if folder and backends.selection(config, store.data)[0] == "claude":
+        if folder and device_rules.enabled(store) and backends.selection(config, store.data)[0] == "claude":
             _settings(config_path.parent.resolve(), folder, entry["me"], remove=False, preview=False, rollback=undo)
         config["repos"].append(entry)
         writes[config_path] = config
         _publish(store, writes, files)
         undo.pop_all()
+        device_rules.refresh(store, config)
     return True
 
 
@@ -486,6 +514,22 @@ def set_group_label(config_path, store, key, label):
         return dict(ok=True, group=group_key(entry), label=label)
 
 
+def apply_project_settings(config_path, config, store):
+    with FileLock(store.data / "scan.lock"), _mutex(store.data / ".settings.guard"), ExitStack() as undo:
+        if config_path.is_file():
+            config = _read_config(config_path)
+        device_rules.refresh(store, config)
+        install = device_rules.enabled(store)
+        if install and backends.selection(config, store.data)[0] != "claude":
+            return
+        for entry in config["repos"]:
+            if entry.get("workdir"):
+                folder = _workdir(entry["workdir"], group_key(entry))
+                _settings(config_path.parent.resolve(), folder, entry["me"], remove=not install,
+                          preview=False, rollback=undo)
+        undo.pop_all()
+
+
 def link_workdir(config_path, store, key, workdir):
     with FileLock(store.data / "scan.lock"), _mutex(store.guard), ExitStack() as undo:
         config = _read_config(config_path)
@@ -493,34 +537,26 @@ def link_workdir(config_path, store, key, workdir):
         if entry is None:
             raise ValueError("群组未添加")
         key = group_key(entry)
-        folder = _workdir(workdir, key)
+        folder = _workdir(workdir, key) if workdir is not None else None
         _check_locations(store, config["repos"], _configured(entry["path"]), folder, current=entry)
         root = config_path.parent.resolve()
-        if entry.get("workdir") and _configured(entry["workdir"]) != folder:
-            _unmerge(root, _configured(entry["workdir"]), undo)   # changing it is unlinking the old one first
-        if backends.selection(config, store.data)[0] == "claude":
+        previous = _configured(entry["workdir"]) if entry.get("workdir") else None
+        if previous and previous != folder:
+            _unmerge(root, previous, undo)
+        if folder and device_rules.enabled(store) and backends.selection(config, store.data)[0] == "claude":
             _settings(root, folder, entry["me"], remove=False, preview=False, rollback=undo)
-        entry["workdir"] = str(folder)
+        entry["workdir"] = str(folder) if folder else None
         write_json(config_path, config)
         undo.pop_all()
-        return dict(ok=True, status="已关联", key=key, workdir=str(folder))  # i18n: cli
+        if previous and previous != folder:
+            device_rules.remove(store, previous)
+        device_rules.refresh(store, config)
+        status = i18n.t("project_linked" if folder else "workdir_unlinked", i18n.current(store.data))
+        return dict(ok=True, status=status, key=key, workdir=entry["workdir"], project_folder=project_folder(entry))
 
 
 def unlink_workdir(config_path, store, key):
-    """Undoes link_workdir: the group keeps no working folder, and the folder's Claude settings lose what was merged
-    into them (_unmerge). A group without one is left as it is."""
-    with FileLock(store.data / "scan.lock"), _mutex(store.guard), ExitStack() as undo:
-        config = _read_config(config_path)
-        entry = _find(config, key)
-        if entry is None:
-            raise ValueError("群组未添加")
-        key = group_key(entry)
-        if entry.get("workdir"):
-            _unmerge(config_path.parent.resolve(), _configured(entry["workdir"]), undo)
-            entry["workdir"] = None
-            write_json(config_path, config)
-        undo.pop_all()
-        return dict(ok=True, status="已解除关联", key=key, workdir=None)  # i18n: cli
+    return link_workdir(config_path, store, key, None)
 
 
 def _remove_plan(store, config, entry, *, include_clone=True):
@@ -651,6 +687,9 @@ def remove_group(config_path, store, key, *, dry_run=False):
                             files=[str(p) for p in sorted(files | set(writes))])
             _publish(store, writes, files)
             undo.pop_all()
+        if entry.get("workdir"):
+            device_rules.remove(store, folder)
+        device_rules.refresh(store, config)
         if clone_path(store, key) in files:
             _remove_empty(clone_path(store, key).parent)
         return dict(ok=True, status="已移除", key=key)  # i18n: cli
@@ -718,9 +757,16 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
                 raw = contracts.encode()
                 revised = farewell.mark_departed(raw, me, str(now.date()))
                 bridgeadmin.membership_push(git, entry["branch"], base, raw, revised, store, "退出群聊成员名单")  # i18n: letter
-            with _mutex(store.guard), _mutex(store.data / ".settings.guard"):
+            with _mutex(store.guard), _mutex(store.data / ".settings.guard"), ExitStack() as undo:
+                if entry.get("workdir"):
+                    _settings(config_path.parent.resolve(), _configured(entry["workdir"]), entry["me"],
+                              remove=True, preview=False, rollback=undo)
                 writes, files = _remove_plan(store, config, entry)
                 config["repos"].remove(entry)
                 writes[config_path] = config
                 _publish(store, writes, files)
+                undo.pop_all()
+            if entry.get("workdir"):
+                device_rules.remove(store, _configured(entry["workdir"]))
+            device_rules.refresh(store, config)
             return dict(ok=True, key=key, status="已退出", local_only=local)  # i18n: wire

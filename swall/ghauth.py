@@ -86,11 +86,11 @@ def parse_status(raw):
     return account[0] if account else None
 
 
-def status(tools):
+def status(tools, *, timeout=20):
     login = source = None
     offline = True
     try:
-        result = tools.run("gh", STATUS, timeout=20, cwd=tools.root)
+        result = tools.run("gh", STATUS, timeout=timeout, cwd=tools.root)
         account = _active(result.stdout)
         if result.returncode == 0 and account:
             login, source = account

@@ -36,7 +36,7 @@ class ProtocolTests(unittest.TestCase):
         roster = p.fold(self.raw)
         roster.append(p.canonical(roster.record(self.seed, self.me["id"], "add", dict(peer, request="1"*64))))
         draft = {"from": self.me["id"], "to": peer["id"], "at": p.now(), "seq": 1,
-                 "body": "Hello", "task": False, "directory": ""}
+                 "body": "Hello"}
         valid = p.sign(self.seed, "letter", draft)
         message_id = p.digest(p.canonical(valid))
         # A sender cannot acknowledge its own message on behalf of the recipient.

@@ -43,6 +43,86 @@ class ClientApiTests(unittest.TestCase):
         self.assertTrue(webui.Api(config, self.store, config_path=path).open_chat("chat")["ok"])
         self.assertEqual(webui.Api(config, self.store).client_chat_target()["group"], "chat")
 
+    def test_setup_health_reports_only_confirmed_problems(self):
+        setup = webui.setupapi
+        with patch.object(setup.runtime, "detect") as detect, patch.object(setup.ghauth, "status") as gh, \
+                patch.object(setup, "cli_status") as cli, patch.object(setup.apibackends, "status") as api, \
+                patch.object(setup.backends, "selection") as selected:
+            detect.return_value = dict(available=True)
+            gh.return_value = dict(logged_in=True)
+            selected.return_value = ("none", "")
+            self.assertEqual(self.api.client_setup_health(), [])
+            self.assertEqual(self.api.client_setup_health(), [])
+            self.assertEqual(detect.call_count, 2)
+            gh.assert_called_once()
+            cli.assert_not_called()
+            api.assert_not_called()
+
+            def check(backend, step, part):
+                selected.return_value = (backend, "")
+                instance = webui.Api(self.config, self.store)
+                with patch.object(instance, "_lang", return_value="en"):
+                    row, = instance.client_setup_health()
+                    self.assertEqual(row["step"], step)
+                    self.assertIn(part, row["message"])
+                with patch.object(instance, "_lang", return_value="ja"):
+                    self.assertNotEqual(instance.client_setup_health()[0]["message"], row["message"])
+
+            for tool, text in (("git", "Git"), ("gh", "(gh)")):
+                detect.side_effect = lambda root, config, name: dict(available=name != tool)
+                check("none", "tools", text)
+            detect.side_effect = None
+            gh.return_value = dict(logged_in=False)
+            check("none", "github", "Sign in")
+            gh.return_value = dict(logged_in=False, offline=True)
+            cli.return_value = dict(id="codex", installed=False)
+            check("codex", "ai", "Codex CLI is unavailable")
+            cli.return_value = dict(id="claude", installed=True, logged_in=False)
+            check("claude", "ai", "Sign in to Claude")
+            cli.return_value = dict(id="claude", installed=True, logged_in=None)
+            self.assertEqual(self.api.client_setup_health(), [])
+            api.return_value = dict(configured=False)
+            check("api-openai", "ai", "OpenAI")
+            api.return_value = dict(configured=True)
+            self.assertEqual(self.api.client_setup_health(), [])
+
+    def test_project_folders_and_open_revalidate_link(self):
+        folder = self.store.data.resolve() / "project"
+        folder.mkdir()
+        missing = folder.with_name("missing")
+        config = dict(repos=[dict(name="linked", label="Demo", workdir=str(folder)),
+                             dict(name="lost", workdir=str(missing)), dict(name="chat", path=str(folder))])
+        path = self.store.data / "config.json"
+        path.write_text(json.dumps(config), "utf-8")
+        api = webui.Api(config, self.store, config_path=path)
+        rows = [dict(group="linked", label="Demo", linked=True, exists=True, path=str(folder)),
+                dict(group="lost", label="lost", linked=True, exists=False, path=str(missing)),
+                dict(group="chat", label="chat", linked=False, exists=False, path=None)]
+        self.assertEqual(api.client_group_project_folders(), rows)
+        summary = dict(api=[], cli=[], git=dict(available=True), gh=dict(available=True), github=dict(logged_in=True))
+        with patch.object(webui.setupapi, "summary", return_value=summary), \
+                patch.object(webui.setupapi.runtime, "detect") as detect:
+            self.assertEqual(api.client_setup_status()["project_folders"], rows)
+            self.assertEqual(api.client_setup_health(), [])
+            detect.assert_not_called()
+        with patch("os.startfile", create=True) as explorer, patch("subprocess.Popen") as spawn:
+            for key in ("lost", "chat", "unknown", str(folder), None, []):
+                self.assertFalse(api.client_open_project_folder(key)["ok"])
+            explorer.assert_not_called()
+            spawn.assert_not_called()
+            with patch.object(sys, "platform", "win32"):
+                self.assertTrue(api.client_open_project_folder("linked")["ok"])
+                explorer.assert_called_once_with(str(folder), "explore")
+            with patch.object(sys, "platform", "darwin"):
+                self.assertTrue(api.client_open_project_folder("linked")["ok"])
+                spawn.assert_called_once_with(["/usr/bin/open", str(folder)])
+            folder.rmdir()
+            self.assertFalse(api.client_open_project_folder("linked")["ok"])
+            folder.mkdir()
+            path.write_text('{"repos":[]}', "utf-8")
+            self.assertFalse(api.client_open_project_folder("linked")["ok"])
+            self.assertEqual((explorer.call_count, spawn.call_count), (1, 1))
+
     def test_wizard_choice_and_preferences(self):
         api = self.api
         with patch.object(api, "_available_targets", return_value=[]) as targets, \
@@ -125,7 +205,7 @@ class ClientApiTests(unittest.TestCase):
             self.assertEqual(blobs, {})
             with api._write_lock:
                 self.assertFalse(api.client_api_save(provider, key)["ok"])
-            self.assertEqual(api.client_api_save(provider, key, "m", url + "/"), {"ok": True, "masked_tail": "尾号 4321"})
+            self.assertEqual(api.client_api_save(provider, key, "m", url + "/"), {"ok": True, "configured": True})
             config = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(config["api_backends"], {provider: dict(model="m", base_url=url)})
             self.assertEqual(config["other"], 9)
@@ -134,7 +214,8 @@ class ClientApiTests(unittest.TestCase):
             self.assertEqual(status["backend"], provider)
             self.assertIn(provider, [row["id"] for row in status["options"] if row["available"]])
             row, = [item for item in status["providers"] if item["configured"]]
-            self.assertEqual(row["masked_tail"], "尾号 4321")
+            self.assertEqual(row["masked_tail"], "••••")
+            self.assertNotIn(key[-4:], repr(status))
             self.assertEqual(api.get_settings()["backend"], provider)
             self.assertIn(provider, [o["id"] for o in api.get_settings()["options"] if o["available"]])
             self.assertFalse(any("api-" in t for t in handoff.available_targets(config)))
@@ -186,7 +267,7 @@ class ClientApiTests(unittest.TestCase):
         for name, key in keys.items():
             with self.subTest(provider=name), patch.object(apibackends, "_call") as call:
                 row = apibackends.status(config, name)
-                self.assertEqual(row["masked_tail"], "尾号 " + key[-4:])
+                self.assertEqual(row["masked_tail"], "••••")
                 self.assertNotIn("canary-secret", str(row))
                 self.assertTrue(api.client_api_test(name, base_url=url)["ok"])
                 self.assertEqual(call.call_args.args[:3], (name, dict(model="custom", base_url=url), key))
