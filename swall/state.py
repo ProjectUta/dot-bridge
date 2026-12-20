@@ -505,7 +505,7 @@ class Store:
                     return False
                 del state["handled"][key]
                 del state["handed_off_at"][key]
-                backend = state.get("handoff_backends", {}).pop(key, "claude")
+                backend = state.get("handoff_backends", {}).pop(key, None)   # none kept: where it went is unknown
                 attention = state.get("last_ui_launch", {}).get("attention", [])
                 if key in attention:
                     attention.remove(key)
@@ -526,7 +526,7 @@ class Store:
             if current and current["fingerprint"] != item["fingerprint"]:
                 self.drop_handoff(current)
             elif current and current.get("handed_off"):
-                item = dict(item, handed_off=True, handoff_backend=current.get("handoff_backend", "claude"),
+                item = dict(item, handed_off=True, handoff_backend=current.get("handoff_backend"),
                             handed_off_at=current.get("handed_off_at"))
             write_json(path, item)
             if status == "handed_off":

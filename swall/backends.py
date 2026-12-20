@@ -6,9 +6,10 @@ import subprocess
 import sys
 import tempfile
 
-from . import apibackends
+from . import apibackends, settings as prefs
 from .executable import ROOT, locate_codex_shim, resolve_executable
-from .state import _mutex, write_json
+from .settings import REMINDER_MODES, _json
+from .state import _mutex
 
 
 class _AppLabels(dict):
@@ -23,7 +24,6 @@ class _AppLabels(dict):
 
 LABELS = _AppLabels(claude="Claude", codex="Codex", agy="Antigravity")
 ANALYSIS_LABELS = {**LABELS, **apibackends.LABELS}
-REMINDER_MODES = ("focus", "normal", "dnd")
 MAC_AGY_FALLBACK = Path("/Applications/Gemini.app/Contents/Helpers/agy")
 COMMON_ENV = {
     "SYSTEMROOT", "WINDIR", "PATH", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA",
@@ -40,107 +40,21 @@ AGY_SETTINGS = {"toolPermission": "strict", "permissions": {"deny": [
 ]}}
 
 
-def _unique_object(pairs):
-    obj = {}
-    for key, value in pairs:
-        if key in obj:
-            raise ValueError("JSON 对象包含重复字段")
-        obj[key] = value
-    return obj
-
-
-def _reject_constant(_value):
-    raise ValueError("JSON 含非标准数值")
-
-
-def _json(raw):
-    try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
-                          parse_constant=_reject_constant)
-    except (ValueError, RecursionError) as error:
-        raise ValueError("无效的 UTF-8 JSON") from error
-
-
-def read_settings(data=None):
-    directory = ROOT / "data" if data is None else data
-    from .portable import paths
-    path = directory / "settings.json"
-    settings = paths(path, _json(path.read_bytes()), loading=True)
-    if not isinstance(settings, dict):
-        raise ValueError("settings.json")
-    return settings
-
-
-def update_setting(data, key, value):
-    update_settings(data, {key: value})
-
-
-def update_settings(data, values):
-    with _mutex(data / ".settings.guard"):
-        _update_settings_locked(data, values)
-
-
-def remove_setting(data, key):
-    """Drop one key, so that its default applies again. A missing file or key is left as it is."""
-    with _mutex(data / ".settings.guard"):
-        try:
-            settings = read_settings(data)
-        except FileNotFoundError:
-            return
-        if key in settings:
-            del settings[key]
-            write_json(data / "settings.json", settings)
-
-
-def setdefault_setting(data, key, value):
-    """在同一设置锁中：已有 key 时不动，返回已存的值；没有时写入 value 并返回它。"""
-    with _mutex(data / ".settings.guard"):
-        try:
-            settings = read_settings(data)
-        except FileNotFoundError:
-            settings = {}
-        if key in settings:
-            return settings[key]
-        _update_settings_locked(data, {key: value})
-        return value
-
-
-def _update_settings_locked(data, values):
-    try:
-        settings = read_settings(data)
-    except FileNotFoundError:
-        settings = {}
-    if ("ai_backend" in settings and (not isinstance(settings["ai_backend"], str)
-            or settings["ai_backend"] not in (*ANALYSIS_LABELS, "none"))):
-        raise ValueError("settings.json ai_backend 无效，请备份后修复")
-    settings.update(values)
-    write_json(data / "settings.json", settings)
-
-
-def update_group_setting(data, field, group, update):
-    """在同一设置锁中读改写；回调返回 None 时删除该群的条目。"""
-    with _mutex(data / ".settings.guard"):
-        try:
-            settings = read_settings(data)
-        except FileNotFoundError:
-            settings = {}
-        groups = settings.setdefault(field, {})
-        value = update(groups.get(group))
-        if value is None:
-            groups.pop(group, None)
-        else:
-            groups[group] = value
-        write_json(data / "settings.json", settings)
-        return settings
+# settings.json is read and written in swall.settings only; these are its old names, kept for their callers.
+read_settings = prefs.read
+update_settings = prefs.write
+update_setting = prefs.write_one
+remove_setting = prefs.remove
+setdefault_setting = prefs.setdefault
+update_group_setting = prefs.update_group
 
 
 def reminder_setting(settings, group=None):
     """返回生效的提醒模式，以及该群是否跟随全局。"""
-    overrides = settings.get("group_reminder_modes")
-    if group is not None and isinstance(overrides, dict) and overrides.get(group) in REMINDER_MODES:
-        return overrides[group], False
-    mode = settings.get("reminder_mode")
-    return mode if mode in REMINDER_MODES else "normal", True
+    override = prefs.value(settings, "group_reminder_modes").get(group) if group is not None else None
+    if override in REMINDER_MODES:
+        return override, False
+    return prefs.value(settings, "reminder_mode"), True
 
 
 def label(backend, lang):
@@ -180,7 +94,7 @@ def confirmed_skip(data):
 
 
 def save_selection(config, data, backend):
-    with _mutex(data / ".settings.guard"):
+    with _mutex(data / prefs.GUARD):
         # Serialize the final availability check with active-key deletion.
         if isinstance(backend, str) and backend in apibackends.LABELS:
             choice = option(config, backend)
@@ -188,7 +102,7 @@ def save_selection(config, data, backend):
                 raise ValueError(choice["detail"])
         elif backend != "none":
             command_prefix(config, backend)
-        _update_settings_locked(data, {"ai_backend": backend, "ai_choice_pending": False,
+        prefs._write_locked(data, {"ai_backend": backend, "ai_choice_pending": False,
                                        "ai_config_backend": config.get("ai_backend")})
     _sync_hooks(config, data)
 

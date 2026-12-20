@@ -9,6 +9,7 @@ import uuid
 from . import backends, changes
 from .groups import delivery_guard, group_key, normalize
 from .portable import config_at
+from .settings import PER_GROUP
 from .state import LockBusy, Store, _mutex, read_json, write_json, write_text_atomic
 
 HANDOFF_BACKUP = "state.json.pre-handoff-v2"
@@ -102,17 +103,16 @@ def _plan(store, repos, config_path):
     if settings_path.exists():
         original = backends.read_settings(store.data)
         settings = dict(original)
-        if "starred" in settings:
-            settings["starred"] = _rekey(settings["starred"], resolve)
         remarks = settings.get("remarks", {})
         if remarks and all(isinstance(v, str) for v in remarks.values()):
             if len(keys) != 1:
                 raise ValueError("旧版全局备注无法归属到唯一群组，请先核对归属")
             settings["remarks"] = {next(iter(keys)): remarks}
-        elif remarks:
-            if not all(isinstance(v, dict) for v in remarks.values()):
-                raise ValueError("旧版备注格式不一致")
-            settings["remarks"] = _rekey(remarks, resolve)
+        elif remarks and not all(isinstance(v, dict) for v in remarks.values()):
+            raise ValueError("旧版备注格式不一致")
+        for field in PER_GROUP:   # each group's entries move with its key (group_reminder_modes too)
+            if isinstance(settings.get(field), dict):
+                settings[field] = _rekey(settings[field], resolve)
         if settings != original:
             writes[settings_path] = settings
 

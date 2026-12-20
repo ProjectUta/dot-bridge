@@ -16,6 +16,7 @@ from .groups import delivery_guard, group_key, group_label, normalize
 from .parser import MEMBER_NAME, parse_absent
 from .send import check_origin, gh_command
 from .portable import config_at
+from .settings import PER_GROUP
 from .state import FileLock, _plain_directory, _mutex, read_json, safe_child as _safe_child, write_json
 
 
@@ -582,7 +583,7 @@ def _remove_plan(store, config, entry, *, include_clone=True):
         if len(config["repos"]) != 1:
             raise ValueError("旧版全局备注无法归属到唯一群组")
         settings["remarks"] = {group_key(config["repos"][0]): remarks}
-    for field in ("remarks", "starred", "group_reminder_modes"):
+    for field in PER_GROUP:
         for alias in aliases:
             settings.get(field, {}).pop(alias, None)
     for alias in aliases:

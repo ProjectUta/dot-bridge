@@ -13,7 +13,7 @@ import threading
 import time
 
 from . import backends, device_attachments as files, device_cloud, device_protocol as p
-from . import device_repo, device_scan, device_staging, device_thumbs, i18n, private_dir
+from . import device_repo, device_scan, device_staging, device_thumbs, i18n, private_dir, settings as prefs
 from .device_paths import receive_folder
 from .state import FileLock, LockBusy, safe_child
 
@@ -141,7 +141,7 @@ def destination(store, data, sender, project=None):
         settings = backends.read_settings(store.data)
     except FileNotFoundError:
         settings = {}
-    folder = save_folder(store, settings.get("device_save_dir"))
+    folder = save_folder(store, prefs.value(settings, "device_save_dir"))
     if project:
         from .projects import folder_name
         dest = safe_child(folder, folder_name(project["name"]))

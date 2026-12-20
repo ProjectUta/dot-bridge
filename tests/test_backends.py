@@ -146,6 +146,11 @@ class BackendTests(unittest.TestCase):
             choice, warning = backends.selection(config, self.data)
             self.assertEqual(choice, "none")
             self.assertIn("settings.json", warning)
+            if bad in (b'{"ai_backend":[]}', b'{"ai_backend":"other"}'):
+                # Readable, with a backend this version does not know: the other settings are still written.
+                backends.update_setting(self.data, "tray_enabled", False)
+                self.assertEqual(json.loads(settings.read_bytes()), dict(json.loads(bad), tray_enabled=False))
+                continue
             with self.assertRaises(ValueError):
                 backends.update_setting(self.data, "tray_enabled", False)
             self.assertEqual(settings.read_bytes(), bad)

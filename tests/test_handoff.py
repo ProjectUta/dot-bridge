@@ -236,6 +236,21 @@ class HandoffTests(unittest.TestCase):
         self.store.put(self.item)
         self.assertEqual(self.store.pending()[0]["handoff_backend"], "agy")
 
+    def test_an_old_handed_off_letter_with_no_recorded_target_comes_back_with_an_unknown_one(self):
+        # Handed off before the targets were recorded: where it went is not known, and it is not taken for Claude.
+        self.store.put(self.item)
+        key = self.store.item_key(self.item)
+        with self.store.edit() as state:
+            state["handled"][key] = "handed_off"
+            state["handed_off_at"][key] = 0
+            state.pop("handoff_backends", None)
+        self.store.remove_stale(self.item)
+        self.assertTrue(self.store.put(self.item))
+        self.assertIsNone(self.store.pending()[0]["handoff_backend"])
+        self.store.put(self.item)   # queued again: what it has is kept
+        self.assertIsNone(self.store.pending()[0]["handoff_backend"])
+        self.assertEqual(handoff.target_label(self.store.pending()[0]["handoff_backend"], "en"), "Unknown target")
+
     def test_cli_targets_open_a_terminal_in_the_working_folder(self):
         path = write_handoff(self.store, self.item, self.repo)
         prompt = f"安全墙交接：请读 {path.resolve()}，按其中说明处理。"

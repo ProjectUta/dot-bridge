@@ -29,6 +29,7 @@ from .presentation import Card
 from .analyze import MAX_TRANSLATION, cached_analysis, prior_risk
 from .clientapi import CLIENT_METHODS, CLOSE_ACTIONS, SETUP_METHODS, ClientApi
 from . import handoff
+from . import settings as prefs
 from .handoff import available_targets, open_handoff, require_analysis, write_merged_handoff
 from .locations import reviewed_copy
 from .i18n import t
@@ -318,7 +319,7 @@ class Api(ClientApi):
 
         if default_name != "" and device_attachments.basename(default_name) != default_name:
             raise ValueError(device_attachments.INVALID)
-        folder = device_files.save_folder(self._store, self._settings().get("device_save_dir"))
+        folder = device_files.save_folder(self._store, prefs.value(self._settings(), "device_save_dir"))
         folder.mkdir(exist_ok=True)
         path = self._dialog(webview.FileDialog.SAVE, directory=str(folder), save_filename=default_name)
         if not path:
@@ -609,11 +610,9 @@ class Api(ClientApi):
         saved_settings = self._settings()
         from . import running
         from .portable import bundled
-        tray_enabled = running.autostart(self._store.data, saved_settings.get("tray_enabled") is True)
+        tray_enabled = running.autostart(self._store.data, prefs.value(saved_settings, "tray_enabled"))
         close_action = self._close_action(saved_settings)
-        hotkey = saved_settings.get("hotkey", "Alt+Z")
-        if not isinstance(hotkey, str):
-            hotkey = "Alt+Z"
+        hotkey = prefs.value(saved_settings, "hotkey")
         group_settings = {}
         if group is None:
             group = self.client_chat_target().get("group")
@@ -1846,7 +1845,7 @@ def _minimize_card(window, card):
 
 
 def _drawer_on_top(settings):
-    return settings.get("drawer_on_top") is not False
+    return prefs.value(settings, "drawer_on_top")
 
 
 def _apply_on_top(api, on_top):

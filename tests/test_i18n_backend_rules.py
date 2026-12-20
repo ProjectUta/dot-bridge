@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from swall import backends, i18n, webui
+from swall import backends, i18n, settings, webui
 from swall.state import Store
 from swall.tray import core
 
@@ -73,7 +73,7 @@ class LanguageRuleTests(unittest.TestCase):
                             api.get_settings()["language"], api.get_state()["language"],
                             api.client_preferences()["language"], webui._window_language(api),
                             install.call_args.args[2]]
-                with patch.object(backends, "_update_settings_locked", side_effect=OSError("disk full")):
+                with patch.object(settings, "_write_locked", side_effect=OSError("disk full")):
                     self.assertEqual(api.client_handshake(), {"ok": True, "language": "zh"})
                     self.assertEqual(pages(), ["zh"] * 7)
                     self.assertEqual(api.client_set_backend("none")["error"], i18n.t("no_ai_confirm", "zh"))

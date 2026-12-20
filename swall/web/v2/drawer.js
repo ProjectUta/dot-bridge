@@ -898,6 +898,9 @@
   };
 
   var REMIND_MODES = ["focus", "normal", "dnd"];
+  // What the sidebar takes for a setting the backend has not sent: the defaults of swall/settings.py
+  // (tests.test_settings checks they are the same, and REMIND_MODES too).
+  var SETTING_DEFAULTS = {"theme": "system", "reminder_mode": "normal", "hotkey": "Alt+Z"};
   // Catalog keys; the text is taken when it is drawn.
   var REMIND_LABELS = {
     focus: "shell.remind_focus",
@@ -925,11 +928,11 @@
     contextMenuPos: { x: 0, y: 0 },
     batchBusy: false,
     lastRenderSig: "",
-    themeSetting: "system",
+    themeSetting: SETTING_DEFAULTS.theme,
     theme: "light",
-    reminderMode: "normal",
+    reminderMode: SETTING_DEFAULTS.reminder_mode,
     remindExpanded: false,
-    hotkey: "Alt+Z",
+    hotkey: SETTING_DEFAULTS.hotkey,
     hotkeyReady: true,
     remarks: {},
     remarksGroup: null,
@@ -1434,7 +1437,7 @@
   }
 
   function applyTheme(theme) {
-    state.themeSetting = theme || "system";
+    state.themeSetting = theme || SETTING_DEFAULTS.theme;
     var next = resolveTheme(state.themeSetting);
     state.theme = next;
     if (document.documentElement.getAttribute("data-theme") !== next) {
@@ -2058,7 +2061,7 @@
   }
 
   function renderRemindMode() {
-    var mode = REMIND_MODES.indexOf(state.reminderMode) !== -1 ? state.reminderMode : "normal";
+    var mode = REMIND_MODES.indexOf(state.reminderMode) !== -1 ? state.reminderMode : SETTING_DEFAULTS.reminder_mode;
     var idx = REMIND_MODES.indexOf(mode);
     remindLabelEl.textContent = T("shell.remind_current", { mode: remindLabel(mode) });
     renderRemindTrackIndex(idx);
@@ -2973,7 +2976,7 @@
 
     var isFollow = groupObj.reminder_follow !== false;
     var activeGroupMode = groupObj.reminder_mode || state.reminderMode;
-    var globalModeLabel = remindLabel(REMIND_LABELS[state.reminderMode] ? state.reminderMode : "normal");
+    var globalModeLabel = remindLabel(REMIND_LABELS[state.reminderMode] ? state.reminderMode : SETTING_DEFAULTS.reminder_mode);
 
     groupContextMenuEl.appendChild(createMenuItem({
       label: T("shell.menu_follow_global"),
@@ -4286,7 +4289,7 @@
 
   function openHotkeyModal(instant) {
     closeAllCards();
-    hotkeyInputEl.value = typeof state.hotkey === "string" ? state.hotkey : "Alt+Z";
+    hotkeyInputEl.value = typeof state.hotkey === "string" ? state.hotkey : SETTING_DEFAULTS.hotkey;
     setHotkeyError("");
     showFloatingCard(hotkeyCardEl, Boolean(instant));
     focusWithoutScroll(hotkeyInputEl);
@@ -10776,7 +10779,7 @@
     focusWithoutScroll(hotkeyInputEl);
   });
   document.getElementById("reset-hotkey-btn").addEventListener("click", function () {
-    hotkeyInputEl.value = "Alt+Z";
+    hotkeyInputEl.value = SETTING_DEFAULTS.hotkey;
     setHotkeyError("");
   });
   document.getElementById("save-hotkey-btn").addEventListener("click", saveHotkey);

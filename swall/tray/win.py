@@ -9,6 +9,7 @@ import time
 from .. import desktop, health
 from ..state import Store
 from .core import ASSETS, BLINK_SECONDS, CHECK_SECONDS, DEFAULT_HOTKEY, parse_hotkey
+from ..settings import value
 
 H = W.HANDLE
 U = W.UINT
@@ -227,7 +228,7 @@ def _run_icon(tray, bell, sidebar_open=lambda: False):
         if not nid.hwnd:
             return
         settings = health.read(tray.data / "settings.json")
-        raw = settings.get("hotkey", DEFAULT_HOTKEY) if isinstance(settings, dict) else DEFAULT_HOTKEY
+        raw = value(settings, "hotkey")
         try:
             parsed = parse_hotkey(raw)
         except ValueError:

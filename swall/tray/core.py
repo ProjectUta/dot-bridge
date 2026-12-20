@@ -12,12 +12,13 @@ import time
 import uuid
 
 from .. import desktop, health, i18n, running, verdict
+from ..settings import default
 from ..state import FileLock, device_keys, pending_keys, write_json
 
 ASSETS = Path(__file__).resolve().parents[1] / "web" / "tray"
 CHECK_SECONDS = 60
 BLINK_SECONDS = 0.5
-DEFAULT_HOTKEY = "Alt+Z"
+DEFAULT_HOTKEY = default("hotkey")
 _MOD_ORDER = ("Ctrl", "Alt", "Shift")
 _MOD_ALIASES = {"ctrl": "Ctrl", "control": "Ctrl", "alt": "Alt", "shift": "Shift"}
 TOOLTIP_LIMIT = 127   # NOTIFYICONDATAW.szTip holds 128 UTF-16 units with the terminating NUL

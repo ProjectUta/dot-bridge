@@ -12,7 +12,7 @@ import time
 from urllib.parse import quote
 import uuid
 
-from . import apibackends, backends, i18n
+from . import apibackends, backends, i18n, settings as prefs
 from .analyze import END, START, cached_analysis, prior_risk, strip_letter_markers, translation_too_long
 from .executable import ROOT
 from .gitio import Git
@@ -412,10 +412,7 @@ def _agy_project(config, repo):
 
 
 def _settings(data):
-    try:
-        return backends.read_settings(data)
-    except (OSError, ValueError):
-        return {}
+    return prefs.load(data)
 
 
 def known(target):
@@ -455,8 +452,7 @@ def targets(config, data, *, available=None, settings=None, lang=None, devices=F
         available = available_targets(config)
     lang = lang or i18n.language(settings)
     ids = [*available, *FIXED]
-    saved = settings.get("handoff_target")
-    saved = saved if isinstance(saved, str) and saved else None
+    saved = prefs.value(settings, "handoff_target")
     default = saved if saved in ids else None
     missing = saved if saved is not None and default is None else None
     backend = backends.selection(config, settings=settings)[0]
@@ -511,7 +507,7 @@ def workspace_view(repo, data, settings=None):
     The group's linked working folder; an old whole-repository group's own clone outside the data folder; for
     device messages the folder chosen for them. Never anything in or around Dot Bridge's data or installation."""
     if repo.get("kind") == "devices":
-        value = (_settings(data) if settings is None else settings).get("device_handoff_folder")
+        value = prefs.value(_settings(data) if settings is None else settings, "device_handoff_folder")
     elif repo.get("workdir"):
         value = repo["workdir"]
     elif repo.get("scope", "repo") == "repo":

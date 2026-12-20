@@ -17,6 +17,8 @@ from .setupapi import SETUP_STEPS, SetupApi
 from .groups import analysis_allowed, group_key, group_label, require_writable
 from . import parser
 from .parser import valid_filename
+from . import settings as prefs
+from .settings import CLOSE_ACTIONS, THEMES   # webui takes CLOSE_ACTIONS from here
 from . import analyze, announcements, outbox, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
 
 SETUP_METHODS = ("client_handshake", "client_preferences", "client_set_preferences", "client_set_backend",
@@ -54,8 +56,6 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
                   "client_invite_preview", "client_invite_confirm", "client_retry_outbox", "client_cancel_outbox",
                   "client_outbox_draft", "admin_groups", "announce_preview", "announce_send")
-_THEMES = ("system", "light", "dark")
-CLOSE_ACTIONS = ("tray", "quit")   # what closing the sidebar does; not in settings.json: not asked yet
 # readonly_reason is a wire value, never translated here: the reason saved in config.json (groupadmin and
 # invites save and compare it) or one of these two. The pages show each value in their own language.
 _READONLY = "该群为只读"  # i18n: wire
@@ -277,7 +277,7 @@ class ClientApi(SetupApi):
         return {"ok": True, "code": "ok"}
 
     def _default_workdir(self, settings):
-        return settings.get("default_workdir", str(self._group_config_path().parent.resolve() / "work"))
+        return prefs.default_workdir(settings, self._group_config_path().parent.resolve())
 
     def client_preferences(self):
         settings = self._settings()
@@ -293,13 +293,13 @@ class ClientApi(SetupApi):
                     # Both off unless the user turned them on: CLAUDE.local.md in the linked working folders, and
                     # the section in the global AI files (turned on only with global_confirm, after the window showed
                     # global_instructions_preview: which files get what).
-                    project_instructions=settings.get("project_instructions") is True,
-                    global_instructions=settings.get("global_instructions") is True,
+                    project_instructions=prefs.value(settings, "project_instructions"),
+                    global_instructions=prefs.value(settings, "global_instructions"),
                     global_instructions_preview=shown,
                     project_instructions_status=hooks.status(root, self._store.data, lang),
                     project_instructions_files=hooks.files(root, self._config),
-                    device_save_dir=settings.get("device_save_dir"),
-                    device_save_path=str(device_files.save_folder(self._store, settings.get("device_save_dir"))),
+                    device_save_dir=prefs.value(settings, "device_save_dir"),
+                    device_save_path=str(device_files.save_folder(self._store, prefs.value(settings, "device_save_dir"))),
                     default_workdir=self._default_workdir(settings), code="ok", backend=backend if chosen else None,
                     choice_required=not chosen, skip_notice=i18n.t("no_ai_confirm", lang))
 
@@ -429,10 +429,7 @@ class ClientApi(SetupApi):
         return view[1] if view else self._read_settings()
 
     def _read_settings(self):
-        try:
-            return backends.read_settings(self._store.data)
-        except (ValueError, OSError):
-            return {}
+        return prefs.load(self._store.data)
 
     def _ui_language(self):
         """The language of the window's own texts, the setup preferences and the update's installer: the one the
@@ -552,8 +549,7 @@ class ClientApi(SetupApi):
         groups.sort(key=lambda g: g["last_activity"] or "", reverse=True)
         if not include_items:
             return groups
-        hotkey = settings.get("hotkey")
-        hotkey = hotkey if isinstance(hotkey, str) else "Alt+Z"
+        hotkey = prefs.value(settings, "hotkey")
         return dict(ok=True, groups=groups, pending=warnings + pending, starred=starred,
                     reminder_mode=backends.reminder_setting(settings)[0],
                     hotkey=hotkey, hotkey_ready=self._hotkey_ready(hotkey),
@@ -562,15 +558,13 @@ class ClientApi(SetupApi):
 
     @staticmethod
     def _remarks(settings, group):
-        groups = settings.get("remarks")
-        remarks = groups.get(group) if isinstance(groups, dict) else None
+        remarks = prefs.value(settings, "remarks").get(group)
         return {k: v for k, v in remarks.items() if isinstance(v, str)} if isinstance(remarks, dict) else {}
 
     @staticmethod
     def _stars(settings):
-        stars = settings.get("starred")
         return {k: [n for n in names if isinstance(n, str) and valid_filename(n)]
-                for k, names in stars.items() if isinstance(names, list)} if isinstance(stars, dict) else {}
+                for k, names in prefs.value(settings, "starred").items() if isinstance(names, list)}
 
     def _group_config_path(self):
         return self._config_path or self._store.data.parent / "config.json"
@@ -1252,11 +1246,10 @@ class ClientApi(SetupApi):
                 "scanning": desktop.scan_asked(self._store.data, now)}
 
     def client_theme(self):
-        theme = self._settings().get("theme")
-        return theme if theme in _THEMES else "system"
+        return prefs.value(self._settings(), "theme")
 
     def set_theme(self, id):
-        if id not in _THEMES:
+        if id not in THEMES:
             raise ValueError(i18n.t("arg_invalid", self._lang()))
         backends.update_setting(self._store.data, "theme", id)
         return {"ok": True}
@@ -1283,8 +1276,7 @@ class ClientApi(SetupApi):
 
     @staticmethod
     def _close_action(settings):
-        action = settings.get("close_action")
-        return action if action in CLOSE_ACTIONS else None
+        return prefs.value(settings, "close_action")
 
     def set_close_action(self, action):
         if action not in CLOSE_ACTIONS:
@@ -1373,8 +1365,8 @@ class ClientApi(SetupApi):
         return self.open_chat(group, target_filename)
 
     def _startup_group(self):
-        key = self._settings().get("last_chat_group")
-        return key if isinstance(key, str) and key in self._repos else None
+        key = prefs.value(self._settings(), "last_chat_group")
+        return key if key in self._repos else None
 
     def _remember_chat_group(self, group):
         if group == getattr(self, "_last_group", None):

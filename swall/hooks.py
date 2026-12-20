@@ -901,11 +901,8 @@ def targets():
 def setting(data, key):
     """project_instructions (CLAUDE.local.md in the working folders) or global_instructions (the global files): on
     only when the user turned it on."""
-    from . import backends
-    try:
-        return backends.read_settings(data).get(key) is True
-    except (OSError, ValueError):
-        return False
+    from . import settings
+    return settings.value(settings.load(data), key)
 
 
 def render(devices, lang, groups=None):
