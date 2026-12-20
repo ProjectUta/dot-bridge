@@ -142,7 +142,8 @@ class ClientApiTests(unittest.TestCase):
             self.assertTrue(api.client_set_backend("none", True)["ok"])
             self.assertFalse(api.client_preferences()["choice_required"])
             self.assertEqual(api.client_preferences()["backend"], "none")
-            self.assertIn("不使用 AI 分析", api.client_status()["extra"])
+            # The status says it in the language the preferences show (nothing saved: the display one).
+            self.assertIn("AI 分析なし", api.client_status()["extra"])
             self.assertIn("none", [o["id"] for o in api.client_api_providers()["options"]])
             for value in ("claude", "file", "none", "api-openai", [], 1, None):
                 # The target is saved by set_handoff_default only.
@@ -494,7 +495,7 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual((str(error), error.ui_code), (original, "roster_missing"))
         for lang, message in (("zh", original), ("en", "The member list table is missing or empty.")):
             webui.backends.update_setting(self.store.data, "language", lang)
-            with patch("swall.i18n.save", side_effect=error):   # a write call
+            with patch("swall.backends.update_settings", side_effect=error):   # a write call
                 self.assertEqual(self.api.set_language("ja"), {"ok": False, "error": message, "code": "roster_missing"})
             with patch("swall.backends.update_setting", side_effect=error):   # a read call
                 self.assertEqual(self.api.set_drawer_on_top(True),
@@ -502,7 +503,7 @@ class ClientApiTests(unittest.TestCase):
         other = ValueError(original)
         other.ui_code = 7   # only a string is a client code
         for plain in (ValueError(original), other):
-            with patch("swall.i18n.save", side_effect=plain):
+            with patch("swall.backends.update_settings", side_effect=plain):
                 self.assertEqual(self.api.set_language("ja"), {"ok": False, "error": message})
             with patch("swall.backends.update_setting", side_effect=plain):
                 self.assertEqual(self.api.set_drawer_on_top(True), {"ok": False, "error": message})

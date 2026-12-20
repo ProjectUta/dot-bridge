@@ -90,8 +90,6 @@ def _roster(listed):
 
 
 class ClientApi(SetupApi):
-    _language_unsaved = False   # client_handshake could not save the first language
-
     @_api_write
     def client_device_file_action(self, id, action, path=None, confirmed=False):
         return device_files.action(self._config, self._store, id, action, path, confirmed)
@@ -220,16 +218,14 @@ class ClientApi(SetupApi):
     def client_handshake(self):
         if "language" in self._settings():
             return {"ok": True, "language": self._lang()}
-        # Nothing saved yet: the sidebar and the chat card start in the language the tray shows (the display
-        # language, i18n.ui_language), as the setup wizard does. Saved here (as the wizard saves it), scans,
-        # analyses and the tray use it too. Saved only if still absent, so a choice made meanwhile stays.
+        # Nothing saved yet: the pages, the tray and the backend all use the display language (i18n.effective),
+        # as the setup wizard does. Saved here (as the wizard saves it), so that it stays what it is once the
+        # display language changes. Saved only if still absent, so a choice made meanwhile stays.
         try:
             lang = i18n.save_first_language(self._store.data)
         except (OSError, ValueError):
-            # Unreadable settings are never replaced, and a file that cannot be written saves nothing. Keep the
-            # pages in the language the backend goes on answering in: drawer_data.language and get_state would
-            # change them to it at the first refresh, with sentences in two languages until then.
-            self._language_unsaved = True
+            # Unreadable settings are never replaced, and a file that cannot be written saves nothing: the pages
+            # go on in the language everything else uses (Chinese for an unreadable file, else the display one).
             return {"ok": True, "language": self._lang()}
         health.ring(self._store.data)   # The tray redraws its tooltip in this language.
         return {"ok": True, "language": lang}
@@ -432,10 +428,8 @@ class ClientApi(SetupApi):
 
     def _ui_language(self):
         """The language of the window's own texts, the setup preferences and the update's installer: the one the
-        handshake gives the pages. Until then it is the tray's (i18n.ui_language), read as the tray reads it."""
-        if self._language_unsaved:
-            return self._lang()
-        return i18n.ui_language(health.read(self._store.data / "settings.json"))
+        handshake gives the pages (i18n.effective), read as the tray reads it."""
+        return i18n.effective(health.read(self._store.data / "settings.json"))
 
     def _history(self, group, state, *, limit=None, excerpt=False, topics=None):
         if not isinstance(group, str) or group not in self._repos:
@@ -552,7 +546,7 @@ class ClientApi(SetupApi):
         return dict(ok=True, groups=groups, pending=warnings + pending, starred=starred,
                     reminder_mode=backends.reminder_setting(settings)[0],
                     hotkey=hotkey, hotkey_ready=self._hotkey_ready(hotkey),
-                    status=self.client_status(), theme=self.client_theme(), language=i18n.language(settings),
+                    status=self.client_status(), theme=self.client_theme(), language=i18n.effective(settings),
                     drawer_open=self._drawer_open, chat_open=self._chat_open)
 
     @staticmethod

@@ -6,7 +6,7 @@ import re
 from string import Formatter
 import sys
 
-from .backends import read_settings, setdefault_setting, update_setting
+from .backends import setdefault_setting, update_setting
 
 
 LANGS = {"zh": "中文", "en": "English", "ja": "日本語"}
@@ -1357,16 +1357,26 @@ def system_language():
     return code if code in LANGS else "en"
 
 
-def language(settings):
+def effective(settings):
+    """The language of everything this device says in its own words, worked out here and nowhere else: the windows,
+    the tray, the scan's and the session report's sentences, handoff files, Dot Bridge's own command lines. settings
+    is settings.json as read: a dict, None when there is no file, anything else (settings.Unreadable, health.UNREADABLE)
+    when it cannot be read. While no language is saved (no file, or none in it) it is the system's display language
+    (system_language), which the first window then saves (save_first_language); an unreadable file or a value this
+    version does not know gives Chinese."""
+    from .settings import Unreadable
+    if settings is None or isinstance(settings, dict) and not isinstance(settings, Unreadable) \
+            and "language" not in settings:
+        return system_language()
     value = settings.get("language") if isinstance(settings, dict) else None
     return value if isinstance(value, str) and value in LANGS else "zh"
 
 
+
 def current(data=None):
-    try:
-        return language(read_settings(data))
-    except (OSError, ValueError):
-        return "zh"
+    """effective for the settings in data (this installation's when None)."""
+    from .settings import load
+    return effective(load(data))
 
 
 def save(data, lang):
@@ -1375,20 +1385,10 @@ def save(data, lang):
     update_setting(data, "language", lang)
 
 
-def ui_language(settings):
-    """The language the windows and the tray show. settings is settings.json as read: a dict, None when there
-    is no file, anything else when it cannot be read. While no language is saved (no file, or no language in
-    it) this is the system display language, which the first window then saves; an unreadable file or an
-    unknown value gives Chinese, as the backend answers in (language())."""
-    if settings is None or isinstance(settings, dict) and "language" not in settings:
-        return system_language()
-    return language(settings)
-
-
 def save_first_language(data):
-    """Save what ui_language() shows before a language is saved, unless one is saved by then: one settings
-    lock, so a language chosen meanwhile stays. Returns the language saved now; raises like save()."""
-    return language({"language": setdefault_setting(data, "language", system_language())})
+    """Save what effective() shows before a language is saved, unless one is saved by then: one settings lock, so a
+    language chosen meanwhile stays. Returns the language saved now; raises like save()."""
+    return effective({"language": setdefault_setting(data, "language", system_language())})
 
 
 def t(key, lang, **kw):

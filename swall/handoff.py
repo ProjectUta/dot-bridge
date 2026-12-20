@@ -416,7 +416,7 @@ def targets(config, data, *, available=None, settings=None, lang=None, devices=F
         settings = _settings(data)
     if available is None:
         available = available_targets(config)
-    lang = lang or i18n.language(settings)
+    lang = lang or i18n.effective(settings)
     ids = [*available, *FIXED]
     saved = prefs.value(settings, "handoff_target")
     default = saved if saved in ids else None

@@ -547,7 +547,7 @@ class Api(ClientApi):
         return state, checked
 
     def _lang(self):
-        return i18n.language(self._settings())
+        return i18n.effective(self._settings())
 
     def _available_targets(self, *, fresh=False):
         """The AI tools of this device as handoff targets; without fresh, as found within the last minute (the review
@@ -627,13 +627,9 @@ class Api(ClientApi):
 
     @_persist
     def set_language(self, id):
-        before = self._lang()
-        i18n.save(self._store.data, id)
-        if id != before:
-            health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
-        hooks.reconcile(self._store.data.parent, self._config, self._store.data)   # the sections' language
-        if self._set_title:
-            self._set_title(id)   # The window's own title, in the new language.
+        """The sidebar's language menu: client_set_preferences(language=id), the one writer of the language (it rings
+        the tray, rewrites the sections in the new language and retitles the window), and the sentence the menu shows."""
+        ClientApi.client_set_preferences(self, {"language": id})
         mode, _ = backends.selection(self._config, self._store.data)
         message = "language_saved" if mode == "none" else "language_set"
         return {"ok": True, "message": t(message, id, label=i18n.LANGS[id])}
@@ -797,7 +793,7 @@ class Api(ClientApi):
         if settings is None:
             settings = self._settings()
         return handoff.targets(self._config, self._store.data, available=self._available_targets(fresh=fresh),
-                               settings=settings, lang=i18n.language(settings))
+                               settings=settings, lang=i18n.effective(settings))
 
     @_persist
     def set_handoff_default(self, id):

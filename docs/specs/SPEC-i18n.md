@@ -119,9 +119,10 @@
 
 ### 5.1 用哪种语言
 
-- 语言存在 `data/settings.json` 的 `language`（zh、en、ja）。`i18n.language(settings)` 读它，没存或不认识时为 zh。后端写句子、命令行和扫描都用这个规则。
-- 还没有存过语言时，托盘和第一个窗口用系统显示语言（`i18n.ui_language(settings)`）。Windows 取 `GetUserDefaultUILanguage`，macOS 取 `NSLocale.preferredLanguages` 里第一个本应用提供的语言，认不出时为英文。页面握手（`client_handshake`）时把它存下来，之后各处读到的都一样。此时已经有人存过语言的，以存的为准。
-- `settings.json` 读不出、写不进或语言值不认识时，窗口用中文，与后端之后写句子用的语言一致，不替换原文件。
+- 语言存在 `data/settings.json` 的 `language`（zh、en、ja），只由 `i18n.effective(settings)` 定：存了就用它；还没存过（没有文件，或文件里没有 `language`）时用系统显示语言；读不出或值不认识时为 zh。窗口、托盘、后端写句子、命令行和扫描都用这一个规则，语言清单只有 `i18n.LANGS` 一份，页面和脚本里的清单由测试核对。
+- 系统显示语言只由 `i18n.system_language()` 读：Windows 取 `GetUserDefaultUILanguage`，macOS 取 `NSLocale.preferredLanguages` 里第一个本应用提供的语言，认不出时为英文。页面握手（`client_handshake`）时把它存下来，之后系统语言变了也不跟着变。此时已经有人存过语言的，以存的为准。
+- `settings.json` 读不出时各处都用中文，不替换原文件；写不进时照上一条的规则用系统显示语言，下次握手再存。
+- 写语言只有 `client_set_preferences` 的 `language` 一处，`set_language` 是它的包装。
 - 在设置或安装引导里切换后，后端给托盘发通知，托盘按新语言重画提示，窗口标题随之更换。其他窗口从 `drawer_data`、`get_state` 返回的 `language` 跟上。
 - 安装时的提示依次看 `-Language`（macOS 为 `--language`）、`DOTBRIDGE_LANG`、已有安装存的语言，都没有时看系统：Windows 看显示语言，macOS 看环境变量 `LC_ALL`、`LC_MESSAGES`、`LANG`，不看显示语言。认不出的按英文，所以在没有设这几个变量的环境里运行 macOS 脚本，提示是英文。Windows 安装程序和应用内更新都会传这个参数。只有全新安装把明确给出的语言存为界面语言，升级只用它写这次的提示。
 - 卸载时的提示先看本安装存的界面语言，再看参数、`DOTBRIDGE_LANG`，最后看系统，看法与安装时相同。卸载脚本把定好的语言经 `DOTBRIDGE_LANG` 交给 `main.py farewell`，控制台文字用它写。发到群里的信、提交说明和日志仍是中文。

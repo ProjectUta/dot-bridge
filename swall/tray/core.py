@@ -157,8 +157,8 @@ class Tray:
     def _lang(self):
         """The saved language; before one is saved (first run), the system language like the first window.
 
-        An unreadable settings.json gives Chinese, as in the review window (i18n.ui_language for both)."""
-        return i18n.ui_language(health.read(self.data / "settings.json"))
+        An unreadable settings.json gives Chinese, as in the review window (i18n.effective for both)."""
+        return i18n.effective(health.read(self.data / "settings.json"))
 
     def group_notice(self, lang=None):
         from ..notices import pop_notice, render

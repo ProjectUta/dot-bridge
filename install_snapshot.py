@@ -22,6 +22,7 @@ import zipfile
 CLI_BACKENDS = ("claude", "codex", "agy")
 CLI_LABELS = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity (agy)"}
 BACKENDS = (*CLI_BACKENDS, "none", "api-anthropic", "api-openai", "api-gemini")
+LANGS = ("zh", "en", "ja")   # swall.i18n.LANGS, before swall is importable (tests.test_language checks)
 MARKER = ".safety-wall-install"
 # 设计文档运行用不到，不装（README 留着：里面有卸载办法）。
 NOT_INSTALLED = ("docs", "SPEC.md", "release", "CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md")
@@ -1431,7 +1432,7 @@ def apply_install_backend(root, backend, pending=None, language=None):
         pending = backend == "none" and not mode({}, previous).skip_confirmed
     changes = {"ai_backend": backend, "ai_config_backend": backend, "ai_choice_pending": pending}
     # 安装引导选的语言（--language）只给还没存界面语言的安装定下来；已存的（含使用者在应用里改的）不覆盖。
-    if language and previous.get("language") not in ("zh", "en", "ja"):
+    if language and previous.get("language") not in LANGS:
         changes["language"] = language
     update_settings(settings.parent, changes)
 
@@ -1447,22 +1448,18 @@ def _remember_saved_language(root):
         settings = Path(root) / "data/settings.json"
         if _plain_entry(settings.parent, stat.S_ISDIR) and _plain_entry(settings, stat.S_ISREG):
             value = json.loads(settings.read_text("utf-8-sig")).get("language")
-            if value in ("zh", "en", "ja"):
+            if value in LANGS:
                 _saved_language = value
     except (OSError, ValueError, AttributeError, RecursionError):
         pass
 
 
 def _system_language():
-    """系统显示语言：Windows 同安装脚本（GetUserDefaultUILanguage），别处同 Mac 安装脚本（LC_ALL、LC_MESSAGES、LANG）。"""
-    if os.name == "nt":
-        try:
-            import ctypes
-            return {0x04: "zh", 0x11: "ja"}.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF, "en")
-        except (AttributeError, OSError):
-            import locale
-            return locale.getlocale()[0] or "en"
-    return next((os.environ[name] for name in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(name)), "en")
+    """系统显示语言：同 Dot Bridge 自己（swall.i18n.system_language：Windows 看 GetUserDefaultUILanguage，Mac 看偏好语言，
+    读不出时看 locale），首装时定的语言与应用里看到的一致。"""
+    _swall()
+    from swall.i18n import system_language
+    return system_language()
 
 
 def _language_code(value):
