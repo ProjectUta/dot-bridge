@@ -138,6 +138,19 @@ MESSAGES = {
          "other": "Mark your read receipts in {n} letters (archived: {archived})"},
         "自分の既読欄にチェック：{n} 通（うちアーカイブ {archived} 通）",
     ),
+    "grp_bye_plan_letter_ticked": ("  - 勾选：{name}", "  - Mark as read: {name}", "  - 既読にする：{name}"),
+    "grp_bye_plan_letter_archived": ("  - 勾选并归档：{name}", "  - Mark as read and archive: {name}",
+                                     "  - 既読にしてアーカイブ：{name}"),
+    "grp_bye_plan_letter_kept": ("  - 不勾（--keep）：{name}", "  - Left unread (--keep): {name}",
+                                 "  - 既読にしない（--keep）：{name}"),
+    # The uninstall scripts do not pass --keep: said so, for their dry run shows this too.
+    "grp_bye_plan_keep_hint": (
+        "直接运行 main.py farewell 时，加 --keep <文件名> 可以剔除其中某封（可写多次）；卸载时不能剔除。",
+        "Running main.py farewell yourself, add --keep <file name> to leave a letter out (as many times as needed); "
+        "uninstalling cannot leave any out.",
+        "main.py farewell を直接実行するときは --keep <ファイル名> で手紙を外せます（複数回指定できます）。"
+        "アンインストールでは外せません。",
+    ),
     "grp_bye_plan_skipped": (
         "无法勾选（格式错误或过大）{n} 封",
         {"one": "Cannot mark (malformed or too large): {n} letter",
@@ -399,6 +412,14 @@ DIAGNOSTICS = {
     ),
     "通知信超过信件大小上限": ("The notice letter exceeds the letter size limit.", "通知の手紙が手紙のサイズ上限を超えています。"),
     "kind 必须是 leave 或 stay": ("kind must be leave or stay.", "kind には leave か stay を指定してください。"),
+    "--keep 没对上要勾选的信：{detail}": (
+        "--keep matches no letter that would be marked as read: {detail}",
+        "--keep に既読にする予定の手紙と一致しないものがあります：{detail}",
+    ),
+    "--keep 要和 --repo 一起用：文件名按群算": (
+        "--keep needs --repo: file names are per group.",
+        "--keep は --repo と一緒に指定してください。ファイル名はグループごとです。",
+    ),
     "远端已变化，请重新预览退出群聊": (
         "The remote changed. Preview leaving the group again.",
         "リモートが変わりました。グループからの退出をもう一度プレビューしてください。",
