@@ -1111,7 +1111,7 @@ run(async () => {
     const slot = buttons()[0];
     assert.deepEqual(shown(), [[undo, false], [labels[1], true], [labels[2], true], [labels[3], false]], lang);
     assert.ok(slot.hasAttribute("data-undo-until") && slot.getAttribute("data-widest") === widest, lang);
-    assert.ok(one(".msg-meta [data-undo-until]"), lang);                // the title row says it too
+    assert.ok(!one(".msg-meta [data-undo-until]"), lang);               // only there: one countdown on the screen
     page.fire(slot, "click");
     await page.settle();
     assert.deepEqual(cancels.at(-1), ["t2"], lang);
@@ -1123,6 +1123,65 @@ run(async () => {
     await page.settle();
     assert.deepEqual(shown()[0], [labels[0], true], lang);
     assert.equal(buttons()[0].getAttribute("data-widest"), widest, lang);
+    page.close && page.close();
+  }
+});
+""")
+
+    def test_an_open_letter_counts_down_only_where_it_was_marked_as_read(self):
+        # One countdown on the screen. Open, a letter counts down in its button row, where "Mark as read" is, and
+        # its title row already says what it will once the window is over; closed, it counts down in its title row,
+        # and opened again in its button row. A letter of one's own on its way out counts down in its title row,
+        # open or not: its row has no place for it. Nor has the row of a letter opened when it could not be marked
+        # as read and marked while open (nothing joins the row of an open letter): its title row counts down.
+        self.node(CHAT + r"""
+const queued = () => {
+  Object.assign(chat.messages[1], {pending: false, unread: false, queue_key: null, read_by_me: true, read_pending: true,
+                                   outbox_id: "t2", undo_until: Date.now() / 1000 + 9.5});
+  return {ok: true, queued: true, groups: ["o/g"]};
+};
+run(async () => {
+  for (const [lang, read, syncing] of [["en", "Mark as read", "Read · Syncing"], ["zh", "标为已读", "已读 · 同步中"],
+                                       ["ja", "既読にする", "既読 · 同期中"]]) {
+    Object.assign(chat.messages[1], {pending: true, unread: true, queue_key: "q2", read_by_me: false,
+                                     read_pending: false, outbox_id: null, undo_until: null});
+    chat.messages[0] = letter("1.md");
+    chat.messages[3] = letter("4.md", {sender: "me", to: ["ann"], send_pending: true, outbox_id: "t4",
+                                       undo_until: Date.now() / 1000 + 9.5});
+    const page = card({client_handshake: () => ({ok: true, language: lang}), get_state: () => ({ok: true, language: lang}),
+      mark_read: queued, client_mark_read: queued});
+    await page.ready;
+    await page.settle();
+    // In the card: [countdowns, one in the title row, one in the button row, the title row's Syncing]
+    const said = n => [cards()[n].querySelectorAll("[data-undo-until]").length,
+                       Boolean(cards()[n].querySelector(".msg-meta [data-undo-until]")),
+                       Boolean(cards()[n].querySelector(".msg-actions [data-undo-until]")),
+                       text(cards()[n].querySelector(".msg-meta .pill-read"))];
+    await open(page, "Title 2.md");
+    page.fire(one(".msg-actions").querySelectorAll("button").find(b => text(b) === read), "click");
+    await page.settle();
+    await window.DotBridgeV2.refresh();                   // the event that brings the snapshot with the receipt
+    await page.settle();
+    assert.deepEqual(said(2), [1, false, true, syncing], lang);
+    await open(page, "Title 2.md");                       // closed
+    assert.deepEqual(said(2), [1, true, false, ""], lang);
+    await open(page, "Title 2.md");                       // and opened again
+    assert.deepEqual(said(2), [1, false, true, syncing], lang);
+    assert.deepEqual(said(4), [1, true, false, ""], lang);
+    await open(page, "Title 4.md");
+    assert.deepEqual(said(4), [1, true, false, ""], lang);
+    assert.deepEqual(said(2), [1, true, false, ""], lang);
+    // Opened when it could not be marked as read (it was read), then marked from the sidebar while open
+    const first = () => cards()[1];
+    await open(page, "Title 1.md");
+    assert.equal(text(first().querySelector(".msg-title")), "Title 1.md", lang);
+    assert.ok(first().querySelector(".msg-actions") && !first().querySelector("[data-read-for]"), lang);
+    Object.assign(chat.messages[0], {read_by_me: true, read_pending: true, outbox_id: "t1",
+                                     undo_until: Date.now() / 1000 + 9.5});
+    await window.DotBridgeV2.refresh();
+    await page.settle();
+    assert.ok(first().querySelector(".msg-actions"), lang);                 // still open
+    assert.deepEqual(said(1), [1, true, false, ""], lang);
     page.close && page.close();
   }
 });

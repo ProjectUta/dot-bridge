@@ -810,8 +810,8 @@
     return m.read_pending ? "chat.read_undo" : "chat.send_undo";
   }
 
-  // The countdown of what has not gone out yet; pressed, it is taken back. In the title row ("pill-action"), and on
-  // an open letter where "Mark as read" was pressed ("btn-soft"). widest: the labels it keeps the width of.
+  // The countdown of what has not gone out yet; pressed, it is taken back. In the title row ("pill-action"), or, on
+  // an open letter, where "Mark as read" was pressed ("btn-soft"). widest: the labels it keeps the width of.
   function undoButton(m, cls, widest) {
     var btn = document.createElement("button");
     btn.type = "button";
@@ -2169,8 +2169,8 @@
       });
       offer("read", readBtn, "chat.mark_read_btn");
     } else if (msg.read_pending && msg.outbox_id && undoLeft(msg) > 0) {
-      // Pressed, its countdown takes its place (the title row has one too), where the reader of a long letter is:
-      // pressed in turn, the letter waits again. Once the window is over the button is grey there.
+      // Pressed, its countdown takes its place, where the reader of a long letter is (the title row says Syncing
+      // meanwhile): pressed in turn, the letter waits again. Once the window is over the button is grey there.
       offer("read", undoButton(msg, "btn-soft", readSlotLabels()), "chat.mark_read_btn");
     }
 
@@ -2861,6 +2861,8 @@
       card.setAttribute("aria-expanded", String(Boolean(state.expandedId === msgKey && state.fullBodyOpen[msgKey])));
       card.dotBridgeMessage = m;
       var hadDigest = Boolean(existing && existing.querySelector(".ai-digest"));
+      // An open letter's digest, text and buttons, made first: a countdown in its button row is said only there.
+      var digest = state.expandedId === msgKey ? buildDigestBox(m, allMsgs, preserveAnim || hadDigest) : null;
       var inside = [];
       if (state.focusId && state.focusId === msgKey) focusedEl = card;
 
@@ -2926,8 +2928,10 @@
         discard.textContent = T("chat.discard_btn");
         twoStep(discard, "chat.discard_btn", "chat.discard_confirm", function (btn) { takeBack(m, btn); });
         who.appendChild(discard);
-      } else if ((m.read_pending || m.send_pending) && m.outbox_id && undoLeft(m) > 0) {
-        // Not gone out yet: it can be taken back until undo_until (counting down in place).
+      } else if ((m.read_pending || m.send_pending) && m.outbox_id && undoLeft(m) > 0
+        && !(digest && digest.querySelector(".msg-actions [data-undo-until]"))) {
+        // Not gone out yet: it can be taken back until undo_until (counting down in place). Open, a letter counts
+        // down where "Mark as read" was pressed, and its title row says Syncing as it will once the window is over.
         who.appendChild(undoButton(m, "pill-action", [T(undoKey(m), { n: 10 })]));
       } else if (m.read_pending || m.send_pending || m.mention_pending) {
         var sync = document.createElement("span");
@@ -3060,9 +3064,7 @@
         inside.push(errBox);
       }
 
-      if (state.expandedId === msgKey) {
-        inside.push(buildDigestBox(m, allMsgs, preserveAnim || hadDigest));
-      }
+      if (digest) inside.push(digest);
       if (sameLetter) patchChildren(card, inside);
       else setChildren(card, inside);
       if (titleHeight) keepTitleRow(card, titleHeight);
