@@ -126,6 +126,7 @@
   var workdirErrorEl = document.getElementById("workdir-error");
   var workdirUnlinkBtnEl = document.getElementById("workdir-unlink-btn");
   var workdirLinkBtnEl = document.getElementById("workdir-link-btn");
+  var workdirFoundEl = document.getElementById("workdir-found");
 
   var addGroupSheetEl = document.getElementById("add-group-sheet");
   var addGroupBackBtnEl = document.getElementById("add-group-back-btn");
@@ -147,6 +148,7 @@
   var addGroupCheckResultEl = document.getElementById("add-group-check-result");
   var addJoinWorkdirWrapEl = document.getElementById("add-join-workdir-wrap");
   var addGroupWorkdirEl = document.getElementById("add-group-workdir");
+  var addGroupWorkdirFoundEl = document.getElementById("add-group-workdir-found");
   var addLinkErrorEl = document.getElementById("add-link-error");
   var addJoinErrorEl = document.getElementById("add-join-error");
   var addJoinProgressEl = document.getElementById("add-join-progress");
@@ -154,6 +156,7 @@
   var bridgePlatformEl = document.getElementById("bridge-platform");
   var bridgeAgentsLineEl = document.getElementById("bridge-agents-line");
   var bridgeWorkdirEl = document.getElementById("bridge-workdir");
+  var bridgeWorkdirFoundEl = document.getElementById("bridge-workdir-found");
   var bridgeFormErrorEl = document.getElementById("bridge-form-error");
   var bridgePreviewMetaEl = document.getElementById("bridge-preview-meta");
   var bridgeAgentsCalloutEl = document.getElementById("bridge-agents-callout");
@@ -944,9 +947,13 @@
     leaveBusy: false,
     leaveRequest: 0,
     // The working folder card: the group it is about while it is open ({group, label, workdir, own: the card has
-    // changed the folder itself}), and whether a call it made is out.
+    // changed the folder itself}), and whether a call it made is out. workdirAsk counts the times it was asked to
+    // open or close, so the folders found that come back for an earlier one do not open it. Escape, a menu or a
+    // dialog opened while they are being found count too (a rename starts from a menu): the card does not come up
+    // over them.
     workdirTarget: null,
     workdirBusy: false,
+    workdirAsk: 0,
     noticesUnread: 0,
     noticesCache: [],
     noticeFlow: {
@@ -1436,9 +1443,11 @@
     });
     state.leaveTarget = null;
     state.workdirTarget = null;
+    state.workdirAsk += 1;
   }
 
   function openDrawerDialog(opts) {
+    state.workdirAsk += 1;   // a working folder card asked for before does not come after it either
     if (state.activeDrawerDialog) {
       state.activeDrawerDialog.close();
     }
@@ -1596,10 +1605,40 @@
     };
   }
 
-  function promptLinkProjectFolder(groupKey, groupLabel) {
-    if (state.activeDrawerDialog) state.activeDrawerDialog.close();
-    closeAllSheets(true);
-    openWorkdirCard({group: groupKey, label: groupLabel}, false);
+  // "Choose folder" and "Choose another folder" of a group's folder card (in its dialog, or on the last step of adding
+  // a group) go to the working folder card, which opens once the folders found on this device are here. Until then
+  // the folder card stays and the button pressed waits (also in the folder card drawn again meanwhile); then the one
+  // takes the other's place in the same turn, so nothing is left empty in between. The folder card closed meanwhile,
+  // or something else opened: the working folder card does not come.
+  var folderChoiceWait = null;
+
+  function promptLinkProjectFolder(groupKey, groupLabel, button) {
+    if (!groupKey) return;
+    var dialog = state.activeDrawerDialog &&state.activeDrawerDialog.isOpen() ? state.activeDrawerDialog : null;
+    var flow = state.addFlow;
+    var wait = { group: groupKey, buttons: [], ask: null };
+    folderChoiceWait = wait;
+    openWorkdirCard({group: groupKey, label: groupLabel}, false, function (still) {
+      if (folderChoiceWait === wait) folderChoiceWait = null;
+      wait.buttons.forEach(function (el) {
+        el.disabled = false;
+        el.removeAttribute("aria-busy");
+      });
+      if (!still || !(dialog ? dialog.isOpen() : flow === state.addFlow && flow.open)) return false;
+      if (dialog) dialog.close();
+      closeAllSheets(true);
+      return true;
+    });
+    wait.ask = state.workdirAsk;   // as openWorkdirCard took it: a later count means the wait is off
+    if (button) holdFolderChoice(button, groupKey);
+  }
+
+  function holdFolderChoice(button, groupKey) {
+    var wait = folderChoiceWait;
+    if (!wait || wait.group !== groupKey || wait.ask !== state.workdirAsk) return;
+    wait.buttons.push(button);
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
   }
 
   function buildProjectFolderCard(folderObj, opts) {
@@ -1681,8 +1720,9 @@
         relinkBtn.type = "button";
         relinkBtn.textContent = DF("pf_change_btn");
         relinkBtn.addEventListener("click", function () {
-          promptLinkProjectFolder(groupKey, groupLabel);
+          promptLinkProjectFolder(groupKey, groupLabel, relinkBtn);
         });
+        holdFolderChoice(relinkBtn, groupKey);
         actions.appendChild(relinkBtn);
       }
 
@@ -1705,8 +1745,9 @@
       chooseBtn.type = "button";
       chooseBtn.textContent = DF("pf_choose_btn");
       chooseBtn.addEventListener("click", function () {
-        promptLinkProjectFolder(groupKey, groupLabel);
+        promptLinkProjectFolder(groupKey, groupLabel, chooseBtn);
       });
+      holdFolderChoice(chooseBtn, groupKey);
       chooseActions.appendChild(chooseBtn);
       card.appendChild(chooseActions);
     }
@@ -2461,6 +2502,7 @@
     if (!contextMenuEl || state.batchBusy || pendingDrag.active) return;
     if (!state.selectedPendingKeys.size) return;
     closeGroupMenu();
+    state.workdirAsk += 1;
     state.contextMenuPos = { x: clientX, y: clientY };
     updateContextMenuLabels();
     setContextMenuBusy(false);
@@ -2809,6 +2851,7 @@
     if (!groupContextMenuEl || !groupObj || !drawerEl) return;
     closeGroupMenu();
     closeContextMenu();
+    state.workdirAsk += 1;
     state.menuGroup = groupObj.group;
     groupMenuAnchor = { x: x, y: y, opts: opts };
     if (rowEl) {
@@ -5047,6 +5090,7 @@
       addGroupLinkEl.disabled = busy;
       addGroupCheckBtnEl.disabled = busy;
       addGroupWorkdirEl.disabled = busy;
+      syncWorkdirFound(addGroupWorkdirFoundEl, busy, null);
 
       var res = flow.checkResult;
       var joinable = Boolean(res && res.ok !== false && (res.code === "ready" || res.code === "readonly"));
@@ -5067,6 +5111,7 @@
       bridgePlatformEl.disabled = busy;
       bridgeAgentsLineEl.disabled = busy;
       bridgeWorkdirEl.disabled = busy;
+      syncWorkdirFound(bridgeWorkdirFoundEl, busy, null);
 
       addGroupFooterEl.classList.remove("is-hidden-el");
       addGroupSecondaryBtnEl.classList.remove("is-hidden-el");
@@ -5283,6 +5328,7 @@
     addGroupLinkEl.value = "";
     addGroupWorkdirEl.value = "";
     bridgeWorkdirEl.value = "";
+    showAddGroupWorkdirFound(null);
     bridgePlatformEl.value = detectDefaultPlatform();
     bridgeAgentsLineEl.checked = false;
     sayText(addGroupCheckBtnEl, "groupadmin.check_btn");
@@ -5320,10 +5366,28 @@
       state.addFlow.busy = false;
       sayText(addGroupCheckBtnEl, "groupadmin.check_btn");
       state.addFlow.checkResult = res || { ok: false, error: "", fallbackKey: "groupadmin.check_no_response" };
-      addGroupWorkdirEl.value = (res && res.workdir) || "";
-      bridgeWorkdirEl.value = addGroupWorkdirEl.value;
+      // Nothing is filled in for the user: a new check empties the fields, and what was found on this device is
+      // listed under them, shown with the result, so it appears together with the field and nothing moves later.
+      addGroupWorkdirEl.value = "";
+      bridgeWorkdirEl.value = "";
+      showAddGroupWorkdirFound(res);
       if (res && res.branch) branchEl.value = res.branch;
       renderAddGroupCheckResult(state.addFlow.checkResult);
+    });
+  }
+
+  // The same folders under the field of joining and the one of creating a bridge (a check that finds no bridge).
+  function showAddGroupWorkdirFound(res) {
+    var found = res ? res.workdir_candidates : null;
+    renderWorkdirFound(addGroupWorkdirFoundEl, found, function (path) {
+      if (state.addFlow.busy) return;
+      addGroupWorkdirEl.value = path;
+      focusWithoutScroll(addGroupWorkdirEl);
+    });
+    renderWorkdirFound(bridgeWorkdirFoundEl, found, function (path) {
+      if (state.addFlow.busy) return;
+      bridgeWorkdirEl.value = path;
+      focusWithoutScroll(bridgeWorkdirEl);
     });
   }
 
@@ -5930,7 +5994,67 @@
     workdirLinkBtnEl.disabled = busy || !workdirInputEl.value.trim();
     workdirUnlinkBtnEl.disabled = busy || !linked;
     workdirUnlinkBtnEl.classList.toggle("is-unoffered", !linked);
+    syncWorkdirFound(workdirFoundEl, busy, target && target.workdir);
     workdirCardEl.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+
+  // Where a folder found on this device was found: the tip of its row.
+  var WORKDIR_FOUND_FROM = {
+    "default": "groupadmin.workdir_found_from_default",
+    "claude": "groupadmin.workdir_found_from_claude",
+    "sibling": "groupadmin.workdir_found_from_sibling"
+  };
+
+  // The folders found on this device for a working folder field (client_add_group_check's workdir_candidates,
+  // client_workdir_candidates), under the field: a path and "Use this", which only puts the path into the field.
+  // Nothing is chosen for the user, and when nothing was found nothing is shown. The rows are drawn once, when
+  // their field appears, and stay as they are, so pressing "Use this" moves nothing. A path takes one line: its
+  // folder's name stays whole and what is in front of it is cut short; the whole path is its tip.
+  function renderWorkdirFound(boxEl, found, use) {
+    var listEl = document.getElementById(boxEl.id + "-list");
+    clearChildren(listEl);
+    var rows = (Array.isArray(found) ? found : []).filter(function (row) {
+      return row && typeof row.path === "string" && row.path;
+    });
+    rows.forEach(function (row, i) {
+      var rowEl = document.createElement("div");
+      rowEl.className = "workdir-found-row";
+      if (Object.prototype.hasOwnProperty.call(WORKDIR_FOUND_FROM, row.source)) {
+        setKeyAttr(rowEl, "title", WORKDIR_FOUND_FROM[row.source]);
+      }
+      var pathEl = document.createElement("span");
+      pathEl.className = "workdir-found-path";
+      pathEl.id = boxEl.id + "-path-" + i;
+      pathEl.title = row.path;
+      var cut = Math.max(row.path.lastIndexOf("\\"), row.path.lastIndexOf("/")) + 1;
+      var headEl = document.createElement("span");
+      headEl.className = "workdir-found-head";
+      headEl.textContent = row.path.slice(0, cut);
+      var nameEl = document.createElement("span");
+      nameEl.className = "workdir-found-name";
+      nameEl.textContent = row.path.slice(cut);
+      pathEl.appendChild(headEl);
+      pathEl.appendChild(nameEl);
+      var useEl = document.createElement("button");
+      useEl.type = "button";
+      useEl.className = "btn-soft workdir-found-use";
+      useEl.setAttribute("aria-describedby", pathEl.id);
+      useEl.setAttribute("data-path", row.path);
+      setKeyText(useEl, "groupadmin.workdir_use_btn");
+      useEl.addEventListener("click", function () { use(row.path); });
+      rowEl.appendChild(pathEl);
+      rowEl.appendChild(useEl);
+      listEl.appendChild(rowEl);
+    });
+    boxEl.classList.toggle("is-hidden-el", !rows.length);
+  }
+
+  // "Use this" waits with the rest of its form while a call is out; in the card, the folder linked now has it
+  // greyed (it is there already).
+  function syncWorkdirFound(boxEl, busy, current) {
+    boxEl.querySelectorAll(".workdir-found-use").forEach(function (button) {
+      button.disabled = Boolean(busy) || (Boolean(current) && button.getAttribute("data-path") === current);
+    });
   }
 
   function renderWorkdirCard() {
@@ -5942,10 +6066,39 @@
     syncWorkdirButtons();
   }
 
-  function openWorkdirCard(groupObj, instant) {
+  // The folders found on this device are asked for first and the card opens with them, so no row comes in under
+  // the field while it is open (the card is centred: everything in it would move). They are no more than a few
+  // folders read, about a second at most; if they cannot be had, the card opens without them. Closed, or something
+  // else opened meanwhile (a dialog too, whoever opened it), the card does not come. handover is for the group's
+  // folder card, which asked and stays until then: told whether the card still comes, it says whether it does
+  // (not if the folder card was closed meanwhile) and goes, in the same turn as the card comes.
+  function openWorkdirCard(groupObj, instant, handover) {
     if (!groupObj || !groupObj.group) return;
     closeGroupMenu();
     closeAllCards();
+    var asked = state.workdirAsk;
+    var dialogs = dialogsOnScreen();
+    Promise.resolve().then(function () {
+      return window.DotBridgeData.workdirCandidates(groupObj.group);
+    }).catch(function () {
+      return null;
+    }).then(function (res) {
+      var still = asked === state.workdirAsk && dialogsOnScreen().every(function (el) {
+        return dialogs.indexOf(el) !== -1;
+      });
+      if (handover) still = handover(still);
+      if (still) showWorkdirCard(groupObj, res && res.ok !== false ? res.candidates : null, instant);
+    });
+  }
+
+  // What is modal on the page: the sidebar's dialogs (those of a device and of the handoff are the same kind), the
+  // update dialogs and their questions, the question on closing.
+  function dialogsOnScreen() {
+    return Array.prototype.slice.call(document.querySelectorAll(
+      ".device-modal-backdrop, .upgrade-modal-backdrop.is-open, .upgrade-confirm-backdrop.is-open"));
+  }
+
+  function showWorkdirCard(groupObj, found, instant) {
     var fresh = findGroupByKey(groupObj.group) || groupObj;
     state.workdirTarget = {
       group: fresh.group,
@@ -5969,9 +6122,31 @@
 
     workdirInputEl.value = "";
     setBoxMessage(workdirErrorEl, "");
+    renderWorkdirFound(workdirFoundEl, found, useFoundWorkdir);
     renderWorkdirCard();
     showFloatingCard(workdirCardEl, Boolean(instant));
     focusWithoutScroll(workdirInputEl);
+  }
+
+  // "Use this" in the card does what picking the folder with the picker does: the path goes into the field, and
+  // Link still has to be pressed.
+  function useFoundWorkdir(path) {
+    if (!state.workdirTarget || state.workdirBusy) return;
+    workdirInputEl.value = path;
+    setBoxMessage(workdirErrorEl, "");
+    syncWorkdirButtons();
+    focusWorkdirNext();
+  }
+
+  // After a folder went into the field, Link takes the focus; in a card too short to show it (a short window, many
+  // folders found) the field does, where Enter links too. Neither in sight: the focus stays. Nothing scrolls.
+  function focusWorkdirNext() {
+    var box = workdirCardEl.getBoundingClientRect();
+    var next = [workdirLinkBtnEl, workdirInputEl].filter(function (el) {
+      var r = el.getBoundingClientRect();
+      return r.top >= box.top && r.bottom <= box.bottom;
+    })[0];
+    if (next) focusWithoutScroll(next);
   }
 
   // A refresh: until the card has changed the folder itself, it follows a change made elsewhere (the command line,
@@ -6057,7 +6232,7 @@
       if (typeof res.path !== "string" || !res.path) return;   // cancelled
       workdirInputEl.value = res.path;
       setBoxMessage(workdirErrorEl, "");
-      setTimeout(function () { focusWithoutScroll(workdirLinkBtnEl); }, 0);
+      setTimeout(focusWorkdirNext, 0);
     }, "groupadmin.workdir_choose_failed");
   }
 
@@ -11471,6 +11646,7 @@
       }
     }
     if (ev.key === "Escape") {
+      state.workdirAsk += 1;
       if (pendingDrag.active) {
         finishPendingDrag(false);
       }

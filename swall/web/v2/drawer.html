@@ -194,13 +194,17 @@
               <input class="remark-input" id="add-group-clone" type="text" autocomplete="off" placeholder="留空则保存在安装目录内" data-i18n-attr="placeholder:groupadmin.clone_default">
               <button class="btn-soft sheet-inline-btn" id="add-group-browse" type="button" data-i18n="groupadmin.workdir_choose_btn">选择文件夹…</button>
             </div>
-            <div class="sheet-hint" data-i18n="groupadmin.clone_hint">可选新目录、空目录或该仓库现有克隆的根目录。</div>
+            <div class="sheet-hint" data-i18n="groupadmin.clone_hint">Dot Bridge 收发专用的克隆，不能再关联为工作目录，别选你平时工作的那份。可选新目录、空目录或该仓库现有克隆的根目录。</div>
           </div>
           <div class="sheet-result is-hidden-el" id="add-group-check-result"></div>
 
           <div class="sheet-field is-hidden-el" id="add-join-workdir-wrap">
             <label class="setting-label" for="add-group-workdir" data-i18n="groupadmin.workdir_label">关联本机工作目录（可选）</label>
             <input class="remark-input" id="add-group-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径" data-i18n-attr="placeholder:groupadmin.workdir_placeholder">
+            <div class="workdir-found is-hidden-el" id="add-group-workdir-found" role="group" aria-labelledby="add-group-workdir-found-label">
+              <div class="workdir-found-label" id="add-group-workdir-found-label" data-i18n="groupadmin.workdir_found_label">在本机找到：</div>
+              <div class="workdir-found-list" id="add-group-workdir-found-list"></div>
+            </div>
             <div class="sheet-hint" data-i18n="groupadmin.workdir_hint">填写此仓库在本机的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
           </div>
         </div>
@@ -229,6 +233,10 @@
           <div class="sheet-field">
             <label class="setting-label" for="bridge-workdir" data-i18n="groupadmin.workdir_label">关联本机工作目录（可选）</label>
             <input class="remark-input" id="bridge-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径" data-i18n-attr="placeholder:groupadmin.workdir_placeholder">
+            <div class="workdir-found is-hidden-el" id="bridge-workdir-found" role="group" aria-labelledby="bridge-workdir-found-label">
+              <div class="workdir-found-label" id="bridge-workdir-found-label" data-i18n="groupadmin.workdir_found_label">在本机找到：</div>
+              <div class="workdir-found-list" id="bridge-workdir-found-list"></div>
+            </div>
             <div class="sheet-hint" data-i18n="groupadmin.workdir_hint">填写此仓库在本机的克隆根目录。使用 Claude 时会将身份和 SessionStart 钩子写入 .claude/settings.local.json，已有文件会备份。</div>
           </div>
         </div>
@@ -550,6 +558,10 @@
         <span class="workdir-now-value is-none" id="workdir-now" aria-live="polite" data-i18n-js></span>
       </div>
       <input class="remark-input workdir-input" id="workdir-input" type="text" autocomplete="off" spellcheck="false" placeholder="仓库在本机的克隆根目录" aria-label="要关联的文件夹" data-i18n-attr="placeholder:groupadmin.workdir_input_placeholder;aria-label:groupadmin.workdir_input_aria">
+      <div class="workdir-found is-hidden-el" id="workdir-found" role="group" aria-labelledby="workdir-found-label">
+        <div class="workdir-found-label" id="workdir-found-label" data-i18n="groupadmin.workdir_found_label">在本机找到：</div>
+        <div class="workdir-found-list" id="workdir-found-list"></div>
+      </div>
       <div class="workdir-choose-row">
         <button class="btn-soft" id="workdir-choose-btn" type="button" data-i18n="groupadmin.workdir_choose_btn">选择文件夹…</button>
       </div>

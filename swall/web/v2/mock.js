@@ -380,6 +380,24 @@
     return slug;
   }
 
+  // Folders "found on this device" in the preview (workdir_candidates, client_workdir_candidates): sample paths,
+  // with where each was found.
+  var MOCK_WORKDIR_CANDIDATES = {
+    "moonfen/field-notes": [{ path: "E:\\Backup\\field-notes", source: "claude" }],
+    "moonfen/trail-map": [{ path: "D:\\Projects\\trail-map", source: "sibling" }],
+    "demo/reed-songs": [{ path: "D:\\Projects\\reed-songs", source: "default" },
+                        { path: "E:\\Archive\\reed-songs", source: "claude" }]
+  };
+
+  // A repository the preview "has a clone of" (its name has "clone" in it) is found in two places when joining;
+  // not the one chosen as the clone folder (linking would refuse it).
+  function mockCheckCandidates(slug, cloneDir) {
+    if (slug.indexOf("clone") === -1) return [];
+    var name = slug.split("/")[1];
+    return [{ path: "D:\\Projects\\" + name, source: "default" }, { path: "E:\\Work\\" + name, source: "claude" }]
+      .filter(function (row) { return row.path !== cloneDir; });
+  }
+
   // The .bridge/contracts.md that a new bridge would get. File content, like the bridge template it imitates:
   // the backend reads "成员名单" and the "待填" cell back from the file, so none of it is interface text.
   /* i18n-exempt-begin: preview repository file content (contracts.md), never translated */
@@ -3760,6 +3778,22 @@
       return Promise.resolve({ path: "D:\\Projects\\trail-map" });
     },
 
+    // Folders on this device that look like clones of the group's repository (the working folder card lists
+    // them). The preview has some for three groups, never the folder linked now.
+    workdirCandidates: function (group) {
+      if (isPywebviewPresent()) return callApi("client_workdir_candidates", [group]);
+      var groupObj = findMockGroup(group);
+      if (!groupObj) {
+        return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
+      }
+      var found = (MOCK_WORKDIR_CANDIDATES[groupObj.group] || []).filter(function (row) {
+        return row.path !== groupObj.workdir;
+      });
+      return Promise.resolve({ ok: true, group: groupObj.group, candidates: found.map(function (row) {
+        return { path: row.path, source: row.source };
+      }) });
+    },
+
     writeRequest: function (key, preview, confirmed) {
       if (isPywebviewPresent()) return callApi("client_write_request", [key, preview, confirmed]);
       if (confirmed) {
@@ -3805,7 +3839,8 @@
       }
       if (low.indexOf("nobridge") !== -1 || low.indexOf("new") !== -1 || low.indexOf("empty") !== -1) {
         return Promise.resolve({ok: false, status: "no_bridge", code: "no_bridge", branch: branch || "develop",
-          path: cloneDir || "/demo/moonfen/groups/mock-new/repo", reuse: false, can_create: !low.includes("readonly")});
+          path: cloneDir || "/demo/moonfen/groups/mock-new/repo", reuse: false, can_create: !low.includes("readonly"),
+          workdir_candidates: mockCheckCandidates(slug, cloneDir)});
       }
       if (low.indexOf("nomember") !== -1 || low.indexOf("denied") !== -1) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.ask_member_to_add") });
@@ -3817,7 +3852,8 @@
           status: "只读加入",  // i18n: wire
           reason: NO_PUSH_REASON,
           code: "readonly", path: cloneDir || "/demo/moonfen/groups/mock-ro/repo",
-          workdir: slug.includes("clone") ? "/demo/" + slug : null,
+          workdir: null,
+          workdir_candidates: mockCheckCandidates(slug, cloneDir),
           me: mockState.me,
           branch: branch || "develop",
           scope: "bridge"
@@ -3829,7 +3865,8 @@
         status: "将加入",  // i18n: wire
         reason: "",
         code: "ready", path: cloneDir || "/demo/moonfen/groups/mock-new/repo",
-        workdir: slug.includes("clone") ? "/demo/" + slug : null,
+        workdir: null,
+        workdir_candidates: mockCheckCandidates(slug, cloneDir),
         me: mockState.me,
         branch: branch || "develop",
         scope: "bridge"
@@ -3939,7 +3976,7 @@
         platform: plat,
         agents_line: withAgents,
         clone_dir: cloneDir || "/demo/moonfen/groups/mock-new/repo", reuse: false, code: "ready",
-        workdir: workdir || (slug.includes("clone") ? "/demo/" + slug : null),
+        workdir: workdir || null,
         files: files,
         preview_hash: previewHash
       };

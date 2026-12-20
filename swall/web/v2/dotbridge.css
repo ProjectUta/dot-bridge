@@ -4748,6 +4748,75 @@ html[data-theme="dark"] .status-pill--danger {
   visibility: hidden;
 }
 
+/* What was found on this device for a working folder field (the card and the add group sheet): a row each, the
+   path on one line and "Use this"; the row's tip says where it was found, the path's tip is the whole path. Nothing
+   at all when nothing was found. */
+.workdir-found {
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-sp-2);
+  min-width: 0;
+}
+.workdir-found.is-hidden-el {
+  display: none;
+}
+.workdir-card > .workdir-found {
+  margin-top: var(--df-sp-4);
+}
+.workdir-found-label {
+  font-size: var(--df-fs-sm);
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+.workdir-found-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-sp-2);
+  min-width: 0;
+}
+.workdir-found-row {
+  display: flex;
+  align-items: center;
+  gap: var(--df-sp-4);
+  min-width: 0;
+}
+/* One line whatever the path: the folder's own name stays whole (cut short itself only when it alone is wider than
+   the line), what is in front of it gives way first, from its start, so the folders next to the name stay (the
+   path is read left to right all the same: the marks around it hold it together). */
+.workdir-found-path {
+  flex: 1 1 auto;
+  display: flex;
+  min-width: 0;
+  height: var(--df-size-18);
+  font-family: var(--font-mono);
+  font-size: var(--df-fs-sm);
+  line-height: var(--df-size-18);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.workdir-found-head {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+}
+.workdir-found-head::before,
+.workdir-found-head::after {
+  content: "\200E";
+}
+.workdir-found-name {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workdir-found-use {
+  flex-shrink: 0;
+  padding: var(--df-sp-2) var(--df-sp-5);
+}
+
 /* 通知信箱面板 */
 .notice-list {
   display: flex;

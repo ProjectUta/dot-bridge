@@ -1,9 +1,10 @@
 """The sidebar's working folder card: a group's "⋯" menu, "Working folder…", for every group (read-only too).
 
 Node runs the real sidebar page in tests/fake_dom.js, with the preview data of mock.js or a fake backend. The card
-shows the folder linked now (or that there is none), links a folder typed or picked with the system's picker,
-changes it and unlinks it. Done, it shows the new state in place and says nothing more; a failure is said under the
-field and what was typed stays. Its words follow the interface language, also when switched while it is open.
+shows the folder linked now (or that there is none), links a folder typed or picked with the system's picker or one
+of the folders found on this computer, changes it and unlinks it. Done, it shows the new state in place and says
+nothing more; a failure is said under the field and what was typed stays. Its words follow the interface language,
+also when switched while it is open.
 """
 import json
 import re
@@ -17,6 +18,14 @@ from tests.i18n_node import assert_switch_matches_direct
 
 WEB = Path(__file__).resolve().parents[1] / "swall" / "web" / "v2"
 CJK = re.compile("[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]")
+# The tips of the folders found (by where they were found) and their button, in each language.
+FOUND_WORDS = {
+    "zh": ({"default": "在默认工作文件夹里找到", "claude": "Claude Code 打开过这个文件夹"}, "用这个"),
+    "en": ({"default": "Found in the default working folder", "claude": "Claude Code has opened this folder"},
+           "Use this"),
+    "ja": ({"default": "デフォルト作業フォルダーで見つかりました", "claude": "Claude Code で開いたことのあるフォルダーです"},
+           "これを使う"),
+}
 
 HEAD = r"""
 const assert = require("node:assert/strict");
@@ -50,6 +59,10 @@ const card = () => ({
   input: byId("workdir-input").value,
   error: shown("workdir-error") ? text("workdir-error") : null
 });
+// The folders found on this computer, under the field: each row's path, tip, button text and whether it waits.
+const found = () => shown("workdir-found") ? document.querySelectorAll("#workdir-found .workdir-found-row").map(r =>
+  [r.querySelector(".workdir-found-path").textContent, r.getAttribute("title"), r.querySelector("button").textContent,
+   r.querySelector("button").disabled]) : [];
 """
 
 PREVIEW = HEAD + r"""
@@ -62,12 +75,15 @@ run(async () => {
     // A writable group with a folder, one without, a read-only one: the same item, second in the menu.
     result[lang + " menu"] = (await openFromMenu(page, "月沼观测站", item)).slice(0, 2);
     result[lang + " linked"] = card();
+    result[lang + " linked found"] = found();
     page.fire(byId("close-workdir-btn"), "click");
     await openFromMenu(page, "芦苇声库", item);
     result[lang + " read-only"] = card();
-    // Words of the card itself (not the group's name and key, the user's): none of the Chinese ones in en or ja.
+    result[lang + " read-only found"] = found();
+    // Words of the card itself (not the group's name and key, nor folders, the user's): none of the Chinese ones in
+    // en or ja.
     result[lang + " words"] = [byId("workdir-card")].concat(byId("workdir-card").querySelectorAll("*"))
-      .filter(el => !el.closest("#workdir-target"))
+      .filter(el => !el.closest("#workdir-target") && !el.closest(".workdir-found-path"))
       .flatMap(el => el.childNodes.filter(n => n.nodeType === 3 && n.textContent.trim()).map(n => n.textContent.trim())
         .concat(["title", "aria-label", "placeholder"].map(a => el.getAttribute(a)).filter(Boolean)));
     // The read-only group links a folder in the preview, then it is shown; a wrong one is said under the field.
@@ -79,6 +95,7 @@ run(async () => {
     page.fire(byId("workdir-link-btn"), "click");
     await page.settle();
     result[lang + " read-only linked"] = card();
+    result[lang + " read-only linked found"] = found();
     page.fire(byId("workdir-choose-btn"), "click");
     await page.settle();
     result[lang + " picked"] = card();
@@ -242,6 +259,349 @@ run(async () => {
 });
 """
 
+# The card opens with the folders found on this computer: "Use this" only fills the field, nothing moves or is said.
+FOUND = HEAD + r"""
+let answer = null, folders = null;
+const calls = [];
+const letter = {group: "o/g", filename: "a.md", title: "Topic a", sender: "ann", queue_key: "o/g/a.md"};
+const page = openPage("drawer.html", {search: "", api: {
+  client_handshake: () => ({ok: true, language: "zh"}),
+  get_settings: () => ({ok: true, language: "zh", theme: "light", options: [], backend: null}),
+  drawer_data: () => ({ok: true, groups: [{group: "o/g", label: "G", me: "ann", members: ["ann"]}],
+                       pending: [letter]}),
+  set_language: () => ({ok: true}),
+  client_workdir_candidates: group => {
+    calls.push(["found", group]);
+    return typeof folders === "function" ? folders() : folders;
+  },
+  client_link_workdir: (group, folder) => { calls.push(["link", group, folder]); return answer; },
+  client_choose_workdir: () => ({path: "/picked/g"}),
+  client_group_project_folders: () => [{group: "o/g", label: "G", path: null, linked: false, exists: false}]
+}});
+const toast = () => byId("toast").classList.contains("is-show");
+const rows = () => document.querySelectorAll("#workdir-found .workdir-found-row");
+run(async () => {
+  await page.ready;
+  // The card opens once they are here, with them under the field: nothing comes in after it is open.
+  let pending = defer();
+  folders = pending.promise;
+  await openFromMenu(page, "G", "工作目录…");
+  assert.equal(card().open, false);
+  pending.resolve({ok: true, group: "o/g", candidates: [
+    {path: "/work/g", source: "default"}, {path: "/old/g", source: "claude"}, {path: "/near/g", source: "sibling"},
+    {path: "/odd/g", source: "toString"}, {source: "default"}]});
+  await page.settle();
+  assert.equal(card().open, true);
+  assert.deepEqual(found(), [["/work/g", "在默认工作文件夹里找到", "用这个", false],
+                             ["/old/g", "Claude Code 打开过这个文件夹", "用这个", false],
+                             ["/near/g", "在其他群的工作目录旁边找到", "用这个", false],
+                             ["/odd/g", null, "用这个", false]]);
+  assert.equal(text("workdir-found-label"), "在本机找到：");
+  assert.equal(document.activeElement, byId("workdir-input"));
+  const button = rows()[1].querySelector("button");
+  assert.equal(byId(button.getAttribute("aria-describedby")).textContent, "/old/g");
+  // A path takes one line: its folder's name apart from what is in front of it (which may be cut short); the whole
+  // path is its tip.
+  const pathEl = rows()[1].querySelector(".workdir-found-path");
+  assert.deepEqual([pathEl.title, pathEl.children.map(el => [el.className, el.textContent])],
+                   ["/old/g", [["workdir-found-head", "/old/"], ["workdir-found-name", "g"]]]);
+
+  // Use this: the path goes into the field, Link waits for the user; the rows stay as they are.
+  const before = rows();
+  page.fire(button, "click");
+  await page.settle();
+  assert.deepEqual([card().input, card().link, card().now, card().error], ["/old/g", true, "未关联", null]);
+  assert.equal(document.activeElement, byId("workdir-link-btn"));
+  assert.ok(rows().length === 4 && rows().every((row, i) => row === before[i]));
+  assert.deepEqual(calls, [["found", "o/g"]]);
+  assert.equal(toast(), false);
+
+  // A card too short to show Link (a short window, many folders): the field takes the focus, Enter links there too;
+  // neither in sight, the focus stays on the button pressed. Nothing is scrolled to.
+  const box = (top, bottom) => () => ({top, bottom, left: 0, right: 0, width: 0, height: bottom - top, x: 0, y: top});
+  const shaped = ["workdir-card", "workdir-link-btn", "workdir-input"];
+  [[74, 614], [620, 650], [200, 230]].forEach(([top, bottom], i) => {
+    byId(shaped[i]).getBoundingClientRect = box(top, bottom);
+  });
+  // (Elements are compared by identity: a failing deep comparison of two of them would walk the whole page.)
+  page.fire(rows()[0].querySelector("button"), "click");
+  assert.deepEqual([card().input, document.activeElement === byId("workdir-input")], ["/work/g", true]);
+  // A folder picked with "Choose folder…" the same (the focus moves once the picker has closed).
+  byId("workdir-choose-btn").focus();
+  page.fire(byId("workdir-choose-btn"), "click");
+  await page.settle();
+  page.runTimers();
+  assert.deepEqual([card().input, document.activeElement === byId("workdir-input")], ["/picked/g", true]);
+  byId("workdir-input").getBoundingClientRect = box(40, 70);
+  rows()[2].querySelector("button").focus();
+  page.fire(rows()[2].querySelector("button"), "click");
+  assert.deepEqual([card().input, document.activeElement === rows()[2].querySelector("button")], ["/near/g", true]);
+  assert.equal(byId("workdir-card").scrollTop || 0, 0);
+  shaped.forEach(id => { delete byId(id).getBoundingClientRect; });
+  page.fire(button, "click");
+  assert.deepEqual([card().input, document.activeElement === byId("workdir-link-btn")], ["/old/g", true]);
+
+  // While Link waits, so does Use this; linked, the folder now linked has it greyed, in place.
+  pending = defer();
+  answer = pending.promise;
+  page.fire(byId("workdir-link-btn"), "click");
+  await page.settle();
+  assert.deepEqual(found().map(row => row[3]), [true, true, true, true]);
+  page.fire(rows()[0].querySelector("button"), "click");   // a press while it waits does nothing
+  pending.resolve({ok: true, group: "o/g", workdir: "/old/g"});
+  await page.settle();
+  assert.deepEqual([card().now, card().input], ["/old/g", ""]);
+  assert.deepEqual(found().map(row => row[3]), [false, true, false, false]);
+  assert.ok(rows().every((row, i) => row === before[i]));
+  assert.deepEqual(calls, [["found", "o/g"], ["link", "o/g", "/old/g"]]);   // not asked again after the link
+
+  // Nothing found, or they cannot be had: the card opens without the list and says nothing about it.
+  for (const answerNow of [() => ({ok: true, group: "o/g", candidates: []}), () => ({ok: false, error: "x"}),
+                           () => null, () => Promise.reject(new Error("x"))]) {
+    page.fire(byId("close-workdir-btn"), "click");
+    folders = answerNow;
+    await openFromMenu(page, "G", "工作目录…");
+    assert.deepEqual([card().open, shown("workdir-found"), card().error], [true, false, null]);
+  }
+
+  // Something else opened before they came: the card does not open over it.
+  page.fire(byId("close-workdir-btn"), "click");
+  pending = defer();
+  folders = pending.promise;
+  await openFromMenu(page, "G", "工作目录…");
+  page.fire(byId("open-add-group-btn"), "click");
+  await page.settle();
+  pending.resolve({ok: true, group: "o/g", candidates: [{path: "/late", source: "default"}]});
+  await page.settle();
+  assert.equal(card().open, false);
+  assert.ok(byId("add-group-sheet").classList.contains("is-open"));
+  page.fire(document, "keydown", {key: "Escape"});
+  await page.settle();
+
+  // Escape, a group's "⋯" menu (a rename starts there), a letter's menu or a dialog before they came: not over them
+  // either. A dialog of the sidebar opened and closed again meanwhile counts too; one of a device or of the handoff
+  // (devices.js makes it, the same kind) or an update dialog counts while it is open.
+  const groupMenu = () => !byId("group-context-menu").classList.contains("is-hidden-el");
+  const letterMenu = () => byId("pending-context-menu").classList.contains("is-open");
+  const dialogs = () => document.querySelectorAll(".device-modal").length;
+  let other = null;
+  const meanwhile = {
+    escape: () => page.fire(document, "keydown", {key: "Escape"}),
+    "group menu": () => page.fire(document.querySelector(".group-row .group-more-btn"), "click"),
+    "letter menu": () => page.fire(document.querySelector("#pending-nav-list [data-queue-key]"), "contextmenu",
+                                   {clientX: 10, clientY: 10}),
+    "folder card": () => page.fire(document.querySelector(".group-row .group-folder-btn"), "click"),
+    "folder card closed": async () => {
+      page.fire(document.querySelector(".group-row .group-folder-btn"), "click");
+      await page.settle();
+      page.fire(document.querySelector(".device-modal .icon-close"), "click");
+    },
+    "device dialog": () => {
+      other = document.createElement("div");
+      other.className = "device-modal-backdrop is-open";
+      document.body.appendChild(other);
+    },
+    "update dialog": () => byId("upgrade-modal-backdrop").classList.add("is-open")
+  };
+  for (const [name, act] of Object.entries(meanwhile)) {
+    pending = defer();
+    folders = pending.promise;
+    await openFromMenu(page, "G", "工作目录…");
+    await act();
+    await page.settle();
+    pending.resolve({ok: true, group: "o/g", candidates: [{path: "/late", source: "default"}]});
+    await page.settle();
+    assert.deepEqual([name, card().open], [name, false]);
+    page.fire(document, "keydown", {key: "Escape"});
+    await page.settle();
+    if (other) other.remove();
+    other = null;
+    byId("upgrade-modal-backdrop").classList.remove("is-open");
+    assert.deepEqual([name, groupMenu(), letterMenu(), dialogs()], [name, false, false, 0]);
+  }
+  // Control: left alone, the card opens.
+  pending = defer();
+  folders = pending.promise;
+  await openFromMenu(page, "G", "工作目录…");
+  pending.resolve({ok: true, group: "o/g", candidates: [{path: "/late", source: "default"}]});
+  await page.settle();
+  assert.equal(card().open, true);
+});
+"""
+
+# The group row's folder button opens the group's folder card; its "Choose folder" (nothing linked) and "Choose
+# another folder" (the folder linked is gone) go to this card, which opens with the folders found there too. So does
+# the folder card on the last step of adding a group. Until they are here the folder card stays, the button pressed
+# waiting; then the one takes the other's place in the same turn. Closed meanwhile, neither comes.
+FOLDER_CARD = HEAD + r"""
+const calls = [];
+let folders = [{group: "o/g", label: "G", path: null, linked: false, exists: false}];
+let answer = null;
+const page = openPage("drawer.html", {search: "", api: {
+  client_handshake: () => ({ok: true, language: "zh"}),
+  get_settings: () => ({ok: true, language: "zh", theme: "light", options: [], backend: null}),
+  drawer_data: () => ({ok: true, groups: [{group: "o/g", label: "G", me: "ann", members: ["ann"]}], pending: []}),
+  set_language: () => ({ok: true}),
+  client_group_project_folders: () => typeof folders === "function" ? folders() : folders,
+  client_workdir_candidates: group => { calls.push(group); return answer; },
+  client_add_group_check: link => ({ok: true, code: "ready", status: "将加入", key: link, branch: "main", me: "ann",
+                                    path: "/data/" + link, workdir_candidates: []}),
+  client_add_group: link => ({ok: true, code: "joined", key: link,
+                              project_folder: {group: link, label: "N", path: null, linked: false, exists: false}})
+}});
+const FOUND_NOW = {ok: true, group: "o/g", candidates: [{path: "/work/g", source: "default"},
+                                                         {path: "/old/g", source: "claude"}]};
+const dialogs = () => document.querySelectorAll(".device-modal").length;
+const choices = () => document.querySelectorAll(".device-modal .project-folder-btn");
+const waiting = el => [el.disabled, el.getAttribute("aria-busy")];
+const sheetOpen = () => byId("add-group-sheet").classList.contains("is-open");
+run(async () => {
+  await page.ready;
+  // The folder card drawn again while it waits (the group's folders came back meanwhile): the button still waits.
+  const listed = defer();
+  folders = () => listed.promise;
+  page.fire(document.querySelector(".group-row .group-folder-btn"), "click");
+  await page.settle();
+  let pending = defer();
+  answer = pending.promise;
+  const first = choices()[0];
+  page.fire(first, "click");
+  await page.settle();
+  assert.deepEqual([dialogs(), card().open, waiting(first)], [1, false, [true, "true"]]);
+  listed.resolve([{group: "o/g", label: "G", path: null, linked: false, exists: false}]);
+  await page.settle();
+  assert.deepEqual([choices().length, choices()[0] !== first, waiting(choices()[0])], [1, true, [true, "true"]]);
+  pending.resolve(FOUND_NOW);
+  await page.settle();
+  assert.deepEqual([card().open, dialogs()], [true, 0]);
+  page.fire(byId("close-workdir-btn"), "click");
+  await page.settle();
+
+  folders = [{group: "o/g", label: "G", path: null, linked: false, exists: false}];
+  for (const [linked, buttons] of [[false, 1], [true, 3]]) {
+    if (linked) folders = [{group: "o/g", label: "G", path: "/gone/g", linked: true, exists: false}];
+    page.fire(document.querySelector(".group-row .group-folder-btn"), "click");
+    await page.settle();
+    const choose = choices();
+    assert.deepEqual([linked, choose.length], [linked, buttons]);
+    pending = defer();
+    answer = pending.promise;
+    page.fire(choose[choose.length - 1], "click");
+    await page.settle();
+    // Waiting: the folder card is there, its button waits (the others do not); no working folder card yet.
+    assert.deepEqual([linked, dialogs(), card().open, waiting(choices()[buttons - 1])],
+                     [linked, 1, false, [true, "true"]]);
+    if (linked) assert.deepEqual(waiting(choices()[1]), [false, null]);
+    pending.resolve(FOUND_NOW);
+    await page.settle();
+    assert.deepEqual([linked, card().open, dialogs()], [linked, true, 0]);
+    assert.deepEqual(found(), [["/work/g", "在默认工作文件夹里找到", "用这个", false],
+                               ["/old/g", "Claude Code 打开过这个文件夹", "用这个", false]]);
+    assert.equal(document.activeElement, byId("workdir-input"));
+    page.fire(byId("close-workdir-btn"), "click");
+    await page.settle();
+  }
+
+  // Something else took the turn while it waited (a group's menu here; in a window the dialog covers the list, a call
+  // from elsewhere would do the same): no card comes, the folder card stays and its button waits no more.
+  folders = [{group: "o/g", label: "G", path: null, linked: false, exists: false}];
+  page.fire(document.querySelector(".group-row .group-folder-btn"), "click");
+  await page.settle();
+  pending = defer();
+  answer = pending.promise;
+  page.fire(choices()[0], "click");
+  await page.settle();
+  page.fire(document.querySelector(".group-row .group-more-btn"), "click");
+  await page.settle();
+  pending.resolve(FOUND_NOW);
+  await page.settle();
+  assert.deepEqual([card().open, dialogs(), waiting(choices()[0])], [false, 1, [false, null]]);
+  page.fire(document, "keydown", {key: "Escape"});
+  page.fire(document, "keydown", {key: "Escape"});
+  await page.settle();
+  assert.deepEqual([dialogs(), byId("group-context-menu").classList.contains("is-hidden-el")], [0, true]);
+
+  // The folder card closed while it waits (its close button, Cancel, around it, Escape): no card comes; open again,
+  // its button no longer waits.
+  const closers = {
+    "close button": () => page.fire(document.querySelector(".device-modal .icon-close"), "click"),
+    cancel: () => page.fire(document.querySelector(".device-modal-controls .btn-soft"), "click"),
+    around: () => page.fire(document.querySelector(".device-modal-backdrop"), "click"),
+    escape: () => page.fire(document, "keydown", {key: "Escape"})
+  };
+  for (const [name, close] of Object.entries(closers)) {
+    page.fire(document.querySelector(".group-row .group-folder-btn"), "click");
+    await page.settle();
+    pending = defer();
+    answer = pending.promise;
+    page.fire(choices()[0], "click");
+    await page.settle();
+    close();
+    await page.settle();
+    assert.deepEqual([name, dialogs()], [name, 0]);
+    pending.resolve(FOUND_NOW);
+    await page.settle();
+    assert.deepEqual([name, card().open, dialogs()], [name, false, 0]);
+    page.fire(document.querySelector(".group-row .group-folder-btn"), "click");
+    await page.settle();
+    assert.deepEqual([name, waiting(choices()[0])], [name, [false, null]]);
+    page.fire(document, "keydown", {key: "Escape"});
+    await page.settle();
+  }
+  // Closed and opened again before they came: the new folder card's button does not wait, no card comes over it.
+  page.fire(document.querySelector(".group-row .group-folder-btn"), "click");
+  await page.settle();
+  pending = defer();
+  answer = pending.promise;
+  page.fire(choices()[0], "click");
+  await page.settle();
+  page.fire(document.querySelector(".device-modal .icon-close"), "click");
+  page.fire(document.querySelector(".group-row .group-folder-btn"), "click");
+  await page.settle();
+  assert.deepEqual([dialogs(), waiting(choices()[0])], [1, [false, null]]);
+  pending.resolve(FOUND_NOW);
+  await page.settle();
+  assert.deepEqual([card().open, dialogs(), waiting(choices()[0])], [false, 1, [false, null]]);
+  page.fire(document, "keydown", {key: "Escape"});
+  await page.settle();
+  assert.deepEqual(calls, ["o/g", "o/g", "o/g", "o/g", "o/g", "o/g", "o/g", "o/g", "o/g"]);
+
+  // The last step of adding a group: the sheet stays, the button waits; then the card takes the sheet's place.
+  const joinDone = async () => {
+    page.fire(byId("open-add-group-btn"), "click");
+    await page.settle();
+    byId("add-group-link").value = "o/n";
+    page.fire(byId("add-group-check-btn"), "click");
+    await page.settle();
+    page.fire(byId("add-group-primary-btn"), "click");
+    await page.settle();
+    return byId("add-done-folder-slot").querySelector(".project-folder-btn");
+  };
+  let button = await joinDone();
+  pending = defer();
+  answer = pending.promise;
+  page.fire(button, "click");
+  await page.settle();
+  assert.deepEqual([sheetOpen(), card().open, waiting(button)], [true, false, [true, "true"]]);
+  pending.resolve({ok: true, group: "o/n", candidates: [{path: "/work/n", source: "default"}]});
+  await page.settle();
+  assert.deepEqual([sheetOpen(), card().open, found().map(row => row[0])], [false, true, ["/work/n"]]);
+  page.fire(byId("close-workdir-btn"), "click");
+  await page.settle();
+  // Done pressed while it waits: the sheet goes, no card comes.
+  button = await joinDone();
+  pending = defer();
+  answer = pending.promise;
+  page.fire(button, "click");
+  await page.settle();
+  page.fire(byId("add-group-secondary-btn"), "click");
+  await page.settle();
+  pending.resolve({ok: true, group: "o/n", candidates: []});
+  await page.settle();
+  assert.deepEqual([sheetOpen(), card().open], [false, false]);
+});
+"""
+
 SWITCH = HEAD + r"""
 const page = openPage("drawer.html", {search: "", api: {
   client_handshake: () => ({ok: true, language: "zh"}),
@@ -249,7 +609,8 @@ const page = openPage("drawer.html", {search: "", api: {
   drawer_data: () => ({ok: true, groups: [{group: "o/g", label: "G", me: "ann", members: ["ann"]}], pending: []}),
   set_language: () => ({ok: true}),
   client_link_workdir: () => ({ok: false, error: ""}),
-  client_choose_workdir: () => ({ok: false})
+  client_choose_workdir: () => ({ok: false}),
+  client_workdir_candidates: () => ({ok: true, group: "o/g", candidates: [{path: "/w", source: "claude"}]})
 }});
 const switchTo = async lang => {
   const select = byId("setting-language");
@@ -267,7 +628,7 @@ run(async () => {
   for (const lang of ["en", "ja", "zh"]) {
     await switchTo(lang);
     seen.push([text("workdir-now"), card().error, byId("workdir-input").value, text("workdir-link-btn"),
-               byId("workdir-input").getAttribute("placeholder")]);
+               byId("workdir-input").getAttribute("placeholder"), text("workdir-found-label")].concat(found()));
   }
   assert.equal(card().open, true);
   // The picker could not open (the backend gives no words): the card's own sentence, in the language shown.
@@ -308,6 +669,13 @@ class WorkdirCardTests(unittest.TestCase):
                 self.assertEqual(out[lang + " mismatch"]["input"], "D:\\Projects\\other-clone")
                 self.assertTrue(out[lang + " mismatch"]["error"])
                 self.assertEqual(out[lang + " read-only linked"]["now"], "D:\\Projects\\reed-songs")
+                # The folders found for each group, the one linked now greyed (the preview's sample folders).
+                tip, use = FOUND_WORDS[lang]
+                self.assertEqual(out[lang + " linked found"], [["E:\\Backup\\field-notes", tip["claude"], use, False]])
+                self.assertEqual(out[lang + " read-only found"],
+                                 [["D:\\Projects\\reed-songs", tip["default"], use, False],
+                                  ["E:\\Archive\\reed-songs", tip["claude"], use, False]])
+                self.assertEqual([row[3] for row in out[lang + " read-only linked found"]], [True, False])
                 self.assertEqual(out[lang + " picked"]["input"], "D:\\Projects\\trail-map")
                 self.assertEqual((out[lang + " unlinked"]["now"], out[lang + " unlinked"]["unlink"]),
                                  (nothing[lang], False))
@@ -326,13 +694,22 @@ class WorkdirCardTests(unittest.TestCase):
     def test_link_change_unlink_and_pick_with_the_backend(self):
         self.node(BACKEND)
 
+    def test_it_opens_with_the_folders_found_and_use_this_only_fills_the_field(self):
+        self.node(FOUND)
+
+    def test_the_groups_folder_card_goes_to_it_with_the_folders_found(self):
+        self.node(FOLDER_CARD)
+
     def test_a_switch_keeps_what_was_typed_and_redraws_the_card(self):
         seen = json.loads(self.node(SWITCH))
         self.assertEqual(seen, [
-            ["Not linked", "Could not link this folder.", "/typed", "Link", "Root folder of a clone on this device"],
+            ["Not linked", "Could not link this folder.", "/typed", "Link", "Root folder of a clone on this device",
+             "Found on this device:", ["/w", "Claude Code has opened this folder", "Use this", False]],
             ["関連付けなし", "このフォルダーを関連付けられませんでした。", "/typed", "関連付ける",
-             "この端末にあるクローンのルートフォルダー"],
-            ["未关联", "无法关联这个文件夹。", "/typed", "关联", "仓库在本机的克隆根目录"],
+             "この端末にあるクローンのルートフォルダー", "この端末で見つかったフォルダー：",
+             ["/w", "Claude Code で開いたことのあるフォルダーです", "これを使う", False]],
+            ["未关联", "无法关联这个文件夹。", "/typed", "关联", "仓库在本机的克隆根目录", "在本机找到：",
+             ["/w", "Claude Code 打开过这个文件夹", "用这个", False]],
             ["Could not open the folder picker. Enter the path instead.", "/typed"],
             ["フォルダー選択ダイアログを開けませんでした。パスを直接入力してください。", "/typed"],
             ["无法打开文件夹选择窗口，请直接输入路径。", "/typed"]])
@@ -356,6 +733,23 @@ class WorkdirCardTests(unittest.TestCase):
         for line in ("height: 18px;", "line-height: 18px;", "white-space: nowrap;", "text-overflow: ellipsis;"):
             self.assertIn(line, value)
         self.assertNotRegex(rule(".workdir-now-value.is-none"), r"height|margin|padding")
+        # Nothing found: the list takes no room at all (its own display must not win over the hiding).
+        self.assertIn("display: none;", rule(".workdir-found.is-hidden-el"))
+        self.assertIn("display: flex;", rule(".workdir-found"))
+        self.assertGreater(css.index("\n.workdir-found.is-hidden-el {"), css.index("\n.workdir-found {"))
+        # A folder found takes one line whatever its path, so five long ones take little room: what is in front of
+        # the folder's name gives way first, from its start (the folders next to the name stay), still read left to
+        # right.
+        value = rule(".workdir-found-path")
+        for line in ("height: 18px;", "line-height: 18px;", "white-space: nowrap;", "overflow: hidden;",
+                     "min-width: 0;"):
+            self.assertIn(line, value)
+        self.assertNotIn("break-all", value)
+        for line in ("flex: 0 1 auto;", "min-width: 0;", "text-overflow: ellipsis;", "direction: rtl;"):
+            self.assertIn(line, rule(".workdir-found-head"))
+        self.assertIn('content: "\\200E";', rule(".workdir-found-head::before,\n.workdir-found-head::after"))
+        for line in ("flex: 0 0 auto;", "max-width: 100%;", "text-overflow: ellipsis;"):
+            self.assertIn(line, rule(".workdir-found-name"))
         page = (WEB / "drawer.html").read_text("utf-8")
         card = page[page.index('id="workdir-card"'):]
         card = card[:card.index('id="group-context-menu"')]
