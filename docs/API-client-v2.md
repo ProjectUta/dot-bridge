@@ -41,7 +41,7 @@
 
 `client_device_*`、`client_devices_messages`、`client_devices_send`、`client_devices_choose_folder`、`client_project*` 的对象响应保留原有字段并增加 `code`，以下示例可省略通用返回码。成功为 `ok`，目录和保存对话框取消为 `cancelled`，失败保留具体错误码，没有具体码时使用 `device_failed` 或 `project_failed`。配对接口的 `code` 仍表示六位配对码。页面不解析提示文案。
 
-卡片预览返回 `needs_choice` 时保留同名布尔值，须由用户选择仓库模式再预览。`scan_blocked` 保留 `blocked` 和 `scan.hits`，禁止确认。打开群项目文件夹返回 `ok`、`project_unlinked`、`project_missing` 或 `project_open_failed`。向导跳转返回 `ok` 或 `arg_invalid`，已有向导通过 `setup-step` 事件接收步骤，新窗口在 `#setup-window?step=…` 传入步骤。
+卡片预览返回 `needs_choice` 时保留同名布尔值，须由用户选择仓库模式再预览。`scan_blocked` 保留 `blocked` 和 `scan.hits`，禁止确认。打开群的工作目录返回 `ok`、`project_unlinked`、`project_missing` 或 `project_open_failed`。向导跳转返回 `ok` 或 `arg_invalid`，已有向导通过 `setup-step` 事件接收步骤，新窗口在 `#setup-window?step=…` 传入步骤。
 
 ### `client_setup_health()`
 
@@ -155,7 +155,7 @@
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.32 以上。gh 不看版本号，要求 `gh auth` 的 status、login、logout 支持 Dot Bridge 用到的选项。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
 `git`、`gh` 不可用时 `available` 为 false，`error` 给出原因。另有 `found`：只在找到了程序时出现，值为 true。`available` 为 false 而 `found` 为 true，表示电脑上有这个程序但用不了（版本太旧、缺少必要选项、无法运行），引导标“不可用”并显示 `error`。没有 `found` 表示没找到，引导标“未安装”。
-引导完成页在关闭窗口前从 `project_folders` 读取项目文件夹列表，与 `client_group_project_folders()` 和 `setup_finish()` 成功结果中的列表一致。
+引导完成页在关闭窗口前从 `project_folders` 读取各群工作目录的列表，与 `client_group_project_folders()` 和 `setup_finish()` 成功结果中的列表一致。
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
@@ -381,7 +381,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_link_workdir(group, folder, confirmed=true)`
 
-抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。项目文件夹卡片使用现有工作目录选择器；引导先展示群名、路径及项目规则设置，用户确认后再关联。
+抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。群行文件夹按钮打开的卡片要选文件夹时转到“工作目录…”卡片；引导先展示群名、路径及项目规则设置，用户确认后再关联。
 
 写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径，是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。AI 后端是 Claude 时，按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子，原文件先备份为 `settings.local.json.bak`。命令行 `main.py link-workdir <键> <目录>` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
 
