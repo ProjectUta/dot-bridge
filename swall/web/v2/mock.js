@@ -1235,7 +1235,7 @@
     });
   }
 
-  var mockState = nativeCard ? {theme: "system"} : createMockState();
+  var mockState = nativeCard ? {theme: SETTING_DEFAULTS.theme} : createMockState();
 
   function mockHttps(rest) {
     return "https:" + "//" + rest;

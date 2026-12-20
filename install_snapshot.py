@@ -1423,6 +1423,7 @@ def apply_install_backend(root, backend, pending=None, language=None):
     settings.parent.mkdir(exist_ok=True)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from swall.backends import mode, read_settings, update_settings
+    from swall.settings import value
     previous = read_settings(settings.parent) if settings.exists() else {}
     if "tray_enabled" in previous and type(previous["tray_enabled"]) is not bool:
         raise ValueError(_installer_text("settings.json tray_enabled 无效，请备份后修复设置",
@@ -1432,7 +1433,7 @@ def apply_install_backend(root, backend, pending=None, language=None):
         pending = backend == "none" and not mode({}, previous).skip_confirmed
     changes = {"ai_backend": backend, "ai_config_backend": backend, "ai_choice_pending": pending}
     # 安装引导选的语言（--language）只给还没存界面语言的安装定下来；已存的（含使用者在应用里改的）不覆盖。
-    if language and previous.get("language") not in LANGS:
+    if language and value(previous, "language") is None:
         changes["language"] = language
     update_settings(settings.parent, changes)
 
