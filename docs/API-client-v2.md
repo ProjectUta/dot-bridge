@@ -41,7 +41,7 @@
 
 `client_device_*`、`client_devices_messages`、`client_devices_send`、`client_devices_choose_folder`、`client_project*` 的对象响应保留原有字段并增加 `code`，以下示例可省略通用返回码。成功为 `ok`，目录和保存对话框取消为 `cancelled`，失败保留具体错误码，没有具体码时使用 `device_failed` 或 `project_failed`。配对接口的 `code` 仍表示六位配对码。页面不解析提示文案。
 
-卡片预览返回 `needs_choice` 时保留同名布尔值，须由用户选择仓库模式再预览。`scan_blocked` 保留 `blocked` 和 `scan.hits`，禁止确认。打开群项目文件夹返回 `ok`、`project_unlinked`、`project_missing` 或 `project_open_failed`。向导跳转返回 `ok` 或 `arg_invalid`，已有向导通过 `setup-step` 事件接收步骤，新窗口在 `#setup-window?step=…` 传入步骤。
+卡片预览返回 `needs_choice` 时保留同名布尔值，须由用户选择仓库模式再预览。`scan_blocked` 保留 `blocked` 和 `scan.hits`，禁止确认。打开群的工作目录返回 `ok`、`project_unlinked`、`project_missing` 或 `project_open_failed`。向导跳转返回 `ok` 或 `arg_invalid`，已有向导通过 `setup-step` 事件接收步骤，新窗口在 `#setup-window?step=…` 传入步骤。
 
 ### `client_setup_health()`
 
@@ -134,7 +134,7 @@
 
 - `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
 - `project_instructions` 仅接受布尔值，默认为 true。它控制关联目录中 Claude 后端的会话提示（`.claude/settings.local.json`）和本机交接规则（`CLAUDE.local.md`）。「接着做」只写交接规则。此开关也控制 Claude Code 全局 `CLAUDE.md`、Codex CLI 全局 `AGENTS.md` 和 Antigravity 全局 `GEMINI.md` 的交接块。关闭会清理全局和项目中的相应内容。
-- `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
+- `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。添加群组和群的“工作目录…”卡片在本机找工作目录时看它本身、它下一层的文件夹和它的 `owner/name` 子目录，找到的只列出来让用户选，不自动填（见 `client_add_group_check`）。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
 
 ```json
 {"args":[{"language":"ja","default_workdir":"/Users/alice/project"}],"result":{"ok":true,"code":"ok"}}
@@ -155,7 +155,7 @@
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.32 以上。gh 不看版本号，要求 `gh auth` 的 status、login、logout 支持 Dot Bridge 用到的选项。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
 `git`、`gh` 不可用时 `available` 为 false，`error` 给出原因。另有 `found`：只在找到了程序时出现，值为 true。`available` 为 false 而 `found` 为 true，表示电脑上有这个程序但用不了（版本太旧、缺少必要选项、无法运行），引导标“不可用”并显示 `error`。没有 `found` 表示没找到，引导标“未安装”。
-引导完成页在关闭窗口前从 `project_folders` 读取项目文件夹列表，与 `client_group_project_folders()` 和 `setup_finish()` 成功结果中的列表一致。
+引导完成页在关闭窗口前从 `project_folders` 读取各群工作目录的列表，与 `client_group_project_folders()` 和 `setup_finish()` 成功结果中的列表一致。
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
@@ -355,10 +355,10 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 页面依据 `code` 判断结果。预检可加入、只读、已添加分别为 `ready`、`readonly`、`already_added`。加入和建桥的目录错误包括 `clone_invalid`、`clone_exists`（默认目标已存在）、`workdir_overlap`，未分类失败为 `join_failed`。保留原有状态和错误说明。
 
-预检依次检查默认工作文件夹及其 `owner/name` 子目录，仅在找到独立的匹配克隆时预填 `workdir`。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，`code` 与 `status` 都是 `no_bridge`，仅当 `can_create == true` 时显示建桥入口。
+预检不替用户选工作目录：结果不带 `workdir`，带了也是 null。状态不是“已添加”时（含下面的 `no_bridge`），结果另带 `workdir_candidates`：在本机找到的该仓库的克隆，最多 5 个，按找到的先后排列，每项为 `{"path": 绝对路径, "source": 来源}`。`source` 是 `default`（默认工作文件夹本身、它下一层的文件夹和它的 `owner/name` 子目录）、`claude`（用户主目录下 `.claude.json` 里 `projects` 的键名，即 Claude Code 打开过的文件夹；只取键名，文件的其他内容不读、不存、不记日志）或 `sibling`（别的群工作目录的同级文件夹）。只看这三处，不往更深找。认定方法：直接读文件夹里 `.git`（目录，或写着 `gitdir:` 的文件；链接工作树按 `commondir` 找共用目录）所指的 Git 配置文件，取 `[remote "origin"]` 的 `url`（不跟 `include`），像加群时解析链接那样得出 `owner/name`，与群的键比较（不分大小写）。找的时候不起 Git 进程，也不联网：跳过链接和连接点（默认工作文件夹本身除外；云盘的文件夹不算链接，照常看）；读之前先看属性，内容不在本机、一读就要从云端取回的文件夹和文件（Windows 的脱机、打开时取回、读取时取回属性，macOS 的 dataless）跳过；Windows 上共享文件夹和网络驱动器里 Claude Code 打开过的文件夹不看；macOS 上桌面、文稿、下载、资源库等受系统保护的文件夹和其他卷，只在默认工作文件夹或某个群的工作目录也在里面时才看，Claude Code 打开过的文件夹路径上有链接时不看。关联时一定被拒的不列：用户主目录、磁盘根目录、与 Dot Bridge 的安装目录（其中的 `work` 文件夹除外）或数据目录重叠的、与这次加入要用的克隆目录 `path` 重叠的、与别的群的目录重叠的。检查的条目（目录项、项目名、文件夹；项目名与它的文件夹只记一次，从最后一个往前看）约 4000 个、耗时约 1 秒封顶，到了就只列已找到的。页面把它们列在工作目录栏下，点“用这个”只把路径填进栏，不加群。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，`code` 与 `status` 都是 `no_bridge`，仅当 `can_create == true` 时显示建桥入口。
 
 ```json
-{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","code":"no_bridge","path":"/demo/clone","reuse":false,"key":"example-org/team-chat","branch":"main","can_create":true,"error":"该仓库还没有桥"}}
+{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","code":"no_bridge","path":"/demo/clone","reuse":false,"key":"example-org/team-chat","branch":"main","can_create":true,"error":"该仓库还没有桥","workdir_candidates":[{"path":"D:\\Projects\\team-chat","source":"default"}]}}
 ```
 
 ### `client_add_group(link, workdir=null, confirm=false, branch=null, expected_status=null, clone_dir=null)`
@@ -381,7 +381,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_link_workdir(group, folder, confirmed=true)`
 
-抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。项目文件夹卡片使用现有工作目录选择器；引导先展示群名、路径及项目规则设置，用户确认后再关联。
+抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。群行文件夹按钮打开的卡片要选文件夹时转到“工作目录…”卡片；引导先展示群名、路径及项目规则设置，用户确认后再关联。
 
 写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径，是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。AI 后端是 Claude 时，按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子，原文件先备份为 `settings.local.json.bak`。命令行 `main.py link-workdir <键> <目录>` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
 
@@ -403,6 +403,14 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ```json
 {"args":["D:\\Projects"],"result":{"path":"D:\\Projects\\team-chat"}}
+```
+
+### `client_workdir_candidates(group)`
+
+群“⋯→工作目录…”卡片打开前取的候选（侧边栏群行的文件夹按钮打开的卡片，点“选择文件夹”“重新选择文件夹”时也转到这张卡片）：在本机找到的该群仓库的克隆，找法、字段、来源和上限与 `client_add_group_check` 的 `workdir_candidates` 相同，另外不列该群现在关联的文件夹和该群自己的克隆目录。卡片带着它们打开，列在输入框下，点“用这个”只把路径填进输入框，仍要按“关联”。只读：不写文件，也不关联。群不存在时返回 `{"ok":false,"error":"…"}`；旧配置里没有 GitHub 仓库的群返回空列表。
+
+```json
+{"args":["example-org/team-chat"],"result":{"ok":true,"group":"example-org/team-chat","candidates":[{"path":"E:\\Archive\\team-chat","source":"claude"}]}}
 ```
 
 ### `client_leave_group_preview(key)`

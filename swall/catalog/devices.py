@@ -76,14 +76,14 @@ MESSAGES = {
         'フォルダを関連付けました',
     ),
     'project_missing': (
-        '找不到关联的项目文件夹。',
-        'The linked project folder could not be found.',
-        '関連付けたプロジェクトフォルダが見つかりません。',
+        '找不到关联的文件夹。',
+        'The linked folder could not be found.',
+        '関連付けたフォルダーが見つかりません。',
     ),
     'project_open_failed': (
-        '无法打开项目文件夹。',
-        'Could not open the project folder.',
-        'プロジェクトフォルダを開けませんでした。',
+        '无法打开工作目录。',
+        'Could not open the working folder.',
+        '作業フォルダーを開けませんでした。',
     ),
     'project_rules': (
         '会在这些文件里写一小段交接说明，关掉即删除。Claude 使用全局 CLAUDE.md 和各项目的 CLAUDE.local.md，Codex CLI 使用全局 AGENTS.md，Antigravity 使用全局 GEMINI.md。此开关也控制 Claude 会话提示（.claude/settings.local.json）。',
@@ -91,9 +91,9 @@ MESSAGES = {
         'Claude のグローバル CLAUDE.md、各プロジェクトの CLAUDE.local.md と、Codex CLI のグローバル AGENTS.md、Antigravity のグローバル GEMINI.md に短い引き継ぎ手順を書き込みます。オフにすると、手順と Claude のセッション通知（.claude/settings.local.json）を削除します。',
     ),
     'project_unlinked': (
-        '此群未关联项目文件夹。',
-        'No project folder is linked to this group.',
-        'このグループにはプロジェクトフォルダが関連付けられていません。',
+        '此群未关联工作目录。',
+        'No working folder is linked to this group.',
+        'このグループには作業フォルダーが関連付けられていません。',
     ),
     'rules_failed': (
         '部分项目的本机交接规则未能更新，请检查 Git 跟踪、忽略规则和文件权限。',

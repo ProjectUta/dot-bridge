@@ -44,7 +44,7 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_groups", "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
                   "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks",
                   "set_reminder_mode", "set_group_label", "client_unlink_workdir",
-                  "client_choose_workdir", "client_scan_now",
+                  "client_choose_workdir", "client_workdir_candidates", "client_scan_now",
                   "client_open_group", "client_chat_target", "client_chat_focus",
                   "client_open_review", "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
                   "client_mark_seen", "client_mark_unseen", "client_mark_shown", "client_mark_read", "client_mark_unread",
@@ -565,22 +565,30 @@ class ClientApi(SetupApi):
         return request_access(self._config, self._repos[key], self._store, preview, confirmed)
 
     def client_add_group_check(self, link, branch=None, clone_dir=None):
-        from .groupadmin import add_group, _workdir
+        """The check before joining. Nothing is chosen for the user: the working folder field stays as it is, and
+        workdir_candidates lists the clones of the repository found on this computer (workdirs.candidates), not the
+        clone folder the join would use (result["path"], clone_dir or Dot Bridge's own)."""
+        from .groupadmin import add_group
         result = add_group(self._group_config_path(), self._store, link, branch=branch, dry_run=True,
                            clone_dir=clone_dir, lang=self._lang())
-        folder = self._default_workdir(self._settings())
-        if (isinstance(folder, str) and folder and result.get("key")
-                and result.get("code") != "already_added"):
-            for candidate in (folder, Path(folder) / result["key"]):
-                try:
-                    match = _workdir(candidate, result["key"])
-                    if result.get("path") and Path(match) == Path(result["path"]):
-                        continue
-                    result["workdir"] = str(match)
-                    break
-                except (ValueError, RuntimeError, OSError, gitio.GitError):
-                    continue
+        if result.get("key") and result.get("code") != "already_added":
+            result["workdir_candidates"] = self._workdir_candidates(result["key"], clone=result.get("path"))
         return result
+
+    def _workdir_candidates(self, key, current=None, clone=None):
+        """The groups as the sidebar shows them (_reload_groups follows each change the window makes)."""
+        from .workdirs import candidates
+        return candidates(key, self._config["repos"], default=self._default_workdir(self._settings()),
+                          current=current, clone=clone, data=self._store.data)
+
+    def client_workdir_candidates(self, group):
+        """Folders on this computer that look like clones of the group's repository, for its working folder card:
+        not the one linked now, nor any that linking refuses. Only paths; nothing is linked or written."""
+        if not isinstance(group, str) or group not in self._repos:
+            raise ValueError(i18n.t("missing_repo", self._lang()))
+        repo = self._repos[group]
+        found = self._workdir_candidates(group, current=repo) if repo.get("github") else []
+        return dict(ok=True, group=group, candidates=found)
 
     def client_add_group(self, link, workdir=None, confirm=False, branch=None, expected_status=None, clone_dir=None):
         from .groupadmin import add_group

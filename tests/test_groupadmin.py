@@ -49,6 +49,9 @@ class CloneLocationTests(unittest.TestCase):
         transport = patch.object(admin, "_clone", side_effect=clone)
         self.clone = transport.start()
         self.addCleanup(transport.stop)
+        # The working folders suggested by the check read .claude.json in the home folder: this test's own made-up
+        # one, not the home folder the whole run shares (what another test put there would count).
+        self.enterContext(patch("swall.workdirs.HOME", self.root / "home"))
 
     def add(self, **kwargs):
         return admin.add_group(self.config, self.store, KEY, **kwargs)
@@ -67,17 +70,32 @@ class CloneLocationTests(unittest.TestCase):
         admin.remove_group(self.config, self.store, KEY)
         self.assertTrue((dest / "fixture").exists())
 
-    def test_picker_path_through_client_and_workdir_suggestion(self):
+    def test_picker_path_through_client(self):
         api = Api(read_json(self.config), self.store, config_path=self.config)
         dest = str(self.root / "clone")
-        workdir = self.config.parent / "work" / KEY
-        with patch.object(admin, "_workdir", side_effect=[ValueError(), workdir]) as check:
-            preview = api.client_add_group_check(KEY, None, dest)
-        self.assertEqual(check.call_args.args, (workdir, KEY))
-        self.assertEqual((preview["path"], preview["workdir"]), (dest, str(workdir)))
+        preview = api.client_add_group_check(KEY, None, dest)
+        self.assertEqual((preview["path"], preview["workdir"], preview["workdir_candidates"]), (dest, None, []))
         with patch.object(api, "_reload_groups"):
             joined = api.client_add_group(KEY, None, True, preview["branch"], preview["status"], dest)
         self.assertEqual(joined["path"], dest)
+
+    def test_the_check_lists_the_clones_found_but_not_the_clone_folder_chosen(self):
+        # Nothing is filled in. Found in the default work folder: the group's own owner/name folder and a folder
+        # directly in it. Chosen as the group's clone, a folder is no longer offered: linking would refuse it.
+        api = Api(read_json(self.config), self.store, config_path=self.config)
+        work = self.config.parent / "work"
+        nested, mine = work.joinpath(*KEY.split("/")), work / "my-chat"
+        for folder in (nested, mine):
+            (folder / ".git").mkdir(parents=True)
+            (folder / ".git/config").write_text('[remote "origin"]\n\turl = git@github.com:%s.git\n' % KEY, "utf-8")
+        found = [{"path": str(nested.resolve()), "source": "default"}, {"path": str(mine.resolve()), "source": "default"}]
+        preview = api.client_add_group_check(KEY)
+        self.assertEqual((preview["path"], preview["workdir"], preview["workdir_candidates"]),
+                         (str(admin.clone_path(self.store, KEY)), None, found))
+        with patch.object(admin, "clone_destination", return_value=(mine.resolve(), True)):
+            preview = api.client_add_group_check(KEY, None, str(mine.resolve()))
+        self.assertEqual((preview["path"], preview["reuse"]), (str(mine.resolve()), True))
+        self.assertEqual(preview["workdir_candidates"], found[:1])
 
     def test_reject_invalid_destinations_before_clone(self):
         for dest in ("relative", self.config, self.config / "child", self.store.data / "settings"):
@@ -230,6 +248,9 @@ class GroupAdminFixture(RepositoryFixture):
         target = patch.object(send, "_origin_target", fixture_target)
         target.start()
         self.addCleanup(target.stop)
+        # The working folders suggested when joining read .claude.json in the home folder: this test's own made-up
+        # one, not the home folder the whole run shares (what another test put there would count).
+        self.enterContext(patch("swall.workdirs.HOME", home))
 
     def add(self, **kw):
         return admin.add_group(self.config, self.store, "acme/chat", **kw)
@@ -266,7 +287,7 @@ class GroupAdminTests(GroupAdminFixture):
         api = Api(config, self.store, config_path=self.config)
         expected = dict(ok=False, status="no_bridge", key=KEY, branch="main", can_create=True, error="该仓库还没有桥",
                         path=str(admin.clone_path(self.store, KEY)), reuse=False, code="no_bridge")
-        self.assertEqual(api.client_add_group_check(KEY), expected)
+        self.assertEqual(api.client_add_group_check(KEY), dict(expected, workdir_candidates=[]))
         self.assertEqual(api.client_add_group(KEY, confirm=True), expected)
         self.push = False
         self.assertFalse(api.client_add_group_check(KEY)["can_create"])
@@ -611,7 +632,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(self.work.text("rev-parse", "HEAD"), self.tip)
         self.assertTrue((self.work.repo / ".bridge/PROTOCOL.md").exists())
 
-    def test_default_branch_and_clone_prefill(self):
+    def test_default_branch_and_clone_suggested(self):
         self.writer.run("switch", "-c", "develop")
         self.publish(".bridge/PROTOCOL.md", b"branch")
 
@@ -624,10 +645,13 @@ class GroupAdminTests(GroupAdminFixture):
         api = Api(read_json(self.config), self.store, config_path=self.config)
         self.assertTrue(api.client_set_preferences(dict(default_workdir=str(self.folder)))["ok"])
         self.assertTrue(api.client_set_preferences(dict(default_workdir=str(self.work.repo)))["ok"])
+        # The default folder is a clone of the group's repository: suggested, not filled in.
         result = api.client_add_group_check(KEY)
-        self.assertEqual((result["branch"], result["workdir"]), ("develop", str(self.work.repo)))
+        self.assertEqual((result["branch"], result["workdir"]), ("develop", None))
+        self.assertEqual(result["workdir_candidates"], [{"path": str(self.work.repo.resolve()), "source": "default"}])
         self.work.run("remote", "set-url", "origin", "https://github.com/other/project")
-        self.assertIsNone(api.client_add_group_check(KEY, "main")["workdir"])
+        result = api.client_add_group_check(KEY, "main")
+        self.assertEqual((result["workdir"], result["workdir_candidates"]), (None, []))
         self.assertFalse(api.client_add_group(KEY, str(self.work.repo), True)["ok"])
 
     def test_custom_branch_and_unreadable_repo(self):
