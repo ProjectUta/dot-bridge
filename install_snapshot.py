@@ -1412,6 +1412,20 @@ def _backend_from(config):
     return backend if backend in BACKENDS else None
 
 
+def _signed_out(root, backend):
+    """Whether the command line chosen for the analysis says it is signed out (backends.cli_usable, the gate of
+    choosing it in Dot Bridge). One that cannot be found or asked, or does not say, is taken as it is."""
+    if backend not in CLI_BACKENDS:
+        return False
+    from swall import backends
+    try:
+        config = json.loads((root / "config.json").read_text("utf-8-sig"))
+        prefix = backends.command_prefix(config if isinstance(config, dict) else {}, backend)
+    except (OSError, ValueError, RecursionError):
+        return False
+    return _swall().tools.probe(backend, prefix)[1] is False
+
+
 def apply_install_backend(root, backend, pending=None, language=None):
     settings = root / "data/settings.json"
     if os.path.lexists(settings.parent) and not _plain_entry(settings.parent, stat.S_ISDIR):
@@ -1429,6 +1443,14 @@ def apply_install_backend(root, backend, pending=None, language=None):
         raise ValueError(_installer_text("settings.json tray_enabled 无效，请备份后修复设置",
                                          "settings.json has an invalid tray_enabled. Back it up, then fix the settings",
                                          "settings.json の tray_enabled が無効です。バックアップしてから設定を修正してください"))
+    if pending is False and _signed_out(root, backend):
+        # Chosen now while signed out: kept, since signing in often comes after installing, and left to Setup to
+        # confirm once signed in. Dot Bridge itself does not let it be chosen so (backends.selectable).
+        pending = True
+        print(_installer_text(
+            f"{CLI_LABELS[backend]} 还没登录：登录并在安装引导里确认之前，不做 AI 分析。",
+            f"{CLI_LABELS[backend]} is not signed in. Nothing is analysed until you sign in and confirm it in Setup.",
+            f"{CLI_LABELS[backend]} にログインしていません。ログインしてセットアップで確定するまで、AI 分析はしません。"))
     if pending is None:   # going without AI stays a confirmed choice only if it was one
         pending = backend == "none" and not mode({}, previous).skip_confirmed
     changes = {"ai_backend": backend, "ai_config_backend": backend, "ai_choice_pending": pending}
