@@ -9,13 +9,18 @@ HANDOFF_CHECK_OUT (default build/handoff-check).
 
 The journey: Hand off to AI… on a waiting letter of a group without a working folder; an AI target cannot go until a
 folder is linked from the dialog; linked, it opens there; the card shows where the letter went and keeps it waiting;
-handed off again to another target; a handoff that only opens the handoff folder; a letter read before (an older
+handed off again to another target; a handoff that only opens the handoff folder; the same letter handed to the
+Claude Code session running in the working folder (the dialog's tick writes the folder's hooks for running sessions,
+with the reminder that was off; the session
+recorded there is chosen; the driver then lets that session take a prompt: test_prompt), and the card says a session
+picked it up; a letter read before (an older
 version marked it read when it handed it off) goes again from its record with "Hand off again…". No receipt is
 queued by any of it. Then the ways back: marked as read, it shows Undo with a countdown, and undone it waits again with
 nothing pushed; marked as read and pushed (the driver lets the undo window pass: test_push), unread here, it stays
 through a full scan (test_scan), and read here again nothing more is pushed; ignored, Stop ignoring brings it back;
 marked as new from its record, it stays new while the card stays open and after it is closed.
 """
+import io
 import json
 import os
 import shutil
@@ -28,7 +33,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, quote, urlsplit
 
-from swall import backends, desktop, handoff, i18n, outbox, scan, send, webui
+from swall import backends, desktop, handoff, i18n, outbox, scan, send, session_inbox, webui
 from swall.gitio import Git
 from swall.parser import parse_letter
 from swall.state import Store, write_json
@@ -41,6 +46,7 @@ GROUP = "example-org/orchard-notes"
 FIRST = "20261210-1000-pears.md"
 SECOND = "20261210-1100-apples.md"
 THIRD = "20261210-0900-plums.md"   # read before, by an older version, when it was handed off
+SESSION = "c0ffee00-0b5e-4d1e-9a11-000000000001"   # a Claude Code session running in the working folder
 ROSTER = "## 成员名单\n| 名字 | 平台 |\n| --- | --- |\n| Fern | PC |\n| Wren | PC |\n"
 
 
@@ -178,7 +184,10 @@ class HandoffJourney(RepositoryFixture):
             self.addCleanup(target.stop)
         _Bridge.api, _Bridge.calls = self.api, []
         _Bridge.methods = set(webui._METHODS)
-        _Bridge.extra = {"test_push": self.push, "test_scan": self.scan}
+        _Bridge.extra = {"test_push": self.push, "test_scan": self.scan, "test_prompt": self.prompt}
+        self.said = []
+        # The session's SessionStart hook recorded it there (the folder gets linked from the dialog).
+        session_inbox.register(self.store.data, self.work.resolve(), SESSION, source="startup", started=time.time())
         self.remote = Git(self.origin)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Bridge)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -193,6 +202,18 @@ class HandoffJourney(RepositoryFixture):
         self.api._refresh(groups=[GROUP], kinds=["history", "pending"])   # as the worker does after a drain
         rows = [[r["status"], r.get("last_error")] for r in self.store.read()["outbox"].values()]
         return {"ok": True, "changed": changed, "tip": self.remote.text("rev-parse", "main"), "outbox": rows}
+
+    def prompt(self):
+        """The user says something in the running session: its UserPromptSubmit hook, then what the window's
+        watcher does when a session took a handoff (handoff.settle_sessions, a refresh)."""
+        out = io.StringIO()
+        stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"session_id": SESSION, "prompt": "继续"}).encode()), encoding="utf-8")
+        code = session_inbox.run(["handoff-inbox", "--repo", str(self.work.resolve())], self.store.data, stdin=stdin,
+                                 stdout=out)
+        self.said.append(out.getvalue())
+        settled = handoff.settle_sessions(self.store, self.api._config["repos"])
+        self.api._refresh(groups=[GROUP], kinds=["history", "pending"])
+        return {"ok": code == 0 and settled, "said": out.getvalue()}
 
     def scan(self):
         """A full scan (as after an upgrade or a changed configuration)."""
@@ -263,7 +284,19 @@ class HandoffJourney(RepositoryFixture):
         self.assertIn(b"- [x] Wren", self.remote.blob("main", f"{send.ARCHIVE}/{SECOND}"))
         self.assertIn(b"- [ ] Wren", self.remote.blob("main", f"{send.INBOX}/{FIRST}"))
         by_name = {json.loads(key)[1]: [r["outcome"] for r in rows] for key, rows in state["handoffs"].items()}
-        self.assertEqual(by_name, {FIRST: ["prefilled", "started"], SECOND: ["folder"], THIRD: ["legacy", "clipboard"]})
+        self.assertEqual(by_name, {FIRST: ["prefilled", "started"], SECOND: ["folder", "claimed"],
+                                   THIRD: ["legacy", "clipboard"]})
+        # The running session: the user's tick wrote the folder's hooks (the analysis backend is none: nothing else
+        # would have), the chosen session took it on its prompt, and that is the only line it said.
+        record = next(r for key, rows in state["handoffs"].items() if json.loads(key)[1] == SECOND for r in rows
+                      if r["outcome"] == "claimed")
+        self.assertEqual((record["mode"], record["session"], record["claimed_by"]),
+                         ("running", session_inbox.session_key(SESSION), session_inbox.session_key(SESSION)))
+        settings = json.loads((self.work / ".claude/settings.local.json").read_text("utf-8"))
+        self.assertEqual(sorted(settings["hooks"]), ["SessionEnd", "SessionStart", "UserPromptSubmit"])
+        note = self.store.handoff_dir(GROUP) / record["note"].split("/")[-1]
+        self.assertEqual([line.strip() for line in self.said], [f"[Dot Bridge] 新交接单：请读 {note}（编号 "
+                                                                f"{record['delivery'][-13:-5]}）"])
         # The read letter went again with its own handoff file, from the group's folder, as one prompt.
         prompt, = self.copied
         self.assertIn(str(self.store.handoff_path(dict(repo=GROUP, filename=THIRD,

@@ -3,7 +3,9 @@
  * also lists each API that is set up ("api"): it is only sent the handoff file for advice, as its hint says before
  * anything is sent. Each time the user chooses where the letter goes; nothing
  * is preselected for a saved target this device no longer has. Handing off is not marking as read: the letter
- * stays where it is and can go again, elsewhere.
+ * stays where it is and can go again, elsewhere. A group letter can also go to a Claude Code session already
+ * running in its working folder (the next one to speak there, or one chosen): only where the user ticked the hooks
+ * that take it in.
  * Every text from the backend (titles, labels, folders, errors) is put on the page with textContent only. */
 (function () {
   "use strict";
@@ -35,12 +37,26 @@
   }
 
   // One line for a letter's handoff record: where it went (or what was done instead of going to an AI: the folder
-  // opened, the prompt copied), and when. target null: an older version did not say where.
+  // opened, the prompt copied, handed to a running session), and when (for one a session took, when it took it).
+  // target null: an older version did not say where.
   function recordText(record) {
     if (!record) return "";
     var target = record.target;
     var key;
-    if (record.outcome === "legacy") {
+    var at = record.at;
+    if (record.outcome === "queued_for_session") {
+      key = "handoff.record_queued";
+    } else if (record.outcome === "claimed") {
+      key = "handoff.record_claimed";
+      at = record.claimed_at || record.at;
+    } else if (record.outcome === "unclaimed") {
+      // Taken back before a session took it: this letter went elsewhere or was dealt with, or another one of the
+      // same handoff file was (this one can go again), or the working folder no longer takes handoffs in.
+      key = record.code === "session_ended" ? "handoff.record_session_ended"
+        : record.code === "withdrawn" ? "handoff.record_withdrawn"
+        : record.code === "withdrawn_other" ? "handoff.record_withdrawn_other"
+        : record.code === "withdrawn_folder" ? "handoff.record_withdrawn_folder" : "handoff.record_unclaimed";
+    } else if (record.outcome === "legacy") {
       key = !target ? "handoff.record_legacy_unknown"
         : target === "file" ? "handoff.record_legacy_folder" : "handoff.record_legacy";
     } else if (record.outcome === "failed") {
@@ -53,7 +69,7 @@
         : target === "clipboard" ? "handoff.record_clipboard" : "handoff.record";
     }
     var text = T(key, { label: record.label || "" });
-    var when = timeText(record.at);
+    var when = timeText(at);
     return when ? text + " · " + when : text;
   }
 
@@ -80,10 +96,11 @@
     return line;
   }
 
-  // The target of the last record that reached it: preselected when the letter goes again (a failed try is not).
+  // The target of the last record that reached it: preselected when the letter goes again (a failed try is not, nor
+  // one no running session took).
   function lastTarget(records) {
     var done = (Array.isArray(records) ? records : []).filter(function (r) {
-      return r && r.target && r.outcome !== "failed";
+      return r && r.target && r.outcome !== "failed" && r.outcome !== "unclaimed";
     });
     return done.length ? done[done.length - 1].target : null;
   }
@@ -105,7 +122,31 @@
     if (outcome === "folder") return T("handoff.outcome_folder");
     if (outcome === "clipboard") return T("handoff.outcome_clipboard");
     if (outcome === "advised") return T("handoff.outcome_advised", { label: label });
+    if (outcome === "queued_for_session") return T("handoff.outcome_queued");
     return T("handoff.failed");
+  }
+
+  // How a running session started (SessionStart's source), and the two ways a target can go.
+  var SOURCES = { startup: "handoff.source_startup", resume: "handoff.source_resume", clear: "handoff.source_clear",
+    compact: "handoff.source_compact", fork: "handoff.source_fork" };
+  var MODES = [["new", "handoff.mode_new"], ["running", "handoff.mode_running"]];
+
+  function canRun(option) {
+    return Boolean(option && Array.isArray(option.modes) && option.modes.indexOf("running") !== -1);
+  }
+
+  // A running session as the session picker lists it: its short ID, when and how it started, its last prompt.
+  function sessionText(s) {
+    var parts = [T("handoff.session_option", { short: s.short || "" })];
+    var started = timeText(s.started_at);
+    if (started) {
+      parts.push(SOURCES[s.source] ? T("handoff.session_started_how", { time: started, how: T(SOURCES[s.source]) })
+        : T("handoff.session_started", { time: started }));
+    }
+    var active = timeText(s.last_active);
+    if (active) parts.push(T("handoff.session_active", { time: active }));
+    if (s.title) parts.push(s.title);
+    return parts.join(" · ");
   }
 
   function isAi(option) {
@@ -253,6 +294,11 @@
     var attempted = false;
     var picker = null;
     var noted = {};
+    var ticked = {};
+    var modeSelect = null;
+    var sessionSelect = null;
+    var modeRow = null;
+    var runningEl = el("div", "device-dialog-field handoff-running is-hidden-el");
     var lettersEl = el("div", "device-dialog-hint");
     var blockedEl = el("div", "device-dialog-hint");
     var foldersEl = el("div", "device-dialog-field");
@@ -264,11 +310,98 @@
       errEl.classList.toggle("is-hidden-el", !text);
     }
 
+    // "running" when the chosen target can go to a running session and that is chosen; else the target's own mode.
+    function chosenMode() {
+      return modeSelect && canRun(picker && picker.option()) && modeSelect.value === "running" ? "running" : null;
+    }
+
     function canConfirm() {
       var chosen = picker && picker.option();
       if (!chosen || !preview.letters.length) return false;
+      if (chosenMode() === "running") {
+        return preview.groups.every(function (g) { return g.workspace_state === "linked" && g.running_hooks; });
+      }
       if (!needsFolder(chosen)) return true;
       return preview.groups.every(function (g) { return g.workspace_state === "linked"; });
+    }
+
+    // How it goes: a new session, or a session already running in the working folder. The row is there whenever a
+    // target can go either way, and so is the space of what a running session needs below it (unseen until it is
+    // chosen): choosing a target or a way moves nothing. The row is off for the targets that have one way.
+    function paintMode() {
+      if (!modeSelect) return;
+      var running = canRun(picker.option());
+      modeSelect.disabled = !running;
+      if (!running) modeSelect.value = "new";
+      // An AI that cannot take a handoff into its running session from here (yet): the prompt can be copied.
+      modeSelect.title = !running && isAi(picker.option()) ? T("handoff.mode_copy_instead") : "";
+      while (runningEl.firstChild) runningEl.removeChild(runningEl.firstChild);
+      runningEl.classList.remove("is-hidden-el");
+      runningEl.classList.toggle("is-unseen", chosenMode() !== "running");
+      if (preview.groups.length === 1) {
+        var g = preview.groups[0];
+        var row = el("div", "device-handoff-row handoff-session-row");
+        row.appendChild(el("span", "device-dialog-label", T("handoff.session_label")));
+        var before = sessionSelect ? sessionSelect.value : "";
+        sessionSelect = el("select", "remark-input setting-select device-handoff-select");
+        sessionSelect.setAttribute("aria-label", T("handoff.session_label"));
+        var next = el("option", "", T("handoff.session_next"));
+        next.value = "";
+        sessionSelect.appendChild(next);
+        (preview.sessions || []).filter(function (s) { return s.group === g.group; }).forEach(function (s) {
+          var item = el("option", "", sessionText(s));
+          item.value = s.id;
+          sessionSelect.appendChild(item);
+        });
+        sessionSelect.value = [].some.call(sessionSelect.options, function (o) { return o.value === before; }) ? before : "";
+        row.appendChild(sessionSelect);
+        runningEl.appendChild(row);
+      } else {
+        sessionSelect = null;
+        runningEl.appendChild(el("div", "device-dialog-hint", T("handoff.running_groups")));
+      }
+      runningEl.appendChild(el("div", "device-dialog-hint", T("handoff.running_hint")));
+      // The tick that writes the hooks for running sessions (the working folder card has the same one), for each
+      // folder where they are off; kept once shown (so nothing moves). Only the user's tick writes them. Where the
+      // letter reminder was off too, the tick turns it on with them, and ticking it off again turns both off.
+      var asked = false;
+      preview.groups.forEach(function (g) {
+        if (g.workspace_state !== "linked") return;
+        if (!g.running_hooks && !(g.group in ticked)) ticked[g.group] = Boolean(g.session_hooks);
+        if (!(g.group in ticked)) return;
+        asked = true;
+        var label = el("label", "sheet-check-row handoff-hooks-row");
+        var box = el("input", "sheet-checkbox");
+        box.type = "checkbox";
+        box.checked = Boolean(g.running_hooks);
+        label.appendChild(box);
+        var says = T("groupadmin.workdir_running_label");
+        var copy = el("span", "sheet-check-copy");
+        copy.appendChild(el("span", "setting-label",
+          preview.groups.length > 1 ? T("handoff.folder_group", { group: g.label, text: says }) : says));
+        label.appendChild(copy);
+        box.addEventListener("change", function () {
+          box.disabled = true;
+          showError("");
+          var reminder = box.checked || ticked[g.group] ? null : false;
+          Promise.resolve(window.DotBridgeData.linkWorkdir(g.group, g.workspace, true, reminder, box.checked)).then(function (res) {
+            box.disabled = false;
+            if (!res || res.ok === false) {
+              box.checked = !box.checked;
+              showError((res && res.error) || T("groupadmin.workdir_running_failed"));
+              return;
+            }
+            reload();
+          }).catch(function () {
+            box.disabled = false;
+            box.checked = !box.checked;
+            showError(T("groupadmin.workdir_running_failed"));
+          });
+        });
+        runningEl.appendChild(label);
+      });
+      // What the tick writes into the folder: said once under the ticks, also where linking said its own part.
+      if (asked) runningEl.appendChild(el("div", "device-dialog-hint handoff-running-note", T("handoff.running_hooks_desc")));
     }
 
     var modal = null;
@@ -307,12 +440,14 @@
           }
         }));
       });
+      paintMode();
       if (modal && modal.confirmBtn) modal.confirmBtn.disabled = !canConfirm();
     }
 
     // After a folder was linked, or the letters changed: the same letters, previewed again (a new token). With the
-    // versions the card showed: a version that came meanwhile is reported, never handed off instead.
-    function reload() {
+    // versions the card showed: a version that came meanwhile is reported, never handed off instead. keepError: what
+    // the failed confirm said stays (the chosen session ended: the list comes again without it).
+    function reload(keepError) {
       if (!modal || !modal.isOpen()) return;
       modal.setBusy(true, T("handoff.confirm_btn"));
       Promise.resolve(window.DotBridgeData.handoffPreview(opts.refs || [])).then(function (next) {
@@ -323,7 +458,7 @@
           if (modal.confirmBtn) modal.confirmBtn.disabled = !canConfirm();
           return;
         }
-        showError("");
+        if (!keepError) showError("");
         preview = next;
         picker.set(next.targets, picker.value());
         paint();
@@ -344,13 +479,33 @@
         picker = targetPicker(preview.targets, opts.lastTarget);
         picker.select.addEventListener("change", function () {
           showError("");
+          paintMode();
           if (api.confirmBtn) api.confirmBtn.disabled = !canConfirm();
         });
+        if ((preview.targets.options || []).some(canRun)) {
+          modeRow = el("div", "device-handoff-row handoff-mode-row");
+          modeRow.appendChild(el("span", "device-dialog-label", T("handoff.mode_label")));
+          modeSelect = el("select", "remark-input setting-select device-handoff-select");
+          modeSelect.setAttribute("aria-label", T("handoff.mode_label"));
+          MODES.forEach(function (mode) {
+            var item = el("option", "", T(mode[1]));
+            item.value = mode[0];
+            modeSelect.appendChild(item);
+          });
+          modeSelect.addEventListener("change", function () {
+            showError("");
+            paintMode();
+            if (api.confirmBtn) api.confirmBtn.disabled = !canConfirm();
+          });
+          modeRow.appendChild(modeSelect);
+        }
         body.appendChild(lettersEl);
         body.appendChild(blockedEl);
         body.appendChild(picker.row);
         body.appendChild(picker.hint);
         body.appendChild(picker.missing);
+        if (modeRow) body.appendChild(modeRow);
+        body.appendChild(runningEl);
         body.appendChild(foldersEl);
         body.appendChild(errEl);
         api.dialog.addEventListener("keydown", function (ev) {
@@ -366,16 +521,23 @@
       onConfirm: function (api) {
         var target = picker.value();
         if (!canConfirm()) return;
+        var mode = chosenMode();
+        var session = mode && sessionSelect && sessionSelect.value ? sessionSelect.value : null;
         showError("");
         picker.select.disabled = true;
+        if (modeSelect) modeSelect.disabled = true;
+        if (sessionSelect) sessionSelect.disabled = true;
         api.setBusy(true, T("handoff.confirm_btn"));
-        Promise.resolve(window.DotBridgeData.handoffConfirm(preview.token, target)).then(function (res) {
+        var call = mode ? window.DotBridgeData.handoffConfirm(preview.token, target, mode, session)
+          : window.DotBridgeData.handoffConfirm(preview.token, target);
+        Promise.resolve(call).then(function (res) {
           attempted = true;
           if (!api.isOpen()) {   // closed meanwhile (the window went): the card still shows the new record
             if (typeof opts.onSettled === "function") opts.onSettled();
             return;
           }
           picker.select.disabled = false;
+          paintMode();
           api.setBusy(false, T("handoff.confirm_btn"));
           if (res && res.ok) {
             api.close();
@@ -389,6 +551,10 @@
           }
           // Nothing was opened anywhere else: the user chooses another target (or links a folder) and tries again.
           showError(outcomeText(res));
+          if (res && res.code === "session_gone") {
+            reload(true);   // the sessions listed again, without the one that ended
+            return;
+          }
           if (api.confirmBtn) api.confirmBtn.disabled = !canConfirm();
         }).catch(function () {
           attempted = true;
@@ -397,6 +563,7 @@
             return;
           }
           picker.select.disabled = false;
+          paintMode();
           api.setBusy(false, T("handoff.confirm_btn"));
           showError(T("handoff.failed"));
         });

@@ -580,9 +580,15 @@
           <span class="setting-label" data-i18n="groupadmin.workdir_hooks_label">在这个文件夹的 Claude Code 会话开头提醒信件</span>
         </span>
       </label>
+      <label class="sheet-check-row workdir-hooks-row workdir-running-row is-hidden-el" for="workdir-running" id="workdir-running-row">
+        <input class="sheet-checkbox" id="workdir-running" type="checkbox">
+        <span class="sheet-check-copy">
+          <span class="setting-label" data-i18n="groupadmin.workdir_running_label">在这个文件夹的会话里带进交接单</span>
+        </span>
+      </label>
       <div class="field-note">
         <div class="sheet-error is-hidden-el" id="workdir-error" role="alert" data-i18n-js></div>
-        <p class="remark-desc" data-i18n="groupadmin.workdir_card_desc">信件提醒写在该文件夹的 .claude/settings.local.json 里：你的账号和会话开头的提醒，原文件先备份，Git 会忽略这两个文件。关掉提醒或解除关联时撤掉提醒；账号是 Dot Bridge 加的就删掉或改回原样，你自己写的保留。</p>
+        <p class="remark-desc" data-i18n="groupadmin.workdir_card_desc">信件提醒写在该文件夹的 .claude/settings.local.json 里：你的账号和会话开头的提醒，原文件先备份，Git 会忽略这两个文件。关掉提醒或解除关联时撤掉提醒，带进交接单的钩子也一起撤掉；账号是 Dot Bridge 加的就删掉或改回原样，你自己写的保留。</p>
       </div>
       <div class="remark-actions remark-actions--split">
         <button class="btn-soft workdir-unlink-btn is-unoffered" id="workdir-unlink-btn" type="button" disabled data-i18n="groupadmin.workdir_unlink_btn">解除关联</button>

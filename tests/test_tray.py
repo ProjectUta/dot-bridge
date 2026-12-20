@@ -734,6 +734,21 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertFalse(self.record()["icon_ok"])
         self.assertFalse(health.lock_held(self.data / health.TRAY_LOCK))
 
+    def test_the_start_puts_the_hooks_right_beside_the_icon(self):
+        # When the resident starts (Windows and macOS both come here), the working folders' hooks are put as they
+        # should be (core._reform_hooks: hooks.startup, the shell Claude Code would run them in, a moved portable
+        # folder), in a thread of its own: under way while the icon runs, not holding it up.
+        self.tray_lock.close()
+        started = Event()
+
+        def native(tray, bell):
+            self.assertTrue(started.wait(30))
+
+        with patch.object(core, "_reform_hooks", side_effect=lambda data: started.set()) as reform, \
+                patch.object(core, "_platform", return_value=Mock(run=native)):
+            self.assertEqual(core.run(self.data), 0)
+        reform.assert_called_once_with(self.data)
+
     def test_mac_blink_keeps_square_status_item_and_clears_its_image(self):
         # Exercise the native callbacks without requiring AppKit or a menu bar.
         cocoa, foundation = Mock(), Mock()

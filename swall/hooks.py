@@ -1,9 +1,16 @@
 """What this installation writes into the user's folders and the user's global AI files, in one place.
 
-- A group's working folder: its .claude/settings.local.json gets a SessionStart hook (the session report) and
-  env.BRIDGE_ME (install_snapshot.merge_settings merges them, unmerge_settings and reclaim_identity take them back,
-  with the rules written there); its CLAUDE.local.md gets a section of handoff instructions. A folder a device card
-  was continued in gets the same section.
+- A group's working folder: its .claude/settings.local.json gets the Claude Code hooks (install_snapshot.HOOK_EVENTS)
+  and env.BRIDGE_ME, with two switches: the letter reminder is the session report at SessionStart (with BRIDGE_ME);
+  the hooks for running sessions (install_snapshot.RUNNING: recording the session at SessionStart, taking in
+  handoffs at UserPromptSubmit, forgetting the session at SessionEnd, swall.session_inbox) go in only with the
+  reminder, once the user ticks them in the handoff dialog (the working folder card has the same tick, to turn them
+  off), and turning the reminder off takes all of them out (install_snapshot.merge_settings merges them,
+  unmerge_settings and reclaim_identity take them back, with the rules written there). On Windows each is written
+  for the shell Claude Code runs it in (install_snapshot.hook_shell: Git Bash where it finds one, else PowerShell),
+  found again whenever they are written and each time Dot Bridge starts (startup: one written for another shell is
+  not in the current form). Its CLAUDE.local.md gets a section of handoff instructions. A folder a device card was
+  continued in gets the same section.
 - The global instruction files of the AI tools (Claude Code's CLAUDE.md, Codex CLI's AGENTS.md, Antigravity's
   GEMINI.md, under the home folder) get the same section.
 
@@ -28,9 +35,11 @@ kind of uninstall, switching the analysis backend, moving a portable install fol
   back the same things by it, also from a folder no longer linked to any group. Paths inside a portable install
   folder are kept relative to it (portable.paths), so the records follow the folder when it is moved.
 - Nothing new without the user. The hook goes into a folder that does not have it only when it is linked (the
-  reminder tick of the working folder card or of the setup wizard's link dialog; adding a group or creating a bridge:
-  when the analysis backend is Claude) or the tick is turned on. CLAUDE.local.md and the global files get a section
-  only while the user has turned them on in the settings (project_instructions, global_instructions; both off unless
+  reminder tick of the working folder card or of the setup wizard's link dialog;
+  adding a group or creating a bridge: when the analysis backend is Claude) or the tick is turned on; the hooks for
+  running sessions only by the handoff dialog's tick, never by upgrading, installing, starting or switching the
+  backend (those keep them where the one taking handoffs in is there). CLAUDE.local.md and the global files get a
+  section only while the user has turned them on in the settings (project_instructions, global_instructions; both off unless
   turned on), the global files only those the user was shown when turning it on. Upgrading, starting and switching
   the analysis backend keep what is there: installing and upgrading write a hook that is there again in the current
   form (keys the user added to it stay), starting and switching the backend leave one already in the current form as
@@ -57,7 +66,7 @@ import install_snapshot as installer
 from .executable import ROOT
 
 REGISTRY = "data/hook_folders.json"
-EVENTS = ("SessionStart",)
+EVENTS = tuple(event for event, _ in installer.HOOK_EVENTS)
 FILES = (".claude/settings.local.json", ".claude/settings.local.json.bak")
 RULES = "CLAUDE.local.md"
 GLOBAL_NAMES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md")
@@ -120,8 +129,9 @@ def settings_path(entry, root=ROOT):
 
 
 def commands(root, folder):
-    """The command of each hook this installation writes into folder, by event."""
-    return {"SessionStart": installer.hook_command(Path(root), Path(folder))}
+    """The commands of the hooks this installation writes into folder, by event."""
+    return {event: [installer.hook_command(Path(root), Path(folder), sub) for sub in subs]
+            for event, subs in installer.HOOK_EVENTS}
 
 
 def parse(command, roots):
@@ -292,59 +302,92 @@ def present(root, folder, extra=()):
     if any(form in searched for form in forms):
         return True
     # Another form merging takes for this installation's (python main.py session-report written by hand, as older
-    # instructions had it): the session report of this installation's main.py.
+    # instructions had it): a hook of this installation's main.py, under any of the events.
     try:
-        groups = json.loads(text)["hooks"]["SessionStart"]
-        found = [installer._command_text(entry) for group in groups for entry in group["hooks"]]
-    except (ValueError, KeyError, TypeError, RecursionError):
+        hooks = json.loads(text)["hooks"]
+        found = [installer._command_text(entry) for event in EVENTS for group in hooks.get(event, ())
+                 for entry in group["hooks"]]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return False
-    return any(installer._report_hook(command, roots)[0] in roots for command in found if command)
+    return any(installer._hook_call(command, roots)[0] in roots for command in found if command)
 
 
-def active(root, folder):
+def active(root, folder, sub=installer.REPORT):
     """Whether the hook in folder's settings is on: this installation's hook as it writes it (any spelling of the
     install folder recorded, the current or the older form), not one the user added commands to (taking back leaves
-    that one, so it is the user's). The working folder card's tick, and what upgrading keeps. Settings that cannot be
-    read or parsed: as present (they may hold it)."""
+    that one, so it is the user's). sub: which of the hooks (its main.py subcommand). The session report says the
+    reminder is on: the working folder card's tick, and what upgrading keeps; handoff-inbox, whether the hooks for
+    running sessions are on, so that a running session there can take a handoff in (the handoff dialog, the card's
+    second tick, what upgrading keeps of them). Settings that cannot be read or parsed: the report as present (they
+    may hold it), the others off (Claude Code runs no hook from such a file: no session there takes a handoff in)."""
+    event = next(event for event, subs in installer.HOOK_EVENTS if sub in subs)
     path = Path(folder) / ".claude" / "settings.local.json"
     try:
         if not path.is_file():
             return False
         settings = json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=installer.invalid_constant)
     except (OSError, ValueError, RecursionError):
-        return present(root, folder)
+        return sub == installer.REPORT and present(root, folder)
     try:
-        found = [installer._command_text(entry) for group in settings["hooks"]["SessionStart"]
-                 for entry in group["hooks"]]
+        found = [installer._command_text(entry) for group in settings["hooks"][event] for entry in group["hooks"]]
     except (KeyError, TypeError):
         return False
     roots = (Path(root), Path(root).resolve(), *aliases(root, folder))
-    commands = installer._hook_commands(Path(root), Path(folder), roots[2:])
+    commands = installer._hook_forms(Path(root), Path(folder), roots[2:])[sub]
     for command in filter(None, found):
-        target, extended = installer._report_hook(command, roots)
-        if installer._same_command(command, commands) or (target in roots and not extended):
+        target, called, extended = installer._hook_call(command, roots)
+        if installer._same_command(command, commands) or (called == sub and target in roots and not extended):
             return True
     return False
 
 
+def takes_handoffs(root, folder):
+    """Whether a session running in folder can take a handoff in (the handoff dialog's gate, the working folder card's
+    second tick): the hooks for running sessions on (the one taking handoffs in, active) with the reminder (the
+    session report, active). They go in only with it, and only where it is does starting write them again (Git Bash
+    installed or removed, a portable install folder moved): without it they may run a Python or a shell no longer
+    there, so they count as off, and the dialog's tick, offered again, writes all four as they are written now."""
+    return active(root, folder) and active(root, folder, installer.HANDOFF)
+
+
 def current(root, folder):
     """Whether each of this installation's hooks in folder's settings (not one the user added commands to) is already
-    the one it writes now: this install folder as it is spelled now, the current form. Then keeping what is there
-    changes nothing in the file (what the user set on the hook, the group it is in, their BRIDGE_ME). False when there
-    is none, or the settings cannot be read or parsed."""
+    the one it writes now: this install folder as it is spelled now, the current form, for the shell Claude Code
+    would run it in now (install_snapshot.hook_shell: Git Bash installed or removed since makes it another), and none
+    of them missing (the session report; the three for running sessions where the one taking handoffs in is there:
+    a stray one of them without it counts for nothing, as merging leaves it). Then keeping what is there changes
+    nothing in the file (what the user set on the hooks, the groups they are in, their BRIDGE_ME). False when there is
+    none, or the settings cannot be read or parsed."""
     path = Path(folder) / FILES[0]
     try:
-        settings = json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=installer.invalid_constant)
-        found = [installer._command_text(entry) for group in settings["hooks"]["SessionStart"]
-                 for entry in group["hooks"]]
+        hooks = json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=installer.invalid_constant)["hooks"]
+        if not isinstance(hooks, dict):
+            return False
     except (OSError, ValueError, RecursionError, KeyError, TypeError):
         return False
-    roots = (Path(root), Path(root).resolve(), *aliases(root, folder))
-    commands = installer._hook_commands(Path(root), Path(folder), roots[2:])
-    now = {installer.hook_command(Path(root), Path(folder))}
-    ours = [command for command in filter(None, found) if installer._same_command(command, commands)
-            or (lambda target, extended: target in roots and not extended)(*installer._report_hook(command, roots))]
-    return bool(ours) and all(installer._same_command(command, now) for command in ours)
+    root, folder = Path(root), Path(folder)
+    roots = (root, root.resolve(), *aliases(root, folder))
+    forms = installer._hook_forms(root, folder, roots[2:])
+    shell = installer.hook_shell()
+    running = installer._running_there(hooks, forms, roots)
+    found = set()
+    for event, subs in installer.HOOK_EVENTS:
+        groups = hooks.get(event)
+        for group in groups if isinstance(groups, list) else ():
+            entries = group.get("hooks") if isinstance(group, dict) else None
+            for entry in entries if isinstance(entries, list) else ():
+                command = installer._command_text(entry)
+                target, sub, extended = installer._hook_call(command, roots)
+                mine = next((s for s in subs if installer._same_command(command, forms[s])), None)
+                if mine is None and sub in subs and target in roots and not extended:
+                    mine = sub
+                if mine is None or (mine in installer.RUNNING and not running):
+                    continue
+                now = installer.hook_entry(root, folder, mine, shell)
+                if not installer._same_command(command, {now["command"]}) or entry.get("shell") != now.get("shell"):
+                    return False
+                found.add(mine)
+    return {installer.REPORT, *(installer.RUNNING if running else ())} <= found
 
 
 def _pattern(prefix, name):
@@ -548,21 +591,26 @@ def _holds(rec, line):
     return line not in rec.get("existed", ()) or _mentions(rec, path)
 
 
-def install(root, folder, me, *, group=None, preview=False, rollback=None, keep_me=False):
-    """Write the hook and BRIDGE_ME into folder's settings (merge_settings), kept out of Git and recorded.
+def install(root, folder, me, *, group=None, preview=False, rollback=None, keep_me=False, running=None):
+    """Write the hook and BRIDGE_ME into folder's settings (merge_settings), kept out of Git and recorded. running:
+    the hooks for running sessions too (the user's tick); None keeps them as they are (written again where they are).
 
     Returns the notes. Raises ValueError coded workdir_tracked when Git tracks the settings or their backup or a
     .gitignore brings either back, workdir_settings when they cannot be merged (what to merge by hand in its notes),
     OSError when there is no Git to check with. A preview checks and writes nothing. rollback (an ExitStack) puts back
     the settings, their backup, the exclude file and the records. keep_me: a BRIDGE_ME of another value already there
-    stays (rewriting the hook in the current form, as keeping what is there does)."""
+    stays (rewriting the hook in the current form, as keeping what is there does). The hooks written with another
+    spelling of the install folder recorded for folder (aliases: through a link, before a portable folder moved) are
+    this installation's, written again where they are, not doubled."""
     from . import i18n
     root, folder = Path(root), Path(folder)
     exclude, lines, tracked = repository(folder, root)
     if tracked:
         raise i18n.coded(ValueError(TRACKED), "workdir_tracked")
+    spellings = aliases(root, folder)
     if preview:
-        result, notes = _quiet(installer.merge_settings, root, folder, me, True, keep_me=keep_me)
+        result, notes = _quiet(installer.merge_settings, root, folder, me, True, keep_me=keep_me, running=running,
+                               aliases=spellings)
         if result == "Claude 设置需要手动合并":  # i18n: wire
             error = i18n.coded(ValueError("Claude 设置无法自动合并，请检查 settings.local.json"), "workdir_settings")
             error.notes = notes + [result]   # for the installer's console: what to merge by hand
@@ -589,7 +637,8 @@ def install(root, folder, me, *, group=None, preview=False, rollback=None, keep_
             if added:
                 _drop_lines(exclude, added, joined)
             raise
-        result, notes = _quiet(installer.merge_settings, root, folder, me, False, keep_me=keep_me)
+        result, notes = _quiet(installer.merge_settings, root, folder, me, False, keep_me=keep_me, running=running,
+                               aliases=spellings)
         if result == "Claude 设置需要手动合并":  # i18n: wire
             if added:
                 _drop_lines(exclude, added, joined)
@@ -798,6 +847,69 @@ def take_back(root, folder, me, rollback):
         forget(root, folder, rollback=rollback)
 
 
+def drop_running(root, folder, rollback=None):
+    """The user turned the hooks for running sessions off (the tick): this installation's three (install_snapshot.
+    RUNNING, any form, any spelling of the install folder recorded, none with commands of the user's after it) go
+    from folder's settings, a group or an event they leave empty with them; the session report, BRIDGE_ME and
+    everything else stay. No settings: nothing to do. Ones that are a link or cannot be parsed raise (coded
+    workdir_settings); rollback puts the file back."""
+    from . import i18n
+    from .state import safe_child
+    root, folder = Path(root), Path(folder)
+    try:
+        path = safe_child(folder, ".claude", "settings.local.json")
+        for item in (path.parent, path):
+            if os.path.lexists(item):
+                info = item.lstat()
+                reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                if stat.S_ISLNK(info.st_mode) or reparse:
+                    raise ValueError(item)
+        if not path.is_file():
+            return
+        settings = json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=installer.invalid_constant)
+        hooks = settings.get("hooks") if isinstance(settings, dict) else None
+        if not isinstance(hooks, dict):
+            return
+    except (OSError, ValueError, RecursionError):
+        raise i18n.coded(ValueError("Claude 设置无法自动清理，请检查 settings.local.json"), "workdir_settings") from None
+    roots = (root, root.resolve(), *aliases(root, folder))
+    forms = installer._hook_forms(root, folder, roots[2:])
+
+    def running(entry):
+        command = installer._command_text(entry)
+        target, sub, extended = installer._hook_call(command, roots)
+        return bool(command) and (any(installer._same_command(command, forms[s]) for s in installer.RUNNING)
+                                  or (sub in installer.RUNNING and target in roots and not extended))
+
+    changed = False
+    for event in EVENTS:
+        if not isinstance(hooks.get(event), list):
+            continue
+        groups, removed = [], False
+        for group in hooks[event]:
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+                keep = [entry for entry in group["hooks"] if not running(entry)]
+                if len(keep) != len(group["hooks"]):
+                    removed = True
+                    if not keep:
+                        continue
+                    group = dict(group, hooks=keep)
+            groups.append(group)
+        if removed:
+            changed = True
+            if groups:
+                hooks[event] = groups
+            else:
+                del hooks[event]
+    if not changed:
+        return
+    if not hooks:
+        del settings["hooks"]
+    _keep(rollback, path)
+    installer.write_settings_file(path, (json.dumps(settings, ensure_ascii=False, indent=2, allow_nan=False)
+                                         + "\n").encode("utf-8"))
+
+
 def view(root, entry, config, data):
     """For the working folder card: whether the hook in the linked folder's settings is on now (active); with none
     linked, whether linking puts it there (wanted)."""
@@ -807,14 +919,22 @@ def view(root, entry, config, data):
     return active(root, folder)
 
 
+def view_running(root, entry):
+    """For the working folder card: whether the linked folder has the hooks for running sessions (takes_handoffs)."""
+    folder = workdir(entry, root) if entry.get("workdir") else None
+    return folder is not None and takes_handoffs(root, folder)
+
+
 def sync(root, config, *, preview=False, as_is=False):
     """Keep what is there (installing, upgrading, starting, switching the analysis backend): each linked folder whose
-    hook is on (active) gets it again in the current form, kept out of Git and recorded, with BRIDGE_ME as the
+    hook is on (active) gets it again in the current form (the hooks for running sessions with it where the one taking
+    handoffs in is there; never added), kept out of Git and recorded, with BRIDGE_ME as the
     configuration says (a hook written before the portable install folder was moved counts as on, by the spelling
     recorded; merging drops it, as a hook whose installation is gone, for one that runs from where the folder is
     now). as_is (starting, switching the backend: nothing the user asked for): a hook already in the current form is
     not touched at all (current), and one written again keeps a BRIDGE_ME the user set since. One that an
-    uninstall which kept the files took it out of gets it back; nothing else gets it. The folder of an older
+    uninstall which kept the files took it out of gets the reminder back (the hooks for running sessions come back by
+    the handoff dialog's tick only); nothing else gets it. The folder of an older
     whole-repository group without the workdir key is its own clone, where older versions wrote the hook
     (hook_folder for uninstalling): a hook there is written again, none is put back. A recorded folder no longer
     linked to any group is taken back. Never raises for one folder; returns the notes."""
@@ -856,12 +976,11 @@ def sync(root, config, *, preview=False, as_is=False):
             if getattr(error, "ui_code", None) == "workdir_tracked":
                 notes.append(installer._installer_text(
                     f"Git 已跟踪 {folder} 的 .claude/settings.local.json：Dot Bridge 不改它，请让 Git 不再跟踪它"  # i18n: cli
-                    "（git rm --cached），或自己删掉其中调用本安装的 SessionStart 钩子",  # i18n: cli
+                    "（git rm --cached），或自己删掉其中调用本安装的钩子",  # i18n: cli
                     f"Git tracks .claude/settings.local.json in {folder}: Dot Bridge leaves it as it is. Have Git stop "
-                    "tracking it (git rm --cached), or delete the SessionStart hook in it that calls this installation "
-                    "yourself",
+                    "tracking it (git rm --cached), or delete the hooks in it that call this installation yourself",
                     f"{folder} の .claude/settings.local.json は Git で管理されています。Dot Bridge は変更しません。"  # i18n: cli
-                    "Git の管理から外す（git rm --cached）か、このインストールを呼ぶ SessionStart フックをご自身で削除してください"))  # i18n: cli
+                    "Git の管理から外す（git rm --cached）か、このインストールを呼ぶフックをご自身で削除してください"))  # i18n: cli
             else:
                 notes += getattr(error, "notes", [str(error)])
         except OSError as error:
@@ -881,9 +1000,22 @@ def sync(root, config, *, preview=False, as_is=False):
             # section recorded there is reconcile's (the record stays for it).
             if not preview:
                 forget(root, folder)
+                _withdraw(root, folder)
             continue
         notes += remove(root, folder, None, preview=preview)
+        if not preview:
+            _withdraw(root, folder)
     return notes
+
+
+def _withdraw(root, folder):
+    """A folder no longer linked to any group takes no handoff in: what still waits there for a running session leaves
+    the inbox at once (swall.session_inbox.withdraw_folder; the app settles it as taken back, with no notice)."""
+    from . import session_inbox
+    try:
+        session_inbox.withdraw_folder(Path(root) / "data", folder)
+    except (OSError, ValueError):
+        pass
 
 
 # ---- CLAUDE.local.md in the working folders and the sections in the global AI instruction files ----

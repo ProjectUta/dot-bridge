@@ -21,7 +21,8 @@ from unittest.mock import Mock, patch
 
 from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, STAGING_PREFIX, WINDOWS_FILES,
                               build_dotbridge_app, check_destination, configured_backend, identity_records, main,
-                              hook_command, install, marker_text, merge_settings, prepare_config, publish, quote_path,
+                              hook_command, hook_entry, install, marker_text, merge_settings, prepare_config, publish,
+                              quote_path,
                               report_setup, shortcut_choice, stage_mac_release, tray_choice, unmerge_all, unmerge_settings,
                               available_backends, warn_if_missing, _unguarded_command)
 from swall import health
@@ -880,6 +881,9 @@ function Set-DotBridgeStartup {}
         self.assertEqual(settings["env"]["BRIDGE_ME"], "Alice")
         self.assertEqual(settings["hooks"]["SessionStart"][0]["hooks"][0]["command"],
                          hook_command(self.destination, workdir))
+        # Written again, and nothing more: upgrading never adds the hooks for running sessions (critic S4), only
+        # the user's tick in the handoff dialog does (an older B5 build wrote them into every such folder).
+        self.assertEqual(settings["hooks"], {"SessionStart": [{"hooks": [hook_entry(self.destination, workdir)]}]})
 
 
 class InstallConfigTests(unittest.TestCase):
@@ -1758,6 +1762,7 @@ class InstallConfigTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), b"older backup")
         self.finish()
         initial["env"]["BRIDGE_ME"] = "Alice"
+        # The reminder only: the hooks for running sessions go in with the user's tick (tests/test_session_inbox.py).
         initial["hooks"]["SessionStart"] = [{"matcher": "resume", "hooks": [keep]}, {"hooks": [hook, keep]}]
         self.assertEqual(json.loads(self.settings.read_text("utf-8")), initial)
         self.finish()
@@ -1778,7 +1783,7 @@ class InstallConfigTests(unittest.TestCase):
         self.finish()
         self.finish()
         groups = json.loads(self.settings.read_text("utf-8"))["hooks"]["SessionStart"]
-        self.assertEqual(groups, [{"hooks": entries}, {"hooks": [{"type": "command", "command": ours}]}])
+        self.assertEqual(groups, [{"hooks": entries}, {"hooks": [hook_entry(self.root, folder)]}])
         self.assertIn(f"保留其他安装的 SessionStart 钩子：{other}", self.output.getvalue())
         self.assertIn(f"在 {self.settings} 的 hooks.SessionStart 中删除调用 {other / 'main.py'} 的命令条目",
                       self.output.getvalue())
@@ -1797,7 +1802,7 @@ class InstallConfigTests(unittest.TestCase):
         self.finish()
         groups = json.loads(self.settings.read_text("utf-8"))["hooks"]["SessionStart"]
         self.assertEqual(groups, [{"matcher": "resume", "hooks": [extended]},
-                                  {"hooks": [{"type": "command", "command": hook_command(self.root, self.repo)}]}])
+                                  {"hooks": [hook_entry(self.root, self.repo)]}])
         self.assertIn(f"移除失效的 SessionStart 钩子：{other / 'main.py'}", self.output.getvalue())
         self.assertIn(f"保留追加了命令的失效钩子：{other / 'main.py'}", self.output.getvalue())
         self.assertNotIn("保留其他安装", self.output.getvalue())
@@ -1854,7 +1859,7 @@ class InstallConfigTests(unittest.TestCase):
             main()
         self.assertNotIn("保留其他安装", self.output.getvalue())
         self.assertEqual(preview, json.loads(self.settings.read_text("utf-8")))
-        self.assertEqual(preview["hooks"]["SessionStart"], [{"hooks": [{"type": "command", "command": command}]}])
+        self.assertEqual(preview["hooks"]["SessionStart"], [{"hooks": [hook_entry(alias, self.repo)]}])
 
     def test_merge_replaces_resolved_hook_outside_matcher(self):
         root = self.repo / ".."
@@ -1865,7 +1870,7 @@ class InstallConfigTests(unittest.TestCase):
             {"matcher": "resume", "hooks": [old]}]}}), "utf-8")
         merge_settings(root, self.repo, "Alice", False)
         groups = json.loads(self.settings.read_text("utf-8"))["hooks"]["SessionStart"]
-        self.assertEqual(groups, [{"hooks": [{"type": "command", "command": hook_command(root, self.repo)}]}])
+        self.assertEqual(groups, [{"hooks": [hook_entry(root, self.repo)]}])
 
     def unmerge(self, preview=False, me="Alice"):
         return unmerge_settings(self.root, self.repo, me, preview)

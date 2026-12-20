@@ -131,6 +131,8 @@
   var workdirLinkBtnEl = document.getElementById("workdir-link-btn");
   var workdirFoundEl = document.getElementById("workdir-found");
   var workdirHooksEl = document.getElementById("workdir-hooks");
+  var workdirRunningEl = document.getElementById("workdir-running");
+  var workdirRunningRowEl = document.getElementById("workdir-running-row");
 
   var addGroupSheetEl = document.getElementById("add-group-sheet");
   var addGroupBackBtnEl = document.getElementById("add-group-back-btn");
@@ -5523,16 +5525,23 @@
         refresh();
         return;
       }
+      // Said once, and only then: why the working folder got no reminder (Git tracks its Claude settings).
+      var tracked = res.session_hooks_skipped === "workdir_tracked";
       if (!res.project_folder) {
         closeAllSheets(true);
         selectAndOpenNewGroup(newKey, newLabel);
+        if (tracked) showToast(T("groupadmin.join_hooks_tracked"), 8000);
         return;
       }
       flow.doneGroup = newKey;
       flow.doneLabel = newLabel;
       flow.doneFolder = res.project_folder;
       flow.step = "done";
-      showToast((res.code === "readonly" ? T("groupadmin.readonly_joined_pill") : DF("joined")) + " · " + newLabel);
+      if (tracked) {
+        showToast(T("groupadmin.join_hooks_tracked"), 8000);
+      } else {
+        showToast((res.code === "readonly" ? T("groupadmin.readonly_joined_pill") : DF("joined")) + " · " + newLabel);
+      }
       renderAddGroupSheet();
       resetSheetBodyScroll(addGroupSheetEl);
       refresh();
@@ -6095,6 +6104,10 @@
     workdirUnlinkBtnEl.disabled = busy || !linked;
     workdirUnlinkBtnEl.classList.toggle("is-unoffered", !linked);
     workdirHooksEl.disabled = busy;
+    // The hooks for running sessions go with the reminder: off while it is. Ticked off, it is there to tick on
+    // again only for that folder while the reminder stays on (runningOff); else only the handoff dialog writes them.
+    workdirRunningEl.disabled = busy || !(target && target.workdir && target.hooks
+                                          && (target.running || target.runningOff === target.workdir));
     syncWorkdirFound(workdirFoundEl, busy, target && target.workdir);
     workdirCardEl.setAttribute("aria-busy", busy ? "true" : "false");
   }
@@ -6165,6 +6178,8 @@
     workdirNowEl.title = target.workdir || "";
     sayText(workdirNowEl, function () { return target.workdir || T("groupadmin.workdir_none"); });
     workdirHooksEl.checked = Boolean(target.hooks);
+    workdirRunningEl.checked = Boolean(target.running);
+    workdirRunningRowEl.classList.toggle("is-hidden-el", !target.runningShown);
     syncWorkdirButtons();
   }
 
@@ -6190,7 +6205,10 @@
       });
       if (handover) still = handover(still);
       var ok = res && res.ok !== false;
-      if (still) showWorkdirCard(groupObj, ok ? res.candidates : null, instant, ok ? res.session_hooks : null);
+      if (still) {
+        showWorkdirCard(groupObj, ok ? res.candidates : null, instant, ok ? res.session_hooks : null,
+                        ok && res.running_hooks === true);
+      }
     });
   }
 
@@ -6203,14 +6221,20 @@
 
   // hooks: the reminder's tick as the backend has it (the hook in the linked folder now; with none linked, whether
   // linking adds it: when Claude is the analysis backend). Not known (the call failed): not ticked, so that nothing
-  // is written into the folder unless the user ticks it.
-  function showWorkdirCard(groupObj, found, instant, hooks) {
+  // is written into the folder unless the user ticks it. running: the linked folder has the hooks for running
+  // sessions. Their tick is there only then (only the handoff dialog's tick writes them; here they can be turned
+  // off, and on again at once), and stays while the card is open, greyed once the folder changes or the reminder
+  // goes off.
+  function showWorkdirCard(groupObj, found, instant, hooks, running) {
     var fresh = findGroupByKey(groupObj.group) || groupObj;
     state.workdirTarget = {
       group: fresh.group,
       label: fresh.label || fresh.group,
       workdir: typeof fresh.workdir === "string" && fresh.workdir ? fresh.workdir : null,
       hooks: hooks === true,
+      running: Boolean(running),
+      runningShown: Boolean(running),
+      runningOff: null,
       own: false
     };
     state.workdirBusy = false;
@@ -6290,6 +6314,7 @@
       if (!res || res.ok === false) {
         showWorkdirFailure(res, fallbackKey);
         workdirHooksEl.checked = Boolean(target.hooks);   // a change of the tick that failed did not happen
+        workdirRunningEl.checked = Boolean(target.running);
       } else {
         done(res, target);
       }
@@ -6305,6 +6330,8 @@
     callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, hooks); }, function (res) {
       target.workdir = typeof res.workdir === "string" && res.workdir ? res.workdir : folder;
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : hooks;
+      target.running = res.running_hooks === true;
+      target.runningOff = null;
       target.own = true;
       workdirInputEl.value = "";
       setBoxMessage(workdirErrorEl, "");
@@ -6321,6 +6348,8 @@
     var unlinked = target.workdir;
     callWorkdir(function () { return window.DotBridgeData.unlinkWorkdir(target.group); }, function () {
       target.workdir = null;
+      target.running = false;
+      target.runningOff = null;
       target.own = true;
       // The folder unlinked goes into an empty field, so Link brings it back; what the user typed stays.
       if (!workdirInputEl.value.trim()) workdirInputEl.value = unlinked;
@@ -6346,11 +6375,32 @@
     var folder = target.workdir;
     callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, want); }, function (res) {
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : want;
+      target.running = res.running_hooks === true;
+      target.runningOff = null;
       target.own = true;
       renderWorkdirCard();
       state.lastRenderSig = "";
       refresh();
     }, "groupadmin.workdir_hooks_failed");
+  }
+
+  // The tick of the hooks for running sessions, there while the linked folder has them: off takes them out of
+  // it (what waits there for a session is taken back) and leaves the reminder; on again at once puts them back.
+  function toggleWorkdirRunning() {
+    var target = state.workdirTarget;
+    if (!target || state.workdirBusy || !target.workdir) return;
+    var want = workdirRunningEl.checked;
+    var folder = target.workdir;
+    setBoxMessage(workdirErrorEl, "");
+    callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, null, want); }, function (res) {
+      target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : target.hooks;
+      target.running = res.running_hooks === true;
+      target.runningOff = target.running ? null : folder;
+      target.own = true;
+      renderWorkdirCard();
+      state.lastRenderSig = "";
+      refresh();
+    }, "groupadmin.workdir_running_failed");
   }
 
   // The system's folder picker opens at the folder in the field, else at the linked one. What is picked goes into
@@ -11540,6 +11590,7 @@
   workdirLinkBtnEl.addEventListener("click", linkWorkdir);
   workdirUnlinkBtnEl.addEventListener("click", unlinkWorkdir);
   workdirHooksEl.addEventListener("change", toggleWorkdirHooks);
+  workdirRunningEl.addEventListener("change", toggleWorkdirRunning);
 
   if (noticeBtnEl) {
     noticeBtnEl.addEventListener("click", function () {

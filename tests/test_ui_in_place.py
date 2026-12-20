@@ -684,6 +684,25 @@ run(async () => {
                    ["Opened the handoff folder", "Copied the handoff prompt", "Could not copy the handoff prompt",
                     "Handoff to Codex failed", "An older version opened the handoff folder"]);
   assert.equal(window.DotBridgeHandoff.lastTarget([rec({target: "codex-cli"}), rec({outcome: "failed"})]), "codex-cli");
+  // Handed to a running session: waiting, picked up (when), none took it, or taken back before one did.
+  const session = over => rec(Object.assign({target: "claude-cli", label: "Claude Code CLI", mode: "running"}, over));
+  assert.deepEqual([say(session({outcome: "queued_for_session"})), say(session({outcome: "claimed"})),
+                    say(session({outcome: "unclaimed", code: "expired"})),
+                    say(session({outcome: "unclaimed", code: "session_ended"})),
+                    say(session({outcome: "unclaimed", code: "withdrawn"})),
+                    say(session({outcome: "unclaimed", code: "withdrawn_other"})),
+                    say(session({outcome: "unclaimed", code: "withdrawn_folder"}))],
+                   ["Handed to a running session, waiting for its next prompt",
+                    "Picked up by a session (maybe not on your own prompt)",
+                    "No session picked it up in 24 hours; you can hand it off elsewhere",
+                    "The chosen session ended without picking it up; you can hand it off elsewhere",
+                    "Taken back before a session picked it up: this letter was handed off elsewhere or dealt with",
+                    "Taken back before a session picked it up: another letter in the same handoff file was handed off "
+                    + "elsewhere or dealt with; you can hand this one off again",
+                    "Taken back before a session picked it up: the working folder no longer takes handoffs in; you can "
+                    + "hand it off elsewhere"]);
+  assert.equal(window.DotBridgeHandoff.lastTarget([rec({target: "codex-cli"}),
+                                                   session({outcome: "unclaimed", code: "withdrawn"})]), "codex-cli");
 });
 """)
 
@@ -729,6 +748,137 @@ run(async () => {
   assert.deepEqual(asked, [[{group: "o/g", filename: "2.md", blob: "b2.md"}], [{group: "o/g", filename: "2.md", blob: "b2.md"}]]);
   assert.ok(text(modal.querySelector(".handoff-folder-row")).includes("/work/g"));
   assert.ok(modal.querySelector(".handoff-link-note"));               // what linking wrote stays said
+  assert.equal(modal.querySelector(".device-modal-confirm").disabled, false);
+});
+""")
+
+    def test_the_handoff_dialog_hands_to_a_running_session_once_the_user_ticks_its_hooks(self):
+        # Claude Code CLI can go to a session running in the working folder: the way and what it needs are in place
+        # from the start (nothing moves), unseen until chosen; without the folder's hooks for running sessions it
+        # cannot go, and only the user's tick here writes them (B5b; the working folder card has the same tick, to
+        # turn them off), saying what it writes. The reminder was off: ticked off again, both go off. The session
+        # chosen goes with the confirmation. Codex has one way only.
+        # Review N5 (round 4): unseen by its class, it keeps its room (the page below only sees the class).
+        found = re.search(r"\n\.handoff-running\.is-unseen \{([^}]*)\}", sheet("dotbridge.css"))
+        self.assertIsNotNone(found)
+        self.assertEqual(found[1].split(), ["visibility:", "hidden;"])
+        self.node(CHAT + r"""
+const option = (id, label, kind, modes) => ({id, label, kind, folder: kind === "file" ? "no" : "yes", modes, logged_in: null});
+const view = {options: [option("claude-cli", "Claude Code CLI", "cli", ["new", "running"]),
+                        option("codex-cli", "Codex CLI", "cli", ["new"]), option("file", "Just open the handoff folder", "file", ["folder"])],
+  default: null, default_missing: null, default_missing_label: null, suggested: "codex-cli"};
+let hooks = false;
+const linked = [], confirmed = [];
+const session = {id: "0123456789abcdef01234567", short: "c0ffee00", started_at: null, source: "resume", title: null,
+                 last_active: null, group: "o/g", tool: "claude-code", folder: "/work/g"};
+const preview = () => ({ok: true, token: hooks ? "t2" : "t1", blocked: [], targets: copy(view), sessions: [session],
+  letters: [{group: "o/g", filename: "2.md", source: "pending", title: "Title 2.md"}],
+  groups: [{group: "o/g", label: "G", workspace: "/work/g", workspace_state: "linked", reviewed_copy: "/data/g/.bridge",
+            running_hooks: hooks, session_hooks: hooks}]});
+const page = card({handoff_preview: preview,
+  client_link_workdir: (group, folder, confirmed, reminder, on) => {
+    linked.push([group, folder, confirmed, reminder, on]); hooks = on;
+    return {ok: true, group, workdir: folder, session_hooks: on, running_hooks: on}; },
+  handoff_confirm: (...args) => { confirmed.push(args);
+    return {ok: true, target: {id: "claude-cli", label: "Claude Code CLI"}, mode: "running", blocked: [], groups: ["o/g"],
+            results: [{group: "o/g", filename: "2.md", blob: null, outcome: "queued_for_session"}]}; }});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  page.fire(all(".msg-actions .btn-soft").find(el => text(el) === "Hand off to AI…"), "click");
+  await page.settle();
+  const modal = one(".handoff-modal");
+  const [target, mode] = modal.querySelectorAll("select");
+  const running = modal.querySelector(".handoff-running");
+  const confirm = modal.querySelector(".device-modal-confirm");
+  assert.equal(target.value, "codex-cli");
+  assert.ok(mode.disabled);
+  assert.ok(mode.title.includes("Copy the handoff prompt"));
+  assert.ok(running.classList.contains("is-unseen"));                  // there already, unseen
+  assert.equal(running.getAttribute("style"), null);                  // by its class: no style from the page
+  target.value = "claude-cli";
+  page.fire(target, "change");
+  assert.equal(mode.disabled, false);
+  mode.value = "running";
+  page.fire(mode, "change");
+  assert.equal(running.classList.contains("is-unseen"), false);
+  assert.ok(text(running).includes("An idle session does not wake up by itself"));
+  assert.ok(confirm.disabled);                                        // the folder's hooks are off
+  const tick = running.querySelector(".handoff-hooks-row input");
+  assert.equal(text(tick.closest("label")), window.DotBridgeI18n.T("groupadmin.workdir_running_label"));
+  assert.equal(text(running.querySelector(".handoff-running-note")), window.DotBridgeI18n.T("handoff.running_hooks_desc"));
+  assert.ok(text(running.querySelector(".handoff-running-note")).includes("Where the letter reminder is off, it goes in too"));
+  tick.checked = true;
+  page.fire(tick, "change");
+  await page.settle();
+  assert.deepEqual(linked, [["o/g", "/work/g", true, null, true]]);
+  assert.equal(confirm.disabled, false);
+  assert.ok(running.querySelector(".handoff-hooks-row input").checked);   // the tick stays where it was
+  // Ticked off again: the reminder was off before, so both go off; then on again for the handoff.
+  running.querySelector(".handoff-hooks-row input").checked = false;
+  page.fire(running.querySelector(".handoff-hooks-row input"), "change");
+  await page.settle();
+  assert.ok(confirm.disabled);
+  running.querySelector(".handoff-hooks-row input").checked = true;
+  page.fire(running.querySelector(".handoff-hooks-row input"), "change");
+  await page.settle();
+  assert.deepEqual(linked, [["o/g", "/work/g", true, null, true], ["o/g", "/work/g", true, false, false],
+                            ["o/g", "/work/g", true, null, true]]);
+  const sessions = running.querySelector(".handoff-session-row select");
+  assert.deepEqual(sessions.options.map(o => [o.value, text(o)]),
+                   [["", "The next session to speak in this folder"], [session.id, "Session c0ffee00"]]);
+  sessions.value = session.id;
+  page.fire(sessions, "change");
+  page.fire(confirm, "click");
+  await page.settle();
+  assert.deepEqual(confirmed, [["t2", "claude-cli", "running", session.id]]);
+  assert.equal(toast(), "Handed to a running session: it goes in with the next thing you say there");
+});
+""")
+
+    def test_a_chosen_session_that_ended_is_listed_again_without_it(self):
+        # Review N3: the session chosen ended before the confirmation: the dialog says so and lists the sessions
+        # again (that one gone, the next session to speak chosen instead), and nothing moves.
+        self.node(CHAT + r"""
+const option = (id, label, kind, modes) => ({id, label, kind, folder: kind === "file" ? "no" : "yes", modes, logged_in: null});
+const view = {options: [option("claude-cli", "Claude Code CLI", "cli", ["new", "running"]),
+                        option("file", "Just open the handoff folder", "file", ["folder"])],
+  default: "claude-cli", default_missing: null, default_missing_label: null, suggested: "claude-cli"};
+const session = {id: "0123456789abcdef01234567", short: "c0ffee00", started_at: null, source: null, title: null,
+                 last_active: null, group: "o/g", tool: "claude-code", folder: "/work/g"};
+let sessions = [session], previews = 0;
+const confirmed = [];
+const gone = "The session you chose has ended. Choose another one, or the next session to speak in this folder.";
+const page = card({
+  handoff_preview: () => { previews += 1; return {ok: true, token: "t1", blocked: [], targets: copy(view),
+    sessions: copy(sessions), letters: [{group: "o/g", filename: "2.md", source: "pending", title: "Title 2.md"}],
+    groups: [{group: "o/g", label: "G", workspace: "/work/g", workspace_state: "linked",
+              reviewed_copy: "/data/g/.bridge", running_hooks: true, session_hooks: true}]}; },
+  handoff_confirm: (...args) => { confirmed.push(args); sessions = [];
+    return {ok: false, code: "session_gone", error: gone, target: {id: "claude-cli", label: "Claude Code CLI"},
+            mode: "running", blocked: [], groups: ["o/g"],
+            results: [{group: "o/g", filename: "2.md", blob: null, outcome: "failed", code: "session_gone", error: gone}]}; }});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  page.fire(all(".msg-actions .btn-soft").find(el => text(el) === "Hand off to AI…"), "click");
+  await page.settle();
+  const modal = one(".handoff-modal");
+  const mode = modal.querySelector(".handoff-mode-row select");
+  mode.value = "running";
+  page.fire(mode, "change");
+  const pick = () => modal.querySelector(".handoff-session-row select");
+  pick().value = session.id;
+  page.fire(pick(), "change");
+  page.fire(modal.querySelector(".device-modal-confirm"), "click");
+  await page.settle();
+  assert.deepEqual(confirmed, [["t1", "claude-cli", "running", session.id]]);
+  assert.equal(previews, 2);                                              // listed again
+  assert.deepEqual(pick().options.map(o => o.value), [""]);              // without the one that ended
+  assert.equal(pick().value, "");
+  assert.ok(text(modal).includes(gone));                                  // what the confirmation said stays
   assert.equal(modal.querySelector(".device-modal-confirm").disabled, false);
 });
 """)

@@ -56,10 +56,18 @@ class WorkdirFixture(GroupAdminFixture):
 
     @staticmethod
     def hooks(settings):
-        return [h["command"] for group in settings.get("hooks", {}).get("SessionStart", []) for h in group["hooks"]]
+        """The hook commands under the events this installation writes, in their order."""
+        return [h["command"] for event, _ in installer.HOOK_EVENTS
+                for group in settings.get("hooks", {}).get(event, []) for h in group["hooks"]]
 
     def ours(self, folder):
         return installer.hook_command(self.config.parent.resolve(), folder)
+
+    def all_ours(self, folder, running=False):
+        """This installation's hooks for folder as hooks() lists them: the session report (the reminder), then
+        with running the three for running sessions (the handoff dialog's tick)."""
+        return [installer.hook_command(self.config.parent.resolve(), folder, sub) for sub in installer.HOOK_SUBCOMMANDS
+                if running or sub not in installer.RUNNING]
 
     def entry(self):
         return next(r for r in read_json(self.config)["repos"] if r["key"] == KEY)

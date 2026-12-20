@@ -557,7 +557,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(backup.read_bytes(), original)
         merged = read_json(self.settings)
         hooks = [h for group in merged["hooks"]["SessionStart"] for h in group["hooks"]]
-        self.assertEqual(len(hooks), 2)
+        self.assertEqual(len(hooks), 2)   # the user's own and the session report (the reminder)
         self.assertIn(extra, hooks)
         self.assertEqual(merged["env"]["BRIDGE_ME"], "bob")
         linked = self.settings.read_bytes()

@@ -297,6 +297,7 @@ async function main() {
   const file = await handOff(second, "file", "只打开交接单所在文件夹", { record: "已打开交接单所在文件夹" });
   check(file.toast.includes("已打开交接单所在文件夹"), "only the folder was opened", file.toast);
   check(await evaluate(`__h.card(${JSON.stringify(second)}).querySelector(".msg-actions") !== null`), "the letter keeps its buttons");
+  await handToSession(second);
 
   // A letter read before (an older version marked it read when it handed it off): no "Hand off to AI…", but
   // "Hand off again…" from its record, and the record line says what was done.
@@ -313,6 +314,53 @@ async function main() {
   await ignoreAndBack(first);
   await newAgain(first);
   log("done");
+}
+
+// Handed to the Claude Code session running in the working folder: Claude Code CLI, "Hand to a running session"; the
+// folder has no hooks for running sessions (nor the reminder), so the dialog asks for its tick (which writes them,
+// with the reminder) before it can go; the session
+// recorded there is chosen. Once that session takes a prompt (the driver: test_prompt) the card says it was picked up.
+async function handToSession(name) {
+  const card = JSON.stringify(name);
+  const modal = "__h.modal()";
+  await clickAction(name, "转到 AI…");
+  await until("Boolean(__h.modal())", "the handoff dialog");
+  const confirmAt = await evaluate(`__h.rect(${modal}.querySelector(".device-modal-confirm"))`);
+  await evaluate(`(() => { const s = ${modal}.querySelector("select"); s.value = "claude-cli";
+    s.dispatchEvent(new Event("change", {bubbles: true})); })()`);
+  const mode = `${modal}.querySelector(".handoff-mode-row select")`;
+  check(!(await evaluate(`${mode}.disabled`)), "Claude Code CLI can go to a running session");
+  check(JSON.stringify(await evaluate(`__h.rect(${modal}.querySelector(".device-modal-confirm"))`)) === JSON.stringify(confirmAt),
+        "choosing Claude Code CLI does not move the confirm button");
+  await evaluate(`(() => { const s = ${mode}; s.value = "running"; s.dispatchEvent(new Event("change", {bubbles: true})); })()`);
+  await until(`Boolean(${modal}.querySelector(".handoff-hooks-row input"))`, "the reminder's tick");
+  check(await evaluate(`${modal}.querySelector(".device-modal-confirm").disabled`), "no running session without the reminder");
+  check((await evaluate(`${modal}.querySelector(".handoff-running").textContent`)).includes("会话空闲时不会自己醒来"),
+        "the dialog says an idle session does not wake up");
+  await shot(name.replace(/\W/g, "_") + "-4-running-tick");
+  await evaluate(`${modal}.querySelector(".handoff-hooks-row input").click()`);
+  await until(`${modal}.querySelector(".handoff-hooks-row input").checked && !${modal}.querySelector(".device-modal-confirm").disabled`,
+              "the reminder on and the confirm button");
+  const sessions = await evaluate(`[...${modal}.querySelector(".handoff-session-row select").options].map(o => [o.value, o.textContent])`);
+  check(sessions.length === 2 && sessions[0][0] === "" && sessions[0][1] === "下一个在这个文件夹里发话的会话"
+        && /^会话 c0ffee00 · /.test(sessions[1][1]), "the next session to speak, then the one recorded there", sessions);
+  await evaluate(`(() => { const s = ${modal}.querySelector(".handoff-session-row select"); s.value = ${JSON.stringify(sessions[1][0])};
+    s.dispatchEvent(new Event("change", {bubbles: true})); })()`);
+  await shot(name.replace(/\W/g, "_") + "-5-running-session");
+  await evaluate(`(() => { const t = document.getElementById("toast"); t.classList.remove("is-show"); t.textContent = ""; })()`);
+  await evaluate(`${modal}.querySelector(".device-modal-confirm").click()`);
+  await until("!__h.modal()", "the dialog to close");
+  const toast = await until(`(() => { const t = document.getElementById("toast"); return t && t.classList.contains("is-show") && t.textContent; })()`,
+                            "the result toast");
+  check(toast.includes("已交给正在运行的会话"), "the toast says it waits for the session", toast);
+  const record = `(() => { const r = __h.card(${card}) && __h.card(${card}).querySelector(".msg-handoff-text"); return r ? r.textContent : ""; })()`;
+  await until(`${record}.startsWith("已交给正在运行的会话，等它下一次发话")`, "the card waiting for the session");
+  const took = await api("test_prompt");
+  check(took.ok && took.said.includes("[Dot Bridge] 新交接单：请读 "), "the session took it on its prompt", took);
+  await pushed();
+  const claimed = await until(`${record}.startsWith("已被会话领取（不一定是你发的那一句）") && ${record}`, "the card: picked up by a session");
+  await shot(name.replace(/\W/g, "_") + "-6-claimed");
+  log("handed to a running session", { name, sessions, toast, claimed, said: took.said });
 }
 
 const meta = name => `(() => { const c = __h.card(${JSON.stringify(name)}); return c ? c.querySelector(".msg-meta").textContent : ""; })()`;

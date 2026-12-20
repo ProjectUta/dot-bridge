@@ -366,7 +366,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 传入预检的状态和克隆目录，成功代码为 `joined`、`readonly` 或 `already_added`。状态变化后重新确认。只读加入仅在本机登记。申请写权限须另外预览并确认仓库可见的评论（见 `client_write_request`），失败不会自动重试。有写权限且本人尚未入群时，Dot Bridge 等待首次审核。远端名单与已审基准一致后，自动登记本人和本机平台，失败后在后台重试。
 
-用户核对预检结果并二次确认后传 `true`。重新检查远端和成员身份，成功返回“已加入”“只读加入”或“已添加”。此时若缺少桥，返回与预检相同的 `no_bridge` 结果。`.bridge/PROTOCOL.md` 不是普通文件时，失败代码为 `create_bridge`。命令行 `add-group` 同样输出含此状态的 JSON，提示可用 `create-bridge`，退出码为 1。
+用户核对预检结果并二次确认后传 `true`。重新检查远端和成员身份，成功返回“已加入”“只读加入”或“已添加”。此时若缺少桥，返回与预检相同的 `no_bridge` 结果。带了工作目录、分析后端是 Claude 而那个文件夹的 `.claude/settings.local.json`（或备份）已被 Git 跟踪时，照常加入、不写信件提醒，结果另有 `session_hooks_skipped: "workdir_tracked"`，窗口在加入完成时说一次原因。`.bridge/PROTOCOL.md` 不是普通文件时，失败代码为 `create_bridge`。命令行 `add-group` 同样输出含此状态的 JSON，提示可用 `create-bridge`，退出码为 1。
 
 ```json
 {"args":["example-org/team-chat",null,true],"result":{"ok":true,"key":"example-org/team-chat","status":"已加入","reason":"","path":"data/groups/<摘要>/repo","workdir":null,"project_folder":{"group":"example-org/team-chat","label":"team-chat","path":null,"exists":false,"linked":false}}}
@@ -380,14 +380,14 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","  讨论组  "],"result":{"ok":true,"group":"example-org/team-chat","label":"讨论组"}}
 ```
 
-### `client_link_workdir(group, folder, confirmed=true, session_hooks=null)`
+### `client_link_workdir(group, folder, confirmed=true, session_hooks=null, running_hooks=null)`
 
 抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。群行文件夹按钮打开的卡片要选文件夹时转到“工作目录…”卡片；引导先展示群名、路径、与“工作目录…”卡片相同的信件提醒勾（初始值取 `client_group_project_folders` 该行的 `session_hooks`，确认时作为 `session_hooks` 传入）和“工作目录里的 AI 交接说明”是否打开（它只管 `CLAUDE.local.md`），用户确认后再关联。
 
-写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径，是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。`session_hooks` 是卡片上“在这个文件夹的 Claude Code 会话开头提醒信件”的勾选：`true` 时按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子（原文件先备份为 `settings.local.json.bak`，已有这个名字的文件时不覆盖；写之前先把这两个文件写进该仓库自己的 Git 排除文件，Git 已跟踪它们时返回 `workdir_tracked`）；对现在关联的文件夹传 `false` 撤掉它们，照 `client_unlink_workdir` 的规则；不传时现在关联的文件夹保持原样，别的文件夹在分析后端是 Claude 时写。返回的 `session_hooks` 是文件夹里现在有没有。命令行 `main.py link-workdir <键> <目录> [--session-hooks on|off]` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
+写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径，是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。`session_hooks` 是卡片上“在这个文件夹的 Claude Code 会话开头提醒信件”的勾选：`true` 时按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子（原文件先备份为 `settings.local.json.bak`，已有这个名字的文件时不覆盖；写之前先把这两个文件写进该仓库自己的 Git 排除文件，Git 已跟踪它们时返回 `workdir_tracked`）；对现在关联的文件夹传 `false` 撤掉它们，照 `client_unlink_workdir` 的规则；不传时现在关联的文件夹保持原样，别的文件夹在分析后端是 Claude 时写。`running_hooks` 是“在这个文件夹的会话里带进交接单”的勾选，只有转交对话框选“交给正在运行的会话”时给它写入（工作目录卡片在文件夹已有这些钩子时给同一个勾，用来关掉）：`true` 时另外合并三条钩子（SessionStart 的 session-start、UserPromptSubmit 的 handoff-inbox、SessionEnd 的 session-end），信件提醒没开的一并打开；`false` 时只从现在关联的这个文件夹撤掉这三条，信件提醒和 `BRIDGE_ME` 不动；省略或 `null`：维持原样，别的文件夹不写。不能同时传 `session_hooks: false` 和 `running_hooks: true`。升级、重装、启动和切换分析后端从不新加这三条，已经有的照旧重写。钩子的写法跟着 Claude Code 会用的 shell：Windows 上找得到 Git Bash（与 Claude Code 的找法相同：`CLAUDE_CODE_GIT_BASH_PATH`，再看 Git for Windows 的默认位置和 PATH 上第一个 git 所在安装的 `bin\bash.exe`；MinGit 没有）时写 sh 写法、不写 `shell` 字段，找不到时写 PowerShell 写法并写明 `"shell": "powershell"`；安装、升级、切换分析后端和程序启动时重新判断，只重写本安装自己的条目。`running_hooks` 传了 `true` 而设置已被 Git 跟踪时同样返回 `workdir_tracked`。返回的 `session_hooks` 是文件夹里现在有没有信件提醒，`running_hooks` 是有没有带进交接单的钩子。这个文件夹不再带进交接单时（换了文件夹、关掉提醒或这三条、解除关联），那里还没被会话领取的投递当场撤回（见 `handoff_confirm` 的 `running`）。命令行 `main.py link-workdir <键> <目录> [--session-hooks on|off]` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
 
 ```json
-{"args":["example-org/team-chat","D:\\Projects\\team-chat",true,true],"result":{"ok":true,"group":"example-org/team-chat","workdir":"D:\\Projects\\team-chat","session_hooks":true}}
+{"args":["example-org/team-chat","D:\\Projects\\team-chat",true,true],"result":{"ok":true,"group":"example-org/team-chat","workdir":"D:\\Projects\\team-chat","session_hooks":true,"running_hooks":false}}
 ```
 
 ### `client_unlink_workdir(group)`
@@ -408,10 +408,10 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_workdir_candidates(group)`
 
-群“⋯→工作目录…”卡片打开前取的候选（侧边栏群行的文件夹按钮打开的卡片，点“选择文件夹”“重新选择文件夹”时也转到这张卡片）：在本机找到的该群仓库的克隆，找法、字段、来源和上限与 `client_add_group_check` 的 `workdir_candidates` 相同，另外不列该群现在关联的文件夹和该群自己的克隆目录。卡片带着它们打开，列在输入框下，点“用这个”只把路径填进输入框，仍要按“关联”。只读：不写文件，也不关联。群不存在时返回 `{"ok":false,"error":"…"}`；旧配置里没有 GitHub 仓库的群返回空列表。
+群“⋯→工作目录…”卡片打开前取的候选（侧边栏群行的文件夹按钮打开的卡片，点“选择文件夹”“重新选择文件夹”时也转到这张卡片）：在本机找到的该群仓库的克隆，找法、字段、来源和上限与 `client_add_group_check` 的 `workdir_candidates` 相同，另外不列该群现在关联的文件夹和该群自己的克隆目录。卡片带着它们打开，列在输入框下，点“用这个”只把路径填进输入框，仍要按“关联”。`session_hooks` 是卡片打开时信件提醒的勾选；`running_hooks` 是关联的文件夹现在有没有带进交接单的钩子（UserPromptSubmit 的 handoff-inbox，连同会话报告钩子；同 `handoff_preview` 的 `groups[].running_hooks`），卡片只在为 true 时给那个勾。只读：不写文件，也不关联。群不存在时返回 `{"ok":false,"error":"…"}`；旧配置里没有 GitHub 仓库的群返回空列表。
 
 ```json
-{"args":["example-org/team-chat"],"result":{"ok":true,"group":"example-org/team-chat","candidates":[{"path":"E:\\Archive\\team-chat","source":"claude"}],"session_hooks":true}}
+{"args":["example-org/team-chat"],"result":{"ok":true,"group":"example-org/team-chat","candidates":[{"path":"E:\\Archive\\team-chat","source":"claude"}],"session_hooks":true,"running_hooks":false}}
 ```
 
 ### `client_leave_group_preview(key)`
@@ -633,7 +633,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 `messages[].seen` 表示本机已打开当前 inbox 信件的这个 blob。归档行返回 false。`unread` 由本人回执决定，展开信件后仍可为 true。
 
-`messages[].handoffs` 是这封信的转交记录（从早到晚，见 `handoff_confirm`）。还在待审的信只列待审的这一版的记录：发信人改了信以后，转出去的是旧版，新版的卡片上不写“已转给”。不在待审的信列出各版的记录。
+`messages[].handoffs` 是这封信的转交记录（从早到晚，见 `handoff_confirm`）。`outcome` 另有交给正在运行的会话的三种：`queued_for_session`（等会话领取）、`claimed`（已被会话领取，`claimed_at` 是领取的时刻）、`unclaimed`（24 小时没有会话领取，`code` 为 `expired`；或指定的会话没领取就结束了，`code` 为 `session_ended`；或会话领取前撤回了，`code` 为 `withdrawn`（这封信又转到了别处、标为已读、回复、忽略或在别处已读）或 `withdrawn_other`（同一份交接单里的另一封信这样了，这封回到待审、可以再转），或 `withdrawn_folder`（工作目录不再带进交接单：解除关联、换了文件夹、关掉提醒或带进交接单的钩子、退群、卸载；回到待审、可以再转））。还在待审的信只列待审的这一版的记录：发信人改了信以后，转出去的是旧版，新版的卡片上不写“已转给”。不在待审的信列出各版的记录。
 
 有效信件的 `read_by` 按原信回执顺序列出已勾选的在群成员 ID，`readers_total` 是在群收件人数，`readers` 按原顺序列出这些收件人。格式错误项省略这三个字段。
 
@@ -1331,7 +1331,9 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 - 待审信照旧要求格式、分析结果（`none` 模式除外）和 Git 指纹有效，只读群和未完成首次审核的群在没有分析时不能转。点击时看到的版本（`blob`）与待审项不同时拒绝。
 - 已经不在待审里的信（标为已读、旧版转交时自动标了已读、忽略）只要有转交记录就能再转：交接单还在时直接用它（`source: "note"`），不在了就从已审副本（inbox 或 archive，当前已核对的提交）按记录里的指纹重建（`source: "rebuild"`），重建的交接单开头写明“上次的安全墙分析已不在本机，原文没有重新分析”。从没转过的、或者另有一版正在等待核对的，列进 `blocked`。
 - `groups` 给出每个群 AI 会在哪里打开：`workspace` 是关联的工作目录（旧的整仓群是它自己的克隆），`workspace_state` 为 `linked`、`missing`（没关联）或 `invalid`（关联的文件夹找不到或不能用）。工作区永远不在 Dot Bridge 的数据目录或安装目录里。`reviewed_copy` 是交接单引用的已审副本 `.bridge` 文件夹。
-- `token` 绑定这次的信件版本、来源、工作区和去处列表，交给 `handoff_confirm`。`sessions` 本版为空。
+- `groups[].running_hooks` 表示那个工作目录里有本安装领取交接单的钩子（UserPromptSubmit 的 handoff-inbox），连同会话报告钩子（这三条只跟提醒一起写，启动时也只在报告还在的文件夹里按现在的路径和 shell 重写；没勾过“带进交接单”、这一条或会话报告被手动删掉、后面接了自己的命令、设置文件读不懂时为 false），正在运行的会话只有这时才领得到交接单；对话框在选“交给正在运行的会话”而它没开时给“在这个文件夹的会话里带进交接单”的勾（`client_link_workdir(group, folder, true, null, true)`；勾掉时传 `false`，信件提醒原来没开的连同提醒一起关：`client_link_workdir(group, folder, true, false, false)`）。`groups[].session_hooks` 是那里信件提醒的勾，同工作目录卡片（`client_workdir_candidates`）：已关联时是那个文件夹现在有没有会话报告钩子，没关联时是关联时会不会写。
+- `sessions` 列出各群工作目录里登记过的 Claude Code 会话（SessionStart 钩子登记，SessionEnd 注销，每次发话更新 `last_active`；7 天没有发话的删掉），最近活动的在前：`id` 是会话的键（会话 ID 的摘要，ID 本身只留在本机的 `data/sessions/`），`short` 是 ID 的前 8 位，`started_at`、`source`（`startup`、`resume`、`clear`、`compact`、`fork`，或在钩子打开前就开着的会话为 null）、`title`（会话自定的标题或 null）、`group`、`tool`（`claude-code`）、`folder`。不绑进 `token`。
+- `token` 绑定这次的信件版本、来源、工作区和去处列表，交给 `handoff_confirm`。
 
 ```json
 {
@@ -1340,7 +1342,8 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
     "ok": true, "token": "0123456789abcdef0123456789abcdef",
     "letters": [{"group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "source": "pending", "title": "接口"}],
     "groups": [{"group": "example-org/team-chat", "label": "讨论组", "workspace": "/work/team-chat",
-                "workspace_state": "linked", "reviewed_copy": "/opt/dot-bridge/data/groups/0a1b/repo/.bridge"}],
+                "workspace_state": "linked", "reviewed_copy": "/opt/dot-bridge/data/groups/0a1b/repo/.bridge",
+                "running_hooks": true, "session_hooks": true}],
     "targets": {
         "options": [
           {"id": "codex-cli", "label": "Codex CLI", "kind": "cli", "folder": "yes", "modes": ["new"], "logged_in": null},
@@ -1349,19 +1352,23 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
         ],
         "default": null, "default_missing": null, "default_missing_label": null, "suggested": "codex-cli"
       },
-    "sessions": [], "blocked": []
+    "sessions": [{"id": "0123456789abcdef01234567", "short": "1a2b3c4d", "started_at": 1767312000.0, "source": "startup",
+                  "title": null, "last_active": 1767315300.0, "group": "example-org/team-chat", "tool": "claude-code",
+                  "folder": "/work/team-chat"}],
+    "blocked": []
   }
 }
 ```
 
-### `handoff_confirm(token, target, mode=null)`
+### `handoff_confirm(token, target, mode=null, session=null)`
 
-写锁。把预览里的信交给用户选的去处（`targets.options` 里的 `id`）。`mode` 可省略，给出时必须是该去处的 `modes` 之一。
+写锁。把预览里的信交给用户选的去处（`targets.options` 里的 `id`）。`mode` 可省略，给出时必须是该去处的 `modes` 之一。`session` 只用于 `mode` 为 `running` 且只有一个群时：预览 `sessions` 里某个会话的 `id`，只有那个会话领取；省略时交给下一个在这个工作目录里发话的会话。
 
 - **转交不算已读**：任何结果都不排回执、不改已读、不把信移出待审；每封信在 `handoffs[信件键]` 追加一条记录（去处、方式、时间、工作区、交接单、结果），失败的尝试也记。信可以再转、换去处，处理完由用户“标为已读”。
 - AI 去处（`app`、`cli`）只在 `groups[].workspace` 里打开；没有工作区时结果为 `failed` 加 `no_workspace`，不会在别处打开。`file` 打开交接单所在文件夹（每个群一个子文件夹，不含别的群的交接单），`clipboard` 把交接提示放进剪贴板。
+- `running`（Claude Code CLI 的 `modes` 里才有）：每个群的交接单放进 `data/handoff/inbox/` 等那个群工作目录里的 Claude Code 会话：那里下一次发话时，UserPromptSubmit 钩子用改名领取（几个会话同时发话也只有一个拿到），往这一轮的上下文里打一行“[Dot Bridge] 新交接单：请读 <交接单路径>（编号 …）”。会话空闲时不会自己醒来。Claude Code 的这个钩子在它自己发起的轮次（定时任务、别的会话发来的消息）也会运行，分不出是不是用户发的那一句，所以领取后记成 `claimed`、界面写“已被会话领取（不一定是你发的那一句）”。工作目录没有带进交接单的钩子时结果为 `failed` 加 `session_hooks_off`，选的会话已经不在时为 `session_gone`。24 小时没有会话领取、或选的会话没领取就结束了，投递移到 `expired/`，记录改成 `unclaimed` 并通知一次（标题“没有会话领取交接单”），可以换个去处再转。会话领取之前，这封信转到别的去处（没失败的）、标为已读（排上回执时）、回复、忽略或在别处已读，投递当场撤回（与领取抢同一个改名，也移到 `expired/`；记录改成 `unclaimed`，`code` 为 `withdrawn`，不通知）；几封信合成一份交接单时整份撤回，其余几封的记录 `code` 为 `withdrawn_other`，回到待审。这个工作目录不再带进交接单时（解除关联、更换工作目录、关掉信件提醒或带进交接单的钩子、退群、卸载），那里所有还没被领取的投递当场撤回（移到 `expired/`，记录 `code` 为 `withdrawn_folder`，不通知，信回到待审；卸载时不写记录，重装后下一次结算照此记）。
 - 同一群的多封信合成一份交接单、打开一次；单封用它自己的交接单。跨群时每个群的 AI 都在该群自己的工作区里打开；`clipboard` 只复制一次，一段提示里列出每个群的交接单（逐个复制会让后一个顶掉前一个）。交接单写已审副本里信件和 `PROTOCOL.md` 的绝对路径，提醒 AI 不要勾回执、不要归档、回信里不要写本机路径。
-- 返回 HandoffResult：`target`、`mode`、逐封的 `results`（`outcome` 为 `prefilled`（桌面应用只预填、要用户按发送）、`started`（新终端里的 CLI）、`folder`、`clipboard` 或 `failed`，失败时带 `code` 和 `error`）、`blocked`、`groups`；只有一个群时另有 `workspace` 和 `note_path`。至少一封成功时 `ok` 为 true；全部失败时 `ok` 为 false，另给第一处失败的 `code`、`error`。`code` 取 `no_workspace`、`target_missing`、`open_failed`、`preview_changed`（预览之后信件、工作区或去处变了，或预览已用过，须重新预览）、`blocked`。失败时预览仍可用，换个去处再确认即可。
+- 返回 HandoffResult：`target`、`mode`、逐封的 `results`（`outcome` 为 `prefilled`（桌面应用只预填、要用户按发送）、`started`（新终端里的 CLI）、`folder`、`clipboard`、`queued_for_session`（等正在运行的会话领取）或 `failed`，失败时带 `code` 和 `error`）、`blocked`、`groups`；只有一个群时另有 `workspace` 和 `note_path`。至少一封成功时 `ok` 为 true；全部失败时 `ok` 为 false，另给第一处失败的 `code`、`error`。`code` 取 `no_workspace`、`target_missing`、`open_failed`、`preview_changed`（预览之后信件、工作区或去处变了，或预览已用过，须重新预览）、`blocked`、`session_hooks_off`、`session_gone`。失败时预览仍可用，换个去处再确认即可。
 
 交接单内的 `main.py verify-handoff --id <编号>` 只接受 Dot Bridge 本机生成的 24 位小写十六进制编号。退出码 0 表示匹配，1 表示仅本人回执变化，2 表示不符，3 表示无法验证（交接记录已被清理时提示“交接单已过期，请在 Dot Bridge 里重新转交”）。2、3 须回到 Dot Bridge 重新审核。整仓群可在用户确认后运行 `main.py ff-reviewed --id <编号>`，或用 `--yes` 明确确认。只快进到该交接记录指定的提交。
 
@@ -1953,7 +1960,7 @@ main.py send-status ID [--json]
 | `workdir_mismatch` | 同上 | 文件夹的 `origin` 不是这个群的仓库 |
 | `workdir_overlap` | 同上 | 文件夹与 Dot Bridge 的安装目录、数据目录或别的群的目录重叠 |
 | `workdir_settings` | 同上，以及 `client_unlink_workdir` | 关联时：文件夹的 `.claude/settings.local.json`（或它所在的目录）是链接或读不懂，不能自动合并。更改或解除时：旧文件夹的设置里还有本安装的钩子，但它（或它所在的目录、它的备份）是链接或读不懂，不能自动撤掉。文件原样留着，改好后再试 |
-| `workdir_tracked` | `client_link_workdir`（`session_hooks` 为 `true`） | 文件夹的 `.claude/settings.local.json` 或它的备份已被 Git 跟踪，或该仓库的 `.gitignore` 让 Git 不忽略它们：写进去的本机路径和账号会被提交进群仓库，所以不写。让 Git 不再跟踪它（`git rm --cached`），或不勾信件提醒再关联 |
+| `workdir_tracked` | `client_link_workdir`（`session_hooks` 或 `running_hooks` 为 `true`） | 文件夹的 `.claude/settings.local.json` 或它的备份已被 Git 跟踪，或该仓库的 `.gitignore` 让 Git 不忽略它们：写进去的本机路径和账号会被提交进群仓库，所以不写。让 Git 不再跟踪它（`git rm --cached`），或不勾信件提醒再关联 |
 
 `announce_send` 部分失败时，`code` 在 `results` 的对应项里。写锁被占用时返回的“正在处理上一个操作”没有 `code`。
 

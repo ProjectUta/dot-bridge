@@ -36,6 +36,7 @@ MESSAGES = {
     "notice_title_letter_unsent": ("信件未发出", "Letter not sent", "手紙を送信できませんでした"),
     "notice_title_handoff": ("转交后还没标为已读", "Handed off, not marked as read", "引き継ぎ後、まだ既読にしていません"),
     "notice_title_delivery_stuck": ("长时间没能推送", "Not pushed for a long time", "長い間プッシュできていません"),
+    "notice_title_handoff_unclaimed": ("没有会话领取交接单", "No session took the handoff", "引き継ぎを受け取ったセッションがありません"),
 
     # Notice texts. The Chinese is what the writers store in "text"; old rows are matched against it.
     "notice_invite_accepted": ("{login} 已接受邀请", "{login} accepted the invitation", "{login} が招待を承諾しました"),
@@ -51,6 +52,12 @@ MESSAGES = {
     "notice_handoff_unread": ("「{filename}」转交 24 小时了，还没标为已读。处理完请在 Dot Bridge 里点“标为已读”。",
                               "“{filename}” was handed off 24 hours ago and is not marked as read yet. When it is done, mark it as read in Dot Bridge.",
                               "「{filename}」を引き継いでから 24 時間たちましたが、まだ既読にしていません。処理が済んだら Dot Bridge で既読にしてください。"),
+    "notice_handoff_expired": ("「{filename}」交给正在运行的会话 24 小时了，没有会话领取。请换个去处再转。",
+                               "No session took “{filename}” in the 24 hours since it was handed to a running session. Hand it off elsewhere.",
+                               "「{filename}」を実行中のセッションに渡してから 24 時間、どのセッションも受け取りませんでした。別の引き継ぎ先にもう一度引き継いでください。"),
+    "notice_handoff_session_ended": ("「{filename}」指定的会话还没领取就结束了。请换个去处再转。",
+                                     "The session chosen for “{filename}” ended without taking it. Hand it off elsewhere.",
+                                     "「{filename}」に指定したセッションは、受け取らないまま終了しました。別の引き継ぎ先にもう一度引き継いでください。"),
     "notice_delivery_stuck": ("「{filename}」的已读确认或信件试了 {n} 次还没推送出去（{detail}）。网络恢复后会自动推送；也可以在聊天卡片上立即重试或取消。",
                               {"one": "The read receipt or letter “{filename}” was tried {n} time and is not pushed yet ({detail}). It goes out by itself once the network is back; you can also retry now or cancel it on the chat card.",
                                "other": "The read receipt or letter “{filename}” was tried {n} times and is not pushed yet ({detail}). It goes out by itself once the network is back; you can also retry now or cancel it on the chat card."},

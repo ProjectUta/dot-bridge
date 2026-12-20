@@ -615,9 +615,12 @@ class ClientApi(SetupApi):
             raise ValueError(i18n.t("missing_repo", self._lang()))
         repo = self._repos[group]
         found = self._workdir_candidates(group, current=repo) if repo.get("github") else []
-        # The card opens with its tick as it is: the hook in the linked folder now, else whether linking adds it.
-        session = hooks.view(self._group_config_path().parent.resolve(), repo, self._config, self._store.data)
-        return dict(ok=True, group=group, candidates=found, session_hooks=session)
+        # The card opens with its ticks as they are: the hook in the linked folder now, else whether linking adds it;
+        # the hooks for running sessions in the linked folder.
+        root = self._group_config_path().parent.resolve()
+        session = hooks.view(root, repo, self._config, self._store.data)
+        return dict(ok=True, group=group, candidates=found, session_hooks=session,
+                    running_hooks=hooks.view_running(root, repo))
 
     def client_add_group(self, link, workdir=None, confirm=False, branch=None, expected_status=None, clone_dir=None):
         from .groupadmin import add_group
@@ -752,23 +755,27 @@ class ClientApi(SetupApi):
         self._reload_groups()
         return result
 
-    def client_link_workdir(self, group, folder, confirmed=True, session_hooks=None):
+    def client_link_workdir(self, group, folder, confirmed=True, session_hooks=None, running_hooks=None):
         """Links (or changes) a group's working folder; a read-only group too: only this device's files change.
-        session_hooks: the working folder card's tick, whether the folder gets the session hook and BRIDGE_ME
-        (linking the folder linked now again with false takes them out); omitted, as groupadmin.link_workdir
-        decides."""
+        session_hooks: the working folder card's tick, whether the folder gets the letter reminder and BRIDGE_ME
+        (linking the folder linked now again with false takes them out, the hooks for running sessions with them);
+        running_hooks: the handoff dialog's tick (and the card's second one), whether it gets the hooks for running
+        sessions (true turns the reminder on too, false leaves it); omitted, as groupadmin.link_workdir decides."""
         from .groupadmin import link_workdir
         lang = self._lang()
         if not isinstance(group, str) or group not in self._repos:
             raise ValueError(i18n.t("missing_repo", lang))
-        if session_hooks is not None and type(session_hooks) is not bool:
+        if (session_hooks is not None and type(session_hooks) is not bool
+                or running_hooks is not None and type(running_hooks) is not bool
+                or session_hooks is False and running_hooks):
             raise ValueError(i18n.t("arg_invalid", lang))
         if confirmed is not True:
             return dict(ok=False, code="confirm_required", error=i18n.t("project_link_confirm", lang))
         folder = folder.strip() if isinstance(folder, str) else ""
         if not folder.isprintable() or not Path(folder).expanduser().is_absolute():
             raise i18n.coded(ValueError(i18n.t("workdir_invalid", lang)), "workdir_invalid")
-        result = link_workdir(self._group_config_path(), self._store, group, folder, session_hooks=session_hooks)
+        result = link_workdir(self._group_config_path(), self._store, group, folder, session_hooks=session_hooks,
+                              running_hooks=running_hooks)
         self._reload_groups()
         return dict(result, group=result["key"], code="linked")
 

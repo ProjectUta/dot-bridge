@@ -659,7 +659,8 @@ class WindowTests(GroupAdminFixture):
         self.assertEqual(api.client_workdir_candidates(KEY),
                          dict(ok=True, group=KEY, candidates=[{"path": str(spare), "source": "default"},
                                                               {"path": str(work), "source": "default"}],
-                              session_hooks=False))   # the analysis backend is not Claude here (hooks.wanted)
+                              session_hooks=False, running_hooks=False))   # the analysis backend is not Claude
+                                                                           # here (hooks.wanted)
         self.assertTrue(api.client_link_workdir(KEY, str(work))["ok"])
         self.assertEqual(api.client_workdir_candidates(KEY)["candidates"],
                          [{"path": str(spare), "source": "default"}])
@@ -678,7 +679,7 @@ class WindowTests(GroupAdminFixture):
         clone(self.folder / "legacy")
         self.prefer(default_workdir=str(self.folder))
         self.assertEqual(self.api().client_workdir_candidates("legacy"),
-                         dict(ok=True, group="legacy", candidates=[], session_hooks=False))
+                         dict(ok=True, group="legacy", candidates=[], session_hooks=False, running_hooks=False))
 
     def test_the_window_has_the_call(self):
         self.assertEqual(webui._METHODS.count("client_workdir_candidates"), 1)

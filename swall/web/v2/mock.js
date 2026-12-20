@@ -2094,6 +2094,8 @@
   var HANDOFF_LABELS = { claude: "Claude", codex: "Codex", agy: "Antigravity", "claude-cli": "Claude Code CLI",
     "codex-cli": "Codex CLI", "agy-cli": "Antigravity CLI" };
   var HANDOFF_APP_FOLDER = { claude: "unverified", codex: "yes", agy: "no" };
+  // Targets that can also go to a session already running in the working folder (swall/handoff.py RUNNING).
+  var HANDOFF_RUNNING = ["claude-cli"];
   var mockHandoffPreviews = {};
   var mockHandoffCounter = 0;
   var mockDeviceFolder = null;
@@ -2104,7 +2106,8 @@
     var options = (ai || []).map(function (o) {
       var cli = /-cli$/.test(o.id);
       return { id: o.id, label: o.label, kind: cli ? "cli" : "app",
-        folder: cli ? "yes" : (HANDOFF_APP_FOLDER[o.id] || "no"), modes: ["new"], logged_in: null };
+        folder: cli ? "yes" : (HANDOFF_APP_FOLDER[o.id] || "no"),
+        modes: HANDOFF_RUNNING.indexOf(o.id) !== -1 ? ["new", "running"] : ["new"], logged_in: null };
     });
     options.push({ id: "file", label: previewText("preview.handoff_target_file"), kind: "file", folder: "no",
       modes: ["folder"], logged_in: null });
@@ -2126,7 +2129,14 @@
     return mockTargetView(mockState.handoff_options, mockState.handoff_default, mockState.backend);
   }
 
-  function mockHandoffOutcome(option, folder) {
+  function mockHandoffOutcome(option, folder, mode, hooksOn) {
+    if (mode === "running") {
+      if (!folder) return { outcome: "failed", code: "no_workspace", error: previewText("preview.handoff_no_workspace") };
+      if (!hooksOn) {
+        return { outcome: "failed", code: "session_hooks_off", error: previewText("preview.handoff_session_hooks_off") };
+      }
+      return { outcome: "queued_for_session" };
+    }
     if (option.kind === "file") return { outcome: "folder" };
     if (option.kind === "clipboard") return { outcome: "clipboard" };
     // As handoff.open_handoff: a target whose link takes no folder (the Antigravity app) needs none.
@@ -3573,17 +3583,34 @@
           var folder = groupObj && groupObj.workdir ? groupObj.workdir : null;
           groups.push({ group: ref.group, label: groupObj ? groupObj.label : ref.group, workspace: folder,
             workspace_state: folder ? "linked" : "missing",
-            reviewed_copy: "D:\\DotBridge\\data\\groups\\" + ref.group.replace(/\W/g, "-") + "\\repo\\.bridge" });
+            reviewed_copy: "D:\\DotBridge\\data\\groups\\" + ref.group.replace(/\W/g, "-") + "\\repo\\.bridge",
+            running_hooks: Boolean(folder && groupObj.session_hooks !== false && groupObj.running_hooks === true),
+            // The reminder's tick as the working folder card has it: with no folder, what linking adds (Claude
+            // is the sample analysis backend).
+            session_hooks: Boolean(!folder || groupObj.session_hooks !== false) });
         }
       });
       var token = "mock-handoff-" + (++mockHandoffCounter);
       mockHandoffPreviews[token] = refs;
+      // One Claude Code session recorded in each linked working folder (handoff_preview's sessions: listed whether
+      // or not the hooks for running sessions are on there now).
+      var now = Date.now() / 1000;
+      var sessions = groups.filter(function (g) { return g.workspace_state === "linked"; }).map(function (g, i) {
+        return { id: ("0123456789abcdef0123456" + i).slice(0, 24), short: "1a2b3c4" + i, started_at: now - 5400,
+          source: "startup", title: null, last_active: now - 300, group: g.group, tool: "claude-code",
+          folder: g.workspace };
+      });
       return Promise.resolve(clone({ ok: true, token: token, letters: letters, groups: groups,
-        targets: mockDrawerTargets(), sessions: [], blocked: blocked }));
+        targets: mockDrawerTargets(), sessions: sessions, blocked: blocked }));
     },
 
-    handoffConfirm: function (token, target, mode) {
-      if (isPywebviewPresent()) return callApi("handoff_confirm", mode === undefined ? [token, target] : [token, target, mode]);
+    handoffConfirm: function (token, target, mode, session) {
+      if (isPywebviewPresent()) {
+        var args = [token, target];
+        if (mode !== undefined || session) args.push(mode === undefined ? null : mode);
+        if (session) args.push(session);
+        return callApi("handoff_confirm", args);
+      }
       var refs = mockHandoffPreviews[token];
       if (!refs) {
         return Promise.resolve({ ok: false, code: "preview_changed", error: previewText("preview.handoff_preview_changed") });
@@ -3593,21 +3620,23 @@
       if (!option) {
         return Promise.resolve({ ok: false, code: "target_missing", error: previewText("preview.handoff_target_unavailable") });
       }
+      var running = mode === "running" && option.modes.indexOf("running") !== -1;
       return DotBridgeData.handoffPreview(refs).then(function (preview) {
         var results = [];
         var now = Date.now() / 1000;
         preview.groups.forEach(function (g) {
-          var outcome = mockHandoffOutcome(option, g.workspace);
+          var outcome = mockHandoffOutcome(option, g.workspace, running ? "running" : null, g.running_hooks);
           preview.letters.filter(function (l) { return l.group === g.group; }).forEach(function (l) {
             var msg = (mockState.messagesByGroup[l.group] || []).find(function (m) { return m.filename === l.filename; });
             msg.handoffs = (msg.handoffs || []).concat([{ id: "rec-" + (++mockHandoffCounter), at: now, target: target,
-              label: option.label, mode: option.modes[0], outcome: outcome.outcome, code: outcome.code || null,
-              note: outcome.outcome !== "failed" }]);
+              label: option.label, mode: running ? "running" : option.modes[0], outcome: outcome.outcome,
+              code: outcome.code || null, claimed_at: null, note: outcome.outcome !== "failed" }]);
             results.push(Object.assign({ group: l.group, filename: l.filename, blob: null }, outcome));
           });
         });
         var ok = results.some(function (r) { return r.outcome !== "failed"; });
-        var result = { ok: ok, target: { id: target, label: option.label }, mode: option.modes[0], results: results,
+        var result = { ok: ok, target: { id: target, label: option.label }, mode: running ? "running" : option.modes[0],
+          results: results,
           blocked: preview.blocked, groups: preview.groups.map(function (g) { return g.group; }) };
         if (preview.groups.length === 1) {
           result.workspace = preview.groups[0].workspace;
@@ -3870,10 +3899,15 @@
     // ones that name what goes wrong: "missing" (no such folder), "other" (a clone of another repository) and, with
     // the reminder ticked, "tracked" (Git tracks its .claude/settings.local.json). sessionHooks: the card's tick;
     // omitted, the folder linked now keeps what it has and another one gets the reminder (Claude is the sample
-    // analysis backend).
-    linkWorkdir: function (group, folder, confirmed, sessionHooks) {
+    // analysis backend). runningHooks: the tick of the hooks for running sessions (the handoff dialog's, the
+    // card's second one): true turns the reminder on as well, false takes only them out.
+    linkWorkdir: function (group, folder, confirmed, sessionHooks, runningHooks) {
       if (confirmed !== undefined && confirmed !== true) return Promise.resolve({ok: false, code: "confirm_required"});
       if (isPywebviewPresent()) {
+        if (typeof runningHooks === "boolean") {
+          return callApi("client_link_workdir", [group, folder, true,
+            typeof sessionHooks === "boolean" ? sessionHooks : null, runningHooks]);
+        }
         return callApi("client_link_workdir", typeof sessionHooks === "boolean" ? [group, folder, true, sessionHooks]
           : [group, folder]);
       }
@@ -3891,15 +3925,18 @@
       if (/other/i.test(path)) {
         return Promise.resolve({ ok: false, code: "workdir_mismatch", error: previewText("preview.workdir_origin_mismatch") });
       }
-      var hooks = typeof sessionHooks === "boolean" ? sessionHooks
-        : (groupObj.workdir === path ? groupObj.session_hooks !== false : true);
+      var same = groupObj.workdir === path;
+      var hooks = runningHooks === true ? true : typeof sessionHooks === "boolean" ? sessionHooks
+        : (same ? groupObj.session_hooks !== false : true);
       if (hooks && /tracked/i.test(path)) {
         return Promise.resolve({ ok: false, code: "workdir_tracked", error: previewText("preview.workdir_tracked") });
       }
+      var running = hooks && (typeof runningHooks === "boolean" ? runningHooks : same && groupObj.running_hooks === true);
       groupObj.workdir = path;
       groupObj.session_hooks = hooks;
+      groupObj.running_hooks = running;
       return Promise.resolve({ ok: true, code: "linked", project_folder: mockProjectFolder(groupObj), group: groupObj.group,
-        workdir: path, session_hooks: hooks });
+        workdir: path, session_hooks: hooks, running_hooks: running });
     },
 
     unlinkWorkdir: function (group) {
@@ -3909,6 +3946,7 @@
         return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
       }
       groupObj.workdir = null;
+      groupObj.running_hooks = false;
       return Promise.resolve({ ok: true, group: groupObj.group, workdir: null });
     },
 
@@ -3931,7 +3969,8 @@
       });
       return Promise.resolve({ ok: true, group: groupObj.group, candidates: found.map(function (row) {
         return { path: row.path, source: row.source };
-      }), session_hooks: groupObj.session_hooks !== false });
+      }), session_hooks: groupObj.session_hooks !== false,
+        running_hooks: Boolean(groupObj.workdir && groupObj.running_hooks === true) });
     },
 
     writeRequest: function (key, preview, confirmed) {

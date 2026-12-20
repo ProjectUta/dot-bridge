@@ -257,9 +257,20 @@ def device_keys(state):
     return keys
 
 
+def withdraw_waiting(data, state, key):
+    """A letter no longer waiting (read, replied to, ignored): what still waits for a running session with it is taken
+    back in the same state write (handoff.withdraw), so that no session takes it in after that."""
+    records = state.get("handoffs")
+    rows = records.get(key) if isinstance(records, dict) else None
+    if isinstance(rows, list) and any(isinstance(r, dict) and r.get("outcome") == "queued_for_session" for r in rows):
+        from .handoff import withdraw
+        withdraw(data, state, {key})
+
+
 def handed(record):
-    """A handoffs[key] record of a handoff that reached its target (one that failed does not count)."""
-    return isinstance(record, dict) and record.get("outcome") not in (None, "failed")
+    """A handoffs[key] record of a handoff that reached its target (one that failed does not count, nor one that
+    waited for a running session that never took it). One waiting for a session counts."""
+    return isinstance(record, dict) and record.get("outcome") not in (None, "failed", "unclaimed")
 
 
 def handed_keys(state):
@@ -621,6 +632,7 @@ class Store:
                 state["handled"][key] = (status if status in ("replied", "marked_read", "read_elsewhere")
                                          else "read_elsewhere")
                 state.setdefault("handled_at", {})[key] = time.time()
+                withdraw_waiting(self.data, state, key)
             write_json(self.path, state)
             if current and self.item_key(current) == key and not ignored:
                 path.unlink()
@@ -659,6 +671,7 @@ class Store:
             if not different_blob and not keep_handoff and (status != "read_elsewhere" or key not in state["handled"]):
                 state["handled"][key] = status
                 state.setdefault("handled_at", {})[key] = time.time()
+                withdraw_waiting(self.data, state, key)
                 if status != "ignored":   # handled here now: no longer unread here only
                     # Ignored, it stays unread here underneath: unignore brings it back as it was, and a scan meanwhile
                     # does not take it as read elsewhere (its receipt is ticked on the remote).

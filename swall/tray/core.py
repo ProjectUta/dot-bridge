@@ -443,6 +443,28 @@ def _check_updates(data):
         desktop.open_review(data, "show", panel="update")
 
 
+def _reform_hooks(data):
+    """When Dot Bridge starts (the resident, Windows and macOS alike): what this installation wrote into the working
+    folders as it should be now (hooks.startup, nothing added): a hook written for another shell than the one Claude
+    Code would run it in now (Git Bash installed or removed since), or before the portable folder moved, is written
+    again in the current form. Under the scan lock (linking, changing and unlinking hold it too), with the
+    configuration read under it as Dot Bridge reads it (portable.config_at). A scan holding it past a minute leaves it
+    to the next start (opening the window, installing, upgrading and switching the backend do it too). Nothing linked
+    and nothing recorded (a first start, no configuration yet): nothing to do, no lock taken."""
+    from .. import hooks
+    from ..portable import config_at
+    from ..state import LockBusy
+    root = data.parent
+    try:
+        if not config_at(root / "config.json").get("repos") and not hooks.registry(root).exists() and not any(
+                (data / name).exists() for name in hooks.OLD_INDEX):
+            return
+        with FileLock(data / "scan.lock", wait=60):
+            hooks.startup(root, config_at(root / "config.json"), data)
+    except (LockBusy, OSError, RuntimeError, ValueError, AttributeError):
+        pass
+
+
 def open_dotbridge(data):
     desktop.open_review(data, "open")
 
@@ -516,6 +538,8 @@ def run(data):
         except Exception as error:
             tray.error = str(error)[:200]
         else:
+            # On its own, not holding up the icon and the windows: Windows' win.run and macOS' mac.run both come here.
+            Thread(target=_reform_hooks, args=(data,), name="Dot Bridge hooks", daemon=True).start()
             platform.run(tray, bell)
     if tray.restart:
         desktop.launch("tray-open")
