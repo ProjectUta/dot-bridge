@@ -868,7 +868,7 @@ class ReminderSwitchTests(unittest.TestCase):
     def test_wanted_follows_the_analysis_backend_only(self):
         with patch("swall.backends.selection", return_value=("none", None)), \
                 patch("swall.backends.option", return_value={"available": True}), \
-                patch("swall.handoff.app_installed", return_value=True):
+                patch("swall.tools.app_installed", return_value=True):
             self.assertFalse(hooks.wanted({}, Path("unused")))
         with patch("swall.backends.selection", return_value=("claude", None)):
             self.assertTrue(hooks.wanted({}, Path("unused")))
