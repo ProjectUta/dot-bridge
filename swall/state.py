@@ -274,7 +274,8 @@ def handed_keys(state):
 def pending_keys(state, now=None):
     """The same letter and warning identities for scan reminders and tray blinking. A letter handed off to an AI is
     left out until it is marked as read (handed_keys): it does not blink again a day later, so nor does what the tray
-    had already shown before it went. now is not used any more (kept for callers)."""
+    had already shown before it went. So is one that the user has marked as unread on this device (local_unread):
+    it waits and is counted, but the user knows of it. now is not used any more (kept for callers)."""
     letters = state.get("tray_letters")
     if letters is None:
         # Before the first upgraded scan, use known letter identities from step 6.
@@ -288,7 +289,9 @@ def pending_keys(state, now=None):
                 letters.append(key)
     if not isinstance(letters, list) or not all(isinstance(key, str) for key in letters):
         raise ValueError("Invalid tray letter index")
-    keys = set(letters).difference(state.get("handled", {}), handed_keys(state))
+    local = state.get("local_unread", {})
+    keys = set(letters).difference(state.get("handled", {}), handed_keys(state),
+                                   local if isinstance(local, dict) else ())
     records = state.get("repos", {})
     for group in state.get("tray_repos", records):
         record = records.get(group, {})

@@ -409,8 +409,11 @@ def maybe_launch_ui(store, repos, launch):
         pending = pending_keys(state)
         errors = {store.item_key(item) for item in items if item.get("format_error")}
         security = pending.difference(state.get("tray_letters", ())) | errors
+        # Unread here by the user's own hand (local_unread): waiting, but no news to tell (as pending_keys).
+        local = state.get("local_unread", {})
         mail = {store.item_key(item) for item in items
-                if backends.reminder_setting(settings, item["repo"])[0] != "dnd"} - security
+                if backends.reminder_setting(settings, item["repo"])[0] != "dnd"} - security - set(
+                    local if isinstance(local, dict) else ())
         previous = set((state.get("last_ui_launch") or {}).get("attention", ()))
         with store.edit() as live:
             live["last_ui_launch"] = {"time": time.time(), "attention": sorted(security | mail)}

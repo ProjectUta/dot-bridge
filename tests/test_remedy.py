@@ -2,7 +2,10 @@
 undo window, what has not gone out can be taken back, a letter read on the remote can be unread here, ignoring and
 seeing can be undone, a notification can be unread again. Real Git remotes, fictional members only."""
 import json
+from pathlib import Path
+import tempfile
 import time
+import unittest
 from unittest.mock import Mock, patch
 
 from swall import groups, outbox, scan, send
@@ -303,7 +306,9 @@ class UnreadHereTests(RemedyFixture):
         self.assertTrue(message["pending"])
         self.assertTrue(message["local_unread"])
         self.assertFalse(message["unread"])   # the remote is read
-        self.assertIn(key, pending_keys(self.store.read()))   # counted and shown on the tray, as waiting
+        # Counted as waiting, but the user marked it so: it makes the tray blink and the window come up no more.
+        self.assertNotIn(key, pending_keys(self.store.read()))
+        self.assertIn(key, {self.store.item_key(i) for i in self.store.pending()})
         tip = self.tip()
         result = self.api.client_mark_read(GROUP, A)
         self.assertTrue(result["local"])
@@ -393,6 +398,7 @@ class UnreadHereTests(RemedyFixture):
         self.assertNotIn(new_key, (None, key))
         state = self.store.read()
         self.assertNotIn(key, state["local_unread"])          # the old version is read here again
+        self.assertIn(new_key, pending_keys(state))           # the new one is news: it blinks again
         self.assertEqual(state["handled"][key], "marked_read")
         message = self.message(A)
         self.assertTrue(message["unread"] and message["pending"])
@@ -417,6 +423,66 @@ class UnreadHereTests(RemedyFixture):
         self.api.client_cancel_outbox([task["id"]])
         self.api.ignore(self.store.item_key(self.store.pending()[0]))
         self.assertEqual(self.api.client_mark_unread(GROUP, A)["code"], "ignored")
+
+
+class UnreadHereQuietTests(unittest.TestCase):
+    """Unread here by the user's own hand: it waits and is counted, but neither makes the tray blink nor brings the
+    window up at a scan (the user knows of it). Another version of the letter is news again."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.store = Store(Path(temp.name) / "data")
+        self.repo = dict(key=GROUP, me="Wren", branch="main", path=temp.name)
+        self.item = dict(repo=GROUP, filename=A, fingerprint="f" * 64, blob_id="b" * 40, pinned="a" * 40)
+        self.store.put(self.item)
+        self.key = self.store.item_key(self.item)
+
+    def comes_up(self):
+        """Whether a scan's reminder would bring the window up now, as if nothing had been shown before (the path
+        without a resident app: macOS)."""
+        with self.store.edit() as state:
+            state.pop("last_ui_launch", None)
+        launch = Mock(return_value=0)
+        with patch("swall.scan.resident_notifications", return_value=False):
+            scan.maybe_launch_ui(self.store, [self.repo], launch)
+        return launch.called
+
+    def told(self):
+        """What a scan leaves for the resident app on Windows to say as new mail (scan_mail; it shows and clears it)."""
+        with patch("swall.scan.resident_notifications", return_value=True), \
+                patch("swall.scan.desktop.is_running", return_value=True):
+            scan.maybe_launch_ui(self.store, [self.repo], Mock())
+        with self.store.edit() as state:
+            return state.pop("scan_mail", [])
+
+    def test_on_windows_no_new_mail_is_said_for_it(self):
+        self.assertEqual(self.told(), [self.key])                  # waiting as such: said once
+        self.assertEqual(self.told(), [])
+        self.store.finish(self.item, "marked_read")
+        self.assertEqual(self.told(), [])
+        self.assertTrue(self.store.mark_unread_here(self.item))
+        self.assertEqual(self.told(), [])                          # the user marked it so
+        self.assertEqual(scan._summary(self.store, [self.repo])["attention"]["letters"], 1)   # still counted
+        newer = dict(self.item, fingerprint="e" * 64, blob_id="c" * 40)
+        self.store.put(newer)
+        self.assertEqual(self.told(), [self.store.item_key(newer)])   # another version is news again
+
+    def test_counted_without_a_blink_or_the_window_coming_up(self):
+        # comes_up() lists the letters for the tray as a scan does (tray_letters); pending_keys reads that list.
+        self.assertTrue(self.comes_up())                           # waiting as such: the window comes up
+        self.assertIn(self.key, pending_keys(self.store.read()))   # and the tray blinks
+        self.store.finish(self.item, "marked_read")
+        self.assertTrue(self.store.mark_unread_here(self.item))
+        self.assertFalse(self.comes_up())
+        self.assertNotIn(self.key, pending_keys(self.store.read()))
+        self.assertEqual(self.store.read()["tray_letters"], [self.key])
+        self.assertEqual([self.store.item_key(i) for i in self.store.pending()], [self.key])
+        self.assertEqual(scan._summary(self.store, [self.repo])["attention"]["letters"], 1)   # the tray's count
+        newer = dict(self.item, fingerprint="e" * 64, blob_id="c" * 40)
+        self.store.put(newer)
+        self.assertTrue(self.comes_up())
+        self.assertIn(self.store.item_key(newer), pending_keys(self.store.read()))
 
 
 class IgnoreTests(RemedyFixture):
