@@ -1,17 +1,15 @@
 """群组加入、关联与移除。命令行和窗口共用这些事务。"""
-from contextlib import ExitStack, contextmanager, redirect_stdout
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
 import re
-import stat
 import subprocess
-import sys
 import tempfile
 
 import install_snapshot as installer
 
-from . import backends, bridgetemplate, changes, device_rules, history, i18n
+from . import bridgetemplate, changes, history, hooks, i18n
 from .executable import ROOT
 from .gitio import Git, GitError
 from .groups import delivery_guard, group_key, group_label, normalize
@@ -281,88 +279,20 @@ def _restore(path, original):
         installer.write_settings_file(path, original)
 
 
-def _settings(root, folder, me, *, remove, preview, rollback):
-    path = _safe_child(folder, ".claude", "settings.local.json")
-    backup = _safe_child(folder, ".claude", "settings.local.json.bak")
-    original = path.read_bytes() if path.exists() else None
-    if not preview:
-        if not path.parent.exists():
-            rollback.callback(lambda: path.parent.rmdir() if path.parent.exists() else None)
-        for item in (path, backup):
-            rollback.callback(_restore, item, item.read_bytes() if item.exists() else None)
-    if remove:
-        if original is None:
-            return
-        settings = json.loads(original.decode("utf-8-sig"), parse_constant=installer.invalid_constant)
-        if not isinstance(settings, dict):
-            raise ValueError("Claude 设置必须是 JSON 对象")
-        cleaned, changed = installer.strip_settings(settings, {installer.hook_command(root, folder)},
-                                                    installer._identity(settings) == me, exact_entry=True)
-        if changed and not preview:
-            # Never replace the user's pre-install backup with our own hook.
-            if backup.is_file():
-                try:
-                    saved = json.loads(backup.read_bytes().decode("utf-8-sig"))
-                except ValueError:
-                    saved = None
-                if isinstance(saved, dict) and installer.strip_settings(saved, set(), True)[0] == cleaned:
-                    installer.write_settings_file(path, backup.read_bytes())
-                    if path.read_bytes() == backup.read_bytes():
-                        backup.unlink()
-                    return
-            write_json(path, cleaned)
-    elif installer.merge_settings(root, folder, me, preview) == "Claude 设置需要手动合并":  # i18n: wire
-        raise i18n.coded(ValueError("Claude 设置无法自动合并，请检查 settings.local.json"), "workdir_settings")
-
-
-def _merged_into(root, folder):
-    """Whether a working folder's settings.local.json may still hold the hook this installation merged: its text
-    names one of the commands the uninstaller takes out, as written or escaped as JSON (on Windows in either case).
-    Read through a link if it is one, never written. A file that cannot be read may hold it."""
-    path = folder / ".claude" / "settings.local.json"
+def _link_hooks(root, folder, me, key, want, rollback, *, preview=False, explicit=False):
+    """The session hook and BRIDGE_ME for a folder being linked, kept out of Git (hooks.install) when want. Returns
+    whether they are in it. A settings file that Git tracks is not written into: when the user asked for the hook
+    (explicit, the working folder card's tick) that fails with the code workdir_tracked, which says why; otherwise
+    the folder is linked without it."""
+    if not want:
+        return False
     try:
-        if not path.is_file():
-            return False
-        text = path.read_bytes().decode("utf-8-sig", "replace").replace("\\/", "/")
-    except OSError:
-        return True
-    forms = set()
-    for command in installer._hook_commands(root, folder):
-        forms.update((command, json.dumps(command)[1:-1], json.dumps(command, ensure_ascii=False)[1:-1]))
-    if os.name == "nt":
-        text, forms = text.casefold(), {form.casefold() for form in forms}
-    return any(form in text for form in forms)
-
-
-def _unmerge(root, folder, rollback):
-    """Takes out of a working folder's Claude settings what this installation merged, as uninstalling does when the
-    groups are kept (installer.unmerge_settings without drop_identity): BRIDGE_ME stays, a backup that holds nothing
-    else goes. Settings without our hook are not touched, whatever they are (a link, a file that does not parse):
-    nothing was merged into them, or it is gone. Ones that still hold it but are a link or cannot be parsed are left
-    as they are and raise; rollback restores both files."""
-    if not folder.is_dir() or not _merged_into(root, folder):
-        return   # the folder is gone, or nothing of ours is in it
-    try:
-        path = _safe_child(folder, ".claude", "settings.local.json")
-        backup = path.with_name("settings.local.json.bak")
-        for item in (path.parent, path, backup):
-            if os.path.lexists(item):
-                info = item.lstat()
-                reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-                if stat.S_ISLNK(info.st_mode) or reparse:
-                    raise ValueError(item)
-        if not path.is_file():
-            raise ValueError(path)
-        settings = json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=installer.invalid_constant)
-        if not isinstance(settings, dict):
-            raise ValueError(path)
-        saved = {item: item.read_bytes() if item.is_file() else None for item in (path, backup)}
-    except (OSError, ValueError):
-        raise i18n.coded(ValueError("Claude 设置无法自动清理，请检查 settings.local.json"), "workdir_settings") from None
-    for item, original in saved.items():
-        rollback.callback(_restore, item, original)
-    with redirect_stdout(sys.stderr):   # its notes are for the uninstaller's console; the CLI prints JSON
-        installer.unmerge_settings(root, folder, False, False, exact_entry=True)
+        hooks.install(root, folder, me, group=key, preview=preview, rollback=rollback)
+    except ValueError as error:
+        if explicit or getattr(error, "ui_code", None) != "workdir_tracked":
+            raise
+        return False
+    return True
 
 
 def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, dry_run=False, gh_runner=None,
@@ -421,14 +351,18 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                       awaiting_write=False, can_request=reason == "没有推送权限", path=str(dest), workdir=entry["workdir"],  # i18n: wire
                       me=member, branch=branch, scope="bridge")
         if dry_run:
-            if folder and device_rules.enabled(store) and backends.selection(config, store.data)[0] == "claude":
-                _settings(root, folder, member, remove=False, preview=True, rollback=None)
+            if folder:
+                result["session_hooks"] = _link_hooks(root, folder, member, key, hooks.wanted(config, store.data),
+                                                      None, preview=True)
             return result
         if expected_status is not None and expected_status != result["status"]:
             raise ValueError("权限已变化，请重新检查")
-        if not register_clone(config_path, store, entry, git, folder, reuse=reuse, enroll=needs_roster):
+        written = register_clone(config_path, store, entry, git, folder, reuse=reuse, enroll=needs_roster)
+        if not written:
             return dict(ok=True, code="already_added", status="已添加", key=key,  # i18n: wire
                         project_folder=project_folder(_find(_read_config(config_path), key)))
+        if folder:
+            result["session_hooks"] = written == "hooks"
         if needs_roster:
             from .bridgeadmin import auto_enroll
             try:
@@ -440,7 +374,8 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
 
 
 def register_clone(config_path, store, entry, git, folder, *, created_sha=None, enroll=False, reuse=False):
-    """原子发布克隆、配置及建桥者逐字节确认过的基准。"""
+    """原子发布克隆、配置及建桥者逐字节确认过的基准。带工作目录时按 hooks.wanted 写会话钩子：返回 "hooks"
+    表示写了，True 表示登记了、没写钩子，False 表示该群已登记。"""
     key = entry["key"]
     with (FileLock(store.data / "scan.lock"), _mutex(store.guard),
           _mutex(store.data / ".settings.guard"), ExitStack() as undo):
@@ -485,14 +420,16 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
             state.setdefault("repos", {})[key] = dict(
                 last_sha=created_sha, checked_sha=created_sha, approved_sha=created_sha,
                 pending_warnings=[], scan_inputs={k: entry[k] for k in ("scope", "me", "path", "branch")})
-        if folder and device_rules.enabled(store) and backends.selection(config, store.data)[0] == "claude":
-            _settings(config_path.parent.resolve(), folder, entry["me"], remove=False, preview=False, rollback=undo)
+        root = config_path.parent.resolve()
+        written = folder is not None and _link_hooks(root, folder, entry["me"], key, hooks.wanted(config, store.data),
+                                                    undo)
         config["repos"].append(entry)
         writes[config_path] = config
         _publish(store, writes, files)
         undo.pop_all()
-        device_rules.refresh(store, config)
-    return True
+        # CLAUDE.local.md in the new working folder, when the user has turned it on; the sections say the new group.
+        hooks.reconcile(root, config, store.data, add=[folder] if folder else ())
+    return "hooks" if written else True
 
 
 def _remove_empty(directory):
@@ -516,23 +453,32 @@ def set_group_label(config_path, store, key, label):
         return dict(ok=True, group=group_key(entry), label=label)
 
 
-def apply_project_settings(config_path, config, store):
-    with FileLock(store.data / "scan.lock"), _mutex(store.data / ".settings.guard"), ExitStack() as undo:
+def apply_project_settings(config_path, config, store, *, folders=False, globals_=False):
+    """After the user changed project_instructions or global_instructions in the settings: CLAUDE.local.md in the
+    working folders and the sections in the global AI files as they say now (hooks.reconcile). folders: turned on
+    just now, so every linked working folder (and each folder a device card was continued in) gets it; globals_:
+    turned on just now, after the window showed which files get what. The session hooks are not this setting's: they
+    are each working folder's own tick."""
+    from .state import read_json
+    with FileLock(store.data / "scan.lock"), _mutex(store.data / ".settings.guard"):
         if config_path.is_file():
             config = _read_config(config_path)
-        device_rules.refresh(store, config)
-        install = device_rules.enabled(store)
-        if install and backends.selection(config, store.data)[0] != "claude":
-            return
-        for entry in config["repos"]:
-            if entry.get("workdir"):
-                folder = _workdir(entry["workdir"], group_key(entry))
-                _settings(config_path.parent.resolve(), folder, entry["me"], remove=not install,
-                          preview=False, rollback=undo)
-        undo.pop_all()
+        root = config_path.parent.resolve()
+        add = []
+        if folders:
+            add = [_configured(entry["workdir"]) for entry in config["repos"] if entry.get("workdir")]
+            add += [Path(f) for f in (read_json(store.path, {}) or {}).get("card_workspaces", {}).values()
+                    if isinstance(f, str) and f]
+        return hooks.reconcile(root, config, store.data, add=add, add_globals=globals_)
 
 
-def link_workdir(config_path, store, key, workdir):
+def link_workdir(config_path, store, key, workdir, *, session_hooks=None):
+    """Links a working folder, or changes it (changing is unlinking the old one first); None unlinks. session_hooks:
+    whether the folder gets the session hook and BRIDGE_ME (the working folder card's tick; linking the folder
+    linked now again with False takes them out). None: the folder linked now keeps what it has, another one gets
+    them when hooks.wanted."""
+    if session_hooks is not None and type(session_hooks) is not bool:
+        raise ValueError("会话钩子选项必须是布尔值")
     with FileLock(store.data / "scan.lock"), _mutex(store.guard), ExitStack() as undo:
         config = _read_config(config_path)
         entry = _find(config, key)
@@ -543,21 +489,30 @@ def link_workdir(config_path, store, key, workdir):
         _check_locations(store, config["repos"], _configured(entry["path"]), folder, current=entry)
         root = config_path.parent.resolve()
         previous = _configured(entry["workdir"]) if entry.get("workdir") else None
-        if previous and previous != folder:
-            _unmerge(root, previous, undo)
-        if folder and device_rules.enabled(store) and backends.selection(config, store.data)[0] == "claude":
-            _settings(root, folder, entry["me"], remove=False, preview=False, rollback=undo)
+        same = previous is not None and previous == folder
+        if previous and not same:
+            hooks.take_back(root, previous, entry.get("me"), undo)   # changing or unlinking takes back first
+        written = False
+        if folder:
+            want = session_hooks
+            if want is None:
+                want = hooks.active(root, folder) if same else hooks.wanted(config, store.data)
+            if session_hooks is False and same:
+                hooks.take_back(root, folder, entry.get("me"), undo)   # turned off
+            written = _link_hooks(root, folder, entry["me"], key, want, undo, explicit=session_hooks is True)
         entry["workdir"] = str(folder) if folder else None
         write_json(config_path, config)
         undo.pop_all()
-        if previous and previous != folder:
-            device_rules.remove(store, previous)
-        device_rules.refresh(store, config)
+        # CLAUDE.local.md: a new folder gets it when the user has turned it on; the old one loses it.
+        hooks.reconcile(root, config, store.data, add=[folder] if folder and not same else ())
         status = i18n.t("project_linked" if folder else "workdir_unlinked", i18n.current(store.data))
-        return dict(ok=True, status=status, key=key, workdir=entry["workdir"], project_folder=project_folder(entry))
+        return dict(ok=True, status=status, key=key, workdir=entry["workdir"], project_folder=project_folder(entry),
+                    session_hooks=written)
 
 
 def unlink_workdir(config_path, store, key):
+    """Undoes link_workdir: the group keeps no working folder, and what was written into it is taken back
+    (hooks.take_back, hooks.reconcile). A group without one is left as it is."""
     return link_workdir(config_path, store, key, None)
 
 
@@ -683,16 +638,14 @@ def remove_group(config_path, store, key, *, dry_run=False):
             if entry.get("workdir"):
                 folder = _configured(entry["workdir"])
                 _check_locations(store, config["repos"], clone_path(store, key), folder)
-                _settings(config_path.parent.resolve(), folder, entry["me"], remove=True,
-                          preview=dry_run, rollback=undo)
+                if not dry_run:   # as unlinking takes it back
+                    hooks.take_back(config_path.parent.resolve(), folder, entry["me"], undo)
             if dry_run:
                 return dict(ok=True, status="将移除", key=key, workdir=entry.get("workdir"),  # i18n: cli
                             files=[str(p) for p in sorted(files | set(writes))])
             _publish(store, writes, files)
             undo.pop_all()
-        if entry.get("workdir"):
-            device_rules.remove(store, folder)
-        device_rules.refresh(store, config)
+        hooks.reconcile(config_path.parent.resolve(), config, store.data)   # its folder's section goes
         if clone_path(store, key) in files:
             _remove_empty(clone_path(store, key).parent)
         return dict(ok=True, status="已移除", key=key)  # i18n: cli
@@ -752,8 +705,18 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
             digest = bridgeadmin._hash(["leave", entry, base, local, i18n.t(note, "zh", **fields), str(now.date())])
             if preview_hash is None:
                 write_json(receipt, {"preview_hash": digest, "at": now.isoformat()})
-                return dict(ok=True, key=key, preview_hash=digest, description=i18n.t(note, lang or "zh", **fields),
-                            local_only=local)
+                description = i18n.t(note, lang or "zh", **fields)
+                folder = hooks.workdir(entry, config_path.parent.resolve())
+                left = None if folder is None else hooks.leaving(config_path.parent.resolve(), folder)
+                if left:
+                    # Leaving takes back what this installation wrote into the working folder, as unlinking does.
+                    more = i18n.t("grp_leave_workdir" if left == "hook" else "grp_leave_workdir_account", lang or "zh",
+                                  folder=str(folder))
+                    description = i18n.t("grp_leave_also", lang or "zh", text=description, more=more)
+                if folder is not None and hooks.has_section(config_path.parent.resolve(), folder):
+                    more = i18n.t("grp_leave_workdir_rules", lang or "zh", folder=str(folder))
+                    description = i18n.t("grp_leave_also", lang or "zh", text=description, more=more)
+                return dict(ok=True, key=key, preview_hash=digest, description=description, local_only=local)
             if preview_hash != digest:
                 raise ValueError("退出预览已变化，请重新预览")
             if not local:
@@ -761,15 +724,32 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
                 revised = farewell.mark_departed(raw, me, str(now.date()))
                 bridgeadmin.membership_push(git, entry["branch"], base, raw, revised, store, "退出群聊成员名单")  # i18n: letter
             with _mutex(store.guard), _mutex(store.data / ".settings.guard"), ExitStack() as undo:
-                if entry.get("workdir"):
-                    _settings(config_path.parent.resolve(), _configured(entry["workdir"]), entry["me"],
-                              remove=True, preview=False, rollback=undo)
                 writes, files = _remove_plan(store, config, entry)
+                _leave_hooks(config_path.parent.resolve(), entry, undo)
                 config["repos"].remove(entry)
                 writes[config_path] = config
                 _publish(store, writes, files)
                 undo.pop_all()
-            if entry.get("workdir"):
-                device_rules.remove(store, _configured(entry["workdir"]))
-            device_rules.refresh(store, config)
+            hooks.reconcile(config_path.parent.resolve(), config, store.data)   # its folder's section goes
             return dict(ok=True, key=key, status="已退出", local_only=local)  # i18n: wire
+
+
+def _leave_hooks(root, entry, rollback):
+    """Leaving takes back what this installation wrote into the group's working folder, as unlinking does
+    (hooks.take_back). Settings it cannot take it out of (a link, a file that does not parse, one it cannot write,
+    held by another program) do not stop the leave (the roster may have changed already): what it changed of them goes
+    back as it was, the folder stays recorded, and uninstalling tries again and says what to do by hand."""
+    folder = hooks.workdir(entry, root)
+    if folder is None:
+        return
+    attempt = ExitStack()
+    try:
+        hooks.take_back(root, folder, entry.get("me"), attempt)
+    except (OSError, ValueError):
+        for step in (attempt.close, lambda: hooks.keep_recorded(root, folder, group_key(entry), rollback)):
+            try:
+                step()
+            except OSError:
+                pass   # left as it is: the records of the hook and of BRIDGE_ME, if any, still reach it on uninstalling
+        return
+    rollback.push(attempt)   # put back with the rest if leaving fails after this

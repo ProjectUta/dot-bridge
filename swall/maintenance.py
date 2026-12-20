@@ -124,10 +124,21 @@ def plan(root):
 
 
 def clean_rules(root):
+    """Takes back what this installation wrote outside its folder (install_snapshot.unmerge_all, for every kind of
+    uninstall: the session hooks and the BRIDGE_ME it added, CLAUDE.local.md, the sections in the global AI files,
+    the exclude lines). Raises with what is left to do by hand (the hook in settings it cannot read, parse or write;
+    a section it cannot find cleanly), so that nothing is deleted before. Returns what it did and kept, said at the
+    end: a backup of the user kept because it differs from the settings, BRIDGE_ME it cannot tell is its own, exclude
+    lines left for files still there. None of these stops the uninstall."""
+    from contextlib import redirect_stdout
+    from io import StringIO
     import install_snapshot as integrations
-    residue = integrations.unmerge_all(root, False, False, portable=True)
+    out = StringIO()
+    with redirect_stdout(out):
+        residue = integrations.unmerge_all(root, False, portable=True)
     if residue:
         raise RuntimeError("\n".join(str(r["path"]) + " " + r["reason"] for r in residue))
+    return [line for line in out.getvalue().splitlines() if line.strip()]
 
 
 def clean_entries(root):
@@ -148,8 +159,9 @@ def execute(root, lang, delete, *, confirmed=False, shown=None):
                         ("remove_hooks", clean_rules), ("remove_links", clean_entries)):
         label = i18n.t(key, lang)
         try:
-            action(root)
+            said = action(root)
             lines.append("✓ " + label)
+            lines.extend(said if key == "remove_hooks" and said else ())
         except Exception as error:
             failed = True
             lines.append(label + " — " + i18n.t("remove_manual", lang) + " " + str(error))

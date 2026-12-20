@@ -159,6 +159,8 @@ def cli():
     link = sub.add_parser("link-workdir", help="关联本地工作目录")
     link.add_argument("key", metavar="群组键")
     link.add_argument("workdir", metavar="工作目录")
+    link.add_argument("--session-hooks", choices=("on", "off"),
+                      help="是否在该文件夹的 Claude Code 会话开头报告群聊（写入 .claude/settings.local.json 并排除出 Git）")
     for name, help_text in (("leave-group", "退出群聊"), ("announce", "发送管理员公告")):
         command = sub.add_parser(name, help=help_text)
         command.add_argument("key", metavar="群组键")
@@ -737,7 +739,8 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 if result["status"] == "no_bridge":
                     result["error"] += "。可使用 create-bridge 命令预览建桥"
             else:
-                result = groupadmin.link_workdir(path, store, args.key, args.workdir)
+                hooks = None if args.session_hooks is None else args.session_hooks == "on"
+                result = groupadmin.link_workdir(path, store, args.key, args.workdir, session_hooks=hooks)
             print(json.dumps(result, ensure_ascii=False))
             return 0 if result["ok"] else 1
         if args.command == "selftest":

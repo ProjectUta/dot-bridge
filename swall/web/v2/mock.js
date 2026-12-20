@@ -1916,6 +1916,14 @@
       linked: Boolean(g.workdir), exists: Boolean(g.workdir && !g.folderMissing) };
   }
 
+  // A row of client_group_project_folders: the folder, and the reminder tick linking from the setup wizard starts
+  // with (as workdirCandidates gives it to the working folder card).
+  function mockFolderRow(g) {
+    var row = mockProjectFolder(g);
+    row.session_hooks = g.session_hooks !== false;
+    return row;
+  }
+
   function findMockGroup(key) {
     if (!key) return null;
     var list = mockState.groups || [];
@@ -2304,13 +2312,19 @@
     return deviceLetters.flatMap(function (m) { return m.files || []; });
   }
 
+  // What the preview has written: the session hook of the sample folder; CLAUDE.local.md and the global files only
+  // while their settings are on (both off until turned on, as the backend has them).
+  var MOCK_GLOBAL_FILES = ["/demo/.claude/CLAUDE.md", "/demo/.codex/AGENTS.md", "/demo/.gemini/GEMINI.md"];
   function instructionFiles() {
-    if (setupMock.project_instructions === false) return [];
-    var paths = ["/demo/project/CLAUDE.local.md", "/demo/project/.claude/settings.local.json"];
-    if (deviceMode === "active" && deviceMembers.length > 1) {
-      paths.push("/demo/.claude/CLAUDE.md", "/demo/.codex/AGENTS.md", "/demo/.gemini/GEMINI.md");
-    }
+    var paths = ["/demo/project/.claude/settings.local.json"];
+    if (setupMock.project_instructions === true) paths.push("/demo/project/CLAUDE.local.md");
+    if (setupMock.global_instructions === true) paths = paths.concat(MOCK_GLOBAL_FILES);
     return paths.sort();
+  }
+
+  function mockGlobalPreview() {
+    return { files: MOCK_GLOBAL_FILES.slice(), missing: [], confirm: "mock-confirm",
+      body: "<!-- BEGIN Dot Bridge -->\n" + previewText("preview.global_rules_sample") + "\n<!-- END Dot Bridge -->\n" };
   }
 
   function deviceStatus() {
@@ -3853,10 +3867,16 @@
     },
 
     // A group's working folder (the sidebar's working folder card). The preview takes any absolute path, except
-    // ones that name what goes wrong: "missing" (no such folder) and "other" (a clone of another repository).
-    linkWorkdir: function (group, folder, confirmed) {
+    // ones that name what goes wrong: "missing" (no such folder), "other" (a clone of another repository) and, with
+    // the reminder ticked, "tracked" (Git tracks its .claude/settings.local.json). sessionHooks: the card's tick;
+    // omitted, the folder linked now keeps what it has and another one gets the reminder (Claude is the sample
+    // analysis backend).
+    linkWorkdir: function (group, folder, confirmed, sessionHooks) {
       if (confirmed !== undefined && confirmed !== true) return Promise.resolve({ok: false, code: "confirm_required"});
-      if (isPywebviewPresent()) return callApi("client_link_workdir", [group, folder]);
+      if (isPywebviewPresent()) {
+        return callApi("client_link_workdir", typeof sessionHooks === "boolean" ? [group, folder, true, sessionHooks]
+          : [group, folder]);
+      }
       var groupObj = findMockGroup(group);
       if (!groupObj) {
         return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
@@ -3871,8 +3891,15 @@
       if (/other/i.test(path)) {
         return Promise.resolve({ ok: false, code: "workdir_mismatch", error: previewText("preview.workdir_origin_mismatch") });
       }
+      var hooks = typeof sessionHooks === "boolean" ? sessionHooks
+        : (groupObj.workdir === path ? groupObj.session_hooks !== false : true);
+      if (hooks && /tracked/i.test(path)) {
+        return Promise.resolve({ ok: false, code: "workdir_tracked", error: previewText("preview.workdir_tracked") });
+      }
       groupObj.workdir = path;
-      return Promise.resolve({ ok: true, code: "linked", project_folder: mockProjectFolder(groupObj), group: groupObj.group, workdir: path });
+      groupObj.session_hooks = hooks;
+      return Promise.resolve({ ok: true, code: "linked", project_folder: mockProjectFolder(groupObj), group: groupObj.group,
+        workdir: path, session_hooks: hooks });
     },
 
     unlinkWorkdir: function (group) {
@@ -3904,7 +3931,7 @@
       });
       return Promise.resolve({ ok: true, group: groupObj.group, candidates: found.map(function (row) {
         return { path: row.path, source: row.source };
-      }) });
+      }), session_hooks: groupObj.session_hooks !== false });
     },
 
     writeRequest: function (key, preview, confirmed) {
@@ -4386,6 +4413,11 @@
       }
       var localOnly = Boolean(groupObj.readonly);
       var desc = previewText(localOnly ? "preview.leave_desc_local" : "preview.leave_desc");
+      if (groupObj.workdir && groupObj.session_hooks !== false) {
+        // As the backend says it: leaving takes back what was written into the working folder.
+        desc = previewText("preview.leave_also", { text: desc,
+          more: previewText("preview.leave_workdir", { folder: groupObj.workdir }) });
+      }
       var previewHash = mockHexHash("leave:" + groupObj.group + ":" + String(localOnly) + ":" + desc);
       var receipt = {
         key: groupObj.group,
@@ -4907,7 +4939,7 @@
 
     groupProjectFolders: function () {
       if (isPywebviewPresent()) return callApi("client_group_project_folders", []);
-      return Promise.resolve(mockState.groups.map(mockProjectFolder));
+      return Promise.resolve(mockState.groups.map(mockFolderRow));
     },
 
     openProjectFolder: function (group) {
@@ -4941,7 +4973,7 @@
       if (!computeSetupReady(setupMock) || setupMock.choice_required || !buildSetupBackendOptions(setupMock).options.some(function (o) { return o.id === setupMock.backend && o.available; })) {
         return Promise.resolve({ ok: false, error: previewText("preview.setup_not_ready") });
       }
-      return Promise.resolve({ ok: true, project_folders: mockState.groups.map(mockProjectFolder) });
+      return Promise.resolve({ ok: true, project_folders: mockState.groups.map(mockFolderRow) });
     },
 
     setupLater: function () {
@@ -5005,7 +5037,9 @@
         ],
         handoff_targets: mockTargetView(setupMock.handoff_options, setupMock.handoff_target, setupMock.backend),
         default_workdir: setupMock.default_workdir, code: "ok",
-        project_instructions: setupMock.project_instructions !== false,
+        project_instructions: setupMock.project_instructions === true,
+        global_instructions: setupMock.global_instructions === true,
+        global_instructions_preview: mockGlobalPreview(),
         project_instructions_status: DotBridgeI18n.message("transfer", "project_rules", null, setupMock.language),
         project_instructions_files: instructionFiles(),
         device_save_dir: setupMock.device_save_dir || null,
@@ -5022,7 +5056,8 @@
       }
       if (!values || typeof values !== "object" || !Object.keys(values).length
           || Object.keys(values).some(function (k) {
-            return ["language", "default_workdir", "device_save_dir", "project_instructions"].indexOf(k) === -1;
+            return ["language", "default_workdir", "device_save_dir", "project_instructions",
+              "global_instructions", "global_confirm"].indexOf(k) === -1;
           })) {
         return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
@@ -5043,6 +5078,17 @@
           return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
         }
         setupMock.project_instructions = values.project_instructions;
+      }
+      if (Object.prototype.hasOwnProperty.call(values, "global_instructions")) {
+        // Turned on only with what the window showed (global_instructions_preview.confirm).
+        if (typeof values.global_instructions !== "boolean"
+            || (values.global_instructions === true) !== Object.prototype.hasOwnProperty.call(values, "global_confirm")) {
+          return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
+        }
+        if (values.global_instructions && values.global_confirm !== "mock-confirm") {
+          return Promise.resolve({ok: false, code: "preview_changed", error: previewText("preview.global_rules_changed")});
+        }
+        setupMock.global_instructions = values.global_instructions;
       }
       if (Object.prototype.hasOwnProperty.call(values, "device_save_dir")) {
         setupMock.device_save_dir = values.device_save_dir;
@@ -5130,7 +5176,7 @@
       return Promise.resolve(clone({
         ok: true,
         ready: computeSetupReady(setupMock),
-        project_folders: mockState.groups.map(mockProjectFolder),
+        project_folders: mockState.groups.map(mockFolderRow),
         python: setupMock.python,
         git: setupMock.git,
         gh: setupMock.gh,

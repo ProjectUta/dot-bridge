@@ -95,9 +95,10 @@ class ClientApiTests(unittest.TestCase):
         path = self.store.data / "config.json"
         path.write_text(json.dumps(config), "utf-8")
         api = webui.Api(config, self.store, config_path=path)
-        rows = [dict(group="linked", label="Demo", linked=True, exists=True, path=str(folder)),
-                dict(group="lost", label="lost", linked=True, exists=False, path=str(missing)),
-                dict(group="chat", label="chat", linked=False, exists=False, path=None)]
+        # session_hooks: the reminder tick the wizard's link dialog starts with (nothing there; no analysis backend).
+        rows = [dict(group="linked", label="Demo", linked=True, exists=True, path=str(folder), session_hooks=False),
+                dict(group="lost", label="lost", linked=True, exists=False, path=str(missing), session_hooks=False),
+                dict(group="chat", label="chat", linked=False, exists=False, path=None, session_hooks=False)]
         self.assertEqual(api.client_group_project_folders(), rows)
         summary = dict(api=[], cli=[], git=dict(available=True), gh=dict(available=True), github=dict(logged_in=True))
         with patch.object(webui.setupapi, "summary", return_value=summary), \

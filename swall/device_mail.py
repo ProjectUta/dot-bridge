@@ -484,13 +484,13 @@ def _hand_off(config, store, repo, plan, item):
         p.require(folder == workspace, STALE)
         device_project.checkout(config, folder, project)
         check_handoff(store, repo, item)
-        from . import device_rules
         projects.register(store, folder, "continue", project["repo"], branch=project["branch"],
                           name=item.get("project", {}).get("name"))
         projects.follow(store, item["from"], folder=folder)
-        device_rules.update(store, folder)
         with store.edit() as state:
             state.setdefault("card_workspaces", {})[project["repo"].casefold()] = folder
+        from . import hooks   # its CLAUDE.local.md, when the user has turned it on
+        hooks.reconcile(store.data.parent, config, store.data, add=[folder])
     if "host" in plan:
         outcome = handoff.ask_api(config, store, item, target, handoff.api_payload(store, item, plan))
         note = outcome.get("reply")

@@ -294,12 +294,19 @@ def quote_path(path):
 
 
 def hook_command(root, folder):
+    """The SessionStart hook this installation writes: the session report, run only while this installation is
+    there. With its folder deleted by hand the hook does nothing and succeeds, instead of failing every session."""
+    return f"[ -f {quote_path(root / 'main.py')} ] || exit 0; {_unguarded_command(root, folder)}"
+
+
+def _unguarded_command(root, folder):
+    # The hook as versions before the guard wrote it: still recognised as this installation's, and replaced.
     python = venv_python(root)
     return f"{quote_path(python)} -I {quote_path(root / 'main.py')} session-report --repo {quote_path(folder)}"
 
 
 def _hook_commands(root, folder, aliases=()):
-    return {hook_command(r, folder) for r in (root, root.resolve(), *aliases)}
+    return {form(r, folder) for r in (root, root.resolve(), *aliases) for form in (hook_command, _unguarded_command)}
 
 
 def _command_text(entry):
@@ -319,6 +326,9 @@ def _report_hook(command, roots):
         args = list(lexer)
     except ValueError:
         return None, False
+    guard = None
+    if args[:2] == ["[", "-f"] and args[3:8] == ["]", "||", "exit", "0", ";"]:
+        guard, args = args[2], args[8:]   # hook_command's "run only while the installation is there"
     match args:
         case [script, "session-report", *tail]:
             pass
@@ -331,7 +341,7 @@ def _report_hook(command, roots):
         case _:
             return None, False
     path = Path(script)
-    if not path.is_absolute() or path != path.parent / "main.py":
+    if not path.is_absolute() or path != path.parent / "main.py" or guard not in (None, script):
         return None, False
     # Only check shell metacharacters against the filesystem when quoted literally.
     if any(char in str(path) for char in "$*?[`") and quote_path(path) not in command:
@@ -360,7 +370,10 @@ def invalid_constant(value):
                                      f"JSON に無効な数値があります · {value}"))
 
 
-def merge_settings(root, folder, me, preview):
+def merge_settings(root, folder, me, preview, *, keep_me=False):
+    """Merges this installation's SessionStart hook (in the current form; what the user set on the entry, a timeout,
+    stays) and env.BRIDGE_ME into folder's Claude settings. keep_me: a BRIDGE_ME of another value already there stays
+    as it is (rewriting the hook to keep what is there)."""
     path = folder / ".claude/settings.local.json"
     hook = {"type": "command", "command": hook_command(root, folder)}
     snippet = {"env": {"BRIDGE_ME": me}, "hooks": {"SessionStart": [{"hooks": [hook]}]}}
@@ -380,6 +393,7 @@ def merge_settings(root, folder, me, preview):
                     json.loads(original.decode("utf-8-sig"), parse_constant=invalid_constant))
         if not isinstance(settings, dict):
             raise ValueError(_installer_text("需要 JSON 对象", "Expected a JSON object", "JSON オブジェクトが必要です"))
+        before = _identity_before(settings, me, folder, _hook_commands(root, folder))
         env = settings.setdefault("env", {})
         hooks = settings.setdefault("hooks", {})
         if not isinstance(env, dict) or not isinstance(hooks, dict):
@@ -391,6 +405,7 @@ def merge_settings(root, folder, me, preview):
                                              "SessionStart は配列にしてください"))
         merged = []
         inserted = False
+        first = {}   # this installation's entry found first: keys the user added to it (a timeout) stay
         commands = _hook_commands(root, folder)
         roots = (root, root.resolve())
         for group in sessions:
@@ -402,8 +417,9 @@ def merge_settings(root, folder, me, preview):
                 command = _command_text(entry)
                 target, extended = _report_hook(command, roots)
                 if _same_command(command, commands) or (target in roots and not extended):
+                    first = first or entry
                     if not inserted and not group.get("matcher"):
-                        keep.append(hook)
+                        keep.append(dict(first, **hook))
                         inserted = True
                     continue
                 if target in roots:
@@ -434,12 +450,14 @@ def merge_settings(root, folder, me, preview):
             if keep or not group["hooks"]:
                 merged.append(dict(group, hooks=keep))
         if not inserted:
-            merged.append({"hooks": [hook]})
+            merged.append({"hooks": [dict(first, **hook)]})
         hooks["SessionStart"] = merged
-        if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:
-            print(_installer_text(f"将更新 Claude 设置中的 BRIDGE_ME 为 {me}", f"Updating BRIDGE_ME in the Claude settings to {me}",
-                                  f"Claude 設定の BRIDGE_ME を {me} に更新します"))
-        env["BRIDGE_ME"] = me
+        kept = keep_me and isinstance(env.get("BRIDGE_ME"), str) and env["BRIDGE_ME"] != me
+        if not kept:
+            if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:
+                print(_installer_text(f"将更新 Claude 设置中的 BRIDGE_ME 为 {me}", f"Updating BRIDGE_ME in the Claude settings to {me}",
+                                      f"Claude 設定の BRIDGE_ME を {me} に更新します"))
+            env["BRIDGE_ME"] = me
         content = json.dumps(settings, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
     except (ValueError, OSError) as error:
         print(_installer_text(f"警告：{path} 无法自动合并（{error}）。请手动合并以下内容：",
@@ -451,10 +469,16 @@ def merge_settings(root, folder, me, preview):
         print(_installer_text(f"Claude 设置合并预览 {path}：\n{content}", f"Claude settings merge preview {path}:\n{content}",
                               f"Claude 設定の統合プレビュー {path}：\n{content}"))
         return _installer_text("已预览 Claude 设置", "Previewed the Claude settings", "Claude 設定をプレビューしました")
+    if not kept:
+        _remember_identity(root, folder, before, me)
     if original is None or settings != json.loads(original.decode("utf-8-sig")):
         path.parent.mkdir(exist_ok=True)
-        if original is not None:
-            write_settings_file(path.with_suffix(".json.bak"), original)
+        backup = path.with_suffix(".json.bak")
+        # Writing the hook again (another form of it, another BRIDGE_ME) keeps the backup made before it first went
+        # in: that one, not a copy that already holds this installation's hook, is what the user may want back. A
+        # file of that name that is already there is never overwritten either (it may be the user's own).
+        if original is not None and not os.path.lexists(backup):
+            write_settings_file(backup, original)
         write_settings_file(path, content.encode("utf-8"))
     return _installer_text("Claude 设置已合并", "Merged the Claude settings", "Claude 設定を統合しました")
 
@@ -466,7 +490,7 @@ def _same_command(command, ours):
     return command in ours
 
 
-def strip_settings(settings, commands, drop_identity, *, notice_roots=(), exact_entry=False):
+def strip_settings(settings, commands, drop_identity, *, notice_roots=()):
     """去掉本安装合并的 SessionStart 钩子：命令与安装器生成的那条（commands 之一）完全相同才算；
     用户在后面接了自己的操作的，原样保留。可选去掉 env.BRIDGE_ME。
     只整理因此变空的容器；用户自己的其他设置原样保留。返回 (新设置, 是否改动)。"""
@@ -480,10 +504,7 @@ def strip_settings(settings, commands, drop_identity, *, notice_roots=(), exact_
                 keep = []
                 for entry in group["hooks"]:
                     command = _command_text(entry)
-                    matches = _same_command(command, commands)
-                    if exact_entry:
-                        matches = command in commands and entry == {"type": "command", "command": command}
-                    if matches:
+                    if _same_command(command, commands):
                         continue
                     if notice_roots and _report_hook(command, notice_roots)[0] in notice_roots:
                         print(_installer_text(f"保留仍调用本安装的自定义钩子，请核对：{command}",
@@ -505,7 +526,7 @@ def strip_settings(settings, commands, drop_identity, *, notice_roots=(), exact_
                 if not hooks:
                     del data["hooks"]
     env = data.get("env")
-    if drop_identity and (changed or not exact_entry) and isinstance(env, dict) and "BRIDGE_ME" in env:
+    if drop_identity and isinstance(env, dict) and "BRIDGE_ME" in env:
         changed = True
         del env["BRIDGE_ME"]
         if not env:
@@ -519,42 +540,212 @@ def _identity(settings):
     return value if isinstance(value, str) else None
 
 
-def unmerge_settings(root, folder, drop_identity, preview, *, aliases=(), raise_on_warning=False, exact_entry=False):
-    """撤销 merge_settings：卸载时调用。返回一行说明。
+# 本安装第一次往某个工作目录写 BRIDGE_ME 时，记下写之前那里的 BRIDGE_ME（升级时跟着数据目录留下）：
+# {"folders": [{"folder": 路径, "before": "absent" | "same" | "other" | "unknown", "value": 原值（只有 other 有）,
+#               "me": 最近一次写入的值}]}。before 和 value 记下后不再改（只有 same、unknown 在 me 换成别的名字时
+# 改写成 other，value 是原来的 me）；收回后删掉这一条，拿不准而留下的除外。
+IDENTITY_RECORDS = "data/claude-identity.json"
+IDENTITY_STATES = ("absent", "same", "other", "unknown")
+
+
+def identity_records(root):
+    return Path(root) / IDENTITY_RECORDS
+
+
+def portable_paths(path, value, loading):
+    """A data file's paths as the portable layout stores them (inside the install folder: relative to it, so that
+    the folder can be moved); as they are elsewhere, and where swall cannot be imported."""
+    try:
+        from swall.portable import paths
+    except ImportError:
+        return value
+    return paths(path, value, loading=loading)
+
+
+def _load_identity_records(root):
+    """记录的条目列表：文件不在时是空列表；读不了或格式不对时是 None（那就不写，也当没有记录）。"""
+    path = identity_records(root)
+    try:
+        data = portable_paths(path, json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=invalid_constant),
+                              True)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, RecursionError):
+        return None
+    folders = data.get("folders") if isinstance(data, dict) else None
+    if not isinstance(folders, list) or not all(
+            isinstance(r, dict) and isinstance(r.get("folder"), str) and r.get("before") in IDENTITY_STATES
+            and isinstance(r.get("me"), str) and (r["before"] != "other" or "value" in r) for r in folders):
+        return None
+    return folders
+
+
+def _save_identity_records(root, folders):
+    path = identity_records(root)
+    if not folders:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    content = json.dumps(portable_paths(path, {"folders": folders}, False), ensure_ascii=False, indent=2,
+                         allow_nan=False) + "\n"
+    write_settings_file(path, content.encode("utf-8"))
+
+
+def _identity_record(folders, folder):
+    key = os.path.normcase(os.path.normpath(str(folder)))
+    return next((r for r in folders or () if os.path.normcase(os.path.normpath(r["folder"])) == key), None)
+
+
+def _remember_identity(root, folder, before, me):
+    """merge_settings 写 BRIDGE_ME 之前：这个文件夹还没有记录时记下 before；已有记录时只跟着改 me。
+    记着“原来就是这个值”或“不知道”的，原来那个值就是记录里的 me：换成别的名字时改记成“原来是别的值”，
+    收回时放回它，不把本安装后写的名字留下。"""
+    folders = _load_identity_records(root)
+    if folders is None:
+        return
+    record = _identity_record(folders, folder)
+    if record is None:
+        folders.append({"folder": str(folder), **before, "me": me})
+    elif record["me"] != me:
+        if record["before"] in ("same", "unknown"):
+            record.update(before="other", value=record["me"])
+        record["me"] = me
+    else:
+        return
+    _save_identity_records(root, folders)
+
+
+def forget_identity(root, folder):
+    """收回之后（或文件夹里已没有本安装的东西时）删掉这个文件夹的记录。"""
+    folders = _load_identity_records(root)
+    record = _identity_record(folders, folder)
+    if record is not None:
+        folders.remove(record)
+        _save_identity_records(root, folders)
+
+
+def _added_here(settings, removed, me, folder):
+    """没有记录时，能否确定 BRIDGE_ME（等于 me）是本安装加的。只看这次确实去掉了本安装钩子的文件，先看安装器
+    留下的备份（合并前的原件）：备份里没有 BRIDGE_ME，或是别的值（合并把它改成了 me），才算；备份里也是 me
+    （使用者自己写的也是这样）、读不了、是链接都拿不准。没有备份（合并前没有这个文件）时，去掉本安装的钩子后
+    只剩 env.BRIDGE_ME 才算。settings 是已去掉本安装钩子的设置。"""
+    if not removed:
+        return False
+    backup = folder / ".claude/settings.local.json.bak"
+    try:
+        info = backup.lstat()
+    except FileNotFoundError:
+        return settings == {"env": {"BRIDGE_ME": me}}
+    except OSError:
+        return False
+    try:
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return False
+        saved = json.loads(backup.read_bytes().decode("utf-8-sig"), parse_constant=invalid_constant)
+    except (OSError, ValueError, RecursionError):
+        return False
+    env = saved.get("env", {}) if isinstance(saved, dict) else None
+    return isinstance(env, dict) and env.get("BRIDGE_ME") != me
+
+
+def _identity_before(settings, me, folder, commands):
+    """merge_settings 写入之前，这个文件夹里 BRIDGE_ME 的状态。已经等于 me、又带着本安装的钩子时，
+    多半是以前的版本写的：能确定是本安装加的记成原来没有，否则记成不知道，不当成原来就有。"""
+    env = settings.get("env")
+    if not isinstance(env, dict) or "BRIDGE_ME" not in env:
+        return {"before": "absent"}
+    if env["BRIDGE_ME"] != me:
+        return {"before": "other", "value": env["BRIDGE_ME"]}
+    stripped, removed = strip_settings(settings, commands, False)
+    if not removed:
+        return {"before": "same"}
+    return {"before": "absent" if _added_here(stripped, removed, me, folder) else "unknown"}
+
+
+def reclaim_identity(root, folder, settings, me, removed):
+    """收回本安装写进 folder 的 env.BRIDGE_ME。卸载、解除关联、更换文件夹和移除群都用它。
+    settings 是已去掉本安装钩子的设置，removed 表示这次去掉了钩子；me 是配置里的身份，没有记录时用。
+    有记录时照记录：现值不是本安装最近写的那个（使用者后来改过）就不动；原来没有就删，原来就是这个值就留，
+    原来是别的值就改回。没有记录、文件里也没有本安装的钩子时不动（看不出是谁写的，也不提）；没有记录或记着
+    不知道时，只在 _added_here 能确定时删。
+    返回 (新设置, 动作)：动作是 None（不动）、"delete"、"restore" 或 "uncertain"（拿不准，留着）。"""
+    data = json.loads(json.dumps(settings))
+    env = data.get("env")
+    if not isinstance(env, dict) or "BRIDGE_ME" not in env:
+        return data, None
+    record = _identity_record(_load_identity_records(root), folder)
+    if record is None and not removed:
+        return data, None
+    if env["BRIDGE_ME"] != (record["me"] if record else me):
+        return data, None
+    before = record["before"] if record else "unknown"
+    if before == "unknown":
+        if not _added_here(data, removed, env["BRIDGE_ME"], folder):
+            return data, "uncertain"
+        before = "absent"
+    if before == "same":
+        return data, None
+    if before == "other":
+        env["BRIDGE_ME"] = record["value"]
+        return data, "restore"
+    del env["BRIDGE_ME"]
+    if not env:
+        del data["env"]
+    return data, "delete"
+
+
+def _identity_hint(root, folder, path):
+    """自动收回不了时（链接、读不懂）：按记录说该怎么手动处理 BRIDGE_ME；没有可说的就是空串。"""
+    record = _identity_record(_load_identity_records(root), folder)
+    if record and record["before"] == "absent":
+        hint = _installer_text(f"{path} 中的 env.BRIDGE_ME 是本安装加的，也请删掉",
+                               f"The env.BRIDGE_ME in {path} was added by this installation. Delete it too",
+                               f"{path} の env.BRIDGE_ME はこのインストールが追加したものです。これも削除してください")
+    elif record and record["before"] == "other":
+        value = json.dumps(record["value"], ensure_ascii=False)
+        hint = _installer_text(f"{path} 中的 env.BRIDGE_ME 原来是 {value}，请改回",
+                               f"The env.BRIDGE_ME in {path} was {value} before. Set it back",
+                               f"{path} の env.BRIDGE_ME は元は {value} でした。元に戻してください")
+    else:
+        return ""
+    return _installer_text("；", "; ", "。") + hint
+
+
+def unmerge_settings(root, folder, me, preview, *, aliases=()):
+    """撤销 merge_settings：卸载、解除关联和更换文件夹时调用。返回一行说明。
+    me：配置里这个文件夹的身份（没有记录时收回 BRIDGE_ME 要用，见 reclaim_identity）。
     aliases：安装目录的其他写法（例如解析链接前的路径），安装时可能用它生成了钩子命令。"""
     path = folder / ".claude/settings.local.json"
     backup = path.with_suffix(".json.bak")
-    def warning(message):
-        if raise_on_warning:
-            raise ValueError(message)
-        return message
-
     commands = _hook_commands(root, folder, aliases)
     for item in (path.parent, path, backup):
         if os.path.lexists(item):
             info = item.lstat()
             if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-                return warning(_installer_text(f"警告：{item} 是链接，未自动清理，请手动检查",
+                return _installer_text(f"警告：{item} 是链接，未自动清理，请手动检查",
                                        f"Warning: {item} is a link and was not cleaned up automatically. Check it by hand",
-                                       f"警告：{item} はリンクのため自動では片付けていません。手動で確認してください"))
+                                       f"警告：{item} はリンクのため自動では片付けていません。手動で確認してください"
+                                       ) + _identity_hint(root, folder, path)
     notes = []
     current = None
     installed_me = None
+    action = None
     if path.is_file():
         try:
             settings = json.loads(path.read_bytes().decode("utf-8-sig"), parse_constant=invalid_constant)
             if not isinstance(settings, dict):
                 raise ValueError(_installer_text("需要 JSON 对象", "Expected a JSON object", "JSON オブジェクトが必要です"))
         except (ValueError, OSError) as error:
-            return warning(_installer_text(f"警告：{path} 无法解析（{error}），未自动清理；请手动删掉其中指向 {root} 的 SessionStart 钩子",
+            return _installer_text(f"警告：{path} 无法解析（{error}），未自动清理；请手动删掉其中指向 {root} 的 SessionStart 钩子",
                                    f"Warning: {path} cannot be parsed ({error}) and was not cleaned up automatically. "
                                    f"Delete the SessionStart hooks in it that point to {root} by hand",
                                    f"警告：{path} を解析できないため（{error}）、自動では片付けていません。"
-                                   f"その中の {root} を指す SessionStart フックを手動で削除してください"))
+                                   f"その中の {root} を指す SessionStart フックを手動で削除してください"
+                                   ) + _identity_hint(root, folder, path)
         installed_me = _identity(settings)
-        current, changed = strip_settings(settings, commands, drop_identity,
-                                          notice_roots=(root, root.resolve(), *aliases), exact_entry=exact_entry)
-        if not changed:
+        current, removed = strip_settings(settings, commands, False, notice_roots=(root, root.resolve(), *aliases))
+        current, action = reclaim_identity(root, folder, current, me, removed)
+        if not removed and action in (None, "uncertain"):
             notes.append(_installer_text(f"{path}：没有本安装合并的项", f"{path} · nothing merged by this installation",
                                          f"{path} · このインストールが統合した項目はありません"))
         elif not current:
@@ -564,36 +755,48 @@ def unmerge_settings(root, folder, drop_identity, preview, *, aliases=(), raise_
             if not preview:
                 path.unlink()
         else:
-            if drop_identity:
+            if action == "delete" and not removed:
+                notes.append(_installer_text(f"从 {path} 去掉本安装加的 BRIDGE_ME",
+                                             f"Removing the BRIDGE_ME this installation added from {path}",
+                                             f"{path} から、このインストールが追加した BRIDGE_ME を削除します"))
+            elif action == "delete":
                 notes.append(_installer_text(f"从 {path} 去掉本安装合并的项和 BRIDGE_ME",
                                              f"Removing the items merged by this installation and BRIDGE_ME from {path}",
                                              f"{path} から、このインストールが統合した項目と BRIDGE_ME を削除します"))
+            elif action == "restore" and not removed:
+                value = json.dumps(current["env"]["BRIDGE_ME"], ensure_ascii=False)
+                notes.append(_installer_text(f"把 {path} 中的 BRIDGE_ME 改回原来的 {value}",
+                                             f"Setting BRIDGE_ME in {path} back to {value}",
+                                             f"{path} の BRIDGE_ME を元の {value} に戻します"))
+            elif action == "restore":
+                value = json.dumps(current["env"]["BRIDGE_ME"], ensure_ascii=False)
+                notes.append(_installer_text(f"从 {path} 去掉本安装合并的项，BRIDGE_ME 改回原来的 {value}",
+                                             f"Removing the items merged by this installation from {path} and setting "
+                                             f"BRIDGE_ME back to {value}",
+                                             f"{path} から、このインストールが統合した項目を削除し、BRIDGE_ME を元の {value} "
+                                             "に戻します"))
             else:
-                notes.append(_installer_text(f"从 {path} 去掉本安装合并的项（保留 BRIDGE_ME）",
-                                             f"Removing the items merged by this installation from {path} (keeping BRIDGE_ME)",
-                                             f"{path} から、このインストールが統合した項目を削除します（BRIDGE_ME は残します）"))
+                notes.append(_installer_text(f"从 {path} 去掉本安装合并的项",
+                                             f"Removing the items merged by this installation from {path}",
+                                             f"{path} から、このインストールが統合した項目を削除します"))
             if not preview:
                 content = json.dumps(current, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-                raw = content.encode("utf-8")
-                if drop_identity and backup.is_file():
-                    try:
-                        original = backup.read_bytes()
-                        if json.loads(original.decode("utf-8-sig"), parse_constant=invalid_constant) == current:
-                            raw = original
-                    except (OSError, ValueError):
-                        pass  # Preserve an unreadable backup for manual review.
-                write_settings_file(path, raw)
+                write_settings_file(path, content.encode("utf-8"))
+        if action == "uncertain":
+            notes.append(_installer_text(f"保留 {path} 中的 BRIDGE_ME（{installed_me}）：无法确认是 Dot Bridge 加的。"
+                                         "不需要时请自己删掉该文件中的 env.BRIDGE_ME",
+                                         f"Keeping BRIDGE_ME ({installed_me}) in {path}: Dot Bridge cannot confirm that "
+                                         "it added it. If you no longer need it, delete env.BRIDGE_ME from that file "
+                                         "yourself",
+                                         f"{path} の BRIDGE_ME（{installed_me}）を残します。Dot Bridge が追加したものか"
+                                         "確認できません。不要であれば、そのファイルの env.BRIDGE_ME をご自身で削除してください"))
     if backup.is_file():
         try:
             saved = json.loads(backup.read_bytes().decode("utf-8-sig"), parse_constant=invalid_constant)
-            # 身份也要对得上：安装前若是别的 BRIDGE_ME，这份备份是唯一的记录，不能删。
-            def comparable(value):
-                stripped = strip_settings(value, commands, False, exact_entry=exact_entry)[0]
-                return strip_settings(stripped, set(), True)[0]
-
-            redundant = (isinstance(saved, dict) and comparable(saved) == comparable(current or {})
-                         and not (exact_entry and strip_settings(current or {}, commands, False)[1])
-                         and _identity(saved) in (None, installed_me))
+            # 身份也要对得上：安装前若是别的 BRIDGE_ME、收回后又没改回它，这份备份是唯一的记录，不能删。
+            redundant = (isinstance(saved, dict) and strip_settings(saved, commands, True)[0]
+                         == strip_settings(current or {}, commands, True)[0]
+                         and _identity(saved) in (None, installed_me, _identity(current)))
         except (ValueError, OSError):
             redundant = False
         if redundant:
@@ -610,6 +813,9 @@ def unmerge_settings(root, folder, drop_identity, preview, *, aliases=(), raise_
                                          "changes. Check it and delete it yourself",
                                          f"{backup} を残します。現在の設定と異なり、ご自身の変更が含まれている可能性があります。"
                                          "確認してからご自身で削除してください"))
+    if not preview and action != "uncertain":
+        # 拿不准而留下的，记录也留着：重装后再合并时不会把它当成“原来就是这个值”。
+        forget_identity(root, folder)
     return (_installer_text("；", "; ", "。").join(notes)
             or _installer_text(f"{path}：不存在，跳过", f"{path} · does not exist, skipped", f"{path} · ありません。スキップします"))
 
@@ -665,8 +871,78 @@ def _startup_residue(root, preview):
     return []
 
 
-def unmerge_all(root, drop_identity, preview, aliases=(), *, portable=False):
+def _workdir_hooks():
+    """swall.hooks, which writes into and takes back from the working folders and the global AI instruction files
+    (and keeps what it writes out of Git); None when this installation's swall cannot be imported (uninstalling still
+    takes back the settings)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from swall import hooks
+    except Exception:
+        return None
+    return hooks
+
+
+def _hook_left(root, folder, aliases):
+    """Why this installation's hook is still in folder's Claude settings after taking it back, or None: the hook as
+    it writes it (one the user added commands to is theirs), or settings it could not read, parse or write through a
+    link that name it."""
+    path = folder / ".claude/settings.local.json"
+    commands = _hook_commands(root, folder, aliases)
+    try:
+        if not path.is_file():
+            return None
+        raw = path.read_bytes()
+        linked = any(os.path.lexists(item) and (stat.S_ISLNK(item.lstat().st_mode) or getattr(
+            item.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT) for item in (path.parent, path))
+    except OSError as error:
+        return str(error)
+    remains = _installer_text("SessionStart 钩子仍在", "The SessionStart hook remains", "SessionStart フックが残っています")
+    try:
+        settings = json.loads(raw.decode("utf-8-sig"), parse_constant=invalid_constant)
+    except (ValueError, RecursionError):
+        settings = None
+    if isinstance(settings, dict) and not linked:
+        return remains if strip_settings(settings, commands, False)[1] else None
+    text = raw.decode("utf-8-sig", "replace").replace("\\/", "/")
+    forms = {form for command in commands
+             for form in (command, json.dumps(command)[1:-1], json.dumps(command, ensure_ascii=False)[1:-1])}
+    if os.name == "nt":
+        text, forms = text.casefold(), {form.casefold() for form in forms}
+    return remains if any(form in text for form in forms) else None
+
+
+def unmerge_all(root, preview, aliases=(), *, portable=False):
+    """Takes back what this installation wrote outside its folder, for every kind of uninstall (the portable app, the
+    Windows and macOS scripts): through swall.hooks, the session hook and BRIDGE_ME in each working folder (linked,
+    or recorded: one a group was left or unlinked from), CLAUDE.local.md, the sections in the global AI instruction
+    files, and the exclude lines added for them. Prints what it does. Returns what is left that has to be done by hand
+    before the installation goes (the hook still in settings that are a link or cannot be read, parsed or written; a
+    section it could not take out): a backup kept because it differs from the settings, BRIDGE_ME it cannot tell is
+    its own and exclude lines kept for files still there are only said. portable: the Windows portable app, which has
+    no old Startup link."""
     residue = [] if portable else _startup_residue(root, preview)
+    hooks = _workdir_hooks()
+    recorded_here = root / "data/hook_folders.json"
+    if hooks is None and recorded_here.is_file():
+        # Without swall.hooks the sections in CLAUDE.local.md and the global AI files and the exclude lines stay; their
+        # record goes with the data folder: say so, and what it holds, while it is still there.
+        print(_installer_text(f"警告：无法载入 swall.hooks，CLAUDE.local.md 和全局 AI 说明文件里 Dot Bridge 写的段落、"
+                              f"Git 排除文件里它加的行没有撤掉。记录在 {recorded_here}（内容见下），请手动删掉："
+                              "<!-- BEGIN Dot Bridge --> 与 <!-- END Dot Bridge --> 之间的内容和 lines 里的行",
+                              f"Warning: swall.hooks cannot be loaded, so the sections Dot Bridge wrote in CLAUDE.local.md "
+                              f"and the global AI instruction files and the lines it added to Git exclude files were "
+                              f"not taken back. They are recorded in {recorded_here} (shown below). Delete by hand what "
+                              f"is between <!-- BEGIN Dot Bridge --> and <!-- END Dot Bridge --> and the lines listed "
+                              f"under lines",
+                              f"警告：swall.hooks を読み込めないため、CLAUDE.local.md とグローバルな AI 説明ファイルに "
+                              f"Dot Bridge が書いた説明と、Git の除外ファイルに追加した行を元に戻していません。記録は "
+                              f"{recorded_here} にあります（内容は下記）。<!-- BEGIN Dot Bridge --> と "
+                              f"<!-- END Dot Bridge --> の間と、lines にある行を手動で削除してください"))
+        try:
+            print(recorded_here.read_bytes().decode("utf-8-sig", "replace"))
+        except OSError as error:
+            print(error)
     registry = root / "data/projects.json"
     if registry.is_file():
         try:
@@ -674,64 +950,77 @@ def unmerge_all(root, drop_identity, preview, aliases=(), *, portable=False):
                 print(_installer_text("你的 GitHub 项目仓库（保留）", "Your project repositories on GitHub (kept)",
                                       "GitHub のプロジェクトリポジトリを残します"), key)
         except (ValueError, OSError) as error:
-            residue.append(dict(path=str(registry), reason=str(error)))
-    if not preview and any((root / "data" / name).exists() for name in ("device_rules.json", "global_rules.json")):
-        if __name__ == "__main__":
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from swall import device_rules
-        from swall.state import Store
-        try:
-            residue.extend(device_rules.cleanup(Store(root / "data")))
-        except (OSError, ValueError, RuntimeError) as error:
-            residue.append(dict(path=str(root / "data"), reason=str(error)))
+            # Only said: nothing of it is outside the installation (the repositories on GitHub are kept anyway).
+            print(_installer_text(f"无法读取 {registry}（{error}）：你在 GitHub 上的项目仓库保留",
+                                  f"Cannot read {registry} ({error}); your project repositories on GitHub are kept",
+                                  f"{registry} を読み取れません（{error}）。GitHub のプロジェクトリポジトリは残します"))
     try:
-        from swall.portable import config_at
-        data = config_at(root / "config.json")
+        path = root / "config.json"
+        data = portable_paths(path, json.loads(path.read_text("utf-8-sig")), True)
+    except FileNotFoundError:
+        data = {}   # no configuration: no folder is linked
     except (OSError, ValueError) as error:
-        return residue + [dict(path=str(root / "config.json"), reason=str(error))]
+        residue.append(dict(path=str(root / "config.json"), reason=str(error)))
+        data = {}   # the recorded folders are still taken back
     folders = set()
+
+    def take_back(folder, me, linked):
+        key = os.path.normcase(os.path.normpath(str(folder)))
+        if key in folders:
+            return
+        folders.add(key)
+        if hooks is None:
+            print(unmerge_settings(root, folder, me, preview, aliases=aliases))
+        else:
+            # A folder still linked keeps its record: installing over the kept files writes the hook again.
+            for line in hooks.remove(root, folder, me, preview=preview, aliases_given=aliases, keep=linked):
+                print(line)
+        reason = None if preview else _hook_left(root, folder, (*aliases, *(hooks.aliases(root, folder) if hooks
+                                                                              else ())))
+        if reason:
+            residue.append(dict(path=str(folder / ".claude/settings.local.json"), reason=reason))
+
     for entry in data.get("repos", []):
         if isinstance(entry, dict):
             folder = hook_folder(root, entry, uninstall=True)
-            if folder and folder not in folders:
-                folders.add(folder)
-                path = folder / ".claude/settings.local.json"
-                try:
-                    note = unmerge_settings(root, folder, drop_identity, preview, aliases=aliases,
-                                            raise_on_warning=not preview, exact_entry=portable)
-                    print(note)
-                    if preview:
-                        continue
-                    if path.exists():
-                        settings = json.loads(path.read_bytes().decode("utf-8-sig"))
-                        if strip_settings(settings, _hook_commands(root, folder, aliases), False)[1]:
-                            raise ValueError(_installer_text("SessionStart 钩子仍在", "The SessionStart hook remains",
-                                                             "SessionStart フックが残っています"))
-                    backup = path.with_suffix(".json.bak")
-                    if os.path.lexists(backup):
-                        reason = _installer_text("与当前设置不同，保留用户备份",
-                                                 "Backup retained because it differs from the current settings",
-                                                 "現在の設定と異なるためバックアップを残しました")
-                        residue.append(dict(path=str(backup), reason=reason))
-                except (OSError, ValueError) as error:
-                    residue.append(dict(path=str(path), reason=str(error)))
+            if folder:
+                me = entry.get("me")
+                take_back(folder, me if isinstance(me, str) else None, True)
+    # 不再关联、但本安装写过 BRIDGE_ME 或钩子的文件夹（例如退群时没能收回的）也一并收回。
+    recorded = [(Path(r["folder"]), r["me"]) for r in _load_identity_records(root) or ()]
+    recorded += [(folder, None) for folder in (hooks.folders(root) if hooks else ())]
+    for folder, me in recorded:
+        if (not folder.is_absolute() or not folder.is_dir()
+                or folder.resolve().is_relative_to((root / "data").resolve()) or root.resolve().is_relative_to(folder)):
+            continue
+        take_back(folder, me, False)
+    if hooks is not None:
+        # CLAUDE.local.md in the working folders and the sections in the global AI instruction files.
+        residue += hooks.clear(root, preview=preview)
+    # Exclude lines that stay because the files they keep out of Git are still there: say which and why, as they
+    # outlive the installation's data (removing the files deletes their record).
+    for exclude, lines, folder in (hooks.left_in_git(root) if hooks and not preview else ()):
+        shown = ", ".join(lines)
+        print(_installer_text(f"保留 {exclude} 里 Dot Bridge 加的忽略规则（{shown}）：{folder} 里还有对应的文件，"
+                              "留着这些规则它们才不会出现在 git status 里。不需要时请自己删掉这几行",
+                              f"Keeping the ignore rules Dot Bridge added in {exclude} ({shown}): {folder} still has "
+                              "the files they name, and the rules keep them out of git status. Delete those lines "
+                              "yourself once you no longer need them",
+                              f"{exclude} に Dot Bridge が追加した除外ルール（{shown}）を残します。{folder} に対応する"
+                              "ファイルがまだあり、git status に出ないようにするためです。不要になったら、これらの行を"
+                              "ご自身で削除してください"))
     return residue
 
 
 def report_setup(root, config, *, preview, hooks=True, check=True):
     backend = config["ai_backend"]
-    if hooks and backend == "claude":
-        for entry in config["repos"]:
-            folder = hook_folder(root, entry)
-            me = entry.get("me")
-            if not folder or not isinstance(me, str) or not me.strip():
-                continue
-            if folder.is_dir():
-                print(merge_settings(root, folder, me, preview))
-            else:
-                print(_installer_text(f"工作目录不存在，跳过 Claude 设置：{folder}",
-                                      f"The work folder does not exist; skipping Claude settings · {folder}",
-                                      f"作業フォルダーがないため、Claude 設定をスキップします · {folder}"))
+    if hooks:
+        # Keep what is there (swall.hooks.sync): a folder with this installation's hook has it again in the current
+        # form, kept out of Git; one without it, the user's choice, stays without it, whatever the backend is.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from swall import hooks as workdir_hooks
+        for line in workdir_hooks.sync(root, config, preview=preview):
+            print(line)
     if not check:
         return
     ok = True
@@ -1422,13 +1711,12 @@ def main():
         return
     if sys.argv[1:2] == ["--unmerge-settings"]:
         parser.add_argument("root", type=Path)
-        parser.add_argument("--drop-identity", action="store_true", help=_installer_text(
-            "同时删除 env.BRIDGE_ME（退出群聊时）", "Also remove env.BRIDGE_ME (when leaving your group chats)",
-            "env.BRIDGE_ME も削除します（グループチャットを退出するとき）"))
+        # 旧版卸载脚本退出群聊时会传；BRIDGE_ME 现在一律照记录收回（reclaim_identity），它不再起作用。
+        parser.add_argument("--drop-identity", action="store_true", help=argparse.SUPPRESS)
         parser.add_argument("--dry-run", action="store_true")
         args = _parse(parser, sys.argv[2:])
-        # 安装时用的是传进来的写法，没解析链接；两种都认。
-        residue = unmerge_all(args.root.resolve(), args.drop_identity, args.dry_run, aliases=(args.root.absolute(),))
+        # 安装时用的是传进来的写法，没解析链接；两种都认。只有自动收回不了、要手动处理的才算失败（退出码 1）。
+        residue = unmerge_all(args.root.resolve(), args.dry_run, aliases=(args.root.absolute(),))
         if residue:
             print(json.dumps(residue, ensure_ascii=False))
             raise SystemExit(1)
@@ -1465,6 +1753,9 @@ def utf8_stdio():
 if __name__ == "__main__":
     utf8_stdio()
     _command_line = True
+    # swall.hooks imports this module by name: it is this one, run as a script, not a second copy (whose texts
+    # would not follow the installer's language).
+    sys.modules.setdefault("install_snapshot", sys.modules[__name__])
     try:
         main()
     except subprocess.CalledProcessError as error:

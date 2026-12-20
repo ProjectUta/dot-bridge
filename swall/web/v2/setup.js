@@ -3554,12 +3554,15 @@
     });
   }
 
-  function promptSetupLinkFolder(groupKey, groupLabel) {
+  // hooksOn: the reminder tick as the group's row offers it (client_group_project_folders' session_hooks, as the
+  // working folder card opens with it).
+  function promptSetupLinkFolder(groupKey, groupLabel, hooksOn) {
     if (!groupKey) return;
     function openConfirmLink(chosenPath) {
       var cleanPath = String(chosenPath || "").trim();
       if (!cleanPath) return;
-      var rulesOn = !state.prefs || state.prefs.project_instructions !== false;
+      var rulesOn = Boolean(state.prefs && state.prefs.project_instructions === true);
+      var hooksBox = null;
       openDialog({
         title: t("pf_link_title"),
         confirmLabel: t("pf_link_confirm"),
@@ -3570,6 +3573,27 @@
           addMetaCell(grid, t("pf_link_path"), cleanPath, { mono: true, full: true });
           body.appendChild(grid);
 
+          // The working folder card's tick: what goes into the folder's Claude settings is the user's to say.
+          var tick = document.createElement("label");
+          tick.className = "sheet-check-row";
+          hooksBox = document.createElement("input");
+          hooksBox.type = "checkbox";
+          hooksBox.className = "sheet-checkbox";
+          hooksBox.checked = hooksOn === true;
+          var copy = document.createElement("span");
+          copy.className = "sheet-check-copy";
+          var label = document.createElement("span");
+          label.className = "setting-label";
+          label.textContent = DotBridgeI18n.message("groupadmin", "workdir_hooks_label", null, state.lang);
+          var hint = document.createElement("span");
+          hint.className = "sheet-hint";
+          hint.textContent = DotBridgeI18n.message("groupadmin", "workdir_card_desc", null, state.lang);
+          copy.appendChild(label);
+          copy.appendChild(hint);
+          tick.appendChild(hooksBox);
+          tick.appendChild(copy);
+          body.appendChild(tick);
+
           var note = document.createElement("div");
           note.className = "setup-callout setup-callout--info";
           note.textContent = t(rulesOn ? "pf_link_rules_on" : "pf_link_rules_off");
@@ -3577,7 +3601,8 @@
         },
         onConfirm: function () {
           setDialogBusy(true);
-          window.DotBridgeData.linkWorkdir(groupKey, cleanPath, true).then(function (res) {
+          hooksBox.disabled = true;
+          window.DotBridgeData.linkWorkdir(groupKey, cleanPath, true, hooksBox.checked).then(function (res) {
             closeDialog(true);
             if (!res || res.ok === false) {
               showToast((res && res.error) || t("pf_link_fail"), 3400);
@@ -3725,7 +3750,7 @@
           relinkBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
           relinkBtn.textContent = t("pf_change_btn");
           relinkBtn.addEventListener("click", function () {
-            promptSetupLinkFolder(info.group, groupLabel);
+            promptSetupLinkFolder(info.group, groupLabel, info.session_hooks);
           });
           actions.appendChild(relinkBtn);
         }
@@ -3749,7 +3774,7 @@
         chooseBtn.className = "setup-btn setup-btn--soft setup-btn--sm";
         chooseBtn.textContent = t("pf_choose_btn");
         chooseBtn.addEventListener("click", function () {
-          promptSetupLinkFolder(info.group, groupLabel);
+          promptSetupLinkFolder(info.group, groupLabel, info.session_hooks);
         });
         chooseWrap.appendChild(chooseBtn);
         card.appendChild(chooseWrap);

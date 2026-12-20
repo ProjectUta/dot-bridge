@@ -34,7 +34,7 @@ _MESSAGES = {
     "evergreen_failed": ("WebView2 安装失败，请重新启动后重试。", "WebView2 installation failed. Restart Dot Bridge to retry.", "WebView2 のインストールに失敗しました。再起動して再試行してください。"),
     "tray_uninstall": ("卸载 Dot Bridge", "Uninstall Dot Bridge", "Dot Bridge をアンインストール"),
     "remove_stop": ("退出托盘和窗口", "Stop tray and close windows", "トレイと画面を終了"),
-    "remove_hooks": ("撤销 Claude、Codex、Antigravity 规则、项目排除项和会话钩子，恢复备份", "Remove Claude, Codex and Antigravity rules, project exclusions and session hooks. Restore backups.", "Claude・Codex・Antigravity のルール、除外設定、フックを解除しバックアップを復元"),
+    "remove_hooks": ("撤掉写进工作目录和全局 AI 说明文件的内容（保留你自己的内容和备份）", "Take back what went into working folders and global AI files (yours and backups stay)", "作業フォルダーとグローバルな AI 説明への書き込みを元に戻す（ご自身の内容とバックアップは残す）"),
     "remove_links": ("移除开机启动、快捷方式和 Windows 应用登记", "Remove startup and other shortcuts and the Windows apps entry", "ログイン項目、ショートカット、Windows のアプリ登録を削除"),
     "remove_app": ("删除程序、设置、本地凭据和 tools/ 下的 AI 命令行", "Delete program, settings, local credentials and AI tools in tools/", "プログラム、設定、ローカル認証情報と tools/ の AI ツールを削除"),
     "remove_keep": ("保留 GitHub 仓库、设备仓库和外部工具", "Keep GitHub repositories, device repositories and external tools", "GitHub と端末のリポジトリ、外部ツールは保持"),

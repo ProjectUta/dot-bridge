@@ -154,7 +154,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
         self.settings.write_text(json.dumps(dict(saved, language="ja")), "utf-8")
         preview = self.invoke("uninstall", "-Preview", "-Language", "en", lang="zh")
         self.assertIn(f"デスクトップのショートカット {self.desktop} を削除します", preview)
-        self.assertIn("Claude の SessionStart フックと BRIDGE_ME を残します。", preview)
+        self.assertTrue(self.calls(preview, "--unmerge-settings"))
         self.settings.write_text(json.dumps(saved), "utf-8")
         # On its own, as from the tray menu: DOTBRIDGE_LANG, which the installer sets for its helpers, or else Windows'.
         self.invoke("uninstall")
@@ -274,7 +274,7 @@ ConvertTo-Json -Compress @(foreach ($s in $found) {
             (self.fixture / "InstallDir").write_text(str(self.wall), "utf-8")
             entry.write_text(str(root), "utf-8")
             output = self.invoke("uninstall")
-            self.assertIn("SessionStart hooks", output)
+            self.assertTrue(self.calls(output, "--unmerge-settings"))   # from the Apps entry too (-NoNotify)
             self.assertEqual(entry.exists(), root != self.wall)
             self.assertFalse((self.fixture / "InstallDir").exists())
 
@@ -892,8 +892,9 @@ class UninstallTests(unittest.TestCase):
         helper.write_text(contents, "utf-8-sig")
         return script
 
-    def dry_run(self, mode, *, remove=False, probe=0, cleanup=0, expected=0, lang="zh", language="", culture=""):
-        script = self.sandbox_script()
+    def dry_run(self, mode, *, remove=False, probe=0, cleanup=0, expected=0, lang="zh", language="", culture="",
+                script=None):
+        script = script or self.sandbox_script()
         harness = Path(__file__).parent / "fixtures/uninstall_dry_run.ps1"
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
@@ -934,17 +935,72 @@ class UninstallTests(unittest.TestCase):
                 self.assertIn("Python 无法运行", output)
                 self.assertNotIn("farewell", output)
 
-    def test_default_cleanup_warns_and_uses_mode_identity_rule(self):
+    def test_every_mode_cleans_up_the_settings_with_one_identity_rule(self):
+        # Leaving, staying and not notifying (the Apps entry) alike: the hooks go and BRIDGE_ME goes back as recorded,
+        # with no option that changes it. A failure is a warning when the files stay.
         self.python.touch()
-        for mode in ("Leave", "Stay"):
+        for mode in ("Leave", "Stay", "NoNotify"):
             with self.subTest(mode=mode):
                 output = self.dry_run(mode, cleanup=1)
                 calls = [line for line in output.splitlines() if line.startswith("PY ")]
-                self.assertTrue(any("farewell" in line and "--dry-run" in line for line in calls))
+                self.assertEqual(any("farewell" in line and "--dry-run" in line for line in calls), mode != "NoNotify")
                 clean, = [line for line in calls if "--unmerge-settings" in line]
                 self.assertIn("--dry-run", clean)
-                self.assertEqual("--drop-identity" in clean, mode == "Leave")
+                self.assertNotIn("--drop-identity", clean)
                 self.assertIn("请手动核对", output)
+                self.assertNotIn("BRIDGE_ME", output)
+
+    def test_settings_are_taken_back_before_the_folder_with_their_record_goes(self):
+        # The record of BRIDGE_ME lives in data\: the cleanup runs first, and when it fails nothing is deleted.
+        self.python.touch()
+        output = self.dry_run("NoNotify", remove=True)
+        self.assertLess(output.index("--unmerge-settings"), output.index("整个目录"))
+        output = self.dry_run("NoNotify", remove=True, cleanup=1, expected=1)
+        self.assertIn("没有删除安装目录", output)
+        self.assertNotIn("整个目录", output)
+
+    def test_without_python_the_record_of_bridge_me_is_shown_before_the_folder_goes(self):
+        # The cleanup cannot run, so BRIDGE_ME is not taken back either: the warning says where its record is and what
+        # to do, and prints it, since -RemoveFiles deletes it with the data folder. No record, nothing to say.
+        record = self.root / "data/claude-identity.json"
+        record.parent.mkdir()
+        record.write_text(json.dumps({"folders": [{"folder": "work/chat", "before": "absent", "me": "bob"}]}), "utf-8")
+        output = self.dry_run("NoNotify", remove=True, probe=103)
+        self.assertIn("BRIDGE_ME 也没有收回", output)
+        self.assertLess(output.index('"before": "absent"'), output.index("整个目录"))
+        record.unlink()
+        self.assertNotIn("BRIDGE_ME", self.dry_run("NoNotify", remove=True, probe=103))
+
+    def test_a_folder_that_is_not_an_installation_has_no_settings_to_clean(self):
+        # Only -NoNotify gets this far without an installation: no cleanup runs, and no warning about its Python.
+        self.python.touch()
+        self.assertIn("--unmerge-settings", self.dry_run("NoNotify"))
+        (self.root / "installed_commit.txt").unlink()
+        output = self.dry_run("NoNotify")
+        self.assertIn("不是安装目录", output)
+        self.assertNotIn("--unmerge-settings", output)
+        self.assertNotRegex(output, r"Python\s+无法运行")
+
+    def test_an_older_installed_helper_gives_way_to_the_one_beside_the_script(self):
+        # The installed helper here only knows --unmerge-settings (no record of BRIDGE_ME): the newer one beside
+        # this script cleans up instead; an installed one that keeps records is used as it is.
+        # The script runs from a checkout of the source, next to its own (newer) helper, not from the install folder.
+        self.python.touch()
+        checkout = self.root.parent / (self.root.name + " checkout")
+        checkout.mkdir()
+        self.addCleanup(shutil.rmtree, checkout, True)
+        script = checkout / "uninstall_windows.ps1"
+        shutil.copyfile(self.sandbox_script(), script)
+        shutil.copytree(self.root / "swall", checkout / "swall")
+        source = Path(__file__).resolve().parents[1]
+        shutil.copyfile(source / "install_snapshot.py", checkout / "install_snapshot.py")
+        for installed, used in (("# --unmerge-settings", checkout / "install_snapshot.py"),
+                                ("# --unmerge-settings claude-identity.json", self.root / "install_snapshot.py")):
+            with self.subTest(installed=installed):
+                (self.root / "install_snapshot.py").write_text(installed, "ascii")
+                clean, = [line for line in self.dry_run("NoNotify", script=script).splitlines()
+                          if "--unmerge-settings" in line]
+                self.assertIn(f" {used} --unmerge-settings ", clean)
 
     def test_language_saved_in_the_install_comes_first_then_setup_then_windows(self):
         # The language the app shows (data\settings.json), then -Language (Setup passes its own), then DOTBRIDGE_LANG,

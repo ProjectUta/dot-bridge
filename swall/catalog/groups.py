@@ -16,6 +16,28 @@ MESSAGES = {
         "{name} will be marked as left ({date}) in the member list, then the group will be removed from this device.",
         "メンバーリストで {name} を退出済み（{date}）にしてから、この端末のグループを削除します。",
     ),
+    # What leaving also takes back from the group's working folder (as unlinking does), after one of the above.
+    "grp_leave_workdir": (
+        "还会撤掉 {folder} 里会话开头的信件提醒，账号是 Dot Bridge 加的就删掉或改回原样，你自己写的保留",
+        "The reminder at the start of each session is also taken out of {folder}; the account goes, or goes back to "
+        "what it was, if Dot Bridge added it, and stays if you wrote it.",
+        "{folder} からセッション開始時の手紙のリマインダーも削除します。アカウントは Dot Bridge が追加したものなら"
+        "削除するか元に戻し、ご自身で書いたものは残します。",
+    ),
+    # The same when the reminder is out already (the user took it out) and only the account may go back.
+    "grp_leave_workdir_account": (
+        "还会收回 {folder} 里的账号：是 Dot Bridge 加的就删掉或改回原样，你自己写的保留",
+        "The account in {folder} also goes, or goes back to what it was, if Dot Bridge added it, and stays if you "
+        "wrote it.",
+        "{folder} のアカウントも、Dot Bridge が追加したものなら削除するか元に戻し、ご自身で書いたものは残します。",
+    ),
+    # And the section of CLAUDE.local.md there (the AI handoff instructions in working folders were on).
+    "grp_leave_workdir_rules": (
+        "{folder} 里 CLAUDE.local.md 中 Dot Bridge 写的交接说明也会删掉，你自己写的内容不动",
+        "The handoff section Dot Bridge wrote in CLAUDE.local.md in {folder} also goes; what you wrote there stays.",
+        "{folder} の CLAUDE.local.md に Dot Bridge が書いた引き継ぎ説明も削除します。ご自身の内容はそのままです。",
+    ),
+    "grp_leave_also": ("{text}；{more}", "{text} {more}", "{text}{more}"),
     "grp_invite_note": (
         "给 {name} 发只读仓库邀请；接受后自动 @ 他并附安装链接；装好 Dot Bridge 加入后自动升为写权限。",
         "Sends {name} a read-only repository invitation. Once it is accepted, Dot Bridge @mentions them with "
@@ -261,6 +283,29 @@ DIAGNOSTICS = {
         "Cannot clean up the Claude settings. Check settings.local.json.",
         "Claude 設定を自動で片付けられません。settings.local.json を確認してください。",
     ),
+    "Git 已跟踪该文件夹的 .claude/settings.local.json 或其备份，Dot Bridge 不往里写，免得本机路径和账号被提交进群仓库。"
+    "请先让 Git 不再跟踪它（git rm --cached），或关掉信件提醒": (
+        "Git tracks .claude/settings.local.json or its backup in this folder, so Dot Bridge does not write into it: "
+        "this device's paths and your account would be committed to the group's repository. Have Git stop tracking "
+        "it (git rm --cached), or turn the reminder off.",
+        "このフォルダーの .claude/settings.local.json またはそのバックアップは Git で管理されているため、Dot Bridge は"
+        "書き込みません。この端末のパスとアカウントがグループのリポジトリにコミットされてしまいます。Git の管理から外す"
+        "（git rm --cached）か、リマインダーをオフにしてください。",
+    ),
+    "找不到可用的 Git，无法确认该文件夹的设置不会进 Git": (
+        "No usable Git was found, so Dot Bridge cannot make sure this folder's settings stay out of Git.",
+        "使える Git が見つからないため、このフォルダーの設定が Git に入らないことを確認できません。",
+    ),
+    '该文件夹的 .gitignore 让 Git 不忽略 Dot Bridge 要写的文件，Dot Bridge 不往里写，免得本机路径和账号被提交进群仓库': (
+        "This folder's .gitignore keeps Git from ignoring the files Dot Bridge would write, so Dot Bridge does not write them: this device's paths and your account would be committed to the group's repository.",
+        'このフォルダーの .gitignore により、Dot Bridge が書き込むファイルが Git の対象外になりません。この端末のパスとアカウントがグループのリポジトリにコミットされてしまうため、書き込みません。',
+    ),
+    'Git 已跟踪该文件夹的 CLAUDE.local.md，Dot Bridge 不往里写交接说明，免得本机路径被提交进群仓库。请先让 Git 不再跟踪它（git rm --cached），或关掉“工作目录里的 AI 交接说明”': (
+        "Git tracks CLAUDE.local.md in this folder, so Dot Bridge does not write its handoff instructions into it: this device's paths would be committed to the group's repository. Have Git stop tracking it (git rm --cached), or turn off AI handoff instructions in working folders.",
+        'このフォルダーの CLAUDE.local.md は Git で管理されているため、Dot Bridge は引き継ぎの説明を書き込みません。この端末のパスがグループのリポジトリにコミットされてしまいます。Git の管理から外す（git rm --cached）か、「作業フォルダーの AI 引き継ぎ説明」をオフにしてください。',
+    ),
+    "会话钩子选项必须是布尔值": ("The session hook option must be true or false.",
+                          "セッションフックのオプションは true か false で指定してください。"),
     "目标群组不符": ("The target group does not match.", "対象のグループが一致しません。"),
     "退出预览已变化，请重新预览": ("The leave preview changed. Preview again.", "退出のプレビューが変わりました。再プレビューしてください。"),
     "退出日期已变化，请重新预览": ("The leave date changed. Preview again.", "退出日が変わりました。再プレビューしてください。"),

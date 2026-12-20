@@ -107,7 +107,9 @@ try {
         throw (Get-DotBridgeText "$dir 里没有记着本目录的安装标记（.safety-wall-install），计划任务 $taskName 也不指向这里，确认不了这是安全墙的安装目录，不会删除它，什么都没有改动。旧版安装请先更新安装（重跑安装命令）再卸载；或者自己核对后手动删除这个目录。" "$dir has no installation marker (.safety-wall-install) that records this folder, and the scheduled task $taskName does not point here, so it cannot be confirmed as a safety wall installation folder. It will not be deleted; nothing was changed. Update an older installation first (run the install command again) and then uninstall, or check the folder yourself and delete it by hand." "$dir にはこのフォルダーを記録したインストールマーカー（.safety-wall-install）がなく、タスク $taskName もここを指していないため、安全ウォールのインストール先か確認できません。削除せず、何も変更していません。古いインストールは先に更新（インストールコマンドを再実行）してからアンインストールするか、ご自身で確認してこのフォルダーを手動で削除してください。")
     }
 
-    $cleanSettings = $RemoveFiles -or $mode -ne 'none'
+    # 每种卸载都撤掉本安装写进工作目录的钩子，并按记录收回本安装加的 BRIDGE_ME（使用者自己写的不动）。
+    # 不是安装目录（-NoNotify 才会走到这里）就没有可清理的。
+    $cleanSettings = $isInstall
     $hasPython = $false
     if ($cleanSettings -and $isInstall -and (Test-Path -LiteralPath $python -PathType Leaf)) {
         try {
@@ -129,9 +131,10 @@ try {
     }
     $mainPy = Join-Path $dir 'main.py'
     $snapshotPy = Join-Path $dir 'install_snapshot.py'
-    if (-not (Test-Supports $snapshotPy '--unmerge-settings')) {
+    # 还不会按记录收回 BRIDGE_ME 的旧版（没有 claude-identity.json）也借用旁边的新版。
+    if (-not (Test-Supports $snapshotPy 'claude-identity.json')) {
         $sibling = Join-Path $PSScriptRoot 'install_snapshot.py'
-        if (Test-Supports $sibling '--unmerge-settings') { $snapshotPy = $sibling }
+        if (Test-Supports $sibling 'claude-identity.json') { $snapshotPy = $sibling }
     }
     if ($mode -ne 'none' -and -not (Test-Supports $mainPy 'add_parser("farewell"')) {
         throw (Get-DotBridgeText "$dir 装的安全墙版本还不支持卸载通知。请先按 README 更新安装（拉取后重跑安装命令，带上新的 -Commit），再运行本脚本；或改用 -NoNotify，自己给群里发信说明。什么都没有改动。" "The safety wall installed in $dir does not support uninstall notices yet. Update it first as the README describes (pull, then run the install command again with the new -Commit) and run this script again, or use -NoNotify and write to your groups yourself. Nothing was changed." "$dir の安全ウォールはまだアンインストール通知に対応していません。README のとおり先に更新（取得してから新しい -Commit を付けてインストールコマンドを再実行）してからこのスクリプトを実行するか、-NoNotify を使ってご自身でグループに手紙を送ってください。何も変更していません。")
@@ -201,7 +204,6 @@ try {
     if ($cleanSettings) {
         if ($hasPython) {
             $unmergeArgs = @('-I', '-B', $snapshotPy, '--unmerge-settings', $dir)
-            if ($mode -eq 'leave') { $unmergeArgs += '--drop-identity' }
             if ($DryRun) { $unmergeArgs += '--dry-run' }
             try {
                 & $python @unmergeArgs
@@ -212,6 +214,18 @@ try {
             }
         } else {
             Write-Warning (Get-DotBridgeText "venv 的 Python 无法运行：$python。请手动删掉各关联工作目录的 .claude/settings.local.json 中 hooks.SessionStart 下调用本安装 $dir\main.py session-report 的命令条目。" "The venv Python cannot run · $python. Delete by hand the command entries under hooks.SessionStart that call this installation's $dir\main.py session-report from .claude/settings.local.json in each linked work folder." "venv の Python を実行できません · $python。関連付けた各作業フォルダーの .claude/settings.local.json で、hooks.SessionStart の下にあるこのインストールの $dir\main.py session-report を呼ぶコマンド項目を手動で削除してください。")
+            # BRIDGE_ME 也没收回。记录在 data 里，-RemoveFiles 会把它一起删掉，所以先把内容打出来。
+            $identityRecords = Join-Path $dir 'data\claude-identity.json'
+            if (Test-Path -LiteralPath $identityRecords -PathType Leaf) {
+                Write-Warning (Get-DotBridgeText "BRIDGE_ME 也没有收回。本安装写过的文件夹记在 $identityRecords（内容见下）：before 为 absent 的，请删掉该文件夹设置里的 env.BRIDGE_ME；为 other 的，请改回 value 里的原值；其余的不用动。" "BRIDGE_ME was not taken back either. The folders this installation wrote it into are recorded in $identityRecords (shown below). Where before is absent, delete env.BRIDGE_ME from that folder's settings; where it is other, set it back to the value recorded; leave the rest." "BRIDGE_ME も元に戻していません。このインストールが書き込んだフォルダーは $identityRecords に記録されています（内容は下記）。before が absent のものはそのフォルダーの設定から env.BRIDGE_ME を削除し、other のものは value の元の値に戻してください。それ以外はそのままにしてください。")
+                try { Write-Output ([IO.File]::ReadAllText($identityRecords, (New-Object System.Text.UTF8Encoding $false))) } catch { Write-Warning $_.Exception.Message }
+            }
+            # CLAUDE.local.md 和全局 AI 说明文件里的段落、排除文件里的行也没撤掉；登记表同样在 data 里，先打出来。
+            $hookRecords = Join-Path $dir 'data\hook_folders.json'
+            if (Test-Path -LiteralPath $hookRecords -PathType Leaf) {
+                Write-Warning (Get-DotBridgeText "CLAUDE.local.md 和全局 AI 说明文件里 Dot Bridge 写的段落、Git 排除文件里它加的行也没有撤掉。记录在 $hookRecords（内容见下）：请删掉各 folder 的 CLAUDE.local.md 与 globals 各 path 里 <!-- BEGIN Dot Bridge --> 到 <!-- END Dot Bridge --> 之间的内容，以及各 exclude 文件里 lines 列出的行。" "The sections Dot Bridge wrote in CLAUDE.local.md and the global AI instruction files, and the lines it added to Git exclude files, were not taken back either. They are recorded in $hookRecords (shown below): delete what is between <!-- BEGIN Dot Bridge --> and <!-- END Dot Bridge --> in the CLAUDE.local.md of each folder and in each path under globals, and the lines listed under lines from each exclude file." "CLAUDE.local.md とグローバルな AI 説明ファイルに Dot Bridge が書いた説明、Git の除外ファイルに追加した行も元に戻していません。記録は $hookRecords にあります（内容は下記）。各 folder の CLAUDE.local.md と globals の各 path にある <!-- BEGIN Dot Bridge --> と <!-- END Dot Bridge --> の間と、各 exclude ファイルの lines にある行を削除してください。")
+                try { Write-Output ([IO.File]::ReadAllText($hookRecords, (New-Object System.Text.UTF8Encoding $false))) } catch { Write-Warning $_.Exception.Message }
+            }
         }
     }
     function Remove-DotBridgeLocation {
@@ -228,7 +242,6 @@ try {
     }
     if (-not $RemoveFiles) {
         Remove-DotBridgeLocation
-        if ($mode -eq 'none') { Write-Output (Get-DotBridgeText '保留 Claude SessionStart hooks 和 BRIDGE_ME。' 'Keeping the Claude SessionStart hooks and BRIDGE_ME.' 'Claude の SessionStart フックと BRIDGE_ME を残します。') }
         Write-Output (Get-DotBridgeText '保留设备私钥、凭据管理器中的 API 密钥及外部工作目录。' 'Keeping the device private keys, the API keys in Credential Manager and external work folders.' '端末の秘密鍵、資格情報マネージャーの API キー、外部の作業フォルダーを残します。')
         Write-Output (Get-DotBridgeText "保留 $dir（含 runtime 里的私有 Python、venv、配置和 data 里的信件副本、交接单、日志）。" "Keeping $dir (including the private Python in runtime, the venv and configuration, and the letter copies, handoff files and logs in data)." "$dir を残します（runtime 内の専用 Python、venv、構成と、data 内の手紙のコピー、引き継ぎファイル、ログを含みます）。")
         Write-Output (Get-DotBridgeText "以后要删除安装目录，请运行：powershell -ExecutionPolicy Bypass -File `"$dir\uninstall_windows.ps1`" -NoNotify -RemoveFiles" "To delete the installation folder later, run · powershell -ExecutionPolicy Bypass -File `"$dir\uninstall_windows.ps1`" -NoNotify -RemoveFiles" "後でインストール先を削除するには、次を実行してください · powershell -ExecutionPolicy Bypass -File `"$dir\uninstall_windows.ps1`" -NoNotify -RemoveFiles")

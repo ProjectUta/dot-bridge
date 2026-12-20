@@ -17,12 +17,13 @@ import zipfile
 
 import main
 import install_snapshot
-from swall import device_paths, device_rules, webui, projects, project_archive, sendcli, send, toolrun
+from swall import device_paths, hooks, webui, projects, project_archive, sendcli, send, toolrun
 from swall import device_files as transfers
 from swall import device_thumbs as thumbs
 from swall import device_attachments as files, device_cloud as cloud, device_mail as mail
 from swall import device_project as project, device_protocol as p, device_scan, devices, handoff
-from swall.state import Store, write_json
+from swall.gitio import Git
+from swall.state import Store, read_json, write_json
 
 
 PIXEL = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
@@ -88,19 +89,34 @@ class Delivery(unittest.TestCase):
         self.sections = dict(done=["check tests"], unfinished=[], next=["review"], notes=[])
         self.card = dict(self.project, **self.sections, from_ai="AI")
 
+    def turn_on(self, *, globals_=False, project=False, folders=()):
+        """The user turning the settings on, as the window does (consent for the global files: those there now)."""
+        settings = read_json(self.store.data / "settings.json")
+        settings.update({"global_instructions": True} if globals_ else {}, **({"project_instructions": True}
+                                                                              if project else {}))
+        write_json(self.store.data / "settings.json", settings)
+        return hooks.reconcile(self.root, self.config, self.store.data, add=folders, add_globals=globals_)
+
     def test_global_rules_startup_roster_and_cleanup(self):
         originals = {self.claude: b"my rules", self.codex: "个人说明\r\nkeep".encode(), self.gemini: b"\xef\xbb\xbfnotes\n"}
         (self.home / ".codex").mkdir()
         for path, original in originals.items():
             path.parent.mkdir()
             path.write_bytes(original)
+        # Starting writes nothing into the global files the user did not turn on (off by default).
         api = webui.Api(self.config, self.store)
+        for path, original in originals.items():
+            self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(api.client_preferences()["project_instructions_files"], [])
+        shown = api.client_preferences()["global_instructions_preview"]
+        self.assertEqual(shown["files"], sorted(map(str, originals), key=list(map(str, originals)).index))
+        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
         expected = sorted(map(str, originals))
         self.assertEqual(api.client_preferences()["project_instructions_files"], expected)
         self.assertEqual(api.client_devices_status()["project_instructions_files"], expected)
         self.assertFalse((self.home / ".codex/AGENTS.md").exists())
-        with patch.object(device_rules, "_write_target", side_effect=AssertionError):
-            self.assertTrue(device_rules.startup(self.store))
+        with patch.object(hooks, "_write_target", side_effect=AssertionError):
+            self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
         for path, original in originals.items():
             data = path.read_bytes()
             self.assertTrue(data.startswith(original))
@@ -111,7 +127,7 @@ class Delivery(unittest.TestCase):
             else:
                 self.assertNotIn(b"\r", data)
             path.write_bytes(data.replace(b"Notebook", b"stale") + b"user suffix\n")
-        self.assertTrue(device_rules.startup(self.store))
+        self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
         for path in originals:
             self.assertIn(b"Notebook", path.read_bytes())
         self.snap.roster.activity = {}
@@ -122,7 +138,7 @@ class Delivery(unittest.TestCase):
         devices.remember(self.store, self.store.read()["devices"], self.snap)
         for path in originals:
             data = path.read_bytes()
-            self.assertEqual(data.count(device_rules.BEGIN.encode()), 1)
+            self.assertEqual(data.count(hooks.BEGIN.encode()), 1)
             self.assertIn(b"Laptop", data)
             self.assertNotIn(b"Notebook", data)
             self.assertNotIn(b"stale", data)
@@ -132,37 +148,66 @@ class Delivery(unittest.TestCase):
         for path, original in originals.items():
             self.assertEqual(path.read_bytes(), original + b"user suffix\n")
         self.assertEqual(api.client_devices_status()["project_instructions_files"], [])
+        # A section the user took out by hand stays out; the other files keep theirs.
+        self.snap.roster.members[self.peer["id"]] = dict(self.peer, name="Laptop")
+        self.snap.roster.tail = "e"*64
+        devices.remember(self.store, self.store.read()["devices"], self.snap)
+        self.claude.write_bytes(b"my rules")
+        self.snap.roster.members[self.peer["id"]] = dict(self.peer, name="Tablet")
+        self.snap.roster.tail = "f"*64
+        devices.remember(self.store, self.store.read()["devices"], self.snap)
+        self.assertEqual(self.claude.read_bytes(), b"my rules")
+        self.assertIn(b"Tablet", self.gemini.read_bytes())
 
     def test_global_rules_install_toggle_and_uninstall(self):
         os.environ.pop("CODEX_HOME")
         api = webui.Api(self.config, self.store)
-        self.assertIn("not installed", api.client_preferences()["project_instructions_status"])
         codex = self.home / ".codex/AGENTS.md"
         for path in (codex, self.gemini):
             self.assertFalse(path.parent.exists())
+        shown = api.client_preferences()["global_instructions_preview"]
+        self.assertEqual(shown["missing"], ["Claude Code", "Codex CLI", "Antigravity"])
+        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
+        self.assertIn("not installed", api.client_preferences()["project_instructions_status"])
+        for path in (codex, self.gemini):
             path.parent.mkdir()
-        self.assertTrue(device_rules.refresh(self.store, self.config))
-        self.assertTrue(codex.exists() and self.gemini.exists())
-        self.assertTrue(api.client_set_preferences({"project_instructions": False})["ok"])
+        # Installed after the user turned it on: not written without showing them first.
+        self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertFalse(codex.exists() or self.gemini.exists())
-        self.assertTrue(api.client_set_preferences({"project_instructions": True})["ok"])
+        self.assertTrue(api.client_set_preferences({"global_instructions": False})["ok"])
+        shown = api.client_preferences()["global_instructions_preview"]
+        self.assertEqual(shown["files"], [str(codex), str(self.gemini)])
+        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
         self.assertTrue(codex.exists() and self.gemini.exists())
+        self.assertTrue(api.client_set_preferences({"global_instructions": False})["ok"])
+        self.assertFalse(codex.exists() or self.gemini.exists())
+        shown = api.client_preferences()["global_instructions_preview"]
+        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
+        self.assertTrue(codex.exists() and self.gemini.exists())
+        # CODEX_HOME points elsewhere now: the old file is no longer Codex's and loses the section; the new one is
+        # not written until the user is shown it.
         self.codex.parent.mkdir()
         os.environ["CODEX_HOME"] = str(self.codex.parent)
-        self.assertTrue(device_rules.startup(self.store))
-        self.assertFalse(codex.exists())
-        write_json(self.root / "config.json", self.config)
-        install_snapshot.unmerge_all(self.root, False, True)
+        self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
+        self.assertFalse(codex.exists() or self.codex.exists())
+        shown = api.client_preferences()["global_instructions_preview"]
+        self.assertTrue(api.client_set_preferences({"global_instructions": False})["ok"])
+        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
         self.assertTrue(self.codex.exists() and self.gemini.exists())
-        install_snapshot.unmerge_all(self.root, False, False)
+        write_json(self.root / "config.json", self.config)
+        with redirect_stdout(io.StringIO()):
+            install_snapshot.unmerge_all(self.root, True)
+        self.assertTrue(self.codex.exists() and self.gemini.exists())
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(install_snapshot.unmerge_all(self.root, False), [])
         self.assertFalse(self.codex.exists() or self.gemini.exists())
 
     def test_global_rules_refuse_partial_block_and_invalid_utf8(self):
-        for path, data in ((self.codex, device_rules.BEGIN.encode()), (self.gemini, b"\xff")):
+        for path, data in ((self.codex, hooks.BEGIN.encode()), (self.gemini, b"\xff")):
             path.parent.mkdir()
             path.write_bytes(data)
-        self.assertFalse(device_rules.refresh(self.store, self.config))
-        self.assertEqual(self.codex.read_bytes(), device_rules.BEGIN.encode())
+        self.assertFalse(self.turn_on(globals_=True))
+        self.assertEqual(self.codex.read_bytes(), hooks.BEGIN.encode())
         self.assertEqual(self.gemini.read_bytes(), b"\xff")
         self.assertEqual(devices.status(self.store)["project_instructions_files"], [])
 
@@ -171,20 +216,22 @@ class Delivery(unittest.TestCase):
         self.gemini.parent.mkdir()
         folder = self.root / "project"
         folder.mkdir()
-        git = device_rules.Git(folder, create_hooks=False)
+        git = Git(folder, create_hooks=False)
         git.run("init")
-        target = folder / device_rules.FILE
+        target = folder / hooks.RULES
         exclude = folder / ".git/info/exclude"
         exclude.write_bytes(b"# original")
         original = "个人说明\r\nkeep this".encode()
         target.write_bytes(original)
         for name in ("CLAUDE.md", "AGENTS.md", "GEMINI.md"):
             (folder / name).write_bytes(b"shared")
-        self.assertTrue(device_rules.update(self.store, folder))
+        with self.store.edit() as state:
+            state["card_workspaces"] = {"fern/sample": str(folder)}
+        self.assertTrue(self.turn_on(globals_=True, project=True, folders=[folder]))
         first = target.read_bytes()
         self.assertIn(b"Notebook", first)
         self.assertNotIn(b"Desk", first)
-        self.assertTrue(device_rules.update(self.store, folder))
+        self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data, add=[folder]))
         self.assertEqual(target.read_bytes(), first)
         self.assertEqual(exclude.read_bytes().count(b"CLAUDE.local.md"), 1)
         self.assertFalse(git.text("ls-files", "--others", "--exclude-standard", "--", target.name))
@@ -200,7 +247,7 @@ class Delivery(unittest.TestCase):
             self.snap.roster.tail = str(index)*64
             devices.remember(self.store, self.store.read()["devices"], self.snap)
             text = target.read_text(encoding="utf8")
-            self.assertEqual(text.count(device_rules.BEGIN), 1)
+            self.assertEqual(text.count(hooks.BEGIN), 1)
             self.assertNotIn("Notebook", text)
             if name:
                 self.assertIn(name, text)
@@ -208,9 +255,17 @@ class Delivery(unittest.TestCase):
                 self.assertNotIn(self.peer["id"], text)
         self.assertEqual(devices.status(self.store)["project_instructions_files"],
                          sorted(map(str, (target, exclude, self.codex, self.gemini))))
-        self.assertEqual(device_rules.cleanup(self.store), [])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(hooks.clear(self.root), [])
         self.assertFalse(self.codex.exists() or self.gemini.exists())
         self.assertEqual(target.read_bytes(), original + b"\nuser suffix\r\n")
+        # The user's own CLAUDE.local.md is still there: the line that keeps it out of Git stays, said by uninstalling.
+        self.assertEqual(hooks.left_in_git(self.root), [(exclude.resolve(), ["/CLAUDE.local.md"], folder)])
+        self.assertFalse(git.text("ls-files", "--others", "--exclude-standard", "--", target.name))
+        target.unlink()
+        with self.store.edit() as state:
+            state["card_workspaces"] = {}
+        self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertEqual(exclude.read_bytes(), b"# original")
         for name in ("CLAUDE.md", "AGENTS.md", "GEMINI.md"):
             self.assertEqual((folder / name).read_bytes(), b"shared")
@@ -218,44 +273,53 @@ class Delivery(unittest.TestCase):
     def test_rules_skip_ambiguous_markers_and_respect_unlinked_continue_folder(self):
         folder = self.root / "project"
         folder.mkdir()
-        device_rules.Git(folder, create_hooks=False).run("init")
-        target = folder / device_rules.FILE
-        partial = device_rules.BEGIN + "\nuser notes"
+        Git(folder, create_hooks=False).run("init")
+        target = folder / hooks.RULES
+        partial = hooks.BEGIN + "\nuser notes"
         target.write_text(partial, encoding="utf8")
-        self.assertFalse(device_rules.update(self.store, folder))
-        self.assertEqual(target.read_text(encoding="utf8"), partial)
-        target.unlink()
         with self.store.edit() as state:
             state["card_workspaces"] = {"fern/sample": str(folder)}
-        self.assertTrue(device_rules.refresh(self.store, self.config))
+        self.assertFalse(self.turn_on(project=True, folders=[folder]))
+        self.assertEqual(target.read_text(encoding="utf8"), partial)
+        target.unlink()
+        self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertTrue(target.exists())
-        self.assertTrue(device_rules.remove(self.store, folder))
-        self.assertTrue(device_rules.refresh(self.store, self.config))
+        with self.store.edit() as state:
+            state["card_workspaces"] = {}
+        self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertFalse(target.exists())
 
     def test_rules_refuse_tracked_or_unignored_and_keep_existing_exclusion(self):
-        git = device_rules.Git(self.root, create_hooks=False)
+        git = Git(self.root, create_hooks=False)
         git.run("init")
         exclude = self.root / ".git/info/exclude"
-        target = self.root / device_rules.FILE
+        target = self.root / hooks.RULES
         original = b"CLAUDE.local.md\r\n# personal\r\n"
         exclude.write_bytes(original)
-        self.assertTrue(device_rules.update(self.store, self.root))
-        self.assertTrue(device_rules.remove(self.store, self.root))
+        with self.store.edit() as state:
+            state["card_workspaces"] = {"fern/sample": str(self.root)}
+        self.assertTrue(self.turn_on(project=True, folders=[self.root]))
+        self.assertTrue(target.exists())
+        with self.store.edit() as state:
+            state["card_workspaces"] = {}
+        self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertFalse(target.exists())
         self.assertEqual(exclude.read_bytes(), original)
+        with self.store.edit() as state:
+            state["card_workspaces"] = {"fern/sample": str(self.root)}
         (self.root / ".gitignore").write_bytes(b"!CLAUDE.local.md\n")
-        self.assertFalse(device_rules.update(self.store, self.root))
+        self.assertFalse(hooks.reconcile(self.root, self.config, self.store.data, add=[self.root]))
         self.assertFalse(target.exists())
+        self.assertEqual(exclude.read_bytes(), original)
         (self.root / ".gitignore").unlink()
         target.write_bytes(b"tracked")
         oid = git.text("hash-object", "-w", target.name)
         git.run("update-index", "--add", "--cacheinfo", "100644", oid, target.name)
-        self.assertFalse(device_rules.update(self.store, self.root))
+        self.assertFalse(hooks.reconcile(self.root, self.config, self.store.data, add=[self.root]))
         self.assertEqual(target.read_bytes(), b"tracked")
         self.assertEqual(exclude.read_bytes(), original)
         status = devices.status(self.store)["project_instructions_status"]
-        for label in ("Codex", "Antigravity", "CLAUDE.local.md", "could not"):
+        for label in ("Codex", "Antigravity", "CLAUDE.local.md", "Git tracks CLAUDE.local.md in " + str(self.root)):
             self.assertIn(label, status)
 
     def test_browser_stage_validation_and_removal(self):
@@ -888,7 +952,7 @@ class Delivery(unittest.TestCase):
     def test_group_global_language_and_verified_uninstall(self):
         folder = self.root / "garden"
         folder.mkdir()
-        device_rules.Git(folder, create_hooks=False).run("init")
+        Git(folder, create_hooks=False).run("init")
         entry = dict(key="Fern/garden", workdir=str(folder), scope="bridge")
         self.config["repos"].append(entry)
         write_json(self.root / "config.json", self.config)
@@ -896,6 +960,9 @@ class Delivery(unittest.TestCase):
             path.parent.mkdir()
         api = webui.Api(self.config, self.store)
         self.assertEqual(api.client_projects_list()["projects"][0]["added_by"], "group")
+        for path in (self.codex, self.gemini, self.claude):
+            self.assertFalse(path.exists())   # not turned on
+        self.assertTrue(self.turn_on(globals_=True, project=True, folders=[folder]))
         for path in (self.codex, self.gemini, self.claude):
             text = path.read_text("utf8")
             for phrase in ("Fern/garden", "send --group KEY --body-stdin", "--reply-to", "--repo-mode shared",
@@ -908,13 +975,14 @@ class Delivery(unittest.TestCase):
         original = b'{ "user": "original" }\r\n'
         settings.write_bytes(original)
         install_snapshot.merge_settings(self.root, folder, "demo", False)
-        self.codex.write_text(device_rules.BEGIN, encoding="utf8")
-        residue = install_snapshot.unmerge_all(self.root, True, False)
+        self.codex.write_text(hooks.BEGIN, encoding="utf8")
+        with redirect_stdout(io.StringIO()):
+            residue = install_snapshot.unmerge_all(self.root, False)
         self.assertEqual([r["path"] for r in residue], [str(self.codex)])
         self.assertTrue(residue[0]["reason"])
-        self.assertEqual(settings.read_bytes(), original)
+        self.assertEqual(read_json(settings), {"user": "original"})
         self.assertFalse(settings.with_suffix(".json.bak").exists())
-        self.assertFalse(self.claude.exists() or self.gemini.exists() or (folder / device_rules.FILE).exists())
+        self.assertFalse(self.claude.exists() or self.gemini.exists() or (folder / hooks.RULES).exists())
         self.assertNotIn("Dot Bridge", (folder / ".git/info/exclude").read_text())
 
     def test_uninstall_kept_repos_and_shortcut_ownership(self):
@@ -927,13 +995,13 @@ class Delivery(unittest.TestCase):
             link.write_bytes(b"fixture")
             command = self.enterContext(patch.object(install_snapshot.subprocess, "run"))
             command.return_value.stdout = json.dumps(["other.exe", "tray"]).encode()
-            residue = install_snapshot.unmerge_all(self.root, False, False)
+            residue = install_snapshot.unmerge_all(self.root, False)
             self.assertEqual(residue[0]["path"], str(link))
             self.assertTrue(link.exists())
             command.return_value.stdout = json.dumps([str(self.root / "Dot Bridge.exe"), "tray"]).encode()
         with (redirect_stdout(io.StringIO()) as report,
               patch.object(install_snapshot, "_installer_language", return_value="en")):
-            self.assertEqual(install_snapshot.unmerge_all(self.root, False, False), [])
+            self.assertEqual(install_snapshot.unmerge_all(self.root, False), [])
         self.assertIn("Fern/garden", report.getvalue())
         self.assertIn("(kept)", report.getvalue())
         self.assertFalse(link.exists())
@@ -1330,7 +1398,7 @@ class Delivery(unittest.TestCase):
                 patch.object(api, "_available_targets", return_value=["codex"]), \
                 patch.object(project.groupadmin, "_workdir", return_value=folder) as match, \
                 patch.object(mail.remote, "current", return_value=self.snap), patch.object(mail, "check_original"), \
-                patch.object(device_rules, "update") as update_rules, \
+                patch.object(hooks, "reconcile") as update_rules, \
                 patch.object(project, "check"), patch.object(project, "checkout") as checkout, \
                 patch.object(mail, "check_handoff"), patch.object(handoff, "_open_target") as opened:
             git.return_value.text.return_value = "https://github.com/Fern/wrong.git"
@@ -1368,7 +1436,8 @@ class Delivery(unittest.TestCase):
             self.assertIn("--continues " + item["id"], note)
             self.assertIn("check tests", note)
             self.assertEqual(update_rules.call_count, 2)
-            update_rules.assert_called_with(self.store, str(folder))
+            # Its CLAUDE.local.md (when the user has turned it on) is the hooks module's: the folder may get one now.
+            update_rules.assert_called_with(self.store.data.parent, self.config, self.store.data, add=[str(folder)])
             checkout.assert_called_with(self.config, str(folder), self.project)
             first, second = opened.call_args_list
             self.assertEqual(first.args, (str(handoff.note_path(self.store, records[0]["note"]).parent),))
@@ -1504,7 +1573,7 @@ class Delivery(unittest.TestCase):
                 patch.object(handoff.apibackends, "analyze", return_value={"response": "Advice"}), \
                 patch.object(project, "Git") as git, patch.object(project.groupadmin, "_workdir", return_value=folder), \
                 patch.object(mail.remote, "current", return_value=self.snap), patch.object(mail, "check_original"), \
-                patch.object(device_rules, "update"), patch.object(project, "check"), \
+                patch.object(hooks, "reconcile"), patch.object(project, "check"), \
                 patch.object(project, "checkout") as checkout, patch.object(mail, "check_handoff"), \
                 patch.object(handoff, "_open_target") as opened, patch.object(handoff, "_copy_text") as copied:
             git.return_value.text.return_value = "https://github.com/Fern/sample.git"

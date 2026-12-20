@@ -190,6 +190,20 @@ def save_selection(config, data, backend):
             command_prefix(config, backend)
         _update_settings_locked(data, {"ai_backend": backend, "ai_choice_pending": False,
                                        "ai_config_backend": config.get("ai_backend")})
+    _sync_hooks(config, data)
+
+
+def _sync_hooks(config, data):
+    """After switching the backend each working folder keeps what it has (hooks.sync): the session hook, kept out
+    of Git, where it is; none where there is none. Whether it is there is the user's choice in the working folder
+    card, not the backend's. A scan or a change of groups holding the lock leaves it to the next switch or install."""
+    from .hooks import sync
+    from .state import FileLock, LockBusy
+    try:
+        with FileLock(data / "scan.lock"):
+            sync(data.parent, config, as_is=True)
+    except (LockBusy, OSError, RuntimeError, ValueError):
+        pass
 
 
 def _npm_prefix(command, repos):

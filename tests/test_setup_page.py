@@ -959,6 +959,37 @@ for (const option of options) {
 }
 """)
 
+    def test_linking_a_folder_asks_about_the_reminder_and_says_what_the_handoff_setting_writes(self):
+        # The working folder card's tick, as the group's row offers it; what is confirmed is what is sent. The note
+        # names the setting as the settings do, and the one file it writes.
+        node(self, PAGE + r"""
+const page = await open("step=finish&state=mixed", "zh"), D = window.DotBridgeData, links = [];
+D.linkWorkdir = (...args) => { links.push(args); return Promise.resolve({ok: true}); };
+D.setupChooseFolder = () => Promise.resolve({ok: true, path: "/demo/picked"});
+const choose = () => $("finish-folders-list").querySelectorAll("button").find(b => b.textContent === "选择文件夹");
+const box = () => $("setup-dialog-body").querySelector("input.sheet-checkbox");
+await page.press(choose());
+assert.equal(box().checked, true);
+const words = $("setup-dialog-body").textContent;
+for (const said of ["在这个文件夹的 Claude Code 会话开头提醒信件", "工作目录里的 AI 交接说明", "CLAUDE.local.md"]) {
+  assert.ok(words.includes(said), words);
+}
+assert.ok(!words.includes("项目规则"), words);
+box().checked = false;
+await page.confirm();
+assert.deepEqual(links.at(-1).slice(1), ["/demo/picked", true, false]);
+// A row that offers it off: not ticked; ticked by the user, it is sent ticked.
+const now = JSON.parse(JSON.stringify(await D.setupStatus()));
+now.project_folders.forEach(row => { row.session_hooks = false; });
+D.setupStatus = () => Promise.resolve(now);
+await page.press($("recheck-btn"));
+await page.press(choose());
+assert.equal(box().checked, false);
+box().checked = true;
+await page.confirm();
+assert.deepEqual(links.at(-1).slice(1), ["/demo/picked", true, true]);
+""")
+
     def test_the_handoff_target_is_read_again_when_the_backend_changes(self):
         node(self, PAGE + r"""
 const page = await open("step=ai&state=mixed"), D = window.DotBridgeData, read = D.preferences.bind(D);

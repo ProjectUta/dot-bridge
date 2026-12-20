@@ -9,7 +9,6 @@ from datetime import datetime, timedelta
 from contextlib import nullcontext
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 
@@ -30,15 +29,17 @@ SENT_NAME = re.compile(r"(\d{8}-\d{4})-(.+?)(退出群聊|卸载了安全墙)(?:
 
 
 def check_identity(repo, environ=None):
-    """config 里的 me 必须和本会话、本仓库设置里的 BRIDGE_ME 一致，免得用别人的身份退出或通知。"""
+    """config 里的 me 必须和本会话、本群工作目录设置里的 BRIDGE_ME 一致，免得用别人的身份退出或通知。
+    设置文件就是 Dot Bridge 写 BRIDGE_ME 的那一份（hooks.settings_path）。"""
+    from .hooks import settings_path
     environ = os.environ if environ is None else environ
     me = repo["me"]
     seen = []
     if environ.get("BRIDGE_ME"):
         seen.append(("环境变量 BRIDGE_ME", environ["BRIDGE_ME"]))
-    path = Path(repo["path"]) / ".claude" / "settings.local.json"
+    path = settings_path(repo)
     try:
-        settings = json.loads(path.read_bytes().decode("utf-8-sig"))
+        settings = None if path is None else json.loads(path.read_bytes().decode("utf-8-sig"))
     except (OSError, ValueError):
         settings = None  # 没有或读不出：只核环境变量，设置文件的问题留给卸载脚本的设置清理去报
     env = settings.get("env") if isinstance(settings, dict) else None

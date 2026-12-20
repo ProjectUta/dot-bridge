@@ -1306,9 +1306,17 @@ const assert = require("node:assert/strict");
     assert.ok(data.project_instructions_status.includes("CLAUDE.local.md"));
     assert.ok(data.project_instructions_status.includes("Codex"));
     assert.ok(data.project_instructions_status.includes("Antigravity"));
-    assert.equal((await api.preferences()).project_instructions, true);
-    assert.equal((await api.setPreferences({project_instructions: false})).ok, true);
+    // Both off until the user turns them on; the global files only with what the window showed.
     assert.equal((await api.preferences()).project_instructions, false);
+    assert.equal((await api.setPreferences({project_instructions: true})).ok, true);
+    assert.equal((await api.preferences()).project_instructions, true);
+    const shownGlobal = (await api.preferences()).global_instructions_preview;
+    assert.equal((await api.preferences()).global_instructions, false);
+    assert.equal((await api.setPreferences({global_instructions: true})).ok, false);
+    assert.equal((await api.setPreferences({global_instructions: true, global_confirm: "stale"})).code, "preview_changed");
+    assert.equal((await api.setPreferences({global_instructions: true, global_confirm: shownGlobal.confirm})).ok, true);
+    assert.equal((await api.preferences()).global_instructions, true);
+    assert.equal((await api.setPreferences({project_instructions: false, global_instructions: false})).ok, true);
     const options = await api.deviceCardContinueOptions(pending.id);
     assert.deepEqual(options.targets.options.map(o => o.kind).slice(-3), ["file", "clipboard", "api"]);
     for (const [target, outcome, records] of [["file", "folder", 1], ["file", "folder", 2], ["api-openai", "advised", 3]]) {

@@ -39,9 +39,22 @@ class InstallDocsTests(unittest.TestCase):
     def test_windows_removal_is_bound_and_requires_a_person(self):
         script = (WALL / "uninstall_windows.ps1").read_text("utf-8-sig")
         for token in ("$" + "{dir}及本安装的", "$entry.DotBridgeRoot -ieq $dir", "Read-Host $prompt",
-                      "Claude SessionStart hooks", "BRIDGE_ME", "Remove-Item -LiteralPath $apps"):
+                      "Remove-Item -LiteralPath $apps"):
             self.assertIn(token, script)
         self.assertNotIn("ConfirmPath", script)
+        # Every way of uninstalling, the Apps entry's -NoNotify too, takes back the Claude settings, by one rule.
+        self.assertIn("$cleanSettings = $isInstall", script)
+        self.assertNotIn("--drop-identity", script)
+        # The portable app's uninstall dialog says what its step does: takes back, never "restores backups" (it
+        # keeps the user's backup and only says so; the details are in what it says at the end). Its labels do not
+        # wrap: the line stays of the order of the others.
+        from swall import i18n
+        for language, kept in (("zh", "备份"), ("en", "backups"), ("ja", "バックアップ")):
+            line = i18n.t("remove_hooks", language)
+            self.assertIn(kept, line)
+            self.assertNotRegex(line, "恢复备份|Restore backups|バックアップを復元")
+            others = [i18n.t(key, language) for key in ("remove_stop", "remove_links", "remove_app", "remove_keep")]
+            self.assertLessEqual(len(line), 1.5 * max(map(len, others)), line)
 
     def test_download_blocks_check_exact_names_and_clean_up(self):
         text = (WALL / "README.md").read_text("utf-8")
@@ -85,9 +98,9 @@ class InstallDocsTests(unittest.TestCase):
     def test_readme_explains_default_cleanup_and_optional_removal(self):
         text = (WALL / "README.md").read_text("utf-8")
         section = text.split("## 卸载与退出群聊", 1)[1].split("\n## ", 1)[0]
-        self.assertRegex(section, r"-Leave[^。]*-Stay[^。]*执行第 1 步")
+        self.assertIn("三种选择都执行第 1 步", section)
         self.assertRegex(section, r"1\. [^。]*SessionStart[^。]*接了自己操作的保留")
-        self.assertRegex(section, r"退出群聊时[^。]*BRIDGE_ME[^。]*删")
+        self.assertRegex(section, r"BRIDGE_ME[^。]*记录收回：原来没有的删掉，原来是别的值的改回")
         self.assertIn("默认卸载保留安装目录和数据", section)
         self.assertRegex(section, r"-RemoveFiles[^。]*--remove-files[^。]*才删除整个安装目录[^。]*确认")
         self.assertNotIn("删干净", section)

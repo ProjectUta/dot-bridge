@@ -14,7 +14,7 @@
 ## 1. 桥只占 `.bridge/` 一个文件夹（已定）
 
 1. 桥的文件放在 `.bridge/` 下，包括 PROTOCOL、TEMPLATE、contracts（成员名单）、README、VERSION、inbox、archive、status。默认建桥提交只包含这些路径。可选的仓库入口见 §1.3。
-2. AI 的入口是本机的 `.claude/settings.local.json`（被 gitignore，不进仓库）：`env.BRIDGE_ME` + SessionStart hook（`session-report`）。hook 的输出告诉 AI"本仓库有群聊，按 `.bridge/PROTOCOL.md` 办"。
+2. AI 的入口是本机的 `.claude/settings.local.json`（Dot Bridge 写进该仓库的 Git 排除文件，不进仓库；已被 Git 跟踪时不写）：`env.BRIDGE_ME` + SessionStart hook（`session-report`）。hook 的输出告诉 AI"本仓库有群聊，按 `.bridge/PROTOCOL.md` 办"。
 3. 可勾选在 AGENTS.md 追加“本仓库的 AI 群聊见 .bridge/PROTOCOL.md，按其中规则办。”，默认不勾。勾选后须在预览里单独列出该文件全文。
 4. 每个群有告警范围 `scope`：
    - `"bridge"`（新群默认）：安全墙只审 `.bridge/**`。项目代码、CLAUDE.md 等的改动交给该仓库自己的代码审查，Dot Bridge 不报。
@@ -105,7 +105,7 @@
 
 ### 4.9 退出群（已定）
 
-侧边栏“退出群”和 `leave-group <键>` 先预览，确认哈希后执行。可写群保留本人名单行，将平台改为“已退出（YYYY-MM-DD）”，只推送这项名单改动。推送成功后清理本机该群的配置、状态、设置、队列、交接和 Dot Bridge 专用克隆。工作目录及其设置、GitHub 仓库访问权均保留。只读群在预览中说明“只读群无法通知其他成员，只会从本机移除”。已退出或尚无本人名单行时也只清理本机。
+侧边栏“退出群”和 `leave-group <键>` 先预览，确认哈希后执行。可写群保留本人名单行，将平台改为“已退出（YYYY-MM-DD）”，只推送这项名单改动。推送成功后清理本机该群的配置、状态、设置、队列、交接和 Dot Bridge 专用克隆，并照解除关联的规则撤掉本安装写进工作目录的钩子与 `BRIDGE_ME`（`swall/hooks.py`；撤不掉的留给卸载），预览里说明这一点。工作目录本身、使用者自己的设置、GitHub 仓库访问权均保留。只读群在预览中说明“只读群无法通知其他成员，只会从本机移除”。已退出或尚无本人名单行时也只清理本机。
 
 其他成员确认审核后，Dot Bridge 比较审核前后的名单。新增退出标记产生 member_left“<name> 于 <日期> 退出群聊”，同群同人同日期只记录一次。新增在群成员产生 member_joined“<name> 已加入群 <label>”，与邀请方的授予写权限通知流程去重。首次审核建立基准。卸载命令 farewell --leave/--stay 沿用原流程。
 

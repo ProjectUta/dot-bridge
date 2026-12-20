@@ -466,7 +466,7 @@ class BridgeAdminTests(GroupAdminFixture):
                                                                      allow_existing=True))
         self.assertFalse(self.store.read().get("roster_retry", {}).get(KEY))
 
-    def test_leave_notifies_marks_and_preserves_workdir(self):
+    def test_leave_notifies_marks_and_takes_back_what_it_wrote_into_the_workdir(self):
         write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         self.created(workdir=self.work.repo)
         self.writer.run("pull", "--ff-only")
@@ -485,8 +485,11 @@ class BridgeAdminTests(GroupAdminFixture):
         remote = Git(self.origin)
         self.assertIn("alice", parser.parse_departed(remote.contracts("main").decode()))
         self.assertEqual(set(remote.diff_modes("main^", "main")), {bridge.CONTRACTS})
-        self.assertEqual(read_json(self.settings), {})
+        # As unlinking: the hook and BRIDGE_ME this installation wrote go (here all the settings held, so the file
+        # goes), the folder and what else is in it stay, and nothing is left recorded.
+        self.assertFalse(self.settings.exists())
         self.assertEqual(personal.read_bytes(), b"keep")
+        self.assertFalse((self.config.parent / "data/hook_folders.json").exists())
         self.assertFalse(Path(entry["path"]).parent.exists())
         self.assertFalse(read_json(self.config)["repos"])
 

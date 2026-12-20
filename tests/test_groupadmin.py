@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import main
-from swall import changes, groupadmin as admin, history, send
+from swall import changes, groupadmin as admin, history, hooks, send
 from swall.gitio import Git
 from swall.scan import ack, scan
 from swall.state import LockBusy, Store, read_json, write_json
@@ -349,7 +349,10 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(self.store.read()["invite_checks"], {"other/group": 20})
         self.assertFalse(self.store.read().get("join_requests"))
         self.assertEqual(read_json(self.store.data / "settings.json")["starred"], {"other/group": ["keep"]})
-        self.assertEqual(read_json(self.settings), {})
+        # The working folder loses what this installation wrote into it, as unlinking takes it back: here all the
+        # settings held, so the file goes, and nothing stays recorded.
+        self.assertFalse(self.settings.exists())
+        self.assertFalse((self.config.parent / "data/hook_folders.json").exists())
         self.assertEqual(self.work.text("rev-parse", "HEAD"), self.tip)
         self.assertEqual(Git(self.origin).text("rev-parse", "main"), self.tip)
 
@@ -693,65 +696,124 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(original, self.config.read_bytes())
         self.assertTrue(Path(entry["path"]).is_dir())
 
-    def test_project_instructions_follow_link_preference_and_leave(self):
+    def test_project_and_global_instructions_only_when_turned_on(self):
+        # Nothing is written into CLAUDE.local.md or the global AI files until the user turns each on; the global
+        # files only after the window was shown what goes where (global_confirm). Turning one off takes out only
+        # its section, the user's own text as it was. The session hook is the working folder's own tick, not these
+        # settings'.
         global_file = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "CLAUDE.md"
         global_file.parent.mkdir()
+        global_file.write_bytes(b"# mine\r\nkeep me")
         write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         path = self.work.repo / "CLAUDE.local.md"
+        exclude = self.work.repo / ".git/info/exclude"
         added = self.add(workdir=self.work.repo)
         self.assertEqual(added["project_folder"]["path"], str(self.work.repo))
-        self.assertNotEqual(added["project_folder"]["path"], added["path"])
-        self.assertTrue(path.exists())
-        self.assertIn(json.dumps(str(self.work.repo)), global_file.read_text("utf8"))
-        unlinked = admin.link_workdir(self.config, self.store, KEY, None)
-        self.assertIn(json.dumps({KEY: None}), global_file.read_text("utf8"))
-        self.assertFalse(unlinked["project_folder"]["linked"])
+        self.assertTrue(added["session_hooks"])
         self.assertFalse(path.exists())
+        self.assertEqual(global_file.read_bytes(), b"# mine\r\nkeep me")
         api = Api(read_json(self.config), self.store, config_path=self.config)
-        self.assertTrue(api.client_preferences()["project_instructions"])
-        self.assertFalse(api.client_set_preferences(dict(project_instructions=1))["ok"])
-        self.assertTrue(api.client_set_preferences(dict(project_instructions=False))["ok"])
-        before = self.settings.read_bytes()
-        for args in ((KEY, str(self.work.repo), 1), ("unknown", str(self.work.repo), True), (KEY, None, True)):
-            self.assertFalse(api.client_link_workdir(*args)["ok"])
-        self.assertFalse(api.client_group_project_folders()[0]["linked"])
-        linked = api.client_link_workdir(KEY, str(self.work.repo), True)
-        self.assertEqual(linked["project_folder"], added["project_folder"])
-        self.assertEqual(api.client_group_project_folders(), [linked["project_folder"]])
-        self.assertFalse(path.exists())
-        self.assertEqual(self.settings.read_bytes(), before)
-        api = Api(read_json(self.config), self.store, config_path=self.config)
+        prefs = api.client_preferences()
+        self.assertEqual((prefs["project_instructions"], prefs["global_instructions"]), (False, False))
+        self.assertEqual(prefs["global_instructions_preview"]["files"], [str(global_file)])
+        self.assertIn(json.dumps(str(self.work.repo)), prefs["global_instructions_preview"]["body"])
+        hooked = self.settings.read_bytes()
+
         self.assertTrue(api.client_set_preferences(dict(project_instructions=True))["ok"])
-        self.assertTrue(path.exists())
-        self.assertIn("SessionStart", read_json(self.settings)["hooks"])
-        self.assertIn(json.dumps(str(self.work.repo)), global_file.read_text("utf8"))
-        files = sorted(map(str, (path, path.parent / ".git/info/exclude", self.settings, global_file)))
+        self.assertIn(hooks.BEGIN, path.read_text("utf8"))
+        self.assertIn(b"/CLAUDE.local.md", exclude.read_bytes())
+        self.assertEqual(self.settings.read_bytes(), hooked)
+        self.assertEqual(self.work.run("status", "--porcelain").stdout, b"")
+        self.assertEqual(global_file.read_bytes(), b"# mine\r\nkeep me")
+
+        for values in (dict(global_instructions=True), dict(global_instructions=1),
+                       dict(global_instructions=False, global_confirm="x")):
+            self.assertFalse(api.client_set_preferences(values)["ok"], values)
+        stale = api.client_set_preferences(dict(global_instructions=True, global_confirm="0" * 16))
+        self.assertEqual((stale["ok"], stale["code"]), (False, "preview_changed"))
+        self.assertEqual(global_file.read_bytes(), b"# mine\r\nkeep me")
+        shown = api.client_preferences()["global_instructions_preview"]["confirm"]
+        self.assertTrue(api.client_set_preferences(dict(global_instructions=True, global_confirm=shown))["ok"])
+        text = global_file.read_bytes()
+        self.assertTrue(text.startswith(b"# mine\r\nkeep me\r\n" + hooks.BEGIN.encode()))
+        self.assertIn(json.dumps(str(self.work.repo)).encode(), text)
+        files = sorted(map(str, (path, exclude, self.settings, global_file)))
         self.assertEqual(api.client_preferences()["project_instructions_files"], files)
         self.assertEqual(api.client_devices_status()["project_instructions_files"], files)
-        self.assertTrue(api.client_set_preferences(dict(project_instructions=False))["ok"])
-        self.assertEqual(api.client_devices_status()["project_instructions_files"], [])
+
+        unlinked = admin.link_workdir(self.config, self.store, KEY, None)
+        self.assertFalse(unlinked["project_folder"]["linked"])
         self.assertFalse(path.exists())
-        self.assertNotIn("SessionStart", read_json(self.settings).get("hooks", {}))
+        self.assertNotIn(b"/CLAUDE.local.md", exclude.read_bytes())
+        self.assertIn(json.dumps({KEY: None}).encode(), global_file.read_bytes())
+        for args in ((KEY, str(self.work.repo), 1), ("unknown", str(self.work.repo), True), (KEY, None, True),
+                     (KEY, str(self.work.repo), True, "on")):
+            self.assertFalse(api.client_link_workdir(*args)["ok"])
+        api = Api(read_json(self.config), self.store, config_path=self.config)
+        linked = api.client_link_workdir(KEY, str(self.work.repo), True)
+        self.assertEqual(linked["project_folder"], added["project_folder"])
+        self.assertTrue(path.exists())
+        self.assertIn("SessionStart", read_json(self.settings)["hooks"])
+
+        self.assertTrue(api.client_set_preferences(dict(project_instructions=False))["ok"])
+        self.assertFalse(path.exists())
+        self.assertIn("SessionStart", read_json(self.settings)["hooks"])   # the tick's, not this setting's
+        self.assertTrue(api.client_set_preferences(dict(global_instructions=False))["ok"])
+        self.assertEqual(global_file.read_bytes(), b"# mine\r\nkeep me")
+        self.assertEqual(api.client_devices_status()["project_instructions_files"],
+                         sorted(map(str, (exclude, self.settings))))
+
         self.assertTrue(api.client_set_preferences(dict(project_instructions=True))["ok"])
+        shown = api.client_preferences()["global_instructions_preview"]["confirm"]
+        self.assertTrue(api.client_set_preferences(dict(global_instructions=True, global_confirm=shown))["ok"])
         self.push = False
         preview = api.client_leave_group_preview(KEY)
         self.assertTrue(path.exists())
         self.assertTrue(api.client_leave_group_confirm(KEY, preview["preview_hash"], True)["ok"])
-        self.assertFalse(path.exists())
-        self.assertFalse(global_file.exists())
+        self.assertFalse(path.exists() or self.settings.exists())
+        # No group left and no other device: the global section has nothing to say and goes; the user's text stays.
+        self.assertEqual(global_file.read_bytes(), b"# mine\r\nkeep me")
+        self.assertEqual(self.work.run("status", "--porcelain").stdout, b"")
         self.assertEqual(api.client_projects_list()["projects"], [])
 
-    def test_unlink_preserves_modified_hook(self):
+    def test_removal_takes_out_our_hook_as_unlinking_does_and_keeps_one_with_added_commands(self):
+        # One rule for taking the hook out (install_snapshot.unmerge_settings, as uninstalling): the command this
+        # installation wrote goes, also with a key the user added; one the user added commands to stays.
         write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         self.add(workdir=self.work.repo)
         settings = read_json(self.settings)
-        hooks = settings["hooks"]["SessionStart"][0]["hooks"]
-        custom = dict(hooks[0], timeout=75)
-        hooks.append(custom)
+        entries = settings["hooks"]["SessionStart"][0]["hooks"]
+        extended = dict(entries[0], command=entries[0]["command"] + " && echo mine")
+        entries.extend((dict(entries[0], timeout=75), extended))
         write_json(self.settings, settings)
         admin.remove_group(self.config, self.store, KEY)
         self.assertFalse((self.work.repo / "CLAUDE.local.md").exists())
-        self.assertEqual(read_json(self.settings), {"hooks": {"SessionStart": [{"hooks": [custom]}]}})
+        self.assertEqual(read_json(self.settings), {"hooks": {"SessionStart": [{"hooks": [extended]}]}})
+
+    def test_removal_keeps_the_users_own_identity(self):
+        # BRIDGE_ME goes back as it was before the group was added: the user's own (here the same name) stays.
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
+        self.settings.parent.mkdir(exist_ok=True)
+        write_json(self.settings, {"env": {"BRIDGE_ME": "bob"}})
+        self.add(workdir=self.work.repo)
+        self.assertEqual(len(read_json(self.settings)["hooks"]["SessionStart"]), 1)
+        admin.remove_group(self.config, self.store, KEY)
+        self.assertEqual(read_json(self.settings), {"env": {"BRIDGE_ME": "bob"}})
+        self.assertFalse((self.config.parent / "data/claude-identity.json").exists())
+
+    def test_removal_keeps_an_identity_it_cannot_tell_and_its_record(self):
+        # Recorded "unknown" (an older version wrote it, and the backup holds the same name): it stays, and so does
+        # its record, as uninstalling keeps them.
+        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
+        self.add(workdir=self.work.repo)
+        records = self.config.parent / "data/claude-identity.json"
+        data = read_json(records)
+        data["folders"][0]["before"] = "unknown"
+        write_json(records, data)
+        write_json(self.settings.with_name("settings.local.json.bak"), {"env": {"BRIDGE_ME": "bob"}})
+        admin.remove_group(self.config, self.store, KEY)
+        self.assertEqual(read_json(self.settings), {"env": {"BRIDGE_ME": "bob"}})
+        self.assertEqual([r["before"] for r in read_json(records)["folders"]], ["unknown"])
 
     def test_window_confirmation_and_cli(self):
         api = Api(read_json(self.config), self.store, config_path=self.config)
