@@ -642,6 +642,75 @@ run(async () => {
 });
 """
 
+HOOKS = HEAD + r"""
+// The reminder's tick: what the backend says when the card opens; with a folder linked it changes the folder at
+// once, with none it goes with Link; a change that fails does not happen; the tick waits while a call is out.
+let groups = [{group: "o/g", label: "G", me: "ann", members: ["ann"]}];
+const calls = [];
+let answer = null, hooks = false;
+const reply = (...call) => { calls.push(call); return answer; };
+const page = openPage("drawer.html", {search: "", api: {
+  client_handshake: () => ({ok: true, language: "zh"}),
+  get_settings: () => ({ok: true, language: "zh", theme: "light", options: [], backend: null}),
+  drawer_data: () => ({ok: true, groups: JSON.parse(JSON.stringify(groups)), pending: []}),
+  client_workdir_candidates: group => (hooks === null ? {ok: false, error: "x"}
+                                       : {ok: true, group, candidates: [], session_hooks: hooks}),
+  client_link_workdir: (group, folder, confirmed, session) => reply("link", group, folder, session)
+}});
+const tick = () => byId("workdir-hooks");
+run(async () => {
+  await page.ready;
+  await openFromMenu(page, "G", "工作目录…");
+  assert.equal(tick().closest("label").textContent.trim(), "在这个文件夹的 Claude Code 会话开头提醒信件");
+  assert.equal(tick().checked, false);
+  tick().checked = true;
+  page.fire(tick(), "change");
+  await page.settle();
+  assert.deepEqual(calls, []);               // nothing linked: it goes with Link
+  type(page, "/work/g");
+  let pending = defer();
+  answer = pending.promise;
+  page.fire(byId("workdir-link-btn"), "click");
+  await page.settle();
+  assert.equal(tick().disabled, true);
+  pending.resolve({ok: true, group: "o/g", workdir: "/work/g", session_hooks: true});
+  await page.settle();
+  assert.deepEqual([tick().checked, tick().disabled, card().now], [true, false, "/work/g"]);
+
+  // Linked: unticking takes it out at once (the folder linked again, without it).
+  answer = {ok: true, group: "o/g", workdir: "/work/g", session_hooks: false};
+  tick().checked = false;
+  page.fire(tick(), "change");
+  await page.settle();
+  assert.deepEqual([tick().checked, card().now, card().error], [false, "/work/g", null]);
+  // Ticking it where Git tracks the settings: the reason under the field, the tick as it was.
+  answer = {ok: false, code: "workdir_tracked", error: "Git 已跟踪该文件夹的 .claude/settings.local.json"};
+  tick().checked = true;
+  page.fire(tick(), "change");
+  await page.settle();
+  assert.deepEqual([tick().checked, card().error], [false, "Git 已跟踪该文件夹的 .claude/settings.local.json"]);
+  // No reason from the backend: the card's own sentence.
+  answer = {ok: false, error: ""};
+  tick().checked = true;
+  page.fire(tick(), "change");
+  await page.settle();
+  assert.deepEqual([tick().checked, card().error], [false, "无法更改信件提醒。"]);
+  assert.deepEqual(calls, [["link", "o/g", "/work/g", true], ["link", "o/g", "/work/g", false],
+                           ["link", "o/g", "/work/g", true], ["link", "o/g", "/work/g", true]]);
+
+  // Opened again: as the backend has it; when it cannot say, not ticked (nothing is written unless asked).
+  page.fire(byId("close-workdir-btn"), "click");
+  hooks = true;
+  await openFromMenu(page, "G", "工作目录…");
+  assert.equal(tick().checked, true);
+  page.fire(byId("close-workdir-btn"), "click");
+  hooks = null;
+  await openFromMenu(page, "G", "工作目录…");
+  assert.equal(tick().checked, false);
+  console.log("ok");
+});
+"""
+
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
 class WorkdirCardTests(unittest.TestCase):
@@ -693,6 +762,9 @@ class WorkdirCardTests(unittest.TestCase):
 
     def test_link_change_unlink_and_pick_with_the_backend(self):
         self.node(BACKEND)
+
+    def test_the_reminder_tick_says_and_changes_what_the_folder_has(self):
+        self.assertEqual(self.node(HOOKS), "ok")
 
     def test_it_opens_with_the_folders_found_and_use_this_only_fills_the_field(self):
         self.node(FOUND)

@@ -4801,6 +4801,9 @@ html[data-theme="dark"] .status-pill--danger {
 .workdir-card > .field-note {
   margin-top: var(--df-sp-4);
 }
+.workdir-card > .workdir-hooks-row {
+  margin-top: var(--df-sp-4);
+}
 /* Nothing to unlink: the button keeps its place, so Link does not move. */
 .workdir-unlink-btn.is-unoffered {
   visibility: hidden;

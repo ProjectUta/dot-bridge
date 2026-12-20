@@ -2,7 +2,8 @@
 
 Offline, on the group administration fixture: the folders are local clones whose origin names the group's
 repository. Linking merges the Claude settings into .claude/settings.local.json and backs up what was there;
-unlinking takes out what this installation merged, as uninstalling does when the groups are kept (BRIDGE_ME stays).
+unlinking takes out what this installation merged, as uninstalling does: the hook, and BRIDGE_ME as far as this
+installation added it (recorded when it was first written; the user's own stays).
 A failure changes neither the configuration nor the settings and says why in the interface language, with a code.
 """
 import os
@@ -63,22 +64,30 @@ class WorkdirFixture(GroupAdminFixture):
     def entry(self):
         return next(r for r in read_json(self.config)["repos"] if r["key"] == KEY)
 
+    def records(self):
+        """What BRIDGE_ME was in each folder before this installation first wrote it."""
+        return read_json(installer.identity_records(self.config.parent), {"folders": []})["folders"]
+
 
 class LinkChangeUnlinkTests(WorkdirFixture):
-    def test_modified_hook_and_backup_are_kept(self):
+    def test_hook_given_an_option_by_the_user_is_still_taken_back(self):
+        # The hook is known by its command: a key the user added to its entry (a timeout) does not make it theirs,
+        # so unlinking takes it out as uninstalling does; the settings are as before linking, the backup that held
+        # nothing else goes. A command the user added to it would (see test_hooks).
         self.add()
         work = self.work.repo.resolve()
         path = work / ".claude/settings.local.json"
         path.parent.mkdir()
         write_json(path, {"permissions": {"allow": ["Read"]}})
+        original = path.read_bytes()
         admin.link_workdir(self.config, self.store, KEY, work)
         merged = read_json(path)
         merged["hooks"]["SessionStart"][0]["hooks"][0]["timeout"] = 90
         write_json(path, merged)
         backup = path.with_suffix(".json.bak")
-        before = path.read_bytes(), backup.read_bytes()
         admin.unlink_workdir(self.config, self.store, KEY)
-        self.assertEqual((path.read_bytes(), backup.read_bytes()), before)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertFalse(backup.exists())
 
     def test_link_change_and_unlink_write_and_take_back_the_settings(self):
         self.add()
@@ -92,8 +101,8 @@ class LinkChangeUnlinkTests(WorkdirFixture):
 
         # Link: the account and the session hook are merged in, the file as it was is the backup.
         result = api.client_link_workdir(KEY, "  " + str(work) + "  ")
-        self.assertEqual((result["ok"], result["group"], result["workdir"], result["code"]),
-                         (True, KEY, str(work), "linked"))
+        self.assertEqual((result["ok"], result["group"], result["workdir"], result["code"], result["session_hooks"]),
+                         (True, KEY, str(work), "linked", True))
         self.assertEqual(result["project_folder"]["path"], str(work))
         merged = read_json(settings)
         self.assertEqual(merged["env"]["BRIDGE_ME"], "bob")
@@ -104,25 +113,28 @@ class LinkChangeUnlinkTests(WorkdirFixture):
         self.assertEqual(api.drawer_data()["groups"][0]["workdir"], str(work))
         self.assertEqual(api.client_groups()[0]["workdir"], str(work))
 
-        # Change: the old folder loses the hook (BRIDGE_ME stays, the backup holding nothing else goes), the new one
-        # gets both; it had no settings, so it has no backup.
+        # Change: the old folder loses the hook and the BRIDGE_ME it did not have (the backup holding nothing else
+        # goes), the new one gets both; it had no settings, so it has no backup.
         other = self.clone("second")
         self.assertEqual(api.client_link_workdir(KEY, str(other))["workdir"], str(other))
-        self.assertEqual(read_json(settings), {"permissions": {"allow": ["Read"]}, "env": {"BRIDGE_ME": "bob"}})
+        self.assertEqual(settings.read_bytes(), original)
         self.assertFalse(settings.with_name("settings.local.json.bak").exists())
         moved = other / ".claude/settings.local.json"
         self.assertEqual(self.hooks(read_json(moved)), [self.ours(other)])
         self.assertEqual(read_json(moved)["env"], {"BRIDGE_ME": "bob"})
         self.assertFalse(moved.with_name("settings.local.json.bak").exists())
         self.assertEqual(api.drawer_data()["groups"][0]["workdir"], str(other))
+        self.assertEqual([r["folder"] for r in self.records()], [str(other)])
 
-        # Unlink: the hook goes, BRIDGE_ME stays; the group has no working folder, in the window too.
+        # Unlink: the hook and BRIDGE_ME go, and with them the file they were all of; the group has no working
+        # folder, in the window too.
         self.assertEqual({k: v for k, v in api.client_unlink_workdir(KEY).items() if k in ("ok", "code", "group", "workdir")},
                          dict(ok=True, code="unlinked", group=KEY, workdir=None))
-        self.assertEqual(read_json(moved), {"env": {"BRIDGE_ME": "bob"}})
+        self.assertFalse(moved.exists())
+        self.assertEqual(self.records(), [])
         self.assertIsNone(self.entry()["workdir"])
         self.assertNotIn("workdir", api.drawer_data()["groups"][0])
-        self.assertEqual(read_json(settings), {"permissions": {"allow": ["Read"]}, "env": {"BRIDGE_ME": "bob"}})
+        self.assertEqual(settings.read_bytes(), original)
         # Nothing linked: unlinking again changes nothing and succeeds.
         before = self.config.read_bytes()
         self.assertTrue(api.client_unlink_workdir(KEY)["ok"])
@@ -140,16 +152,88 @@ class LinkChangeUnlinkTests(WorkdirFixture):
         write_json(settings, current)
         backup.write_bytes(b'{"user": "older"}\n')
         self.assertEqual(admin.unlink_workdir(self.config, self.store, KEY)["workdir"], None)
-        self.assertEqual(read_json(settings),
-                         {"env": {"BRIDGE_ME": "bob"}, "hooks": {"SessionStart": [{"hooks": [mine]}]}})
+        self.assertEqual(read_json(settings), {"hooks": {"SessionStart": [{"hooks": [mine]}]}})
         self.assertEqual(backup.read_bytes(), b'{"user": "older"}\n')
 
+    def test_unlink_and_change_take_back_only_the_identity_this_installation_added(self):
+        # The same rule as uninstalling: the user's own BRIDGE_ME stays, one it replaced comes back, one the user
+        # has set since stays; a folder linked again keeps what was recorded the first time.
+        self.add()
+        work = self.work.repo.resolve()
+        settings = work / ".claude/settings.local.json"
+        settings.parent.mkdir()
+        cases = (({"env": {"BRIDGE_ME": "bob"}}, None, {"env": {"BRIDGE_ME": "bob"}}),
+                 ({"env": {"BRIDGE_ME": "carol"}}, None, {"env": {"BRIDGE_ME": "carol"}}),
+                 ({"keep": 1}, "dave", {"keep": 1, "env": {"BRIDGE_ME": "dave"}}),
+                 ({"keep": 1}, None, {"keep": 1}))
+        for number, (initial, change, after) in enumerate(cases):
+            for how in ("unlink", "change"):
+                with self.subTest(initial=initial, change=change, how=how):
+                    write_json(settings, initial)
+                    admin.link_workdir(self.config, self.store, KEY, work)
+                    admin.link_workdir(self.config, self.store, KEY, work)   # the same folder again
+                    self.assertEqual(read_json(settings)["env"]["BRIDGE_ME"], "bob")
+                    if change:
+                        current = read_json(settings)
+                        current["env"]["BRIDGE_ME"] = change
+                        write_json(settings, current)
+                    if how == "change":
+                        admin.link_workdir(self.config, self.store, KEY, self.clone(f"second-{number}"))
+                    admin.unlink_workdir(self.config, self.store, KEY)
+                    self.assertEqual(read_json(settings), after)
+                    self.assertEqual(self.records(), [])
+                    settings.with_name("settings.local.json.bak").unlink(missing_ok=True)
+
+    def test_with_our_hook_taken_out_the_identity_still_goes_back_by_its_record(self):
+        # The user took out only our hook: unlinking and changing take BRIDGE_ME back as uninstalling would, with the
+        # backup that holds nothing else, and drop the record. With the settings gone there is nothing to take back,
+        # so the record goes too. Settings that no longer parse stay as they are, and so does the record, for the
+        # uninstaller to say what to do; unlinking goes on.
+        self.add()
+        work = self.work.repo.resolve()
+        settings = work / ".claude/settings.local.json"
+        backup = settings.with_name("settings.local.json.bak")
+        settings.parent.mkdir()
+        other = self.clone("second")
+
+        def link_then_take_out_the_hook():
+            write_json(settings, {"keep": 1})
+            admin.link_workdir(self.config, self.store, KEY, work)
+            current = read_json(settings)
+            self.assertEqual(current["env"], {"BRIDGE_ME": "bob"})
+            del current["hooks"]
+            write_json(settings, current)
+            self.assertEqual([r["folder"] for r in self.records()], [str(work)])
+
+        link_then_take_out_the_hook()
+        self.assertTrue(self.api().client_unlink_workdir(KEY)["ok"])
+        self.assertEqual((read_json(settings), backup.exists(), self.records()), ({"keep": 1}, False, []))
+
+        link_then_take_out_the_hook()
+        self.assertEqual(self.api().client_link_workdir(KEY, str(other))["workdir"], str(other))
+        self.assertEqual((read_json(settings), backup.exists()), ({"keep": 1}, False))
+        self.assertEqual([r["folder"] for r in self.records()], [str(other)])
+
+        link_then_take_out_the_hook()
+        settings.unlink()
+        self.assertTrue(self.api().client_unlink_workdir(KEY)["ok"])
+        self.assertEqual(self.records(), [])
+
+        link_then_take_out_the_hook()
+        settings.write_bytes(b"{bad")
+        self.assertTrue(self.api().client_unlink_workdir(KEY)["ok"])
+        self.assertIsNone(self.entry()["workdir"])
+        self.assertEqual(settings.read_bytes(), b"{bad")
+        self.assertEqual([r["folder"] for r in self.records()], [str(work)])
+
     def test_without_claude_only_the_configuration_changes(self):
+        # The analysis backend is not Claude (hooks.wanted): linking without the tick writes nothing into the
+        # folder, whatever is installed on this computer.
         write_json(self.store.data / "settings.json", dict(ai_backend="none", ai_config_backend=None))
         self.add()
         api = self.api()
         work = self.work.repo.resolve()
-        self.assertTrue(api.client_link_workdir(KEY, str(work))["ok"])
+        self.assertIs(api.client_link_workdir(KEY, str(work))["session_hooks"], False)
         self.assertFalse((work / ".claude").exists())
         self.assertTrue(api.client_unlink_workdir(KEY)["ok"])
         self.assertFalse((work / ".claude").exists())
@@ -183,7 +267,7 @@ class LinkChangeUnlinkTests(WorkdirFixture):
         with patch.object(main, "ROOT", self.config.parent):
             for folder in (work, other):
                 self.assertEqual(main.main(["link-workdir", KEY, str(folder)]), 0)
-        self.assertEqual(read_json(work / ".claude/settings.local.json"), {"env": {"BRIDGE_ME": "bob"}})
+        self.assertFalse((work / ".claude/settings.local.json").exists())
         self.assertEqual(self.entry()["workdir"], str(other))
 
 
@@ -286,6 +370,8 @@ class FailureTests(WorkdirFixture):
         work = self.work.repo.resolve()
         other = self.clone("second")
         claude = work / ".claude"
+        no_claude_code = patch("swall.hooks.wanted", return_value=False)
+        no_claude_code.start()
         settings = claude / "settings.local.json"
         backup = claude / "settings.local.json.bak"
         claude.mkdir()
@@ -328,6 +414,7 @@ class FailureTests(WorkdirFixture):
             self.assertEqual(((shared / "settings.local.json").read_bytes(), self.config.read_bytes()), (ours, linked))
         finally:
             claude.unlink() if claude.is_symlink() else os.rmdir(claude)
+            no_claude_code.stop()
 
         # With Claude: our hook went in, then the user wrote over the file; nothing of ours is left to take out.
         write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
@@ -345,17 +432,25 @@ class FailureTests(WorkdirFixture):
         settings.parent.mkdir()
         write_json(settings, {"user": "keep"})
         original = settings.read_bytes()
+        records = installer.identity_records(self.config.parent)
         with patch.object(admin, "write_json", side_effect=PermissionError), self.assertRaises(PermissionError):
             admin.link_workdir(self.config, self.store, KEY, work)
         self.assertEqual(settings.read_bytes(), original)
         self.assertFalse(settings.with_name("settings.local.json.bak").exists())
+        self.assertFalse(records.exists())
         admin.link_workdir(self.config, self.store, KEY, work)
         linked, backup = settings.read_bytes(), settings.with_name("settings.local.json.bak").read_bytes()
-        with patch.object(admin, "write_json", side_effect=PermissionError), self.assertRaises(PermissionError):
-            admin.unlink_workdir(self.config, self.store, KEY)
-        self.assertEqual(settings.read_bytes(), linked)
-        self.assertEqual(settings.with_name("settings.local.json.bak").read_bytes(), backup)
-        self.assertEqual(self.entry()["workdir"], str(work))
+        recorded = records.read_bytes()
+        for move in (False, True):   # unlinking, and changing to another folder
+            with patch.object(admin, "write_json", side_effect=PermissionError), self.assertRaises(PermissionError):
+                if move:
+                    admin.link_workdir(self.config, self.store, KEY, self.clone("second"))
+                else:
+                    admin.unlink_workdir(self.config, self.store, KEY)
+            self.assertEqual(settings.read_bytes(), linked)
+            self.assertEqual(settings.with_name("settings.local.json.bak").read_bytes(), backup)
+            self.assertEqual(records.read_bytes(), recorded)
+            self.assertEqual(self.entry()["workdir"], str(work))
 
     def test_the_reasons_in_english_and_japanese(self):
         self.add()

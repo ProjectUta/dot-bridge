@@ -31,9 +31,11 @@ class InstallerAsLibraryTests(GroupAdminFixture):
                 os.environ.pop("DOTBRIDGE_LANG", None)
                 if lang:
                     os.environ["DOTBRIDGE_LANG"] = lang
-                with self.assertRaisesRegex(ValueError, "Claude"):
+                with self.assertRaisesRegex(ValueError, "Claude") as caught:
                     self.add(workdir=self.work.repo)
-                self.assertIn("无法自动合并", printed.getvalue())
+                # What to merge by hand travels with the error (the command line prints JSON on stdout).
+                self.assertIn("无法自动合并", "\n".join(getattr(caught.exception, "notes", [])))
+                self.assertEqual(printed.getvalue(), "")
                 self.assertEqual(self.settings.read_bytes(), b"{bad")
                 self.assertFalse(self.settings.with_suffix(".json.bak").exists())
                 self.assertEqual(self.before, self.config.read_bytes())

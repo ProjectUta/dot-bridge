@@ -35,7 +35,7 @@ The installer is unsigned. If SmartScreen appears, first confirm that the file c
 └──────────────────────────┘       └──────────────────────────┘
 ```
 
-Choose Uninstall Dot Bridge in Settings or run Uninstall.exe. After confirmation it removes integrations, software, configuration and encrypted credentials. User files are kept by default. Scripts below apply to source installs.
+Choose Uninstall Dot Bridge in Settings or run Uninstall.exe. After confirmation it removes integrations, software, configuration and encrypted credentials. User files are kept by default. What it wrote into working folders and global AI instruction files is taken back as in step 1 of the scripts below; your own settings and backups never stop the uninstall, and it says at the end what it kept. Scripts below apply to source installs.
 
 ### 2. Windows updates
 
@@ -172,7 +172,7 @@ Creating a bridge, inviting someone, posting an announcement and leaving a singl
 
 ## Uninstall or leave groups
 
-**To leave just one group**, choose **退出群** (Leave group) in the group menu and confirm. If you have write access, Dot Bridge marks you as having left in the member list, then removes the group's local data and dedicated clone. For read-only groups, removal is local only. Linked working folders, their settings and your GitHub access stay in place.
+**To leave just one group**, choose **退出群** (Leave group) in the group menu and confirm. If you have write access, Dot Bridge marks you as having left in the member list, then removes the group's local data and dedicated clone. For read-only groups, removal is local only. Leaving takes the hook and the CLAUDE.local.md instructions this installation wrote out of the linked working folder and takes back `BRIDGE_ME` as recorded, as unlinking does; the leave preview says so. The folder itself, your own settings and your GitHub access stay in place. Anything it can't take out (settings it can't read or write, or a link) is left as it was for the uninstaller, which says what to do.
 
 **To uninstall Dot Bridge**, run the script for your system from the installation folder. These examples preview uninstallation while keeping your group memberships. After reviewing the preview, remove the dry-run option to proceed.
 
@@ -192,8 +192,8 @@ bash uninstall_mac.sh --stay --dry-run
 
 If a notification fails, uninstallation stops. The script unregisters this installation's tasks and removes matching launchers. On Windows, these include the Dot Bridge shortcuts this installation placed in the Start menu and on the desktop.
 
-1. In linked folders, the script removes this installation's SessionStart hooks only if the commands match exactly. It keeps hooks if you've added commands. When you leave groups, it also removes this installation's `BRIDGE_ME`. Other identities and custom settings stay in place.
-2. By default, the installation folder and data remain, including this installation's API keys in the system credential store. `-Leave`, `-Stay` and their macOS equivalents also perform step 1.
+1. In linked folders, the script removes this installation's SessionStart hooks only if the commands match exactly. It keeps hooks if you've added commands. It takes back the `BRIDGE_ME` this installation added, as recorded when the folder was linked: it deletes one that wasn't there before and puts back any other value that was there before. It keeps one that was already there or that you've changed since. It also keeps one with no record (written by an older version) if it can't confirm who added it, and says so in its output. Other identities and custom settings stay in place. The recorded working folders of groups you've left are cleaned up the same way. The instruction sections this installation wrote into CLAUDE.local.md and the global AI instruction files (CLAUDE.md, AGENTS.md, GEMINI.md) are removed too; what you wrote stays. The lines this installation added to each repository's Git exclude file are removed too (a line stays while a file this installation made is still there, and the uninstaller says so; for a file you had before linking, the line goes once this installation's part is out of it, so `git status` shows it as before); your own lines stay. A backup kept is only mentioned in the output; it never stops the uninstall.
+2. By default, the installation folder and data remain, including this installation's API keys in the system credential store. All three choices perform step 1.
 3. Only `-RemoveFiles` or `--remove-files` deletes the entire installation folder. You must type the full installation path to confirm. This also clears old and new API keys for this installation and keeps the shared GitHub CLI sign-in. Back up any settings and data you want to keep first.
 
 ### What remains after uninstalling

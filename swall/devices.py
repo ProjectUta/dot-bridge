@@ -10,7 +10,7 @@ import time
 from . import device_cloud, device_mail, device_protocol as p, device_repo as remote, groupadmin, i18n, outbox, send
 from .groups import delivery_guard
 from .state import FileLock
-from . import device_files, device_rules
+from . import device_files, hooks
 
 STALE = "设备预览已过期或内容已变化，请重新预览"
 START = ("enable", "join", "reset")
@@ -91,8 +91,9 @@ def status(store, config=None, root=None):
         result["code"] = None
     lang = i18n.current(store.data)
     result["warning"] = i18n.diagnostic(result["warning"], lang)
-    result["project_instructions_status"] = device_rules.status(store, lang)
-    result["project_instructions_files"] = device_rules.files(store, config or {}, root or store.data.parent)
+    root = root or store.data.parent
+    result["project_instructions_status"] = hooks.status(root, store.data, lang)
+    result["project_instructions_files"] = hooks.files(root, config or {})
     result["notices"] = [i18n.diagnostic(note, lang) for note in visible]
     return result
 
@@ -156,7 +157,7 @@ def remember(store, data, snap, messages=None, delivered=(), *, config=None):
                                 requests=list(snap.requests.values()) if active else [],
                                 notices=sorted(ids), notice_ids=ids, dismissed_notices=dismissed, messages=messages)
     if changed:
-        device_rules.refresh(store, config or {})
+        hooks.reconcile(store.data.parent, config or {}, store.data)   # the sections name the devices
 
 
 def discover(config, store, runner=None):

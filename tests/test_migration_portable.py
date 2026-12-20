@@ -145,27 +145,36 @@ class UpgradeTests(unittest.TestCase):
         self.change.assert_called_once()
 
     def test_preserve_foreign_block_and_custom_hook(self):
-        import install_snapshot as hooks
-        from swall import device_rules
+        import install_snapshot as installer
+        from swall import hooks
         old = self.root / "venv/Scripts/python.exe"
         current = self.root / "runtime/cpython/python.exe"
-        block = "user\n" + device_rules.BEGIN + "\n& '" + str(old) + "' -I 'main.py'\n" + device_rules.END + "\n"
-        for path in device_rules._targets().values():
+        block = "user\n" + hooks.BEGIN + "\n& '" + str(old) + "' -I 'main.py'\n" + hooks.END + "\n"
+        targets = hooks.targets()
+        for path in targets.values():
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(block.encode())
-        foreign = self.home / "AGENTS.md"
+        # Another installation's section (not in this one's records) is left alone.
+        foreign = targets["Codex CLI"]
         other = block.replace(str(self.root), str(self.home))
         foreign.write_bytes(other.encode())
-        cmd = hooks.hook_command(self.root, self.home).replace(current.as_posix(), old.as_posix())
+        # The sections an older version of this installation wrote, as it recorded them.
+        (self.root / "data/global_rules.json").write_text(json.dumps(
+            {str(path): {"created": False, "separator": ""} for tool, path in targets.items() if tool != "Codex CLI"}))
+        cmd = installer.hook_command(self.root, self.home).replace(current.as_posix(), old.as_posix())
         settings = self.home / "settings.json"
         settings.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [
             {"command": cmd}, {"command": cmd + " && custom"}]}]}}))
         result = migration.upgrade(self.root)
         self.assertFalse(result["pending"], result)
         self.assertEqual(foreign.read_bytes(), other.encode())
-        self.assertEqual((self.home / "CLAUDE.md").read_bytes(), block.replace(str(old), str(current)).encode())
+        # The global files are written only once the user turns them on in this version: the older version's
+        # sections come out, the user's own text stays, and its records are folded into this one's.
+        for tool in ("Claude Code", "Antigravity"):
+            self.assertEqual(targets[tool].read_bytes(), b"user\n")
+        self.assertFalse((self.root / "data/global_rules.json").exists())
         entries = json.loads(settings.read_bytes())["hooks"]["SessionStart"][0]["hooks"]
-        self.assertEqual(entries[0]["command"], hooks.hook_command(self.root, self.home))
+        self.assertEqual(entries[0]["command"], installer.hook_command(self.root, self.home))
         self.assertEqual(entries[1]["command"], cmd + " && custom")
 
     def test_bad_manifest_and_in_use_interpreter_block_cleanup(self):

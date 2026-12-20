@@ -86,9 +86,9 @@ MESSAGES = {
         '作業フォルダーを開けませんでした。',
     ),
     'project_rules': (
-        '会在这些文件里写一小段交接说明，关掉即删除。Claude 使用全局 CLAUDE.md 和各项目的 CLAUDE.local.md，Codex CLI 使用全局 AGENTS.md，Antigravity 使用全局 GEMINI.md。此开关也控制 Claude 会话提示（.claude/settings.local.json）。',
-        'Dot Bridge adds short handoff instructions to the global Claude CLAUDE.md, each project’s CLAUDE.local.md and to the global AGENTS.md for Codex CLI and GEMINI.md for Antigravity. Turning this off removes them and the Claude session hook (.claude/settings.local.json).',
-        'Claude のグローバル CLAUDE.md、各プロジェクトの CLAUDE.local.md と、Codex CLI のグローバル AGENTS.md、Antigravity のグローバル GEMINI.md に短い引き継ぎ手順を書き込みます。オフにすると、手順と Claude のセッション通知（.claude/settings.local.json）を削除します。',
+        '打开“工作目录里的 AI 交接说明”时，关联的工作目录里会写 CLAUDE.local.md（Git 会忽略它）；打开“全局 AI 说明”时，会在 Claude Code 的全局 CLAUDE.md、Codex CLI 的 AGENTS.md、Antigravity 的 GEMINI.md 末尾写同一段。关掉即删除这一段，你自己写的内容不动。会话开头的信件提醒在各群的“工作目录…”里设。',
+        "With AI handoff instructions in working folders on, Dot Bridge writes CLAUDE.local.md in the linked working folders (Git ignores it); with Global AI instructions on, it adds the same section at the end of the global CLAUDE.md for Claude Code, AGENTS.md for Codex CLI and GEMINI.md for Antigravity. Turning either off removes only that section; what you wrote stays. The letter reminder at the start of sessions is set in each group's Working folder….",
+        '「作業フォルダーの AI 引き継ぎ説明」がオンのときは、関連付けた作業フォルダーに CLAUDE.local.md を書き込みます（Git の対象外）。「グローバルな AI 説明」がオンのときは、Claude Code のグローバル CLAUDE.md、Codex CLI の AGENTS.md、Antigravity の GEMINI.md の末尾に同じ説明を追加します。オフにするとその説明だけを削除し、ご自身の内容はそのままです。セッション開始時の手紙のリマインダーは各グループの「作業フォルダー…」で設定します。',
     ),
     'project_unlinked': (
         '此群未关联工作目录。',
@@ -99,6 +99,16 @@ MESSAGES = {
         '部分项目的本机交接规则未能更新，请检查 Git 跟踪、忽略规则和文件权限。',
         'Some local handoff rules could not be updated. Check Git tracking, ignore rules and file permissions.',
         '一部の引き継ぎルールを更新できませんでした。Git の追跡、除外設定とファイル権限を確認してください。',
+    ),
+    'rules_preview_changed': (
+        '要写的内容已经变了，请再看一遍再打开。',
+        'What would be written has changed. Look at it again before turning it on.',
+        '書き込む内容が変わりました。もう一度確認してからオンにしてください。',
+    ),
+    'rules_tracked': (
+        'Git 已跟踪这些文件夹的 CLAUDE.local.md，Dot Bridge 没往里写：{folders}。请先让 Git 不再跟踪它（git rm --cached）。',
+        'Git tracks CLAUDE.local.md in {folders}, so Dot Bridge did not write into it. Have Git stop tracking it (git rm --cached).',
+        '{folders} の CLAUDE.local.md は Git で管理されているため、Dot Bridge は書き込んでいません。Git の管理から外してください（git rm --cached）。',
     ),
     'rules_not_installed': (
         '未安装，已跳过：{tools}。',

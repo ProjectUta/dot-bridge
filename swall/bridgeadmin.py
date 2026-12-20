@@ -110,8 +110,9 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
         workdir = saved.get("workdir")
     folder = admin._workdir(workdir, key) if workdir is not None else None
     admin._check_locations(store, config["repos"], dest, folder)
-    if folder and admin.backends.selection(config, store.data)[0] == "claude":
-        admin._settings(path.parent.resolve(), folder, me, remove=False, preview=True, rollback=None)
+    if folder:   # what register_clone writes into it, checked first (a settings file that cannot be merged)
+        admin._link_hooks(path.parent.resolve(), folder, me, key, admin.hooks.wanted(config, store.data), None,
+                          preview=True)
     with admin.clone_stage(store, key, dest, not saved or reuse) as tmp:
         git = admin._clone(tmp, key, branch)
         _check_origin(git, key)

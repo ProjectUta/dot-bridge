@@ -67,8 +67,8 @@ uninstall_main() {
 --leave 退出群聊：先通知其余成员，名单里本人平台标为“已退出”，本人名下未读统一标为已读。
 --stay 留在群里，只卸载安全墙：先通知其余成员。
 --no-notify 不通知（例如马上重装）。三者必选其一；在终端运行且未指定时会询问。
---leave 和 --stay 都会清理本安装的 Claude 钩子；--leave 同时清除关联工作目录设置中的 BRIDGE_ME。
---remove-files 也会清理钩子，并需从终端输入完整安装路径确认删除工具、venv、安装时下载的 Python、配置、数据、设备私钥和本安装的 API 密钥。
+三者都会撤掉本安装写进关联工作目录设置的 Claude 钩子和 BRIDGE_ME（你自己写的 BRIDGE_ME 保留）。
+--remove-files 需从终端输入完整安装路径确认，再删除工具、venv、安装时下载的 Python、配置、数据、设备私钥和本安装的 API 密钥。
 --language 提示语言（zh、en 或 ja）；本安装存的界面语言优先。
 --dry-run 校验目录和安装记录并显示操作（含将推送的通知信全文），无需确认。' \
 "Usage: bash uninstall_mac.sh (--leave | --stay | --no-notify) [--note text] [--install-dir path] [--label name] [--language zh|en|ja] [--remove-files] [--dry-run]
@@ -77,8 +77,8 @@ Even when keeping files, it stops this installation's tray and removes its Launc
 --leave leaves your group chats: notifies the other members first, marks you as left in the member list and marks your unread letters as read.
 --stay keeps you in your groups and uninstalls only the safety wall: notifies the other members first.
 --no-notify notifies no one (for example, to reinstall right away). Choose one of the three; in a terminal you are asked if none is given.
---leave and --stay both remove this installation's Claude hooks; --leave also removes BRIDGE_ME from the settings of your linked work folders.
---remove-files also removes the hooks and, once you type the full installation path in a terminal, deletes the tools, venv, the Python downloaded during install, configuration, data, device private keys and this installation's API keys.
+All three remove the Claude hooks and BRIDGE_ME this installation wrote into the settings of your linked work folders (a BRIDGE_ME you set yourself stays).
+--remove-files, once you type the full installation path in a terminal, also deletes the tools, venv, the Python downloaded during install, configuration, data, device private keys and this installation's API keys.
 --language sets the language of the messages (zh, en or ja). The language saved in the installation comes first.
 --dry-run checks the folder and the installation record and shows what would be done (including the full notice letter to be pushed), with no confirmation." \
 '使い方：bash uninstall_mac.sh (--leave | --stay | --no-notify) [--note 追記] [--install-dir 絶対パス] [--label 名前] [--language zh|en|ja] [--remove-files] [--dry-run]
@@ -87,8 +87,8 @@ Even when keeping files, it stops this installation's tray and removes its Launc
 --leave グループチャットを退出します。先にほかのメンバーに通知し、メンバー名簿であなたを退出済みにして、あなた宛ての未読をすべて既読にします。
 --stay グループに残り、安全ウォールだけをアンインストールします。先にほかのメンバーに通知します。
 --no-notify 通知しません（すぐに再インストールする場合など）。3 つのうち 1 つを必ず指定します。ターミナルで指定しなかった場合は確認します。
---leave と --stay はどちらもこのインストールの Claude フックを片付けます。--leave は関連付けた作業フォルダーの設定から BRIDGE_ME も削除します。
---remove-files もフックを片付け、ターミナルでインストール先のフルパスを入力して確認すると、ツール、venv、インストール時にダウンロードした Python、構成、データ、端末の秘密鍵、このインストールの API キーを削除します。
+3 つのどれでも、このインストールが関連付けた作業フォルダーの設定に書き込んだ Claude フックと BRIDGE_ME を片付けます（ご自身で設定した BRIDGE_ME は残します）。
+--remove-files は、ターミナルでインストール先のフルパスを入力して確認すると、ツール、venv、インストール時にダウンロードした Python、構成、データ、端末の秘密鍵、このインストールの API キーも削除します。
 --language メッセージの言語（zh、en、ja）を指定します。インストールに保存された言語が優先されます。
 --dry-run フォルダーとインストール記録を確認し、実行内容（プッシュする通知の手紙の全文を含む）を表示します。確認は不要です。'
                 printf '\n'
@@ -152,9 +152,10 @@ Enter 1, 2 or 3: ' 'アンインストール後もグループに残りますか
     local python="$install_dir/venv/bin/python" notify_args=() unmerge_args=()
     [[ -z $note ]] || notify_args=(--note "$note")
     unmerge_args=(--unmerge-settings "$install_dir")
-    [[ $mode != leave ]] || unmerge_args+=(--drop-identity)
+    # 每种卸载都撤掉本安装写进工作目录的钩子，并按记录收回本安装加的 BRIDGE_ME（使用者自己写的不动）。
+    # 没有安装记录的目录只用 --no-notify 走得到这里，没有可清理的。
     local has_python=0 clean_settings=0
-    if (( remove_files )) || [[ $mode != no-notify ]]; then
+    if (( remove_files || owned )) || [[ $mode != no-notify ]]; then
         clean_settings=1
         if [[ -x $python ]] && "$python" -ISB -c pass >/dev/null 2>&1; then has_python=1; fi
     fi
@@ -164,9 +165,10 @@ Enter 1, 2 or 3: ' 'アンインストール後もグループに残りますか
             "venv の Python を実行できません · ${python}。基になる Python を復元し、インストール先で venv を作り直してから、アンインストールスクリプトを再実行してください。手動で片付ける場合は、関連付けた各作業フォルダーの .claude/settings.local.json で、hooks.SessionStart の下にあるこのインストールの $install_dir/main.py session-report を呼ぶコマンド項目を削除してください。"
     fi
     # 旧版安装没有卸载通知和设置清理。设置清理可借用本脚本旁边（同一仓库）的新版；通知必须先更新安装。
+    # 还不会按记录收回 BRIDGE_ME 的旧版（没有 claude-identity.json）也借用旁边的新版。
     local snapshot_py="$install_dir/install_snapshot.py"
-    if ! grep -qF -- '--unmerge-settings' "$snapshot_py" 2>/dev/null &&
-            grep -qF -- '--unmerge-settings' "$script_dir/install_snapshot.py" 2>/dev/null; then
+    if ! grep -qF -- 'claude-identity.json' "$snapshot_py" 2>/dev/null &&
+            grep -qF -- 'claude-identity.json' "$script_dir/install_snapshot.py" 2>/dev/null; then
         snapshot_py="$script_dir/install_snapshot.py"
     fi
     if [[ $mode != no-notify ]] && ! grep -qF 'add_parser("farewell"' "$install_dir/main.py" 2>/dev/null; then
@@ -262,6 +264,22 @@ Enter 1, 2 or 3: ' 'アンインストール後もグループに残りますか
             printf "$(install_text '警告：venv 的 Python 无法运行：%s。请手动删掉各关联工作目录的 .claude/settings.local.json 中 hooks.SessionStart 下调用本安装 %s/main.py session-report 的命令条目。\n' \
                 "Warning: The venv Python cannot run · %s. Delete by hand the command entries under hooks.SessionStart that call this installation's %s/main.py session-report from .claude/settings.local.json in each linked work folder.\n" \
                 '警告：venv の Python を実行できません · %s。関連付けた各作業フォルダーの .claude/settings.local.json で、hooks.SessionStart の下にあるこのインストールの %s/main.py session-report を呼ぶコマンド項目を手動で削除してください。\n')" "$python" "$install_dir" >&2
+            # BRIDGE_ME 也没收回。记录在 data 里，--remove-files 会把它一起删掉，所以先把内容打出来。
+            local identity_records="$install_dir/data/claude-identity.json"
+            if [[ -f $identity_records ]]; then
+                printf "$(install_text '警告：BRIDGE_ME 也没有收回。本安装写过的文件夹记在 %s（内容见下）：before 为 absent 的，请删掉该文件夹设置里的 env.BRIDGE_ME；为 other 的，请改回 value 里的原值；其余的不用动。\n' \
+                    "Warning: BRIDGE_ME was not taken back either. The folders this installation wrote it into are recorded in %s (shown below). Where before is absent, delete env.BRIDGE_ME from that folder's settings; where it is other, set it back to the value recorded; leave the rest.\n" \
+                    '警告：BRIDGE_ME も元に戻していません。このインストールが書き込んだフォルダーは %s に記録されています（内容は下記）。before が absent のものはそのフォルダーの設定から env.BRIDGE_ME を削除し、other のものは value の元の値に戻してください。それ以外はそのままにしてください。\n')" "$identity_records" >&2
+                /bin/cat -- "$identity_records" >&2 || true
+            fi
+            # CLAUDE.local.md 和全局 AI 说明文件里的段落、排除文件里的行也没撤掉；登记表同样在 data 里，先打出来。
+            local hook_records="$install_dir/data/hook_folders.json"
+            if [[ -f $hook_records ]]; then
+                printf "$(install_text '警告：CLAUDE.local.md 和全局 AI 说明文件里 Dot Bridge 写的段落、Git 排除文件里它加的行也没有撤掉。记录在 %s（内容见下）：请删掉各 folder 的 CLAUDE.local.md 与 globals 各 path 里 <!-- BEGIN Dot Bridge --> 到 <!-- END Dot Bridge --> 之间的内容，以及各 exclude 文件里 lines 列出的行。\n' \
+                    "Warning: The sections Dot Bridge wrote in CLAUDE.local.md and the global AI instruction files, and the lines it added to Git exclude files, were not taken back either. They are recorded in %s (shown below): delete what is between <!-- BEGIN Dot Bridge --> and <!-- END Dot Bridge --> in the CLAUDE.local.md of each folder and in each path under globals, and the lines listed under lines from each exclude file.\n" \
+                    '警告：CLAUDE.local.md とグローバルな AI 説明ファイルに Dot Bridge が書いた説明、Git の除外ファイルに追加した行も元に戻していません。記録は %s にあります（内容は下記）。各 folder の CLAUDE.local.md と globals の各 path にある <!-- BEGIN Dot Bridge --> と <!-- END Dot Bridge --> の間と、各 exclude ファイルの lines にある行を削除してください。\n')" "$hook_records" >&2
+                /bin/cat -- "$hook_records" >&2 || true
+            fi
         fi
     fi
     stop_review_windows

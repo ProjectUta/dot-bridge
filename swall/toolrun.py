@@ -163,9 +163,8 @@ class Tools:
     def __init__(self, config=None, *, root=None, repos=()):
         self.root = (root or ROOT).resolve()
         self.config = configuration(self.root) if config is None else config
-        self.repos = tuple(repos) + tuple(
-            self.root / Path(os.path.expandvars(row[field])).expanduser()
-            for row in self.config.get("repos", ()) for field in ("path", "workdir") if row.get(field))
+        from .locations import group_folders
+        self.repos = tuple(repos) + group_folders(self.config, self.root)
         self._paths = {}
 
     def path(self, name):

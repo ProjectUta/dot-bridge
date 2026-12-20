@@ -19,7 +19,7 @@ import uuid
 import webbrowser
 
 from . import backends, changes, desktop, gitio, health, history, i18n, notices, outbox, placement, richtext, setupapi
-from . import device_attachments, device_files, device_rules, device_staging, private_dir
+from . import device_attachments, device_files, device_staging, hooks, private_dir
 from .dock import PAGE_HOLDS, DockState
 from .groups import analysis_allowed, group_key, group_label
 from .migration import migrate
@@ -466,7 +466,7 @@ class Api(ClientApi):
         self._window = None
         self._config = config
         self._store = store
-        device_rules.startup(store, config)
+        hooks.startup(store.data.parent, config, store.data)   # nothing new; a moved portable folder followed
         self._staging = device_staging.Staging(store)
         self._repos = {group_key(r): r for r in config["repos"]}
         self._write_lock = Lock()
@@ -641,7 +641,7 @@ class Api(ClientApi):
         i18n.save(self._store.data, id)
         if id != before:
             health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
-        device_rules.refresh(self._store, self._config)
+        hooks.reconcile(self._store.data.parent, self._config, self._store.data)   # the sections' language
         if self._set_title:
             self._set_title(id)   # The window's own title, in the new language.
         mode, _ = backends.selection(self._config, self._store.data)

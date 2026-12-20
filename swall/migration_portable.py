@@ -3,7 +3,6 @@ import ctypes
 import json
 import os
 from pathlib import Path
-import re
 import sys
 
 from . import credstore, ghauth, i18n, registration, startup
@@ -108,72 +107,15 @@ def prune(root):
 
 
 def rewrite_integrations(root):
-    import install_snapshot as hooks
-    from . import device_rules as rules
-    from .state import safe_child
+    """What the older install wrote outside its folder, made to run with the bundled Python: through swall.hooks,
+    the one place that writes there (hooks.migrate)."""
+    import install_snapshot as installer
+    from . import hooks
     old = (root / "venv/Scripts/python.exe", root / "venv/python.exe")
-    current = hooks.venv_python(root)
+    current = installer.venv_python(root)
     if current in old or not current.is_file():
         raise FileNotFoundError(current)
-    data = root / "data"
-    targets = rules._targets()
-    files = set(targets.values())
-    files.update(path for path in map(Path, read_json(data / rules.GLOBAL_INDEX, {}))
-                 if path.name in ("CLAUDE.md", "AGENTS.md", "GEMINI.md"))
-    files.update(Path(folder) / rules.FILE for folder in read_json(data / rules.INDEX, {}))
-    settings = {path.with_name("settings.json") for path in files if path.name == "CLAUDE.md"}
-    for repo in json.loads((root / "config.json").read_text("utf-8-sig"))["repos"]:
-        folder = hooks.hook_folder(root, repo, uninstall=True)
-        if folder:
-            settings.add(folder / ".claude/settings.local.json")
-    count = 0
-    with _mutex(data / ".device_rules.guard"):
-        for path in files | settings:
-            if not path.is_absolute() or ".bridge" in (p.lower() for p in path.parts):
-                continue
-            if not path.exists():
-                continue
-            safe_child(path.parent, path.name)
-            if path.resolve() != path:
-                raise ValueError(path.name)
-            original = rules._read(path)
-            if path in settings:
-                obj = json.loads(original.lstrip("\ufeff"), parse_constant=hooks.invalid_constant)
-                changed = False
-                for group in obj.get("hooks", {}).get("SessionStart", []):
-                    for entry in group.get("hooks", []):
-                        cmd = hooks._command_text(entry)
-                        owner, extra = hooks._report_hook(cmd, (root,))
-                        if owner != root or extra:
-                            continue
-                        rewritten = cmd
-                        for exe in old:
-                            for before, after in ((hooks.quote_path(exe), hooks.quote_path(current)),
-                                                  (f'"{exe}"', f'"{current}"'),
-                                                  (f'"{exe.as_posix()}"', f'"{current.as_posix()}"')):
-                                rewritten = re.sub(re.escape(before), lambda _: after, rewritten, flags=re.I)
-                            if str(exe).casefold() in rewritten.casefold() or exe.as_posix().casefold() in rewritten.casefold():
-                                raise ValueError(path.name)
-                        if rewritten != cmd:
-                            entry["command"] = rewritten
-                            changed = True
-                if changed:
-                    hooks.write_settings_file(path, (json.dumps(obj, ensure_ascii=False, indent=2) + "\n").encode())
-                    count += 1
-            elif path.name in ("CLAUDE.md", "AGENTS.md", "GEMINI.md", rules.FILE):
-                match = rules.BLOCK.search(original.removeprefix("\ufeff"))
-                before = next((str(exe).replace("'", "''") for exe in old
-                               if str(exe).replace("'", "''").casefold() in original.casefold()), None)
-                if not before:
-                    continue
-                if rules.BEGIN in original and before.casefold() in original.casefold() and not match:
-                    raise ValueError(path.name)
-                if match and before.casefold() in match[0].casefold():
-                    body = re.sub(re.escape(before), lambda _: str(current).replace("'", "''"),
-                                  match[0].replace("\r\n", "\n"), flags=re.I)
-                    rules._write_target(path, rules._replace(original, body, {}), path.parent)
-                    count += 1
-    return count
+    hooks.migrate(root, old)
 
 
 def shortcuts(root, enabled):

@@ -10,6 +10,7 @@ import plistlib
 import re
 import shlex
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -19,10 +20,10 @@ import unittest
 from unittest.mock import Mock, patch
 
 from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, STAGING_PREFIX, WINDOWS_FILES,
-                              build_dotbridge_app, check_destination, configured_backend, main,
+                              build_dotbridge_app, check_destination, configured_backend, identity_records, main,
                               hook_command, install, marker_text, merge_settings, prepare_config, publish, quote_path,
                               report_setup, shortcut_choice, stage_mac_release, tray_choice, unmerge_all, unmerge_settings,
-                              warn_if_missing)
+                              warn_if_missing, _unguarded_command)
 from swall import health
 from swall.state import write_json
 
@@ -826,6 +827,11 @@ function Set-DotBridgeStartup {}
                                        "example/sky": dict(checked_sha=latest), "example/old": dict(approved_sha=latest)}})
         state.write_text(before, "utf-8")
         (self.destination / "data/settings.json").write_text('{"ai_backend":"claude"}')
+        # An older version wrote its hook into the linked folder, without the guard: the upgrade writes it again in
+        # the current form (a folder without one gets none: tests/test_hooks.py).
+        older = {"type": "command", "command": _unguarded_command(self.destination, workdir)}
+        write_json(workdir / ".claude/settings.local.json",
+                   {"env": {"BRIDGE_ME": "Alice"}, "hooks": {"SessionStart": [{"hooks": [older]}]}})
         output = self.invoke(source, backend=None)
         self.assertEqual(output.splitlines().count("沿用已配置的 AI 后端：claude"), 1)
         self.assertEqual(json.loads(config.read_text("utf-8"))["repos"], repos)
@@ -1625,9 +1631,22 @@ class InstallConfigTests(unittest.TestCase):
         self.prepare("codex")
         self.assertEqual(json.loads(self.config.read_text("utf-8")), data)
 
+    def want(self, *folders):
+        """These folders get the hook from the installer (swall.hooks.sync), as folders linked while Claude was the
+        backend, and taken out by an uninstall that kept the files, get it back: recorded so, whatever was recorded."""
+        path = self.root / "data/hook_folders.json"
+        rows = json.loads(path.read_text("utf-8"))["folders"] if path.exists() else []
+        rows = [row for row in rows if row["folder"] not in {str(folder) for folder in folders}]
+        rows += [dict(folder=str(folder), group=None, roots=[], exclude=None, lines=[], on=True, merged=False)
+                 for folder in folders]
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps({"folders": rows}), "utf-8")
+
     def finish(self, backend="claude", me="Alice", *, preview=False, selftest_code=0):
         data = {"repos": [{"me": me, "workdir": str(self.repo), "path": str(self.root / "clone")}],
                 "ai_backend": backend}
+        if backend == "claude":
+            self.want(self.repo)
         with patch("install_snapshot.subprocess.run") as run:
             run.return_value.returncode = selftest_code
             report_setup(self.root, data, preview=preview)
@@ -1652,6 +1671,7 @@ class InstallConfigTests(unittest.TestCase):
             dict(path=str(private), workdir=None, scope="bridge", me="Bob"),
         ])
         self.config.write_text(json.dumps(data), "utf-8")
+        self.want(self.repo, second, private, legacy)   # a private clone and an old path are never written into
         with patch("install_snapshot.subprocess.run", return_value=subprocess.CompletedProcess([], 0)):
             report_setup(self.root, data, preview=False)
         for folder in (private, legacy):
@@ -1661,7 +1681,7 @@ class InstallConfigTests(unittest.TestCase):
             self.assertEqual(settings["env"]["BRIDGE_ME"], member)
         merge_settings(self.root, legacy, "Alice", False)
         merge_settings(self.root, private, "Bob", False)
-        unmerge_all(self.root, True, False)
+        unmerge_all(self.root, False)
         for folder in (legacy, self.repo, second):
             self.assertFalse((folder / ".claude/settings.local.json").exists())
         self.assertTrue((private / ".claude/settings.local.json").exists())
@@ -1692,7 +1712,8 @@ class InstallConfigTests(unittest.TestCase):
         initial["hooks"]["SessionStart"] = [{"matcher": "resume", "hooks": [keep]}, {"hooks": [hook, keep]}]
         self.assertEqual(json.loads(self.settings.read_text("utf-8")), initial)
         self.finish()
-        self.assertEqual(backup.read_bytes(), original)
+        # The file had this installation's hook already (in an older form): the backup from before it went in stays.
+        self.assertEqual(backup.read_bytes(), b"older backup")
 
     def test_merge_keeps_live_other_install_and_warns_about_extended_hooks(self):
         folder = self.repo.resolve()
@@ -1797,8 +1818,8 @@ class InstallConfigTests(unittest.TestCase):
         groups = json.loads(self.settings.read_text("utf-8"))["hooks"]["SessionStart"]
         self.assertEqual(groups, [{"hooks": [{"type": "command", "command": hook_command(root, self.repo)}]}])
 
-    def unmerge(self, drop_identity, preview=False):
-        return unmerge_settings(self.root, self.repo, drop_identity, preview)
+    def unmerge(self, preview=False, me="Alice"):
+        return unmerge_settings(self.root, self.repo, me, preview)
 
     def test_settings_and_backup_stage_in_system_temp(self):
         self.settings.parent.mkdir()
@@ -1812,8 +1833,8 @@ class InstallConfigTests(unittest.TestCase):
 
         with patch.object(Path, "replace", observe_replace):
             merge_settings(self.root, self.repo, "Alice", False)
-            self.unmerge(True)
-        self.assertEqual([target for _, target in replaced],
+            self.unmerge()
+        self.assertEqual([target for _, target in replaced if target != identity_records(self.root)],
                          [self.settings.with_suffix(".json.bak"), self.settings, self.settings])
         for source, _ in replaced:
             self.assertEqual(source.parent.resolve(), Path(tempfile.gettempdir()).resolve())
@@ -1930,14 +1951,14 @@ class InstallConfigTests(unittest.TestCase):
         extended = {"type": "command", "command": ours + " && echo mine"}
         data["hooks"]["SessionStart"].append({"hooks": [extended]})
         self.settings.write_text(json.dumps(data), "utf-8")
-        self.unmerge(True)
+        self.unmerge()
         self.assertIn("保留仍调用本安装的自定义钩子", self.output.getvalue())
         self.assertEqual(json.loads(self.settings.read_text("utf-8")),
                          {"hooks": {"SessionStart": [{"hooks": [extended]}]}})
         if os.name == "nt":  # Windows paths are not case-sensitive
             data = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": ours.upper()}]}]}}
             self.settings.write_text(json.dumps(data), "utf-8")
-            self.unmerge(True)
+            self.unmerge()
             self.assertFalse(self.settings.exists())
 
     def test_unmerge_recognises_the_install_path_as_it_was_given(self):
@@ -1946,21 +1967,20 @@ class InstallConfigTests(unittest.TestCase):
         self.settings.parent.mkdir()
         self.settings.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [
             {"type": "command", "command": command}]}]}}), "utf-8")
-        self.assertIn("没有本安装合并的项", self.unmerge(True))
-        unmerge_settings(self.root, self.repo, True, False, aliases=(alias,))
+        self.assertIn("没有本安装合并的项", self.unmerge())
+        unmerge_settings(self.root, self.repo, "Alice", False, aliases=(alias,))
         self.assertFalse(self.settings.exists())
 
-    def test_unmerge_fresh_settings_keeps_identity_until_leaving(self):
+    def test_unmerge_fresh_settings_takes_back_the_identity_it_added(self):
         self.finish()
         merged = self.settings.read_bytes()
-        self.assertIn("删除", self.unmerge(True, preview=True))
+        self.assertIn("删除", self.unmerge(preview=True))
         self.assertEqual(self.settings.read_bytes(), merged)
-        self.unmerge(False)
-        self.assertEqual(json.loads(self.settings.read_text("utf-8")), {"env": {"BRIDGE_ME": "Alice"}})
-        self.assertIn("没有本安装合并的项", self.unmerge(False))
-        self.unmerge(True)
+        self.assertEqual(self.records(), [{"folder": str(self.repo), "before": "absent", "me": "Alice"}])
+        self.unmerge()
         self.assertFalse(self.settings.exists())
-        self.assertIn("不存在", self.unmerge(True))
+        self.assertFalse(identity_records(self.root).exists())
+        self.assertIn("不存在", self.unmerge())
 
     def test_unmerge_restores_user_settings_and_drops_redundant_backup(self):
         keep = {"type": "command", "command": "another-hook"}
@@ -1972,12 +1992,10 @@ class InstallConfigTests(unittest.TestCase):
         backup = self.settings.with_suffix(".json.bak")
         self.assertTrue(backup.exists())
         before = self.settings.read_bytes(), backup.read_bytes()
-        for leave in (False, True):
-            with self.subTest(leave=leave):
-                self.assertIn(f"删除安装器留下的备份 {backup}", self.unmerge(leave, preview=True))
-                self.assertEqual((self.settings.read_bytes(), backup.read_bytes()), before)
+        self.assertIn(f"删除安装器留下的备份 {backup}", self.unmerge(preview=True))
+        self.assertEqual((self.settings.read_bytes(), backup.read_bytes()), before)
         self.assertIn(quote_path(self.root / "main.py"), self.settings.read_text("utf-8"))
-        self.unmerge(True)
+        self.unmerge()
         self.assertEqual(json.loads(self.settings.read_text("utf-8")), initial)
         self.assertFalse(backup.exists())
 
@@ -1987,7 +2005,7 @@ class InstallConfigTests(unittest.TestCase):
         other = {"type": "command", "command": hook_command(self.root / "other", self.repo)}
         data["hooks"]["SessionStart"][0]["hooks"].append(other)
         self.settings.write_text(json.dumps(data), "utf-8")
-        self.unmerge(True)
+        self.unmerge()
         self.assertEqual(json.loads(self.settings.read_text("utf-8")),
                          {"hooks": {"SessionStart": [{"hooks": [other]}]}})
 
@@ -1999,36 +2017,388 @@ class InstallConfigTests(unittest.TestCase):
         data = json.loads(self.settings.read_text("utf-8"))
         data["env"]["LOCAL"] = "changed later"
         self.settings.write_text(json.dumps(data), "utf-8")
-        self.assertIn("保留", self.unmerge(False))
+        self.assertIn("保留", self.unmerge())
         self.assertTrue(backup.exists())
         self.assertEqual(json.loads(self.settings.read_text("utf-8")),
                          {"env": {"BRIDGE_ME": "Alice", "LOCAL": "changed later"}})
 
     def test_unmerge_keeps_a_backup_with_another_identity(self):
-        # 安装前设置里是别的身份：备份是那个身份唯一的记录，不能当成多余删掉。
+        # 安装前设置里是别的身份 Bob：收回时改回 Bob。写回之前备份是 Bob 唯一的另一份记录，不能先删：
+        # 写设置失败时备份和记录都还在；写好之后备份才多余。没有记录（旧版写的）时 Bob 回不来，备份一直留着。
         self.settings.parent.mkdir()
         self.settings.write_text(json.dumps({"env": {"BRIDGE_ME": "Bob"}}), "utf-8")
         self.finish(me="Alice")
         backup = self.settings.with_suffix(".json.bak")
         self.assertEqual(json.loads(backup.read_text("utf-8")), {"env": {"BRIDGE_ME": "Bob"}})
-        self.assertIn("保留", self.unmerge(True))
-        self.assertTrue(backup.exists())
+        self.assertEqual(self.records()[0]["before"], "other")
+        merged = self.settings.read_bytes()
+        from install_snapshot import write_settings_file as write
+
+        def fail_on_settings(path, content):
+            if path == self.settings:
+                raise PermissionError("locked")
+            return write(path, content)
+
+        with patch("install_snapshot.write_settings_file", fail_on_settings), self.assertRaises(PermissionError):
+            self.unmerge()
+        self.assertEqual(self.settings.read_bytes(), merged)
+        self.assertEqual(json.loads(backup.read_text("utf-8")), {"env": {"BRIDGE_ME": "Bob"}})
+        self.assertEqual(self.records()[0]["value"], "Bob")
+        self.assertIn("BRIDGE_ME 改回原来的 \"Bob\"", self.unmerge())
+        self.assertEqual(json.loads(self.settings.read_text("utf-8")), {"env": {"BRIDGE_ME": "Bob"}})
+        self.assertFalse(backup.exists())
+
+        self.finish(me="Alice")
+        identity_records(self.root).unlink()
+        self.assertIn(f"保留 {backup}", self.unmerge())
+        self.assertFalse(self.settings.exists())
+        self.assertEqual(json.loads(backup.read_text("utf-8")), {"env": {"BRIDGE_ME": "Bob"}})
 
     def test_unmerge_leaves_unparsable_settings_and_covers_each_configured_repo(self):
         self.settings.parent.mkdir()
         for raw in (b"not json", b"[]"):
             with self.subTest(raw=raw):
                 self.settings.write_bytes(raw)
-                self.assertIn("无法解析", self.unmerge(True))
+                self.assertIn("无法解析", self.unmerge())
                 self.assertEqual(self.settings.read_bytes(), raw)
         self.settings.unlink()
         self.finish()
         (self.root / "config.json").write_text(json.dumps(
             {"repos": [{"path": str(self.repo)}, {"path": str(self.repo)}, {"path": str(self.root / "missing")}]}),
             "utf-8")
-        unmerge_all(self.root, True, False)
+        unmerge_all(self.root, False)
         self.assertFalse(self.settings.exists())
         self.assertEqual(self.output.getvalue().count(str(self.settings)), 1)
+
+    def records(self):
+        path = identity_records(self.root)
+        return json.loads(path.read_text("utf-8"))["folders"] if path.exists() else []
+
+    def identity_after(self, initial, *, me="Alice", change=None):
+        """Settings as they were (None: no file) → link (merge) → optional change by the user → unmerge."""
+        if initial is not None:
+            self.settings.parent.mkdir(exist_ok=True)
+            self.settings.write_text(json.dumps(initial), "utf-8")
+        self.finish(me=me)
+        record = self.records()
+        if change:
+            data = json.loads(self.settings.read_text("utf-8"))
+            data["env"]["BRIDGE_ME"] = change
+            self.settings.write_text(json.dumps(data), "utf-8")
+        note = self.unmerge(me=me)
+        after = json.loads(self.settings.read_text("utf-8")) if self.settings.exists() else None
+        self.assertEqual(self.records(), [])
+        return record, after, note
+
+    def test_identity_is_taken_back_as_it_was_before_the_first_merge(self):
+        # The last: Bob before, the user's Carol since; the backup is all that is left of Bob, so it stays.
+        keep = {"permissions": {"allow": ["Read"]}}
+        for initial, change, before, after in (
+                (None, None, {"before": "absent"}, None),
+                (keep, None, {"before": "absent"}, keep),
+                ({"env": {"BRIDGE_ME": "Alice"}}, None, {"before": "same"}, {"env": {"BRIDGE_ME": "Alice"}}),
+                (dict(keep, env={"BRIDGE_ME": "Bob"}), None, {"before": "other", "value": "Bob"},
+                 dict(keep, env={"BRIDGE_ME": "Bob"})),
+                (None, "Carol", {"before": "absent"}, {"env": {"BRIDGE_ME": "Carol"}}),
+                (dict(keep, env={"BRIDGE_ME": "Bob"}), "Carol", {"before": "other", "value": "Bob"},
+                 dict(keep, env={"BRIDGE_ME": "Carol"}))):
+            with self.subTest(initial=initial, change=change):
+                shutil.rmtree(self.settings.parent, ignore_errors=True)
+                record, result, _ = self.identity_after(initial, change=change)
+                self.assertEqual(record, [{"folder": str(self.repo), **before, "me": "Alice"}])
+                self.assertEqual(result, after)
+                self.assertEqual(self.settings.with_suffix(".json.bak").exists(), change == "Carol" and bool(initial))
+
+    def test_later_merges_keep_the_record_and_follow_the_identity_written(self):
+        # The first merge saw no BRIDGE_ME. Later the hook is gone and the identity looks as if it had been there
+        # (as an upgrade would see it); the next merges, also under another name, still keep "absent".
+        self.finish()
+        self.settings.write_text(json.dumps({"env": {"BRIDGE_ME": "Alice"}}), "utf-8")
+        self.finish()
+        self.assertEqual(self.records(), [{"folder": str(self.repo), "before": "absent", "me": "Alice"}])
+        self.finish(me="Alicia")
+        self.assertEqual(self.records(), [{"folder": str(self.repo), "before": "absent", "me": "Alicia"}])
+        self.unmerge(me="Alicia")
+        self.assertFalse(self.settings.exists())
+
+    def test_an_identity_from_an_older_version_is_never_taken_as_the_users(self):
+        # What an older version (no record) left: our hook with BRIDGE_ME already ours. The first merge after the
+        # upgrade records "absent" where the files show it (the backup, the file as it was before that version merged,
+        # has no BRIDGE_ME; with no backup, only the identity is left without the hook), else "unknown"; uninstalling
+        # then keeps it, says so and keeps the record, so that installing again does not take it for the user's.
+        ours = {"hooks": {"SessionStart": [{"hooks": [{"type": "command",
+                                                       "command": hook_command(self.root, self.repo)}]}]}}
+        keep = {"permissions": {"allow": ["Read"]}}
+        mine = dict(keep, env={"BRIDGE_ME": "Alice"})
+        alone = {"env": {"BRIDGE_ME": "Alice"}}
+        backup = self.settings.with_suffix(".json.bak")
+        for left, saved, before, after in ((dict(ours, **alone), None, "absent", None),
+                                           (dict(ours, **mine), keep, "absent", keep),
+                                           (dict(ours, **mine), mine, "unknown", mine),
+                                           (dict(ours, **mine), None, "unknown", mine),
+                                           (dict(ours, **alone), alone, "unknown", alone)):
+            with self.subTest(saved=saved, before=before):
+                shutil.rmtree(self.settings.parent, ignore_errors=True)
+                identity_records(self.root).unlink(missing_ok=True)
+                self.settings.parent.mkdir()
+                self.settings.write_text(json.dumps(left), "utf-8")
+                if saved is not None:
+                    backup.write_text(json.dumps(saved), "utf-8")
+                self.finish()
+                self.assertEqual([r["before"] for r in self.records()], [before])
+                note = self.unmerge()
+                self.assertEqual(json.loads(self.settings.read_text("utf-8")) if self.settings.exists() else None,
+                                 after)
+                self.assertEqual("无法确认是 Dot Bridge 加的" in note, before == "unknown")
+                self.assertEqual([r["before"] for r in self.records()], ["unknown"] if before == "unknown" else [])
+
+    def test_a_users_own_identity_that_was_the_whole_file_survives_an_older_merge(self):
+        # Before Dot Bridge the settings held nothing but the user's own BRIDGE_ME, the same name; an older version
+        # merged its hook in and kept the file as it was in the backup. Uninstalling with this version, right away or
+        # after an upgrade (which merges again and records "unknown"), keeps that BRIDGE_ME and says so. The backup
+        # then holds nothing the settings do not, so it goes; nothing of the user's is lost.
+        hook = {"type": "command", "command": hook_command(self.root, self.repo)}
+        own = {"env": {"BRIDGE_ME": "Alice"}}
+        backup = self.settings.with_suffix(".json.bak")
+        for upgrade in (False, True):
+            with self.subTest(upgrade=upgrade):
+                shutil.rmtree(self.settings.parent, ignore_errors=True)
+                identity_records(self.root).unlink(missing_ok=True)
+                self.settings.parent.mkdir()
+                self.settings.write_text(json.dumps(dict(own, hooks={"SessionStart": [{"hooks": [hook]}]})), "utf-8")
+                backup.write_text(json.dumps(own), "utf-8")
+                if upgrade:
+                    self.finish()
+                    self.assertEqual([r["before"] for r in self.records()], ["unknown"])
+                note = self.unmerge()
+                self.assertEqual(json.loads(self.settings.read_text("utf-8")), own)
+                self.assertIn("无法确认是 Dot Bridge 加的", note)
+                self.assertFalse(backup.exists())
+                self.assertEqual([r["before"] for r in self.records()], ["unknown"] if upgrade else [])
+
+    def test_without_a_record_only_an_identity_surely_ours_goes(self):
+        # Installed by an older version and never merged since: what the uninstaller can tell from the files. Only a
+        # file our hook is in says anything; with no hook and no record nothing is touched and nothing said.
+        ours = {"type": "command", "command": hook_command(self.root, self.repo)}
+        hooks = {"hooks": {"SessionStart": [{"hooks": [ours]}]}}
+        keep = {"permissions": {"allow": ["Read"]}}
+        alice, bob = {"env": {"BRIDGE_ME": "Alice"}}, {"env": {"BRIDGE_ME": "Bob"}}
+        backup = self.settings.with_suffix(".json.bak")
+        for current, saved, after, uncertain, saved_after in (
+                (dict(hooks, **alice), None, None, False, None),
+                (dict(hooks, **alice, **keep), keep, keep, False, None),
+                (dict(hooks, **alice, **keep), None, dict(keep, **alice), True, None),
+                (dict(hooks, **alice, **keep), dict(keep, **alice), dict(keep, **alice), True, None),
+                (dict(hooks, **alice), alice, alice, True, None),     # the user's own was all the file held
+                (dict(hooks, **alice), bob, None, False, bob),        # Bob was there: the backup is all that is left of him
+                (alice, None, alice, False, None),
+                (dict(alice, **keep), alice, dict(alice, **keep), False, alice),
+                (dict(hooks, **bob), None, bob, False, None)):
+            with self.subTest(current=current, saved=saved):
+                shutil.rmtree(self.settings.parent, ignore_errors=True)
+                self.settings.parent.mkdir()
+                self.settings.write_text(json.dumps(current), "utf-8")
+                if saved is not None:
+                    backup.write_text(json.dumps(saved), "utf-8")
+                note = self.unmerge()
+                self.assertEqual(json.loads(self.settings.read_text("utf-8")) if self.settings.exists() else None,
+                                 after)
+                self.assertEqual("无法确认是 Dot Bridge 加的" in note, uncertain)
+                self.assertEqual(json.loads(backup.read_text("utf-8")) if backup.exists() else None, saved_after)
+                if "hooks" not in current:
+                    self.assertIn("没有本安装合并的项", note)
+                    self.assertNotIn("BRIDGE_ME", note)
+
+    def test_an_older_installations_later_cleanup_leaves_what_a_new_one_wrote(self):
+        # Moving as the README says: -NoNotify the old installation, install a new one into another folder and link
+        # the same folder, later -NoNotify -RemoveFiles the old one. Its second cleanup has no record and none of its
+        # hook there: the new installation's BRIDGE_ME stays.
+        keep = {"permissions": {"allow": ["Read"]}}
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps(keep), "utf-8")
+        self.finish()
+        self.unmerge()
+        self.assertEqual((json.loads(self.settings.read_text("utf-8")), self.records()), (keep, []))
+        new = self.root / "new install"
+        (new / "data").mkdir(parents=True)
+        merge_settings(new, self.repo, "Alice", False)
+        linked = self.settings.read_bytes()
+        note = self.unmerge()
+        self.assertEqual(self.settings.read_bytes(), linked)
+        self.assertNotIn("BRIDGE_ME", note)
+        self.assertEqual(json.loads(identity_records(new).read_text("utf-8"))["folders"][0]["before"], "absent")
+
+    def test_a_name_changed_later_puts_back_the_one_that_was_there(self):
+        # Recorded "same" (or "unknown"): the name there then is the one to keep. Once the group's name changes, the
+        # merge writes the new one over it; taking back puts the old one back rather than keep the one Dot Bridge
+        # wrote. The record says so from then on.
+        hook = {"type": "command", "command": hook_command(self.root, self.repo)}
+        own = {"env": {"BRIDGE_ME": "Alice"}}
+        backup = self.settings.with_suffix(".json.bak")
+        for before in ("same", "unknown"):
+            with self.subTest(before=before):
+                shutil.rmtree(self.settings.parent, ignore_errors=True)
+                identity_records(self.root).unlink(missing_ok=True)
+                self.settings.parent.mkdir()
+                if before == "same":
+                    self.settings.write_text(json.dumps(own), "utf-8")
+                else:   # as an older version left it
+                    self.settings.write_text(json.dumps(dict(own, hooks={"SessionStart": [{"hooks": [hook]}]})),
+                                             "utf-8")
+                    backup.write_text(json.dumps(own), "utf-8")
+                self.finish()
+                self.assertEqual([r["before"] for r in self.records()], [before])
+                self.finish(me="Alicia")
+                self.assertEqual(json.loads(self.settings.read_text("utf-8"))["env"], {"BRIDGE_ME": "Alicia"})
+                self.assertEqual(self.records(),
+                                 [{"folder": str(self.repo), "before": "other", "value": "Alice", "me": "Alicia"}])
+                self.assertIn('BRIDGE_ME 改回原来的 "Alice"', self.unmerge(me="Alicia"))
+                self.assertEqual(json.loads(self.settings.read_text("utf-8")), own)
+                self.assertFalse(backup.exists())
+                self.assertEqual(self.records(), [])
+
+    def test_an_unknown_identity_stays_unknown_across_a_reinstall(self):
+        # Recorded "unknown" at the upgrade: -NoNotify keeps it, says so and keeps the record, so installing again
+        # over the kept data does not take it for the user's own ("same"), and the next uninstall says so again.
+        hook = {"type": "command", "command": hook_command(self.root, self.repo)}
+        mine = {"permissions": {"allow": ["Read"]}, "env": {"BRIDGE_ME": "Alice"}}
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps(dict(mine, hooks={"SessionStart": [{"hooks": [hook]}]})), "utf-8")
+        self.settings.with_suffix(".json.bak").write_text(json.dumps(mine), "utf-8")
+        self.config.write_text(json.dumps({"repos": [{"me": "Alice", "workdir": str(self.repo)}]}), "utf-8")
+        for _ in range(2):
+            self.finish()
+            self.assertEqual(self.records(), [{"folder": str(self.repo), "before": "unknown", "me": "Alice"}])
+            self.output.seek(0)
+            self.output.truncate()
+            unmerge_all(self.root, False)
+            self.assertIn("无法确认是 Dot Bridge 加的", self.output.getvalue())
+            self.assertEqual(json.loads(self.settings.read_text("utf-8")), mine)
+            self.assertEqual([r["before"] for r in self.records()], ["unknown"])
+
+    def test_with_our_hook_gone_the_identity_still_goes_back_as_recorded(self):
+        # The user took out only the hook: BRIDGE_ME still goes back by the record, and the note says just that.
+        keep = {"permissions": {"allow": ["Read"]}}
+        for initial, said in ((keep, "从 {} 去掉本安装加的 BRIDGE_ME"),
+                              (dict(keep, env={"BRIDGE_ME": "Bob"}), '把 {} 中的 BRIDGE_ME 改回原来的 "Bob"')):
+            with self.subTest(initial=initial):
+                shutil.rmtree(self.settings.parent, ignore_errors=True)
+                self.settings.parent.mkdir()
+                self.settings.write_text(json.dumps(initial), "utf-8")
+                self.finish()
+                data = json.loads(self.settings.read_text("utf-8"))
+                del data["hooks"]
+                self.settings.write_text(json.dumps(data), "utf-8")
+                note = self.unmerge()
+                self.assertIn(said.format(self.settings), note)
+                self.assertNotIn("本安装合并的项", note)
+                self.assertEqual(json.loads(self.settings.read_text("utf-8")), initial)
+                self.assertEqual(self.records(), [])
+
+    def test_an_installation_without_a_configuration_has_no_linked_folder_to_clean(self):
+        # -NoNotify on an installation whose config.json is gone: nothing is linked, and the cleanup does not fail.
+        self.assertFalse(self.config.exists())
+        unmerge_all(self.root, False)
+        self.assertEqual(self.output.getvalue(), "")
+
+    def test_uninstall_and_reinstall_keep_the_record_right(self):
+        # -NoNotify then installing again over the kept data: the uninstall takes back and forgets, the reinstall
+        # writes both back and records again what was there before Dot Bridge.
+        keep = {"permissions": {"allow": ["Read"]}}
+        self.settings.parent.mkdir()
+        for initial, before in ((keep, {"before": "absent"}), (dict(keep, env={"BRIDGE_ME": "Bob"}),
+                                                                {"before": "other", "value": "Bob"})):
+            with self.subTest(initial=initial):
+                self.settings.write_text(json.dumps(initial), "utf-8")
+                self.config.write_text(json.dumps({"repos": [{"me": "Alice", "workdir": str(self.repo)}]}), "utf-8")
+                for _ in range(2):
+                    self.finish()
+                    merged = json.loads(self.settings.read_text("utf-8"))
+                    self.assertEqual(merged["env"]["BRIDGE_ME"], "Alice")
+                    self.assertEqual(merged["hooks"]["SessionStart"][-1]["hooks"][0]["command"],
+                                     hook_command(self.root, self.repo))
+                    self.assertEqual(self.records(), [{"folder": str(self.repo), **before, "me": "Alice"}])
+                    unmerge_all(self.root, False)
+                    self.assertEqual(json.loads(self.settings.read_text("utf-8")), initial)
+                    self.assertFalse(identity_records(self.root).exists())
+
+    def test_settings_left_as_they_are_keep_the_record_and_say_what_to_do(self):
+        real_lstat = Path.lstat
+
+        def as_a_link(path, *args, **kwargs):   # making a real link on Windows needs a privilege
+            if path == self.settings:
+                return os.stat_result((stat.S_IFLNK | 0o777,) + (0,) * 9)
+            return real_lstat(path, *args, **kwargs)
+
+        for initial, hint in ((None, "是本安装加的，也请删掉"), ({"env": {"BRIDGE_ME": "Bob"}}, '原来是 "Bob"，请改回')):
+            for how in ("link", "cut short"):
+                with self.subTest(initial=initial, how=how):
+                    shutil.rmtree(self.settings.parent, ignore_errors=True)
+                    identity_records(self.root).unlink(missing_ok=True)
+                    if initial is not None:
+                        self.settings.parent.mkdir()
+                        self.settings.write_text(json.dumps(initial), "utf-8")
+                    self.finish()
+                    record = self.records()
+                    if how == "link":
+                        with patch.object(Path, "lstat", as_a_link):
+                            note = self.unmerge()
+                        self.assertIn("是链接", note)
+                    else:
+                        self.settings.write_bytes(self.settings.read_bytes()[:-4])
+                        note = self.unmerge()
+                        self.assertIn("无法解析", note)
+                    self.assertIn(hint, note)
+                    self.assertEqual(self.records(), record)
+        # No record, nothing more to say.
+        identity_records(self.root).unlink()
+        self.assertNotIn("BRIDGE_ME", self.unmerge())
+
+    def test_a_record_file_that_cannot_be_read_is_left_alone(self):
+        records = identity_records(self.root)
+        records.parent.mkdir(exist_ok=True)
+        for raw in (b"not json", b'{"folders": [{"folder": 1}]}', b"[]"):
+            with self.subTest(raw=raw):
+                shutil.rmtree(self.settings.parent, ignore_errors=True)
+                records.write_bytes(raw)
+                self.finish()
+                self.assertEqual(records.read_bytes(), raw)
+                # As without a record: our hook and nothing else but the identity, so it goes.
+                self.unmerge()
+                self.assertFalse(self.settings.exists())
+                self.assertEqual(records.read_bytes(), raw)
+
+    def test_uninstall_also_takes_back_folders_recorded_but_no_longer_linked(self):
+        # Leaving a group keeps its working folder's settings; uninstalling still takes back what this installation
+        # wrote there, from the record. Not a folder inside the data folder, nor one that is gone.
+        keep = {"permissions": {"allow": ["Read"]}}
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps(keep), "utf-8")
+        self.finish()
+        private = self.root / "data/groups/cache/repo"
+        private.mkdir(parents=True)
+        merge_settings(self.root, private, "Alice", False)
+        gone = self.root / "gone"
+        gone.mkdir()
+        merge_settings(self.root, gone, "Alice", False)
+        gone.rename(self.root / "moved")
+        self.config.write_text(json.dumps({"repos": []}), "utf-8")
+        unmerge_all(self.root, True)
+        self.assertNotEqual(json.loads(self.settings.read_text("utf-8")), keep)   # a preview changes nothing
+        unmerge_all(self.root, False)
+        self.assertEqual(json.loads(self.settings.read_text("utf-8")), keep)
+        self.assertTrue((private / ".claude/settings.local.json").exists())
+        self.assertTrue((self.root / "moved/.claude/settings.local.json").exists())
+        self.assertEqual([Path(r["folder"]).name for r in self.records()], ["repo", "gone"])
+
+    def test_the_old_leave_option_is_still_accepted_and_changes_nothing(self):
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps({"env": {"BRIDGE_ME": "Alice"}}), "utf-8")
+        self.finish()
+        self.config.write_text(json.dumps({"repos": [{"me": "Alice", "workdir": str(self.repo)}]}), "utf-8")
+        with patch("sys.argv", ["install_snapshot.py", "--unmerge-settings", str(self.root), "--drop-identity"]):
+            main()
+        self.assertEqual(json.loads(self.settings.read_text("utf-8")), {"env": {"BRIDGE_ME": "Alice"}})
 
     def test_bad_settings_untouched(self):
         self.settings.parent.mkdir()

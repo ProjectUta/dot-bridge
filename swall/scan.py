@@ -1020,18 +1020,24 @@ def _snapshot_report(config, repo, store, git, gh_runner):
     return report + "\n[bridge] " + send_steps(repo, lang)
 
 
-def _local_identity_warning(repo_path, me):
+def _local_identity_warning(settings_file, me):
+    """The warning when the BRIDGE_ME of a group's settings (hooks.settings_path: the working folder's, where Dot
+    Bridge writes it) is not the group's me; names compared as farewell.check_identity compares them."""
+    if settings_file is None:
+        return None
+    folder = settings_file.parent.parent.resolve()
     try:
-        path = (repo_path / ".claude" / "settings.local.json").resolve(strict=True)
+        path = settings_file.resolve(strict=True)
     except FileNotFoundError:
         return None
-    if not path.is_relative_to(repo_path) or not path.is_file():
+    if not path.is_relative_to(folder) or not path.is_file():
         raise ValueError("设置文件必须是仓库内的普通文件")  # i18n: cli
     settings = json.loads(path.read_text(encoding="utf-8-sig"))
     if not isinstance(settings, dict) or not isinstance(settings.get("env", {}), dict):
         raise ValueError("设置及其 env 字段必须是 JSON 对象")  # i18n: cli
     env = settings.get("env", {})
-    if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:
+    if "BRIDGE_ME" in env and (not isinstance(env["BRIDGE_ME"], str)
+                               or env["BRIDGE_ME"].strip().casefold() != me.casefold()):
         return f"警告：.claude/settings.local.json 中的 env.BRIDGE_ME 与配置中的 me（{me}）不一致"  # i18n: cli
     return None
 
@@ -1068,7 +1074,8 @@ def selftest(config, data=None):
             lines.append(f"[{label}] 读取快照失败。具体内容请在审核窗口查看。")  # i18n: cli
             good = False
         try:
-            warning = _local_identity_warning(git.repo, repo["me"])
+            from .hooks import settings_path
+            warning = _local_identity_warning(settings_path(repo), repo["me"])
             if warning:
                 lines.append(f"[{label}] {warning}")
         except (OSError, RuntimeError, ValueError):

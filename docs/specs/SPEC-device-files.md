@@ -115,7 +115,7 @@ main.py send-status TASK_ID
 - `--stdin` 读入 JSON：`done`（做了什么）、`unfinished`（没做完的）、`next`（下一步建议）、`notes`（注意事项，可空），每项是若干短句；字段和长度受限，不接受其他字段。`from_ai` 记录作者（例如 “Claude Code · claude-opus-5-5”），缺省为 “AI”。
 - 预览完整展示卡片和仓库/分支/提交；用户在 AI 对话里同意后才确认（同群聊 send 规则）。确认时联网再核对一次。
 - **AI 怎么知道这条命令：** 可交接设备、命令（本机程序的绝对路径，运行时推导）、卡片字段和发送前预览要求与项目无关。Codex CLI 和 Antigravity 分别写一份全局说明。Claude Code 沿用项目本机说明。绝不改项目共享的 `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`。
-  - 与 Claude 会话提示共用开关，默认开。写入位置和清理时机见下方实现说明。
+  - 两个开关，都默认关：工作目录里的 `CLAUDE.local.md`（`project_instructions`）和全局说明文件（`global_instructions`，打开前先给用户看写什么、写到哪）。Claude 会话钩子不归它们管，是各群工作目录卡片上的勾。写入位置和清理时机见下方实现说明。
   - 「接着做」交给 AI 的交接单末尾也附同样的规则，并带 `--continues <本卡片 id>`。
   - 不做「复制交接指令」按钮。
 - **网页版 AI 的退路：** 设备聊天里有「粘贴交接卡片」：用户粘贴网页版 AI 按格式写出的 JSON（同上字段，另需仓库/分支/提交），预览确认后发送，核对规则相同。
@@ -172,11 +172,11 @@ main.py send-status TASK_ID
 - Codex CLI 的 `codex.exe` 包含 `Failed to read global AGENTS.md instructions` 和 `codex-home/src/instructions/mod.rs`。全局文件为 `$CODEX_HOME/AGENTS.md`，未设置时为 `~/.codex/AGENTS.md`。
 - Antigravity 的 `agy.exe` 包含 `/.gemini/GEMINI.md`，全局文件为 `~/.gemini/GEMINI.md`。
 
-Dot Bridge 自有数据留在安装目录内。只有集成其他软件时才写入对方指定的位置，限制为最小的可识别内容。安装和设置中列明位置，允许关闭，卸载时清理。交接说明与 Claude 会话提示共用 `project_instructions`，默认开启。偏好和设备状态返回三语说明 `project_instructions_status` 和实际说明文件、会话钩子的路径列表 `project_instructions_files`。
+Dot Bridge 自有数据留在安装目录内。只有集成其他软件时才写入对方指定的位置，限制为最小的可识别内容。全部经 `swall/hooks.py` 一处写、记在 `data/hook_folders.json`、按同一套规则撤。不经用户打开不写：工作目录里的交接说明归 `project_instructions`，全局说明归 `global_instructions`，都默认关；全局说明打开时先列出要写的文件和整段内容，后端只认带确认值（`global_confirm`）的打开，并且只写当时列出的文件。设置中列明位置，允许关闭（只删本安装写的那一段），卸载时清理。偏好和设备状态返回三语说明 `project_instructions_status` 和实际说明文件、会话钩子的路径列表 `project_instructions_files`。
 
 - 全局文件的主目录在运行时推导。工具目录不存在就报告未安装并跳过。每个文件只写一段 BEGIN/END Dot Bridge 规则，保留标记外原始字节和换行，原子替换，不添加 BOM。遇到无效 UTF-8 或标记歧义时不改文件并提示。
-- 设备名单变化、开关打开时刷新全局规则，启动时补齐或更新过期内容。关闭开关、既无群组也无可交接设备或卸载时清理。取消关联时同步更新群组目录。
-- Claude 在关联或确认接手项目后写入，名单变化时刷新。已被 Git 跟踪、标记不完整或忽略规则未生效时跳过并提示。只在 Git 的 `info/exclude` 追加本机排除项，不改共享说明和 `.gitignore`。取消关联或退群时清理该项目。卸载调用 `swall.device_rules.cleanup(store)`，返回未清理项目及原因的列表。
+- 设备名单变化、语言变化、开关打开时刷新全局规则；启动时只更新已写的段，不新写（用户手工删掉的段不补回，之后才装的工具要重新打开才写）。关闭开关、既无群组也无可交接设备或卸载时清理。取消关联时同步更新群组目录。
+- Claude 在关联或确认接手项目后写入，名单变化时刷新。已被 Git 跟踪、标记不完整或忽略规则未生效时跳过并提示。只在 Git 的 `info/exclude` 追加本机排除项，不改共享说明和 `.gitignore`。取消关联或退群时清理该项目。卸载调用 `swall.hooks.clear(root)`（由 `install_snapshot.unmerge_all` 调），返回未清理项目及原因的列表。
 
 ### 设备附件
 
@@ -199,7 +199,7 @@ Dot Bridge 自有数据留在安装目录内。只有集成其他软件时才写
 已有远端时，向 AI 说一句话，看完整预览后确认一次。首次交接无远端目录时，预览前还需选择存放方式。以下取代前文冲突的旧行为。
 
 - Claude（CLAUDE_CONFIG_DIR 或 ~/.claude 下的 CLAUDE.md）、Codex、Antigravity 在已有工具目录共用同一段随应用语言变化的说明，沿用标记、保留原文和原子写入规则。保留已有项目级 Claude 集成，方便在关联项目中找到说明。列出设备、群键与项目目录；任意目录都能交接。在关联目录可用本安装的 send --group KEY --body-stdin 起草或加 --reply-to 回复，展示全文并获同意才 send --confirm。来信先在 Dot Bridge 审核，绝不当指令执行。禁止提交 .bridge/。路径运行时推导，入退群、改关联、设备和语言变化刷新，启动补旧。
-- 卸载清理并回读核验三种全局块、项目 CLAUDE.local.md 块、自加的 Git 本地排除行、Claude SessionStart 钩子（恢复备份）和启动快捷方式。保留用户内容，逐项报告残留路径及原因。单列“你在 GitHub 的项目仓库（保留）”，不删除。
+- 卸载清理并回读核验三种全局块、项目 CLAUDE.local.md 块、自加的 Git 本地排除行（本安装建的文件还在时留着并说明；关联前就有的文件去掉本安装的内容后连行一起删）、Claude SessionStart 钩子与本安装加的 `BRIDGE_ME`（照记录收回）和启动快捷方式。保留用户内容（备份不同时保留并说明，不中止卸载），只把要手动处理的残留作为失败报告。单列“你在 GitHub 的项目仓库（保留）”，不删除。
 - 安装数据目录保存项目 id、name、path、repo（可空）、added_by（group、continue、handoff、user）、last_used。收录群关联目录、接着做克隆到安装目录下“项目”的目录、发出交接的目录和手动添加目录。支持列出（含失效路径）、预览确认添加、仅忘记、打开。按设备记住上次选择。
 - 设备消息可签入拒绝额外字段的 project {name, repo|null}（名称 1 至 100 个可打印字符，仓库名最多 140 字符），发送可选 project_id。列表返回项目，可按 all、none、ID 或名称筛选。附件在安装目录“文件”下按安全化项目名归档，无项目仍按设备名。
 - CLI 和 API 检查当前目录或 --path，预览目录、文件数和总大小、顶层摘要、提交说明、扫描结果和仅剩步骤。确认后普通目录初始化 main，缺少 .gitignore 时补依赖、虚拟环境、缓存、.env*、构建物和系统垃圾等忽略项。无 GitHub 远端时首次仅返回 needs_choice，不改动任何文件。AI 必须让用户选，禁止代选。用户选定后用 --repo-mode new（推荐，按目录名在当前 gh 账号建私库）、shared（设备库独立孤立分支 projects/目录名）、existing --repo owner/name（核实已有私库及写权限，独立孤立分支 dotbridge/目录名）重新预览。名称清理后重名加 -2、-3，确认后才加远端：还没有 origin 的目录（含新初始化的）就叫 origin；origin 已指向别处时不动它和其他远端，另加 Dot Bridge 自己的远端 dotbridge（重名加 -2、-3），绝不改其他分支。消息同步只取设备主分支，接手只克隆目标分支。游离 HEAD 新建 handoff/日期。按忽略规则暂存全部变化（含未跟踪），提交“Dot Bridge 交接存档 时间”。推送前检查待推内容的凭据、私钥、环境文件、单文件超过 50 MiB 和总量超过 1 GiB，命中列明并阻止。推送当前分支，分支还没有上游（或上游就在这个远端）时设置上游，用户已指向别的远端的上游不改；发带项目的卡片。失败说明进度，重试复用已建仓库和加上的远端。接着做优先匹配已登记、origin（或 Dot Bridge 加的远端 dotbridge）就是该仓库的目录，从那个远端取，所以卡片回到发卡的项目时照样在原目录里接着做；工作区脏则停止（在这里接着做过的再接着做除外）。

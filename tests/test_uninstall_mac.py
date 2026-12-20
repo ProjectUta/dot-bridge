@@ -252,7 +252,7 @@ esac
                 self.assertIn(f"farewell {mode} --dry-run", farewell)
                 self.assertIn("--unmerge-settings", cleanup)
                 self.assertIn("--dry-run", cleanup)
-                self.assertEqual("--drop-identity" in cleanup, mode == "--leave")
+                self.assertNotIn("--drop-identity", cleanup)
                 self.assertEqual(before, [path.read_bytes() for path in (self.plist, self.record)])
                 self.assertTrue(self.loaded.exists())
 
@@ -277,12 +277,18 @@ esac
                 self.assertEqual(self.log.read_text(), "")
                 self.assertTrue(self.plist.exists())
                 self.assertTrue(self.loaded.exists())
+        # BRIDGE_ME is not taken back either: its record is shown before --remove-files deletes it with the data.
+        record = self.root / "data/claude-identity.json"
+        record.parent.mkdir()
+        record.write_text('{"folders": [{"folder": "/work/chat", "before": "absent", "me": "bob"}]}\n', "utf-8")
         for preview in (True, False):
             with self.subTest(remove=True, preview=preview):
                 options = ["--dry-run"] if preview else []
                 output = self.uninstall("--no-notify", "--remove-files", *options,
                                         confirm=not preview, PROBE="103")
                 self.assertIn("请手动删掉", output)
+                self.assertIn("BRIDGE_ME 也没有收回", output)
+                self.assertIn('"before": "absent"', output)
                 self.assertEqual(self.root.exists(), preview)
                 self.assertEqual(self.record.exists(), preview)
 
@@ -296,9 +302,12 @@ esac
         self.assertIn(f"--remove-api-credentials {self.root}", self.log.read_text("utf-8"))
         self.assertFalse(self.root.exists())
 
-    def test_no_notify_without_removal_skips_settings(self):
+    def test_no_notify_without_removal_cleans_up_settings(self):
         self.uninstall("--no-notify")
-        self.assertEqual(self.log.read_text().splitlines(), ["bootout"])
+        bootout, cleanup = self.log.read_text().splitlines()
+        self.assertEqual(bootout, "bootout")
+        self.assertIn("--unmerge-settings", cleanup)
+        self.assertNotIn("--drop-identity", cleanup)
         self.assertFalse(self.plist.exists())
         self.assertTrue(self.root.is_dir())
         self.assertFalse(self.record.exists())
@@ -408,7 +417,8 @@ esac
         command, = [line for line in output.splitlines() if line.startswith("bash ")]
         args = shlex.split(command)
         self.assertEqual(args, self.command + ["--no-notify", "--remove-files"])
-        self.assertIn("--drop-identity", self.log.read_text())
+        self.assertIn("--unmerge-settings", self.log.read_text())
+        self.assertNotIn("--drop-identity", self.log.read_text())
         self.log.write_text("", "utf-8")
         self.uninstall(*args[len(self.command):], confirm=True)
         cleanup, credentials = self.log.read_text().splitlines()

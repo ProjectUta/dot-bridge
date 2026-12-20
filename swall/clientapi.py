@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import apibackends, credstore, device_mail, devices, updates
-from . import device_files, device_project, device_rules, projects
+from . import device_files, device_project, hooks, projects
 from .setupapi import SETUP_STEPS, SetupApi
 from .groups import analysis_allowed, group_key, group_label, require_writable
 from . import parser
@@ -242,8 +242,12 @@ class ClientApi(SetupApi):
         return {"ok": True, "code": "ok"}
 
     def client_group_project_folders(self):
+        """Each group's working folder; session_hooks: the reminder tick as linking from the setup wizard offers it,
+        as the working folder card opens with it (hooks.view)."""
         from .groupadmin import project_folder
-        return [project_folder(repo) for repo in self._repos.values()]
+        root = self._group_config_path().parent.resolve()
+        return [dict(project_folder(repo), session_hooks=hooks.view(root, repo, self._config, self._store.data))
+                for repo in self._repos.values()]
 
     def client_open_project_folder(self, group):
         from .groupadmin import _find, _read_config, project_folder
@@ -282,23 +286,44 @@ class ClientApi(SetupApi):
         # A legacy config may contain Claude as a template default. A fresh
         # wizard must wait for an explicit selection, including for opt-out.
         chosen = settings.get("ai_backend") == backend and settings.get("ai_choice_pending", False) is False
+        root = self._group_config_path().parent.resolve()
+        shown = self._global_preview()
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
                     handoff_targets=self._target_view(fresh=True, settings=settings),
-                    project_instructions=settings.get("project_instructions", True) is True,
-                    project_instructions_status=device_rules.status(self._store, lang),
-                    project_instructions_files=device_rules.files(
-                        self._store, self._config, self._group_config_path().parent.resolve()),
+                    # Both off unless the user turned them on: CLAUDE.local.md in the linked working folders, and
+                    # the section in the global AI files (turned on only with global_confirm, after the window showed
+                    # global_instructions_preview: which files get what).
+                    project_instructions=settings.get("project_instructions") is True,
+                    global_instructions=settings.get("global_instructions") is True,
+                    global_instructions_preview=shown,
+                    project_instructions_status=hooks.status(root, self._store.data, lang),
+                    project_instructions_files=hooks.files(root, self._config),
                     device_save_dir=settings.get("device_save_dir"),
                     device_save_path=str(device_files.save_folder(self._store, settings.get("device_save_dir"))),
                     default_workdir=self._default_workdir(settings), code="ok", backend=backend if chosen else None,
                     choice_required=not chosen, skip_notice=i18n.t("no_ai_confirm", lang))
 
+    def _global_preview(self):
+        """What turning the global AI files on writes (hooks.preview_globals, in the language it is written in) and
+        the hash that confirms it."""
+        import hashlib
+        shown = hooks.preview_globals(self._group_config_path().parent.resolve(), self._config, self._store.data)
+        raw = json.dumps([shown["files"], shown["body"]], ensure_ascii=False).encode("utf-8")
+        return dict(shown, confirm=hashlib.sha256(raw).hexdigest()[:16])
+
     def client_set_preferences(self, values):
         lang = self._lang()
         if (not isinstance(values, dict) or not values
                 or type(values.get("project_instructions", True)) is not bool
-                or values.keys() - {"language", "default_workdir", "device_save_dir", "project_instructions"}):
+                or type(values.get("global_instructions", True)) is not bool
+                or values.keys() - {"language", "default_workdir", "device_save_dir", "project_instructions",
+                                    "global_instructions", "global_confirm"}
+                or ("global_confirm" in values) != (values.get("global_instructions") is True)):
             raise ValueError(i18n.t("arg_invalid", lang))
+        if values.get("global_instructions") is True and values["global_confirm"] != self._global_preview()["confirm"]:
+            # What the window showed is not what would be written now (a group or a device changed): show it again.
+            return dict(ok=False, code="preview_changed", error=i18n.t("rules_preview_changed", lang))
+        values = {k: v for k, v in values.items() if k != "global_confirm"}
         save_dir = values.get("device_save_dir")
         if save_dir is not None and not device_files.save_folder(self._store, save_dir).is_dir():
             raise ValueError(i18n.t("arg_invalid", lang))
@@ -315,11 +340,13 @@ class ClientApi(SetupApi):
             if not valid:
                 raise i18n.coded(ValueError(i18n.t("workdir_invalid", lang)), "workdir_invalid")
         backends.update_settings(self._store.data, values)
-        if "project_instructions" in values:
+        if "project_instructions" in values or "global_instructions" in values:
             from . import groupadmin
-            groupadmin.apply_project_settings(self._group_config_path(), self._config, self._store)
-        if "language" in values:
-            device_rules.refresh(self._store, self._config)
+            groupadmin.apply_project_settings(self._group_config_path(), self._config, self._store,
+                                              folders=values.get("project_instructions") is True,
+                                              globals_=values.get("global_instructions") is True)
+        elif "language" in values:
+            hooks.reconcile(self._group_config_path().parent.resolve(), self._config, self._store.data)
         if "language" in values:
             if language != lang:
                 health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
@@ -588,7 +615,9 @@ class ClientApi(SetupApi):
             raise ValueError(i18n.t("missing_repo", self._lang()))
         repo = self._repos[group]
         found = self._workdir_candidates(group, current=repo) if repo.get("github") else []
-        return dict(ok=True, group=group, candidates=found)
+        # The card opens with its tick as it is: the hook in the linked folder now, else whether linking adds it.
+        session = hooks.view(self._group_config_path().parent.resolve(), repo, self._config, self._store.data)
+        return dict(ok=True, group=group, candidates=found, session_hooks=session)
 
     def client_add_group(self, link, workdir=None, confirm=False, branch=None, expected_status=None, clone_dir=None):
         from .groupadmin import add_group
@@ -723,18 +752,23 @@ class ClientApi(SetupApi):
         self._reload_groups()
         return result
 
-    def client_link_workdir(self, group, folder, confirmed=True):
-        """Links (or changes) a group's working folder; a read-only group too: only this device's files change."""
+    def client_link_workdir(self, group, folder, confirmed=True, session_hooks=None):
+        """Links (or changes) a group's working folder; a read-only group too: only this device's files change.
+        session_hooks: the working folder card's tick, whether the folder gets the session hook and BRIDGE_ME
+        (linking the folder linked now again with false takes them out); omitted, as groupadmin.link_workdir
+        decides."""
         from .groupadmin import link_workdir
         lang = self._lang()
         if not isinstance(group, str) or group not in self._repos:
             raise ValueError(i18n.t("missing_repo", lang))
+        if session_hooks is not None and type(session_hooks) is not bool:
+            raise ValueError(i18n.t("arg_invalid", lang))
         if confirmed is not True:
             return dict(ok=False, code="confirm_required", error=i18n.t("project_link_confirm", lang))
         folder = folder.strip() if isinstance(folder, str) else ""
         if not folder.isprintable() or not Path(folder).expanduser().is_absolute():
             raise i18n.coded(ValueError(i18n.t("workdir_invalid", lang)), "workdir_invalid")
-        result = link_workdir(self._group_config_path(), self._store, group, folder)
+        result = link_workdir(self._group_config_path(), self._store, group, folder, session_hooks=session_hooks)
         self._reload_groups()
         return dict(result, group=result["key"], code="linked")
 

@@ -91,6 +91,9 @@
   var settingProjRulesCopyBtnEl = document.getElementById("setting-proj-rules-copy-btn");
   var settingProjRulesFilesEl = document.getElementById("setting-proj-rules-files");
   var settingProjRulesEmptyEl = document.getElementById("setting-proj-rules-empty");
+  var settingGlobalRulesLabelEl = document.getElementById("setting-global-rules-label");
+  var settingGlobalRulesDescEl = document.getElementById("setting-global-rules-desc");
+  var settingGlobalRulesBtnEl = document.getElementById("setting-global-rules-btn");
   var settingUpdateTitleEl = document.getElementById("setting-update-title");
   var settingUpdateVersionEl = document.getElementById("setting-update-version");
   var settingUpdateLastCheckEl = document.getElementById("setting-update-last-check");
@@ -127,6 +130,7 @@
   var workdirUnlinkBtnEl = document.getElementById("workdir-unlink-btn");
   var workdirLinkBtnEl = document.getElementById("workdir-link-btn");
   var workdirFoundEl = document.getElementById("workdir-found");
+  var workdirHooksEl = document.getElementById("workdir-hooks");
 
   var addGroupSheetEl = document.getElementById("add-group-sheet");
   var addGroupBackBtnEl = document.getElementById("add-group-back-btn");
@@ -4362,7 +4366,8 @@
   function renderProjectInstructionsSection() {
     if (!settingProjRulesBtnEl) return;
     var prefs = state.preferences || {};
-    var enabled = prefs.project_instructions !== false;
+    var enabled = prefs.project_instructions === true;
+    var globalOn = prefs.global_instructions === true;
     var statusText = typeof prefs.project_instructions_status === "string"
       ? prefs.project_instructions_status.trim()
       : "";
@@ -4380,10 +4385,18 @@
     settingProjRulesBtnEl.setAttribute("aria-checked", enabled ? "true" : "false");
     settingProjRulesBtnEl.setAttribute("aria-label", PR("label"));
     settingProjRulesBtnEl.disabled = Boolean(state.projRulesSaving);
+    if (settingGlobalRulesBtnEl) {
+      if (settingGlobalRulesLabelEl) settingGlobalRulesLabelEl.textContent = PR("global_label");
+      if (settingGlobalRulesDescEl) settingGlobalRulesDescEl.textContent = PR("desc_global");
+      settingGlobalRulesBtnEl.classList.toggle("is-on", globalOn);
+      settingGlobalRulesBtnEl.setAttribute("aria-checked", globalOn ? "true" : "false");
+      settingGlobalRulesBtnEl.setAttribute("aria-label", PR("global_label"));
+      settingGlobalRulesBtnEl.disabled = Boolean(state.projRulesSaving);
+    }
 
     if (settingProjRulesStatusEl) {
       settingProjRulesStatusEl.textContent = statusText;
-      settingProjRulesStatusEl.classList.toggle("is-hidden-el", !statusText || !enabled);
+      settingProjRulesStatusEl.classList.toggle("is-hidden-el", !statusText || !(enabled || globalOn));
     }
 
     if (settingProjRulesFilesWrapEl && settingProjRulesFilesEl) {
@@ -6081,6 +6094,7 @@
     workdirLinkBtnEl.disabled = busy || !workdirInputEl.value.trim();
     workdirUnlinkBtnEl.disabled = busy || !linked;
     workdirUnlinkBtnEl.classList.toggle("is-unoffered", !linked);
+    workdirHooksEl.disabled = busy;
     syncWorkdirFound(workdirFoundEl, busy, target && target.workdir);
     workdirCardEl.setAttribute("aria-busy", busy ? "true" : "false");
   }
@@ -6150,6 +6164,7 @@
     workdirNowEl.classList.toggle("is-none", !target.workdir);
     workdirNowEl.title = target.workdir || "";
     sayText(workdirNowEl, function () { return target.workdir || T("groupadmin.workdir_none"); });
+    workdirHooksEl.checked = Boolean(target.hooks);
     syncWorkdirButtons();
   }
 
@@ -6174,7 +6189,8 @@
         return dialogs.indexOf(el) !== -1;
       });
       if (handover) still = handover(still);
-      if (still) showWorkdirCard(groupObj, res && res.ok !== false ? res.candidates : null, instant);
+      var ok = res && res.ok !== false;
+      if (still) showWorkdirCard(groupObj, ok ? res.candidates : null, instant, ok ? res.session_hooks : null);
     });
   }
 
@@ -6185,12 +6201,16 @@
       ".device-modal-backdrop, .upgrade-modal-backdrop.is-open, .upgrade-confirm-backdrop.is-open"));
   }
 
-  function showWorkdirCard(groupObj, found, instant) {
+  // hooks: the reminder's tick as the backend has it (the hook in the linked folder now; with none linked, whether
+  // linking adds it: when Claude is the analysis backend). Not known (the call failed): not ticked, so that nothing
+  // is written into the folder unless the user ticks it.
+  function showWorkdirCard(groupObj, found, instant, hooks) {
     var fresh = findGroupByKey(groupObj.group) || groupObj;
     state.workdirTarget = {
       group: fresh.group,
       label: fresh.label || fresh.group,
       workdir: typeof fresh.workdir === "string" && fresh.workdir ? fresh.workdir : null,
+      hooks: hooks === true,
       own: false
     };
     state.workdirBusy = false;
@@ -6269,6 +6289,7 @@
       state.workdirBusy = false;
       if (!res || res.ok === false) {
         showWorkdirFailure(res, fallbackKey);
+        workdirHooksEl.checked = Boolean(target.hooks);   // a change of the tick that failed did not happen
       } else {
         done(res, target);
       }
@@ -6280,8 +6301,10 @@
     var target = state.workdirTarget;
     var folder = workdirInputEl.value.trim();
     if (!target || !folder) return;
-    callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder); }, function (res) {
+    var hooks = workdirHooksEl.checked;
+    callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, hooks); }, function (res) {
       target.workdir = typeof res.workdir === "string" && res.workdir ? res.workdir : folder;
+      target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : hooks;
       target.own = true;
       workdirInputEl.value = "";
       setBoxMessage(workdirErrorEl, "");
@@ -6307,6 +6330,27 @@
       state.lastRenderSig = "";
       refresh();
     }, "groupadmin.workdir_unlink_failed");
+  }
+
+  // The reminder's tick. With a folder linked it changes the folder at once (the linked folder linked again, with or
+  // without the hook) and the tick shows what the folder has then; with none linked it is what Link does.
+  function toggleWorkdirHooks() {
+    var target = state.workdirTarget;
+    if (!target || state.workdirBusy) return;
+    var want = workdirHooksEl.checked;
+    setBoxMessage(workdirErrorEl, "");
+    if (!target.workdir) {
+      target.hooks = want;
+      return;
+    }
+    var folder = target.workdir;
+    callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, want); }, function (res) {
+      target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : want;
+      target.own = true;
+      renderWorkdirCard();
+      state.lastRenderSig = "";
+      refresh();
+    }, "groupadmin.workdir_hooks_failed");
   }
 
   // The system's folder picker opens at the folder in the field, else at the linked one. What is picked goes into
@@ -11012,7 +11056,7 @@
   if (settingProjRulesBtnEl) {
     settingProjRulesBtnEl.addEventListener("click", function () {
       if (state.projRulesSaving) return;
-      var prev = !state.preferences || state.preferences.project_instructions !== false;
+      var prev = Boolean(state.preferences && state.preferences.project_instructions === true);
       var next = !prev;
       state.projRulesSaving = true;
       if (!state.preferences) state.preferences = {};
@@ -11034,6 +11078,82 @@
         renderProjectInstructionsSection();
         showToast(PR("toggle_fail"));
       });
+    });
+  }
+
+  // The global AI files: turning them on first shows which files get what (the preferences' preview); only
+  // agreeing to it turns them on, with that preview's value (the backend refuses anything else). Off at once.
+  function saveGlobalRules(next, confirm, dialog) {
+    var prev = Boolean(state.preferences && state.preferences.global_instructions === true);
+    var values = next ? { global_instructions: true, global_confirm: confirm } : { global_instructions: false };
+    state.projRulesSaving = true;
+    if (!state.preferences) state.preferences = {};
+    state.preferences.global_instructions = next;
+    renderProjectInstructionsSection();
+    if (dialog) dialog.setBusy(true);
+    function failed(res) {
+      state.projRulesSaving = false;
+      state.preferences.global_instructions = prev;
+      renderProjectInstructionsSection();
+      if (dialog) dialog.close();
+      showToast((res && res.error) || PR("toggle_fail"));
+      fetchProjectInstructionsPreferences();
+    }
+    window.DotBridgeData.setPreferences(values).then(function (res) {
+      if (!res || res.ok === false) {
+        failed(res);
+        return;
+      }
+      state.projRulesSaving = false;
+      if (dialog) dialog.close();
+      showToast(PR(next ? "global_on" : "global_off"));
+      fetchProjectInstructionsPreferences();
+    }).catch(function () { failed(null); });
+  }
+
+  // What would be written now is asked for first (a group or a device may have changed since the settings opened).
+  function askGlobalRules() {
+    state.projRulesSaving = true;
+    renderProjectInstructionsSection();
+    fetchProjectInstructionsPreferences().then(function () {
+      state.projRulesSaving = false;
+      renderProjectInstructionsSection();
+      showGlobalRules(state.preferences && state.preferences.global_instructions_preview);
+    });
+  }
+
+  function showGlobalRules(shown) {
+    if (!shown || typeof shown.confirm !== "string") {
+      showToast(PR("toggle_fail"));
+      return;
+    }
+    openDrawerDialog({
+      title: PR("global_title"),
+      confirmLabel: PR("global_confirm"),
+      build: function (body) {
+        var files = (Array.isArray(shown.files) ? shown.files : []).filter(function (p) { return typeof p === "string"; });
+        [PR("global_intro"), files.join("\n"),
+          Array.isArray(shown.missing) && shown.missing.length ? PR("global_missing", { tools: shown.missing.join(", ") }) : "",
+          typeof shown.body === "string" && shown.body ? shown.body : PR("global_none")].forEach(function (line) {
+          if (!line) return;
+          var p = document.createElement("p");
+          p.className = "device-dialog-hint";
+          p.textContent = line;
+          body.appendChild(p);
+        });
+      },
+      onConfirm: function (dialog) { saveGlobalRules(true, shown.confirm, dialog); }
+    });
+  }
+
+  if (settingGlobalRulesBtnEl) {
+    settingGlobalRulesBtnEl.addEventListener("click", function () {
+      if (state.projRulesSaving) return;
+      if (state.preferences && state.preferences.global_instructions === true) {
+        saveGlobalRules(false);
+      } else {
+        askGlobalRules();
+      }
     });
   }
 
@@ -11419,6 +11539,7 @@
   workdirChooseBtnEl.addEventListener("click", chooseWorkdir);
   workdirLinkBtnEl.addEventListener("click", linkWorkdir);
   workdirUnlinkBtnEl.addEventListener("click", unlinkWorkdir);
+  workdirHooksEl.addEventListener("change", toggleWorkdirHooks);
 
   if (noticeBtnEl) {
     noticeBtnEl.addEventListener("click", function () {

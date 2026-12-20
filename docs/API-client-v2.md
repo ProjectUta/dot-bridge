@@ -126,14 +126,15 @@
 }
 ```
 
-返回的 `project_instructions` 为本机项目说明开关。`project_instructions_status` 是本地化说明，说明写入位置、未安装的工具和更新失败情况。`project_instructions_files` 是当前含交接块、Git 本地排除块或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。
+返回的 `project_instructions` 为工作目录里的交接说明（`CLAUDE.local.md`）开关，`global_instructions` 为全局 AI 说明开关，两者都只在用户打开后为 true。`global_instructions_preview` 是打开全局说明时会写什么、写到哪：`files`（各工具现有的全局说明文件）、`missing`（未安装而跳过的工具）、`body`（要写的那一段，没有群也没有别的设备时为空）和 `confirm`（打开时要带回的确认值）。`project_instructions_status` 是本地化说明，说明写入位置、未安装的工具、Git 已跟踪而没写的文件夹和更新失败情况。`project_instructions_files` 是当前含本安装的说明段、Git 排除文件里本安装加的行或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。这些全部经 `swall/hooks.py` 一处写、一张登记表（`data/hook_folders.json`）记、按同一套规则撤。
 
 ### `client_set_preferences(values)`
 
 写锁。传入一个非空对象，可单独或一起修改下列字段。全部通过校验后一次保存，其他字段保持原值。
 
 - `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
-- `project_instructions` 仅接受布尔值，默认为 true。它控制关联目录中 Claude 后端的会话提示（`.claude/settings.local.json`）和本机交接规则（`CLAUDE.local.md`）。「接着做」只写交接规则。此开关也控制 Claude Code 全局 `CLAUDE.md`、Codex CLI 全局 `AGENTS.md` 和 Antigravity 全局 `GEMINI.md` 的交接块。关闭会清理全局和项目中的相应内容。
+- `project_instructions` 仅接受布尔值，默认关。打开时在各关联工作目录和「接着做」的文件夹写 `CLAUDE.local.md` 里的交接说明段（先写进该仓库自己的 Git 排除文件；Git 已跟踪它时不写，状态里说明），之后关联的文件夹也写；关闭时只删这一段，用户自己的内容不动。会话钩子不归它管，是各群“工作目录…”卡片上的勾选（见 `client_link_workdir`）。
+- `global_instructions` 仅接受布尔值，默认关。打开时必须同时带 `global_confirm`（`client_preferences` 的 `global_instructions_preview.confirm`），即窗口已经给用户看过写什么、写到哪；内容已变时返回 `code: "preview_changed"`，什么都不写。打开后只写当时给看的那些文件（Claude Code 全局 `CLAUDE.md`、Codex CLI 全局 `AGENTS.md`、Antigravity 全局 `GEMINI.md` 中存在的），以后才装的工具要重新打开才写。关闭时只删这一段。启动、升级、换语言、设备名单变化只更新已写的段，不新写。
 - `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。添加群组和群的“工作目录…”卡片在本机找工作目录时看它本身、它下一层的文件夹和它的 `owner/name` 子目录，找到的只列出来让用户选，不自动填（见 `client_add_group_check`）。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
 
 ```json
@@ -327,13 +328,13 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_group_project_folders()`
 
-抽屉和引导共用 `DotBridgeData.groupProjectFolders()`，每个群返回一行。只展示关联的 `workdir`（用户的工作克隆）。加入群组结果顶层的 `path` 是 Dot Bridge 收发用的独立克隆，不能作为工作目录。加入、建桥确认及命令行 `link-workdir` 的成功结果用 `project_folder` 返回同一结构。
+抽屉和引导共用 `DotBridgeData.groupProjectFolders()`，每个群返回一行。只展示关联的 `workdir`（用户的工作克隆）。加入群组结果顶层的 `path` 是 Dot Bridge 收发用的独立克隆，不能作为工作目录。加入、建桥确认及命令行 `link-workdir` 的成功结果用 `project_folder` 返回同一结构（不带 `session_hooks`）。这里每行另带 `session_hooks`：引导关联该群文件夹时“在这个文件夹的 Claude Code 会话开头提醒信件”那个勾的初始值，与 `client_workdir_candidates` 的同名字段相同（已关联时是该文件夹里现在有没有，未关联时是分析后端是不是 Claude）。
 
 ```json
 {"args":[],"result":[
-  {"group":"example-org/team-chat","label":"团队","path":"/demo/team-chat","linked":true,"exists":true},
-  {"group":"example-org/maps","label":"地图","path":"/demo/maps","linked":true,"exists":false},
-  {"group":"example-org/notes","label":"笔记","path":null,"linked":false,"exists":false}
+  {"group":"example-org/team-chat","label":"团队","path":"/demo/team-chat","linked":true,"exists":true,"session_hooks":true},
+  {"group":"example-org/maps","label":"地图","path":"/demo/maps","linked":true,"exists":false,"session_hooks":false},
+  {"group":"example-org/notes","label":"笔记","path":null,"linked":false,"exists":false,"session_hooks":true}
 ]}
 ```
 
@@ -379,19 +380,19 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","  讨论组  "],"result":{"ok":true,"group":"example-org/team-chat","label":"讨论组"}}
 ```
 
-### `client_link_workdir(group, folder, confirmed=true)`
+### `client_link_workdir(group, folder, confirmed=true, session_hooks=null)`
 
-抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。群行文件夹按钮打开的卡片要选文件夹时转到“工作目录…”卡片；引导先展示群名、路径及项目规则设置，用户确认后再关联。
+抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。群行文件夹按钮打开的卡片要选文件夹时转到“工作目录…”卡片；引导先展示群名、路径、与“工作目录…”卡片相同的信件提醒勾（初始值取 `client_group_project_folders` 该行的 `session_hooks`，确认时作为 `session_hooks` 传入）和“工作目录里的 AI 交接说明”是否打开（它只管 `CLAUDE.local.md`），用户确认后再关联。
 
-写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径，是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。AI 后端是 Claude 时，按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子，原文件先备份为 `settings.local.json.bak`。命令行 `main.py link-workdir <键> <目录>` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
+写锁。把本机的一个文件夹关联为该群的工作目录，已关联别的文件夹时改成这个：先照 `client_unlink_workdir` 撤掉旧文件夹里的项，再关联新的。只读群也能用，它只改本机的配置和该文件夹里的设置，不碰仓库。`folder` 须是绝对路径，是该群仓库在本机的克隆根目录（`origin` 指向同一个 `owner/name`）；不能是用户主目录或磁盘根目录，不能与 Dot Bridge 的安装目录、数据目录（含各群的 Dot Bridge 克隆）或别的群的目录重叠，与加群时选工作目录的规则相同。`session_hooks` 是卡片上“在这个文件夹的 Claude Code 会话开头提醒信件”的勾选：`true` 时按 [SPEC-auto-setup](specs/SPEC-auto-setup.md) §2 往该文件夹的 `.claude/settings.local.json` 合并 `env.BRIDGE_ME` 和会话开头的 session-report 钩子（原文件先备份为 `settings.local.json.bak`，已有这个名字的文件时不覆盖；写之前先把这两个文件写进该仓库自己的 Git 排除文件，Git 已跟踪它们时返回 `workdir_tracked`）；对现在关联的文件夹传 `false` 撤掉它们，照 `client_unlink_workdir` 的规则；不传时现在关联的文件夹保持原样，别的文件夹在分析后端是 Claude 时写。返回的 `session_hooks` 是文件夹里现在有没有。命令行 `main.py link-workdir <键> <目录> [--session-hooks on|off]` 走同一段逻辑。成功后窗口照常刷新，`drawer_data` 里该群的 `workdir` 随之变化。失败时配置和设置文件都不变，按原因带 `code`（见[失败代码](#失败代码)）。
 
 ```json
-{"args":["example-org/team-chat","D:\\Projects\\team-chat"],"result":{"ok":true,"group":"example-org/team-chat","workdir":"D:\\Projects\\team-chat"}}
+{"args":["example-org/team-chat","D:\\Projects\\team-chat",true,true],"result":{"ok":true,"group":"example-org/team-chat","workdir":"D:\\Projects\\team-chat","session_hooks":true}}
 ```
 
 ### `client_unlink_workdir(group)`
 
-写锁。解除该群的工作目录：配置里的 `workdir` 置空；该文件夹 `.claude/settings.local.json` 里本安装合并的钩子按卸载时保留群聊的规则撤掉（`install_snapshot.unmerge_settings`，不加 `--drop-identity`），`BRIDGE_ME` 保留；撤掉后变空的设置文件删掉，与现有设置只差本安装那几项的备份删掉，别的备份留着。设置文件里没有本安装的钩子（没往里写过，例如关联时 AI 后端不是 Claude，或者钩子已被删掉）时一个字节都不动，它是链接、读不懂也照常解除；还有本安装的钩子、但它（或所在的目录、它的备份）是链接或读不懂时不解除，返回 `code` 为 `workdir_settings` 的失败。文件夹已经不在时只改配置。没有关联时原样返回成功。
+写锁。解除该群的工作目录：配置里的 `workdir` 置空；该文件夹 `.claude/settings.local.json` 里本安装合并的钩子按卸载的规则撤掉（`install_snapshot.unmerge_settings`，按命令认，用户在命令后追加过的算用户的），`BRIDGE_ME` 照关联时的记录收回（`install_snapshot.reclaim_identity`，与卸载相同：原来没有的删掉，原来是别的值的改回，原来就有或后来改过的保留）；`CLAUDE.local.md` 里本安装的说明段也撤掉；排除文件里本安装加的行在对应文件已不在时删掉；撤掉后变空的设置文件删掉，与现有设置只差本安装那几项的备份删掉，别的备份留着。设置文件里没有本安装的钩子（没往里写过，例如关联时 AI 后端不是 Claude，或者钩子已被删掉）时一个字节都不动，它是链接、读不懂也照常解除；还有本安装的钩子、但它（或所在的目录、它的备份）是链接或读不懂时不解除，返回 `code` 为 `workdir_settings` 的失败。文件夹已经不在时只改配置。没有关联时原样返回成功。
 
 ```json
 {"args":["example-org/team-chat"],"result":{"ok":true,"group":"example-org/team-chat","workdir":null}}
@@ -410,12 +411,12 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 群“⋯→工作目录…”卡片打开前取的候选（侧边栏群行的文件夹按钮打开的卡片，点“选择文件夹”“重新选择文件夹”时也转到这张卡片）：在本机找到的该群仓库的克隆，找法、字段、来源和上限与 `client_add_group_check` 的 `workdir_candidates` 相同，另外不列该群现在关联的文件夹和该群自己的克隆目录。卡片带着它们打开，列在输入框下，点“用这个”只把路径填进输入框，仍要按“关联”。只读：不写文件，也不关联。群不存在时返回 `{"ok":false,"error":"…"}`；旧配置里没有 GitHub 仓库的群返回空列表。
 
 ```json
-{"args":["example-org/team-chat"],"result":{"ok":true,"group":"example-org/team-chat","candidates":[{"path":"E:\\Archive\\team-chat","source":"claude"}]}}
+{"args":["example-org/team-chat"],"result":{"ok":true,"group":"example-org/team-chat","candidates":[{"path":"E:\\Archive\\team-chat","source":"claude"}],"session_hooks":true}}
 ```
 
 ### `client_leave_group_preview(key)`
 
-返回退出预览，`description` 用于展示，`local_only` 表示只清理本机。
+返回退出预览，`description` 用于展示，`local_only` 表示只清理本机。该群工作目录的设置里可能还有本安装的钩子时，`description` 末尾加一句会撤掉信件提醒、账号照记录收回；钩子已被用户删掉、只剩 `BRIDGE_ME` 的记录时只说账号照记录收回。退出时照 `client_unlink_workdir` 的规则撤掉；撤不掉的（设置是链接、读不懂或写不进去）不挡住退出，原样留给卸载处理。
 
 ```json
 {"args":["example-org/team-chat"],"result":{"ok":true,"key":"example-org/team-chat","description":"只读群无法通知其他成员，只会从本机移除","local_only":true,"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
@@ -1948,6 +1949,7 @@ main.py send-status ID [--json]
 | `workdir_mismatch` | 同上 | 文件夹的 `origin` 不是这个群的仓库 |
 | `workdir_overlap` | 同上 | 文件夹与 Dot Bridge 的安装目录、数据目录或别的群的目录重叠 |
 | `workdir_settings` | 同上，以及 `client_unlink_workdir` | 关联时：文件夹的 `.claude/settings.local.json`（或它所在的目录）是链接或读不懂，不能自动合并。更改或解除时：旧文件夹的设置里还有本安装的钩子，但它（或它所在的目录、它的备份）是链接或读不懂，不能自动撤掉。文件原样留着，改好后再试 |
+| `workdir_tracked` | `client_link_workdir`（`session_hooks` 为 `true`） | 文件夹的 `.claude/settings.local.json` 或它的备份已被 Git 跟踪，或该仓库的 `.gitignore` 让 Git 不忽略它们：写进去的本机路径和账号会被提交进群仓库，所以不写。让 Git 不再跟踪它（`git rm --cached`），或不勾信件提醒再关联 |
 
 `announce_send` 部分失败时，`code` 在 `results` 的对应项里。写锁被占用时返回的“正在处理上一个操作”没有 `code`。
 
