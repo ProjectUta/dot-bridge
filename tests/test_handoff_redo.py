@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from swall import handoff, i18n, migration, send, state as state_module, webui
+from swall import handoff, i18n, migration, send, session_inbox, state as state_module, webui
 from swall.analyze import SCHEMA_VERSION
 from swall.groups import delivery_guard
 from swall.locations import reviewed_copy
@@ -484,7 +484,10 @@ run(async () => {
 
     def test_backend_mock_and_document_agree(self):
         self.queue(A)
+        # A Claude Code session recorded in the working folder: the preview lists it (a row of every shape).
+        session_inbox.register(self.store.data, self.work, "shape-session", source="startup", started=time.time())
         preview = self.api.handoff_preview([{"group": GROUP, "filename": A, "blob": None}])
+        self.assertTrue(preview["sessions"])
         real = {"handoff_preview": preview, "handoff_confirm": self.api.handoff_confirm(preview["token"], "file"),
                 "set_handoff_default": self.api.set_handoff_default("file"),
                 "client_preferences": self.api.client_preferences()}

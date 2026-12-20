@@ -311,20 +311,125 @@ def quote_path(path):
     return shlex.quote(str(path))
 
 
-def hook_command(root, folder):
-    """The SessionStart hook this installation writes: the session report, run only while this installation is
-    there. With its folder deleted by hand the hook does nothing and succeeds, instead of failing every session."""
-    return f"[ -f {quote_path(root / 'main.py')} ] || exit 0; {_unguarded_command(root, folder)}"
+REPORT = "session-report"
+HANDOFF = "handoff-inbox"
+# The Claude Code hooks this installation writes into a working folder, by event, each as its main.py subcommand, in
+# their order: the session report, and the three that hand letters to a running session (swall.session_inbox).
+HOOK_EVENTS = (("SessionStart", (REPORT, "session-start")), ("UserPromptSubmit", (HANDOFF,)),
+               ("SessionEnd", ("session-end",)))
+HOOK_SUBCOMMANDS = tuple(sub for _, subs in HOOK_EVENTS for sub in subs)
+# The letter reminder is the session report. The hooks for running sessions go in only once the user ticks them
+# (swall.hooks), and stay as long as the one that takes handoffs in (HANDOFF) is there.
+RUNNING = ("session-start", HANDOFF, "session-end")
+_PS_QUOTES = "'‘’‚‛"   # PowerShell takes the typographic single quotes for quotes as well
+# Where Claude Code looks for Git Bash when CLAUDE_CODE_GIT_BASH_PATH names none (its install troubleshooting page):
+# Git for Windows' default folders, then the Git installation of the git on PATH.
+GIT_FOLDERS = (r"C:\Program Files\Git", r"C:\Program Files (x86)\Git")
+_BASH_NAMES = ("bash.exe", "sh.exe", "bash", "sh")
 
 
-def _unguarded_command(root, folder):
-    # The hook as versions before the guard wrote it: still recognised as this installation's, and replaced.
+def _ps_quote(text):
+    # A PowerShell literal string: each quote doubled. sh reads it as one word too (a doubled quote closes and opens).
+    return "'" + re.sub(f"([{_PS_QUOTES}])", r"\1\1", text) + "'"
+
+
+def git_bash(environ=None):
+    """The Git Bash Claude Code runs a hook in on Windows, found as it finds it, or None (then it runs a hook in
+    PowerShell): CLAUDE_CODE_GIT_BASH_PATH when it is an absolute path to a file named bash or sh; else bin/bash.exe
+    of Git for Windows in its default folders; else of the Git installation of the first git.exe on PATH, in its cmd/
+    or bin/. A Git with no bin/bash.exe, as MinGit (Dot Bridge's own Git is one), has no Git Bash; nor is any other
+    bash on PATH Git Bash (System32's starts WSL). Where it is not sure, none: the first git in mingw64/bin (a Git Bash
+    terminal's PATH), as Claude Code may not go up from there (a hook written for sh would then run nowhere; one
+    written for PowerShell names its shell). Read each time it is asked: installing or removing Git changes it."""
+    environ = os.environ if environ is None else environ
+    named = environ.get("CLAUDE_CODE_GIT_BASH_PATH")
+    if named and Path(named).is_absolute() and Path(named).name.lower() in _BASH_NAMES and Path(named).is_file():
+        return Path(named)
+    for folder in GIT_FOLDERS:
+        if (Path(folder) / "bin/bash.exe").is_file():
+            return Path(folder) / "bin/bash.exe"
+    for directory in environ.get("PATH", "").split(os.pathsep):
+        directory = directory.strip().strip('"')
+        if not directory or not Path(directory).is_absolute() or not (Path(directory) / "git.exe").is_file():
+            continue
+        place = Path(directory)
+        bash = place.parent / "bin/bash.exe"
+        top = place.parent.name.lower() not in ("mingw64", "mingw32", "clangarm64")
+        return bash if top and place.name.lower() in ("cmd", "bin") and bash.is_file() else None
+    return None
+
+
+def hook_shell():
+    """The shell this installation writes its hooks for: "bash" (sh on macOS and Linux; on Windows Git Bash, which a
+    hook naming no shell runs in, in every version of Claude Code that has hooks), "powershell" on Windows without
+    Git Bash (the hook names it: hook_entry)."""
+    return "bash" if os.name != "nt" or git_bash() else "powershell"
+
+
+def hook_command(root, folder, sub=REPORT, shell=None):
+    """The command of a hook this installation writes (sub: its main.py subcommand), for the shell Claude Code runs it
+    in (shell: hook_shell's, found now when not given): PowerShell's (hook_entry names it), else sh's. It runs the
+    installation's own Python (venv_python: the bundled one of a portable install). It never exits 2, with which a
+    UserPromptSubmit hook blocks the prompt: with this installation's folder deleted by hand it does nothing; with a
+    main.py that does not know sub (an older version after a downgrade), or none, it exits 0 all the same."""
+    if (shell or hook_shell()) == "powershell":
+        return _ps_command(root, folder, sub)
+    return _sh_command(root, folder, sub)
+
+
+def _sh_command(root, folder, sub=REPORT):
+    # Run only while this installation is there; a session report always exits 0 by itself (and was written so before).
+    tail = "" if sub == REPORT else " || exit 0"
+    return f"[ -f {quote_path(root / 'main.py')} ] || exit 0; {_unguarded_command(root, folder, sub)}{tail}"
+
+
+def _unguarded_command(root, folder, sub=REPORT):
+    # The session report as versions before the guard wrote it: still recognised as this installation's, and replaced.
     python = venv_python(root)
-    return f"{quote_path(python)} -I {quote_path(root / 'main.py')} session-report --repo {quote_path(folder)}"
+    return f"{quote_path(python)} -I {quote_path(root / 'main.py')} {sub} --repo {quote_path(folder)}"
+
+
+def _ps_command(root, folder, sub=REPORT):
+    # PowerShell that sh, too, parses and exits 0 with (should an older Claude Code run it in Git Bash after all): no
+    # call operator, braces or parentheses, every path one quoted word, an alias naming the interpreter. A missing
+    # interpreter or main.py, or any exit code of it, ends in exit 0.
+    return (f"Set-Alias dotbridge-python {_ps_quote(venv_python(root).as_posix())}; dotbridge-python -I "
+            f"{_ps_quote((root / 'main.py').as_posix())} {sub} --repo {_ps_quote(Path(folder).as_posix())}; exit 0")
+
+
+def hook_entry(root, folder, sub=REPORT, shell=None):
+    """One hook as it goes into the settings, for the shell found now (hook_shell) unless given. Only one written for
+    PowerShell names its shell: Claude Code runs a hook naming none in Git Bash when it finds one (older versions on
+    Windows always did), where the sh form runs, as this installation's session report always has; on Windows without
+    Git Bash it would run it in PowerShell, but "shell": "powershell" says so for any version that knows the field.
+    (Before Claude Code 2.1.310 that field started PowerShell 7 only, with no fallback to Windows PowerShell: so it is
+    not written where Git Bash is.)"""
+    shell = shell or hook_shell()
+    entry = {"type": "command", "command": hook_command(root, folder, sub, shell)}
+    if shell == "powershell":
+        entry["shell"] = "powershell"
+    return entry
+
+
+def hook_entries(root, folder, *, running=True, shell=None):
+    """{event: [entry, ...]} of the hooks this installation writes into folder: the session report, and with running
+    the three for running sessions; an event with none of them is left out."""
+    shell = shell or hook_shell()
+    rows = {event: [hook_entry(root, folder, sub, shell) for sub in subs if running or sub not in RUNNING]
+            for event, subs in HOOK_EVENTS}
+    return {event: entries for event, entries in rows.items() if entries}
+
+
+def _hook_forms(root, folder, aliases=()):
+    """{subcommand: every command this installation writes, or wrote, for it}: the PowerShell and the sh form (which
+    one is written follows the shell found: hook_shell) and, for older versions' hooks, the sh form without the guard;
+    for each spelling of the install folder."""
+    return {sub: {form(r, folder, sub) for r in (root, root.resolve(), *aliases)
+                  for form in (_ps_command, _sh_command, _unguarded_command)} for sub in HOOK_SUBCOMMANDS}
 
 
 def _hook_commands(root, folder, aliases=()):
-    return {form(r, folder) for r in (root, root.resolve(), *aliases) for form in (hook_command, _unguarded_command)}
+    return set().union(*_hook_forms(root, folder, aliases).values())
 
 
 def _command_text(entry):
@@ -333,40 +438,64 @@ def _command_text(entry):
     return ""
 
 
-def _report_hook(command, roots):
-    """Return the install root and whether the shell command continues after its report."""
-    if "session-report" not in command:
-        return None, False
+_PS_WORD = f"'((?:[^{_PS_QUOTES}]|" + "|".join(q + q for q in _PS_QUOTES) + ")*)'"
+_PS_HOOK = re.compile(f"Set-Alias dotbridge-python {_PS_WORD}; dotbridge-python -I {_PS_WORD} ([a-z-]+) --repo "
+                      f"{_PS_WORD}; exit 0")
+_PYTHON_NAME = r"(?:py|pythonw?(?:\d+(?:\.\d+)*)?)(?:\.exe)?"
+
+
+def _hook_call(command, roots):
+    """(install folder, subcommand, extended) of a hook command that runs some installation's main.py with one of
+    HOOK_SUBCOMMANDS, else (None, None, False). extended: the shell command goes on with commands of its own after it
+    (the user's: then it is theirs)."""
+    if not any(sub in command for sub in HOOK_SUBCOMMANDS):
+        return None, None, False
+    found = _PS_HOOK.match(command)
+    if found:   # _ps_command's form, perhaps with commands of the user's after it
+        python, script = (re.sub(f"([{_PS_QUOTES}])\\1", r"\1", found[i]) for i in (1, 2))
+        sub, path = found[3], Path(script)
+        if (sub not in HOOK_SUBCOMMANDS or not path.is_absolute() or path.name != "main.py"
+                or not re.fullmatch(_PYTHON_NAME, os.path.normcase(Path(python).name))):
+            return None, None, False
+        return path.parent, sub, found.end() != len(command)
     lexer = shlex.shlex(command, posix=True, punctuation_chars="();<>|&`")
     lexer.whitespace_split = True
     lexer.commenters = ""
     try:
         args = list(lexer)
     except ValueError:
-        return None, False
+        return None, None, False
     guard = None
     if args[:2] == ["[", "-f"] and args[3:8] == ["]", "||", "exit", "0", ";"]:
-        guard, args = args[2], args[8:]   # hook_command's "run only while the installation is there"
+        guard, args = args[2], args[8:]   # _sh_command's "run only while the installation is there"
     match args:
-        case [script, "session-report", *tail]:
+        case [script, sub, *tail] if sub in HOOK_SUBCOMMANDS:
             pass
-        case [python, "-I", script, "session-report", *tail] | [python, script, "session-report", *tail]:
+        case ([python, "-I", script, sub, *tail] | [python, script, sub, *tail]) if sub in HOOK_SUBCOMMANDS:
             executable = Path(python)
-            if not re.fullmatch(r"(?:py|pythonw?(?:\d+(?:\.\d+)*)?)(?:\.exe)?", os.path.normcase(executable.name)):
-                return None, False
+            if not re.fullmatch(_PYTHON_NAME, os.path.normcase(executable.name)):
+                return None, None, False
             if Path(script) == Path("main.py"):
                 script = next((r / "main.py" for r in roots if executable == venv_python(r)), script)
         case _:
-            return None, False
+            return None, None, False
     path = Path(script)
     if not path.is_absolute() or path != path.parent / "main.py" or guard not in (None, script):
-        return None, False
+        return None, None, False
     # Only check shell metacharacters against the filesystem when quoted literally.
     if any(char in str(path) for char in "$*?[`") and quote_path(path) not in command:
-        return None, False
+        return None, None, False
     if tail[:1] == ["--repo"] and len(tail) >= 2:
         tail = tail[2:]
-    return path.parent, bool(tail)
+    if sub != REPORT and tail == ["||", "exit", "0"]:
+        tail = []   # _sh_command's "never exit 2"
+    return path.parent, sub, bool(tail)
+
+
+def _report_hook(command, roots):
+    """Return the install root and whether the shell command continues after its report (a session report hook)."""
+    root, sub, extended = _hook_call(command, roots)
+    return (root, extended) if sub == REPORT else (None, False)
 
 
 def _missing_report(root):
@@ -388,13 +517,110 @@ def invalid_constant(value):
                                      f"JSON に無効な数値があります · {value}"))
 
 
-def merge_settings(root, folder, me, preview, *, keep_me=False):
-    """Merges this installation's SessionStart hook (in the current form; what the user set on the entry, a timeout,
-    stays) and env.BRIDGE_ME into folder's Claude settings. keep_me: a BRIDGE_ME of another value already there stays
-    as it is (rewriting the hook to keep what is there)."""
+def _merge_event(event, groups, entries, forms, roots, path):
+    """One event's hook groups with this installation's hooks (entries: {subcommand: entry}) in the current form:
+    each where its older form was (in a group without a matcher), the missing ones after them, or in a group of their
+    own; what the user set on the entry found first (a timeout) stays, its shell as the current form has it. A hook of
+    another installation stays (a stale one, its main.py gone, goes); so does one of this installation with the
+    user's commands after it. Returns (groups, whether one of this installation's was there)."""
+    merged, placed, home, ours, first = [], [], None, False, {}
+    for group in groups:
+        if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+            raise ValueError(_installer_text(f"{event} 条目缺少 hooks 数组", f"A {event} entry has no hooks array",
+                                             f"{event} の項目に hooks 配列がありません"))
+        for entry in group["hooks"]:
+            command = _command_text(entry)
+            target, sub, extended = _hook_call(command, roots)
+            mine = next((s for s in entries if _same_command(command, forms[s])), None)
+            if mine is None and sub in entries and target in roots and not extended:
+                mine = sub
+            if mine is not None and mine not in first and isinstance(entry, dict):
+                first[mine] = {key: value for key, value in entry.items() if key != "shell"}
+    written = {sub: dict(first.get(sub, {}), **entry) for sub, entry in entries.items()}
+    for group in groups:
+        keep = []
+        for entry in group["hooks"]:
+            command = _command_text(entry)
+            target, sub, extended = _hook_call(command, roots)
+            mine = next((s for s in entries if _same_command(command, forms[s])), None)
+            if mine is None and sub in entries and target in roots and not extended:
+                mine = sub
+            if mine is not None:
+                ours = True
+                if mine not in placed and not group.get("matcher"):
+                    keep.append(written[mine])
+                    placed.append(mine)
+                    home = len(merged) if home is None else home
+                continue
+            if target in roots and extended and sub == REPORT:
+                print(_installer_text(f"保留本安装追加了命令的钩子，报告会运行两次：{target}",
+                                      f"Keeping this installation's hook with added commands; the report will run twice · {target}",
+                                      f"コマンドが追加されたこのインストールのフックを残します。レポートは 2 回実行されます · {target}"))
+            elif target in roots and extended:
+                print(_installer_text(f"保留本安装追加了命令的 {event} 钩子：{target}",
+                                      f"Keeping this installation's {event} hook with added commands · {target}",
+                                      f"コマンドが追加されたこのインストールの {event} フックを残します · {target}"))
+            elif target in roots:
+                pass   # one of this installation's commands under another event, put there by the user: it stays
+            elif target is not None:
+                if _missing_report(target):
+                    if not extended:
+                        print(_installer_text(f"移除失效的 {event} 钩子：{target / 'main.py'}",
+                                              f"Removing a stale {event} hook · {target / 'main.py'}",
+                                              f"無効になった {event} フックを削除します · {target / 'main.py'}"))
+                        continue
+                    print(_installer_text(f"保留追加了命令的失效钩子：{target / 'main.py'}。请手动核对追加的操作。",
+                                          f"Keeping a stale hook with added commands · {target / 'main.py'}. "
+                                          "Check the added commands by hand.",
+                                          f"コマンドが追加された無効なフックを残します · {target / 'main.py'}。"
+                                          "追加された操作を手動で確認してください。"))
+                else:
+                    print(_installer_text(f"保留其他安装的 {event} 钩子：{target}。如需移除，请在 {path} "
+                                          f"的 hooks.{event} 中删除调用 {target / 'main.py'} 的命令条目。",
+                                          f"Keeping another installation's {event} hook · {target}. To remove it, "
+                                          f"delete the command entry that calls {target / 'main.py'} under "
+                                          f"hooks.{event} in {path}.",
+                                          f"別のインストールの {event} フックを残します · {target}。削除するには、{path} の "
+                                          f"hooks.{event} で {target / 'main.py'} を呼ぶコマンド項目を削除してください。"))
+            keep.append(entry)
+        if keep or not group["hooks"]:
+            merged.append(dict(group, hooks=keep))
+    missing = [written[sub] for sub in entries if sub not in placed]
+    if missing and home is None:
+        merged.append({"hooks": missing})
+    elif missing:
+        hooks = merged[home]["hooks"]
+        last = max(index for index, entry in enumerate(hooks) if any(entry is written[s] for s in placed))
+        hooks[last + 1:last + 1] = missing
+    return merged, ours
+
+
+def _running_there(hooks, forms, roots):
+    """Whether settings' hooks have this installation's hook that takes handoffs in (HANDOFF, any form of it, no
+    command of the user's after it): then the hooks for running sessions are on."""
+    groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
+    for group in groups if isinstance(groups, list) else ():
+        for entry in group.get("hooks", ()) if isinstance(group, dict) and isinstance(group.get("hooks"), list) else ():
+            command = _command_text(entry)
+            target, sub, extended = _hook_call(command, roots)
+            if _same_command(command, forms[HANDOFF]) or (sub == HANDOFF and target in roots and not extended):
+                return True
+    return False
+
+
+def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, aliases=()):
+    """Merges this installation's hooks (the session report; with running the three for running sessions) in the
+    current form (hook_shell; what the user set on an entry, a timeout, stays) and env.BRIDGE_ME into folder's Claude
+    settings. keep_me: a BRIDGE_ME of another value already there stays as it is (rewriting the hooks to keep what is
+    there). running: the hooks for running sessions too (the user ticked them); None keeps them as they are, written
+    again in the current form where the one taking handoffs in is there (_running_there), never added where it is
+    not. aliases: other spellings of root its hooks there were written with (through a link, before a portable
+    folder moved: recorded, swall.hooks.aliases), each such hook this installation's, written again where it is with
+    root's spelling (not kept as another installation's with a second one added)."""
     path = folder / ".claude/settings.local.json"
-    hook = {"type": "command", "command": hook_command(root, folder)}
-    snippet = {"env": {"BRIDGE_ME": me}, "hooks": {"SessionStart": [{"hooks": [hook]}]}}
+    shell = hook_shell()
+    snippet = {"env": {"BRIDGE_ME": me}, "hooks": {event: [{"hooks": rows}] for event, rows in
+                                                   hook_entries(root, folder, running=bool(running), shell=shell).items()}}
     original = None
     try:
         for item in (path.parent, path):
@@ -411,65 +637,27 @@ def merge_settings(root, folder, me, preview, *, keep_me=False):
                     json.loads(original.decode("utf-8-sig"), parse_constant=invalid_constant))
         if not isinstance(settings, dict):
             raise ValueError(_installer_text("需要 JSON 对象", "Expected a JSON object", "JSON オブジェクトが必要です"))
-        before = _identity_before(settings, me, folder, _hook_commands(root, folder))
+        before = _identity_before(settings, me, folder, _hook_commands(root, folder, aliases))
         env = settings.setdefault("env", {})
         hooks = settings.setdefault("hooks", {})
         if not isinstance(env, dict) or not isinstance(hooks, dict):
             raise ValueError(_installer_text("env 和 hooks 必须是对象", "env and hooks must be objects",
                                              "env と hooks はオブジェクトにしてください"))
-        sessions = hooks.setdefault("SessionStart", [])
-        if not isinstance(sessions, list):
-            raise ValueError(_installer_text("SessionStart 必须是数组", "SessionStart must be an array",
-                                             "SessionStart は配列にしてください"))
-        merged = []
-        inserted = False
-        first = {}   # this installation's entry found first: keys the user added to it (a timeout) stay
-        commands = _hook_commands(root, folder)
-        roots = (root, root.resolve())
-        for group in sessions:
-            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
-                raise ValueError(_installer_text("SessionStart 条目缺少 hooks 数组", "A SessionStart entry has no hooks array",
-                                                 "SessionStart の項目に hooks 配列がありません"))
-            keep = []
-            for entry in group["hooks"]:
-                command = _command_text(entry)
-                target, extended = _report_hook(command, roots)
-                if _same_command(command, commands) or (target in roots and not extended):
-                    first = first or entry
-                    if not inserted and not group.get("matcher"):
-                        keep.append(dict(first, **hook))
-                        inserted = True
-                    continue
-                if target in roots:
-                    print(_installer_text(f"保留本安装追加了命令的钩子，报告会运行两次：{target}",
-                                          f"Keeping this installation's hook with added commands; the report will run twice · {target}",
-                                          f"コマンドが追加されたこのインストールのフックを残します。レポートは 2 回実行されます · {target}"))
-                elif target is not None:
-                    if _missing_report(target):
-                        if not extended:
-                            print(_installer_text(f"移除失效的 SessionStart 钩子：{target / 'main.py'}",
-                                                  f"Removing a stale SessionStart hook · {target / 'main.py'}",
-                                                  f"無効になった SessionStart フックを削除します · {target / 'main.py'}"))
-                            continue
-                        print(_installer_text(f"保留追加了命令的失效钩子：{target / 'main.py'}。请手动核对追加的操作。",
-                                              f"Keeping a stale hook with added commands · {target / 'main.py'}. "
-                                              "Check the added commands by hand.",
-                                              f"コマンドが追加された無効なフックを残します · {target / 'main.py'}。"
-                                              "追加された操作を手動で確認してください。"))
-                    else:
-                        print(_installer_text(f"保留其他安装的 SessionStart 钩子：{target}。如需移除，请在 {path} "
-                                              f"的 hooks.SessionStart 中删除调用 {target / 'main.py'} 的命令条目。",
-                                              f"Keeping another installation's SessionStart hook · {target}. To remove it, "
-                                              f"delete the command entry that calls {target / 'main.py'} under "
-                                              f"hooks.SessionStart in {path}.",
-                                              f"別のインストールの SessionStart フックを残します · {target}。削除するには、{path} の "
-                                              f"hooks.SessionStart で {target / 'main.py'} を呼ぶコマンド項目を削除してください。"))
-                keep.append(entry)
-            if keep or not group["hooks"]:
-                merged.append(dict(group, hooks=keep))
-        if not inserted:
-            merged.append({"hooks": [dict(first, **hook)]})
-        hooks["SessionStart"] = merged
+        forms = _hook_forms(root, folder, aliases)
+        roots = (root, root.resolve(), *aliases)
+        running = bool(running) or (running is None and _running_there(hooks, forms, roots))
+        snippet["hooks"] = {event: [{"hooks": rows}] for event, rows in
+                            hook_entries(root, folder, running=running, shell=shell).items()}
+        for event, subs in HOOK_EVENTS:
+            subs = [sub for sub in subs if running or sub not in RUNNING]
+            if not subs:
+                continue   # none of this installation's hooks to write there: what is there stays as it is
+            groups = hooks.setdefault(event, [])
+            if not isinstance(groups, list):
+                raise ValueError(_installer_text(f"{event} 必须是数组", f"{event} must be an array",
+                                                 f"{event} は配列にしてください"))
+            entries = {sub: hook_entry(root, folder, sub, shell) for sub in subs}
+            hooks[event], _ = _merge_event(event, groups, entries, forms, roots, path)
         kept = keep_me and isinstance(env.get("BRIDGE_ME"), str) and env["BRIDGE_ME"] != me
         if not kept:
             if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:
@@ -509,22 +697,24 @@ def _same_command(command, ours):
 
 
 def strip_settings(settings, commands, drop_identity, *, notice_roots=()):
-    """去掉本安装合并的 SessionStart 钩子：命令与安装器生成的那条（commands 之一）完全相同才算；
+    """去掉本安装合并的钩子（HOOK_EVENTS 里的每一类）：命令与安装器生成的那条（commands 之一）完全相同才算；
     用户在后面接了自己的操作的，原样保留。可选去掉 env.BRIDGE_ME。
     只整理因此变空的容器；用户自己的其他设置原样保留。返回 (新设置, 是否改动)。"""
     data = json.loads(json.dumps(settings))
     changed = False
     hooks = data.get("hooks")
-    if isinstance(hooks, dict) and isinstance(hooks.get("SessionStart"), list):
+    for event, _ in HOOK_EVENTS if isinstance(hooks, dict) else ():
+        if not isinstance(hooks.get(event), list):
+            continue
         groups, removed = [], False
-        for group in hooks["SessionStart"]:
+        for group in hooks[event]:
             if isinstance(group, dict) and isinstance(group.get("hooks"), list):
                 keep = []
                 for entry in group["hooks"]:
                     command = _command_text(entry)
                     if _same_command(command, commands):
                         continue
-                    if notice_roots and _report_hook(command, notice_roots)[0] in notice_roots:
+                    if notice_roots and _hook_call(command, notice_roots)[0] in notice_roots:
                         print(_installer_text(f"保留仍调用本安装的自定义钩子，请核对：{command}",
                                               f"Keeping a custom hook that still calls this installation. Check it · {command}",
                                               f"このインストールをまだ呼ぶカスタムフックを残します。確認してください · {command}"))
@@ -538,11 +728,11 @@ def strip_settings(settings, commands, drop_identity, *, notice_roots=()):
         if removed:
             changed = True
             if groups:
-                hooks["SessionStart"] = groups
+                hooks[event] = groups
             else:
-                del hooks["SessionStart"]
-                if not hooks:
-                    del data["hooks"]
+                del hooks[event]
+    if changed and isinstance(hooks, dict) and not hooks:
+        del data["hooks"]
     env = data.get("env")
     if drop_identity and isinstance(env, dict) and "BRIDGE_ME" in env:
         changed = True
@@ -754,11 +944,14 @@ def unmerge_settings(root, folder, me, preview, *, aliases=()):
             if not isinstance(settings, dict):
                 raise ValueError(_installer_text("需要 JSON 对象", "Expected a JSON object", "JSON オブジェクトが必要です"))
         except (ValueError, OSError) as error:
-            return _installer_text(f"警告：{path} 无法解析（{error}），未自动清理；请手动删掉其中指向 {root} 的 SessionStart 钩子",
+            return _installer_text(f"警告：{path} 无法解析（{error}），未自动清理；请手动删掉其中指向 {root} 的钩子"
+                                   "（SessionStart、UserPromptSubmit、SessionEnd 下的）",
                                    f"Warning: {path} cannot be parsed ({error}) and was not cleaned up automatically. "
-                                   f"Delete the SessionStart hooks in it that point to {root} by hand",
+                                   f"Delete the hooks in it that point to {root} (under SessionStart, UserPromptSubmit "
+                                   "and SessionEnd) by hand",
                                    f"警告：{path} を解析できないため（{error}）、自動では片付けていません。"
-                                   f"その中の {root} を指す SessionStart フックを手動で削除してください"
+                                   f"その中の {root} を指すフック（SessionStart、UserPromptSubmit、SessionEnd の下）を"
+                                   "手動で削除してください"
                                    ) + _identity_hint(root, folder, path)
         installed_me = _identity(settings)
         current, removed = strip_settings(settings, commands, False, notice_roots=(root, root.resolve(), *aliases))
@@ -915,7 +1108,7 @@ def _hook_left(root, folder, aliases):
             item.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT) for item in (path.parent, path))
     except OSError as error:
         return str(error)
-    remains = _installer_text("SessionStart 钩子仍在", "The SessionStart hook remains", "SessionStart フックが残っています")
+    remains = _installer_text("本安装的钩子仍在", "This installation's hooks remain", "このインストールのフックが残っています")
     try:
         settings = json.loads(raw.decode("utf-8-sig"), parse_constant=invalid_constant)
     except (ValueError, RecursionError):
@@ -932,9 +1125,10 @@ def _hook_left(root, folder, aliases):
 
 def unmerge_all(root, preview, aliases=(), *, portable=False):
     """Takes back what this installation wrote outside its folder, for every kind of uninstall (the portable app, the
-    Windows and macOS scripts): through swall.hooks, the session hook and BRIDGE_ME in each working folder (linked,
-    or recorded: one a group was left or unlinked from), CLAUDE.local.md, the sections in the global AI instruction
-    files, and the exclude lines added for them. Prints what it does. Returns what is left that has to be done by hand
+    Windows and macOS scripts): through swall.hooks, the hooks and BRIDGE_ME in each working folder (linked, or
+    recorded: one a group was left or unlinked from), CLAUDE.local.md, the sections in the global AI instruction
+    files, and the exclude lines added for them; what still waits for a running session is taken back. Prints what it
+    does. Returns what is left that has to be done by hand
     before the installation goes (the hook still in settings that are a link or cannot be read, parsed or written; a
     section it could not take out): a backup kept because it differs from the settings, BRIDGE_ME it cannot tell is
     its own and exclude lines kept for files still there are only said. portable: the Windows portable app, which has
@@ -1012,6 +1206,8 @@ def unmerge_all(root, preview, aliases=(), *, portable=False):
                 or folder.resolve().is_relative_to((root / "data").resolve()) or root.resolve().is_relative_to(folder)):
             continue
         take_back(folder, me, False)
+    if not preview:
+        _withdraw_deliveries(root)
     if hooks is not None:
         # CLAUDE.local.md in the working folders and the sections in the global AI instruction files.
         residue += hooks.clear(root, preview=preview)
@@ -1028,6 +1224,21 @@ def unmerge_all(root, preview, aliases=(), *, portable=False):
                               "ファイルがまだあり、git status に出ないようにするためです。不要になったら、これらの行を"
                               "ご自身で削除してください"))
     return residue
+
+
+def _withdraw_deliveries(root):
+    """Uninstalling, the files kept or not: what still waits for a running session leaves the inbox at once
+    (swall.session_inbox.withdraw_folder), so that no session takes it in should the hooks come back (installing over
+    the kept files writes them again); the app settles it as taken back then, with no notice."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        from swall import session_inbox
+        count = len(session_inbox.withdraw_folder(root / "data"))
+    except Exception:
+        return   # an older or broken swall: nothing of it waits, or nothing can be done here
+    if count:
+        print(_installer_text(f"撤回了 {count} 份还没被会话领取的交接单", f"Took back {count} handoff(s) no session had picked up",
+                              f"セッションがまだ受け取っていない引き継ぎを {count} 件取り消しました"))
 
 
 def report_setup(root, config, *, preview, hooks=True, check=True):

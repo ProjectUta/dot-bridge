@@ -234,6 +234,16 @@ _MESSAGES = {
         "Could not open this target. Choose another one.",
         "この引き継ぎ先を開けませんでした。別の引き継ぎ先を選んでください。",
     ),
+    "handoff_failed_session_hooks_off": (
+        "这个文件夹的会话还没开“带进交接单”，正在运行的会话收不到交接单。请在对话框里勾上它，或换个方式。",
+        "Handoffs are not taken into the sessions in this folder, so a running session cannot take the handoff. Tick it in the dialog, or choose another way.",
+        "このフォルダーのセッションに引き継ぎを渡す設定がオンになっていないため、実行中のセッションは引き継ぎを受け取れません。ダイアログでオンにするか、別の方法を選んでください。",
+    ),
+    "handoff_failed_session_gone": (
+        "选的会话已经结束了，请另选一个，或交给下一个在这个文件夹里发话的会话。",
+        "The session you chose has ended. Choose another one, or the next session to speak in this folder.",
+        "選んだセッションは終了しています。別のセッションか、このフォルダーで次に発言するセッションを選んでください。",
+    ),
     "handoff_failed_preview_changed": (
         "信件或去处已变化，请重新转交。",
         "The letters or targets have changed. Hand off again.",
@@ -404,6 +414,11 @@ _MESSAGES = {
         "安全墙交接：请读 {path}，按其中说明处理。",
         "Safety wall handoff: please read {path} and follow its instructions.",
         "安全ウォールからの引き継ぎです。{path} を読み、記載の手順に従ってください。",
+    ),
+    "handoff_inbox_line": (
+        "[Dot Bridge] 新交接单：请读 {path}（编号 {id}）",
+        "[Dot Bridge] New handoff file: please read {path} (ID {id})",
+        "[Dot Bridge] 新しい引き継ぎファイル：{path} を読んでください（番号 {id}）",
     ),
     "handoff_prompt_many": (
         "安全墙交接：请依次读下面 {n} 份交接单，每份按其中说明处理：\n{paths}",

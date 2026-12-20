@@ -279,18 +279,21 @@ def _restore(path, original):
         installer.write_settings_file(path, original)
 
 
-def _link_hooks(root, folder, me, key, want, rollback, *, preview=False, explicit=False):
-    """The session hook and BRIDGE_ME for a folder being linked, kept out of Git (hooks.install) when want. Returns
-    whether they are in it. A settings file that Git tracks is not written into: when the user asked for the hook
-    (explicit, the working folder card's tick) that fails with the code workdir_tracked, which says why; otherwise
-    the folder is linked without it."""
+def _link_hooks(root, folder, me, key, want, rollback, *, preview=False, explicit=False, skipped=None, running=None):
+    """The session hooks and BRIDGE_ME for a folder being linked, kept out of Git (hooks.install) when want; running:
+    the hooks for running sessions too (None: as they are). Returns whether they are in it. A settings file that Git
+    tracks is not written into: when the user asked for the hooks (explicit, the working folder card's tick) that
+    fails with the code workdir_tracked, which says why; otherwise the folder is linked without them, and the code
+    goes into skipped (a list) for the caller to say once."""
     if not want:
         return False
     try:
-        hooks.install(root, folder, me, group=key, preview=preview, rollback=rollback)
+        hooks.install(root, folder, me, group=key, preview=preview, rollback=rollback, running=running)
     except ValueError as error:
         if explicit or getattr(error, "ui_code", None) != "workdir_tracked":
             raise
+        if skipped is not None:
+            skipped.append("workdir_tracked")
         return False
     return True
 
@@ -357,12 +360,17 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
             return result
         if expected_status is not None and expected_status != result["status"]:
             raise ValueError("权限已变化，请重新检查")
-        written = register_clone(config_path, store, entry, git, folder, reuse=reuse, enroll=needs_roster)
+        skipped = []
+        written = register_clone(config_path, store, entry, git, folder, reuse=reuse, enroll=needs_roster,
+                                 skipped=skipped)
         if not written:
             return dict(ok=True, code="already_added", status="已添加", key=key,  # i18n: wire
                         project_folder=project_folder(_find(_read_config(config_path), key)))
         if folder:
             result["session_hooks"] = written == "hooks"
+            if skipped:
+                # Said once when the group is added: Git tracks the folder's Claude settings, so the reminder is off.
+                result["session_hooks_skipped"] = skipped[0]
         if needs_roster:
             from .bridgeadmin import auto_enroll
             try:
@@ -373,9 +381,10 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         return dict(result, project_folder=project_folder(entry), code="readonly" if reason else "joined", status="只读加入" if reason else "已加入")  # i18n: wire
 
 
-def register_clone(config_path, store, entry, git, folder, *, created_sha=None, enroll=False, reuse=False):
+def register_clone(config_path, store, entry, git, folder, *, created_sha=None, enroll=False, reuse=False,
+                   skipped=None):
     """原子发布克隆、配置及建桥者逐字节确认过的基准。带工作目录时按 hooks.wanted 写会话钩子：返回 "hooks"
-    表示写了，True 表示登记了、没写钩子，False 表示该群已登记。"""
+    表示写了，True 表示登记了、没写钩子，False 表示该群已登记。设置文件被 Git 跟踪而没写时，skipped 里记下原因。"""
     key = entry["key"]
     with (FileLock(store.data / "scan.lock"), _mutex(store.guard),
           _mutex(store.data / ".settings.guard"), ExitStack() as undo):
@@ -422,7 +431,7 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
                 pending_warnings=[], scan_inputs={k: entry[k] for k in ("scope", "me", "path", "branch")})
         root = config_path.parent.resolve()
         written = folder is not None and _link_hooks(root, folder, entry["me"], key, hooks.wanted(config, store.data),
-                                                    undo)
+                                                    undo, skipped=skipped)
         config["repos"].append(entry)
         writes[config_path] = config
         _publish(store, writes, files)
@@ -472,12 +481,18 @@ def apply_project_settings(config_path, config, store, *, folders=False, globals
         return hooks.reconcile(root, config, store.data, add=add, add_globals=globals_)
 
 
-def link_workdir(config_path, store, key, workdir, *, session_hooks=None):
+def link_workdir(config_path, store, key, workdir, *, session_hooks=None, running_hooks=None):
     """Links a working folder, or changes it (changing is unlinking the old one first); None unlinks. session_hooks:
-    whether the folder gets the session hook and BRIDGE_ME (the working folder card's tick; linking the folder
-    linked now again with False takes them out). None: the folder linked now keeps what it has, another one gets
-    them when hooks.wanted."""
+    whether the folder gets the letter reminder and BRIDGE_ME (the working folder card's tick; linking the folder
+    linked now again with False takes them out, with the hooks for running sessions). None: the folder linked now
+    keeps what it has, another one gets the reminder when hooks.wanted. running_hooks: the hooks for running
+    sessions (the handoff dialog's tick, the card's second one): True writes them, with the reminder where it is
+    off; False takes them out of the folder linked now and leaves the reminder; None: as they are (none in another
+    folder). What waited for a running session in a folder that no longer takes handoffs in is taken back at once
+    (handoff.withdraw_folder)."""
     if session_hooks is not None and type(session_hooks) is not bool:
+        raise ValueError("会话钩子选项必须是布尔值")
+    if running_hooks is not None and type(running_hooks) is not bool or session_hooks is False and running_hooks:
         raise ValueError("会话钩子选项必须是布尔值")
     with FileLock(store.data / "scan.lock"), _mutex(store.guard), ExitStack() as undo:
         config = _read_config(config_path)
@@ -492,27 +507,44 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None):
         same = previous is not None and previous == folder
         if previous and not same:
             hooks.take_back(root, previous, entry.get("me"), undo)   # changing or unlinking takes back first
-        written = False
+        written = running = False
         if folder:
-            want = session_hooks
+            want = True if running_hooks else session_hooks
             if want is None:
                 want = hooks.active(root, folder) if same else hooks.wanted(config, store.data)
             if session_hooks is False and same:
                 hooks.take_back(root, folder, entry.get("me"), undo)   # turned off
-            written = _link_hooks(root, folder, entry["me"], key, want, undo, explicit=session_hooks is True)
+            elif running_hooks is False and same:
+                hooks.drop_running(root, folder, undo)   # only the hooks for running sessions turned off
+            written = _link_hooks(root, folder, entry["me"], key, want, undo,
+                                  explicit=session_hooks is True or running_hooks is True,
+                                  running=True if running_hooks else None)
+            running = written and hooks.active(root, folder, installer.HANDOFF)
         entry["workdir"] = str(folder) if folder else None
         write_json(config_path, config)
         undo.pop_all()
         # CLAUDE.local.md: a new folder gets it when the user has turned it on; the old one loses it.
         hooks.reconcile(root, config, store.data, add=[folder] if folder and not same else ())
         status = i18n.t("project_linked" if folder else "workdir_unlinked", i18n.current(store.data))
-        return dict(ok=True, status=status, key=key, workdir=entry["workdir"], project_folder=project_folder(entry),
-                    session_hooks=written)
+        result = dict(ok=True, status=status, key=key, workdir=entry["workdir"], project_folder=project_folder(entry),
+                      session_hooks=written, running_hooks=running)
+    _withdraw(store, previous if previous and not same else None, None if running else folder)
+    return result
+
+
+def _withdraw(store, *folders):
+    """After the change is written (and its locks are let go): what waited for a running session in these working
+    folders, which no longer take handoffs in, is taken back at once (handoff.withdraw_folder)."""
+    from . import handoff
+    for folder in folders:
+        if folder is not None:
+            handoff.withdraw_folder(store, folder)
 
 
 def unlink_workdir(config_path, store, key):
     """Undoes link_workdir: the group keeps no working folder, and what was written into it is taken back
-    (hooks.take_back, hooks.reconcile). A group without one is left as it is."""
+    (hooks.take_back, hooks.reconcile), and so is what waited there for a running session. A group without one is
+    left as it is."""
     return link_workdir(config_path, store, key, None)
 
 
@@ -648,7 +680,8 @@ def remove_group(config_path, store, key, *, dry_run=False):
         hooks.reconcile(config_path.parent.resolve(), config, store.data)   # its folder's section goes
         if clone_path(store, key) in files:
             _remove_empty(clone_path(store, key).parent)
-        return dict(ok=True, status="已移除", key=key)  # i18n: cli
+    _withdraw(store, _configured(entry["workdir"]) if entry.get("workdir") else None)
+    return dict(ok=True, status="已移除", key=key)  # i18n: cli
 
 
 
@@ -731,6 +764,7 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
                 _publish(store, writes, files)
                 undo.pop_all()
             hooks.reconcile(config_path.parent.resolve(), config, store.data)   # its folder's section goes
+            _withdraw(store, hooks.workdir(entry, config_path.parent.resolve()))
             return dict(ok=True, key=key, status="已退出", local_only=local)  # i18n: wire
 
 

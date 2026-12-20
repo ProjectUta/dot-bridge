@@ -12,7 +12,7 @@ import time
 from urllib.parse import quote
 import uuid
 
-from . import apibackends, backends, i18n
+from . import apibackends, backends, i18n, session_inbox
 from .analyze import END, START, cached_analysis, prior_risk, strip_letter_markers, translation_too_long
 from .executable import ROOT
 from .gitio import Git
@@ -348,8 +348,17 @@ MAC_APPS = {"claude": ("Claude.app",), "codex": ("Codex.app",), "agy": ("Antigra
 CREATE_NEW_CONSOLE = 0x00000010
 # "advised": an API was sent a device card's handoff file and answered. It opens nothing on this device and checks
 # nothing out, so a card it advised on has not been continued.
-OUTCOMES = ("prefilled", "started", "folder", "clipboard", "advised", "failed")
+# "queued_for_session": the handoff file waits for a Claude Code session running in the working folder; "claimed":
+# a session took it in; "unclaimed": none did (a day went by, the chosen session ended, or it was taken back).
+OUTCOMES = ("prefilled", "started", "folder", "clipboard", "advised", "queued_for_session", "claimed", "unclaimed",
+            "failed")
 CONTINUED = ("prefilled", "started", "folder", "clipboard")
+# Targets that can also go to a session already running in the working folder (the hooks there take it in: swall.
+# session_inbox): Claude Code. The Claude desktop app offers no way in from outside; Codex and Antigravity have hooks of
+# their own, not checked on a real device yet: for those, "copy the handoff prompt" is the way into a running session.
+RUNNING = ("claude-cli",)
+UNCLAIMED_SECONDS = HANDOFF_REMIND_SECONDS   # a delivery no session took this long: one notice, the user hands it again
+SESSION_DAYS = 7          # a session record with no prompt for this long goes, and so does an expired delivery
 RECORDS_KEPT = 20          # handoffs[key] keeps the last ones
 REMIND_SECONDS = HANDOFF_REMIND_SECONDS  # a letter handed off this long ago and still waiting: one notice
 RECORD_DAYS = 90           # records of a letter no longer waiting go after this many days
@@ -429,14 +438,15 @@ def api_host(config, target):
     return urlsplit(apibackends.status(config, target)["base_url"]).hostname or ""
 
 
-def _option(target, lang):
+def _option(target, lang, running=True):
     if target in FIXED:
         kind, folder, mode = target, "no", "folder" if target == "file" else "clipboard"
     elif target.endswith("-cli"):
         kind, folder, mode = "cli", "yes", "new"
     else:
         kind, folder, mode = "app", APP_FOLDER[target], "new"
-    return dict(id=target, label=target_label(target, lang), kind=kind, folder=folder, modes=[mode], logged_in=None)
+    modes = [mode, "running"] if running and target in RUNNING else [mode]
+    return dict(id=target, label=target_label(target, lang), kind=kind, folder=folder, modes=modes, logged_in=None)
 
 
 def targets(config, data, *, available=None, settings=None, lang=None, devices=False, cards=False):
@@ -448,7 +458,8 @@ def targets(config, data, *, available=None, settings=None, lang=None, devices=F
     analysis backend. The Antigravity app's option has "project" when config.json names one: a group letter opens
     there, not in a working folder, and the dialog says so (device messages never pass it: devices). cards: a device
     card's dialog also lists each API that is set up, last, as kind "api": it is sent the handoff file (to "host") and
-    answers with advice; it opens nothing and checks nothing out. It is never saved or suggested as a default."""
+    answers with advice; it opens nothing and checks nothing out. It is never saved or suggested as a default. modes:
+    "new" and, for RUNNING, "running" (a session already open in the working folder; never for device messages)."""
     if settings is None:
         settings = _settings(data)
     if available is None:
@@ -461,7 +472,7 @@ def targets(config, data, *, available=None, settings=None, lang=None, devices=F
     missing = saved if saved is not None and default is None else None
     backend = backends.selection(config, settings=settings)[0]
     suggested = next((c for c in (backend, backend + "-cli") if c in available), available[0] if available else "file")
-    options = [_option(target, lang) for target in ids]
+    options = [_option(target, lang, running=not devices) for target in ids]
     project = None if devices else _agy_project(config, None)
     for option in options:
         if option["id"] == "agy" and project:
@@ -728,6 +739,156 @@ def copy_prompt(paths, *, data, copier=None):
         return dict(outcome="failed", code="open_failed", error=detail)
 
 
+def session_view(store, folder):
+    """The Claude Code sessions recorded in a working folder (session_inbox.sessions), for the dialog to choose one."""
+    try:
+        return session_inbox.sessions(store.data, folder)
+    except (OSError, ValueError):
+        return []
+
+
+def queue_for_session(store, folder, note, *, session=None, lang="zh"):
+    """Leave a handoff file for a session running in folder: the next prompt there (in that session only, given its
+    key) takes it in, with the line saying which file to read (and where the file is in the data folder, for the hook
+    to name it there should a portable install folder move meanwhile). Returns the delivery's name (records keep it)."""
+    tag = uuid.uuid4().hex[:8]
+    line = t("handoff_inbox_line", lang, path=Path(note), id=tag)
+    try:
+        inside = Path(note).resolve().relative_to(Path(store.data).resolve()).as_posix()
+    except (OSError, ValueError):
+        inside = None
+    return session_inbox.deliver(store.data, folder, line, session=session, tag=tag, note=str(note),
+                                 note_in_data=inside)
+
+
+def withdraw(data, state, keys, now=None):
+    """Take back what still waits for a running session for these letters (keys of handoffs), in state (the caller
+    writes it): each went elsewhere, or is no longer waiting (read, replied to, ignored), and no session is to take
+    it in after that. A delivery leaves the inbox in one rename against a session's claim (session_inbox.withdraw):
+    one a session took first stays claimed (settle_sessions says so). A delivery for several letters (their merged
+    handoff file) goes as a whole: the others' records say so (withdrawn_other), and they wait to go again. Such a
+    record is unclaimed, with no notice: it is the user's own doing. Returns whether a record changed."""
+    rows = state.get("handoffs")
+    if not isinstance(rows, dict):
+        return False
+    names = {r["delivery"] for key in keys for r in (rows.get(key) if isinstance(rows.get(key), list) else ())
+             if isinstance(r, dict) and r.get("outcome") == "queued_for_session"
+             and session_inbox.NAME.fullmatch(str(r.get("delivery")))}
+    gone = {name for name in sorted(names) if session_inbox.withdraw(data, name)}
+    now = time.time() if now is None else now
+    for key, records in rows.items() if gone else ():
+        for record in records if isinstance(records, list) else ():
+            if (isinstance(record, dict) and record.get("outcome") == "queued_for_session"
+                    and record.get("delivery") in gone):
+                record.update(outcome="unclaimed", code="withdrawn" if key in keys else "withdrawn_other",
+                              unclaimed_at=now)
+    return bool(gone)
+
+
+def withdraw_folder(store, folder, now=None):
+    """What waits for a running session in a working folder, taken back at once once the folder no longer takes it in
+    (unlinked, changed, its hooks turned off, the group left or removed; uninstalling does the same: install_snapshot):
+    no session there takes it in after that, nor later should the hooks come back. Its records are unclaimed, code
+    withdrawn_folder, with no notice (the user's own doing): the letters wait to go again, the card says why. Never
+    raises (a record not written now is settled by settle_sessions). Returns how many it took back."""
+    try:
+        gone = session_inbox.withdraw_folder(store.data, folder)
+        if gone:
+            now = time.time() if now is None else now
+            with store.edit() as state:
+                for records in state.get("handoffs", {}).values():
+                    for record in records if isinstance(records, list) else ():
+                        if (isinstance(record, dict) and record.get("outcome") == "queued_for_session"
+                                and record.get("delivery") in gone):
+                            record.update(outcome="unclaimed", code="withdrawn_folder", unclaimed_at=now)
+    except (OSError, ValueError):
+        return 0
+    return len(gone)
+
+
+def settle_sessions(store, repos, now=None):
+    """What the hooks did, into the handoff records: a delivery a session took is claimed (when, by which session).
+    One no session took in UNCLAIMED_SECONDS, or whose chosen session has ended, moves to expired/ and is unclaimed,
+    with one notice for each of its letters: the card offers to hand it off elsewhere (one withdraw took back has
+    none). Returns whether anything changed. With withdraw, the only place where a delivery ends (a session cannot
+    take it once it is out of the inbox)."""
+    from . import notices
+    now = time.time() if now is None else now
+    data = store.data
+    inbox, claimed_dir, expired_dir = (Path(f(data)) for f in (session_inbox.inbox_dir, session_inbox.claimed_dir,
+                                                                session_inbox.expired_dir))
+    sessions = Path(session_inbox.sessions_dir(data))
+    for path in sorted(inbox.iterdir()) if inbox.is_dir() else ():
+        match = session_inbox.NAME.fullmatch(path.name)
+        if not match:
+            continue
+        late = now - int(match[3]) / 1000 >= UNCLAIMED_SECONDS
+        if late or (match[2] != "any" and not (sessions / (match[2] + ".json")).exists()):
+            # A session renaming it this moment wins: then it is claimed, not expired.
+            session_inbox.withdraw(data, path.name, "late" if late else "ended")
+    taken, files = {}, []
+    for path in sorted(claimed_dir.iterdir()) if claimed_dir.is_dir() else ():
+        if path.suffix == ".json" and session_inbox.NAME.fullmatch(path.name):
+            row = session_inbox.read(path) or {}
+            taken[path.name] = (row.get("claimed_at") or now, row.get("claimed_by"))
+            files.append(path)
+        elif path.suffix == ".taking" and session_inbox.NAME.fullmatch(path.stem + ".json"):
+            # Taken, and the hook stopped before it said when (a while ago): it was taken all the same.
+            try:
+                stale = now - path.stat().st_mtime > 600
+            except OSError:
+                continue
+            if stale and not (claimed_dir / (path.stem + ".json")).exists():
+                taken[path.stem + ".json"] = (now, None)
+            if path.stem + ".json" in taken:
+                files.append(path)
+    gone = {}
+    for path in expired_dir.iterdir() if expired_dir.is_dir() else ():
+        match = session_inbox.EXPIRED.fullmatch(path.name)
+        if match:   # withdrawn, off: taken back, its record not written (withdraw writes it with the rest of its change)
+            gone[path.name.removesuffix(f".{match[5]}.json") + ".json"] = {
+                "late": "expired", "ended": "session_ended", "withdrawn": "withdrawn", "off": "withdrawn_folder"}[match[5]]
+    changed = False
+    # Written only when a record waits for one of these (an expired delivery stays in expired/ for days).
+    state = store.read()
+    named = _deliveries(state)
+    if _deliveries(state, waiting=True) & (set(taken) | set(gone)):
+        by_group = {group_key(repo): repo for repo in repos}
+        with store.edit() as live:
+            for key, records in live.get("handoffs", {}).items():
+                for record in records if isinstance(records, list) else ():
+                    if not isinstance(record, dict) or record.get("outcome") != "queued_for_session":
+                        continue
+                    name = record.get("delivery")
+                    if name in taken:
+                        record.update(outcome="claimed", claimed_at=taken[name][0], claimed_by=taken[name][1])
+                        changed = True
+                    elif name in gone:
+                        record.update(outcome="unclaimed", code=gone[name], unclaimed_at=now)
+                        changed = True
+                        group, filename, _ = json.loads(key)
+                        if group in by_group and gone[name] not in ("withdrawn", "withdrawn_folder"):
+                            text_key = "notice_handoff_" + gone[name]
+                            notices.add(store, live, by_group[group], "handoff", t(text_key, "zh", filename=filename),
+                                        title=t("notice_title_handoff_unclaimed", "zh"),
+                                        title_key="notice_title_handoff_unclaimed", text_key=text_key,
+                                        params=dict(filename=filename))
+            named = _deliveries(live)
+    for path in files:
+        # In the records now. One no record names yet stays: a session took it before handoff_confirm wrote the
+        # record, which the next settle finds (sweep removes one never named after SESSION_DAYS).
+        if (path.stem + ".json" if path.suffix == ".taking" else path.name) in named:
+            path.unlink(missing_ok=True)
+    return changed
+
+
+def _deliveries(state, *, waiting=False):
+    """The deliveries the handoff records name (waiting: those of records still waiting for a session)."""
+    return {r["delivery"] for rows in state.get("handoffs", {}).values() if isinstance(rows, list) for r in rows
+            if isinstance(r, dict) and isinstance(r.get("delivery"), str)
+            and (not waiting or r.get("outcome") == "queued_for_session")}
+
+
 def note_name(store, path):
     """Where a handoff file is, relative to the handoff folder (as records keep it)."""
     return Path(path).resolve().relative_to((store.data / "handoff").resolve()).as_posix()
@@ -764,13 +925,19 @@ def ask_api(config, store, item, target, payload):
         return dict(outcome="failed", code="open_failed", error=detail)
 
 
-def new_record(target, outcome, *, at, workspace=None, note=None, token=None):
-    """One entry of handoffs[key]. mode follows the target; session and claimed_at are for running sessions."""
-    mode = ("folder" if target == "file" else "clipboard" if target == "clipboard"
-            else "advice" if target in apibackends.LABELS else "new")
+def new_record(target, outcome, *, at, workspace=None, note=None, token=None, mode=None, session=None,
+               delivery=None):
+    """One entry of handoffs[key]. mode follows the target unless given ("running"); for a running session, session
+    is the chosen one (its key, None for the next one to speak there) and delivery the name of what waits for it;
+    claimed_at comes once a session took it (settle_sessions)."""
+    if mode is None:
+        mode = ("folder" if target == "file" else "clipboard" if target == "clipboard"
+                else "advice" if target in apibackends.LABELS else "new")
     record = dict(id=uuid.uuid4().hex, at=at, target=target, mode=mode,
                   workspace=None if workspace is None else str(workspace), note=note, token=token,
-                  outcome=outcome["outcome"], session=None, claimed_at=None)
+                  outcome=outcome["outcome"], session=session, claimed_at=None)
+    if delivery is not None:
+        record["delivery"] = delivery
     if outcome.get("code"):
         record["code"] = outcome["code"]
     return record
@@ -778,8 +945,11 @@ def new_record(target, outcome, *, at, workspace=None, note=None, token=None):
 
 def add_records(store, entries, *, seen=()):
     """Append records in one state write: entries are (key, record). Handing a letter off counts as having seen it
-    (seen: its (group, filename, blob)). Nothing else changes: a handoff is not a read."""
+    (seen: its (group, filename, blob)). A letter that reached its new target is not for a running session any more:
+    what still waited for one with it is taken back first (withdraw; a failed try leaves it waiting). Nothing else
+    changes: a handoff is not a read."""
     with store.edit() as state:
+        withdraw(store.data, state, {key for key, record in entries if handed(record)})
         records = state.setdefault("handoffs", {})
         for key, record in entries:
             rows = records.setdefault(key, [])
@@ -794,6 +964,7 @@ def record_view(store, record, lang):
     target = record.get("target") if known(record.get("target")) else None   # None: not known (older versions)
     return dict(id=record["id"], at=record.get("at"), target=target, label=target_label(target, lang),
                 mode=record.get("mode"), outcome=record.get("outcome"), code=record.get("code"),
+                claimed_at=record.get("claimed_at"),
                 note=bool(record.get("note")) and _exists(note_path(store, record["note"])))
 
 
@@ -881,10 +1052,12 @@ def remind(store, repos, now=None):
 
 def _due(records, now):
     # Not for a handoff moved from the old state: its letter came back with the migration's own notice, or had
-    # come back to review a day after that handoff already.
+    # come back to review a day after that handoff already. Not for one still waiting for a running session either
+    # (settle_sessions says when none took it); one a session took counts from then.
     done = [r for r in records if handed(r)] if isinstance(records, list) else []
-    return (bool(done) and done[-1].get("outcome") != "legacy" and not done[-1].get("reminded_at")
-            and now - (done[-1].get("at") or now) >= REMIND_SECONDS)
+    last = done[-1] if done else {}
+    return (bool(done) and last.get("outcome") not in ("legacy", "queued_for_session") and not last.get("reminded_at")
+            and now - (last.get("claimed_at") or last.get("at") or now) >= REMIND_SECONDS)
 
 
 _NOTE = re.compile(r"(?:batch-)?[0-9a-f]{24}(?:\.reply\.md|\.md|\.command)")
@@ -895,10 +1068,10 @@ _GROUP = re.compile(r"g-[0-9a-f]{16}")
 def sweep(store, now=None):
     """The only clean-up of handoff files and records. A file a record names stays while its letter is waiting, and
     30 days after; any other file 7 days. Records of a letter that has not been waiting for RECORD_DAYS go. Returns
-    what could not be removed."""
+    what could not be removed. Running sessions first (_sweep_sessions): also on a device with no handoff yet."""
     now = time.time() if now is None else now
     root = store.data / "handoff"
-    failures = []
+    failures = _sweep_sessions(store, now)
     if root.is_symlink() or not root.is_dir():
         return failures
     state, pending = store.snapshot()
@@ -941,4 +1114,27 @@ def sweep(store, now=None):
         with store.edit() as live:
             for key in stale:
                 live.get("handoffs", {}).pop(key, None)
+    return failures
+
+
+_TAKING = re.compile(session_inbox.NAME.pattern.removesuffix(r"\.json") + r"\.taking")
+
+
+def _sweep_sessions(store, now):
+    """Running sessions, SESSION_DAYS on: a session with no prompt (closed without its SessionEnd hook, or gone with
+    its terminal), a delivery out of the inbox untaken (settle_sessions said so), one a session took that no record
+    ever named. The hooks record sessions whether or not anything was handed off here yet (no data/handoff)."""
+    failures = []
+    folders = [(Path(session_inbox.sessions_dir(store.data)), (session_inbox.SESSION_FILE,))]
+    if not (store.data / "handoff").is_symlink():
+        folders += [(Path(session_inbox.expired_dir(store.data)), (session_inbox.EXPIRED,)),
+                    (Path(session_inbox.claimed_dir(store.data)), (session_inbox.NAME, _TAKING))]
+    for folder, patterns in folders:
+        for path in folder.iterdir() if folder.is_dir() and not folder.is_symlink() else ():
+            try:
+                if (any(p.fullmatch(path.name) for p in patterns)
+                        and path.lstat().st_mtime < now - SESSION_DAYS * 86400):
+                    path.unlink(missing_ok=True)
+            except OSError as error:
+                failures.append(f"清理会话记录 {path.name} 失败：{error}")  # i18n: log
     return failures

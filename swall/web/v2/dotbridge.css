@@ -4804,6 +4804,11 @@ html[data-theme="dark"] .status-pill--danger {
 .workdir-card > .workdir-hooks-row {
   margin-top: var(--df-sp-4);
 }
+/* The tick of the hooks for running sessions: there only while the folder has them (its display beats
+   .sheet-check-row's). */
+.workdir-running-row.is-hidden-el {
+  display: none;
+}
 /* Nothing to unlink: the button keeps its place, so Link does not move. */
 .workdir-unlink-btn.is-unoffered {
   visibility: hidden;
@@ -8323,9 +8328,16 @@ html[data-theme="dark"] .device-btn-danger {
   min-width: var(--df-size-150);
 }
 
-/* What linking a folder writes there, on a line of its own under the button. */
-.handoff-folder-row > .handoff-link-note {
+/* What linking a folder writes there, on a line of its own under the button, with the reminder's tick (the working
+   folder card's) above it. */
+.handoff-folder-row > .handoff-link-note,
+.handoff-folder-row > .handoff-link-tick {
   flex-basis: 100%;
+}
+
+/* What a running session needs: its room is kept while another way is chosen, unseen, so choosing moves nothing. */
+.handoff-running.is-unseen {
+  visibility: hidden;
 }
 
 .device-handoff-caution,

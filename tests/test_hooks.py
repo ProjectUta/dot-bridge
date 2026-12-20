@@ -440,6 +440,30 @@ class TrackedAndWorktreeTests(HookFixture):
         git.run("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "settings")
         return settings
 
+    def test_the_handoff_dialogs_tick_on_tracked_settings_says_why(self):
+        # The dialog's tick (the hooks for running sessions) is the user asking for them too: it fails, coded
+        # workdir_tracked, and says why (linked without them, the tick would show off again with nothing said).
+        self.add()
+        api = self.api()
+        work = self.work.repo.resolve()
+        self.assertTrue(api.client_link_workdir(KEY, str(work), True, False)["ok"])
+        settings = self.track(work)
+        result = api.client_link_workdir(KEY, str(work), True, None, True)
+        self.assertEqual((result["ok"], result.get("code")), (False, "workdir_tracked"))
+        self.assertEqual(settings.read_bytes(), b"{}\n")
+
+    def test_adding_a_group_whose_folder_tracks_the_settings_says_why(self):
+        # Adding a group links its folder without the user saying so (the analysis backend is Claude here): Git
+        # tracks the settings, so the group is added without the reminder, and the result says why, for the window
+        # to say once. Positive control: an untracked folder gets the reminder and nothing is said.
+        work = self.work.repo.resolve()
+        settings = self.track(work)
+        result = self.add(workdir=str(work))
+        self.assertEqual((result["ok"], result["session_hooks"], result.get("session_hooks_skipped")),
+                         (True, False, "workdir_tracked"))
+        self.assertEqual(settings.read_bytes(), b"{}\n")
+        self.assertEqual(self.status(work), "")
+
     def test_a_tracked_backup_alone_stops_writing_too(self):
         self.add()
         work = self.work.repo.resolve()
@@ -579,6 +603,23 @@ class AliasAndUninstallTests(HookFixture):
         self.assertTrue(self.api().client_unlink_workdir(KEY)["ok"])
         self.assertFalse(self.written(work))
         self.assertEqual(self.rows(), [])
+        self.assertEqual(self.status(work), "")
+
+    def test_the_hooks_for_running_sessions_written_through_another_spelling_are_taken_back_too(self):
+        self.add()
+        work = self.work.repo.resolve()
+        alias = self.folder / "install alias"
+        link_folder(alias, self.root)
+        hooks.install(alias, work, "bob", group=KEY, running=True)   # all of them, as the dialog's tick writes them
+        commands = [installer.hook_command(alias, work, sub) for sub in installer.HOOK_SUBCOMMANDS]
+        self.assertEqual(self.commands(work), commands)
+        self.assertFalse(set(commands) & installer._hook_commands(self.root, work))
+        config = read_json(self.config)
+        config["repos"][0]["workdir"] = str(work)
+        write_json(self.config, config)
+        self.assertTrue(hooks.active(self.root, work, installer.HANDOFF))
+        self.assertTrue(self.api().client_unlink_workdir(KEY)["ok"])
+        self.assertFalse(self.written(work))
         self.assertEqual(self.status(work), "")
 
     def test_without_the_spelling_recorded_the_app_would_not_recognise_it(self):
@@ -775,7 +816,8 @@ class KeepWhatIsThereTests(HookFixture):
 
 
 class GuardTests(unittest.TestCase):
-    """The hook command does nothing and succeeds once its installation is gone (deleted by hand)."""
+    """The hook command does nothing and succeeds once its installation is gone (deleted by hand). The sh form, as
+    macOS and Git Bash run it (here in bash); the PowerShell form of Windows: tests.test_session_inbox."""
 
     @staticmethod
     def bash():
@@ -795,7 +837,7 @@ class GuardTests(unittest.TestCase):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as tmp:
             root, folder = Path(tmp) / "gone install", Path(tmp) / "work"
-            command = installer.hook_command(root, folder)
+            command = installer._sh_command(root, folder)
             ran = subprocess.run([bash, "-c", command], capture_output=True, timeout=30)
             self.assertEqual((ran.returncode, ran.stdout, ran.stderr), (0, b"", b""))
             # Without the guard the same hook fails; with the installation there it runs the report.
@@ -808,10 +850,12 @@ class GuardTests(unittest.TestCase):
 
     def test_the_guarded_and_the_older_form_are_both_this_installations(self):
         root, folder = Path(os.path.abspath("install")), Path(os.path.abspath("work"))
-        for command in (installer.hook_command(root, folder), installer._unguarded_command(root, folder)):
+        # The PowerShell form (Windows without Git Bash), the sh form with the guard and the older one.
+        for command in (installer._ps_command(root, folder), installer._sh_command(root, folder),
+                        installer._unguarded_command(root, folder)):
             self.assertEqual(hooks.parse(command, (root,)), (root, False))
             self.assertEqual(hooks.parse(command + " && echo mine", (root,)), (root, True))
-        other = installer.hook_command(root.parent / "other", folder)
+        other = installer._sh_command(root.parent / "other", folder)
         self.assertEqual(hooks.parse(other, (root,))[0], root.parent / "other")
         mixed = other.replace(installer._unguarded_command(root.parent / "other", folder),
                               installer._unguarded_command(root, folder))
@@ -880,7 +924,7 @@ class WhatTheUserSetTests(HookFixture):
         self.assertTrue(hooks.startup(self.root, read_json(self.config), self.store.data))
         data = read_json(settings)
         self.assertEqual(data["hooks"]["SessionStart"], [{"hooks": [
-            {"type": "command", "command": self.ours(work), "timeout": 30}]}])
+            dict(installer.hook_entry(self.root, work), timeout=30)]}])
         self.assertEqual(data["env"]["BRIDGE_ME"], "bob-laptop")
         self.assertEqual(self.status(work), "")
         # Linking it again on purpose writes it as the card says (the account of this device's member).
@@ -974,6 +1018,498 @@ class SectionTests(HookFixture):
         self.assertIn(f"{work} 里 CLAUDE.local.md 中 Dot Bridge 写的交接说明也会删掉", text)
         self.language("en")
         self.assertIn(f"CLAUDE.local.md in {work} also goes", api.client_leave_group_preview(KEY)["description"])
+
+
+def _outdated(root, config):
+    """The linked folders Dot Bridge's start writes again (hooks.startup: the reminder on, active, and not each of
+    this installation's hooks there in the current form, current), as upgrading would; the folder of an older
+    whole-repository group without the workdir key is its own clone, as for sync."""
+    found = []
+    for entry in config.get("repos", ()):
+        folder = installer.hook_folder(root, entry) or installer.hook_folder(root, entry, uninstall=True)
+        if folder and folder.is_dir() and hooks.active(root, folder) and not hooks.current(root, folder):
+            found.append(folder)
+    return found
+
+
+class RunningHooksTests(HookFixture):
+    """Critic S4, B5 review S1: the letter reminder is the session report; the hooks for running sessions go in only
+    with the user's tick in the handoff dialog (the card has the same tick, to turn them off), never by linking,
+    upgrading, installing over kept files, starting or switching the backend; turning the reminder off takes all of
+    them."""
+
+    def events(self, folder):
+        path = folder / ".claude/settings.local.json"
+        return sorted(read_json(path).get("hooks", {})) if path.exists() else []
+
+    def finish(self):
+        with patch("install_snapshot.subprocess.run", return_value=subprocess.CompletedProcess([], 0)):
+            installer.report_setup(self.root, dict(read_json(self.config), ai_backend="claude"), preview=False)
+
+    def test_only_the_dialogs_tick_writes_them_and_the_reminder_takes_them_back(self):
+        self.add()
+        api = self.api()
+        work = self.work.repo.resolve()
+        mine = {"permissions": {"allow": ["Read"]}}   # the user's own settings, backed up when first written to
+        write_json(work / ".claude/settings.local.json", mine)
+        # The reminder: the session report and BRIDGE_ME, nothing for running sessions.
+        result = api.client_link_workdir(KEY, str(work), True, True)
+        self.assertEqual((result["session_hooks"], result["running_hooks"]), (True, False))
+        self.assertEqual((self.commands(work), self.events(work)), (self.all_ours(work), ["SessionStart"]))
+        self.assertIs(api.client_workdir_candidates(KEY)["running_hooks"], False)
+        # Positive control: one switch for all of them (as an older build had it) writes the three as well.
+        with patch.object(installer, "RUNNING", ()):
+            api.client_link_workdir(KEY, str(work), True, True)
+        self.assertEqual(self.commands(work), self.all_ours(work, running=True))
+        api.client_link_workdir(KEY, str(work), True, None, False)
+        self.assertEqual(self.commands(work), self.all_ours(work))
+        # The dialog's tick: the three in too; the card's tick off: only they go, the reminder and BRIDGE_ME stay.
+        result = api.client_link_workdir(KEY, str(work), True, None, True)
+        self.assertEqual((result["session_hooks"], result["running_hooks"]), (True, True))
+        self.assertEqual(self.commands(work), self.all_ours(work, running=True))
+        self.assertEqual(self.events(work), ["SessionEnd", "SessionStart", "UserPromptSubmit"])
+        self.assertIs(api.client_workdir_candidates(KEY)["running_hooks"], True)
+        self.assertEqual(self.status(work), "")
+        result = api.client_link_workdir(KEY, str(work), True, None, False)
+        self.assertEqual((result["session_hooks"], result["running_hooks"]), (True, False))
+        self.assertEqual((self.commands(work), self.events(work)), (self.all_ours(work), ["SessionStart"]))
+        self.assertEqual(read_json(work / ".claude/settings.local.json")["env"], {"BRIDGE_ME": "bob"})
+        # The report never left: the backup is still the user's file from before Dot Bridge wrote anything.
+        self.assertEqual(read_json(work / ".claude/settings.local.json.bak"), mine)
+        # The reminder off takes all of them.
+        api.client_link_workdir(KEY, str(work), True, None, True)
+        self.assertIs(api.client_link_workdir(KEY, str(work), True, False)["running_hooks"], False)
+        self.assertEqual(read_json(work / ".claude/settings.local.json"), mine)
+        (work / ".claude/settings.local.json").unlink()
+        self.assertFalse(self.written(work))
+        # With the reminder off, the dialog's tick turns both on; ticked off again (reminder false) both go.
+        result = api.client_link_workdir(KEY, str(work), True, None, True)
+        self.assertEqual((result["session_hooks"], result["running_hooks"]), (True, True))
+        self.assertEqual(self.commands(work), self.all_ours(work, running=True))
+        self.assertIs(api.client_link_workdir(KEY, str(work), True, False, False)["session_hooks"], False)
+        self.assertFalse(self.written(work))
+        self.assertEqual(self.status(work), "")
+        # Not both: the reminder off and the hooks for running sessions on.
+        self.assertIs(api.client_link_workdir(KEY, str(work), True, False, True)["ok"], False)
+        self.assertFalse(self.written(work))
+
+    def test_upgrading_never_adds_them_and_writes_them_again_where_they_are(self):
+        self.add()
+        api = self.api()
+        work = self.work.repo.resolve()
+        api.client_link_workdir(KEY, str(work), True, True)
+        self.finish()
+        self.assertEqual(self.commands(work), self.all_ours(work))
+        backends.save_selection(read_json(self.config), self.store.data, "none")
+        self.assertTrue(hooks.startup(self.root, read_json(self.config), self.store.data))
+        self.assertEqual(self.commands(work), self.all_ours(work))
+        # Positive control: the upgrade of the older logic (one switch) added them to every folder with the reminder.
+        with patch.object(installer, "RUNNING", ()):
+            self.finish()
+        self.assertEqual(self.commands(work), self.all_ours(work, running=True))
+        # Where they are, in an older form (the PowerShell form where Git Bash is now, the unguarded sh form): written
+        # again in the current one, all three (and only once).
+        path = work / ".claude/settings.local.json"
+        settings = read_json(path)
+        old = {sub: {"type": "command", "command": installer._unguarded_command(self.root, work, sub)}
+               for sub in installer.RUNNING}
+        old["handoff-inbox"] = {"type": "command", "shell": "powershell",
+                                "command": installer._ps_command(self.root, work, "handoff-inbox")}
+        settings["hooks"]["SessionStart"][0]["hooks"][1] = old["session-start"]
+        settings["hooks"]["UserPromptSubmit"] = [{"hooks": [old["handoff-inbox"]]}]
+        settings["hooks"]["SessionEnd"] = [{"hooks": [old["session-end"]]}]
+        write_json(path, settings)
+        with patch.object(installer, "git_bash", return_value=Path("C:/Program Files/Git/bin/bash.exe")):
+            self.finish()
+            self.assertEqual(self.commands(work), self.all_ours(work, running=True))
+            self.assertEqual(read_json(path)["hooks"]["UserPromptSubmit"],
+                             [{"hooks": [installer.hook_entry(self.root, work, "handoff-inbox")]}])
+            self.assertNotIn("shell", read_json(path)["hooks"]["UserPromptSubmit"][0]["hooks"][0])
+        # The one taking handoffs in with the user's command after it is theirs: the others are not put back.
+        settings = read_json(path)
+        mine = dict(settings["hooks"]["UserPromptSubmit"][0]["hooks"][0])
+        mine["command"] += "; echo mine"
+        settings["hooks"]["UserPromptSubmit"] = [{"hooks": [mine]}]
+        del settings["hooks"]["SessionEnd"]
+        write_json(path, settings)
+        self.finish()
+        self.assertEqual(read_json(path)["hooks"]["UserPromptSubmit"], [{"hooks": [mine]}])
+        self.assertNotIn("SessionEnd", read_json(path)["hooks"])
+        self.assertIs(api.client_workdir_candidates(KEY)["running_hooks"], False)
+        # Uninstalling with the files kept, then installing over them: the reminder comes back, they do not.
+        api.client_link_workdir(KEY, str(work), True, False)
+        for file in hooks.FILES:   # what the user's own hook kept there
+            (work / file).unlink(missing_ok=True)
+        api.client_link_workdir(KEY, str(work), True, None, True)
+        with redirect_stdout(StringIO()):
+            installer.unmerge_all(self.root, False)
+        self.assertFalse(self.written(work))
+        self.finish()
+        self.assertEqual(self.commands(work), self.all_ours(work))
+
+
+class GitBashTests(unittest.TestCase):
+    """Git Bash found as Claude Code finds it (its install troubleshooting page): CLAUDE_CODE_GIT_BASH_PATH when it
+    names a bash or sh that is there, by an absolute path; Git for Windows' default folders; the bin/bash.exe of the
+    Git installation of the first git on PATH (in its cmd/ or bin/). MinGit (Dot Bridge's own Git is one) has no Git
+    Bash, nor is another bash on PATH one; where it is not sure, there is none."""
+
+    def setUp(self):
+        temp = __import__("tempfile").TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        for rel in ("Git/cmd/git.exe", "Git/mingw64/bin/git.exe", "Git/bin/bash.exe", "MinGit/cmd/git.exe",
+                    "MinGit/mingw64/bin/git.exe", "MinGit/usr/bin/sh.exe", "System32/bash.exe", "named/bash.exe",
+                    "named/git-bash.exe", "Program Files/Git/bin/bash.exe"):
+            (self.base / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.base / rel).write_bytes(b"")
+        self.enterContext(patch.object(installer, "GIT_FOLDERS", ()))
+
+    def find(self, *path, named=None):
+        environ = {"PATH": os.pathsep.join(str(self.base / p) for p in path)}
+        if named is not None:
+            environ["CLAUDE_CODE_GIT_BASH_PATH"] = str(self.base / named)
+        found = installer.git_bash(environ)
+        return None if found is None else found.relative_to(self.base).as_posix()
+
+    def test_it_is_found_where_claude_code_looks(self):
+        self.assertEqual(self.find("Git/cmd"), "Git/bin/bash.exe")
+        self.assertEqual(self.find("System32", "Git/cmd"), "Git/bin/bash.exe")
+        self.assertEqual(self.find(named="named/bash.exe"), "named/bash.exe")
+        # Claude Code ignores a variable naming another file, or none that is there, and looks on.
+        self.assertEqual(self.find("Git/cmd", named="named/git-bash.exe"), "Git/bin/bash.exe")
+        self.assertEqual(self.find("Git/cmd", named="named/missing/bash.exe"), "Git/bin/bash.exe")
+        with patch.object(installer, "GIT_FOLDERS", (str(self.base / "Program Files/Git"),)):
+            self.assertEqual(self.find("MinGit/cmd"), "Program Files/Git/bin/bash.exe")
+
+    def test_mingit_or_another_bash_is_not_git_bash(self):
+        # The positive control: MinGit's git first on PATH, a real Git for Windows after it. Claude Code takes the
+        # bash of the Git of the git on PATH: MinGit has none, so there is no Git Bash (looking on, or taking any
+        # bash or sh under it, would say there is one, and the hooks would be written for a shell that never runs
+        # them).
+        self.assertIsNone(self.find("MinGit/cmd", "Git/cmd"))
+        self.assertIsNone(self.find("MinGit/mingw64/bin"))
+        self.assertIsNone(self.find("System32"))            # WSL's bash, never Git Bash
+        self.assertIsNone(self.find())
+        self.assertIsNone(self.find(named="named/missing/bash.exe"))
+        self.assertEqual(self.find("Git/cmd", "MinGit/cmd"), "Git/bin/bash.exe")
+
+    def test_where_it_is_not_sure_there_is_none(self):
+        # Claude Code may not go up from the git of mingw64/bin (first on a Git Bash terminal's PATH) to its Git: a
+        # hook written for sh would then run nowhere, one written for PowerShell names its shell. The positive
+        # control: the same Git's cmd/ first.
+        self.assertIsNone(self.find("Git/mingw64/bin", "Git/cmd"))
+        self.assertEqual(self.find("Git/cmd", "Git/mingw64/bin"), "Git/bin/bash.exe")
+        # Claude Code takes the variable only as "a fixed absolute path" (its own message): a relative one, read
+        # against wherever Dot Bridge runs, is not its Git Bash.
+        try:
+            relative = os.path.relpath(self.base / "named/bash.exe")
+        except ValueError:
+            self.skipTest("another drive")
+        self.assertTrue(Path(relative).is_file())
+        self.assertIsNone(installer.git_bash({"PATH": "", "CLAUDE_CODE_GIT_BASH_PATH": relative}))
+        self.assertEqual(self.find(named="named/bash.exe"), "named/bash.exe")   # the same file, absolute
+
+    def test_the_form_follows_what_is_found(self):
+        root, folder = Path(os.path.abspath("install")), Path(os.path.abspath("work"))
+        for found in (Path("C:/Program Files/Git/bin/bash.exe"), None):
+            with self.subTest(git_bash=found), patch.object(installer, "git_bash", return_value=found):
+                entry = installer.hook_entry(root, folder, "handoff-inbox")
+                if os.name == "nt" and found is None:
+                    self.assertEqual(entry, {"type": "command", "shell": "powershell",
+                                             "command": installer._ps_command(root, folder, "handoff-inbox")})
+                else:
+                    self.assertEqual(entry, {"type": "command",
+                                             "command": installer._sh_command(root, folder, "handoff-inbox")})
+                # Either form is this installation's (merging, taking back and the dialog know both).
+                for command in (installer._ps_command(root, folder, "handoff-inbox"),
+                                installer._sh_command(root, folder, "handoff-inbox")):
+                    self.assertEqual(installer._hook_call(command, (root,)), (root, "handoff-inbox", False))
+
+    def test_a_portable_install_runs_its_own_python(self):
+        # r-map step 8: the hooks of a portable installation run its bundled Python (runtime/cpython), in both forms,
+        # and are its own; a script installation's run its venv's. Positive control: without the layout file, venv.
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            root, folder = Path(temp) / "Dot Bridge", Path(temp) / "work"
+            (root / "runtime").mkdir(parents=True)
+            self.assertIn("venv", installer._sh_command(root, folder, "handoff-inbox"))
+            (root / "runtime/portable.json").write_text("{}", "utf-8")
+            bundled = (root / "runtime/cpython/python.exe").as_posix()
+            for command in (installer._ps_command(root, folder, "handoff-inbox"),
+                            installer._sh_command(root, folder, "handoff-inbox")):
+                with self.subTest(command=command[:12]):
+                    self.assertIn(bundled, command.replace("\\", "/"))
+                    self.assertNotIn("venv", command)
+                    self.assertEqual(installer._hook_call(command, (root,)), (root, "handoff-inbox", False))
+
+
+class FormFollowsShellTests(HookFixture):
+    """When what Claude Code would run a hook in changes (Git Bash installed or removed), installing, upgrading,
+    syncing and Dot Bridge's start write this installation's hooks again in the form for it, and nothing else."""
+
+    def test_the_hooks_are_written_again_for_the_shell_found_and_only_they(self):
+        if os.name != "nt":
+            self.skipTest("one form outside Windows")
+        from swall.tray import core
+        self.add()
+        work = self.work.repo.resolve()
+        path = work / ".claude/settings.local.json"
+        mine = {"type": "command", "command": "echo mine"}
+        (self.folder / "other install").mkdir()
+        (self.folder / "other install/main.py").write_text("", "utf-8")   # another installation, still there
+        other = {"type": "command", "command": installer._sh_command(self.folder / "other install", work)}
+        with patch.object(installer, "git_bash", return_value=None):
+            self.api().client_link_workdir(KEY, str(work), True, None, True)
+            settings = read_json(path)
+            settings["hooks"]["SessionStart"].append({"matcher": "resume", "hooks": [other]})
+            settings["hooks"]["UserPromptSubmit"][0]["hooks"].append(mine)
+            write_json(path, settings)
+            self.assertEqual(_outdated(self.root, read_json(self.config)), [])
+            with patch.object(hooks, "install", side_effect=AssertionError("nothing to write")):
+                self.assertTrue(hooks.startup(self.root, read_json(self.config), self.store.data))
+        before = read_json(path)
+        ours = [h for event in before["hooks"].values() for g in event for h in g["hooks"] if h.get("shell")]
+        self.assertEqual(len(ours), 4)   # the PowerShell form, naming its shell
+        with patch.object(installer, "git_bash", return_value=Path("C:/Program Files/Git/bin/bash.exe")):
+            self.assertEqual(_outdated(self.root, read_json(self.config)), [work])
+            core._reform_hooks(self.store.data)   # Dot Bridge starts
+            after = read_json(path)
+            self.assertEqual(_outdated(self.root, read_json(self.config)), [])
+        self.assertEqual([h for event in after["hooks"].values() for g in event for h in g["hooks"]
+                          if installer._hook_call(h["command"], (self.root,))[0] == self.root],
+                         [installer.hook_entry(self.root, work, sub, "bash") for sub in installer.HOOK_SUBCOMMANDS])
+        self.assertFalse([h for event in after["hooks"].values() for g in event for h in g["hooks"] if h.get("shell")])
+        # The user's own hook and another installation's are as they were, where they were.
+        self.assertEqual(after["hooks"]["SessionStart"][1], {"matcher": "resume", "hooks": [other]})
+        self.assertEqual(after["hooks"]["UserPromptSubmit"][0]["hooks"][-1], mine)
+        self.assertEqual(after["env"], before["env"])
+        self.assertEqual(self.status(work), "")
+        # Git Bash gone again: back to the PowerShell form, at the next sync too.
+        with patch.object(installer, "git_bash", return_value=None):
+            hooks.sync(self.root, read_json(self.config))
+        self.assertEqual(read_json(path), before)
+
+
+class StartTests(HookFixture):
+    """Dot Bridge's start (the resident's thread: tray core._reform_hooks, hooks.startup) writes this installation's
+    hooks again only where upgrading would (the reminder on), the same ones and no more: never the reminder the user
+    took out by hand, nor the hooks for running sessions where they are not; a hook written through another spelling
+    of the install folder (recorded: a link, a portable folder before it moved) is replaced, not doubled; a stray hook
+    for running sessions, which merging leaves as it is, does not make the folder outdated."""
+
+    def setUp(self):
+        super().setUp()
+        self.add()
+        self.wd = self.work.repo.resolve()
+        self.path = self.wd / ".claude/settings.local.json"
+        # Found: the sh form, on any platform.
+        self.enterContext(patch.object(installer, "git_bash", return_value=Path("C:/Program Files/Git/bin/bash.exe")))
+
+    def own(self, roots=None):
+        """(event, subcommand, command) of each hook in the folder's settings one of roots wrote."""
+        roots = roots or (self.root,)
+        rows = []
+        for name, groups in read_json(self.path).get("hooks", {}).items():
+            for group in groups:
+                for entry in group["hooks"]:
+                    target, sub, extended = installer._hook_call(installer._command_text(entry), tuple(roots))
+                    if target in roots and not extended:
+                        rows.append((name, sub, entry["command"]))
+        return rows
+
+    def subs(self, roots=None):
+        return [sub for _, sub, _ in self.own(roots)]
+
+    def start(self):
+        from swall.tray import core
+        core._reform_hooks(self.store.data)   # Dot Bridge starts
+
+    def outdated(self):
+        return _outdated(self.root, read_json(self.config))
+
+    def older(self, keep=lambda event, sub: True):
+        """This installation's hooks in the folder written again in the older unguarded form (outdated now), the ones
+        keep refuses taken out."""
+        settings = read_json(self.path)
+        for name, groups in settings["hooks"].items():
+            for group in groups:
+                rows = []
+                for entry in group["hooks"]:
+                    target, sub, _ = installer._hook_call(entry["command"], (self.root,))
+                    if target == self.root and not keep(name, sub):
+                        continue
+                    if target == self.root:
+                        entry = dict(entry, command=installer._unguarded_command(self.root, self.wd, sub))
+                    rows.append(entry)
+                group["hooks"] = rows
+        write_json(self.path, settings)
+
+    def test_the_start_runs_beside_the_icon_under_the_scan_lock(self):
+        # The resident's thread: hooks.startup with the configuration as Dot Bridge reads it, holding the scan lock;
+        # one it cannot have in a minute leaves it to the next start.
+        from swall.tray import core
+        from swall.state import FileLock, LockBusy
+        held = []
+        with patch.object(hooks, "startup", side_effect=lambda *args: held.append(
+                (self.store.data / "scan.lock").is_file()) or True) as startup:
+            self.start()
+        startup.assert_called_once_with(self.store.data.parent, read_json(self.config), self.store.data)
+        self.assertEqual(held, [True])   # under the scan lock
+        with patch.object(hooks, "startup") as startup, patch.object(FileLock, "__enter__", side_effect=LockBusy):
+            core._reform_hooks(self.store.data)
+        startup.assert_not_called()
+
+    def test_the_reminder_taken_out_by_hand_is_not_put_back(self):
+        # The session report taken out by hand, the hooks for running sessions kept, in an older form. Upgrading
+        # leaves the folder as it is; so does the start.
+        self.assertTrue(self.api().client_link_workdir(KEY, str(self.wd), True, None, True)["running_hooks"])
+        self.older(keep=lambda event, sub: sub != installer.REPORT)
+        hooks.sync(self.root, read_json(self.config))
+        self.assertNotIn(installer.REPORT, self.subs())   # upgrading: out
+        self.assertEqual(self.outdated(), [])
+        before = self.path.read_bytes()
+        self.start()
+        self.assertEqual(self.path.read_bytes(), before)
+        # The positive control: with the report there (in the older form too) the start writes them all again.
+        self.api().client_link_workdir(KEY, str(self.wd), True, True)
+        self.older()
+        self.assertEqual(self.outdated(), [self.wd])
+        self.start()
+        self.assertEqual(sorted(self.own()), sorted((event, sub, installer.hook_command(self.root, self.wd, sub))
+                                                    for event, subs in installer.HOOK_EVENTS for sub in subs))
+
+    def test_without_the_report_the_three_count_as_off_and_the_tick_writes_them_again(self):
+        # Review S1 (round 4): the report taken out by hand, then the portable folder moved. The start leaves the
+        # three calling the old place (as above), so the working folder card and the handoff dialog say they are off
+        # (positive control: the one taking handoffs in is still known as this installation's, all they looked at
+        # before), and the dialog's tick writes all four for where the folder is now, in place, none doubled.
+        (self.root / "main.py").write_text("", "utf-8")
+        api = self.api()
+        self.assertTrue(api.client_link_workdir(KEY, str(self.wd), True, False)["ok"])
+        before = self.folder / "Dot Bridge before"
+        link_folder(before, self.root)
+        hooks.install(before, self.wd, "bob", group=KEY, running=True)
+        settings = read_json(self.path)
+        settings["hooks"]["SessionStart"][0]["hooks"] = [
+            entry for entry in settings["hooks"]["SessionStart"][0]["hooks"]
+            if installer._hook_call(entry["command"], (before,))[1] != installer.REPORT]   # taken out by hand
+        write_json(self.path, settings)
+        os.rmdir(before) if os.name == "nt" else before.unlink()   # moved: the old place is gone
+        self.start()
+        self.assertEqual(sorted(self.subs((before,))), sorted(installer.RUNNING))   # left as they were
+        self.assertTrue(hooks.active(self.root, self.wd, installer.HANDOFF))
+        self.assertIs(api.client_workdir_candidates(KEY)["running_hooks"], False)
+        result = api.client_link_workdir(KEY, str(self.wd), True, None, True)   # the handoff dialog's tick
+        self.assertEqual((result["session_hooks"], result["running_hooks"]), (True, True))
+        self.assertEqual(sorted(self.own((self.root, before))),
+                         sorted((event, sub, installer.hook_command(self.root, self.wd, sub))
+                                for event, subs in installer.HOOK_EVENTS for sub in subs))
+        self.assertIs(api.client_workdir_candidates(KEY)["running_hooks"], True)
+        self.assertEqual(self.outdated(), [])
+
+    def test_written_through_a_link_it_is_not_doubled(self):
+        # The installer wrote the hooks through another spelling of the install folder (a link; recorded, so taking
+        # back and the start know it as this installation's). The start (the resolved folder) leaves one of each,
+        # in its own spelling, and finds the folder outdated no more.
+        (self.root / "main.py").write_text("", "utf-8")   # an installation has one (else the link's hook is stale)
+        self.assertTrue(self.api().client_link_workdir(KEY, str(self.wd), True, False)["ok"])   # linked, no hooks yet
+        alias = self.folder / "install alias"
+        link_folder(alias, self.root)
+        hooks.install(alias, self.wd, "bob", group=KEY, running=True)   # the installer's sync, run through the link
+        roots = (self.root, alias)
+        self.assertEqual(sorted(self.own(roots)), sorted((event, sub, installer.hook_command(alias, self.wd, sub))
+                                                         for event, subs in installer.HOOK_EVENTS for sub in subs))
+        self.assertEqual(self.outdated(), [self.wd])
+        self.start()
+        self.assertEqual(sorted(self.own(roots)), sorted((event, sub, installer.hook_command(self.root, self.wd, sub))
+                                                         for event, subs in installer.HOOK_EVENTS for sub in subs))
+        self.assertEqual(self.outdated(), [])
+        self.assertEqual(self.status(self.wd), "")
+
+    def test_a_portable_folder_moved_since_has_its_hooks_follow_it(self):
+        # r-map should-2: the hooks were written from where the installation was (recorded as a spelling of it);
+        # the folder moved, the old one is gone. The start writes each of them again for where it is now, the hooks
+        # for running sessions with them, none doubled, BRIDGE_ME as it was. Positive control: without the old
+        # spelling recorded, the old hooks are not this installation's (another one's, gone: dropped as stale and
+        # written again at the end of the list instead of in place).
+        (self.root / "main.py").write_text("", "utf-8")
+        self.assertTrue(self.api().client_link_workdir(KEY, str(self.wd), True, False)["ok"])
+        before = self.folder / "Dot Bridge before"
+        link_folder(before, self.root)
+        hooks.install(before, self.wd, "bob", group=KEY, running=True)
+        settings = read_json(self.path)
+        settings["env"]["BRIDGE_ME"] = "bob (mine)"   # the user's own value since
+        settings["hooks"]["UserPromptSubmit"][0]["hooks"][0]["timeout"] = 30
+        write_json(self.path, settings)
+        os.rmdir(before) if os.name == "nt" else before.unlink()   # moved: the old place is gone (the link only)
+        self.assertFalse(before.exists())
+        with patch.object(hooks, "aliases", return_value=()):
+            self.assertFalse(hooks.active(self.root, self.wd, installer.HANDOFF))   # control: not known as ours
+        self.assertTrue(hooks.active(self.root, self.wd, installer.HANDOFF))
+        self.start()
+        after = read_json(self.path)
+        self.assertEqual(sorted(self.own((self.root, before))),
+                         sorted((event, sub, installer.hook_command(self.root, self.wd, sub))
+                                for event, subs in installer.HOOK_EVENTS for sub in subs))
+        self.assertEqual(after["hooks"]["UserPromptSubmit"][0]["hooks"][0].get("timeout"), 30)
+        self.assertEqual(after["env"]["BRIDGE_ME"], "bob (mine)")
+        self.assertEqual(self.outdated(), [])
+
+    def test_an_older_whole_repository_groups_own_clone_is_written_again_too(self):
+        # A group from before working folders (no workdir key): older versions wrote the hook into its own clone. The
+        # start writes it again there, as upgrading does; a clone without one stays without.
+        other = self.clone("second")
+        config = read_json(self.config)
+        config["repos"] += [dict(name="legacy", path=str(self.wd), me="bob", branch="main"),
+                            dict(name="legacy 2", path=str(other), me="bob", branch="main")]
+        write_json(self.config, config)
+        self.path.parent.mkdir()
+        write_json(self.path, {"env": {"BRIDGE_ME": "bob"}, "hooks": {"SessionStart": [
+            {"hooks": [{"type": "command", "command": installer._unguarded_command(self.root, self.wd)}]}]}})
+        self.assertEqual(self.outdated(), [self.wd])
+        self.start()
+        self.assertEqual(self.own(), [("SessionStart", installer.REPORT, installer.hook_command(self.root, self.wd))])
+        self.assertEqual(self.status(self.wd), "")
+        self.assertFalse(self.written(other))
+
+    def test_the_hooks_for_running_sessions_are_never_added(self):
+        # The reminder only, in an older form: the start writes the report again, and nothing for running sessions.
+        self.api().client_link_workdir(KEY, str(self.wd), True, True)
+        self.older()
+        self.assertTrue(self.outdated())
+        self.start()
+        self.assertEqual(self.own(), [("SessionStart", installer.REPORT, installer.hook_command(self.root, self.wd))])
+        self.assertEqual(sorted(read_json(self.path)["hooks"]), ["SessionStart"])
+
+    def test_a_missing_one_of_the_three_is_written_back_where_the_one_taking_handoffs_in_is(self):
+        # The SessionEnd hook taken out by hand, the one taking handoffs in kept: not as merging writes them (it
+        # puts the three back together), so the start writes them again, as upgrading would.
+        self.api().client_link_workdir(KEY, str(self.wd), True, None, True)
+        settings = read_json(self.path)
+        del settings["hooks"]["SessionEnd"]
+        write_json(self.path, settings)
+        self.assertEqual(self.outdated(), [self.wd])
+        self.start()
+        self.assertEqual(sorted(read_json(self.path)["hooks"]), ["SessionEnd", "SessionStart", "UserPromptSubmit"])
+        self.assertEqual(self.outdated(), [])
+
+    def test_a_stray_hook_for_running_sessions_does_not_make_the_folder_outdated(self):
+        # UserPromptSubmit taken out by hand, the session-start hook left there in an older form: merging leaves it
+        # as it is, so it is not outdated (else every start would write again).
+        self.api().client_link_workdir(KEY, str(self.wd), True, None, True)
+        settings = read_json(self.path)
+        del settings["hooks"]["UserPromptSubmit"]
+        write_json(self.path, settings)
+        self.older(keep=lambda event, sub: sub != installer.REPORT)
+        settings = read_json(self.path)
+        settings["hooks"]["SessionStart"][0]["hooks"].insert(0, installer.hook_entry(self.root, self.wd))
+        write_json(self.path, settings)   # the report in the current form
+        self.assertEqual(self.outdated(), [])
+        # A key the user added to this installation's hook (a timeout) is no reason to write it again either.
+        settings["hooks"]["SessionStart"][0]["hooks"][0]["timeout"] = 30
+        write_json(self.path, settings)
+        self.assertEqual(self.outdated(), [])
 
 
 if __name__ == "__main__":

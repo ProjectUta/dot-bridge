@@ -9,7 +9,7 @@ from . import history, i18n, notices, send
 from .gitio import Git
 from .groups import delivery_guard, group_key, require_writable
 from .parser import roster_table
-from .state import LockBusy, Store
+from .state import LockBusy, Store, withdraw_waiting
 
 UNDO_SECONDS = 10      # a read receipt, or a letter sent from the window, waits this long first: it can be taken back
 STUCK_ATTEMPTS = 6     # still not out after this many tries (the wait between them is 30 minutes by then): one notice
@@ -111,6 +111,9 @@ def enqueue_task(store, state, task):
             raise ValueError("待审项已变化")
         if state["plans"].get(key, {}).get("filename"):
             raise ValueError("已有待推送的回复")
+        if task["kind"] == "read":
+            # Marked as read from now on (the undo window aside): no running session is to take it in after this.
+            withdraw_waiting(store.data, state, key)
     published = state["published"].get(task["group"], {}).get(task["filename"])
     if (published and published["kind"] == task["kind"] and published.get("blob") == task.get("blob")
             and published.get("draft") == task.get("draft")):

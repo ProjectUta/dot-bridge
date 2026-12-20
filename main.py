@@ -508,13 +508,31 @@ def _unasked_scan():
     return sys.platform == "win32" and sys.stdin is None and sys.stdout is None and sys.stderr is None
 
 
+SESSION_HOOKS = ("session-start", "handoff-inbox", "session-end")
+
+
+def _session_hook(args, data):
+    """The Claude Code hooks of a working folder that hand letters to a running session (swall.session_inbox): taken
+    here, before argparse and config.json (and, run as a script, before the portable layout is prepared), and always
+    0, whatever goes wrong (an exit code 2 of the UserPromptSubmit hook would block what the user is sending).
+    Standard library only."""
+    try:
+        from swall import session_inbox
+        return session_inbox.run(args, data)
+    except BaseException:
+        return 0
+
+
 def entry(argv=None, *, data=None, config=None, store=None, gh_runner=None):
     """命令行入口。scan 在导入其他 swall 模块、读 config 前记录开始，持扫描锁发布结束结果。
 
-    health 判定独立于 config。session-report 先匹配项目，再用 health 和 verdict 生成首行，配置读不出时只报本体。"""
+    health 判定独立于 config。session-report 先匹配项目，再用 health 和 verdict 生成首行，配置读不出时只报本体。
+    会话钩子（session-start、handoff-inbox、session-end）最先分流，不经 argparse，一律以 0 退出。"""
     args = sys.argv[1:] if argv is None else list(argv)
     if data is None:
         data = store.data if store is not None else ROOT / "data"
+    if args[:1] and args[0] in SESSION_HOOKS:
+        return _session_hook(args, data)
     if args[:1] in (["verify-handoff"], ["ff-reviewed"], ["set-backend"], ["send"], ["handoff"], ["send-status"]):
         from swall.state import Store
         return main(args, config=config, store=store or Store(data), gh_runner=gh_runner)
@@ -844,6 +862,10 @@ def utf8_stdio():
 
 if __name__ == "__main__":
     utf8_stdio()
+    if sys.argv[1:2] and sys.argv[1] in SESSION_HOOKS:
+        # Claude Code runs these on every prompt in the folder: nothing else first (the portable layout is not needed
+        # to read and rename files in the data folder), and never an exit code 2.
+        raise SystemExit(_session_hook(sys.argv[1:], ROOT / "data"))
     if sys.platform == "win32" and (ROOT / "runtime/portable.json").is_file():
         from swall import portable
         portable.prepare(ROOT, sys.argv[1:])
