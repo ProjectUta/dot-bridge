@@ -3,12 +3,13 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
+from typing import NamedTuple
 
-from . import apibackends
+from . import apibackends, settings as prefs
 from .executable import ROOT, locate_codex_shim, resolve_executable
-from .state import _mutex, write_json
+from .settings import REMINDER_MODES, _json
+from .state import _mutex
 
 
 class _AppLabels(dict):
@@ -23,8 +24,6 @@ class _AppLabels(dict):
 
 LABELS = _AppLabels(claude="Claude", codex="Codex", agy="Antigravity")
 ANALYSIS_LABELS = {**LABELS, **apibackends.LABELS}
-REMINDER_MODES = ("focus", "normal", "dnd")
-MAC_AGY_FALLBACK = Path("/Applications/Gemini.app/Contents/Helpers/agy")
 COMMON_ENV = {
     "SYSTEMROOT", "WINDIR", "PATH", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA",
     "PIP_CACHE_DIR", "TEMP", "TMP", "TMPDIR", "USERNAME", "USER", "LOGNAME", "COMSPEC", "PATHEXT", "LANG",
@@ -40,107 +39,34 @@ AGY_SETTINGS = {"toolPermission": "strict", "permissions": {"deny": [
 ]}}
 
 
-def _unique_object(pairs):
-    obj = {}
-    for key, value in pairs:
-        if key in obj:
-            raise ValueError("JSON 对象包含重复字段")
-        obj[key] = value
-    return obj
-
-
-def _reject_constant(_value):
-    raise ValueError("JSON 含非标准数值")
-
-
-def _json(raw):
-    try:
-        return json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
-                          parse_constant=_reject_constant)
-    except (ValueError, RecursionError) as error:
-        raise ValueError("无效的 UTF-8 JSON") from error
-
-
-def read_settings(data=None):
-    directory = ROOT / "data" if data is None else data
-    from .portable import paths
-    path = directory / "settings.json"
-    settings = paths(path, _json(path.read_bytes()), loading=True)
-    if not isinstance(settings, dict):
-        raise ValueError("settings.json")
-    return settings
-
-
-def update_setting(data, key, value):
-    update_settings(data, {key: value})
-
-
-def update_settings(data, values):
-    with _mutex(data / ".settings.guard"):
-        _update_settings_locked(data, values)
-
-
-def remove_setting(data, key):
-    """Drop one key, so that its default applies again. A missing file or key is left as it is."""
-    with _mutex(data / ".settings.guard"):
-        try:
-            settings = read_settings(data)
-        except FileNotFoundError:
-            return
-        if key in settings:
-            del settings[key]
-            write_json(data / "settings.json", settings)
-
-
-def setdefault_setting(data, key, value):
-    """在同一设置锁中：已有 key 时不动，返回已存的值；没有时写入 value 并返回它。"""
-    with _mutex(data / ".settings.guard"):
-        try:
-            settings = read_settings(data)
-        except FileNotFoundError:
-            settings = {}
-        if key in settings:
-            return settings[key]
-        _update_settings_locked(data, {key: value})
-        return value
-
-
-def _update_settings_locked(data, values):
-    try:
-        settings = read_settings(data)
-    except FileNotFoundError:
-        settings = {}
-    if ("ai_backend" in settings and (not isinstance(settings["ai_backend"], str)
-            or settings["ai_backend"] not in (*ANALYSIS_LABELS, "none"))):
-        raise ValueError("settings.json ai_backend 无效，请备份后修复")
-    settings.update(values)
-    write_json(data / "settings.json", settings)
-
-
-def update_group_setting(data, field, group, update):
-    """在同一设置锁中读改写；回调返回 None 时删除该群的条目。"""
-    with _mutex(data / ".settings.guard"):
-        try:
-            settings = read_settings(data)
-        except FileNotFoundError:
-            settings = {}
-        groups = settings.setdefault(field, {})
-        value = update(groups.get(group))
-        if value is None:
-            groups.pop(group, None)
-        else:
-            groups[group] = value
-        write_json(data / "settings.json", settings)
-        return settings
+# settings.json is read and written in swall.settings only; these are its old names, kept for their callers.
+read_settings = prefs.read
+update_settings = prefs.write
+update_setting = prefs.write_one
+remove_setting = prefs.remove
+setdefault_setting = prefs.setdefault
+update_group_setting = prefs.update_group
 
 
 def reminder_setting(settings, group=None):
-    """返回生效的提醒模式，以及该群是否跟随全局。"""
-    overrides = settings.get("group_reminder_modes")
-    if group is not None and isinstance(overrides, dict) and overrides.get(group) in REMINDER_MODES:
-        return overrides[group], False
-    mode = settings.get("reminder_mode")
-    return mode if mode in REMINDER_MODES else "normal", True
+    """返回生效的提醒模式，以及该群是否跟随全局：群上的单独设置优先于全局（提醒模式只在这里算）。"""
+    override = prefs.value(settings, "group_reminder_modes").get(group) if group is not None else None
+    if override in REMINDER_MODES:
+        return override, False
+    return prefs.value(settings, "reminder_mode"), True
+
+
+def focus_wanted(settings, config):
+    """Whether any group is in focus mode (reminder_setting): the tray then scans every few seconds, on Windows (its
+    scheduler) and on macOS alike. config: config.json as read; when it cannot be read (not a dict), any group's own
+    focus or a global one counts."""
+    from .groups import group_key
+    try:
+        keys = [group_key(repo) for repo in config["repos"]]
+    except (KeyError, TypeError, ValueError):
+        overrides = prefs.value(settings, "group_reminder_modes").values()
+        return "focus" in overrides or reminder_setting(settings)[0] == "focus"
+    return any(reminder_setting(settings, key)[0] == "focus" for key in keys)
 
 
 def label(backend, lang):
@@ -150,37 +76,99 @@ def label(backend, lang):
     return LABELS.get(backend, LABELS["claude"])
 
 
+PAUSED = "警告：settings.json 与配置不一致或尚未确认，已暂停 AI 分析。"  # i18n: cli
+LOGIN_UNKNOWN = "登录状态未知"   # a command line that cannot be asked whether it is signed in (Antigravity's)
+
+
+class Mode(NamedTuple):
+    """Whether this device analyses letters with AI, and with which backend (mode)."""
+    backend: str            # the backend in use: an id of ANALYSIS_LABELS, or "none" (no analysis)
+    paused: bool            # the user has yet to choose, or to choose again: nothing is analysed meanwhile
+    skip_confirmed: bool    # the user chose to go without AI (a letter can be handed off without an analysis)
+    warning: str | None     # why the analysis is paused although a backend is saved
+
+    @property
+    def chosen(self):
+        """The choice the pages show as made: the backend or "none"; None while the user has to choose."""
+        return None if self.paused else self.backend
+
+
+def pending(settings):
+    """Whether the installer left the choice of the analysis backend to the user (ai_choice_pending): anything but a
+    saved false is pending."""
+    return settings.get("ai_choice_pending", prefs.default("ai_choice_pending")) is not False
+
+
+def mode(config, settings):
+    """“Use AI or not”, worked out here and nowhere else (T18). settings: settings.json as read (a dict; anything else,
+    as an unreadable one, pauses). Only a choice made on this device enables analysis: one the installer left open
+    (pending) waits for the user, and one made under another config.json ai_backend than this one is paused: an
+    install's default replaced in the setup wizard cannot come back by a later change of config.json. "none" saved
+    and confirmed is going without AI; "none" still pending is waiting for the choice, without a warning."""
+    if not isinstance(settings, dict) or isinstance(settings, prefs.Unreadable):
+        return Mode("none", True, False, PAUSED)
+    value = settings.get("ai_backend")
+    if value == "none":
+        return Mode("none", pending(settings), not pending(settings), None)
+    configured = config.get("ai_backend") if isinstance(config, dict) else object()   # nothing to compare with
+    if (isinstance(value, str) and value in ANALYSIS_LABELS and not pending(settings)
+            and settings.get("ai_config_backend", value) == configured
+            and configured in (None, "none", *ANALYSIS_LABELS)):
+        return Mode(value, False, False, None)
+    return Mode("none", True, False, PAUSED)
+
+
 def selection(config, data=None, *, settings=None):
-    """Return the effective id and a one-line diagnostic for an invalid setting."""
-    # Only local consent enables analysis. A wizard override is bound to the
-    # install default it replaced, so a later config change cannot revive it.
-    try:
-        if settings is None:
+    """(the backend in use, a one-line warning or ""): mode, read from data when settings is not given."""
+    if settings is None:
+        try:
             settings = read_settings(data)
-        value = settings.get("ai_backend")
-        if value == "none":
-            return "none", ""
-        if (isinstance(value, str) and value in ANALYSIS_LABELS
-                and settings.get("ai_choice_pending", False) is False
-                and settings.get("ai_config_backend", value) == config.get("ai_backend")
-                and config.get("ai_backend") in (None, "none", *ANALYSIS_LABELS)):
-            return value, ""
-    except (OSError, ValueError, AttributeError):
-        pass
-    return "none", "警告：settings.json 与配置不一致或尚未确认，已暂停 AI 分析。"  # i18n: cli
+        except (OSError, ValueError):
+            settings = None
+    chosen = mode(config, settings)
+    return chosen.backend, chosen.warning or ""
 
 
 def confirmed_skip(data):
-    """Suspension alone cannot authorize handoff without an analysis."""
+    """Suspension alone cannot authorize handoff without an analysis (mode)."""
     try:
-        settings = read_settings(data)
-        return settings.get("ai_backend") == "none" and settings.get("ai_choice_pending", False) is False
+        return mode({}, read_settings(data)).skip_confirmed
     except (OSError, ValueError):
         return False
 
 
+def selectable(config, backend, *, status=None):
+    """Whether backend can be chosen for analysis on this device, the one gate of the windows and main.py set-backend:
+    (True, None), (True, LOGIN_UNKNOWN) for a command line that is there and cannot say whether it is signed in
+    (Antigravity), or (False, why). A command line needs to run (a version) and not to be signed out; an API needs
+    its key. status: a setupapi.summary already made (its "cli" and "api" rows), else it is asked now."""
+    if backend == "none":
+        return True, None
+    if not isinstance(backend, str) or backend not in ANALYSIS_LABELS:
+        return False, "无效的 AI 后端"
+    if backend in apibackends.LABELS:
+        rows = status["api"] if status else [apibackends.status(config, backend)]
+        row = next(r for r in rows if r["id"] == backend)
+        return (True, None) if row["configured"] else (False, row.get("error", row["model"]))
+    if status:
+        row = next(r for r in status["cli"] if r["id"] == backend)
+    else:
+        from .setupapi import cli_status
+        row = cli_status(config, backend)
+    return cli_usable(row)
+
+
+def cli_usable(row):
+    """Whether a command line, as setupapi.cli_status reports it, can analyse: (True, None), (True, LOGIN_UNKNOWN)
+    when it runs and cannot say whether it is signed in, or (False, why) when it is missing, does not run or is signed
+    out. Choosing it (selectable) and the setup pages' count of ready command lines (cli_status "ready") ask this."""
+    if not row["installed"] or not row["version"] or row["logged_in"] is False:
+        return False, "请先确认 CLI 登录状态"
+    return True, None if row["logged_in"] else LOGIN_UNKNOWN
+
+
 def save_selection(config, data, backend):
-    with _mutex(data / ".settings.guard"):
+    with _mutex(data / prefs.GUARD):
         # Serialize the final availability check with active-key deletion.
         if isinstance(backend, str) and backend in apibackends.LABELS:
             choice = option(config, backend)
@@ -188,7 +176,7 @@ def save_selection(config, data, backend):
                 raise ValueError(choice["detail"])
         elif backend != "none":
             command_prefix(config, backend)
-        _update_settings_locked(data, {"ai_backend": backend, "ai_choice_pending": False,
+        prefs._write_locked(data, {"ai_backend": backend, "ai_choice_pending": False,
                                        "ai_config_backend": config.get("ai_backend")})
     _sync_hooks(config, data)
 
@@ -236,17 +224,17 @@ def command_prefix(config, backend):
             raise ValueError("可执行路径无效")
         try:
             return [resolve_executable(command, repos)]
-        except (FileNotFoundError, PermissionError):
-            if sys.platform == "darwin" and backend == "agy" and command == "agy":
-                return [resolve_executable(MAC_AGY_FALLBACK, repos)]
-            if os.name != "nt":
-                raise
-            if backend == "codex" and Path(command).suffix.lower() in ("", ".cmd"):
+        except (FileNotFoundError, PermissionError) as missing:
+            if command == backend:   # the bare name: where the tool's own installer puts it (tools.CLI_FALLBACKS)
+                from .tools import cli_fallbacks
+                for fallback in cli_fallbacks(backend):
+                    try:
+                        return [resolve_executable(fallback, repos)]
+                    except (FileNotFoundError, PermissionError):
+                        continue
+            if os.name == "nt" and backend == "codex" and Path(command).suffix.lower() in ("", ".cmd"):
                 return _npm_prefix(command, repos)
-            if backend == "agy" and command == "agy" and os.environ.get("LOCALAPPDATA"):
-                fallback = Path(os.environ["LOCALAPPDATA"]) / "agy" / "bin" / "agy.exe"
-                return [resolve_executable(fallback, repos)]
-            raise
+            raise missing
     except (OSError, RuntimeError, ValueError) as error:
         raise ValueError(f"无法启动 {LABELS[backend]}：{error}") from error
 
@@ -257,7 +245,10 @@ def _api_option(row):
 
 
 def analysis_options(config, data, *, status=None):
-    """Every analysis engine, independently of handoff targets. Those not available stay listed: pages grey them out."""
+    """The analysis engines this device has, independently of handoff targets: the command lines detected here (one
+    that cannot be used, as one signed out, greyed out with why) and the APIs set up here. One not installed or not set
+    up is not listed at all: nothing here suggests installing an AI. The backend in use is listed even when it cannot
+    be used (greyed out, with why)."""
     backend, _ = selection(config, data)
     if status is None:
         from .setupapi import cli_status
@@ -267,9 +258,10 @@ def analysis_options(config, data, *, status=None):
         providers, clients = status["api"], status["cli"]
     options = []
     for cli in clients:
-        options.append(dict(id=cli["id"], label=cli["label"], available=cli["ready"],
-                            detail=cli["version"] if cli["ready"] else "请先确认 CLI 登录状态"))
-    options.extend(_api_option(row) for row in providers)
+        available, why = selectable(config, cli["id"], status=dict(cli=clients, api=providers))
+        if cli["installed"] or cli["id"] == backend:
+            options.append(dict(id=cli["id"], label=cli["label"], available=available, detail=why or cli["version"]))
+    options.extend(_api_option(row) for row in providers if row["configured"] or row["id"] == backend)
     from . import i18n
     options.append(option(config, "none", lang=i18n.current(data)))
     return dict(backend=backend, providers=providers, options=options)

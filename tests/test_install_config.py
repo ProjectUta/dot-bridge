@@ -25,7 +25,7 @@ from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, STAGING_PREFIX, WIN
                               quote_path,
                               report_setup, shortcut_choice, stage_mac_release, tray_choice, unmerge_all, unmerge_settings,
                               available_backends, warn_if_missing, _unguarded_command)
-from swall import health
+from swall import health, tools
 from swall.state import write_json
 
 
@@ -1046,6 +1046,27 @@ class InstallConfigTests(unittest.TestCase):
             apply_install_backend(self.root, "none")
             self.assertFalse(api.client_preferences()["choice_required"])
 
+    def test_a_command_line_chosen_signed_out_is_installed_and_left_to_setup(self):
+        # Not refused (signing in often comes after installing), not taken as confirmed either: the analysis
+        # waits for Setup, where it can be signed in and chosen (backends.selectable refuses it signed out).
+        from install_snapshot import apply_install_backend
+        from swall import backends
+        self.prepare("claude")
+        data = self.root / "data"
+        data.mkdir()
+        for login, pending in ((False, True), (None, False), (True, False)):
+            with self.subTest(login=login), patch.object(backends, "command_prefix", return_value=["claude"]), \
+                    patch.object(tools, "probe", return_value=("2.1.0", login)), patch.object(sys, "path", list(sys.path)):
+                before = self.output.tell()
+                apply_install_backend(self.root, "claude", False)
+                self.assertIs(backends.read_settings(data)["ai_choice_pending"], pending)
+                self.assertEqual("Claude 还没登录" in self.output.getvalue()[before:], pending)
+        with patch.object(tools, "probe") as probe, patch.object(sys, "path", list(sys.path)):
+            apply_install_backend(self.root, "claude")          # an upgrade keeps what it has
+            apply_install_backend(self.root, "none", False)
+            apply_install_backend(self.root, "api-openai", False)
+        probe.assert_not_called()
+
     def test_desktop_shortcut_choice_defaults_on_and_respects_a_deleted_shortcut(self):
         data = self.root / "data"
         settings = data / "settings.json"
@@ -1230,7 +1251,7 @@ class InstallConfigTests(unittest.TestCase):
     def test_available_backends_are_those_the_installation_would_find(self):
         suffix = ".exe" if os.name == "nt" else ""
         with patch.object(Path, "home", return_value=self.root), patch.dict(os.environ, LOCALAPPDATA=str(self.root)), \
-                patch("install_snapshot.MAC_AGY_FALLBACK", self.root / "none"):
+                patch.dict(tools.CLI_FALLBACKS["agy"], darwin=("~/.local/bin/agy", str(self.root / "none"))):
             self.assertEqual(available_backends(self.root, str(self.root)), [])
             (self.root / ("codex" + suffix)).touch(mode=0o700)
             self.assertEqual(available_backends(self.root, str(self.root)), ["codex"])
@@ -1260,7 +1281,7 @@ class InstallConfigTests(unittest.TestCase):
         binary.touch(mode=0o700)
         error = io.StringIO()
         with (patch("install_snapshot.sys.platform", "darwin"),
-              patch("install_snapshot.MAC_AGY_FALLBACK", binary),
+              patch.dict(tools.CLI_FALLBACKS["agy"], darwin=("~/.local/bin/agy", str(binary))),
               patch.object(Path, "home", return_value=self.root),
               contextlib.redirect_stderr(error)):
             warn_if_missing({}, "agy", self.root, str(self.root))

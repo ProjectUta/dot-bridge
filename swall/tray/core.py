@@ -12,12 +12,13 @@ import time
 import uuid
 
 from .. import desktop, health, i18n, running, verdict
+from ..settings import default
 from ..state import FileLock, device_keys, pending_keys, write_json
 
 ASSETS = Path(__file__).resolve().parents[1] / "web" / "tray"
 CHECK_SECONDS = 60
 BLINK_SECONDS = 0.5
-DEFAULT_HOTKEY = "Alt+Z"
+DEFAULT_HOTKEY = default("hotkey")
 _MOD_ORDER = ("Ctrl", "Alt", "Shift")
 _MOD_ALIASES = {"ctrl": "Ctrl", "control": "Ctrl", "alt": "Alt", "shift": "Shift"}
 TOOLTIP_LIMIT = 127   # NOTIFYICONDATAW.szTip holds 128 UTF-16 units with the terminating NUL
@@ -137,6 +138,7 @@ class Tray:
         # (desktop.note_scan: it is written again at least every CHECK_SECONDS while it lasts).
         self.scan_asked = False
         self.scan_since = self.scan_run = self.scan_child = self.scan_began = self.scan_shown = self.scan_noted = None
+        self.focus_child = None   # macOS: the scan focus mode started last (focus_scan)
         record = self._record()
         self.previous_crash = None
         if sys.platform == "win32" and running.crashed(record) and not running.quitting(self.data, record):
@@ -156,8 +158,8 @@ class Tray:
     def _lang(self):
         """The saved language; before one is saved (first run), the system language like the first window.
 
-        An unreadable settings.json gives Chinese, as in the review window (i18n.ui_language for both)."""
-        return i18n.ui_language(health.read(self.data / "settings.json"))
+        An unreadable settings.json gives Chinese, as in the review window (i18n.effective for both)."""
+        return i18n.effective(health.read(self.data / "settings.json"))
 
     def group_notice(self, lang=None):
         from ..notices import pop_notice, render
@@ -382,6 +384,22 @@ class Tray:
                 desktop.note_scan(self.data, self.session, self.scan_since, run=shown[0], again=shown[1],
                                   hold=3 * CHECK_SECONDS)
             self.scan_shown, self.scan_noted = shown, now["wall"]
+
+    def focus_scan(self):
+        """macOS, every scheduler.FOCUS seconds: while a group is in focus mode, a scan as soon as none runs, as the Windows
+        scheduler starts one then. Nobody asked for it: the windows are not told that it runs."""
+        from .scheduler import focus_wanted
+        if self.scheduler or self.exit_asked or self.exit_for_update or self.scan_child is not None:
+            return
+        if self.focus_child is not None and self.focus_child.poll() is None:
+            return
+        if (not focus_wanted(self.data) or not desktop.setup_complete(self.data)
+                or FileLock(self.data / "scan.lock").observed_active()):
+            return
+        try:
+            self.focus_child = desktop.launch("scan")
+        except OSError:
+            self.focus_child = None
 
     @property
     def visible_icon(self):

@@ -272,12 +272,14 @@ class LanguageTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows API")
     def test_windows_ui_language_calls_the_api_with_a_full_signature(self):
-        langid = i18n._windows_ui_language()
+        from tests import WINDOWS_UI_LANGUAGE   # the real one (the suite shows Chinese otherwise)
+        langid = WINDOWS_UI_LANGUAGE()
         self.assertIsInstance(langid, int)
         self.assertTrue(0 < langid <= 0xFFFF)
         self.assertEqual(i18n._ui_language.argtypes, ())
         self.assertEqual(i18n._ui_language.restype.__name__, "c_ushort")
-        self.assertIn(i18n.system_language(), i18n.LANGS)
+        with patch.object(i18n, "_windows_ui_language", WINDOWS_UI_LANGUAGE):
+            self.assertIn(i18n.system_language(), i18n.LANGS)
 
     def test_wizard_saves_the_detected_language_only_when_none_is_saved(self):
         from swall import webui

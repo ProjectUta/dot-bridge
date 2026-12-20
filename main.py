@@ -219,11 +219,12 @@ def mention_repo(repos, name, message):
     raise ValueError("无法确定消息所属仓库，请用 --repo 指定已配置的仓库名")
 
 
-def _script_language():
-    """The install and uninstall scripts pass their language (zh, en or ja) in DOTBRIDGE_LANG; run by hand, Chinese."""
+def _script_language(store=None):
+    """The install and uninstall scripts pass their language (zh, en or ja) in DOTBRIDGE_LANG; run by hand, the
+    installation's (i18n.effective: the saved one, else the display language)."""
     from swall import i18n
     lang = os.environ.get("DOTBRIDGE_LANG")
-    return lang if lang in i18n.LANGS else "zh"
+    return lang if lang in i18n.LANGS else i18n.current(store.data if store is not None else ROOT / "data")
 
 
 def _note(phase, value):
@@ -349,8 +350,12 @@ def health_command(as_json, data):
         now = health.now()
         result = verdict.one_shot(data, now)
         lines = verdict.cli_lines(data, now, verdict=result)
-        from swall import backends, i18n
-        if backends.selection({}, data)[0] == "none":
+        from swall import backends, i18n, toolrun
+        try:
+            config = toolrun.configuration(data.parent)   # this installation's, as the scan sees it (backends.mode)
+        except (OSError, ValueError, RecursionError):
+            config = {}
+        if backends.selection(config, data)[0] == "none":
             lines.append(i18n.t("no_ai", i18n.current(data)))
         hint = _setup_hint(data)
         if hint:
@@ -684,6 +689,10 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 _say(i18n.t("no_ai_confirm", lang))
                 _say(i18n.t("backend_help", lang))
                 return 1
+            available, why = backends.selectable(config, args.id)   # the windows' gate too
+            if not available:
+                _say(i18n.diagnostic(why, lang))
+                return 1
             try:
                 backends.save_selection(config, store.data, args.id)
             except ValueError as error:
@@ -764,7 +773,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
         if args.command == "selftest":
             if args.install:
                 from swall.scan import install_selftest
-                lines, ok = install_selftest(config, store, _script_language())
+                lines, ok = install_selftest(config, store, _script_language(store))
             else:
                 lines, ok = selftest(config, store.data)
             print("\n".join(lines))
@@ -812,7 +821,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
         elif args.command == "farewell":
             from swall import i18n
             from swall.farewell import farewell
-            lang = _script_language()
+            lang = _script_language(store)
             repos = config["repos"] if args.repo is None else [mention_repo(config["repos"], args.repo, "")]
             if args.keep and len(repos) > 1:
                 raise ValueError("--keep 要和 --repo 一起用：文件名按群算")
@@ -845,7 +854,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             line = f"安全墙：{e}"
             if args.command == "farewell":   # config.json, the key migration or --repo: before any group
                 from swall import i18n
-                lang = _script_language()
+                lang = _script_language(store)
                 line = i18n.t("grp_bye_error", lang, detail=i18n.diagnostic(str(e), lang))
             print(line, file=sys.stderr)
         return 1

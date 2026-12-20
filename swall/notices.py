@@ -45,7 +45,8 @@ def _settings(store):
 
 
 def _muted(settings, key):
-    return settings.get("reminder_mode") == "dnd" or backends.reminder_setting(settings, key)[0] == "dnd"
+    """The group's reminder mode is dnd (backends.reminder_setting: its own setting comes before the global one)."""
+    return backends.reminder_setting(settings, key)[0] == "dnd"
 
 
 def _retain(state):

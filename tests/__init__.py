@@ -3,8 +3,15 @@ import os
 import tempfile
 import subprocess
 
-from swall import desktop, health
+from swall import desktop, health, i18n
 from swall.tray import core
+
+# With no language saved, everything Dot Bridge says is in the display language of the computer (i18n.effective). The
+# suite is written for one that shows Chinese: what this computer shows must not change what a test sees. The tests of
+# system_language patch what it reads again; WINDOWS_UI_LANGUAGE is the real reading.
+WINDOWS_UI_LANGUAGE = i18n._windows_ui_language
+i18n._windows_ui_language = lambda: 0x0804            # Chinese (Simplified)
+i18n._mac_preferred_languages = lambda: ["zh-Hans"]
 
 # Device enrollment and UI startup may refresh global AI instructions.
 _home = tempfile.TemporaryDirectory()

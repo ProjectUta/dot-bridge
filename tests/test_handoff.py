@@ -15,7 +15,7 @@ from main import entry
 from tests.git_fixture import RepositoryFixture
 from swall import i18n
 
-from swall import handoff
+from swall import handoff, tools
 from swall.handoff import open_handoff, write_handoff
 from swall.analyze import SCHEMA_VERSION
 from swall.state import Store
@@ -236,6 +236,21 @@ class HandoffTests(unittest.TestCase):
         self.store.put(self.item)
         self.assertEqual(self.store.pending()[0]["handoff_backend"], "agy")
 
+    def test_an_old_handed_off_letter_with_no_recorded_target_comes_back_with_an_unknown_one(self):
+        # Handed off before the targets were recorded: where it went is not known, and it is not taken for Claude.
+        self.store.put(self.item)
+        key = self.store.item_key(self.item)
+        with self.store.edit() as state:
+            state["handled"][key] = "handed_off"
+            state["handed_off_at"][key] = 0
+            state.pop("handoff_backends", None)
+        self.store.remove_stale(self.item)
+        self.assertTrue(self.store.put(self.item))
+        self.assertIsNone(self.store.pending()[0]["handoff_backend"])
+        self.store.put(self.item)   # queued again: what it has is kept
+        self.assertIsNone(self.store.pending()[0]["handoff_backend"])
+        self.assertEqual(handoff.target_label(self.store.pending()[0]["handoff_backend"], "en"), "Unknown target")
+
     def test_cli_targets_open_a_terminal_in_the_working_folder(self):
         path = write_handoff(self.store, self.item, self.repo)
         prompt = f"安全墙交接：请读 {path.resolve()}，按其中说明处理。"
@@ -268,18 +283,16 @@ class HandoffTests(unittest.TestCase):
 
     def test_api_providers_are_never_probed_or_offered_for_handoff(self):
         providers = ("api-anthropic", "api-openai", "api-gemini")
-        options = [dict(id=name, available=True) for name in ("codex", *providers)]
-        # Handoff must stay independent of which analysis labels the caller enumerates.
+        # Handoff must stay independent of which analysis labels the caller enumerates (swall.tools.IDS).
         with patch.object(handoff.backends, "LABELS", handoff.backends.ANALYSIS_LABELS), \
-                patch.object(handoff, "app_installed", return_value=False) as probe, \
-                patch.object(handoff.backends, "option", return_value={"available": False}) as option:
+                patch.object(tools, "app_installed", return_value=False) as probe, \
+                patch.object(handoff.backends, "command_prefix", side_effect=ValueError("找不到")) as prefix:
             self.assertEqual(handoff.available_targets({}), [])
             self.assertEqual(probe.call_args_list, [call("claude"), call("codex"), call("agy")])
-            self.assertEqual(option.call_args_list, [call({}, name) for name in ("claude", "codex", "agy")])
-            self.assertEqual(handoff.available_targets({}, options), ["codex-cli"])
+            self.assertEqual(prefix.call_args_list, [call({}, name) for name in ("claude", "codex", "agy")])
         with patch.object(sys, "platform", "win32"), patch.dict(sys.modules, {"winreg": Mock()}):
             for provider in providers:
-                self.assertFalse(handoff.app_installed(provider))
+                self.assertFalse(tools.app_installed(provider))
 
     def test_available_targets_follow_what_is_installed(self):
         def prefix(config, backend):
@@ -299,7 +312,7 @@ class HandoffTests(unittest.TestCase):
             (set(), set(), None, "claude", None, None, "file", []),
         ):
             with self.subTest(apps=apps, clis=clis, saved=saved), \
-                    patch("swall.handoff.app_installed", side_effect=lambda b: b in apps), \
+                    patch("swall.tools.app_installed", side_effect=lambda b: b in apps), \
                     patch("swall.backends.command_prefix", side_effect=prefix):
                 handoff.backends.update_settings(data, {"ai_backend": analysis, "ai_config_backend": None})
                 if saved:
@@ -313,7 +326,7 @@ class HandoffTests(unittest.TestCase):
                 # A saved target this device lost is never swapped for another (it used to fall back silently).
                 self.assertEqual((view["default"], view["default_missing"], view["suggested"]),
                                  (default, missing, suggested))
-        with patch("swall.handoff.app_installed", return_value=False), \
+        with patch("swall.tools.app_installed", return_value=False), \
                 patch("swall.backends.command_prefix", side_effect=ValueError("找不到")):
             with self.assertRaises(ValueError):
                 handoff.save_default({}, data, "claude-cli")
@@ -328,23 +341,23 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(handoff.target_label(None, "en"), "Unknown target")
 
     def test_app_detection(self):
-        with patch("swall.handoff.sys.platform", "linux"):
-            self.assertFalse(handoff.app_installed("claude"))
+        with patch("swall.tools.sys.platform", "linux"):
+            self.assertFalse(tools.app_installed("claude"))
         appkit, foundation = Mock(), Mock()
         workspace = appkit.NSWorkspace.sharedWorkspace.return_value
         workspace.URLForApplicationToOpenURL_.side_effect = lambda url: "Codex.app" if url == "codex://" else None
         foundation.NSURL.URLWithString_.side_effect = lambda text: text
-        with patch("swall.handoff.sys.platform", "darwin"), \
+        with patch("swall.tools.sys.platform", "darwin"), \
                 patch.dict(sys.modules, {"AppKit": appkit, "Foundation": foundation}):
-            self.assertTrue(handoff.app_installed("codex"))
-            self.assertFalse(handoff.app_installed("agy"))
-        with tempfile.TemporaryDirectory() as home, patch("swall.handoff.sys.platform", "darwin"), \
+            self.assertTrue(tools.app_installed("codex"))
+            self.assertFalse(tools.app_installed("agy"))
+        with tempfile.TemporaryDirectory() as home, patch("swall.tools.sys.platform", "darwin"), \
                 patch.dict(sys.modules, {"AppKit": None, "Foundation": None}), \
-                patch("swall.handoff.Path.home", return_value=Path(home)):
+                patch("swall.tools.Path.home", return_value=Path(home)):
             if not Path("/Applications/Codex.app").is_dir():
-                self.assertFalse(handoff.app_installed("codex"))
+                self.assertFalse(tools.app_installed("codex"))
             (Path(home) / "Applications" / "Gemini.app").mkdir(parents=True)
-            self.assertTrue(handoff.app_installed("agy"))
+            self.assertTrue(tools.app_installed("agy"))
         if sys.platform == "win32":
             import winreg
             opened = []
@@ -353,7 +366,7 @@ class HandoffTests(unittest.TestCase):
                 opened.append((root, name))
                 raise OSError("no key")
             with patch.object(winreg, "OpenKey", side_effect=open_key):
-                self.assertFalse(handoff.app_installed("agy"))
+                self.assertFalse(tools.app_installed("agy"))
             self.assertEqual(opened, [(winreg.HKEY_CURRENT_USER, "Software\\Classes\\antigravity"),
                                       (winreg.HKEY_LOCAL_MACHINE, "Software\\Classes\\antigravity")])
 

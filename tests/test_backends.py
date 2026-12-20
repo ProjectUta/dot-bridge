@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from swall import backends, changes
+from swall import backends, changes, tools
 from swall.analyze import SCHEMA, SYSTEM, TASK, analyze_letter
 
 
@@ -146,6 +146,11 @@ class BackendTests(unittest.TestCase):
             choice, warning = backends.selection(config, self.data)
             self.assertEqual(choice, "none")
             self.assertIn("settings.json", warning)
+            if bad in (b'{"ai_backend":[]}', b'{"ai_backend":"other"}'):
+                # Readable, with a backend this version does not know: the other settings are still written.
+                backends.update_setting(self.data, "tray_enabled", False)
+                self.assertEqual(json.loads(settings.read_bytes()), dict(json.loads(bad), tray_enabled=False))
+                continue
             with self.assertRaises(ValueError):
                 backends.update_setting(self.data, "tray_enabled", False)
             self.assertEqual(settings.read_bytes(), bad)
@@ -204,8 +209,8 @@ class BackendTests(unittest.TestCase):
         binary = self.data / "Gemini.app/Contents/Helpers/agy"
         binary.parent.mkdir(parents=True)
         binary.touch(mode=0o700)
-        with (patch("swall.backends.sys.platform", "darwin"),
-              patch("swall.backends.MAC_AGY_FALLBACK", binary),
+        with (patch("swall.tools.sys.platform", "darwin"),
+              patch.dict(tools.CLI_FALLBACKS["agy"], darwin=(str(self.data / "none"), str(binary))),
               patch.dict(os.environ, {"PATH": str(self.data)})):
             self.assertEqual(backends.command_prefix({}, "agy"), [str(binary.resolve())])
 

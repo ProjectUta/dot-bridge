@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from swall import backends, i18n, webui
+from swall import backends, i18n, settings, webui
 from swall.state import Store
 from swall.tray import core
 
@@ -59,8 +59,8 @@ class LanguageRuleTests(unittest.TestCase):
                     self.assertEqual(self.settings.read_bytes(), raw)   # never replaced
 
     def test_pages_keep_one_language_when_settings_cannot_be_written(self):
-        # With nothing saved the backend answers in Chinese. Pages started in the display language would turn
-        # Chinese at their first refresh, so the handshake, the preferences and the window say Chinese too.
+        # With nothing saved everything is in the display language (i18n.effective), the backend's sentences too:
+        # a handshake that cannot save it changes nothing, and the next one saves it.
         for api in (webui.Api(self.config, self.store), webui._Wizard(self.config, self.store)):
             with self.subTest(api=type(api).__name__), patch.object(i18n, "system_language", return_value="en"), \
                     patch.object(api, "_available_targets", return_value=[]), \
@@ -73,11 +73,10 @@ class LanguageRuleTests(unittest.TestCase):
                             api.get_settings()["language"], api.get_state()["language"],
                             api.client_preferences()["language"], webui._window_language(api),
                             install.call_args.args[2]]
-                with patch.object(backends, "_update_settings_locked", side_effect=OSError("disk full")):
-                    self.assertEqual(api.client_handshake(), {"ok": True, "language": "zh"})
-                    self.assertEqual(pages(), ["zh"] * 7)
-                    self.assertEqual(api.client_set_backend("none")["error"], i18n.t("no_ai_confirm", "zh"))
-                    # The tray is another process: it cannot know, and goes on with the display language.
+                with patch.object(settings, "_write_locked", side_effect=OSError("disk full")):
+                    self.assertEqual(api.client_handshake(), {"ok": True, "language": "en"})
+                    self.assertEqual(pages(), ["en"] * 7)
+                    self.assertEqual(api.client_set_backend("none")["error"], i18n.t("no_ai_confirm", "en"))
                     self.assertEqual(core.Tray(self.data, None)._lang(), "en")
                 self.assertFalse(self.settings.exists())
                 self.assertEqual(api.client_handshake(), {"ok": True, "language": "en"})   # saved at the next try

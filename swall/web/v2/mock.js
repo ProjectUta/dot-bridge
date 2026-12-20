@@ -15,6 +15,10 @@
 
   var VALID_REMINDER_MODES = ["focus", "normal", "dnd"];
   var VALID_THEMES = ["system", "light", "dark"];
+  // What the preview takes for a setting that is not saved: the defaults of swall/settings.py (tests.test_settings
+  // checks they are the same, and the two lists above too).
+  var SETTING_DEFAULTS = {"theme": "system", "reminder_mode": "normal", "hotkey": "Alt+Z", "tray_enabled": false,
+                          "close_action": null, "drawer_on_top": true};
   var MOD_ORDER = ["Ctrl", "Alt", "Shift"];
   var MOD_ALIASES = {
     ctrl: "Ctrl",
@@ -198,20 +202,20 @@
   function initialTheme() {
     var qTheme = getQueryParam("theme");
     if (qTheme === "dark" || qTheme === "light") return qTheme;
-    var saved = readStorage(THEME_KEY, "light");
-    return VALID_THEMES.indexOf(saved) !== -1 ? saved : "light";
+    var saved = readStorage(THEME_KEY, SETTING_DEFAULTS.theme);
+    return VALID_THEMES.indexOf(saved) !== -1 ? saved : SETTING_DEFAULTS.theme;
   }
 
   function initialReminderMode() {
-    var saved = readStorage(REMINDER_KEY, "normal");
-    return VALID_REMINDER_MODES.indexOf(saved) !== -1 ? saved : "normal";
+    var saved = readStorage(REMINDER_KEY, SETTING_DEFAULTS.reminder_mode);
+    return VALID_REMINDER_MODES.indexOf(saved) !== -1 ? saved : SETTING_DEFAULTS.reminder_mode;
   }
 
   function initialHotkey() {
-    var saved = readStorage(HOTKEY_KEY, "Alt+Z");
-    if (typeof saved !== "string") return "Alt+Z";
+    var saved = readStorage(HOTKEY_KEY, SETTING_DEFAULTS.hotkey);
+    if (typeof saved !== "string") return SETTING_DEFAULTS.hotkey;
     var parsed = parseHotkey(saved);
-    return parsed.ok ? parsed.canonical : "Alt+Z";
+    return parsed.ok ? parsed.canonical : SETTING_DEFAULTS.hotkey;
   }
 
   // A shortcut that does not parse: the message in the page's language and its catalog key. A card that shows the
@@ -759,8 +763,9 @@
         var saved = readStorage(HANDOFF_KEY, null);
         return typeof saved === "string" && saved ? saved : null;
       })(),
-      tray_enabled: Boolean(readStorage(TRAY_KEY, true)),
-      close_action: readStorage(CLOSE_KEY, null),
+      tray_enabled: Boolean(readStorage(TRAY_KEY, SETTING_DEFAULTS.tray_enabled)),
+      close_action: readStorage(CLOSE_KEY, SETTING_DEFAULTS.close_action),
+      drawer_on_top: SETTING_DEFAULTS.drawer_on_top,
       drawer_open: true,
       chat_open: getQueryParam("chat_open") !== "0",
       // syncMockCounts() (second half of this file) writes the status line before every fetch.
@@ -1230,7 +1235,7 @@
     });
   }
 
-  var mockState = nativeCard ? {theme: "system"} : createMockState();
+  var mockState = nativeCard ? {theme: SETTING_DEFAULTS.theme} : createMockState();
 
   function mockHttps(rest) {
     return "https:" + "//" + rest;
@@ -1825,8 +1830,8 @@
     var providers = localizeSetupProviders(st);
     var opts = [];
     st.cli.forEach(function (c) {
-      var avail = Boolean(c.installed && c.logged_in === true && c.version);
-      if (avail || st.backend === c.id) {
+      var avail = Boolean(c.installed && c.version && c.logged_in !== false);   // backends.cli_usable
+      if (c.installed || st.backend === c.id) {   // backends.analysis_options: detected, greyed out when unusable
         opts.push({
           id: c.id,
           label: c.label,
@@ -3747,7 +3752,7 @@
     },
 
     setTheme: function (id) {
-      var next = VALID_THEMES.indexOf(id) !== -1 ? id : "light";
+      var next = VALID_THEMES.indexOf(id) !== -1 ? id : SETTING_DEFAULTS.theme;
       if (isPywebviewPresent()) {
         return callApi("set_theme", [next]);
       }
@@ -5222,7 +5227,7 @@
         portable: getQueryParam("portable") === "1",
         github: ghCopy,
         identity: setupMock.identity,
-        cli: setupMock.cli.map(function (c) { return Object.assign({}, c, {ready: Boolean(c.installed && c.logged_in === true && c.version)}); }),
+        cli: setupMock.cli.map(function (c) { return Object.assign({}, c, {ready: Boolean(c.installed && c.version && c.logged_in !== false)}); }),
         api: localizeSetupProviders(setupMock),
         options: buildSetupBackendOptions(setupMock).options
       }));

@@ -45,9 +45,8 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 - `config.example.json` 同步加上这三个字段。
 
 本机设置文件 `data/settings.json`，由界面写入，格式为 `{"ai_backend": "codex"}`：
-- 生效顺序：`data/settings.json` → `config.json` 的 `ai_backend` → `"claude"`。
+- 用不用 AI、用哪个后端只在 `backends.mode` 里算：只有在本机确认过的选择才分析。安装器留给用户确认的（`ai_choice_pending`）、选择时 `config.json` 的 `ai_backend` 与现在的不同、文件读不出或值不认识的，都暂停分析，不退回 `config.json` 的 `ai_backend` 或 `"claude"`；`backends.selection` 另给一行警告（`PAUSED`）。
 - 用现有的 `write_text_atomic` 原子写入。
-- 文件损坏或值非法时，退回下一级配置，并在 session-report 里给出一行警告。
 - 新增模块 `swall/backends.py`，集中处理后端读取、解析路径、组装命令、解析输出。`analyze.py` 和 `handoff.py` 只调用它。
 
 ### 2.2 解析可执行文件
@@ -111,7 +110,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 - **已定（2026-12 改）**：每次转交在对话框里选去处。列表先列本机装了的桌面应用，再列可用的 CLI，两组内都按 Claude、Codex、Antigravity 排序，最后总有“只打开交接单所在文件夹”和“复制交接提示”。设置里只选对话框先选好的那个（`set_handoff_default`）。
   - 已保存的去处仍可用就先选好它；已选去处本机没有了时不预选、不替换，并说明。没选过时推荐当前分析后端的桌面应用、同一后端的 CLI、列表里的第一个去处。
   - 点击当前显示的默认去处也会保存。切换分析后端后重新读取设置：已选去处仍可用时继续用它，使用默认去处时按新后端重算。
-  - 分析后端列表保留不可用的后端，标“不可用”并置灰。安装脚本只列检测到的 CLI。详见 [UI 接口的 AI 后端一节](../API-client-v2.md)。
+  - 分析后端列表只列本机检测到的 CLI 和已配置的 API：没检测到的不列、不置灰、不提示安装；检测到但用不了的（例如 CLI 没登录）置灰并写原因；登录状态探测不到的（Antigravity）可以选，写“登录状态未知”。当前后端是例外：即使找不到也列出，置灰并说明原因。安装脚本也只列检测到的 CLI。详见 [UI 接口的 AI 后端一节](../API-client-v2.md)。
 
 ### 2.6 webui 与诊断
 

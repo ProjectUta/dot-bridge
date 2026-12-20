@@ -29,6 +29,7 @@ from .presentation import Card
 from .analyze import MAX_TRANSLATION, cached_analysis, prior_risk
 from .clientapi import CLIENT_METHODS, CLOSE_ACTIONS, SETUP_METHODS, ClientApi
 from . import handoff, session_inbox
+from . import settings as prefs
 from .handoff import available_targets, open_handoff, require_analysis, write_merged_handoff
 from .locations import reviewed_copy
 from .i18n import t
@@ -51,7 +52,6 @@ _TASKBAR_ICON_SIZE = 24
 # 自己的 AppUserModelID：任务栏按它分组、显示窗口自己的图标，而不是归到 Python 名下。
 _APP_ID = "ProjectUta.GroupchatSafetyWall"
 _UI_OPEN_WAIT = 30  # seconds a new window process waits for the one whose windows have just been closed to end
-_TARGETS_TTL = 60  # Installed assistants are expensive to probe on refresh.
 _SCREENSHOT_LIMIT = 32 * 1024**2  # Bound the in-memory clipboard decode.
 
 
@@ -318,7 +318,7 @@ class Api(ClientApi):
 
         if default_name != "" and device_attachments.basename(default_name) != default_name:
             raise ValueError(device_attachments.INVALID)
-        folder = device_files.save_folder(self._store, self._settings().get("device_save_dir"))
+        folder = device_files.save_folder(self._store, prefs.value(self._settings(), "device_save_dir"))
         folder.mkdir(exist_ok=True)
         path = self._dialog(webview.FileDialog.SAVE, directory=str(folder), save_filename=default_name)
         if not path:
@@ -482,8 +482,6 @@ class Api(ClientApi):
         self._close_shell = None  # what closing the sidebar window does, set once the windows exist
         self._quit_shell = None   # ends their process, set with it
         self._closed_at = None
-        self._targets = None
-        self._targets_at = 0.0
         self._handoff_lock = Lock()
         self._handoff_previews = {}   # handoff_preview's token: the letters it showed
 
@@ -549,16 +547,12 @@ class Api(ClientApi):
         return state, checked
 
     def _lang(self):
-        return i18n.language(self._settings())
+        return i18n.effective(self._settings())
 
-    def _available_targets(self, *, fresh=False, options=None):
-        now = time.monotonic()
-        targets = self._targets
-        if fresh or targets is None or now - self._targets_at > _TARGETS_TTL:
-            targets = available_targets(self._config, options)
-            self._targets = targets
-            self._targets_at = now
-        return targets
+    def _available_targets(self, *, fresh=False):
+        """The AI tools of this device as handoff targets; without fresh, as found within the last minute (the review
+        state asks on every refresh: swall.tools.detect keeps what it found)."""
+        return available_targets(self._config, fresh=fresh)
 
     def _item(self, key):
         _string(key, 65536, self._lang())
@@ -600,20 +594,16 @@ class Api(ClientApi):
             return {"ok": False, "error": message, "diff_note": message}
 
     def get_settings(self, group=None):
-        backend, _ = backends.selection(self._config, self._store.data)
         lang = self._lang()
         options = backends.analysis_options(self._config, self._store.data)["options"]
         for option in options:
-            if not option["available"]:
-                option["detail"] = i18n.diagnostic(option["detail"], lang)
+            option["detail"] = i18n.diagnostic(option["detail"], lang)
         saved_settings = self._settings()
         from . import running
         from .portable import bundled
-        tray_enabled = running.autostart(self._store.data, saved_settings.get("tray_enabled") is True)
+        tray_enabled = running.autostart(self._store.data, prefs.value(saved_settings, "tray_enabled"))
         close_action = self._close_action(saved_settings)
-        hotkey = saved_settings.get("hotkey", "Alt+Z")
-        if not isinstance(hotkey, str):
-            hotkey = "Alt+Z"
+        hotkey = prefs.value(saved_settings, "hotkey")
         group_settings = {}
         if group is None:
             group = self.client_chat_target().get("group")
@@ -628,7 +618,7 @@ class Api(ClientApi):
             if listed["sha"]:
                 remarks = {n: v for n, v in remarks.items() if n in listed["members"]}
         reminder_mode, _ = backends.reminder_setting(saved_settings)
-        return {"backend": backend if saved_settings.get("ai_backend") == backend and saved_settings.get("ai_choice_pending", False) is False else None,
+        return {"backend": backends.mode(self._config, saved_settings).chosen,
                 "skip_notice": t("no_ai_confirm", lang), "options": options, "language": lang, "tray_enabled": tray_enabled,
                 "portable": bundled(self._store.data.parent),
                 "close_action": close_action, "hotkey": hotkey, "remarks": remarks, "reminder_mode": reminder_mode, **group_settings,
@@ -637,13 +627,9 @@ class Api(ClientApi):
 
     @_persist
     def set_language(self, id):
-        before = self._lang()
-        i18n.save(self._store.data, id)
-        if id != before:
-            health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
-        hooks.reconcile(self._store.data.parent, self._config, self._store.data)   # the sections' language
-        if self._set_title:
-            self._set_title(id)   # The window's own title, in the new language.
+        """The sidebar's language menu: client_set_preferences(language=id), the one writer of the language (it rings
+        the tray, rewrites the sections in the new language and retitles the window), and the sentence the menu shows."""
+        ClientApi.client_set_preferences(self, {"language": id})
         mode, _ = backends.selection(self._config, self._store.data)
         message = "language_saved" if mode == "none" else "language_set"
         return {"ok": True, "message": t(message, id, label=i18n.LANGS[id])}
@@ -653,7 +639,7 @@ class Api(ClientApi):
         _string(id, 32, self._lang())
         if id == "none" and confirmed is not True:
             raise ValueError(t("no_ai_confirm", self._lang()))
-        if id != "none" and not setupapi.backend_ready(self._config, id):
+        if not backends.selectable(self._config, id)[0]:
             raise ValueError(t("backend_not_ready", self._lang()))
         backends.save_selection(self._config, self._store.data, id)
         lang = self._lang()
@@ -807,7 +793,7 @@ class Api(ClientApi):
         if settings is None:
             settings = self._settings()
         return handoff.targets(self._config, self._store.data, available=self._available_targets(fresh=fresh),
-                               settings=settings, lang=i18n.language(settings))
+                               settings=settings, lang=i18n.effective(settings))
 
     @_persist
     def set_handoff_default(self, id):
@@ -1891,7 +1877,7 @@ def _minimize_card(window, card):
 
 
 def _drawer_on_top(settings):
-    return settings.get("drawer_on_top") is not False
+    return prefs.value(settings, "drawer_on_top")
 
 
 def _apply_on_top(api, on_top):

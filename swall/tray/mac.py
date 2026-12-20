@@ -6,6 +6,7 @@ import Foundation as F
 import objc
 
 from .core import ASSETS, BLINK_SECONDS, CHECK_SECONDS
+from .scheduler import FOCUS
 
 
 def template(name):
@@ -74,6 +75,12 @@ class DotBridgeTrayController(F.NSObject):
         self.draw()
 
     @objc.IBAction
+    def focus_(self, sender):
+        # Focus mode scans every FOCUS seconds, as on Windows (the line under the reminder modes says so).
+        with suppress(OSError, ValueError, RuntimeError):
+            self.tray.focus_scan()
+
+    @objc.IBAction
     def blink_(self, sender):
         self.tray.blink()
         self.draw()
@@ -122,6 +129,7 @@ def run(tray, bell):
     center = A.NSWorkspace.sharedWorkspace().notificationCenter()
     ending = F.NSNotificationCenter.defaultCenter()
     timer = controller.timer(CHECK_SECONDS, "refresh:")
+    focus = controller.timer(FOCUS, "focus:")
     try:
         button = item.button()
         button.setTarget_(controller)
@@ -145,6 +153,7 @@ def run(tray, bell):
         center.removeObserver_(controller)
         ending.removeObserver_(controller)
         timer.invalidate()
+        focus.invalidate()
         if controller.flash is not None:
             controller.flash.invalidate()
         bar.removeStatusItem_(item)

@@ -12,7 +12,7 @@ from functools import cache, partial
 from inspect import Parameter, signature
 from pathlib import Path
 
-from . import backends, changes, desktop, i18n, statuscheck
+from . import backends, changes, desktop, i18n, settings as prefs, statuscheck
 from .bridgetemplate import MINOR_PATHS, UPGRADE_PATHS
 from .groups import analysis_allowed, group_key, group_label
 from .migration import migrate
@@ -393,13 +393,12 @@ def resident_notifications():
     return sys.platform == "win32"
 
 
-def maybe_launch_ui(store, repos, launch):
+def maybe_launch_ui(store, repos, launch, config=None):
+    """config: config.json as the scan read it; None: this installation's (toolrun.configuration), as main.py health
+    reads it. Judged against none, every installed copy would count as paused (backends.mode)."""
     # The tray needs fresh letter identities even while the review window is open.
     state, items = store.snapshot(tray_repos=[group_key(repo) for repo in repos])
-    try:
-        settings = backends.read_settings(store.data)
-    except (OSError, ValueError):
-        settings = {}
+    settings = prefs.load(store.data)
 
     if resident_notifications():
         # The resident consumes identities, never untrusted message bodies. Manual checks when
@@ -433,7 +432,13 @@ def maybe_launch_ui(store, repos, launch):
               if backends.reminder_setting(settings, group)[0] != "dnd"}
     # Normal unread mail stays in the drawer/tray. Local format errors and
     # repository warnings still need attention even without analysis.
-    no_ai = settings.get("ai_backend") == "none"
+    if config is None:
+        from .toolrun import configuration
+        try:
+            config = configuration(store.data.parent)
+        except (OSError, ValueError, RecursionError):
+            config = None   # unreadable: paused, as the scan is then
+    no_ai = backends.mode(config, settings).backend == "none"
     items = [item for item in items if item["repo"] in groups and (not no_ai or item.get("format_error"))]
     letters = [store.item_key(item) for item in items]
     attention = pending_keys(dict(state, tray_repos=groups, tray_letters=letters))
@@ -912,7 +917,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                 pass   # a reminder never stops the scan; the next one tries again
             _hook("note_summary", partial(_summary, store, config["repos"], no_ai=no_ai))
             if not _quitting():   # what is new is shown at the next start: nothing is noted as shown here
-                maybe_launch_ui(store, config["repos"], launch)
+                maybe_launch_ui(store, config["repos"], launch, config)
     except LockBusy:
         _hook("note_busy")
         return []
@@ -1144,7 +1149,7 @@ def _runtime_checks(config, data, lines, good, *, installing=False, lang="zh"):
         return i18n.t("install_check_" + key, lang, **fields)
 
     backend, _ = backends.selection(config, data)
-    if installing:
+    if installing:   # the backend config.json is being installed with, not yet a choice of the user's (mode)
         backend = config.get("ai_backend", backend)
     if installing and backend in backends.apibackends.LABELS:
         # API credentials belong to the wizard. Never probe a vault at install time.

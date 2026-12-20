@@ -1,6 +1,5 @@
 """Backend shared by the setup wizard and the installed client."""
 from contextlib import contextmanager
-import json
 import os
 from pathlib import Path
 import re
@@ -15,6 +14,7 @@ import uuid
 from install_snapshot import install_command
 
 from . import apibackends, backends, ghauth, identity, i18n, leaving, runtime, toolrun
+from . import tools as ai_tools
 from .state import FileLock, _mutex
 
 
@@ -40,45 +40,25 @@ def login_command(prefix):
 
 
 def cli_status(config, name):
-    option = backends.option(config, name)
-    row = dict(id=name, label=option["label"], installed=option["available"], version=None,
+    """A command line as the setup pages show it: what swall.tools finds and asks it (version, sign-in), and the
+    commands that install it or sign in."""
+    row = dict(id=name, label=backends.LABELS[name], installed=ai_tools.cli(config, name).installed, version=None,
                logged_in=None, install_command=install_command(name), login_command=None,
                guide=GUIDES[name], missing=prerequisites(name), ready=False)
     if not row["installed"]:
         return row
-    env = {k: os.environ[k] for k in backends.COMMON_ENV | backends.AUTH_ENV[name] if k in os.environ}
-
-    def probe(*args):
-        return subprocess.run([*prefix, *args], cwd=toolrun.ROOT, env=env, stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3,
-                              creationflags=toolrun.NO_WINDOW)
-
     try:
         prefix = backends.command_prefix(config, name)
         row["login_command"] = login_command(prefix)
-        result = probe("--version")
-        match = re.search(rb"\b\d+\.\d+\.\d+\b", result.stdout)
-        if not result.returncode and match:
-            row["version"] = match[0].decode("ascii")
-        if name == "claude":
-            status = probe("auth", "status", "--json")
-            auth = json.loads(status.stdout) if status.returncode == 0 else {}
-            if isinstance(auth, dict) and isinstance(auth.get("loggedIn"), bool):
-                row["logged_in"] = auth["loggedIn"]
-        elif name == "codex":
-            status = probe("login", "status")
-            if status.returncode in (0, 1):
-                row["logged_in"] = status.returncode == 0
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
-    row["ready"] = row["logged_in"] is True and bool(row["version"])
+    except (OSError, ValueError):
+        return row
+    row["version"], row["logged_in"] = ai_tools.probe(name, prefix)
+    row["ready"] = backends.cli_usable(row)[0]   # what can be chosen (backends.selectable)
     return row
 
 
 def backend_ready(config, name):
-    if name in backends.LABELS:
-        return cli_status(config, name)["ready"]
-    return name in apibackends.LABELS and apibackends.status(config, name)["configured"]
+    return name != "none" and backends.selectable(config, name)[0]
 
 
 def choice_ready(config, data):
@@ -239,7 +219,8 @@ class SetupApi:
     def client_setup_status(self):
         status = summary(self._group_config_path().parent.resolve(), self._config)
         options = backends.analysis_options(self._config, self._store.data, status=status)
-        status["options"] = options["options"]
+        lang = self._lang()
+        status["options"] = [dict(o, detail=i18n.diagnostic(o["detail"], lang)) for o in options["options"]]
         status["project_folders"] = self.client_group_project_folders()
         cli = next((row for row in status["cli"] if row["id"] == options["backend"]), None)
         self._cache_health(status, status["github"], cli)

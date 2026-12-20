@@ -6,7 +6,7 @@ import re
 from string import Formatter
 import sys
 
-from .backends import read_settings, setdefault_setting, update_setting
+from .backends import setdefault_setting, update_setting
 
 
 LANGS = {"zh": "中文", "en": "English", "ja": "日本語"}
@@ -759,6 +759,7 @@ _DIAGNOSTICS = {
     "gh 已将令牌明文写入 hosts.yml，请修复系统凭据库后重新登录": ("Plaintext credentials in hosts.yml. Repair credential storage.", "hosts.yml に平文の認証情報があります。認証情報ストアを修復してください。"),
     "无法确认 gh 凭据存储方式，请检查 hosts.yml 权限": ("Storage unverified. Check hosts.yml permissions.", "認証情報の保存方法が不明です。hosts.yml の権限を確認してください。"),
     "请先确认 CLI 登录状态": ("Verify CLI sign-in.", "CLI ログインを確認してください。"),
+    "登录状态未知": ("Sign-in status unknown.", "ログイン状態は不明です。"),
     "无法打开终端，请检查权限": ("Cannot open terminal. Check permissions.", "ターミナルを開けません。権限を確認してください。"),
     "命令已变化，请重新检测": ("Command changed. Re-check before continuing.", "コマンド変更を検出しました。再検出してください。"),
     "缺少安装依赖": ("Missing prerequisites. Re-check tools.", "必要なツールがありません。再検出してください。"),
@@ -1371,16 +1372,26 @@ def system_language():
     return code if code in LANGS else "en"
 
 
-def language(settings):
+def effective(settings):
+    """The language of everything this device says in its own words, worked out here and nowhere else: the windows,
+    the tray, the scan's and the session report's sentences, handoff files, Dot Bridge's own command lines. settings
+    is settings.json as read: a dict, None when there is no file, anything else (settings.Unreadable, health.UNREADABLE)
+    when it cannot be read. While no language is saved (no file, or none in it) it is the system's display language
+    (system_language), which the first window then saves (save_first_language); an unreadable file or a value this
+    version does not know gives Chinese."""
+    from .settings import Unreadable
+    if settings is None or isinstance(settings, dict) and not isinstance(settings, Unreadable) \
+            and "language" not in settings:
+        return system_language()
     value = settings.get("language") if isinstance(settings, dict) else None
     return value if isinstance(value, str) and value in LANGS else "zh"
 
 
+
 def current(data=None):
-    try:
-        return language(read_settings(data))
-    except (OSError, ValueError):
-        return "zh"
+    """effective for the settings in data (this installation's when None)."""
+    from .settings import load
+    return effective(load(data))
 
 
 def save(data, lang):
@@ -1389,20 +1400,10 @@ def save(data, lang):
     update_setting(data, "language", lang)
 
 
-def ui_language(settings):
-    """The language the windows and the tray show. settings is settings.json as read: a dict, None when there
-    is no file, anything else when it cannot be read. While no language is saved (no file, or no language in
-    it) this is the system display language, which the first window then saves; an unreadable file or an
-    unknown value gives Chinese, as the backend answers in (language())."""
-    if settings is None or isinstance(settings, dict) and "language" not in settings:
-        return system_language()
-    return language(settings)
-
-
 def save_first_language(data):
-    """Save what ui_language() shows before a language is saved, unless one is saved by then: one settings
-    lock, so a language chosen meanwhile stays. Returns the language saved now; raises like save()."""
-    return language({"language": setdefault_setting(data, "language", system_language())})
+    """Save what effective() shows before a language is saved, unless one is saved by then: one settings lock, so a
+    language chosen meanwhile stays. Returns the language saved now; raises like save()."""
+    return effective({"language": setdefault_setting(data, "language", system_language())})
 
 
 def t(key, lang, **kw):

@@ -22,7 +22,7 @@ import zipfile
 CLI_BACKENDS = ("claude", "codex", "agy")
 CLI_LABELS = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity (agy)"}
 BACKENDS = (*CLI_BACKENDS, "none", "api-anthropic", "api-openai", "api-gemini")
-MAC_AGY_FALLBACK = Path("/Applications/Gemini.app/Contents/Helpers/agy")
+LANGS = ("zh", "en", "ja")   # swall.i18n.LANGS, before swall is importable (tests.test_language checks)
 MARKER = ".safety-wall-install"
 # 设计文档运行用不到，不装（README 留着：里面有卸载办法）。
 NOT_INSTALLED = ("docs", "SPEC.md", "release", "CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md")
@@ -173,7 +173,6 @@ def install_command(backend):
 
 def find_cli(config, backend, root, search_path):
     """(path, whether config.json already names it). None: not installed."""
-    windows = os.name == "nt"
     command = config.get(backend + "_path")
     if isinstance(command, str) and command:
         command = os.path.expandvars(os.path.expanduser(command))
@@ -185,20 +184,24 @@ def find_cli(config, backend, root, search_path):
     found = shutil.which(backend, path=search_path)
     if found:
         return os.path.abspath(found), False
-    fallbacks = ()
-    if backend == "claude":
-        fallbacks = (Path.home() / ".local/bin" / ("claude.exe" if windows else "claude"),)
-    elif backend == "agy":
-        if windows:
-            fallbacks = (Path(os.environ["LOCALAPPDATA"]) / "agy/bin/agy.exe",) if os.environ.get("LOCALAPPDATA") else ()
-        elif sys.platform == "darwin":
-            fallbacks = (Path.home() / ".local/bin/agy", MAC_AGY_FALLBACK)
-        else:
-            fallbacks = (Path.home() / ".local/bin/agy",)
-    for path in fallbacks:
+    for path in _swall().tools.cli_fallbacks(backend):   # where Dot Bridge looks too
         if path.is_file() and os.access(path, os.X_OK):
             return str(path), False
     return None, False
+
+
+def _swall():
+    """Dot Bridge's own package beside this file (run with -I, the script's folder is not on sys.path)."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import swall.tools
+    return swall
+
+
+def _mac_claude():
+    """Where Claude's own installer puts its command line on macOS, as config.json keeps it (with ~)."""
+    return _swall().tools.CLI_FALLBACKS["claude"]["darwin"][0]
 
 
 def available_backends(root, search_path=None):
@@ -252,10 +255,10 @@ def prepare_config(root, template, backend, output, search_path=None):
     old_cli = data.get(key)
     discover_cli = key not in data or old_cli == example.get(key)
     if sys.platform == "darwin" and backend == "claude" and discover_cli:
-        data[key] = "~/.local/bin/claude"
+        data[key] = _mac_claude()
     if backend in CLI_BACKENDS and discover_cli:
         warn_if_missing(data, backend, root, search_path, resolve_default=old_cli == example.get(key))
-        if not config.exists() and data.get(key) in (example.get(key), "~/.local/bin/claude"):
+        if not config.exists() and data.get(key) in (example.get(key), _mac_claude()):
             data.pop(key, None)
     folders = [configured_path(root, entry[field]) for entry in repos for field in ("path", "workdir")
                if isinstance(entry.get(field), str) and entry[field]]
@@ -1602,7 +1605,7 @@ def configured_backend(root):
     backend = _backend_from(root / "config.json")
     # Pre-0.9.1 installs recorded the confirmed choice only in config.json.
     # A first-install directory can already contain both config.json and data/.
-    if ("ai_backend" not in settings and settings.get("ai_choice_pending", False) is False
+    if ("ai_backend" not in settings and not backends.pending(settings)
             and backend not in (None, "none") and existing_install(root)):
         return backend
     value, warning = backends.selection({"ai_backend": backend}, settings=settings)
@@ -1620,6 +1623,20 @@ def _backend_from(config):
     return backend if backend in BACKENDS else None
 
 
+def _signed_out(root, backend):
+    """Whether the command line chosen for the analysis says it is signed out (backends.cli_usable, the gate of
+    choosing it in Dot Bridge). One that cannot be found or asked, or does not say, is taken as it is."""
+    if backend not in CLI_BACKENDS:
+        return False
+    from swall import backends
+    try:
+        config = json.loads((root / "config.json").read_text("utf-8-sig"))
+        prefix = backends.command_prefix(config if isinstance(config, dict) else {}, backend)
+    except (OSError, ValueError, RecursionError):
+        return False
+    return _swall().tools.probe(backend, prefix)[1] is False
+
+
 def apply_install_backend(root, backend, pending=None, language=None):
     settings = root / "data/settings.json"
     if os.path.lexists(settings.parent) and not _plain_entry(settings.parent, stat.S_ISDIR):
@@ -1630,18 +1647,26 @@ def apply_install_backend(root, backend, pending=None, language=None):
                                          "この端末の設定ファイルはリンクにできません"))
     settings.parent.mkdir(exist_ok=True)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from swall.backends import read_settings, update_settings
+    from swall.backends import mode, read_settings, update_settings
+    from swall.settings import value
     previous = read_settings(settings.parent) if settings.exists() else {}
     if "tray_enabled" in previous and type(previous["tray_enabled"]) is not bool:
         raise ValueError(_installer_text("settings.json tray_enabled 无效，请备份后修复设置",
                                          "settings.json has an invalid tray_enabled. Back it up, then fix the settings",
                                          "settings.json の tray_enabled が無効です。バックアップしてから設定を修正してください"))
-    if pending is None:
-        pending = backend == "none" and (previous.get("ai_backend") != "none"
-                                         or previous.get("ai_choice_pending", False))
+    if pending is False and _signed_out(root, backend):
+        # Chosen now while signed out: kept, since signing in often comes after installing, and left to Setup to
+        # confirm once signed in. Dot Bridge itself does not let it be chosen so (backends.selectable).
+        pending = True
+        print(_installer_text(
+            f"{CLI_LABELS[backend]} 还没登录：登录并在安装引导里确认之前，不做 AI 分析。",
+            f"{CLI_LABELS[backend]} is not signed in. Nothing is analysed until you sign in and confirm it in Setup.",
+            f"{CLI_LABELS[backend]} にログインしていません。ログインしてセットアップで確定するまで、AI 分析はしません。"))
+    if pending is None:   # going without AI stays a confirmed choice only if it was one
+        pending = backend == "none" and not mode({}, previous).skip_confirmed
     changes = {"ai_backend": backend, "ai_config_backend": backend, "ai_choice_pending": pending}
     # 安装引导选的语言（--language）只给还没存界面语言的安装定下来；已存的（含使用者在应用里改的）不覆盖。
-    if language and previous.get("language") not in ("zh", "en", "ja"):
+    if language and value(previous, "language") is None:
         changes["language"] = language
     update_settings(settings.parent, changes)
 
@@ -1657,22 +1682,18 @@ def _remember_saved_language(root):
         settings = Path(root) / "data/settings.json"
         if _plain_entry(settings.parent, stat.S_ISDIR) and _plain_entry(settings, stat.S_ISREG):
             value = json.loads(settings.read_text("utf-8-sig")).get("language")
-            if value in ("zh", "en", "ja"):
+            if value in LANGS:
                 _saved_language = value
     except (OSError, ValueError, AttributeError, RecursionError):
         pass
 
 
 def _system_language():
-    """系统显示语言：Windows 同安装脚本（GetUserDefaultUILanguage），别处同 Mac 安装脚本（LC_ALL、LC_MESSAGES、LANG）。"""
-    if os.name == "nt":
-        try:
-            import ctypes
-            return {0x04: "zh", 0x11: "ja"}.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF, "en")
-        except (AttributeError, OSError):
-            import locale
-            return locale.getlocale()[0] or "en"
-    return next((os.environ[name] for name in ("LC_ALL", "LC_MESSAGES", "LANG") if os.environ.get(name)), "en")
+    """系统显示语言：同 Dot Bridge 自己（swall.i18n.system_language：Windows 看 GetUserDefaultUILanguage，Mac 看偏好语言，
+    读不出时看 locale），首装时定的语言与应用里看到的一致。"""
+    _swall()
+    from swall.i18n import system_language
+    return system_language()
 
 
 def _language_code(value):

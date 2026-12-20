@@ -373,7 +373,7 @@ for (const [lang, word] of [["zh", /默认/], ["en", /default/i], ["ja", /既定
   assert.deepEqual(said, [$("ai-default-title").textContent], lang);
   // All that can be chosen are there, whichever format the form below shows, and so the chosen one always is.
   const all = $("ai-default-options").children.map(el => el.textContent);
-  assert.equal(all.length, 4);
+  assert.equal(all.length, 5);   // Claude, Codex, Antigravity (sign-in unknown) and the two APIs set up
   await page.press($("ai-mode-api-btn"));
   for (const id of ["api-anthropic", "api-gemini", "api-openai"]) {
     $("ai-api-protocol").value = id;

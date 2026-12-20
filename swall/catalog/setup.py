@@ -243,13 +243,9 @@ DIAGNOSTICS = {
     # The last characters of a saved key, as the setup wizard shows them.
     "尾号 {tail}": ("•••• {tail}", "•••• {tail}"),
 
-    # backends.py
+    # settings.py, backends.py
     "JSON 对象包含重复字段": ("A JSON object has a duplicate key.", "JSON オブジェクトのキーが重複しています。"),
     "JSON 含非标准数值": ("The JSON contains a non-standard number.", "JSON に標準外の数値が含まれています。"),
-    "settings.json ai_backend 无效，请备份后修复": (
-        "Invalid ai_backend in settings.json. Back up the file, then fix it.",
-        "settings.json の ai_backend が無効です。バックアップしてから修正してください。",
-    ),
     # Gives the same text as i18n.py's "无法启动 {backend}：{detail}" with the batch wrapper reason.
     "无法启动 {backend}：禁止使用批处理包装程序": (
         "Could not start {backend}: Batch wrappers are prohibited.",

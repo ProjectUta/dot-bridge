@@ -89,6 +89,14 @@ class GroupMigrationTests(unittest.TestCase):
         with patch.object(migration, "write_json", side_effect=AssertionError("重复写入")):
             migration.migrate(self.store, [self.repo], self.config)
 
+    def test_every_per_group_setting_moves_with_its_group_key(self):
+        # swall.settings.PER_GROUP: a group's reminder mode is kept by its key like its stars and remarks.
+        write_json(self.settings, {"starred": {"chat": [NAME]}, "remarks": {"chat": {"alice": "小艾"}},
+                                   "group_reminder_modes": {"chat": "focus"}, "reminder_mode": "dnd"})
+        migration.migrate(self.store, [self.repo], self.config)
+        self.assertEqual(read_json(self.settings), {"starred": {LEFT: [NAME]}, "remarks": {LEFT: {"alice": "小艾"}},
+                                                   "group_reminder_modes": {LEFT: "focus"}, "reminder_mode": "dnd"})
+
     def test_conflict_and_write_failure_preserve_original_bytes(self):
         files = [self.config, self.settings, self.store.path, *self.store.queue.glob("*.json")]
         originals = {p: p.read_bytes() for p in files}
