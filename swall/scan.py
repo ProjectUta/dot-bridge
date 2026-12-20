@@ -896,8 +896,9 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     _hook("devices_synced")
                 except LockBusy:
                     pass
-                except Exception:
+                except Exception as error:
                     failures.append("设备同步失败，请检查设备状态")
+                    store.log_event("设备同步失败", error=str(error)[:300] or type(error).__name__)  # i18n: log
             _hook("repos_done")
             if migrating and not failures:
                 lock.refresh()
