@@ -1,6 +1,7 @@
 """Local attachment lifecycle. Only verified message ids can address a transfer."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
+import ctypes
 import os
 from pathlib import Path
 import re
@@ -78,8 +79,14 @@ def mark(path):
         with open(str(path) + ":Zone.Identifier", "wb") as stream:
             stream.write(b"[ZoneTransfer]\r\nZoneId=3\r\n")
     elif sys.platform == "darwin":
-        quarantine = f"0083;{int(time.time()):x};Dot Bridge;"
-        os.setxattr(path, "com.apple.quarantine", quarantine.encode())
+        quarantine = f"0083;{int(time.time()):x};Dot Bridge;".encode()
+        # Python only has os.setxattr on Linux.
+        setxattr = ctypes.CDLL(None, use_errno=True).setxattr
+        setxattr.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_size_t,
+                             ctypes.c_uint32, ctypes.c_int]
+        if setxattr(os.fsencode(path), b"com.apple.quarantine", quarantine, len(quarantine), 0, 0):
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), str(path))
 
 
 def save(source, folder, name, info):

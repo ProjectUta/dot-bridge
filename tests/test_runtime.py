@@ -291,7 +291,7 @@ class RuntimeTests(unittest.TestCase):
         pin = runtime.package("git")
         folder = self.root / "runtime" / ("git-" + pin["version"])
         (folder / "cmd").mkdir(parents=True)
-        (folder / "cmd/git.exe").touch()
+        (folder / "cmd/git.exe").touch(0o755)
         (folder / ".dotbridge-sha256").write_text(pin["sha256"], "ascii")
         return pin, folder
 

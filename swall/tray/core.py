@@ -236,10 +236,14 @@ class Tray:
             with contextlib.suppress(OSError):
                 write_json(self.data / running.ASKED, {"session": self.session, "reason": reason})
             self.scheduler.request_stop(system=reason == "session")
-            owner = health.read(self.data / "setup.lock")
-            if isinstance(owner, dict) and owner.get("token"):
-                with contextlib.suppress(OSError):
-                    write_json(self.data / "setup-focus.json", dict(token=owner["token"], quit=True))
+            self._close_setup()
+
+    def _close_setup(self):
+        """The wizard runs in a process of its own: ask it to go as well."""
+        owner = health.read(self.data / "setup.lock")
+        if isinstance(owner, dict) and owner.get("token"):
+            with contextlib.suppress(OSError):
+                write_json(self.data / "setup-focus.json", dict(token=owner["token"], quit=True))
 
     def leave(self, why=None):
         """Write down that the tray goes, and why, while its lock still says that it is there: "quit", "update" or
@@ -252,6 +256,8 @@ class Tray:
         if self.left != "error":
             self.starts = []   # they count what the schedule had to start again
         self._save(health.now())
+        if self.left == "quit" and not self.scheduler:
+            self._close_setup()   # macOS: the menu and the windows both end here (Windows: request_exit)
         with contextlib.suppress(OSError):
             (self.data / running.ASKED).unlink(missing_ok=True)
 

@@ -118,7 +118,8 @@ esac
 """
         content = path.read_text("utf-8")
         self.assertIn(guard, content)
-        path.write_text(content.replace(guard, guard + prefix), "utf-8")
+        # Only the guard at the top level: functions have one of their own.
+        path.write_text(content.replace("\n" + guard, "\n" + guard + prefix), "utf-8")
         (self.source / "install_venv.py").write_text(
             "import sys\nfrom pathlib import Path\np = Path(sys.argv[1]) / 'venv/bin/python'\n"
             "p.parent.mkdir(parents=True, exist_ok=True)\nif not p.exists(): p.symlink_to(sys.executable)\n", "utf-8")

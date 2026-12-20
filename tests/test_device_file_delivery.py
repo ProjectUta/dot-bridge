@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -175,6 +176,7 @@ class Delivery(unittest.TestCase):
         git.run("init")
         target = folder / device_rules.FILE
         exclude = folder / ".git/info/exclude"
+        exclude.parent.mkdir(exist_ok=True)   # the bundled Git for macOS does not find its templates
         exclude.write_bytes(b"# original")
         original = "个人说明\r\nkeep this".encode()
         target.write_bytes(original)
@@ -239,6 +241,7 @@ class Delivery(unittest.TestCase):
         exclude = self.root / ".git/info/exclude"
         target = self.root / device_rules.FILE
         original = b"CLAUDE.local.md\r\n# personal\r\n"
+        exclude.parent.mkdir(exist_ok=True)
         exclude.write_bytes(original)
         self.assertTrue(device_rules.update(self.store, self.root))
         self.assertTrue(device_rules.remove(self.store, self.root))
@@ -601,6 +604,10 @@ class Delivery(unittest.TestCase):
         self.assertEqual(path.read_bytes(), b"hello")
         if os.name == "nt":
             self.assertIn(b"ZoneId=3", Path(str(path) + ":Zone.Identifier").read_bytes())
+        elif sys.platform == "darwin":
+            mark = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", str(path)],
+                                  capture_output=True, text=True, check=True).stdout
+            self.assertRegex(mark, r"^0083;[0-9a-f]+;Dot Bridge;$")
         self.assertEqual(self.download(key, b"hello")["path"], str(path.with_name("note (1).txt")))
         self.assertEqual(transfers.listing(self.store)["total"], 5)
         args = self.config, self.store, [key]
