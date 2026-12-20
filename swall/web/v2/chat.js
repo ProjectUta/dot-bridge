@@ -97,12 +97,14 @@
     bodyCache: {},
     bodyLoading: {},
     repliesOpen: {},
+    recordsOpen: {},
     warningFileOpen: {},
     warningGroupOpen: {},
     warningChangeCache: {},
     warningChangeLoading: {},
     warningAckBusy: {},
     seenCalled: {},
+    keptUnseen: {},
     markReadBusy: {},
     typeIdx: MSG_TYPES.length - 1,
     otherMembers: [],
@@ -718,8 +720,10 @@
     });
   }
 
+  // Unread, or unread here only (read on the remote: marking it as read again pushes nothing).
   function canMarkMessageRead(msg) {
-    return Boolean(msg && msg.folder === "inbox" && msg.unread && !msg.delivery_failed);
+    return Boolean(msg && !msg.delivery_failed
+      && ((msg.folder === "inbox" && msg.unread) || (msg.local_unread && msg.pending)));
   }
 
   function isMessageNew(msg) {
@@ -736,10 +740,14 @@
     });
   }
 
-  function markMessageSeen(msg) {
+  // opened: the letter was opened just now. Marked as new while it is open, it stays new through the refreshes that
+  // follow (state.keptUnseen), until it is opened again.
+  function markMessageSeen(msg, opened) {
     if (!isMessageNew(msg) || !msg.filename) return;
     var group = msg.group || state.groupId;
     var seenKey = JSON.stringify([group, msg.filename, msg.blob]);
+    if (state.keptUnseen[seenKey] && !opened) return;
+    delete state.keptUnseen[seenKey];
     msg.seen = true;
     removeNewBadgeForMessage(msg.filename);
     if (state.seenCalled[seenKey]) return;
@@ -763,7 +771,6 @@
   }
 
   function restoreOutboxDraft(msg) {
-    var group = state.groupId;
     var visit = state.groupVisit;
     window.DotBridgeData.outboxDraft(msg.outbox_id).then(function (res) {
       if (visit !== state.groupVisit) return;
@@ -772,20 +779,159 @@
         showToast(T("chat.draft_input_busy"));
         return;
       }
-      clearReplyTarget(false);
-      if (res.reply_to) activateReplyForMessage({ filename: res.reply_to });
-      state.typeIdx = Math.max(0, MSG_TYPES.indexOf(res.letter_type));
-      state.mentionOn = res.mention;
-      chipMentionEl.classList.toggle("is-on", state.mentionOn);
-      chipMentionEl.setAttribute("aria-pressed", String(state.mentionOn));
-      state.selectedRecipients = res.to.slice();
-      state.editingOutbox = { id: msg.outbox_id, group: group, subject: res.subject };
-      composerInputEl.value = res.body;
-      renderReplyBar();
-      renderTypeChips();
-      renderRecipientPicker();
-      composerInputEl.focus();
+      fillComposer(res, msg.outbox_id);
     });
+  }
+
+  // A letter's draft in the composer again: one that failed (editing replaces it: outboxId), or one taken back
+  // before it went out (sent again, it is a new letter: id null; its subject is kept all the same).
+  function fillComposer(res, outboxId) {
+    clearReplyTarget(false);
+    if (res.reply_to) activateReplyForMessage({ filename: res.reply_to });
+    state.typeIdx = Math.max(0, MSG_TYPES.indexOf(res.letter_type));
+    state.mentionOn = res.mention;
+    chipMentionEl.classList.toggle("is-on", state.mentionOn);
+    chipMentionEl.setAttribute("aria-pressed", String(state.mentionOn));
+    state.selectedRecipients = res.to.slice();
+    state.editingOutbox = { id: outboxId || null, group: state.groupId, subject: res.subject };
+    composerInputEl.value = res.body;
+    renderReplyBar();
+    renderTypeChips();
+    renderRecipientPicker();
+    composerInputEl.focus();
+  }
+
+  // Seconds left to take back a read receipt or a letter that has not gone out yet (undo_until from the backend).
+  function undoLeft(m) {
+    return m && typeof m.undo_until === "number" ? Math.ceil(m.undo_until - Date.now() / 1000) : 0;
+  }
+
+  function undoKey(m) {
+    return m.read_pending ? "chat.read_undo" : "chat.send_undo";
+  }
+
+  // The countdowns on the cards count down in place; once one has ended the feed is fetched again (syncing now).
+  var undoTicker = null;
+  function tickUndo() {
+    var ended = false;
+    var shown = chatFeedEl.querySelectorAll("[data-undo-until]");
+    shown.forEach(function (btn) {
+      var left = Math.ceil(Number(btn.getAttribute("data-undo-until")) - Date.now() / 1000);
+      if (left <= 0) ended = true;
+      else btn.textContent = T(btn.getAttribute("data-undo-label"), { n: left });
+    });
+    if (ended || !shown.length) {
+      clearInterval(undoTicker);
+      undoTicker = null;
+    }
+    if (ended) refreshLocal();
+  }
+
+  function startUndoTicker() {
+    if (undoTicker === null && chatFeedEl.querySelector("[data-undo-until]")) undoTicker = setInterval(tickUndo, 250);
+  }
+
+  // Take back what has not gone out (client_cancel_outbox): the letter waits again, or the letter's draft comes
+  // back to the composer, which must be free for it before anything is taken back.
+  function takeBack(m, btn) {
+    var visit = state.groupVisit;
+    var isLetter = !m.read_pending && Boolean(m.send_pending || m.delivery_failed === "compose");
+    if (isLetter && composerInputEl.value.trim() && composerInputEl.value.trim() !== (m.local_body || "").trim()) {
+      showToast(T("chat.draft_back_busy"));
+      return;
+    }
+    if (btn) btn.disabled = true;
+    Promise.resolve(window.DotBridgeData.cancelOutbox([m.outbox_id])).then(function (res) {
+      var row = res && Array.isArray(res.results) ? res.results[0] : null;
+      if (!res || res.ok === false || !row) {
+        if (btn) btn.disabled = false;
+        showToast((res && res.error) || T(m.delivery_failed ? "chat.discard_failed" : "chat.undo_failed"));
+        return;
+      }
+      if (row.outcome === "already_delivered") showToast(T("chat.undo_too_late"));
+      else if (row.outcome === "gone") showToast(T("chat.undo_gone"));
+      else if (row.outcome === "maybe_delivered") showToast(T("chat.undo_maybe"), 4000);
+      // The draft in the composer says itself; another group shown meanwhile gets it when its own is shown again.
+      if (row.draft && visit === state.groupVisit) fillComposer(row.draft, null);
+      else if (row.draft) returnedDrafts.set(row.draft.group, row.draft);
+      refreshLocal();
+    }).catch(function () {
+      if (btn) btn.disabled = false;
+      showToast(T("chat.undo_failed"));
+    });
+  }
+
+  // A pill that does it only when pressed again within a few seconds (it says so meanwhile): discarding.
+  function twoStep(btn, labelKey, confirmKey, action) {
+    keepWidth(btn, [T(labelKey), T(confirmKey)]);
+    var armed = null;
+    btn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (!armed) {
+        btn.textContent = T(confirmKey);
+        armed = setTimeout(function () { armed = null; btn.textContent = T(labelKey); }, 4000);
+        return;
+      }
+      clearTimeout(armed);
+      armed = null;
+      btn.textContent = T(labelKey);
+      action(btn);
+    });
+  }
+
+  // The status line of an open letter's record (design §4.9): what was done with it here and when, its receipt or
+  // letter not out yet and why, or, before it is marked as read, that being the last to read it archives it.
+  var HANDLED_KEYS = { ignored: "chat.record_ignored", marked_read: "chat.record_marked_read",
+    read_elsewhere: "chat.record_read_elsewhere", replied: "chat.record_replied" };
+  function recordStatusText(msg) {
+    function when(text, at) {
+      var time = window.DotBridgeHandoff.timeText(at);
+      return time ? text + " · " + time : text;
+    }
+    if (msg.delivery_failed) return T("chat.record_failed", { error: msg.last_error || "" });
+    if ((msg.read_pending || msg.send_pending) && msg.attempts > 0) {
+      // Retried now (next_attempt 0), or due already: no time to say.
+      var next = msg.next_attempt > Date.now() / 1000 ? window.DotBridgeHandoff.timeText(msg.next_attempt) : "";
+      return T(next ? "chat.sync_stuck" : "chat.sync_stuck_now", { error: msg.last_error || "", n: msg.attempts,
+        time: next });
+    }
+    if (msg.local_unread) return when(T("chat.record_local_unread"), msg.local_unread.at);
+    if (msg.pending && msg.archives) return T("chat.archives_hint");
+    if (!msg.pending && msg.handled && HANDLED_KEYS[msg.handled.status]) {
+      return when(T(HANDLED_KEYS[msg.handled.status]), msg.handled.at);
+    }
+    return "";
+  }
+
+  // A small action of an open letter's record: what was done with it here can be undone from the card. onFail: it
+  // did not happen (said, and the card fetched again).
+  function letterAction(call, failedKey, onFail) {
+    var visit = state.groupVisit;
+    function failed(text) {
+      if (onFail) onFail();
+      showToast(text || T(failedKey));
+    }
+    Promise.resolve(call).then(function (res) {
+      if (res && res.ok === false) failed(res.error);
+      if (visit === state.groupVisit) refreshLocal();
+    }).catch(function () {
+      failed();
+      if (visit === state.groupVisit) refreshLocal();
+    });
+  }
+
+  // A link in the record's status line; pressed, it goes grey until the card is drawn again.
+  function recordLink(labelKey, action) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "link-btn msg-record-link";
+    btn.textContent = T(labelKey);
+    btn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      btn.disabled = true;
+      action(btn);
+    });
+    return btn;
   }
 
   // The button is in the title row, or among the actions of an open letter; a redraw may have made a new one.
@@ -796,7 +942,8 @@
   }
 
   // Pressed, the button only goes grey: the backend answers at once that the receipt is queued, and the snapshot
-  // that follows takes the button away and says "Read" on the card.
+  // that follows takes the button away and puts "Read · Undo" on the card (a letter unread here only is read here
+  // again: nothing is queued, and the card is fetched again here).
   function handleMarkMessageRead(msg) {
     if (!canMarkMessageRead(msg) || !msg.filename) return;
     var group = msg.group || state.groupId;
@@ -1941,9 +2088,14 @@
     part(acts, "actions").className = "msg-actions";
     // The actions seen since the letter was opened. One that is done with (read, handed off, the reply field is
     // open) goes grey in its place until the letter is closed: the others and the text below do not move.
+    // fresh: the first drawing since the letter was opened. What is offered then stays, greyed when done; nothing
+    // new joins the row while it is open (it would move what is below): unread here or unignored, the letter waits
+    // again, and its other actions are there once it is opened again. So too the record's lines below.
+    var fresh = !state.actionsOffered;
     var offered = state.actionsOffered = state.actionsOffered || {};
     var now = {};
     function offer(name, btn, label) {
+      if (!fresh && !offered[name]) return;
       now[name] = btn;
       offered[name] = label;
     }
@@ -2047,7 +2199,35 @@
       offer("reply", replyBtn, "chat.add_reply_btn");
     }
 
-    ["read", "handoff", "ignore", "external", "reply"].forEach(function (name) {
+    // What was done with it here can be undone here: unread on this device (its receipt is on the remote), stop
+    // ignoring it, New again.
+    var letterGroup = msg.group || state.groupId;
+    var ignoredHere = Boolean(msg.handled && msg.handled.status === "ignored");
+    if (!msg.pending && !msg.outbox_id && msg.read_by_me === true && !ignoredHere && !msg.format_error) {
+      var unreadBtn = document.createElement("button");
+      unreadBtn.className = "btn-soft";
+      unreadBtn.type = "button";
+      unreadBtn.textContent = T("chat.unread_btn");
+      unreadBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        unreadBtn.disabled = true;
+        letterAction(window.DotBridgeData.markUnread(letterGroup, msg.filename), "chat.unread_failed");
+      });
+      offer("unread", unreadBtn, "chat.unread_btn");
+    }
+    if (!msg.pending && ignoredHere) {
+      var unignoreBtn = document.createElement("button");
+      unignoreBtn.className = "btn-soft";
+      unignoreBtn.type = "button";
+      unignoreBtn.textContent = T("chat.unignore_btn");
+      unignoreBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        unignoreBtn.disabled = true;
+        letterAction(window.DotBridgeData.unignore(letterGroup, msg.filename), "chat.unignore_failed");
+      });
+      offer("unignore", unignoreBtn, "chat.unignore_btn");
+    }
+    ["read", "handoff", "ignore", "external", "reply", "unread", "unignore"].forEach(function (name) {
       var btn = now[name];
       if (!btn && offered[name]) {
         btn = document.createElement("button");
@@ -2063,11 +2243,70 @@
     // Where the letter went last, below the buttons. A letter that can be handed off keeps the line, empty until
     // then, and so does an open letter that had it (read meanwhile): nothing moves when a record comes or the
     // letter is marked as read (the feed keeps its end in view).
-    if (lastHandoff || (msg.pending && msg.queue_key) || offered.handoffLine) {
+    // Above it, what was done with the letter here and when, or its receipt or letter not out yet: kept (empty) the
+    // same way for a letter that can be marked as read.
+    // Both lines are there from when the letter is opened, or not at all until it is opened again (fresh).
+    var statusText = recordStatusText(msg);
+    var statusWanted = Boolean(statusText || canMarkMessageRead(msg) || msg.read_pending || msg.send_pending);
+    if (fresh ? statusWanted : offered.statusLine) {
+      offered.statusLine = true;
+      var statusLine = document.createElement("div");
+      statusLine.className = "msg-handoff msg-record-status";
+      if (statusText) {
+        // One line: a long error is cut short here, and whole when pointed at.
+        var statusSpan = document.createElement("span");
+        statusSpan.className = "msg-record-text";
+        statusSpan.textContent = statusText;
+        statusSpan.title = statusText;
+        statusLine.appendChild(statusSpan);
+      }
+      if ((msg.read_pending || msg.send_pending) && msg.outbox_id && msg.attempts > 0 && !msg.delivery_failed) {
+        // Tried and not out yet (offline): out of it now, or taken back, from here (the title row says Syncing).
+        statusLine.appendChild(recordLink("chat.retry_now_btn", function () {
+          letterAction(window.DotBridgeData.retryOutbox(msg.outbox_id), "chat.retry_failed");
+        }));
+        statusLine.appendChild(recordLink("chat.cancel_task_btn", function (btn) { takeBack(msg, btn); }));
+      }
+      // Seen since it was opened: New again, from here (the line is kept for it). Done, it goes grey in its place.
+      var seenKey = JSON.stringify([letterGroup, msg.filename, msg.blob]);
+      var keptNew = Boolean(state.keptUnseen[seenKey]);
+      if (msg.folder === "inbox" && msg.unread && (msg.seen || keptNew) && msg.blob && !msg.format_error) {
+        var unseenBtn = recordLink("chat.unseen_btn", function () {
+          // New until it is opened again: the refreshes while it stays open do not see it again.
+          state.keptUnseen[seenKey] = true;
+          delete state.seenCalled[seenKey];
+          letterAction(window.DotBridgeData.markUnseen(letterGroup, msg.filename, msg.blob), "chat.unseen_failed",
+            function () { delete state.keptUnseen[seenKey]; });
+        });
+        unseenBtn.disabled = keptNew;
+        statusLine.appendChild(unseenBtn);
+      }
+      dig.appendChild(part(statusLine, "status"));
+    }
+    if (fresh ? Boolean(lastHandoff || (msg.pending && msg.queue_key)) : offered.handoffLine) {
       offered.handoffLine = true;
       var handoffLine = window.DotBridgeHandoff.recordLine(lastHandoff, function (text) { showToast(text); });
+      if (handoffs.length > 1) {
+        // Every handoff before the last, on request (a new one changes this line only).
+        var earlier = document.createElement("button");
+        earlier.type = "button";
+        earlier.className = "link-btn msg-record-link";
+        earlier.textContent = T("chat.earlier_records", { n: handoffs.length - 1 });
+        earlier.setAttribute("aria-expanded", String(Boolean(state.recordsOpen[msgKey])));
+        earlier.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          state.recordsOpen[msgKey] = !state.recordsOpen[msgKey];
+          renderFeed({ preserveAnim: true });
+        });
+        handoffLine.appendChild(earlier);
+      }
       part(handoffLine, "handoff");
       dig.appendChild(handoffLine);
+      if (handoffs.length > 1 && state.recordsOpen[msgKey]) {
+        handoffs.slice(0, -1).reverse().forEach(function (record) {
+          dig.appendChild(window.DotBridgeHandoff.recordLine(record, function (text) { showToast(text); }));
+        });
+      }
     }
 
     if (state.fullBodyOpen[msgKey]) {
@@ -2419,7 +2658,10 @@
     state.pressedCard = null;
     var openBody = preserveAnim && chatFeedEl.querySelector(".msg-full-body");
     var bodyTop = openBody && openBody.getBoundingClientRect().top;
-    if (state.actionsOfferedFor !== state.expandedId) state.actionsOffered = null;
+    if (state.actionsOfferedFor !== state.expandedId) {
+      state.actionsOffered = null;
+      state.keptUnseen = {};   // closed, or another one opened: opened again it is seen again
+    }
     state.actionsOfferedFor = state.expandedId;
     // 原本就在底部（差不到一行）时，新信进来后继续贴底。
     var wasAtBottom = chatFeedEl.scrollHeight - chatFeedEl.scrollTop - chatFeedEl.clientHeight < 40;
@@ -2631,27 +2873,47 @@
           });
         });
         who.appendChild(retry);
+        // Discarding asks once more (pressed again); a letter's draft goes back to the composer first.
         var discard = document.createElement("button");
         discard.type = "button";
         discard.className = "mark-read-pill";
         discard.textContent = T("chat.discard_btn");
-        discard.addEventListener("click", function (ev) {
-          ev.stopPropagation();
-          window.DotBridgeData.discardOutbox(m.outbox_id).then(function (res) {
-            if (!res.ok) showToast(res.error || T("chat.discard_failed"));
-          });
-        });
+        twoStep(discard, "chat.discard_btn", "chat.discard_confirm", function (btn) { takeBack(m, btn); });
         who.appendChild(discard);
+      } else if ((m.read_pending || m.send_pending) && m.outbox_id && undoLeft(m) > 0) {
+        // Not gone out yet: it can be taken back until undo_until (counting down in place).
+        var undo = document.createElement("button");
+        undo.type = "button";
+        undo.className = "pill-action";
+        undo.setAttribute("data-undo-until", String(m.undo_until));
+        undo.setAttribute("data-undo-label", undoKey(m));
+        keepWidth(undo, [T(undoKey(m), { n: 10 })]);
+        undo.textContent = T(undoKey(m), { n: undoLeft(m) });
+        undo.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          takeBack(m, undo);
+        });
+        who.appendChild(undo);
       } else if (m.read_pending || m.send_pending || m.mention_pending) {
         var sync = document.createElement("span");
         sync.className = "pill-read";
         sync.textContent = T(m.read_pending ? "chat.read_syncing" : m.send_pending ? "chat.sending" : "chat.mention_pending");
         who.appendChild(sync);
+        // Tried and not out yet (offline): why, how often and when next, with Retry now and Cancel, are in the
+        // open card's record; the badge alone keeps the title row as it was.
+        if ((m.read_pending || m.send_pending) && m.outbox_id && m.attempts > 0) sync.title = recordStatusText(m);
       } else if (m.pending) {
         var badge = document.createElement("span");
         badge.className = "pill-new";
-        badge.textContent = T("chat.pending_badge");
+        badge.textContent = T(m.local_unread ? "chat.local_unread_badge" : "chat.pending_badge");
+        // Short in the title row; the open card's record says it in full (and so does the badge when pointed at).
+        if (m.local_unread) badge.title = T("chat.record_local_unread");
         who.appendChild(badge);
+      } else if (m.handled && m.handled.status === "ignored") {
+        var ignored = document.createElement("span");
+        ignored.className = "pill-read";
+        ignored.textContent = T("chat.ignored_badge");
+        who.appendChild(ignored);
       } else if (!m.format_error) {
         var readBy = Array.isArray(m.read_by) ? m.read_by : [];
         var readersTotal = typeof m.readers_total === "number" ? m.readers_total : 0;
@@ -2689,6 +2951,7 @@
         quickReadBtn.disabled = quickReadBusy;
         quickReadBtn.setAttribute("data-read-for", msgKey);
         quickReadBtn.textContent = T("chat.mark_read_btn");
+        if (m.archives) quickReadBtn.title = T("chat.archives_hint");
         quickReadBtn.addEventListener("click", function (ev) {
           ev.stopPropagation();
           handleMarkMessageRead(m);
@@ -2796,7 +3059,7 @@
             ? window.DotBridgeData.chatFocus(state.groupId, msgKey)
             : Promise.resolve(null);
           loadFullBody(m, focusCall);
-          markMessageSeen(m);
+          markMessageSeen(m, true);
           if (m.pending && m.queue_key && !m.format_error && !getMatchingReviewLetter(m)) {
             focusCall.then(function (focused) {
               return ensureReviewSelected(m, focused);
@@ -2837,6 +3100,7 @@
       if (next && !pressed) pressed = { card: next, top: top };
     });
     setChildren(chatFeedEl, cards);
+    startUndoTicker();
 
     chatFeedEl.querySelectorAll(".reply-inline-input[data-reply-for]").forEach(function (inp) {
       var key = inp.getAttribute("data-reply-for");
@@ -2949,7 +3213,8 @@
     // "Reply to ..." at the end names the type of a reply already.
     var metaParts = draft.replyTitle && shownType === "回复" ? [] : [DotBridgeI18n.wire("letter_type", shownType)];  // i18n: wire
     metaParts.push(T("chat.confirm_to", { who: formatRecipientsSummary(shownTo) }));
-    if (shownMention) metaParts.push(T("chat.confirm_mention"));
+    // An @mention is a comment on GitHub once the letter is out: it cannot be taken back then.
+    if (shownMention) metaParts.push(T("chat.confirm_mention"), T("chat.send_mention_note"));
     if (draft.replyTitle) metaParts.push(T("chat.confirm_reply_to", { title: draft.replyTitle }));
     sendConfirmMetaEl.textContent = metaParts.join(" · ");
     renderConfirmWarnings(preview.warnings);
@@ -3157,7 +3422,7 @@
         state.expandedId = targetMsg.filename;
         state.repliesOpen[targetMsg.filename] = true;
         renderFeed();
-        markMessageSeen(targetMsg);
+        markMessageSeen(targetMsg, true);
         requestSendConfirm({
           kind: "reply",
           group: state.groupId,
@@ -3209,7 +3474,10 @@
       return {
         key: m.key || "",
         blob: m.blob || "",
-        delivery: [m.outbox_id, m.read_pending, m.send_pending, m.delivery_failed, m.last_error, m.mention_pending],
+        delivery: [m.outbox_id, m.read_pending, m.send_pending, m.delivery_failed, m.last_error, m.mention_pending,
+          m.attempts, m.next_attempt, m.undo_until],
+        // What the record says: tried again, retried now, ignored or unread here (status line, badges).
+        record: [m.handled ? m.handled.status : null, m.local_unread ? m.local_unread.at : null, Boolean(m.archives)],
         filename: m.filename || "",
         folder: m.folder || "",
         time: m.time || "",
@@ -3299,6 +3567,18 @@
   }
 
   var composerDrafts = new Map();
+  // Letters taken back while another group (or a device chat) was shown: each draft waits for its group's composer,
+  // and goes in once that is free (never over other text).
+  var returnedDrafts = new Map();
+  function applyReturnedDraft() {
+    var draft = returnedDrafts.get(state.groupId);
+    if (!draft || (devicesChat && devicesChat.isActive())) return;
+    var typed = composerInputEl.value.trim();
+    if (typed && typed !== (draft.body || "").trim()) return;
+    returnedDrafts.delete(state.groupId);
+    fillComposer(draft, null);
+  }
+
   function leaveGroup() {
     // Device chats share the composer. Leave the group's confirmation behind.
     state.groupVisit++;
@@ -3420,11 +3700,13 @@
         });
       }
 
+      var backFromDevice = false;   // the group's composer is shown again: a draft taken back meanwhile goes in
       if (devicesChat && devicesChat.isActive()) {
         devicesChat.exit();
         renderComposerChrome();
         composerInputEl.value = composerDrafts.get(state.groupId) || "";
         state.lastDataSig = "";
+        backFromDevice = true;
       }
 
       var groupId = target && target.group ? target.group : null;
@@ -3536,6 +3818,7 @@
           state.lastAppliedFocus = null;
           state.fullBodyOpen = {};
           state.repliesOpen = {};
+          state.recordsOpen = {};
           state.warningFileOpen = {};
           state.warningGroupOpen = {};
           state.warningChangeCache = {};
@@ -3558,6 +3841,7 @@
         });
 
         syncGroupMembers();
+        if (groupChanged || backFromDevice) applyReturnedDraft();
 
         var prevExpanded = state.expandedId;
         if (parsedFocus.kind === "warning") {

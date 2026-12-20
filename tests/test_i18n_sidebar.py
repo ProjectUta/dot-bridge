@@ -116,6 +116,12 @@ async function markRead(count) {
   const label = text(byId("ctx-mark-read-label"));
   page.fire(byId("ctx-mark-read-btn"), "click");
   await page.settle();
+  if (count > 1) {   // several at once are asked once (how many, which archive)
+    const ask = document.querySelector(".device-modal.batch-read-ask");
+    assert.equal(text(ask.querySelector(".device-modal-title")), "Mark " + count + " letters as read?");
+    page.fire(ask.querySelector(".device-modal-confirm"), "click");
+    await page.settle();
+  }
   return [label, text(byId("toast"))];
 }
 run(async () => {

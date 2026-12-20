@@ -85,7 +85,7 @@ window.__h = {
   card: name => [...document.querySelectorAll(".msg-card")].find(c => c.dotBridgeMessage && c.dotBridgeMessage.filename === name),
   rect: el => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; },
   modal: () => document.querySelector(".device-modal.handoff-modal"),
-  text: sel => { const el = document.querySelector(sel); return el ? el.textContent.trim() : null; }
+  text: sel => { const el = [...document.querySelectorAll(sel)].find(e => __h.visible(e)); return el ? el.textContent.trim() : null; }
 };
 true;
 `;
@@ -307,7 +307,112 @@ async function main() {
         "the older version's record is on the card");
   const copied = await handOff(third, "clipboard", "复制交接提示", { button: "再转…", record: "已复制交接提示", expectLast: "codex" });
   check(copied.toast.includes("交接提示已复制"), "the prompt was copied", copied.toast);
+
+  await markReadAndUndo(first);
+  await pushUnreadHereAndReadAgain(second);
+  await ignoreAndBack(first);
+  await newAgain(first);
   log("done");
+}
+
+const meta = name => `(() => { const c = __h.card(${JSON.stringify(name)}); return c ? c.querySelector(".msg-meta").textContent : ""; })()`;
+const actionButtons = name => `[...__h.card(${JSON.stringify(name)}).querySelectorAll(".msg-actions button")]`;
+
+async function clickAction(name, label) {
+  await until(`${actionButtons(name)}.some(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled)`,
+              label + " on " + name);
+  await evaluate(`${actionButtons(name)}.find(b => b.textContent.trim() === ${JSON.stringify(label)} && !b.disabled).click()`);
+}
+
+// What the backend does after a write that queued something: it pushes a refresh to its windows. The bridge has
+// no window to push to, so the driver says it.
+async function pushed() {
+  await sleep(300);
+  await evaluate("window.DotBridgeV2.refresh()");
+}
+
+// Marked as read, it says so with Undo and a countdown; taken back, it waits again and nothing went out.
+async function markReadAndUndo(name) {
+  await openLetter(name);
+  const hint = await evaluate(`__h.text(".msg-card .msg-record-status")`);
+  check(hint && hint.includes("归档"), "the last reader is told beforehand that it is archived", hint);
+  await clickAction(name, "标为已读");
+  await pushed();
+  const undo = await until(`(() => { const b = __h.card(${JSON.stringify(name)}).querySelector("[data-undo-until]");
+    return b && b.textContent; })()`, "Undo on the card");
+  check(/^已读 · 撤销（\d+ 秒）$/.test(undo), "Undo counts down", undo);
+  await shot("remedy-1-undo");
+  await evaluate(`__h.card(${JSON.stringify(name)}).querySelector("[data-undo-until]").click()`);
+  await until(`!__h.card(${JSON.stringify(name)}).querySelector("[data-undo-until]") && ${meta(name)}.includes("待审")`,
+              "the letter waiting again");
+  log("read, then undone", { name, undo });
+}
+
+// Marked as read and pushed (the driver lets the undo window pass), unread here: a full scan keeps it, and read
+// here again it pushes nothing.
+async function pushUnreadHereAndReadAgain(name) {
+  await openLetter(name);
+  await clickAction(name, "标为已读");
+  await pushed();
+  await until(`Boolean(__h.card(${JSON.stringify(name)}).querySelector("[data-undo-until]"))`, "Undo before the push");
+  const delivered = await api("test_push");
+  check(delivered.ok && delivered.changed && !delivered.outbox.length, "the receipt went out once its window was over", delivered);
+  await reload();
+  await openLetter(name);
+  await clickAction(name, "标为未读");
+  await until(`${meta(name)}.includes("本机未读")`, "unread here on the card");
+  const scanned = await api("test_scan");
+  check(scanned.ok, "a full scan", scanned);
+  await reload();
+  await until(`${meta(name)}.includes("本机未读")`, "still unread here after the full scan");
+  await shot("remedy-2-unread-here");
+  await openLetter(name);
+  await clickAction(name, "标为已读");
+  await until(`!${meta(name)}.includes("本机未读")`, "read here again");
+  check(!(await evaluate(`Boolean(__h.card(${JSON.stringify(name)}).querySelector("[data-undo-until]"))`)),
+        "read here again queues nothing to take back");
+  const again = await api("test_push");
+  check(again.ok && !again.changed && again.tip === delivered.tip, "nothing more went out", { delivered, again });
+  log("pushed, unread here, read here again", { name, tip: delivered.tip });
+}
+
+// Ignored, it says so; opened again, Stop ignoring puts it back to review.
+async function ignoreAndBack(name) {
+  await openLetter(name);
+  await clickAction(name, "忽略");
+  await until(`${meta(name)}.includes("已忽略")`, "ignored on the card");
+  await openLetter(name);
+  await clickAction(name, "取消忽略");
+  await until(`${meta(name)}.includes("待审")`, "waiting again after Stop ignoring");
+  await shot("remedy-3-unignored");
+  log("ignored, then back", { name });
+}
+
+// Seen, it is marked as new from its record: New comes back and stays through the refreshes while the card is
+// open, and once it is closed (the driver checks the backend's record afterwards).
+async function newAgain(name) {
+  await openLetter(name);
+  const link = `[...__h.card(${JSON.stringify(name)}).querySelectorAll(".msg-record-status .msg-record-link")]
+    .find(b => b.textContent.trim() === "标为未看")`;
+  await until(`Boolean(${link}) && !${link}.disabled`, "Mark as new on " + name);
+  await evaluate(`${link}.click()`);
+  const isNew = `Boolean(__h.card(${JSON.stringify(name)}).querySelector(".pill-new[data-new-for]"))`;
+  await until(isNew, "New again on " + name);
+  await pushed();
+  await sleep(800);
+  check(await evaluate(isNew), "still new after a refresh while it is open");
+  await evaluate(`__h.card(${JSON.stringify(name)}).click()`);
+  await until(`!__h.card(${JSON.stringify(name)}).querySelector(".msg-actions")`, "the card of " + name + " closed");
+  check(await evaluate(isNew), "still new once closed");
+  await shot("remedy-4-new-again");
+  log("marked as new", { name });
+}
+
+async function reload() {
+  await page.send("Page.reload", { ignoreCache: true });
+  await until("Boolean(window.DotBridgeV2 && window.DotBridgeData && document.querySelectorAll('.msg-card').length)",
+              "the chat page again", 30000);
+  await evaluate(HELPERS);
 }
 
 try {

@@ -791,7 +791,7 @@ run(async () => {
   assert.equal(toast(), "");
   await open(page, "Title 2.md");                                      // closed and opened again: they are gone
   await open(page, "Title 2.md");
-  assert.deepEqual(actions(), []);
+  assert.deepEqual(actions(), [["Mark as unread", false]]);             // read on the remote: unread here, at most
   // The change is being approved, then it is not: the same card, with no second entrance.
   page.fire(warning.querySelector(".warning-ack-btn"), "click");
   const approve = () => [text(warning.querySelector(".warning-ack-btn")), warning.querySelector(".warning-ack-btn").disabled];
@@ -802,6 +802,133 @@ run(async () => {
   assert.ok(cards()[0] === warning);
   assert.deepEqual(approve(), ["Approve", false]);
   assert.deepEqual([warning.className, toast()], [entered, "Scan again"]);
+});
+""")
+
+    def test_marked_as_new_it_stays_new_while_the_letter_stays_open(self):
+        # The refreshes that follow do not see it again (the card is open); opened again, it is seen.
+        self.node(CHAT + r"""
+const seen = [];
+const page = card({client_mark_seen: (_group, name) => { seen.push(name); chat.messages[1].seen = true; return {ok: true}; },
+                   client_mark_unseen: () => { chat.messages[1].seen = false; return {ok: true, groups: ["o/g"]}; }});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");                                      // seen already: nothing to say
+  const second = cards()[2], link = () => second.querySelector(".msg-record-status .msg-record-link");
+  assert.deepEqual([text(link()), link().disabled, seen], ["Mark as new", false, []]);
+  page.fire(link(), "click");
+  await page.settle();
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual(seen, []);
+  assert.ok(second.querySelector('.pill-new[data-new-for="2.md"]'), "New is back");
+  assert.deepEqual([text(link()), link().disabled], ["Mark as new", true]);   // done: grey in its place
+  await open(page, "Title 2.md");                                      // closed: still new
+  assert.deepEqual(seen, []);
+  await open(page, "Title 2.md");
+  assert.deepEqual(seen, ["2.md"]);
+});
+""")
+
+    def test_unread_here_or_unignored_while_open_nothing_joins_the_card(self):
+        # It waits again: the title row says so, and its other actions are there once it is opened again.
+        self.node(CHAT + r"""
+chat.messages[0] = letter("1.md", {read_by_me: true, handled: {status: "marked_read", at: 1767315600}});
+chat.messages[2] = letter("3.md", {unread: true, seen: true, handled: {status: "ignored", at: 1767315600}});
+const page = card({
+  client_mark_unread: () => { Object.assign(chat.messages[0], {pending: true, queue_key: "q1", handled: undefined,
+                                                                local_unread: {at: 1767315700}}); return {ok: true, groups: ["o/g"]}; },
+  client_unignore: () => { Object.assign(chat.messages[2], {pending: true, queue_key: "q3", handled: undefined});
+                           return {ok: true, groups: ["o/g"]}; }});
+const actions = c => c.querySelectorAll(".msg-actions .btn-soft").map(el => [text(el), el.disabled]);
+const lines = c => c.querySelectorAll(".msg-handoff").length;
+run(async () => {
+  await page.ready;
+  await page.settle();
+  for (const [title, label, before, after, badge] of [
+      ["Title 1.md", "Mark as unread", [["Add reply", false], ["Mark as unread", false]],
+       [["Add reply", false], ["Mark as unread", true]], "Unread on this device"],
+      ["Title 3.md", "Stop ignoring", [["Mark as read", false], ["Add reply", false], ["Stop ignoring", false]],
+       [["Mark as read", false], ["Add reply", false], ["Stop ignoring", true]], "To review"]]) {
+    await open(page, title);
+    const opened = all(".msg-card").find(c => c.querySelector(".msg-actions"));
+    const count = lines(opened);
+    assert.deepEqual(actions(opened), before, title);
+    page.fire(opened.querySelectorAll(".msg-actions .btn-soft").find(el => text(el) === label), "click");
+    await page.settle();
+    assert.deepEqual([actions(opened), lines(opened)], [after, count], title);   // nothing new below or beside it
+    assert.deepEqual(opened.querySelectorAll(".msg-meta .pill-new").map(text), [badge], title);
+    await open(page, title);
+    await open(page, title);
+    const now = actions(opened).map(a => a[0]);
+    assert.ok(now.includes("Ignore") && now.includes("Mark as read") && !now.includes(label), title + ": " + now);
+  }
+});
+""")
+
+    def test_a_receipt_that_keeps_failing_is_retried_or_taken_back_from_the_open_card(self):
+        # The title row only says Syncing (it keeps its height in every language); the record has the rest.
+        self.node(CHAT + r"""
+chat.messages[1] = letter("2.md", {read_pending: true, read_by_me: true, outbox_id: "t1", attempts: 7,
+  last_error: "offline", next_attempt: Date.now() / 1000 + 600});
+const asked = [];
+const page = card({
+  client_retry_outbox: id => { asked.push(["retry", id]); chat.messages[1].next_attempt = 0; return {ok: true, queued: true, groups: ["o/g"]}; },
+  client_cancel_outbox: ids => { asked.push(["cancel", ids]);
+    return {ok: true, results: [{id: ids[0], outcome: "cancelled", group: "o/g", filename: "2.md", kind: "read"}], groups: ["o/g"]}; }});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  const second = cards()[2];
+  const head = () => second.querySelector(".msg-meta");
+  assert.deepEqual(head().querySelectorAll("button").map(text).filter(t => t), []);   // the star has no words
+  const pill = head().querySelector(".pill-read");
+  assert.equal(text(pill), "Read · Syncing");
+  assert.ok(pill.title.startsWith("Not pushed yet: offline · tries: 7 · next at "), pill.title);
+  await open(page, "Title 2.md");
+  const status = () => second.querySelector(".msg-record-status");
+  const links = () => status().querySelectorAll(".msg-record-link").map(text);
+  assert.ok(text(status().querySelector(".msg-record-text")).startsWith("Not pushed yet: offline · tries: 7 · next at "));
+  assert.deepEqual(links(), ["Retry now", "Cancel"]);
+  page.fire(status().querySelectorAll(".msg-record-link")[0], "click");
+  await page.settle();
+  assert.equal(text(status().querySelector(".msg-record-text")), "Not pushed yet: offline · tries: 7 · retrying now");
+  page.fire(status().querySelectorAll(".msg-record-link")[1], "click");
+  await page.settle();
+  assert.deepEqual(asked, [["retry", "t1"], ["cancel", ["t1"]]]);
+  assert.equal(toast(), "");
+});
+""")
+
+    def test_a_letter_taken_back_while_another_group_is_shown_gives_its_draft_to_its_own_group(self):
+        self.node(CHAT + r"""
+chat.messages.push(letter("4.md", {sender: "me", to: ["ann"], send_pending: true, outbox_id: "t4",
+  undo_until: Date.now() / 1000 + 9}));
+const chats = {"o/g": chat, "o/h": Object.assign(copy(chat), {group: "o/h", label: "H", messages: [], warnings: []})};
+let shown = "o/g";
+const answer = defer();
+const draft = {group: "o/g", to: ["ann"], recipients: ["ann"], letter_type: "闲聊", subject: "s", body: "Taken back",
+               mention: false, reply_to: null};
+const page = card({client_chat_target: () => ({ok: true, group: shown, chat_open: true}),
+                   chat_data: group => copy(chats[group]), client_cancel_outbox: () => answer.promise});
+const input = () => $("composer-input");
+const go = async group => { shown = group; await window.DotBridgeV2.refresh(); await page.settle(); };
+run(async () => {
+  await page.ready;
+  await page.settle();
+  page.fire(one("[data-undo-until]"), "click");
+  await go("o/h");
+  chat.messages.pop();
+  answer.resolve({ok: true, results: [{id: "t4", outcome: "cancelled", group: "o/g", filename: "4.md", kind: "compose",
+                                       draft}], groups: ["o/g"]});
+  await page.settle();
+  assert.equal(input().value, "");                                     // not in another group's composer
+  await go("o/g");
+  assert.equal(input().value, "Taken back");
+  await go("o/h");
+  await go("o/g");
+  assert.equal(input().value, "Taken back");                           // once: kept as the group's own draft
 });
 """)
 

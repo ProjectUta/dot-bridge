@@ -33,6 +33,8 @@ class OutboxFixture(RepositoryFixture):
 
     def setUp(self):
         super().setUp()
+        # Delivery itself is tested here: no undo window first (test_remedy has the window's own tests).
+        self.enterContext(patch.object(outbox, "UNDO_SECONDS", 0))
         self.peer, self.reader = self.clones
         self.remote = Git(self.origin)
         self.sha = self.reader.pin("main")
@@ -474,7 +476,10 @@ class OutboxTests(OutboxFixture):
         draft = self.api.client_outbox_draft(row["outbox_id"])
         self.assertEqual((draft["body"], draft["recipients"]), ("Review the pear harvest.", ["Fern"]))
         self.assertFalse(self.api.client_retry_outbox(row["outbox_id"])["ok"])
-        self.assertTrue(self.api.client_discard_outbox(row["outbox_id"])["ok"])
+        result = self.api.client_cancel_outbox([row["outbox_id"]])
+        self.assertEqual(result["results"][0]["outcome"], "cancelled")
+        self.assertEqual(result["results"][0]["draft"]["body"], "Review the pear harvest.")
+        self.assertEqual(self.store.read()["outbox"], {})
 
     def test_seen_during_delivery_and_stale_version(self):
         self.api.client_mark_read(GROUP, B)

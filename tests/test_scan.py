@@ -51,6 +51,8 @@ class ScanTests(RepositoryFixture):
         super().setUp()
         # Keep exercising the independent macOS window and reminder path.
         self.enterContext(patch("swall.scan.resident_notifications", return_value=False))
+        # Delivery itself is tested here: no undo window first (test_remedy has the window's own tests).
+        self.enterContext(patch.object(outbox, "UNDO_SECONDS", 0))
         self.store = Store(self.folder / "data")
         self.writer, self.reader = self.clones
         self.inbox = self.writer.repo / ".bridge" / "inbox"

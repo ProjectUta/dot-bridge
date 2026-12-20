@@ -400,6 +400,7 @@ class Api(ClientApi):
     client_notices = _read(ClientApi.client_notices)
     client_notice_history = _read(ClientApi.client_notice_history)
     client_mark_notices_read = _write(ClientApi.client_mark_notices_read)
+    client_mark_notices_unread = _write(ClientApi.client_mark_notices_unread)
     client_pending_invites = _read(ClientApi.client_pending_invites)
     client_leave_group_preview = _read(ClientApi.client_leave_group_preview)
     client_leave_group_confirm = _write(ClientApi.client_leave_group_confirm)
@@ -422,10 +423,13 @@ class Api(ClientApi):
     star_topic = _persist(ClientApi.star_topic)
     client_compose_send = _persist(ClientApi.client_compose_send)
     client_mark_read = _persist(ClientApi.client_mark_read)
+    client_mark_unread = _persist(ClientApi.client_mark_unread)
+    client_unignore = _persist(ClientApi.client_unignore)
     client_mark_seen = _read(ClientApi.client_mark_seen)
+    client_mark_unseen = _write(ClientApi.client_mark_unseen)
     client_mark_shown = _read(ClientApi.client_mark_shown)
     client_retry_outbox = _persist(ClientApi.client_retry_outbox)
-    client_discard_outbox = _persist(ClientApi.client_discard_outbox)
+    client_cancel_outbox = _persist(ClientApi.client_cancel_outbox)
     client_outbox_draft = _read(ClientApi.client_outbox_draft)
 
     def __init__(self, config, store, *, stay=False, client=False, config_path=None):
@@ -755,6 +759,10 @@ class Api(ClientApi):
         return {"ok": True, "message": deliver(self._config, repo, self._store, item, preview, lang=self._lang())}
 
     def _mark_read(self, key):
+        """As client_mark_read: queued with its undo window; one unread here only is read here again (local)."""
+        _string(key, 65536, self._lang())
+        if self._store.mark_read_here(key):
+            return dict(ok=True, local=True, groups=[json.loads(key)[0]])
         repo, item = self._repo_item(key, require_valid=True)
         return self._enqueue([outbox.read_task(self._config, repo, self._store, item, key)])
 
@@ -769,10 +777,15 @@ class Api(ClientApi):
             return {"ok": False, "error": t("bad_args", lang)}
         errors = {}
         tasks = []
+        local = []   # unread here only: read here again, nothing to push (and nothing to take back)
         state, checked = self._checked_queue()
         by_key = {self._store.item_key(i): i for i in checked}
         for key in keys:
             try:
+                if key in state.get("local_unread", {}):
+                    if self._store.mark_read_here(key):
+                        local.append(json.loads(key)[0])
+                    continue
                 item = by_key.get(key)
                 if not item or not item.get("parsed") or item.get("format_error"):
                     raise ValueError(t("stale", lang))
@@ -783,6 +796,8 @@ class Api(ClientApi):
         result = _batch_result(keys, errors, "batch_read_summary", lang)
         if tasks:
             result.update(self._enqueue(tasks))
+        if local:
+            result["groups"] = sorted(set(result.get("groups", [])) | set(local))
         return result
 
     def _target_view(self, *, fresh=False, settings=None):
@@ -2352,7 +2367,11 @@ def _deliver_outbox(api, stop):
                 api._store.log("后台投递暂缓：" + str(error)[:300])  # i18n: log
             except OSError:
                 pass  # A temporarily unavailable data directory must not stop the worker.
-        api._outbox_wake.wait(5)
+        try:   # up when an undo window ends, not up to 5 seconds later
+            wait = outbox.wait_seconds(api._store.read(), 5)
+        except (OSError, ValueError):
+            wait = 5
+        api._outbox_wake.wait(wait)
         api._outbox_wake.clear()
 
 

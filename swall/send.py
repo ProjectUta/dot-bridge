@@ -16,7 +16,7 @@ from .bridgetemplate import BRIDGE_FILES, render_status
 from .groups import group_key, guarded_delivery, require_writable
 from .toolrun import Tools
 from .gitio import Git, GitError
-from .parser import MEMBER_NAME, FormatError, parse_absent, parse_departed, parse_letter, parse_roster, roster_table, same_except_ticks, valid_filename
+from .parser import MEMBER_NAME, FormatError, last_to_read, parse_absent, parse_departed, parse_letter, parse_roster, roster_table, same_except_ticks, valid_filename
 from .i18n import t
 from .state import FileLock, LockBusy
 
@@ -313,11 +313,12 @@ def _marked(raw, letter, me):
 
 
 def inbox_read_item(config, repo, sha, filename):
-    _, letter, _, inbox, _ = _read_letter(Git(repo["path"]), sha, filename, config["max_letter_bytes"])
+    _, letter, _, inbox, contracts = _read_letter(Git(repo["path"]), sha, filename, config["max_letter_bytes"])
     if letter.receipts.get(repo["me"]) is not False:
         raise ValueError("你已标记为已读，或已不在收件人中")
-    return dict(repo=group_key(repo), filename=filename, pinned=sha,
-                fingerprint=letter.fingerprint, blob_id=inbox[filename][2])
+    # archives: as this commit has it, ticking the receipt moves the letter to archive/ (said beforehand).
+    return dict(repo=group_key(repo), filename=filename, pinned=sha, fingerprint=letter.fingerprint,
+                blob_id=inbox[filename][2], archives=last_to_read(letter.receipts, repo["me"], parse_absent(contracts)))
 
 
 def _approved(config, repo, git, base, item, preview, *, expected_blob=None):
@@ -339,7 +340,7 @@ def _approved(config, repo, git, base, item, preview, *, expected_blob=None):
     mode = inbox[name][0]
     marked = _marked(raw, letter, me)
     absent = parse_absent(contracts)
-    archive = all(mark for who, mark in letter.receipts.items() if who != me and who not in absent)
+    archive = last_to_read(letter.receipts, me, absent)
     changes = {src: (mode, mode, marked)}
     if archive or preview:
         folder = git.objects(base, ".bridge").get("archive")

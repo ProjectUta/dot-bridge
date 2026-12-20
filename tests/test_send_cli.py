@@ -48,7 +48,8 @@ class SendCliTests(OutboxFixture):
         self.assertEqual(sha256(p["text"].encode()).hexdigest(), p["sha256"])
         self.assertIn(p["filename"], p["status_diff"])
         self.assertFalse(self.store.read()["outbox"])
-        with patch.object(self.api, "_enqueue", return_value={}) as enqueue:
+        with patch.object(self.api, "_enqueue", return_value={}) as enqueue, \
+                patch.object(outbox, "UNDO_SECONDS", 10):   # the window's undo window (OutboxFixture turns it off)
             self.api.client_compose_send(GROUP, ["Fern"], "回复", "", body, True, p["filename"],
                                          p["sha256"], A, p["status_sha256"])
             expected, = enqueue.call_args.args[0]
@@ -64,6 +65,10 @@ class SendCliTests(OutboxFixture):
         for field in ("id", "created_at"):
             task.pop(field)
             expected.pop(field)
+        # Sent from the window, a letter waits its undo window; an AI's send --confirm goes at once (critic S10).
+        self.assertIn("undo_until", expected)
+        self.assertEqual(expected.pop("next_attempt"), expected.pop("undo_until"))
+        self.assertNotIn("undo_until", task)
         self.assertEqual(task, expected)
         self.cli("--confirm", p["preview_hash"], code=1)
 

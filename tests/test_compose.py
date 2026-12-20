@@ -42,6 +42,8 @@ class ComposeTests(RepositoryFixture):
 
     def setUp(self):
         super().setUp()
+        # Delivery itself is tested here: no undo window first (test_remedy has the window's own tests).
+        self.enterContext(patch.object(outbox, "UNDO_SECONDS", 0))
         self.store = Store(self.folder / "data")
         self.writer, self.reader = self.clones
         self.repo = dict(name="chat", branch="main", github="local/chat",

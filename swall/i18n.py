@@ -266,6 +266,36 @@ _MESSAGES = {
         "This letter was removed from the queue or updated.",
         "この手紙はキューから削除されたか、内容が更新されました。",
     ),
+    "outbox_cancel_busy": (
+        "正在推送，几秒后再看结果",
+        "It is being pushed right now. Check again in a few seconds.",
+        "ちょうどプッシュ中です。数秒後に結果を確認してください。",
+    ),
+    "outbox_not_tried": (
+        "还没有试过推送，不用立即重试",
+        "It has not been tried yet. There is nothing to retry.",
+        "まだプッシュを試していないため、再試行するものはありません。",
+    ),
+    "unread_here_not_read": (
+        "这封信还没标为已读",
+        "This letter is not marked as read.",
+        "この手紙はまだ既読にしていません。",
+    ),
+    "unread_here_queued": (
+        "这封信的已读确认还没推送，可以直接撤销",
+        "Its read receipt has not been pushed yet. Undo that instead.",
+        "この手紙の既読確認はまだプッシュしていません。そちらを取り消してください。",
+    ),
+    "unread_here_ignored": (
+        "这封信已忽略，请用“取消忽略”",
+        "This letter is ignored. Use Stop ignoring instead.",
+        "この手紙は無視しています。「無視をやめる」を使ってください。",
+    ),
+    "unignore_none": (
+        "这封信没有被忽略",
+        "This letter is not ignored.",
+        "この手紙は無視していません。",
+    ),
     "missing_repo": (
         "本机配置中找不到该仓库",
         "Repository missing from local configuration.",

@@ -688,6 +688,13 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     if repo.get("scope") != "bridge" and repo["me"] not in snapshot.roster:
                         raise ValueError("配置中的本机用户不在成员名单")
                     allowed = analysis_allowed(repo, record)
+                    # Unread on this device only (Store.mark_unread_here): its receipt is ticked on the remote, and it
+                    # waits all the same, also once moved to archive/ (critic M2).
+                    local = set(state.get("local_unread", {}))
+                    # An ignored letter keeps its queue item, to be unignored: settled below like the others, so one
+                    # read elsewhere meanwhile leaves the queue (still ignored), one still unread stays.
+                    for kept in store.kept_items(group):
+                        previous.setdefault(kept["filename"], kept)
                     for name, raw, parsed, digest, oid in snapshot.letters(config["max_letter_bytes"]):
                         if raw is None:
                             store.log(f"格式错误：{parsed.reason}", group, name)  # i18n: log
@@ -699,11 +706,23 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                 store.remove_stale(previous.pop(name))
                             continue
                         key = store.key(group, name, digest)
+                        addressed = addressed or key in local
+                        # Not popped when not addressed: what stays in previous is read elsewhere (below).
                         if not addressed:
                             continue
-                        if state["handled"].get(key) not in (None, "read_elsewhere") and key not in handoffs:
-                            continue
+                        # Popped before the handled check (critic M5): a handled letter whose queue item is kept
+                        # (ignored) still waits for me, and is not taken as read elsewhere below.
                         old = previous.pop(name, {})
+                        if state["handled"].get(key) not in (None, "read_elsewhere") and key not in handoffs:
+                            if old and store.item_key(old) != key and store.item_key(old) not in state["handled"]:
+                                previous[name] = old   # another version, waiting: settled below as before
+                            continue
+                        if old and store.item_key(old) != key and store.item_key(old) in local:
+                            # Unread here was another version's: this one waits as any letter does, its receipt
+                            # unticked on the remote (marking it as read pushes it); that one is read here again.
+                            store.mark_read_here(store.item_key(old))
+                            store.drop_handoff(old)   # as put does for a version that is replaced
+                            local.discard(store.item_key(old))
                         same = old.get("fingerprint") == digest and bool(old.get("format_error")) == invalid
                         cached = same and analysis_cache_matches(old, repo["me"], lang)
                         item = dict(repo=group, filename=name, pinned=pin, raw=raw, fingerprint=digest, blob_id=oid,
@@ -743,6 +762,15 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             store.log("格式错误待审" if invalid else "新信待审", group, name)  # i18n: log
                     # 剩下的是本提交中已读、不再寄给我，或已移出 inbox 的信件。
                     for old in previous.values():
+                        if store.item_key(old) in local:
+                            # Unread here only, and moved to archive/ (the last reader ticked it): it waits on, at this
+                            # commit. Gone from both, or replaced by a version read on the remote: nothing is left to
+                            # read, it is read here again.
+                            if old["filename"] in snapshot.archive:
+                                store.put(dict(old, pinned=pin, blob_id=None, analysis_pending=False))
+                            else:
+                                store.mark_read_here(store.item_key(old))
+                            continue
                         store.finish(old, "read_elsewhere")
                     # Inspect members' .bridge/status/<member>.md via the same
                     # tool-free analysis channel; suspicious files enter pending_warnings.
