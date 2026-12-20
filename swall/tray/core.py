@@ -138,6 +138,7 @@ class Tray:
         # (desktop.note_scan: it is written again at least every CHECK_SECONDS while it lasts).
         self.scan_asked = False
         self.scan_since = self.scan_run = self.scan_child = self.scan_began = self.scan_shown = self.scan_noted = None
+        self.focus_child = None   # macOS: the scan focus mode started last (focus_scan)
         record = self._record()
         self.previous_crash = None
         if sys.platform == "win32" and running.crashed(record) and not running.quitting(self.data, record):
@@ -383,6 +384,22 @@ class Tray:
                 desktop.note_scan(self.data, self.session, self.scan_since, run=shown[0], again=shown[1],
                                   hold=3 * CHECK_SECONDS)
             self.scan_shown, self.scan_noted = shown, now["wall"]
+
+    def focus_scan(self):
+        """macOS, every scheduler.FOCUS seconds: while a group is in focus mode, a scan as soon as none runs, as the Windows
+        scheduler starts one then. Nobody asked for it: the windows are not told that it runs."""
+        from .scheduler import focus_wanted
+        if self.scheduler or self.exit_asked or self.exit_for_update or self.scan_child is not None:
+            return
+        if self.focus_child is not None and self.focus_child.poll() is None:
+            return
+        if (not focus_wanted(self.data) or not desktop.setup_complete(self.data)
+                or FileLock(self.data / "scan.lock").observed_active()):
+            return
+        try:
+            self.focus_child = desktop.launch("scan")
+        except OSError:
+            self.focus_child = None
 
     @property
     def visible_icon(self):

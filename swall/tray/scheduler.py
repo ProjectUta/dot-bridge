@@ -34,6 +34,13 @@ def lock_held(data):
     return False
 
 
+def focus_wanted(data):
+    """Whether any group is in focus mode (backends.focus_wanted), read as the windows read settings.json and config.json:
+    then a scan every FOCUS seconds. Windows (this scheduler) and macOS (core.Tray.focus_scan) alike."""
+    from ..backends import focus_wanted as wanted
+    return wanted(health.read(data / "settings.json"), health.read(data.parent / "config.json"))
+
+
 def _overtaken(data, run):
     """Whether this scan scanned nothing because another one took scan.lock just before it (or took it over), and that
     one still holds it: what was asked for is scanned after it. A free lock says that one has run since the request,
@@ -115,8 +122,7 @@ class Scheduler:
                 self.finish("hang")
                 self.beat = now
                 return
-        settings = health.read(self.data / "settings.json")
-        interval = FOCUS if isinstance(settings, dict) and settings.get("reminder_mode") == "focus" else NORMAL
+        interval = FOCUS if focus_wanted(self.data) else NORMAL
         asked = self.asked is not None
         if self.beat is not None and not force and not asked and now - self.beat < interval:
             return

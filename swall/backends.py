@@ -49,11 +49,24 @@ update_group_setting = prefs.update_group
 
 
 def reminder_setting(settings, group=None):
-    """返回生效的提醒模式，以及该群是否跟随全局。"""
+    """返回生效的提醒模式，以及该群是否跟随全局：群上的单独设置优先于全局（提醒模式只在这里算）。"""
     override = prefs.value(settings, "group_reminder_modes").get(group) if group is not None else None
     if override in REMINDER_MODES:
         return override, False
     return prefs.value(settings, "reminder_mode"), True
+
+
+def focus_wanted(settings, config):
+    """Whether any group is in focus mode (reminder_setting): the tray then scans every few seconds, on Windows (its
+    scheduler) and on macOS alike. config: config.json as read; when it cannot be read (not a dict), any group's own
+    focus or a global one counts."""
+    from .groups import group_key
+    try:
+        keys = [group_key(repo) for repo in config["repos"]]
+    except (KeyError, TypeError, ValueError):
+        overrides = prefs.value(settings, "group_reminder_modes").values()
+        return "focus" in overrides or reminder_setting(settings)[0] == "focus"
+    return any(reminder_setting(settings, key)[0] == "focus" for key in keys)
 
 
 def label(backend, lang):
