@@ -349,8 +349,12 @@ def health_command(as_json, data):
         now = health.now()
         result = verdict.one_shot(data, now)
         lines = verdict.cli_lines(data, now, verdict=result)
-        from swall import backends, i18n
-        if backends.selection({}, data)[0] == "none":
+        from swall import backends, i18n, toolrun
+        try:
+            config = toolrun.configuration(data.parent)   # this installation's, as the scan sees it (backends.mode)
+        except (OSError, ValueError, RecursionError):
+            config = {}
+        if backends.selection(config, data)[0] == "none":
             lines.append(i18n.t("no_ai", i18n.current(data)))
         hint = _setup_hint(data)
         if hint:
@@ -665,6 +669,10 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             if args.id == "none" and not args.yes:
                 _say(i18n.t("no_ai_confirm", lang))
                 _say(i18n.t("backend_help", lang))
+                return 1
+            available, why = backends.selectable(config, args.id)   # the windows' gate too
+            if not available:
+                _say(i18n.diagnostic(why, lang))
                 return 1
             try:
                 backends.save_selection(config, store.data, args.id)

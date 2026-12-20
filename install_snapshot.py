@@ -1393,7 +1393,7 @@ def configured_backend(root):
     backend = _backend_from(root / "config.json")
     # Pre-0.9.1 installs recorded the confirmed choice only in config.json.
     # A first-install directory can already contain both config.json and data/.
-    if ("ai_backend" not in settings and settings.get("ai_choice_pending", False) is False
+    if ("ai_backend" not in settings and not backends.pending(settings)
             and backend not in (None, "none") and existing_install(root)):
         return backend
     value, warning = backends.selection({"ai_backend": backend}, settings=settings)
@@ -1421,15 +1421,14 @@ def apply_install_backend(root, backend, pending=None, language=None):
                                          "この端末の設定ファイルはリンクにできません"))
     settings.parent.mkdir(exist_ok=True)
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from swall.backends import read_settings, update_settings
+    from swall.backends import mode, read_settings, update_settings
     previous = read_settings(settings.parent) if settings.exists() else {}
     if "tray_enabled" in previous and type(previous["tray_enabled"]) is not bool:
         raise ValueError(_installer_text("settings.json tray_enabled 无效，请备份后修复设置",
                                          "settings.json has an invalid tray_enabled. Back it up, then fix the settings",
                                          "settings.json の tray_enabled が無効です。バックアップしてから設定を修正してください"))
-    if pending is None:
-        pending = backend == "none" and (previous.get("ai_backend") != "none"
-                                         or previous.get("ai_choice_pending", False))
+    if pending is None:   # going without AI stays a confirmed choice only if it was one
+        pending = backend == "none" and not mode({}, previous).skip_confirmed
     changes = {"ai_backend": backend, "ai_config_backend": backend, "ai_choice_pending": pending}
     # 安装引导选的语言（--language）只给还没存界面语言的安装定下来；已存的（含使用者在应用里改的）不覆盖。
     if language and previous.get("language") not in ("zh", "en", "ja"):

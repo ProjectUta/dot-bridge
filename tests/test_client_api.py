@@ -640,7 +640,9 @@ class ClientApiTests(unittest.TestCase):
             self.assertEqual(self.api.client_scan_now(), {"ok": True, "code": "closed"})   # its windows are going
             launch_cmd.assert_not_called()
 
-        # DND suppresses automatic review popup while still keeping pending items queued.
+        # DND suppresses automatic review popup while still keeping pending items queued (on a device that
+        # analyses: without a choice made, analysis is paused and unanalysed mail never pops up, backends.mode).
+        webui.backends.update_settings(self.store.data, {"ai_backend": "claude", "ai_config_backend": None})
         self.store.put(dict(repo="chat", filename="20260102-1024-问候.md", pinned="a" * 40,
                             fingerprint="f" * 64, blob_id="1" * 40, format_error=None,
                             raw="---\nfrom: Pal\nto: Me\ntype: 请求\n---\n正文\n",
@@ -688,6 +690,7 @@ class ClientApiTests(unittest.TestCase):
         first, second = "acme/chat", "demo/proj"
         repos = [dict(github=g, me="Me", path=".") for g in (first, second)]
         api = webui.Api(dict(repos=repos), self.store)
+        webui.backends.update_settings(self.store.data, {"ai_backend": "claude", "ai_config_backend": None})
         sha, name = "a" * 40, "20261202-0930-提问.md"
         with self.store.edit() as state:
             state["repos"] = {first: dict(checked_sha=sha),

@@ -744,6 +744,7 @@ _DIAGNOSTICS = {
     "gh 已将令牌明文写入 hosts.yml，请修复系统凭据库后重新登录": ("Plaintext credentials in hosts.yml. Repair credential storage.", "hosts.yml に平文の認証情報があります。認証情報ストアを修復してください。"),
     "无法确认 gh 凭据存储方式，请检查 hosts.yml 权限": ("Storage unverified. Check hosts.yml permissions.", "認証情報の保存方法が不明です。hosts.yml の権限を確認してください。"),
     "请先确认 CLI 登录状态": ("Verify CLI sign-in.", "CLI ログインを確認してください。"),
+    "登录状态未知": ("Sign-in status unknown.", "ログイン状態は不明です。"),
     "无法打开终端，请检查权限": ("Cannot open terminal. Check permissions.", "ターミナルを開けません。権限を確認してください。"),
     "命令已变化，请重新检测": ("Command changed. Re-check before continuing.", "コマンド変更を検出しました。再検出してください。"),
     "缺少安装依赖": ("Missing prerequisites. Re-check tools.", "必要なツールがありません。再検出してください。"),

@@ -45,9 +45,8 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 - `config.example.json` 同步加上这三个字段。
 
 本机设置文件 `data/settings.json`，由界面写入，格式为 `{"ai_backend": "codex"}`：
-- 生效顺序：`data/settings.json` → `config.json` 的 `ai_backend` → `"claude"`。
+- 用不用 AI、用哪个后端只在 `backends.mode` 里算：只有在本机确认过的选择才分析。安装器留给用户确认的（`ai_choice_pending`）、选择时 `config.json` 的 `ai_backend` 与现在的不同、文件读不出或值不认识的，都暂停分析，不退回 `config.json` 的 `ai_backend` 或 `"claude"`；`backends.selection` 另给一行警告（`PAUSED`）。
 - 用现有的 `write_text_atomic` 原子写入。
-- 文件损坏或值非法时，退回下一级配置，并在 session-report 里给出一行警告。
 - 新增模块 `swall/backends.py`，集中处理后端读取、解析路径、组装命令、解析输出。`analyze.py` 和 `handoff.py` 只调用它。
 
 ### 2.2 解析可执行文件

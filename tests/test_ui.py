@@ -42,7 +42,8 @@ class ReviewTests(unittest.TestCase):
         self.apps = {"claude", "codex", "agy"}
         def fake_cli(config, name):
             option = webui.backends.option(config, name)
-            return dict(id=name, label=option["label"], ready=option["available"], version="1.0.0")
+            return dict(id=name, label=option["label"], ready=option["available"], version="1.0.0",
+                        installed=option["available"], logged_in=option["available"])
         cli = patch.object(webui.setupapi, "cli_status", side_effect=fake_cli)
         cli.start()
         self.addCleanup(cli.stop)

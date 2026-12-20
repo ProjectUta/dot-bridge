@@ -547,7 +547,9 @@ class SetupTests(unittest.TestCase):
             run.return_value = subprocess.CompletedProcess([], 1, b"not logged in")
             self.assertFalse(setupapi.backend_ready({}, "codex"))
             run.return_value = subprocess.CompletedProcess([], 0, b"tool 2.0.0")
-            self.assertFalse(setupapi.backend_ready({}, "agy"))
+            # Antigravity cannot be asked whether it is signed in: it can be chosen, said so (backends.selectable).
+            self.assertTrue(setupapi.backend_ready({}, "agy"))
+            self.assertEqual(setupapi.backends.selectable({}, "agy"), (True, "登录状态未知"))
             row = setupapi.cli_status({}, "codex")
             self.assertTrue(row["ready"])
             self.assertIn("npm", row["missing"])

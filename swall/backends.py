@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from typing import NamedTuple
 
 from . import apibackends, settings as prefs
 from .executable import ROOT, locate_codex_shim, resolve_executable
@@ -62,33 +63,95 @@ def label(backend, lang):
     return LABELS.get(backend, LABELS["claude"])
 
 
+PAUSED = "警告：settings.json 与配置不一致或尚未确认，已暂停 AI 分析。"  # i18n: cli
+LOGIN_UNKNOWN = "登录状态未知"   # a command line that cannot be asked whether it is signed in (Antigravity's)
+
+
+class Mode(NamedTuple):
+    """Whether this device analyses letters with AI, and with which backend (mode)."""
+    backend: str            # the backend in use: an id of ANALYSIS_LABELS, or "none" (no analysis)
+    paused: bool            # the user has yet to choose, or to choose again: nothing is analysed meanwhile
+    skip_confirmed: bool    # the user chose to go without AI (a letter can be handed off without an analysis)
+    warning: str | None     # why the analysis is paused although a backend is saved
+
+    @property
+    def chosen(self):
+        """The choice the pages show as made: the backend or "none"; None while the user has to choose."""
+        return None if self.paused else self.backend
+
+
+def pending(settings):
+    """Whether the installer left the choice of the analysis backend to the user (ai_choice_pending): anything but a
+    saved false is pending."""
+    return settings.get("ai_choice_pending", prefs.default("ai_choice_pending")) is not False
+
+
+def mode(config, settings):
+    """“Use AI or not”, worked out here and nowhere else (T18). settings: settings.json as read (a dict; anything else,
+    as an unreadable one, pauses). Only a choice made on this device enables analysis: one the installer left open
+    (pending) waits for the user, and one made under another config.json ai_backend than this one is paused: an
+    install's default replaced in the setup wizard cannot come back by a later change of config.json. "none" saved
+    and confirmed is going without AI; "none" still pending is waiting for the choice, without a warning."""
+    if not isinstance(settings, dict) or isinstance(settings, prefs.Unreadable):
+        return Mode("none", True, False, PAUSED)
+    value = settings.get("ai_backend")
+    if value == "none":
+        return Mode("none", pending(settings), not pending(settings), None)
+    configured = config.get("ai_backend") if isinstance(config, dict) else object()   # nothing to compare with
+    if (isinstance(value, str) and value in ANALYSIS_LABELS and not pending(settings)
+            and settings.get("ai_config_backend", value) == configured
+            and configured in (None, "none", *ANALYSIS_LABELS)):
+        return Mode(value, False, False, None)
+    return Mode("none", True, False, PAUSED)
+
+
 def selection(config, data=None, *, settings=None):
-    """Return the effective id and a one-line diagnostic for an invalid setting."""
-    # Only local consent enables analysis. A wizard override is bound to the
-    # install default it replaced, so a later config change cannot revive it.
-    try:
-        if settings is None:
+    """(the backend in use, a one-line warning or ""): mode, read from data when settings is not given."""
+    if settings is None:
+        try:
             settings = read_settings(data)
-        value = settings.get("ai_backend")
-        if value == "none":
-            return "none", ""
-        if (isinstance(value, str) and value in ANALYSIS_LABELS
-                and settings.get("ai_choice_pending", False) is False
-                and settings.get("ai_config_backend", value) == config.get("ai_backend")
-                and config.get("ai_backend") in (None, "none", *ANALYSIS_LABELS)):
-            return value, ""
-    except (OSError, ValueError, AttributeError):
-        pass
-    return "none", "警告：settings.json 与配置不一致或尚未确认，已暂停 AI 分析。"  # i18n: cli
+        except (OSError, ValueError):
+            settings = None
+    chosen = mode(config, settings)
+    return chosen.backend, chosen.warning or ""
 
 
 def confirmed_skip(data):
-    """Suspension alone cannot authorize handoff without an analysis."""
+    """Suspension alone cannot authorize handoff without an analysis (mode)."""
     try:
-        settings = read_settings(data)
-        return settings.get("ai_backend") == "none" and settings.get("ai_choice_pending", False) is False
+        return mode({}, read_settings(data)).skip_confirmed
     except (OSError, ValueError):
         return False
+
+
+def selectable(config, backend, *, status=None):
+    """Whether backend can be chosen for analysis on this device, the one gate of the windows and main.py set-backend:
+    (True, None), (True, LOGIN_UNKNOWN) for a command line that is there and cannot say whether it is signed in
+    (Antigravity), or (False, why). A command line needs to run (a version) and not to be signed out; an API needs
+    its key. status: a setupapi.summary already made (its "cli" and "api" rows), else it is asked now."""
+    if backend == "none":
+        return True, None
+    if not isinstance(backend, str) or backend not in ANALYSIS_LABELS:
+        return False, "无效的 AI 后端"
+    if backend in apibackends.LABELS:
+        rows = status["api"] if status else [apibackends.status(config, backend)]
+        row = next(r for r in rows if r["id"] == backend)
+        return (True, None) if row["configured"] else (False, row.get("error", row["model"]))
+    if status:
+        row = next(r for r in status["cli"] if r["id"] == backend)
+    else:
+        from .setupapi import cli_status
+        row = cli_status(config, backend)
+    return cli_usable(row)
+
+
+def cli_usable(row):
+    """Whether a command line, as setupapi.cli_status reports it, can analyse: (True, None), (True, LOGIN_UNKNOWN)
+    when it runs and cannot say whether it is signed in, or (False, why) when it is missing, does not run or is signed
+    out. Choosing it (selectable) and the setup pages' count of ready command lines (cli_status "ready") ask this."""
+    if not row["installed"] or not row["version"] or row["logged_in"] is False:
+        return False, "请先确认 CLI 登录状态"
+    return True, None if row["logged_in"] else LOGIN_UNKNOWN
 
 
 def save_selection(config, data, backend):
@@ -179,8 +242,8 @@ def analysis_options(config, data, *, status=None):
         providers, clients = status["api"], status["cli"]
     options = []
     for cli in clients:
-        options.append(dict(id=cli["id"], label=cli["label"], available=cli["ready"],
-                            detail=cli["version"] if cli["ready"] else "请先确认 CLI 登录状态"))
+        available, why = selectable(config, cli["id"], status=dict(cli=clients, api=providers))
+        options.append(dict(id=cli["id"], label=cli["label"], available=available, detail=why or cli["version"]))
     options.extend(_api_option(row) for row in providers)
     from . import i18n
     options.append(option(config, "none", lang=i18n.current(data)))

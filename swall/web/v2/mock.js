@@ -1830,7 +1830,7 @@
     var providers = localizeSetupProviders(st);
     var opts = [];
     st.cli.forEach(function (c) {
-      var avail = Boolean(c.installed && c.logged_in === true && c.version);
+      var avail = Boolean(c.installed && c.version && c.logged_in !== false);   // backends.cli_usable
       if (avail || st.backend === c.id) {
         opts.push({
           id: c.id,
@@ -5188,7 +5188,7 @@
         portable: getQueryParam("portable") === "1",
         github: ghCopy,
         identity: setupMock.identity,
-        cli: setupMock.cli.map(function (c) { return Object.assign({}, c, {ready: Boolean(c.installed && c.logged_in === true && c.version)}); }),
+        cli: setupMock.cli.map(function (c) { return Object.assign({}, c, {ready: Boolean(c.installed && c.version && c.logged_in !== false)}); }),
         api: localizeSetupProviders(setupMock),
         options: buildSetupBackendOptions(setupMock).options
       }));

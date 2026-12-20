@@ -594,12 +594,10 @@ class Api(ClientApi):
             return {"ok": False, "error": message, "diff_note": message}
 
     def get_settings(self, group=None):
-        backend, _ = backends.selection(self._config, self._store.data)
         lang = self._lang()
         options = backends.analysis_options(self._config, self._store.data)["options"]
         for option in options:
-            if not option["available"]:
-                option["detail"] = i18n.diagnostic(option["detail"], lang)
+            option["detail"] = i18n.diagnostic(option["detail"], lang)
         saved_settings = self._settings()
         from . import running
         from .portable import bundled
@@ -620,7 +618,7 @@ class Api(ClientApi):
             if listed["sha"]:
                 remarks = {n: v for n, v in remarks.items() if n in listed["members"]}
         reminder_mode, _ = backends.reminder_setting(saved_settings)
-        return {"backend": backend if saved_settings.get("ai_backend") == backend and saved_settings.get("ai_choice_pending", False) is False else None,
+        return {"backend": backends.mode(self._config, saved_settings).chosen,
                 "skip_notice": t("no_ai_confirm", lang), "options": options, "language": lang, "tray_enabled": tray_enabled,
                 "portable": bundled(self._store.data.parent),
                 "close_action": close_action, "hotkey": hotkey, "remarks": remarks, "reminder_mode": reminder_mode, **group_settings,
@@ -645,7 +643,7 @@ class Api(ClientApi):
         _string(id, 32, self._lang())
         if id == "none" and confirmed is not True:
             raise ValueError(t("no_ai_confirm", self._lang()))
-        if id != "none" and not setupapi.backend_ready(self._config, id):
+        if not backends.selectable(self._config, id)[0]:
             raise ValueError(t("backend_not_ready", self._lang()))
         backends.save_selection(self._config, self._store.data, id)
         lang = self._lang()

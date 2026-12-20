@@ -403,7 +403,9 @@ async function checkApiForm(query) {
     assert(request.preview.login && request.preview.body.includes(ro.key));
     assert.equal((await api.writeRequest("example/error", request.preview, true)).sent, false);
     assert.equal((await api.addGroupCheck("example/readonly-nobridge")).can_create, false);
-    assert.equal((await api.setSetupBackend("agy", false)).ok, false);
+    // Sign-in status unknown (Antigravity) can be chosen, as in Dot Bridge (backends.cli_usable); signed out cannot.
+    assert.equal((await api.setSetupBackend("agy", false)).ok, true);
+    assert.equal((await page(query + "logged-in&step=ai").api.setSetupBackend("codex", false)).ok, false);
   }
   // Later in the native window: a handoff choice on step 1 is saved when it is made, and Later waits a moment for
   // that, then the backend closes the window. It does so whatever is running: the backend finishes a download with

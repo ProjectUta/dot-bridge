@@ -436,6 +436,8 @@ class UnreadHereQuietTests(unittest.TestCase):
         self.repo = dict(key=GROUP, me="Wren", branch="main", path=temp.name)
         self.item = dict(repo=GROUP, filename=A, fingerprint="f" * 64, blob_id="b" * 40, pinned="a" * 40)
         self.store.put(self.item)
+        # A device that analyses: without a choice made, unanalysed mail never brings the window up (backends.mode).
+        scan.backends.update_settings(self.store.data, {"ai_backend": "claude", "ai_config_backend": None})
         self.key = self.store.item_key(self.item)
 
     def comes_up(self):

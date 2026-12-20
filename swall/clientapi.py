@@ -282,10 +282,9 @@ class ClientApi(SetupApi):
     def client_preferences(self):
         settings = self._settings()
         lang = self._ui_language()
-        backend, _ = backends.selection(self._config, settings=settings)
         # A legacy config may contain Claude as a template default. A fresh
         # wizard must wait for an explicit selection, including for opt-out.
-        chosen = settings.get("ai_backend") == backend and settings.get("ai_choice_pending", False) is False
+        chosen = backends.mode(self._config, settings).chosen
         root = self._group_config_path().parent.resolve()
         shown = self._global_preview()
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
@@ -300,8 +299,8 @@ class ClientApi(SetupApi):
                     project_instructions_files=hooks.files(root, self._config),
                     device_save_dir=prefs.value(settings, "device_save_dir"),
                     device_save_path=str(device_files.save_folder(self._store, prefs.value(settings, "device_save_dir"))),
-                    default_workdir=self._default_workdir(settings), code="ok", backend=backend if chosen else None,
-                    choice_required=not chosen, skip_notice=i18n.t("no_ai_confirm", lang))
+                    default_workdir=self._default_workdir(settings), code="ok", backend=chosen,
+                    choice_required=chosen is None, skip_notice=i18n.t("no_ai_confirm", lang))
 
     def _global_preview(self):
         """What turning the global AI files on writes (hooks.preview_globals, in the language it is written in) and

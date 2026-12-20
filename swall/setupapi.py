@@ -53,14 +53,12 @@ def cli_status(config, name):
     except (OSError, ValueError):
         return row
     row["version"], row["logged_in"] = ai_tools.probe(name, prefix)
-    row["ready"] = row["logged_in"] is True and bool(row["version"])
+    row["ready"] = backends.cli_usable(row)[0]   # what can be chosen (backends.selectable)
     return row
 
 
 def backend_ready(config, name):
-    if name in backends.LABELS:
-        return cli_status(config, name)["ready"]
-    return name in apibackends.LABELS and apibackends.status(config, name)["configured"]
+    return name != "none" and backends.selectable(config, name)[0]
 
 
 def choice_ready(config, data):
@@ -221,7 +219,8 @@ class SetupApi:
     def client_setup_status(self):
         status = summary(self._group_config_path().parent.resolve(), self._config)
         options = backends.analysis_options(self._config, self._store.data, status=status)
-        status["options"] = options["options"]
+        lang = self._lang()
+        status["options"] = [dict(o, detail=i18n.diagnostic(o["detail"], lang)) for o in options["options"]]
         status["project_folders"] = self.client_group_project_folders()
         cli = next((row for row in status["cli"] if row["id"] == options["backend"]), None)
         self._cache_health(status, status["github"], cli)
