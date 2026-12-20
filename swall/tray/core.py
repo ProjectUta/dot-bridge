@@ -404,7 +404,7 @@ class Tray:
             if isinstance(owner, dict) and owner.get("pid") != os.getpid():
                 with contextlib.suppress(OSError, TimeoutError):
                     desktop.queue_ui_request(self.data, owner, "quit")
-        elif action in ("click", "open", "hotkey", "show"):   # show: the sidebar is opened or brought to the front
+        elif action in ("click", "open", "hotkey", "show", "key"):   # show, key: opened or brought to the front
             blinking = self.blinking
             desktop.open_review(self.data, "menu" if action == "open" else action, blinking=blinking)
             with contextlib.suppress(OSError):  # An unavailable tray record must not swallow the click.
@@ -418,7 +418,7 @@ class Tray:
             # panel, the others in the notices.
             row, self.notice = self.notice, None
             app = row.get("kind") == "update" and row.get("key") == ""
-            desktop.open_review(self.data, "show", panel="update" if app else "notices")
+            desktop.open_review(self.data, "notice", panel="update" if app else "notices")
             with contextlib.suppress(OSError):   # the sidebar is in sight: the icon stops blinking, as after a click
                 self.refresh(acknowledge=True)
 

@@ -322,8 +322,10 @@ def _run_icon(tray, bell, sidebar_open=lambda: False):
         if not version4:
             return popup(nid.hwnd, tray.menu()) if event == WM_RBUTTONUP else None   # keyboard sends it, too
         if event == NIN_KEYSELECT:   # Enter or Space on the icon chosen with the keyboard
+            # Shown, as with a double click (Enter comes twice: a toggle would put it away again); a sidebar it
+            # opens scans, as after a click.
             menu_by_mouse = False
-            return "show"
+            return "key"
         if event == WM_RBUTTONUP:
             menu_by_mouse = True
         elif event == WM_CONTEXTMENU:   # after a right click, or Shift+F10 and the menu key: the menu at the icon

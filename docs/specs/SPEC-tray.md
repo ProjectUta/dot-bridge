@@ -126,7 +126,7 @@ v2 的 Windows 托盘在取得窗口锁后预热抽屉和群聊卡片。首次�
    - 完整客户端的"收起"：从顶栏移走，改成窗口**最右边缘**、竖向居中的细长条（约 14–16px 宽、60–80px 高，悬停时略加宽、高亮），箭头朝里（←，指向窗口内部），悬停提示"收起为弹窗"。深浅色都要可读。只改 `client.js` / `client.css` 的位置和样式，行为不变。
    - 两个把手都用"贴边滑出"：平时只露出贴着窗口边缘的一条细边（约 4–6px），鼠标靠近或悬停时向窗口内侧滑出到完整宽度（约 0.15s 过渡），离开后收回；键盘聚焦时也滑出。不另开窗口（已定，不做窗口外的独立小窗）。
 4. **安装替换代码时关审核窗口**：安装脚本（Windows 和 Mac）只要会替换安装目录里的程序文件，就先停掉本安装的审核窗口（含 WebView2），不再只在替换 venv 时才停；干跑列出。原因：重装复用 venv 时旧窗口留着，跑旧代码却读新文件，窗口卡死。
-5. **托盘点击日志**：托盘每次左键 / 菜单打开 / `main.py open`，往 `data/logs/<日期>.log` 写一行事件（同扫描日志格式）：`{"event": "托盘打开", "trigger": "click|menu|open", "blinking": bool, "mode": "popup|client", "result": "focused|focus_failed|launched|launch_failed"}`，不写信件内容、路径或错误原文。
+5. **托盘点击日志**：托盘每次左键 / 菜单打开 / `main.py open`，往 `data/logs/<日期>.log` 写一行事件（同扫描日志格式）：`{"event": "托盘打开", "trigger": "click|menu|hotkey|key|show|notice|open|setup", "blinking": bool, "mode": "popup|client", "result": "focused|focus_failed|launched|launch_failed"}`，不写信件内容、路径或错误原文。
 
 ## 11. 把手外观（已定）
 

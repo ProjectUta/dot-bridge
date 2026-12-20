@@ -2499,10 +2499,15 @@ def _watch_ui(api, token, stop, wait_request=None):
                         if stop.is_set():
                             return
                     elif request.get("action") == "show":
+                        # Enter on the tray icon or a clicked balloon opens Dot Bridge: it scans, as a click does, if
+                        # it brings the sidebar into sight (closed, or tucked away at its edge until now).
+                        opening = request.get("opens") is True and not (api._drawer_open and not api._dock.tucked)
                         elsewhere = api._drawer_open and _drawer_elsewhere(api, request.get("in_sight"))
                         api.toggle_drawer(True)
                         if elsewhere:
                             api._drawer_card.reappear(request.get("started_ms"))
+                        if opening:
+                            desktop.scan_on_open(data)   # the sidebar's page, refreshed once it is out, says scanning
                         api._refresh(drawer_only=True, groups=[], kinds=["setup"])
                         if request.get("panel") in ("notices", "update"):
                             _show_panel(api, request["panel"])

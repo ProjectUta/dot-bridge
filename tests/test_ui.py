@@ -3749,8 +3749,9 @@ function load(platform, hash, search = "") {
         self.api._drawer_card, self.api._present_chat = Mock(), Mock()
         self.api._drawer_open = False
 
-        def asked(trigger):
-            webui.desktop.open_review(self.store.data, trigger)
+        def asked(*triggers):
+            for trigger in triggers:
+                webui.desktop.open_review(self.store.data, trigger)
             stop = Mock()
             stop.wait.side_effect = [False, True]
             with patch.object(webui.desktop, "scan_on_open") as scan:
@@ -3765,6 +3766,46 @@ function load(platform, hash, search = "") {
             self.assertEqual(asked("hotkey"), 1)
             self.assertEqual(asked("show"), 0)           # already open, brought to the front (who opens it scans)
             self.assertEqual(asked("menu"), 0)
+            # Enter on the icon and a clicked balloon open Dot Bridge as well: they scan when they open the sidebar.
+            self.assertEqual(asked("key", "key"), 1)     # Enter comes twice: opened once, one scan
+            self.assertTrue(self.api._drawer_open)
+            self.assertEqual(asked("key"), 0)            # already open: brought to the front
+            self.assertEqual(asked("notice"), 0)
+            self.assertEqual(asked("click"), 0)
+            self.assertEqual(asked("notice"), 1)
+            self.assertEqual(asked("click"), 0)
+            self.assertEqual(asked("show"), 0)           # a double click (its first click has scanned), an update check
+            self.assertTrue(self.api._drawer_open)
+
+    def test_enter_on_the_icon_or_a_balloon_that_brings_a_tucked_away_sidebar_out_scans(self):
+        # The sidebar was out of sight at its edge: brought out, it is opened. A double click's show, or the update
+        # check's, does not scan; nor does anything that finds it out already.
+        api = self.api
+        api._drawer_card, api._present_chat = Mock(visible=False, closing=True, motion=None), Mock()
+        api._drawer_open = True
+        api._drawer_dock = [0, 0, 1280, 800]   # docked: a command can tuck it away
+
+        def asked(trigger, tucked=True):
+            if tucked:
+                api._dock.opened()
+                api._dock.tuck()
+            self.assertEqual(api._dock.tucked, tucked)
+            webui.desktop.open_review(self.store.data, trigger)
+            stop = Mock()
+            stop.wait.side_effect = [False, True]
+            with patch.object(webui.desktop, "scan_on_open") as scan:
+                webui._watch_ui(api, lock.token, stop)
+            self.assertEqual((api._drawer_open, api._dock.phase), (True, "expanding" if tucked else "shown"))
+            return scan.call_count
+
+        with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                patch.object(webui.desktop, "setup_complete", return_value=True), patch.object(webui.desktop, "launch"):
+            self.assertEqual(asked("key"), 1)
+            self.assertEqual(asked("notice"), 1)
+            self.assertEqual(asked("show"), 0)
+            api._dock.settled(True)                      # out
+            self.assertEqual(asked("key", tucked=False), 0)
+            self.assertEqual(asked("notice", tucked=False), 0)
 
     def test_the_tray_opens_or_keeps_the_sidebar_with_a_panel_on_top(self):
         # Its balloon has been clicked, or it has checked for updates: never put away, and the page shows the panel.
