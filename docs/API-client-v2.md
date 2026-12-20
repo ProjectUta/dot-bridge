@@ -1311,7 +1311,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 `get_settings`、`client_preferences`、`get_state`、`handoff_preview`、`set_handoff_default` 和设备转交预览都用同一个结构 `handoff_targets`（预览里叫 `targets`），由 `swall/handoff.py` 的 `targets()` 一处给出：
 
-- `options` 先列本机检测到的 AI（桌面应用按 URL 协议登记，CLI 按能否找到可执行文件），再固定列出 `file`（只打开交接单所在文件夹，那是 Dot Bridge 自己的文件夹）和 `clipboard`（复制交接提示，由用户粘贴到正在用的会话）。`kind` 为 `app`、`cli`、`file`、`clipboard`。`folder` 说明这个去处会不会切到工作目录：`yes`、`no`（Antigravity 桌面版的链接没有文件夹参数）、`unverified`（Claude 桌面版的 `folder` 参数没有公开文档）。config.json 设了 `antigravity_project` 时，Antigravity 桌面版那一项另有 `project`（群信会在这个项目里打开，对话框照写；设备消息不用它，它的预览里没有）。`modes` 本版只有 `new`、`folder`、`clipboard`。`logged_in` 本版为 null（未检测）。只有设备交接卡片的对话框（`client_device_card_continue_options`）另把已配置的 API 列在最后：`kind` 为 `api`、`modes` 为 `advice`、`host` 是交接单会发去的主机；它只请 API 给建议，不检出、不打开，永远不是 `default` 或 `suggested`。
+- `options` 先列本机检测到的 AI（桌面应用按 URL 协议登记，CLI 按能否找到可执行文件），再固定列出 `file`（只打开交接单所在文件夹，那是 Dot Bridge 自己的文件夹）和 `clipboard`（复制交接提示，由用户粘贴到正在用的会话）。`kind` 为 `app`、`cli`、`file`、`clipboard`。`folder` 说明这个去处会不会切到工作目录：`yes`、`no`（Antigravity 桌面版的链接没有文件夹参数，所以不要工作目录，没有关联也能转）、`unverified`（Claude 桌面版的 `folder` 参数没有公开文档）。config.json 设了 `antigravity_project` 时，Antigravity 桌面版那一项另有 `project`（群信会在这个项目里打开，对话框照写；设备消息不用它，它的预览里没有）。`modes` 本版只有 `new`、`folder`、`clipboard`。`logged_in` 本版为 null（未检测）。只有设备交接卡片的对话框（`client_device_card_continue_options`）另把已配置的 API 列在最后：`kind` 为 `api`、`modes` 为 `advice`、`host` 是交接单会发去的主机；它只请 API 给建议，不检出、不打开，永远不是 `default` 或 `suggested`。
 - `default` 是保存的默认去处，本机还有时才给。`default_missing` 是保存了、本机却已经没有的那个，`default_missing_label` 是它的名字；这时不会换成别的去处，对话框不预选并说明。没有保存时对话框预选 `suggested`（按分析后端推荐）。
 - 保存只经 `set_handoff_default`。旧版存成 null 的“未设置”在迁移时删掉这个键。
 

@@ -681,9 +681,14 @@ def open_handoff(repo, path, target, *, config=None, data, workspace=None, avail
             available = available_targets(config or {})
         if target not in TARGETS or target not in available:
             return _failed("target_missing", lang)
-        if workspace is None or _inside(workspace, data):
+        if APP_FOLDER.get(target) == "no":
+            # Its link takes no folder (the dialog says it does not switch to the working folder): none is needed,
+            # and none is passed, linked or not.
+            workspace = None
+        elif workspace is None or _inside(workspace, data):
             return _failed("no_workspace", lang)
-        workspace = Path(workspace)
+        else:
+            workspace = Path(workspace)
         if target.endswith("-cli"):
             name = target[:-4]
             argv = backends.command_prefix(config or {}, name) + _cli_arguments(name, text)

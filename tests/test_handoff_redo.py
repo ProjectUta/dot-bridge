@@ -87,6 +87,12 @@ class WorkspaceTests(unittest.TestCase):
             for target in AI_TARGETS:
                 with self.subTest(target=target, workspace=workspace):
                     result, calls = self.open(target, workspace)
+                    if target == "agy":
+                        # Its link takes no folder: it needs none, and gets none, whatever was linked.
+                        self.assertEqual(result, {"outcome": "prefilled"})
+                        query = parse_qs(urlsplit(calls["opener"].call_args.args[0]).query)
+                        self.assertEqual(sorted(query), ["prompt"])   # no folder, path or project
+                        continue
                     self.assertEqual((result["outcome"], result["code"]), ("failed", "no_workspace"))
                     self.assertTrue(result["error"])
                     for call in calls.values():
@@ -591,7 +597,8 @@ class ReminderTests(unittest.TestCase):
         self.record("prefilled", now)
         self.assertNotIn(self.key, pending_keys(self.store.read(), now))
         self.assertEqual(len(self.store.pending()), 1)   # still waiting and counted
-        self.assertIn(self.key, pending_keys(self.store.read(), now + handoff.REMIND_SECONDS))
+        # Quiet until it is marked as read, a day later too: only the one notice says so.
+        self.assertNotIn(self.key, pending_keys(self.store.read(), now + 3 * handoff.REMIND_SECONDS))
         self.assertEqual(handoff.remind(self.store, [self.repo], now + 60), 0)
         self.assertEqual(handoff.remind(self.store, [self.repo], now + handoff.REMIND_SECONDS), 1)
         self.assertEqual(handoff.remind(self.store, [self.repo], now + 2 * handoff.REMIND_SECONDS), 0)

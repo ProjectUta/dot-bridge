@@ -2103,7 +2103,10 @@
   function mockHandoffOutcome(option, folder) {
     if (option.kind === "file") return { outcome: "folder" };
     if (option.kind === "clipboard") return { outcome: "clipboard" };
-    if (!folder) return { outcome: "failed", code: "no_workspace", error: previewText("preview.handoff_no_workspace") };
+    // As handoff.open_handoff: a target whose link takes no folder (the Antigravity app) needs none.
+    if (!folder && option.folder !== "no") {
+      return { outcome: "failed", code: "no_workspace", error: previewText("preview.handoff_no_workspace") };
+    }
     return { outcome: option.kind === "cli" ? "started" : "prefilled" };
   }
 
