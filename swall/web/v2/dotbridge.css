@@ -2275,6 +2275,18 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   flex-wrap: wrap;
   gap: var(--df-sp-4);
 }
+/* A letter's buttons come after its text. While the text runs on below the feed's lower edge, they stay at that edge
+   (a bar over the text, on the digest's own background and as wide as it) until their place after the text scrolls
+   into view; a letter that fits shows them in their place. Sticky insets count from inside the feed's padding, so
+   bottom takes back its padding below (.chat-feed). The padding above is the old margin, and as much below. */
+.ai-digest > .msg-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--df-sp-10));
+  z-index: var(--df-z-raised);
+  margin: 0 calc(-1 * var(--df-sp-px-15));
+  padding: var(--df-sp-2) var(--df-sp-px-15);
+  background: var(--surface-subtle);
+}
 /* Where a letter or a device message was handed off last, under its buttons (handoff_dialog.js recordText). */
 .msg-handoff {
   margin-top: var(--df-sp-3);

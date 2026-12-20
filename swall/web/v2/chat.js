@@ -810,6 +810,29 @@
     return m.read_pending ? "chat.read_undo" : "chat.send_undo";
   }
 
+  // The countdown of what has not gone out yet; pressed, it is taken back. In the title row ("pill-action"), and on
+  // an open letter where "Mark as read" was pressed ("btn-soft"). widest: the labels it keeps the width of.
+  function undoButton(m, cls, widest) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = cls;
+    btn.setAttribute("data-undo-until", String(m.undo_until));
+    btn.setAttribute("data-undo-label", undoKey(m));
+    keepWidth(btn, widest);
+    btn.textContent = T(undoKey(m), { n: undoLeft(m) });
+    btn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      takeBack(m, btn);
+    });
+    return btn;
+  }
+
+  // An open letter's "Mark as read", its countdown in its place once pressed and the grey button after that: one
+  // width, so the buttons beside it stay where they are.
+  function readSlotLabels() {
+    return [T("chat.mark_read_btn"), T("chat.read_undo", { n: 10 })];
+  }
+
   // The countdowns on the cards count down in place; once one has ended the feed is fetched again (syncing now).
   var undoTicker = null;
   function tickUndo() {
@@ -2012,6 +2035,20 @@
     });
   }
 
+  // The reply field asked for, ready to be typed in. Opened out of view (below a long text, from the button row kept
+  // at the feed's edge), it is brought into view: that is where the reader asked to go. In view, nothing moves.
+  function revealReplyField(msgKey) {
+    var field = Array.prototype.find.call(chatFeedEl.querySelectorAll(".reply-inline-input[data-reply-for]"),
+      function (el) { return el.getAttribute("data-reply-for") === msgKey; });
+    if (!field) return;
+    var box = field.getBoundingClientRect();
+    var view = chatFeedEl.getBoundingClientRect();
+    if ((box.bottom > view.bottom || box.top < view.top) && typeof field.scrollIntoView === "function") {
+      field.scrollIntoView({ block: "nearest" });
+    }
+    field.focus({ preventScroll: true });
+  }
+
   function buildDigestBox(msg, allMessages, preserveAnim) {
     var msgKey = msg.filename;
     var cacheKey = bodyCacheKey(msg);
@@ -2084,7 +2121,23 @@
       dig.appendChild(warnBox);
     }
 
+    // The text comes first, then what can be done with the letter: the buttons, and under them what was done.
+    if (state.fullBodyOpen[msgKey]) {
+      var bodyBox = document.createElement("div");
+      bodyBox.className = "msg-full-body";
+      bodyBox.dotBridgeFilename = msgKey;
+      if (state.bodyLoading[cacheKey]) {
+        bodyBox.textContent = T("chat.body_loading");
+      } else if (state.bodyCache[cacheKey]) {
+        renderSafeBlocks(bodyBox, state.bodyCache[cacheKey].body, state.bodyCache[cacheKey].truncated);
+      } else {
+        bodyBox.textContent = T("chat.body_load_failed_retry");
+      }
+      dig.appendChild(bodyBox);
+    }
+
     var acts = document.createElement("div");
+    // After the text: a long letter's row stays at the feed's lower edge until its place scrolls into view (CSS).
     part(acts, "actions").className = "msg-actions";
     // The actions seen since the letter was opened. One that is done with (read, handed off, the reply field is
     // open) goes grey in its place until the letter is closed: the others and the text below do not move.
@@ -2109,11 +2162,16 @@
       readBtn.disabled = isReadBusy;
       readBtn.setAttribute("data-read-for", msgKey);
       readBtn.textContent = T("chat.mark_read_btn");
+      keepWidth(readBtn, readSlotLabels());
       readBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         handleMarkMessageRead(msg);
       });
       offer("read", readBtn, "chat.mark_read_btn");
+    } else if (msg.read_pending && msg.outbox_id && undoLeft(msg) > 0) {
+      // Pressed, its countdown takes its place (the title row has one too), where the reader of a long letter is:
+      // pressed in turn, the letter waits again. Once the window is over the button is grey there.
+      offer("read", undoButton(msg, "btn-soft", readSlotLabels()), "chat.mark_read_btn");
     }
 
     var handoffs = Array.isArray(msg.handoffs) ? msg.handoffs : [];
@@ -2195,6 +2253,7 @@
         ev.stopPropagation();
         state.repliesOpen[msgKey] = true;
         renderFeed({ preserveAnim: true });
+        revealReplyField(msgKey);
       });
       offer("reply", replyBtn, "chat.add_reply_btn");
     }
@@ -2235,6 +2294,7 @@
         btn.type = "button";
         btn.disabled = true;
         btn.textContent = T(offered[name]);
+        if (name === "read") keepWidth(btn, readSlotLabels());
       }
       if (btn) acts.appendChild(btn);
     });
@@ -2307,20 +2367,6 @@
           dig.appendChild(window.DotBridgeHandoff.recordLine(record, function (text) { showToast(text); }));
         });
       }
-    }
-
-    if (state.fullBodyOpen[msgKey]) {
-      var bodyBox = document.createElement("div");
-      bodyBox.className = "msg-full-body";
-      bodyBox.dotBridgeFilename = msgKey;
-      if (state.bodyLoading[cacheKey]) {
-        bodyBox.textContent = T("chat.body_loading");
-      } else if (state.bodyCache[cacheKey]) {
-        renderSafeBlocks(bodyBox, state.bodyCache[cacheKey].body, state.bodyCache[cacheKey].truncated);
-      } else {
-        bodyBox.textContent = T("chat.body_load_failed_retry");
-      }
-      dig.appendChild(bodyBox);
     }
 
     if (replyCount > 0 || state.repliesOpen[msgKey]) {
@@ -2882,18 +2928,7 @@
         who.appendChild(discard);
       } else if ((m.read_pending || m.send_pending) && m.outbox_id && undoLeft(m) > 0) {
         // Not gone out yet: it can be taken back until undo_until (counting down in place).
-        var undo = document.createElement("button");
-        undo.type = "button";
-        undo.className = "pill-action";
-        undo.setAttribute("data-undo-until", String(m.undo_until));
-        undo.setAttribute("data-undo-label", undoKey(m));
-        keepWidth(undo, [T(undoKey(m), { n: 10 })]);
-        undo.textContent = T(undoKey(m), { n: undoLeft(m) });
-        undo.addEventListener("click", function (ev) {
-          ev.stopPropagation();
-          takeBack(m, undo);
-        });
-        who.appendChild(undo);
+        who.appendChild(undoButton(m, "pill-action", [T(undoKey(m), { n: 10 })]));
       } else if (m.read_pending || m.send_pending || m.mention_pending) {
         var sync = document.createElement("span");
         sync.className = "pill-read";
@@ -3107,7 +3142,7 @@
       if (key && Object.prototype.hasOwnProperty.call(savedReplyInputs, key)) {
         inp.value = savedReplyInputs[key];
         if (focusedReplyFor === key) {
-          inp.focus();
+          inp.focus({ preventScroll: true });   // drawn again: the reader may have scrolled away from it
           if (focusedReplySel && typeof inp.setSelectionRange === "function") {
             try {
               inp.setSelectionRange(focusedReplySel.start, focusedReplySel.end);

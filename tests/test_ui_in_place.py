@@ -388,6 +388,14 @@ run(async () => {
         self.assertIn("overflow: hidden auto;\n  padding: 20px 24px 24px;", rule(".chat-feed"))
         self.assertIn("margin-right: calc(100% + 48px - 100cqw);", rule(".chat-feed > *"))
         self.assertIn("min-height: var(--meta-height, 24px);", rule(".msg-meta"))
+        # The bar's bleed and inset are the digest's padding and the feed's padding below.
+        self.assertIn("padding: 13px 15px;", rule(".ai-digest"))
+        self.assertIn("padding: 20px 24px 24px;", rule(".chat-feed"))
+        # A letter's buttons come after its text: while a long text runs on below the feed, they stay at its edge.
+        actions = rule(".ai-digest > .msg-actions")
+        for declaration in ("position: sticky;", "bottom: calc(-1 * 24px);", "margin: 0 calc(-1 * 15px);",
+                            "padding: 4px 15px;", "background: var(--surface-subtle);", "z-index: 1;"):
+            self.assertIn(declaration, actions)
         self.assertIn("flex: 0 1 auto;", rule(".to-picker"))
         self.assertIn("min-height: 1.45em;", rule(".card-error"))
         # The rule works on what follows the error, so the error comes first in the markup of each note.
@@ -1021,6 +1029,149 @@ run(async () => {
     await page.settle();
     assert.equal(toast(), said);
     assert.ok(one(".ai-digest") && !all(".msg-actions .btn-soft").some(el => el.disabled));
+  }
+});
+""")
+
+    def test_an_open_letters_buttons_come_after_its_text_with_their_records_under_them(self):
+        # Mark as read, Hand off to AI, Ignore and Add reply come after the text, not between the digest and it; what
+        # was done stays under them. Pressing one moves nothing else of the letter.
+        self.node(CHAT + r"""
+chat.messages[1].key_points = ["A point"];
+run(async () => {
+  for (const [lang, labels] of [["en", ["Mark as read", "Hand off to AI…", "Ignore", "Add reply"]],
+                                ["zh", ["标为已读", "转到 AI…", "忽略", "追加回复"]],
+                                ["ja", ["既読にする", "AI に引き継ぐ…", "無視", "返信を追加"]]]) {
+    const page = card({client_handshake: () => ({ok: true, language: lang}), get_state: () => ({ok: true, language: lang})});
+    await page.ready;
+    await page.settle();
+    await open(page, "Title 2.md");
+    const dig = one(".ai-digest");
+    const kids = () => [...dig.children];
+    const at = selector => kids().findIndex(el => el.matches(selector));
+    const order = () => [".ai-digest-head", ".msg-full-body", ".msg-actions", ".msg-record-status",
+                         ".msg-handoff:not(.msg-record-status)"].map(at);
+    const before = order();
+    assert.ok(before.every(i => i >= 0), lang + ": " + before);
+    assert.deepEqual([...before].sort((a, b) => a - b), before, lang);   // digest, text, buttons, records
+    const row = dig.querySelector(".msg-actions");
+    assert.deepEqual(row.querySelectorAll("button").map(text), labels, lang);
+    const parts = kids();
+    page.fire(row.querySelectorAll("button").find(b => text(b) === labels[3]), "click");   // Add reply
+    await page.settle();
+    assert.ok(parts.every((el, i) => kids()[i] === el), lang);          // the same parts, in their places
+    assert.ok(at(".replies-wrap") > at(".msg-handoff:not(.msg-record-status)"), lang);   // what opens comes below
+    assert.ok(dig.querySelector(".msg-actions") === row, lang);
+    page.close && page.close();
+  }
+});
+""")
+
+    def test_a_letter_marked_as_read_from_its_buttons_counts_down_in_that_place(self):
+        # The row may be far from the title row (after a long text, kept at the feed's edge): the countdown takes the
+        # place of the button that was pressed, as wide, and the other buttons stay. Pressed, the letter waits again
+        # with the button back in its place; once the window is over, the button is grey there.
+        self.node(CHAT + r"""
+const waiting = {pending: true, unread: true, queue_key: "q2", read_by_me: false, read_pending: false, outbox_id: null,
+                 undo_until: null};
+const cancels = [];
+const queued = () => {
+  Object.assign(chat.messages[1], {pending: false, unread: false, queue_key: null, read_by_me: true, read_pending: true,
+                                   outbox_id: "t2", undo_until: Date.now() / 1000 + 9.5});
+  return {ok: true, queued: true, groups: ["o/g"]};
+};
+run(async () => {
+  for (const [lang, labels, undo] of [["en", ["Mark as read", "Hand off to AI…", "Ignore", "Add reply"], "Read · Undo (10s)"],
+                                      ["zh", ["标为已读", "转到 AI…", "忽略", "追加回复"], "已读 · 撤销（10 秒）"],
+                                      ["ja", ["既読にする", "AI に引き継ぐ…", "無視", "返信を追加"], "既読 · 元に戻す（10 秒）"]]) {
+    Object.assign(chat.messages[1], waiting);
+    const page = card({client_handshake: () => ({ok: true, language: lang}), get_state: () => ({ok: true, language: lang}),
+      mark_read: queued, client_mark_read: queued,
+      client_cancel_outbox: ids => {
+        cancels.push(ids);
+        Object.assign(chat.messages[1], waiting);
+        return {ok: true, results: [{id: ids[0], outcome: "cancelled", group: "o/g", filename: "2.md", kind: "read"}],
+                groups: ["o/g"]};
+      }});
+    await page.ready;
+    await page.settle();
+    await open(page, "Title 2.md");
+    const buttons = () => one(".msg-actions").querySelectorAll("button");
+    const shown = () => buttons().map(b => [text(b), b.disabled]);
+    const widest = labels[0] + "\n" + undo;
+    assert.deepEqual(shown(), labels.map(l => [l, false]), lang);
+    assert.equal(buttons()[0].getAttribute("data-widest"), widest, lang);
+    const mark = async () => {
+      page.fire(buttons()[0], "click");
+      await page.settle();
+      await window.DotBridgeV2.refresh();                 // the event that brings the snapshot with the receipt
+      await page.settle();
+    };
+    await mark();
+    const slot = buttons()[0];
+    assert.deepEqual(shown(), [[undo, false], [labels[1], true], [labels[2], true], [labels[3], false]], lang);
+    assert.ok(slot.hasAttribute("data-undo-until") && slot.getAttribute("data-widest") === widest, lang);
+    assert.ok(one(".msg-meta [data-undo-until]"), lang);                // the title row says it too
+    page.fire(slot, "click");
+    await page.settle();
+    assert.deepEqual(cancels.at(-1), ["t2"], lang);
+    assert.deepEqual(shown(), labels.map(l => [l, false]), lang);       // waiting again, each button in its place
+    assert.equal(all("[data-undo-until]").length, 0, lang);
+    await mark();
+    chat.messages[1].undo_until = Date.now() / 1000 - 1;                // its window over
+    await window.DotBridgeV2.refresh();
+    await page.settle();
+    assert.deepEqual(shown()[0], [labels[0], true], lang);
+    assert.equal(buttons()[0].getAttribute("data-widest"), widest, lang);
+    page.close && page.close();
+  }
+});
+""")
+
+    def test_add_reply_brings_its_field_into_view_when_it_opens_out_of_it(self):
+        # From the row kept at the feed's edge below a long text, the field opens further down: it is brought into
+        # view, ready to be typed in. Opened in view, nothing moves.
+        self.node(CHAT + r"""
+const page = card();
+run(async () => {
+  await page.ready;
+  await page.settle();
+  const feed = $("chat-feed");
+  const proto = Object.getPrototypeOf(feed);
+  const rect = proto.getBoundingClientRect;
+  const moved = [];
+  let fieldTop = 0;
+  proto.getBoundingClientRect = function () {
+    if (this === feed) return {top: 0, bottom: 500, height: 500, left: 0, right: 0, width: 0};
+    if (this.classList.contains("reply-inline-input")) {
+      return {top: fieldTop, bottom: fieldTop + 30, height: 30, left: 0, right: 0, width: 0};
+    }
+    return rect.call(this);
+  };
+  proto.scrollIntoView = function (how) { moved.push([this.className, how]); };
+  const focus = proto.focus, focused = [];
+  proto.focus = function (how) { focused.push([this.className, how]); return focus.call(this, how); };
+  for (const [title, top, expected] of [["Title 2.md", 900, [["reply-inline-input", {block: "nearest"}]]],
+                                        ["Title 3.md", 300, []]]) {
+    fieldTop = top;
+    await open(page, title);
+    moved.length = 0;
+    page.fire(all(".msg-actions button").find(b => text(b) === "Add reply"), "click");
+    await page.settle();
+    assert.deepEqual(moved, expected, title);
+    assert.ok(document.activeElement === one(".reply-inline-input"), title);
+    // Drawn again while it has the focus (a refresh): it keeps it, and the view stays where the reader has it.
+    focused.length = 0;
+    fieldTop = 900;
+    // A new snapshot draws the letter again; a field that looks the same is kept (with its focus), so this one is
+    // made to look different: it is put in anew and given the focus again.
+    one(".reply-inline-input").setAttribute("placeholder", "");
+    chat.messages[0].summary += ".";
+    await window.DotBridgeV2.refresh();
+    await page.settle();
+    assert.ok(document.activeElement === one(".reply-inline-input"), title);
+    assert.ok(focused.length > 0, title);
+    assert.deepEqual([moved, focused.map(f => f[1])], [expected, focused.map(() => ({preventScroll: true}))], title);
   }
 });
 """)
