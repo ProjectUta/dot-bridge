@@ -3626,6 +3626,7 @@
         deviceFileMenuEl: deviceFileMenuEl,
         onToast: showToast,
         setChildren: setChildren,
+        twoStep: twoStep,
         onUpdateJumpLatest: scheduleJumpLatestUpdate,
         renderComposerChrome: renderComposerChrome,
         getLanguage: function () {

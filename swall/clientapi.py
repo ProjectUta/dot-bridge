@@ -1533,7 +1533,8 @@ class ClientApi(SetupApi):
     def client_cancel_outbox(self, ids):
         """Take back read receipts or letters that have not gone out (outbox.cancel), each: in its undo window,
         waiting to be tried again, or failed. A letter's draft comes back, for the composer. Replaces the old
-        discard, which took failed ones only."""
+        discard, which took failed ones only. The read receipt of a device message is taken back the same way
+        (device_mail.cancel); it names no group."""
         lang = self._lang()
         if (not isinstance(ids, list) or not 1 <= len(ids) <= 50 or len(set(ids)) != len(ids)
                 or not all(isinstance(i, str) and 0 < len(i) <= 64 for i in ids)):
@@ -1549,13 +1550,20 @@ class ClientApi(SetupApi):
                                   if r.get("id") == id), None)
                 if delivered:
                     row, outcome = delivered, "already_delivered"
-            elif row["group"] in self._repos and row["kind"] != "device":
+            elif row["kind"] == "device":
+                try:
+                    outcome, row = device_mail.cancel(self._store, id)
+                except ValueError:
+                    outcome = "gone"
+            elif row["group"] in self._repos:
                 try:
                     outcome, row = outbox.cancel(self._store, self._repos[row["group"]], id)
                 except ValueError:
                     outcome = "gone"
             entry = dict(id=id, outcome=outcome)
-            if row:
+            if row and row["kind"] == "device":
+                entry.update(kind="device", message=row["envelope"].get("message"))
+            elif row:
                 entry.update(group=row["group"], filename=row["filename"], kind=row["kind"])
                 groups.add(row["group"])
                 if row["kind"] == "compose" and outcome in ("cancelled", "maybe_delivered"):

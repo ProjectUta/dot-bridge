@@ -419,11 +419,12 @@ def cancel(store, repo, id):
         lock.__exit__(None, None, None)
 
 
-def wait_seconds(state, longest, now=None):
-    """How long the delivery worker may sleep: until the next task is due (an undo window ending), at most longest."""
+def wait_seconds(state, longest, now=None, *, device=False):
+    """How long the delivery worker may sleep: until the next task is due (an undo window ending), at most longest.
+    device: for the device worker (webui._watch_devices), its tasks only; else the groups' only."""
     now = time.time() if now is None else now
     due = [r.get("next_attempt", 0) for r in state["outbox"].values()
-           if r["status"] == "pending" and r["kind"] != "device" and r.get("next_attempt", 0) > now]
+           if r["status"] == "pending" and (r["kind"] == "device") == device and r.get("next_attempt", 0) > now]
     return max(0.05, min([longest, *(when - now for when in due)]))
 
 

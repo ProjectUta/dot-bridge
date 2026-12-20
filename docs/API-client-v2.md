@@ -1895,6 +1895,8 @@ main.py send-status ID [--json]
 - `maybe_delivered`：撤下了，但联不上网，没能核对候选提交是否已推出去：回执若其实推出去了，下次扫描记为别处已读；发信若带 @ 提醒，提醒仍记为欠发，信确实到了远端才会发出。
 - `gone`：没有这个任务了（已撤回过）。
 
+设备消息的回执（`client_devices_messages` 行里的 `outbox_id`）也用这个接口撤回，同一套结果：`cancelled` 后消息回到未读；`busy` 是设备仓库正在同步；`maybe_delivered` 是它试推过，下次同步为准（推出去了就显示已读）。这一项的结果是 `{id, outcome, kind: "device", message}`，不带 `group`，也不计入 `groups`。页面上窗口里，消息卡片上“标为已读”的位置（刚按下的地方）是“已读 · 撤销（N 秒）”，标题行也有；窗口过后试过还没推出去的，同一处给“取消”；失败的（不再自动重试）在同一处给“丢弃”，再点一次确认。撤回后消息回到未读，“标为已读”回到原处。
+
 页面里丢弃失败任务要再点一次确认；丢弃发信任务先确认写信框是空的，草稿放回写信框（撤回期间切到了别的群，就等回到那个群、写信框空着时再放回）。
 
 ```json
@@ -2120,7 +2122,11 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 {"args":["send",{"to":"<对端 ID>","body":"列出交付清单"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<任务 ID>","launched":false,"groups":[]}}
 ```
 
-`queued` 只代表已入队。
+```json
+{"args":["read",{"id":"<消息 ID>"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<回执任务 ID>","launched":false,"groups":[],"undo_until":1800000010.0}}
+```
+
+`queued` 只代表已入队。标已读（`read`）另回 `undo_until`：回执等到这个时刻才推送，此前可用 `client_cancel_outbox([job])` 撤回。
 
 ### 会话
 
@@ -2148,7 +2154,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 {"args":["<对端 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":1,"body":"列出交付清单","read":false,"delivery":"published","handoff_ready":false}]}}
 ```
 
-会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。转交和接手都不算已读：不排回执，来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），已读的消息转交过也能再转（`handoff_ready`），回执还在同步或同步失败时也一样。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
+会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id`、`attempts` 和 `undo_until`：确认已读后回执同群信一样先等 10 秒撤销窗口才推送，期间页面显示“已读 · 撤销（N 秒）”，用 `client_cancel_outbox([outbox_id])` 撤回，消息回到未读。窗口过后试过还没推出去的（`attempts` 大于 0）可以取消；失败的（`receipt` 为 failed）不再重试，再确认已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。转交和接手都不算已读：不排回执，来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），已读的消息转交过也能再转（`handoff_ready`），回执还在同步或同步失败时也一样。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
 
 #### 文件气泡与管理
 

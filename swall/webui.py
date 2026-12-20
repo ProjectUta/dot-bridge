@@ -2427,6 +2427,8 @@ def _watch_devices(api, stop, *, setup=False):
                 next_probe, failures = now + interval, 0
             if next_probe > time.monotonic():
                 delay = min(delay, max(0.1, next_probe - time.monotonic()))
+            # A read receipt goes out when its undo window ends, not up to a delay later.
+            delay = outbox.wait_seconds(state, delay, device=True)
         except LockBusy:
             delay = 1
         except Exception:

@@ -2201,6 +2201,8 @@
   var deviceMembers = deviceMode === "active" || deviceMode === "alarm" ? [desk, laptop] : [desk];
   var deviceRequests = [deviceRequest];
   var deviceReceipt = null;
+  // Whether a message marked as read could be handed off before: it can again once its receipt is taken back.
+  var deviceHandoffBefore = {};
   var previewCounter = 0;
   var deviceLetters = [
     {from: laptop.id, to: desk.id, id: "a".repeat(64), seq: 1, at: "2026-01-02T12:00:00Z",
@@ -2376,9 +2378,12 @@
     if (["approve", "reject"].includes(action))
       deviceRequests = deviceRequests.filter(function (m) { return m !== request; });
     if (action === "read" && item) {
-      // As the backend: read, it goes again only when it was handed off before (a card always can).
-      item.read = true;
-      item.handoff_ready = Boolean(item.handoff_ready && (item.card || (item.handoffs || []).length));
+      deviceHandoffBefore[item.id] = item.handoff_ready;
+      // As the backend: the receipt waits its undo window (cancelOutbox until then), then it is read; it goes
+      // again only when it was handed off before (a card always can).
+      Object.assign(item, { receipt: "pending", outbox_id: "device-read-" + item.id.slice(0, 16),
+        undo_until: Date.now() / 1000 + 10, attempts: 0,
+        handoff_ready: Boolean(item.handoff_ready && (item.card || (item.handoffs || []).length)) });
     }
     if (action === "send") deviceLetters.push(Object.assign({}, envelope, {id: hash, seq: deviceLetters.length + 1,
       from: laptop.id, at: new Date().toISOString(), delivery: "pending", read: false}));
@@ -2750,6 +2755,12 @@
     devicesMessages: function (peer, project) {
       if (isPywebviewPresent()) return callApi("client_devices_messages", [peer, project || "all"]);
       if (deviceMode !== "active") return Promise.resolve({ok: false, error: previewText("transfer.disabled")});
+      deviceLetters.forEach(function (r) {   // its undo window over: the receipt has gone out
+        if (r.receipt === "pending" && !(r.undo_until > Date.now() / 1000)) {
+          r.read = true;
+          ["receipt", "outbox_id", "undo_until", "attempts"].forEach(function (k) { delete r[k]; });
+        }
+      });
       return Promise.resolve({ok: true, messages: deviceLetters.filter(function (r) {
         if (!thread(r, peer)) return false;
         if (!project || project === "all") return true;
@@ -3370,6 +3381,15 @@
       }
       var groups = [];
       var results = ids.map(function (id) {
+        var receipt = deviceLetters.find(function (r) { return r.outbox_id === id; });
+        if (receipt) {   // a device message's read receipt: unread again (device_mail.cancel), it names no group
+          if (!(receipt.undo_until > Date.now() / 1000)) return { id: id, outcome: "gone", kind: "device" };
+          ["receipt", "outbox_id", "undo_until", "attempts"].forEach(function (k) { delete receipt[k]; });
+          receipt.handoff_ready = receipt.id in deviceHandoffBefore ? deviceHandoffBefore[receipt.id]
+            : receipt.analysis_state === "ready";   // as before it was marked as read
+          delete deviceHandoffBefore[receipt.id];
+          return { id: id, outcome: "cancelled", kind: "device", message: receipt.id };
+        }
         var found = null;
         Object.keys(mockState.messagesByGroup).forEach(function (group) {
           (mockState.messagesByGroup[group] || []).forEach(function (m) {

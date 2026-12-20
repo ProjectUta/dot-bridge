@@ -2293,7 +2293,11 @@
       peerDrafts: new Map(),
       lastFeedSig: "",
       lastSidebarSig: "",
-      scrollToLatest: false
+      scrollToLatest: false,
+      undoTicker: null,
+      // Messages marked as read here while their conversation is shown: id -> {handoff: the words their handoff
+      // button had then, or null}. Their button row stays as it was until another conversation is shown.
+      markedHere: new Map()
     };
 
     var chatOnboarding = createDeviceOnboarding({
@@ -2417,6 +2421,7 @@
 
     function leavePeer() {
       if (!st.activePeerId) return;
+      st.markedHere.clear();
       // A late response must not revive a dialog, even after switching back to this peer.
       st.actionSerial += 1;
       st.refreshSerial += 1;
@@ -3204,7 +3209,8 @@
 
       var feedSig = JSON.stringify([
         getLang(), st.activePeerId, st.activeFilter, statusKind, st.status && st.status.warning,
-        st.messagesError, st.messages, Array.from(st.expandedRiskyFiles).sort()
+        st.messagesError, st.messages, Array.from(st.expandedRiskyFiles).sort(), st.messages.map(undoOn),
+        Array.from(st.markedHere.keys())
       ]);
       if (st.lastFeedSig === feedSig) return;
       st.lastFeedSig = feedSig;
@@ -3243,6 +3249,9 @@
         st.messages.forEach(function (msg) {
           feed.appendChild(buildMessageCard(msg, peerName));
         });
+      }
+      if (st.undoTicker === null && feed.querySelector("[data-device-undo-until]")) {
+        st.undoTicker = setInterval(tickUndo, 250);
       }
 
       if (st.scrollToLatest || (wasAtBottom && savedScroll > 0)) {
@@ -3984,6 +3993,105 @@
       return null;
     }
 
+    // A read receipt that has not gone out can be taken back until undo_until, as a letter's (chat.js): the same
+    // words, counting down in place; once the window has ended the conversation is fetched again (syncing now).
+    function undoLeft(msg) {
+      return typeof msg.undo_until === "number" ? Math.ceil(msg.undo_until - Date.now() / 1000) : 0;
+    }
+
+    function undoOn(msg) {
+      return msg.receipt === "pending" && Boolean(msg.outbox_id) && undoLeft(msg) > 0;
+    }
+
+    function tickUndo() {
+      var ended = false;
+      var shown = host.chatFeedEl.querySelectorAll("[data-device-undo-until]");
+      Array.prototype.forEach.call(shown, function (btn) {
+        var left = Math.ceil(Number(btn.getAttribute("data-device-undo-until")) - Date.now() / 1000);
+        if (left <= 0) ended = true;
+        else btn.textContent = DotBridgeI18n.T("chat.read_undo", { n: left });
+      });
+      if (ended || !shown.length) {
+        clearInterval(st.undoTicker);
+        st.undoTicker = null;
+      }
+      if (ended) refresh();
+    }
+
+    // Take the receipt back (client_cancel_outbox: device_mail.cancel), as a letter's (chat.js takeBack): the
+    // message is unread again. failedKey: what is said when that could not be done.
+    function takeBack(msg, btn, failedKey) {
+      btn.disabled = true;
+      Promise.resolve(window.DotBridgeData.cancelOutbox([msg.outbox_id])).then(function (res) {
+        var row = res && Array.isArray(res.results) ? res.results[0] : null;
+        if (!res || res.ok === false || !row) {
+          btn.disabled = false;
+          toast((res && res.error) || DotBridgeI18n.T(failedKey));
+          return;
+        }
+        if (row.outcome === "gone") toast(DotBridgeI18n.T("chat.undo_gone"));
+        else if (row.outcome === "maybe_delivered") toast(DotBridgeI18n.T("chat.undo_maybe"), 4000);
+        refresh();   // unread again, or what it is now
+      }).catch(function () {
+        btn.disabled = false;
+        toast(DotBridgeI18n.T(failedKey));
+      });
+    }
+
+    // The countdown button: in a message's title row (cls "pill-action", where its receipt badge is), and in the
+    // button row where "Mark as read" was pressed ("btn-soft"; a task card has no receipt badge, only this one).
+    function undoButton(msg, cls) {
+      var btn = el("button", cls);
+      btn.setAttribute("data-device-undo-until", String(msg.undo_until));
+      keepWidth(btn, [DotBridgeI18n.T("chat.read_undo", { n: 10 })]);
+      btn.textContent = DotBridgeI18n.T("chat.read_undo", { n: undoLeft(msg) });
+      btn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        if (!btn.disabled) takeBack(msg, btn, "chat.undo_failed");
+      });
+      return btn;
+    }
+
+    // Its window over, a receipt that was tried and has not gone out (offline) can be cancelled, and one that
+    // failed (it is not tried again) discarded, pressed twice (the group chat's twoStep), as a letter's and in its
+    // words. The button stands where "Mark as read" was, which comes back there. None for a receipt about to go out.
+    function receiptAction(msg) {
+      if (!msg.outbox_id || undoOn(msg)) return null;
+      if (msg.receipt === "failed") {
+        var discard = el("button", "btn-soft", DotBridgeI18n.T("chat.discard_btn"));
+        host.twoStep(discard, "chat.discard_btn", "chat.discard_confirm", function () {
+          takeBack(msg, discard, "chat.discard_failed");
+        });
+        return discard;
+      }
+      if (msg.receipt !== "pending" || !(msg.attempts > 0)) return null;
+      var cancel = el("button", "btn-soft", DotBridgeI18n.T("chat.cancel_task_btn"));
+      cancel.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        if (!cancel.disabled) takeBack(msg, cancel, "chat.undo_failed");
+      });
+      return cancel;
+    }
+
+    // What stands where "Mark as read" is on a message from the peer: that button while no receipt is queued; the
+    // receipt's countdown, Cancel or Discard while one is. Else (read, or its receipt about to go out) nothing, or,
+    // marked as read here (st.markedHere), that button grey in its place.
+    function readSlot(msg) {
+      if (!msg.read && !msg.receipt) {
+        var readBtn = el("button", "btn-soft", t("mark_read_btn"));
+        readBtn.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+          if (!readBtn.disabled) promptMarkRead(msg, readBtn);
+        });
+        return readBtn;
+      }
+      var action = msg.read ? null : undoOn(msg) ? undoButton(msg, "btn-soft") : receiptAction(msg);
+      if (action || !st.markedHere.has(msg.id)) return action;
+      var done = el("button", "btn-soft", t("mark_read_btn"));
+      done.disabled = true;
+      return done;
+    }
+
     function buildHandoffCardMessage(msg, peerName, isMine, senderDev) {
       var cardState = typeof msg.card_state === "string" ? msg.card_state : (isMine ? "sent" : "pending");
       var isPending = !isMine && cardState === "pending";
@@ -4063,14 +4171,10 @@
           if (!continueBtn.disabled) openContinueCardModal(msg, continueBtn);
         });
         acts.appendChild(continueBtn);
-        if (!msg.read && msg.receipt !== "pending") {
-          var cardReadBtn = el("button", "btn-soft", t("mark_read_btn"));
-          cardReadBtn.addEventListener("click", function (ev) {
-            ev.stopPropagation();
-            if (!cardReadBtn.disabled) promptMarkRead(msg, cardReadBtn);
-          });
-          acts.appendChild(cardReadBtn);
-        }
+        // A receipt waiting or failed: no "Mark as read" (it would be refused, the receipt is queued), but its
+        // countdown, Cancel or Discard in its place (readSlot).
+        var cardReadSlot = readSlot(msg);
+        if (cardReadSlot) acts.appendChild(cardReadSlot);
         article.appendChild(acts);
         var cardRecords = Array.isArray(msg.handoffs) ? msg.handoffs : [];
         article.appendChild(window.DotBridgeHandoff.recordLine(
@@ -4120,6 +4224,8 @@
       } else {
         if (msg.read) {
           who.appendChild(el("span", "device-delivery-pill device-delivery-pill--read", t("delivery_read")));
+        } else if (undoOn(msg)) {
+          who.appendChild(undoButton(msg, "pill-action"));
         } else if (msg.receipt === "pending") {
           who.appendChild(el("span", "device-delivery-pill device-delivery-pill--pending", t("receipt_pending")));
         } else if (msg.receipt === "failed") {
@@ -4161,8 +4267,14 @@
         var acts = el("div", "msg-actions");
         var hasActs = false;
 
-        if (msg.handoff_ready) {
-          var softHandoff = el("button", "btn-soft", t(msg.read ? "handoff_again" : "handoff_btn"));
+        // Marked as read here, its row stays as it was until another conversation is shown: a handoff it no longer
+        // offers (it is marked as read) grey in its place, and the countdown where "Mark as read" was pressed.
+        // Nothing below moves, and it is taken back where it was done.
+        var kept = st.markedHere.get(msg.id);
+        if (msg.handoff_ready || (kept && kept.handoff)) {
+          var softHandoff = el("button", "btn-soft",
+            t(!msg.handoff_ready ? kept.handoff : msg.read ? "handoff_again" : "handoff_btn"));
+          softHandoff.disabled = !msg.handoff_ready;
           softHandoff.addEventListener("click", function (ev) {
             ev.stopPropagation();
             if (!softHandoff.disabled) openHandoffModal(msg, softHandoff);
@@ -4171,20 +4283,19 @@
           hasActs = true;
         }
 
-        if (!msg.read && msg.receipt !== "pending") {
-          var readBtn = el("button", "btn-soft", t("mark_read_btn"));
-          readBtn.addEventListener("click", function (ev) {
-            ev.stopPropagation();
-            if (!readBtn.disabled) promptMarkRead(msg, readBtn);
-          });
-          acts.appendChild(readBtn);
+        // A receipt waiting or failed: no "Mark as read" (it would be refused, the receipt is queued), but its
+        // countdown, Cancel or Discard in its place (readSlot; the title row counts down too).
+        var readSlotBtn = readSlot(msg);
+        if (readSlotBtn) {
+          acts.appendChild(readSlotBtn);
           hasActs = true;
         }
 
         if (hasActs) card.appendChild(acts);
-        // Where it was handed off last, as on a letter's card: kept, empty, while it can be handed off.
+        // Where it was handed off last, as on a letter's card: kept, empty, while it can be handed off (or could,
+        // before it was marked as read here).
         var records = Array.isArray(msg.handoffs) ? msg.handoffs : [];
-        if (records.length || msg.handoff_ready) {
+        if (records.length || msg.handoff_ready || (kept && kept.handoff)) {
           card.appendChild(window.DotBridgeHandoff.recordLine(records.length ? records[records.length - 1] : null,
             function (text) { toast(text); }));
         }
@@ -4211,6 +4322,8 @@
       if (msg.from !== st.activePeerId || modalHost.isOpen()) return;
       var ticket = ++st.actionSerial;
       var values = { id: msg.id };
+      // What its row has now, kept once it is marked as read (buildMessageCard).
+      var kept = { handoff: !msg.card && msg.handoff_ready ? "handoff_btn" : null };
       btn.disabled = true;
       window.DotBridgeData.devicesPreview("read", values).then(function (preview) {
         btn.disabled = false;
@@ -4236,8 +4349,9 @@
                 toast((res && res.error) || t("op_failed"));
                 return;
               }
-              toast(t("read_queued"));
-              refresh();
+              // Its countdown takes the place of the button that was pressed, which says it: no toast.
+              st.markedHere.set(msg.id, kept);
+              refresh();  // the message then says "Read · Undo (10s)", then "Read · Syncing"
             }).catch(function () {
               if (!modal.isOpen()) return;
               modal.close();
