@@ -245,7 +245,10 @@ def _api_option(row):
 
 
 def analysis_options(config, data, *, status=None):
-    """Every analysis engine, independently of handoff targets. Those not available stay listed: pages grey them out."""
+    """The analysis engines this device has, independently of handoff targets: the command lines detected here (one
+    that cannot be used, as one signed out, greyed out with why) and the APIs set up here. One not installed or not set
+    up is not listed at all: nothing here suggests installing an AI. The backend in use is listed even when it cannot
+    be used (greyed out, with why)."""
     backend, _ = selection(config, data)
     if status is None:
         from .setupapi import cli_status
@@ -256,8 +259,9 @@ def analysis_options(config, data, *, status=None):
     options = []
     for cli in clients:
         available, why = selectable(config, cli["id"], status=dict(cli=clients, api=providers))
-        options.append(dict(id=cli["id"], label=cli["label"], available=available, detail=why or cli["version"]))
-    options.extend(_api_option(row) for row in providers)
+        if cli["installed"] or cli["id"] == backend:
+            options.append(dict(id=cli["id"], label=cli["label"], available=available, detail=why or cli["version"]))
+    options.extend(_api_option(row) for row in providers if row["configured"] or row["id"] == backend)
     from . import i18n
     options.append(option(config, "none", lang=i18n.current(data)))
     return dict(backend=backend, providers=providers, options=options)

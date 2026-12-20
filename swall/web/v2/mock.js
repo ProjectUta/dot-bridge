@@ -1831,7 +1831,7 @@
     var opts = [];
     st.cli.forEach(function (c) {
       var avail = Boolean(c.installed && c.version && c.logged_in !== false);   // backends.cli_usable
-      if (avail || st.backend === c.id) {
+      if (c.installed || st.backend === c.id) {   // backends.analysis_options: detected, greyed out when unusable
         opts.push({
           id: c.id,
           label: c.label,

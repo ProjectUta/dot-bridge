@@ -1688,7 +1688,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 「更多设置」折叠区与引导共用 `client_preferences`、`client_setup_status`、`client_set_backend`、`client_api_providers`、`client_api_save`、`client_api_test`、`client_api_delete`。对应的 JS 方法为 `preferences`、`setupStatus`、`setSetupBackend`、`apiProviders`、`apiSave`、`apiTest`、`apiDelete`。用 `configured` 判断凭据状态。兼容旧引导的 `masked_tail` 仅为固定占位符或 null，不含密钥字符。
 
-返回当前分析后端和三种 API 协议的状态。引导和设置页用 `options` 显示全部 CLI、API 和 `none`，不可用的 `available` 为 false，设置页标“不可用”并置灰，引导只让用户选可用的。登录状态探测不到的 CLI（Antigravity）可以选，`detail` 为“登录状态未知”。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处；设备交接卡片可以另请已配置的 API 给建议（见 `client_device_card_continue`），不检出、不在本机打开。
+返回当前分析后端和三种 API 协议的状态。引导和设置页用 `options` 显示本机检测到的 CLI、已配置的 API 和 `none`。没检测到的 CLI、没配置的 API 不列，也不提示安装。检测到但用不了的（例如 CLI 没登录）`available` 为 false，`detail` 写原因，设置页置灰，引导只让用户选可用的。登录状态探测不到的 CLI（Antigravity）可以选，`detail` 为“登录状态未知”。当前后端即使不可用也列出。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处；设备交接卡片可以另请已配置的 API 给建议（见 `client_device_card_continue`），不检出、不在本机打开。
 
 ```json
 {
@@ -1696,12 +1696,9 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
   "result": {
     "backend": "claude",
     "options": [
-      {"id":"claude","label":"Claude","available":true,"detail":"claude"},
+      {"id":"claude","label":"Claude","available":true,"detail":"2.1.3"},
       {"id":"codex","label":"Codex","available":false,"detail":"请先确认 CLI 登录状态"},
-      {"id":"agy","label":"Antigravity","available":false,"detail":"请先确认 CLI 登录状态"},
-      {"id":"api-anthropic","label":"Anthropic API","available":false,"detail":"请先保存 API 密钥"},
       {"id":"api-openai","label":"OpenAI 兼容 API","available":true,"detail":"gpt-5.4-mini"},
-      {"id":"api-gemini","label":"Gemini API","available":false,"detail":"请先保存 API 密钥"},
       {"id":"none","label":"不使用 AI 分析","available":true,"detail":"跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。请确认是否跳过。"}
     ],
     "providers": [

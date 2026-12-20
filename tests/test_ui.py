@@ -533,10 +533,9 @@ class ReviewTests(unittest.TestCase):
             settings = webui.Api(self.config, self.store).get_settings()
             self.assertEqual({call.args[1] for call in resolve.call_args_list}, set(webui.backends.LABELS))
         self.assertEqual(settings["backend"], "codex")
-        # Backends that are not available stay listed. The page marks them and greys them out.
-        self.assertEqual([o["id"] for o in settings["options"]],
-                         [*webui.backends.LABELS, *webui.backends.apibackends.LABELS, "none"])
-        self.assertEqual([o["id"] for o in settings["options"] if o["available"]], ["codex", "none"])
+        # Backends that are not installed are not listed at all.
+        self.assertEqual([o["id"] for o in settings["options"]], ["codex", "none"])
+        self.assertTrue(settings["options"][0]["available"])
         targets = settings["handoff_targets"]
         self.assertEqual(targets["suggested"], "codex")
         self.assertEqual([o["id"] for o in targets["options"]], ["claude", "codex", "agy", "codex-cli", "file", "clipboard"])
