@@ -5,7 +5,7 @@
  * is preselected for a saved target this device no longer has. Handing off is not marking as read: the letter
  * stays where it is and can go again, elsewhere. A group letter can also go to a Claude Code session already
  * running in its working folder (the next one to speak there, or one chosen): only where the user ticked the hooks
- * that take it in.
+ * that take it in. Linking a folder from here offers the working folder card's reminder tick.
  * Every text from the backend (titles, labels, folders, errors) is put on the page with textContent only. */
 (function () {
   "use strict";
@@ -226,7 +226,9 @@
 
   // One group's (or the device messages') working folder: where an AI session for it starts, or a button that
   // links one. label names the group when there are several. linkNote: what linking writes, said under the button
-  // (a group's folder gets the sidebar card's sentence on .claude/settings.local.json).
+  // (a group's folder gets the sidebar card's sentence on .claude/settings.local.json). linkTick: a group's folder
+  // also gets the card's reminder tick above that sentence ({checked, disabled, onChange}), as the setup wizard's link
+  // dialog has it: what goes into the folder's Claude settings is the user's to say.
   function folderRow(info, opts) {
     var row = el("div", "device-handoff-row handoff-folder-row");
     var text = info.workspace_state === "linked" ? T("handoff.folder", { folder: info.workspace })
@@ -240,6 +242,21 @@
         if (!btn.disabled) opts.onLink(btn);
       });
       row.appendChild(btn);
+    }
+    if (opts.linkTick) {
+      var tick = el("label", "sheet-check-row handoff-link-tick");
+      var box = el("input", "sheet-checkbox");
+      box.type = "checkbox";
+      box.checked = Boolean(opts.linkTick.checked);
+      box.disabled = Boolean(opts.linkTick.disabled);
+      box.addEventListener("change", function () {
+        if (typeof opts.linkTick.onChange === "function") opts.linkTick.onChange(box.checked);
+      });
+      var copy = el("span", "sheet-check-copy");
+      copy.appendChild(el("span", "setting-label", T("groupadmin.workdir_hooks_label")));
+      tick.appendChild(box);
+      tick.appendChild(copy);
+      row.appendChild(tick);
     }
     if (opts.linkNote) row.appendChild(el("div", "device-dialog-hint handoff-link-note", opts.linkNote));
     return row;
@@ -294,6 +311,7 @@
     var attempted = false;
     var picker = null;
     var noted = {};
+    var linkTicks = {};
     var ticked = {};
     var modeSelect = null;
     var sessionSelect = null;
@@ -419,15 +437,24 @@
       while (foldersEl.firstChild) foldersEl.removeChild(foldersEl.firstChild);
       var several = preview.groups.length > 1;
       preview.groups.forEach(function (g) {
-        // Said where the folder can be linked, and kept once linked: what linking wrote, and nothing moves.
-        if (g.workspace_state !== "linked") noted[g.group] = true;
+        // Said where the folder can be linked, and kept once linked: what linking wrote, and nothing moves. The
+        // reminder's tick with it: as the working folder card would open with it (session_hooks), what linking
+        // writes is what it says; once linked it shows what the folder has, greyed (the card changes it).
+        var linked = g.workspace_state === "linked";
+        if (!linked) noted[g.group] = true;
+        if (!linked && !(g.group in linkTicks)) linkTicks[g.group] = Boolean(g.session_hooks);
         foldersEl.appendChild(folderRow(g, {
           label: several ? g.label : null,
           linkNote: noted[g.group] ? T("groupadmin.workdir_card_desc") : null,
+          linkTick: noted[g.group] ? {
+            checked: linked ? Boolean(g.session_hooks) : linkTicks[g.group],
+            disabled: linked,
+            onChange: function (checked) { linkTicks[g.group] = checked; }
+          } : null,
           onLink: function (btn) {
             btn.disabled = true;
             chooseAndLink(g.workspace, function (path) {
-              return window.DotBridgeData.linkWorkdir(g.group, path);
+              return window.DotBridgeData.linkWorkdir(g.group, path, true, Boolean(linkTicks[g.group]));
             }, function (error, cancelled) {
               btn.disabled = false;
               if (cancelled) return;

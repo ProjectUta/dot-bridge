@@ -752,6 +752,60 @@ run(async () => {
 });
 """)
 
+    def test_linking_from_the_handoff_dialog_offers_the_reminders_tick(self):
+        # Round three left it to this line (its review N4): linking a folder from the handoff dialog says what it
+        # writes and offers the working folder card's reminder tick, as the setup wizard's link dialog does; it
+        # starts as the card would (session_hooks), and what it says goes with the link. Once linked it stays where
+        # it was, greyed, saying what the folder has. Positive control: left as it was, linking writes the reminder.
+        self.node(CHAT + r"""
+const option = (id, label, kind, folder) => ({id, label, kind, folder, modes: [kind === "file" ? "folder" : "new"],
+  logged_in: null});
+const view = {options: [option("codex", "Codex", "app", "yes"), option("file", "Just open the handoff folder", "file", "no")],
+  default: null, default_missing: null, default_missing_label: null, suggested: "codex"};
+const calls = [];
+let linked = null;
+const preview = () => ({ok: true, token: "t" + calls.length, letters: [{group: "o/g", filename: "2.md", source: "pending",
+  title: "Title 2.md"}], groups: [{group: "o/g", label: "G", workspace: linked ? "/work/g" : null,
+  workspace_state: linked ? "linked" : "missing", reviewed_copy: "/data/g/.bridge", running_hooks: false,
+  session_hooks: linked ? linked.hooks : true}], targets: copy(view), sessions: [], blocked: []});
+const page = card({handoff_preview: preview, client_choose_workdir: () => ({path: "/work/g"}),
+                   client_link_workdir: (...args) => { calls.push(args); linked = {hooks: args[3]};
+                                                      return {ok: true, session_hooks: args[3]}; }});
+const dialog = async () => {
+  page.fire(all(".msg-actions .btn-soft").find(el => text(el) === "Hand off to AI…"), "click");
+  await page.settle();
+  return one(".handoff-modal");
+};
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  let modal = await dialog();
+  const tick = () => modal.querySelector(".handoff-link-tick input");
+  assert.equal(text(modal.querySelector(".handoff-link-tick")), window.DotBridgeI18n.T("groupadmin.workdir_hooks_label"));
+  assert.deepEqual([tick().checked, tick().disabled, tick().className], [true, false, "sheet-checkbox"]);
+  const row = modal.querySelector(".handoff-folder-row");
+  const before = [...row.children].map(el => el.className);
+  tick().checked = false;
+  page.fire(tick(), "change");
+  page.fire(modal.querySelectorAll("button").find(el => text(el) === "Link a working folder…"), "click");
+  await page.settle();
+  assert.deepEqual(calls, [["o/g", "/work/g", true, false]]);   // the tick goes with the link
+  assert.deepEqual([tick().checked, tick().disabled], [false, true]);   // what the folder has now, greyed
+  assert.deepEqual([...modal.querySelector(".handoff-folder-row").children].map(el => el.className),
+                   before.filter(name => name !== "btn-soft"));   // the tick and the note stay where they were
+  page.fire(modal.querySelector(".icon-close"), "click");
+  await page.settle();
+  // Positive control: the tick left as the card would have it, linking writes the reminder.
+  linked = null;
+  modal = await dialog();
+  page.fire(modal.querySelectorAll("button").find(el => text(el) === "Link a working folder…"), "click");
+  await page.settle();
+  assert.deepEqual(calls[1], ["o/g", "/work/g", true, true]);
+  assert.deepEqual([tick().checked, tick().disabled], [true, true]);
+});
+""")
+
     def test_the_handoff_dialog_hands_to_a_running_session_once_the_user_ticks_its_hooks(self):
         # Claude Code CLI can go to a session running in the working folder: the way and what it needs are in place
         # from the start (nothing moves), unseen until chosen; without the folder's hooks for running sessions it

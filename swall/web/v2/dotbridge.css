@@ -8328,8 +8328,10 @@ html[data-theme="dark"] .device-btn-danger {
   min-width: var(--df-size-150);
 }
 
-/* What linking a folder writes there, on a line of its own under the button. */
-.handoff-folder-row > .handoff-link-note {
+/* What linking a folder writes there, on a line of its own under the button, with the reminder's tick (the working
+   folder card's) above it. */
+.handoff-folder-row > .handoff-link-note,
+.handoff-folder-row > .handoff-link-tick {
   flex-basis: 100%;
 }
 

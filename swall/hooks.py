@@ -35,7 +35,7 @@ kind of uninstall, switching the analysis backend, moving a portable install fol
   back the same things by it, also from a folder no longer linked to any group. Paths inside a portable install
   folder are kept relative to it (portable.paths), so the records follow the folder when it is moved.
 - Nothing new without the user. The hook goes into a folder that does not have it only when it is linked (the
-  reminder tick of the working folder card or of the setup wizard's link dialog;
+  reminder tick of the working folder card, of the setup wizard's link dialog or of the handoff dialog's folder row;
   adding a group or creating a bridge: when the analysis backend is Claude) or the tick is turned on; the hooks for
   running sessions only by the handoff dialog's tick, never by upgrading, installing, starting or switching the
   backend (those keep them where the one taking handoffs in is there). CLAUDE.local.md and the global files get a
