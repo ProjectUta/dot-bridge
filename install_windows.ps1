@@ -41,17 +41,17 @@ trap {
 function Write-DotBridgePhase([string]$Phase) {
     Write-Host "PHASE $Phase"
 }
-function Read-SafetyWallBackend {
+function Read-SafetyWallBackend([string[]]$Available) {
+  # 每行是“编号名 显示名”，由 install_snapshot.py --available-backends 给出，只有检测到的。
+  $menu = ''
+  for ($i = 0; $i -lt $Available.Count; $i++) { $menu += "$($i + 1)) $(($Available[$i] -split ' ', 2)[1])  " }
+  $skip = $Available.Count + 1
   while ($true) {
-    $choice = Read-Host (Get-DotBridgeText '选择你使用的 AI 助手：1) Claude  2) Codex  3) Antigravity (agy)  4) 先跳过（不做 AI 分析，本地检查照常运行）' "Choose AI · 1) Claude  2) Codex  3) Antigravity (agy)  4) Skip AI analysis and keep local checks" "AI を選択 · 1) Claude  2) Codex  3) Antigravity (agy)  4) AI 分析をスキップ（ローカル確認は継続）")
-    switch ($choice) {
-        '1' { return 'claude' }
-        '2' { return 'codex' }
-        '3' { return 'agy' }
-        '4' { return 'none' }
-        default { Write-Warning (Get-DotBridgeText '无效选择，请输入 1、2、3 或 4。' "Enter 1, 2, 3 or 4." "1、2、3、4 のいずれかを入力してください。") }
-    }
-    }
+    $choice = Read-Host (Get-DotBridgeText "选择你使用的 AI 助手：${menu}${skip}) 先跳过（不做 AI 分析，本地检查照常运行）" "Choose AI · ${menu}${skip}) Skip AI analysis and keep local checks" "AI を選択 · ${menu}${skip}) AI 分析をスキップ（ローカル確認は継続）")
+    if ($choice -ceq "$skip") { return 'none' }
+    if ($choice -cmatch '^[1-9]$' -and [int]$choice -lt $skip) { return ($Available[[int]$choice - 1] -split ' ', 2)[0] }
+    Write-Warning (Get-DotBridgeText "无效选择，请输入 1 到 ${skip} 之间的数字。" "Enter a number from 1 to ${skip}." "1 から ${skip} までの番号を入力してください。")
+  }
 }
 $taskName = 'GroupchatSafetyWall'
 if (-not $NoTask -and $Tray -and $NoTray) { throw (Get-DotBridgeText '-Tray 和 -NoTray 只能选一个。' "Choose either -Tray or -NoTray." "-Tray と -NoTray は併用できません。") }
@@ -464,7 +464,15 @@ if (-not $PSBoundParameters.ContainsKey('Backend')) {
         $Backend = $configured
         Write-Output (Get-DotBridgeText "沿用已配置的 AI 后端：$Backend" "Keeping AI backend $Backend" "既存の AI を維持します $Backend")
     } elseif ($interactive) {
-        $Backend = Read-SafetyWallBackend
+        $available = @(& $python -ISB $helper --available-backends $workingDir)
+        if ($LASTEXITCODE -ne 0) { throw (Get-DotBridgeText '检测 AI 助手失败。' "Cannot detect AI assistants." "AI を検出できません。") }
+        if ($available.Count) {
+            $Backend = Read-SafetyWallBackend $available
+        } else {
+            $PendingChoice = $true
+            $Backend = 'none'
+            Write-Output (Get-DotBridgeText '没有检测到 Claude、Codex 或 Antigravity，先跳过 AI 分析（none），可在安装引导中设置。' "Claude, Codex and Antigravity were not found. AI analysis paused until Setup." "Claude、Codex、Antigravity が見つかりません。セットアップまで分析を停止します。")
+        }
     } else {
         $PendingChoice = $true
         $Backend = 'none'

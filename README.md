@@ -91,7 +91,7 @@ HOME="$test_home" bash uninstall_mac.sh --install-dir "$test_home/dotbridge" --l
 
 macOS 可用 `SAFETY_WALL_PYTHON` 或 `--python` 指定解释器。找不到 3.10–3.14 时，安装脚本用 curl 从 GitHub 下载 python-build-standalone 的 install_only 包（版本和 arm64、x86_64 两个包的 SHA-256 写死在 `install_mac.sh` 里），核对不符就拒装，通过后放进安装目录的 `runtime/`，venv 建在它上面，以后重装优先用这一份。不改 PATH；`--remove-files` 卸载时随安装目录一起删除。干跑也会下载并核对，结束时删掉临时文件。
 
-按提示选择分析后端和登录系统时是否启动 Dot Bridge。先预览可加 `-DryRun` 或 `--dry-run`。安装器准备独立副本和虚拟环境，自检通过后登记桌面入口。Windows 使用“启动”文件夹的快捷方式登录启动，程序运行时自行调度扫描。macOS 继续使用 LaunchAgent。记下输出的安装目录。全新安装的 `config.json` 中 `repos` 为空，无需先加入任何群。
+按提示选择分析后端和登录系统时是否启动 Dot Bridge。这里只列出检测到的 AI 助手，一个都没有时先跳过，可在安装引导中设置。先预览可加 `-DryRun` 或 `--dry-run`。安装器准备独立副本和虚拟环境，自检通过后登记桌面入口。Windows 使用“启动”文件夹的快捷方式登录启动，程序运行时自行调度扫描。macOS 继续使用 LaunchAgent。记下输出的安装目录。全新安装的 `config.json` 中 `repos` 为空，无需先加入任何群。
 
 Windows 升级时会自动移除旧任务。如果仍提示有旧任务，请在任务计划程序中核对 GroupchatSafetyWall 和 GroupchatSafetyWall-Tray 的用户、程序路径和参数。只删除指向本安装目录 main.py scan 或 main.py tray 的旧任务。手动检查请用 main.py scan --manual。
 

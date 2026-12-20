@@ -20,6 +20,7 @@ import zipfile
 
 
 CLI_BACKENDS = ("claude", "codex", "agy")
+CLI_LABELS = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity (agy)"}
 BACKENDS = (*CLI_BACKENDS, "none", "api-anthropic", "api-openai", "api-gemini")
 MAC_AGY_FALLBACK = Path("/Applications/Gemini.app/Contents/Helpers/agy")
 MARKER = ".safety-wall-install"
@@ -170,7 +171,8 @@ def install_command(backend):
     raise ValueError(_installer_text("无效的 AI 后端", "Invalid AI backend", "AI バックエンドが無効です"))
 
 
-def warn_if_missing(config, backend, root, search_path, *, resolve_default=False):
+def find_cli(config, backend, root, search_path):
+    """(path, whether config.json already names it). None: not installed."""
     windows = os.name == "nt"
     command = config.get(backend + "_path")
     if isinstance(command, str) and command:
@@ -179,13 +181,10 @@ def warn_if_missing(config, backend, root, search_path, *, resolve_default=False
             command = str(root / command)
         found = shutil.which(command, path=search_path)
         if found:
-            if resolve_default:
-                config[backend + "_path"] = os.path.abspath(found)
-            return
+            return os.path.abspath(found), True
     found = shutil.which(backend, path=search_path)
     if found:
-        config[backend + "_path"] = os.path.abspath(found)
-        return
+        return os.path.abspath(found), False
     fallbacks = ()
     if backend == "claude":
         fallbacks = (Path.home() / ".local/bin" / ("claude.exe" if windows else "claude"),)
@@ -198,8 +197,27 @@ def warn_if_missing(config, backend, root, search_path, *, resolve_default=False
             fallbacks = (Path.home() / ".local/bin/agy",)
     for path in fallbacks:
         if path.is_file() and os.access(path, os.X_OK):
-            config[backend + "_path"] = str(path)
-            return
+            return str(path), False
+    return None, False
+
+
+def available_backends(root, search_path=None):
+    """The CLIs an interactive install offers: those it would find once chosen."""
+    try:
+        config = json.loads((root / "config.json").read_text("utf-8-sig"))
+    except (OSError, ValueError, RecursionError):
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    return [backend for backend in CLI_BACKENDS if find_cli(config, backend, root, search_path)[0]]
+
+
+def warn_if_missing(config, backend, root, search_path, *, resolve_default=False):
+    found, configured = find_cli(config, backend, root, search_path)
+    if found:
+        if resolve_default or not configured:
+            config[backend + "_path"] = found
+        return
     print(_installer_text(f"尚未安装 {backend}，请在安装引导中设置。", f"{backend} is not installed yet. Set it up in Setup.",
                           f"{backend} はまだインストールされていません。セットアップで設定してください。"), file=sys.stderr)
 
@@ -1432,6 +1450,14 @@ def main():
         if residue:
             print(json.dumps(residue, ensure_ascii=False))
             raise SystemExit(1)
+        return
+    if sys.argv[1:2] == ["--available-backends"]:
+        # One line each, "id label", in ASCII: the install scripts number them.
+        parser.add_argument("root", type=Path)
+        parser.add_argument("--search-path")
+        args = _parse(parser, sys.argv[2:])
+        for backend in available_backends(args.root, args.search_path):
+            print(backend, CLI_LABELS[backend])
         return
     if sys.argv[1:2] == ["--config-only"]:
         parser.add_argument("root", type=Path)

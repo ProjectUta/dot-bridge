@@ -230,7 +230,7 @@ def _api_option(row):
 
 
 def analysis_options(config, data, *, status=None):
-    """All selectable analysis engines, independently of handoff targets."""
+    """Every analysis engine, independently of handoff targets. Those not available stay listed: pages grey them out."""
     backend, _ = selection(config, data)
     if status is None:
         from .setupapi import cli_status
@@ -245,8 +245,7 @@ def analysis_options(config, data, *, status=None):
     options.extend(_api_option(row) for row in providers)
     from . import i18n
     options.append(option(config, "none", lang=i18n.current(data)))
-    return dict(backend=backend, providers=providers,
-                options=[row for row in options if row["available"] or row["id"] == backend])
+    return dict(backend=backend, providers=providers, options=options)
 
 
 def option(config, backend, *, lang="zh"):

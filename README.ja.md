@@ -91,7 +91,7 @@ HOME="$test_home" bash uninstall_mac.sh --install-dir "$test_home/dotbridge" --l
 
 macOS では `SAFETY_WALL_PYTHON` または `--python` で使用する Python を指定できます。3.10–3.14 が見つからないと、スクリプトは curl を使って GitHub から python-build-standalone の `install_only` パッケージをダウンロードします。バージョンと arm64、x86_64 用の SHA-256 の値は `install_mac.sh` に記載されており、一致しなければインストールを中止します。検証後はインストール先の `runtime/` に配置し、この Python で仮想環境を作ります。次回以降の再インストールでも優先して使われます。PATH は変更されません。`--remove-files` を付けてアンインストールすると、フォルダーごと削除されます。プレビューでもダウンロードと検証を行い、最後に一時ファイルを削除します。
 
-画面に従って分析用のバックエンドと、ログイン時に Dot Bridge を起動するかどうかを選びます。先にプレビューするには `-DryRun` または `--dry-run` を付けます。インストーラーは専用のコピーと仮想環境を準備し、自己診断後にアプリの起動項目を登録します。Windows はスタートアップのショートカットを使い、Dot Bridge がスキャンを管理します。macOS では引き続き LaunchAgent を使います。表示されたインストール先を控えておいてください。新規インストール時は `config.json` の `repos` が空です。グループには後から参加できます。
+画面に従って分析用のバックエンドと、ログイン時に Dot Bridge を起動するかどうかを選びます。表示されるのは、このコンピューターで見つかった AI アシスタントだけです。見つからない場合は、後からセットアップで設定できます。先にプレビューするには `-DryRun` または `--dry-run` を付けます。インストーラーは専用のコピーと仮想環境を準備し、自己診断後にアプリの起動項目を登録します。Windows はスタートアップのショートカットを使い、Dot Bridge がスキャンを管理します。macOS では引き続き LaunchAgent を使います。表示されたインストール先を控えておいてください。新規インストール時は `config.json` の `repos` が空です。グループには後から参加できます。
 
 Windows の更新時に古いタスクを削除します。警告が続く場合はタスクスケジューラで GroupchatSafetyWall と GroupchatSafetyWall-Tray のユーザー、パス、引数を確認し、このインストールの main.py scan または main.py tray を指す古いタスクだけ削除してください。手動確認には main.py scan --manual を使います。
 
