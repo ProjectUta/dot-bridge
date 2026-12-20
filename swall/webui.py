@@ -406,6 +406,7 @@ class Api(ClientApi):
     set_group_label = _write(ClientApi.set_group_label)
     client_link_workdir = _write(ClientApi.client_link_workdir)
     client_unlink_workdir = _write(ClientApi.client_unlink_workdir)
+    client_workdir_candidates = _read(ClientApi.client_workdir_candidates)
     set_theme = _persist(ClientApi.set_theme)
     client_uninstall = _write(ClientApi.client_uninstall)
     set_tray_enabled = _persist(ClientApi.set_tray_enabled)

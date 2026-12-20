@@ -165,9 +165,15 @@ class ClientApiTests(unittest.TestCase):
                 for bad in (None, [], "xx"):
                     self.assertFalse(api.client_set_preferences({"language": bad})["ok"])
                 self.assertEqual(api.client_preferences(), prefs)
-                with patch("swall.groupadmin.add_group", side_effect=lambda *a, **k: dict(ok=True, key="a/b", status="将加入", workdir=k.get("workdir"))), \
+                found = [{"path": folder, "source": "default"}]
+                with patch("swall.groupadmin.add_group", side_effect=lambda *a, **k: dict(ok=True, key="a/b", status="将加入", path="/clone", workdir=k.get("workdir"))), \
+                        patch("swall.workdirs.candidates", return_value=found) as search, \
                         patch.object(api, "_reload_groups"):
-                    self.assertEqual(api.client_add_group_check("a/b")["workdir"], folder)
+                    # The default folder is a clone of the repository: only suggested, the field stays empty.
+                    check = api.client_add_group_check("a/b")
+                    self.assertEqual((check["workdir"], check["workdir_candidates"]), (None, found))
+                    self.assertEqual((search.call_args.args[0], search.call_args.kwargs["default"],
+                                      search.call_args.kwargs["clone"]), ("a/b", folder, "/clone"))
                     self.assertEqual(api.client_add_group("a/b", "override", True)["workdir"], "override")
                     self.assertIsNone(api.client_add_group("a/b", None, True)["workdir"])
                 self.assertTrue(api.client_set_preferences({"default_workdir": None})["ok"])

@@ -160,6 +160,8 @@ class GroupTextTests(TextChecks, GroupAdminFixture):
                 for result in (getattr(api, name)(*args), self.window(api, name, *args)):
                     with self.subTest(lang=lang, name=name):
                         error = result.pop("error")
+                        self.assertEqual(result.pop("workdir_candidates", None),
+                                         [] if name == "client_add_group_check" else None)
                         self.assertEqual(result, dict(ok=False, status="no_bridge", key=KEY, branch="main",
                                                       path=str(groupadmin.clone_path(self.store, KEY)), reuse=False,
                                                       can_create=True, code="no_bridge"))
