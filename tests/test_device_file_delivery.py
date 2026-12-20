@@ -259,9 +259,11 @@ class Delivery(unittest.TestCase):
             self.assertEqual(hooks.clear(self.root), [])
         self.assertFalse(self.codex.exists() or self.gemini.exists())
         self.assertEqual(target.read_bytes(), original + b"\nuser suffix\r\n")
-        # The user's own CLAUDE.local.md is still there: the line that keeps it out of Git stays, said by uninstalling.
-        self.assertEqual(hooks.left_in_git(self.root), [(exclude.resolve(), ["/CLAUDE.local.md"], folder)])
-        self.assertFalse(git.text("ls-files", "--others", "--exclude-standard", "--", target.name))
+        # The user's own CLAUDE.local.md (there before the section): with the section out, the line that kept it out
+        # of Git goes too, and Git sees the file as it did before.
+        self.assertEqual(hooks.left_in_git(self.root), [])
+        self.assertEqual(exclude.read_bytes(), b"# original")
+        self.assertTrue(git.text("ls-files", "--others", "--exclude-standard", "--", target.name))
         target.unlink()
         with self.store.edit() as state:
             state["card_workspaces"] = {}

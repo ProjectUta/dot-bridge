@@ -155,16 +155,15 @@ class LifecycleTests(HookFixture):
         self.assertEqual(self.status(other), "")
         self.assertEqual([r["folder"] for r in self.rows()], [str(other)])
 
-    def test_the_users_own_settings_stay_ignored_until_they_are_gone(self):
-        # A file the user had: after taking back it stays, and so does the line that keeps it out of Git (with
-        # its record, for a later uninstall); the backup that differs too.
+    def test_settings_made_here_that_the_user_added_to_stay_ignored_until_they_are_gone(self):
+        # A file this installation made, with something of the user's in it now: after taking back it stays, and so
+        # does the line that keeps it out of Git (with its record, for a later uninstall).
         self.add()
         work = self.work.repo.resolve()
         settings = work / ".claude/settings.local.json"
-        settings.parent.mkdir()
-        write_json(settings, {"permissions": {"allow": ["Read"]}})
         api = self.api()
         api.client_link_workdir(KEY, str(work), True, True)
+        write_json(settings, dict(read_json(settings), permissions={"allow": ["Read"]}))   # Claude Code adds one
         self.assertEqual(self.status(work), "")
         api.client_unlink_workdir(KEY)
         self.assertEqual(read_json(settings), {"permissions": {"allow": ["Read"]}})
@@ -178,6 +177,92 @@ class LifecycleTests(HookFixture):
         installer.unmerge_all(self.root, False)
         self.assertEqual(self.rows(), [])
         self.assertNotIn(OURS[0], self.exclude(work).decode())
+
+    def test_the_users_own_settings_show_in_git_status_again_as_before(self):
+        # A file the folder had before linking is the user's: once what this installation wrote is out of it, the
+        # line goes too, and git status shows it as it did before (unlinking, uninstalling while linked).
+        self.add()
+        work = self.work.repo.resolve()
+        settings = work / ".claude/settings.local.json"
+        settings.parent.mkdir()
+        write_json(settings, {"permissions": {"allow": ["Read"]}})
+        before = self.status(work), self.exclude(work)
+        self.assertEqual(before[0], "?? .claude/settings.local.json")
+        api = self.api()
+        for take_back in ("unlink", "uninstall"):
+            with self.subTest(take_back=take_back):
+                api.client_link_workdir(KEY, str(work), True, True)
+                self.assertEqual(self.status(work), "")
+                if take_back == "unlink":
+                    api.client_unlink_workdir(KEY)
+                else:
+                    with redirect_stdout(StringIO()) as out:
+                        self.assertEqual(installer.unmerge_all(self.root, False), [])
+                    self.assertNotIn(OURS[0], out.getvalue())
+                    self.assertEqual((self.status(work), self.exclude(work)), before)
+                    api.client_unlink_workdir(KEY)   # the group is still linked there (the data was kept)
+                self.assertEqual(read_json(settings), {"permissions": {"allow": ["Read"]}})
+                self.assertEqual((self.status(work), self.exclude(work)), before)
+                self.assertEqual(self.rows(), [])
+
+    def test_the_users_own_settings_with_a_hook_they_made_theirs_stay_ignored(self):
+        # Something of this installation's is still in it (the user added a command to the hook: it is theirs, and
+        # names this installation's folder): the line stays.
+        self.add()
+        work = self.work.repo.resolve()
+        settings = work / ".claude/settings.local.json"
+        settings.parent.mkdir()
+        write_json(settings, {"permissions": {"allow": ["Read"]}})
+        api = self.api()
+        api.client_link_workdir(KEY, str(work), True, True)
+        data = read_json(settings)
+        data["hooks"]["SessionStart"][0]["hooks"][0]["command"] += " && echo mine"
+        write_json(settings, data)
+        api.client_unlink_workdir(KEY)
+        self.assertEqual(len(self.commands(work)), 1)
+        self.assertEqual(self.status(work), "")
+        self.assertIn(OURS[0], self.exclude(work).decode())
+
+    def test_the_users_own_claude_local_md_shows_again_once_the_section_is_out(self):
+        self.add()
+        work = self.work.repo.resolve()
+        rules = work / hooks.RULES
+        rules.write_bytes(b"my own notes\r\n")
+        before = self.status(work), self.exclude(work)
+        api = self.api()
+        api.client_link_workdir(KEY, str(work), True, False)
+        self.assertTrue(api.client_set_preferences(dict(project_instructions=True))["ok"])
+        self.assertIn(hooks.BEGIN, rules.read_text("utf-8"))
+        self.assertEqual(self.status(work), "")
+        self.assertTrue(api.client_set_preferences(dict(project_instructions=False))["ok"])
+        self.assertEqual(rules.read_bytes(), b"my own notes\r\n")
+        self.assertEqual((self.status(work), self.exclude(work)), before)
+
+    def test_upgrading_from_a_version_that_wrote_the_section_by_default_gives_the_users_file_back(self):
+        # An older version wrote its section into the user's own CLAUDE.local.md, and its exclude block, without
+        # asking; with the setting off, starting takes the section out, and the block with it.
+        self.add()
+        work = self.work.repo.resolve()
+        config = read_json(self.config)
+        config["repos"][0]["workdir"] = str(work)
+        write_json(self.config, config)
+        rules = work / hooks.RULES
+        rules.write_bytes(b"my own notes\r\n")
+        exclude = self.exclude_file(work)
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_bytes(b"# user\n*.tmp")
+        before = self.status(work), exclude.read_bytes()
+        rules.write_bytes(b"my own notes\r\n\r\n" + hooks.BEGIN.encode() + b"\r\nold text\r\n" + hooks.END.encode()
+                          + b"\r\n")
+        exclude.write_bytes(b"# user\n*.tmp\n# BEGIN Dot Bridge\n/CLAUDE.local.md\n# END Dot Bridge\n")
+        write_json(self.store.data / "device_rules.json", {str(work): dict(
+            separator="\r\n", created=False, exclude=str(exclude), join="\n")})
+        self.assertEqual(self.status(work), "")
+        self.assertTrue(hooks.startup(self.root, read_json(self.config), self.store.data))
+        self.assertEqual(rules.read_bytes(), b"my own notes\r\n")
+        self.assertEqual((self.status(work), exclude.read_bytes()), before)
+        self.assertFalse((self.store.data / "device_rules.json").exists())
+        self.assertEqual(self.rows(), [])
 
     def test_the_exclude_file_is_put_back_byte_for_byte(self):
         # The user's own lines, the last one without a line break: the one added before our lines goes with them.
@@ -196,9 +281,8 @@ class LifecycleTests(HookFixture):
         self.add()
         work = self.work.repo.resolve()
         settings = work / ".claude/settings.local.json"
-        settings.parent.mkdir()
-        write_json(settings, {"permissions": {"allow": ["Read"]}})
         self.api().client_link_workdir(KEY, str(work), True, True)
+        write_json(settings, dict(read_json(settings), permissions={"allow": ["Read"]}))   # the user's, added since
         with redirect_stdout(StringIO()) as out:
             installer.unmerge_all(self.root, False)
         self.assertIn(OURS[0], self.exclude(work).decode())
@@ -268,14 +352,16 @@ class SharedExcludeTests(HookFixture):
         self.assertEqual(self.rows(), [])
 
     def test_a_folder_whose_lines_another_folder_added_keeps_them_while_its_own_settings_are_there(self):
-        # Two recorded worktrees: the main clone added the lines, the other only needs them for its own settings.
+        # Two recorded worktrees: the main clone added the lines, the other only needs them for its settings (made
+        # here, with something of the user's in them since).
         work = self.work.repo.resolve()
         excluded = self.exclude(work)
         tree = self.worktree()
-        own = self.own(tree)
         hooks.install(self.root, work, "bob", group="acme/one")
         hooks.install(self.root, tree, "bob", group="acme/two")
-        hooks.take_back(self.root, tree, "bob", None)   # its own settings stay
+        own = tree / ".claude/settings.local.json"
+        write_json(own, dict(read_json(own), permissions={"allow": ["Read"]}))
+        hooks.take_back(self.root, tree, "bob", None)   # the user's part stays
         hooks.take_back(self.root, work, "bob", None)
         self.assertEqual(self.status(tree), "")
         self.assertEqual([r["folder"] for r in self.rows()], [str(tree)])

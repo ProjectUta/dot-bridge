@@ -16,7 +16,9 @@ kind of uninstall, switching the analysis backend, moving a portable install fol
   repository's own exclude file (``git rev-parse --git-path info/exclude``: the common one of a linked worktree, the
   submodule's own, under the superproject's .git/modules, of a submodule) gets a line for each file, only the lines
   it does not have yet; taking back removes only those lines, and only once no recorded folder reading the same file
-  (the worktrees of one repository share it, with the same lines) still has a file they keep out. A file Git already
+  (the worktrees of one repository share it, with the same lines) still has a file they keep out. A file the folder
+  had before this installation first wrote into it is the user's: once nothing of this installation's is left in it,
+  its line goes too, and git status shows it as it did before (existed). A file Git already
   tracks is never written into (``git ls-files``, letter case as Git compares it; an exclude does not hide a tracked
   file): installing refuses with the code ``workdir_tracked`` and says why. Taking back still cleans it.
 - Recorded. data/hook_folders.json lists each folder written into (the install folder as the hook spells it, another
@@ -148,7 +150,8 @@ def registry(root):
 def _valid_folder(r):
     return (isinstance(r, dict) and isinstance(r.get("folder"), str) and isinstance(r.get("roots"), list)
             and isinstance(r.get("lines"), list) and isinstance(r.get("needs", []), list)
-            and all(isinstance(v, str) for v in r["roots"] + r["lines"] + r.get("needs", []))
+            and isinstance(r.get("existed", []), list)
+            and all(isinstance(v, str) for v in r["roots"] + r["lines"] + r.get("needs", []) + r.get("existed", []))
             and (r.get("exclude") is None or isinstance(r["exclude"], str))
             and (r.get("rules") is None or isinstance(r["rules"], dict)))
 
@@ -199,6 +202,8 @@ def _fold_old(root, rows, globals_):
             rec.update(exclude=row["exclude"], lines=list(OLD_EXCLUDE), needs=[OLD_EXCLUDE[1]])
             if row["join"]:
                 rec["joined"] = True
+            if not row.get("created"):
+                rec["existed"] = [OLD_EXCLUDE[1]]   # the user's own CLAUDE.local.md: its block goes with the section
         elif isinstance(row.get("exclude"), str) and not rec.get("exclude"):
             rec.update(exclude=row["exclude"], needs=[OLD_EXCLUDE[1]])
     known = {_key(g["path"]) for g in globals_}
@@ -458,7 +463,7 @@ def _release(rows, rec, lines, rollback=None, joined=False):
     for line in lines:
         if _comment(line):
             continue
-        heir = next((r for r in same if line in _needs(r) and _file(r["folder"], line).exists()), None)
+        heir = next((r for r in same if line in _needs(r) and _holds(r, line)), None)
         if heir is None:
             drop.append(line)
         elif line not in heir["lines"]:
@@ -487,9 +492,11 @@ def _quiet(call, *args, **kwargs):
     return result, [line for line in out.getvalue().splitlines() if line.strip()]
 
 
-def _note(rows, rec, root, exclude, lines, added, joined, rollback):
+def _note(rows, rec, root, exclude, lines, added, joined, rollback, there=()):
     """After writing into rec's folder: the install folder's spelling, the exclude file, the lines the folder needs
-    there and those added for it. A folder now in another repository, or in none, lets go of its old lines."""
+    there and those added for it, and which of the files they name the folder had before this installation first
+    wrote them (there: the lines whose files were there just before this write). A folder now in another repository,
+    or in none, lets go of its old lines."""
     if str(root) not in rec["roots"]:
         rec["roots"].append(str(root))
     where = None if exclude is None else str(exclude)
@@ -500,10 +507,45 @@ def _note(rows, rec, root, exclude, lines, added, joined, rollback):
         rec["needs"] = []
         rec.pop("joined", None)
     needs = rec.get("needs") or []
+    existed = [line for line in rec.get("existed", []) if line in needs] + [
+        line for line in lines if line not in needs and line in there]
     rec.update(exclude=where, needs=needs + [line for line in lines if line not in needs] if where else [],
                lines=rec["lines"] + [line for line in added if line not in rec["lines"]])
+    if existed and where:
+        rec["existed"] = existed
+    else:
+        rec.pop("existed", None)
     if joined:
         rec["joined"] = True
+
+
+def _mentions(rec, path):
+    """Whether a file of rec's folder still holds something of this installation's: CLAUDE.local.md its section; the
+    settings or their backup a command naming the install folder (any spelling recorded), this installation's hook
+    or one the user added commands to. A file that cannot be read may."""
+    try:
+        text = path.read_bytes().decode("utf-8-sig", "replace")
+    except OSError:
+        return True
+    if path.name == RULES:
+        return BEGIN in text or END in text
+    roots = {form for root in rec["roots"] for form in (str(Path(root)), Path(root).as_posix())}
+    if not roots:
+        return True
+    text = text.replace("\\/", "/").replace("\\\\", "\\")
+    if os.name == "nt":
+        text, roots = text.casefold(), {form.casefold() for form in roots}
+    return any(form in text for form in roots)
+
+
+def _holds(rec, line):
+    """Whether an exclude line must stay for rec's folder: the file it keeps out of Git is there, and is not one the
+    folder had before this installation first wrote it (existed) with nothing of this installation's left in it (then
+    it is the user's as it was, and shows in git status as it did before)."""
+    path = _file(rec["folder"], line)
+    if not path.exists():
+        return False
+    return line not in rec.get("existed", ()) or _mentions(rec, path)
 
 
 def install(root, folder, me, *, group=None, preview=False, rollback=None, keep_me=False):
@@ -536,6 +578,7 @@ def install(root, folder, me, *, group=None, preview=False, rollback=None, keep_
             for item in (path, path.with_name("settings.local.json.bak"), installer.identity_records(root)):
                 _keep(rollback, item)
         rows = load(root)
+        there = [line for line in lines if os.path.lexists(_file(folder, line))]
         added, joined = ([], False) if exclude is None else _add_lines(exclude, lines, rollback)
         try:
             # Both names: the backup holds the settings as they were (an older hook, BRIDGE_ME), and a .gitignore can
@@ -559,7 +602,7 @@ def install(root, folder, me, *, group=None, preview=False, rollback=None, keep_
         if rec is None:
             rec = dict(folder=str(folder), group=group, roots=[], exclude=None, lines=[], needs=[])
             rows.append(rec)
-        _note(rows, rec, root, exclude, lines, added, joined, rollback)
+        _note(rows, rec, root, exclude, lines, added, joined, rollback, there)
         rec.update(group=group or rec.get("group"), on=True, merged=True)
         if made and path.parent.is_dir():
             rec["made_dir"] = True
@@ -576,15 +619,16 @@ def _file(folder, line):
 
 def _settle(rows, rec, rollback=None, *, keep=None):
     """The exclude lines added for rec's folder whose files are gone from it go (_release: to another recorded
-    folder of the same exclude file that still needs them, else out of the file). A line stays while its file is
-    still there (the user's own settings, a backup kept because it differs from them, a CLAUDE.local.md with the
-    user's text), and so does the record, also when the line was added for another folder of the same exclude file,
-    for a later uninstall to take them out once the file is gone. keep (not None: the hook was taken out): whether
-    the record stays marked as taken out, so that installing over the kept files writes the hook again. The record
-    goes when nothing of it is left."""
+    folder of the same exclude file that still needs them, else out of the file), and so do those of a file the
+    folder had before this installation first wrote into it, once nothing of this installation's is left in it
+    (_holds). A line stays while a file this installation made is still there (settings the user added to, a backup
+    kept because it differs from them, a CLAUDE.local.md with the user's text), and so does the record, also when the
+    line was added for another folder of the same exclude file, for a later uninstall to take them out once the file
+    is gone. keep (not None: the hook was taken out): whether the record stays marked as taken out, so that installing
+    over the kept files writes the hook again. The record goes when nothing of it is left."""
     folder = rec["folder"]
     owned = [line for line in rec["lines"] if not _comment(line)]
-    still = [line for line in owned if _file(folder, line).exists()]
+    still = [line for line in owned if _holds(rec, line)]
     gone = [line for line in owned if line not in still]
     if not still:
         gone += [line for line in rec["lines"] if _comment(line)]
@@ -595,7 +639,7 @@ def _settle(rows, rec, rollback=None, *, keep=None):
     if keep is not None:
         rec.update(on=keep, merged=False)
     if not (rec.get("on") or rec.get("merged") or rec["lines"] or rec.get("rules") or rec.get("rules_failed")
-            or (rec.get("exclude") and any(_file(folder, line).exists() for line in _needs(rec)))):
+            or (rec.get("exclude") and any(_holds(rec, line) for line in _needs(rec)))):
         rows.remove(rec)
 
 
@@ -981,6 +1025,7 @@ def _rules_folder(root, rows, folder, body, *, add, group=None, rollback=None):
                          "workdir_tracked")
     if not add and not row.get("written") and not row.get("back"):
         return   # never written here: only adding (linking, the user turning it on) writes a new one
+    there = lines if os.path.lexists(target) else []
     added, joined = ([], False) if exclude is None else _add_lines(exclude, lines, rollback)
     _keep(rollback, target)
     try:
@@ -1003,7 +1048,7 @@ def _rules_folder(root, rows, folder, body, *, add, group=None, rollback=None):
     else:
         rec.pop("rules", None)
     rec.pop("rules_failed", None)
-    _note(rows, rec, root, exclude, lines, added, joined, rollback)
+    _note(rows, rec, root, exclude, lines, added, joined, rollback, there)
     _settle(rows, rec, rollback)
 
 

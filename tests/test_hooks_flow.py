@@ -176,7 +176,7 @@ class FlowTests(HookFixture):
         self.turn_global(api, True)
         for kind, folder in (("portable", sub), ("script", sub), ("portable", self.work_dir), ("script", self.work_dir)):
             with self.subTest(kind=kind, folder=str(folder)):
-                excluded = self.exclude(folder)
+                excluded, shown = self.exclude(folder), self.status(folder)
                 self.assertTrue(api.client_link_workdir(KEY, str(folder), True, True)["ok"])
                 self.assertTrue((folder / hooks.RULES).exists())
                 self.assertIn(hooks.BEGIN.encode(), self.global_file.read_bytes())
@@ -189,12 +189,13 @@ class FlowTests(HookFixture):
                     self.assertFalse(settings.exists())
                     self.assertEqual(self.exclude(folder), excluded)
                 else:
-                    # The user's own settings stay as they were, and so do the lines keeping them out of Git.
+                    # The user's own settings stay as they were, and show in git status as they did before linking.
                     self.assertEqual(settings.read_bytes(), self.original)
-                    self.assertTrue(self.exclude(folder).startswith(self.excluded))
+                    self.assertEqual(self.exclude(folder), excluded)
                 self.assertFalse((folder / hooks.RULES).exists())
                 self.assertEqual(self.global_file.read_bytes(), b"# my own rules\r\n")
-                self.clean(folder, top)
+                self.assertEqual(self.status(folder), shown)
+                self.clean(top)
                 # As after an uninstall that kept the files and the data: the group is still linked there.
                 api = self.api()
                 self.assertTrue(api.client_unlink_workdir(KEY)["ok"])
@@ -211,6 +212,7 @@ class FlowTests(HookFixture):
         write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
         backup = self.settings_file.with_name("settings.local.json.bak")
         backup.write_bytes(b'{"mine": "before Dot Bridge"}\n')
+        shown = self.status(self.work_dir)
         self.add()
         api = self.api()
         self.assertTrue(api.client_link_workdir(KEY, str(self.work_dir), True, True)["ok"])
@@ -222,7 +224,7 @@ class FlowTests(HookFixture):
         self.uninstall("portable")
         self.assertEqual(backup.read_bytes(), b'{"mine": "before Dot Bridge"}\n')
         self.assertEqual(self.settings_file.read_bytes(), self.original)
-        self.clean(self.work_dir)
+        self.assertEqual(self.status(self.work_dir), shown)   # both the user's: as git status showed them before
 
     def test_turning_the_global_files_on_needs_what_was_shown(self):
         # Nothing reaches a global file without the user: not starting, not linking, not a request that was not
