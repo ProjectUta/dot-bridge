@@ -2499,18 +2499,25 @@ def _watch_ui(api, token, stop, wait_request=None):
                         if stop.is_set():
                             return
                     elif request.get("action") == "show":
+                        # Enter on the tray icon or a clicked balloon opens Dot Bridge: it scans, as a click does, if
+                        # it brings the sidebar into sight (closed, or tucked away at its edge until now).
+                        opening = request.get("opens") is True and not (api._drawer_open and not api._dock.tucked)
                         elsewhere = api._drawer_open and _drawer_elsewhere(api, request.get("in_sight"))
                         api.toggle_drawer(True)
                         if elsewhere:
                             api._drawer_card.reappear(request.get("started_ms"))
+                        if opening:
+                            desktop.scan_on_open(data)   # the sidebar's page, refreshed once it is out, says scanning
                         api._refresh(drawer_only=True, groups=[], kinds=["setup"])
                         if request.get("panel") in ("notices", "update"):
                             _show_panel(api, request["panel"])
                     elif request.get("action") in ("toggle", "hotkey"):
-                        shown = api._drawer_open
+                        # Opened from the tray or with the shortcut, or brought out from its edge, where it was
+                        # tucked away: it scans. Sliding out under the pointer on its tab (_dock_step) is no opening.
+                        shown = api._drawer_open and not api._dock.tucked
                         _toggle_requested(api, request.get("started_ms"), hotkey=request["action"] == "hotkey",
                                           in_sight=request.get("in_sight"))
-                        if not shown and api._drawer_open:   # opened from the tray or with the shortcut
+                        if not shown and api._drawer_open and not api._dock.tucked:
                             desktop.scan_on_open(data)
                     elif request.get("action") == "scan":
                         _scan_open(api, request.get("focus"))

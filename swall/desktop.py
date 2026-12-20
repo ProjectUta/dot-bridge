@@ -354,9 +354,10 @@ def _mac_in_sight(pid):
         return None
 
 
-def queue_ui_request(data, owner, action, focus=None, *, started_ms=None, panel=None, in_sight=None):
+def queue_ui_request(data, owner, action, focus=None, *, started_ms=None, panel=None, in_sight=None, opens=False):
     """Atomically address one running shell. A replacement shell ignores the old token. panel goes with "show": what
     the sidebar shows on top ("notices", "update"). in_sight: see _mac_in_sight; left out when it is not known.
+    opens goes with "show" as well: it opens Dot Bridge (open_review), and a sidebar it brings into sight scans.
 
     True means that it will act: a shell about to end looks for requests and marks its lock as closing under the
     same guard (webui._last_look), so a request is either seen by it or refused here."""
@@ -371,6 +372,8 @@ def queue_ui_request(data, owner, action, focus=None, *, started_ms=None, panel=
         request["panel"] = panel
     if in_sight is not None:
         request["in_sight"] = in_sight
+    if opens:
+        request["opens"] = True
     with _mutex(data / ".locks.guard"):
         if read_json(data / "ui.lock") != owner:
             return False
@@ -381,7 +384,7 @@ def queue_ui_request(data, owner, action, focus=None, *, started_ms=None, panel=
     return True
 
 
-def focus_review(data, *, started_ms=None, action="toggle", panel=None):
+def focus_review(data, *, started_ms=None, action="toggle", panel=None, opens=False):
     """Toggle the verified drawer. None means the window is closing or has just gone: a new one can be opened."""
     from . import health
     if started_ms is None:
@@ -411,7 +414,7 @@ def focus_review(data, *, started_ms=None, action="toggle", panel=None):
             if seen is not None:
                 extra["in_sight"] = seen
             _focus_mac(pid)
-        if queue_ui_request(data, record, action, started_ms=started_ms, panel=panel, **extra):
+        if queue_ui_request(data, record, action, started_ms=started_ms, panel=panel, opens=opens, **extra):
             return True
         live = health.read(lock)
         if live is None or (live.get("token") == record.get("token") and live.get("closing")):
@@ -425,19 +428,20 @@ def focus_review(data, *, started_ms=None, action="toggle", panel=None):
 def open_review(data, trigger, *, blinking=False, panel=None):
     """trigger: "open" is the desktop, the Start menu, Dot Bridge.app and main.py open; "setup" the wizard that has just
     been completed. Both start Dot Bridge if it is not running: its tray, and on Windows the windows in that process.
-    The others come from the tray itself; "show" (a double click, the keyboard, a balloon) opens the sidebar or brings
-    it to the front, and does not put it away. panel: what it shows on top then, if its windows are there."""
+    The others come from the tray itself; "show" (a double click, a finished update check) opens the sidebar or brings
+    it to the front, and does not put it away; so do "key" (Enter on the icon) and "notice" (a clicked balloon), which
+    open Dot Bridge as a click does. panel: what it shows on top then, if its windows are there."""
     started_ms = time.time_ns() // 1_000_000
     from . import health
     from .state import FileLock, Store
-    if trigger not in ("open", "setup", "menu", "click", "hotkey", "show"):
+    if trigger not in ("open", "setup", "menu", "click", "hotkey", "show", "key", "notice"):
         raise ValueError("Unknown review trigger")
     if not setup_complete(data):
         if trigger == "open" and sys.platform == "win32":
             ensure_tray(data)
         return launch_setup(data)
     start_tray = False
-    show = trigger == "show"
+    show = trigger in ("show", "key", "notice")
     if trigger in ("open", "setup"):
         start_tray = not is_running(data)
         tray = None if start_tray else health.read(data / "tray.json")
@@ -450,8 +454,9 @@ def open_review(data, trigger, *, blinking=False, panel=None):
         show = (sys.platform == "win32" or start_tray or trigger == "setup"
                 or type(started) in (int, float) and 0 <= time.time() - started < STARTING)
     # Opened while it runs: it scans at once, as a tray that starts does. A switch on windows that are there is left to
-    # them: only when it opens the sidebar does it scan (webui._watch_ui). Setup has just started a tray that scans.
-    opening = not start_tray and trigger in ("open", "menu", "click", "hotkey")
+    # them: only when it opens the sidebar does it scan (webui._watch_ui), and so is a show from the keyboard or a
+    # balloon: only when it brings the sidebar into sight. Setup has just started a tray that scans.
+    opening = not start_tray and trigger in ("open", "menu", "click", "hotkey", "key", "notice")
     if opening and trigger == "open" and show:
         scan_on_open(data)   # first: the sidebar that comes up says "scanning" from its first snapshot on
         opening = False      # asked for: not once more below
@@ -468,6 +473,8 @@ def open_review(data, trigger, *, blinking=False, panel=None):
                 focused = focus_review(data, started_ms=started_ms, action="hotkey")
             elif show:
                 extra = {"panel": panel} if panel else {}
+                if opening:
+                    extra["opens"] = True
                 focused = focus_review(data, started_ms=started_ms, action="show", **extra)
             else:
                 focused = focus_review(data, started_ms=started_ms)

@@ -1123,9 +1123,10 @@ for (const [lang, undo, cancel, discard, sure, read] of [
         # says it again), the handoff it no longer offers grey in its place. Taken back, the same buttons are there
         # again; gone out, the row stays grey until another conversation is shown. Nothing below moves.
         node(self, r"""
-for (const [lang, handoff, read, undo] of [["en", "Hand off to AI…", "Mark as read", "Read · Undo (10s)"],
-                                           ["zh", "转到 AI…", "标为已读", "已读 · 撤销（10 秒）"],
-                                           ["ja", "AI に引き継ぐ…", "既読にする", "既読 · 元に戻す（10 秒）"]]) {
+for (const [lang, handoff, read, undo, syncing] of [
+    ["en", "Hand off to AI…", "Mark as read", "Read · Undo (10s)", "Read · Syncing"],
+    ["zh", "转到 AI…", "标为已读", "已读 · 撤销（10 秒）", "已读 · 同步中"],
+    ["ja", "AI に引き継ぐ…", "既読にする", "既読 · 元に戻す（10 秒）", "既読 · 同期中"]]) {
   const cancels = [];
   let peer = "b";
   // One object, changed in place as the preview's backend does: what the row had is taken when it is pressed.
@@ -1167,7 +1168,9 @@ for (const [lang, handoff, read, undo] of [["en", "Hand off to AI…", "Mark as 
   assert.deepEqual(row(), [[handoff, true], [undo, false]], lang);
   const slot = card().querySelectorAll(".msg-actions button")[1];
   assert.ok(slot.hasAttribute("data-device-undo-until"), lang);
-  assert.ok(card().querySelector(".msg-meta [data-device-undo-until]"), lang);    // and in the title row
+  // Only there: the title row already says what it will once the window is over (one countdown on the screen).
+  assert.equal(card().querySelectorAll("[data-device-undo-until]").length, 1, lang);
+  assert.equal(card().querySelector(".msg-meta .device-delivery-pill--pending").textContent, syncing, lang);
   assert.deepEqual([parts(), $("toast").textContent], [shape, ""], lang);
   page.fire(slot, "click");
   await page.settle();

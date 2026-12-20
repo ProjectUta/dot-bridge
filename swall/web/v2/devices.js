@@ -4038,10 +4038,10 @@
       });
     }
 
-    // The countdown button: in a message's title row (cls "pill-action", where its receipt badge is), and in the
-    // button row where "Mark as read" was pressed ("btn-soft"; a task card has no receipt badge, only this one).
-    function undoButton(msg, cls) {
-      var btn = el("button", cls);
+    // The countdown button, in the button row where "Mark as read" was pressed (readSlot). The title row of a
+    // message says Syncing meanwhile, as it will once the window is over: one countdown on the screen.
+    function undoButton(msg) {
+      var btn = el("button", "btn-soft");
       btn.setAttribute("data-device-undo-until", String(msg.undo_until));
       keepWidth(btn, [DotBridgeI18n.T("chat.read_undo", { n: 10 })]);
       btn.textContent = DotBridgeI18n.T("chat.read_undo", { n: undoLeft(msg) });
@@ -4085,7 +4085,7 @@
         });
         return readBtn;
       }
-      var action = msg.read ? null : undoOn(msg) ? undoButton(msg, "btn-soft") : receiptAction(msg);
+      var action = msg.read ? null : undoOn(msg) ? undoButton(msg) : receiptAction(msg);
       if (action || !st.markedHere.has(msg.id)) return action;
       var done = el("button", "btn-soft", t("mark_read_btn"));
       done.disabled = true;
@@ -4224,9 +4224,8 @@
       } else {
         if (msg.read) {
           who.appendChild(el("span", "device-delivery-pill device-delivery-pill--read", t("delivery_read")));
-        } else if (undoOn(msg)) {
-          who.appendChild(undoButton(msg, "pill-action"));
         } else if (msg.receipt === "pending") {
+          // Also while it can be taken back: its countdown is in the button row, where it was marked as read.
           who.appendChild(el("span", "device-delivery-pill device-delivery-pill--pending", t("receipt_pending")));
         } else if (msg.receipt === "failed") {
           who.appendChild(el("span", "device-delivery-pill device-delivery-pill--failed", t("receipt_failed")));
@@ -4284,7 +4283,7 @@
         }
 
         // A receipt waiting or failed: no "Mark as read" (it would be refused, the receipt is queued), but its
-        // countdown, Cancel or Discard in its place (readSlot; the title row counts down too).
+        // countdown, Cancel or Discard in its place (readSlot; the title row says Syncing meanwhile).
         var readSlotBtn = readSlot(msg);
         if (readSlotBtn) {
           acts.appendChild(readSlotBtn);

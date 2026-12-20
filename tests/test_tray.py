@@ -119,11 +119,17 @@ class TrayTests(unittest.TestCase):
             desktop.open_review(self.data, "click")              # on the icon itself it is a switch from the start
             focus.assert_called_once_with(self.data, started_ms=ANY)
             focus.reset_mock()
-            core.Tray(self.data, 12345).act("show")               # a double click, Enter on the icon: never put away
+            core.Tray(self.data, 12345).act("show")               # a double click: never put away
             focus.assert_called_once_with(self.data, started_ms=ANY, action="show")
+            focus.reset_mock()
+            core.Tray(self.data, 12345).act("key")                # Enter on the icon: so too, and it opens Dot Bridge
+            focus.assert_called_once_with(self.data, started_ms=ANY, action="show", opens=True)
             focus.reset_mock()
             desktop.open_review(self.data, "show", panel="update")  # with what it shows on top
             focus.assert_called_once_with(self.data, started_ms=ANY, action="show", panel="update")
+            focus.reset_mock()
+            desktop.open_review(self.data, "notice", panel="notices")   # a balloon opens Dot Bridge as well
+            focus.assert_called_once_with(self.data, started_ms=ANY, action="show", panel="notices", opens=True)
             for broken in (5, {}, {"wall": "now"}):
                 self.put("tray", {"anchor": broken})
                 desktop.open_review(self.data, "open")
@@ -143,7 +149,7 @@ class TrayTests(unittest.TestCase):
                         notices.add(store, state, repo, kind, "text")
                     self.assertIsNotNone(tray.group_notice())
                     tray.act("notice")
-                    opened.assert_called_once_with(self.data, "show", panel=panel)
+                    opened.assert_called_once_with(self.data, "notice", panel=panel)   # shown, and it opens Dot Bridge
                     refreshed.assert_called_once_with(acknowledge=True)   # in sight: it stops blinking, as on a click
                     opened.reset_mock()
                     refreshed.reset_mock()
@@ -164,10 +170,11 @@ class TrayTests(unittest.TestCase):
     def test_a_request_to_show_carries_its_panel(self):
         with FileLock(self.data / "ui.lock", None):
             owner = health.read(self.data / "ui.lock")
-            self.assertTrue(desktop.queue_ui_request(self.data, owner, "show", panel="notices"))
+            self.assertTrue(desktop.queue_ui_request(self.data, owner, "show", panel="notices", opens=True))
             self.assertTrue(desktop.queue_ui_request(self.data, owner, "show"))
         requests = [json.loads(p.read_text("utf-8")) for p in sorted((self.data / "ui-requests").glob("*.json"))]
-        self.assertEqual([(r["action"], r.get("panel")) for r in requests], [("show", "notices"), ("show", None)])
+        self.assertEqual([(r["action"], r.get("panel"), r.get("opens")) for r in requests],
+                         [("show", "notices", True), ("show", None, None)])
 
     def opened(self):
         return [json.loads(line) for path in sorted((self.data / "logs").glob("*.log"))
@@ -939,7 +946,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
             clock[0] += 0.6                                                     # later than the double click time
             tell(win.NIN_SELECT)
             tell(win.NIN_KEYSELECT, win.NIN_KEYSELECT)                          # Enter on the icon: open, and stay open
-            self.assertEqual(acted[3:], ["show", "click", "show", "show"])
+            self.assertEqual(acted[3:], ["show", "click", "key", "key"])       # a show that opens Dot Bridge
             del acted[:]
             before = shell.call_count
             tell(win.WM_CONTEXTMENU, wp=1050 << 16 | 1200)                      # Shift+F10: the menu at the icon
@@ -989,7 +996,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
             tell(win.NIN_SELECT)                                                # two clicks that are no double click
             tell.timer(win.CLICK)
             tell(win.NIN_KEYSELECT)                                             # the keyboard does not wait
-            self.assertEqual(acted, ["show", "click", "show"])
+            self.assertEqual(acted, ["show", "click", "key"])
 
         del acted[:], menus[:]
         run(True, open_sidebar, [], sidebar_open=True)

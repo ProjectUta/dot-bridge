@@ -338,13 +338,16 @@ async function markReadAndUndo(name) {
   check(hint && hint.includes("归档"), "the last reader is told beforehand that it is archived", hint);
   await clickAction(name, "标为已读");
   await pushed();
-  // Where it was pressed (after the text, kept at the feed's edge), and in the title row.
+  // Where it was pressed (after the text, kept at the feed's edge), and only there: the title row already says
+  // what it will once the window is over.
   const slot = `__h.card(${JSON.stringify(name)}).querySelector(".msg-actions [data-undo-until]")`;
   const undo = await until(`(() => { const b = ${slot}; return b && b.textContent; })()`, "Undo where Mark as read was");
   check(/^已读 · 撤销（\d+ 秒）$/.test(undo), "Undo counts down", undo);
   check(await evaluate(`${actionButtons(name)}[0] === ${slot}`), "in the place of Mark as read");
-  check(await evaluate(`Boolean(__h.card(${JSON.stringify(name)}).querySelector(".msg-meta [data-undo-until]"))`),
-        "and in the title row");
+  const title = await evaluate(meta(name));
+  const inTitle = `__h.card(${JSON.stringify(name)}).querySelector(".msg-meta [data-undo-until]")`;
+  check(title.includes("已读 · 同步中") && !(await evaluate(`Boolean(${inTitle})`)),
+        "the title row says Syncing, with no second countdown", title);
   await shot("remedy-1-undo");
   await evaluate(`${slot}.click()`);
   await until(`!__h.card(${JSON.stringify(name)}).querySelector("[data-undo-until]") && ${meta(name)}.includes("待审")`,

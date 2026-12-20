@@ -3757,8 +3757,9 @@ function load(platform, hash, search = "") {
         self.api._drawer_card, self.api._present_chat = Mock(), Mock()
         self.api._drawer_open = False
 
-        def asked(trigger):
-            webui.desktop.open_review(self.store.data, trigger)
+        def asked(*triggers):
+            for trigger in triggers:
+                webui.desktop.open_review(self.store.data, trigger)
             stop = Mock()
             stop.wait.side_effect = [False, True]
             with patch.object(webui.desktop, "scan_on_open") as scan:
@@ -3773,6 +3774,46 @@ function load(platform, hash, search = "") {
             self.assertEqual(asked("hotkey"), 1)
             self.assertEqual(asked("show"), 0)           # already open, brought to the front (who opens it scans)
             self.assertEqual(asked("menu"), 0)
+            # Enter on the icon and a clicked balloon open Dot Bridge as well: they scan when they open the sidebar.
+            self.assertEqual(asked("key", "key"), 1)     # Enter comes twice: opened once, one scan
+            self.assertTrue(self.api._drawer_open)
+            self.assertEqual(asked("key"), 0)            # already open: brought to the front
+            self.assertEqual(asked("notice"), 0)
+            self.assertEqual(asked("click"), 0)
+            self.assertEqual(asked("notice"), 1)
+            self.assertEqual(asked("click"), 0)
+            self.assertEqual(asked("show"), 0)           # a double click (its first click has scanned), an update check
+            self.assertTrue(self.api._drawer_open)
+
+    def test_enter_on_the_icon_or_a_balloon_that_brings_a_tucked_away_sidebar_out_scans(self):
+        # The sidebar was out of sight at its edge: brought out, it is opened. A double click's show, or the update
+        # check's, does not scan; nor does anything that finds it out already.
+        api = self.api
+        api._drawer_card, api._present_chat = Mock(visible=False, closing=True, motion=None), Mock()
+        api._drawer_open = True
+        api._drawer_dock = [0, 0, 1280, 800]   # docked: a command can tuck it away
+
+        def asked(trigger, tucked=True):
+            if tucked:
+                api._dock.opened()
+                api._dock.tuck()
+            self.assertEqual(api._dock.tucked, tucked)
+            webui.desktop.open_review(self.store.data, trigger)
+            stop = Mock()
+            stop.wait.side_effect = [False, True]
+            with patch.object(webui.desktop, "scan_on_open") as scan:
+                webui._watch_ui(api, lock.token, stop)
+            self.assertEqual((api._drawer_open, api._dock.phase), (True, "expanding" if tucked else "shown"))
+            return scan.call_count
+
+        with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                patch.object(webui.desktop, "setup_complete", return_value=True), patch.object(webui.desktop, "launch"):
+            self.assertEqual(asked("key"), 1)
+            self.assertEqual(asked("notice"), 1)
+            self.assertEqual(asked("show"), 0)
+            api._dock.settled(True)                      # out
+            self.assertEqual(asked("key", tucked=False), 0)
+            self.assertEqual(asked("notice", tucked=False), 0)
 
     def test_the_tray_opens_or_keeps_the_sidebar_with_a_panel_on_top(self):
         # Its balloon has been clicked, or it has checked for updates: never put away, and the page shows the panel.
@@ -4594,6 +4635,54 @@ function load(platform, hash, search = "") {
                 webui._scan_open(api, warning)
             self.assertEqual((card.request.called, api._dock.phase), (brought, "expanding" if brought else "collapsing"))
         card.request.assert_called_once_with(True, started_ms=None)
+
+    def test_the_tray_or_the_shortcut_that_brings_a_tucked_away_sidebar_out_scans(self):
+        # Brought out from its edge by the tray (a click, or its menu) or the shortcut, the sidebar is opened, and it
+        # scans. Tucked away by them it does not; nor when the pointer brings it out (resting on its tab), nor when
+        # the pointer has tucked it away before a click sent while it was out arrives (that click is done).
+        import time
+        api = self.api
+        api._drawer_card, api._present_chat = Mock(visible=True, closing=False, motion=None), Mock()
+        api._dock_native, api._drawer_dock, api._drawer_open = self._Native(), [0, 0, 1280, 800], False
+
+        def asked(trigger=None, **request):
+            if trigger:
+                webui.desktop.open_review(self.store.data, trigger)
+            elif request:
+                (self.store.data / "ui-requests").mkdir(exist_ok=True)
+                webui.write_json(self.store.data / "ui-requests" / "toggle.json", dict(token=lock.token, **request))
+            stop = Mock()
+            stop.wait.side_effect = [False, True]
+            with patch.object(webui.desktop, "scan_on_open") as scan:
+                webui._watch_ui(api, lock.token, stop)
+            return scan.call_count
+
+        with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                patch.object(webui.desktop, "setup_complete", return_value=True), patch.object(webui.desktop, "launch"):
+            self.assertEqual(asked("click"), 1)                            # opened
+            for trigger in ("click", "hotkey", "menu"):
+                api._dock.settled(True)
+                self.assertEqual((asked(trigger), api._dock.phase), (0, "collapsing"))   # out: tucked away
+                api._dock.settled(False)
+                self.assertEqual((asked(trigger), api._dock.phase), (1, "expanding"))    # brought out: opened
+            # The pointer tucks it away, and brings it out (resting on its tab): no scan.
+            now = time.monotonic()
+            api._dock.settled(True)
+            api._dock.pointer(True, False, now - 2.1)
+            api._dock.pointer(False, False, now - 2)
+            self.assertEqual(api._dock.tick(now - 1.4), "collapse")
+            api._dock.settled(False)
+            api._dock.tab(True, now - 1)
+            self.assertEqual(api._dock.tick(now - 0.8), "expand")
+            self.assertEqual(asked(), 0)
+            # A click sent 0.3 seconds ago, while it was out, that the pointer has done since: it stays at its edge.
+            now = time.monotonic()
+            api._dock.settled(True)
+            api._dock.pointer(False, False, now - 0.7)
+            self.assertEqual(api._dock.tick(now - 0.1), "collapse")
+            self.assertEqual(asked(action="toggle", started_ms=time.time_ns() // 1_000_000 - 300), 0)
+            self.assertEqual(api._dock.phase, "collapsing")
+            self.assertEqual(asked("hotkey"), 1)                           # given now: brought out, opened
 
     def test_a_show_brings_a_docked_sidebar_out_and_it_stays_until_the_pointer_has_been_on_it(self):
         # The "show" request (_watch_ui): a double click on the tray icon, Enter on it, the Start menu and the
