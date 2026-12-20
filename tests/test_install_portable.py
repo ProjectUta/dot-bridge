@@ -174,7 +174,7 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(state.read_json(self.data / "setup-focus.json"), dict(token="fixture-setup", quit=True))
 
     def test_first_start_respects_existing_choice(self):
-        with patch.object(startup, "change", return_value=False) as change:
+        with patch.object(sys, "platform", "win32"), patch.object(startup, "change", return_value=False) as change:
             portable.first_open(self.root)
             change.assert_called_once_with(self.root, True)
             state.write_json(self.data / "settings.json", dict(tray_enabled=False))

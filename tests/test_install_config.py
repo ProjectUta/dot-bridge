@@ -23,7 +23,7 @@ from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, STAGING_PREFIX, WIN
                               build_dotbridge_app, check_destination, configured_backend, identity_records, main,
                               hook_command, install, marker_text, merge_settings, prepare_config, publish, quote_path,
                               report_setup, shortcut_choice, stage_mac_release, tray_choice, unmerge_all, unmerge_settings,
-                              warn_if_missing, _unguarded_command)
+                              available_backends, warn_if_missing, _unguarded_command)
 from swall import health
 from swall.state import write_json
 
@@ -110,6 +110,9 @@ esac
         path = self.source / "install_snapshot.py"
         guard = 'if __name__ == "__main__":'
         prefix = """
+    if "--available-backends" in sys.argv and "TEST_BACKENDS" in os.environ:
+        print(os.environ["TEST_BACKENDS"])
+        sys.exit(0)
     if "--finish" in sys.argv:
         apply_install_backend(Path(sys.argv[2]), json.loads((Path(sys.argv[2]) / "config.json").read_text())["ai_backend"])
         sys.exit(0)
@@ -119,7 +122,8 @@ esac
 """
         content = path.read_text("utf-8")
         self.assertIn(guard, content)
-        path.write_text(content.replace(guard, guard + prefix), "utf-8")
+        # Only the guard at the top level: functions have one of their own.
+        path.write_text(content.replace("\n" + guard, "\n" + guard + prefix), "utf-8")
         (self.source / "install_venv.py").write_text(
             "import sys\nfrom pathlib import Path\np = Path(sys.argv[1]) / 'venv/bin/python'\n"
             "p.parent.mkdir(parents=True, exist_ok=True)\nif not p.exists(): p.symlink_to(sys.executable)\n", "utf-8")
@@ -155,6 +159,36 @@ esac
         output = result.stdout.decode("utf-8", errors="replace")
         self.assertEqual(result.returncode, expected, output)
         return output
+
+    def choose(self, detected, typed):
+        """The question an interactive install asks. Returns (output, ai_backend in the configuration preview)."""
+        master, stdin = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, stdin)
+        os.write(master, typed)
+        runner = self.root / "run-install.sh"
+        runner.write_text('source "$1"; shift; find_python() { python_path=$TEST_PYTHON; }; install_main "$@"\n', "utf-8")
+        result = subprocess.run(["/bin/bash", str(runner), str(self.source / "install_mac.sh"), "--install-dir", str(self.wall),
+                                 "--label", self.label, "--dry-run", "--no-tray"], stdin=stdin, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=60,
+                                env=dict(os.environ, DOTBRIDGE_LANG="zh", HOME=str(self.home), TEST_PYTHON=sys.executable,
+                                         TEST_JOBS=str(self.jobs), TEST_LAUNCHCTL=str(self.scheduler), TEST_BACKENDS=detected))
+        output = result.stdout.decode("utf-8", errors="replace")
+        self.assertEqual(result.returncode, 0, output)
+        return output, re.search(r'"ai_backend": "([^"]*)"', output)[1]
+
+    def test_the_interactive_question_lists_only_detected_backends(self):
+        output, backend = self.choose("claude Claude\nagy Antigravity (agy)", b"4\n0\nx\n2\n")
+        self.assertIn("1) Claude  2) Antigravity (agy)  3) 先跳过", output)
+        self.assertNotIn("Codex", output)
+        self.assertEqual(output.count("无效选择，请输入 1 到 3 之间的数字"), 3)
+        self.assertEqual(backend, "agy")
+        self.assertEqual(self.choose("codex Codex", b"1\n")[1], "codex")
+        self.assertEqual(self.choose("codex Codex", b"2\n")[1], "none")
+        output, backend = self.choose("", b"")   # nothing to choose from: no question
+        self.assertIn("没有检测到 Claude、Codex 或 Antigravity", output)
+        self.assertNotIn("选择你使用的 AI 助手", output)
+        self.assertEqual(backend, "none")
 
     def job(self):
         return (self.jobs / (self.label + ".tray")).exists()
@@ -1188,6 +1222,21 @@ class InstallConfigTests(unittest.TestCase):
         with contextlib.redirect_stderr(error):
             warn_if_missing({"claude_path": str(command)}, "claude", self.root, str(self.root))
         self.assertEqual(error.getvalue(), "")
+
+    def test_available_backends_are_those_the_installation_would_find(self):
+        suffix = ".exe" if os.name == "nt" else ""
+        with patch.object(Path, "home", return_value=self.root), patch.dict(os.environ, LOCALAPPDATA=str(self.root)), \
+                patch("install_snapshot.MAC_AGY_FALLBACK", self.root / "none"):
+            self.assertEqual(available_backends(self.root, str(self.root)), [])
+            (self.root / ("codex" + suffix)).touch(mode=0o700)
+            self.assertEqual(available_backends(self.root, str(self.root)), ["codex"])
+            custom = self.root / ("custom" + suffix)
+            custom.touch(mode=0o700)
+            self.config.write_text(json.dumps(dict(claude_path=str(custom))), "utf-8")
+            self.assertEqual(available_backends(self.root, str(self.root)), ["claude", "codex"])
+            for broken in ("{", "[]"):
+                self.config.write_text(broken, "utf-8")
+                self.assertEqual(available_backends(self.root, str(self.root)), ["codex"])
 
     def test_agy_in_default_user_directory_outside_path(self):
         binary = self.root / ("agy/bin/agy.exe" if os.name == "nt" else ".local/bin/agy")

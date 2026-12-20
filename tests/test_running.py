@@ -539,6 +539,24 @@ class TrayStartTests(RunningCase):
             queue.side_effect = TimeoutError
             tray.act("quit")                                                           # the icon goes all the same
 
+    def test_without_a_scheduler_only_the_user_quitting_closes_the_wizard(self):
+        """macOS: from the menu, or asked by the windows (desktop.quit_tray)."""
+        request = self.data / "setup-focus.json"
+        write_json(self.data / "setup.lock", {"pid": os.getpid() + 1, "token": "wizard"})
+        for why in ("menu", "windows", "session", "update", "crash"):
+            with self.subTest(why=why), self.tray() as tray:
+                request.unlink(missing_ok=True)
+                if why == "menu":
+                    tray.act("quit")
+                elif why == "windows":
+                    desktop.quit_tray(self.data)
+                    tray.refresh()
+                elif why == "update":
+                    tray.exit_for_update = True
+                tray.leave("session" if why == "session" else None)
+                self.assertEqual(health.read(request),
+                                 {"token": "wizard", "quit": True} if why in ("menu", "windows") else None)
+
 
 
 @patch.object(sys, "platform", "win32")
@@ -558,7 +576,7 @@ class ResidentTests(RunningCase):
 
     def test_manual_token_and_retired_task(self):
         with patch.object(main, "main", return_value=0) as scan, patch.object(health, "_arm"), \
-                patch.object(health, "_disarm"), self.tray() as tray:
+                patch.object(health, "_disarm"), patch.object(health, "_install_sigterm"), self.tray() as tray:
             for token in ("", "old", tray.session):
                 with patch.dict(os.environ, DOTBRIDGE_RUN=token):
                     self.assertEqual(main.entry(["scan"], data=self.data), 0)
