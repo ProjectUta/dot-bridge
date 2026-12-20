@@ -208,3 +208,19 @@ class BackendTests(unittest.TestCase):
               patch("swall.backends.MAC_AGY_FALLBACK", binary),
               patch.dict(os.environ, {"PATH": str(self.data)})):
             self.assertEqual(backends.command_prefix({}, "agy"), [str(binary.resolve())])
+
+    def test_no_ai_command_line_is_started_from_a_working_folder(self):
+        # A group's linked working folder is a clone of what its members push, as its own clone is: an AI command
+        # line found there is never run, even with PATH pointing there (as for Git and gh).
+        work = self.data / "working folder"
+        work.mkdir()
+        fake = work / ("claude.exe" if os.name == "nt" else "claude")
+        fake.write_bytes(b"")
+        fake.chmod(0o755)
+        repo = dict(path=str(self.data / "clone"), workdir=str(work), me="bob", branch="main")
+        with patch("swall.executable.os.get_exec_path", return_value=[str(work)]):
+            with self.assertRaisesRegex(ValueError, "群聊仓库"):
+                backends.command_prefix({"repos": [repo]}, "claude")
+            # Without the working folder in the configuration the same program is found: that is what refuses it.
+            self.assertEqual(backends.command_prefix({"repos": [dict(repo, workdir=None)]}, "claude"),
+                             [str(fake.resolve())])

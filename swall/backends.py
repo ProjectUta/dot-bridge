@@ -229,7 +229,8 @@ def command_prefix(config, backend):
     if not isinstance(backend, str) or backend not in LABELS:
         raise ValueError("无效的 AI 后端")
     command = config.get(backend + "_path", backend)
-    repos = tuple(Path(r["path"]).resolve() for r in config.get("repos", ()))
+    from .locations import group_folders
+    repos = group_folders(config, ROOT)   # the working folders too, as for Git and gh (toolrun.Tools)
     try:
         if not isinstance(command, str) or not command.strip():
             raise ValueError("可执行路径无效")
