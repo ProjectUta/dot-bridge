@@ -22,7 +22,6 @@ import zipfile
 CLI_BACKENDS = ("claude", "codex", "agy")
 CLI_LABELS = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity (agy)"}
 BACKENDS = (*CLI_BACKENDS, "none", "api-anthropic", "api-openai", "api-gemini")
-MAC_AGY_FALLBACK = Path("/Applications/Gemini.app/Contents/Helpers/agy")
 MARKER = ".safety-wall-install"
 # 设计文档运行用不到，不装（README 留着：里面有卸载办法）。
 NOT_INSTALLED = ("docs", "SPEC.md", "release", "CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md")
@@ -173,7 +172,6 @@ def install_command(backend):
 
 def find_cli(config, backend, root, search_path):
     """(path, whether config.json already names it). None: not installed."""
-    windows = os.name == "nt"
     command = config.get(backend + "_path")
     if isinstance(command, str) and command:
         command = os.path.expandvars(os.path.expanduser(command))
@@ -185,20 +183,24 @@ def find_cli(config, backend, root, search_path):
     found = shutil.which(backend, path=search_path)
     if found:
         return os.path.abspath(found), False
-    fallbacks = ()
-    if backend == "claude":
-        fallbacks = (Path.home() / ".local/bin" / ("claude.exe" if windows else "claude"),)
-    elif backend == "agy":
-        if windows:
-            fallbacks = (Path(os.environ["LOCALAPPDATA"]) / "agy/bin/agy.exe",) if os.environ.get("LOCALAPPDATA") else ()
-        elif sys.platform == "darwin":
-            fallbacks = (Path.home() / ".local/bin/agy", MAC_AGY_FALLBACK)
-        else:
-            fallbacks = (Path.home() / ".local/bin/agy",)
-    for path in fallbacks:
+    for path in _swall().tools.cli_fallbacks(backend):   # where Dot Bridge looks too
         if path.is_file() and os.access(path, os.X_OK):
             return str(path), False
     return None, False
+
+
+def _swall():
+    """Dot Bridge's own package beside this file (run with -I, the script's folder is not on sys.path)."""
+    here = str(Path(__file__).resolve().parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import swall.tools
+    return swall
+
+
+def _mac_claude():
+    """Where Claude's own installer puts its command line on macOS, as config.json keeps it (with ~)."""
+    return _swall().tools.CLI_FALLBACKS["claude"]["darwin"][0]
 
 
 def available_backends(root, search_path=None):
@@ -252,10 +254,10 @@ def prepare_config(root, template, backend, output, search_path=None):
     old_cli = data.get(key)
     discover_cli = key not in data or old_cli == example.get(key)
     if sys.platform == "darwin" and backend == "claude" and discover_cli:
-        data[key] = "~/.local/bin/claude"
+        data[key] = _mac_claude()
     if backend in CLI_BACKENDS and discover_cli:
         warn_if_missing(data, backend, root, search_path, resolve_default=old_cli == example.get(key))
-        if not config.exists() and data.get(key) in (example.get(key), "~/.local/bin/claude"):
+        if not config.exists() and data.get(key) in (example.get(key), _mac_claude()):
             data.pop(key, None)
     folders = [configured_path(root, entry[field]) for entry in repos for field in ("path", "workdir")
                if isinstance(entry.get(field), str) and entry[field]]

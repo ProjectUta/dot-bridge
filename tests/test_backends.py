@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from swall import backends, changes
+from swall import backends, changes, tools
 from swall.analyze import SCHEMA, SYSTEM, TASK, analyze_letter
 
 
@@ -209,8 +209,8 @@ class BackendTests(unittest.TestCase):
         binary = self.data / "Gemini.app/Contents/Helpers/agy"
         binary.parent.mkdir(parents=True)
         binary.touch(mode=0o700)
-        with (patch("swall.backends.sys.platform", "darwin"),
-              patch("swall.backends.MAC_AGY_FALLBACK", binary),
+        with (patch("swall.tools.sys.platform", "darwin"),
+              patch.dict(tools.CLI_FALLBACKS["agy"], darwin=(str(self.data / "none"), str(binary))),
               patch.dict(os.environ, {"PATH": str(self.data)})):
             self.assertEqual(backends.command_prefix({}, "agy"), [str(binary.resolve())])
 

@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 
 from . import apibackends, settings as prefs
@@ -24,7 +23,6 @@ class _AppLabels(dict):
 
 LABELS = _AppLabels(claude="Claude", codex="Codex", agy="Antigravity")
 ANALYSIS_LABELS = {**LABELS, **apibackends.LABELS}
-MAC_AGY_FALLBACK = Path("/Applications/Gemini.app/Contents/Helpers/agy")
 COMMON_ENV = {
     "SYSTEMROOT", "WINDIR", "PATH", "USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA",
     "PIP_CACHE_DIR", "TEMP", "TMP", "TMPDIR", "USERNAME", "USER", "LOGNAME", "COMSPEC", "PATHEXT", "LANG",
@@ -150,17 +148,17 @@ def command_prefix(config, backend):
             raise ValueError("可执行路径无效")
         try:
             return [resolve_executable(command, repos)]
-        except (FileNotFoundError, PermissionError):
-            if sys.platform == "darwin" and backend == "agy" and command == "agy":
-                return [resolve_executable(MAC_AGY_FALLBACK, repos)]
-            if os.name != "nt":
-                raise
-            if backend == "codex" and Path(command).suffix.lower() in ("", ".cmd"):
+        except (FileNotFoundError, PermissionError) as missing:
+            if command == backend:   # the bare name: where the tool's own installer puts it (tools.CLI_FALLBACKS)
+                from .tools import cli_fallbacks
+                for fallback in cli_fallbacks(backend):
+                    try:
+                        return [resolve_executable(fallback, repos)]
+                    except (FileNotFoundError, PermissionError):
+                        continue
+            if os.name == "nt" and backend == "codex" and Path(command).suffix.lower() in ("", ".cmd"):
                 return _npm_prefix(command, repos)
-            if backend == "agy" and command == "agy" and os.environ.get("LOCALAPPDATA"):
-                fallback = Path(os.environ["LOCALAPPDATA"]) / "agy" / "bin" / "agy.exe"
-                return [resolve_executable(fallback, repos)]
-            raise
+            raise missing
     except (OSError, RuntimeError, ValueError) as error:
         raise ValueError(f"无法启动 {LABELS[backend]}：{error}") from error
 

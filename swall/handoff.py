@@ -12,7 +12,7 @@ import time
 from urllib.parse import quote
 import uuid
 
-from . import apibackends, backends, i18n, settings as prefs
+from . import apibackends, backends, i18n, settings as prefs, tools
 from .analyze import END, START, cached_analysis, prior_risk, strip_letter_markers, translation_too_long
 from .executable import ROOT
 from .gitio import Git
@@ -20,6 +20,7 @@ from .groups import analysis_allowed, group_key
 from .locations import reviewed_copy
 from .parser import FormatError, parse_letter, same_except_ticks, valid_filename
 from .toolrun import Tools
+from .tools import APP_FOLDER, URL_SCHEMES
 from .i18n import t
 from .state import HANDOFF_REMIND_SECONDS, handed, read_json, safe_child, write_json, write_text_atomic
 
@@ -339,12 +340,6 @@ def _quote(text):
 TARGETS = ("claude", "codex", "agy", "claude-cli", "codex-cli", "agy-cli", "file", "clipboard")
 FIXED = ("file", "clipboard")
 CLI_LABELS = {"claude": "Claude Code CLI", "codex": "Codex CLI", "agy": "Antigravity CLI"}
-URL_SCHEMES = {"claude": "claude", "codex": "codex", "agy": "antigravity"}
-# Whether a desktop app opens in the working folder: Codex documents path=; Claude's folder= is not in its
-# documentation; Antigravity's link has no folder at all.
-APP_FOLDER = {"claude": "unverified", "codex": "yes", "agy": "no"}
-# Antigravity 的 macOS 应用包名两种都见过（CLI 的后备路径在 Gemini.app 里）。
-MAC_APPS = {"claude": ("Claude.app",), "codex": ("Codex.app",), "agy": ("Antigravity.app", "Gemini.app")}
 CREATE_NEW_CONSOLE = 0x00000010
 # "advised": an API was sent a device card's handoff file and answered. It opens nothing on this device and checks
 # nothing out, so a card it advised on has not been continued.
@@ -367,40 +362,11 @@ def target_label(target, lang="zh"):
     return t("handoff_target_unknown", lang)
 
 
-def app_installed(backend):
-    """桌面应用装没装：看系统里有没有登记打开它的 URL 协议（claude://、codex://、antigravity://）的程序。
-    Windows 查注册表；macOS 问 LaunchServices（pyobjc 随 pywebview 装好），导入不了时退而找应用包。"""
-    if backend not in URL_SCHEMES:
-        return False
-    if sys.platform == "win32":
-        import winreg
-        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-            try:
-                with winreg.OpenKey(root, "Software\\Classes\\" + URL_SCHEMES[backend]) as key:
-                    winreg.QueryValueEx(key, "URL Protocol")
-                    return True
-            except OSError:
-                continue
-        return False
-    if sys.platform == "darwin":
-        try:
-            from AppKit import NSWorkspace
-            from Foundation import NSURL
-        except ImportError:
-            folders = (Path("/Applications"), Path.home() / "Applications")
-            return any((folder / name).is_dir() for folder in folders for name in MAC_APPS[backend])
-        url = NSURL.URLWithString_(URL_SCHEMES[backend] + "://")
-        return NSWorkspace.sharedWorkspace().URLForApplicationToOpenURL_(url) is not None
-    return False
-
-
-def available_targets(config, options=None):
-    """按显示顺序列出本机检测到的 AI 去处（不含 file 与 clipboard）。"""
-    found = [backend for backend in URL_SCHEMES if app_installed(backend)]
-    if options is None:
-        options = (backends.option(config, backend) for backend in CLI_LABELS)
-    found.extend(o["id"] + "-cli" for o in options if o["available"] and o["id"] in CLI_LABELS)
-    return found
+def available_targets(config, *, fresh=True):
+    """按显示顺序列出本机检测到的 AI 去处（不含 file 与 clipboard）：桌面应用，再是 CLI（tools.detect；不看登录）。
+    Without fresh, what was found within the last minute."""
+    return [tool.id + ("-cli" if tool.kind == "cli" else "") for tool in tools.detect(config, fresh=fresh)
+            if tool.installed]
 
 
 def _agy_project(config, repo):

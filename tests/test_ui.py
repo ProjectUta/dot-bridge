@@ -37,7 +37,7 @@ class ReviewTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.store = Store(Path(tmp.name))
-        apps = patch("swall.handoff.app_installed", side_effect=lambda backend: backend in self.apps)
+        apps = patch("swall.tools.app_installed", side_effect=lambda backend: backend in self.apps)
         webui.backends.update_settings(self.store.data, {"ai_backend": "claude", "ai_config_backend": None})
         self.apps = {"claude", "codex", "agy"}
         def fake_cli(config, name):
@@ -598,12 +598,15 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual((view["default"], view["default_missing"], view["suggested"]), (None, "codex", "claude-cli"))
 
     def test_state_does_not_probe_installed_ais_on_every_poll(self):
-        with patch.object(webui, "available_targets", return_value=["codex"]) as probe:
+        from swall import tools
+        self.apps = {"codex"}
+        with patch.object(tools, "app_installed", side_effect=lambda backend: backend in self.apps) as probe, \
+                patch.object(webui.backends, "command_prefix", side_effect=ValueError("找不到")):
             for _ in range(3):
                 self.assertEqual(self.api.get_state()["handoff_targets"]["suggested"], "codex")
-            self.assertEqual(probe.call_count, 1)
+            self.assertEqual(probe.call_count, 3)   # each app once: the next ones take what was found (swall.tools)
             self.api.get_settings()
-            self.assertEqual(probe.call_count, 2)
+            self.assertEqual(probe.call_count, 6)   # the settings look again
 
     def test_ignore_advances_to_next_in_chronological_order(self):
         for hour in ("0800", "1200"):

@@ -52,7 +52,6 @@ _TASKBAR_ICON_SIZE = 24
 # 自己的 AppUserModelID：任务栏按它分组、显示窗口自己的图标，而不是归到 Python 名下。
 _APP_ID = "ProjectUta.GroupchatSafetyWall"
 _UI_OPEN_WAIT = 30  # seconds a new window process waits for the one whose windows have just been closed to end
-_TARGETS_TTL = 60  # Installed assistants are expensive to probe on refresh.
 _SCREENSHOT_LIMIT = 32 * 1024**2  # Bound the in-memory clipboard decode.
 
 
@@ -483,8 +482,6 @@ class Api(ClientApi):
         self._close_shell = None  # what closing the sidebar window does, set once the windows exist
         self._quit_shell = None   # ends their process, set with it
         self._closed_at = None
-        self._targets = None
-        self._targets_at = 0.0
         self._handoff_lock = Lock()
         self._handoff_previews = {}   # handoff_preview's token: the letters it showed
 
@@ -552,14 +549,10 @@ class Api(ClientApi):
     def _lang(self):
         return i18n.language(self._settings())
 
-    def _available_targets(self, *, fresh=False, options=None):
-        now = time.monotonic()
-        targets = self._targets
-        if fresh or targets is None or now - self._targets_at > _TARGETS_TTL:
-            targets = available_targets(self._config, options)
-            self._targets = targets
-            self._targets_at = now
-        return targets
+    def _available_targets(self, *, fresh=False):
+        """The AI tools of this device as handoff targets; without fresh, as found within the last minute (the review
+        state asks on every refresh: swall.tools.detect keeps what it found)."""
+        return available_targets(self._config, fresh=fresh)
 
     def _item(self, key):
         _string(key, 65536, self._lang())
