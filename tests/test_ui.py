@@ -1122,7 +1122,8 @@ class ReviewTests(unittest.TestCase):
         expected = {"select", "get_state", "send", "mark_read", "handoff_preview", "handoff_confirm",
                     "client_open_handoff_note", "client_set_device_handoff_folder", "set_handoff_default", "ignore",
                     "open_letter", "ack",
-                    "mark_read_many", "client_retry_outbox", "client_discard_outbox", "client_outbox_draft",
+                    "mark_read_many", "client_retry_outbox", "client_cancel_outbox", "client_outbox_draft",
+                    "client_mark_unread", "client_unignore", "client_mark_unseen", "client_mark_notices_unread",
                     "close", "get_change", "get_settings", "set_backend", "set_language",
                     "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
                     "client_setup_health", "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
@@ -1318,6 +1319,14 @@ const assert = require("node:assert/strict");
       const row = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
       assert.deepEqual([row.handoffs.length, row.card_state, row.read], [records, "continued", false]);
     }
+    // Marked as read and taken back in its undo window: unread, and it can be continued as before.
+    const readPlan = await api.devicesPreview("read", {id: pending.id});
+    assert.equal((await api.devicesConfirm("read", {id: pending.id}, readPlan.preview_hash, true)).queued, true);
+    let marked = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
+    assert.deepEqual([marked.receipt, marked.handoff_ready], ["pending", true]);
+    assert.equal((await api.cancelOutbox([marked.outbox_id])).results[0].outcome, "cancelled");
+    marked = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
+    assert.deepEqual([marked.receipt, marked.read, marked.handoff_ready], [undefined, false, true]);
     const paste = await api.deviceCardPreview(peer, JSON.stringify(pending.card));
     assert.ok((await api.deviceCardConfirm(paste.preview_hash)).ok);
     assert.ok(rows.some(m => m.read));
@@ -3827,6 +3836,28 @@ function load(platform, hash, search = "") {
                 patch.object(self.api._device_wake, "wait", side_effect=lambda timeout: stop.set()):
             webui._watch_devices(self.api, stop)
         refresh.assert_called_once_with(groups=[], kinds=["devices"])
+
+    def test_device_worker_wakes_when_a_read_receipts_undo_window_ends(self):
+        # A device message's read receipt goes out once its undo window is over, not up to the worker's usual sleep
+        # later; a letter's receipt (the groups' worker) does not wake it.
+        import time
+        self.api._drawer_open = self.api._chat_open = False
+        for kind, low, high in (("device", 1, 2.5), ("read", 5, 5), (None, 5, 5)):
+            with self.store.edit() as state:
+                state["devices"] = {"status": "active"}
+                state["outbox"] = {} if kind is None else {
+                    "t": dict(kind=kind, status="pending", next_attempt=time.time() + 2)}
+            stop, slept = Event(), []
+
+            def wait(timeout):
+                slept.append(timeout)
+                stop.set()
+
+            with patch("swall.devices.drain", return_value=False), patch("swall.devices.poll", return_value=False), \
+                    patch.object(self.api._device_wake, "wait", side_effect=wait):
+                webui._watch_devices(self.api, stop)
+            self.assertEqual(len(slept), 1, kind)
+            self.assertTrue(low <= slept[0] <= high, (kind, slept))
 
     def test_device_poll_pacing_and_wizard_only_during_pairing(self):
         for status, chat, drawer, setup, delay in (

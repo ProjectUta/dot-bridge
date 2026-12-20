@@ -681,9 +681,14 @@ def open_handoff(repo, path, target, *, config=None, data, workspace=None, avail
             available = available_targets(config or {})
         if target not in TARGETS or target not in available:
             return _failed("target_missing", lang)
-        if workspace is None or _inside(workspace, data):
+        if APP_FOLDER.get(target) == "no":
+            # Its link takes no folder (the dialog says it does not switch to the working folder): none is needed,
+            # and none is passed, linked or not.
+            workspace = None
+        elif workspace is None or _inside(workspace, data):
             return _failed("no_workspace", lang)
-        workspace = Path(workspace)
+        else:
+            workspace = Path(workspace)
         if target.endswith("-cli"):
             name = target[:-4]
             argv = backends.command_prefix(config or {}, name) + _cli_arguments(name, text)
@@ -836,28 +841,14 @@ def latest_key(state, group, filename):
 def rebuild_note(store, config, repo, key):
     """A letter that is no longer waiting, handed off before, whose handoff file has gone: the file again from the
     reviewed copy at the checked commit (inbox or archive), when that copy still has this version of it."""
-    from .history import checked_commit
+    from .history import reviewed_item
     lang = i18n.current(store.data)
     group, name, fingerprint = json.loads(key)
-    sha = checked_commit(store.read()["repos"].get(group, {}))
-    if not sha or group != group_key(repo) or not valid_filename(name):
+    item = None
+    if group == group_key(repo) and valid_filename(name):
+        item, _ = reviewed_item(config, repo, store.read()["repos"].get(group, {}), name, lang=lang)
+    if item is None or item["fingerprint"] != fingerprint:
         raise i18n.coded(ValueError(t("handoff_note_gone", lang)), "stale")
-    git = Git(repo["path"], tools=Tools(config))
-    for folder in (".bridge/inbox", ".bridge/archive"):
-        entry = git.objects(sha, folder).get(name)
-        if entry and entry[0] in (b"100644", b"100755"):
-            break
-    else:
-        raise i18n.coded(ValueError(t("handoff_note_gone", lang)), "stale")
-    limit = config.get("max_letter_bytes", 1 << 20)
-    if entry[1] > limit:
-        raise i18n.coded(ValueError(t("handoff_note_gone", lang)), "stale")
-    raw = git.blobs([entry[2]], max_letter_bytes=limit)[entry[2]].decode("utf-8")
-    letter = parse_letter(name, raw, git.roster(sha))
-    if isinstance(letter, FormatError) or letter.fingerprint != fingerprint:
-        raise i18n.coded(ValueError(t("handoff_note_gone", lang)), "stale")
-    item = dict(repo=group, filename=name, fingerprint=fingerprint, pinned=sha, blob_id=entry[2], raw=raw,
-                parsed=dict(sender=letter.sender, to=letter.to, type=letter.type, body=letter.body))
     return handoff_note(store, item, repo, rebuilt=True)
 
 

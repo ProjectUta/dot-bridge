@@ -16,7 +16,7 @@ import subprocess
 from . import i18n
 from .groups import delivery_guard, group_key, require_writable
 from .gitio import Git, GitError
-from .parser import (DEPARTED, FormatError, parse_absent, parse_departed, parse_letter, parse_roster,
+from .parser import (DEPARTED, FormatError, last_to_read, parse_absent, parse_departed, parse_letter, parse_roster,
                      roster_table, valid_filename)
 from .send import ARCHIVE, INBOX, _build, _digest, _marked, _post, _verify
 from .state import FileLock
@@ -201,8 +201,10 @@ def _filename(me, kind, now, taken):
     return name
 
 
-def plan(config, repo, git, base, kind, note="", now=None, *, short=False):
-    """按 base 计算本次提交的改动。返回 (changes, letter_name, recipients, summary) 或 None（无事可做）。"""
+def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=()):
+    """按 base 计算本次提交的改动。返回 (changes, letter_name, recipients, summary) 或 None（无事可做）。
+    keep: letters the preview listed that are not to be ticked (summary kept); they stay unread. A name that is not
+    one of those raises ValueError (ui_code keep_unmatched)."""
     me, now = repo["me"], now or datetime.now()
     date = f"{now:%Y-%m-%d}"
     contracts = git.contracts(base)
@@ -210,7 +212,7 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False):
     roster, departed = parse_roster(text), parse_departed(text)
     if me not in roster:
         raise ValueError(f"{me} 不在成员名单里")  # i18n: cli
-    changes, ticked, archived, skipped = {}, [], [], []
+    changes, ticked, archived, skipped, kept = {}, [], [], [], []
     already = me in departed
     if short and already:
         return None
@@ -242,15 +244,22 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False):
                 continue
             if letter.receipts.get(me) is not False:
                 continue
+            if name in keep:
+                kept.append(name)
+                continue
             marked = _marked(raw, letter, me)
             src = f"{INBOX}/{name}"
             ticked.append(name)
-            if all(mark for who, mark in letter.receipts.items() if who != me and who not in absent) and name not in archive_names:
+            if last_to_read(letter.receipts, me, absent) and name not in archive_names:
                 changes[src] = (mode, b"000000", None)
                 changes[f"{ARCHIVE}/{name}"] = (b"000000", mode, marked)
                 archived.append(name)
             else:
                 changes[src] = (mode, mode, marked)
+    unmatched = sorted(set(keep).difference(kept))
+    if unmatched:
+        # A name mistyped would leave nothing out, and the letter it meant would be ticked: refused, dry run too.
+        raise i18n.coded(ValueError("--keep 没对上要勾选的信：" + ", ".join(unmatched)), "keep_unmatched")  # i18n: cli
     recipients = [n for n in roster_table(text) if n != me and n not in absent]
     if kind == "leave" and already and not ticked:
         return None
@@ -268,15 +277,24 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False):
         changes[f"{INBOX}/{letter_name}"] = (b"000000", b"100644", data)
     if not changes:
         return None
-    summary = dict(ticked=ticked, archived=archived, skipped=skipped, departed=kind == "leave" and not already)
+    summary = dict(ticked=ticked, archived=archived, skipped=skipped, kept=kept, departed=kind == "leave" and not already)
     return changes, letter_name, recipients, summary
 
 
 def describe(letter_name, recipients, summary, lang="zh"):
+    """The preview: what the commit does, each letter it ticks named (and which of them it archives), so that any
+    of them can be left out (--keep) before anything is pushed."""
     out = []
     if summary["departed"]:
         out.append(i18n.t("grp_bye_plan_departed", lang))
     out.append(i18n.tn("grp_bye_plan_ticked", len(summary["ticked"]), lang, archived=len(summary["archived"])))
+    for name in summary["ticked"]:
+        key = "grp_bye_plan_letter_archived" if name in summary["archived"] else "grp_bye_plan_letter_ticked"
+        out.append(i18n.t(key, lang, name=name))
+    for name in summary.get("kept", ()):
+        out.append(i18n.t("grp_bye_plan_letter_kept", lang, name=name))
+    if summary["ticked"]:
+        out.append(i18n.t("grp_bye_plan_keep_hint", lang))
     out.append(i18n.tn("grp_bye_plan_skipped", len(summary["skipped"]), lang))
     out.append(i18n.tn("grp_bye_plan_notify", len(recipients), lang) if letter_name
                else i18n.t("grp_bye_plan_no_letter", lang))
@@ -285,9 +303,10 @@ def describe(letter_name, recipients, summary, lang="zh"):
 
 
 def farewell(config, repo, store, kind, *, note=None, dry_run=False, gh_runner=None, now=None, environ=None,
-             short=False, expected_base=None, guarded=False, lang="zh"):
+             short=False, expected_base=None, guarded=False, lang="zh", keep=()):
     """The lines returned are for the console, in lang (the uninstall scripts' language); errors raised stay
-    Chinese, for i18n.diagnostic. The letter, its commit message and the log are Chinese in every language."""
+    Chinese, for i18n.diagnostic. The letter, its commit message and the log are Chinese in every language.
+    keep: inbox letters the dry run listed that are left unread (not ticked, not archived)."""
     require_writable(repo, store)
     if kind not in ("leave", "stay"):
         raise ValueError("kind 必须是 leave 或 stay")  # i18n: cli
@@ -295,14 +314,14 @@ def farewell(config, repo, store, kind, *, note=None, dry_run=False, gh_runner=N
     check_identity(repo, environ)
     if dry_run:
         return _farewell(config, repo, store, kind, note, True, gh_runner, now or datetime.now(), short, expected_base,
-                         lang)
+                         lang, keep)
     store.data.mkdir(parents=True, exist_ok=True)  # 刚装好还没扫描过时 data/ 可能不存在
     # 同一仓库同时只跑一个，免得两次重跑都通过“已通知过”的检查、各发一封信。
     with (nullcontext() if guarded else delivery_guard(repo, store),
           FileLock(store.data / ("farewell-" + _digest(group_key(repo).encode("utf-8")) + ".lock"), stale_after=None)):
         require_writable(repo, store)
         return _farewell(config, repo, store, kind, note, False, gh_runner, now or datetime.now(), short, expected_base,
-                         lang)
+                         lang, keep)
 
 
 def _cause(error, lang):
@@ -326,7 +345,8 @@ def _remember(store, repo, done):
         state.setdefault("farewells", {})[group_key(repo)] = done
 
 
-def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=False, expected_base=None, lang="zh"):
+def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=False, expected_base=None, lang="zh",
+              keep=()):
     group = group_key(repo)
     done = store.read().get("farewells", {}).get(group)
     try:
@@ -375,7 +395,7 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
                     store.log(f"远端已有本人的卸载通知，补记本地记录：{sha[:12]}", group_key(repo), name)  # i18n: log
                 if kind == "stay":
                     return _owed(config, repo, store, recorded, gh_runner, lang)
-        planned = plan(config, repo, git, base, kind, note, now, short=short)
+        planned = plan(config, repo, git, base, kind, note, now, short=short, keep=frozenset(keep))
         if planned is None:
             if recorded:
                 if dry_run:

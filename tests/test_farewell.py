@@ -121,16 +121,48 @@ class FarewellTests(RepositoryFixture):
         self.assertEqual(self.remote(), sha)
         self.assertEqual(len(self.calls), 1)
 
-    def test_dry_run_shows_counts_without_letter_content(self):
+    def test_dry_run_names_each_letter_it_ticks_without_their_content(self):
         before = self.remote()
         out = self.run_farewell("leave", dry_run=True)
         self.assertEqual(self.remote(), before)
         self.assertEqual(self.calls, [])
         self.assertNotIn("farewells", self.store.read())
-        for expected in (before, "勾选本人回执 2 封，其中归档 1 封", "将通知 2 位收件人", "具体内容请在审核窗口查看"):
+        for expected in (before, "勾选本人回执 2 封，其中归档 1 封", "将通知 2 位收件人", "具体内容请在审核窗口查看",
+                         "  - 勾选并归档：20261201-1000-都读完只差我.md", "  - 勾选：20261201-1100-还有人没读.md",
+                         "--keep"):
             self.assertIn(expected, out)
-        for detail in (*LETTERS, "## 已读确认", "Alice", "Bob"):
+        for detail in ("## 已读确认", "Alice", "Bob", "20261201-1200-我发的.md", "20261201-1400-我已读.md"):
             self.assertNotIn(detail, out)
+
+    def test_a_letter_left_out_of_the_preview_stays_unread(self):
+        keep = "20261201-1000-都读完只差我.md"
+        dry = farewell(self.config, self.repo, self.store, "leave", gh_runner=self.calls.append, now=STAMP,
+                       dry_run=True, keep=[keep])
+        self.assertIn("  - 不勾（--keep）：" + keep, dry)
+        self.assertIn("勾选本人回执 1 封，其中归档 0 封", dry)
+        farewell(self.config, self.repo, self.store, "leave", gh_runner=self.calls.append, now=STAMP, keep=[keep])
+        sha = self.remote()
+        self.assertIn(b"- [ ] Me", self.git.blob(sha, f"{INBOX}/{keep}"))   # left unread, and not archived
+        self.assertIn(b"- [x] Me", self.git.blob(sha, f"{INBOX}/20261201-1100-还有人没读.md"))
+
+    def test_a_keep_that_matches_no_letter_to_tick_is_refused_before_anything_is_pushed(self):
+        # Mistyped (the case of .md), or a letter that would not be ticked anyway: the letter meant would go.
+        before = self.remote()
+        for keep in (["20261201-1000-都读完只差我.MD"], ["20261201-1000-都读完只差我.md", "20261201-1400-我已读.md"]):
+            for dry_run in (True, False):
+                with self.subTest(keep=keep, dry_run=dry_run), self.assertRaises(ValueError) as caught:
+                    farewell(self.config, self.repo, self.store, "leave", gh_runner=self.calls.append, now=STAMP,
+                             dry_run=dry_run, keep=keep)
+                self.assertEqual(str(caught.exception), "--keep 没对上要勾选的信：" + keep[-1])
+        self.assertEqual((self.remote(), self.calls), (before, []))
+        code, out, err = self.farewell_cli("en", "--leave", "--dry-run", "--keep", "x.md")
+        self.assertEqual((code, out, err), (1, "", "[demo/group] Notice failed: --keep matches no letter that would "
+                                                   "be marked as read: x.md"))
+        # File names are per group: with several groups, --keep needs --repo.
+        self.config["repos"].append(dict(self.repo, name="other", github="demo/other"))
+        code, out, err = self.farewell_cli("en", "--leave", "--dry-run", "--keep", "20261201-1000-都读完只差我.md")
+        self.assertEqual((code, out, err), (1, "", "Safety wall: --keep needs --repo: file names are per group."))
+        self.assertEqual(self.remote(), before)
 
     def test_concurrent_run_is_refused(self):
         self.store.data.mkdir(parents=True, exist_ok=True)
@@ -210,7 +242,7 @@ class FarewellTests(RepositoryFixture):
         dry = farewell(self.config, self.repo, self.store, "leave", gh_runner=self.calls.append, now=later,
                        dry_run=True)
         self.assertIn("勾选本人回执 1 封", dry)
-        self.assertNotIn("旧版发的", dry)
+        self.assertIn("  - 勾选：20261207-0950-旧版发的.md", dry)
         self.assertNotIn("修改 .bridge/contracts.md", dry)
         out = farewell(self.config, self.repo, self.store, "leave", gh_runner=self.calls.append, now=later)
         sha = self.remote()
@@ -323,12 +355,18 @@ class FarewellTests(RepositoryFixture):
         lines = {lang: self.farewell_cli(lang, "--leave", "--dry-run") for lang in ("zh", "en", "ja", "fr")}
         self.assertEqual(lines["zh"], (0, "\n".join([
             f"[demo/group] 干跑，以 {base} 为基准将提交：", "修改成员名单中的本人退出状态",
-            "勾选本人回执 2 封，其中归档 1 封", "无法勾选（格式错误或过大）1 封", "将通知 2 位收件人",
-            "具体内容请在审核窗口查看。"]), ""))
+            "勾选本人回执 2 封，其中归档 1 封", "  - 勾选并归档：20261201-1000-都读完只差我.md",
+            "  - 勾选：20261201-1100-还有人没读.md",
+            "直接运行 main.py farewell 时，加 --keep <文件名> 可以剔除其中某封（可写多次）；卸载时不能剔除。",
+            "无法勾选（格式错误或过大）1 封", "将通知 2 位收件人", "具体内容请在审核窗口查看。"]), ""))
         self.assertEqual(lines["fr"], lines["zh"])   # not a language of the scripts: Chinese, as run by hand
         self.assertEqual(lines["en"], (0, "\n".join([
             f"[demo/group] Dry run. Based on {base}, this would be committed:", "Mark yourself as left in the member list",
-            "Mark your read receipts in 2 letters (archived: 1)", "Cannot mark (malformed or too large): 1 letter",
+            "Mark your read receipts in 2 letters (archived: 1)",
+            "  - Mark as read and archive: 20261201-1000-都读完只差我.md", "  - Mark as read: 20261201-1100-还有人没读.md",
+            "Running main.py farewell yourself, add --keep <file name> to leave a letter out (as many times as "
+            "needed); uninstalling cannot leave any out.",
+            "Cannot mark (malformed or too large): 1 letter",
             "Notify 2 recipients", "See the details in the review window."]), ""))
         self.assertIn("自分の既読欄にチェック：2 通（うちアーカイブ 1 通）", lines["ja"][1])
         self.assertEqual(self.remote(), base)

@@ -262,18 +262,20 @@ def handed(record):
     return isinstance(record, dict) and record.get("outcome") not in (None, "failed")
 
 
-def recently_handed(state, now=None, *, seconds=HANDOFF_REMIND_SECONDS):
-    """Letters handed off within seconds. They stay waiting and counted, but make neither the tray blink nor the
-    window come up again; after that one notice says they are still not marked as read (handoff.remind)."""
-    now = time.time() if now is None else now
+def handed_keys(state):
+    """Letters handed off to where they went (handed). They stay waiting and counted until they are marked as read,
+    but make neither the tray blink nor the window come up again, not after a day either: one notice a day after
+    says they are still not marked as read (handoff.remind). Another version of the letter is another key."""
     records = state.get("handoffs", {})
     return {key for key, rows in (records.items() if isinstance(records, dict) else ())
-            if isinstance(rows, list) and any(handed(r) and 0 <= now - (r.get("at") or 0) < seconds for r in rows)}
+            if isinstance(rows, list) and any(handed(r) for r in rows)}
 
 
 def pending_keys(state, now=None):
-    """The same letter and warning identities for scan reminders and tray blinking. A letter just handed off to an
-    AI is left out for a day (recently_handed)."""
+    """The same letter and warning identities for scan reminders and tray blinking. A letter handed off to an AI is
+    left out until it is marked as read (handed_keys): it does not blink again a day later, so nor does what the tray
+    had already shown before it went. So is one that the user has marked as unread on this device (local_unread):
+    it waits and is counted, but the user knows of it. now is not used any more (kept for callers)."""
     letters = state.get("tray_letters")
     if letters is None:
         # Before the first upgraded scan, use known letter identities from step 6.
@@ -287,7 +289,9 @@ def pending_keys(state, now=None):
                 letters.append(key)
     if not isinstance(letters, list) or not all(isinstance(key, str) for key in letters):
         raise ValueError("Invalid tray letter index")
-    keys = set(letters).difference(state.get("handled", {}), recently_handed(state, now))
+    local = state.get("local_unread", {})
+    keys = set(letters).difference(state.get("handled", {}), handed_keys(state),
+                                   local if isinstance(local, dict) else ())
     records = state.get("repos", {})
     for group in state.get("tray_repos", records):
         record = records.get(group, {})
@@ -509,6 +513,7 @@ class Store:
             elif status == "read_elsewhere":
                 # 远端恢复了同一封未读信；上次的发送计划属于此前的回执。
                 del state["handled"][key]
+                state.get("handled_at", {}).pop(key, None)
                 plan = state["plans"].pop(key, None)
                 if plan and plan.get("mention"):
                     reminder = self.key(item["repo"], plan["filename"], plan["candidate"])
@@ -555,6 +560,73 @@ class Store:
         with self.finishing(item, status, require_pending=require_pending, delivery=delivery):
             pass
 
+    def kept_items(self, group):
+        """The queue items of a group kept for an ignored letter (ignore keeps them so that it can be undone)."""
+        with _mutex(self.guard):
+            handled = self._read_state()["handled"]
+            items = [read_json(p) for p in self.queue.glob("*.json")]
+        return [i for i in items if i and i["repo"] == group and handled.get(self.item_key(i)) == "ignored"]
+
+    def unignore(self, item):
+        """Undo ignore: the letter waits to be reviewed again (its queue item was kept, or is item now). Returns
+        False when it was not ignored."""
+        key = self.item_key(item)
+        with _mutex(self.guard), self._observe_write():
+            state = self._read_state()
+            if state["handled"].get(key) != "ignored":
+                return False
+            del state["handled"][key]
+            state.get("handled_at", {}).pop(key, None)
+            path, current = self._queue_path(item["repo"], item["filename"])
+            if not current:   # ignored by an older version, which did not keep it (another version: that one waits)
+                write_json(path, item)
+            write_json(self.path, state)
+        self.log("unignored", item["repo"], item["filename"])
+        return True
+
+    def mark_unread_here(self, item):
+        """Unread on this device only, for a letter read on the remote (its receipt pushed, or read elsewhere): the
+        remote stays read. Its queue item (rebuilt from the reviewed copy) waits again; local_unread[key] keeps what
+        handled said, for mark_read_here. Scans keep it (scan.scan) until then."""
+        key = self.item_key(item)
+        with _mutex(self.guard), self._observe_write():
+            state = self._read_state()
+            if key in state.get("local_unread", {}):
+                return False
+            status = state["handled"].pop(key, None)
+            state.get("handled_at", {}).pop(key, None)
+            state.setdefault("local_unread", {})[key] = dict(at=time.time(), status=status)
+            path, current = self._queue_path(item["repo"], item["filename"])
+            if current and current["fingerprint"] != item["fingerprint"]:
+                self.drop_handoff(current)
+            write_json(path, item)
+            write_json(self.path, state)
+        self.log("unread_here", item["repo"], item["filename"])
+        return True
+
+    def mark_read_here(self, key):
+        """Read again after mark_unread_here: only this device changes, nothing is pushed (the remote is read). The
+        letter leaves the queue; handled says what it said before (read elsewhere when it said nothing)."""
+        with _mutex(self.guard), self._observe_write():
+            state = self._read_state()
+            entry = state.get("local_unread", {}).pop(key, None)
+            if entry is None:
+                return False
+            group, filename, _ = json.loads(key)
+            path, current = self._queue_path(group, filename)
+            # Ignored meanwhile, it stays ignored, its queue item kept for unignore; only unread here no more.
+            ignored = state["handled"].get(key) == "ignored"
+            if not ignored:
+                status = entry.get("status") if isinstance(entry, dict) else None
+                state["handled"][key] = (status if status in ("replied", "marked_read", "read_elsewhere")
+                                         else "read_elsewhere")
+                state.setdefault("handled_at", {})[key] = time.time()
+            write_json(self.path, state)
+            if current and self.item_key(current) == key and not ignored:
+                path.unlink()
+        self.log("read_here", group, filename)
+        return True
+
     @contextlib.contextmanager
     def finishing(self, item, status, *, require_pending=False, delivery=None):
         """Allow a receipt to be queued against the pending item in the same state write. A handoff is not one of
@@ -586,6 +658,11 @@ class Store:
                             and (delivery is not None or status == "read_elsewhere"))
             if not different_blob and not keep_handoff and (status != "read_elsewhere" or key not in state["handled"]):
                 state["handled"][key] = status
+                state.setdefault("handled_at", {})[key] = time.time()
+                if status != "ignored":   # handled here now: no longer unread here only
+                    # Ignored, it stays unread here underneath: unignore brings it back as it was, and a scan meanwhile
+                    # does not take it as read elsewhere (its receipt is ticked on the remote).
+                    state.get("local_unread", {}).pop(key, None)
             if not different_blob and not keep_handoff:
                 state["handed_off_at"].pop(key, None)
                 state.get("handoff_backends", {}).pop(key, None)
@@ -594,7 +671,8 @@ class Store:
             if delivery:
                 self.record_delivery(state, *delivery)
             write_json(self.path, state)  # A crash here cannot make a handled item actionable.
-            if not different_blob:
+            # An ignored letter keeps its queue item: unignore puts it back as it was (kept_items).
+            if not different_blob and not (status == "ignored" and state["handled"].get(key) == "ignored"):
                 self._discard(item)
         self.log(status, item["repo"], item["filename"])
 

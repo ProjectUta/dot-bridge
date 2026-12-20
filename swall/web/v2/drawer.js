@@ -949,6 +949,7 @@
     workdirBusy: false,
     noticesUnread: 0,
     noticesCache: [],
+    noticesKeptUnread: {},
     noticeFlow: {
       open: false,
       view: "recent",
@@ -1129,12 +1130,56 @@
   function showToast(text, duration) {
     if (!text) return;
     toastEl.textContent = String(text);
+    toastEl.classList.remove("has-action");
     window.DotBridgeData.placeToast(toastEl, toastAnchors());
     toastEl.classList.add("is-show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () {
       toastEl.classList.remove("is-show");
     }, typeof duration === "number" && duration > 0 ? duration : 2400);
+  }
+
+  // A toast with Undo for read receipts just queued (their undo window): it stays while the window lasts, and so
+  // does a docked sidebar, a toast being a hold (critic S9). Undo takes back each (client_cancel_outbox).
+  function showUndoToast(text, tasks) {
+    var ids = tasks.map(function (task) { return task.id; });
+    var until = Math.max.apply(null, tasks.map(function (task) { return task.undo_until || 0; }));
+    var left = until - Date.now() / 1000;
+    if (!ids.length || !(left > 0)) {
+      showToast(text, 3800);
+      return;
+    }
+    toastEl.textContent = String(text) + " ";
+    var undoBtn = document.createElement("button");
+    undoBtn.type = "button";
+    undoBtn.className = "toast-action";
+    undoBtn.textContent = T("shell.batch_undo_btn");
+    undoBtn.addEventListener("click", function () {
+      undoBtn.disabled = true;
+      Promise.resolve(window.DotBridgeData.cancelOutbox(ids)).then(function (res) {
+        var rows = res && Array.isArray(res.results) ? res.results : [];
+        function count(outcome) {
+          return rows.filter(function (row) { return row.outcome === outcome; }).length;
+        }
+        // Being pushed right now is not pushed already: its result is not known yet. Gone ones were taken back.
+        var busy = count("busy"), late = count("already_delivered");
+        showToast(!res || res.ok === false ? ((res && res.error) || T("shell.batch_read_failed"))
+          : busy ? TN("shell.batch_undo_busy", busy)
+          : late ? TN("shell.batch_undo_partial", late) : T("shell.batch_undone"), 3800);
+        refresh();
+      }).catch(function () {
+        showToast(T("shell.batch_read_failed"), 3800);
+      });
+    });
+    toastEl.appendChild(undoBtn);
+    toastEl.classList.add("has-action");
+    window.DotBridgeData.placeToast(toastEl, toastAnchors());
+    toastEl.classList.add("is-show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () {
+      toastEl.classList.remove("is-show");
+      toastEl.classList.remove("has-action");
+    }, Math.ceil(left * 1000));
   }
 
   // What keeps a docked sidebar out while the pointer is away (client_drawer_hold): typing in a field, an input
@@ -2544,6 +2589,45 @@
       openBatchHandoff(keys);
       return;
     }
+    if (keys.length > 1) {
+      askBatchRead(keys);
+      return;
+    }
+    markReadBatch(keys);
+  }
+
+  // Several letters at once: one confirmation that says how many, and which of them are archived (the last to read
+  // them). One letter is not asked: its undo window stands in for that.
+  var readAskHost = null;
+  function askBatchRead(keys) {
+    var rows = getVisiblePendingLetters(state.data, state.pendingLead).filter(function (p) {
+      return keys.indexOf(p.queue_key) !== -1;
+    });
+    var archived = rows.filter(function (p) { return p.archives; });
+    closeContextMenu();
+    if (!readAskHost) readAskHost = window.DotBridgeDevices.createModalHost(function () { return DotBridgeI18n.lang(); });
+    readAskHost.open({
+      title: TN("shell.batch_read_ask_title", keys.length),
+      confirmLabel: T("shell.batch_read_ask_btn"),
+      extraClass: "batch-read-ask",
+      build: function (body) {
+        if (!archived.length) return;
+        var hint = document.createElement("div");
+        hint.className = "device-dialog-hint";
+        hint.textContent = TN("shell.batch_read_ask_archive", archived.length) + "\n" + archived.slice(0, 5).map(function (p) {
+          return p.title || p.filename;
+        }).join("\n") + (archived.length > 5 ? "\n…" : "");
+        body.appendChild(hint);
+      },
+      onConfirm: function (api) {
+        api.close();
+        markReadBatch(keys);
+      }
+    });
+  }
+
+  function markReadBatch(keys) {
+    var action = "markRead";
     state.batchBusy = true;
     setContextMenuBusy(true);
 
@@ -2559,7 +2643,8 @@
         (Array.isArray(res.failed) && res.failed.length > 0)
       );
       var message = formatBatchToast(action, res, keys.length);
-      showToast(res && res.queued ? T("shell.batch_queued", { message: message }) : message, hasFailure ? 3800 : 2400);
+      if (res && Array.isArray(res.tasks) && res.tasks.length) showUndoToast(message, res.tasks);
+      else showToast(res && res.queued ? T("shell.batch_queued", { message: message }) : message, hasFailure ? 3800 : 2400);
       clearPendingSelection();
       if (!res || !res.queued) refresh();
     }).catch(function () {
@@ -3431,6 +3516,8 @@
       var item = createNavItem({
         labelParts: labelParts,
         queueKey: queueKey,
+        tag: p.local_unread ? T("shell.local_unread_tag") : null,
+        tagClass: "pill-read",
         onClick: function (ev) {
           if (ev && (ev.ctrlKey || ev.metaKey)) {
             ev.preventDefault();
@@ -6256,6 +6343,17 @@
       if (exact) timeEl.title = exact;
       metaRow.appendChild(timeEl);
     }
+    if (notice && notice.read === true && typeof notice.id === "string") {
+      var unreadBtn = document.createElement("button");
+      unreadBtn.type = "button";
+      unreadBtn.className = "link-btn notice-unread-btn";
+      unreadBtn.textContent = T("notices.mark_unread_btn");
+      unreadBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        markNoticeUnread(notice, unreadBtn);
+      });
+      metaRow.appendChild(unreadBtn);
+    }
 
     content.appendChild(metaRow);
 
@@ -6710,8 +6808,31 @@
     renderNoticeBadge();
   }
 
+  // Unread again (client_mark_notices_unread): counted on the bell, and not read again by being shown while the
+  // list stays open (state.noticesKeptUnread, cleared when it opens next).
+  function markNoticeUnread(notice, btn) {
+    btn.disabled = true;
+    queueNoticeWrite(function () {
+      return window.DotBridgeData.markNoticesUnread([notice.id]);
+    }).then(function (res) {
+      if (!res || !res.ok) {
+        btn.disabled = false;
+        showToast((res && res.error) || T("notices.mark_unread_failed"));
+        return;
+      }
+      state.noticesKeptUnread[notice.id] = true;
+      notice.read = false;
+      state.noticesCache = state.noticesCache.map(function (item) {
+        return item.id === notice.id ? Object.assign({}, item, { read: false }) : item;
+      });
+      state.noticesUnread = state.noticesCache.filter(function (item) { return !item.read; }).length;
+      renderNoticeBadge();
+      renderNoticeSheet();
+    });
+  }
+
   function markViewedNotices(items) {
-    var unread = items.filter(function (item) { return item.read === false; });
+    var unread = items.filter(function (item) { return item.read === false && !state.noticesKeptUnread[item.id]; });
     var ids = unread.map(function (item) { return item.id; });
     if (!ids.length) return;
     return queueNoticeWrite(function () {
@@ -6918,6 +7039,7 @@
   }
 
   function openNoticeSheet(instant) {
+    state.noticesKeptUnread = {};
     var flow = state.noticeFlow;
     flow.announceRequest += 1;
     flow.open = true;

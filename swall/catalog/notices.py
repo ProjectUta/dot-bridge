@@ -35,6 +35,7 @@ MESSAGES = {
     "notice_title_read_unsynced": ("已读未同步", "Read receipt not synced", "既読確認を同期できませんでした"),
     "notice_title_letter_unsent": ("信件未发出", "Letter not sent", "手紙を送信できませんでした"),
     "notice_title_handoff": ("转交后还没标为已读", "Handed off, not marked as read", "引き継ぎ後、まだ既読にしていません"),
+    "notice_title_delivery_stuck": ("长时间没能推送", "Not pushed for a long time", "長い間プッシュできていません"),
 
     # Notice texts. The Chinese is what the writers store in "text"; old rows are matched against it.
     "notice_invite_accepted": ("{login} 已接受邀请", "{login} accepted the invitation", "{login} が招待を承諾しました"),
@@ -50,6 +51,10 @@ MESSAGES = {
     "notice_handoff_unread": ("「{filename}」转交 24 小时了，还没标为已读。处理完请在 Dot Bridge 里点“标为已读”。",
                               "“{filename}” was handed off 24 hours ago and is not marked as read yet. When it is done, mark it as read in Dot Bridge.",
                               "「{filename}」を引き継いでから 24 時間たちましたが、まだ既読にしていません。処理が済んだら Dot Bridge で既読にしてください。"),
+    "notice_delivery_stuck": ("「{filename}」的已读确认或信件试了 {n} 次还没推送出去（{detail}）。网络恢复后会自动推送；也可以在聊天卡片上立即重试或取消。",
+                              {"one": "The read receipt or letter “{filename}” was tried {n} time and is not pushed yet ({detail}). It goes out by itself once the network is back; you can also retry now or cancel it on the chat card.",
+                               "other": "The read receipt or letter “{filename}” was tried {n} times and is not pushed yet ({detail}). It goes out by itself once the network is back; you can also retry now or cancel it on the chat card."},
+                              "「{filename}」の既読確認または手紙は {n} 回試しましたが、まだプッシュできていません（{detail}）。ネットワークが戻ると自動でプッシュします。チャットカードで今すぐ再試行するか取り消すこともできます。"),
     "notice_handoff_legacy": ("旧版转交时自动排上的 {n} 个已读回执已撤下，这些信回到待审。处理完请自己标为已读。",
                               {"one": "The read receipt that an older version queued on handoff was withdrawn ({n} letter), and the letter is back in To review. Mark it as read yourself when it is done.",
                                "other": "The {n} read receipts that an older version queued on handoff were withdrawn, and the letters are back in To review. Mark them as read yourself when they are done."},

@@ -194,6 +194,8 @@ def cli():
     bye.add_argument("--repo", metavar="群组键", help="只处理这个仓库；省略时处理全部已配置仓库")
     bye.add_argument("--note", metavar="附言", help="附在通知信末尾的一段话")
     bye.add_argument("--dry-run", action="store_true", help="只显示将要提交的改动和信件全文")
+    bye.add_argument("--keep", metavar="信件文件名", action="append", default=[],
+                     help="干跑列出的、这次不勾回执的信（可写多次；多个群时要和 --repo 一起用）")
     return parser
 
 
@@ -791,16 +793,21 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             from swall.farewell import farewell
             lang = _script_language()
             repos = config["repos"] if args.repo is None else [mention_repo(config["repos"], args.repo, "")]
+            if args.keep and len(repos) > 1:
+                raise ValueError("--keep 要和 --repo 一起用：文件名按群算")
             if not args.dry_run:
                 migrate(store, config["repos"], config_path)
             failed = False
             for repo in repos:
                 try:
                     print(farewell(config, repo, store, "leave" if args.leave else "stay",
-                                   note=args.note, dry_run=args.dry_run, gh_runner=gh_runner, lang=lang))
+                                   note=args.note, dry_run=args.dry_run, gh_runner=gh_runner, lang=lang,
+                                   keep=args.keep))
                 except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as e:
                     failed = True
-                    detail = i18n.t("grp_bye_dry_failed", lang) if args.dry_run else i18n.diagnostic(str(e), lang)
+                    # A --keep that matches nothing is said in the dry run too: it is what to correct.
+                    said = not args.dry_run or getattr(e, "ui_code", None) == "keep_unmatched"
+                    detail = i18n.diagnostic(str(e), lang) if said else i18n.t("grp_bye_dry_failed", lang)
                     print(i18n.t("grp_bye_failed", lang, group=group_key(repo), detail=detail), file=sys.stderr)
             return int(failed)
         return 0

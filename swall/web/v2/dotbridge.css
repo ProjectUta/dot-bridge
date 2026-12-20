@@ -2074,6 +2074,22 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 .pill-read.is-all {
   color: var(--ink-secondary);
 }
+/* A badge that can be pressed (Undo, Retry now, Cancel): the box of the badge it takes the place of, so the title
+   row keeps its height when it comes. */
+.pill-action {
+  flex-shrink: 0;
+  padding: var(--df-sp-1) var(--df-sp-px-7);
+  border-radius: var(--df-rad-pill);
+  background: var(--surface-hover);
+  color: var(--blue);
+  font-family: inherit;
+  font-size: var(--df-fs-xs);
+  font-weight: 600;
+  line-height: inherit;
+  letter-spacing: var(--df-tracking-0p01em);
+}
+.pill-action:hover { background: var(--surface-subtle); }
+.pill-action:disabled { opacity: 0.6; }
 .msg-card.is-mine .pill-read {
   background: var(--surface-solid);
   box-shadow: var(--df-shadow-inset-hairline);
@@ -2259,6 +2275,18 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   flex-wrap: wrap;
   gap: var(--df-sp-4);
 }
+/* A letter's buttons come after its text. While the text runs on below the feed's lower edge, they stay at that edge
+   (a bar over the text, on the digest's own background and as wide as it) until their place after the text scrolls
+   into view; a letter that fits shows them in their place. Sticky insets count from inside the feed's padding, so
+   bottom takes back its padding below (.chat-feed). The padding above is the old margin, and as much below. */
+.ai-digest > .msg-actions {
+  position: sticky;
+  bottom: calc(-1 * var(--df-sp-10));
+  z-index: var(--df-z-raised);
+  margin: 0 calc(-1 * var(--df-sp-px-15));
+  padding: var(--df-sp-2) var(--df-sp-px-15);
+  background: var(--surface-subtle);
+}
 /* Where a letter or a device message was handed off last, under its buttons (handoff_dialog.js recordText). */
 .msg-handoff {
   margin-top: var(--df-sp-3);
@@ -2271,13 +2299,31 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   line-height: var(--df-size-18);
   color: var(--ink-muted);
 }
-.msg-handoff-note {
+/* The record's status: one line (a long error is cut short, whole in its title), its links whole after it. */
+.msg-record-status { flex-wrap: nowrap; }
+.msg-record-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.msg-record-status .msg-record-link {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+/* The record's links: open the handoff file; the earlier handoffs, New again, Retry now, Cancel. */
+.msg-handoff-note,
+.msg-record-link {
   font-size: var(--df-fs-md);
   line-height: var(--df-size-18);
   font-weight: 550;
   color: var(--blue);
   text-decoration: underline;
   text-underline-offset: var(--df-sp-1);
+}
+.msg-record-link:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 .btn-soft {
   padding: var(--df-sp-3) var(--df-sp-6);
@@ -3273,6 +3319,18 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
+/* A toast with Undo (read receipts in their undo window): its button can be pressed. */
+.toast.has-action.is-show { pointer-events: auto; }
+.toast-action {
+  margin-left: var(--df-sp-3);
+  padding: 0 var(--df-sp-1);
+  font: inherit;
+  font-weight: 650;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: var(--df-sp-1);
+}
+.toast-action:disabled { opacity: 0.6; }
 .toast:lang(ja) { line-break: strict; word-break: auto-phrase; overflow-wrap: anywhere; }
 .device-banner:lang(ja),
 .device-modal-body:lang(ja),
@@ -4916,6 +4974,13 @@ html[data-theme="dark"] .notice-item.is-update {
   color: var(--ink-faint);
   white-space: nowrap;
 }
+.notice-unread-btn {
+  flex-shrink: 0;
+  font-size: var(--df-fs-2xs);
+  color: var(--blue);
+  white-space: nowrap;
+}
+.notice-unread-btn:disabled { opacity: 0.6; }
 .notice-item-title {
   font-size: var(--df-fs-body);
   font-weight: 600;

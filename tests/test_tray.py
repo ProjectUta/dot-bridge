@@ -656,6 +656,18 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         tray.blink()
         self.assertEqual(tray.visible_icon, "normal")  # last scan's count is still positive
 
+    def test_a_letter_unread_here_by_hand_is_counted_but_does_not_blink(self):
+        self.body["attention"].update(letters=1)
+        self.put("health", self.body)
+        self.put("state", {"tray_letters": [self.key]})
+        tray = self.tray()
+        self.assertTrue(tray.blinking)                             # waiting as such
+        self.put("state", {"tray_letters": [self.key],
+                           "local_unread": {self.key: {"at": 1.0, "status": "marked_read"}}})
+        tray.refresh()
+        self.assertFalse(tray.blinking)                            # the user marked it so: still counted
+        self.assertIn("待审 1 封", tray.tooltip)
+
     def test_before_first_upgraded_scan_only_still_pending_legacy_keys_blink(self):
         old = Store.key("chat", "done.md", "done")
         retired = Store.key("warning", "chat", "old.ini", "aaa")

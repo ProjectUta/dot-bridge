@@ -2103,7 +2103,10 @@
   function mockHandoffOutcome(option, folder) {
     if (option.kind === "file") return { outcome: "folder" };
     if (option.kind === "clipboard") return { outcome: "clipboard" };
-    if (!folder) return { outcome: "failed", code: "no_workspace", error: previewText("preview.handoff_no_workspace") };
+    // As handoff.open_handoff: a target whose link takes no folder (the Antigravity app) needs none.
+    if (!folder && option.folder !== "no") {
+      return { outcome: "failed", code: "no_workspace", error: previewText("preview.handoff_no_workspace") };
+    }
     return { outcome: option.kind === "cli" ? "started" : "prefilled" };
   }
 
@@ -2113,6 +2116,7 @@
     }
     var failed = [];
     var done = 0;
+    var tasks = [];
     var chain = Promise.resolve();
     keys.forEach(function (key) {
       chain = chain.then(function () {
@@ -2120,6 +2124,7 @@
         return Promise.resolve(op).then(function (res) {
           if (res && res.ok) {
             done += 1;
+            if (Array.isArray(res.tasks)) tasks = tasks.concat(res.tasks);
           } else {
             failed.push({
               key: key,
@@ -2144,6 +2149,7 @@
         failed: failed,
         message: message
       };
+      if (tasks.length) result.tasks = tasks;
       if (!done) {
         result.error = (failed[0] && failed[0].error) || message;
       }
@@ -2195,6 +2201,8 @@
   var deviceMembers = deviceMode === "active" || deviceMode === "alarm" ? [desk, laptop] : [desk];
   var deviceRequests = [deviceRequest];
   var deviceReceipt = null;
+  // Whether a message marked as read could be handed off before: it can again once its receipt is taken back.
+  var deviceHandoffBefore = {};
   var previewCounter = 0;
   var deviceLetters = [
     {from: laptop.id, to: desk.id, id: "a".repeat(64), seq: 1, at: "2026-01-02T12:00:00Z",
@@ -2370,9 +2378,12 @@
     if (["approve", "reject"].includes(action))
       deviceRequests = deviceRequests.filter(function (m) { return m !== request; });
     if (action === "read" && item) {
-      // As the backend: read, it goes again only when it was handed off before (a card always can).
-      item.read = true;
-      item.handoff_ready = Boolean(item.handoff_ready && (item.card || (item.handoffs || []).length));
+      deviceHandoffBefore[item.id] = item.handoff_ready;
+      // As the backend: the receipt waits its undo window (cancelOutbox until then), then it is read; it goes
+      // again only when it was handed off before (a card always can).
+      Object.assign(item, { receipt: "pending", outbox_id: "device-read-" + item.id.slice(0, 16),
+        undo_until: Date.now() / 1000 + 10, attempts: 0,
+        handoff_ready: Boolean(item.handoff_ready && (item.card || (item.handoffs || []).length)) });
     }
     if (action === "send") deviceLetters.push(Object.assign({}, envelope, {id: hash, seq: deviceLetters.length + 1,
       from: laptop.id, at: new Date().toISOString(), delivery: "pending", read: false}));
@@ -2744,6 +2755,12 @@
     devicesMessages: function (peer, project) {
       if (isPywebviewPresent()) return callApi("client_devices_messages", [peer, project || "all"]);
       if (deviceMode !== "active") return Promise.resolve({ok: false, error: previewText("transfer.disabled")});
+      deviceLetters.forEach(function (r) {   // its undo window over: the receipt has gone out
+        if (r.receipt === "pending" && !(r.undo_until > Date.now() / 1000)) {
+          r.read = true;
+          ["receipt", "outbox_id", "undo_until", "attempts"].forEach(function (k) { delete r[k]; });
+        }
+      });
       return Promise.resolve({ok: true, messages: deviceLetters.filter(function (r) {
         if (!thread(r, peer)) return false;
         if (!project || project === "all") return true;
@@ -3073,6 +3090,12 @@
         return Promise.resolve({ ok: false, error: previewText("preview.no_groups") });
       }
       var msgs = (mockState.messagesByGroup[groupObj.group] || []).map(function (m) {
+        if (m.read_pending && m.undo_until && m.undo_until <= Date.now() / 1000) {
+          // Its undo window is over: pushed, as far as the preview goes.
+          m.read_pending = false;
+          delete m.outbox_id;
+          delete m.undo_until;
+        }
         var copy = clone(m);
         copy.label = groupObj.label || groupObj.group;
         copy.display_name = mockDisplayName(copy.sender, groupObj.group);
@@ -3350,8 +3373,82 @@
     },
 
     retryOutbox: function (id) { return callApi("client_retry_outbox", [id]); },
-    discardOutbox: function (id) { return callApi("client_discard_outbox", [id]); },
+    // Take back read receipts (or letters) that have not gone out: in the preview, a read in its undo window.
+    cancelOutbox: function (ids) {
+      if (isPywebviewPresent()) return callApi("client_cancel_outbox", [ids]);
+      if (!Array.isArray(ids) || !ids.length) {
+        return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
+      }
+      var groups = [];
+      var results = ids.map(function (id) {
+        var receipt = deviceLetters.find(function (r) { return r.outbox_id === id; });
+        if (receipt) {   // a device message's read receipt: unread again (device_mail.cancel), it names no group
+          if (!(receipt.undo_until > Date.now() / 1000)) return { id: id, outcome: "gone", kind: "device" };
+          ["receipt", "outbox_id", "undo_until", "attempts"].forEach(function (k) { delete receipt[k]; });
+          receipt.handoff_ready = receipt.id in deviceHandoffBefore ? deviceHandoffBefore[receipt.id]
+            : receipt.analysis_state === "ready";   // as before it was marked as read
+          delete deviceHandoffBefore[receipt.id];
+          return { id: id, outcome: "cancelled", kind: "device", message: receipt.id };
+        }
+        var found = null;
+        Object.keys(mockState.messagesByGroup).forEach(function (group) {
+          (mockState.messagesByGroup[group] || []).forEach(function (m) {
+            if (m.outbox_id === id) found = { group: group, msg: m };
+          });
+        });
+        if (!found) return { id: id, outcome: "gone" };
+        var m = found.msg;
+        if (!(m.undo_until > Date.now() / 1000) && !m.attempts) {
+          return { id: id, outcome: "already_delivered", group: found.group, filename: m.filename, kind: "read" };
+        }
+        m.read_pending = false;
+        m.unread = true;
+        m.pending = Boolean(m.queue_key);
+        m.read_by_me = false;
+        m.read_by = (m.read_by || []).filter(function (who) { return who !== mockState.me; });
+        delete m.outbox_id;
+        delete m.undo_until;
+        delete m.attempts;
+        if (groups.indexOf(found.group) === -1) groups.push(found.group);
+        return { id: id, outcome: "cancelled", group: found.group, filename: m.filename, kind: "read" };
+      });
+      syncMockCounts();
+      return Promise.resolve({ ok: true, results: results, groups: groups });
+    },
     outboxDraft: function (id) { return callApi("client_outbox_draft", [id]); },
+
+    // Unread here only: the letter waits again on this device; the remote stays read.
+    markUnread: function (group, filename) {
+      if (isPywebviewPresent()) return callApi("client_mark_unread", [group, filename]);
+      var msg = (mockState.messagesByGroup[group] || []).find(function (m) { return m.filename === filename; });
+      if (!msg || msg.read_by_me !== true) return Promise.resolve({ ok: false, error: previewText("preview.op_failed") });
+      msg.pending = true;
+      msg.local_unread = { at: Date.now() / 1000 };
+      msg.queue_key = msg.queue_key || JSON.stringify([group, filename, "local"]);
+      delete msg.handled;
+      syncMockCounts();
+      return Promise.resolve({ ok: true, groups: [group] });
+    },
+
+    unignore: function (group, filename) {
+      if (isPywebviewPresent()) return callApi("client_unignore", [group, filename]);
+      var msg = (mockState.messagesByGroup[group] || []).find(function (m) { return m.filename === filename; });
+      if (!msg || !msg.handled || msg.handled.status !== "ignored") {
+        return Promise.resolve({ ok: false, error: previewText("preview.op_failed") });
+      }
+      delete msg.handled;
+      msg.pending = true;
+      syncMockCounts();
+      return Promise.resolve({ ok: true, groups: [group] });
+    },
+
+    markUnseen: function (group, filename, blob) {
+      if (isPywebviewPresent()) return callApi("client_mark_unseen", [group, filename, blob]);
+      var msg = (mockState.messagesByGroup[group] || []).find(function (m) { return m.filename === filename; });
+      if (!msg) return Promise.resolve({ ok: false, error: previewText("preview.inbox_letter_missing") });
+      msg.is_new = true;
+      return Promise.resolve({ ok: true, groups: [group] });
+    },
 
     markSeen: function (group, filename, blob) {
       if (isPywebviewPresent()) {
@@ -3377,13 +3474,26 @@
       }
       var messages = mockState.messagesByGroup[group] || [];
       var msg = messages.find(function (m) { return m.folder === "inbox" && m.filename === filename; });
+      if (msg && msg.local_unread) {   // unread here only: read here again, nothing goes out
+        delete msg.local_unread;
+        msg.pending = false;
+        syncMockCounts();
+        return Promise.resolve({ ok: true, local: true, groups: [group] });
+      }
       if (!msg || !msg.unread) return Promise.resolve({ ok: false, error: previewText("preview.unread_letter_missing") });
+      // As the backend: read at once on the card, pushed after the undo window (cancelOutbox until then).
+      var undoUntil = Date.now() / 1000 + 10;
       msg.pending = false;
       msg.unread = false;
       msg.read_by_me = true;
+      msg.read_pending = true;
+      msg.undo_until = undoUntil;
+      msg.outbox_id = "mock-read-" + filename;
       if (msg.read_by.indexOf(mockState.me) === -1) msg.read_by.push(mockState.me);
       syncMockCounts();
-      return Promise.resolve({ ok: true });
+      // No "queued" (as markRead): the preview pushes no refresh, the page fetches the card again itself.
+      return Promise.resolve({ ok: true, groups: [group], undo_until: undoUntil, archives: Boolean(msg.archives),
+                               tasks: [{ id: msg.outbox_id, group: group, filename: filename, kind: "read", undo_until: undoUntil }] });
     },
 
     markRead: function (queueKey) {
@@ -3399,7 +3509,9 @@
         return Promise.resolve({ ok: false, error: msg.mock_fail_read_error });
       }
       return DotBridgeData.clientMarkRead(msg.group, msg.filename).then(function (result) {
-        return result.ok ? { ok: true, message: previewText("preview.read_pushed") } : result;
+        // No "queued": the preview has no backend to push a refresh, so the page fetches the card again itself.
+        return result.ok ? { ok: true, message: previewText("preview.read_pushed"), tasks: result.tasks,
+                             undo_until: result.undo_until } : result;
       });
     },
 
@@ -3527,6 +3639,7 @@
       var msg = findMockMessageByQueueKey(queueKey);
       if (msg) {
         msg.pending = false;
+        msg.handled = { status: "ignored", at: Date.now() / 1000 };
       }
       syncMockCounts();
       return Promise.resolve({ ok: true });
@@ -4312,6 +4425,16 @@
       }
       (mockState.noticesAll || []).forEach(function (n) {
         if (n && (!ids || ids.includes(n.id))) n.read = true;
+      });
+      return Promise.resolve({ ok: true });
+    },
+
+    markNoticesUnread: function (ids) {
+      if (isPywebviewPresent()) {
+        return callApi("client_mark_notices_unread", [ids]);
+      }
+      (mockState.noticesAll || []).forEach(function (n) {
+        if (n && ids.includes(n.id)) n.read = false;
       });
       return Promise.resolve({ ok: true });
     },

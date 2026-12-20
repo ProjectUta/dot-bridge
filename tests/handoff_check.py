@@ -10,8 +10,11 @@ HANDOFF_CHECK_OUT (default build/handoff-check).
 The journey: Hand off to AI… on a waiting letter of a group without a working folder; an AI target cannot go until a
 folder is linked from the dialog; linked, it opens there; the card shows where the letter went and keeps it waiting;
 handed off again to another target; a handoff that only opens the handoff folder; a letter read before (an older
-version marked it read when it handed it off) goes again from its record with "Hand off again…". No receipt is ever
-queued.
+version marked it read when it handed it off) goes again from its record with "Hand off again…". No receipt is
+queued by any of it. Then the ways back: marked as read, it shows Undo with a countdown, and undone it waits again with
+nothing pushed; marked as read and pushed (the driver lets the undo window pass: test_push), unread here, it stays
+through a full scan (test_scan), and read here again nothing more is pushed; ignored, Stop ignoring brings it back;
+marked as new from its record, it stays new while the card stays open and after it is closed.
 """
 import json
 import os
@@ -25,7 +28,7 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, quote, urlsplit
 
-from swall import backends, desktop, handoff, i18n, send, webui
+from swall import backends, desktop, handoff, i18n, outbox, scan, send, webui
 from swall.gitio import Git
 from swall.parser import parse_letter
 from swall.state import Store, write_json
@@ -53,6 +56,7 @@ class _Bridge(BaseHTTPRequestHandler):
     api = None
     methods = ()
     calls = None
+    extra = {}   # the driver's own steps (not page calls): what the background worker and a scan would do
     # Answered here and not run: a scan, an update check or a device search would go out to the network.
     stubs = {"client_scan_now": {"ok": True}, "client_update_check_now": {"ok": True},
              "client_devices_discover": {"ok": True, "devices": []}}
@@ -80,7 +84,9 @@ class _Bridge(BaseHTTPRequestHandler):
         args = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"[]")
         call = [name, args, None]   # written down before it runs: a call that never returns shows as unfinished
         type(self).calls.append(call)
-        if name not in self.methods:
+        if name in self.extra:
+            result = self.extra[name](*args)
+        elif name not in self.methods:
             result = {"ok": False, "error": "not exposed: " + name}
         elif name in self.stubs:
             result = self.stubs[name]
@@ -172,11 +178,35 @@ class HandoffJourney(RepositoryFixture):
             self.addCleanup(target.stop)
         _Bridge.api, _Bridge.calls = self.api, []
         _Bridge.methods = set(webui._METHODS)
+        _Bridge.extra = {"test_push": self.push, "test_scan": self.scan}
+        self.remote = Git(self.origin)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Bridge)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         OUT.mkdir(parents=True, exist_ok=True)
+
+    def push(self):
+        """What the delivery worker does once the undo windows are over."""
+        with patch("swall.outbox.time.time", return_value=time.time() + outbox.UNDO_SECONDS + 60):
+            changed = outbox.drain_group(self.api._config, self.api._repos[GROUP], self.store)
+        self.api._refresh(groups=[GROUP], kinds=["history", "pending"])   # as the worker does after a drain
+        rows = [[r["status"], r.get("last_error")] for r in self.store.read()["outbox"].values()]
+        return {"ok": True, "changed": changed, "tip": self.remote.text("rev-parse", "main"), "outbox": rows}
+
+    def scan(self):
+        """A full scan (as after an upgrade or a changed configuration)."""
+        with self.store.edit() as state:
+            record = state["repos"][GROUP]
+            record.setdefault("last_sha", self.sha)
+            record.setdefault("pending_warnings", [])
+            record["scan_incomplete"] = True
+        with patch("swall.invites.follow_up"):
+            failures = scan.scan(dict(self.api._config, max_analyses_per_scan=0, max_change_analyses_per_scan=0),
+                                 Store(self.store.data), launch=lambda focus=None: 0, gh_runner=lambda *a, **k: "[]",
+                                 config_path=self.config_path)
+        self.api._refresh()   # a scan's changes reach the windows (webui._watch_ui) as a full refresh
+        return {"ok": not failures, "failures": failures}
 
     def test_hand_off_link_a_folder_hand_off_again_and_only_open_the_file(self):
         profile = OUT / "edge-profile"
@@ -216,9 +246,22 @@ class HandoffJourney(RepositoryFixture):
         self.assertEqual(files[1], own)
         for _, cwd in self.launched:
             self.assertFalse(Path(cwd).is_relative_to(self.store.data.resolve()))
-        # Not a read: nothing queued, nothing handled, both letters still waiting, every attempt recorded.
-        self.assertEqual((state["outbox"], state["handled"]), ({}, {self.third: "marked_read"}))
-        self.assertEqual(sorted(i["filename"] for i in self.store.pending()), [FIRST, SECOND])
+        # Not a read: nothing queued by the handoffs, every attempt recorded. FIRST was marked as read and undone,
+        # then ignored and back: it waits. SECOND was pushed once, unread here, then read here again.
+        second = self.store.key(GROUP, SECOND, parse_letter(SECOND, self.reader.blob(self.sha, f"{send.INBOX}/{SECOND}")
+                                                            .decode(), self.reader.roster(self.sha)).fingerprint)
+        self.assertEqual((state["outbox"], state["handled"]), ({}, {self.third: "marked_read", second: "marked_read"}))
+        self.assertEqual(state.get("local_unread"), {})
+        # Marked as new last, and not seen again by the refreshes that followed while it was open.
+        self.assertEqual([key for key in state["seen"] if json.loads(key)[1] == FIRST], [])
+        names = [call[0] for call in _Bridge.calls]
+        self.assertLess(max(i for i, n in enumerate(names) if n == "client_mark_seen"),
+                        max(i for i, n in enumerate(names) if n == "client_mark_unseen"))
+        self.assertEqual([i["filename"] for i in self.store.pending()], [FIRST])
+        receipts = self.remote.text("log", "--format=%s", self.sha + "..main").splitlines()
+        self.assertEqual(receipts, ["标记已读"])   # one push, for SECOND, and none after it was read here again
+        self.assertIn(b"- [x] Wren", self.remote.blob("main", f"{send.ARCHIVE}/{SECOND}"))
+        self.assertIn(b"- [ ] Wren", self.remote.blob("main", f"{send.INBOX}/{FIRST}"))
         by_name = {json.loads(key)[1]: [r["outcome"] for r in rows] for key, rows in state["handoffs"].items()}
         self.assertEqual(by_name, {FIRST: ["prefilled", "started"], SECOND: ["folder"], THIRD: ["legacy", "clipboard"]})
         # The read letter went again with its own handoff file, from the group's folder, as one prompt.

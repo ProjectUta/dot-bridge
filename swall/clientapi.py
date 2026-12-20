@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date
 from functools import wraps
+import json
 from pathlib import Path
 import os
 import subprocess
@@ -14,6 +15,7 @@ from . import apibackends, credstore, device_mail, devices, updates
 from . import device_files, device_project, device_rules, projects
 from .setupapi import SETUP_STEPS, SetupApi
 from .groups import analysis_allowed, group_key, group_label, require_writable
+from . import parser
 from .parser import valid_filename
 from . import analyze, announcements, outbox, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
 
@@ -37,18 +39,20 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_device_card_continue",
                   "client_devices_messages", "client_devices_send", "client_devices_dismiss_notice", "open_device_chat",
                   "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
-                  "client_notices", "client_notice_history", "client_mark_notices_read", "client_pending_invites",
+                  "client_notices", "client_notice_history", "client_mark_notices_read", "client_mark_notices_unread",
+                  "client_pending_invites",
                   "client_groups", "client_letters", "client_body", "client_search_messages", "client_status", "client_theme",
                   "set_theme", "set_tray_enabled", "client_uninstall", "set_close_action", "set_hotkey", "set_remarks",
                   "set_reminder_mode", "set_group_label", "client_unlink_workdir",
                   "client_choose_workdir", "client_scan_now",
                   "client_open_group", "client_chat_target", "client_chat_focus",
                   "client_open_review", "drawer_data", "chat_data", "open_chat", "close_chat", "toggle_drawer", "star_topic",
-                  "client_mark_seen", "client_mark_shown", "client_mark_read", "client_compose_preview", "client_compose_send",
+                  "client_mark_seen", "client_mark_unseen", "client_mark_shown", "client_mark_read", "client_mark_unread",
+                  "client_unignore", "client_compose_preview", "client_compose_send",
                   "client_create_bridge_preview", "client_create_bridge_confirm",
                   "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                   "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
-                  "client_invite_preview", "client_invite_confirm", "client_retry_outbox", "client_discard_outbox",
+                  "client_invite_preview", "client_invite_confirm", "client_retry_outbox", "client_cancel_outbox",
                   "client_outbox_draft", "admin_groups", "announce_preview", "announce_send")
 _THEMES = ("system", "light", "dark")
 CLOSE_ACTIONS = ("tray", "quit")   # what closing the sidebar does; not in settings.json: not asked yet
@@ -68,6 +72,15 @@ def _api_write(method):
         from .webui import _write
         return _write(method)(self, *args, **kwargs)
     return operation
+
+
+def _key_parts(key):
+    """[group, filename, fingerprint] of a state key (Store.key), [] for one that is not."""
+    try:
+        parts = json.loads(key)
+    except (TypeError, ValueError):
+        return []
+    return parts if isinstance(parts, list) and len(parts) == 3 else []
 
 
 def _roster(listed):
@@ -411,9 +424,14 @@ class ClientApi(SetupApi):
         if "inbox_oids" in listed:
             self._seen_heads[group] = (listed.get("sha"), listed["inbox_oids"])
         result = outbox.overlay(listed, state, group)
+        me = self._repos[group]["me"]
         for row in result["letters"]:
             if row.get("last_error"):   # A failed delivery keeps its error in Chinese in state.json.
                 row["last_error"] = i18n.diagnostic(row["last_error"], self._lang())
+            if row.get("unread") and isinstance(row.get("readers"), list) and parser.last_to_read(
+                    {n: n in row.get("read_by", ()) for n in row["readers"]}, me):
+                # Said before it is marked as read: the last to read it, the tick moves it to archive/.
+                row["archives"] = True
         return result
 
     def _seen_inbox(self, group, state, listed):
@@ -485,16 +503,21 @@ class ClientApi(SetupApi):
                 warnings.extend(dict(w, label=label) for w in
                                 changes.warning_rows(self._store, group, record, self._lang(), roster=_roster(listed)))
                 history.include_queue_errors(listed, queued.values(), self._lang())
+                _, local = self._handled_rows(state, group, {self._store.item_key(i) for i in queued.values()})
                 for row in listed["letters"]:
                     name = row["filename"]
                     topic = dict(group=group, label=label, filename=name, title=row.get("title", name))
                     if name in favorites.get(group, []):
                         starred.append(topic)
-                    if name in queued and row["folder"] == "inbox":
+                    if name in queued and (row["folder"] == "inbox" or name in local):
                         item = queued[name]
                         sender = row.get("from", "")
                         pending.append(dict(topic, kind="letter", sender=sender, departed=row.get("departed", False), display_name=remarks.get(sender, sender),
                                             queue_key=self._store.item_key(item), blob=row.get("blob"), is_new=name not in opened))
+                        # Only when so: marking it as read moves it to archive/ (said in the batch confirmation);
+                        # it waits here only, read on the remote.
+                        pending[-1].update((k, True) for k, on in (("archives", row.get("archives")),
+                                                                   ("local_unread", name in local)) if on)
                         if no_ai:
                             pending[-1].update(self._unanalyzed(item, repo, state, self._lang()))
         # 稳定排序让同一时间（包括无信）的群按显示名升序排列。
@@ -664,6 +687,18 @@ class ClientApi(SetupApi):
                     row["read"] = True
         return dict(ok=True)
 
+    def client_mark_notices_unread(self, ids):
+        """Unread again (the reverse of client_mark_notices_read): counted on the bell until the list is next
+        opened. Not shown on the tray again."""
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+            raise ValueError("通知编号须为字符串列表")
+        selected = set(ids)
+        with self._store.edit() as state:
+            for row in state.get("notices", []):
+                if row["id"] in selected:
+                    row["read"] = False
+        return dict(ok=True)
+
     def client_pending_invites(self):
         pending = self._store.read().get("pending_invites", {})
         return [dict(key=key, label=group_label(self._repos[key]), login=item["login"],
@@ -800,10 +835,18 @@ class ClientApi(SetupApi):
             for item in queued:
                 index[group, item["filename"]].update(self._unanalyzed(item, repo, state, lang))
         from .handoff import records_by_letter
+        handled, local = self._handled_rows(state, group, {self._store.item_key(i) for i in queued})
         for row in result["letters"]:
             entry = index.get((group, row["filename"]))
-            if entry and row["folder"] == "inbox" and not row.get("read_pending"):
+            here = local.get(row["filename"])
+            if here:
+                # Unread here only: read on the remote, waiting here (in archive/ too, the last reader's tick).
+                row["local_unread"] = here
+            if entry and (row["folder"] == "inbox" or here) and not row.get("read_pending"):
                 row.update(entry, pending=True)
+            elif row["filename"] in handled and not row.get("pending"):
+                # What was done with it here, and when: ignored, marked as read, read elsewhere.
+                row["handled"] = handled[row["filename"]]
         # A waiting letter shows only its own version's records: one its sender changed since was not handed off.
         current = {row["filename"]: row["queue_key"] for row in result["letters"]
                    if row.get("pending") and row.get("queue_key")}
@@ -817,6 +860,28 @@ class ClientApi(SetupApi):
                 row["seen"] = row["folder"] == "inbox" and row["filename"] in opened
                 row.setdefault("key_points", [])
         return result
+
+    @staticmethod
+    def _handled_rows(state, group, queued):
+        """By filename, for a group's letter rows: handled {status, at} (its latest version; at None for one handled
+        before times were kept), and local_unread {at} (unread here only): for the version waiting in the queue
+        (queued: their keys), not one its sender changed since, nor one ignored meanwhile."""
+        times = state.get("handled_at", {})
+        handled = {}
+        for key, status in state["handled"].items():
+            parts = _key_parts(key)
+            if parts[:1] != [group]:
+                continue
+            at = times.get(key)
+            previous = handled.get(parts[1])
+            if previous is None or (at or 0) >= (previous["at"] or 0):
+                handled[parts[1]] = dict(status=status, at=at)
+        local = {}
+        for key, entry in state.get("local_unread", {}).items():
+            parts = _key_parts(key)
+            if parts[:1] == [group] and key in queued:
+                local[parts[1]] = dict(at=entry.get("at") if isinstance(entry, dict) else None)
+        return handled, local
 
     def client_letters(self, group):
         try:
@@ -901,10 +966,24 @@ class ClientApi(SetupApi):
             self._store.mark_shown(item)
         return {"ok": True}
 
+    def _local_keys(self, state, items, group, filename):
+        """Keys of this letter unread here only (Store.mark_unread_here), of the version waiting in the queue (items):
+        not of one its sender changed since, whose receipt is unticked on the remote again."""
+        waiting = {self._store.item_key(i) for i in items if i["repo"] == group and i["filename"] == filename}
+        return [key for key in state.get("local_unread", {}) if key in waiting]
+
     def client_mark_read(self, group, filename, blob=None):
+        """The read receipt is queued and goes out after its undo window (undo_until; client_cancel_outbox takes it
+        back until then). archives: being the last to read it moves the letter to archive/. A letter unread here
+        only is read here again: its receipt is ticked on the remote already, nothing is pushed (local)."""
         repo = self._inbox_repo(group, filename)
         lang = self._lang()
         state, items = self._store.snapshot()
+        local = self._local_keys(state, items, group, filename)
+        if local:
+            for key in local:
+                self._store.mark_read_here(key)
+            return dict(ok=True, local=True, groups=[group])
         sha = history.checked_commit(state["repos"].get(group, {}))
         if not sha:
             raise ValueError(i18n.t("bad_sha", lang))
@@ -916,7 +995,71 @@ class ClientApi(SetupApi):
         queued = history.matching_queue(same_name, repo, listed)
         key = self._store.item_key(queued[0]) if queued else None
         task = outbox.read_task(self._config, repo, self._store, queued[0] if queued else item, key, checked=item)
-        return self._enqueue([task])
+        return dict(self._enqueue([task]), archives=item.get("archives", False))
+
+    def client_mark_unread(self, group, filename):
+        """Unread again on this device only, for a letter whose read receipt is on the remote (pushed from here, or
+        read elsewhere). The remote stays read (taking a tick back would change the group's protocol): the letter
+        waits here again, rebuilt from the reviewed copy (inbox, or archive/ when it went there), until it is
+        marked as read here again, which pushes nothing."""
+        repo = self._inbox_repo(group, filename)
+        lang = self._lang()
+        state, items = self._store.snapshot()
+        if any(r["group"] == group and r["filename"] == filename and r["kind"] == "read"
+               for r in state["outbox"].values()):
+            raise i18n.coded(ValueError(i18n.t("unread_here_queued", lang)), "queued")
+        item, receipts = history.reviewed_item(self._config, repo, state["repos"].get(group, {}), filename, lang=lang)
+        if item is None or repo["me"] not in (receipts or {}):
+            raise ValueError(i18n.t("stale", lang))
+        key = self._store.item_key(item)
+        handled = state["handled"].get(key)
+        if handled == "ignored":
+            raise i18n.coded(ValueError(i18n.t("unread_here_ignored", lang)), "ignored")
+        published = state["published"].get(group, {}).get(filename) or {}
+        read = (receipts[repo["me"]] or handled in ("replied", "marked_read", "read_elsewhere")
+                or published.get("kind") == "read" and published.get("blob") == item["blob_id"])
+        if not read or key in state.get("local_unread", {}) or any(self._store.item_key(i) == key for i in items):
+            raise i18n.coded(ValueError(i18n.t("unread_here_not_read", lang)), "not_read")
+        self._store.mark_unread_here(item)
+        return dict(ok=True, groups=[group], key=key)
+
+    def client_unignore(self, group, filename):
+        """Undo ignore: the letter waits to be reviewed again, its queue item as it was kept (or rebuilt from the
+        reviewed copy when an older version did not keep it). One read elsewhere since, or no longer there, is
+        only not ignored any more."""
+        repo = self._inbox_repo(group, filename)
+        lang = self._lang()
+        state = self._store.read()
+        keys = [k for k, status in state["handled"].items()
+                if status == "ignored" and _key_parts(k)[:2] == [group, filename]]
+        if not keys:
+            raise i18n.coded(ValueError(i18n.t("unignore_none", lang)), "not_ignored")
+        kept = {self._store.item_key(i): i for i in self._store.kept_items(group) if i["filename"] == filename}
+        for key in keys:
+            item = kept.get(key)
+            if item is None:
+                fresh, receipts = history.reviewed_item(self._config, repo, state["repos"].get(group, {}), filename,
+                                                        lang=lang)
+                if fresh is not None and self._store.item_key(fresh) == key and receipts.get(repo["me"]) is False:
+                    item = fresh
+            if item is not None:
+                self._store.unignore(item)
+            else:
+                with self._store.edit() as live:
+                    if live["handled"].get(key) == "ignored":
+                        del live["handled"][key]
+                        live.get("handled_at", {}).pop(key, None)
+        return dict(ok=True, groups=[group])
+
+    def client_mark_unseen(self, group, filename, blob):
+        """New again: the letter's New badge comes back (the reverse of client_mark_seen)."""
+        self._inbox_repo(group, filename)
+        if not isinstance(blob, str) or not blob:
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        key = self._store.key(group, filename, blob)
+        with self._store.edit() as state:
+            state["seen"].pop(key, None)
+        return dict(ok=True, groups=[group])
 
     def chat_data(self, group, groups=None, version=None):
         selected = self._group_filter(groups)
@@ -1358,7 +1501,8 @@ class ClientApi(SetupApi):
         draft = dict(recipients=recipients, letter_type=letter_type, subject=subject or "", body=body,
                      mention=mention, expected_filename=expected_filename, expected_sha256=expected_sha256,
                      reply_to=reply_to or None, expected_status_sha256=expected_status_sha256 or None)
-        task = outbox.compose_task(self._config, self._repos[group], self._store, draft)
+        # Sent from the window: it waits its undo window first (client_cancel_outbox gives the draft back).
+        task = outbox.compose_task(self._config, self._repos[group], self._store, draft, undo=True)
         return dict(self._enqueue([task], replace_id=replace_id), filename=expected_filename)
 
     def _check_enqueue_target(self, group):
@@ -1368,7 +1512,11 @@ class ClientApi(SetupApi):
         for group in {task["group"] for task in tasks}:
             self._check_enqueue_target(group)
         outbox.enqueue(self._store, tasks, replace_id=replace_id)
-        return dict(ok=True, queued=True, groups=sorted({row["group"] for row in tasks}))
+        # undo_until: until then client_cancel_outbox takes each back (the read receipt or the letter).
+        rows = [dict(id=t["id"], group=t["group"], filename=t["filename"], kind=t["kind"],
+                     undo_until=t.get("undo_until")) for t in tasks]
+        return dict(ok=True, queued=True, groups=sorted({row["group"] for row in tasks}), tasks=rows,
+                    undo_until=max((t.get("undo_until") or 0 for t in tasks), default=0) or None)
 
     def _failed_task(self, id):
         row = self._store.read()["outbox"].get(id)
@@ -1382,15 +1530,62 @@ class ClientApi(SetupApi):
             raise ValueError("该任务没有发信草稿")
         return dict(ok=True, group=row["group"], to=row["to"], **row["draft"])
 
-    def client_discard_outbox(self, id):
-        row = self._failed_task(id)
-        with self._store.edit() as state:
-            if state["outbox"].get(id) != row:
-                raise ValueError("任务已变化")
-            del state["outbox"][id]
-        return dict(ok=True, groups=[row["group"]])
+    def client_cancel_outbox(self, ids):
+        """Take back read receipts or letters that have not gone out (outbox.cancel), each: in its undo window,
+        waiting to be tried again, or failed. A letter's draft comes back, for the composer. Replaces the old
+        discard, which took failed ones only. The read receipt of a device message is taken back the same way
+        (device_mail.cancel); it names no group."""
+        lang = self._lang()
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 50 or len(set(ids)) != len(ids)
+                or not all(isinstance(i, str) and 0 < len(i) <= 64 for i in ids)):
+            raise ValueError(i18n.t("bad_args", lang))
+        results, groups = [], set()
+        for id in ids:
+            state = self._store.read()
+            row = state["outbox"].get(id)
+            outcome = "gone"
+            if row is None:
+                # Gone meanwhile: delivered (it has its published row), or taken back already.
+                delivered = next((r for rows in state["published"].values() for r in rows.values()
+                                  if r.get("id") == id), None)
+                if delivered:
+                    row, outcome = delivered, "already_delivered"
+            elif row["kind"] == "device":
+                try:
+                    outcome, row = device_mail.cancel(self._store, id)
+                except ValueError:
+                    outcome = "gone"
+            elif row["group"] in self._repos:
+                try:
+                    outcome, row = outbox.cancel(self._store, self._repos[row["group"]], id)
+                except ValueError:
+                    outcome = "gone"
+            entry = dict(id=id, outcome=outcome)
+            if row and row["kind"] == "device":
+                entry.update(kind="device", message=row["envelope"].get("message"))
+            elif row:
+                entry.update(group=row["group"], filename=row["filename"], kind=row["kind"])
+                groups.add(row["group"])
+                if row["kind"] == "compose" and outcome in ("cancelled", "maybe_delivered"):
+                    entry["draft"] = dict(group=row["group"], to=row["to"], **row["draft"])
+            results.append(entry)
+        result = dict(ok=any(r["outcome"] != "busy" for r in results), results=results, groups=sorted(groups))
+        if not result["ok"]:
+            result.update(code="busy", error=i18n.t("outbox_cancel_busy", lang))
+        return result
 
     def client_retry_outbox(self, id):
+        """A failed read receipt again; or one that waits to be tried again after errors (still syncing): now."""
+        row = self._store.read()["outbox"].get(id)
+        if row and row["status"] == "pending" and row["group"] in self._repos and row["kind"] != "device":
+            if not row.get("attempts"):
+                raise ValueError(i18n.t("outbox_not_tried", self._lang()))
+            with self._store.edit() as state:
+                live = state["outbox"].get(id)
+                if not live or live["status"] != "pending":
+                    raise ValueError("任务已变化")
+                live["next_attempt"] = 0
+            return dict(ok=True, queued=True, groups=[row["group"]])
         row = self._failed_task(id)
         if row["kind"] != "read":
             raise ValueError("请重新编辑并确认发信预览")

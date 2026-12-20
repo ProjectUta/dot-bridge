@@ -11,17 +11,26 @@ from .groups import delivery_guard, group_key, require_writable
 from .parser import roster_table
 from .state import LockBusy, Store
 
+UNDO_SECONDS = 10      # a read receipt, or a letter sent from the window, waits this long first: it can be taken back
+STUCK_ATTEMPTS = 6     # still not out after this many tries (the wait between them is 30 minutes by then): one notice
+CANCELLED = ("cancelled", "busy", "already_delivered", "maybe_delivered")   # what cancel() can say
+
 
 def _identity(repo):
     return [str(repo["path"]), repo["me"], repo["branch"], repo.get("github", ""), repo.get("scope", "repo")]
 
 
-def _task(repo, kind, name, pinned, **fields):
-    return dict(id=uuid.uuid4().hex, group=group_key(repo), kind=kind, filename=name, pinned=pinned,
+def _task(repo, kind, name, pinned, *, undo=False, **fields):
+    """undo: it goes out only after UNDO_SECONDS (undo_until, next_attempt): cancel() takes it back until then."""
+    task = dict(id=uuid.uuid4().hex, group=group_key(repo), kind=kind, filename=name, pinned=pinned,
                 identity=_identity(repo), created_at=time.time(), attempts=0, status="pending", **fields)
+    if undo and UNDO_SECONDS > 0:
+        task["undo_until"] = task["next_attempt"] = task["created_at"] + UNDO_SECONDS
+    return task
 
 
 def read_task(config, repo, store, item, queue_key=None, *, checked=None, record=None):
+    """Marking as read: the receipt waits UNDO_SECONDS before it goes out (every read task comes from the user)."""
     group = group_key(repo)
     if record is None:
         record = store.read()["repos"].get(group, {})
@@ -47,11 +56,13 @@ def read_task(config, repo, store, item, queue_key=None, *, checked=None, record
             if not reviewed:
                 raise ValueError("原信与已批准版本不一致")
             send._approved(config, repo, Git(repo["path"]), reviewed, checked, None, expected_blob=checked["blob_id"])
-    return _task(repo, "read", item["filename"], checked["pinned"], blob=checked["blob_id"],
+    return _task(repo, "read", item["filename"], checked["pinned"], undo=True, blob=checked["blob_id"],
                  fingerprint=checked["fingerprint"], queue_key=queue_key)
 
 
-def compose_task(config, repo, store, draft):
+def compose_task(config, repo, store, draft, *, undo=False):
+    """undo: sent from the window, it waits UNDO_SECONDS. A letter an AI sends with send --confirm does not: the user
+    confirmed its preview already, and it goes out at once (critic S10)."""
     require_writable(repo, store)
     git = Git(repo["path"])
     pinned = history.checked_commit(store.read()["repos"].get(group_key(repo), {}))
@@ -71,7 +82,7 @@ def compose_task(config, repo, store, draft):
                                       name, body, reply_to=reply_to)
     if (info[4] if info else None) != draft["expected_status_sha256"]:
         raise send.PreviewExpired("状态文件已变化，请重新预览")
-    return _task(repo, "compose", name, pinned, draft=draft, to=list(letter.to))
+    return _task(repo, "compose", name, pinned, undo=undo, draft=draft, to=list(letter.to))
 
 
 def enqueue(store, tasks, *, replace_id=None):
@@ -159,6 +170,10 @@ def overlay(result, state, group):
             messages.append(row)
         if not sent:
             row["outbox_id"] = task["id"]
+            # Still to go out: until when it can be taken back, and, once tried, how often, why not and when next.
+            row.update(undo_until=task.get("undo_until"), attempts=task.get("attempts", 0))
+            if not failed and task.get("attempts"):
+                row.update(last_error=task.get("last_error", ""), next_attempt=task.get("next_attempt"))
         if failed:
             row.update(delivery_failed=task["kind"], last_error=task.get("last_error", ""))
     reminders = {name for name, _, _ in send.owed_mentions(state, Store, {"key": group})}
@@ -183,6 +198,15 @@ def _error(store, repo, tasks, error, *, readonly_check=False):
             if transient:
                 row["readonly_check"] = readonly_check
                 row["next_attempt"] = now + min(1800, 30 * 2 ** min(6, row["attempts"] - 1))
+                if row["attempts"] == STUCK_ATTEMPTS + 1 and row["kind"] != "device":
+                    # Not failed: it still goes out by itself once it can. Said once, the card has the rest.
+                    params = dict(filename=row["filename"], n=row["attempts"], detail=row["last_error"])
+                    title = "notice_title_delivery_stuck"
+                    notices.add(store, state, repo, "delivery_failed", i18n.tn("notice_delivery_stuck", params["n"], "zh",
+                                                                               filename=params["filename"],
+                                                                               detail=params["detail"]),
+                                title=i18n.t(title, "zh"), title_key=title, text_key="notice_delivery_stuck",
+                                params=params)
             else:
                 row["status"] = "failed"
                 if row["kind"] == "device":
@@ -341,18 +365,76 @@ def deliver_mentions(config, repo, store, runner=None, *, config_path=None, file
         return False
 
 
+def _candidate(store, state, row):
+    """The commit built for this task, which may have gone out already (K11): its plan's, or for a read receipt one
+    that an older version planned in state["plans"] (critic S11)."""
+    candidate = row.get("plan", {}).get("candidate")
+    if not candidate and row["kind"] == "read":
+        key = row.get("queue_key") or store.key(row["group"], row["filename"], row["pinned"], row["blob"])
+        plan = state["plans"].get(key, {})
+        if not plan.get("filename"):
+            candidate = plan.get("candidate")
+    return candidate
+
+
+def cancel(store, repo, id):
+    """Take back a task that has not gone out: a read receipt (the letter waits again) or a letter (its draft is
+    returned, for the composer). Returns (outcome, row) with outcome one of CANCELLED:
+
+    busy: it is being pushed right now (the group's delivery guard is held), nothing changed; already_delivered: a
+    commit built for it is on the remote already, it is finished as delivered; cancelled: it is gone and never went
+    out; maybe_delivered: it is gone, but whether its commit went out could not be checked (no network): a receipt
+    that did is then found by the next scan (read elsewhere), and an @ reminder of a letter that did is still owed."""
+    lock = delivery_guard(repo, store)
+    try:
+        lock.__enter__()
+    except LockBusy:
+        return "busy", store.read()["outbox"].get(id)
+    try:
+        state = store.read()
+        row = state["outbox"].get(id)
+        if row is None or row["group"] != group_key(repo) or row["kind"] == "device":
+            raise ValueError("任务已变化")
+        candidate = _candidate(store, state, row)
+        outcome = "cancelled"
+        if candidate:
+            try:
+                git = Git(repo["path"])
+                git.check_delivery_refs(repo["branch"])
+                send.fetch_delivery(git, repo["branch"], unresolved=candidate)
+                delivered = git.is_ancestor(candidate, git.pin(repo["branch"]))
+            except (RuntimeError, OSError, ValueError):
+                delivered, outcome = False, "maybe_delivered"
+            if delivered:
+                _finish(store, repo, [row], candidate)
+                return "already_delivered", row
+        with store.edit() as live:
+            if live["outbox"].pop(id, None) is None:
+                raise ValueError("任务已变化")
+            if outcome == "maybe_delivered" and row["kind"] == "compose" and row["draft"].get("mention"):
+                live["mention_retries"][store.key(row["group"], row["filename"], candidate)] = row["to"]
+        store.log("outbox_" + outcome, row["group"], row["filename"])
+        return outcome, row
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def wait_seconds(state, longest, now=None, *, device=False):
+    """How long the delivery worker may sleep: until the next task is due (an undo window ending), at most longest.
+    device: for the device worker (webui._watch_devices), its tasks only; else the groups' only."""
+    now = time.time() if now is None else now
+    due = [r.get("next_attempt", 0) for r in state["outbox"].values()
+           if r["status"] == "pending" and (r["kind"] == "device") == device and r.get("next_attempt", 0) > now]
+    return max(0.05, min([longest, *(when - now for when in due)]))
+
+
 def _reconcile_readonly(repo, store, rows, refusal):
     """A lost push response can precede loss of write access."""
     candidates = defaultdict(list)
-    plans = store.read()["plans"]
+    state = store.read()
     changed = False
     for row in rows:
-        candidate = row.get("plan", {}).get("candidate")
-        if not candidate and row["kind"] == "read":
-            key = row.get("queue_key") or store.key(row["group"], row["filename"], row["pinned"], row["blob"])
-            plan = plans.get(key, {})
-            if not plan.get("filename"):
-                candidate = plan.get("candidate")
+        candidate = _candidate(store, state, row)
         if row["identity"] == _identity(repo) and candidate:
             if not row.get("readonly_check") or row["next_attempt"] <= time.time():
                 candidates[candidate].append(row)
@@ -385,8 +467,11 @@ def drain_group(config, repo, store, *, config_path=None, task_id=None, quitting
     finished, the others wait for the next start."""
     group = group_key(repo)
     def pending():
+        # Not one still in its undo window: that leaves the delivery guard free, for cancel().
+        now = time.time()
         return [r for r in store.read()["outbox"].values()
-                if r["group"] == group and r["status"] == "pending" and (task_id is None or r["id"] == task_id)]
+                if r["group"] == group and r["status"] == "pending" and (task_id is None or r["id"] == task_id)
+                and r.get("undo_until", 0) <= now]
     if not pending():
         return False
     try:

@@ -108,8 +108,13 @@
     return T("handoff.failed");
   }
 
-  function needsFolder(option) {
+  function isAi(option) {
     return Boolean(option && (option.kind === "app" || option.kind === "cli"));
+  }
+
+  // An AI target opens in the working folder, so it needs one; not one whose link takes no folder (folder "no").
+  function needsFolder(option) {
+    return isAi(option) && option.folder !== "no";
   }
 
   // The target picker: every option the backend lists (TargetView), in its order and with its labels. Preselected:
@@ -136,9 +141,9 @@
       hint.textContent = !chosen ? ""
         : chosen.kind === "file" ? T("handoff.hint_file")
           : chosen.kind === "api" ? T("handoff.hint_api", { host: chosen.host || "" })
-          : needsFolder(chosen) && chosen.project ? T("handoff.hint_project", { project: chosen.project })
-            : needsFolder(chosen) && chosen.folder === "no" ? T("handoff.hint_no_folder")
-              : needsFolder(chosen) && chosen.folder === "unverified" ? T("handoff.hint_unverified") : "";
+          : isAi(chosen) && chosen.project ? T("handoff.hint_project", { project: chosen.project })
+            : isAi(chosen) && chosen.folder === "no" ? T("handoff.hint_no_folder")
+              : isAi(chosen) && chosen.folder === "unverified" ? T("handoff.hint_unverified") : "";
     }
 
     function set(nextView, keep) {

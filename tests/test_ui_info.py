@@ -637,7 +637,7 @@ run(async () => {
         self.assertIn('          state.lastAppliedFocus = msgKey;\n'
                       '          activateReplyForMessage(m);\n', click)
         self.assertIn('          loadFullBody(m, focusCall);\n'
-                      '          markMessageSeen(m);\n', click)
+                      '          markMessageSeen(m, true);\n', click)   # opened by the user: overrides "mark as unseen"
         self.assertIn('              if (focusMsg) {\n'
                       '                activateReplyForMessage(focusMsg);\n'
                       '              }\n', script)

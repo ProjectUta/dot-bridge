@@ -420,6 +420,46 @@ def get_body(repo_cfg, record, folder, filename, *, lang="zh", cache_dir=None):
     return result
 
 
+def reviewed_item(config, repo, record, filename, *, lang="zh"):
+    """One letter's queue item as a scan makes it, from the reviewed copy at the checked commit: in inbox, or in
+    archive/ once the last reader ticked it (blob_id None there: no inbox blob to match). For a letter that waits
+    again without a scan: unread here, unignored, handed off again. Its analysis is to be done
+    (analysis_pending). Returns (item, receipts); (None, None): not a well-formed letter there."""
+    from .toolrun import Tools
+    sha = checked_commit(record)
+    if not sha or not parser.valid_filename(filename):
+        return None, None
+    git = gitio.Git(repo["path"], tools=Tools(config))
+    for folder in _FOLDERS:
+        entry = git.objects(sha, ".bridge/" + folder).get(filename)
+        if entry and entry[0] in (b"100644", b"100755"):
+            break
+    else:
+        return None, None
+    limit = config.get("max_letter_bytes") or gitio.DEFAULT_MAX_LETTER_BYTES
+    if entry[1] > limit:
+        return None, None
+    contracts = git.contracts(sha).decode("utf-8")
+    roster = parser.parse_roster(contracts)
+    active = roster - parser.parse_absent(contracts)
+    try:
+        raw = git.blobs([entry[2]], max_letter_bytes=limit)[entry[2]].decode("utf-8")
+    except UnicodeDecodeError:
+        return None, None
+    letter = parser.parse_letter(filename, raw, roster)   # as the scan reads it (not the legacy archive rules)
+    if isinstance(letter, parser.FormatError):
+        return None, None
+    item = dict(repo=group_key(repo), filename=filename, pinned=sha, raw=raw, fingerprint=letter.fingerprint,
+                blob_id=entry[2] if folder == "inbox" else None,
+                parsed=dict(sender=letter.sender, to=list(letter.to), type=letter.type, body=letter.body,
+                            departed=letter.sender in parser.parse_departed(contracts),
+                            active_to=[n for n in letter.to if n in active]),
+                format_error=None, analysis_version=analyze.SCHEMA_VERSION,
+                analysis_language=lang, analysis_me=repo["me"], analysis_backend=None, analysis=None,
+                analysis_error=None, analysis_pending=folder == "inbox")
+    return item, dict(letter.receipts)
+
+
 def matching_queue(items, repo, listed):
     if not listed["sha"]:
         return []

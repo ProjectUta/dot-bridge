@@ -23,6 +23,11 @@ MARKED = RAW.replace(b"- [ ] Me\n- [ ] Bob", b"- [x] Me\n- [ ] Bob")
 SUCCESS = {"ok": True, "queued": True, "groups": ["chat"]}
 
 
+def queued(result):
+    """What the tests here compare: the undo window's fields (test_remedy) aside."""
+    return {k: v for k, v in result.items() if k not in ("tasks", "undo_until", "archives")}
+
+
 class ClientInboxFixture(RepositoryFixture):
     clone_names = ("reader", "peer")
     author, email = "Fixture", "fixture@example.invalid"
@@ -43,6 +48,8 @@ class ClientInboxFixture(RepositoryFixture):
 
     def setUp(self):
         super().setUp()
+        # Delivery itself is tested here: no undo window first (test_remedy has the window's own tests).
+        self.enterContext(patch.object(outbox, "UNDO_SECONDS", 0))
         self.reader, self.peer = self.clones
         self.remote = Git(self.origin)
         self.sha = self.reader.pin("main")
@@ -291,7 +298,7 @@ class ClientMarkReadTests(ClientInboxFixture):
         self.store.put(dict(self.item, filename=READ, blob_id=None))
         pending = self.store.pending()
         with patch.object(self.store, "put") as enqueue, patch.object(send, "_post") as mention:
-            self.assertEqual(self.api.client_mark_read("chat", UNREAD), SUCCESS)
+            self.assertEqual(queued(self.api.client_mark_read("chat", UNREAD)), SUCCESS)
         outbox.drain_group(self.api._config, self.api._repos["chat"], self.store)
         enqueue.assert_not_called()
         mention.assert_not_called()
@@ -302,7 +309,7 @@ class ClientMarkReadTests(ClientInboxFixture):
 
     def test_matching_queue_item_uses_mark_read_path(self):
         self.store.put(self.item)
-        self.assertEqual(self.api.client_mark_read("chat", UNREAD), SUCCESS)
+        self.assertEqual(queued(self.api.client_mark_read("chat", UNREAD)), SUCCESS)
         key = self.store.item_key(self.item)
         self.assertEqual(next(iter(self.store.read()["outbox"].values()))["queue_key"], key)
         outbox.drain_group(self.api._config, self.api._repos["chat"], self.store)
@@ -312,7 +319,7 @@ class ClientMarkReadTests(ClientInboxFixture):
     def test_stale_queue_blob_is_preserved(self):
         self.store.put(dict(self.item, blob_id="0" * 40))
         pending = self.store.pending()
-        self.assertEqual(self.api.client_mark_read("chat", UNREAD), SUCCESS)
+        self.assertEqual(queued(self.api.client_mark_read("chat", UNREAD)), SUCCESS)
         outbox.drain_group(self.api._config, self.api._repos["chat"], self.store)
         self.assertEqual(self.store.pending(), pending)
 
@@ -372,7 +379,7 @@ class ClientMarkReadTests(ClientInboxFixture):
         with self.store.edit() as state:
             state["repos"]["chat"]["last_sha"] = new_tip
         result = self.api.client_mark_read("chat", UNREAD)
-        self.assertEqual(result, SUCCESS)
+        self.assertEqual(queued(result), SUCCESS)
         outbox.drain_group(self.api._config, self.api._repos["chat"], self.store)
         self.assertEqual(self.store.read()["outbox"], {})
         tip = self.remote.text("rev-parse", "main")

@@ -897,6 +897,299 @@ await page.settle();
 assert.equal(document.querySelector(".device-modal .device-handoff-select").value, "codex");
 """)
 
+    def test_a_device_read_receipt_is_taken_back_in_its_undo_window_in_a_letters_words(self):
+        node(self, r"""
+for (const [lang, undo, syncing, read] of [["en", "Read · Undo (10s)", "Read · Syncing", "Mark as read"],
+                                           ["zh", "已读 · 撤销（10 秒）", "已读 · 同步中", "标为已读"],
+                                           ["ja", "既読 · 元に戻す（10 秒）", "既読 · 同期中", "既読にする"]]) {
+  const cancels = [];
+  let receipt = {receipt: "pending", outbox_id: "job1", undo_until: Date.now() / 1000 + 9.5, attempts: 0};
+  const page = openPage("chat.html", {api: {
+    client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
+    client_preferences: () => ({ok: true, language: lang}), client_theme: () => "light",
+    client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
+    client_devices_messages: () => ({ok: true, messages: [Object.assign({id: "m", from: "b", to: "a", at: "2032-04-11T10:00:00Z",
+      body: "Hello", task: false, directory: "", delivery: "published", read: false, handoff_ready: false}, receipt)]}),
+    client_cancel_outbox: ids => {
+      cancels.push(ids);
+      receipt = {};
+      return {ok: true, results: [{id: ids[0], outcome: "cancelled", kind: "device", message: "m"}], groups: []};
+    }}});
+  await page.ready;
+  await page.settle();
+  // The group chat's own words for a letter's receipt (chat.read_undo), counting down in place.
+  const pill = document.querySelector(".device-msg-card [data-device-undo-until]");
+  assert.equal(pill.textContent, undo, lang);
+  assert.equal(pill.textContent, DotBridgeI18n.T("chat.read_undo", {n: 10}));
+  assert.ok(!button($("chat-feed"), read), lang);
+  page.fire(pill, "click");
+  await page.settle();
+  assert.deepEqual(cancels, [["job1"]]);
+  assert.ok(!document.querySelector("[data-device-undo-until]"), lang);
+  assert.ok(button($("chat-feed"), read), lang);                      // unread again: it can be marked again
+  // Its window over (or never one, from an older version): syncing, nothing to take back.
+  receipt = {receipt: "pending", outbox_id: "job2", undo_until: Date.now() / 1000 - 1, attempts: 0};
+  await window.DotBridgeV2.refresh({groups: [], kinds: ["devices"]});
+  await page.settle();
+  assert.ok(!document.querySelector("[data-device-undo-until]"), lang);
+  assert.equal(document.querySelector(".device-msg-card .device-delivery-pill--pending").textContent, syncing);
+}
+""")
+
+    def test_a_device_read_receipts_countdown_ends_in_syncing_by_itself(self):
+        # Only time passes, the backend says the same: the page's own ticker counts down in place, and once the
+        # window is over it fetches the conversation again. A busy answer leaves the button there, usable.
+        node(self, r"""
+for (const [lang, ten, six, syncing] of [["en", "Read · Undo (10s)", "Read · Undo (6s)", "Read · Syncing"],
+                                         ["zh", "已读 · 撤销（10 秒）", "已读 · 撤销（6 秒）", "已读 · 同步中"],
+                                         ["ja", "既読 · 元に戻す（10 秒）", "既読 · 元に戻す（6 秒）", "既読 · 同期中"]]) {
+  let msgs = 0;
+  let receipt = {};
+  const cancels = [];
+  const page = openPage("chat.html", {api: {
+    client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
+    client_preferences: () => ({ok: true, language: lang}), client_theme: () => "light",
+    client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
+    client_devices_messages: () => {
+      msgs += 1;
+      return {ok: true, messages: [Object.assign({id: "m", from: "b", to: "a", at: "2032-04-11T10:00:00Z", body: "Hello",
+        task: false, directory: "", delivery: "published", read: false, handoff_ready: false}, receipt)]};
+    },
+    client_cancel_outbox: ids => {
+      cancels.push(ids);
+      return {ok: false, code: "busy", error: "BUSY", results: [{id: ids[0], outcome: "busy", kind: "device"}], groups: []};
+    }}});
+  await page.ready;
+  await page.settle();
+  const ticks = [];
+  globalThis.setInterval = (fn, ms) => { ticks.push([fn, ms]); return 4242; };
+  const real = Date.now;
+  const base = real();
+  Date.now = () => base;
+  receipt = {receipt: "pending", outbox_id: "job1", undo_until: base / 1000 + 9.5, attempts: 0};
+  await window.DotBridgeV2.refresh({groups: [], kinds: ["devices"]});
+  await page.settle();
+  let pill = document.querySelector(".device-msg-card [data-device-undo-until]");
+  assert.equal(pill.textContent, ten, lang);
+  assert.deepEqual(ticks.map(t => t[1]), [250], lang);
+  page.fire(pill, "click");                                 // busy: nothing taken back
+  await page.settle();
+  assert.deepEqual(cancels, [["job1"]], lang);
+  pill = document.querySelector(".device-msg-card [data-device-undo-until]");
+  assert.ok(pill && !pill.disabled, lang);
+  assert.equal($("toast").textContent, "BUSY", lang);
+  Date.now = () => base + 4000;
+  ticks[0][0]();
+  assert.equal(pill.textContent, six, lang);                // in place
+  const before = msgs;
+  Date.now = () => base + 11000;                            // the window is over
+  ticks[0][0]();
+  await page.settle();
+  assert.ok(msgs > before, lang);
+  assert.ok(!document.querySelector("[data-device-undo-until]"), lang);
+  assert.equal(document.querySelector(".device-msg-card .device-delivery-pill--pending").textContent, syncing, lang);
+  Date.now = real;
+}
+""")
+
+    def test_a_device_read_receipt_tried_or_failed_is_taken_back_where_it_was_marked_read(self):
+        # Its window over, tried and not out yet: Cancel; failed (never tried again): Discard, pressed twice. Each
+        # stands where "Mark as read" was, which comes back there; nothing for one about to go out.
+        node(self, r"""
+for (const [lang, failed, discard, sure, syncing, cancel, read] of [
+    ["en", "Receipt failed", "Discard", "Discard?", "Read · Syncing", "Cancel", "Mark as read"],
+    ["zh", "回执同步失败", "丢弃", "确认丢弃？", "已读 · 同步中", "取消", "标为已读"],
+    ["ja", "既読同期失敗", "破棄", "破棄しますか？", "既読 · 同期中", "キャンセル", "既読にする"]]) {
+  const cancels = [];
+  let answer = "maybe_delivered";
+  let receipt = {receipt: "failed", outbox_id: "job1", attempts: 2};
+  const page = openPage("chat.html", {api: {
+    client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
+    client_preferences: () => ({ok: true, language: lang}), client_theme: () => "light",
+    client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
+    client_devices_messages: () => ({ok: true, messages: [Object.assign({id: "m", from: "b", to: "a", at: "2032-04-11T10:00:00Z",
+      body: "Hello", task: false, directory: "", delivery: "published", read: false, handoff_ready: false}, receipt)]}),
+    client_cancel_outbox: ids => {
+      cancels.push(ids);
+      if (answer === "busy") {
+        return {ok: false, code: "busy", error: "BUSY", results: [{id: ids[0], outcome: "busy", kind: "device"}], groups: []};
+      }
+      receipt = {};
+      return {ok: true, results: [{id: ids[0], outcome: answer, kind: "device", message: "m"}], groups: []};
+    }}});
+  await page.ready;
+  await page.settle();
+  const feed = $("chat-feed");
+  const card = () => document.querySelector(".device-msg-card");
+  assert.equal(card().querySelector(".device-delivery-pill--failed").textContent, failed, lang);
+  assert.ok(!button(feed, read), lang);                     // it would be refused: the receipt is queued
+  let btn = button(feed, discard);
+  assert.ok(btn && btn.closest(".msg-actions"), lang);
+  page.fire(btn, "click");                                  // asks once more
+  await page.settle();
+  assert.equal(btn.textContent, sure, lang);
+  assert.deepEqual(cancels, [], lang);
+  page.fire(btn, "click");
+  await page.settle();
+  assert.deepEqual(cancels, [["job1"]], lang);
+  assert.equal($("toast").textContent, DotBridgeI18n.T("chat.undo_maybe"), lang);
+  assert.ok(button(feed, read) && !button(feed, discard), lang);   // unread again
+  receipt = {receipt: "pending", outbox_id: "job2", undo_until: Date.now() / 1000 - 1, attempts: 1};
+  answer = "busy";
+  await window.DotBridgeV2.refresh({groups: [], kinds: ["devices"]});
+  await page.settle();
+  assert.equal(card().querySelector(".device-delivery-pill--pending").textContent, syncing, lang);
+  assert.ok(!button(feed, read), lang);
+  btn = button(feed, cancel);
+  assert.ok(btn && btn.closest(".msg-actions"), lang);
+  page.fire(btn, "click");                                  // busy: it stays, usable
+  await page.settle();
+  assert.equal($("toast").textContent, "BUSY", lang);
+  btn = button(feed, cancel);
+  assert.ok(btn && !btn.disabled, lang);
+  answer = "cancelled";
+  page.fire(btn, "click");
+  await page.settle();
+  assert.deepEqual(cancels, [["job1"], ["job2"], ["job2"]], lang);
+  assert.ok(button(feed, read) && !button(feed, cancel), lang);
+  receipt = {receipt: "pending", outbox_id: "job3", undo_until: Date.now() / 1000 - 1, attempts: 0};
+  await window.DotBridgeV2.refresh({groups: [], kinds: ["devices"]});
+  await page.settle();
+  assert.deepEqual([read, cancel, discard].map(text => Boolean(button(feed, text))), [false, false, false], lang);
+}
+""")
+
+    def test_a_device_cards_read_receipt_is_taken_back_where_mark_as_read_was(self):
+        # A task card has no receipt badge: its countdown, Cancel and Discard stand in its button row where "Mark as
+        # read" was, after "Continue…", which stays as it is; nothing for one about to go out.
+        node(self, r"""
+for (const [lang, undo, cancel, discard, sure, read] of [
+    ["en", "Read · Undo (10s)", "Cancel", "Discard", "Discard?", "Mark as read"],
+    ["zh", "已读 · 撤销（10 秒）", "取消", "丢弃", "确认丢弃？", "标为已读"],
+    ["ja", "既読 · 元に戻す（10 秒）", "キャンセル", "破棄", "破棄しますか？", "既読にする"]]) {
+  const cancels = [];
+  const card = {repo: "example-org/orchard", branch: "main", commit: "c".repeat(40), from_ai: "AI",
+                done: ["Sorted the pears"], unfinished: [], next: ["Check the tests"], notes: []};
+  let receipt = {receipt: "pending", outbox_id: "job1", undo_until: Date.now() / 1000 + 9.5, attempts: 0};
+  const page = openPage("chat.html", {api: {
+    client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
+    client_preferences: () => ({ok: true, language: lang}), client_theme: () => "light",
+    client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
+    client_devices_messages: () => ({ok: true, messages: [Object.assign({id: "c1", from: "b", to: "a",
+      at: "2032-04-11T10:00:00Z", seq: 1, body: "", card, delivery: "published", read: false, handoff_ready: true,
+      chain: [], card_state: "pending"}, receipt)]}),
+    client_cancel_outbox: ids => {
+      cancels.push(ids);
+      receipt = {};
+      return {ok: true, results: [{id: ids[0], outcome: "cancelled", kind: "device", message: "c1"}], groups: []};
+    }}});
+  await page.ready;
+  await page.settle();
+  const acts = () => [...document.querySelectorAll(".device-hc-actions button")];
+  const again = async () => {
+    await window.DotBridgeV2.refresh({groups: [], kinds: ["devices"]});
+    await page.settle();
+  };
+  const first = acts()[0].textContent;
+  assert.equal(acts().length, 2, lang);
+  assert.equal(acts()[1].textContent, undo, lang);                  // the group chat's words, counting down
+  assert.ok(acts()[1].hasAttribute("data-device-undo-until"), lang);
+  assert.ok(!button(document, read), lang);
+  page.fire(acts()[1], "click");
+  await page.settle();
+  assert.deepEqual(cancels, [["job1"]], lang);
+  assert.deepEqual(acts().map(b => b.textContent), [first, read], lang);   // unread again, in the same place
+  receipt = {receipt: "pending", outbox_id: "job2", undo_until: Date.now() / 1000 - 1, attempts: 1};
+  await again();
+  assert.deepEqual(acts().map(b => b.textContent), [first, cancel], lang);
+  receipt = {receipt: "failed", outbox_id: "job3", attempts: 2};
+  await again();
+  assert.deepEqual(acts().map(b => b.textContent), [first, discard], lang);
+  page.fire(acts()[1], "click");                                   // asks once more
+  await page.settle();
+  assert.deepEqual([acts()[1].textContent, cancels.length], [sure, 1], lang);
+  page.fire(acts()[1], "click");
+  await page.settle();
+  assert.deepEqual(cancels, [["job1"], ["job3"]], lang);
+  assert.deepEqual(acts().map(b => b.textContent), [first, read], lang);
+  receipt = {receipt: "pending", outbox_id: "job4", undo_until: Date.now() / 1000 - 1, attempts: 0};
+  await again();
+  assert.deepEqual(acts().map(b => b.textContent), [first], lang);  // about to go out: nothing to press
+}
+""")
+
+    def test_a_device_message_marked_as_read_counts_down_where_it_was_pressed_and_its_row_stays(self):
+        # A message from the peer, however high: its countdown stands where "Mark as read" was pressed (no toast
+        # says it again), the handoff it no longer offers grey in its place. Taken back, the same buttons are there
+        # again; gone out, the row stays grey until another conversation is shown. Nothing below moves.
+        node(self, r"""
+for (const [lang, handoff, read, undo] of [["en", "Hand off to AI…", "Mark as read", "Read · Undo (10s)"],
+                                           ["zh", "转到 AI…", "标为已读", "已读 · 撤销（10 秒）"],
+                                           ["ja", "AI に引き継ぐ…", "既読にする", "既読 · 元に戻す（10 秒）"]]) {
+  const cancels = [];
+  let peer = "b";
+  // One object, changed in place as the preview's backend does: what the row had is taken when it is pressed.
+  const message = {id: "m", from: "b", to: "a", at: "2032-04-11T10:00:00Z", body: "Hello", task: false, directory: "",
+                   delivery: "published", analysis_state: "ready", read: false, handoff_ready: true};
+  const RECEIPT = ["receipt", "outbox_id", "undo_until", "attempts"];
+  const page = openPage("chat.html", {api: {
+    client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, device: peer, chat_open: true}),
+    client_preferences: () => ({ok: true, language: lang}), client_theme: () => "light",
+    client_devices_status: () => ({ok: true, status: "active", me: "a",
+      devices: [{id: "a", local: true}, {id: "b", name: "Desk"}, {id: "c", name: "Attic"}]}),
+    client_devices_messages: who => ({ok: true, messages: who !== "b" ? [] : [message]}),
+    client_devices_preview: () => ({ok: true, raw: "Desk → Notebook\n\nHello", preview_hash: "h"}),
+    client_devices_confirm: () => {
+      Object.assign(message, {handoff_ready: false, receipt: "pending", outbox_id: "job1",
+                              undo_until: Date.now() / 1000 + 9.5, attempts: 0});
+      return {ok: true, queued: true, job: "job1", launched: false, groups: [], undo_until: message.undo_until};
+    },
+    client_cancel_outbox: ids => {
+      cancels.push(ids);
+      RECEIPT.forEach(k => delete message[k]);
+      message.handoff_ready = true;
+      return {ok: true, results: [{id: ids[0], outcome: "cancelled", kind: "device", message: "m"}], groups: []};
+    }}});
+  await page.ready;
+  await page.settle();
+  const card = () => document.querySelector(".device-msg-card");
+  const row = () => card().querySelectorAll(".msg-actions button").map(b => [b.textContent, b.disabled]);
+  const parts = () => [...card().children].map(el => el.className);
+  const shape = parts();
+  assert.deepEqual(row(), [[handoff, false], [read, false]], lang);
+  const mark = async () => {
+    page.fire(button(card().querySelector(".msg-actions"), read), "click");
+    await page.settle();
+    page.fire(document.querySelector(".device-modal-confirm"), "click");
+    await page.settle();
+  };
+  await mark();
+  assert.deepEqual(row(), [[handoff, true], [undo, false]], lang);
+  const slot = card().querySelectorAll(".msg-actions button")[1];
+  assert.ok(slot.hasAttribute("data-device-undo-until"), lang);
+  assert.ok(card().querySelector(".msg-meta [data-device-undo-until]"), lang);    // and in the title row
+  assert.deepEqual([parts(), $("toast").textContent], [shape, ""], lang);
+  page.fire(slot, "click");
+  await page.settle();
+  assert.deepEqual(cancels, [["job1"]], lang);
+  assert.deepEqual([row(), parts()], [[[handoff, false], [read, false]], shape], lang);   // unread again, in place
+  await mark();
+  RECEIPT.forEach(k => delete message[k]);                           // its window over, the receipt went out
+  Object.assign(message, {read: true, handoff_ready: false});
+  await window.DotBridgeV2.refresh({groups: [], kinds: ["devices"]});
+  await page.settle();
+  assert.deepEqual([row(), parts()], [[[handoff, true], [read, true]], shape], lang);
+  peer = "c";
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  peer = "b";
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.ok(!card().querySelector(".msg-actions"), lang);          // shown again: read, nothing to press
+  assert.ok(card().querySelector(".device-delivery-pill--read"), lang);
+}
+""")
+
     def test_readers_who_have_not_read_are_marked(self):
         node(self, r"""
 const page = openPage("chat.html", {search: "?preview=1&lang=en", hash: ""});

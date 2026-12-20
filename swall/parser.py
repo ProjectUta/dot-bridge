@@ -57,6 +57,12 @@ def parse_absent(text: str) -> set[str]:
     return {name for name, cells in roster_table(text).items() if cells[0].startswith((DEPARTED, NOT_JOINED))}
 
 
+def last_to_read(receipts, me, absent=()):
+    """Whether ticking me's receipt moves the letter to archive/: everyone else on it (not absent) has read it. The one
+    rule for the receipt commit (send._approved), a farewell (farewell.plan) and what the pages say beforehand."""
+    return all(mark for who, mark in receipts.items() if who != me and who not in absent)
+
+
 def roster_table(text: str) -> dict[str, tuple[str, ...]]:
     """按名单顺序返回 名字 -> 其余各格（第一格是平台）。"""
     return _roster_rows(text)[0]

@@ -5,6 +5,8 @@ from . import analyze, backends, device_protocol as p, device_repo as remote
 from . import device_attachments as attachments, device_cloud, device_project, projects, handoff, i18n, outbox, send
 from .gitio import Git
 from . import device_files
+from .groups import delivery_guard
+from .state import LockBusy
 
 BAD = "已丢弃未知设备或无法验证的消息"
 STALE = "设备消息已变化，请重新同步并核对"
@@ -235,6 +237,9 @@ def messages(store, peer, project="all"):
             for view in rows:
                 if view["id"] == row["message"]:
                     view["receipt"] = task["status"]
+                    # Not gone out yet: until when it can be taken back (cancel), as a letter's read receipt.
+                    view.update(outbox_id=task["id"], undo_until=task.get("undo_until"),
+                                attempts=task.get("attempts", 0))
                     # Marked as read and never handed off: no handoff (as once it is read). One handed off before
                     # goes again, whatever its receipt does; so does a card.
                     if "card" not in view and view["id"] not in handed:
@@ -432,10 +437,38 @@ def confirm(config, store, data, snap, plan, item):
         return _hand_off(config, store, repo, plan, item)
     p.require(not item["read"], STALE)
     row = p.sign(seed, "receipt", {"from": me, "to": item["from"], "at": p.now(), "message": item["id"]})
-    task = outbox._task(repo, "device", path, snap.pin, envelope=row)
+    # As a letter's: the receipt waits its undo window (outbox.UNDO_SECONDS) before it goes out; cancel() until then.
+    task = outbox._task(repo, "device", path, snap.pin, undo=True, envelope=row)
     with store.edit() as state:
         state["outbox"][task["id"]] = task
-    return dict(ok=True, queued=True, job=task["id"], launched=False, groups=[])
+    return dict(ok=True, queued=True, job=task["id"], launched=False, groups=[], undo_until=task.get("undo_until"))
+
+
+def cancel(store, id):
+    """Take back the read receipt of a device message that has not gone out, as outbox.cancel does a letter's: the
+    message is unread again. Returns (outcome, row) with outcome one of outbox.CANCELLED: busy: the device repository
+    is being synced right now (its delivery guard is held), nothing changed; cancelled: it is gone and never went
+    out; maybe_delivered: it is gone, but it had been tried, so it may have gone out: the next sync tells (the
+    message is read then)."""
+    state = store.read()
+    data, row = state.get("devices", {}), state["outbox"].get(id)
+    repo = data.get("repo")
+    p.require(row is not None and row["kind"] == "device" and "message" in row["envelope"] and isinstance(repo, dict)
+              and row["group"] == repo.get("key"), STALE)
+    lock = delivery_guard(repo, store)
+    try:
+        lock.__enter__()
+    except LockBusy:
+        return "busy", row
+    try:
+        with store.edit() as live:
+            row = live["outbox"].pop(id, None)
+            p.require(row is not None, STALE)
+        outcome = "maybe_delivered" if row.get("attempts") else "cancelled"
+        store.log("outbox_" + outcome, row["group"], row["filename"])
+        return outcome, row
+    finally:
+        lock.__exit__(None, None, None)
 
 
 def _hand_off(config, store, repo, plan, item):
