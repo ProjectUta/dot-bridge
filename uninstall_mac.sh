@@ -7,28 +7,10 @@ input_script_dir=${input_script_dir:-/}
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 source "$input_script_dir/install_mac.sh"
 
+# 认本安装的审核窗口只用 install_mac.sh 的 owns_mac_python 一处：安装与卸载认的一样，
+# 含 Dot Bridge.app 用 ui --wait 打开的窗口（原来这里另有一份，不认 --wait，--remove-files 会在窗口开着时删目录）。
 is_review_window() {
-    local pid=$1 owner status executable line suffix cwd launcher
-    read -r owner status < <(/bin/ps -p "$pid" -o uid= -o stat=) || return 1
-    [[ $owner == "$EUID" && $status != Z* ]] || return 1
-    executable=$(/bin/ps -ww -p "$pid" -o comm=) || return 1
-    [[ ${executable##*/} =~ ^[Pp]ython([0-9]+(\.[0-9]+)*t?)?$ ]] || return 1
-    line=$(/bin/ps -ww -p "$pid" -o command=) || return 1
-    while [[ $line == *" --stay" || $line == *" --client" ]]; do line=${line% *}; done
-    case "$line" in
-        *" $install_dir/main.py ui") suffix=" $install_dir/main.py ui" ;;
-        *" main.py ui"|*" ./main.py ui")
-            cwd=$(/usr/sbin/lsof -a -p "$pid" -d cwd -Fn 2>/dev/null | /usr/bin/sed -n 's/^n//p') || return 1
-            [[ $cwd -ef $install_dir ]] || return 1
-            suffix=" main.py ui"
-            [[ $line != *" ./main.py ui" ]] || suffix=" ./main.py ui"
-            ;;
-        *) return 1 ;;
-    esac
-    launcher=${line%"$suffix"}
-    while [[ $launcher =~ [[:space:]]-[IBSEsu]+$ ]]; do launcher=${launcher% *}; done
-    [[ $launcher == "$executable" || $launcher -ef $executable || $launcher == "$install_dir/venv/bin/python" ||
-       $launcher =~ ^[Pp]ython([0-9]+(\.[0-9]+)*t?)?$ ]]
+    owns_mac_python "$1" ui
 }
 
 stop_review_windows() {

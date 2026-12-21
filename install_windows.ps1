@@ -471,7 +471,8 @@ if (-not $PSBoundParameters.ContainsKey('Backend')) {
         } else {
             $PendingChoice = $true
             $Backend = 'none'
-            Write-Output (Get-DotBridgeText '没有检测到 Claude、Codex 或 Antigravity，先跳过 AI 分析（none），可在安装引导中设置。' "Claude, Codex and Antigravity were not found. AI analysis paused until Setup." "Claude、Codex、Antigravity が見つかりません。セットアップまで分析を停止します。")
+            # Names none of the AI assistants: nothing here suggests installing one (same sentence as install_mac.sh).
+            Write-Output (Get-DotBridgeText '没有检测到 AI 助手，先跳过 AI 分析（none），可在安装引导中设置。' "No AI assistant found. AI analysis paused until Setup." "AI アシスタントが見つかりません。セットアップまで分析を停止します。")
         }
     } else {
         $PendingChoice = $true

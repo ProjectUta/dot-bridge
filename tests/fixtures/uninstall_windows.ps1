@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 function Get-ScheduledTask {
     if ($env:TASK_OWNER -eq 'none') { return }
     $base = $env:FIXTURE
