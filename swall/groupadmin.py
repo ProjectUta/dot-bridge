@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import time
 
 import install_snapshot as installer
 
@@ -445,6 +446,11 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
             state.setdefault("repos", {})[key] = dict(
                 last_sha=created_sha, checked_sha=created_sha, approved_sha=created_sha,
                 pending_warnings=[], scan_inputs={k: entry[k] for k in ("scope", "me", "path", "branch")})
+        # Joined or created just now: the group is new here, so it starts in the group list's active band
+        # (clientapi.group_order) and not in the quiet fold. A bridge created here has its checked commit already,
+        # and its first scan is not a first check (scan._arrived).
+        state = writes.setdefault(store.path, read_json(store.path, {}))
+        state.setdefault("activity_at", {})[key] = time.time()
         root = config_path.parent.resolve()
         written = folder is not None and _link_hooks(root, folder, entry["me"], key, hooks.wanted(config, store.data),
                                                     undo, skipped=skipped)
@@ -593,7 +599,7 @@ def _remove_plan(store, config, entry, *, include_clone=True):
             handoff(item)
     for field in ("repos", "managed_clones", "farewells", "join_requests", "pending_invites", "invite_checks", "member_events", "group_notices",
                   "roster_retry", "query_dates", "announcement_ids", "announcement_outbox", "admin_groups",
-                  "joined_members", "departures", "send_previews", "send_receipts"):
+                  "joined_members", "departures", "send_previews", "send_receipts", "activity_at"):
         for alias in aliases:
             state.get(field, {}).pop(alias, None)
     for token, task in list(state.get("outbox", {}).items()):

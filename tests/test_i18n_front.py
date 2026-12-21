@@ -277,11 +277,11 @@ run(async () => {
   await page.settle();
   const select = document.getElementById("setting-language");
   const backend = () => document.getElementById("setting-backend").options.map(o => o.textContent);
-  assert.deepEqual(backend(), ["不使用 AI 分析"]);
+  assert.deepEqual(backend(), ["不使用 AI 分析", "设置 API…"]);
   select.value = "en";
   page.fire(select, "change");
   await page.settle();
-  assert.deepEqual(backend(), ["No AI analysis"]);
+  assert.deepEqual(backend(), ["No AI analysis", "Set up an API…"]);
   assert.equal(select.value, "en");
 });
 """)
@@ -399,7 +399,7 @@ run(async () => {
   await page.ready;
   DotBridgeI18n.add("t", {zh: {add: "添加群组"}, en: {add: "Add a group"}, ja: {add: "グループを追加"}});
   const span = document.querySelector("#open-add-group-btn span:not(.nav-add-plus)");
-  assert.equal(span.textContent, "添加群组");
+  assert.equal(span.textContent, "添加");
   span.setAttribute("data-i18n", "t.add");
   const owned = document.querySelectorAll(".setting-list *").find(el => !el.children.length && el.textContent === "语言");
   owned.setAttribute("data-i18n-js", "");

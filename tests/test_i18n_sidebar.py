@@ -43,6 +43,24 @@ class ShellSwitchTests(unittest.TestCase):
                                             ("drawer.html", "open=hotkey"), ("drawer.html", "open=remarks"),
                                             ("drawer.html", "open=settings")])
 
+    def test_the_list_is_called_projects_and_groups_in_every_language(self):
+        # Design 5.3: the four keys that name the list and its button, panel and empty state, by their values.
+        self.node(r"""
+const page = openPage("drawer.html", {search: "?preview=1&lang=zh", hash: ""});
+run(async () => {
+  await page.ready;
+  const KEYS = [["shell", "groups_title"], ["shell", "add_group_btn"], ["groupadmin", "add_group_title"],
+                ["shell", "no_groups"]];
+  const want = {
+    zh: ["项目和群组", "添加", "添加项目或群组", "还没有项目或群组"],
+    en: ["Projects & groups", "Add", "Add a project or group", "No projects or groups yet"],
+    ja: ["プロジェクトとグループ", "追加", "プロジェクトまたはグループを追加", "プロジェクトやグループはまだありません"]};
+  for (const lang of ["zh", "en", "ja"]) {
+    assert.deepEqual(KEYS.map(([ns, key]) => DotBridgeI18n.message(ns, key, null, lang)), want[lang], lang);
+  }
+});
+""")
+
     def test_sidebar_frame_has_no_chinese_left_in_english(self):
         # Every text of the frame itself (not the group names, letters and topics of the preview data).
         self.node(r"""
@@ -78,7 +96,7 @@ run(async () => {
     });
   })));
   assert.deepEqual(found, []);
-  assert.equal(text(document.querySelector("#open-add-group-btn [data-i18n]")), "Add group");   // not joinStrings
+  assert.equal(text(document.querySelector("#open-add-group-btn [data-i18n]")), "Add");   // not joinStrings
   assert.equal(text(byId("remind-mode-label")).startsWith("Alert mode: "), true);
   assert.deepEqual([text(document.querySelector("#open-remarks-btn .nav-item-label")),
                     text(document.querySelector("#open-settings-btn .nav-item-label"))], ["Member nicknames", "More settings"]);
@@ -357,7 +375,7 @@ run(async () => {
     text(document.querySelector("#group-nav-list .nav-empty")), text(document.querySelector("#pending-nav-list .nav-empty")),
     text(document.querySelector("#starred-nav-list .nav-empty")), text(byId("drawer-status-text")),
     text(byId("drawer-shortcut")), byId("drawer-scan-btn").title, byId("edge-peek").getAttribute("title")];
-  assert.deepEqual(shown(), ["提醒模式：日常", "每分钟扫描，有新信正常提醒", "暂无群组", "暂无待审消息", "暂无星标话题",
+  assert.deepEqual(shown(), ["提醒模式：日常", "每分钟扫描，有新信正常提醒", "还没有项目或群组", "暂无待审消息", "暂无星标话题",
                              "安全墙正常", "快捷键已关闭", "安全墙正常\n点击立即扫描", "点击呼出 Dot Bridge"]);
   language = "en";
   mode = "focus";
@@ -366,7 +384,7 @@ run(async () => {
   await page.settle();
   assert.equal(document.documentElement.getAttribute("lang"), "en");
   assert.deepEqual(shown(), ["Alert mode: Focus", "Scans every 10 seconds and alerts you to new letters right away",
-    "No groups yet", "Nothing to review", "No starred topics", "Safety wall OK", "Shortcut off",
+    "No projects or groups yet", "Nothing to review", "No starred topics", "Safety wall OK", "Shortcut off",
     "Safety wall OK\nClick to scan now", "Click to show Dot Bridge"]);
   held.resolve(snapshot());
   await page.settle();

@@ -200,11 +200,15 @@ run(async () => {
   const draft = byId("composer-input").value;
   assert.ok(!byId("send-confirm").classList.contains("is-hidden-el"));
   assert.equal(byId("send-confirm-title").textContent, "回复 · 发送前确认");  // the preview replies to the open letter
+  // The group it goes to, by name and key, on a line of its own (T44).
+  const group = () => byId("send-confirm-group").textContent;
+  assert.equal(group(), "群：月沼观测站（moonfen/field-notes）");   // its name, then its key
   toLang("ja");
   await page.settle();
   assert.ok(!byId("send-confirm").classList.contains("is-hidden-el"));
   assert.equal(byId("send-confirm-title").textContent, "返信 · 送信前の確認");
   assert.match(byId("send-confirm-meta").textContent, /^宛先 /);
+  assert.match(group(), /^グループ：.+（moonfen\/field-notes）$/);
   assert.deepEqual(warnings(), ["注意（ローカルパス）：D:/a、D:/b", "注意（内容チェック）：x", "注意（later_kind）：y"]);
   assert.equal(byId("send-confirm-status").textContent, "ステータスファイルの更新：status/mistfin.md · - mistfin");
   assert.equal(byId("send-confirm-preview").textContent, letter);
@@ -213,6 +217,7 @@ run(async () => {
   toLang("en");
   await page.settle();
   assert.deepEqual(warnings(), ["Warning (Local path): D:/a, D:/b", "Warning (Content check): x", "Warning (later_kind): y"]);
+  assert.match(group(), /^Group: .+ \(moonfen\/field-notes\)$/);
   await page.settle();
 
   page = openPage("chat.html", {search: "?preview=1&lang=zh&open=to", hash: ""});

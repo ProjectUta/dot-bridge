@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -334,6 +335,7 @@ class GroupAdminTests(GroupAdminFixture):
             state["published"] = {KEY: {}, "other/group": {}}
             state["send_previews"] = {KEY: {}, "other/group": {}}
             state["send_receipts"] = {KEY: {}, "other/group": {}}
+            state["activity_at"] = {KEY: 1.0, "other/group": 2.0}
         write_json(self.store.data / "settings.json", {"starred": {KEY: [LETTER], "other/group": ["keep"]}})
         original = self.settings.read_bytes()
         preview = admin.leave_group(self.config, self.store, KEY)
@@ -345,6 +347,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(set(self.store.read()["published"]), {"other/group"})
         self.assertEqual(set(self.store.read()["send_previews"]), {"other/group"})
         self.assertEqual(set(self.store.read()["send_receipts"]), {"other/group"})
+        self.assertEqual(self.store.read()["activity_at"], {"other/group": 2.0})
         self.assertFalse(admin.clone_path(self.store, KEY).parent.exists())
         self.assertEqual(self.store.read()["invite_checks"], {"other/group": 20})
         self.assertFalse(self.store.read().get("join_requests"))
@@ -438,6 +441,56 @@ class GroupAdminTests(GroupAdminFixture):
         with self.store.edit() as state:
             state["repos"][second]["checked_sha"] = sha
         check([(second, recent), (first, recent)])
+
+    def test_a_name_in_the_future_does_not_keep_a_group_on_top(self):
+        # T37: the order follows when a letter was first seen here (activity_at), not the time its sender wrote in its
+        # name. The old order (last_activity, from the name) keeps the group with a letter "of 2099" first for good.
+        first, second = "acme/chat", "demo/proj"
+        config = read_json(self.config)
+        config["repos"] = [dict(github=g, label=l, me="bob", path=str(self.writer.repo), branch="main")
+                           for g, l in ((first, "B"), (second, "A"))]
+        api = Api(config, self.store)
+        future = self.publish(".bridge/inbox/20990101-0000-未来.md",
+                              (self.writer.repo / ".bridge/inbox" / LETTER).read_bytes())
+        with self.store.edit() as state:
+            state["repos"][first] = dict(checked_sha=future)
+            state["repos"][second] = dict(checked_sha=self.tip)
+
+        def order():
+            rows = api.drawer_data()["groups"]
+            self.assertEqual([g["group"] for g in api.client_groups()], [g["group"] for g in rows])
+            return rows
+
+        rows = order()
+        old = sorted(sorted(rows, key=lambda g: g["label"]), key=lambda g: g["last_activity"] or "", reverse=True)
+        self.assertEqual([g["group"] for g in old], [first, second])
+        # Nothing seen here yet: a name more than a day ahead says no time.
+        self.assertEqual([g["group"] for g in rows], [second, first])
+        now = time.time()
+        with self.store.edit() as state:
+            state["activity_at"] = {first: now - 2 * 86400, second: now - 3600}
+        self.assertEqual([g["group"] for g in order()], [second, first])
+        with self.store.edit() as state:
+            state["activity_at"][first] = now - 60   # a new letter seen there: it goes up
+        rows = order()
+        self.assertEqual([g["group"] for g in rows], [first, second])
+        self.assertEqual([g["band"] for g in rows], ["active", "active"])   # both have an unread letter
+        # The stars and the announcement's groups come in the same order, not the configuration's (first, second).
+        self.assertTrue(api.star_topic(first, LETTER, True)["ok"])
+        self.assertTrue(api.star_topic(second, LETTER, True)["ok"])
+        with self.store.edit() as state:
+            state["activity_at"][first] = now - 2 * 86400
+        data = api.drawer_data()
+        self.assertEqual([g["group"] for g in data["groups"]], [second, first])
+        self.assertEqual([s["group"] for s in data["starred"]], [second, first])
+        # A refresh of one group (as after its scan) keeps the one order: neither the group refreshed nor its stars
+        # are put first.
+        part = api.drawer_data(groups=[first])
+        self.assertEqual([g["group"] for g in part["groups"]], [second, first])
+        self.assertEqual([s["group"] for s in part["starred"]], [second, first])
+        with patch("swall.announcements.is_admin", return_value=True):
+            self.assertEqual([r["group"] for r in api.admin_groups()["groups"]], [second, first])
+            self.assertEqual([r["group"] for r in Api(config, self.store).admin_groups(True)["groups"]], [second, first])
 
     def test_dry_run_leaves_no_files(self):
         before = {p: p.stat().st_mtime_ns for p in self.folder.rglob("*") if p.is_file()}
@@ -678,6 +731,16 @@ class GroupAdminTests(GroupAdminFixture):
         with patch.object(admin, "_clone", side_effect=AssertionError), self.assertRaisesRegex(ValueError, "重叠"):
             self.add()
         self.assertFalse(dest.parent.exists())
+
+    def test_a_group_is_dated_when_it_is_joined(self):
+        # Joining dates the group here (activity_at, the group list's order), a time kept from before it was left
+        # is not taken; the group starts in the active band.
+        with self.store.edit() as state:
+            state["activity_at"] = {KEY: 1.0}
+        before = time.time()
+        self.add()
+        seen = self.store.read()["activity_at"][KEY]
+        self.assertTrue(before <= seen <= time.time())
 
     def test_rejoin_discards_previous_approval(self):
         with self.store.edit() as state:

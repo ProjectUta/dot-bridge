@@ -53,6 +53,7 @@
   var settingAiBodyEl = document.getElementById("setting-ai-body");
   var settingBackendLabelEl = document.getElementById("setting-backend-label");
   var settingBackendEl = document.getElementById("setting-backend");
+  var settingBackendWhyEl = document.getElementById("setting-backend-why");
   var settingApiPanelEl = document.getElementById("setting-api-panel");
   var settingApiProtocolLabelEl = document.getElementById("setting-api-protocol-label");
   var settingApiProtocolEl = document.getElementById("setting-api-protocol");
@@ -636,6 +637,8 @@
     "api-anthropic": { name: "Anthropic Messages", base: HTTPS_PREFIX + "api.anthropic.com/v1", path: "/messages" },
     "api-gemini": { name: "Gemini generateContent", base: HTTPS_PREFIX + "generativelanguage.googleapis.com/v1beta", path: "/models/{model}:generateContent" }
   };
+  // The backend list's last entry: into the API settings, naming no API (an API not set up is not listed).
+  var API_SETUP = "set-up-api";
 
 
 
@@ -1011,6 +1014,7 @@
     apiFeedback: { kind: "", text: "" },
     apiBusy: false,
     apiPendingBackend: null,
+    apiViaEntry: false,   // the API settings were opened with "Set up an API…": the list shows that entry
     projectFoldersByGroup: {},
     activeDrawerDialog: null,
     inviteFlow: {
@@ -1251,10 +1255,16 @@
     return held.sort();
   }
 
+  var menuWasHeld = false;
+
   function sendHolds() {
     clearTimeout(holdTimer);
     holdTimer = null;
     var held = currentHolds();
+    // A menu (any of them) held the group list's order (groupOrderHeld): it follows once the last one has gone.
+    var menuHeld = held.indexOf("menu") !== -1;
+    if (menuWasHeld && !menuHeld) settleGroupOrder();
+    menuWasHeld = menuHeld;
     if (held.join(" ") !== holdSent) {
       holdSent = held.join(" ");
       holdSequence += 1;
@@ -2869,6 +2879,7 @@
       groupListEl.querySelectorAll(".group-row.is-menu-open").forEach(function (row) {
         row.classList.remove("is-menu-open");
       });
+      setTimeout(settleGroupOrder, 0);   // the order held while it was open; not when another opens at once
     }
   }
 
@@ -3171,22 +3182,184 @@
     return box;
   }
 
+  // The group list comes in the backend's one order (clientapi.group_order), each group in a band: active, muted, then
+  // quiet, which goes into a fold at the end ("quiet for a while (n)"), shut unless opened (saved as
+  // group_list_quiet_open). The order does not change under the user: while the pointer is on the list, a menu is
+  // open, a group is being renamed or the keyboard is in the list, the rows stay where they were drawn and only their
+  // words change; the new order comes when that ends (settleGroupOrder). Joining or leaving a group shows at once.
+  var GROUP_BANDS = ["active", "muted", "quiet"];
+  var groupOrderShown = null;   // [{key, band}] as last drawn
+  var pointerInGroups = false;
+  var quietChoice = null;       // the fold opened or shut on this page (saved); null: as the snapshot says
+  var quietPeek = false;        // opened because the keyboard reached it, not saved
+
+  function groupsByKeyboard() {
+    var el = document.activeElement;
+    if (typeof document.hasFocus !== "function" || !document.hasFocus() || !groupListEl.contains(el)) return false;
+    try {
+      return el.matches(":focus-visible");
+    } catch (_err) {
+      return false;  // an older WebView does not know the selector
+    }
+  }
+
+  function groupOrderHeld() {
+    return pointerInGroups || Boolean(state.renamingGroup) || currentHolds().indexOf("menu") !== -1 || groupsByKeyboard();
+  }
+
+  function settleGroupOrder() {
+    if (state.data && !state.renamingGroup && !groupOrderHeld()) renderGroups(state.data.groups);
+  }
+
+  // Which ends of the group list have rows cut off (the style sheet fades those).
+  function markGroupListEnds() {
+    var top = groupListEl.scrollTop > 0;
+    var bottom = groupListEl.scrollTop + groupListEl.clientHeight < groupListEl.scrollHeight - 1;
+    groupListEl.classList.toggle("is-cut-top", top);
+    groupListEl.classList.toggle("is-cut-bottom", bottom);
+  }
+
+  function quietShownOpen() {
+    var saved = quietChoice !== null ? quietChoice : Boolean(state.data && state.data.group_list_quiet_open === true);
+    return saved || quietPeek;
+  }
+
+  // The rows in order with their bands: the new order, or while it is held, the one drawn before with any group not
+  // drawn then put after the group before it in the new order.
+  function orderGroupRows(groups) {
+    var fresh = groups.filter(Boolean).map(function (g) {
+      return { g: g, band: GROUP_BANDS.indexOf(g.band) !== -1 ? g.band : "active" };
+    });
+    if (!groupOrderShown || !groupOrderHeld()) return fresh;
+    var byKey = {};
+    fresh.forEach(function (r) { byKey[r.g.group] = r; });
+    var out = [];
+    groupOrderShown.forEach(function (s) {
+      var r = byKey[s.key];
+      if (!r) return;
+      out.push({ g: r.g, band: s.band });
+      delete byKey[s.key];
+    });
+    fresh.forEach(function (r, i) {
+      if (!byKey[r.g.group]) return;
+      var at = 0;
+      for (var j = i - 1; j >= 0 && !at; j -= 1) {
+        for (var k = 0; k < out.length; k += 1) {
+          if (out[k].g.group === fresh[j].g.group) { at = k + 1; break; }
+        }
+      }
+      out.splice(at, 0, r);
+      delete byKey[r.g.group];
+    });
+    return out;
+  }
+
+  function setQuietOpen(open) {
+    quietChoice = open;
+    quietPeek = false;
+    renderGroups((state.data && state.data.groups) || []);
+    window.DotBridgeData.setPreferences({ group_list_quiet_open: open }).then(function (res) {
+      if (res && res.ok === false) showToast(res.error || T("shell.group_quiet_save_failed"));
+    }, function () {
+      showToast(T("shell.group_quiet_save_failed"));
+    });
+  }
+
+  // The fold opened with a click, with its groups past the end of the list in view (it is reached at the end of a
+  // long list): the list, not the sidebar, moves up as far as they need, but no further than to have the fold half
+  // a row below the top, clear of the faded end. With the keyboard the focus goes on into them by itself.
+  function revealQuietRows(fold) {
+    var box = groupListEl.getBoundingClientRect();
+    var row = fold.getBoundingClientRect();
+    var toEnd = groupListEl.scrollHeight - groupListEl.clientHeight - groupListEl.scrollTop;
+    var by = Math.min(toEnd, row.top - box.top - row.height / 2);
+    if (by > 0) groupListEl.scrollTop += by;
+  }
+
+  function buildQuietRow() {
+    // Built as a group row's button is, so that it is as high as one.
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "nav-item group-nav-btn group-quiet-btn";
+    var col = document.createElement("span");
+    col.className = "group-label-col";
+    var label = document.createElement("span");
+    label.className = "nav-item-label";
+    col.appendChild(label);
+    btn.appendChild(col);
+    var chev = document.createElement("span");
+    chev.className = "group-quiet-chevron";
+    chev.setAttribute("aria-hidden", "true");
+    chev.textContent = "›";
+    btn.appendChild(chev);
+    btn.addEventListener("click", function () {
+      closeGroupMenu();
+      var opening = !quietShownOpen();
+      setQuietOpen(opening);
+      if (opening) revealQuietRows(btn);
+    });
+    // Reached with the keyboard while shut: it opens, so that Tab goes on into the groups it holds.
+    btn.addEventListener("focus", function () {
+      if (quietShownOpen()) return;
+      try {
+        if (!btn.matches(":focus-visible")) return;
+      } catch (_err) {
+        return;
+      }
+      quietPeek = true;
+      renderGroups((state.data && state.data.groups) || []);
+    });
+    return btn;
+  }
+
   function renderGroups(groups) {
     if (state.data && state.data.load_failed) {
+      groupOrderShown = null;
       clearChildren(groupListEl);
       groupListEl.appendChild(createListFailedEl(true));
+      markGroupListEnds();
       return;
     }
     if (!groups || !groups.length) {
+      groupOrderShown = null;
       clearChildren(groupListEl);
       var empty = document.createElement("div");
       empty.className = "nav-empty";
       empty.textContent = T("shell.no_groups");
       groupListEl.appendChild(empty);
+      markGroupListEnds();
       return;
     }
 
-    drawRows(groupListEl, groups.filter(Boolean).map(function (g) {
+    var ordered = orderGroupRows(groups);
+    groupOrderShown = ordered.map(function (r) { return { key: r.g.group, band: r.band }; });
+    var quiet = ordered.filter(function (r) { return r.band === "quiet"; });
+    var open = quietShownOpen();
+    var rows = ordered.filter(function (r) { return r.band !== "quiet"; }).map(groupRow);
+    if (quiet.length) {
+      rows.push({
+        key: "quiet",
+        sig: "",   // kept as it is (with its focus): update() draws all of it
+        build: buildQuietRow,
+        update: function (btn) {
+          btn.firstChild.firstChild.textContent = T("shell.group_quiet", { n: quiet.length });
+          btn.setAttribute("aria-expanded", open ? "true" : "false");
+          btn.classList.toggle("is-open", open);
+          // The chat card's group is in it and it is shut: the fold is what is marked, it does not open by itself.
+          btn.classList.toggle("is-active", !open && quiet.some(function (r) {
+            return Boolean(state.activeNavKeys["group:" + r.g.group]);
+          }));
+        }
+      });
+      if (open) rows = rows.concat(quiet.map(groupRow));
+    }
+    var scrolled = groupListEl.scrollTop;
+    drawRows(groupListEl, rows);
+    groupListEl.scrollTop = scrolled;
+    markGroupListEnds();
+
+    function groupRow(r) {
+      var g = r.g;
       if (state.renamingGroup === g.group) {
         return { key: "rename:" + g.group, sig: "", build: function () { return buildRow(g); } };
       }
@@ -3199,11 +3372,12 @@
           row.dotBridgeNavBtn.classList.toggle("is-active", Boolean(state.activeNavKeys["group:" + g.group]));
         }
       };
-    }));
+    }
 
     function buildRow(g) {
       var gid = g.group;
       var labelText = g.label || gid;
+      var shownText = g.shown_name || labelText;
 
       if (state.renamingGroup === gid) {
         var renameRow = document.createElement("div");
@@ -3260,7 +3434,7 @@
 
       var labelEl = document.createElement("span");
       labelEl.className = "nav-item-label";
-      labelEl.textContent = labelText;
+      labelEl.textContent = shownText;
       labelEl.title = labelText !== gid ? labelText + " (" + gid + ")" : labelText;
       // The name's line: the name, cut short with an ellipsis, then its tags. A tag that comes or goes leaves the
       // row's height, and so the rows below, where they are.
@@ -3753,7 +3927,9 @@
         readonly: Boolean(g.readonly),
         readonly_reason: g.readonly_reason || "",
         awaiting_write: Boolean(g.awaiting_write),
-        exposure: g.exposure || ""
+        exposure: g.exposure || "",
+        band: g.band || "",
+        shown_name: g.shown_name || ""
       };
     });
     var pending = (data.pending || []).map(function (p) {
@@ -4596,6 +4772,9 @@
     if (settingAiBodyEl) settingAiBodyEl.classList.toggle("is-hidden-el", !open);
     if (settingBackendLabelEl) settingBackendLabelEl.textContent = DF("ai_backend_label");
 
+    // What can analyse on this device and the backend in use, as the backend lists them (analysis_options: the
+    // command lines detected here, the APIs set up here and no AI; one that cannot be used greyed out). An API
+    // that is not set up is not listed: the last entry, "Set up an API…", opens the API settings below.
     var mergedOpts = [];
     var seenIds = {};
     var baseOpts = (state.settings && Array.isArray(state.settings.options)) ? state.settings.options : [];
@@ -4606,16 +4785,12 @@
       }
     });
     var providers = (state.apiProviders && Array.isArray(state.apiProviders.providers)) ? state.apiProviders.providers : [];
-    providers.forEach(function (p) {
-      if (p && p.id && !seenIds[p.id]) {
-        seenIds[p.id] = true;
-        mergedOpts.push({ id: p.id, label: p.label || (DRAWER_API_FORMATS[p.id] && DRAWER_API_FORMATS[p.id].name) || p.id });
-      }
-    });
+    mergedOpts.push({ id: API_SETUP, label: DF("ai_api_setup") });
 
     var shownBackend = state.apiPendingBackend || chosenBackend(state.settings);
     if (settingBackendEl) {
-      populateSelect(settingBackendEl, mergedOpts, shownBackend);
+      var viaEntry = state.apiPendingBackend && (state.apiViaEntry || !seenIds[state.apiPendingBackend]);
+      populateSelect(settingBackendEl, mergedOpts, viaEntry ? API_SETUP : shownBackend);
       if (!shownBackend) {
         var unsetOpt = document.createElement("option");
         unsetOpt.value = "";
@@ -4625,6 +4800,13 @@
         settingBackendEl.value = "";
       }
       settingBackendEl.disabled = state.apiBusy;
+    }
+    // The backend in use cannot be used now: why, in the words the setup pages show for it (its detail).
+    var inUse = baseOpts.filter(function (opt) { return opt && opt.id === chosenBackend(state.settings); })[0];
+    var why = inUse && inUse.available === false && typeof inUse.detail === "string" ? inUse.detail : "";
+    if (settingBackendWhyEl) {
+      settingBackendWhyEl.textContent = why;
+      settingBackendWhyEl.classList.toggle("is-hidden-el", !why);
     }
 
     var isApiSelected = Boolean(DRAWER_API_FORMATS[shownBackend]);
@@ -11114,6 +11296,16 @@
     var next = settingBackendEl.value;
     var prev = state.settings ? state.settings.backend : next;
     state.apiFeedback = { kind: "", text: "" };
+    state.apiViaEntry = next === API_SETUP;
+    if (next === API_SETUP) {
+      // Into the API settings, with the kind last looked at: nothing is chosen until an API is saved.
+      var kind = DRAWER_API_FORMATS[state.apiSelectedProvider] ? state.apiSelectedProvider : Object.keys(DRAWER_API_FORMATS)[0];
+      state.apiSelectedProvider = kind;
+      state.apiPendingBackend = kind;
+      if (settingApiKeyEl) settingApiKeyEl.value = "";
+      renderSettingsAiSection();
+      return;
+    }
     if (DRAWER_API_FORMATS[next]) {
       state.apiSelectedProvider = next;
       if (settingApiKeyEl) settingApiKeyEl.value = "";
@@ -11829,6 +12021,19 @@
   if (drawerScrollEl) {
     drawerScrollEl.addEventListener("scroll", closeGroupMenu, { passive: true });
   }
+  // The group list scrolls in itself: its menu goes as it does. The order held while the pointer or the keyboard is
+  // in the list (groupOrderHeld) follows when they leave; the focus is let settle first, as for the review list.
+  groupListEl.addEventListener("scroll", function () {
+    closeGroupMenu();
+    markGroupListEnds();
+  }, { passive: true });
+  window.addEventListener("resize", markGroupListEnds);
+  groupListEl.addEventListener("mouseenter", function () { pointerInGroups = true; });
+  groupListEl.addEventListener("mouseleave", function () {
+    pointerInGroups = false;
+    settleGroupOrder();
+  });
+  groupListEl.addEventListener("focusout", function () { setTimeout(settleGroupOrder, 0); });
 
   if (ctxMarkReadBtnEl) {
     ctxMarkReadBtnEl.addEventListener("click", function () {

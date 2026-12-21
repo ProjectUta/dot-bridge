@@ -748,11 +748,15 @@ class ClientApiTests(unittest.TestCase):
             for _ in range(2):
                 self.assertEqual(self.api.star_topic("chat", parent, True), {"ok": True, "starred": True})
             data = self.api.drawer_data()
+            from datetime import datetime
             self.assertEqual(data["groups"], [dict(group="chat", label="chat", me="Me", unread=2, new=2, pending=1,
                                                     scanned_at=None, not_scanned=False, scope="repo",
                                                     awaiting_write=False,
                                                     last_activity="2026-12-02T09:30:00", reminder_mode="dnd",
-                                                    reminder_follow=True, exposure="unknown")])
+                                                    reminder_follow=True, alarm=False, band="active", shown_name="chat",
+                                                    exposure="unknown",
+                                                    activity=datetime.fromisoformat("2026-12-02T09:30:00").timestamp())])
+            self.assertIs(data["group_list_quiet_open"], False)
             self.assertEqual(data["starred"], [dict(group="chat", label="chat", filename=parent, title="topic")])
             self.assertEqual(data["pending"], [dict(kind="letter", group="chat", label="chat", filename=parent, title="topic", sender="Pal",
                               display_name="friend", departed=False, queue_key=self.store.item_key(item), blob="same", is_new=True)])
@@ -804,6 +808,30 @@ class ClientApiTests(unittest.TestCase):
         script = Path(webui.__file__).with_name("web") / "v2/drawer.js"
         # 侧边栏要把群的错误显示出来（图标悬停显示原文）。
         self.assertIn("errIcon.title = String(g.error)", script.read_text("utf-8"))
+
+    def test_the_quiet_fold_is_kept_as_a_setting(self):
+        # Whether "quiet for a while" is open goes through the settings entry (settings.SCHEMA) and comes back with
+        # the sidebar's snapshot; shut until it is opened.
+        self.assertIs(self.api.drawer_data()["group_list_quiet_open"], False)
+        self.assertEqual(self.api.client_set_preferences({"group_list_quiet_open": True}), {"ok": True, "code": "ok"})
+        self.assertIs(webui.backends.read_settings(self.store.data)["group_list_quiet_open"], True)
+        self.assertIs(self.api.drawer_data()["group_list_quiet_open"], True)
+        for bad in (1, "yes", None):
+            with self.subTest(bad=bad):
+                self.assertFalse(self.api.client_set_preferences({"group_list_quiet_open": bad})["ok"])
+        self.assertIs(webui.backends.read_settings(self.store.data)["group_list_quiet_open"], True)
+
+    def test_a_group_with_a_change_to_review_is_in_the_active_band(self):
+        # An alarm keeps a group on top (group_order's active band): "other" has nothing to read, no time and has
+        # been checked; only its first-run check waits to be confirmed. Control: without it the group is quiet.
+        self.warning_api()
+        other = {g["group"]: g for g in self.api.drawer_data()["groups"]}["other"]
+        self.assertEqual([other[k] for k in ("alarm", "unread", "pending", "not_scanned", "activity", "band")],
+                         [True, 0, 0, False, None, "active"])
+        with self.store.edit() as state:
+            state["repos"]["other"]["pending_warnings"] = []
+        other = {g["group"]: g for g in self.api.drawer_data()["groups"]}["other"]
+        self.assertEqual([other["alarm"], other["band"]], [False, "quiet"])
 
     def warning_api(self):
         from swall import changes
@@ -1008,3 +1036,73 @@ class ClientApiTests(unittest.TestCase):
         self.assertEqual(self.api.client_chat_target(), dict(group="chat", label="chat", filename=None, chat_open=True))
         drawer.run_js.assert_not_called()
         self.assertEqual(card.mock_calls, [])
+
+
+class GroupOrderTests(unittest.TestCase):
+    """clientapi.group_order: the one order of the group list (design 5.4) and the names shown (1.2)."""
+    NOW = 2_000_000_000.0
+
+    @staticmethod
+    def row(key, label, **values):
+        return dict(dict(group=key, label=label, unread=0, pending=0, not_scanned=False, alarm=False,
+                         activity=None), **values)
+
+    def test_three_bands_the_fourteen_days_and_the_order_in_each(self):
+        from swall.clientapi import QUIET_AFTER, group_order
+        now = self.NOW
+        rows = [self.row("o/quiet", "Quiet", activity=now - QUIET_AFTER),
+                self.row("o/edge", "Edge", activity=now - QUIET_AFTER + 1),
+                self.row("o/unread", "Unread", activity=now - 99 * 86400, unread=1),
+                self.row("o/pending", "Pending", pending=1),
+                self.row("o/new", "New", not_scanned=True),
+                self.row("o/alarm", "Alarm", alarm=True, muted=True),
+                self.row("o/error", "Error", error="x", activity=now - 50 * 86400),
+                self.row("o/muted-b", "b muted", muted=True, activity=now),
+                self.row("o/muted-a", "A muted", muted=True, activity=now - 99 * 86400),
+                self.row("o/old", "Old", activity=now - 30 * 86400),
+                self.row("o/never", "Never")]
+        group_order(rows, now)
+        self.assertEqual([(g["group"], g["band"]) for g in rows], [
+            # Newest first; none known after, by name. An alarm or an error is active, muted or not.
+            ("o/edge", "active"), ("o/error", "active"), ("o/unread", "active"),
+            ("o/alarm", "active"), ("o/new", "active"), ("o/pending", "active"),
+            # By name, whatever came last (a new letter does not move a muted group up).
+            ("o/muted-a", "muted"), ("o/muted-b", "muted"),
+            # Fourteen days without a new letter, nothing to do: newest first.
+            ("o/quiet", "quiet"), ("o/old", "quiet"), ("o/never", "quiet")])
+
+    def test_quiet_after_fourteen_days(self):
+        # The constant of design 5.4, by its value: 13 days without a new letter is active, 15 is quiet.
+        from swall.clientapi import QUIET_AFTER, group_order
+        self.assertEqual(QUIET_AFTER, 14 * 86400)
+        rows = group_order([self.row("o/15", "Fifteen", activity=self.NOW - 15 * 86400),
+                            self.row("o/13", "Thirteen", activity=self.NOW - 13 * 86400)], self.NOW)
+        self.assertEqual([(g["group"], g["band"]) for g in rows], [("o/13", "active"), ("o/15", "quiet")])
+
+    def test_without_muted_there_is_no_muted_band(self):
+        from swall.clientapi import group_order
+        rows = [self.row("o/a", "A", activity=self.NOW), self.row("o/b", "B")]
+        self.assertEqual([g["band"] for g in group_order(rows, self.NOW)], ["active", "quiet"])
+        self.assertNotIn("muted", {g["band"] for g in rows})
+
+    def test_two_groups_named_alike_are_told_apart_by_their_keys(self):
+        from swall.clientapi import group_order, shown_names
+        self.assertEqual(shown_names({"a/notes": "Notes", "b/notes": "notes", "c/x": "Other"}),
+                         {"a/notes": "Notes · a/notes", "b/notes": "notes · b/notes", "c/x": "Other"})
+        self.assertEqual(shown_names({"a/notes": "Notes", "c/x": "Other"}), {"a/notes": "Notes", "c/x": "Other"})
+        rows = group_order([self.row("b/notes", "notes"), self.row("a/notes", "Notes")], self.NOW)
+        self.assertEqual([g["shown_name"] for g in rows], ["Notes · a/notes", "notes · b/notes"])
+
+    def test_the_time_of_a_group_is_when_a_letter_was_seen_else_its_name(self):
+        from datetime import datetime
+        from swall.clientapi import activity_time
+        now = self.NOW
+        stamp = lambda seconds: datetime.fromtimestamp(seconds).isoformat()   # a name's time: local, no zone
+        self.assertEqual(activity_time(now - 5, stamp(now - 86400), now), now - 5)
+        self.assertEqual(activity_time(None, stamp(now - 86400), now), now - 86400)
+        self.assertEqual(activity_time(None, stamp(now + 3600), now), now)          # a sender's clock a little ahead
+        self.assertIsNone(activity_time(None, stamp(now + 3 * 86400), now))       # further ahead: not known
+        self.assertEqual(activity_time(now - 5, stamp(now + 3 * 86400), now), now - 5)
+        for broken in (None, "", "2026-13-01T00:00:00", 5):
+            self.assertIsNone(activity_time(None, broken, now))
+        self.assertIsNone(activity_time(True, None, now))

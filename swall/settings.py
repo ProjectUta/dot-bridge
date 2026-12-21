@@ -81,6 +81,8 @@ SCHEMA = {
     # None: never saved, the installer places the shortcut (install_snapshot.shortcut_choice).
     "desktop_shortcut": Key(bool, None),
     "drawer_on_top": Key(bool, True),
+    # Whether the sidebar's "quiet for a while" fold of the group list is open (clientapi.group_order).
+    "group_list_quiet_open": Key(bool, False),
     # Where the windows were left: swall.placement checks them.
     "drawer_bounds": Key(list, None),
     "drawer_docked": Key((dict, bool), None),

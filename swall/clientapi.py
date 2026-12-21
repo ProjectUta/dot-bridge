@@ -2,7 +2,7 @@
 from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import date
+from datetime import date, datetime
 from functools import wraps
 import json
 from pathlib import Path
@@ -88,6 +88,57 @@ def _roster(listed):
     """名单上的全部成员 ID（含已退出的），用来把告警提交人的 GitHub 账号对上群成员。"""
     info = listed.get("member_info") or ()
     return [m["id"] for m in info if isinstance(m, dict) and isinstance(m.get("id"), str)] or list(listed.get("members") or ())
+
+
+QUIET_AFTER = 14 * 86400   # a group with no new letter for this long, and nothing to do, goes under "quiet"
+BANDS = ("active", "muted", "quiet")
+
+
+def shown_names(labels):
+    """The name each group is shown by ({key: label} → {key: name}): its label, or "label · key" when another group's
+    label is the same but for case, so that two groups never look alike in the sidebar, the chat card or a send."""
+    count = Counter(label.casefold() for label in labels.values())
+    return {key: f"{label} · {key}" if count[label.casefold()] > 1 else label for key, label in labels.items()}
+
+
+def activity_time(arrived, last_activity, now):
+    """When a group last had a new letter, in seconds: when a scan here first saw one (activity_at), else the time
+    in the name of its latest letter. That one is the sender's own clock and says no time zone: up to a day ahead is
+    taken as now, further ahead as unknown, so that a name in the future cannot keep a group on top."""
+    if isinstance(arrived, (int, float)) and not isinstance(arrived, bool):
+        return float(arrived)
+    try:
+        stamp = datetime.fromisoformat(last_activity).timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return min(stamp, now) if stamp <= now + 86400 else None
+
+
+def group_order(groups, now):
+    """The one order of the groups (sidebar, its partial refresh, client_groups, the stars and the announcement's
+    groups), in place: each summary gets its band and shown_name.
+
+    - active: an alarm or an error; or, not muted, a new letter in QUIET_AFTER, an unread or pending letter, or no
+      scan yet. Newest activity first, then by name.
+    - muted: muted here and no alarm or error. By name, not moved up by a new letter. (No summary has "muted" yet.)
+    - quiet: the others. Newest activity first."""
+    names = shown_names({g["group"]: g["label"] for g in groups})
+    for g in groups:
+        g["shown_name"] = names[g["group"]]
+        when = g.get("activity")
+        if g.get("error") or g.get("alarm"):
+            g["band"] = "active"
+        elif g.get("muted"):
+            g["band"] = "muted"
+        elif (g.get("unread") or g.get("pending") or g.get("not_scanned")
+              or when is not None and now - when < QUIET_AFTER):
+            g["band"] = "active"
+        else:
+            g["band"] = "quiet"
+    groups.sort(key=lambda g: (g["shown_name"].casefold(), g["shown_name"], g["group"]))
+    groups.sort(key=lambda g: -(g.get("activity") or 0) if g["band"] != "muted" else 0)
+    groups.sort(key=lambda g: BANDS.index(g["band"]))
+    return groups
 
 
 class ClientApi(SetupApi):
@@ -312,8 +363,9 @@ class ClientApi(SetupApi):
         if (not isinstance(values, dict) or not values
                 or type(values.get("project_instructions", True)) is not bool
                 or type(values.get("global_instructions", True)) is not bool
+                or type(values.get("group_list_quiet_open", True)) is not bool
                 or values.keys() - {"language", "default_workdir", "device_save_dir", "project_instructions",
-                                    "global_instructions", "global_confirm"}
+                                    "global_instructions", "global_confirm", "group_list_quiet_open"}
                 or ("global_confirm" in values) != (values.get("global_instructions") is True)):
             raise ValueError(i18n.t("arg_invalid", lang))
         if values.get("global_instructions") is True and values["global_confirm"] != self._global_preview()["confirm"]:
@@ -464,6 +516,9 @@ class ClientApi(SetupApi):
         settings = self._settings()
         no_ai = backends.selection(self._config, settings=settings)[0] == "none"
         favorites = self._stars(settings)
+        now = time.time()
+        arrived = state.get("activity_at", {})
+        shown = shown_names({key: group_label(repo) for key, repo in self._repos.items()})
         for group, repo in self._repos.items():
             if selected is not None and group not in selected:
                 continue
@@ -471,7 +526,8 @@ class ClientApi(SetupApi):
             mode, follow = backends.reminder_setting(settings, group)
             summary = dict(group=group, label=label, me=repo["me"], scope=repo.get("scope", "repo"),
                            reminder_mode=mode, reminder_follow=follow, last_activity=None,
-                           exposure=repoinfo.exposure(state, repo.get("github")))
+                            exposure=repoinfo.exposure(state, repo.get("github")),
+                            activity=activity_time(arrived.get(group), None, now))
             if repo.get("readonly"):
                 summary.update(readonly=True, readonly_reason=repo.get("readonly_reason") or _READONLY)
             if isinstance(repo.get("workdir"), str) and repo["workdir"]:
@@ -487,6 +543,7 @@ class ClientApi(SetupApi):
             groups.append(summary)
             remarks = self._remarks(settings, group)
             record = changes.scoped_record(state["repos"].get(group, {}), repo)
+            summary["alarm"] = bool(record.get("pending_warnings"))
             if record.get("protocol_readonly") and not repo.get("readonly"):
                 summary.update(readonly=True, readonly_reason=_READONLY_PROTOCOL)
             try:
@@ -516,16 +573,17 @@ class ClientApi(SetupApi):
                            scanned_at=seen.get("wall") if listed["sha"] and isinstance(seen, dict) else None)
             if listed.get("last_activity"):
                 summary["last_activity"] = max(summary["last_activity"] or "", listed["last_activity"])
+            summary["activity"] = activity_time(arrived.get(group), summary["last_activity"], now)
             if record.get("scan_error"):
                 summary["error"] = i18n.diagnostic(record["scan_error"], self._lang())
             if include_items:
-                warnings.extend(dict(w, label=label) for w in
+                warnings.extend(dict(w, label=shown[group]) for w in
                                 changes.warning_rows(self._store, group, record, self._lang(), roster=_roster(listed)))
                 history.include_queue_errors(listed, queued.values(), self._lang())
                 _, local = self._handled_rows(state, group, {self._store.item_key(i) for i in queued.values()})
                 for row in listed["letters"]:
                     name = row["filename"]
-                    topic = dict(group=group, label=label, filename=name, title=row.get("title", name))
+                    topic = dict(group=group, label=shown[group], filename=name, title=row.get("title", name))
                     if name in favorites.get(group, []):
                         starred.append(topic)
                     if name in queued and (row["folder"] == "inbox" or name in local):
@@ -539,13 +597,14 @@ class ClientApi(SetupApi):
                                                                    ("local_unread", name in local)) if on)
                         if no_ai:
                             pending[-1].update(self._unanalyzed(item, repo, state, self._lang()))
-        # 稳定排序让同一时间（包括无信）的群按显示名升序排列。
-        groups.sort(key=lambda g: g["label"])
-        groups.sort(key=lambda g: g["last_activity"] or "", reverse=True)
+        group_order(groups, now)
         if not include_items:
             return groups
+        rank = {g["group"]: i for i, g in enumerate(groups)}
+        starred.sort(key=lambda r: rank[r["group"]])   # a group's own stars keep their order
         hotkey = prefs.value(settings, "hotkey")
         return dict(ok=True, groups=groups, pending=warnings + pending, starred=starred,
+                    group_list_quiet_open=prefs.value(settings, "group_list_quiet_open"),
                     reminder_mode=backends.reminder_setting(settings)[0],
                     hotkey=hotkey, hotkey_ready=self._hotkey_ready(hotkey),
                     status=self.client_status(), theme=self.client_theme(), language=i18n.effective(settings),
@@ -638,6 +697,7 @@ class ClientApi(SetupApi):
             raise ValueError(i18n.t("arg_invalid", self._lang()))
         cache = self._store.read().get("admin_groups", {})
         rows = []
+        names = shown_names({key: group_label(repo) for key, repo in self._repos.items()})
         for key, repo in self._repos.items():
             entry = cache.get(key, {})
             if refresh or not 0 <= time.time() - entry.get("at", 0) < 86400 or "admin" not in entry:
@@ -647,10 +707,16 @@ class ClientApi(SetupApi):
                     entry = dict(admin=False, error=str(error) or type(error).__name__)
                 with self._store.edit() as state:
                     state.setdefault("admin_groups", {})[key] = dict(entry, at=time.time())
-            row = dict(group=key, label=group_label(repo), admin=entry["admin"] and not repo.get("readonly"))
+            row = dict(group=key, label=names[key], admin=entry["admin"] and not repo.get("readonly"))
             if "error" in entry:
                 row["error"] = i18n.diagnostic(entry["error"], self._lang())   # cached in Chinese
             rows.append(row)
+        # In the sidebar's order (group_order): the one it shows when there is one, else worked out now.
+        cached = self._drawer_cache
+        order = cached["groups"] if cached and set(self._repos) == {g["group"] for g in cached["groups"]} \
+            else self.client_groups()
+        rank = {g["group"]: i for i, g in enumerate(order)}
+        rows.sort(key=lambda r: rank.get(r["group"], len(rank)))
         return dict(ok=True, groups=rows)
 
     def _check_announcement(self, groups, text):
@@ -848,9 +914,9 @@ class ClientApi(SetupApi):
                     data[field] += [r for r in cached[field] if r["group"] not in selected]
                 order = {group: i for i, group in enumerate(self._repos)}
                 data["pending"].sort(key=lambda r: (r["kind"] != "warning", order[r["group"]]))
-                data["starred"].sort(key=lambda r: order[r["group"]])
-                data["groups"].sort(key=lambda g: g["label"])
-                data["groups"].sort(key=lambda g: g["last_activity"] or "", reverse=True)
+                group_order(data["groups"], time.time())
+                rank = {g["group"]: i for i, g in enumerate(data["groups"])}
+                data["starred"].sort(key=lambda r: rank[r["group"]])
             self._drawer_cache = data
             return data
 
@@ -1131,8 +1197,9 @@ class ClientApi(SetupApi):
             if any(w["sha"] == target.get("warning") for w in result["warnings"]):
                 focus = changes.WARNING_FOCUS_PREFIX + target["warning"]
         exposure = repoinfo.exposure(self._snapshot()[0], self._repos[group].get("github"))   # the title's tag
+        shown = shown_names({key: group_label(repo) for key, repo in self._repos.items()})[group]
         return dict(result, ok=True, me=self._repos[group]["me"], messages=messages, focus=focus, theme=self.client_theme(),
-                    exposure=exposure)
+                    exposure=exposure, shown_name=shown)
 
     def _topic(self, group, filename):
         if not isinstance(filename, str) or not valid_filename(filename):

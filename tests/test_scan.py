@@ -1671,6 +1671,33 @@ class ScanTests(RepositoryFixture):
         self.assertEqual(updated["analysis_me"], "Bo")
         self.assertEqual(self.analyzer.call_args.kwargs["me"], "Bo")
 
+    def test_a_new_letter_is_dated_when_a_scan_first_sees_it(self):
+        # activity_at (the order of the group list, design 5.4): the time a scan here first saw a letter that the inbox
+        # and the archive did not have at the commit checked before; never the time its sender wrote in its name.
+        def scanned():
+            before = time.time()
+            self.check_scan()
+            return before, time.time(), self.store.read().get("activity_at", {})
+
+        before, after, seen = scanned()
+        self.assertEqual(list(seen), ["local/chat"])            # the first check: the group is new here
+        first = seen["local/chat"]
+        self.assertTrue(before <= first <= after)
+        checked = self.store.read()["repos"]["local/chat"]["checked_sha"]
+        archive = self.inbox.parent / "archive"
+        archive.mkdir()
+        (self.inbox / TWO).rename(archive / TWO)                 # a letter moved to the archive is not new
+        self.publish()
+        self.assertEqual(scanned()[2], {"local/chat": first})
+        self.assertNotEqual(self.store.read()["repos"]["local/chat"]["checked_sha"], checked)   # it was checked
+        (archive / TWO).rename(self.inbox / TWO)                 # nor one back from it
+        self.publish()
+        self.assertEqual(scanned()[2], {"local/chat": first})
+        (self.inbox / "20990101-0000-未来.md").write_text(LETTER, encoding="utf-8")
+        self.publish()
+        before, after, seen = scanned()
+        self.assertTrue(first <= before <= seen["local/chat"] <= after)   # when it came, not 2099
+
 
 class StateTests(unittest.TestCase):
     def test_finishing_with_another_status_clears_handoff_time(self):

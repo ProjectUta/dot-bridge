@@ -74,12 +74,13 @@
           <span class="cat-icon">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
           </span>
-          <span data-i18n="shell.groups_title">群组</span>
+          <span data-i18n="shell.groups_title">项目和群组</span>
         </div>
         <div class="nav-list" id="group-nav-list"></div>
+        <!-- What is found on this computer goes here later: under the list, outside its scrolling, above the add button. -->
         <button class="nav-add-btn" id="open-add-group-btn" type="button">
           <span class="nav-add-plus" aria-hidden="true">+</span>
-          <span data-i18n="shell.add_group_btn">添加群组</span>
+          <span data-i18n="shell.add_group_btn">添加</span>
         </button>
       </section>
 
@@ -160,11 +161,11 @@
     </div>
 
     <!-- 侧边栏内滑出面板：添加群组与建桥 -->
-    <section class="drawer-sheet" id="add-group-sheet" role="dialog" aria-label="添加群组" aria-hidden="true" data-i18n-attr="aria-label:groupadmin.add_group_title">
+    <section class="drawer-sheet" id="add-group-sheet" role="dialog" aria-label="添加项目或群组" aria-hidden="true" data-i18n-attr="aria-label:groupadmin.add_group_title">
       <div class="sheet-head">
         <button class="sheet-back-btn is-hidden-el" id="add-group-back-btn" type="button" aria-label="返回上一步" title="返回上一步" data-i18n-attr="aria-label:groupadmin.back_step_aria;title:groupadmin.back_step_aria">‹</button>
         <div class="sheet-title-col">
-          <strong class="sheet-title" id="add-group-sheet-title" data-i18n-js>添加群组</strong>
+          <strong class="sheet-title" id="add-group-sheet-title" data-i18n-js>添加项目或群组</strong>
           <div class="sheet-sub is-hidden-el" id="add-group-sheet-sub" data-i18n-js></div>
         </div>
         <button class="icon-close" id="add-group-close-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
@@ -438,6 +439,7 @@
             <div class="setting-field">
               <label class="setting-label" for="setting-backend" id="setting-backend-label"></label>
               <select class="remark-input setting-select" id="setting-backend"></select>
+              <div class="setting-backend-why is-hidden-el" id="setting-backend-why"></div>
             </div>
             <div class="setting-api-panel is-hidden-el" id="setting-api-panel">
               <div class="setting-field">

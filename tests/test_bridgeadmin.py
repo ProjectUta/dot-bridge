@@ -1,5 +1,6 @@
 """建桥与邀请的离线预览、确认及回滚测试。"""
 import json
+import time
 import unittest
 from contextlib import redirect_stdout
 from datetime import date
@@ -156,6 +157,23 @@ class BridgeAdminTests(GroupAdminFixture):
         self.assertEqual(self.config.read_bytes(), self.before)
         self.assertFalse(groupadmin.clone_path(self.store, KEY).parent.exists())
         self.assertNotIn(KEY, self.store.read()["repos"])
+
+    def test_a_bridge_just_created_is_on_top_of_the_group_list(self):
+        # A group created here is new: register_clone dates it (activity_at), as its first scan does not (its checked
+        # commit is the one created), so the group list has it in the active band, not in the quiet fold.
+        before = time.time()
+        self.created()
+        seen = self.store.read()["activity_at"][KEY]
+        self.assertTrue(before <= seen <= time.time())
+        bands = lambda: [(g["group"], g["band"]) for g in Api(read_json(self.config), self.store).client_groups()]
+        self.assertEqual(bands(), [(KEY, "active")])
+        self.scan(Mock(side_effect=AssertionError("建桥不需分析")))
+        self.assertEqual(bands(), [(KEY, "active")])
+        self.assertEqual(self.store.read()["activity_at"], {KEY: seen})   # nothing new since: when it was made
+        # Control: without that time the same group, checked and with nothing to read, is quiet.
+        with self.store.edit() as state:
+            del state["activity_at"]
+        self.assertEqual(bands(), [(KEY, "quiet")])
 
     def test_hash_mismatch_and_changed_content(self):
         preview = self.create(platform="Linux")

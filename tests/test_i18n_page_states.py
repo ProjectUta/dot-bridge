@@ -261,7 +261,7 @@ assert.ok(hidden($("setup-loading")) && !hidden($("pane-prefs")) && !hidden($("n
 class FailedReadTests(unittest.TestCase):
     def test_the_sidebar_does_not_call_unread_lists_empty(self):
         node(self, r"""
-const EMPTY = /暂无|No groups yet|Nothing to review|No starred|まだありません|レビュー待ちはありません|トピックはありません/;
+const EMPTY = /暂无|还没有|No groups yet|No projects or groups yet|Nothing to review|No starred|まだありません|レビュー待ちはありません|トピックはありません/;
 for (const [lang, failed, retry] of [["zh", "未能读取", "重试"], ["en", "Could not load", "Retry"], ["ja", "読み込めませんでした", "再試行"]]) {
   let fail = true;
   const page = openPage("drawer.html", {api: {
@@ -1416,7 +1416,7 @@ for (const [lang, unset, tray] of [["zh", "未选择", "托盘图标不在"], ["
   chosen = "claude";
   page.fire($("open-settings-btn"), "click");
   await page.settle();
-  assert.deepEqual([$("setting-backend").children.length, $("setting-backend").value], [1, "claude"]);
+  assert.deepEqual([$("setting-backend").children.length, $("setting-backend").value], [2, "claude"]);   // and "Set up an API…"
   assert.ok($("hotkey-setting-val").textContent.startsWith("Alt+Z") && $("hotkey-setting-val").textContent !== "Alt+Z");
   assert.ok(!$("hotkey-tray-note").classList.contains("is-hidden-el") && $("hotkey-tray-note").textContent.includes(tray));
 }

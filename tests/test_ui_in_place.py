@@ -172,6 +172,338 @@ run(async () => {
 });
 """)
 
+    def test_the_group_list_is_not_sorted_again_under_the_pointer_a_menu_a_rename_or_the_keyboard(self):
+        # T38: the backend's order (group_order) is drawn, but not while the pointer is on the list, its menu is open,
+        # a group is being renamed or the keyboard is in the list; then the rows stay and the order follows after.
+        self.node(SIDEBAR + r"""
+const page = sidebar({client_set_preferences: () => ({ok: true, code: "ok"})});
+// A closed menu is hidden by the style sheet, which the fake DOM has not: say so as test_ui's drawer hold test does.
+let proto = Object.getPrototypeOf($("pending-context-menu"));
+while (proto && !Object.prototype.hasOwnProperty.call(proto, "checkVisibility")) proto = Object.getPrototypeOf(proto);
+delete proto.checkVisibility;
+const layer = el => el.closest(".context-menu");
+window.getComputedStyle = global.getComputedStyle = el => ({getPropertyValue: () => "", display: "block",
+  visibility: layer(el) && !layer(el).classList.contains("is-open") ? "hidden" : "visible"});
+const list = $("group-nav-list");
+const order = () => list.children.map(el => el.dotBridgeKey);
+const AB = ["group:o/a", "group:o/b"], BA = ["group:o/b", "group:o/a"];
+const swap = async () => {
+  snapshot.groups.reverse();
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+};
+run(async () => {
+  await page.ready;
+  await page.settle();
+  assert.deepEqual(order(), AB);
+  const rowsBefore = list.children.slice();
+  list.dispatchEvent(page.event("mouseenter", {}));
+  await swap();
+  assert.deepEqual(order(), AB);                                   // under the pointer: as drawn
+  assert.ok(same(list.children, rowsBefore));
+  list.dispatchEvent(page.event("mouseleave", {}));
+  assert.deepEqual(order(), BA);                                   // left: at once, the same rows
+  assert.ok(same(list.children, rowsBefore.slice().reverse()));
+  page.fire(all(".group-more-btn")[0], "click");                   // the menu of o/b
+  await swap();
+  assert.deepEqual(order(), BA);
+  page.fire(document.body, "click");                               // the menu goes
+  page.runTimers();
+  assert.deepEqual(order(), AB);
+  page.fire(all(".group-more-btn")[0], "click");
+  page.fire(one("#group-context-menu .group-menu-item"), "click");   // rename o/a
+  await page.settle();
+  assert.equal(order()[0], "rename:o/a");
+  await swap();
+  assert.deepEqual(order(), ["rename:o/a", "group:o/b"]);
+  page.fire(one(".group-rename-input"), "keydown", {key: "Escape"});
+  page.runTimers();
+  assert.deepEqual(order(), BA);
+  document.hasFocus = () => true;
+  document.focusVisible = true;                                    // reached with Tab
+  all(".group-nav-btn")[1].focus();
+  await swap();
+  assert.deepEqual(order(), BA);
+  document.focusVisible = false;                                   // a clicked row keeps the focus, not the order
+  page.fire(list, "focusout");
+  page.runTimers();
+  assert.deepEqual(order(), AB);
+  document.focusVisible = true;
+  all(".group-nav-btn")[0].focus();
+  await swap();
+  assert.deepEqual(order(), AB);
+  $("open-settings-btn").focus();
+  page.fire(list, "focusout");
+  page.runTimers();
+  assert.deepEqual(order(), BA);
+  await page.settle();
+});
+""")
+
+    def test_quiet_groups_wait_in_a_fold_that_is_remembered(self):
+        # T39: the quiet band goes into "Quiet for a while (n)" at the end of the list, shut until opened; opening
+        # it is saved (group_list_quiet_open), the rows above stay. The chat card's group in a shut fold marks the
+        # fold, which does not open by itself; the keyboard reaching it opens it without saving. Without bands
+        # there is no fold.
+        self.node(SIDEBAR + r"""
+const saved = [];
+let answer = {ok: true, code: "ok"};
+const page = sidebar({client_set_preferences: values => { saved.push(values); return answer; }});
+const list = $("group-nav-list");
+const order = () => list.children.map(el => el.dotBridgeKey);
+const fold = () => one(".group-quiet-btn");
+run(async () => {
+  await page.ready;
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/a", "group:o/b"]);
+  assert.equal(fold(), null);                                       // no bands sent: no fold, no empty row
+  snapshot.groups.push({group: "o/c", label: "Gamma", me: "me", band: "quiet"},
+                       {group: "o/d", label: "Delta", me: "me", band: "quiet"});
+  snapshot.group_list_quiet_open = false;
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  const above = list.children.slice(0, 2);
+  assert.deepEqual(order(), ["group:o/a", "group:o/b", "quiet"]);
+  assert.ok(same(list.children.slice(0, 2), above));
+  assert.equal(text(fold().firstChild), "Quiet for a while (2)");
+  assert.equal(fold().getAttribute("aria-expanded"), "false");
+  const shut = fold();
+  page.fire(shut, "click");
+  await page.settle();
+  assert.deepEqual(saved, [{group_list_quiet_open: true}]);
+  assert.deepEqual(order(), ["group:o/a", "group:o/b", "quiet", "group:o/c", "group:o/d"]);
+  assert.ok(fold() === shut && fold().getAttribute("aria-expanded") === "true");
+  assert.ok(same(list.children.slice(0, 2), above));
+  answer = {ok: false, error: "Disk full"};
+  page.fire(fold(), "click");                                      // shut again; not saved: said
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/a", "group:o/b", "quiet"]);
+  assert.equal(toast(), "Disk full");
+  Object.assign(target, {group: "o/c", filename: null, chat_open: true});
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/a", "group:o/b", "quiet"]);   // not opened by itself
+  assert.ok(fold().classList.contains("is-active"));
+  document.hasFocus = () => true;
+  document.focusVisible = true;
+  fold().focus();
+  page.fire(fold(), "focus", {bubbles: false});
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/a", "group:o/b", "quiet", "group:o/c", "group:o/d"]);
+  assert.equal(saved.length, 2);                                    // opened for the keyboard, not saved
+  assert.ok(!fold().classList.contains("is-active"));
+  assert.ok(list.children[3].dotBridgeNavBtn.classList.contains("is-active"));
+});
+""")
+
+    def test_a_group_row_shows_its_shown_name_and_a_new_band_is_drawn(self):
+        # T13: a row says the group's shown_name ("name · key" when another group is named alike), its tooltip
+        # "label (key)". A refresh that changes only the name shown or the band is drawn (computeDrawerSignature).
+        # The fold saved open (group_list_quiet_open in the snapshot) is open when the sidebar opens.
+        self.node(SIDEBAR + r"""
+snapshot.groups[0].shown_name = "Alpha · o/a";
+snapshot.groups.push({group: "o/c", label: "Gamma", me: "me", band: "quiet"});
+snapshot.group_list_quiet_open = true;
+const page = sidebar();
+// A closed menu is hidden by the style sheet, which the fake DOM has not: as in the test of the held order.
+let proto = Object.getPrototypeOf($("pending-context-menu"));
+while (proto && !Object.prototype.hasOwnProperty.call(proto, "checkVisibility")) proto = Object.getPrototypeOf(proto);
+delete proto.checkVisibility;
+const layer = el => el.closest(".context-menu");
+window.getComputedStyle = global.getComputedStyle = el => ({getPropertyValue: () => "", display: "block",
+  visibility: layer(el) && !layer(el).classList.contains("is-open") ? "hidden" : "visible"});
+const list = $("group-nav-list");
+const order = () => list.children.map(el => el.dotBridgeKey);
+const label = key => list.children.find(el => el.dotBridgeKey === "group:" + key).querySelector(".nav-item-label");
+run(async () => {
+  await page.ready;
+  await page.settle();
+  assert.deepEqual([text(label("o/a")), label("o/a").title], ["Alpha · o/a", "Alpha (o/a)"]);
+  assert.equal(text(label("o/b")), "Beta");                        // none sent: the label
+  assert.deepEqual(order(), ["group:o/a", "group:o/b", "quiet", "group:o/c"]);
+  assert.equal(one(".group-quiet-btn").getAttribute("aria-expanded"), "true");
+  snapshot.groups[0].shown_name = "Alpha";                          // only the name shown changes
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.equal(text(label("o/a")), "Alpha");
+  snapshot.groups[1].band = "quiet";                                // only the band changes
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/a", "quiet", "group:o/b", "group:o/c"]);
+});
+""")
+
+    def test_the_group_list_keeps_its_place_and_its_menu_goes_as_it_scrolls(self):
+        # T39: a redraw leaves the list where it was scrolled to. The fake DOM has no layout: here each change to the
+        # list's rows sends it to the top, the most a browser could do while they are taken out and put back.
+        # Design 5.5: the list scrolling closes the group menu, and the order held while that was open follows.
+        self.node(SIDEBAR + r"""
+const page = sidebar();
+// A closed menu is hidden by the style sheet, which the fake DOM has not: as in the test of the held order.
+let proto = Object.getPrototypeOf($("pending-context-menu"));
+while (proto && !Object.prototype.hasOwnProperty.call(proto, "checkVisibility")) proto = Object.getPrototypeOf(proto);
+delete proto.checkVisibility;
+const layer = el => el.closest(".context-menu");
+window.getComputedStyle = global.getComputedStyle = el => ({getPropertyValue: () => "", display: "block",
+  visibility: layer(el) && !layer(el).classList.contains("is-open") ? "hidden" : "visible"});
+const list = $("group-nav-list");
+for (const name of ["insertBefore", "removeChild", "appendChild"]) {
+  const real = list[name].bind(list);
+  list[name] = (...args) => { list.scrollTop = 0; return real(...args); };
+}
+const order = () => list.children.map(el => el.dotBridgeKey);
+const menuOpen = () => !$("group-context-menu").classList.contains("is-hidden-el");
+run(async () => {
+  await page.ready;
+  await page.settle();
+  list.scrollTop = 120;
+  snapshot.groups.reverse();                                        // the rows go in a new order
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/b", "group:o/a"]);
+  assert.equal(list.scrollTop, 120);
+  snapshot.groups[0].unread = 5;                                    // a row is drawn again
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.equal(list.scrollTop, 120);
+  page.fire(all(".group-more-btn")[0], "click");
+  assert.ok(menuOpen());
+  snapshot.groups.reverse();
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/b", "group:o/a"]);           // held while the menu is open
+  page.fire(list, "scroll", {bubbles: false});
+  assert.ok(!menuOpen());                                           // gone as the list scrolls
+  page.runTimers();
+  assert.deepEqual(order(), ["group:o/a", "group:o/b"]);           // and the order follows
+});
+""")
+
+    def test_the_group_order_follows_when_another_menu_has_gone(self):
+        # Any menu open holds the group list's order (here the review list's); once the last has gone it follows,
+        # as when the group menu closes. The page looks at what holds it on its events (a transition's end here).
+        self.node(SIDEBAR + r"""
+const page = sidebar();
+let proto = Object.getPrototypeOf($("pending-context-menu"));
+while (proto && !Object.prototype.hasOwnProperty.call(proto, "checkVisibility")) proto = Object.getPrototypeOf(proto);
+delete proto.checkVisibility;
+const layer = el => el.closest(".context-menu");
+window.getComputedStyle = global.getComputedStyle = el => ({getPropertyValue: () => "", display: "block",
+  visibility: layer(el) && !layer(el).classList.contains("is-open") ? "hidden" : "visible"});
+const list = $("group-nav-list");
+const order = () => list.children.map(el => el.dotBridgeKey);
+const menu = $("pending-context-menu");
+const look = () => { document.dispatchEvent(page.event("transitionend", {})); page.runTimers(); };
+run(async () => {
+  await page.ready;
+  await page.settle();
+  menu.classList.add("is-open");
+  look();
+  snapshot.groups.reverse();
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/a", "group:o/b"]);           // held while it is open
+  menu.classList.remove("is-open");
+  look();
+  assert.deepEqual(order(), ["group:o/b", "group:o/a"]);
+});
+""")
+
+    def test_opening_the_fold_at_the_end_of_a_long_list_shows_what_came(self):
+        # Opened with a click while the list is scrolled to its end, the list (not the sidebar) moves up so that the
+        # groups that came are seen, the fold still in view half a row below the top. Reached with the keyboard,
+        # nothing moves: the focus goes on into them. The fake DOM has no layout: rows are 34 high here and the
+        # list shows 100.
+        self.node(SIDEBAR + r"""
+snapshot.groups.push({group: "o/c", label: "Gamma", me: "me", band: "quiet"},
+                     {group: "o/d", label: "Delta", me: "me", band: "quiet"});
+const page = sidebar({client_set_preferences: () => ({ok: true, code: "ok"})});
+const list = $("group-nav-list"), outer = $("drawer-scroll");
+const ROW = 34, SHOWN = 100;
+Object.defineProperty(list, "clientHeight", {get: () => SHOWN});
+Object.defineProperty(list, "scrollHeight", {get: () => list.children.length * ROW});
+const proto = Object.getPrototypeOf(list), plain = proto.getBoundingClientRect;
+proto.getBoundingClientRect = function () {
+  if (this === list) return {top: 0, bottom: SHOWN, left: 0, right: 0, width: 0, height: SHOWN, x: 0, y: 0};
+  const i = this.parentNode === list ? list.children.indexOf(this) : -1;
+  if (i === -1) return plain.call(this);
+  const top = i * ROW - list.scrollTop;
+  return {top, bottom: top + ROW, left: 0, right: 0, width: 0, height: ROW, x: 0, y: top};
+};
+const order = () => list.children.map(el => el.dotBridgeKey);
+const fold = () => one(".group-quiet-btn");
+const rowOf = key => list.children.find(el => el.dotBridgeKey === key).getBoundingClientRect();
+run(async () => {
+  await page.ready;
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/a", "group:o/b", "quiet"]);
+  list.scrollTop = 3 * ROW - SHOWN;                                 // at its end
+  outer.scrollTop = 7;
+  page.fire(fold(), "click");
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/a", "group:o/b", "quiet", "group:o/c", "group:o/d"]);
+  assert.ok(list.scrollTop > 3 * ROW - SHOWN, String(list.scrollTop));
+  assert.equal(rowOf("quiet").top, ROW / 2);                        // the fold in view, clear of the faded top
+  assert.ok(rowOf("group:o/c").bottom <= SHOWN);                    // what came, seen
+  assert.equal(outer.scrollTop, 7);                                 // the sidebar did not move
+  page.fire(fold(), "click");                                       // shut: nothing more
+  await page.settle();
+  list.scrollTop = 3 * ROW - SHOWN;
+  document.hasFocus = () => true;
+  document.focusVisible = true;
+  fold().focus();
+  page.fire(fold(), "focus", {bubbles: false});
+  await page.settle();
+  assert.deepEqual(order(), ["group:o/a", "group:o/b", "quiet", "group:o/c", "group:o/d"]);
+  assert.equal(list.scrollTop, 3 * ROW - SHOWN);                    // the keyboard: not moved
+});
+""")
+
+    def test_the_backend_list_names_only_what_can_analyse_here_and_one_way_into_the_api_settings(self):
+        # The sidebar's backend list is analysis_options as the backend gives it (here: Claude signed out, the API set
+        # up, no AI), then one entry naming no API that opens the API settings; the two APIs not set up are not
+        # listed. Choosing that entry switches nothing. Why the backend in use cannot be used is written under it.
+        self.node(SIDEBAR + r"""
+const calls = [];
+const opts = [{id: "claude", label: "Claude", available: false, detail: "Verify CLI sign-in."},
+              {id: "api-anthropic", label: "Anthropic API", available: true, detail: "m"},
+              {id: "none", label: "No AI analysis", available: true}];
+Object.assign(settings, {backend: "claude", options: opts});
+const api = {ok: true, backend: "claude", options: opts, providers: [
+  {id: "api-openai", label: "OpenAI-compatible API", configured: false, model: "m", base_url: ""},
+  {id: "api-anthropic", label: "Anthropic API", configured: true, model: "m", base_url: ""},
+  {id: "api-gemini", label: "Gemini API", configured: false, model: "m", base_url: ""}]};
+const page = sidebar({client_api_providers: () => copy(api),
+  client_set_backend: (...args) => { calls.push(args); return {ok: true}; }});
+const select = () => $("setting-backend");
+run(async () => {
+  await page.ready;
+  page.fire($("open-settings-btn"), "click");
+  await page.settle();
+  assert.deepEqual(select().children.map(o => [o.value, text(o), o.disabled]), [
+    ["claude", "Claude (unavailable)", true], ["api-anthropic", "Anthropic API", false],
+    ["none", "No AI analysis", false], ["set-up-api", "Set up an API…", false]]);
+  assert.equal(select().value, "claude");
+  assert.deepEqual([text($("setting-backend-why")), $("setting-backend-why").classList.contains("is-hidden-el")],
+                   ["Verify CLI sign-in.", false]);
+  assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
+  select().value = "set-up-api";
+  page.fire(select(), "change");
+  await page.settle();
+  assert.ok(!$("setting-api-panel").classList.contains("is-hidden-el"));   // the API settings, all three kinds
+  assert.equal($("setting-api-protocol").children.length, 3);
+  assert.equal(select().value, "set-up-api");
+  assert.deepEqual(calls, []);                                              // nothing chosen yet
+  opts[0].available = true;
+  opts[0].detail = "2.1";
+  page.fire($("open-settings-btn"), "click");
+  await page.settle();
+  assert.equal(select().value, "claude");
+  assert.ok($("setting-backend-why").classList.contains("is-hidden-el"));   // usable: nothing is said
+  assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
+});
+""")
+
     def test_a_setting_that_shows_itself_says_nothing_and_a_failure_does(self):
         self.node(SIDEBAR + r"""
 const WRITES = ["set_language", "client_set_backend", "set_backend", "set_handoff_default", "client_set_preferences",
@@ -402,6 +734,23 @@ run(async () => {
         page = (WEB / "drawer.html").read_text("utf-8")
         notes = re.findall(r'<div class="field-note[^"]*">\s*<(\w+) class="([^"]*)"', page)
         self.assertEqual(notes, [("div", "sheet-error is-hidden-el")] * 4)
+
+    def test_the_group_list_scrolls_in_itself_and_the_add_button_stays_out_of_it(self):
+        # T39: past its height the group list scrolls by itself (a low window keeps what is below it), and reaching
+        # either end does not take the sidebar along; "+ Add" comes after it, outside the scrolling.
+        css = sheet("dotbridge.css")
+        found = re.search(r"\n#group-nav-list \{([^}]*)\}", css)
+        self.assertIsNotNone(found)
+        for declaration in ("max-height: min(440px, 40vh);", "overflow-y: auto;", "overscroll-behavior: contain;",
+                            "overflow-x: hidden;"):
+            self.assertIn(declaration, found[1])
+        # Its box reaches as far out as what its rows draw outside themselves, so that nothing is cut: to the left
+        # the dot and the lines of a selected row, to the right a row's more button and its focus ring.
+        self.assertIn("margin: -3px -8px -3px -20px;", found[1])   # the sheet as resolved (tests.ui_css)
+        self.assertIn("padding: 3px 8px 3px 20px;", found[1])
+        page = (WEB / "drawer.html").read_text("utf-8")
+        listed = re.search(r'<div class="nav-list" id="group-nav-list"></div>(.*?)</section>', page, re.S)
+        self.assertIn('id="open-add-group-btn"', listed[1])
 
     def test_a_screen_reader_hears_every_failure(self):
         page = (WEB / "drawer.html").read_text("utf-8")
@@ -657,6 +1006,24 @@ run(async () => {
 
 @unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
 class ChatInPlaceTests(PageTest):
+    def test_the_title_tells_two_groups_named_alike_apart(self):
+        # T13: chat_data's shown_name ("name · key" when another group has a name alike) is the card's title; the label
+        # alone when there is none. The tooltip keeps "label (key)".
+        self.node(CHAT + r"""
+chat.shown_name = "G · o/g";
+run(async () => {
+  const page = card();
+  await page.ready;
+  await page.settle();
+  assert.deepEqual([text($("chat-title")), $("chat-title").title], ["G · o/g", "G (o/g)"]);
+  delete chat.shown_name;
+  const plain = card();
+  await plain.ready;
+  await plain.settle();
+  assert.equal(text($("chat-title")), "G");
+});
+""")
+
     def test_a_letter_read_before_goes_again_and_its_record_says_what_was_done(self):
         # A letter no longer waiting has "Hand off again…" from its record; each record line is a sentence.
         self.node(CHAT + r"""

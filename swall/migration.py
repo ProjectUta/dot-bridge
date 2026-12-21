@@ -78,7 +78,7 @@ def _plan(store, repos, config_path):
         migrate_notices(state)
     for key in retry:
         state.setdefault("roster_retry", {})[key] = True
-    for field in ("repos", "farewells"):
+    for field in ("repos", "farewells", "activity_at"):
         if field in state:
             state[field] = _rekey(state[field], resolve)
     for field in ("handled", "handed_off_at", "handoff_backends", "handoffs", "seen", "shown", "plans", "mentions",

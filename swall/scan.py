@@ -501,6 +501,22 @@ def _retire_published(state, group, observed):
             del overlays[name]
 
 
+def _arrived(git, previous, pin, inbox):
+    """Whether pin's inbox has a letter that neither the inbox nor the archive had at the commit checked before: the
+    group has had something new (activity_at, the order of the group list). A group's first check counts too (joining
+    or creating one dates it already: groupadmin.register_clone). The time in a letter's name is never used: the
+    sender writes it."""
+    if not previous:
+        return True
+    if previous == pin:
+        return False
+    try:
+        before = set(git.objects(previous, INBOX)) | set(git.objects(previous, ".bridge/archive"))
+    except GitError:
+        return False   # the commit is gone here: the next letter says it
+    return any(name.endswith(".md") and name not in before for name in inbox)
+
+
 def _unchanged(git, branch, record, inputs, analysis_due):
     last = record.get("last_sha")
     if (not last or record.get("scan_error") or "warning_base" not in record or record.get("scan_incomplete")
@@ -836,7 +852,10 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if not safe:
                             suspicious_status.append(sname)
                             store.log("状态文件存在可疑内容", group, sname)  # i18n: log
+                    arrived = _arrived(git, record.get("checked_sha"), pin, snapshot.inbox)
                     with store.edit() as live:
+                        if arrived:
+                            live.setdefault("activity_at", {})[group] = time.time()
                         _retire_published(live, group, published)
                         live_repo = live["repos"][group]
                         live_repo["inbox_oids"] = {name: oid for name, (mode, _, oid) in snapshot.inbox.items()
