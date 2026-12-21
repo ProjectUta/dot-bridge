@@ -37,7 +37,8 @@ KEYS = {"key", "group"}
 # itself that name is the repository's.
 REPOSITORY_PARAMETERS = {
     ("groupadmin", "_lookup"): "link",
-    ("groupadmin", "_workdir"): "key",
+    ("groupadmin", "check_workdir"): "key",
+    ("groupadmin", "check_folders"): "key",
     ("groupadmin", "_clone_root"): "key",
     ("workdirs", "candidates"): "key",
     ("projects", "entry"): "repo",

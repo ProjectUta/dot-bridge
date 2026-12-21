@@ -1406,7 +1406,7 @@ class Delivery(unittest.TestCase):
         with patch.object(project, "Git") as git, \
                 patch.object(handoff, "available_targets", return_value=["codex"]), \
                 patch.object(api, "_available_targets", return_value=["codex"]), \
-                patch.object(project.groupadmin, "_workdir", return_value=folder) as match, \
+                patch.object(project.groupadmin, "check_workdir", return_value=folder) as match, \
                 patch.object(mail.remote, "current", return_value=self.snap), patch.object(mail, "check_original"), \
                 patch.object(hooks, "reconcile") as update_rules, \
                 patch.object(project, "check"), patch.object(project, "checkout") as checkout, \
@@ -1581,7 +1581,7 @@ class Delivery(unittest.TestCase):
                 patch.object(handoff.backends, "option", side_effect=lambda _, k: dict(available=k == provider)), \
                 patch.object(handoff.apibackends, "status", return_value=dict(base_url="https://api.example.invalid/v1")), \
                 patch.object(handoff.apibackends, "analyze", return_value={"response": "Advice"}), \
-                patch.object(project, "Git") as git, patch.object(project.groupadmin, "_workdir", return_value=folder), \
+                patch.object(project, "Git") as git, patch.object(project.groupadmin, "check_workdir", return_value=folder), \
                 patch.object(mail.remote, "current", return_value=self.snap), patch.object(mail, "check_original"), \
                 patch.object(hooks, "reconcile"), patch.object(project, "check"), \
                 patch.object(project, "checkout") as checkout, patch.object(mail, "check_handoff"), \

@@ -156,6 +156,7 @@
   var addJoinWorkdirWrapEl = document.getElementById("add-join-workdir-wrap");
   var addGroupWorkdirEl = document.getElementById("add-group-workdir");
   var addGroupWorkdirFoundEl = document.getElementById("add-group-workdir-found");
+  var addGroupWorkdirChooseBtnEl = document.getElementById("add-group-workdir-choose-btn");
   var addLinkErrorEl = document.getElementById("add-link-error");
   var addJoinErrorEl = document.getElementById("add-join-error");
   var addJoinProgressEl = document.getElementById("add-join-progress");
@@ -165,6 +166,7 @@
   var bridgeAgentsLineEl = document.getElementById("bridge-agents-line");
   var bridgeWorkdirEl = document.getElementById("bridge-workdir");
   var bridgeWorkdirFoundEl = document.getElementById("bridge-workdir-found");
+  var bridgeWorkdirChooseBtnEl = document.getElementById("bridge-workdir-choose-btn");
   var bridgeFormErrorEl = document.getElementById("bridge-form-error");
   var bridgePreviewMetaEl = document.getElementById("bridge-preview-meta");
   var bridgeAgentsCalloutEl = document.getElementById("bridge-agents-callout");
@@ -5343,6 +5345,7 @@
     var flow = state.addFlow;
     var step = flow.step;
     var busy = flow.busy;
+    var waiting;   // busy, or the working folder's picker is open
     keepWidth(addGroupCheckBtnEl, [T("groupadmin.check_btn"), T("groupadmin.checking_btn")]);
     addGroupPrimaryBtnEl.removeAttribute("data-widest");
 
@@ -5390,15 +5393,15 @@
       branchEl.disabled = cloneEl.disabled = browseCloneEl.disabled = busy;
       addGroupLinkEl.disabled = busy;
       addGroupCheckBtnEl.disabled = busy;
-      addGroupWorkdirEl.disabled = busy;
-      syncWorkdirFound(addGroupWorkdirFoundEl, busy, null);
+      waiting = addGroupWorkdirField.sync(busy);
+      addGroupWorkdirEl.disabled = waiting;
 
       var res = flow.checkResult;
       var joinable = Boolean(res && res.ok !== false && (res.code === "ready" || res.code === "readonly"));
       addJoinWorkdirWrapEl.classList.toggle("is-hidden-el", !joinable);
       addGroupFooterEl.classList.toggle("is-hidden-el", !joinable);
       addGroupSecondaryBtnEl.classList.add("is-hidden-el");
-      addGroupPrimaryBtnEl.disabled = busy;
+      addGroupPrimaryBtnEl.disabled = waiting;
       if (joinable) {
         // While it joins, the line above the button says so.
         addGroupPrimaryBtnEl.textContent =
@@ -5411,8 +5414,8 @@
       addGroupSubEl.classList.remove("is-hidden-el");
       bridgePlatformEl.disabled = busy;
       bridgeAgentsLineEl.disabled = busy;
-      bridgeWorkdirEl.disabled = busy;
-      syncWorkdirFound(bridgeWorkdirFoundEl, busy, null);
+      waiting = bridgeWorkdirField.sync(busy);
+      bridgeWorkdirEl.disabled = waiting;
 
       addGroupFooterEl.classList.remove("is-hidden-el");
       addGroupSecondaryBtnEl.classList.remove("is-hidden-el");
@@ -5420,7 +5423,7 @@
       addGroupSecondaryBtnEl.disabled = busy;
       addGroupPrimaryBtnEl.textContent = T(busy ? "groupadmin.preparing_preview_btn" : "groupadmin.preview_btn");
       keepWidth(addGroupPrimaryBtnEl, [T("groupadmin.preparing_preview_btn"), T("groupadmin.preview_btn")]);
-      addGroupPrimaryBtnEl.disabled = busy;
+      addGroupPrimaryBtnEl.disabled = waiting;
     } else if (step === "bridge-preview") {
       var prev = flow.bridgePreview;
       var subText = (prev && prev.key) || flow.link;
@@ -5652,8 +5655,8 @@
     cloneEl.value = "";
     branchEl.value = "";
     addGroupLinkEl.value = "";
-    addGroupWorkdirEl.value = "";
-    bridgeWorkdirEl.value = "";
+    addGroupWorkdirField.set("");
+    bridgeWorkdirField.set("");
     showAddGroupWorkdirFound(null);
     bridgePlatformEl.value = detectDefaultPlatform();
     bridgeAgentsLineEl.checked = false;
@@ -5694,8 +5697,8 @@
       state.addFlow.checkResult = res || { ok: false, error: "", fallbackKey: "groupadmin.check_no_response" };
       // Nothing is filled in for the user: a new check empties the fields, and what was found on this device is
       // listed under them, shown with the result, so it appears together with the field and nothing moves later.
-      addGroupWorkdirEl.value = "";
-      bridgeWorkdirEl.value = "";
+      addGroupWorkdirField.set("");
+      bridgeWorkdirField.set("");
       showAddGroupWorkdirFound(res);
       if (res && res.branch) branchEl.value = res.branch;
       renderAddGroupCheckResult(state.addFlow.checkResult);
@@ -5705,17 +5708,36 @@
   // The same folders under the field of joining and the one of creating a bridge (a check that finds no bridge).
   function showAddGroupWorkdirFound(res) {
     var found = res ? res.workdir_candidates : null;
-    renderWorkdirFound(addGroupWorkdirFoundEl, found, function (path) {
-      if (state.addFlow.busy) return;
-      addGroupWorkdirEl.value = path;
-      focusWithoutScroll(addGroupWorkdirEl);
-    });
-    renderWorkdirFound(bridgeWorkdirFoundEl, found, function (path) {
-      if (state.addFlow.busy) return;
-      bridgeWorkdirEl.value = path;
-      focusWithoutScroll(bridgeWorkdirEl);
+    addGroupWorkdirField.showFound(found);
+    bridgeWorkdirField.showFound(found);
+  }
+
+  // The working folder's field of joining and of creating a bridge (workdir_field.js, as the card's). A folder
+  // chosen goes into the field, nothing is joined or created by it; until the picker is closed the sheet's button
+  // waits. A picker opened for a check that is gone (another link, the sheet closed) goes nowhere.
+  function addFlowWorkdirField(inputEl, chooseEl, foundEl, errorEl) {
+    function unsay() { setBoxMessage(errorEl, ""); }
+    return window.DotBridgeWorkdirField.attach({
+      input: inputEl,
+      choose: chooseEl,
+      found: foundEl,
+      owner: function () { return state.addFlow.open ? state.addFlow.checkResult : null; },
+      draw: renderAddGroupSheet,
+      pick: function (start) { return window.DotBridgeData.chooseWorkdir(start); },
+      typed: unsay,
+      picked: function () {
+        unsay();
+        focusWithoutScroll(inputEl);
+      },
+      say: function (res, fallbackKey, where) {
+        sayBox(where || errorEl, function () { return joinError(res, fallbackKey); });
+      }
     });
   }
+  var addGroupWorkdirField = addFlowWorkdirField(addGroupWorkdirEl, addGroupWorkdirChooseBtnEl, addGroupWorkdirFoundEl,
+                                                 addJoinErrorEl);
+  var bridgeWorkdirField = addFlowWorkdirField(bridgeWorkdirEl, bridgeWorkdirChooseBtnEl, bridgeWorkdirFoundEl,
+                                               bridgeFormErrorEl);
 
   function submitAddGroupJoin() {
     var flow = state.addFlow;
@@ -5733,7 +5755,7 @@
       flow.busy = false;
       setBoxMessage(addJoinProgressEl, "");
       if (!res || res.ok === false) {
-        sayBox(addJoinErrorEl, function () { return joinError(res); });
+        addGroupWorkdirField.fail(res);
         renderAddGroupSheet();
         return;
       }
@@ -5786,11 +5808,21 @@
     bridgePlatformEl.value = detectDefaultPlatform();
     bridgeAgentsLineEl.checked = false;
     if (!bridgeWorkdirEl.value.trim() && addGroupWorkdirEl.value.trim()) {
-      bridgeWorkdirEl.value = addGroupWorkdirEl.value.trim();
+      bridgeWorkdirField.set(addGroupWorkdirEl.value.trim());
     }
     setBoxMessage(bridgeFormErrorEl, "");
+    bridgeWorkdirField.again();
     renderAddGroupSheet();
     resetSheetBodyScroll(addGroupSheetEl);
+  }
+
+  // From the preview back to the form. A folder that was refused only when the bridge was pushed is marked there, so
+  // the reason goes along.
+  function backToBridgeForm() {
+    state.addFlow.step = "bridge-form";
+    setBoxMessage(bridgePreviewErrorEl, "");
+    bridgeWorkdirField.again();
+    renderAddGroupSheet();
   }
 
   function renderBridgePreviewContent() {
@@ -5930,7 +5962,7 @@
       flow.checkResult.path || cloneEl.value.trim() || null).then(function (res) {
       flow.busy = false;
       if (!res || res.ok === false) {
-        sayBox(bridgeFormErrorEl, function () { return joinError(res); });
+        bridgeWorkdirField.fail(res);
         renderAddGroupSheet();
         return;
       }
@@ -5938,6 +5970,7 @@
       flow.publicAck = false;   // a new preview is ticked anew
       flow.expandedFiles = {};
       flow.step = "bridge-preview";
+      bridgeWorkdirField.clear();   // the folder was taken now
       setBoxMessage(bridgePreviewErrorEl, "");
       setBoxMessage(bridgePushProgressEl, "");
       renderBridgePreviewContent();
@@ -5964,7 +5997,7 @@
       flow.busy = false;
       setBoxMessage(bridgePushProgressEl, "");
       if (!res || res.ok === false) {
-        sayBox(bridgePreviewErrorEl, function () { return joinError(res); });
+        bridgeWorkdirField.fail(res, null, bridgePreviewErrorEl);
         renderAddGroupSheet();
         return;
       }
@@ -6382,10 +6415,9 @@
   // keeps its place when there is nothing to unlink.
   function syncWorkdirButtons() {
     var target = state.workdirTarget;
-    var busy = state.workdirBusy;
+    var busy = workdirField.sync(state.workdirBusy, target && target.workdir);
     var linked = Boolean(target && target.workdir);
     workdirInputEl.readOnly = busy;
-    workdirChooseBtnEl.disabled = busy;
     workdirLinkBtnEl.disabled = busy || !workdirInputEl.value.trim();
     workdirUnlinkBtnEl.disabled = busy || !linked;
     workdirUnlinkBtnEl.classList.toggle("is-unoffered", !linked);
@@ -6394,68 +6426,31 @@
     // again only for that folder while the reminder stays on (runningOff); else only the handoff dialog writes them.
     workdirRunningEl.disabled = busy || !(target && target.workdir && target.hooks
                                           && (target.running || target.runningOff === target.workdir));
-    syncWorkdirFound(workdirFoundEl, busy, target && target.workdir);
     workdirCardEl.setAttribute("aria-busy", busy ? "true" : "false");
   }
 
-  // Where a folder found on this device was found: the tip of its row.
-  var WORKDIR_FOUND_FROM = {
-    "default": "groupadmin.workdir_found_from_default",
-    "claude": "groupadmin.workdir_found_from_claude",
-    "sibling": "groupadmin.workdir_found_from_sibling"
-  };
-
-  // The folders found on this device for a working folder field (client_add_group_check's workdir_candidates,
-  // client_workdir_candidates), under the field: a path and "Use this", which only puts the path into the field.
-  // Nothing is chosen for the user, and when nothing was found nothing is shown. The rows are drawn once, when
-  // their field appears, and stay as they are, so pressing "Use this" moves nothing. A path takes one line: its
-  // folder's name stays whole and what is in front of it is cut short; the whole path is its tip.
-  function renderWorkdirFound(boxEl, found, use) {
-    var listEl = document.getElementById(boxEl.id + "-list");
-    clearChildren(listEl);
-    var rows = (Array.isArray(found) ? found : []).filter(function (row) {
-      return row && typeof row.path === "string" && row.path;
-    });
-    rows.forEach(function (row, i) {
-      var rowEl = document.createElement("div");
-      rowEl.className = "workdir-found-row";
-      if (Object.prototype.hasOwnProperty.call(WORKDIR_FOUND_FROM, row.source)) {
-        setKeyAttr(rowEl, "title", WORKDIR_FOUND_FROM[row.source]);
-      }
-      var pathEl = document.createElement("span");
-      pathEl.className = "workdir-found-path";
-      pathEl.id = boxEl.id + "-path-" + i;
-      pathEl.title = row.path;
-      var cut = Math.max(row.path.lastIndexOf("\\"), row.path.lastIndexOf("/")) + 1;
-      var headEl = document.createElement("span");
-      headEl.className = "workdir-found-head";
-      headEl.textContent = row.path.slice(0, cut);
-      var nameEl = document.createElement("span");
-      nameEl.className = "workdir-found-name";
-      nameEl.textContent = row.path.slice(cut);
-      pathEl.appendChild(headEl);
-      pathEl.appendChild(nameEl);
-      var useEl = document.createElement("button");
-      useEl.type = "button";
-      useEl.className = "btn-soft workdir-found-use";
-      useEl.setAttribute("aria-describedby", pathEl.id);
-      useEl.setAttribute("data-path", row.path);
-      setKeyText(useEl, "groupadmin.workdir_use_btn");
-      useEl.addEventListener("click", function () { use(row.path); });
-      rowEl.appendChild(pathEl);
-      rowEl.appendChild(useEl);
-      listEl.appendChild(rowEl);
-    });
-    boxEl.classList.toggle("is-hidden-el", !rows.length);
+  // The card's field (workdir_field.js, as the sheets' and the setup wizard's). A folder chosen goes into the field;
+  // Link still has to be pressed. The picker opens at the folder in the field, else at the linked one; one that
+  // answers after its card was closed goes nowhere.
+  function unsayWorkdir() {
+    setBoxMessage(workdirErrorEl, "");
+    syncWorkdirButtons();
   }
-
-  // "Use this" waits with the rest of its form while a call is out; in the card, the folder linked now has it
-  // greyed (it is there already).
-  function syncWorkdirFound(boxEl, busy, current) {
-    boxEl.querySelectorAll(".workdir-found-use").forEach(function (button) {
-      button.disabled = Boolean(busy) || (Boolean(current) && button.getAttribute("data-path") === current);
-    });
-  }
+  var workdirField = window.DotBridgeWorkdirField.attach({
+    input: workdirInputEl,
+    choose: workdirChooseBtnEl,
+    found: workdirFoundEl,
+    owner: function () { return state.workdirTarget; },
+    draw: syncWorkdirButtons,
+    pick: function (start) { return window.DotBridgeData.chooseWorkdir(start); },
+    start: function () { return state.workdirTarget && state.workdirTarget.workdir; },
+    typed: unsayWorkdir,
+    picked: function () {
+      unsayWorkdir();
+      focusWorkdirNext();
+    },
+    say: showWorkdirFailure
+  });
 
   function renderWorkdirCard() {
     var target = state.workdirTarget;
@@ -6537,22 +6532,12 @@
       workdirTargetEl.appendChild(keyEl);
     }
 
-    workdirInputEl.value = "";
+    workdirField.set("");
     setBoxMessage(workdirErrorEl, "");
-    renderWorkdirFound(workdirFoundEl, found, useFoundWorkdir);
+    workdirField.showFound(found);
     renderWorkdirCard();
     showFloatingCard(workdirCardEl, Boolean(instant));
     focusWithoutScroll(workdirInputEl);
-  }
-
-  // "Use this" in the card does what picking the folder with the picker does: the path goes into the field, and
-  // Link still has to be pressed.
-  function useFoundWorkdir(path) {
-    if (!state.workdirTarget || state.workdirBusy) return;
-    workdirInputEl.value = path;
-    setBoxMessage(workdirErrorEl, "");
-    syncWorkdirButtons();
-    focusWorkdirNext();
   }
 
   // After a folder went into the field, Link takes the focus; in a card too short to show it (a short window, many
@@ -6571,7 +6556,8 @@
   // The card closes when the group is gone.
   function syncWorkdirCard() {
     var target = state.workdirTarget;
-    if (!target || state.workdirBusy || target.own || !state.data || state.data.load_failed) return;
+    if (!target || state.workdirBusy || workdirField.picking() || target.own) return;
+    if (!state.data || state.data.load_failed) return;
     var fresh = findGroupByKey(target.group);
     if (!fresh) {
       closeAllCards();
@@ -6587,7 +6573,8 @@
     sayBox(workdirErrorEl, function () { return joinError(res, fallbackKey); });
   }
 
-  function callWorkdir(ask, done, fallbackKey) {
+  // sent: the folder in the field is what the call is about, so the field is marked when that folder is refused.
+  function callWorkdir(ask, done, fallbackKey, sent) {
     var target = state.workdirTarget;
     if (!target || state.workdirBusy) return;
     state.workdirBusy = true;
@@ -6598,7 +6585,7 @@
       if (state.workdirTarget !== target) return;
       state.workdirBusy = false;
       if (!res || res.ok === false) {
-        showWorkdirFailure(res, fallbackKey);
+        (sent ? workdirField.fail : showWorkdirFailure)(res, fallbackKey);
         workdirHooksEl.checked = Boolean(target.hooks);   // a change of the tick that failed did not happen
         workdirRunningEl.checked = Boolean(target.running);
       } else {
@@ -6619,13 +6606,13 @@
       target.running = res.running_hooks === true;
       target.runningOff = null;
       target.own = true;
-      workdirInputEl.value = "";
+      workdirField.set("");
       setBoxMessage(workdirErrorEl, "");
       renderWorkdirCard();
       focusWithoutScroll(workdirInputEl);
       state.lastRenderSig = "";
       refresh();
-    }, "groupadmin.workdir_link_failed");
+    }, "groupadmin.workdir_link_failed", true);
   }
 
   function unlinkWorkdir() {
@@ -6638,7 +6625,7 @@
       target.runningOff = null;
       target.own = true;
       // The folder unlinked goes into an empty field, so Link brings it back; what the user typed stays.
-      if (!workdirInputEl.value.trim()) workdirInputEl.value = unlinked;
+      if (!workdirInputEl.value.trim()) workdirField.set(unlinked);
       setBoxMessage(workdirErrorEl, "");
       renderWorkdirCard();
       focusWithoutScroll(workdirInputEl);
@@ -6687,20 +6674,6 @@
       state.lastRenderSig = "";
       refresh();
     }, "groupadmin.workdir_running_failed");
-  }
-
-  // The system's folder picker opens at the folder in the field, else at the linked one. What is picked goes into
-  // the field; Link still has to be pressed.
-  function chooseWorkdir() {
-    var target = state.workdirTarget;
-    if (!target) return;
-    var start = workdirInputEl.value.trim() || target.workdir || null;
-    callWorkdir(function () { return window.DotBridgeData.chooseWorkdir(start); }, function (res) {
-      if (typeof res.path !== "string" || !res.path) return;   // cancelled
-      workdirInputEl.value = res.path;
-      setBoxMessage(workdirErrorEl, "");
-      setTimeout(focusWorkdirNext, 0);
-    }, "groupadmin.workdir_choose_failed");
   }
 
   /* ====== 通知信箱面板 ====== */
@@ -11720,9 +11693,7 @@
   addGroupBackBtnEl.addEventListener("click", function () {
     if (state.addFlow.busy) return;
     if (state.addFlow.step === "bridge-preview") {
-      state.addFlow.step = "bridge-form";
-      setBoxMessage(bridgePreviewErrorEl, "");
-      renderAddGroupSheet();
+      backToBridgeForm();
     } else if (state.addFlow.step === "bridge-form") {
       state.addFlow.step = "check";
       setBoxMessage(bridgeFormErrorEl, "");
@@ -11797,9 +11768,7 @@
     if (state.addFlow.step === "done") {
       closeAllSheets(true);
     } else if (state.addFlow.step === "bridge-preview") {
-      state.addFlow.step = "bridge-form";
-      setBoxMessage(bridgePreviewErrorEl, "");
-      renderAddGroupSheet();
+      backToBridgeForm();
     } else if (state.addFlow.step === "bridge-form") {
       state.addFlow.step = "check";
       setBoxMessage(bridgeFormErrorEl, "");
@@ -11882,17 +11851,12 @@
   confirmLeaveGroupBtnEl.addEventListener("click", confirmLeaveGroup);
 
   document.getElementById("close-workdir-btn").addEventListener("click", closeAllCards);
-  workdirInputEl.addEventListener("input", function () {
-    setBoxMessage(workdirErrorEl, "");
-    syncWorkdirButtons();
-  });
   workdirInputEl.addEventListener("keydown", function (ev) {
     if (ev.key === "Enter") {
       ev.preventDefault();
       if (!workdirLinkBtnEl.disabled) linkWorkdir();
     }
   });
-  workdirChooseBtnEl.addEventListener("click", chooseWorkdir);
   workdirLinkBtnEl.addEventListener("click", linkWorkdir);
   workdirUnlinkBtnEl.addEventListener("click", unlinkWorkdir);
   workdirHooksEl.addEventListener("change", toggleWorkdirHooks);

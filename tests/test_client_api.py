@@ -153,7 +153,7 @@ class ClientApiTests(unittest.TestCase):
             self.assertIsNone(api.client_preferences()["handoff_targets"]["default"])
             self.assertEqual(api.get_settings()["handoff_targets"]["suggested"], "codex-cli")
             self.assertEqual(api.set_handoff_default("codex-cli")["targets"]["default"], "codex-cli")
-            with TemporaryDirectory() as folder, patch("swall.groupadmin._workdir", return_value=folder):
+            with TemporaryDirectory() as folder:
                 saved = dict(language="en", default_workdir=folder)
                 self.assertTrue(api.client_set_preferences(saved)["ok"])
                 prefs = api.client_preferences()
@@ -466,7 +466,7 @@ class ClientApiTests(unittest.TestCase):
                 ring.assert_called_once_with(self.store.data)
                 ring.reset_mock()
                 self.assertTrue(self.api.client_set_preferences({"language": "ja"})["ok"])
-                with TemporaryDirectory() as folder, patch("swall.groupadmin._workdir", return_value=folder):
+                with TemporaryDirectory() as folder:
                     self.assertTrue(self.api.client_set_preferences({"default_workdir": folder})["ok"])
             ring.assert_not_called()
         self.assertEqual(self.api.drawer_data()["language"], "ja")

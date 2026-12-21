@@ -402,6 +402,28 @@
       .filter(function (row) { return row.path !== cloneDir; });
   }
 
+  // Why the preview does not take a folder as a group's working folder, with the backend's codes and sentences
+  // (groupadmin.WORKDIR_REFUSED), or null. There are no folders here, so a path says what is wrong with it: "missing"
+  // (no such folder), "other", "wrong" or "bad" (a clone of another repository). The home folder, the root of a drive
+  // and a folder that another group has are told as they are.
+  function mockWorkdirRefusal(path, group) {
+    function no(code, key) { return { ok: false, code: code, error: previewText(key) }; }
+    function parts(folder) { return folder.replace(/[\\/]+$/, "").split(/[\\/]+/).join("/") + "/"; }
+    if (!/^([A-Za-z]:[\\/]|\/|~)/.test(path)) return no("workdir_invalid", "preview.workdir_not_absolute");
+    if (/missing/i.test(path)) return no("workdir_invalid", "preview.workdir_not_found");
+    var mine = parts(path);
+    if (/^([A-Za-z]:|~|)\/$/.test(mine) || /^([A-Za-z]:)?\/(Users|home)\/[^/]+\/$/.test(mine)) {
+      return no("workdir_invalid", "preview.workdir_too_wide");
+    }
+    var taken = mockState.groups.some(function (g) {
+      var theirs = g.group !== group && g.workdir ? parts(g.workdir) : "";
+      return theirs && (mine.indexOf(theirs) === 0 || theirs.indexOf(mine) === 0);
+    });
+    if (taken) return no("workdir_overlap", "preview.workdir_other_group");
+    if (/other|bad|wrong|invalid/i.test(path)) return no("workdir_mismatch", "preview.workdir_origin_mismatch");
+    return null;
+  }
+
   // The .bridge/contracts.md that a new bridge would get. File content, like the bridge template it imitates:
   // the backend reads "成员名单" and the "待填" cell back from the file, so none of it is interface text.
   /* i18n-exempt-begin: preview repository file content (contracts.md), never translated */
@@ -3930,9 +3952,9 @@
       return Promise.resolve({ ok: true, group: groupObj.group, label: cleanLabel });
     },
 
-    // A group's working folder (the sidebar's working folder card). The preview takes any absolute path, except
-    // ones that name what goes wrong: "missing" (no such folder), "other" (a clone of another repository) and, with
-    // the reminder ticked, "tracked" (Git tracks its .claude/settings.local.json). sessionHooks: the card's tick;
+    // A group's working folder (the sidebar's working folder card). The preview takes any path mockWorkdirRefusal
+    // does not refuse, except, with the reminder ticked, one with "tracked" (Git tracks its
+    // .claude/settings.local.json). sessionHooks: the card's tick;
     // omitted, the folder linked now keeps what it has and another one gets the reminder (Claude is the sample
     // analysis backend). runningHooks: the tick of the hooks for running sessions (the handoff dialog's, the
     // card's second one): true turns the reminder on as well, false takes only them out.
@@ -3951,15 +3973,8 @@
         return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
       }
       var path = typeof folder === "string" ? folder.trim() : "";
-      if (!/^([A-Za-z]:[\\/]|\/|~)/.test(path)) {
-        return Promise.resolve({ ok: false, code: "workdir_invalid", error: previewText("preview.workdir_not_absolute") });
-      }
-      if (/missing/i.test(path)) {
-        return Promise.resolve({ ok: false, code: "workdir_invalid", error: previewText("preview.workdir_not_found") });
-      }
-      if (/other/i.test(path)) {
-        return Promise.resolve({ ok: false, code: "workdir_mismatch", error: previewText("preview.workdir_origin_mismatch") });
-      }
+      var refusal = mockWorkdirRefusal(path, groupObj.group);
+      if (refusal) return Promise.resolve(refusal);
       var same = groupObj.workdir === path;
       var hooks = runningHooks === true ? true : typeof sessionHooks === "boolean" ? sessionHooks
         : (same ? groupObj.session_hooks !== false : true);
@@ -4107,9 +4122,8 @@
         if (check.code === "already_added") {  // i18n: wire
           return check;
         }
-        if (cleanWorkdir && /bad|invalid|wrong/i.test(cleanWorkdir)) {
-          return { ok: false, code: "join_failed", error: previewText("preview.workdir_origin_mismatch") };
-        }
+        var refusal = cleanWorkdir ? mockWorkdirRefusal(cleanWorkdir, check.key) : null;
+        if (refusal) return refusal;
         var isReadonly = check.code === "readonly";  // i18n: wire
         var key = check.key;
         var label = key.split("/")[1] || key;
@@ -4166,6 +4180,8 @@
       if (/readonly|nopush/i.test(slug)) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.no_push_access") });
       }
+      var refusal = workdir ? mockWorkdirRefusal(workdir, slug) : null;
+      if (refusal) return Promise.resolve(refusal);
       var me = mockState.me || "mistfin";
       /* i18n-exempt-begin: preview user content (the bridge files written to the repository) */
       var files = {
@@ -4217,9 +4233,8 @@
       if (!saved || saved.preview_hash !== previewHash) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.preview_hash_mismatch") });
       }
-      if (cleanWorkdir && /bad|invalid|wrong/i.test(cleanWorkdir)) {
-        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.workdir_origin_mismatch") });
-      }
+      var refusal = cleanWorkdir ? mockWorkdirRefusal(cleanWorkdir, slug) : null;
+      if (refusal) return Promise.resolve(refusal);
       if (/pushfail/i.test(slug)) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.push_rejected") });
       }

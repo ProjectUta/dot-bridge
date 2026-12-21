@@ -708,6 +708,11 @@ html[data-theme="dark"] .setup-callout--danger {
   transition: border-color 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
 
+/* A folder that was refused marks its field until it changes (workdir_field.js). */
+.setup-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 .setup-input:disabled,
 .setup-input[readonly] {
   opacity: 0.72;
@@ -759,6 +764,25 @@ html[data-theme="dark"] .setup-callout--danger {
 
 .setup-inline-note.is-hidden-el {
   display: none;
+}
+
+/* A hint with what could not be done said in its place (.field-note, as in the sidebar): right under the field, and
+   nothing moves. The note on the picker can come while the reason of a refusal is there: it goes under it. */
+.setup-field-note {
+  row-gap: var(--df-sp-3);
+}
+
+.setup-field-note > .setup-inline-note {
+  grid-row: 2;
+  justify-self: start;
+}
+
+.setup-field-note > .setup-hint {
+  grid-row: 1 / span 2;
+}
+
+.setup-field-note > :not(.is-hidden-el) ~ .setup-hint {
+  visibility: hidden;
 }
 
 /* Language segmented cards */

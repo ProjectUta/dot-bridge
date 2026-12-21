@@ -1,14 +1,14 @@
 """Folders on this computer that look like a clone of a group's repository: suggested as its working folder.
 
 Only suggestions. Nothing is linked, written or kept; the page lists them and the user picks one, which then goes
-through the usual checks (groupadmin._workdir). Three places are looked at, none of them deeper:
+through the usual checks (groupadmin.check_workdir). Three places are looked at, none of them deeper:
 - the default working folder, the folders directly in it and its owner/name folder (where a group's folder goes in
   Dot Bridge's own work folder, the default when none is set);
 - the folders Claude Code has opened: the names of the "projects" in .claude.json in the home folder (nothing else
   of that file), and only folders on this computer;
 - the folders next to another group's working folder (directly in its parent).
 A folder counts when its Git configuration, read as a file (no Git process is started), has an origin that names the
-group's repository, read as a link is read when joining (groupadmin.parse_link). Left out: the group's own folder,
+group's repository, read as a link is read when joining (groupadmin.github_repo). Left out: the group's own folder,
 the other groups' folders and every folder that linking refuses anyway (the home folder, the root of a drive, a
 folder in or around this installation other than its work folder, its data, a group's clone, the one chosen for the
 group being joined among them). The look is bounded: so many entries, about a second, so many results. Nothing is
@@ -24,7 +24,7 @@ import threading
 import time
 
 from .executable import ROOT
-from .groupadmin import _configured, parse_link
+from .groupadmin import _configured, github_repo, misplaced
 
 SOURCES = ("default", "claude", "sibling")
 RESULTS = 5                     # suggestions at most
@@ -496,9 +496,7 @@ class _Search:
         config = git_config_path(folder)
         raw = _read(config, GIT_CONFIG) if config else None
         url = origin_url(raw.decode("utf-8-sig", "replace")) if raw else None
-        if not url or not url.startswith(("https://github.com/", "git@github.com:")):
-            return
-        if parse_link(url).casefold() != self.key:
+        if (github_repo(url or "") or "").casefold() != self.key:
             return
         path = folder.resolve(strict=True)
         mark = os.path.normcase(str(path))
@@ -511,14 +509,10 @@ class _Search:
             self.found.append({"path": str(path), "source": source})
 
     def refuses(self, path):
-        """What linking refuses for this group anyway: the home folder, a drive's root, a folder in or around this
-        installation other than one in its work folder, its data (the groups' clones), a group's clone (this group's
-        too, the one chosen while joining among them) or another group's folder (groupadmin._workdir and
-        _check_locations)."""
-        if path.parent == path or path == self.home_path:
-            return True
-        root = self.root_path
-        if root is not None and (path.is_relative_to(root) or root.is_relative_to(path)) \
-                and not path.is_relative_to(root / "work"):
+        """What linking refuses for this group anyway (groupadmin.check_workdir): a misplaced folder (the home
+        folder, a drive's root, in or around this installation other than in its work folder), its data (the groups'
+        clones), a group's clone (this group's too, the one chosen while joining among them) or another group's
+        folder."""
+        if misplaced(path, self.home_path, self.root_path):
             return True
         return any(path.is_relative_to(other) or other.is_relative_to(path) for other in self.refused)

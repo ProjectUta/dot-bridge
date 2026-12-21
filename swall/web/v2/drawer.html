@@ -24,6 +24,7 @@
   <script src="devices.js" defer></script>
   <script src="handoff_dialog.js" defer></script>
   <script src="group_tags.js" defer></script>
+  <script src="workdir_field.js" defer></script>
   <script src="drawer.js" defer></script>
 </head>
 <body>
@@ -202,7 +203,10 @@
 
           <div class="sheet-field is-hidden-el" id="add-join-workdir-wrap">
             <label class="setting-label" for="add-group-workdir" data-i18n="groupadmin.workdir_label">关联本机工作目录（可选）</label>
-            <input class="remark-input" id="add-group-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径" data-i18n-attr="placeholder:groupadmin.workdir_placeholder">
+            <div class="sheet-input-row">
+              <input class="remark-input" id="add-group-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径" data-i18n-attr="placeholder:groupadmin.workdir_placeholder">
+              <button class="btn-soft sheet-inline-btn" id="add-group-workdir-choose-btn" type="button" data-i18n="groupadmin.workdir_choose_btn">选择文件夹…</button>
+            </div>
             <div class="workdir-found is-hidden-el" id="add-group-workdir-found" role="group" aria-labelledby="add-group-workdir-found-label">
               <div class="workdir-found-label" id="add-group-workdir-found-label" data-i18n="groupadmin.workdir_found_label">在本机找到：</div>
               <div class="workdir-found-list" id="add-group-workdir-found-list"></div>
@@ -235,7 +239,10 @@
 
           <div class="sheet-field">
             <label class="setting-label" for="bridge-workdir" data-i18n="groupadmin.workdir_label">关联本机工作目录（可选）</label>
-            <input class="remark-input" id="bridge-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径" data-i18n-attr="placeholder:groupadmin.workdir_placeholder">
+            <div class="sheet-input-row">
+              <input class="remark-input" id="bridge-workdir" type="text" autocomplete="off" placeholder="留空或填写本地仓库路径" data-i18n-attr="placeholder:groupadmin.workdir_placeholder">
+              <button class="btn-soft sheet-inline-btn" id="bridge-workdir-choose-btn" type="button" data-i18n="groupadmin.workdir_choose_btn">选择文件夹…</button>
+            </div>
             <div class="workdir-found is-hidden-el" id="bridge-workdir-found" role="group" aria-labelledby="bridge-workdir-found-label">
               <div class="workdir-found-label" id="bridge-workdir-found-label" data-i18n="groupadmin.workdir_found_label">在本机找到：</div>
               <div class="workdir-found-list" id="bridge-workdir-found-list"></div>

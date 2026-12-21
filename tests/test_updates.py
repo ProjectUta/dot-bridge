@@ -362,6 +362,7 @@ Object.assign(window.DotBridgeData, {
   updateStatus: async () => ({ok: true, available: "0.10.3", notes, can_install: true}),
   updatePreview: () => new Promise(resolve => { finish = resolve; })
 });
+require("./workdir_field.js");   // as drawer.html, before drawer.js
 require("./drawer.js");
 const body = get("app-update-modal-body");
 const rendered = () => body.children.flatMap(card => card.children)
@@ -397,6 +398,7 @@ Object.assign(api, {
   drawer: async () => ({groups: Object.keys(statuses).map(group => ({group})), pending: [], starred: []}),
   upgradeBridgeStatus: async group => statuses[group]
 });
+require("./workdir_field.js");   // as drawer.html, before drawer.js
 require("./drawer.js");
 const banner = get("upgrade-banner-slot");
 const flatten = el => [el, ...el.children.flatMap(flatten)];

@@ -56,6 +56,7 @@ function page(search, protocol = "file:", hash = "", hostname = "") {
   const html = fs.readFileSync("swall/web/v2/setup.html", "utf8");
   for (const [, src] of html.matchAll(/<script src="(i18n[^"]*)\.js" defer>/g)) run(src);
   run("mock");
+  run("workdir_field");   // as setup.html, before setup.js
   return {get, window, api: window.DotBridgeData, events, run, timers, closed: () => closed};
 }
 

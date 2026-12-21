@@ -87,7 +87,7 @@ class RepositoryIsNotAGroupTests(unittest.TestCase):
                 raise ValueError("stop here")
 
             for key in (SIDE["key"], "library"):
-                with patch.object(groupadmin, "_workdir", workdir), self.assertRaisesRegex(ValueError, "stop here"):
+                with patch.object(groupadmin, "check_workdir", workdir), self.assertRaisesRegex(ValueError, "stop here"):
                     groupadmin.link_workdir(config, store, key, folder / "work")
             self.assertEqual(asked, [KEY, ""])
             linked = {"repos": [dict(SIDE, workdir=str(folder / "one")), dict(old, workdir=str(folder / "two"))]}

@@ -403,7 +403,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_choose_workdir(start=null)`
 
-打开系统的选择文件夹对话框（pywebview 的 `FileDialog.FOLDER`，Windows 与 macOS 相同），可用于选择独立的克隆目录或关联工作目录。`start` 是现有文件夹的绝对路径时从那里打开，否则同 `setup_choose_folder`：从 `default_workdir` 打开，它也不可用时从安装目录打开。只返回路径，不写文件，也不关联。取消时返回 `{"path":null}`，所选不是现有目录的绝对路径、或目录本身是符号链接或重解析点时返回 `{"ok":false,"error":"…"}`。对话框本身打不开时返回不带 `error` 的 `{"ok":false}`（系统给的报错原文不是界面语言），由页面用自己的话说。
+打开系统的选择文件夹对话框（pywebview 的 `FileDialog.FOLDER`，Windows 与 macOS 相同），用于选择独立的克隆目录，以及群的工作目录（加入、建桥的表单和“工作目录…”卡片各有“选择文件夹…”，选好的路径只填进栏里）。`start` 是现有文件夹的绝对路径时从那里打开，否则同 `setup_choose_folder`：从 `default_workdir` 打开，它也不可用时从安装目录打开。只返回路径，不写文件，也不关联。取消时返回 `{"path":null}`，所选不是现有目录的绝对路径、或目录本身是符号链接或重解析点时返回 `{"ok":false,"error":"…"}`。对话框本身打不开时返回不带 `error` 的 `{"ok":false}`（系统给的报错原文不是界面语言），由页面用自己的话说。
 
 ```json
 {"args":["D:\\Projects"],"result":{"path":"D:\\Projects\\team-chat"}}
@@ -1339,7 +1339,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 - 待审信照旧要求格式、分析结果（`none` 模式除外）和 Git 指纹有效，只读群和未完成首次审核的群在没有分析时不能转。点击时看到的版本（`blob`）与待审项不同时拒绝。
 - 已经不在待审里的信（标为已读、旧版转交时自动标了已读、忽略）只要有转交记录就能再转：交接单还在时直接用它（`source: "note"`），不在了就从已审副本（inbox 或 archive，当前已核对的提交）按记录里的指纹重建（`source: "rebuild"`），重建的交接单开头写明“上次的安全墙分析已不在本机，原文没有重新分析”。从没转过的、或者另有一版正在等待核对的，列进 `blocked`。
-- `groups` 给出每个群 AI 会在哪里打开：`workspace` 是关联的工作目录（旧的整仓群是它自己的克隆），`workspace_state` 为 `linked`、`missing`（没关联）或 `invalid`（关联的文件夹找不到或不能用）。工作区永远不在 Dot Bridge 的数据目录或安装目录里。`reviewed_copy` 是交接单引用的已审副本 `.bridge` 文件夹。
+- `groups` 给出每个群 AI 会在哪里打开：`workspace` 是关联的工作目录（旧的整仓群是它自己的克隆），`workspace_state` 为 `linked`、`missing`（没关联）或 `invalid`（关联的文件夹找不到或不能用）。工作区永远不在 Dot Bridge 的数据目录里，也不在安装目录里，除非在它的 `work` 文件夹下（关联工作目录时收的正是这些）。`reviewed_copy` 是交接单引用的已审副本 `.bridge` 文件夹。
 - `groups[].running_hooks` 表示那个工作目录里有本安装领取交接单的钩子（UserPromptSubmit 的 handoff-inbox），连同会话报告钩子（这三条只跟提醒一起写，启动时也只在报告还在的文件夹里按现在的路径和 shell 重写；没勾过“带进交接单”、这一条或会话报告被手动删掉、后面接了自己的命令、设置文件读不懂时为 false），正在运行的会话只有这时才领得到交接单；对话框在选“交给正在运行的会话”而它没开时给“在这个文件夹的会话里带进交接单”的勾（`client_link_workdir(group, folder, true, null, true)`；勾掉时传 `false`，信件提醒原来没开的连同提醒一起关：`client_link_workdir(group, folder, true, false, false)`）。`groups[].session_hooks` 是那里信件提醒的勾，同工作目录卡片（`client_workdir_candidates`）：已关联时是那个文件夹现在有没有会话报告钩子，没关联时是关联时会不会写；对话框在关联文件夹时以它为勾的初始值。
 - `sessions` 列出各群工作目录里登记过的 Claude Code 会话（SessionStart 钩子登记，SessionEnd 注销，每次发话更新 `last_active`；7 天没有发话的删掉），最近活动的在前：`id` 是会话的键（会话 ID 的摘要，ID 本身只留在本机的 `data/sessions/`），`short` 是 ID 的前 8 位，`started_at`、`source`（`startup`、`resume`、`clear`、`compact`、`fork`，或在钩子打开前就开着的会话为 null）、`title`（会话自定的标题或 null）、`group`、`tool`（`claude-code`）、`folder`。不绑进 `token`。
 - `token` 绑定这次的信件版本、来源、工作区和去处列表，交给 `handoff_confirm`。
@@ -1405,7 +1405,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_set_device_handoff_folder(folder)`
 
-写锁。设备消息没有群的工作目录：转给 AI 时在这里选的文件夹里打开（对话框里的“选择文件夹…”）。规则同工作目录：已存在的绝对路径，不能是主目录、磁盘根目录，也不能与 Dot Bridge 的数据目录或安装目录重叠；不合格时返回 `code: "workdir_invalid"`。
+写锁。设备消息没有群的工作目录：转给 AI 时在这里选的文件夹里打开（对话框里的“选择文件夹…”）。规则同工作目录：已存在的绝对路径，不能是主目录、磁盘根目录，也不能与 Dot Bridge 的数据目录或安装目录重叠（安装目录的 `work` 文件夹下可以）；不合格时返回 `code: "workdir_invalid"`。
 
 ```json
 {"args": ["/work/notes"], "result": {"ok": true, "folder": "/work/notes"}}
@@ -1965,11 +1965,13 @@ main.py send-status ID [--json]
 | `sha_mismatch` | 同上 | 安装包的 SHA-256 与更新清单不符 |
 | `launch_failed` | 同上 | 安装程序没有启动 |
 | `busy` | 同上 | 另一次安装正在进行。更新本身没有问题，稍后再试 |
-| `workdir_invalid` | `client_link_workdir`，以及选了工作目录的 `client_add_group`、`client_create_bridge_*` | 文件夹不存在、不是 Git 工作树的根目录，或是用户主目录、磁盘根目录 |
-| `workdir_mismatch` | 同上 | 文件夹的 `origin` 不是这个群的仓库 |
+| `workdir_invalid` | `client_link_workdir`，以及选了工作目录的 `client_add_group`、`client_create_bridge_*` | 文件夹不存在、不是 Git 工作树的根目录，或是用户主目录、磁盘根目录。`client_set_preferences` 的 `default_workdir` 与 `client_set_device_handoff_folder` 不收某个文件夹时也用它，规则见各自一节 |
+| `workdir_mismatch` | 同上 | 文件夹的 `origin` 不是这个群的仓库，或不是一个仓库的地址（例如末尾多一个斜杠） |
 | `workdir_overlap` | 同上 | 文件夹与 Dot Bridge 的安装目录、数据目录或别的群的目录重叠 |
 | `workdir_settings` | 同上，以及 `client_unlink_workdir` | 关联时：文件夹的 `.claude/settings.local.json`（或它所在的目录）是链接或读不懂，不能自动合并。更改或解除时：旧文件夹的设置里还有本安装的钩子，但它（或它所在的目录、它的备份）是链接或读不懂，不能自动撤掉。文件原样留着，改好后再试 |
 | `workdir_tracked` | `client_link_workdir`（`session_hooks` 或 `running_hooks` 为 `true`） | 文件夹的 `.claude/settings.local.json` 或它的备份已被 Git 跟踪，或该仓库的 `.gitignore` 让 Git 不忽略它们：写进去的本机路径和账号会被提交进群仓库，所以不写。让 Git 不再跟踪它（`git rm --cached`），或不勾信件提醒再关联 |
+
+`workdir_invalid`、`workdir_mismatch`、`workdir_overlap` 说的是选的文件夹本身不合适：规则与每条原因的说法都在 `groupadmin.check_workdir`、`WORKDIR_REFUSED` 一处，页面的工作目录栏（`workdir_field.js`，加入、建桥、“工作目录…”卡片和安装引导共用）见到它们就把栏标出来，改了才去掉。`workdir_settings`、`workdir_tracked` 是往文件夹里写设置的问题，只说原因。
 
 `announce_send` 部分失败时，`code` 在 `results` 的对应项里。写锁被占用时返回的“正在处理上一个操作”没有 `code`。
 
@@ -2126,7 +2128,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |
 | send | `{to,body}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |
 | read | `{id}` | 来信 ID，核对原文后将本机签名回执入队 |
-| handoff | `{id,target}` | 普通消息概述。目标取转交去处（TargetView）的 `options`。预览另给 `targets`、`workspace`、`workspace_state`：消息带的项目标签对上本机已登记项目时用那个项目的文件夹，否则用为设备消息选的文件夹（`client_set_device_handoff_folder`），都不会是 Dot Bridge 的数据目录或安装目录。确认的结果同 `handoff_confirm` 的 `outcome`、`code`、`error`，不排回执，消息保持原样，可以再转 |
+| handoff | `{id,target}` | 普通消息概述。目标取转交去处（TargetView）的 `options`。预览另给 `targets`、`workspace`、`workspace_state`：消息带的项目标签对上本机已登记项目时用那个项目的文件夹，否则用为设备消息选的文件夹（`client_set_device_handoff_folder`），都不会是 Dot Bridge 的数据目录，也不会是安装目录里 `work` 文件夹以外的地方。确认的结果同 `handoff_confirm` 的 `outcome`、`code`、`error`，不排回执，消息保持原样，可以再转 |
 
 #### `client_devices_start_preview(action, values)`
 

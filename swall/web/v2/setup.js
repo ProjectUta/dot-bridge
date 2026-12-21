@@ -981,8 +981,7 @@
       /* per item: not saved yet; why it could not be saved (a text or a key) */
       dirty: { handoff: false, workdir: false },
       errors: { handoff: "", workdir: "" },
-      picking: false,
-      pickerSeq: 0,
+      round: 0,   /* a folder picker opened before a preset of the preview was chosen has no part in what is shown now */
       pickerNoteKey: ""
     },
     installJob: {
@@ -1743,10 +1742,9 @@
       box.classList.toggle("is-hidden-el", !reason);
     });
 
-    if (prefWorkdirChooseBtnEl) {
-      setDisabled(prefWorkdirChooseBtnEl, draft.picking);
-      prefWorkdirChooseBtnEl.setAttribute("aria-busy", draft.picking ? "true" : "false");
-    }
+    if (!draft.errors.workdir) prefWorkdirField.clear();
+    var picking = prefWorkdirField.sync(false);
+    prefWorkdirChooseBtnEl.setAttribute("aria-busy", picking ? "true" : "false");
     if (prefWorkdirPickerNoteEl) {
       setText(prefWorkdirPickerNoteEl, draft.pickerNoteKey ? t(draft.pickerNoteKey) : "");
       prefWorkdirPickerNoteEl.classList.toggle("is-hidden-el", !draft.pickerNoteKey);
@@ -1754,7 +1752,7 @@
     if (document.activeElement !== prefWorkdirInputEl) {
       prefWorkdirInputEl.value = draft.default_workdir || "";
     }
-    prefWorkdirClearBtnEl.disabled = !prefWorkdirInputEl.value.trim() || draft.picking;
+    prefWorkdirClearBtnEl.disabled = !prefWorkdirInputEl.value.trim() || picking;
     renderLaterButton();
   }
 
@@ -1771,51 +1769,34 @@
     return state.prefDraft.dirty.handoff || state.prefDraft.dirty.workdir;
   }
 
-  function chooseWorkdirFolder() {
-    if (state.prefDraft.picking) return;
-    var seq = state.prefDraft.pickerSeq + 1;
-    state.prefDraft.pickerSeq = seq;
-    state.prefDraft.pickerNoteKey = "";
-
-    var invoke;
-    if (window.DotBridgeData && typeof window.DotBridgeData.setupChooseFolder === "function") {
-      invoke = function () { return window.DotBridgeData.setupChooseFolder(); };
-    } else {
-      state.prefDraft.pickerNoteKey = "pref_workdir_picker_unavailable";
-      renderPrefsStep();
-      prefWorkdirInputEl.focus();
-      return;
-    }
-
-    state.prefDraft.picking = true;
-    renderPrefsStep();
-
-    Promise.resolve().then(invoke).then(function (res) {
-      if (state.prefDraft.pickerSeq !== seq) return;
-      state.prefDraft.picking = false;
-      if (!res || typeof res !== "object" || res.ok === false) {
-        state.prefDraft.pickerNoteKey = (res && res.unavailable)
-          ? "pref_workdir_picker_unavailable"
-          : "pref_workdir_picker_failed";
-        renderPrefsStep();
-        reveal(prefWorkdirPickerNoteEl);
-        return;
-      }
+  // The default working folder's field (workdir_field.js, as the sidebar's three): "Choose folder…" opens the picker
+  // where the backend says; the folder picked goes into the field and is saved, as one typed there is.
+  var prefWorkdirField = window.DotBridgeWorkdirField.attach({
+    input: prefWorkdirInputEl,
+    choose: prefWorkdirChooseBtnEl,
+    owner: function () { return state.prefDraft.round; },
+    draw: renderPrefsStep,
+    pick: function () {
       state.prefDraft.pickerNoteKey = "";
-      if (typeof res.path === "string" && res.path.trim()) {
-        changePref("workdir", res.path);
-        prefWorkdirInputEl.value = res.path;
-      }
+      return window.DotBridgeData.setupChooseFolder();
+    },
+    typed: function () {
+      changePref("workdir", prefWorkdirInputEl.value);
+      renderPrefStatus();
+    },
+    picked: function (path) {
+      changePref("workdir", path);
       renderPrefsStep();
       savePreferences();
-    }).catch(function () {
-      if (state.prefDraft.pickerSeq !== seq) return;
-      state.prefDraft.picking = false;
-      state.prefDraft.pickerNoteKey = "pref_workdir_picker_failed";
+    },
+    cancelled: savePreferences,
+    failed: function (res) {
+      state.prefDraft.pickerNoteKey = res && res.unavailable ? "pref_workdir_picker_unavailable" : "pref_workdir_picker_failed";
       renderPrefsStep();
       reveal(prefWorkdirPickerNoteEl);
-    });
-  }
+    },
+    say: function (res) { sayUnsaved("workdir", res); }
+  });
 
   // A language set elsewhere on this page (the handshake) redraws the wizard once it has data;
   // selectLanguage below changes state.lang first, so its own call to setLang finds nothing to do here.
@@ -1887,9 +1868,8 @@
       // Changed again while this was on its way: the newer choice saves itself, and this answer is not about it.
       if (current() !== value) return done;
       if (!done) {
-        draft.errors[item] = (res && res.error) || "pref_save_fail";
-        renderPrefStatus();
-        reveal(prefErrorEls[item]);
+        if (item === "workdir") prefWorkdirField.fail(res);
+        else sayUnsaved(item, res);
         return false;
       }
       draft.dirty[item] = false;
@@ -1897,6 +1877,12 @@
       else if (state.prefs) state.prefs.default_workdir = value;
       return reloadPrefs();
     });
+  }
+
+  function sayUnsaved(item, res) {
+    state.prefDraft.errors[item] = (res && res.error) || "pref_save_fail";
+    renderPrefStatus();
+    reveal(prefErrorEls[item]);
   }
 
   /* The saved values as the backend has them now. Only the preferences: a whole check takes seconds, and drawing
@@ -3923,8 +3909,7 @@
     state.selectedProviderId = "api-openai";
     state.apiFormDrafts = {};
     state.apiFeedback = { kind: "", text: "" };
-    state.prefDraft.picking = false;
-    state.prefDraft.pickerSeq += 1;
+    state.prefDraft.round += 1;
     state.prefDraft.pickerNoteKey = "";
     state.aiTab = null;
     state.devices.checkedForLogin = null;
@@ -3969,10 +3954,6 @@
     loadAllData({ forceDevices: true });
   });
 
-  prefWorkdirInputEl.addEventListener("input", function () {
-    changePref("workdir", prefWorkdirInputEl.value);
-    renderPrefStatus();
-  });
   prefWorkdirInputEl.addEventListener("change", function () { savePreferences(); });  // the field is left
   prefWorkdirInputEl.addEventListener("keydown", function (ev) {
     if (ev.key !== "Enter" || ev.isComposing) return;
@@ -3980,12 +3961,8 @@
     savePreferences();
   });
 
-  if (prefWorkdirChooseBtnEl) {
-    prefWorkdirChooseBtnEl.addEventListener("click", chooseWorkdirFolder);
-  }
-
   prefWorkdirClearBtnEl.addEventListener("click", function () {
-    prefWorkdirInputEl.value = "";
+    prefWorkdirField.set("");
     changePref("workdir", "");
     renderPrefsStep();
     prefWorkdirInputEl.focus();
