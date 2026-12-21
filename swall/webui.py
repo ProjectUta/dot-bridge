@@ -31,6 +31,7 @@ from .clientapi import CLIENT_METHODS, CLOSE_ACTIONS, SETUP_METHODS, ClientApi
 from . import handoff, session_inbox
 from . import settings as prefs
 from .handoff import available_targets, open_handoff, require_analysis, write_merged_handoff
+from . import locations
 from .locations import reviewed_copy
 from .i18n import t
 from .leaving import Leaving
@@ -466,7 +467,7 @@ class Api(ClientApi):
         self._window = None
         self._config = config
         self._store = store
-        hooks.startup(store.data.parent, config, store.data)   # nothing new; a moved portable folder followed
+        hooks.startup(locations.root_of_data(store.data), config, store.data)   # nothing new; a moved portable folder followed
         self._staging = device_staging.Staging(store)
         self._repos = {group_key(r): r for r in config["repos"]}
         self._write_lock = Lock()
@@ -600,7 +601,6 @@ class Api(ClientApi):
             option["detail"] = i18n.diagnostic(option["detail"], lang)
         saved_settings = self._settings()
         from . import running
-        from .portable import bundled
         tray_enabled = running.autostart(self._store.data, prefs.value(saved_settings, "tray_enabled"))
         close_action = self._close_action(saved_settings)
         hotkey = prefs.value(saved_settings, "hotkey")
@@ -620,7 +620,7 @@ class Api(ClientApi):
         reminder_mode, _ = backends.reminder_setting(saved_settings)
         return {"backend": backends.mode(self._config, saved_settings).chosen,
                 "skip_notice": t("no_ai_confirm", lang), "options": options, "language": lang, "tray_enabled": tray_enabled,
-                "portable": bundled(self._store.data.parent),
+                "portable": locations.bundled(locations.root_of_data(self._store.data)),
                 "close_action": close_action, "hotkey": hotkey, "remarks": remarks, "reminder_mode": reminder_mode, **group_settings,
                 "handoff_targets": self._target_view(fresh=True, settings=saved_settings),
                 "languages": [{"id": k, "label": v} for k, v in i18n.LANGS.items()]}
@@ -861,7 +861,7 @@ class Api(ClientApi):
             except ValueError as error:
                 blocked.append(dict(ref=ref, code="blocked", error=_write_error(error, lang)))
         groups = []
-        root = self._group_config_path().parent.resolve()
+        root = locations.root_of_config(self._group_config_path())
         for group in dict.fromkeys(letter["ref"]["group"] for letter in letters):
             repo = self._repos[group]
             folder, status = handoff.workspace_view(repo, self._store.data, settings)
@@ -2000,9 +2000,8 @@ def _webview_storage(data, folder="webview"):
     """A fresh WebView2 profile for this window. Called while holding its window lock, so every
     other entry belongs to a window that has closed or is still closing: sharing its profile attaches the
     new window to a browser process that is exiting, or to a folder pywebview is deleting."""
-    from .portable import bundled
     root = data / folder
-    if bundled(data.parent):
+    if locations.bundled(locations.root_of_data(data)):
         root = data / "webview" / ("setup" if folder == "setup-webview" else "review")
         if root.resolve() != root:
             raise ValueError(root)
@@ -2491,7 +2490,8 @@ def _device_snapshot(state):
 def _watch_ui(api, token, stop, wait_request=None):
     data = api._store.data
     directory = data / "ui-requests"
-    paths = [data / name for name in ("state.json", "settings.json", "health.json", "queue", desktop.SCAN_ASKED)]
+    paths = [data / "state.json", locations.settings_file(data),
+             *(data / name for name in ("health.json", "queue", desktop.SCAN_ASKED))]
     previous = None
     device_snapshot = None
     tray_path, tray_seen, hotkey_failed = data / "tray.json", None, None
@@ -3071,7 +3071,8 @@ def _choose_folder(api, start=None, *, unopened=None, chat=False):
     picker itself fails, a copy of unopened comes back if one is given; otherwise the error is raised."""
     import webview
 
-    for directory in (start, api._default_workdir(api._settings()), str(api._group_config_path().parent.resolve())):
+    for directory in (start, api._default_workdir(api._settings()),
+                      str(locations.root_of_config(api._group_config_path()))):
         if (isinstance(directory, str) and directory.isprintable() and Path(directory).is_absolute()
                 and os.path.isdir(directory)):
             break
@@ -3122,7 +3123,7 @@ class _Wizard(Api):
 
     @_write
     def _complete_setup(self):
-        root = self._group_config_path().parent.resolve()
+        root = locations.root_of_config(self._group_config_path())
         if not setupapi.required_ready(root, self._config) or not setupapi.choice_ready(self._config, self._store.data):
             return {"ok": False, "error": t("setup_needed", self._lang())}
         write_json(self._store.data / "setup.json", {
@@ -3239,7 +3240,7 @@ def run_setup(config, store, *, config_path=None):
             return False
         pid = owner.get("pid")
         if (sys.platform == "win32" and type(pid) is int and pid > 0
-                and desktop._canonical_windows_owner(store.data.parent, pid, setup=True)):
+                and desktop._canonical_windows_owner(locations.root_of_data(store.data), pid, setup=True)):
             desktop._focus_windows(pid)
         with _mutex(lock.guard):   # in one step, as _last_look does: see there
             closing = owner.get("closing") or read_json(lock.path) != owner
@@ -3272,7 +3273,7 @@ def run_setup(config, store, *, config_path=None):
             vibrant = sys.platform == "darwin" and _mac_vibrancy()
             url = (Path(__file__).with_name("web") / "v2/setup.html").as_uri()
             url += "#setup-window" + (f"?step={step}" if step else "")
-            version = health.install_code(store.data.parent)
+            version = health.install_code(locations.root_of_data(store.data))
             title = _setup_title(_window_language(api), version)
             window = webview.create_window(
                 title, url, width=width, height=height, x=x, y=y,

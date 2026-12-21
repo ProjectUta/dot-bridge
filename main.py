@@ -16,14 +16,15 @@ if sys.flags.isolated:
     # -I omits the script directory. Import the reviewed copy alongside this entry point.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-# 同 swall.executable.ROOT。swall 的模块都在用到的函数里导入：哪个模块坏了，scan 也先记下“开始”（swall.health）。
+# 同 swall.locations.ROOT（tests.test_locations 核对）。swall 的模块都在用到的函数里导入：哪个模块坏了，scan 也先记下
+# “开始”（swall.health），会话钩子只要 main.py 和 swall/session_inbox.py。
 ROOT = Path(__file__).resolve().parent
 MAX_ANALYSIS_TIMEOUT = 600   # 更长的分析放不进 14 分钟的自限（swall.health.T_KILL）
 
 
 def _read_config():
-    from swall.portable import config_at
-    return config_at(ROOT / "config.json")
+    from swall import locations
+    return locations.read_config(locations.config_path(ROOT))
 
 
 def load_config():
@@ -33,6 +34,7 @@ def load_config():
 
 
 def validate_config(config):
+    from swall import locations
     from swall.groups import normalize
     from swall.changes import DEFAULT_BUDGET
     from swall.updates import source
@@ -71,8 +73,7 @@ def validate_config(config):
                 or ".." in branch or "@{" in branch or "//" in branch or branch == "@"
                 or re.search(r"[\x00-\x20\x7f~^:?*\[\\]", branch)):
             raise ValueError("分支名无效")
-        path = Path(os.path.expandvars(repo["path"])).expanduser()
-        repo["path"] = str((ROOT / path).resolve())
+        repo["path"] = str(locations.resolve_config_value(repo["path"], ROOT))
 
 
 class CommandLine(argparse.ArgumentParser):
@@ -202,6 +203,7 @@ def cli():
 
 
 def mention_repo(repos, name, message):
+    from swall import locations
     from swall.groups import group_key
     if name is not None:
         selected = next((r for r in repos if group_key(r) == name), None)
@@ -213,10 +215,18 @@ def mention_repo(repos, name, message):
     # Only the user-supplied path selects among trusted config entries. Never open it.
     source = Path(os.path.abspath(message))
     for location in (source, Path.cwd()):
-        matches = [r for r in repos if location.is_relative_to(Path(r["path"]))]
+        matches = locations.groups_holding(repos, location)
         if len(matches) == 1:
             return matches[0]
     raise ValueError("无法确定消息所属仓库，请用 --repo 指定已配置的仓库名")
+
+
+def _data_folder(store=None):
+    """The store's data folder, else this installation's (swall.locations.data_dir)."""
+    if store is not None:
+        return store.data
+    from swall import locations
+    return locations.data_dir(ROOT)
 
 
 def _script_language(store=None):
@@ -224,7 +234,7 @@ def _script_language(store=None):
     installation's (i18n.effective: the saved one, else the display language)."""
     from swall import i18n
     lang = os.environ.get("DOTBRIDGE_LANG")
-    return lang if lang in i18n.LANGS else i18n.current(store.data if store is not None else ROOT / "data")
+    return lang if lang in i18n.LANGS else i18n.current(_data_folder(store))
 
 
 def _note(phase, value):
@@ -312,17 +322,15 @@ def _repo_arg(args):
 
 
 def _report_project(path, config):
-    """返回唯一匹配的登记项或固定错误文案。只用标准库，首行输出前就能确定范围。"""
+    """返回唯一匹配的登记项或固定错误文案。只用标准库（swall.locations 也只用标准库），首行输出前就能确定范围。"""
     try:
         if path is not None:
-            target = Path(path).expanduser().resolve()
+            from swall import locations
             # 托管克隆和关联工作目录都可以启动会话，同一登记项只算一次。
-            matches = [r for r in config["repos"] if isinstance(r, dict) and r.get("path")
-                       and any(value and (ROOT / Path(os.path.expandvars(value)).expanduser()).resolve() == target
-                               for value in (r["path"], r.get("workdir")))]
-            if len(matches) == 1:
-                return matches[0], None
-            if matches:
+            repo, why = locations.group_for_folder(config, path, ROOT)
+            if repo is not None:
+                return repo, None
+            if why == "ambiguous":
                 return None, "该仓库路径对应多个登记项目"
     except REPORT_ERRORS:
         pass
@@ -332,8 +340,8 @@ def _report_project(path, config):
 def _setup_hint(data, config=None):
     # A broken installation must never suppress the independent health verdict.
     try:
-        from swall import i18n, setupapi
-        if not setupapi.required_ready(data.parent, config):
+        from swall import i18n, locations, setupapi
+        if not setupapi.required_ready(locations.root_of_data(data), config):
             return i18n.t("setup_needed", i18n.current(data))
     except REPORT_ERRORS:
         pass
@@ -350,9 +358,10 @@ def health_command(as_json, data):
         now = health.now()
         result = verdict.one_shot(data, now)
         lines = verdict.cli_lines(data, now, verdict=result)
-        from swall import backends, i18n, toolrun
+        from swall import backends, i18n, locations, toolrun
         try:
-            config = toolrun.configuration(data.parent)   # this installation's, as the scan sees it (backends.mode)
+            # this installation's, as the scan sees it (backends.mode)
+            config = toolrun.configuration(locations.root_of_data(data))
         except (OSError, ValueError, RecursionError):
             config = {}
         if backends.selection(config, data)[0] == "none":
@@ -647,7 +656,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
         # output path as invalid IDs. Help is only valid by itself.
         if len(argv) == 2 and argv[1] in ("-h", "--help"):
             from swall import i18n
-            lang = i18n.current(store.data if store else ROOT / "data")
+            lang = i18n.current(_data_folder(store or None))
             _say(i18n.t("ff_help" if argv[0] == "ff-reviewed" else "verify_help", lang))
             _say(f"main.py {argv[0]} --id HANDOFF_ID" + (" [--yes]" if argv[0] == "ff-reviewed" else ""))
             return 0
@@ -659,23 +668,24 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
         else:
             token = args.id[0] if len(args.id) == 1 else ""
             yes = getattr(args, "yes", False)
-        return review_command(store or Store(ROOT / "data"), load_config if config is None else lambda: config,
+        return review_command(store or Store(_data_folder()), load_config if config is None else lambda: config,
                               token, fast_forward=argv[0] == "ff-reviewed", yes=yes)
     args = cli().parse_args(argv)
     if args.command == "health":
-        return health_command(args.json, store.data if store is not None else ROOT / "data")
+        return health_command(args.json, _data_folder(store))
     if args.command in ("tray", "open"):
-        return desktop_command(args, store.data if store is not None else ROOT / "data")
+        return desktop_command(args, _data_folder(store))
     phase = "config"
     try:
-        config_path = ROOT / "config.json" if config is None else None
+        from swall import locations
+        config_path = locations.config_path(ROOT) if config is None else None
         if config is None:
             config = load_config()
         phase = "run"
         from swall.groups import group_key
         from swall.scan import ack, scan, selftest, session_report
         from swall.state import Store
-        store = store if store is not None else Store(ROOT / "data")
+        store = store if store is not None else Store(_data_folder())
         if args.command in ("send", "handoff", "send-status"):
             from swall import sendcli
             cwd_repo = None
@@ -702,7 +712,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             return 0
         if args.command in ("create-bridge", "invite", "announce", "leave-group", "upgrade-bridge"):
             from swall import bridgeadmin
-            path = config_path or store.data.parent / "config.json"
+            path = config_path or locations.config_path(locations.root_of_data(store.data))
             if args.command == "create-bridge":
                 result = bridgeadmin.create_bridge(path, store, args.link, clone_dir=args.clone_dir, platform=args.platform,
                                                    agents_line=args.agents_line, workdir=args.workdir,
@@ -759,7 +769,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             return 0
         if args.command in ("add-group", "link-workdir"):
             from swall import groupadmin
-            path = config_path or store.data.parent / "config.json"
+            path = config_path or locations.config_path(locations.root_of_data(store.data))
             if args.command == "add-group":
                 result = groupadmin.add_group(path, store, args.link, clone_dir=args.clone_dir, workdir=args.workdir, me=args.me,
                                               branch=args.branch, dry_run=args.dry_run, gh_runner=gh_runner)

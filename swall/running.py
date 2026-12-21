@@ -11,7 +11,7 @@ from pathlib import Path
 import sys
 import time
 
-from . import health
+from . import health, locations
 
 RUNNING = "running"
 SYSTEM_QUIT = "system"
@@ -169,7 +169,7 @@ def wanted(data, state):
         return False
     if state.kind != CLOSED:
         return state.kind == CRASHED
-    settings = health.read(Path(data) / "settings.json")
+    settings = health.read(locations.settings_file(data))
     return isinstance(settings, dict) and settings.get("tray_enabled") is True
 
 

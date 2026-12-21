@@ -6,7 +6,7 @@ import os
 from threading import Event, Thread
 import time
 
-from .. import desktop, health
+from .. import desktop, health, locations
 from ..state import Store
 from .core import ASSETS, BLINK_SECONDS, CHECK_SECONDS, DEFAULT_HOTKEY, parse_hotkey
 from ..settings import value
@@ -187,7 +187,7 @@ def run(tray, bell):
         try:
             if not resident.stopped.is_set():
                 webui._run_locked(load_config(), Store(tray.data), lock.token, focus, resident=resident,
-                                  config_path=ROOT / "config.json")
+                                  config_path=locations.config_path(ROOT))
         except Exception as error:
             tray.error = str(error)[:200]
         finally:
@@ -227,7 +227,7 @@ def _run_icon(tray, bell, sidebar_open=lambda: False):
         nonlocal active_hotkey, registration_failure
         if not nid.hwnd:
             return
-        settings = health.read(tray.data / "settings.json")
+        settings = health.read(locations.settings_file(tray.data))
         raw = value(settings, "hotkey")
         try:
             parsed = parse_hotkey(raw)

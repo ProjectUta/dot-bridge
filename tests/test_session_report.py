@@ -267,6 +267,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertTrue(lines[0].startswith(UNSCOPED), text)
         self.assertTrue(any(line.startswith("[bridge] 会话报告出错：程序语法错误") for line in lines[1:]), text)
+        verdict = (copy / "swall" / "verdict.py").read_text(encoding="utf-8")
         (copy / "swall" / "verdict.py").write_text("raise SystemExit(4)\n", encoding="utf-8")
         code, lines, text = self.run_copy(copy, "verdict-exit")
         self.assertEqual(code, 0, text)
@@ -276,6 +277,13 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertTrue(lines[0].startswith("[bridge] 安全墙：状态读不出。"), text)
         self.assertTrue(any(line.startswith("[bridge] 会话报告出错：程序语法错误") for line in lines[1:]), text)
+        # swall/locations.py, which health, verdict and running import: the first line all the same.
+        (copy / "swall" / "scan.py").write_text(scan, encoding="utf-8")
+        (copy / "swall" / "verdict.py").write_text(verdict, encoding="utf-8")
+        (copy / "swall" / "locations.py").write_text("def broken(:\n", encoding="utf-8")
+        code, lines, text = self.run_copy(copy, "locations")
+        self.assertEqual(code, 0, text)
+        self.assertTrue(lines[0].startswith("[bridge] 安全墙：状态读不出。"), text)
 
     def test_sc25_an_unusable_stdout_encoding_still_gives_the_first_line(self):
         # stdout 的 encoding 用不了：算预算用的 _as_printed 不能抛（抛了第一行就丢、钩子非 0 退出），照原文打印

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import credstore, ghauth, i18n, registration, startup
+from . import credstore, ghauth, i18n, locations, registration, startup
 from .remove_portable import RECEIPT, package_names
 from .state import _mutex, read_json, write_json
 
@@ -49,14 +49,18 @@ _APP_DIRS = {"swall", "bridge-template", "docs", "tests", "__pycache__", "venv"}
 _OLD_FILES = {".safety-wall-install", "dot bridge.cmd", "install_snapshot.py", "install_venv.py",
               "install_windows.ps1", "uninstall_windows.ps1", "install_mac.sh", "uninstall_mac.sh",
               "requirements-ui.txt", "requirements-ui-build.txt"}
-_REPORT = "data/windows-migration.json"
+_REPORT = "windows-migration.json"   # in the data folder (_report)
+
+
+def _report(root):
+    return locations.data_dir(root) / _REPORT
 
 
 def prune(root):
     receipt = read_json(root / RECEIPT)
-    required = {"main.py", "Dot Bridge.exe", "swall/VERSION", "runtime/portable.json",
-                "runtime/cpython/python.exe", "runtime/cpython/pythonw.exe"}
-    code = {name for name in required if not name.startswith("runtime/")}
+    python = {locations.bundled_python_name(windowed=windowed) for windowed in (False, True)}
+    required = {"main.py", "Dot Bridge.exe", "swall/VERSION", locations.VERSIONS, *python}
+    code = {name for name in required if not name.startswith(locations.RUNTIME + "/")}
     if (not isinstance(receipt, dict) or not code <= receipt.keys()
             or not all((root / name).is_file() for name in required)
             or root.resolve() != root or (root / ".git").exists()):
@@ -64,15 +68,14 @@ def prune(root):
     package_names(receipt)  # Reject unsafe or protected paths before the first deletion.
     shipped = {root / name for name in (*receipt, RECEIPT)}
     for p in (sys.executable, sys.prefix, sys.base_prefix):
-        if Path(p).resolve().is_relative_to(root / "venv"):
+        if Path(p).resolve().is_relative_to(locations.venv_dir(root)):
             raise PermissionError("venv")
     loaded = {Path(m.__file__).resolve() for m in list(sys.modules.values()) if getattr(m, "__file__", None)}
-    if any(p.is_relative_to(root / "venv") for p in loaded):
+    if any(p.is_relative_to(locations.venv_dir(root)) for p in loaded):
         raise PermissionError("venv")
-    projects = {Path(os.path.expandvars(str(repo[k]))).expanduser() for repo in
-                json.loads((root / "config.json").read_text("utf-8-sig"))["repos"]
+    projects = {locations.resolve_config_value(str(repo[k]), root) for repo in
+                json.loads(locations.config_path(root).read_text("utf-8-sig"))["repos"]
                 for k in ("path", "workdir") if repo.get(k)}
-    projects = {(root / p).resolve() for p in projects}
     removed = 0
 
     def visit(path):
@@ -99,8 +102,7 @@ def prune(root):
     for path in root.iterdir():
         if path.name.casefold() in _APP_DIRS | _OLD_FILES or path.suffix.lower() in {".pyc", ".pyo"}:
             visit(path)
-    for name in ("runtime/webview2", "data/setup-webview"):
-        path = root / name
+    for path in (locations.runtime_dir(root) / "webview2", locations.data_dir(root) / "setup-webview"):
         if os.path.lexists(path):
             visit(path)
     return removed
@@ -111,7 +113,7 @@ def rewrite_integrations(root):
     the one place that writes there (hooks.migrate)."""
     import install_snapshot as installer
     from . import hooks
-    old = (root / "venv/Scripts/python.exe", root / "venv/python.exe")
+    old = (locations.venv_python(root, platform="win32"), locations.venv_dir(root) / "python.exe")
     current = installer.venv_python(root)
     if current in old or not current.is_file():
         raise FileNotFoundError(current)
@@ -120,7 +122,7 @@ def rewrite_integrations(root):
 
 def shortcuts(root, enabled):
     target = root / "Dot Bridge.exe"
-    old = root / "venv/Scripts/pythonw.exe"
+    old = locations.venv_python(root, windowed=True, platform="win32")
     args = {f'-I "{root / "main.py"}" {verb}'.casefold()
             for verb in ("open", "tray", "tray --autostart", "review")}
     for kind in (2, 16, 7):
@@ -161,21 +163,22 @@ def credentials(root):
 
 
 def upgrade(root):
-    data = root / "data"
+    data = locations.data_dir(root)
     if (sys.platform != "win32" or root.resolve() != root or (root / ".git").exists()
             or not all((root / f).is_file() for f in
-                       ("installed_commit.txt", "main.py", "runtime/portable.json", RECEIPT))):
+                       ("installed_commit.txt", "main.py", locations.VERSIONS, RECEIPT))):
         return
     with _mutex(data / ".upgrade.guard", wait=180):
-        report = read_json(root / _REPORT, {})
+        report = read_json(_report(root), {})
         marker = root / ".legacy-upgrade"
         if marker.exists() or not report:
-            legacy = any((root / f).exists() for f in
-                         ("venv", ".safety-wall-install", "runtime/webview2", "data/setup-webview",
-                          ".legacy-uninstaller", "data/portable-upgrade.json"))
+            legacy = any(path.exists() for path in
+                         (locations.venv_dir(root), root / ".safety-wall-install",
+                          locations.runtime_dir(root) / "webview2", data / "setup-webview",
+                          root / ".legacy-uninstaller", data / "portable-upgrade.json"))
             if not legacy and not marker.exists():
                 return
-            enabled = read_json(data / "settings.json", {}).get("tray_enabled", True)
+            enabled = read_json(locations.settings_file(data), {}).get("tray_enabled", True)
             if type(enabled) is not bool:
                 raise ValueError("tray_enabled")
             pending = ["apps", "files"]
@@ -185,7 +188,7 @@ def upgrade(root):
             elif legacy:
                 pending += ["tasks", "links", "hooks", "keys", "github"]
             report = dict(pending=pending, enabled=enabled, legacy=legacy, shown=False, results={})
-            write_json(root / _REPORT, report)
+            write_json(_report(root), report)
             marker.unlink(missing_ok=True)
 
         operations = dict(tasks=lambda: startup.powershell(_WINDOWS, DB_ROOT=root),
@@ -199,7 +202,7 @@ def upgrade(root):
             if key == "files" and set(report["pending"]) & {"hooks", "links", "tasks"}:
                 # Leave the old commands usable until their callers have moved.
                 report["results"][key] = False
-                write_json(root / _REPORT, report)
+                write_json(_report(root), report)
                 continue
             try:
                 action()
@@ -209,10 +212,10 @@ def upgrade(root):
             else:
                 report["results"][key] = True
                 report["pending"].remove(key)
-            write_json(root / _REPORT, report)
+            write_json(_report(root), report)
         if not report["shown"]:
             report["shown"] = True
-            write_json(root / _REPORT, report)
+            write_json(_report(root), report)
             if report["legacy"] or report["pending"]:
                 return report
 
@@ -221,7 +224,7 @@ def first_start(root):
     report = upgrade(root)
     if not report:
         return
-    lang = i18n.current(root / "data")
+    lang = i18n.current(locations.data_dir(root))
     lines = [i18n.t("upgrade_summary", lang)]
     if report["legacy"]:
         lines.append(i18n.t("upgrade_enabled" if report["enabled"] else "upgrade_disabled", lang))

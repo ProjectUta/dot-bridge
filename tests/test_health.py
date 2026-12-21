@@ -101,7 +101,13 @@ class GuardTests(unittest.TestCase):
             self.assertFalse((data / "health.json").exists())
 
     def test_h2_health_imports_only_stdlib(self):
-        self.assertEqual(import_violations(SOURCE.read_text(encoding="utf-8")), [])
+        # Of Dot Bridge's own modules, only swall.locations (where the installation is), which imports only the
+        # standard library when it is imported (read_config imports swall.portable when it is called).
+        self.assertEqual(import_violations(SOURCE.read_text(encoding="utf-8")), [".locations"])
+        top = ast.parse(SOURCE.with_name("locations.py").read_text(encoding="utf-8")).body
+        imports = "\n".join(ast.unparse(node) for node in top if isinstance(node, (ast.Import, ast.ImportFrom)))
+        self.assertEqual(import_violations(imports), [])
+        self.assertIn("import json", imports)
         # 正对照：相对导入、swall、第三方、不在清单里的标准库都要被发现。
         sample = "import json\nfrom . import state\nimport swall.state\nfrom swall import gitio\nimport requests\nimport tempfile\n"
         self.assertEqual(import_violations(sample), [".", "swall.state", "swall", "requests", "tempfile"])

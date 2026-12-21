@@ -5,27 +5,26 @@ from pathlib import Path
 import tempfile
 
 from .executable import ROOT
-
-
-def bundled(root):
-    return (root / "runtime/portable.json").is_file()
+from .locations import bundled, config_path, data_dir, gh_dir, gitconfig, settings_file
 
 
 def environment(root):
     cache = root / "cache"
     tmp = str(root / "tmp")
     return dict(TMP=tmp, TEMP=tmp, TMPDIR=tmp, PIP_CACHE_DIR=str(cache / "pip"),
-                GH_CONFIG_DIR=str(root / "data/gh"), GH_CACHE_DIR=str(cache / "gh"),
-                GH_STATE_DIR=str(root / "data/gh"), XDG_CACHE_HOME=str(cache),
-                GIT_CONFIG_GLOBAL=str(root / "data/gitconfig"), GIT_CONFIG_NOSYSTEM="1")
+                GH_CONFIG_DIR=str(gh_dir(root)), GH_CACHE_DIR=str(cache / "gh"),
+                GH_STATE_DIR=str(gh_dir(root)), XDG_CACHE_HOME=str(cache),
+                GIT_CONFIG_GLOBAL=str(gitconfig(root)), GIT_CONFIG_NOSYSTEM="1")
 
 
 def initialize(root):
     from . import private_dir
     from .state import _mutex, write_json
 
-    for name in ("tmp", "cache", "data", "data/git-home", "data/gh", "cache/gh", "cache/pip"):
-        path = root / name
+    data = data_dir(root)
+    for path in (root / "tmp", root / "cache", data, data / "git-home", gh_dir(root), root / "cache/gh",
+                 root / "cache/pip"):
+        name = path.relative_to(root).as_posix()
         if not path.exists():
             try:
                 private_dir.create(path)
@@ -38,12 +37,12 @@ def initialize(root):
     # Use each window's own storage_path, never a parent process's override.
     os.environ.pop("WEBVIEW2_USER_DATA_FOLDER", None)
     os.environ.pop("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", None)
-    with _mutex(root / "data/.portable.guard"):
-        config = root / "config.json"
+    with _mutex(data / ".portable.guard"):
+        config = config_path(root)
         if not config.exists():
             defaults = json.loads((root / "config.example.json").read_bytes())
             defaults.update(repos=[], ai_backend="none")
-            settings = root / "data/settings.json"
+            settings = settings_file(data)
             if not settings.exists():
                 write_json(settings, dict(ai_choice_pending=True))
             write_json(config, defaults)
@@ -74,7 +73,7 @@ def local_path(value, root, loading):
 
 def paths(file, value, *, loading):
     file = Path(file)
-    if not (file == ROOT / "config.json" or file.is_relative_to(ROOT / "data")) or not bundled(ROOT):
+    if not (file == config_path(ROOT) or file.is_relative_to(data_dir(ROOT))) or not bundled(ROOT):
         return value
 
     def convert(obj, field=None):
@@ -91,18 +90,14 @@ def paths(file, value, *, loading):
     return convert(value)
 
 
-def config_at(path):
-    return paths(path, json.loads(path.read_text("utf-8-sig")), loading=True)
-
-
 def first_open(root):
     """Only new installs opt in. Preserve explicit choices and externally removed shortcuts."""
     from .state import _mutex, read_json
     from .tray.core import configure_startup
 
-    data = root / "data"
+    data = data_dir(root)
     with _mutex(data / ".portable.guard"):
-        saved = read_json(data / "settings.json", {})
+        saved = read_json(settings_file(data), {})
         if "tray_enabled" not in saved:
             configure_startup(data, "enable")
         elif saved["tray_enabled"] and (data / "startup.sha256").is_file():

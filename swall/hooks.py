@@ -63,9 +63,10 @@ import threading
 
 import install_snapshot as installer
 
+from . import locations
 from .executable import ROOT
 
-REGISTRY = "data/hook_folders.json"
+REGISTRY = "hook_folders.json"   # in the data folder
 EVENTS = tuple(event for event, _ in installer.HOOK_EVENTS)
 FILES = (".claude/settings.local.json", ".claude/settings.local.json.bak")
 RULES = "CLAUDE.local.md"
@@ -98,7 +99,7 @@ def _guard(root, data=None):
             _held.depth -= 1
         return
     from .state import _mutex
-    with _mutex((Path(data) if data is not None else Path(root) / "data") / ".hooks.guard"):
+    with _mutex((Path(data) if data is not None else locations.data_dir(root)) / ".hooks.guard"):
         _held.depth = 1
         try:
             yield
@@ -107,8 +108,9 @@ def _guard(root, data=None):
 
 
 def configured(root, value):
-    """A path from config.json as Dot Bridge reads it: variables and ~ expanded, relative to the install folder."""
-    return (Path(root) / Path(os.path.expandvars(value)).expanduser()).resolve()
+    """A path from config.json as Dot Bridge reads it: variables and ~ expanded, relative to the install folder
+    (swall.locations.resolve_config_value)."""
+    return locations.resolve_config_value(value, root)
 
 
 def workdir(entry, root=ROOT):
@@ -154,7 +156,7 @@ def _key(folder):
 
 
 def registry(root):
-    return Path(root) / REGISTRY
+    return locations.data_dir(root) / REGISTRY
 
 
 def _valid_folder(r):
@@ -193,7 +195,7 @@ def _fold_old(root, rows, globals_):
     records of this registry: its CLAUDE.local.md sections and the exclude block it added (taken back with the
     folder), the global files it wrote into."""
     from .state import read_json
-    data = Path(root) / "data"
+    data = locations.data_dir(root)
     try:
         old = read_json(data / OLD_INDEX[0], {})
         old_globals = read_json(data / OLD_INDEX[1], {})
@@ -261,7 +263,7 @@ def _save(root, rows, rollback=None, globals_=None):
         document = _document(root)
         globals_ = [] if document is None else document["globals"]
     _keep(rollback, path)
-    data = Path(root) / "data"
+    data = locations.data_dir(root)
     for name in OLD_INDEX:
         _keep(rollback, data / name)
         (data / name).unlink(missing_ok=True)   # folded into this registry
@@ -988,7 +990,7 @@ def sync(root, config, *, preview=False, as_is=False):
                 f"无法确认 {folder} 的设置不会进 Git（{error}），这次没有改它",  # i18n: cli
                 f"Cannot confirm that the settings in {folder} stay out of Git ({error}); left as they are this time",
                 f"{folder} の設定が Git に入らないことを確認できないため（{error}）、今回は変更していません"))  # i18n: cli
-    data = (root / "data").resolve()
+    data = locations.data_dir(root).resolve()
     for rec in list(load(root) or ()):
         folder = Path(rec["folder"])
         if (_key(folder) in linked or not folder.is_absolute() or folder.resolve().is_relative_to(data)
@@ -1013,7 +1015,7 @@ def _withdraw(root, folder):
     the inbox at once (swall.session_inbox.withdraw_folder; the app settles it as taken back, with no notice)."""
     from . import session_inbox
     try:
-        session_inbox.withdraw_folder(Path(root) / "data", folder)
+        session_inbox.withdraw_folder(locations.data_dir(root), folder)
     except (OSError, ValueError):
         pass
 
@@ -1206,7 +1208,7 @@ def reconcile(root, config, data=None, *, add=(), add_globals=False, lang=None):
     was just shown (turning it on); nothing else gets a new one (starting, a roster change, a language change).
     Returns whether every one is as the settings say (failures are recorded for the settings to show)."""
     root = Path(root)
-    data = Path(data) if data is not None else root / "data"
+    data = Path(data) if data is not None else locations.data_dir(root)
     if not data.exists():
         return True
     from . import projects
@@ -1303,7 +1305,7 @@ def clear(root, *, preview=False):
     cannot be found cleanly, a file it cannot read or write), for the user to do by hand. The records stay, marked
     to be written again by installing over kept files while the setting is on."""
     root = Path(root)
-    data = root / "data"
+    data = locations.data_dir(root)
     residue = []
     if not data.is_dir():
         return residue
@@ -1350,7 +1352,7 @@ def startup(root, config, data=None):
     root = Path(root)
     try:
         if not config.get("repos") and not registry(root).exists() and not any(
-                (root / "data" / name).exists() for name in OLD_INDEX):
+                (locations.data_dir(root) / name).exists() for name in OLD_INDEX):
             return True
         with _guard(root, data):
             sync(root, config, as_is=True)
@@ -1449,8 +1451,7 @@ def migrate(root, old):
     working folder's hook still runs the old Python (the old one is kept until it no longer does)."""
     root = Path(root)
     current = installer.venv_python(root)
-    path = root / "config.json"
-    config = installer.portable_paths(path, json.loads(path.read_text("utf-8-sig")), True)
+    config = locations.read_config(locations.config_path(root))
     with _guard(root):
         sync(root, config)
         reconcile(root, config)

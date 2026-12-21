@@ -23,9 +23,9 @@ import copy
 import json
 from typing import Any, Callable, NamedTuple
 
+from . import locations
 from .executable import ROOT
 
-FILE = "settings.json"
 GUARD = ".settings.guard"
 THEMES = ("system", "light", "dark")
 CLOSE_ACTIONS = ("tray", "quit")   # what closing the sidebar does; none saved: not asked yet
@@ -147,10 +147,10 @@ def read(data=None):
     """The file as a dict (this installation's when data is None), with a portable installation's own paths made
     absolute. Raises FileNotFoundError when there is none and ValueError (or another OSError) when it cannot be read."""
     from .portable import paths
-    path = (ROOT / "data" if data is None else data) / FILE
+    path = locations.settings_file(locations.data_dir(ROOT) if data is None else data)
     settings = paths(path, _json(path.read_bytes()), loading=True)
     if not isinstance(settings, dict):
-        raise ValueError(FILE)
+        raise ValueError(locations.SETTINGS)
     return settings
 
 
@@ -178,7 +178,7 @@ def _write_locked(data, values):
     except FileNotFoundError:
         settings = {}
     settings.update(values)
-    write_json(data / FILE, settings)
+    write_json(locations.settings_file(data), settings)
 
 
 def write(data, values):
@@ -202,7 +202,7 @@ def remove(data, key):
             return
         if key in settings:
             del settings[key]
-            write_json(data / FILE, settings)
+            write_json(locations.settings_file(data), settings)
 
 
 def setdefault(data, key, item):
@@ -233,5 +233,5 @@ def update_group(data, field, group, update):
             groups.pop(group, None)
         else:
             groups[group] = item
-        write_json(data / FILE, settings)
+        write_json(locations.settings_file(data), settings)
         return settings

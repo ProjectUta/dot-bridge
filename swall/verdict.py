@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import health, running
+from . import health, locations, running
 
 # 红色代码，按严重程度排；图标和会话那一行显示最严重的一条。TRAY_SELF 由托盘自己判断。
 ORDER = ("NO_FILE", "STOPPED", "HUNG", "FAILING", "INTERRUPTED", "BEHIND", "REPO_FAIL", "UI_BROKEN", "NO_SUCCESS",
@@ -549,7 +549,7 @@ def _late_start(h, now, alive):
 
 
 def _crash(data, at, previous=False):
-    settings = health.read(data / "settings.json")
+    settings = health.read(locations.settings_file(data))
     enabled = not isinstance(settings, dict) or settings.get("tray_enabled", True)
     return Finding("APP_CRASHED", "red" if running.autostart(data, enabled) else "hint",
                    facts=dict(at=at, starts=0, previous=previous, current=True))
@@ -666,7 +666,7 @@ def tray_status(data, now):
                 found.append(Finding("STUCK", "hint", None, {"seconds": last_age}))
         if tray.get("icon_ok") is False:
             found.append(Finding("NO_ICON", "hint", None, {}))
-        installed = health.install_code(data.parent)
+        installed = health.install_code(locations.root_of_data(data))
         if isinstance(tray.get("code"), str) and installed and tray["code"] != installed:
             found.append(Finding("OLD_VERSION", "hint", None, {"tray": tray["code"], "installed": installed}))
     starts = tray.get("starts") if isinstance(tray.get("starts"), list) else []

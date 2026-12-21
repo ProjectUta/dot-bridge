@@ -6,6 +6,7 @@ import re
 import subprocess
 import tempfile
 
+from . import locations
 from .state import _mutex
 
 MISSING = dict(name=None, email=None, source="missing")
@@ -83,7 +84,7 @@ def _save(tools, path, row, empty):
 
 def existing(tools):
     """Inspect the private identity without importing settings or writing a guard."""
-    path = tools.root / "data/gitconfig"
+    path = locations.gitconfig(tools.root)
     try:
         if path.resolve() == path:
             row = _private(tools, path)
@@ -96,7 +97,7 @@ def existing(tools):
 
 def ensure(tools, login=None):
     """Use an existing pair, import missing fields once, or derive a matched GitHub pair."""
-    path = tools.root / "data/gitconfig"
+    path = locations.gitconfig(tools.root)
     try:
         if path.resolve() != path:
             return MISSING.copy()
@@ -111,8 +112,7 @@ def ensure(tools, login=None):
             else:
                 row = None
             if row:
-                from .portable import bundled
-                portable = bundled(tools.root)
+                portable = locations.bundled(tools.root)
                 empty = path.parent / ("git-home/git-empty" if portable else "git-empty")
                 if empty.resolve() != empty:
                     raise PermissionError

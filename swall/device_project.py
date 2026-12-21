@@ -5,7 +5,7 @@ import re
 from subprocess import SubprocessError
 from urllib.parse import quote
 
-from . import backends, groupadmin, send, settings as prefs
+from . import backends, groupadmin, locations, send, settings as prefs
 from .device_attachments import basename
 from .device_paths import clone_folder
 from .device_protocol import require
@@ -202,7 +202,7 @@ def suggest(config, store, project):
     key = project["repo"]
     default = default_folder(store, project)
     saved = store.read().get("card_workspaces", {}).get(key.casefold())
-    install = store.data.parent
+    install = locations.root_of_data(store.data)
     work = Path(prefs.default_workdir(backends.read_settings(store.data), install) or prefs.work_folder(install))
     from .projects import branches, listing
     isolated = project["branch"].startswith(("projects/", "dotbridge/"))

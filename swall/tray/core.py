@@ -11,7 +11,7 @@ from threading import Event, Thread
 import time
 import uuid
 
-from .. import desktop, health, i18n, running, verdict
+from .. import desktop, health, i18n, locations, running, verdict
 from ..settings import default
 from ..state import FileLock, device_keys, pending_keys, write_json
 
@@ -124,7 +124,7 @@ class Tray:
         self.exit_for_update = False
         self.exit_asked = False   # by the user: the menu, or the windows (ResidentTray.quit, desktop.quit_tray)
         self.left = None          # why it goes, for running.look
-        self.code = health.install_code(self.data.parent)
+        self.code = health.install_code(locations.root_of_data(self.data))
         self.icon_ok = False
         self.error = None
         self.icon = "normal"
@@ -159,7 +159,7 @@ class Tray:
         """The saved language; before one is saved (first run), the system language like the first window.
 
         An unreadable settings.json gives Chinese, as in the review window (i18n.effective for both)."""
-        return i18n.effective(health.read(self.data / "settings.json"))
+        return i18n.effective(health.read(locations.settings_file(self.data)))
 
     def group_notice(self, lang=None):
         from ..notices import pop_notice, render
@@ -451,8 +451,7 @@ def _check_updates(data):
     from .. import updates
     from ..state import Store
     try:
-        from ..portable import config_at
-        config = config_at(data.parent / "config.json")
+        config = locations.read_config(locations.config_path(locations.root_of_data(data)))
         updates.check(Store(data), config, manual=True)
     except (ValueError, OSError, RuntimeError):
         pass   # what it found, or that it could not check, is in the update panel
@@ -466,19 +465,18 @@ def _reform_hooks(data):
     folders as it should be now (hooks.startup, nothing added): a hook written for another shell than the one Claude
     Code would run it in now (Git Bash installed or removed since), or before the portable folder moved, is written
     again in the current form. Under the scan lock (linking, changing and unlinking hold it too), with the
-    configuration read under it as Dot Bridge reads it (portable.config_at). A scan holding it past a minute leaves it
+    configuration read under it as Dot Bridge reads it (locations.read_config). A scan holding it past a minute leaves it
     to the next start (opening the window, installing, upgrading and switching the backend do it too). Nothing linked
     and nothing recorded (a first start, no configuration yet): nothing to do, no lock taken."""
     from .. import hooks
-    from ..portable import config_at
     from ..state import LockBusy
-    root = data.parent
+    root = locations.root_of_data(data)
     try:
-        if not config_at(root / "config.json").get("repos") and not hooks.registry(root).exists() and not any(
-                (data / name).exists() for name in hooks.OLD_INDEX):
+        if not locations.read_config(locations.config_path(root)).get("repos") and not hooks.registry(root).exists() \
+                and not any((data / name).exists() for name in hooks.OLD_INDEX):
             return
         with FileLock(data / "scan.lock", wait=60):
-            hooks.startup(root, config_at(root / "config.json"), data)
+            hooks.startup(root, locations.read_config(locations.config_path(root)), data)
     except (LockBusy, OSError, RuntimeError, ValueError, AttributeError):
         pass
 
@@ -489,12 +487,11 @@ def open_dotbridge(data):
 
 def configure_startup(data, operation):
     """Whether Dot Bridge starts at sign-in. Whether it runs now stays as it is."""
-    root = data.parent
+    root = locations.root_of_data(data)
     if operation not in ("enable", "disable"):
         raise ValueError("未知的托盘操作")
     if sys.platform == "win32":
-        from ..portable import bundled
-        if bundled(root):
+        if locations.bundled(root):
             from .. import startup, backends
             enabled = operation == "enable"
             existed = startup.change(root, enabled)

@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zipfile
 
-from . import analyze, backends, health, i18n, notices
+from . import analyze, backends, health, i18n, locations, notices
 from .ed25519 import BASE, L, P, _decode, _multiply, ed25519_verify
 from .state import FileLock, LockBusy
 
@@ -229,7 +229,7 @@ def check(store, config, *, manual=False, now=None, fetch=None, keys=None):
     """Share the group-query local calendar, but claim just one slot per day."""
     from .invites import query_slot
     repo = source(config)
-    current = _current(store.data.parent)
+    current = _current(locations.root_of_data(store.data))
     if not current:
         return
     now = time.time() if now is None else now
@@ -279,16 +279,14 @@ def _cached(record, config, current):
 
 
 def _asset_name(m, root):
-    from .portable import bundled
-    if sys.platform == "win32" and bundled(root):
+    if sys.platform == "win32" and locations.bundled(root):
         return f"dot-bridge-{m['version']}.zip"
     return _platform_asset(m, sys.platform)
 
 
 def _installable(m, current, record, root):
-    from .portable import bundled
     minimum = m["min_upgrade_from"]
-    if bundled(root) and (sys.platform != "win32" or "runtime" not in m):
+    if locations.bundled(root) and (sys.platform != "win32" or "runtime" not in m):
         return False
     name = _asset_name(m, root)
     return (name in m["assets"] and name in record["urls"]
@@ -296,7 +294,7 @@ def _installable(m, current, record, root):
 
 
 def status(store, config, lang):
-    current = _current(store.data.parent)
+    current = _current(locations.root_of_data(store.data))
     record = store.read().get("update", {})
     if record.get("source") != source(config):
         record = {}
@@ -306,7 +304,7 @@ def status(store, config, lang):
         m = _cached(record, config, current)
         if m:
             result.update(available=m["version"], notes=m["notes"][lang],
-                          can_install=_installable(m, current, record, store.data.parent))
+                          can_install=_installable(m, current, record, locations.root_of_data(store.data)))
     except Unverified:
         result.update(error="unverified")
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -341,14 +339,14 @@ def changed_files(before, after):
 
 
 def _plan(store, config, lang):
-    current = _current(store.data.parent)
+    current = _current(locations.root_of_data(store.data))
     record = store.read().get("update", {})
     m = _cached(record, config, current)
     if not m:
         raise i18n.coded(ValueError("没有已验证的更新"), "no_update")
-    files = changed_files(_installed(store.data.parent), m["files"])
+    files = changed_files(_installed(locations.root_of_data(store.data)), m["files"])
     binding = [source(config), current, sys.platform, lang, record["raw"], files]
-    inventory = store.data.parent / "runtime/portable.json"
+    inventory = locations.runtime_versions(locations.root_of_data(store.data))
     if sys.platform == "win32" and inventory.is_file() and "runtime" in m:
         local = _json(inventory.read_bytes())
         binding.append(local)
@@ -356,7 +354,8 @@ def _plan(store, config, lang):
                                         if local.get(key) != info["version"]))
     digest = hashlib.sha256(json.dumps(binding, sort_keys=True).encode()).hexdigest()
     preview = dict(ok=True, code="ok", version=m["version"], notes=m["notes"][lang], files=files,
-                   can_install=_installable(m, current, record, store.data.parent), preview_hash=digest)
+                   can_install=_installable(m, current, record, locations.root_of_data(store.data)),
+                   preview_hash=digest)
     return preview, m, record
 
 
@@ -397,10 +396,11 @@ def _installer_command(root, payload, lang, platform):
 # Dot Bridge was running, or nobody could have asked for the update: it runs again
 # afterwards, also when the installer has failed, unless the user has quit it meanwhile.
 # Updated, it comes back with the sidebar, where the update was asked for. The installer
-# starts the tray itself; a tray that runs already makes another one end.
+# starts the tray itself; a tray that runs already makes another one end. It is given the folder to remove,
+# data/tray.json and the venv's windowed Python (swall.locations), then the installer's command line.
 _SUPERVISOR = """
 import json, pathlib, shutil, subprocess, sys
-folder, *command = sys.argv[1:]
+folder, tray, python, *command = sys.argv[1:]
 try:
     installer = subprocess.Popen(command, stdout=subprocess.DEVNULL)
     print("started", flush=True)
@@ -408,18 +408,19 @@ try:
 finally:
     shutil.rmtree(folder, ignore_errors=True)
 try:
-    left = json.loads(pathlib.Path("data/tray.json").read_bytes()).get("left")
+    left = json.loads(pathlib.Path(tray).read_bytes()).get("left")
 except (OSError, ValueError):
     left = None
 if left != "quit":
-    python = "venv/Scripts/pythonw.exe" if sys.platform == "win32" else "venv/bin/python"
-    subprocess.Popen([str(pathlib.Path(python).absolute()),
-                      "-I", "main.py", "open" if code == 0 else "tray"], stdout=subprocess.DEVNULL)
+    subprocess.Popen([python, "-I", "main.py", "open" if code == 0 else "tray"], stdout=subprocess.DEVNULL)
 """
 
 
 def _launch(root, command, folder):
-    child = subprocess.Popen([sys._base_executable, "-I", "-S", "-c", _SUPERVISOR, str(folder), *command],
+    tray = (locations.data_dir(root) / "tray.json").absolute()
+    python = locations.venv_python(root, windowed=True).absolute()
+    child = subprocess.Popen([sys._base_executable, "-I", "-S", "-c", _SUPERVISOR, str(folder), str(tray),
+                              str(python), *command],
                              cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL, start_new_session=sys.platform == "darwin",
                              creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
@@ -431,8 +432,7 @@ def _launch(root, command, folder):
 
 
 def _download(root, m, url, name, fetch):
-    from .portable import bundled
-    parent = root / ("data/update/stage" if bundled(root) else "data/update")
+    parent = locations.update_stage(root)
     if parent.resolve() != parent:
         raise i18n.coded(ValueError("更新目录无效"), "download_failed")
     parent.mkdir(parents=True, exist_ok=True)
@@ -504,7 +504,7 @@ def _stage(root, manifest, payload, repo, fetch):
 def install(store, config, lang, preview_hash, confirm=False, *, fetch=None):
     if confirm is not True:
         return dict(ok=False, error=i18n.t("setup_update_confirm_required", lang), code="confirm_required")
-    root = store.data.parent
+    root = locations.root_of_data(store.data)
     try:
         with FileLock(store.data / "update.lock", stale_after=None):
             plan, manifest, record = _plan(store, config, lang)

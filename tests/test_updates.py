@@ -430,13 +430,15 @@ class SupervisorTests(unittest.TestCase):
 
                 try:
                     os.chdir(root)
-                    with patch.object(sys, "argv", ["-c", "data/update/new", "setup", "/SILENT"]), \
+                    argv = ["-c", "data/update/new", str(root / "data/tray.json"), str(root / "venv/pythonw"),
+                            "setup", "/SILENT"]
+                    with patch.object(sys, "argv", argv), \
                             patch("subprocess.Popen", popen), patch("builtins.print"):
                         exec(compile(updates._SUPERVISOR, "supervisor", "exec"), {})
                 finally:
                     os.chdir(before)
                 self.assertEqual(calls[0], ["setup", "/SILENT"])
-                self.assertEqual([call[1:] for call in calls[1:]], [["-I", "main.py", started]] if started else [])
+                self.assertEqual(calls[1:], [[str(root / "venv/pythonw"), "-I", "main.py", started]] if started else [])
                 self.assertFalse((root / "data/update/new").exists())
 
     @unittest.skipUnless(shutil.which("node"), "Node required for mock presets")

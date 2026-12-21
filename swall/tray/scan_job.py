@@ -7,6 +7,8 @@ import subprocess
 import sys
 import _winapi as win
 
+from .. import locations
+
 
 class BasicLimits(C.Structure):
     _fields_ = [("times", C.c_int64 * 2), ("flags", W.DWORD), ("min", C.c_size_t),
@@ -36,7 +38,7 @@ class ScanJob:
             limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             if not kernel.SetInformationJobObject(self.job, 9, C.byref(limits), C.sizeof(limits)):
                 raise C.WinError(C.get_last_error())
-            exe = str(Path(sys.executable).with_name("pythonw.exe"))
+            exe = str(locations.twin(sys.executable, windowed=True))
             cmd = subprocess.list2cmdline([exe, "-I", str(root / "main.py"), "scan"])
             env = dict(os.environ, DOTBRIDGE_RUN=session, DOTBRIDGE_SCAN_ID=run_id)
             self.process, thread, _, _ = win.CreateProcess(

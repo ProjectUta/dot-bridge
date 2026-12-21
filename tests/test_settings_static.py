@@ -10,9 +10,11 @@ from swall.settings import CLOSE_ACTIONS, REMINDER_MODES, SCHEMA, THEMES
 
 ROOT = Path(__file__).resolve().parents[1]
 # A dict read from settings.json goes by one of these names, or is read and used in one go (read_json(… "settings.json"
-# …), backends.read_settings(…), a window's self._settings()).
-_RECEIVER = (r'(?:\b(?:settings|saved_settings|saved|previous)|"settings\.json"[^\n]*?\)|\b_settings\(\)'
-             r'|\bread_settings\([^()\n]*\))')
+# …) or read_json(locations.settings_file(…, with a call inside too) …), backends.read_settings(…), a window's
+# self._settings()). hooks.settings_path is another file: a working folder's Claude Code settings.
+_RECEIVER = (r'(?:\b(?:settings|saved_settings|saved|previous)|(?:"settings\.json"'
+             r'|\bsettings_file\((?:[^()\n]|\([^()\n]*\))*\))'
+             r'[^\n]*?\)|\b_settings\(\)|\bread_settings\([^()\n]*\))')
 _KEYS = "|".join(map(re.escape, SCHEMA))
 # Where the windows were left: swall.placement checks these itself (SCHEMA), and is their one reader.
 PLACED = ("drawer_bounds", "drawer_docked", "drawer_side", "chat_bounds", "chat_size")
@@ -68,7 +70,7 @@ ALLOWED = {
         "but the standard library and health (tests.test_verdict v30)",
     ("swall/verdict.py", 'settings.get("tray_enabled",'):
         "a crash is judged as of a copy that starts at sign-in unless it is known not to (red, not a hint)",
-    ("swall/migration_portable.py", '"settings.json", {}).get("tray_enabled",'):
+    ("swall/migration_portable.py", 'settings_file(data), {}).get("tray_enabled",'):
         "an old installation from before the key: it started at sign-in",
     ("swall/groupadmin.py", 'settings.get("remarks",'): "the old shape of remarks (one global table), moved to a group",
     ("swall/migration.py", 'settings.get("remarks",'): "the old shape of remarks (one global table), moved to a group",
@@ -121,11 +123,14 @@ class StaticTests(unittest.TestCase):
                   'active = backends.read_settings(data).get("ai_backend")\n'
                   'saved["tray_enabled"] = True\n'          # written: no reading
                   'del settings["handoff_target"]\n'
-                  'dock = settings.get("drawer_docked")\n')   # swall.placement's
+                  'dock = settings.get("drawer_docked")\n'   # swall.placement's
+                  'kept = read_json(locations.settings_file(data), {}).get("tray_enabled", True)\n'
+                  'nested = read_json(locations.settings_file(locations.data_dir(root)), {}).get("theme", "light")\n'
+                  'local = read_json(hooks.settings_path(repo), {}).get("theme", "light")\n')   # not ours
         self.assertEqual(sorted((line, rule) for _, line, rule, _ in own_defaults({"x.py": source})),
                          [(1, "own default"), (2, "own default"), (3, "own reading"), (4, "own reading"),
                           (5, "own default"), (6, "own list"), (7, "own hotkey"), (10, "raw read"), (11, "presence"),
-                          (12, "subscript"), (13, "raw read")])
+                          (12, "subscript"), (13, "raw read"), (17, "own default"), (18, "own default")])
 
 
 if __name__ == "__main__":

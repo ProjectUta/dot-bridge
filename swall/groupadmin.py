@@ -9,13 +9,12 @@ import tempfile
 
 import install_snapshot as installer
 
-from . import bridgetemplate, changes, history, hooks, i18n
+from . import bridgetemplate, changes, history, hooks, i18n, locations
 from .executable import ROOT
 from .gitio import Git, GitError
 from .groups import delivery_guard, group_key, group_label, normalize
 from .parser import MEMBER_NAME, parse_absent
 from .send import check_origin, gh_command
-from .portable import config_at
 from .settings import PER_GROUP
 from .state import FileLock, _plain_directory, _mutex, read_json, safe_child as _safe_child, write_json
 
@@ -44,7 +43,8 @@ def parse_link(link):
 
 
 def _configured(path):
-    return (ROOT / Path(os.path.expandvars(path)).expanduser()).resolve()
+    """A group's folder as config.json has it, resolved (swall.locations.resolve_config_value)."""
+    return locations.resolve_config_value(path, ROOT)
 
 
 def project_folder(entry):
@@ -110,7 +110,7 @@ def clone_destination(store, key, value=None, *, staging=None):
 def clone_stage(store, key, dest, preview):
     # Preview never creates the chosen folder. Publish on its own volume.
     if preview:
-        parent = store.data.parent
+        parent = locations.root_of_data(store.data)
     elif dest == clone_path(store, key):
         parent = dest.parent.parent
     else:
@@ -183,7 +183,7 @@ def _find(config, key):
 
 
 def _read_config(path):
-    return config_at(path)
+    return locations.read_config(path)
 
 
 def _lookup(config, link, runner, *, for_invite=False):
@@ -313,7 +313,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
     dest, reuse = clone_destination(store, key, clone_dir)
     folder = _workdir(workdir, key) if workdir is not None else None
     _check_locations(store, config["repos"], dest, folder)
-    root = config_path.parent.resolve()
+    root = locations.root_of_config(config_path)
     # 未审文件不检出。预检只使用自动清理的临时克隆，发布时在目标卷上暂存。
     with clone_stage(store, key, dest, dry_run or reuse) as stage:
         git = _clone(stage, key, branch)
@@ -430,7 +430,7 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
             state.setdefault("repos", {})[key] = dict(
                 last_sha=created_sha, checked_sha=created_sha, approved_sha=created_sha,
                 pending_warnings=[], scan_inputs={k: entry[k] for k in ("scope", "me", "path", "branch")})
-        root = config_path.parent.resolve()
+        root = locations.root_of_config(config_path)
         written = folder is not None and _link_hooks(root, folder, entry["me"], key, hooks.wanted(config, store.data),
                                                     undo, skipped=skipped)
         config["repos"].append(entry)
@@ -473,7 +473,7 @@ def apply_project_settings(config_path, config, store, *, folders=False, globals
     with FileLock(store.data / "scan.lock"), _mutex(store.data / ".settings.guard"):
         if config_path.is_file():
             config = _read_config(config_path)
-        root = config_path.parent.resolve()
+        root = locations.root_of_config(config_path)
         add = []
         if folders:
             add = [_configured(entry["workdir"]) for entry in config["repos"] if entry.get("workdir")]
@@ -503,7 +503,7 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         key = group_key(entry)
         folder = _workdir(workdir, key) if workdir is not None else None
         _check_locations(store, config["repos"], _configured(entry["path"]), folder, current=entry)
-        root = config_path.parent.resolve()
+        root = locations.root_of_config(config_path)
         previous = _configured(entry["workdir"]) if entry.get("workdir") else None
         same = previous is not None and previous == folder
         if previous and not same:
@@ -556,19 +556,19 @@ def _remove_plan(store, config, entry, *, include_clone=True):
     if old and not any(r is not entry and old in (r.get("name"), group_key(r)) for r in config["repos"]):
         aliases.add(old)
     state = read_json(_safe_child(store.data, "state.json"), {})
-    settings_path = _safe_child(store.data, "settings.json")
+    settings_path = _safe_child(store.data, locations.SETTINGS)
     settings = read_json(settings_path, {})
     files = set()
 
     def handoff(item):
         # Where a handoff file was before each group had a folder of its own (the folder goes as a whole below).
-        path = store.data.absolute() / "handoff" / store.handoff_path(item).name
+        path = locations.handoff_dir(store.data.absolute()) / store.handoff_path(item).name
         files.update((path, path.with_suffix(".command")))
 
-    for path in _safe_child(store.data, "handoff").glob("*.json"):
+    for path in _safe_child(store.data, locations.HANDOFF).glob("*.json"):
         if not re.fullmatch(r"[0-9a-f]{24}\.json", path.name):
             continue
-        record = read_json(_safe_child(store.data, "handoff", path.name))
+        record = read_json(_safe_child(store.data, locations.HANDOFF, path.name))
         if isinstance(record, dict) and record.get("repo") in aliases:
             files.add(path)
     for path in _safe_child(store.data, "queue").glob("*.json"):
@@ -672,13 +672,13 @@ def remove_group(config_path, store, key, *, dry_run=False):
                 folder = _configured(entry["workdir"])
                 _check_locations(store, config["repos"], clone_path(store, key), folder)
                 if not dry_run:   # as unlinking takes it back
-                    hooks.take_back(config_path.parent.resolve(), folder, entry["me"], undo)
+                    hooks.take_back(locations.root_of_config(config_path), folder, entry["me"], undo)
             if dry_run:
                 return dict(ok=True, status="将移除", key=key, workdir=entry.get("workdir"),  # i18n: cli
                             files=[str(p) for p in sorted(files | set(writes))])
             _publish(store, writes, files)
             undo.pop_all()
-        hooks.reconcile(config_path.parent.resolve(), config, store.data)   # its folder's section goes
+        hooks.reconcile(locations.root_of_config(config_path), config, store.data)   # its folder's section goes
         if clone_path(store, key) in files:
             _remove_empty(clone_path(store, key).parent)
     _withdraw(store, _configured(entry["workdir"]) if entry.get("workdir") else None)
@@ -740,14 +740,14 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
             if preview_hash is None:
                 write_json(receipt, {"preview_hash": digest, "at": now.isoformat()})
                 description = i18n.t(note, lang or "zh", **fields)
-                folder = hooks.workdir(entry, config_path.parent.resolve())
-                left = None if folder is None else hooks.leaving(config_path.parent.resolve(), folder)
+                folder = hooks.workdir(entry, locations.root_of_config(config_path))
+                left = None if folder is None else hooks.leaving(locations.root_of_config(config_path), folder)
                 if left:
                     # Leaving takes back what this installation wrote into the working folder, as unlinking does.
                     more = i18n.t("grp_leave_workdir" if left == "hook" else "grp_leave_workdir_account", lang or "zh",
                                   folder=str(folder))
                     description = i18n.t("grp_leave_also", lang or "zh", text=description, more=more)
-                if folder is not None and hooks.has_section(config_path.parent.resolve(), folder):
+                if folder is not None and hooks.has_section(locations.root_of_config(config_path), folder):
                     more = i18n.t("grp_leave_workdir_rules", lang or "zh", folder=str(folder))
                     description = i18n.t("grp_leave_also", lang or "zh", text=description, more=more)
                 return dict(ok=True, key=key, preview_hash=digest, description=description, local_only=local)
@@ -759,13 +759,13 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
                 bridgeadmin.membership_push(git, entry["branch"], base, raw, revised, store, "退出群聊成员名单")  # i18n: letter
             with _mutex(store.guard), _mutex(store.data / ".settings.guard"), ExitStack() as undo:
                 writes, files = _remove_plan(store, config, entry)
-                _leave_hooks(config_path.parent.resolve(), entry, undo)
+                _leave_hooks(locations.root_of_config(config_path), entry, undo)
                 config["repos"].remove(entry)
                 writes[config_path] = config
                 _publish(store, writes, files)
                 undo.pop_all()
-            hooks.reconcile(config_path.parent.resolve(), config, store.data)   # its folder's section goes
-            _withdraw(store, hooks.workdir(entry, config_path.parent.resolve()))
+            hooks.reconcile(locations.root_of_config(config_path), config, store.data)   # its folder's section goes
+            _withdraw(store, hooks.workdir(entry, locations.root_of_config(config_path)))
             return dict(ok=True, key=key, status="已退出", local_only=local)  # i18n: wire
 
 

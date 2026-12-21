@@ -10,6 +10,14 @@ import sys
 import tempfile
 
 
+def _locations():
+    """swall.locations beside this file (run as a script with -I, its folder is not on sys.path)."""
+    if str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from swall import locations
+    return locations
+
+
 # The real path of the interpreter a venv was built on. Run inside the venv and by this script.
 # Printed as ASCII-escaped JSON: a pipe on Windows uses the ANSI code page, which may not
 # encode the path, and a failed probe would rebuild a healthy venv on every install.
@@ -32,7 +40,7 @@ def can_probe_venv(destination, env):
     if os.name != "nt":
         return True
     base = Path(interpreter_identity())
-    if not base.is_relative_to(destination.resolve() / "runtime"):
+    if not base.is_relative_to(_locations().runtime_dir(destination.resolve())):
         return True
     for line in (env / "pyvenv.cfg").read_text("utf-8", errors="replace").splitlines():
         key, sep, value = line.partition("=")
@@ -43,7 +51,7 @@ def can_probe_venv(destination, env):
 
 def restore(destination, backup):
     if (backup / "changed").exists() or (backup / "previous").exists():
-        env = destination / "venv"
+        env = _locations().venv_dir(destination)
         if env.exists():
             env.rename(backup / "incomplete")
         if (backup / "previous").exists():
@@ -67,8 +75,8 @@ def close_review_windows(destination, release):
 
 
 def prepare(destination, release, backup, *, close_review=False):
-    env = destination / "venv"
-    python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    env = _locations().venv_dir(destination)
+    python = _locations().venv_python(destination)
     locks = [release / name for name in ("requirements-ui-build.txt", "requirements-ui.txt")]
     digest = hashlib.sha256(b"\0".join(p.read_bytes() for p in locks)).hexdigest()
     stamp = env / ".safety-wall-requirements"

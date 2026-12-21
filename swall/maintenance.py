@@ -8,7 +8,7 @@ import subprocess
 import time
 import uuid
 
-from . import desktop, health, i18n, startup
+from . import desktop, health, i18n, locations, startup
 from .remove_portable import RECEIPT, package_names
 from .state import FileLock
 
@@ -22,7 +22,7 @@ def worker(root, lang, **job):
     work = root.parent / (".dotbridge-" + uuid.uuid4().hex)
     private_dir.create(work)
     try:
-        shutil.copytree(root / "runtime/cpython", work / "python",
+        shutil.copytree(locations.bundled_python_dir(root), work / "python",
                         ignore=shutil.ignore_patterns("site-packages", "__pycache__", "test", "tcl"))
         script = work / "worker.py"
         shutil.copyfile(Path(__file__).with_name("remove_portable.py"), script)
@@ -32,7 +32,7 @@ def worker(root, lang, **job):
             # may precede process exit, while Python DLLs are still mapped.
             job["windows"] = []
             for name in ("setup.lock", "ui.lock"):
-                owner = health.read(root / "data" / name)
+                owner = health.read(locations.data_dir(root) / name)
                 if isinstance(owner, dict) and type(owner.get("pid")) is int and owner["pid"] > 0:
                     job["windows"].append(owner["pid"])
             for name in ("registration.py", "replace_portable.py"):
@@ -81,14 +81,13 @@ def plan(root):
     if root.parent == root or (root / ".git").exists() or root.resolve() != root:
         raise ValueError(root)
     program = package_names(json.loads((root / RECEIPT).read_bytes()))
-    if (root / "runtime/portable.json").is_file():
+    if locations.bundled(root):
         program.add("runtime")
     if not {"main.py", "swall", "Uninstall.exe", "runtime"} <= program:
         raise ValueError(root)
     program.update({"tmp", "cache", "data", "tools", "config.json", "__pycache__", "empty-hooks"})
-    from .portable import config_at
     from .state import read_json
-    config = config_at(root / "config.json")
+    config = locations.read_config(locations.config_path(root))
     keep = {"文件", "项目"}  # i18n: wire
     for repo in config["repos"]:
         for key in ("path", "workdir"):
@@ -96,8 +95,8 @@ def plan(root):
                 path = (root / repo[key]).resolve()
                 if path.is_relative_to(root) and path != root:
                     keep.add(str(path.relative_to(root)))
-    settings = read_json(root / "data/settings.json", {})
-    projects = read_json(root / "data/projects.json", {})
+    settings = read_json(locations.settings_file(locations.data_dir(root)), {})
+    projects = read_json(locations.data_dir(root) / "projects.json", {})
     for value in (settings.get("device_save_dir"), settings.get("default_workdir"),
                   *projects.get("created", {}).values(), *settings.get("card_workspaces", {}).values()):
         if isinstance(value, str) and value:
@@ -155,7 +154,7 @@ def execute(root, lang, delete, *, confirmed=False, shown=None):
         raise ValueError(root)
     lines = [i18n.t("remove_keep", lang), *repos]
     failed = False
-    for key, action in (("remove_stop", lambda r: stop(r / "data")),
+    for key, action in (("remove_stop", lambda r: stop(locations.data_dir(r))),
                         ("remove_hooks", clean_rules), ("remove_links", clean_entries)):
         label = i18n.t(key, lang)
         try:
@@ -178,7 +177,7 @@ def execute(root, lang, delete, *, confirmed=False, shown=None):
 
 
 def uninstall(root):
-    lang = i18n.current(root / "data")
+    lang = i18n.current(locations.data_dir(root))
     def text(key):
         return i18n.t(key, lang)
     try:
@@ -208,7 +207,7 @@ def uninstall(root):
             delete_files = delete.Checked
         finally:
             form.Dispose()
-        with FileLock(root / "data/update.lock", stale_after=None):
+        with FileLock(locations.data_dir(root) / "update.lock", stale_after=None):
             lines = execute(root, lang, delete_files, confirmed=True, shown=keep)
         if not lines:
             return 0

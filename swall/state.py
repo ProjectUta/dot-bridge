@@ -14,6 +14,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+from . import locations
+
 try:
     # Windows 上读者按 health.read 的方式（带 FILE_SHARE_DELETE）开着 state.json、settings.json 时 os.replace 会被拒；
     # replace_file 改用 POSIX 语义的改名，其余和 os.replace 一样。
@@ -381,7 +383,7 @@ class Store:
     def handoff_dir(self, group):
         """Each group's handoff files are in a folder of their own: opening one shows no other group's."""
         digest = hashlib.sha256(self.key(group).encode("utf-8", "surrogatepass")).hexdigest()[:16]
-        return self.data.absolute() / "handoff" / ("g-" + digest)
+        return locations.handoff_dir(self.data.absolute()) / ("g-" + digest)
 
     def handoff_path(self, item):
         digest = hashlib.sha256(self.item_key(item).encode("utf-8", "surrogatepass")).hexdigest()[:24]
