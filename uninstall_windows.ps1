@@ -44,7 +44,7 @@ try {
     $env:DOTBRIDGE_LANG = Get-DotBridgeLanguage
     $isInstall = (Test-Path -LiteralPath (Join-Path $dir 'installed_commit.txt') -PathType Leaf) -and
                  (Test-Path -LiteralPath (Join-Path $dir 'main.py') -PathType Leaf)
-    $python = Join-Path $dir 'venv\Scripts\python.exe'
+    $python = Get-DotBridgePython $dir
     $hasConfig = Test-Path -LiteralPath (Join-Path $dir 'config.json') -PathType Leaf
 
     # 卸载后还在不在群里：决定要不要通知、通知什么。

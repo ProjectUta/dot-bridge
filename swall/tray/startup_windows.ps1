@@ -27,7 +27,7 @@ function Get-DotBridgePaths([string]$Directory, [string]$ScanTask) {
     $name = 'Dot Bridge'
     [pscustomobject]@{
         Root = $directory
-        Exe = Join-Path $directory 'venv\Scripts\pythonw.exe'
+        Exe = Get-DotBridgePython $directory -Windowed
         Main = Join-Path $directory 'main.py'
         Task = "$ScanTask-Tray"
         Name = $name
@@ -121,7 +121,7 @@ function Test-DotBridgeOwner($Task) {
 function Test-DotBridgeScanTask($Task, [string]$Directory) {
     $actions = @($Task.Actions)
     return $Task -and (Test-DotBridgeOwner $Task) -and $actions.Count -eq 1 -and
-        $actions[0].Execute -ieq (Join-Path $Directory 'venv\Scripts\pythonw.exe') -and
+        $actions[0].Execute -ieq (Get-DotBridgePython $Directory -Windowed) -and
         $actions[0].WorkingDirectory -ieq $Directory -and
         $actions[0].Arguments -ieq ('-I "{0}\main.py" scan' -f $Directory)
 }
@@ -583,6 +583,6 @@ if ($MyInvocation.InvocationName -ne '.') {
             [IO.Directory]::CreateDirectory((Split-Path -Parent $paths.Record)) | Out-Null
             Write-DotBridgeRecord $paths '-' $false
         }
-        Set-DotBridgeStartup $paths ($Operation -eq 'enable') (Join-Path $Root 'venv\Scripts\python.exe')
+        Set-DotBridgeStartup $paths ($Operation -eq 'enable') (Get-DotBridgePython $Root)
     } finally { $lock.ReleaseMutex(); $lock.Dispose() }
 }

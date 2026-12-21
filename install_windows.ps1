@@ -615,8 +615,9 @@ if ($DryRun -and -not $NoTask) {
     $committed = $true
     $changes.Clear()
     Write-Output (Get-DotBridgeText "Dot Bridge 已安装 / installed $workingDir" "Installed Dot Bridge in $workingDir" "Dot Bridge 導入完了 $workingDir")
+    $venvPython = Get-DotBridgePython $workingDir
     & $python -I -B $helper --activate $workingDir @wizardArgs
-    if ($LASTEXITCODE) { Write-Warning (Get-DotBridgeText "已安装，设置未完成。请运行 & '$workingDir\venv\Scripts\python.exe' -I '$workingDir\main.py' setup" "Installed. Setup incomplete. Run & '$workingDir\venv\Scripts\python.exe' -I '$workingDir\main.py' setup" "導入済み。設定未完了。実行してください & '$workingDir\venv\Scripts\python.exe' -I '$workingDir\main.py' setup") }
+    if ($LASTEXITCODE) { Write-Warning (Get-DotBridgeText "已安装，设置未完成。请运行 & '$venvPython' -I '$workingDir\main.py' setup" "Installed. Setup incomplete. Run & '$venvPython' -I '$workingDir\main.py' setup" "導入済み。設定未完了。実行してください & '$venvPython' -I '$workingDir\main.py' setup") }
 }
 } catch {
     $failure = $_
