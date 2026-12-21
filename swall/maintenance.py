@@ -21,7 +21,7 @@ def worker_home(root, update):
     """Where the temporary worker (a copy of the bundled Python running remove_portable) goes: an update's inside the
     installation, in data/update (an update never replaces data/); an uninstall's beside the folder it deletes, as it
     cannot run from inside it (the dialog says where: remove_worker). remove_portable checks the same."""
-    return root / "data/update" if update else root.parent
+    return locations.update_dir(root) if update else root.parent
 
 
 def worker(root, lang, **job):
@@ -190,7 +190,7 @@ def pending_letters(root):
     and device messages wait there too, not counted as letters): deleting data/ loses them."""
     from .state import read_json
     try:
-        outbox = read_json(root / "data/state.json", {}).get("outbox", {})
+        outbox = read_json(locations.data_dir(root) / "state.json", {}).get("outbox", {})
     except (OSError, ValueError, AttributeError):
         return 0
     return sum(isinstance(task, dict) and task.get("kind") == "compose"

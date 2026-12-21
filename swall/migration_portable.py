@@ -69,7 +69,7 @@ def _old_pythons(root):
     there by their SHA-256 (about 100 MB left behind once the venv is gone). One prune stopped deleting half way
     (a file in use) is still found by the executable left of the two: prune deletes them and the receipt last."""
     found = []
-    runtime = root / "runtime"
+    runtime = locations.runtime_dir(root)
     for folder in runtime.iterdir() if runtime.is_dir() else ():
         receipt = folder / ".pbs-sha256"
         if not _OLD_PYTHON.fullmatch(folder.name) or folder.resolve() != folder or not receipt.is_file():

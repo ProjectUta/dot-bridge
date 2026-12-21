@@ -250,7 +250,7 @@ class UpgradeTests(unittest.TestCase):
         # That mention was all that held it: changed by the user, the next start finishes the cleanup.
         settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"command": "mine.py"}]}]}}))
         migration.upgrade(self.root)
-        report = json.loads((self.root / migration._REPORT).read_text("utf-8"))
+        report = json.loads(migration._report(self.root).read_text("utf-8"))
         self.assertEqual((report["pending"], report["results"]["hooks"], report["results"]["files"]), ([], True, True))
         self.assertNotIn("old_python", report)
         self.assertFalse(old.exists())
@@ -374,7 +374,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(migration._old_pythons(self.root), [folder])
         migration.upgrade(self.root)
         self.assertFalse(folder.exists())
-        self.assertEqual(json.loads((self.root / migration._REPORT).read_text("utf-8"))["pending"], [])
+        self.assertEqual(json.loads(migration._report(self.root).read_text("utf-8"))["pending"], [])
 
     def test_bad_manifest_and_in_use_interpreter_block_cleanup(self):
         with patch.object(migration.sys, "executable", str(self.root / "venv/Scripts/python.exe")):
