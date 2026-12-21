@@ -388,14 +388,28 @@ def _ps_quote(text):
     return "'" + re.sub(f"([{_PS_QUOTES}])", r"\1\1", text) + "'"
 
 
+class _NotSure:
+    """git_bash where it cannot tell: false, as none."""
+
+    def __bool__(self):
+        return False
+
+    def __repr__(self):
+        return "NOT_SURE"
+
+
+NOT_SURE = _NotSure()
+
+
 def git_bash(environ=None):
     """The Git Bash Claude Code runs a hook in on Windows, found as it finds it, or None (then it runs a hook in
     PowerShell): CLAUDE_CODE_GIT_BASH_PATH when it is an absolute path to a file named bash or sh; else bin/bash.exe
     of Git for Windows in its default folders; else of the Git installation of the first git.exe on PATH, in its cmd/
     or bin/. A Git with no bin/bash.exe, as MinGit (Dot Bridge's own Git is one), has no Git Bash; nor is any other
-    bash on PATH Git Bash (System32's starts WSL). Where it is not sure, none: the first git in mingw64/bin (a Git Bash
-    terminal's PATH), as Claude Code may not go up from there (a hook written for sh would then run nowhere; one
-    written for PowerShell names its shell). Read each time it is asked: installing or removing Git changes it."""
+    bash on PATH Git Bash (System32's starts WSL). Where it is not sure, NOT_SURE, false as none: the first git in
+    mingw64/bin (a Git Bash terminal's PATH) of a Git that has bin/bash.exe, as Claude Code may not go up from there
+    (a new hook written for sh would then run nowhere; one written for PowerShell names its shell; one already there
+    keeps its shell: swall.hooks). Read each time it is asked: installing or removing Git changes it."""
     environ = os.environ if environ is None else environ
     named = environ.get("CLAUDE_CODE_GIT_BASH_PATH")
     if named and Path(named).is_absolute() and Path(named).name.lower() in _BASH_NAMES and Path(named).is_file():
@@ -409,8 +423,9 @@ def git_bash(environ=None):
             continue
         place = Path(directory)
         bash = place.parent / "bin/bash.exe"
-        top = place.parent.name.lower() not in ("mingw64", "mingw32", "clangarm64")
-        return bash if top and place.name.lower() in ("cmd", "bin") and bash.is_file() else None
+        if place.parent.name.lower() in ("mingw64", "mingw32", "clangarm64"):
+            return NOT_SURE if (place.parent.parent / "bin/bash.exe").is_file() else None
+        return bash if place.name.lower() in ("cmd", "bin") and bash.is_file() else None
     return None
 
 
@@ -419,6 +434,18 @@ def hook_shell():
     hook naming no shell runs in, in every version of Claude Code that has hooks), "powershell" on Windows without
     Git Bash (the hook names it: hook_entry)."""
     return "bash" if os.name != "nt" or git_bash() else "powershell"
+
+
+def hook_shell_sure():
+    """Whether hook_shell knows the shell Claude Code runs a hook in: not where git_bash cannot tell (NOT_SURE)."""
+    return os.name != "nt" or git_bash() is not NOT_SURE
+
+
+def entry_shell(entry):
+    """The shell a hook entry of this installation's is written for: "powershell" when it names it or is in
+    PowerShell's form (_ps_command), else "bash"."""
+    named = isinstance(entry, dict) and entry.get("shell") == "powershell"
+    return "powershell" if named or _PS_HOOK.match(_command_text(entry)) else "bash"
 
 
 def hook_command(root, folder, sub=REPORT, shell=None):
@@ -573,13 +600,15 @@ def invalid_constant(value):
                                      f"JSON に無効な数値があります · {value}"))
 
 
-def _merge_event(event, groups, entries, forms, roots, path):
+def _merge_event(event, groups, entries, forms, roots, path, kept=None):
     """One event's hook groups with this installation's hooks (entries: {subcommand: entry}) in the current form:
     each where its older form was (in a group without a matcher), the missing ones after them, or in a group of their
-    own; what the user set on the entry found first (a timeout) stays, its shell as the current form has it. A hook of
-    another installation stays (a stale one, its main.py gone, goes); so does one of this installation with the
-    user's commands after it. Returns (groups, whether one of this installation's was there)."""
-    merged, placed, home, ours, first = [], [], None, False, {}
+    own; what the user set on the entry found first (a timeout) stays, its shell as the current form has it. kept:
+    {shell: {subcommand: entry}} when the ones there keep the shell they are written for (merge_settings), each
+    written in its own shell's current form, the missing ones as entries has them. A hook of another installation
+    stays (a stale one, its main.py gone, goes); so does one of this installation with the user's commands after it.
+    Returns (groups, whether one of this installation's was there)."""
+    merged, placed, home, ours, first, shells = [], [], None, False, {}, {}
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
             raise ValueError(_installer_text(f"{event} 条目缺少 hooks 数组", f"A {event} entry has no hooks array",
@@ -592,7 +621,9 @@ def _merge_event(event, groups, entries, forms, roots, path):
                 mine = sub
             if mine is not None and mine not in first and isinstance(entry, dict):
                 first[mine] = {key: value for key, value in entry.items() if key != "shell"}
-    written = {sub: dict(first.get(sub, {}), **entry) for sub, entry in entries.items()}
+                shells[mine] = entry_shell(entry)
+    written = {sub: dict(first.get(sub, {}), **(kept[shells[sub]][sub] if kept and sub in shells else entry))
+               for sub, entry in entries.items()}
     for group in groups:
         keep = []
         for entry in group["hooks"]:
@@ -664,7 +695,7 @@ def _running_there(hooks, forms, roots):
     return False
 
 
-def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, aliases=()):
+def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, aliases=(), keep_shells=False):
     """Merges this installation's hooks (the session report; with running the three for running sessions) in the
     current form (hook_shell; what the user set on an entry, a timeout, stays) and env.BRIDGE_ME into folder's Claude
     settings. keep_me: a BRIDGE_ME of another value already there stays as it is (rewriting the hooks to keep what is
@@ -672,7 +703,9 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
     again in the current form where the one taking handoffs in is there (_running_there), never added where it is
     not. aliases: other spellings of root its hooks there were written with (through a link, before a portable
     folder moved: recorded, swall.hooks.aliases), each such hook this installation's, written again where it is with
-    root's spelling (not kept as another installation's with a second one added)."""
+    root's spelling (not kept as another installation's with a second one added). keep_shells: the hooks already
+    there keep the shell they are written for (entry_shell; only the install folder and the form are written again),
+    the new ones follow hook_shell (swall.hooks: where Git Bash cannot be told)."""
     path = folder / ".claude/settings.local.json"
     shell = hook_shell()
     snippet = {"env": {"BRIDGE_ME": me}, "hooks": {event: [{"hooks": rows}] for event, rows in
@@ -713,7 +746,9 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
                 raise ValueError(_installer_text(f"{event} 必须是数组", f"{event} must be an array",
                                                  f"{event} は配列にしてください"))
             entries = {sub: hook_entry(root, folder, sub, shell) for sub in subs}
-            hooks[event], _ = _merge_event(event, groups, entries, forms, roots, path)
+            by_shell = ({form: {sub: hook_entry(root, folder, sub, form) for sub in subs}
+                         for form in ("bash", "powershell")} if keep_shells else None)
+            hooks[event], _ = _merge_event(event, groups, entries, forms, roots, path, by_shell)
         kept = keep_me and isinstance(env.get("BRIDGE_ME"), str) and env["BRIDGE_ME"] != me
         if not kept:
             if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:

@@ -19,7 +19,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, STAGING_PREFIX, WINDOWS_FILES,
+from install_snapshot import (BACKENDS, MARKER, MARKER_HEAD, NOT_SURE, STAGING_PREFIX, WINDOWS_FILES, git_bash,
                               build_dotbridge_app, check_destination, configured_backend, identity_records, main,
                               hook_command, hook_entry, install, marker_text, merge_settings, prepare_config, publish,
                               quote_path,
@@ -879,11 +879,16 @@ function Set-DotBridgeStartup {}
         self.assertFalse((self.program / ".claude").exists())
         settings = json.loads((workdir / ".claude/settings.local.json").read_text("utf-8"))
         self.assertEqual(settings["env"]["BRIDGE_ME"], "Alice")
+        # For the shell the installer found (its PATH), or, where it cannot tell (NOT_SURE: a Git Bash terminal's
+        # PATH), for sh as it was written (swall.hooks.keeps_shells).
+        found = git_bash(dict(os.environ, PATH=str(self.commands) + os.pathsep + os.environ["PATH"]))
+        shell = "bash" if found or found is NOT_SURE else "powershell"
         self.assertEqual(settings["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-                         hook_command(self.destination, workdir))
+                         hook_command(self.destination, workdir, shell=shell))
         # Written again, and nothing more: upgrading never adds the hooks for running sessions (critic S4), only
         # the user's tick in the handoff dialog does (an older B5 build wrote them into every such folder).
-        self.assertEqual(settings["hooks"], {"SessionStart": [{"hooks": [hook_entry(self.destination, workdir)]}]})
+        self.assertEqual(settings["hooks"], {"SessionStart": [{"hooks": [hook_entry(self.destination, workdir,
+                                                                                    shell=shell)]}]})
 
 
 class InstallConfigTests(unittest.TestCase):
@@ -1761,6 +1766,8 @@ class InstallConfigTests(unittest.TestCase):
         self.assertTrue((private / ".claude/settings.local.json").exists())
 
     def test_create_merge_replace_backup_and_repeat(self):
+        if git_bash() is NOT_SURE:   # about writing again what is there (tests.test_hooks.KeepWhatIsThereTests)
+            self.enterContext(patch("install_snapshot.git_bash", return_value=None))
         self.finish()
         data = json.loads(self.settings.read_text("utf-8"))
         self.assertEqual(data["env"]["BRIDGE_ME"], "Alice")

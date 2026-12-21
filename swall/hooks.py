@@ -7,7 +7,8 @@
   reminder, once the user ticks them in the handoff dialog (the working folder card has the same tick, to turn them
   off), and turning the reminder off takes all of them out (install_snapshot.merge_settings merges them,
   unmerge_settings and reclaim_identity take them back, with the rules written there). On Windows each is written
-  for the shell Claude Code runs it in (install_snapshot.hook_shell: Git Bash where it finds one, else PowerShell),
+  for the shell Claude Code runs it in (install_snapshot.hook_shell: Git Bash where it finds one, else PowerShell;
+  where that cannot be told, a hook already there keeps its shell: keeps_shells),
   found again whenever they are written and each time Dot Bridge starts (startup: one written for another shell is
   not in the current form). Its CLAUDE.local.md gets a section of handoff instructions. A folder a device card was
   continued in gets the same section.
@@ -352,6 +353,14 @@ def takes_handoffs(root, folder):
     return active(root, folder) and active(root, folder, installer.HANDOFF)
 
 
+def keeps_shells():
+    """Whether the hooks already in a folder keep the shell they are written for when they are written again (only
+    the install folder as it is now and the current form change): where it cannot be told whether Claude Code finds
+    a Git Bash (install_snapshot.git_bash: NOT_SURE), a hook that works stays one that works. New ones follow
+    install_snapshot.hook_shell (PowerShell then). Every write (install) and the start's check (current) ask here."""
+    return not installer.hook_shell_sure()
+
+
 def current(root, folder):
     """Whether each of this installation's hooks in folder's settings (not one the user added commands to) is already
     the one it writes now: this install folder as it is spelled now, the current form, for the shell Claude Code
@@ -370,7 +379,7 @@ def current(root, folder):
     root, folder = Path(root), Path(folder)
     roots = (root, root.resolve(), *aliases(root, folder))
     forms = installer._hook_forms(root, folder, roots[2:])
-    shell = installer.hook_shell()
+    shell, keep = installer.hook_shell(), keeps_shells()
     running = installer._running_there(hooks, forms, roots)
     found = set()
     for event, subs in installer.HOOK_EVENTS:
@@ -385,7 +394,7 @@ def current(root, folder):
                     mine = sub
                 if mine is None or (mine in installer.RUNNING and not running):
                     continue
-                now = installer.hook_entry(root, folder, mine, shell)
+                now = installer.hook_entry(root, folder, mine, installer.entry_shell(entry) if keep else shell)
                 if not installer._same_command(command, {now["command"]}) or entry.get("shell") != now.get("shell"):
                     return False
                 found.add(mine)
@@ -612,7 +621,7 @@ def install(root, folder, me, *, group=None, preview=False, rollback=None, keep_
     spellings = aliases(root, folder)
     if preview:
         result, notes = _quiet(installer.merge_settings, root, folder, me, True, keep_me=keep_me, running=running,
-                               aliases=spellings)
+                               aliases=spellings, keep_shells=keeps_shells())
         if result == "Claude 设置需要手动合并":  # i18n: wire
             error = i18n.coded(ValueError("Claude 设置无法自动合并，请检查 settings.local.json"), "workdir_settings")
             error.notes = notes + [result]   # for the installer's console: what to merge by hand
@@ -640,7 +649,7 @@ def install(root, folder, me, *, group=None, preview=False, rollback=None, keep_
                 _drop_lines(exclude, added, joined)
             raise
         result, notes = _quiet(installer.merge_settings, root, folder, me, False, keep_me=keep_me, running=running,
-                               aliases=spellings)
+                               aliases=spellings, keep_shells=keeps_shells())
         if result == "Claude 设置需要手动合并":  # i18n: wire
             if added:
                 _drop_lines(exclude, added, joined)
