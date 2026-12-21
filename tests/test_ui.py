@@ -2088,6 +2088,7 @@ window.pywebview = {api: {
 require("./mock.js");
 window.onpywebviewready();
 window.DotBridgeData.startCard = () => {};
+require("./workdir_field.js");   // as drawer.html, before drawer.js
 require("./drawer.js");
 (async () => {
   await tick();
@@ -2290,6 +2291,7 @@ get("drawer").classList.add("is-open");
 require("./mock.js");
 window.onpywebviewready();
 window.DotBridgeData.startCard = () => {};
+require("./workdir_field.js");   // as drawer.html, before drawer.js
 require("./drawer.js");
 (async () => {
   await tick();
@@ -2818,6 +2820,7 @@ let data = {ok: true, groups: [], pending: [], starred: [], reminder_mode: "norm
 api.startCard = () => {};
 api.drawer = async () => JSON.parse(JSON.stringify(data));
 api.chatTarget = async () => null;
+require("./workdir_field.js");   // as drawer.html, before drawer.js
 require("./drawer.js");
 (async () => {
   const hint = get("drawer-shortcut"), edge = get("edge-peek"), setting = get("hotkey-setting-val");
@@ -2906,6 +2909,7 @@ api.updatePreview = () => { previews += 1; return new Promise(() => {}); };
 api.getSettings = async () => ({ok: true});
 api.notices = async () => ({ok: true, notices: [], unread: 0});
 api.adminGroups = async () => ({ok: true, groups: [{group: "o/a", label: "a", admin: true}]});
+require("./workdir_field.js");   // as drawer.html, before drawer.js
 require("./drawer.js");
 const open = id => get(id).classes.has("is-open");
 const settle = async () => { for (let i = 0; i < 10; i += 1) await new Promise(resolve => setImmediate(resolve)); };
@@ -3080,6 +3084,7 @@ window.onpywebviewready();
 const api = window.DotBridgeData;
 api.startCard = () => {};
 api.chatTarget = api.drawer = async () => null;
+require("./workdir_field.js");   // as drawer.html, before drawer.js
 require("./drawer.js");
 (async () => {
   const scan = () => window.DotBridgeV2.refresh({kinds: ["notices"]});

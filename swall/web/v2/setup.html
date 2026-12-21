@@ -22,6 +22,7 @@
   <script src="i18n/transfer.js" defer></script>
   <script src="i18n/wizard.js" defer></script>
   <script src="mock.js" defer></script>
+  <script src="workdir_field.js" defer></script>
   <script src="setup.js" defer></script>
 </head>
 <body>
@@ -127,10 +128,13 @@
                   </button>
                   <button class="setup-btn setup-btn--soft setup-btn--sm" id="pref-workdir-clear-btn" type="button"></button>
                 </div>
-                <!-- Each choice on this page is saved when it is made, without a word; what could not be done is said right here -->
-                <span class="setup-inline-note is-hidden-el" id="pref-workdir-picker-note" role="status" aria-live="polite"></span>
-                <div class="setup-callout setup-callout--danger is-hidden-el" id="pref-workdir-error" role="alert"></div>
-                <span class="setup-hint" id="pref-workdir-hint"></span>
+                <!-- Each choice on this page is saved when it is made, without a word; what could not be done is said right here,
+                     in the hint's place, so nothing moves -->
+                <div class="field-note setup-field-note">
+                  <span class="setup-inline-note is-hidden-el" id="pref-workdir-picker-note" role="status" aria-live="polite"></span>
+                  <div class="setup-callout setup-callout--danger is-hidden-el" id="pref-workdir-error" role="alert"></div>
+                  <span class="setup-hint" id="pref-workdir-hint"></span>
+                </div>
               </div>
             </div>
           </section>

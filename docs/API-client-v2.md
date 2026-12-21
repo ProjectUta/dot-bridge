@@ -403,7 +403,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_choose_workdir(start=null)`
 
-打开系统的选择文件夹对话框（pywebview 的 `FileDialog.FOLDER`，Windows 与 macOS 相同），可用于选择独立的克隆目录或关联工作目录。`start` 是现有文件夹的绝对路径时从那里打开，否则同 `setup_choose_folder`：从 `default_workdir` 打开，它也不可用时从安装目录打开。只返回路径，不写文件，也不关联。取消时返回 `{"path":null}`，所选不是现有目录的绝对路径、或目录本身是符号链接或重解析点时返回 `{"ok":false,"error":"…"}`。对话框本身打不开时返回不带 `error` 的 `{"ok":false}`（系统给的报错原文不是界面语言），由页面用自己的话说。
+打开系统的选择文件夹对话框（pywebview 的 `FileDialog.FOLDER`，Windows 与 macOS 相同），用于选择独立的克隆目录，以及群的工作目录（加入、建桥的表单和“工作目录…”卡片各有“选择文件夹…”，选好的路径只填进栏里）。`start` 是现有文件夹的绝对路径时从那里打开，否则同 `setup_choose_folder`：从 `default_workdir` 打开，它也不可用时从安装目录打开。只返回路径，不写文件，也不关联。取消时返回 `{"path":null}`，所选不是现有目录的绝对路径、或目录本身是符号链接或重解析点时返回 `{"ok":false,"error":"…"}`。对话框本身打不开时返回不带 `error` 的 `{"ok":false}`（系统给的报错原文不是界面语言），由页面用自己的话说。
 
 ```json
 {"args":["D:\\Projects"],"result":{"path":"D:\\Projects\\team-chat"}}
@@ -1965,11 +1965,13 @@ main.py send-status ID [--json]
 | `sha_mismatch` | 同上 | 安装包的 SHA-256 与更新清单不符 |
 | `launch_failed` | 同上 | 安装程序没有启动 |
 | `busy` | 同上 | 另一次安装正在进行。更新本身没有问题，稍后再试 |
-| `workdir_invalid` | `client_link_workdir`，以及选了工作目录的 `client_add_group`、`client_create_bridge_*` | 文件夹不存在、不是 Git 工作树的根目录，或是用户主目录、磁盘根目录 |
+| `workdir_invalid` | `client_link_workdir`，以及选了工作目录的 `client_add_group`、`client_create_bridge_*` | 文件夹不存在、不是 Git 工作树的根目录，或是用户主目录、磁盘根目录。`client_set_preferences` 的 `default_workdir` 与 `client_set_device_handoff_folder` 不收某个文件夹时也用它，规则见各自一节 |
 | `workdir_mismatch` | 同上 | 文件夹的 `origin` 不是这个群的仓库，或不是一个仓库的地址（例如末尾多一个斜杠） |
 | `workdir_overlap` | 同上 | 文件夹与 Dot Bridge 的安装目录、数据目录或别的群的目录重叠 |
 | `workdir_settings` | 同上，以及 `client_unlink_workdir` | 关联时：文件夹的 `.claude/settings.local.json`（或它所在的目录）是链接或读不懂，不能自动合并。更改或解除时：旧文件夹的设置里还有本安装的钩子，但它（或它所在的目录、它的备份）是链接或读不懂，不能自动撤掉。文件原样留着，改好后再试 |
 | `workdir_tracked` | `client_link_workdir`（`session_hooks` 或 `running_hooks` 为 `true`） | 文件夹的 `.claude/settings.local.json` 或它的备份已被 Git 跟踪，或该仓库的 `.gitignore` 让 Git 不忽略它们：写进去的本机路径和账号会被提交进群仓库，所以不写。让 Git 不再跟踪它（`git rm --cached`），或不勾信件提醒再关联 |
+
+`workdir_invalid`、`workdir_mismatch`、`workdir_overlap` 说的是选的文件夹本身不合适：规则与每条原因的说法都在 `groupadmin.check_workdir`、`WORKDIR_REFUSED` 一处，页面的工作目录栏（`workdir_field.js`，加入、建桥、“工作目录…”卡片和安装引导共用）见到它们就把栏标出来，改了才去掉。`workdir_settings`、`workdir_tracked` 是往文件夹里写设置的问题，只说原因。
 
 `announce_send` 部分失败时，`code` 在 `results` 的对应项里。写锁被占用时返回的“正在处理上一个操作”没有 `code`。
 
