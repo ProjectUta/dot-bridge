@@ -23,7 +23,8 @@ from bridge_catalog import catalog
 
 
 VERSION = "1.2.3-rc.1+build.07"
-ZIP = f"dot-bridge-{VERSION}.zip"
+ZIP = f"dot-bridge-windows-{VERSION}.zip"
+MAC_ZIP = f"dot-bridge-{VERSION}.zip"
 GUIDE = "INSTALL-WITH-AI.md"
 COMPONENTS = {f"runtime-{key}-1.0.zip" for key in release.COMPONENTS.values()}
 
@@ -101,7 +102,9 @@ class ReleaseTests(unittest.TestCase):
         # Build a temporary Git tree, including new development files before staging.
         files = public_check.working_files(include_untracked=True)
         cls.selected = release.selected(files)
-        for name in set(cls.selected) | {n for n in files if n.startswith(("release/", "docs/specs/"))}:
+        cls.mac_selected = release.selected(files, release.MAC_MANIFEST)
+        for name in ({*cls.selected, *cls.mac_selected}
+                     | {n for n in files if n.startswith(("release/", "docs/specs/"))}):
             dest = repo / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(files[name])
@@ -143,6 +146,7 @@ class ReleaseTests(unittest.TestCase):
         other = self.root / "second"
         release.main([self.tree, str(other), "--version", VERSION])
         self.assertEqual(self.data, (other / ZIP).read_bytes())
+        self.assertEqual((self.out / MAC_ZIP).read_bytes(), (other / MAC_ZIP).read_bytes())
         with zipfile.ZipFile(self.out / ZIP) as archive:
             self.assertEqual(archive.namelist(), sorted([*self.selected, "Dot Bridge.exe", "Uninstall.exe",
                                                         "installed_commit.txt", "swall/VERSION", "swall/update_snapshot.json"]))
@@ -150,6 +154,26 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(entry.date_time, (1980, 1, 1, 0, 0, 0))
             self.assertNotIn("install_mac.sh", archive.namelist())
             self.assertEqual(archive.getinfo("README.md").external_attr >> 16 & 0o111, 0)
+
+    def test_mac_package_installs_and_updates_every_mac(self):
+        # r-install M3: dot-bridge-X.zip is the macOS package again. Macs on every version (becab20's too) download
+        # it by that name and run the install_mac.sh in it; it holds everything install_mac.sh installs from.
+        with zipfile.ZipFile(self.out / MAC_ZIP) as archive:
+            names = archive.namelist()
+            self.assertEqual(names, sorted({*self.selected, *self.mac_selected, "swall/VERSION"}))
+            self.assertEqual(archive.read("swall/VERSION").decode().strip(), VERSION)
+        mac = (public_check.REPO / "install_mac.sh").read_text("utf-8")
+        listed = re.search(r"release_files=\(([^)]*)\)", mac)[1].split()
+        self.assertIn("install_mac.sh", listed)
+        for name in listed:
+            self.assertTrue(name in names or any(n.startswith(name + "/") for n in names), name)
+        for name in ("Dot Bridge.exe", "Uninstall.exe", "runtime/portable.json", "swall/update_snapshot.json"):
+            self.assertNotIn(name, names)
+        manifest = json.loads((self.out / "release.json").read_bytes())
+        with zipfile.ZipFile(self.out / MAC_ZIP) as archive:
+            self.assertEqual(manifest["mac_files"], {n: hashlib.sha256(archive.read(n)).hexdigest() for n in names})
+        self.assertEqual((self.out / (MAC_ZIP + ".sha256")).read_bytes(),
+                         f"{release.file_hash(self.out / MAC_ZIP)}  {MAC_ZIP}\n".encode("ascii"))
 
     def test_release_checks_archived_template(self):
         prepare = release.prepare_package
@@ -162,7 +186,8 @@ class ReleaseTests(unittest.TestCase):
             release.main([self.tree, str(self.root / "stale"), "--version", VERSION])
 
     def test_release_attachments(self):
-        self.assertEqual({p.name for p in self.out.iterdir()}, COMPONENTS | {ZIP, ZIP + ".sha256", GUIDE, "RELEASE-NOTES.md", "release.json"})
+        self.assertEqual({p.name for p in self.out.iterdir()}, COMPONENTS | {ZIP, ZIP + ".sha256", MAC_ZIP, MAC_ZIP + ".sha256",
+                                                                          GUIDE, "RELEASE-NOTES.md", "release.json"})
         self.assertEqual((self.out / (ZIP + ".sha256")).read_bytes(),
                          f"{self.digest}  {ZIP}\n".encode("ascii"))
         reused = self.root / "reused"
@@ -200,7 +225,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIsNone(manifest["min_upgrade_from"])
         self.assertRegex(manifest["published"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
         self.assertEqual(set(manifest["notes"]), {"zh", "en", "ja"})
-        self.assertEqual(set(manifest["assets"]), COMPONENTS | {ZIP, GUIDE})
+        self.assertEqual(set(manifest["assets"]), COMPONENTS | {ZIP, MAC_ZIP, GUIDE})
         with zipfile.ZipFile(self.out / ZIP) as archive:
             expected = {name: hashlib.sha256(archive.read(name)).hexdigest() for name in archive.namelist()}
             self.assertEqual(manifest["files"], expected)
@@ -234,8 +259,12 @@ class ReleaseTests(unittest.TestCase):
         out = self.root / "signed"
         with patch("getpass.getpass", return_value=os.urandom(16).hex()) as prompt, redirect_stdout(io.StringIO()):
             self.generate_fixture_key(key, passphrase=True)
+            # r-install S8: a signed release is compared with the last one, unless it is the very first.
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                release.main([self.tree, str(out), "--version", "1.0.0", "--sign-key", str(key)])
+            self.assertFalse(out.exists())
             release.main([self.tree, str(out), "--version", "1.0.0", "--notes-file", str(notes),
-                          "--min-upgrade-from", "0.10.0", "--sign-key", str(key)])
+                          "--min-upgrade-from", "0.10.0", "--sign-key", str(key), "--first-release"])
         self.assertEqual(prompt.call_count, 3)
         self.assertIn(b"ENCRYPTED PRIVATE KEY", key.read_bytes())
         public = json.loads(key.with_suffix(".pub").read_bytes())
@@ -298,6 +327,16 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("Proc.Terminate()", iss)
         self.assertIn("\\Users\\", iss)
         self.assertNotRegex(iss, r"RegisterTask|DeleteTask|\.Run\(")
+        # r-install S9: an upgrade looks for links only where Setup writes (the folder, its top entries, the
+        # program's folders), never inside the user's folders, and says so apart from "choose an empty folder".
+        prepare = iss.split("function PrepareToInstall(", 1)[1]
+        self.assertIn("if not OwnTree(Dir) then", prepare)
+        self.assertNotIn("PlainTree(Dir)", prepare)
+        self.assertIn("CustomMessage('Linked')", prepare)
+        own = iss.split("function OwnTree(", 1)[1].split("\nend;", 1)[0]
+        for name in ("'runtime'", "'swall'", "'bridge-template'", "'docs'"):
+            self.assertIn(name, own)
+        self.assertEqual(len(re.findall(r"^(zhCN|en|ja)\.Linked=", iss, re.M)), 3)
 
     def test_setup_exe_uses_exact_release_zip_and_writes_checksum(self):
         out = self.root / "with setup"

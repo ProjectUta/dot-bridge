@@ -35,15 +35,35 @@ Setup 随包提供 Python、Git 和 gh。默认装在安装包所在盘的 `Dot 
 └──────────────────────────┘       └──────────────────────────┘
 ```
 
-在设置中选择「卸载 Dot Bridge」，或运行 Uninstall.exe。确认后移除本安装的集成、程序、配置和加密凭据，默认保留用户文件。撤掉写进工作目录和全局 AI 说明文件的内容，与下文脚本的第 1 步相同；你自己的设置和备份不会让卸载停下，卸载完会说明保留了什么。下文脚本仅供源码安装。
+在设置中选择「卸载 Dot Bridge」，或运行 Uninstall.exe。确认后移除本安装的集成、程序、配置和加密凭据，默认保留用户文件。撤掉写进工作目录和全局 AI 说明文件的内容，与下文脚本的第 1 步相同；你自己的设置和备份不会让卸载停下，卸载完会说明保留了什么。下文的 Windows 脚本仅供源码安装。
 
 ### 2. Windows 更新
 
-在应用内确认更新后，只下载代码包和版本变化的运行组件。手动升级或重装用完整 Setup，选择原目录。ZIP 不能单独安装。退出后可整体移动文件夹，用 Dot Bridge.exe 启动。GitHub 单独登录，密钥和令牌由当前 Windows 用户的 DPAPI 加密。macOS 继续使用下方源码安装。
+在应用内确认更新后，只下载代码包和版本变化的运行组件。手动升级或重装用完整 Setup，选择原目录。Windows 的更新 ZIP 不能单独安装。退出后可整体移动文件夹，用 Dot Bridge.exe 启动，Windows 应用列表里的登记会跟到新位置。GitHub 单独登录，密钥和令牌由当前 Windows 用户的 DPAPI 加密。
 
 **GitHub 登录超时**　如果浏览器能访问 GitHub，但安装引导一直拿不到验证码，请检查 GitHub CLI（gh）的网络连接。只打开系统代理时，gh 可能仍在直连。可在启动 Dot Bridge 的环境中设置 `HTTPS_PROXY`，填入代理软件提供的 HTTP 代理地址，或使用代理软件的 TUN 模式。完全退出 Dot Bridge 后从同一环境重新启动，点「登录 GitHub」获取新验证码。只在 GitHub 的设备授权页输入验证码。
 
-### 3. 让 AI 逐步安装
+### 3. macOS
+
+在[最新 Release](https://github.com/ProjectUta/dot-bridge/releases/latest) 的附件中下载 `dot-bridge-<版本>.zip` 和对应的 `.sha256`。在两个文件所在的目录打开终端，运行下面的命令并输入发布页显示的版本号。它先核对 SHA-256，校验成功后才解压到新文件夹并运行安装脚本。安装脚本会问安装位置、分析后端和登录时是否启动，已安装时在原位置升级。装好后可以删掉解压出来的文件夹。
+
+```bash
+(
+  set -e
+  printf 'Release version (e.g. 0.9.1): '
+  read -r version
+  [[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo 'Invalid version'; exit 1; }
+  zip="dot-bridge-$version.zip"
+  shasum -a 256 -c "$zip.sha256" || { echo 'SHA-256 mismatch. STOP'; exit 1; }
+  folder=$(mktemp -d "$PWD/dotbridge.XXXXXXXX")
+  unzip -q "$zip" -d "$folder"
+  cd "$folder" && bash install_mac.sh
+)
+```
+
+在应用内确认更新后，下载同一个 ZIP，核对后运行其中的安装脚本在原位置升级。卸载见下文的 `uninstall_mac.sh`。
+
+### 4. 让 AI 逐步安装
 
 下载 [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md)，把其中一种语言的整段指令复制给 Claude、Codex 或 Antigravity。与助手确认安装目录后，请自行打开 Dot Bridge 完成登录。
 

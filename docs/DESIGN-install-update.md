@@ -24,8 +24,9 @@
 ## 2. 发布产物（每个版本，全部签名）
 
 1. `DotBridge-Setup-X.exe`：完整安装包，含启动器、代码和运行环境，预计约 100 MB。用于第一次安装，或者手动重装。
-2. `dot-bridge-X.zip`：**只含代码和启动器**，约 1 到 2 MB。软件内更新只下载它。
-3. `runtime-<组件>-<版本>.zip`：每个运行环境组件单独一个包，比如 `runtime-cpython-3.13.18.zip`。只在组件升级的那个版本发布，之后的版本在 release.json 里引用同一个包。
+2. `dot-bridge-windows-X.zip`：**只含代码和启动器**，约 1 到 2 MB。Windows 便携版的软件内更新只下载它。
+   `dot-bridge-X.zip` 是 macOS 的包（代码加 `install_mac.sh` 等安装脚本，见 `release/package-manifest-mac.txt`）：用来在 Mac 上安装，所有版本的 Mac（含 0.11 以前的）应用内更新都按这个名字下载它，再运行其中的 `install_mac.sh`，所以名字不能给 Windows 用。release.json 的 `files` 是 Windows 代码包的清单，`mac_files` 是 macOS 包的清单（更新预览用）。
+3. `runtime-<组件>-<版本>.zip`：每个运行环境组件单独一个包，比如 `runtime-cpython-3.13.18+<12 位摘要>.zip`（Python 组件的版本带归档与 `requirements-ui*.txt` 的摘要，依赖变了版本也变）。只在组件升级的那个版本发布，之后的版本在 release.json 里引用同一个包。
 4. `release.json` 和 `release.json.sig`：已签名。列出版本号、代码文件哈希，以及运行环境各组件的版本、包名和哈希。
 
 ## 3. 软件内更新（主路径）
@@ -33,7 +34,7 @@
 1. 托盘按现有节奏检查签过名的 `release.json`。有新版时提示，你点“更新”才开始。
 2. 下载代码 zip。把 release.json 里的组件版本和本机 `runtime\portable.json` 对比，只下载版本不同的组件包。组件都没变时，总共只下几 MB。
 3. 每个包都按 release.json 里的哈希校验，再解压到 `data\update\stage\`。
-4. 停托盘，然后按文件清单替换启动器、代码和有变化的组件；删掉旧清单里有、新清单里没有的代码文件；失败时整体回滚。这一步沿用 `replace_portable.py`。
+4. 停托盘，然后按文件清单替换启动器、代码和有变化的组件；删掉旧清单里有、新清单里没有的代码文件；失败时整体回滚。这一步沿用 `replace_portable.py`，由运行环境的一份临时副本执行，副本放在 `data\update\` 下（更新从不替换 `data\`），做完自删。卸载的那份副本必须在安装目录外，放在安装目录旁边，卸载对话框里写明位置，做完自删。
 5. 重启托盘，显示“已更新到 X”。
 
 **下载规矩：** 只在你点了更新之后，只下载本项目签名发布的包，并且逐个校验。这和下载代码更新是同一件事，不算“偷偷下载运行环境”。
@@ -52,7 +53,8 @@
 **登记：** Setup 在当前用户下写一条标准的“应用和功能”登记：`HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProjectUta.DotBridge_is1`。不需要管理员权限，这是注册表里唯一写的一项。
 - 登记的内容：`DisplayName`、`DisplayVersion`、`Publisher`、`InstallLocation`（安装目录）、`UninstallString`（指向 `<安装目录>\Uninstall.exe`）、`DisplayIcon`。
 - Dot Bridge 因此会出现在“设置 → 应用”里，可以从那里卸载。
-- 软件内更新成功后，同步改写 `DisplayVersion`。
+- 软件内更新成功后，同步改写 `DisplayVersion`。改不了（登记缺失、被另一次 Setup 改写）不算更新失败、不回滚。
+- 文件夹整个搬走后（README 允许），软件下次启动时把登记跟到新位置；登记缺失时补写。登记指向的文件夹里仍有一份安装时不动它（每个用户只支持一份）。`Uninstall.exe` 也删掉指向已没有安装的文件夹的登记。
 - `Uninstall.exe` 卸载时删掉这条登记。
 - Setup 和设置页里写明“会在 Windows 应用列表登记”。
 
@@ -102,4 +104,4 @@
 ## 9. 这次不做
 
 - 不做差分补丁（只换变了的文件）；代码 zip 本身只有 1 到 2 MB，没有必要。
-- macOS 的打包不在这次范围内。
+- macOS 不做便携布局：仍用 `dot-bridge-X.zip` 加 `install_mac.sh`（自己下载固定版本的 Python、建 venv），安装、应用内更新、卸载见 README。

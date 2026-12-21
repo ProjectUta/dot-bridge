@@ -40,9 +40,9 @@ python release/release.py HEAD dist/1.2.3 --version 1.2.3 --setup-exe "$env:ISCC
 
 Build on Windows x64. The builder checks the working tree and requested Git snapshot, then uses the snapshot’s manifest, binary reviews and installer sources. It compiles the two launchers with Framework64 csc, downloads CPython, MinGit and gh from the pins in `release/windows.json`, verifies sizes and hashes, and installs the locked UI dependencies into the staged interpreter. The client uses system Evergreen WebView2.
 
-The code ZIP contains the launchers and code receipt. Full Setup extracts the same files plus the runtime. The rendered guide verifies the Setup executable. Use `--previous-manifest <release.json>` to reuse previously published component archives when their versions and hashes match.
+The Windows code ZIP (`dot-bridge-windows-<version>.zip`) contains the launchers and code receipt. Full Setup extracts the same files plus the runtime. The macOS package (`dot-bridge-<version>.zip`) holds the same code with the scripts of `release/package-manifest-mac.txt`; every Mac installs and updates from it by that name. The rendered guide verifies the Setup executable and the macOS package. Use `--previous-manifest <release.json>` to reuse previously published component archives when their versions and hashes match. The Python component's version is CPython's plus a digest of its archive and of `requirements-ui*.txt`, so new packages reach installed copies.
 
-Verify the code ZIP and Setup against their checksum files. Review all three languages in `RELEASE-NOTES.md`. Publish the release assets, including new runtime archives, the guide and the signed manifest, under the matching tag.
+Verify the code ZIP, the macOS package and Setup against their checksum files. Review all three languages in `RELEASE-NOTES.md`. Publish the release assets, including new runtime archives, the guide and the signed manifest, under the matching tag.
 
 ## Sign a release for in-app updates
 
@@ -55,9 +55,9 @@ python release/keys.py generate <private-file.pem>
 By default the key file is not encrypted, so releasing needs no typing: the file itself is the secret. Keep it in your user profile, outside Git, CI and release attachments, and back it up. Add `--passphrase` to encrypt it instead; signing then prompts for it. The printed JSON and sibling `.pub` file contain the base64 raw Ed25519 public key and its `key_id` (first 16 lowercase hex digits of its SHA-256). Review the fingerprints independently. Add each maintainer's public record and the backup's to the array in `swall/update_keys.json` **before building the first client that should trust them**. An empty list rejects every update. To rotate, ship the new list signed with a still trusted key. Remove a retired entry or mark it `"revoked": true`. Keep the backup offline.
 
 ```sh
-python release/release.py HEAD dist/1.2.3 --version 1.2.3 --sign-key <private-file.pem> --notes-file notes.md --min-upgrade-from 0.10.0
+python release/release.py HEAD dist/1.2.3 --version 1.2.3 --sign-key <private-file.pem> --notes-file notes.md --min-upgrade-from 0.10.0 --previous-manifest <last release.json>
 ```
 
-Add `--setup-exe` as above for Windows. An encrypted key prompts for its passphrase locally. The optional UTF-8 notes file uses three nonempty Markdown sections headed `## zh`, `## en`, `## ja`. Without it, the localized generated release notes are used. Omit the minimum version for no lower bound. The package contains a file hash receipt at `swall/update_snapshot.json` covering all other ZIP entries. The manifest also hashes the receipt itself.
+Add `--setup-exe` as above for Windows. A signed release needs `--previous-manifest` with the last published `release.json` (or `--first-release` for the very first one), so that a runtime component changed under an unchanged version stops the build. An encrypted key prompts for its passphrase locally. The optional UTF-8 notes file uses three nonempty Markdown sections headed `## zh`, `## en`, `## ja`. Without it, the localized generated release notes are used. Omit the minimum version for no lower bound. The package contains a file hash receipt at `swall/update_snapshot.json` covering all other ZIP entries. The manifest also hashes the receipt itself.
 
 Publish `release.json` and `release.json.sig` alongside the attachments above. The signature file is JSON with `key_id` and `signature` (base64 Ed25519 over the exact manifest bytes). Preserve those bytes, including the final newline. A build without a signing key has `"unsigned": true` and no signature file. Such builds are for manual installation only. Users of 0.9.x must manually install a trusted M7 build once.

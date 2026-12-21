@@ -1,0 +1,8 @@
+# What the macOS package dot-bridge-<version>.zip has besides package-manifest.txt: the scripts install_mac.sh
+# installs Dot Bridge with (its release_files; release/tests/test_release.py checks). No launchers, no runtime/:
+# install_mac.sh fetches its own Python and builds the venv.
+install_mac.sh
+uninstall_mac.sh
+install_venv.py
+requirements-ui.txt
+requirements-ui-build.txt

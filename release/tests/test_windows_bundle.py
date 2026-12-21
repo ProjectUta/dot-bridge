@@ -100,7 +100,17 @@ class BundleTests(unittest.TestCase):
                          "runtime/gh-" + pins["gh"]["version"] + "/bin/gh.exe"):
                 self.assertTrue((tree / path).is_file(), path)
             self.assertEqual(json.loads((tree / "runtime/portable.json").read_bytes()),
-                             {name: pin["version"] for name, pin in pins.items()})
+                             {**{name: pin["version"] for name, pin in pins.items()},
+                              "python": build.python_version(pins["python"], files)})
+            # r-install S8: new packages, or another build of the same CPython, are another version.
+            version = build.python_version(pins["python"], files)
+            self.assertRegex(version, r"^" + pins["python"]["version"].replace(".", r"\.") + r"\+[0-9a-f]{12}$")
+            for name in ("requirements-ui.txt", "requirements-ui-build.txt"):
+                self.assertNotEqual(build.python_version(pins["python"], dict(files, **{name: files[name] + b"x"})),
+                                    version)
+            self.assertNotEqual(build.python_version(dict(pins["python"], sha256="0" * 64), files), version)
+            from swall.replace_portable import component_dir
+            self.assertEqual(component_dir("python", version), "runtime/cpython")
             self.assertFalse((tree / "runtime/webview2").exists())
             pip = [c.args for c in calls.call_args_list if "pip" in c.args[0]]
             self.assertEqual(len(pip), 2)

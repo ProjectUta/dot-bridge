@@ -206,6 +206,32 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self._fetch.call_count, 3)
         self._launch.assert_not_called()
 
+    def test_each_system_updates_from_its_own_package(self):
+        # r-install M3: dot-bridge-X.zip stays the macOS package (install_mac.sh in it), the name Macs on every
+        # version download; the portable Windows app takes its code package dot-bridge-windows-X.zip.
+        m = dict(version="0.10.0")
+        (self.root / "runtime").mkdir()
+        (self.root / "runtime/portable.json").write_text("{}")
+        with patch.object(sys, "platform", "win32"):
+            self.assertEqual(updates._asset_name(m, self.root), "dot-bridge-windows-0.10.0.zip")
+        (self.root / "runtime/portable.json").unlink()
+        for platform, name in (("darwin", self.zip), ("win32", self.exe)):
+            with patch.object(sys, "platform", platform):
+                self.assertEqual(updates._asset_name(m, self.root), name)
+        # A Mac's preview lists what changes in the macOS package; Windows, in the code package.
+        self.manifest["mac_files"] = {"same": "1"*64, "install_mac.sh": "7"*64}
+        self.publish()
+        self.api.client_update_check_now()
+        for platform, files in (("darwin", {"added": ["install_mac.sh"], "modified": [],
+                                            "removed": sorted(["edited", "old", updates.RECEIPT])}),
+                                ("win32", {"added": ["new"], "modified": ["edited", updates.RECEIPT],
+                                           "removed": ["old"]})):
+            with patch.object(sys, "platform", platform):
+                self.assertEqual(updates._plan(self.store, self.config, "en")[0]["files"], files)
+        self.manifest["mac_files"] = {"../a": "0"*64}
+        self.publish()
+        self.assertEqual(self.api.client_update_check_now()["error"], "invalid")
+
     def test_download_rejection(self):
         with patch.object(sys, "platform", "win32"):
             self.manifest["min_upgrade_from"] = "0.9.10"

@@ -58,12 +58,13 @@ class SignedUpdateTests(unittest.TestCase):
             with zipfile.ZipFile(buffer, "w") as bundle:
                 for name, data in files.items():
                     bundle.writestr(name, data)
-            asset = "dot-bridge-1.1.0.zip"
+            # The code package of the portable app; dot-bridge-1.1.0.zip is the macOS package (never downloaded here).
+            asset = "dot-bridge-windows-1.1.0.zip"
             payload = buffer.getvalue()
             meta = dict(size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
             raw = json.dumps(dict(version="1.1.0", published="2026-01-01T00:00:00Z", min_upgrade_from=None,
                                   notes=dict(en="Hi", zh="Hi", ja="Hi"), files=hashes, runtime=runtime,
-                                  assets={asset:meta, "INSTALL-WITH-AI.md":meta})).encode()
+                                  assets={asset:meta, "dot-bridge-1.1.0.zip":meta, "INSTALL-WITH-AI.md":meta})).encode()
             key, signature = sign_fixture(raw)
             keys = [key]
             url = "https://github.com/" + updates.DEFAULT_SOURCE + "/releases/download/v1.1.0/"

@@ -42,6 +42,9 @@ ja.Running=選択先の Dot Bridge を終了して再試行してください。
 zhCN.Occupied=目录已被占用或包含链接，请另选空目录。
 en.Occupied=Folder in use or contains links. Choose an empty folder.
 ja.Occupied=使用中またはリンクを含むため、空のフォルダーを選んでください。
+zhCN.Linked=安装目录或其中的程序文件夹含链接，无法原地升级。请移除这些链接后重试。
+en.Linked=The folder or its program folders contain links, so it cannot be upgraded in place. Remove them and try again.
+ja.Linked=インストール先かプログラムのフォルダーにリンクがあり、その場で更新できません。リンクを削除して再試行してください。
 
 zhCN.Register=会在 Windows 应用列表登记。
 en.Register=Dot Bridge will be registered in the Windows apps list.
@@ -121,6 +124,33 @@ begin
         if (Item.Name <> '.') and (Item.Name <> '..') then begin
           Result := (Item.Attributes and $400) = 0;
           if Result and ((Item.Attributes and $10) <> 0) then
+            Result := PlainTree(AddBackslash(Dir) + Item.Name);
+          if not Result then exit;
+        end;
+      until not FindNext(Item);
+    finally
+      FindClose(Item);
+    end;
+end;
+
+// What Setup writes into: the folder, each entry at its top (never followed: no link there), and the program's own
+// folders through and through. The user's folders (clones, data\groups, their own) are not walked: a link of theirs
+// inside one is no reason to refuse an upgrade.
+function OwnTree(Dir: String): Boolean;
+var
+  Item: TFindRec;
+  Name: String;
+begin
+  Result := (Attributes(Dir) and $400) = 0;
+  if not Result then exit;
+  if FindFirst(AddBackslash(Dir) + '*', Item) then
+    try
+      repeat
+        if (Item.Name <> '.') and (Item.Name <> '..') then begin
+          Result := (Item.Attributes and $400) = 0;
+          Name := Lowercase(Item.Name);
+          if Result and ((Item.Attributes and $10) <> 0) and ((Name = 'runtime') or (Name = 'swall') or
+             (Name = 'bridge-template') or (Name = 'docs')) then
             Result := PlainTree(AddBackslash(Dir) + Item.Name);
           if not Result then exit;
         end;
@@ -340,7 +370,10 @@ begin
   until Parent = Dir;
   Dir := WizardDirValue;
   if DirExists(Dir) then begin
-    if not PlainTree(Dir) then exit;
+    if not OwnTree(Dir) then begin
+      if Installed(Dir) then Result := CustomMessage('Linked');
+      exit;
+    end;
     Versions := '';
     if Installed(Dir) then begin
       if FileExists(AddBackslash(Dir) + 'venv\Scripts\pythonw.exe') then PauseTasksRunningFrom(Dir);
