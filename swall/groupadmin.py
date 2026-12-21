@@ -10,7 +10,7 @@ import time
 
 import install_snapshot as installer
 
-from . import bridgetemplate, changes, history, hooks, i18n, locations, repoinfo
+from . import bridgeroot, bridgetemplate, changes, history, hooks, i18n, locations, repoinfo
 from .executable import ROOT
 from .gitio import Git, GitError
 from .groups import delivery_guard, group_key, group_label, normalize
@@ -234,7 +234,7 @@ def _clone(stage, key, branch):
     repo.run("config", "core.symlinks", "false")
     patterns = repo.repo / ".git/info/sparse-checkout"
     patterns.parent.mkdir(exist_ok=True)
-    patterns.write_bytes(b"/.bridge/\n")
+    patterns.write_bytes(bridgeroot.SPARSE)
     return repo
 
 
@@ -252,17 +252,67 @@ def supported_version(git, entries):
     return protocol_major(git, entries) in SUPPORTED_VERSIONS
 
 
-def update_copy(store, key, inputs, sha):
-    """旧配置可指向工作仓库；只有本安装为该键分配的克隆才允许检出。"""
+def managed_clone(store, key, inputs):
+    """(path, force) of the clone this installation checks out for the key, or None: old configurations may point
+    at a working repository, which is never checked out."""
     if inputs.get("scope") != "bridge":
-        return
+        return None
     path = Path(inputs["path"]).resolve()
     if path == clone_path(store, key):
-        _checkout(path, sha, force=True)
-    else:
-        identity = read_json(store.path, {}).get("managed_clones", {}).get(key)
-        if identity and identity == _clone_identity(path):
-            _checkout(path, sha, force=False)
+        return path, True
+    identity = read_json(store.path, {}).get("managed_clones", {}).get(key)
+    if identity and identity == _clone_identity(path):
+        return path, False
+    return None
+
+
+def update_copy(store, key, inputs, sha):
+    """旧配置可指向工作仓库；只有本安装为该键分配的克隆才允许检出。"""
+    managed = managed_clone(store, key, inputs)
+    if managed:
+        _checkout(managed[0], sha, force=managed[1])
+
+
+def hide_subgroups(store, key, inputs):
+    """Leave the other groups' folders (.bridge/groups/) out of a clone made before the sparse pattern excluded
+    them: once, for a clone this installation checks out whose pattern is still the original one, then check out
+    the approved commit again. Runs under scan.lock. If the folder stays, the original pattern is put back and
+    the next scan tries again; until then the review takes that folder as part of the default group's checkout."""
+    managed = managed_clone(store, key, inputs)
+    if not managed:
+        return
+    path, force = managed
+    patterns = path / ".git" / "info" / "sparse-checkout"
+    original = b"/" + bridgeroot.DEFAULT_ROOT.encode("ascii") + b"/\n"
+    try:
+        if patterns.read_bytes() != original:
+            return   # already done, or not a pattern this installation wrote
+    except OSError:
+        return
+    folder = path / bridgeroot.DEFAULT_ROOT / "groups"
+    failed = None
+    # Under the state lock, as an acknowledgement checks out: neither puts the other's approved commit back.
+    with store.edit() as state:
+        record = state["repos"].get(key, {})
+        try:
+            installer.atomic_write(patterns, bridgeroot.SPARSE, temp_dir=patterns.parent)
+            if record.get("approved_sha"):
+                _checkout(path, record["approved_sha"], force=force)
+            if os.path.lexists(folder):
+                Git(path).run("sparse-checkout", "reapply")
+            if os.path.lexists(folder):
+                raise OSError(str(folder))
+        except (GitError, OSError, ValueError) as error:
+            failed = f"未能从已审副本移出其他群的文件夹，下次扫描重试：{error}"  # i18n: log
+            try:
+                installer.atomic_write(patterns, original, temp_dir=patterns.parent)
+            except OSError:
+                pass
+        logged = record.pop("subgroups_error", None)
+        if failed:
+            record["subgroups_error"] = failed
+    if failed and failed != logged:   # not once a minute while the same thing is in the way
+        store.log(failed, key)
 
 
 def _clone_identity(path):

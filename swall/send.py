@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from urllib.parse import quote, urlsplit
 
+from . import bridgeroot
 from .bridgetemplate import BRIDGE_FILES, render_status
 from .groups import group_key, guarded_delivery, require_writable
 from .toolrun import Tools
@@ -422,8 +423,8 @@ def _verify(git, base, candidate, changes, *, create_bridge=False):
             paths.remove("AGENTS.md")
         if paths != BRIDGE_FILES:
             raise ValueError("建桥提交的文件集合必须与标准模板一致")
-    if any(not path.startswith(".bridge/") or "\\" in path
-           or any(part in ("", ".", "..") for part in path.split("/")) for path in paths):
+    # The default group never writes into another group's folder (.bridge/groups/).
+    if not all(bridgeroot.owns(bridgeroot.DEFAULT_ROOT, path) for path in paths):
         raise ValueError("发信提交的路径必须全部位于 .bridge/ 下")
     modes = {path: (old, new) for path, (old, new, _) in changes.items()}
     if (git.text("show", "-s", "--format=%P", candidate) != base

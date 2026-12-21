@@ -161,6 +161,7 @@ JS 在启动时调用，每次操作后调用，空闲时每 2 秒轮询一次�
 - 升级前就已存在的旧告警没有基准：这些文件标 `diff=null`、`diff_note="旧版本告警，无法显示改动内容"`、`explain_status=none`，不要猜基准。确认之后，新产生的告警就都有基准了。
 - 每个告警路径的 diff：`git diff --no-color --no-ext-diff --no-textconv --no-renames <warning_base> <pinned> -- <path>`。**必须带 `--no-ext-diff --no-textconv`**，防止仓库配置借 diff 驱动执行命令。路径用 `--` 隔开。
 - 两端内容相同时，标 `diff_note="改动已被撤销（两端内容相同）"`，`explain_status=none`。二进制文件只标注，不解读。
+- 因名字而告警的路径（大小写变体，如 `.BRIDGE`，见 `swall/bridgeroot.py` 的 `tree_alarms`）两端内容相同、或没有基准时，`diff` 给出它的全文，状态为 `A`，`diff_note="因名字而告警：这里显示的是全文，不是改动"`。首次运行时 `explain_status=none`，其余照常解读。
 - 每个文件的 diff 最多保留 2000 行或 200 KB，超出的截断并在 `diff_note` 里说明。
 
 ### 6.2 AI 解读
