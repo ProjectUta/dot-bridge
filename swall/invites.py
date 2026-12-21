@@ -3,7 +3,7 @@ from datetime import datetime
 import json
 import time
 
-from . import groupadmin as admin, i18n, notices, send
+from . import groupadmin as admin, i18n, notices, repoinfo, send
 from .gitio import Git
 from .groups import delivery_guard, group_key, group_label
 from .parser import parse_absent, parse_roster
@@ -88,7 +88,7 @@ def request_access(config, repo, store, preview=None, confirmed=False, runner=No
     """An explicit user action. Background checks never post join requests."""
     key = group_key(repo)
     with delivery_guard(repo, store):
-        canonical, info, exe, gh = admin._lookup(config, key, runner)
+        canonical, info, exe, gh = admin._lookup(config, key, runner, store=store)
         if (canonical != key or info["permissions"].get("push") is not False
                 or repo.get("readonly_reason") != "没有推送权限"):  # i18n: wire
             raise ValueError("权限已变化，请重新检查")
@@ -250,12 +250,13 @@ def query_slot(ts=None):
     return f"{moment.date().isoformat()}T{'00' if moment.hour < 12 else '12'}"
 
 
-def _due(state, key, now, today):
+def _due(state, key, now, today, github=None):
     awaiting = state.get("join_requests", {}).get(key, {}).get("sent")
     if awaiting or state.get("pending_invites", {}).get(key) or state.get("roster_retry", {}).get(key):
         return now - state.get("invite_checks", {}).get(key, -INTERVAL) >= INTERVAL
     # 每天 0 点、12 点各一次；失败不记时段，但距上次尝试至少隔 INTERVAL 再试，断网时不会每分钟联网。
-    return (today > state.get("query_dates", {}).get(key, "")
+    # 还不知道仓库是否公开（repoinfo）时不等时段，下一轮扫描就查。
+    return ((today > state.get("query_dates", {}).get(key, "") or github and not repoinfo.known(state, github))
             and now - state.get("invite_checks", {}).get(key, -INTERVAL) >= INTERVAL)
 
 
@@ -266,7 +267,8 @@ def follow_up(path, config, repo, store, runner, *, now=None):
     supplied_time = now is not None
     now = time.time() if now is None else now
     today = query_slot(now)
-    if not _due(store.read(), key, now, today):
+    github = repo.get("github")
+    if not _due(store.read(), key, now, today, github):
         return
     try:
         send.gh_command(config, runner, timeout=20)
@@ -281,7 +283,7 @@ def follow_up(path, config, repo, store, runner, *, now=None):
                 return
             repo = dict(repo, label=group_label(current))
         with store.edit() as state:
-            if not _due(state, key, now, today):
+            if not _due(state, key, now, today, github):
                 return
             state.setdefault("invite_checks", {})[key] = now
             pending = state.get("pending_invites", {}).get(key, {})
@@ -297,7 +299,7 @@ def follow_up(path, config, repo, store, runner, *, now=None):
             if request and now - request["requested_at"] >= LIFETIME:
                 del state["join_requests"][key]
                 request = None
-        canonical, info, exe, gh = admin._lookup(config, key, runner)
+        canonical, info, exe, gh = admin._lookup(config, key, runner, store=store)
         if canonical.casefold() != key.casefold():
             raise ValueError("目标群组不符")
         push = info["permissions"].get("push") is True

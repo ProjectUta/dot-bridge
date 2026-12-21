@@ -640,7 +640,7 @@ class ClientApi(SetupApi):
             entry = cache.get(key, {})
             if refresh or not 0 <= time.time() - entry.get("at", 0) < 86400 or "admin" not in entry:
                 try:
-                    entry = dict(admin=announcements.is_admin(self._config, key))
+                    entry = dict(admin=announcements.is_admin(self._config, key, store=self._store))
                 except Exception as error:
                     entry = dict(admin=False, error=str(error) or type(error).__name__)
                 with self._store.edit() as state:
@@ -779,11 +779,13 @@ class ClientApi(SetupApi):
         return create_bridge(self._group_config_path(), self._store, link, platform=platform,
                              agents_line=agents_line, branch=branch, workdir=workdir, clone_dir=clone_dir)
 
-    def client_create_bridge_confirm(self, link, preview_hash, confirm=True, workdir=None):
+    def client_create_bridge_confirm(self, link, preview_hash, confirm=True, workdir=None, public_ok=False):
+        """public_ok: the tick of the preview of a public repository (bridgeadmin.create_bridge)."""
         from .bridgeadmin import create_bridge
-        if confirm is not True or not isinstance(preview_hash, str):
+        if confirm is not True or not isinstance(preview_hash, str) or type(public_ok) is not bool:
             raise ValueError("请先确认建桥预览")
-        result = create_bridge(self._group_config_path(), self._store, link, preview_hash=preview_hash, workdir=workdir)
+        result = create_bridge(self._group_config_path(), self._store, link, preview_hash=preview_hash, workdir=workdir,
+                               public_ok=public_ok)
         self._reload_groups()
         return result
 

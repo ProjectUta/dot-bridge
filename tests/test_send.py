@@ -648,11 +648,13 @@ class DeliveryTests(RepositoryFixture):
             self.assertEqual(scan(self.config, self.store, launch=lambda focus: None, gh_runner=runner), [])
 
         self.config["max_analyses_per_scan"] = 0
-        # 本用例只看 @ 补发；把成员/公告查询记为本时段已完成，免得它的联网混进调用记录。
+        # 本用例只看 @ 补发；把成员/公告查询记为本时段已完成（仓库是否公开也已知），免得它的联网混进调用记录。
         from swall.groups import group_key
         from swall.invites import query_slot
+        from swall.repoinfo import remember_repo
         with self.store.edit() as state:
             state.setdefault("query_dates", {})[group_key(self.config["repos"][0])] = query_slot()
+            remember_repo(state, group_key(self.config["repos"][0]), {"private": True})
         self.store.put(self.item)
         preview = self.preview()
         def interrupt():

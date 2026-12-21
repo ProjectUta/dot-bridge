@@ -117,6 +117,7 @@ def cli():
     create.add_argument("link", metavar="链接或群组键")
     create.add_argument("--platform", metavar="平台")
     create.add_argument("--agents-line", action="store_true", default=None, help="在 AGENTS.md 追加群聊提示")
+    create.add_argument("--public-ok", action="store_true", help="确认推送到公开仓库（知道全世界都能看到）")
     create.add_argument("--clone-dir", metavar="克隆目录")
     create.add_argument("--workdir", metavar="工作目录")
     create.add_argument("--branch", metavar="分支")
@@ -706,7 +707,8 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             if args.command == "create-bridge":
                 result = bridgeadmin.create_bridge(path, store, args.link, clone_dir=args.clone_dir, platform=args.platform,
                                                    agents_line=args.agents_line, workdir=args.workdir,
-                                                   branch=args.branch, preview_hash=args.confirm, gh_runner=gh_runner)
+                                                   branch=args.branch, preview_hash=args.confirm, gh_runner=gh_runner,
+                                                   public_ok=args.public_ok)
             elif args.command == "upgrade-bridge":
                 from swall.bridgeupgrade import upgrade
                 choices = {}
@@ -744,6 +746,10 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 result = leave_group(path, store, args.key, preview_hash=args.confirm, gh_runner=gh_runner)
             if args.confirm is None:
                 print(result["key"], result.get("branch", ""))
+                if "exposure" in result:   # a new bridge: who can read the repository, and the tick of a public one
+                    from swall import repoinfo
+                    for line in repoinfo.preview_lines(result["exposure"], _script_language(store), cli=True):
+                        print(line)
                 if "description" in result:
                     print(result["description"])
                 if result.get("workdir"):
@@ -765,6 +771,10 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                                               branch=args.branch, dry_run=args.dry_run, gh_runner=gh_runner)
                 if result["status"] == "no_bridge":
                     result["error"] += "。可使用 create-bridge 命令预览建桥"
+                from swall import repoinfo
+                said = repoinfo.preview_lines(result.get("exposure"), _script_language(store), unknown=False)
+                if said:   # a public or enterprise repository, said in words next to the field
+                    result["exposure_note"] = " ".join(said)
             else:
                 hooks = None if args.session_hooks is None else args.session_hooks == "on"
                 result = groupadmin.link_workdir(path, store, args.key, args.workdir, session_hooks=hooks)

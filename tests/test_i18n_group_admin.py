@@ -164,7 +164,7 @@ class GroupTextTests(TextChecks, GroupAdminFixture):
                                          [] if name == "client_add_group_check" else None)
                         self.assertEqual(result, dict(ok=False, status="no_bridge", key=KEY, branch="main",
                                                       path=str(groupadmin.clone_path(self.store, KEY)), reuse=False,
-                                                      can_create=True, code="no_bridge"))
+                                                      can_create=True, code="no_bridge", exposure="unknown"))
                         self.assert_language(error, lang, "该仓库还没有桥")
 
     def test_create_bridge_code_reaches_the_window_in_every_language(self):

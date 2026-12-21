@@ -37,6 +37,7 @@ MESSAGES = {
     "notice_title_handoff": ("转交后还没标为已读", "Handed off, not marked as read", "引き継ぎ後、まだ既読にしていません"),
     "notice_title_delivery_stuck": ("长时间没能推送", "Not pushed for a long time", "長い間プッシュできていません"),
     "notice_title_handoff_unclaimed": ("没有会话领取交接单", "No session took the handoff", "引き継ぎを受け取ったセッションがありません"),
+    "notice_title_repo_public": ("仓库已变为公开", "Repository is now public", "リポジトリが公開になりました"),
 
     # Notice texts. The Chinese is what the writers store in "text"; old rows are matched against it.
     "notice_invite_accepted": ("{login} 已接受邀请", "{login} accepted the invitation", "{login} が招待を承諾しました"),
@@ -72,6 +73,10 @@ MESSAGES = {
     "notice_write_granted": ("你已获得 {label} 的写权限", "You now have write access to {label}",
                              "{label} の書き込み権限を取得しました"),
     "notice_joined_group": ("你已正式加入群 {label}", "You have officially joined {label}", "{label} に正式に参加しました"),
+    "notice_repo_public": ("{repo} 现在是公开仓库：里面 {n} 个群的信件、成员名单和状态全世界都能看到，删掉了也会留在历史里。",
+                           {"one": "{repo} is now a public repository: anyone can see the letters, member list and status of its {n} group, and deleting them leaves them in the history.",
+                            "other": "{repo} is now a public repository: anyone can see the letters, member list and status of its {n} groups, and deleting them leaves them in the history."},
+                           "{repo} は公開リポジトリになりました。中の {n} 個のグループの手紙、メンバーリスト、ステータスは誰でも見られ、削除しても履歴に残ります。"),
     "notice_protocol_auto_updated": ("已把 {label} 的协议自动更新到 {version}",
                                      "Updated the protocol of {label} to {version} automatically",
                                      "{label} のプロトコルを {version} に自動更新しました"),

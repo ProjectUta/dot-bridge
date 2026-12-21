@@ -27,7 +27,7 @@ class AnnouncementTests(unittest.TestCase):
         def target(path, store, key, *, writable):
             yield self.config, self.repos[key], None
 
-        def lookup(config, key, runner):
+        def lookup(config, key, runner, store=None):
             admin = self.admin[key]
             if isinstance(admin, Exception):
                 raise admin

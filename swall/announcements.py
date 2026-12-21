@@ -99,8 +99,8 @@ def validate_body(body):
         raise ValueError("公告须为 1 至 2000 字符的纯文本")
 
 
-def is_admin(config, key, gh_runner=None):
-    canonical, info, _, _ = groupadmin._lookup(config, key, gh_runner)
+def is_admin(config, key, gh_runner=None, store=None):
+    canonical, info, _, _ = groupadmin._lookup(config, key, gh_runner, store=store)
     return canonical.casefold() == key.casefold() and info["permissions"].get("admin") is True
 
 
@@ -121,7 +121,7 @@ def announce(path, store, key, body, *, preview_hash=None, gh_runner=None):
         key = group_key(repo)
         if repo.get("readonly"):
             raise ValueError("只读群组无法发公告")
-        if not is_admin(config, key, gh_runner):
+        if not is_admin(config, key, gh_runner, store):
             raise ValueError("只有仓库管理员能发通知")
         receipt = bridgeadmin._receipt(store, "announce", key)
         if preview_hash is None:

@@ -237,21 +237,21 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_create_bridge_preview(link, platform, agents_line=false, branch=null, workdir=null, clone_dir=null)`
 
-在仓库默认分支或明确指定的分支预览建桥。与加入群组使用相同的克隆目录规则，返回 `code: "ready"`，将 `clone_dir` 和 `reuse` 绑定到预览哈希。成功时返回 `ok, key, branch, base, me, platform, agents_line, workdir, files, preview_hash`。`files` 将仓库相对路径映射为完整 UTF-8 文本，空字符串表示空文件。选中 `agents_line` 时单列 AGENTS.md 全文。界面应以纯文本展示每个文件。以下示例展示缺少权限时的返回值。
+在仓库默认分支或明确指定的分支预览建桥。与加入群组使用相同的克隆目录规则，返回 `code: "ready"`，将 `clone_dir` 和 `reuse` 绑定到预览哈希。成功时返回 `ok, key, branch, base, me, platform, agents_line, workdir, exposure, public_ack, files, preview_hash`。`exposure` 同 `client_add_group_check`；公开仓库的 `public_ack` 为 true，表示这份预览要在用户单独勾选“我知道这是公开仓库”之后才能确认，两者都绑定到预览哈希。`files` 将仓库相对路径映射为完整 UTF-8 文本，空字符串表示空文件。选中 `agents_line` 时单列 AGENTS.md 全文。界面应以纯文本展示每个文件。以下示例展示缺少权限时的返回值。
 
 ```json
 {"args":["example-org/team-chat","Linux",false],"result":{"ok":false,"code":"join_failed","error":"没有推送权限"}}
 ```
 
-### `client_create_bridge_confirm(link, preview_hash, confirm=true, workdir=null)`
+### `client_create_bridge_confirm(link, preview_hash, confirm=true, workdir=null, public_ok=false)`
 
-写锁。用户确认后传回建桥预览的哈希。后端重建并核对内容，推送后按预览中的目录登记群组，成功返回 `code: "created"`、`path` 和 `reuse`。`workdir` 可关联同一仓库的本机工作目录。
+写锁。用户确认后传回建桥预览的哈希。后端重建并核对内容，推送后按预览中的目录登记群组，成功返回 `code: "created"`、`path` 和 `reuse`。`workdir` 可关联同一仓库的本机工作目录。确认时重新向 GitHub 查询可见性：与预览时不同就按预览哈希不符拒绝，要重新预览；仓库是公开的而 `public_ok` 不是 true（用户没勾选）时返回 `code: "public_ack_required"`，什么都不推送。
 
 ```json
 {"args":["example-org/team-chat","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true,null],"result":{"ok":true,"key":"example-org/team-chat","status":"已建桥","code":"created","path":"/demo/clone","reuse":false,"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
 ```
 
-命令行使用 `main.py create-bridge <链接或群组键> [--platform 平台] [--agents-line] [--branch 分支] [--workdir 路径]`，默认使用本机操作系统名和 main 分支。追加 `--confirm <预览哈希>` 才推送，确认时可沿用预览选项或选择关联目录。
+命令行使用 `main.py create-bridge <链接或群组键> [--platform 平台] [--agents-line] [--branch 分支] [--workdir 路径]`，默认使用本机操作系统名和 main 分支。追加 `--confirm <预览哈希>` 才推送，确认时可沿用预览选项或选择关联目录。预览在仓库名下面写明谁能读这个仓库（公开、企业内可见或未能确认）；公开仓库确认时要再加 `--public-ok`。
 
 ### `client_upgrade_bridge_status(key)`
 
@@ -359,8 +359,10 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 预检不替用户选工作目录：结果不带 `workdir`，带了也是 null。状态不是“已添加”时（含下面的 `no_bridge`），结果另带 `workdir_candidates`：在本机找到的该仓库的克隆，最多 5 个，按找到的先后排列，每项为 `{"path": 绝对路径, "source": 来源}`。`source` 是 `default`（默认工作文件夹本身、它下一层的文件夹和它的 `owner/name` 子目录）、`claude`（用户主目录下 `.claude.json` 里 `projects` 的键名，即 Claude Code 打开过的文件夹；只取键名，文件的其他内容不读、不存、不记日志）或 `sibling`（别的群工作目录的同级文件夹）。只看这三处，不往更深找。认定方法：直接读文件夹里 `.git`（目录，或写着 `gitdir:` 的文件；链接工作树按 `commondir` 找共用目录）所指的 Git 配置文件，取 `[remote "origin"]` 的 `url`（不跟 `include`），像加群时解析链接那样得出 `owner/name`，与群的键比较（不分大小写）。找的时候不起 Git 进程，也不联网：跳过链接和连接点（默认工作文件夹本身除外；云盘的文件夹不算链接，照常看）；读之前先看属性，内容不在本机、一读就要从云端取回的文件夹和文件（Windows 的脱机、打开时取回、读取时取回属性，macOS 的 dataless）跳过；Windows 上共享文件夹和网络驱动器里 Claude Code 打开过的文件夹不看；macOS 上桌面、文稿、下载、资源库等受系统保护的文件夹和其他卷，只在默认工作文件夹或某个群的工作目录也在里面时才看，Claude Code 打开过的文件夹路径上有链接时不看。关联时一定被拒的不列：用户主目录、磁盘根目录、与 Dot Bridge 的安装目录（其中的 `work` 文件夹除外）或数据目录重叠的、与这次加入要用的克隆目录 `path` 重叠的、与别的群的目录重叠的。检查的条目（目录项、项目名、文件夹；项目名与它的文件夹只记一次，从最后一个往前看）约 4000 个、耗时约 1 秒封顶，到了就只列已找到的。页面把它们列在工作目录栏下，点“用这个”只把路径填进栏，不加群。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，`code` 与 `status` 都是 `no_bridge`，仅当 `can_create == true` 时显示建桥入口。
 
 ```json
-{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","code":"no_bridge","path":"/demo/clone","reuse":false,"key":"example-org/team-chat","branch":"main","can_create":true,"error":"该仓库还没有桥","workdir_candidates":[{"path":"D:\\Projects\\team-chat","source":"default"}]}}
+{"args":["example-org/team-chat"],"result":{"ok":false,"status":"no_bridge","code":"no_bridge","path":"/demo/clone","reuse":false,"key":"example-org/team-chat","branch":"main","can_create":true,"error":"该仓库还没有桥","exposure":"private","workdir_candidates":[{"path":"D:\\Projects\\team-chat","source":"default"}]}}
 ```
+
+预检、加入（含 `no_bridge` 和已添加）的结果都带 `exposure`，是同一次向 GitHub 查询得出的仓库可见性：`public`（公开仓库，信件、成员名单和状态全世界都能看到）、`internal`（企业内所有成员都能读）、`private` 或 `unknown`（GitHub 的回应里没有 `visibility` 也没有 `private`，或者值不认识）。判定只在 `swall/repoinfo.py` 的 `repo_exposure` 一处：有 `visibility` 时只看它，没有时 `private` 为 false 算公开、为 true 算私有。页面在结果头部为 `public` 和 `internal` 各写一行，`unknown` 不写、不拦。命令行 `add-group` 的 JSON 这时另带 `exposure_note`，是同一句话。预检不写任何文件；已添加的群，每次查询的结果按仓库记在本机 `state.json` 的 `repo_info`，加入或建桥成功时记下当时的结果作为基准。
 
 ### `client_add_group(link, workdir=null, confirm=false, branch=null, expected_status=null, clone_dir=null)`
 
@@ -449,7 +451,7 @@ Dot Bridge 自己写的通知另带下列字段，存的是怎么写这句话，
 
 这样的通知存进 `data/state.json` 的 `title` 和 `text` 是中文原文，供旧版本读取。没有这些键的旧通知按原文对照固定句式翻译，对不上的照原样返回。
 
-`at` 为 Unix 秒，公告的 `sender` 为 GitHub login，正文按纯文本显示。类型为 `invite_accepted`、`invite_declined`、`member_joined`、`member_left`、`write_granted`、`joined_group`、`announcement`、`delivery_failed`、`update`（客户端或桥更新）。投递失败标题为“已读未同步”或“信件未发出”，text 含文件名和原因。管理员可在通知面板[预览并发送公告](multigroup.md#管理员公告)，也可使用 CLI `main.py announce <群组键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
+`at` 为 Unix 秒，公告的 `sender` 为 GitHub login，正文按纯文本显示。类型为 `invite_accepted`、`invite_declined`、`member_joined`、`member_left`、`write_granted`、`joined_group`、`announcement`、`delivery_failed`、`update`（客户端或桥更新）、`repo_public`（已添加的群所在的仓库从私有或企业内可见变成了公开：哪一次查询先看到就由它记一条，同一次变化只记一次；第一次查到的结果只作基准，公开变回私有不记）。`repo_public` 不受免打扰影响，照常进气泡。投递失败标题为“已读未同步”或“信件未发出”，text 含文件名和原因。管理员可在通知面板[预览并发送公告](multigroup.md#管理员公告)，也可使用 CLI `main.py announce <群组键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
 
 ### `client_notice_history(offset=0, limit=50)`
 
@@ -1942,6 +1944,7 @@ main.py send-status ID [--json]
 | --- | --- | --- |
 | `no_bridge` | `client_add_group_check`、`client_add_group` | 仓库里还没有桥。按 `can_create` 决定是否给出建桥入口 |
 | `create_bridge` | 同上 | 仓库里的 `.bridge/PROTOCOL.md` 不是普通文件，不能加入。界面与 `no_bridge` 同样处理 |
+| `public_ack_required` | `client_create_bridge_confirm` | 仓库是公开的，确认时没有传 `public_ok: true`（用户没勾选“我知道这是公开仓库”）。什么都没推送，勾选后再确认 |
 | `join_failed` | 名字以 `client_add_group`、`client_create_bridge`、`client_write_request` 开头的方法 | 没有对应译文的失败。英文和日文界面的 `error` 已换成一句通用提示，中文界面仍是原句。照常显示 `error` |
 | `preview_changed` | `announce_send`、`client_update_install` | 公告或更新与预览时不同，或这个更新不能安装（`can_install` 为 false）。需要重新预览。更新预览的哈希含界面语言，切换语言后也要重新预览 |
 | `no_update` | `client_update_preview`、`client_update_install` | 没有已验证、可安装的更新，例如预览之前已经更新过。再试结果相同，界面只留“关闭” |

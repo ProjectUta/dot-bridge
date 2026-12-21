@@ -104,7 +104,7 @@ def _build(config, repo, store, saved, gh_runner):
             raise
         # Recheck locally when offline. The worker checks the fetched tip before publishing.
     else:
-        if repo.get("github") and not bridgeupgrade._has_push(config, repo, gh_runner):
+        if repo.get("github") and not bridgeupgrade._has_push(config, repo, gh_runner, store):
             raise ValueError("没有推送权限")
     if git.pin(repo["branch"]) != pin:
         raise ValueError("请先在审核窗口审过再发信")
