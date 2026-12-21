@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
-from swall import maintenance, portable, remove_portable as replace
+from swall import locations, maintenance, portable, remove_portable as replace
 from swall import startup
 from swall import evergreen, registration, state
 
@@ -90,6 +90,8 @@ class LifecycleTests(unittest.TestCase):
             portable.initialize(self.root)
             self.assertEqual(os.environ["TMP"], str(self.root / "tmp"))
             self.assertEqual(os.environ["GH_CONFIG_DIR"], str(self.data / "gh"))
+            self.assertTrue((self.data / "git-home").is_dir())
+            self.assertFalse((self.root / "git-home").exists())
         local = self.data / "work"
         other = self.base / "other"
         with patch.object(portable, "ROOT", self.root):
@@ -98,7 +100,7 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(json.loads((self.root / "config.json").read_bytes())["repos"][0]["path"], "./data/work")
         moved = self.root.rename(self.base / "moved")
         with patch.object(portable, "ROOT", moved):
-            row = portable.config_at(moved / "config.json")["repos"][0]
+            row = locations.read_config(moved / "config.json")["repos"][0]
             self.assertEqual(row, dict(path=str(moved / "data/work"), workdir=str(other), note=str(local)))
             with self.assertRaises(ValueError):
                 portable.local_path("./../escape", moved, True)

@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import apibackends, credstore, device_mail, devices, updates
-from . import device_files, device_project, hooks, projects
+from . import device_files, device_project, hooks, locations, projects
 from .setupapi import SETUP_STEPS, SetupApi
 from .groups import analysis_allowed, group_key, group_label, require_writable
 from . import parser
@@ -236,7 +236,7 @@ class ClientApi(SetupApi):
         return result
 
     def client_devices_status(self):
-        return devices.status(self._store, self._config, self._group_config_path().parent.resolve())
+        return devices.status(self._store, self._config, locations.root_of_config(self._group_config_path()))
 
     @_api_write
     def client_devices_dismiss_notice(self, notice_id):
@@ -293,7 +293,7 @@ class ClientApi(SetupApi):
         """Each group's working folder; session_hooks: the reminder tick as linking from the setup wizard offers it,
         as the working folder card opens with it (hooks.view)."""
         from .groupadmin import project_folder
-        root = self._group_config_path().parent.resolve()
+        root = locations.root_of_config(self._group_config_path())
         return [dict(project_folder(repo), session_hooks=hooks.view(root, repo, self._config, self._store.data))
                 for repo in self._repos.values()]
 
@@ -325,7 +325,7 @@ class ClientApi(SetupApi):
         return {"ok": True, "code": "ok"}
 
     def _default_workdir(self, settings):
-        return prefs.default_workdir(settings, self._group_config_path().parent.resolve())
+        return prefs.default_workdir(settings, locations.root_of_config(self._group_config_path()))
 
     def client_preferences(self):
         settings = self._settings()
@@ -333,7 +333,7 @@ class ClientApi(SetupApi):
         # A legacy config may contain Claude as a template default. A fresh
         # wizard must wait for an explicit selection, including for opt-out.
         chosen = backends.mode(self._config, settings).chosen
-        root = self._group_config_path().parent.resolve()
+        root = locations.root_of_config(self._group_config_path())
         shown = self._global_preview()
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
                     handoff_targets=self._target_view(fresh=True, settings=settings),
@@ -354,7 +354,7 @@ class ClientApi(SetupApi):
         """What turning the global AI files on writes (hooks.preview_globals, in the language it is written in) and
         the hash that confirms it."""
         import hashlib
-        shown = hooks.preview_globals(self._group_config_path().parent.resolve(), self._config, self._store.data)
+        shown = hooks.preview_globals(locations.root_of_config(self._group_config_path()), self._config, self._store.data)
         raw = json.dumps([shown["files"], shown["body"]], ensure_ascii=False).encode("utf-8")
         return dict(shown, confirm=hashlib.sha256(raw).hexdigest()[:16])
 
@@ -394,7 +394,7 @@ class ClientApi(SetupApi):
                                               folders=values.get("project_instructions") is True,
                                               globals_=values.get("global_instructions") is True)
         elif "language" in values:
-            hooks.reconcile(self._group_config_path().parent.resolve(), self._config, self._store.data)
+            hooks.reconcile(locations.root_of_config(self._group_config_path()), self._config, self._store.data)
         if "language" in values:
             if language != lang:
                 health.ring(self._store.data)   # The tray redraws its tooltip in the new language.
@@ -482,7 +482,7 @@ class ClientApi(SetupApi):
     def _ui_language(self):
         """The language of the window's own texts, the setup preferences and the update's installer: the one the
         handshake gives the pages (i18n.effective), read as the tray reads it."""
-        return i18n.effective(health.read(self._store.data / "settings.json"))
+        return i18n.effective(health.read(locations.settings_file(self._store.data)))
 
     def _history(self, group, state, *, limit=None, excerpt=False, topics=None):
         if not isinstance(group, str) or group not in self._repos:
@@ -621,7 +621,7 @@ class ClientApi(SetupApi):
                 for k, names in prefs.value(settings, "starred").items() if isinstance(names, list)}
 
     def _group_config_path(self):
-        return self._config_path or self._store.data.parent / "config.json"
+        return self._config_path or locations.config_path(locations.root_of_data(self._store.data))
 
     def _reload_groups(self):
         from main import validate_config
@@ -665,7 +665,7 @@ class ClientApi(SetupApi):
         found = self._workdir_candidates(group, current=repo) if repo.get("github") else []
         # The card opens with its ticks as they are: the hook in the linked folder now, else whether linking adds it;
         # the hooks for running sessions in the linked folder.
-        root = self._group_config_path().parent.resolve()
+        root = locations.root_of_config(self._group_config_path())
         session = hooks.view(root, repo, self._config, self._store.data)
         return dict(ok=True, group=group, candidates=found, session_hooks=session,
                     running_hooks=hooks.view_running(root, repo))
@@ -1333,9 +1333,9 @@ class ClientApi(SetupApi):
 
     def client_uninstall(self):
         """Only launch the native preview. Consent never comes from the webview."""
-        from . import maintenance, portable
-        root = self._store.data.parent
-        if sys.platform != "win32" or not portable.bundled(root):
+        from . import maintenance
+        root = locations.root_of_data(self._store.data)
+        if sys.platform != "win32" or not locations.bundled(root):
             return {"ok": False, "code": "uninstall_unavailable"}
         maintenance.launch_uninstall(root)
         return {"ok": True, "code": "ok"}

@@ -17,7 +17,7 @@ from .analyze import END, START, cached_analysis, prior_risk, strip_letter_marke
 from .executable import ROOT
 from .gitio import Git
 from .groups import analysis_allowed, group_key
-from .locations import reviewed_copy
+from .locations import HANDOFF, group_clone, handoff_dir, interpreter, resolve_config_value, reviewed_copy, twin
 from .parser import FormatError, parse_letter, same_except_ticks, valid_filename
 from .toolrun import Tools
 from .tools import APP_FOLDER, URL_SCHEMES
@@ -84,7 +84,7 @@ def handoff_note(store, item, repo, *, rebuilt=False):
                 (" ".join(instructions) if lang == "en" else "".join(instructions)),
                 send_steps(repo, lang, filename=filename)]
     _append_review(sections, item, report, lang, notice=t("handoff_rebuilt_notice", lang) if rebuilt else None)
-    write_json(safe_child(store.data, "handoff", token + ".json"), record)
+    write_json(safe_child(store.data, HANDOFF, token + ".json"), record)
     write_text_atomic(path, "\n\n".join(sections) + "\n")
     return path, token
 
@@ -154,12 +154,11 @@ def _record_id(record):
 
 def _invocation(*args, runtime=False):
     windows = sys.platform == "win32"
-    python = (ROOT / "runtime/cpython/python.exe" if (ROOT / "runtime/portable.json").is_file()
-              else ROOT / ("venv/Scripts/python.exe" if windows else "venv/bin/python"))
+    python = interpreter(ROOT)   # a portable install's own Python, else the venv's
     if runtime:
         python = Path(sys.executable).absolute()
         if python.name.lower() == "pythonw.exe":
-            python = python.with_name("python.exe")
+            python = twin(python, windowed=False)
     script = ROOT / "main.py"
     if windows:
         def ps(path):
@@ -224,7 +223,7 @@ class _Expired(ValueError):
 def _load_record(store, config, token):
     if not re.fullmatch("[0-9a-f]{24}", token):
         raise ValueError
-    record = read_json(safe_child(store.data, "handoff", token + ".json"))
+    record = read_json(safe_child(store.data, HANDOFF, token + ".json"))
     if record is None:
         raise _Expired
     if not isinstance(record, dict) or _record_id(record) != token:
@@ -235,7 +234,7 @@ def _load_record(store, config, token):
             or not all(re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", record[k]) for k in ("pinned", "blob_id"))):
         raise ValueError
     note = store.handoff_path(record)
-    if not safe_child(store.data, "handoff", *note.relative_to(store.data / "handoff").parts).is_file():
+    if not safe_child(store.data, HANDOFF, *note.relative_to(handoff_dir(store.data)).parts).is_file():
         raise _Expired
     return repo, record
 
@@ -296,7 +295,7 @@ def review_command(store, config_loader, token, *, fast_forward=False, yes=False
                 if input(prompt).strip().lower() not in ("y", "yes"):
                     raise ValueError
         message = "verify_unavailable"
-        git = Git(repo["path"], tools=Tools(config))
+        git = Git(group_clone(repo), tools=Tools(config))
         code = _verify(git, record, config["max_letter_bytes"])
         message = ("verify_match", "verify_receipt", "verify_mismatch")[code]
         if fast_forward and code < 2:
@@ -465,8 +464,7 @@ def _usable_folder(value, data):
     if not isinstance(value, str) or not value.strip() or not value.isprintable():
         return None
     try:
-        path = Path(os.path.expandvars(value)).expanduser()
-        path = (ROOT / path).resolve(strict=True)
+        path = resolve_config_value(value, ROOT, strict=True)
         home = Path.home().resolve()
     except (OSError, RuntimeError, ValueError):
         return None
@@ -616,7 +614,7 @@ def _copy_text(text):
 
 
 def _check_path(path, data):
-    root = data.resolve() / "handoff"
+    root = handoff_dir(data.resolve())
     resolved = path.resolve()
     if (not str(path).isprintable() or not str(resolved).isprintable() or root.resolve() != root
             or root not in resolved.parents):
@@ -853,7 +851,7 @@ def _deliveries(state, *, waiting=False):
 
 def note_name(store, path):
     """Where a handoff file is, relative to the handoff folder (as records keep it)."""
-    return Path(path).resolve().relative_to((store.data / "handoff").resolve()).as_posix()
+    return Path(path).resolve().relative_to(handoff_dir(store.data).resolve()).as_posix()
 
 
 def note_path(store, name):
@@ -861,7 +859,7 @@ def note_path(store, name):
     if not isinstance(name, str) or not re.fullmatch(r"(?:g-[0-9a-f]{16}/)?(?:batch-)?[0-9a-f]{24}(?:\.reply)?\.md",
                                                      name):
         return None
-    return safe_child(store.data, "handoff", *name.split("/"))
+    return safe_child(store.data, HANDOFF, *name.split("/"))
 
 
 def ask_api(config, store, item, target, payload):
@@ -1032,7 +1030,7 @@ def sweep(store, now=None):
     30 days after; any other file 7 days. Records of a letter that has not been waiting for RECORD_DAYS go. Returns
     what could not be removed. Running sessions first (_sweep_sessions): also on a device with no handoff yet."""
     now = time.time() if now is None else now
-    root = store.data / "handoff"
+    root = handoff_dir(store.data)
     failures = _sweep_sessions(store, now)
     if root.is_symlink() or not root.is_dir():
         return failures
@@ -1088,7 +1086,7 @@ def _sweep_sessions(store, now):
     ever named. The hooks record sessions whether or not anything was handed off here yet (no data/handoff)."""
     failures = []
     folders = [(Path(session_inbox.sessions_dir(store.data)), (session_inbox.SESSION_FILE,))]
-    if not (store.data / "handoff").is_symlink():
+    if not handoff_dir(store.data).is_symlink():
         folders += [(Path(session_inbox.expired_dir(store.data)), (session_inbox.EXPIRED,)),
                     (Path(session_inbox.claimed_dir(store.data)), (session_inbox.NAME, _TAKING))]
     for folder, patterns in folders:

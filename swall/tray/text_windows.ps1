@@ -23,6 +23,13 @@ function Get-DotBridgeLanguage {
     if ($installLanguage -like 'ja*') { return 'ja' }
     return 'en'
 }
+# 本安装 venv 里的解释器，只在这里算（与 swall/locations.py 的 venv_python 同一规则，tests/test_interpreter_windows
+# 核对两边相同）：安装、卸载、托盘三个脚本都用它，测试里也不换替身。-Windowed：不带控制台窗口的那个（计划任务、
+# 快捷方式、托盘用）。
+function Get-DotBridgePython([string]$Directory, [switch]$Windowed) {
+    $name = if ($Windowed) { 'pythonw.exe' } else { 'python.exe' }
+    return (Join-Path $Directory "venv\Scripts\$name")
+}
 function Get-DotBridgeText([string]$Chinese, [string]$English, [string]$Japanese) {
     switch (Get-DotBridgeLanguage) { 'zh' { return $Chinese } 'ja' { return $Japanese } }
     return $English

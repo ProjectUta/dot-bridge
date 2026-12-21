@@ -58,7 +58,6 @@ _MESSAGES = {
     "backend_not_ready": ("请检查登录或 API 密钥", "Check sign-in or the API key", "ログイン状態か API キーを確認してください"),
     "join_failed": ("请检查仓库、分支、克隆目录和权限", "Check the repository, branch, clone folder and permissions.", "リポジトリ、ブランチ、クローン先フォルダー、権限を確認してください。"),
     "openai_label": ("OpenAI 兼容 API", "OpenAI-compatible API", "OpenAI 互換 API"),
-    "clone_needed": ("请选择 GitHub 仓库的本地克隆根目录", "Choose the root of a local GitHub clone", "GitHub のローカルクローンのルートを選択してください"),
     "baseline_review": ("请打开下方链接核对整个 .bridge/。确认会把此提交设为已审基准。若有写权限且尚未登记，之后可能自动提交成员登记。",
                         "Review the entire .bridge/ tree at this commit. Approval sets the reviewed baseline. If you have write access, Dot Bridge may then commit your enrollment in the member list.",
                         "下の URL でこのコミットの .bridge/ 全体を確認してください。承認すると確認済みの基準になります。書き込み権限があれば、その後メンバー登録が自動コミットされる場合があります。"),

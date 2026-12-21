@@ -9,7 +9,7 @@ import tempfile
 import webbrowser
 from threading import Event, Lock, Thread, Timer
 
-from . import portable, credstore
+from . import credstore, locations, portable
 from .state import _mutex
 from .runtime import Cancelled, SetupError
 
@@ -25,8 +25,8 @@ CODE = re.compile(r"(?i)\bone[- ]time code(?::\s*|\s*\(\s*)([A-Z0-9]{4}-[A-Z0-9]
 
 
 def hosts_file():
-    if portable.bundled(portable.ROOT):
-        return portable.ROOT / "data/gh/hosts.yml"
+    if locations.bundled(portable.ROOT):
+        return locations.gh_dir(portable.ROOT) / "hosts.yml"
     # toolrun pins GH_CONFIG_DIR to this location before isolating Git's HOME.
     if os.environ.get("XDG_CONFIG_HOME"):
         return Path(os.environ["XDG_CONFIG_HOME"]) / "gh/hosts.yml"
@@ -92,7 +92,7 @@ def parse_status(raw):
 
 
 def _portable(tools):
-    return isinstance(tools.root, Path) and portable.bundled(tools.root)
+    return isinstance(tools.root, Path) and locations.bundled(tools.root)
 
 
 def status(tools, *, timeout=20):
@@ -207,7 +207,7 @@ def _open_device_page(browse, cancelled):
 
 def cleanup_login(root):
     """Recover if the app was terminated after gh wrote its login result."""
-    folder = root / "data/gh"
+    folder = locations.gh_dir(root)
     hosts = folder / "hosts.yml"
     if hosts.is_file() and hosts.resolve() == hosts:
         try:
@@ -222,7 +222,7 @@ def _capture_login(tools, sign_in):
     if not _portable(tools):
         yield
         return
-    folder = tools.root / "data/gh"
+    folder = locations.gh_dir(tools.root)
     hosts = folder / "hosts.yml"
     folder.mkdir(parents=True, exist_ok=True)
     if folder.resolve() != folder or hosts.resolve() != hosts:
@@ -247,7 +247,7 @@ def login(tools, report, sign_in=None):
     prior = status(tools)
     if prior["logged_in"] or prior["plaintext"] is not False or prior["offline"]:
         return prior
-    data = tools.root / "data"
+    data = locations.data_dir(tools.root)
     data.mkdir(exist_ok=True)
     with sign_in, _capture_login(tools, sign_in) as completed, tempfile.TemporaryDirectory(dir=data) as cwd, tools.login(cwd) as child:
         sign_in.follow(child)

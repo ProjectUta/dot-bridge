@@ -10,7 +10,7 @@ import time
 from . import device_cloud, device_mail, device_protocol as p, device_repo as remote, groupadmin, i18n, outbox, send
 from .groups import delivery_guard
 from .state import FileLock
-from . import device_files, hooks
+from . import device_files, hooks, locations
 
 STALE = "设备预览已过期或内容已变化，请重新预览"
 START = ("enable", "join", "reset")
@@ -99,13 +99,13 @@ def status(store, config=None, root=None):
         result.update(status="expired", warning="连接请求已过期，请重新连接")
     if result["status"] != "waiting":
         result["code"] = None
-    if result["status"] == "alarm" and result["warning"] == LOGIN_NEEDED and _signed_in(root or store.data.parent):
+    root = root or locations.root_of_data(store.data)
+    if result["status"] == "alarm" and result["warning"] == LOGIN_NEEDED and _signed_in(root):
         # The login came back (migration import, sign-in) after this alarm was stored.
         # Messaging stays paused until a verified sync; only the stale advice changes.
         result["warning"] = RESYNC
     lang = i18n.current(store.data)
     result["warning"] = i18n.diagnostic(result["warning"], lang)
-    root = root or store.data.parent
     result["project_instructions_status"] = hooks.status(root, store.data, lang)
     result["project_instructions_files"] = hooks.files(root, config or {})
     result["notices"] = [i18n.diagnostic(note, lang) for note in visible]
@@ -171,7 +171,7 @@ def remember(store, data, snap, messages=None, delivered=(), *, config=None):
                                 requests=list(snap.requests.values()) if active else [],
                                 notices=sorted(ids), notice_ids=ids, dismissed_notices=dismissed, messages=messages)
     if changed:
-        hooks.reconcile(store.data.parent, config or {}, store.data)   # the sections name the devices
+        hooks.reconcile(locations.root_of_data(store.data), config or {}, store.data)   # the sections name the devices
 
 
 def discover(config, store, runner=None):

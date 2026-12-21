@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler
 import zipfile
 
-from . import private_dir, toolrun
+from . import locations, private_dir, toolrun
 from .state import write_json
 
 MANIFEST = json.loads(Path(__file__).with_name("runtime_manifest.json").read_text("utf-8"))
@@ -84,9 +84,9 @@ def python_status(root):
     # W1 records the PBS build date in the base interpreter directory on both platforms.
     base = Path(sys.base_prefix).resolve()
     release = None
-    if base == root / "runtime/cpython":
+    if base == locations.bundled_python_dir(root):
         release = MANIFEST["python"]["release_date"]
-    elif base.is_relative_to(root / "runtime"):
+    elif base.is_relative_to(locations.runtime_dir(root)):
         match = re.search(r"cpython-[\d.]+\+(\d{4})(\d\d)(\d\d)-", str(base))
         if match:
             release = "-".join(match.groups())
@@ -271,7 +271,7 @@ def _check(root, name, pin, folder):
 
 
 def _folder(root, name, pin):
-    return root / "runtime" / f"{name}-{pin['version']}"
+    return locations.runtime_dir(root) / f"{name}-{pin['version']}"
 
 
 def _receipt(folder):
@@ -303,7 +303,7 @@ def detect(root, config, name):
         tools = toolrun.Tools(config, root=root)
         path = Path(tools.path(name))
         result["found"] = True  # there is a program; without "available" it cannot be used as it is
-        private = path.is_relative_to(root / "runtime")
+        private = path.is_relative_to(locations.runtime_dir(root))
         actual = version(tools, name)
         release = None
         if private:
@@ -358,7 +358,7 @@ def install(root, name, *, report=lambda **kw: None, cancelled=lambda: False, gu
         progress("check")
         relative = _check(root, name, pin, stage).relative_to(stage)
         with guard():
-            if (root / "config.json").exists():
+            if locations.config_path(root).exists():
                 config = toolrun.configuration(root)
             else:
                 template = toolrun.ROOT / "config.example.json"
@@ -377,7 +377,7 @@ def install(root, name, *, report=lambda **kw: None, cancelled=lambda: False, gu
                         raise SetupError("目标目录已变化")
                     stage.rename(dest)
                     moved = True
-                write_json(root / "config.json", config)
+                write_json(locations.config_path(root), config)
             except BaseException:
                 if moved:
                     dest.rename(stage)

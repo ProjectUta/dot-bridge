@@ -9,6 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from . import locations
 from .executable import ROOT
 
 
@@ -64,13 +65,12 @@ def launch(command, *, wait=False, focus=None, ready=None, step=None, run_id=Non
     if command == "tray" and sys.platform == "win32":
         args.append("--autostart")
     if command == "setup":
-        exe = (ROOT / "runtime/cpython/pythonw.exe" if (ROOT / "runtime/portable.json").is_file()
-               else ROOT / ("venv/Scripts/pythonw.exe" if os.name == "nt" else "venv/bin/python"))
-    if sys.platform == "darwin" and args[0] in ("ui", "setup"):
+        exe = locations.interpreter(ROOT, windowed=True)   # portable, Dot Bridge.app (macOS) or the venv
+    elif sys.platform == "darwin" and args[0] == "ui":
         exe = _mac_bundle_python() or exe
     flags = 0
     if os.name == "nt":
-        exe = exe.with_name("pythonw.exe")
+        exe = locations.twin(exe, windowed=True)
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     env = os.environ.copy()
     env.pop("DOTBRIDGE_SETUP_READY", None)
@@ -119,7 +119,7 @@ def launch_review(focus):
     nothing is started, if Dot Bridge is closed until the user opens it: somebody has run the scan by hand, or the user
     has quit during its last step."""
     from . import running
-    data = ROOT / "data"
+    data = locations.data_dir(ROOT)
     state = running.look(data)
     there = state.kind == running.RUNNING
     if not there and not running.wanted(data, state):
@@ -251,20 +251,8 @@ def quit_tray(data, reason=None):
 
 
 def _mac_bundle_python():
-    """Dot Bridge.app 里指向本安装 venv 的 python。从它启动的审核窗口和安装引导，菜单栏和 Dock 上的应用名是 Dot Bridge 而不是 python。
-    链接不在、指向别的安装或别的 venv，或 bundle 的 pyvenv.cfg 不是普通文件、与本安装 venv 的不一致
-    （例如 venv 重建过而 Dot Bridge.app 没跟着更新）时返回 None，照旧用 venv 的 python。"""
-    contents = Path.home() / "Applications/Dot Bridge.app/Contents"
-    python, lib, cfg = contents / "MacOS/python3", contents / "lib", contents / "pyvenv.cfg"
-    try:
-        if (python.is_symlink() and lib.is_symlink() and cfg.is_file() and not cfg.is_symlink()
-                and python.resolve() == (ROOT / "venv/bin/python").resolve()
-                and lib.resolve() == (ROOT / "venv/lib").resolve()
-                and cfg.read_bytes() == (ROOT / "venv/pyvenv.cfg").read_bytes()):
-            return python
-    except OSError:
-        pass
-    return None
+    """Dot Bridge.app 里指向本安装 venv 的 python（swall.locations.mac_app_python）；对不上时 None。"""
+    return locations.mac_app_python(ROOT)
 
 
 def _owns_review(root, pid):
@@ -399,7 +387,7 @@ def focus_review(data, *, started_ms=None, action="toggle", panel=None, opens=Fa
             return False
         if not health.alive(record):
             return None
-        if pid != os.getpid() and not _owns_review(data.parent, pid):
+        if pid != os.getpid() and not _owns_review(locations.root_of_data(data), pid):
             return False
         live = health.read(lock)
         if live != record:   # it may have marked itself as closing, or gone, while its process was being checked

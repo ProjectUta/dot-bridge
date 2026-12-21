@@ -11,7 +11,7 @@ import warnings
 
 from .executable import ROOT
 from .state import _mutex, write_text_atomic
-from .portable import bundled
+from .locations import bundled, data_dir
 
 
 PROVIDERS = ("api-anthropic", "api-openai", "api-gemini")
@@ -131,7 +131,7 @@ def _file(root, provider):
         raise ValueError("无效的 API 服务商")
     if sys.platform not in ("darwin", "win32"):
         raise ValueError("当前系统不支持 Dot Bridge API 凭据库")
-    path = root / "data" / (provider + ".enc")
+    path = data_dir(root) / (provider + ".enc")
     if path.resolve() != path or (path.parent / ".vault.guard").resolve() != path.parent / ".vault.guard":
         raise ValueError("凭据目录不允许链接")
     return path
@@ -201,7 +201,7 @@ def _access(provider, action, blob=None, *, root=None):
     try:
         # Serialize first-use migration with saves and explicit deletion. Copy
         # the original bytes so even a changed endpoint cannot rebind a key.
-        with _mutex(root / "data" / f".{provider}.guard"):
+        with _mutex(data_dir(root) / f".{provider}.guard"):
             if action == "delete":
                 native("delete", legacy, None)
                 return native("delete", target, None)
@@ -235,7 +235,7 @@ def _access(provider, action, blob=None, *, root=None):
 
 def remove_install_credentials(root):
     """Called only for a confirmed full uninstall, possibly from a newer release."""
-    if root.resolve() != root or (root / "data").resolve() != root / "data":
+    if root.resolve() != root or data_dir(root).resolve() != data_dir(root):
         raise ValueError("无法核对凭据所属的安装目录")
     for provider in PROVIDERS:
         _access(provider, "delete", root=root)

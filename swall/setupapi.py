@@ -13,7 +13,7 @@ import uuid
 
 from install_snapshot import install_command
 
-from . import apibackends, backends, ghauth, identity, i18n, leaving, runtime, toolrun
+from . import apibackends, backends, ghauth, identity, i18n, leaving, locations, runtime, toolrun
 from . import tools as ai_tools
 from .state import FileLock, _mutex
 
@@ -114,13 +114,12 @@ def _required_status(root, config, *, initialize):
         author = identity.ensure(tools, account) if initialize else identity.existing(tools)
     ready = (author["source"] != "missing" and python["available"] and git["available"] and gh["available"]
              and login["logged_in"] and login["plaintext"] is False)
-    from .portable import bundled
-    return dict(ok=True, code="ok", portable=bundled(root), ready=ready, python=python, git=git, gh=gh, github=login, identity=author)
+    return dict(ok=True, code="ok", portable=locations.bundled(root), ready=ready, python=python, git=git, gh=gh, github=login, identity=author)
 
 
 def required_ready(root, config=None):
     """Read-only probes for reports, upgrades and the final completion check."""
-    if not (root / "data/gitconfig").is_file():
+    if not locations.gitconfig(root).is_file():
         return False
     if config is None:
         config = toolrun.configuration(root)
@@ -203,7 +202,7 @@ class SetupApi:
         if cache and cache[0] > time.monotonic() and cache[1] == cli:
             problems = list(cache[2])
         else:
-            root = self._group_config_path().parent.resolve()
+            root = locations.root_of_config(self._group_config_path())
             tools = {name: runtime.detect(root, self._config, name) for name in ("git", "gh")}
             login = {}
             if all(tool["available"] for tool in tools.values()):
@@ -217,7 +216,7 @@ class SetupApi:
                 for step, code in problems]
 
     def client_setup_status(self):
-        status = summary(self._group_config_path().parent.resolve(), self._config)
+        status = summary(locations.root_of_config(self._group_config_path()), self._config)
         options = backends.analysis_options(self._config, self._store.data, status=status)
         lang = self._lang()
         status["options"] = [dict(o, detail=i18n.diagnostic(o["detail"], lang)) for o in options["options"]]
@@ -257,7 +256,7 @@ class SetupApi:
                 yield
 
         def worker(job):
-            root = self._group_config_path().parent.resolve()
+            root = locations.root_of_config(self._group_config_path())
             config = runtime.install(root, tool, report=job.report, cancelled=job.cancel.is_set, guard=guard)
             self._config[tool + "_path"] = config[tool + "_path"]
             self._config["runtime_versions"] = config["runtime_versions"]
@@ -273,7 +272,7 @@ class SetupApi:
             return dict(ok=False, error="请确认使用共享的 GitHub 登录")
 
         def worker(job):
-            root = self._group_config_path().parent
+            root = locations.root_of_config(self._group_config_path(), resolve=False)
             if not all(runtime.detect(root, self._config, tool)["available"] for tool in ("git", "gh")):
                 raise runtime.SetupError("请先准备 Git 和 gh")
             tools = toolrun.Tools(self._config, root=root)

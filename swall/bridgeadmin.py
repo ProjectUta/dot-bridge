@@ -6,7 +6,7 @@ import platform as host
 import re
 import time
 
-from . import groupadmin as admin, i18n, repoinfo, send
+from . import groupadmin as admin, i18n, locations, repoinfo, send
 from .bridgetemplate import render_template
 from .gitio import Git, checked_sha
 from .groups import delivery_guard, group_key, group_label, require_writable
@@ -117,7 +117,7 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
     folder = admin._workdir(workdir, key) if workdir is not None else None
     admin._check_locations(store, config["repos"], dest, folder)
     if folder:   # what register_clone writes into it, checked first (a settings file that cannot be merged)
-        admin._link_hooks(path.parent.resolve(), folder, me, key, admin.hooks.wanted(config, store.data), None,
+        admin._link_hooks(locations.root_of_config(path), folder, me, key, admin.hooks.wanted(config, store.data), None,
                           preview=True)
     with admin.clone_stage(store, key, dest, not saved or reuse) as tmp:
         git = admin._clone(tmp, key, branch)

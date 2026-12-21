@@ -3,7 +3,7 @@ import secrets
 from threading import Event, Lock, Thread
 import time
 
-from .. import desktop, health, verdict
+from .. import desktop, health, locations, verdict
 from ..state import FileLock, _mutex, read_json
 
 NORMAL, FOCUS, QUIT_GRACE = 60, 10, 5
@@ -38,7 +38,8 @@ def focus_wanted(data):
     """Whether any group is in focus mode (backends.focus_wanted), read as the windows read settings.json and config.json:
     then a scan every FOCUS seconds. Windows (this scheduler) and macOS (core.Tray.focus_scan) alike."""
     from ..backends import focus_wanted as wanted
-    return wanted(health.read(data / "settings.json"), health.read(data.parent / "config.json"))
+    return wanted(health.read(locations.settings_file(data)),
+                  health.read(locations.config_path(locations.root_of_data(data))))
 
 
 def _overtaken(data, run):
@@ -143,7 +144,7 @@ class Scheduler:
                 self.asked, self.answer = None, self.run_id
                 self._show()
         try:
-            self.child = self.launch(self.data.parent, self.session, self.run_id)
+            self.child = self.launch(locations.root_of_data(self.data), self.session, self.run_id)
         except (OSError, ValueError, RuntimeError):
             try:
                 health.ended_by_parent(self.data, self.run_id, self.started, "launch")

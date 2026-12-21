@@ -13,6 +13,12 @@ die_local() {
     die "$(install_text "$@")"
 }
 
+# 本安装 venv 里的解释器，只在这里算（与 swall/locations.py 的 venv_python 同一规则，tests/test_interpreter_mac
+# 核对两边相同）。卸载脚本 source 本文件，也用它。
+dotbridge_python() {
+    printf '%s\n' "$1/venv/bin/python"
+}
+
 # --language 的值（zh、en、ja，也认 zh_CN、ja-JP 这类写法）归到 zh、en、ja；认不出的按英文。
 normal_language() {
     case "$1" in
@@ -562,7 +568,7 @@ find_python() {
 
 render_plist() {
     /usr/bin/env -i "HOME=$home_dir" "PATH=$agent_path" "$python_path" -IB - \
-        "$install_dir/venv/bin/python" "$label" "$install_dir" "$agent_path" "${1:-scan}" <<'PY'
+        "$(dotbridge_python "$install_dir")" "$label" "$install_dir" "$agent_path" "${1:-scan}" <<'PY'
 import plistlib
 import sys
 from pathlib import Path
@@ -679,7 +685,7 @@ owns_mac_python() {
     esac
     launcher=${line%"$suffix"}
     while [[ $launcher =~ [[:space:]]-[IBSEsu]+$ ]]; do launcher=${launcher% *}; done
-    [[ $launcher == "$executable" || $launcher -ef $executable || $launcher == "$install_dir/venv/bin/python" ||
+    [[ $launcher == "$executable" || $launcher -ef $executable || $launcher == "$(dotbridge_python "$install_dir")" ||
        $launcher =~ ^[Pp]ython([0-9]+(\.[0-9]+)*t?)?$ ]]
 }
 
@@ -728,7 +734,7 @@ dotbridge_state() {
 
 # Not through the login job, whose plist may be gone. A session of its own: the tray outlives this script.
 start_dotbridge_tray() {
-    "$install_dir/venv/bin/python" -I -c 'import subprocess, sys
+    "$(dotbridge_python "$install_dir")" -I -c 'import subprocess, sys
 subprocess.Popen([sys.executable, "-I", sys.argv[1] + "/main.py", "tray"], cwd=sys.argv[1], start_new_session=True,
                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)' "$install_dir" ||
         printf '%s\n' "$(install_text '没能启动 Dot Bridge，请从“应用程序”打开它。' "Could not start Dot Bridge. Open it from Applications." "Dot Bridge を起動できませんでした。「アプリケーション」から開いてください。")" >&2
@@ -1203,7 +1209,7 @@ The default installation folder is ~/groupchat-safety-wall and the default label
     local -a finish_args=(--activate "$install_dir")
     if (( wizard )); then finish_args+=(--wizard upgrade); fi
     PATH="$agent_path:$search_path" "$python_path" -IB "$install_dir/install_snapshot.py" "${finish_args[@]}" ||
-        printf "$(install_text '已安装，设置未完成。请运行 %q -I %q setup\n' "Installed. Setup incomplete. Run %q -I %q setup\n" "導入済み。未設定です。%q -I %q setup を実行してください\n")" "$install_dir/venv/bin/python" "$install_dir/main.py" >&2
+        printf "$(install_text '已安装，设置未完成。请运行 %q -I %q setup\n' "Installed. Setup incomplete. Run %q -I %q setup\n" "導入済み。未設定です。%q -I %q setup を実行してください\n")" "$(dotbridge_python "$install_dir")" "$install_dir/main.py" >&2
     exit 0
 }
 
@@ -1231,7 +1237,7 @@ tray_control() {
     check_dotbridge
     (( owned )) || die_local "无法确认安装目录" "Cannot verify installation folder" "インストール先を確認できません"
     agent_path=$(agent_search_path)
-    python_path="$install_dir/venv/bin/python"
+    python_path=$(dotbridge_python "$install_dir")
     # 只管下次登录。当前的托盘不动；关掉自启、而托盘正是登录任务起的时，任务随 plist 一起撤，托盘换个方式接着运行。
     # 任务加载着、托盘却是使用者自己打开的（登录时起的那个已经退出）：只撤任务，不碰这个托盘。
     if [[ $operation == disable ]] && (( tray_loaded )); then

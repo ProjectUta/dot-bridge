@@ -12,7 +12,7 @@ from functools import cache, partial
 from inspect import Parameter, signature
 from pathlib import Path
 
-from . import backends, changes, desktop, i18n, settings as prefs, statuscheck
+from . import backends, changes, desktop, i18n, locations, settings as prefs, statuscheck
 from .bridgetemplate import MINOR_PATHS, UPGRADE_PATHS
 from .groups import analysis_allowed, group_key, group_label
 from .migration import migrate
@@ -435,7 +435,7 @@ def maybe_launch_ui(store, repos, launch, config=None):
     if config is None:
         from .toolrun import configuration
         try:
-            config = configuration(store.data.parent)
+            config = configuration(locations.root_of_data(store.data))
         except (OSError, ValueError, RecursionError):
             config = None   # unreadable: paused, as the scan is then
     no_ai = backends.mode(config, settings).backend == "none"
@@ -550,7 +550,7 @@ def _end_record(lock, failures):
 def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.explain_change,
          status_analyzer=statuscheck.check_status, launch=launch_ui, sleep=time.sleep, gh_runner=None, config_path=None):
     from . import bridgeupgrade, groupadmin, notices
-    group_config = config_path or store.data.parent / "config.json"
+    group_config = config_path or locations.config_path(locations.root_of_data(store.data))
     no_ai = backends.selection(config, store.data)[0] == "none"
     budget = config["max_analyses_per_scan"]
     change_budget = config.get("max_change_analyses_per_scan", changes.DEFAULT_BUDGET)
@@ -955,7 +955,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
     for repo in repos:
         if repo.get("github") and not _quitting():
             try:
-                follow_up(config_path or store.data.parent / "config.json", config, repo, store, gh_runner)
+                follow_up(config_path or locations.config_path(locations.root_of_data(store.data)), config, repo,
+                          store, gh_runner)
             except Exception as error:
                 try:
                     store.log(f"群组查询失败：{error}", repo["key"])  # i18n: log
@@ -1123,10 +1124,7 @@ def install_selftest(config, store, lang="zh"):
         return i18n.t("install_check_" + key, lang, **fields)
 
     lines = [say("python", version=sys.version.split()[0], path=sys.executable)]
-    from .portable import bundled
-    root = store.data.parent
-    good = (Path(sys.executable).resolve().parent == root / "runtime/cpython" if bundled(root)
-            else sys.prefix != sys.base_prefix and Path(sys.prefix).resolve() == (root / "venv").resolve())
+    good = locations.runs_here(locations.root_of_data(store.data))   # a portable install's Python, else its venv's
     lines.append(say("venv_ok" if good else "venv_other"))
     try:
         gh, _ = gh_command(config, None, timeout=20)

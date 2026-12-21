@@ -1,6 +1,7 @@
 """本体心跳：data/health.json 记下每次扫描的开始、结束和结果；扫描自限并记下卡在哪一行。
 
-只用标准库，不导入任何 swall 模块：别的模块坏了、config.json 坏了，也一定留下“开始”和“结束”。
+只用标准库，swall 的模块只导入同样只用标准库的 swall.locations（安装目录在哪）：别的模块坏了、config.json 坏了，
+也一定留下“开始”和“结束”。
 不打印（计划任务用 pythonw 运行，sys.stdout 是 None）；临时文件自己在 data/ 里起名，只写 data/ 里的文件。
 """
 import contextlib
@@ -18,7 +19,8 @@ import traceback
 import types
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+from .locations import ROOT, root_of_data
+
 HEALTH = "health.json"
 GUARD = ".health.guard"
 HANG_LOG = "scan-hang.log"
@@ -914,7 +916,7 @@ def _begin_locked(run, stamp, alive_fn):
         return False
     run.previous = health.get("repos")
     run.begin_end = health.get("last_end")
-    code = install_code(run.data.parent)
+    code = install_code(root_of_data(run.data))
     if health.get("code") != code:   # 更新后第一次运行：两个 streak 清零
         health["streak"] = {}
     health["code"] = code
@@ -1150,7 +1152,7 @@ def _finish_locked(run, stamp, result, error, *, fallback=False, owns_scan=False
         health["repos"], attention, health["notes"] = facts
         if attention is not None:
             health["attention"] = attention
-    health.setdefault("code", install_code(run.data.parent))
+    health.setdefault("code", install_code(root_of_data(run.data)))
     streak = _streak(health)
     if result in ("failed", "config", "crash"):
         streak["failed"] += 1

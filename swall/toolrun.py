@@ -11,7 +11,8 @@ from contextlib import suppress
 from io import BytesIO
 from threading import Event, Lock, Timer
 
-from .portable import bundled, environment, config_at
+from .locations import bundled, config_path, gh_dir, gitconfig, read_config, runtime_dir
+from .portable import environment
 from .executable import ROOT, resolve_executable
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -34,7 +35,7 @@ def _suppress_dialogs():
 
 def configuration(root):
     try:
-        return config_at(root / "config.json")
+        return read_config(config_path(root))
     except FileNotFoundError:
         return {}
 
@@ -180,7 +181,7 @@ class Tools:
                     raise FileNotFoundError(f"Missing bundled {name}")
             elif not isinstance(value, str) or (key in self.config and not Path(value).is_absolute()):
                 raise FileNotFoundError(f"{key} 需要绝对路径")
-            elif key not in self.config and (self.root / "runtime").is_dir():
+            elif key not in self.config and runtime_dir(self.root).is_dir():
                 # Legacy installs may lack a path. Never bypass a broken private
                 # package by substituting a system binary.
                 from .runtime import private_entry
@@ -189,7 +190,7 @@ class Tools:
             # Apple's shim may start an interactive Command Line Tools install.
             if name == "git" and sys.platform == "darwin" and path == "/usr/bin/git":
                 raise FileNotFoundError("请安装 Dot Bridge 私有 Git 或使用独立发行包")
-            if name == "git" and sys.platform == "darwin" and Path(value).is_relative_to(self.root / "runtime"):
+            if name == "git" and sys.platform == "darwin" and Path(value).is_relative_to(runtime_dir(self.root)):
                 # A dugite bin/git link must keep its bin directory on gh's PATH.
                 entry = Path(value)
                 if not Path(path).is_relative_to(entry.parent.parent):
@@ -220,9 +221,9 @@ class Tools:
                 shell = bundle / "usr/bin/sh.exe"
                 if shell.is_file() and shell.resolve() == shell:
                     paths.insert(1, str(shell.parent))
-            if sys.platform == "darwin" and git.is_relative_to(self.root / "runtime"):
+            if sys.platform == "darwin" and git.is_relative_to(runtime_dir(self.root)):
                 env["GIT_EXEC_PATH"] = str(git.parent.parent / "libexec/git-core")
-        private = self.root / "data/gitconfig"
+        private = gitconfig(self.root)
         if private.resolve() != private:
             raise PermissionError("Dot Bridge 的 Git 配置不允许链接")
         # Only the two local 'git config --global --get user.*' probes need
@@ -243,7 +244,7 @@ class Tools:
                    GIT_LITERAL_PATHSPECS="1", GIT_NO_REPLACE_OBJECTS="1",
                    GIT_EDITOR="false", GIT_SEQUENCE_EDITOR="false", GIT_OPTIONAL_LOCKS="0")
         if bundled(self.root):
-            folder = self.root / "data/gh"
+            folder = gh_dir(self.root)
             for path in (folder, folder / "config.yml", folder / "hosts.yml"):
                 if path.resolve() != path:
                     raise PermissionError("私有 gh 配置不允许链接")

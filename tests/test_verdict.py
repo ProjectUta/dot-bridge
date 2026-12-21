@@ -1494,14 +1494,16 @@ class HealthCommandTests(DataCase):
 class SourceTests(unittest.TestCase):
     @staticmethod
     def import_violations(source):
-        """不是标准库、也不是 from . import health（或 running，它自己也守这条）的 import。"""
+        """不是标准库、也不是 from . import health（或 running，它自己也守这条；或 locations，只用标准库，
+        tests.test_health H2 守着）的 import。"""
         found = []
         for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.Import):
                 found += [a.name for a in node.names if a.name.split(".")[0] not in sys.stdlib_module_names]
             elif isinstance(node, ast.ImportFrom):
                 names = [a.name for a in node.names]
-                if node.level == 1 and node.module is None and names in (["health"], ["health", "running"]):
+                if node.level == 1 and node.module is None and names in (
+                        ["health"], ["health", "running"], ["health", "locations"], ["health", "locations", "running"]):
                     continue
                 if node.level or (node.module or "").split(".")[0] not in sys.stdlib_module_names:
                     found.append("." * node.level + (node.module or "") + ":" + ",".join(names))

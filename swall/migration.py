@@ -6,9 +6,8 @@ from contextlib import ExitStack
 import time
 import uuid
 
-from . import backends, changes
+from . import backends, changes, locations
 from .groups import delivery_guard, group_key, normalize
-from .portable import config_at
 from .settings import PER_GROUP
 from .state import LockBusy, Store, _mutex, read_json, write_json, write_text_atomic
 
@@ -53,7 +52,7 @@ def _plan(store, repos, config_path):
     writes, moves, removals = {}, {}, []
     retry = []
     if config_path is not None:
-        config = config_at(config_path)
+        config = locations.read_config(config_path)
         updated = copy.deepcopy(config)
         for entry in updated["repos"]:
             normalize(entry)
@@ -99,7 +98,7 @@ def _plan(store, repos, config_path):
     if state != old_state:
         writes[store.path] = state
 
-    settings_path = store.data / "settings.json"
+    settings_path = locations.settings_file(store.data)
     if settings_path.exists():
         original = backends.read_settings(store.data)
         settings = dict(original)
@@ -243,7 +242,7 @@ def migrate_handoffs(store, repos):
                     continue
                 item = dict(repo=group, filename=filename, fingerprint=fingerprint)
                 note = None
-                old = store.data / "handoff" / (hashlib.sha256(key.encode("utf-8", "surrogatepass"))
+                old = locations.handoff_dir(store.data) / (hashlib.sha256(key.encode("utf-8", "surrogatepass"))
                                                 .hexdigest()[:24] + ".md")
                 new = store.handoff_path(item)
                 if old.is_file() and not old.is_symlink():
@@ -252,7 +251,7 @@ def migrate_handoffs(store, repos):
                         old.rename(new)
                     old.with_suffix(".command").unlink(missing_ok=True)
                 if new.is_file():
-                    note = new.relative_to(store.data.absolute() / "handoff").as_posix()
+                    note = new.relative_to(locations.handoff_dir(store.data.absolute())).as_posix()
                 target = targets.get(key)
                 records = state.setdefault("handoffs", {}).setdefault(key, [])
                 if not any(r.get("outcome") == "legacy" for r in records):
@@ -331,7 +330,7 @@ def migrate_handoffs(store, repos):
                 settings = {}
             if "handoff_target" in settings and settings["handoff_target"] is None:
                 del settings["handoff_target"]   # the old "not set" (only open the folder): now chosen each time
-                write_json(store.data / "settings.json", settings)
+                write_json(locations.settings_file(store.data), settings)
 
 
 def _publish(writes, moves, removals):

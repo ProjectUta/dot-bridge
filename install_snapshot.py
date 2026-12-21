@@ -118,7 +118,8 @@ def marker_text(destination):
 
 
 def configured_path(root, value):
-    return (root / Path(os.path.expandvars(value)).expanduser()).resolve()
+    """A folder as config.json has it, resolved (swall.locations.resolve_config_value)."""
+    return _locations().resolve_config_value(value, root)
 
 
 def find_program(command, root, search_path, repos, *, keep_link=False):
@@ -190,13 +191,64 @@ def find_cli(config, backend, root, search_path):
     return None, False
 
 
+def _beside():
+    """Puts this file's folder on sys.path: run with -I, the script's folder is not, and Dot Bridge's own package is
+    there."""
+    if str(Path(__file__).resolve().parent) not in sys.path:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
 def _swall():
-    """Dot Bridge's own package beside this file (run with -I, the script's folder is not on sys.path)."""
-    here = str(Path(__file__).resolve().parent)
-    if here not in sys.path:
-        sys.path.insert(0, here)
+    """Dot Bridge's own package beside this file."""
+    _beside()
     import swall.tools
     return swall
+
+
+def _locations():
+    """swall.locations beside this file: where an installation keeps its things (standard library only); _Bare where
+    it cannot be imported (this installation's swall gone or broken), so that uninstalling still takes back the
+    settings (unmerge_all)."""
+    _beside()
+    try:
+        from swall import locations
+    except Exception as error:
+        return _Bare(error)
+    return locations
+
+
+class _Bare:
+    """The few of swall.locations' answers uninstalling needs (unmerge_all: the data folder, config.json, a folder
+    as config.json has it, the Python the hooks run), spelled out as before swall.locations, for when it cannot be
+    imported; tests.test_locations checks they agree. Asked anything else, it fails as importing it did."""
+
+    def __init__(self, error):
+        self._error = error
+
+    def __getattr__(self, name):
+        raise ImportError(f"swall.locations.{name}: {self._error}") from self._error
+
+    @staticmethod
+    def data_dir(root):
+        return Path(root) / "data"
+
+    @staticmethod
+    def config_path(root):
+        return Path(root) / "config.json"
+
+    @staticmethod
+    def resolve_config_value(value, root):
+        return (Path(root) / Path(os.path.expandvars(value)).expanduser()).resolve()
+
+    @staticmethod
+    def venv_python(root, *, windowed=False, platform=None):
+        if (sys.platform if platform is None else platform) != "win32":
+            return Path(root) / "venv/bin/python"
+        return Path(root) / ("venv/Scripts/pythonw.exe" if windowed else "venv/Scripts/python.exe")
+
+    def interpreter(self, root):
+        portable = (Path(root) / "runtime/portable.json").is_file()
+        return Path(root) / "runtime/cpython/python.exe" if portable else self.venv_python(root)
 
 
 def _mac_claude():
@@ -207,7 +259,7 @@ def _mac_claude():
 def available_backends(root, search_path=None):
     """The CLIs an interactive install offers: those it would find once chosen."""
     try:
-        config = json.loads((root / "config.json").read_text("utf-8-sig"))
+        config = json.loads(_locations().config_path(root).read_text("utf-8-sig"))
     except (OSError, ValueError, RecursionError):
         config = {}
     if not isinstance(config, dict):
@@ -233,7 +285,7 @@ def _json_object_error(path):
 def prepare_config(root, template, backend, output, search_path=None):
     if backend not in BACKENDS:
         raise ValueError(_installer_text("无效的 ai_backend", "Invalid ai_backend", "ai_backend が無効です"))
-    config = root / "config.json"
+    config = _locations().config_path(root)
     example = json.loads(template.read_text(encoding="utf-8-sig"))
     if not isinstance(example, dict):
         raise _json_object_error(template)
@@ -336,14 +388,28 @@ def _ps_quote(text):
     return "'" + re.sub(f"([{_PS_QUOTES}])", r"\1\1", text) + "'"
 
 
+class _NotSure:
+    """git_bash where it cannot tell: false, as none."""
+
+    def __bool__(self):
+        return False
+
+    def __repr__(self):
+        return "NOT_SURE"
+
+
+NOT_SURE = _NotSure()
+
+
 def git_bash(environ=None):
     """The Git Bash Claude Code runs a hook in on Windows, found as it finds it, or None (then it runs a hook in
     PowerShell): CLAUDE_CODE_GIT_BASH_PATH when it is an absolute path to a file named bash or sh; else bin/bash.exe
     of Git for Windows in its default folders; else of the Git installation of the first git.exe on PATH, in its cmd/
     or bin/. A Git with no bin/bash.exe, as MinGit (Dot Bridge's own Git is one), has no Git Bash; nor is any other
-    bash on PATH Git Bash (System32's starts WSL). Where it is not sure, none: the first git in mingw64/bin (a Git Bash
-    terminal's PATH), as Claude Code may not go up from there (a hook written for sh would then run nowhere; one
-    written for PowerShell names its shell). Read each time it is asked: installing or removing Git changes it."""
+    bash on PATH Git Bash (System32's starts WSL). Where it is not sure, NOT_SURE, false as none: the first git in
+    mingw64/bin (a Git Bash terminal's PATH) of a Git that has bin/bash.exe, as Claude Code may not go up from there
+    (a new hook written for sh would then run nowhere; one written for PowerShell names its shell; one already there
+    keeps its shell: swall.hooks). Read each time it is asked: installing or removing Git changes it."""
     environ = os.environ if environ is None else environ
     named = environ.get("CLAUDE_CODE_GIT_BASH_PATH")
     if named and Path(named).is_absolute() and Path(named).name.lower() in _BASH_NAMES and Path(named).is_file():
@@ -357,8 +423,9 @@ def git_bash(environ=None):
             continue
         place = Path(directory)
         bash = place.parent / "bin/bash.exe"
-        top = place.parent.name.lower() not in ("mingw64", "mingw32", "clangarm64")
-        return bash if top and place.name.lower() in ("cmd", "bin") and bash.is_file() else None
+        if place.parent.name.lower() in ("mingw64", "mingw32", "clangarm64"):
+            return NOT_SURE if (place.parent.parent / "bin/bash.exe").is_file() else None
+        return bash if place.name.lower() in ("cmd", "bin") and bash.is_file() else None
     return None
 
 
@@ -367,6 +434,18 @@ def hook_shell():
     hook naming no shell runs in, in every version of Claude Code that has hooks), "powershell" on Windows without
     Git Bash (the hook names it: hook_entry)."""
     return "bash" if os.name != "nt" or git_bash() else "powershell"
+
+
+def hook_shell_sure():
+    """Whether hook_shell knows the shell Claude Code runs a hook in: not where git_bash cannot tell (NOT_SURE)."""
+    return os.name != "nt" or git_bash() is not NOT_SURE
+
+
+def entry_shell(entry):
+    """The shell a hook entry of this installation's is written for: "powershell" when it names it or is in
+    PowerShell's form (_ps_command), else "bash"."""
+    named = isinstance(entry, dict) and entry.get("shell") == "powershell"
+    return "powershell" if named or _PS_HOOK.match(_command_text(entry)) else "bash"
 
 
 def hook_command(root, folder, sub=REPORT, shell=None):
@@ -511,8 +590,9 @@ def _missing_report(root):
 
 
 def venv_python(root):
-    return (root / "runtime/cpython/python.exe" if (root / "runtime/portable.json").is_file()
-            else root / ("venv/Scripts/python.exe" if os.name == "nt" else "venv/bin/python"))
+    """The installation's own Python, which its hooks run (swall.locations.interpreter: a portable install's,
+    else the venv's)."""
+    return _locations().interpreter(root)
 
 
 def invalid_constant(value):
@@ -520,13 +600,15 @@ def invalid_constant(value):
                                      f"JSON に無効な数値があります · {value}"))
 
 
-def _merge_event(event, groups, entries, forms, roots, path):
+def _merge_event(event, groups, entries, forms, roots, path, kept=None):
     """One event's hook groups with this installation's hooks (entries: {subcommand: entry}) in the current form:
     each where its older form was (in a group without a matcher), the missing ones after them, or in a group of their
-    own; what the user set on the entry found first (a timeout) stays, its shell as the current form has it. A hook of
-    another installation stays (a stale one, its main.py gone, goes); so does one of this installation with the
-    user's commands after it. Returns (groups, whether one of this installation's was there)."""
-    merged, placed, home, ours, first = [], [], None, False, {}
+    own; what the user set on the entry found first (a timeout) stays, its shell as the current form has it. kept:
+    {shell: {subcommand: entry}} when the ones there keep the shell they are written for (merge_settings), each
+    written in its own shell's current form, the missing ones as entries has them. A hook of another installation
+    stays (a stale one, its main.py gone, goes); so does one of this installation with the user's commands after it.
+    Returns (groups, whether one of this installation's was there)."""
+    merged, placed, home, ours, first, shells = [], [], None, False, {}, {}
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
             raise ValueError(_installer_text(f"{event} 条目缺少 hooks 数组", f"A {event} entry has no hooks array",
@@ -539,7 +621,9 @@ def _merge_event(event, groups, entries, forms, roots, path):
                 mine = sub
             if mine is not None and mine not in first and isinstance(entry, dict):
                 first[mine] = {key: value for key, value in entry.items() if key != "shell"}
-    written = {sub: dict(first.get(sub, {}), **entry) for sub, entry in entries.items()}
+                shells[mine] = entry_shell(entry)
+    written = {sub: dict(first.get(sub, {}), **(kept[shells[sub]][sub] if kept and sub in shells else entry))
+               for sub, entry in entries.items()}
     for group in groups:
         keep = []
         for entry in group["hooks"]:
@@ -611,7 +695,7 @@ def _running_there(hooks, forms, roots):
     return False
 
 
-def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, aliases=()):
+def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, aliases=(), keep_shells=False):
     """Merges this installation's hooks (the session report; with running the three for running sessions) in the
     current form (hook_shell; what the user set on an entry, a timeout, stays) and env.BRIDGE_ME into folder's Claude
     settings. keep_me: a BRIDGE_ME of another value already there stays as it is (rewriting the hooks to keep what is
@@ -619,7 +703,9 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
     again in the current form where the one taking handoffs in is there (_running_there), never added where it is
     not. aliases: other spellings of root its hooks there were written with (through a link, before a portable
     folder moved: recorded, swall.hooks.aliases), each such hook this installation's, written again where it is with
-    root's spelling (not kept as another installation's with a second one added)."""
+    root's spelling (not kept as another installation's with a second one added). keep_shells: the hooks already
+    there keep the shell they are written for (entry_shell; only the install folder and the form are written again),
+    the new ones follow hook_shell (swall.hooks: where Git Bash cannot be told)."""
     path = folder / ".claude/settings.local.json"
     shell = hook_shell()
     snippet = {"env": {"BRIDGE_ME": me}, "hooks": {event: [{"hooks": rows}] for event, rows in
@@ -660,7 +746,9 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
                 raise ValueError(_installer_text(f"{event} 必须是数组", f"{event} must be an array",
                                                  f"{event} は配列にしてください"))
             entries = {sub: hook_entry(root, folder, sub, shell) for sub in subs}
-            hooks[event], _ = _merge_event(event, groups, entries, forms, roots, path)
+            by_shell = ({form: {sub: hook_entry(root, folder, sub, form) for sub in subs}
+                         for form in ("bash", "powershell")} if keep_shells else None)
+            hooks[event], _ = _merge_event(event, groups, entries, forms, roots, path, by_shell)
         kept = keep_me and isinstance(env.get("BRIDGE_ME"), str) and env["BRIDGE_ME"] != me
         if not kept:
             if "BRIDGE_ME" in env and env["BRIDGE_ME"] != me:
@@ -755,12 +843,12 @@ def _identity(settings):
 # {"folders": [{"folder": 路径, "before": "absent" | "same" | "other" | "unknown", "value": 原值（只有 other 有）,
 #               "me": 最近一次写入的值}]}。before 和 value 记下后不再改（只有 same、unknown 在 me 换成别的名字时
 # 改写成 other，value 是原来的 me）；收回后删掉这一条，拿不准而留下的除外。
-IDENTITY_RECORDS = "data/claude-identity.json"
+IDENTITY_RECORDS = "claude-identity.json"   # in the data folder; uninstall_mac.sh looks for this name
 IDENTITY_STATES = ("absent", "same", "other", "unknown")
 
 
 def identity_records(root):
-    return Path(root) / IDENTITY_RECORDS
+    return _locations().data_dir(root) / IDENTITY_RECORDS
 
 
 def portable_paths(path, value, loading):
@@ -1042,7 +1130,7 @@ def hook_folder(root, entry, *, uninstall=False):
     if not isinstance(value, str) or not value.strip():
         return None
     folder = configured_path(root, value)
-    if folder.is_relative_to((root / "data").resolve()) or root.resolve().is_relative_to(folder):
+    if folder.is_relative_to(_locations().data_dir(root).resolve()) or root.resolve().is_relative_to(folder):
         return None
     return folder
 
@@ -1066,7 +1154,7 @@ def _startup_residue(root, preview):
                              env=dict(os.environ, DB_LINK=str(path)), capture_output=True, check=True,
                              timeout=15, creationflags=subprocess.CREATE_NO_WINDOW).stdout
         target, args = json.loads(raw.decode("utf-8-sig"))
-        if Path(target) == root / "venv/Scripts/pythonw.exe":
+        if Path(target) == _locations().venv_python(root, windowed=True, platform="win32"):
             owned = args in (f'-I "{root / "main.py"}" tray', f'-I "{root / "main.py"}" review')
         else:
             owned = Path(target) == root / "Dot Bridge.exe" and args in ("", "tray")
@@ -1138,7 +1226,7 @@ def unmerge_all(root, preview, aliases=(), *, portable=False):
     no old Startup link."""
     residue = [] if portable else _startup_residue(root, preview)
     hooks = _workdir_hooks()
-    recorded_here = root / "data/hook_folders.json"
+    recorded_here = _locations().data_dir(root) / "hook_folders.json"
     if hooks is None and recorded_here.is_file():
         # Without swall.hooks the sections in CLAUDE.local.md and the global AI files and the exclude lines stay; their
         # record goes with the data folder: say so, and what it holds, while it is still there.
@@ -1158,7 +1246,7 @@ def unmerge_all(root, preview, aliases=(), *, portable=False):
             print(recorded_here.read_bytes().decode("utf-8-sig", "replace"))
         except OSError as error:
             print(error)
-    registry = root / "data/projects.json"
+    registry = _locations().data_dir(root) / "projects.json"
     if registry.is_file():
         try:
             for key in json.loads(registry.read_bytes()).get("created", {}):
@@ -1170,12 +1258,12 @@ def unmerge_all(root, preview, aliases=(), *, portable=False):
                                   f"Cannot read {registry} ({error}); your project repositories on GitHub are kept",
                                   f"{registry} を読み取れません（{error}）。GitHub のプロジェクトリポジトリは残します"))
     try:
-        path = root / "config.json"
+        path = _locations().config_path(root)
         data = portable_paths(path, json.loads(path.read_text("utf-8-sig")), True)
     except FileNotFoundError:
         data = {}   # no configuration: no folder is linked
     except (OSError, ValueError) as error:
-        residue.append(dict(path=str(root / "config.json"), reason=str(error)))
+        residue.append(dict(path=str(_locations().config_path(root)), reason=str(error)))
         data = {}   # the recorded folders are still taken back
     folders = set()
 
@@ -1206,7 +1294,8 @@ def unmerge_all(root, preview, aliases=(), *, portable=False):
     recorded += [(folder, None) for folder in (hooks.folders(root) if hooks else ())]
     for folder, me in recorded:
         if (not folder.is_absolute() or not folder.is_dir()
-                or folder.resolve().is_relative_to((root / "data").resolve()) or root.resolve().is_relative_to(folder)):
+                or folder.resolve().is_relative_to(_locations().data_dir(root).resolve())
+                or root.resolve().is_relative_to(folder)):
             continue
         take_back(folder, me, False)
     if not preview:
@@ -1236,7 +1325,7 @@ def _withdraw_deliveries(root):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         from swall import session_inbox
-        count = len(session_inbox.withdraw_folder(root / "data"))
+        count = len(session_inbox.withdraw_folder(_locations().data_dir(root)))
     except Exception:
         return   # an older or broken swall: nothing of it waits, or nothing can be done here
     if count:
@@ -1563,7 +1652,7 @@ def install(source, destination, revision, dry_run, backend="none", *, desktop=F
                 # 卸载脚本只在这个标记写着自己的目录时才删整个目录（macOS 的安装脚本另有标记与记录）。
                 (stage / MARKER).write_text(marker_text(destination), encoding="utf-8")
             prepare_config(destination, stage / "config.example.json", backend,
-                           stage / "config.json")
+                           _locations().config_path(stage))
             env_backup = Path(temp) / "environment"
             provision = [sys.executable, "-I", "-B", str(stage / "install_venv.py"),
                          str(destination), "--backup", str(env_backup)]
@@ -1597,12 +1686,12 @@ def configured_backend(root):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from swall import backends
     try:
-        settings = backends.read_settings(root / "data")
+        settings = backends.read_settings(_locations().data_dir(root))
     except FileNotFoundError:
         settings = {}
     except (OSError, ValueError):
         return None
-    backend = _backend_from(root / "config.json")
+    backend = _backend_from(_locations().config_path(root))
     # Pre-0.9.1 installs recorded the confirmed choice only in config.json.
     # A first-install directory can already contain both config.json and data/.
     if ("ai_backend" not in settings and not backends.pending(settings)
@@ -1630,7 +1719,7 @@ def _signed_out(root, backend):
         return False
     from swall import backends
     try:
-        config = json.loads((root / "config.json").read_text("utf-8-sig"))
+        config = json.loads(_locations().config_path(root).read_text("utf-8-sig"))
         prefix = backends.command_prefix(config if isinstance(config, dict) else {}, backend)
     except (OSError, ValueError, RecursionError):
         return False
@@ -1638,7 +1727,7 @@ def _signed_out(root, backend):
 
 
 def apply_install_backend(root, backend, pending=None, language=None):
-    settings = root / "data/settings.json"
+    settings = _locations().settings_file(_locations().data_dir(root))
     if os.path.lexists(settings.parent) and not _plain_entry(settings.parent, stat.S_ISDIR):
         raise ValueError(_installer_text("本机设置目录不能是链接", "The local settings folder cannot be a link",
                                          "この端末の設定フォルダーはリンクにできません"))
@@ -1679,7 +1768,7 @@ def _remember_saved_language(root):
     """记下 root 存的界面语言（zh、en、ja）。只读普通文件，读不了或不认识时不记。"""
     global _saved_language
     try:
-        settings = Path(root) / "data/settings.json"
+        settings = _locations().settings_file(_locations().data_dir(root))
         if _plain_entry(settings.parent, stat.S_ISDIR) and _plain_entry(settings, stat.S_ISREG):
             value = json.loads(settings.read_text("utf-8-sig")).get("language")
             if value in LANGS:
@@ -1725,7 +1814,7 @@ def _installer_text(zh, en, ja):
 def saved_choice(root, key):
     """data/settings.json 里存过的布尔选择；没存过时返回 None。"""
     try:
-        settings = json.loads((root / "data/settings.json").read_text("utf-8-sig"))
+        settings = json.loads(_locations().settings_file(_locations().data_dir(root)).read_text("utf-8-sig"))
     except FileNotFoundError:
         settings = {}
     if not isinstance(settings, dict):
@@ -1772,7 +1861,7 @@ def app_state(root):
     或还没打开；"scanning"，装的是关掉托盘也每分钟扫描的旧版，装着它就是在用。"""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from swall import running
-    if running.look(root / "data").kind in (running.RUNNING, running.UPDATING, running.CRASHED):
+    if running.look(_locations().data_dir(root)).kind in (running.RUNNING, running.UPDATING, running.CRASHED):
         return "running"
     return "off" if (root / "swall/running.py").is_file() else "scanning"
 
@@ -1784,17 +1873,18 @@ def build_dotbridge_app(root, output):
     resources = contents / "Resources"
     executable.parent.mkdir(parents=True)
     resources.mkdir()
+    python, lib, venv_cfg = _locations().mac_app_links(root)   # the venv's python, lib and pyvenv.cfg
     executable.write_text("#!/bin/sh\nexec " + shlex.join(
-        [str(root / "venv/bin/python"), "-I", str(root / "main.py"), "open"]) + "\n", encoding="utf-8")
+        [str(python), "-I", str(root / "main.py"), "open"]) + "\n", encoding="utf-8")
     executable.chmod(0o755)
     # 审核窗口进程从 bundle 里的 python 启动，macOS 才把菜单栏应用名显示成 Dot Bridge（而不是 python）。
     # 这个 python 是指向 venv 的链接；同目录的 pyvenv.cfg 与 lib 链接让它照常用 venv 的 site-packages。
     # venv 没有 pyvenv.cfg（不是标准 venv）时不建这三项，窗口照旧从 venv 启动，只是菜单栏仍显示 python。
-    venv_cfg = root / "venv/pyvenv.cfg"
     if venv_cfg.is_file():
-        (contents / "MacOS/python3").symlink_to(root / "venv/bin/python")
-        (contents / "pyvenv.cfg").write_bytes(venv_cfg.read_bytes())
-        (contents / "lib").symlink_to(root / "venv/lib")
+        bundle_python, bundle_lib, bundle_cfg = _locations().mac_app_files(output)
+        bundle_python.symlink_to(python)
+        bundle_cfg.write_bytes(venv_cfg.read_bytes())
+        bundle_lib.symlink_to(lib)
     (contents / "Info.plist").write_bytes(plistlib.dumps({
         "CFBundleExecutable": "Dot Bridge", "CFBundleIconFile": "Dot Bridge.icns",
         "CFBundleIdentifier": "com.rabbitdobi.groupchatsafetywall.dotbridge",
@@ -1910,7 +2000,7 @@ def main():
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from swall.backends import update_setting
         key = "tray_enabled" if sys.argv[1] == "--tray-setting" else "desktop_shortcut"
-        update_setting(args.root / "data", key, args.choice == "on")
+        update_setting(_locations().data_dir(args.root), key, args.choice == "on")
         return
     if sys.argv[1:2] == ["--dotbridge-app"]:
         parser.add_argument("root", type=Path)
@@ -1929,7 +2019,7 @@ def main():
         args = _parse(parser, sys.argv[2:])
         root = args.root
         sys.path.insert(0, str(root.resolve()))
-        data = json.loads((root / "config.json").read_text("utf-8-sig"))
+        data = json.loads(_locations().config_path(root).read_text("utf-8-sig"))
         if sys.argv[1] == "--finish":
             pending = True if args.pending else False if args.confirmed else None
             apply_install_backend(root, data["ai_backend"], pending, args.language)
@@ -1943,10 +2033,10 @@ def main():
         if args.wizard or sys.argv[1] == "--launch":
             from swall import desktop
             try:
-                if not desktop.setup_complete(root / "data"):
-                    desktop.launch_setup(root / "data")
+                if not desktop.setup_complete(_locations().data_dir(root)):
+                    desktop.launch_setup(_locations().data_dir(root))
                 elif sys.argv[1] == "--launch":
-                    subprocess.Popen([str(venv_python(root).with_name("pythonw.exe")), "-I",
+                    subprocess.Popen([str(_locations().twin(venv_python(root), windowed=True)), "-I",
                                       str(root / "main.py"), "open"], cwd=root)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
                 command = f'"{venv_python(root)}" -I "{root / "main.py"}" setup'

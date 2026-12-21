@@ -138,7 +138,7 @@ class UpgradeTests(unittest.TestCase):
     def test_only_login_retries(self):
         self.login.side_effect = ValueError("sensitive output")
         self.assertEqual(migration.upgrade(self.root)["pending"], ["github"])
-        self.assertNotIn(b"sensitive output", (self.root / migration._REPORT).read_bytes())
+        self.assertNotIn(b"sensitive output", migration._report(self.root).read_bytes())
         self.login.side_effect = None
         self.assertIsNone(migration.upgrade(self.root))
         self.assertEqual(self.login.call_count, 2)

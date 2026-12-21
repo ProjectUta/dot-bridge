@@ -4,7 +4,7 @@ import time
 from . import analyze, backends, device_protocol as p, device_repo as remote
 from . import device_attachments as attachments, device_cloud, device_project, projects, handoff, i18n, outbox, send
 from .gitio import Git
-from . import device_files
+from . import device_files, locations
 from .groups import delivery_guard
 from .state import LockBusy
 
@@ -490,7 +490,7 @@ def _hand_off(config, store, repo, plan, item):
         with store.edit() as state:
             state.setdefault("card_workspaces", {})[project["repo"].casefold()] = folder
         from . import hooks   # its CLAUDE.local.md, when the user has turned it on
-        hooks.reconcile(store.data.parent, config, store.data, add=[folder])
+        hooks.reconcile(locations.root_of_data(store.data), config, store.data, add=[folder])
     if "host" in plan:
         outcome = handoff.ask_api(config, store, item, target, handoff.api_payload(store, item, plan))
         note = outcome.get("reply")

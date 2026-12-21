@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from . import locations
+
 
 def special(kind):
     buf = ctypes.create_unicode_buffer(32768)
@@ -39,7 +41,7 @@ def change(root, enabled):
     """Apply a login preference. On Windows return whether an owned link existed."""
     path = special(7) / "Dot Bridge.lnk"
     target = root / "Dot Bridge.exe"
-    receipt = root / "data/startup.sha256"
+    receipt = locations.data_dir(root) / "startup.sha256"
     existed = os.path.lexists(path)
     if existed:
         previous, args = link(path)
@@ -71,7 +73,7 @@ def clean_links(root):
         change(root, False)
     except Exception as error:
         errors.append(str(error))
-    record = root / "data/dotbridge-desktop.json"
+    record = locations.data_dir(root) / "dotbridge-desktop.json"
     saved = json.loads(record.read_bytes()) if record.exists() else {}
     for kind, key in ((2, "sha256"), (16, "shortcut_sha256")):
         try:

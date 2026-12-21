@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 from typing import NamedTuple
 
-from . import apibackends, settings as prefs
+from . import apibackends, locations, settings as prefs
 from .executable import ROOT, locate_codex_shim, resolve_executable
 from .settings import REMINDER_MODES, _json
 from .state import _mutex
@@ -189,7 +189,7 @@ def _sync_hooks(config, data):
     from .state import FileLock, LockBusy
     try:
         with FileLock(data / "scan.lock"):
-            sync(data.parent, config, as_is=True)
+            sync(locations.root_of_data(data), config, as_is=True)
     except (LockBusy, OSError, RuntimeError, ValueError):
         pass
 
@@ -390,7 +390,7 @@ def analyze(config, task, system, schema, payload, prefix, temp_root, backend=No
     if backend == "claude":
         env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     if temp_root is None:
-        temp_root = (data or ROOT / "data") / "sandboxes"
+        temp_root = (data or locations.data_dir(ROOT)) / "sandboxes"
     try:
         timeout = config["analysis_timeout_sec"]
         Path(temp_root).mkdir(parents=True, exist_ok=True)

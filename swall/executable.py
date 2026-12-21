@@ -3,8 +3,7 @@
 import os
 from pathlib import Path
 
-
-ROOT = Path(__file__).resolve().parent.parent
+from .locations import ROOT   # this installation's folder, worked out in swall.locations (also imported from here)
 
 
 def _resolve(command, repo_paths, extensions, *, literal=False):

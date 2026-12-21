@@ -682,6 +682,14 @@ class AliasAndUninstallTests(HookFixture):
 
 
 class KeepWhatIsThereTests(HookFixture):
+    def setUp(self):
+        super().setUp()
+        # These are about writing again what is there, for the shell found. Where this machine cannot tell whether
+        # Claude Code finds a Git Bash (install_snapshot.NOT_SURE: a Git Bash terminal's PATH), the hooks there would
+        # keep their shell (FormFollowsShellTests): here none is found, as before.
+        if installer.git_bash() is installer.NOT_SURE:
+            self.enterContext(patch.object(installer, "git_bash", return_value=None))
+
     def finish(self):
         with patch("install_snapshot.subprocess.run", return_value=subprocess.CompletedProcess([], 0)):
             installer.report_setup(self.root, dict(read_json(self.config), ai_backend="claude"), preview=False)
@@ -1170,7 +1178,7 @@ class GitBashTests(unittest.TestCase):
         if named is not None:
             environ["CLAUDE_CODE_GIT_BASH_PATH"] = str(self.base / named)
         found = installer.git_bash(environ)
-        return None if found is None else found.relative_to(self.base).as_posix()
+        return found if not found else found.relative_to(self.base).as_posix()
 
     def test_it_is_found_where_claude_code_looks(self):
         self.assertEqual(self.find("Git/cmd"), "Git/bin/bash.exe")
@@ -1196,9 +1204,12 @@ class GitBashTests(unittest.TestCase):
 
     def test_where_it_is_not_sure_there_is_none(self):
         # Claude Code may not go up from the git of mingw64/bin (first on a Git Bash terminal's PATH) to its Git: a
-        # hook written for sh would then run nowhere, one written for PowerShell names its shell. The positive
-        # control: the same Git's cmd/ first.
-        self.assertIsNone(self.find("Git/mingw64/bin", "Git/cmd"))
+        # new hook written for sh would then run nowhere, one written for PowerShell names its shell (NOT_SURE, false
+        # as none; a hook already there keeps its shell: FormFollowsShellTests). The positive control: the same Git's
+        # cmd/ first. MinGit's mingw64/bin is sure: no bin/bash.exe to go up to.
+        self.assertIs(self.find("Git/mingw64/bin", "Git/cmd"), installer.NOT_SURE)
+        self.assertFalse(installer.NOT_SURE)
+        self.assertIsNone(self.find("MinGit/mingw64/bin", "Git/cmd"))
         self.assertEqual(self.find("Git/cmd", "Git/mingw64/bin"), "Git/bin/bash.exe")
         # Claude Code takes the variable only as "a fixed absolute path" (its own message): a relative one, read
         # against wherever Dot Bridge runs, is not its Git Bash.
@@ -1248,6 +1259,16 @@ class FormFollowsShellTests(HookFixture):
     """When what Claude Code would run a hook in changes (Git Bash installed or removed), installing, upgrading,
     syncing and Dot Bridge's start write this installation's hooks again in the form for it, and nothing else."""
 
+    def test_a_hook_is_for_the_shell_it_names_or_its_form_says(self):
+        # installer.entry_shell: the shell a hook already there keeps where Git Bash cannot be told.
+        folder = self.folder / "work"
+        ps = installer.hook_entry(self.root, folder, installer.REPORT, "powershell")
+        sh = installer.hook_entry(self.root, folder, installer.REPORT, "bash")
+        self.assertEqual(installer.entry_shell(ps), "powershell")
+        self.assertEqual(installer.entry_shell({k: v for k, v in ps.items() if k != "shell"}), "powershell")
+        self.assertEqual(installer.entry_shell(sh), "bash")
+        self.assertEqual(installer.entry_shell(dict(sh, shell="powershell")), "powershell")
+
     def test_the_hooks_are_written_again_for_the_shell_found_and_only_they(self):
         if os.name != "nt":
             self.skipTest("one form outside Windows")
@@ -1289,6 +1310,52 @@ class FormFollowsShellTests(HookFixture):
         with patch.object(installer, "git_bash", return_value=None):
             hooks.sync(self.root, read_json(self.config))
         self.assertEqual(read_json(path), before)
+
+    def test_where_git_bash_cannot_be_told_the_hooks_there_keep_their_shell(self):
+        # A Git Bash terminal puts its mingw64/bin first on PATH, from where Claude Code may not go up to Git Bash
+        # (install_snapshot.NOT_SURE). The hooks already there keep the shell they were written for, written again
+        # only for the install folder as it is now and the current form; one added now follows what is found
+        # (PowerShell). The positive control: none found for sure writes them all for PowerShell.
+        if os.name != "nt":
+            self.skipTest("one form outside Windows")
+        from swall.tray import core
+        self.add()
+        work = self.work.repo.resolve()
+        path = work / ".claude/settings.local.json"
+
+        def ours():
+            calls = [(installer._hook_call(h["command"], (self.root,)), h)
+                     for event in read_json(path)["hooks"].values() for g in event for h in g["hooks"]]
+            return {call[1]: h for call, h in calls if call[0] == self.root}
+
+        with patch.object(installer, "git_bash", return_value=Path("C:/Program Files/Git/bin/bash.exe")):
+            self.api().client_link_workdir(KEY, str(work), True, True)   # the reminder, for sh
+        settings = read_json(path)
+        for group in settings["hooks"]["SessionStart"]:   # in the older form, before the guard
+            group["hooks"] = [dict(h, command=installer._unguarded_command(self.root, work, installer.REPORT))
+                              for h in group["hooks"]]
+        write_json(path, settings)
+        self.assertEqual(list(ours()), [installer.REPORT])
+        with patch.object(installer, "git_bash", return_value=installer.NOT_SURE):
+            self.assertTrue(hooks.keeps_shells())
+            self.assertEqual(_outdated(self.root, read_json(self.config)), [work])   # the older form
+            core._reform_hooks(self.store.data)   # Dot Bridge starts
+            self.assertEqual(_outdated(self.root, read_json(self.config)), [])
+            report = installer.hook_entry(self.root, work, installer.REPORT, "bash")
+            self.assertEqual(ours(), {installer.REPORT: report})
+            # The handoff dialog's tick adds the hooks for running sessions: those follow what is found.
+            self.api().client_link_workdir(KEY, str(work), True, None, True)
+            found = ours()
+            self.assertEqual(found.pop(installer.REPORT), report)
+            self.assertEqual(found, {sub: installer.hook_entry(self.root, work, sub, "powershell")
+                                     for sub in installer.RUNNING})
+            self.assertEqual(_outdated(self.root, read_json(self.config)), [])
+        with patch.object(installer, "git_bash", return_value=None):   # none, for sure
+            self.assertFalse(hooks.keeps_shells())
+            self.assertEqual(_outdated(self.root, read_json(self.config)), [work])
+            core._reform_hooks(self.store.data)
+            self.assertEqual(ours(), {sub: installer.hook_entry(self.root, work, sub, "powershell")
+                                      for sub in installer.HOOK_SUBCOMMANDS})
 
 
 class StartTests(HookFixture):
@@ -1358,6 +1425,13 @@ class StartTests(HookFixture):
         self.assertEqual(held, [True])   # under the scan lock
         with patch.object(hooks, "startup") as startup, patch.object(FileLock, "__enter__", side_effect=LockBusy):
             core._reform_hooks(self.store.data)
+        startup.assert_not_called()
+
+    def test_a_window_leaves_it_to_the_resident(self):
+        # The start does it once, in the resident's thread (Windows and macOS alike): opening a window (webui.Api,
+        # in the resident on Windows, a process of its own on macOS) does not do it again.
+        with patch.object(hooks, "startup") as startup:
+            self.api()
         startup.assert_not_called()
 
     def test_the_reminder_taken_out_by_hand_is_not_put_back(self):
