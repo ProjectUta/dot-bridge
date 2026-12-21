@@ -217,7 +217,7 @@ run(async () => {
   byId("add-group-branch").value = "dev";
   DotBridgeI18n.setLang("en");                      // the redraw runs at the switch itself
   assert.deepEqual([text("add-group-sheet-title"), byId("add-group-link").value, byId("add-group-branch").value],
-                   ["Add group", "owner/name", "dev"]);
+                   ["Add a project or group", "owner/name", "dev"]);
   assert.equal(byId("add-group-link").placeholder, "owner/repo or a GitHub URL");
   page.fire(byId("add-group-check-btn"), "click");
   await page.settle();

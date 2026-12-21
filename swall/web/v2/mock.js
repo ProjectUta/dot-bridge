@@ -753,6 +753,23 @@
         }
       );
     }
+    // ?groups=N: that many groups in all, for a long list (its own scrolling and the quiet fold). The second half of
+    // the ones added is quiet, listed after the others as drawer_data lists them.
+    var wanted = parseInt(getQueryParam("groups"), 10);
+    var extra = wanted > baseGroups.length ? Math.min(wanted, 200) - baseGroups.length : 0;
+    for (var gi = 0; gi < extra; gi += 1) {
+      var quietGroup = gi >= Math.ceil(extra / 2);
+      var num = (gi < 9 ? "0" : "") + (gi + 1);
+      baseGroups.push({
+        group: "demo/notes-" + num, label: "notes-" + num, me: "mistfin",
+        unread: 0, new: 0, pending: 0, scanned_at: 1965100000, not_scanned: false,
+        last_activity: quietGroup ? "2032-02-01T09:00:00Z" : "2032-04-09T09:00:00Z",
+        scope: "bridge", reminder_mode: globalReminder, reminder_follow: true,
+        readonly: false, readonly_reason: null, awaiting_write: false, error: null,
+        members: ["mistfin"], platforms: { mistfin: "Windows" },
+        band: quietGroup ? "quiet" : "active"
+      });
+    }
     return liveTexts({
       theme: initialTheme(),
       reminder_mode: globalReminder,
@@ -2076,7 +2093,10 @@
         readonly: Boolean(g.readonly),
         readonly_reason: g.readonly_reason || null,
         awaiting_write: Boolean(g.awaiting_write),
-        error: g.error || null
+        error: g.error || null,
+        // As drawer_data (clientapi.group_order): the preview's groups are listed in that order already.
+        band: g.band || "active",
+        shown_name: g.label || g.group
       };
       if (g.workdir) row.workdir = g.workdir;   // as drawer_data: only when one is linked
       return row;
@@ -2993,6 +3013,7 @@
         groups: await DotBridgeData.clientGroups(),
         pending: computeMockPending(),
         starred: mockState.starred,
+        group_list_quiet_open: mockState.group_list_quiet_open === true,
         reminder_mode: mockState.reminder_mode,
         hotkey: mockState.hotkey,
         hotkey_ready: getQueryParam("tray") !== "0",
@@ -5101,7 +5122,7 @@
       if (!values || typeof values !== "object" || !Object.keys(values).length
           || Object.keys(values).some(function (k) {
             return ["language", "default_workdir", "device_save_dir", "project_instructions",
-              "global_instructions", "global_confirm"].indexOf(k) === -1;
+              "global_instructions", "global_confirm", "group_list_quiet_open"].indexOf(k) === -1;
           })) {
         return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
@@ -5136,6 +5157,12 @@
       }
       if (Object.prototype.hasOwnProperty.call(values, "device_save_dir")) {
         setupMock.device_save_dir = values.device_save_dir;
+      }
+      if (Object.prototype.hasOwnProperty.call(values, "group_list_quiet_open")) {
+        if (typeof values.group_list_quiet_open !== "boolean") {
+          return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
+        }
+        mockState.group_list_quiet_open = values.group_list_quiet_open;
       }
       if (Object.prototype.hasOwnProperty.call(values, "default_workdir")) {
         var wd = values.default_workdir;

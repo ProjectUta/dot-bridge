@@ -399,7 +399,7 @@ run(async () => {
   await page.ready;
   DotBridgeI18n.add("t", {zh: {add: "添加群组"}, en: {add: "Add a group"}, ja: {add: "グループを追加"}});
   const span = document.querySelector("#open-add-group-btn span:not(.nav-add-plus)");
-  assert.equal(span.textContent, "添加群组");
+  assert.equal(span.textContent, "添加");
   span.setAttribute("data-i18n", "t.add");
   const owned = document.querySelectorAll(".setting-list *").find(el => !el.children.length && el.textContent === "语言");
   owned.setAttribute("data-i18n-js", "");

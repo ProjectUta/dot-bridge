@@ -356,6 +356,9 @@
   --df-size-740: 740px;
   --df-size-820: 820px;
   --df-size-940: 940px;
+  /* The group list's own height: past it the list scrolls in itself, so that what comes below it stays in a low
+     window too. */
+  --df-size-group-list-max: min(440px, 40vh);
 
   /* Menu placement also uses these lengths in viewport calculations. */
   --menu-pad: var(--df-sp-4);
@@ -1142,6 +1145,48 @@ html[data-theme="dark"] .drawer-collapse-handle:focus-visible {
   display: flex;
   flex-direction: column;
   gap: var(--df-sp-1);
+}
+
+/* The group list scrolls in itself past its height; at either end it does not take the sidebar along, and it
+   does not scroll sideways. Its margin and padding cancel out: the dot and the lines of a selected row reach out
+   to the left, a row's more button (.group-more-btn) with its focus ring to the right, and are inside the box that
+   clips them. An end where rows are cut fades as the sidebar's own ends do (drawer.js sets is-cut-top and
+   is-cut-bottom). */
+#group-nav-list {
+  max-height: var(--df-size-group-list-max);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: var(--df-size-neg-3) var(--df-size-neg-8) var(--df-size-neg-3) var(--df-size-neg-20);
+  padding: var(--df-size-3) var(--df-size-8) var(--df-size-3) var(--df-size-20);
+  scrollbar-width: none;
+}
+#group-nav-list::-webkit-scrollbar { display: none; }
+#group-nav-list > * { flex-shrink: 0; }
+#group-nav-list.is-cut-top {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--df-color-mask) var(--df-size-14));
+  mask-image: linear-gradient(to bottom, transparent 0, var(--df-color-mask) var(--df-size-14));
+}
+#group-nav-list.is-cut-bottom {
+  -webkit-mask-image: linear-gradient(to top, transparent 0, var(--df-color-mask) var(--df-size-14));
+  mask-image: linear-gradient(to top, transparent 0, var(--df-color-mask) var(--df-size-14));
+}
+#group-nav-list.is-cut-top.is-cut-bottom {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, var(--df-color-mask) var(--df-size-14), var(--df-color-mask) calc(100% - var(--df-size-14)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, var(--df-color-mask) var(--df-size-14), var(--df-color-mask) calc(100% - var(--df-size-14)), transparent 100%);
+}
+
+/* The fold at the end of the group list ("quiet for a while (n)"): a row of the list, as high as a group's. */
+.nav-item.group-quiet-btn {
+  color: var(--ink-muted);
+}
+.group-quiet-chevron {
+  margin-left: auto;
+  color: var(--ink-faint);
+  transition: transform 0.18s ease;
+}
+.group-quiet-btn.is-open .group-quiet-chevron {
+  transform: rotate(90deg);
 }
 
 /* Signature microinteraction: dot reveals + text nudges right + color transitions */
@@ -2818,6 +2863,11 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   font-size: var(--df-fs-sm);
   font-weight: 500;
   color: var(--ink-muted);
+}
+.send-confirm-group {
+  font-size: var(--df-fs-sm);
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
 }
 .send-confirm-warnings {
   display: flex;

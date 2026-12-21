@@ -261,7 +261,7 @@ assert.ok(hidden($("setup-loading")) && !hidden($("pane-prefs")) && !hidden($("n
 class FailedReadTests(unittest.TestCase):
     def test_the_sidebar_does_not_call_unread_lists_empty(self):
         node(self, r"""
-const EMPTY = /暂无|No groups yet|Nothing to review|No starred|まだありません|レビュー待ちはありません|トピックはありません/;
+const EMPTY = /暂无|还没有|No groups yet|No projects or groups yet|Nothing to review|No starred|まだありません|レビュー待ちはありません|トピックはありません/;
 for (const [lang, failed, retry] of [["zh", "未能读取", "重试"], ["en", "Could not load", "Retry"], ["ja", "読み込めませんでした", "再試行"]]) {
   let fail = true;
   const page = openPage("drawer.html", {api: {

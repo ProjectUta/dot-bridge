@@ -56,6 +56,7 @@
   var composerEl = document.getElementById("composer");
   var sendConfirmTitleEl = document.getElementById("send-confirm-title");
   var sendConfirmMetaEl = document.getElementById("send-confirm-meta");
+  var sendConfirmGroupEl = document.getElementById("send-confirm-group");
   var sendConfirmWarningsEl = document.getElementById("send-confirm-warnings");
   var sendConfirmStatusEl = document.getElementById("send-confirm-status");
   var sendConfirmPreviewEl = document.getElementById("send-confirm-preview");
@@ -2613,7 +2614,7 @@
     }
 
     var label = state.data.label || state.groupId;
-    chatTitleEl.textContent = label;
+    chatTitleEl.textContent = state.data.shown_name || label;
     chatTitleEl.title = label !== state.groupId ? label + " (" + state.groupId + ")" : label;
     chatBadgeEl.textContent = label.slice(0, 2).toUpperCase();
     document.title = "Dot Bridge · " + label;
@@ -3254,6 +3255,9 @@
     if (shownMention) metaParts.push(T("chat.confirm_mention"), T("chat.send_mention_note"));
     if (draft.replyTitle) metaParts.push(T("chat.confirm_reply_to", { title: draft.replyTitle }));
     sendConfirmMetaEl.textContent = metaParts.join(" · ");
+    // The group it goes to, by its name and its key: two groups may have names alike.
+    var groupName = state.groupId === draft.group && state.data && state.data.label ? state.data.label : draft.group;
+    sendConfirmGroupEl.textContent = T("chat.confirm_group", { name: groupName, key: draft.group });
     renderConfirmWarnings(preview.warnings);
 
     if (sendConfirmStatusEl) {
