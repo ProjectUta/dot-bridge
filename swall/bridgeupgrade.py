@@ -59,11 +59,11 @@ def _baseline(repo, store):
     return approved
 
 
-def _has_push(config, repo, runner):
+def _has_push(config, repo, runner, store=None):
     if not repo.get("github"):
         return False
     key = group_key(repo)
-    canonical, info, _, _ = admin._lookup(config, key, runner)
+    canonical, info, _, _ = admin._lookup(config, key, runner, store=store)
     if canonical.casefold() != key.casefold():
         raise ValueError("目标群组不符")
     return info["permissions"].get("push") is True
@@ -89,7 +89,7 @@ def status(path, store, key, *, gh_runner=None, lang=None):
         report, parts = _merge(git, approved, source, entries, template.upgrade_template())
         available = (bool(report["counts"]["conflict"])
                      or bridgemerge.render(report, parts, {}, require_all=False) != source)
-    push = _has_push(config, repo, gh_runner)
+    push = _has_push(config, repo, gh_runner, store)
     can = available and push and not readonly
     reason, code = "", ""
     if not row["supported"] or record.get("protocol_readonly"):
@@ -231,7 +231,7 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
         checked = admin._find(initial, key)
         if not checked:
             raise ValueError("群组未添加")
-        if not _has_push(initial, checked, gh_runner):
+        if not _has_push(initial, checked, gh_runner, store):
             raise ValueError("需要有写权限的成员升级")
     with bridgeadmin._write_target(path, store, key) as (config, repo, git):
         if previewing and checked != repo:
@@ -244,7 +244,7 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
         if (not row["supported"] or row["classification"] not in eligible
                 or _auto and row["minor"] >= latest["minor"]):
             raise ValueError("该群没有可用的协议升级")
-        if not previewing and not _has_push(config, repo, gh_runner):
+        if not previewing and not _has_push(config, repo, gh_runner, store):
             raise ValueError("需要有写权限的成员升级")
         receipt = bridgeadmin._receipt(store, "upgrade", key)
         saved = bridgeadmin._load(receipt, preview_hash) if preview_hash is not None else None

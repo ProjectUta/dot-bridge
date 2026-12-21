@@ -99,8 +99,8 @@ def validate_body(body):
         raise ValueError("公告须为 1 至 2000 字符的纯文本")
 
 
-def is_admin(config, key, gh_runner=None):
-    canonical, info, _, _ = groupadmin._lookup(config, key, gh_runner)
+def is_admin(config, key, gh_runner=None, store=None):
+    canonical, info, _, _ = groupadmin._lookup(config, key, gh_runner, store=store)
     return canonical.casefold() == key.casefold() and info["permissions"].get("admin") is True
 
 
@@ -121,7 +121,7 @@ def announce(path, store, key, body, *, preview_hash=None, gh_runner=None):
         key = group_key(repo)
         if repo.get("readonly"):
             raise ValueError("只读群组无法发公告")
-        if not is_admin(config, key, gh_runner):
+        if not is_admin(config, key, gh_runner, store):
             raise ValueError("只有仓库管理员能发通知")
         receipt = bridgeadmin._receipt(store, "announce", key)
         if preview_hash is None:
@@ -132,7 +132,9 @@ def announce(path, store, key, body, *, preview_hash=None, gh_runner=None):
             nonce = saved["nonce"] if retry else uuid.uuid4().hex
             digest = bridgeadmin._hash([key, body, nonce])
             write_json(receipt, dict(nonce=nonce, preview_hash=digest))
-            return dict(ok=True, key=key, description=body, preview_hash=digest)
+            from . import repoinfo   # a comment on a public repository can be read by anyone: the preview says so
+            return dict(ok=True, key=key, description=body, preview_hash=digest,
+                        exposure=repoinfo.exposure(store.read(), repo.get("github")))   # as is_admin looked it up
         if saved_hash(store, key, body) != preview_hash:
             raise i18n.coded(ValueError("公告预览已变化，请重新预览"), "preview_changed")
         with store.edit() as state:

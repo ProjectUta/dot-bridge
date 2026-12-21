@@ -17,6 +17,7 @@ from .setupapi import SETUP_STEPS, SetupApi
 from .groups import analysis_allowed, group_key, group_label, require_writable
 from . import parser
 from .parser import valid_filename
+from . import repoinfo
 from . import settings as prefs
 from .settings import CLOSE_ACTIONS, THEMES   # webui takes CLOSE_ACTIONS from here
 from . import analyze, announcements, outbox, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
@@ -469,7 +470,8 @@ class ClientApi(SetupApi):
             label = group_label(repo)
             mode, follow = backends.reminder_setting(settings, group)
             summary = dict(group=group, label=label, me=repo["me"], scope=repo.get("scope", "repo"),
-                           reminder_mode=mode, reminder_follow=follow, last_activity=None)
+                           reminder_mode=mode, reminder_follow=follow, last_activity=None,
+                           exposure=repoinfo.exposure(state, repo.get("github")))
             if repo.get("readonly"):
                 summary.update(readonly=True, readonly_reason=repo.get("readonly_reason") or _READONLY)
             if isinstance(repo.get("workdir"), str) and repo["workdir"]:
@@ -640,7 +642,7 @@ class ClientApi(SetupApi):
             entry = cache.get(key, {})
             if refresh or not 0 <= time.time() - entry.get("at", 0) < 86400 or "admin" not in entry:
                 try:
-                    entry = dict(admin=announcements.is_admin(self._config, key))
+                    entry = dict(admin=announcements.is_admin(self._config, key, store=self._store))
                 except Exception as error:
                     entry = dict(admin=False, error=str(error) or type(error).__name__)
                 with self._store.edit() as state:
@@ -669,7 +671,8 @@ class ClientApi(SetupApi):
                 return dict(ok=False, group=group,
                             error=i18n.t("api_group_error", lang, group=group, detail=i18n.diagnostic(str(error), lang)))
             hashes[group] = preview["preview_hash"]
-            rows.append(dict(group=group, label=group_label(self._repos[group]), preview_hash=hashes[group]))
+            rows.append(dict(group=group, label=group_label(self._repos[group]), preview_hash=hashes[group],
+                             exposure=preview.get("exposure", "unknown")))
         return dict(ok=True, groups=rows, text=text, preview_hash=announcements.combined_hash(hashes))
 
     def announce_send(self, groups, text, preview_hash):
@@ -779,11 +782,13 @@ class ClientApi(SetupApi):
         return create_bridge(self._group_config_path(), self._store, link, platform=platform,
                              agents_line=agents_line, branch=branch, workdir=workdir, clone_dir=clone_dir)
 
-    def client_create_bridge_confirm(self, link, preview_hash, confirm=True, workdir=None):
+    def client_create_bridge_confirm(self, link, preview_hash, confirm=True, workdir=None, public_ok=False):
+        """public_ok: the tick of the preview of a public repository (bridgeadmin.create_bridge)."""
         from .bridgeadmin import create_bridge
-        if confirm is not True or not isinstance(preview_hash, str):
+        if confirm is not True or not isinstance(preview_hash, str) or type(public_ok) is not bool:
             raise ValueError("请先确认建桥预览")
-        result = create_bridge(self._group_config_path(), self._store, link, preview_hash=preview_hash, workdir=workdir)
+        result = create_bridge(self._group_config_path(), self._store, link, preview_hash=preview_hash, workdir=workdir,
+                               public_ok=public_ok)
         self._reload_groups()
         return result
 
@@ -1125,7 +1130,9 @@ class ClientApi(SetupApi):
             focus = target["filename"]
             if any(w["sha"] == target.get("warning") for w in result["warnings"]):
                 focus = changes.WARNING_FOCUS_PREFIX + target["warning"]
-        return dict(result, ok=True, me=self._repos[group]["me"], messages=messages, focus=focus, theme=self.client_theme())
+        exposure = repoinfo.exposure(self._snapshot()[0], self._repos[group].get("github"))   # the title's tag
+        return dict(result, ok=True, me=self._repos[group]["me"], messages=messages, focus=focus, theme=self.client_theme(),
+                    exposure=exposure)
 
     def _topic(self, group, filename):
         if not isinstance(filename, str) or not valid_filename(filename):

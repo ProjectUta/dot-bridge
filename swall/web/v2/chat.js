@@ -6,6 +6,7 @@
   var chatWindowEl = document.getElementById("chat-window");
   var chatBadgeEl = document.getElementById("chat-badge");
   var chatTitleEl = document.getElementById("chat-title");
+  var chatTitleTagsEl = document.getElementById("chat-title-tags");
   var chatMembersEl = document.getElementById("chat-members");
   var chatMembersTextEl = document.getElementById("chat-members-text");
   var membersPanelEl = document.getElementById("chat-members-panel");
@@ -58,6 +59,7 @@
   var sendConfirmMetaEl = document.getElementById("send-confirm-meta");
   var sendConfirmWarningsEl = document.getElementById("send-confirm-warnings");
   var sendConfirmStatusEl = document.getElementById("send-confirm-status");
+  var sendConfirmExposureEl = document.getElementById("send-confirm-exposure");
   var sendConfirmPreviewEl = document.getElementById("send-confirm-preview");
   var toastEl = document.getElementById("toast");
 
@@ -2597,10 +2599,18 @@
     keepWidth(filterPendingBtn, [T("chat.filter_pending_count", { n: Math.max(9, pendingCount) })]);
   }
 
+  // The tags after the group's name (g: the chat card's data, null for none), from the same builder as the end of
+  // its row on the sidebar (group_tags.js): "Public" for a public repository.
+  function renderTitleTags(g) {
+    var tags = window.DotBridgeGroupTags;   // chat.html loads it first; without it there are none
+    chatTitleTagsEl.classList.toggle("is-hidden-el", !(tags && tags.fill(chatTitleTagsEl, g)));
+  }
+
   function renderHeader() {
     if (!state.groupId || !state.data) {
       chatTitleEl.textContent = T("chat.no_group_title");
       chatTitleEl.title = "";
+      renderTitleTags(null);
       chatBadgeEl.textContent = "--";
       renderMemberLine();
       document.title = T("chat.page_title");
@@ -2615,6 +2625,7 @@
     var label = state.data.label || state.groupId;
     chatTitleEl.textContent = label;
     chatTitleEl.title = label !== state.groupId ? label + " (" + state.groupId + ")" : label;
+    renderTitleTags(state.data);
     chatBadgeEl.textContent = label.slice(0, 2).toUpperCase();
     document.title = "Dot Bridge · " + label;
 
@@ -3254,6 +3265,12 @@
     if (shownMention) metaParts.push(T("chat.confirm_mention"), T("chat.send_mention_note"));
     if (draft.replyTitle) metaParts.push(T("chat.confirm_reply_to", { title: draft.replyTitle }));
     sendConfirmMetaEl.textContent = metaParts.join(" · ");
+    // Who can read the letter: a fixed line for a public repository, and one when that could not be told.
+    var exposureKey = preview.exposure === "public" ? "common.exposure_send_public"
+      : preview.exposure === "unknown" ? "common.exposure_unknown_line" : "";
+    sendConfirmExposureEl.textContent = exposureKey ? T(exposureKey) : "";
+    sendConfirmExposureEl.className = "send-confirm-exposure" + (preview.exposure === "public" ? " is-public" : "") +
+      (exposureKey ? "" : " is-hidden-el");
     renderConfirmWarnings(preview.warnings);
 
     if (sendConfirmStatusEl) {
@@ -3590,6 +3607,7 @@
       group: chatData.group || "",
       sha: chatData.sha || "",
       label: chatData.label || "",
+      exposure: chatData.exposure || "",   // the title's tag
       me: chatData.me || "",
       reason: chatData.reason || "",
       truncated: chatData.truncated || 0,

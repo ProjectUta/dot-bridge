@@ -23,6 +23,7 @@
   <script src="mock.js"></script>
   <script src="devices.js" defer></script>
   <script src="handoff_dialog.js" defer></script>
+  <script src="group_tags.js" defer></script>
   <script src="chat.js" defer></script>
 </head>
 <body>
@@ -41,7 +42,10 @@
       <div class="chat-head-left">
         <span class="group-badge" id="chat-badge">DB</span>
         <div class="chat-title-col">
-          <div class="chat-title" id="chat-title" data-i18n-js>群聊</div>
+          <div class="chat-title-line">
+            <div class="chat-title" id="chat-title" data-i18n-js>群聊</div>
+            <span class="group-name-tags group-only-el is-hidden-el" id="chat-title-tags" data-i18n-js></span>
+          </div>
           <button class="chat-sub chat-members-btn is-hidden-el group-only-el" id="chat-members" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="chat-members-panel" title="点击查看全部成员" data-i18n-attr="title:chat.members_tip"><span class="chat-members-text" id="chat-members-text"></span><span class="chat-members-caret" aria-hidden="true">▾</span></button>
           <div class="members-panel is-hidden-el group-only-el" id="chat-members-panel" role="dialog" aria-label="群成员" data-i18n-attr="aria-label:chat.members_panel_aria"></div>
           <div class="chat-sub device-only-el" id="device-chat-sub"></div>
@@ -112,6 +116,7 @@
           <span class="send-confirm-meta" id="send-confirm-meta"></span>
         </div>
         <div class="send-confirm-body">
+          <div class="send-confirm-exposure is-hidden-el" id="send-confirm-exposure" data-i18n-js></div>
           <div class="send-confirm-warnings is-hidden-el" id="send-confirm-warnings"></div>
           <div class="send-confirm-status is-hidden-el" id="send-confirm-status"></div>
           <div class="send-confirm-preview" id="send-confirm-preview"></div>

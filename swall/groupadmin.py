@@ -9,7 +9,7 @@ import tempfile
 
 import install_snapshot as installer
 
-from . import bridgetemplate, changes, history, hooks, i18n
+from . import bridgetemplate, changes, history, hooks, i18n, repoinfo
 from .executable import ROOT
 from .gitio import Git, GitError
 from .groups import delivery_guard, group_key, group_label, normalize
@@ -186,7 +186,10 @@ def _read_config(path):
     return config_at(path)
 
 
-def _lookup(config, link, runner, *, for_invite=False):
+def _lookup(config, link, runner, *, for_invite=False, store=None):
+    """GitHub's answer for the repository link: its owner/name as GitHub writes it, the whole answer, and gh.
+    With store, whether it is public is kept for the groups of config in it (repoinfo.note); only a record: when
+    the state cannot be written the lookup still answers, and the next one keeps it."""
     slug = parse_link(link)
     program, run = gh_command(config, runner, timeout=20)
     try:
@@ -198,6 +201,11 @@ def _lookup(config, link, runner, *, for_invite=False):
     key = info.get("full_name")
     if parse_link(key) != key:
         raise ValueError("GitHub 返回的仓库名称无效")
+    if store is not None:
+        try:
+            repoinfo.note(store, config, key, info)
+        except OSError:
+            pass   # the state lock held elsewhere (TimeoutError) or a failed write: kept next time
     if for_invite:
         if info["permissions"].get("admin") is not True:
             raise ValueError("你没有这个仓库的管理员权限，请让仓库管理员邀请")
@@ -302,12 +310,14 @@ def _link_hooks(root, folder, me, key, want, rollback, *, preview=False, explici
 def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, dry_run=False, gh_runner=None,
               expected_status=None, lang=None, clone_dir=None):
     config = _read_config(config_path)
-    key, info, program, gh = _lookup(config, link, gh_runner)
+    key, info, program, gh = _lookup(config, link, gh_runner, store=store)
+    exposure = repoinfo.repo_exposure(info)
     if branch is None:
         branch = info.get("default_branch", "main")
     existing = _find(config, key)
     if existing:
-        return dict(ok=True, code="already_added", status="已添加", key=key, project_folder=project_folder(existing),  # i18n: wire
+        return dict(ok=True, code="already_added", status="已添加", key=key, exposure=exposure,  # i18n: wire
+                    project_folder=project_folder(existing),
                     can_request=existing.get("readonly_reason") == "没有推送权限"  # i18n: wire
                     and not info["permissions"].get("push"))
     dest, reuse = clone_destination(store, key, clone_dir)
@@ -324,7 +334,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         if "PROTOCOL.md" not in entries:
             return dict(ok=False, status="no_bridge", key=key, branch=branch, path=str(dest), reuse=reuse,
                         can_create=info["permissions"].get("push") is True, error=shown("该仓库还没有桥", lang),
-                        code="no_bridge")
+                        code="no_bridge", exposure=exposure)
         if entries["PROTOCOL.md"][0] not in (b"100644", b"100755"):
             raise i18n.coded(ValueError("该仓库还没有桥，请使用 create-bridge 建桥"), "create_bridge")
         login = me
@@ -353,7 +363,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         result = dict(ok=True, key=key, code="readonly" if reason else "ready", reuse=reuse,
                       status="只读加入" if reason else "将加入", reason=reason,  # i18n: wire
                       awaiting_write=False, can_request=reason == "没有推送权限", path=str(dest), workdir=entry["workdir"],  # i18n: wire
-                      me=member, branch=branch, scope="bridge")
+                      me=member, branch=branch, scope="bridge", exposure=exposure)
         if dry_run:
             if folder:
                 result["session_hooks"] = _link_hooks(root, folder, member, key, hooks.wanted(config, store.data),
@@ -365,8 +375,13 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         written = register_clone(config_path, store, entry, git, folder, reuse=reuse, enroll=needs_roster,
                                  skipped=skipped)
         if not written:
-            return dict(ok=True, code="already_added", status="已添加", key=key,  # i18n: wire
+            return dict(ok=True, code="already_added", status="已添加", key=key, exposure=exposure,  # i18n: wire
                         project_folder=project_folder(_find(_read_config(config_path), key)))
+        try:   # what the check said is the baseline: a later lookup that finds it public after private says so
+            with store.edit() as state:
+                repoinfo.remember_repo(state, key, info)
+        except OSError:
+            pass   # not known yet: the next scan looks it up (invites.follow_up)
         if folder:
             result["session_hooks"] = written == "hooks"
             if skipped:
@@ -701,7 +716,7 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
             base = None
             readonly = bool(entry.get("readonly"))
             if not readonly and entry.get("github"):
-                canonical, info, _, _ = _lookup(config, key, gh_runner)
+                canonical, info, _, _ = _lookup(config, key, gh_runner, store=store)
                 if canonical.casefold() != key.casefold():
                     raise ValueError("目标群组不符")
                 readonly = info["permissions"].get("push") is not True

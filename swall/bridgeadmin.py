@@ -6,7 +6,7 @@ import platform as host
 import re
 import time
 
-from . import groupadmin as admin, i18n, send
+from . import groupadmin as admin, i18n, repoinfo, send
 from .bridgetemplate import render_template
 from .gitio import Git, checked_sha
 from .groups import delivery_guard, group_key, group_label, require_writable
@@ -87,15 +87,21 @@ def _publish(git, options, expected, build, data_dir, message, *, creating=False
 
 
 def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=None,
-                  workdir=None, preview_hash=None, gh_runner=None, clone_dir=None):
+                  workdir=None, preview_hash=None, gh_runner=None, clone_dir=None, public_ok=None):
+    """Preview (no preview_hash) or push the new bridge. A public repository (repoinfo) shows the bridge to anyone:
+    the preview says so (exposure) and the push needs public_ok, the user's own tick. Both go into the options the
+    preview hash binds (public_ack), and the confirmation looks the repository up again: one that has changed since
+    the preview gives the hash mismatch, to preview again."""
     config = admin._read_config(path)
-    key, info, exe, gh = admin._lookup(config, link, gh_runner)
+    key, info, exe, gh = admin._lookup(config, link, gh_runner, store=store)
+    exposure = repoinfo.repo_exposure(info)
     if info["permissions"].get("push") is not True:
         raise ValueError("没有推送权限")
     if admin._find(config, key):
         raise ValueError("群组已添加")
     receipt = _receipt(store, "create", key)
     saved = _load(receipt, preview_hash) if preview_hash is not None else {}
+    public_ack = repoinfo.push_ack(exposure, saved if preview_hash is not None else None, public_ok)
     branch = saved.get("branch", info.get("default_branch", "main")) if branch is None else branch
     platform = saved.get("platform", host.system()) if platform is None else platform
     agents_line = saved.get("agents_line", False) if agents_line is None else agents_line
@@ -119,7 +125,8 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
         start = saved.get("base", git.pin(branch))
         preview_folder = str(folder) if folder else None
         options = dict(key=key, branch=branch, base=start, me=me, platform=platform,
-                       agents_line=agents_line, workdir=preview_folder, clone_dir=str(dest), reuse=reuse)
+                       agents_line=agents_line, workdir=preview_folder, clone_dir=str(dest), reuse=reuse,
+                       exposure=exposure, public_ack=public_ack)
 
         def build(base):
             _check_history(git, start, base, ".bridge")
@@ -141,6 +148,11 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
                 raise ValueError("群组已被另一个窗口加入")
         except Exception as error:
             raise RuntimeError(f"桥已推送，本机登记失败，请用 add-group 加入：{error}") from error
+        try:   # the baseline, as shown in the preview (groupadmin.add_group does the same)
+            with store.edit() as state:
+                repoinfo.remember_repo(state, key, info)
+        except OSError:
+            pass
         return dict(ok=True, key=key, code="created", status="已建桥", sha=sha, project_folder=admin.project_folder(entry), path=str(dest), reuse=reuse)  # i18n: wire
 
 
@@ -203,7 +215,7 @@ def invite(path, store, key, login, *, preview_hash=None, gh_runner=None, lang=N
         raise ValueError("无效的 GitHub 用户名")
     with _write_target(path, store, key, writable=False) as (config, repo, git):
         key = group_key(repo)
-        canonical, info, exe, gh = admin._lookup(config, key, gh_runner, for_invite=True)
+        canonical, info, exe, gh = admin._lookup(config, key, gh_runner, for_invite=True, store=store)
         if canonical.casefold() != key.casefold():
             raise ValueError("目标群组不符")
         require_writable(repo, store)

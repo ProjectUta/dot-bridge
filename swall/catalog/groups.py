@@ -71,6 +71,34 @@ MESSAGES = {
         "このグループの変更を {keep} か所残し、新しい内容を {add} か所追加しました。"
         "{conflict} か所の競合は公開者が選択済みです。",
     ),
+    # Who can read the repository of a group being joined or bridged (repoinfo.preview_lines).
+    "grp_exposure_public": (
+        "公开仓库：信件、成员名单和状态全世界都能看到，删掉了也会留在历史里。",
+        "Public repository: anyone can see the letters, member list and status, and deleting them leaves them in "
+        "the history.",
+        "公開リポジトリ：手紙、メンバーリスト、ステータスは誰でも見られ、削除しても履歴に残ります。",
+    ),
+    "grp_exposure_internal": (
+        "企业内所有成员都能读这个仓库。",
+        "Every member of the enterprise can read this repository.",
+        "エンタープライズのメンバー全員がこのリポジトリを読めます。",
+    ),
+    "grp_exposure_unknown": (
+        "未能确认这个仓库是否公开。",
+        "Could not confirm whether this repository is public.",
+        "このリポジトリが公開かどうか確認できませんでした。",
+    ),
+    "grp_public_ok_hint": (
+        "确认时加 --public-ok，表示你知道这是公开仓库。",
+        "Add --public-ok when you confirm, to say you know the repository is public.",
+        "確定するときに --public-ok を付けて、公開リポジトリであることを承知していると示してください。",
+    ),
+    # An announcement to a public repository (main.py announce): a comment anyone can read.
+    "grp_announce_public": (
+        "公开仓库：这条公告全世界都能看到，删掉了也会留在历史里。",
+        "Public repository: anyone can see this announcement, and deleting it leaves it in the history.",
+        "公開リポジトリ：このお知らせは誰でも見られ、削除しても履歴に残ります。",
+    ),
     "grp_diff_original": ("原文", "Original", "元の内容"),
     "grp_diff_group": ("本群", "This group", "このグループ"),
     "grp_diff_template": ("新模板", "New template", "新しいテンプレート"),
@@ -477,4 +505,10 @@ DIAGNOSTICS = {
     "已发过 @，跳过重复提醒": ("The @ mention was already sent, so it is not repeated.", "@ メンションは送信済みのため、繰り返しません。"),
     "没有在群的提醒对象": ("No one in the group to mention.", "メンションする相手がグループにいません。"),
     "已向收件人发送 @": ("Sent the @ mention to the recipients.", "宛先に @ メンションを送信しました。"),
+    "这是公开仓库，确认推送前请先勾选“我知道这是公开仓库”（命令行加 --public-ok）": (
+        "This repository is public. Before you confirm the push, tick “I know this repository is public” (on the "
+        "command line, add --public-ok).",
+        "公開リポジトリです。プッシュを確定する前に「公開リポジトリであることを承知しています」にチェックを入れてください"
+        "（コマンドラインでは --public-ok を付けます）。",
+    ),
 }

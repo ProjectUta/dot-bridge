@@ -13,12 +13,16 @@ LIFETIME = 30 * 86400
 TITLES = dict(invite_accepted="邀请已接受", invite_declined="邀请已结束", member_joined="成员加入",  # i18n: wire
               member_left="成员退出", write_granted="已获得写权限", joined_group="已加入群组",  # i18n: wire
               announcement="管理员公告", update="更新", delivery_failed="投递失败",  # i18n: wire
-              handoff="转交后还没标为已读")  # i18n: wire
+              handoff="转交后还没标为已读", repo_public="仓库已变为公开")  # i18n: wire
 TITLE_KEYS = dict(invite_accepted="notice_title_invite_accepted", invite_declined="notice_title_invite_declined",
                   member_joined="notice_title_member_joined", member_left="notice_title_member_left",
                   write_granted="notice_title_write_granted", joined_group="notice_title_joined_group",
                   announcement="notice_title_announcement", update="notice_title_update",
-                  delivery_failed="notice_title_delivery_failed", handoff="notice_title_handoff")
+                  delivery_failed="notice_title_delivery_failed", handoff="notice_title_handoff",
+                  repo_public="notice_title_repo_public")
+# Kinds that do-not-disturb never holds back: what can no longer be taken back is said at once (a repository that
+# has turned public shows its letters to anyone).
+ALWAYS = frozenset({"repo_public"})
 # 写入方自己定的标题（没有 title_key 的旧行）：中文原文 → 键。
 OTHER_TITLES = ("notice_title_read_unsynced", "notice_title_letter_unsent")
 # 没有 text_key 的旧行：按 kind 只试这几句的中文模板，认出来就按键显示；公告的正文是用户内容，从不翻。
@@ -89,7 +93,7 @@ def add(store, state, repo, kind, text, *, at=None, read=False, sender=None, tit
                   summary_key=summary_key)
     row.update((k, v) for k, v in fields.items() if v is not None)
     state.setdefault("notices", []).append(row)
-    if not read and not _muted(_settings(store), key):
+    if not read and (kind in ALWAYS or not _muted(_settings(store), key)):
         state.setdefault("notice_tray", []).append(row["id"])
     _retain(state)
 
@@ -184,7 +188,8 @@ def pop_notice(store, *, full=False):
         waiting = []
         message = None
         for row in state.get("notices", []):
-            if row["id"] not in pending or row["read"] or row["at"] < cutoff or _muted(settings, row["key"]):
+            if (row["id"] not in pending or row["read"] or row["at"] < cutoff
+                    or row["kind"] not in ALWAYS and _muted(settings, row["key"])):
                 continue
             if message is None:
                 message = row if full else row["text"]

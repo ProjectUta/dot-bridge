@@ -33,7 +33,17 @@ DotBridgeI18n.add("common", {
     "readonly_reason_unsupported_protocol": "该群协议版本不受支持，请更新 Dot Bridge",
     "api_status_bridge_created": "已建桥",
     "api_status_invited": "已邀请",
-    "api_status_left": "已退出"
+    "api_status_left": "已退出",
+    "exposure_public_tag": "公开",
+    "exposure_public_tip": "公开仓库：信件、成员名单和状态全世界都能看到",
+    "exposure_public_badge": "公开仓库",
+    "exposure_public_body": "信件、成员名单和状态全世界都能看到，删掉了也会留在历史里。",
+    "exposure_public_line": "公开仓库：信件、成员名单和状态全世界都能看到，删掉了也会留在历史里。",
+    "exposure_internal_line": "企业内所有成员都能读这个仓库。",
+    "exposure_unknown_line": "未能确认这个仓库是否公开。",
+    "exposure_public_ack": "我知道这是公开仓库：推送的内容全世界都能看到",
+    "exposure_send_public": "此仓公开：这封信全世界都能看到，删掉了也会留在历史里。",
+    "exposure_public_ack_hint": "勾选上面的“我知道这是公开仓库”后才能推送。"
   },
   "en": {
     "ok": "OK",
@@ -69,7 +79,17 @@ DotBridgeI18n.add("common", {
     "readonly_reason_unsupported_protocol": "This group's protocol version is not supported. Update Dot Bridge.",
     "api_status_bridge_created": "Bridge created",
     "api_status_invited": "Invited",
-    "api_status_left": "Left"
+    "api_status_left": "Left",
+    "exposure_public_tag": "Public",
+    "exposure_public_tip": "Public repository: anyone can see the letters, member list and status",
+    "exposure_public_badge": "Public repository",
+    "exposure_public_body": "Anyone can see the letters, member list and status, and deleting them leaves them in the history.",
+    "exposure_public_line": "Public repository: anyone can see the letters, member list and status, and deleting them leaves them in the history.",
+    "exposure_internal_line": "Every member of the enterprise can read this repository.",
+    "exposure_unknown_line": "Could not confirm whether this repository is public.",
+    "exposure_public_ack": "I know this repository is public: anyone can see what is pushed",
+    "exposure_send_public": "This repository is public: anyone can see this letter, and deleting it leaves it in the history.",
+    "exposure_public_ack_hint": "Tick “I know this repository is public” above to push."
   },
   "ja": {
     "ok": "OK",
@@ -105,7 +125,17 @@ DotBridgeI18n.add("common", {
     "readonly_reason_unsupported_protocol": "このグループのプロトコルのバージョンには対応していません。Dot Bridge を更新してください。",
     "api_status_bridge_created": "ブリッジを作成しました",
     "api_status_invited": "招待しました",
-    "api_status_left": "退出しました"
+    "api_status_left": "退出しました",
+    "exposure_public_tag": "公開",
+    "exposure_public_tip": "公開リポジトリ：手紙、メンバーリスト、ステータスは誰でも見られます",
+    "exposure_public_badge": "公開リポジトリ",
+    "exposure_public_body": "手紙、メンバーリスト、ステータスは誰でも見られ、削除しても履歴に残ります。",
+    "exposure_public_line": "公開リポジトリ：手紙、メンバーリスト、ステータスは誰でも見られ、削除しても履歴に残ります。",
+    "exposure_internal_line": "エンタープライズのメンバー全員がこのリポジトリを読めます。",
+    "exposure_unknown_line": "このリポジトリが公開かどうか確認できませんでした。",
+    "exposure_public_ack": "公開リポジトリであることを承知しています：プッシュした内容は誰でも見られます",
+    "exposure_send_public": "このリポジトリは公開されています。この手紙は誰でも見られ、削除しても履歴に残ります。",
+    "exposure_public_ack_hint": "上の「公開リポジトリであることを承知しています」にチェックを入れるとプッシュできます。"
   },
   "same_ok": ["ok", "risk_low", "risk_medium", "risk_high"]
 });

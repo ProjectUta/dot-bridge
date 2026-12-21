@@ -752,7 +752,7 @@ class ClientApiTests(unittest.TestCase):
                                                     scanned_at=None, not_scanned=False, scope="repo",
                                                     awaiting_write=False,
                                                     last_activity="2026-12-02T09:30:00", reminder_mode="dnd",
-                                                    reminder_follow=True)])
+                                                    reminder_follow=True, exposure="unknown")])
             self.assertEqual(data["starred"], [dict(group="chat", label="chat", filename=parent, title="topic")])
             self.assertEqual(data["pending"], [dict(kind="letter", group="chat", label="chat", filename=parent, title="topic", sender="Pal",
                               display_name="friend", departed=False, queue_key=self.store.item_key(item), blob="same", is_new=True)])

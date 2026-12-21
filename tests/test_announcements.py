@@ -1,12 +1,14 @@
 import json
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stdout
 from datetime import datetime, timezone
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from swall import announcements
+import main
+from swall import announcements, i18n, repoinfo
 from swall.state import Store
 from swall.webui import Api, _METHODS
 from tests.helpers.backend import confirm_backend
@@ -27,7 +29,7 @@ class AnnouncementTests(unittest.TestCase):
         def target(path, store, key, *, writable):
             yield self.config, self.repos[key], None
 
-        def lookup(config, key, runner):
+        def lookup(config, key, runner, store=None):
             admin = self.admin[key]
             if isinstance(admin, Exception):
                 raise admin
@@ -107,6 +109,31 @@ class AnnouncementTests(unittest.TestCase):
         result = Api(self.config, self.store).announce_send([second, first], "notice", digest)
         self.assertTrue(result["ok"])
         self.assertEqual([call.args[1]["key"] for call in self.post.call_args_list], [first, second, second])
+
+    def test_the_preview_says_which_repositories_are_public(self):
+        # An announcement is a comment on the repository, and anyone can read one on a public repository. The
+        # preview gives each group's exposure as the admin check looked it up; the command line says it in words.
+        for repo in self.repos.values():
+            repo["github"] = repo["key"]
+        with self.store.edit() as state:
+            repoinfo.remember_repo(state, self.keys[0], {"private": False})
+            repoinfo.remember_repo(state, self.keys[1], {"private": True})
+        rows = Api(self.config, self.store).announce_preview(self.keys, "notice")["groups"]
+        self.assertEqual([(row["group"], row["exposure"]) for row in rows],
+                         [(self.keys[0], "public"), (self.keys[1], "private")])
+        lang = main._script_language(self.store)
+        file = self.store.data.parent / "notice.txt"
+        file.write_text("notice", encoding="utf-8")
+        for key, said in ((self.keys[0], True), (self.keys[1], False)):   # the private one: positive control
+            with self.subTest(key=key):
+                output = StringIO()
+                with redirect_stdout(output):
+                    code = main.main(["announce", key, "--file", str(file)], config=self.config, store=self.store)
+                self.assertEqual(code, 0, output.getvalue())
+                lines = output.getvalue().splitlines()
+                self.assertEqual(i18n.t("grp_announce_public", lang) in lines, said)
+                self.assertNotIn(i18n.t("grp_public_ok_hint", lang), lines)   # a new bridge's tick, not this
+        self.post.assert_not_called()
 
     def test_receive_analysis_cap_failures_and_self(self):
         confirm_backend(self.config, self.store.data)

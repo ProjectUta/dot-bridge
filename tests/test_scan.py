@@ -511,8 +511,10 @@ class ScanTests(RepositoryFixture):
         self.config["max_analyses_per_scan"] = 2
         self.check_scan()
         pin = self.reader.pin("main")
+        from swall.repoinfo import remember_repo
         with self.store.edit() as state:
             state["query_dates"] = {"local/chat": query_slot()}
+            remember_repo(state, "local/chat", {"private": True})   # its visibility is known too
             state["plans"][self.store.key("local/chat", ONE, "source")] = {
                 "mention": True, "filename": ONE, "candidate": pin, "to": ["Pal"]}
             state["mention_retries"][self.store.key("local/chat", TWO, pin)] = ["Pal"]
@@ -680,8 +682,10 @@ class ScanTests(RepositoryFixture):
 
     def test_warning_authors_merge_skip_and_ack(self):
         base = self.reader.pin("main")
+        from swall.repoinfo import remember_repo
         with self.store.edit() as state:
             state["query_dates"] = {"local/chat": query_slot()}
+            remember_repo(state, "local/chat", {"private": True})   # its visibility is known too
             state["repos"]["local/chat"] = {"last_sha": base, "pending_warnings": ["legacy.ini"]}
         self.assertIn("其他 1 个", self.report())
         gh = Mock()
