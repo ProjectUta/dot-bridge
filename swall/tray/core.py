@@ -236,7 +236,8 @@ class Tray:
             with contextlib.suppress(OSError):
                 write_json(self.data / running.ASKED, {"session": self.session, "reason": reason})
             self.scheduler.request_stop(system=reason == "session")
-            self._close_setup()
+            if reason == "quit":   # signing out, shutting down or updating leaves the wizard open, as on macOS
+                self._close_setup()
 
     def _close_setup(self):
         """The wizard runs in a process of its own: ask it to go as well."""

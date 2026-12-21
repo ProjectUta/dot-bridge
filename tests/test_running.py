@@ -693,6 +693,17 @@ time.sleep(60)
             job.close.assert_called_once()
             self.assertEqual(health.read(self.data / health.HEALTH)["last_end"]["reason"], "quit")
 
+    def test_with_a_scheduler_only_the_user_quitting_closes_the_wizard(self):
+        """Windows: request_exit, also for signing out, shutting down and updating, which leave the wizard open."""
+        request = self.data / "setup-focus.json"
+        write_json(self.data / "setup.lock", {"pid": os.getpid() + 1, "token": "wizard"})
+        for reason in ("quit", "session", "update"):
+            with self.subTest(reason=reason), self.tray() as tray:
+                request.unlink(missing_ok=True)
+                tray.scheduler = Mock()
+                tray.request_exit(reason)
+                self.assertEqual(health.read(request), {"token": "wizard", "quit": True} if reason == "quit" else None)
+
     def test_security_bypasses_dnd_and_mail_never_opens_a_window(self):
         from swall.scan import maybe_launch_ui
         store = Store(self.data)
