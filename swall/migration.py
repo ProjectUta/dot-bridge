@@ -322,7 +322,7 @@ def migrate_handoffs(store, repos):
             if not state.get("handoffs"):
                 state.pop("handoffs", None)   # as it was read: nothing recorded, nothing written
             if json.dumps(state, sort_keys=True, ensure_ascii=True) != before:
-                write_json(store.path, state)
+                store.save(state)
             for path, item in queued.items():
                 write_json(path, item)
             try:

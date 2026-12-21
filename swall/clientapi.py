@@ -1152,10 +1152,12 @@ class ClientApi(SetupApi):
             if item is not None:
                 self._store.unignore(item)
             else:
+                from .state import put_back
                 with self._store.edit() as live:
                     if live["handled"].get(key) == "ignored":
                         del live["handled"][key]
                         live.get("handled_at", {}).pop(key, None)
+                        put_back(live, key)   # should a scan find it waiting after all
         return dict(ok=True, groups=[group])
 
     def client_mark_unseen(self, group, filename, blob):

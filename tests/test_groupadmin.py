@@ -14,7 +14,7 @@ import main
 from swall import changes, groupadmin as admin, history, hooks, send
 from swall.gitio import Git
 from swall.scan import ack, scan
-from swall.state import LockBusy, Store, read_json, write_json
+from swall.state import LockBusy, Store, pending_keys, read_json, write_json
 from swall.webui import Api
 from tests.git_fixture import RepositoryFixture
 
@@ -407,9 +407,17 @@ class GroupAdminTests(GroupAdminFixture):
         settings = dict(reminder_mode="normal", group_reminder_modes={KEY: "focus", "demo/proj": "dnd"})
         write_json(path, settings)
         self.assertTrue(api.set_reminder_mode("focus", KEY)["ok"])
+        letter, other = (self.store.key(group, "20261210-1000-pears.md", "f" * 64) for group in (KEY, "demo/proj"))
+        with self.store.edit() as state:
+            state.update(tray_repos=[KEY], tray_letters=[letter], known={letter: 1.0, other: 1.0})
+            state["repos"].setdefault(KEY, {}).update(pending_warnings=["config.ini"], last_sha="a" * 40)
         admin.remove_group(self.config, self.store, KEY, dry_run=True)
         self.assertEqual(read_json(path), settings)
-        admin.remove_group(self.config, self.store, KEY)
+        with patch("swall.health.ring") as ring:
+            admin.remove_group(self.config, self.store, KEY)
+        ring.assert_called_with(self.store.data)   # nothing of it waits any more: the tray stops blinking at once
+        state = self.store.read()
+        self.assertEqual((pending_keys(state), list(state["known"])), (set(), [other]))
         del settings["group_reminder_modes"][KEY]
         self.assertEqual(read_json(path), settings)
         self.assertFalse(api.set_reminder_mode("dnd", KEY)["ok"])

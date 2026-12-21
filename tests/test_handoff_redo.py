@@ -714,14 +714,14 @@ class MigrationTests(unittest.TestCase):
             state["outbox"]["stuck"] = dict(id="stuck", group="example-org/gone", kind="read", status="failed",
                                             filename="y", queue_key=stuck, handoff=True, plan={})
         writes = []
-        real = migration.write_json
+        real = state_module.write_json
 
         def counting(path, value):
             if path == self.store.path:
                 writes.append(1)
             return real(path, value)
 
-        with patch.object(migration, "write_json", counting):
+        with patch.object(state_module, "write_json", counting):   # Store.save writes the state
             for _ in range(3):
                 migration.migrate_handoffs(self.store, [self.repo])
         state = self.store.read()

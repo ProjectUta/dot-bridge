@@ -21,7 +21,7 @@ from .gitio import Git, GitError, checked_sha
 from .parser import FormatError, parse_absent, parse_departed, parse_roster, parse_letter, same_except_ticks, valid_filename
 from .send import gh_command, letter_timestamp_and_title, owed_mentions, retry_mentions
 from .locations import reviewed_copy
-from .state import FileLock, LockBusy, device_keys, handed, pending_keys, read_json
+from .state import FileLock, LockBusy, device_waiting, handed, pending_keys, quiet_keys, read_json
 
 try:
     from . import health
@@ -406,19 +406,21 @@ def maybe_launch_ui(store, repos, launch, config=None):
         if not desktop.is_running(store.data):
             return
         pending = pending_keys(state)
+        # What the user knows of (quiet_keys) is not said, but is noted as presented with the rest: it is no new
+        # letter either once something else is done with it.
+        quiet = quiet_keys(state)
         errors = {store.item_key(item) for item in items if item.get("format_error")}
         security = pending.difference(state.get("tray_letters", ())) | errors
-        # Unread here by the user's own hand (local_unread): waiting, but no news to tell (as pending_keys).
-        local = state.get("local_unread", {})
         mail = {store.item_key(item) for item in items
-                if backends.reminder_setting(settings, item["repo"])[0] != "dnd"} - security - set(
-                    local if isinstance(local, dict) else ())
-        previous = set((state.get("last_ui_launch") or {}).get("attention", ()))
+                if backends.reminder_setting(settings, item["repo"])[0] != "dnd"} - security
+        # Confirming a warning starts the reminder timing again (ack), but does not make the letters new.
+        previous = set((state.get("last_ui_launch") or {}).get("attention", ())).union(
+            state.get("attention_before_ack", ()))
         with store.edit() as live:
             live["last_ui_launch"] = {"time": time.time(), "attention": sorted(security | mail)}
             live.pop("attention_before_ack", None)
-            live["scan_alerts"] = sorted((set(live.get("scan_alerts", ())) | (security - previous)) & security)
-            live["scan_mail"] = sorted((set(live.get("scan_mail", ())) | (mail - previous)) & mail)
+            live["scan_alerts"] = sorted((set(live.get("scan_alerts", ())) | (security - previous)) & (security - quiet))
+            live["scan_mail"] = sorted((set(live.get("scan_mail", ())) | (mail - previous)) & (mail - quiet))
             # Only short, single-line sender IDs go into the fixed balloon template.
             queued = set(live["scan_mail"])
             senders = {(item.get("parsed") or {}).get("sender") for item in items if store.item_key(item) in queued}
@@ -1329,7 +1331,7 @@ def _summary(store, repos, *, no_ai=False):
                       for entry in state["repos"].get(group_key(repo), {}).get("warning_changes", {}).values()
                       if entry.get("explain_status") == "error")
         handoffs = state.get("handoffs", {})
-        return {"attention": {"letters": len(pending) + len(device_keys(state)),
+        return {"attention": {"letters": len(pending) + len(device_waiting(state)),
                               "warnings": sum(len(paths) for _, paths, _ in warnings),
                               # Handed off to an AI and still not marked as read.
                               "handed_off": sum(1 for item in pending

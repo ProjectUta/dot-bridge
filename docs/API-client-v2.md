@@ -1899,7 +1899,7 @@ main.py send-status ID [--json]
 
 ### `client_unignore(group, filename)`
 
-写锁。取消忽略：信回到待审，队列项照忽略时保留的样子（旧版忽略时没有保留的，从已审副本重建，要重新分析）。忽略期间在别处读过、或已审副本里已没有这一版的，只去掉“已忽略”。没有被忽略时返回 `code: "not_ignored"`。
+写锁。取消忽略：信回到待审，队列项照忽略时保留的样子（旧版忽略时没有保留的，从已审副本重建，要重新分析）。忽略期间在别处读过、或已审副本里已没有这一版的，只去掉“已忽略”。它算在待审数里，但同本机标为未读的信一样不触发托盘闪烁、自动弹出和新信通知。没有被忽略时返回 `code: "not_ignored"`。
 
 ```json
 {"args":["example-org/team-chat","YYYYMMDD-0900-接口.md"],"result":{"ok":true,"groups":["example-org/team-chat"]}}
@@ -1917,7 +1917,7 @@ main.py send-status ID [--json]
 
 写锁。取代只收失败任务的 `client_discard_outbox`。`ids` 为 1 至 50 个回执或发信任务编号：撤销窗口里的、同步中的、失败的都可以撤回。每个的 `outcome`：
 
-- `cancelled`：撤回了，没有推出去过。回执对应的信回到待审；发信的 `draft`（同 `client_outbox_draft` 的形状）由页面放回写信框。
+- `cancelled`：撤回了，没有推出去过。回执对应的信（或设备消息）回到待审，托盘不因此重新闪；发信的 `draft`（同 `client_outbox_draft` 的形状）由页面放回写信框。
 - `busy`：正在推送（群的投递锁被占着），什么都没改，几秒后看结果。全部是 busy 时返回 `ok: false`、`code: "busy"`。
 - `already_delivered`：已经推出去了（候选提交已在远端，按已送达收尾；或任务已经送达），撤不回。
 - `maybe_delivered`：撤下了，但联不上网，没能核对候选提交是否已推出去：回执若其实推出去了，下次扫描记为别处已读；发信若带 @ 提醒，提醒仍记为欠发，信确实到了远端才会发出。
