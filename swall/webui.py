@@ -467,7 +467,6 @@ class Api(ClientApi):
         self._window = None
         self._config = config
         self._store = store
-        hooks.startup(locations.root_of_data(store.data), config, store.data)   # nothing new; a moved portable folder followed
         self._staging = device_staging.Staging(store)
         self._repos = {group_key(r): r for r in config["repos"]}
         self._write_lock = Lock()

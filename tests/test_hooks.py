@@ -1360,6 +1360,13 @@ class StartTests(HookFixture):
             core._reform_hooks(self.store.data)
         startup.assert_not_called()
 
+    def test_a_window_leaves_it_to_the_resident(self):
+        # The start does it once, in the resident's thread (Windows and macOS alike): opening a window (webui.Api,
+        # in the resident on Windows, a process of its own on macOS) does not do it again.
+        with patch.object(hooks, "startup") as startup:
+            self.api()
+        startup.assert_not_called()
+
     def test_the_reminder_taken_out_by_hand_is_not_put_back(self):
         # The session report taken out by hand, the hooks for running sessions kept, in an older form. Upgrading
         # leaves the folder as it is; so does the start.

@@ -466,8 +466,9 @@ def _reform_hooks(data):
     Code would run it in now (Git Bash installed or removed since), or before the portable folder moved, is written
     again in the current form. Under the scan lock (linking, changing and unlinking hold it too), with the
     configuration read under it as Dot Bridge reads it (locations.read_config). A scan holding it past a minute leaves it
-    to the next start (opening the window, installing, upgrading and switching the backend do it too). Nothing linked
-    and nothing recorded (a first start, no configuration yet): nothing to do, no lock taken."""
+    to the next start (installing, upgrading and switching the backend do it too; a window does not: this thread is
+    the one place a start does it). Nothing linked and nothing recorded (a first start, no configuration yet):
+    nothing to do, no lock taken."""
     from .. import hooks
     from ..state import LockBusy
     root = locations.root_of_data(data)

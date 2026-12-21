@@ -967,6 +967,7 @@ class Delivery(unittest.TestCase):
         write_json(self.root / "config.json", self.config)
         for path in (self.codex, self.gemini, self.claude):
             path.parent.mkdir()
+        hooks.startup(self.root, self.config, self.store.data)   # Dot Bridge's start (the resident's thread)
         api = webui.Api(self.config, self.store)
         self.assertEqual(api.client_projects_list()["projects"][0]["added_by"], "group")
         for path in (self.codex, self.gemini, self.claude):
