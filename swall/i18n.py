@@ -567,6 +567,12 @@ _MESSAGES = {
         "Reply only through Dot Bridge after preview and confirmation. Do not commit bridge files on the working branch.",
         "返信は Dot Bridge でプレビューして確認後にのみ送信してください。作業ブランチでブリッジファイルをコミットしないでください。",
     ),
+    "session_public": (
+        "此仓公开：本群的信件全世界都能看到，删掉了也会留在历史里。",
+        "This repository is public: anyone can read this group's letters, and deleting them leaves them in the "
+        "history.",
+        "このリポジトリは公開されています。このグループの手紙は誰でも読め、削除しても履歴に残ります。",
+    ),
     "session_scan": (
         "尚无安全墙已检查的提交，请打开 Dot Bridge，或在托盘菜单点“立即扫描”。",
         "Open Dot Bridge or choose Scan now in the tray menu. No checked commit is available.",
@@ -586,6 +592,11 @@ _MESSAGES = {
         "群组 {label} ({group})\n收件人 {to}\n未选中 {excluded}\n已退出 {departed}\n类型 {kind}    主题 {subject}    @ 提醒 {mention}",
         "Group {label} ({group})\nRecipients {to}\nExcluded {excluded}\nDeparted {departed}\nType {kind}    Subject {subject}    Mention {mention}",
         "グループ {label} ({group})\n宛先 {to}\n対象外 {excluded}\n退会済み {departed}\n種類 {kind}    件名 {subject}    メンション {mention}",
+    ),
+    "send_public": (   # the words of the window's send confirmation (common.exposure_send_public)
+        "此仓公开：这封信全世界都能看到，删掉了也会留在历史里。",
+        "This repository is public: anyone can see this letter, and deleting it leaves it in the history.",
+        "このリポジトリは公開されています。この手紙は誰でも見られ、削除しても履歴に残ります。",
     ),
     "send_warning": ("提醒", "Warning", "注意"),
     "send_mention": ("@ 提及", "@ mention", "メンション"),

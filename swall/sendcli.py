@@ -320,6 +320,8 @@ def _print(result, lang):
     print(t("summary", group=result["group"], label=result["label"], to=", ".join(result["to"]),
             excluded=", ".join(result["excluded"]) or "—", departed=", ".join(result["departed"]) or "—",
             kind=result["type"], subject=result["subject"], mention="yes" if result["mention"] else "no"))
+    if result.get("exposure_note"):   # in the summary the user is shown
+        print(result["exposure_note"])
     print(result["filename"])
     print(result["text"], end="")
     if result["status_path"]:
@@ -365,6 +367,8 @@ def run(args, config, store, config_path, cwd_repo, gh_runner):
                 keys = ", ".join(group_key(r) for r in config["repos"])
                 raise ValueError(i18n.t("send_group", lang, keys=keys or "—"))
             result = _preview(args, config, repo, store, gh_runner)
+            if result.get("exposure") == "public":   # repoinfo.PUBLIC: said with --json too, in words
+                result["exposure_note"] = i18n.t("send_public", lang)
             result["instructions"] = i18n.t("send_confirm", lang, digest=result["preview_hash"])
         if result.get("status") == "queued" and not desktop.is_running(store.data):
             result["note"] = i18n.t("send_closed", lang)   # nobody else sends it meanwhile

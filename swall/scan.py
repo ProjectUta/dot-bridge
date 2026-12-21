@@ -963,13 +963,15 @@ def session_report(config, repo, store, *, gh_runner=None):
 
 def _snapshot_report(config, repo, store, git, gh_runner):
     from .handoff import card_instructions, send_steps, verification_steps
+    from . import repoinfo
     lang = i18n.current(store.data)
     backend, warning = backends.selection(config, store.data)
     mode = backends.label(backend, lang)
     pin = git.pin(repo["branch"], optional=True)
     if not pin:
         return f"[bridge] {mode} " + i18n.t("session_scan", lang)
-    previous = changes.scoped_record(store.read()["repos"].get(group_key(repo), {}), repo)
+    local = store.read()
+    previous = changes.scoped_record(local["repos"].get(group_key(repo), {}), repo)
     banner = warning_line(group_key(repo), previous.get("warning_base"), previous.get("last_sha"),
                           previous.get("pending_warnings", []))
     warnings, _, _ = warnings_since(git, previous, pin, config, repo, gh_runner, include_pending=False)
@@ -1003,6 +1005,8 @@ def _snapshot_report(config, repo, store, git, gh_runner):
             unread += me in snapshot.active and parsed.receipts.get(me) is False
     report = "[bridge] " + i18n.t("session_inbox", lang, me=me, unread=unread, errors=errors,
                                    label=mode)
+    if repoinfo.exposure(local, repo.get("github")) == repoinfo.PUBLIC:
+        report += "\n[bridge] " + i18n.t("session_public", lang)
     checked = checked_sha(previous)
     if bridge:
         approved = previous.get("approved_sha")

@@ -1846,6 +1846,8 @@ main.py send-status ID [--json]
 
 首次发送非闲聊信且本人档案缺失时，`status_new_text` 返回将随信新建的档案全文，用于确认页展示。已有档案或发送闲聊时该字段为 null。新建和更新均沿用 `status_sha256` 核对档案的完整内容。
 
+`exposure` 是本机最近一次查到的仓库可见性（`public`、`internal`、`private`、`unknown`，同 `client_add_group_check`；还没查过或群没有 GitHub 仓库时为 `unknown`），预览本身不联网。确认页为 `public` 固定写一行“此仓公开：这封信全世界都能看到”，为 `unknown` 写“未能确认这个仓库是否公开”。AI 用的 `main.py send` 预览自己向 GitHub 查一次权限，同时更新这个结果；摘要在 `public` 时多一行“此仓公开”，`--json` 的结果带 `exposure`，预览之后仓库变成公开时确认按“预览已变化”拒绝。会话报告在本群那一段的第一行下面写“此仓公开”。
+
 不占用 UI 写锁。`recipients` 是非空且无重复的群内其他活跃成员数组。`letter_type` 取提问、请求、交接、闲聊。追加回复时将 `letter_type` 设为「回复」并传入 `reply_to`。`subject` 可为空，`body` 最多 20000 字符，`mention` 为布尔值。向人展示完整 text、收件人、提醒、warnings 以及可选的状态文件更新。每条提示含 `kind` 及 `matches` 字符串数组。
 
 ```json
