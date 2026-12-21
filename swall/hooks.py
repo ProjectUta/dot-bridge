@@ -1414,17 +1414,20 @@ def status(root, data, lang):
 
 
 def _rewrite_python(path, root, old, current):
-    """In the Claude settings at path, this installation's session report hooks that run old (another Python of
-    this installation's, as an older install wrote them) run current instead; one the user added commands to is
-    theirs and left as it is. Returns whether the file changed."""
+    """In the Claude settings at path, this installation's hooks that run old (another Python of this
+    installation's, as an older install wrote them) run current instead: only the interpreter, so a hook the user
+    added commands to (theirs) keeps them and still works once old is deleted. Returns whether the
+    file changed."""
     original = _read(path)
     obj = json.loads(original.lstrip("\ufeff"), parse_constant=installer.invalid_constant)
+    hooks = obj.get("hooks") if isinstance(obj, dict) else None
     changed = False
-    for group in obj.get("hooks", {}).get("SessionStart", []):
-        for entry in group.get("hooks", []):
+    for event, _ in installer.HOOK_EVENTS if isinstance(hooks, dict) else ():
+        groups = hooks.get(event)
+        for entry in (e for g in groups if isinstance(g, dict) and isinstance(g.get("hooks"), list)
+                      for e in g["hooks"]) if isinstance(groups, list) else ():
             command = installer._command_text(entry)
-            owner, extra = installer._report_hook(command, (root,))
-            if owner != root or extra:
+            if installer._hook_call(command, (root,))[0] != root:
                 continue
             rewritten = command
             for exe in old:
@@ -1444,9 +1447,11 @@ def _rewrite_python(path, root, old, current):
 def migrate(root, old):
     """After an install with its own Python (old: the venv's) became this portable one: this installation's hooks
     in the working folders written again to run the bundled Python (sync), the sections written again or taken out as
-    the settings say (reconcile), and a session report of this installation's in the global Claude settings (the
-    user's own, from older instructions) run with the bundled Python, its command otherwise as it is. Raises when a
-    working folder's hook still runs the old Python (the old one is kept until it no longer does)."""
+    the settings say (reconcile), and the hooks of this installation's that sync leaves (one the user added commands
+    to, in a working folder or the global Claude settings; a session report in the latter, the user's own from older
+    instructions) run with the bundled Python, their commands otherwise as they are. Raises OldPython, after every
+    folder was written, with the working folders' settings that still name the old Python (the old one is kept until
+    they no longer do)."""
     root = Path(root)
     current = installer.venv_python(root)
     path = root / "config.json"
@@ -1465,10 +1470,34 @@ def migrate(root, old):
                 if settings.resolve() != settings:
                     raise ValueError(settings.name)
                 _rewrite_python(settings, root, old, current)
-        for entry in config.get("repos", ()):
-            folder = installer.hook_folder(root, entry, uninstall=True) if isinstance(entry, dict) else None
-            settings = None if folder is None else folder / FILES[0]
-            if settings is not None and settings.is_file() and any(
-                    str(exe).casefold() in _read(settings).casefold()
-                    or exe.as_posix().casefold() in _read(settings).casefold() for exe in old) and active(root, folder):
-                raise ValueError(settings.name)   # this installation's hook there still runs the old Python
+        linked = [installer.hook_folder(root, entry, uninstall=True) if isinstance(entry, dict) else None
+                  for entry in config.get("repos", ())]
+        left = []
+        for folder in dict.fromkeys(f for f in (*linked, *folders(root)) if f is not None):
+            settings = folder / FILES[0]
+            if not settings.is_file():
+                continue
+            if settings.resolve() == settings:
+                try:
+                    _rewrite_python(settings, root, old, current)
+                except (ValueError, RecursionError):
+                    pass   # settings that do not parse: only what they say decides below
+            # As written in JSON too: a Windows path's backslashes are doubled there, and other characters (a
+            # folder named in Chinese or Japanese) are as they are, as Claude Code and Dot Bridge write them, or
+            # escaped.
+            text = _read(settings).casefold()
+            if any(form.casefold() in text for exe in old
+                   for form in (str(exe), exe.as_posix(), json.dumps(str(exe))[1:-1],
+                                json.dumps(str(exe), ensure_ascii=False)[1:-1])):
+                left.append(settings)   # a command there still runs the old Python
+        if left:
+            raise OldPython(left)
+
+
+class OldPython(ValueError):
+    """Settings that still run the old Python after migrate wrote this installation's hooks again: something of the
+    user's own (settings: their paths, for the migration summary to name)."""
+
+    def __init__(self, settings):
+        super().__init__(", ".join(path.name for path in settings))
+        self.settings = list(settings)

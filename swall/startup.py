@@ -35,6 +35,10 @@ def link(path):
     return Path(target), args
 
 
+class Foreign(ValueError):
+    """A shortcut by our name that is not this installation's (another installation's, or one the user changed)."""
+
+
 def change(root, enabled):
     """Apply a login preference. On Windows return whether an owned link existed."""
     path = special(7) / "Dot Bridge.lnk"
@@ -47,7 +51,7 @@ def change(root, enabled):
             receipt.is_file() and receipt.read_bytes() == hashlib.sha256(path.read_bytes()).hexdigest().encode()
             and not previous.exists())))
         if not ours:
-            raise ValueError(str(path))
+            raise Foreign(str(path))
         if not enabled:
             path.unlink()
     if enabled and (not existed or previous != target):
@@ -66,13 +70,22 @@ def change(root, enabled):
 
 
 def clean_links(root):
-    errors = []
+    """Removes this installation's shortcuts: at sign-in, on the desktop, in the Start menu. One by the same name that
+    is not this installation's (another installation's, one the user changed) is kept and returned, never a failure:
+    uninstalling does not wait on the user deleting someone else's shortcut. Raises with what could not be removed
+    or checked, after trying every one, and those it kept (kept)."""
+    errors, kept = [], []
     try:
         change(root, False)
+    except Foreign as error:
+        kept.append(str(error))
     except Exception as error:
         errors.append(str(error))
     record = root / "data/dotbridge-desktop.json"
-    saved = json.loads(record.read_bytes()) if record.exists() else {}
+    try:
+        saved = json.loads(record.read_bytes()) if record.exists() else {}
+    except (OSError, ValueError):
+        saved = {}   # only kept: without it a changed shortcut of ours counts as the user's
     for kind, key in ((2, "sha256"), (16, "shortcut_sha256")):
         try:
             path = special(kind) / "Dot Bridge.lnk"
@@ -85,8 +98,11 @@ def clean_links(root):
                   saved.get(key, "").lower() == hashlib.sha256(path.read_bytes()).hexdigest()):
                 path.unlink()
             else:
-                errors.append(str(path))
+                kept.append(str(path))
         except Exception as error:
             errors.append(str(error))
     if errors:
-        raise OSError("\n".join(errors))
+        error = OSError("\n".join(errors))
+        error.kept = kept
+        raise error
+    return kept

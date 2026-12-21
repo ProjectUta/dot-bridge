@@ -1,8 +1,10 @@
 """First window startup after an in-place Windows upgrade."""
 import ctypes
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 from . import credstore, ghauth, i18n, registration, startup
@@ -50,6 +52,36 @@ _OLD_FILES = {".safety-wall-install", "dot bridge.cmd", "install_snapshot.py", "
               "install_windows.ps1", "uninstall_windows.ps1", "install_mac.sh", "uninstall_mac.sh",
               "requirements-ui.txt", "requirements-ui-build.txt"}
 _REPORT = "data/windows-migration.json"
+# Where the older installer put its private Python, which the venv ran on (install_windows.ps1: runtime\<name>,
+# with .pbs-sha256: the archive's SHA-256, then python.exe's and pythonw.exe's).
+_OLD_PYTHON = re.compile(r"cpython-\d+\.\d+\.\d+\+\d{8}-x86_64-pc-windows-msvc", re.I)
+
+
+_OLD_PYTHON_EXES = ("python.exe", "pythonw.exe")
+
+
+def _old_pythons(root):
+    """The older installer's private Pythons in runtime/, each as it left it: its receipt names the two executables
+    there by their SHA-256 (about 100 MB left behind once the venv is gone). One prune stopped deleting half way
+    (a file in use) is still found by the executable left of the two: prune deletes them and the receipt last."""
+    found = []
+    runtime = root / "runtime"
+    for folder in runtime.iterdir() if runtime.is_dir() else ():
+        receipt = folder / ".pbs-sha256"
+        if not _OLD_PYTHON.fullmatch(folder.name) or folder.resolve() != folder or not receipt.is_file():
+            continue
+        lines = receipt.read_bytes().decode("ascii", "replace").split()
+        present = [(folder / name, line.casefold()) for name, line in zip(_OLD_PYTHON_EXES, lines[1:])
+                   if os.path.lexists(folder / name)]
+        matches = []
+        for exe, expected in present:
+            if exe.resolve() != exe or not exe.is_file():
+                break
+            with exe.open("rb") as f:
+                matches.append(hashlib.file_digest(f, "sha256").hexdigest() == expected)
+        if len(lines) == 3 and present and len(matches) == len(present) and all(matches):
+            found.append(folder)
+    return found
 
 
 def prune(root):
@@ -63,11 +95,12 @@ def prune(root):
         raise ValueError(RECEIPT)
     package_names(receipt)  # Reject unsafe or protected paths before the first deletion.
     shipped = {root / name for name in (*receipt, RECEIPT)}
+    old = [root / "venv", *_old_pythons(root)]
     for p in (sys.executable, sys.prefix, sys.base_prefix):
-        if Path(p).resolve().is_relative_to(root / "venv"):
+        if any(Path(p).resolve().is_relative_to(folder) for folder in old):
             raise PermissionError("venv")
     loaded = {Path(m.__file__).resolve() for m in list(sys.modules.values()) if getattr(m, "__file__", None)}
-    if any(p.is_relative_to(root / "venv") for p in loaded):
+    if any(p.is_relative_to(folder) for p in loaded for folder in old):
         raise PermissionError("venv")
     projects = {Path(os.path.expandvars(str(repo[k]))).expanduser() for repo in
                 json.loads((root / "config.json").read_text("utf-8-sig"))["repos"]
@@ -75,7 +108,7 @@ def prune(root):
     projects = {(root / p).resolve() for p in projects}
     removed = 0
 
-    def visit(path):
+    def visit(path, last=()):
         nonlocal removed
         if path.name.casefold() in {".bridge", ".git"} or path in projects:
             return
@@ -88,7 +121,8 @@ def prune(root):
         if path.is_dir():
             if (path / ".git").exists():
                 return
-            for child in path.iterdir():
+            order = {name: i for i, name in enumerate(last, 1)}
+            for child in sorted(path.iterdir(), key=lambda child: order.get(child.name.casefold(), 0)):
                 visit(child)
             if not any(path.iterdir()):
                 path.rmdir()
@@ -103,6 +137,10 @@ def prune(root):
         path = root / name
         if os.path.lexists(path):
             visit(path)
+    for path in old[1:]:
+        # What tells it as the older installer's (_old_pythons) goes last: stopped half way (a file in use), it is
+        # found again at the next start and finished.
+        visit(path, last=(*_OLD_PYTHON_EXES, ".pbs-sha256"))
     return removed
 
 
@@ -144,6 +182,11 @@ def shortcuts(root, enabled):
 
 
 def credentials(root):
+    """API keys of this folder in the Credential Manager move to data/*.enc, the newer brand's first (the older
+    version took it first too: credstore._access). A local file already there (moved from the other brand, or saved
+    in this version since) is the key in use: the Credential Manager's copy, in either brand, then only goes
+    (with both brands there the older one could never move). One the local file cannot be read for
+    stays, and the step is tried again."""
     # Serialize copy/readback/deletion against concurrent local saves.
     for provider in credstore.PROVIDERS:
         dest = credstore._file(root, provider)
@@ -153,10 +196,12 @@ def credentials(root):
                 original = credstore._windows("load", key, None)
                 if original is None:
                     continue
-                if not dest.exists():
+                if dest.exists():
+                    credstore._read(dest)   # raises (Unreadable) when it cannot be read: keep the old copy
+                else:
                     credstore._write(dest, original)
-                if credstore._read(dest) != original or credstore._windows("load", key, None) != original:
-                    raise ValueError(provider)
+                    if credstore._read(dest) != original or credstore._windows("load", key, None) != original:
+                        raise ValueError(provider)
                 credstore._windows("delete", key, None)
 
 
@@ -166,6 +211,11 @@ def upgrade(root):
             or not all((root / f).is_file() for f in
                        ("installed_commit.txt", "main.py", "runtime/portable.json", RECEIPT))):
         return
+    try:
+        # The folder moved (README lets one move it) or the entry is gone: the apps list follows this folder.
+        registration.ensure(root)
+    except (OSError, ValueError):
+        pass
     with _mutex(data / ".upgrade.guard", wait=180):
         report = read_json(root / _REPORT, {})
         marker = root / ".legacy-upgrade"
@@ -203,12 +253,19 @@ def upgrade(root):
                 continue
             try:
                 action()
-            except Exception:
-                # Native errors can include secrets. Persist only the category.
+            except Exception as error:
+                # Native errors can include secrets. Persist only the category, and for the hooks the settings files
+                # that still run the old Python (the user's own commands, kept until changed): their paths.
                 report["results"][key] = False
+                if key == "hooks":
+                    from .hooks import OldPython
+                    report["old_python"] = ([str(p) for p in error.settings] if isinstance(error, OldPython)
+                                            else [])
             else:
                 report["results"][key] = True
                 report["pending"].remove(key)
+                if key == "hooks":
+                    report.pop("old_python", None)
             write_json(root / _REPORT, report)
         if not report["shown"]:
             report["shown"] = True
@@ -227,6 +284,8 @@ def first_start(root):
         lines.append(i18n.t("upgrade_enabled" if report["enabled"] else "upgrade_disabled", lang))
     for key, ok in report["results"].items():
         lines.append(("✓ " if ok else "× ") + i18n.t("upgrade_" + key, lang))
+    if report.get("old_python"):
+        lines.append(i18n.t("upgrade_old_python", lang, paths="\n".join(report["old_python"])))
     if report["pending"]:
         lines.append(i18n.t("upgrade_retry", lang))
     if ctypes.windll.user32.MessageBoxW(None, "\n".join(lines), "Dot Bridge", 5 if report["pending"] else 0) == 4:

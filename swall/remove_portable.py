@@ -90,7 +90,9 @@ def main():
                     raise TimeoutError(root)
             finally:
                 _winapi.CloseHandle(handle)
-        if root.resolve() != root or root.parent != work.parent or not (root / RECEIPT).is_file():
+        # Where maintenance.worker_home put this copy: an update's in data/update, an uninstall's beside the folder.
+        home = root / "data/update" if "stage" in job else root.parent
+        if root.resolve() != root or work.parent != home or not (root / RECEIPT).is_file():
             raise ValueError(root)
         if "stage" in job:
             import runpy

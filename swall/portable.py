@@ -111,6 +111,14 @@ def first_open(root):
                 startup.change(root, True)
 
 
+def in_old_environment(root):
+    """Whether this process runs on the venv of the install this one was upgraded from (an older version's updater
+    starts the new code with it, and its tasks too, until the first start's migration removes them)."""
+    import sys
+    old = (root / "venv").resolve()
+    return any(Path(p).resolve().is_relative_to(old) for p in (sys.executable, sys.prefix))
+
+
 def prepare(root, args):
     """Gate all window entry points, including direct tray and wizard launches."""
     import ctypes
@@ -119,6 +127,12 @@ def prepare(root, args):
 
     window = args[:1] in (["open"], ["tray"], ["ui"], ["setup"])
     removing = args == ["uninstall"]
+    bundled_python = root / "runtime/cpython/pythonw.exe"
+    if window and in_old_environment(root) and bundled_python.is_file():
+        # The same command, on the bundled Python, so that the first start's migration can delete the
+        # venv (it refuses to while running on it) and its summary does not open on a failure.
+        subprocess.Popen([str(bundled_python), "-IB", "main.py", *args], cwd=root)
+        raise SystemExit(0)
     try:
         initialize(root)
         if removing:
