@@ -15,6 +15,8 @@ from swall.state import read_json, write_json
 from swall.webui import Api
 from tests.test_groupadmin import GroupAdminFixture, KEY
 
+CONTRACTS = ".bridge/contracts.md"
+
 
 class TemplateTests(unittest.TestCase):
     def test_collaborator_lookup_only_treats_http_404_as_absent(self):
@@ -38,7 +40,7 @@ class TemplateTests(unittest.TestCase):
             "archive/.gitkeep", "inbox/.gitkeep", "status/.gitkeep")})
         self.assertTrue(all(data == b"" for path, data in files.items() if path.endswith(".gitkeep")))
         self.assertFalse(any(b"{{" in data for data in files.values()))
-        self.assertEqual(parser.roster_table(files[bridge.CONTRACTS].decode()), {"alice": ("Linux",)})
+        self.assertEqual(parser.roster_table(files[CONTRACTS].decode()), {"alice": ("Linux",)})
         self.assertEqual(files[".bridge/VERSION"].strip(), b"1")
         letter = parser.parse_letter("20000101-1200-示例.md", files[".bridge/TEMPLATE.md"].decode(),
                                      {"sender", "recipient"})
@@ -51,16 +53,16 @@ class TemplateTests(unittest.TestCase):
         for title in ("正在做", "下一步", "卡住", "等待对方", "别碰"):
             self.assertIn("### " + title, profile)
         header = "| 日期 | 和谁 | 项目 | 聊了什么 / 结论 | 状态 | 来源 |"
-        self.assertIn(header, files[bridge.CONTRACTS].decode())
+        self.assertIn(header, files[CONTRACTS].decode())
         self.assertIn(header, profile)
 
     def test_templates_are_group_independent(self):
         first = bridge.render_template("MistQuill", "CloudOS")
         second = bridge.render_template("FernKite", "ReefOS")
         row = b"| MistQuill | CloudOS |"
-        self.assertEqual(first[bridge.CONTRACTS].count(row), 1)
+        self.assertEqual(first[CONTRACTS].count(row), 1)
         expected = first.copy()
-        expected[bridge.CONTRACTS] = first[bridge.CONTRACTS].replace(row, b"| FernKite | ReefOS |")
+        expected[CONTRACTS] = first[CONTRACTS].replace(row, b"| FernKite | ReefOS |")
         self.assertEqual(second, expected)
 
         day = date(2042, 4, 3)
@@ -272,7 +274,7 @@ class BridgeAdminTests(GroupAdminFixture):
         self.writer.run("pull", "--ff-only")
         raw = self.writer.contracts("HEAD")
         roster = parser.invite_row(raw, "bob").replace("| bob | 待填 |".encode(), b"| bob | Linux |")
-        reviewed = self.publish(bridge.CONTRACTS, roster)
+        reviewed = self.publish(CONTRACTS, roster)
         cfg = read_json(self.config)
         repo, = cfg["repos"]
         git = Git(repo["path"])
@@ -338,11 +340,11 @@ class BridgeAdminTests(GroupAdminFixture):
         self.created()
         self.writer.run("pull", "--ff-only")
         roster = parser.invite_row(self.writer.contracts("HEAD"), "bob", platform="Linux")
-        self.reviewed_tip(self.publish(bridge.CONTRACTS, roster))
+        self.reviewed_tip(self.publish(CONTRACTS, roster))
         with self.assertRaisesRegex(ValueError, "已经在群里"):
             self.invite("Bob")
         from swall.farewell import mark_departed
-        self.reviewed_tip(self.publish(bridge.CONTRACTS, mark_departed(roster, "bob", "2026-12-01")))
+        self.reviewed_tip(self.publish(CONTRACTS, mark_departed(roster, "bob", "2026-12-01")))
         preview = self.invite("Bob")
         self.assertTrue(preview["ok"])
         self.assertEqual(preview["files"], {})
@@ -405,7 +407,7 @@ class BridgeAdminTests(GroupAdminFixture):
         self.created()
         self.writer.run("pull", "--ff-only")
         original = self.writer.contracts("HEAD").replace(b"| alice |", b"| sky |")
-        start = self.publish(bridge.CONTRACTS, original)
+        start = self.publish(CONTRACTS, original)
         self.reviewed_tip(start)
         cfg = read_json(self.config)
         repo, = cfg["repos"]
@@ -421,14 +423,14 @@ class BridgeAdminTests(GroupAdminFixture):
             invites.follow_up(self.config, cfg, repo, self.store, None, now=1900)
         self.assertFalse(self.store.read()["roster_retry"])
         git = Git(self.origin)
-        self.assertEqual(set(git.diff_modes(start, "main")), {bridge.CONTRACTS})
+        self.assertEqual(set(git.diff_modes(start, "main")), {CONTRACTS})
         self.assertEqual(git.contracts("main"), parser.invite_row(original, "alice", platform="Linux"))
 
     def test_already_departed_leave_only_cleans_local_group(self):
         self.created()
         self.writer.run("pull", "--ff-only")
         from swall.farewell import mark_departed
-        tip = self.publish(bridge.CONTRACTS, mark_departed(self.writer.contracts("HEAD"), "alice", "2026-11-30"))
+        tip = self.publish(CONTRACTS, mark_departed(self.writer.contracts("HEAD"), "alice", "2026-11-30"))
         with self.store.edit() as state:
             notices.add(self.store, state, dict(key=KEY, label="chat"), "invite_accepted", "Nova 已接受邀请")
             state["pending_invites"] = {KEY: {"nova": dict(login="Nova", stage="invited", invited_at=10)}}
@@ -448,7 +450,7 @@ class BridgeAdminTests(GroupAdminFixture):
         raw = self.writer.contracts("HEAD")
         from swall.farewell import mark_departed
         updated = mark_departed(raw, "alice", "2026-12-01")
-        start = self.publish(bridge.CONTRACTS, updated)
+        start = self.publish(CONTRACTS, updated)
         self.reviewed_tip(start)
         cfg = read_json(self.config)
         repo, = cfg["repos"]
@@ -457,16 +459,16 @@ class BridgeAdminTests(GroupAdminFixture):
         with patch.object(bridge.host, "system", return_value="Linux"):
             invites.follow_up(self.config, cfg, repo, self.store, None, now=100)
         remote = Git(self.origin)
-        self.assertEqual(set(remote.diff_modes(start, "main")), {bridge.CONTRACTS})
+        self.assertEqual(set(remote.diff_modes(start, "main")), {CONTRACTS})
         self.assertEqual(remote.contracts("main"), parser.invite_row(updated, "alice", platform="Linux"))
 
     def test_join_roster_waits_for_reviewed_contracts(self):
         self.created()
         self.writer.run("pull", "--ff-only")
         reviewed = self.writer.contracts("HEAD").replace(b"| alice |", b"| sky |")
-        self.reviewed_tip(self.publish(bridge.CONTRACTS, reviewed))
+        self.reviewed_tip(self.publish(CONTRACTS, reviewed))
         unreviewed = parser.invite_row(reviewed, "mallory", platform="Linux")
-        start = self.publish(bridge.CONTRACTS, unreviewed)   # 别人又改了名单，本机还没审
+        start = self.publish(CONTRACTS, unreviewed)   # 别人又改了名单，本机还没审
         cfg = read_json(self.config)
         repo, = cfg["repos"]
         with self.store.edit() as state:
@@ -479,7 +481,7 @@ class BridgeAdminTests(GroupAdminFixture):
         self.reviewed_tip(start)
         with patch.object(bridge.host, "system", return_value="Linux"):
             invites.follow_up(self.config, cfg, repo, self.store, None, now=100 + 2 * 86400)
-        self.assertEqual(set(remote.diff_modes(start, "main")), {bridge.CONTRACTS})
+        self.assertEqual(set(remote.diff_modes(start, "main")), {CONTRACTS})
         self.assertEqual(remote.contracts("main"), parser.invite_row(unreviewed, "alice", platform="Linux",
                                                                      allow_existing=True))
         self.assertFalse(self.store.read().get("roster_retry", {}).get(KEY))
@@ -489,7 +491,7 @@ class BridgeAdminTests(GroupAdminFixture):
         self.created(workdir=self.work.repo)
         self.writer.run("pull", "--ff-only")
         raw = parser.invite_row(self.writer.contracts("HEAD"), "bob", platform="Linux")
-        self.reviewed_tip(self.publish(bridge.CONTRACTS, raw))
+        self.reviewed_tip(self.publish(CONTRACTS, raw))
         entry, = read_json(self.config)["repos"]
         self.assertEqual(read_json(self.settings)["env"]["BRIDGE_ME"], "alice")
         personal = self.work.repo / "personal.txt"
@@ -502,7 +504,7 @@ class BridgeAdminTests(GroupAdminFixture):
         self.assertTrue(result["ok"])
         remote = Git(self.origin)
         self.assertIn("alice", parser.parse_departed(remote.contracts("main").decode()))
-        self.assertEqual(set(remote.diff_modes("main^", "main")), {bridge.CONTRACTS})
+        self.assertEqual(set(remote.diff_modes("main^", "main")), {CONTRACTS})
         # As unlinking: the hook and BRIDGE_ME this installation wrote go (here all the settings held, so the file
         # goes), the folder and what else is in it stay, and nothing is left recorded.
         self.assertFalse(self.settings.exists())
@@ -520,7 +522,7 @@ class BridgeAdminTests(GroupAdminFixture):
         self.created()
         preview = self.invite()
         self.writer.run("pull", "--ff-only")
-        self.publish(bridge.CONTRACTS, Git(self.origin).contracts("main") + b"\n")
+        self.publish(CONTRACTS, Git(self.origin).contracts("main") + b"\n")
         with self.assertRaisesRegex(ValueError, "名单已变化"):
             self.invite(preview_hash=preview["preview_hash"])
         self.admin = False

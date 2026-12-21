@@ -4,7 +4,7 @@ import json
 
 from . import i18n
 from .analyze import DIFF_BYTES, data_block, run_analysis
-from .bridgetemplate import UPGRADE_FILES
+from .bridgeroot import DEFAULT_ROOT, UPGRADE_FILES
 
 _LABELS = ("grp_diff_original", "grp_diff_group", "grp_diff_template")
 _SUMMARIES = ("grp_merge_summary", "grp_merge_summary_received")
@@ -56,13 +56,13 @@ def _regions(base, group, template):
         i = j
 
 
-def plan(original, group, target, mode, original_sha=None, original_version=None):
-    """返回可展示的分组和仅在内存中使用的拼接顺序。VERSION 始终由本机发布版决定。"""
+def plan(original, group, target, mode, original_sha=None, original_version=None, root=DEFAULT_ROOT):
+    """返回可展示的分组和仅在内存中使用的拼接顺序。VERSION 始终由本机发布版决定。root：群根，用来写出各处的路径。"""
     groups = dict(keep=[], add=[], conflict=[])
     files = {}
     original_label, group_label, template_label = (i18n.t(key, "zh") for key in _LABELS)
     for name in UPGRADE_FILES:
-        path = ".bridge/" + name
+        path = f"{root}/{name}"
         local = group.get(name, b"").decode().splitlines(True)
         base = local if name == "VERSION" or original is None else original[name].decode().splitlines(True)
         remote = target[name].decode().splitlines(True)

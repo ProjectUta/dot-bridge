@@ -286,8 +286,9 @@ class GroupAdminTests(GroupAdminFixture):
         self.publish(".bridge/PROTOCOL.md", None)
         config = read_json(self.config)
         api = Api(config, self.store, config_path=self.config)
-        expected = dict(ok=False, status="no_bridge", key=KEY, branch="main", can_create=True, error="该仓库还没有桥",
-                        path=str(admin.clone_path(self.store, KEY)), reuse=False, code="no_bridge", exposure="unknown")
+        expected = dict(ok=False, status="no_bridge", key=KEY, github=KEY, branch="main", can_create=True,
+                        error="该仓库还没有桥", path=str(admin.clone_path(self.store, KEY)), reuse=False,
+                        code="no_bridge", exposure="unknown")
         self.assertEqual(api.client_add_group_check(KEY), dict(expected, workdir_candidates=[]))
         self.assertEqual(api.client_add_group(KEY, confirm=True), expected)
         self.push = False

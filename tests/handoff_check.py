@@ -43,6 +43,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "swall/web/v2"
 OUT = Path(os.environ.get("HANDOFF_CHECK_OUT") or ROOT / "build/handoff-check")
 GROUP = "example-org/orchard-notes"
+INBOX, ARCHIVE = ".bridge/inbox", ".bridge/archive"
 FIRST = "20261210-1000-pears.md"
 SECOND = "20261210-1100-apples.md"
 THIRD = "20261210-0900-plums.md"   # read before, by an older version, when it was handed off
@@ -119,7 +120,7 @@ class HandoffJourney(RepositoryFixture):
 
     @staticmethod
     def seed_files(root):
-        inbox = root / send.INBOX
+        inbox = root / INBOX
         inbox.mkdir(parents=True)
         (inbox.parent / "contracts.md").write_text(ROSTER, encoding="utf8")
         (inbox.parent / "PROTOCOL.md").write_text("# Protocol\n", encoding="utf8")
@@ -152,11 +153,11 @@ class HandoffJourney(RepositoryFixture):
                                          scan_inputs={"me": "Wren"})
         for name in (FIRST, SECOND):
             item = send.inbox_read_item(self.api._config, self.api._repos[GROUP], self.sha, name)
-            raw = self.reader.blob(self.sha, f"{send.INBOX}/{name}").decode()
+            raw = self.reader.blob(self.sha, f"{INBOX}/{name}").decode()
             self.store.put(dict(item, raw=raw, parsed={"sender": "Fern", "to": ["Wren"], "type": "请求",
                                                        "body": raw}))
         # THIRD as the version before the handoff redo left it: read, its handoff file and where it went kept.
-        raw = self.reader.blob(self.sha, f"{send.INBOX}/{THIRD}").decode()
+        raw = self.reader.blob(self.sha, f"{INBOX}/{THIRD}").decode()
         letter = parse_letter(THIRD, raw, self.reader.roster(self.sha))
         self.third = self.store.key(GROUP, THIRD, letter.fingerprint)
         note = self.store.handoff_path(dict(repo=GROUP, filename=THIRD, fingerprint=letter.fingerprint))
@@ -269,7 +270,7 @@ class HandoffJourney(RepositoryFixture):
             self.assertFalse(Path(cwd).is_relative_to(self.store.data.resolve()))
         # Not a read: nothing queued by the handoffs, every attempt recorded. FIRST was marked as read and undone,
         # then ignored and back: it waits. SECOND was pushed once, unread here, then read here again.
-        second = self.store.key(GROUP, SECOND, parse_letter(SECOND, self.reader.blob(self.sha, f"{send.INBOX}/{SECOND}")
+        second = self.store.key(GROUP, SECOND, parse_letter(SECOND, self.reader.blob(self.sha, f"{INBOX}/{SECOND}")
                                                             .decode(), self.reader.roster(self.sha)).fingerprint)
         self.assertEqual((state["outbox"], state["handled"]), ({}, {self.third: "marked_read", second: "marked_read"}))
         self.assertEqual(state.get("local_unread"), {})
@@ -281,8 +282,8 @@ class HandoffJourney(RepositoryFixture):
         self.assertEqual([i["filename"] for i in self.store.pending()], [FIRST])
         receipts = self.remote.text("log", "--format=%s", self.sha + "..main").splitlines()
         self.assertEqual(receipts, ["标记已读"])   # one push, for SECOND, and none after it was read here again
-        self.assertIn(b"- [x] Wren", self.remote.blob("main", f"{send.ARCHIVE}/{SECOND}"))
-        self.assertIn(b"- [ ] Wren", self.remote.blob("main", f"{send.INBOX}/{FIRST}"))
+        self.assertIn(b"- [x] Wren", self.remote.blob("main", f"{ARCHIVE}/{SECOND}"))
+        self.assertIn(b"- [ ] Wren", self.remote.blob("main", f"{INBOX}/{FIRST}"))
         by_name = {json.loads(key)[1]: [r["outcome"] for r in rows] for key, rows in state["handoffs"].items()}
         self.assertEqual(by_name, {FIRST: ["prefilled", "started"], SECOND: ["folder", "claimed"],
                                    THIRD: ["legacy", "clipboard"]})

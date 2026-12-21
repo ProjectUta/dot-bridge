@@ -8,7 +8,7 @@ import secrets
 import time
 
 from . import device_cloud, device_mail, device_protocol as p, device_repo as remote, groupadmin, i18n, outbox, send
-from .groups import delivery_guard
+from .groups import delivery_guard, groups_of_repo
 from .state import FileLock
 from . import device_files, hooks, locations
 
@@ -207,7 +207,7 @@ def _enable(config, store, values, token, runner):
               "仓库名请用 1 至 80 个英文字母、数字、短横线或下划线，以字母或数字开头")
     exe, gh, user = remote.account(config, runner)
     key = user["login"] + "/" + repository
-    p.require(not groupadmin._find(config, key), remote.HOST_ERROR)
+    p.require(not groups_of_repo(config, key), remote.HOST_ERROR)
     dest = groupadmin.clone_path(store, key)
     groupadmin._check_locations(store, config["repos"], dest)
     p.require(not dest.parent.exists(), "专用克隆目录已存在")

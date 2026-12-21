@@ -162,7 +162,7 @@ class GroupTextTests(TextChecks, GroupAdminFixture):
                         error = result.pop("error")
                         self.assertEqual(result.pop("workdir_candidates", None),
                                          [] if name == "client_add_group_check" else None)
-                        self.assertEqual(result, dict(ok=False, status="no_bridge", key=KEY, branch="main",
+                        self.assertEqual(result, dict(ok=False, status="no_bridge", key=KEY, github=KEY, branch="main",
                                                       path=str(groupadmin.clone_path(self.store, KEY)), reuse=False,
                                                       can_create=True, code="no_bridge", exposure="unknown"))
                         self.assert_language(error, lang, "该仓库还没有桥")

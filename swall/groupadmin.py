@@ -13,7 +13,7 @@ import install_snapshot as installer
 from . import bridgeroot, bridgetemplate, changes, history, hooks, i18n, locations, repoinfo
 from .executable import ROOT
 from .gitio import Git, GitError
-from .groups import delivery_guard, group_key, group_label, normalize
+from .groups import delivery_guard, group_github, group_key, group_label, normalize
 from .parser import MEMBER_NAME, parse_absent
 from .send import check_origin, gh_command
 from .settings import PER_GROUP
@@ -76,7 +76,9 @@ def _clone_error():
     return i18n.coded(ValueError("请选择新目录、空目录或此仓库的克隆根目录"), "clone_invalid")
 
 
-def clone_destination(store, key, value=None, *, staging=None):
+def clone_destination(store, key, value=None, *, github, staging=None):
+    """(folder, whether it is a clone to use as it is) for the clone of the group key: value, a folder the user
+    chose, or Dot Bridge's own. A clone that is there already must be one of the repository github."""
     default = clone_path(store, key)
     if value is None:
         dest = default
@@ -100,8 +102,8 @@ def clone_destination(store, key, value=None, *, staging=None):
     if not any(item != staging for item in dest.iterdir()):
         return dest, False
     try:
-        _clone_root(dest, key)
-        check_origin(Git(dest, create_hooks=False), key)
+        _clone_root(dest, github)
+        check_origin(Git(dest, create_hooks=False), github)
     except (OSError, RuntimeError, ValueError) as error:
         raise _clone_error() from error
     return dest, True
@@ -172,7 +174,7 @@ def _clone_root(path, key, remote="origin"):
     if not origin.startswith(("https://github.com/", "git@github.com:")):
         raise i18n.coded(ValueError("工作目录的 origin 与群组不符"), "workdir_mismatch")
     actual = parse_link(origin)
-    if key and actual.casefold() != key.casefold():
+    if key is not None and actual.casefold() != key.casefold():
         raise i18n.coded(ValueError("工作目录的 origin 与群组不符"), "workdir_mismatch")
     return path
 
@@ -199,12 +201,12 @@ def _lookup(config, link, runner, *, for_invite=False, store=None):
         raise ValueError("无法读取 GitHub 仓库，请检查仓库是否存在及读取权限") from error
     if not isinstance(info, dict) or not isinstance(info.get("permissions"), dict):
         raise ValueError("GitHub 未返回仓库权限")
-    key = info.get("full_name")
-    if parse_link(key) != key:
+    github = info.get("full_name")
+    if parse_link(github) != github:
         raise ValueError("GitHub 返回的仓库名称无效")
     if store is not None:
         try:
-            repoinfo.note(store, config, key, info)
+            repoinfo.note(store, config, github, info)
         except OSError:
             pass   # the state lock held elsewhere (TimeoutError) or a failed write: kept next time
     if for_invite:
@@ -212,15 +214,15 @@ def _lookup(config, link, runner, *, for_invite=False, store=None):
             raise ValueError("你没有这个仓库的管理员权限，请让仓库管理员邀请")
         if (info.get("owner") or {}).get("type") not in ("User", "Organization"):
             raise ValueError("GitHub 未返回支持的仓库所有者类型")
-    return key, info, program, run
+    return github, info, program, run
 
 
-def _clone(stage, key, branch):
+def _clone(stage, github, branch):
     git = Git(stage, create_hooks=False)
     if not isinstance(branch, str) or not branch or branch == "@" or branch.startswith("-") or "@{" in branch:
         raise ValueError("分支名无效")
     git.run("check-ref-format", "--branch", branch)
-    url = "https://github.com/" + key + ".git"
+    url = "https://github.com/" + github + ".git"
     if git.text("ls-remote", "--get-url", url) != url:
         raise ValueError("Git 配置重写了克隆源地址")
     git.run("clone", "--no-checkout", "--no-recurse-submodules", "--single-branch",
@@ -283,13 +285,12 @@ def hide_subgroups(store, key, inputs):
         return
     path, force = managed
     patterns = path / ".git" / "info" / "sparse-checkout"
-    original = b"/" + bridgeroot.DEFAULT_ROOT.encode("ascii") + b"/\n"
     try:
-        if patterns.read_bytes() != original:
+        if patterns.read_bytes() != bridgeroot.SPARSE_BEFORE:
             return   # already done, or not a pattern this installation wrote
     except OSError:
         return
-    folder = path / bridgeroot.DEFAULT_ROOT / "groups"
+    folder = path / bridgeroot.GROUPS
     failed = None
     # Under the state lock, as an acknowledgement checks out: neither puts the other's approved commit back.
     with store.edit() as state:
@@ -305,7 +306,7 @@ def hide_subgroups(store, key, inputs):
         except (GitError, OSError, ValueError) as error:
             failed = f"未能从已审副本移出其他群的文件夹，下次扫描重试：{error}"  # i18n: log
             try:
-                installer.atomic_write(patterns, original, temp_dir=patterns.parent)
+                installer.atomic_write(patterns, bridgeroot.SPARSE_BEFORE, temp_dir=patterns.parent)
             except OSError:
                 pass
         logged = record.pop("subgroups_error", None)
@@ -361,31 +362,32 @@ def _link_hooks(root, folder, me, key, want, rollback, *, preview=False, explici
 def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, dry_run=False, gh_runner=None,
               expected_status=None, lang=None, clone_dir=None):
     config = _read_config(config_path)
-    key, info, program, gh = _lookup(config, link, gh_runner, store=store)
+    github, info, program, gh = _lookup(config, link, gh_runner, store=store)
+    key, bridge = github, bridgeroot.DEFAULT_ROOT   # the repository's default group: its key is the repository's name
     exposure = repoinfo.repo_exposure(info)
     if branch is None:
         branch = info.get("default_branch", "main")
     existing = _find(config, key)
     if existing:
-        return dict(ok=True, code="already_added", status="已添加", key=key, exposure=exposure,  # i18n: wire
+        return dict(ok=True, code="already_added", status="已添加", key=key, github=github, exposure=exposure,  # i18n: wire
                     project_folder=project_folder(existing),
                     can_request=existing.get("readonly_reason") == "没有推送权限"  # i18n: wire
                     and not info["permissions"].get("push"))
-    dest, reuse = clone_destination(store, key, clone_dir)
-    folder = _workdir(workdir, key) if workdir is not None else None
+    dest, reuse = clone_destination(store, key, clone_dir, github=github)
+    folder = _workdir(workdir, github) if workdir is not None else None
     _check_locations(store, config["repos"], dest, folder)
     root = locations.root_of_config(config_path)
     # 未审文件不检出。预检只使用自动清理的临时克隆，发布时在目标卷上暂存。
     with clone_stage(store, key, dest, dry_run or reuse) as stage:
-        git = _clone(stage, key, branch)
+        git = _clone(stage, github, branch)
         sha = git.pin(branch)
-        entries = git.objects(sha, ".bridge")
+        entries = git.objects(sha, bridge)
         if "DEVICES" in entries:
             raise ValueError("请从“我的设备”加入")
         if "PROTOCOL.md" not in entries:
-            return dict(ok=False, status="no_bridge", key=key, branch=branch, path=str(dest), reuse=reuse,
-                        can_create=info["permissions"].get("push") is True, error=shown("该仓库还没有桥", lang),
-                        code="no_bridge", exposure=exposure)
+            return dict(ok=False, status="no_bridge", key=key, github=github, branch=branch, path=str(dest),
+                        reuse=reuse, can_create=info["permissions"].get("push") is True,
+                        error=shown("该仓库还没有桥", lang), code="no_bridge", exposure=exposure)
         if entries["PROTOCOL.md"][0] not in (b"100644", b"100755"):
             raise i18n.coded(ValueError("该仓库还没有桥，请使用 create-bridge 建桥"), "create_bridge")
         login = me
@@ -395,23 +397,23 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                 login = login.decode("utf-8")
         if not isinstance(login, str) or not MEMBER_NAME.fullmatch(login):
             raise ValueError("无效的 GitHub 用户名")
-        members = [m for m in git.roster(sha) if m.casefold() == login.casefold()]
+        members = [m for m in git.roster(sha, bridge) if m.casefold() == login.casefold()]
         if len(members) > 1:
             raise ValueError("成员名单存在大小写重复的身份")
         member = members[0] if members else login
-        absent = parse_absent(git.contracts(sha).decode())
+        absent = parse_absent(git.contracts(sha, bridge).decode())
         reason = ""
         if not supported_version(git, entries):
             reason = "该群协议版本较新，请更新 Dot Bridge"  # i18n: wire
         elif info["permissions"].get("push") is not True:
             reason = "没有推送权限"  # i18n: wire
-        entry = dict(key=key, label=key.split("/")[1], github=key, path=str(dest),
+        entry = dict(key=key, label=github.split("/")[1], github=github, path=str(dest),
                      workdir=str(folder) if folder else None, me=member, branch=branch, scope="bridge")
         needs_roster = not reason and (not members or member in absent)
         if reason:
             entry["readonly"] = True
             entry["readonly_reason"] = reason
-        result = dict(ok=True, key=key, code="readonly" if reason else "ready", reuse=reuse,
+        result = dict(ok=True, key=key, github=github, code="readonly" if reason else "ready", reuse=reuse,
                       status="只读加入" if reason else "将加入", reason=reason,  # i18n: wire
                       awaiting_write=False, can_request=reason == "没有推送权限", path=str(dest), workdir=entry["workdir"],  # i18n: wire
                       me=member, branch=branch, scope="bridge", exposure=exposure)
@@ -426,11 +428,11 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         written = register_clone(config_path, store, entry, git, folder, reuse=reuse, enroll=needs_roster,
                                  skipped=skipped)
         if not written:
-            return dict(ok=True, code="already_added", status="已添加", key=key, exposure=exposure,  # i18n: wire
-                        project_folder=project_folder(_find(_read_config(config_path), key)))
+            return dict(ok=True, code="already_added", status="已添加", key=key, github=github,  # i18n: wire
+                        exposure=exposure, project_folder=project_folder(_find(_read_config(config_path), key)))
         try:   # what the check said is the baseline: a later lookup that finds it public after private says so
             with store.edit() as state:
-                repoinfo.remember_repo(state, key, info)
+                repoinfo.remember_repo(state, github, info)
         except OSError:
             pass   # not known yet: the next scan looks it up (invites.follow_up)
         if folder:
@@ -458,7 +460,8 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
         config = _read_config(config_path)
         if _find(config, key):
             return False
-        dest, existing = clone_destination(store, key, entry["path"], staging=git.repo.parent)
+        dest, existing = clone_destination(store, key, entry["path"], github=group_github(entry),
+                                           staging=git.repo.parent)
         if existing != reuse:
             raise _clone_error()
         _check_locations(store, config["repos"], dest, folder)
@@ -572,7 +575,7 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         if entry is None:
             raise ValueError("群组未添加")
         key = group_key(entry)
-        folder = _workdir(workdir, key) if workdir is not None else None
+        folder = _workdir(workdir, group_github(entry)) if workdir is not None else None
         _check_locations(store, config["repos"], _configured(entry["path"]), folder, current=entry)
         root = locations.root_of_config(config_path)
         previous = _configured(entry["workdir"]) if entry.get("workdir") else None
@@ -774,9 +777,10 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
         with delivery_guard(entry, store):
             base = None
             readonly = bool(entry.get("readonly"))
-            if not readonly and entry.get("github"):
-                canonical, info, _, _ = _lookup(config, key, gh_runner, store=store)
-                if canonical.casefold() != key.casefold():
+            github, bridge = group_github(entry), bridgeroot.bridge_root(entry)
+            if not readonly and github:
+                canonical, info, _, _ = _lookup(config, github, gh_runner, store=store)
+                if canonical.casefold() != github.casefold():
                     raise ValueError("目标群组不符")
                 readonly = info["permissions"].get("push") is not True
             receipt = bridgeadmin._receipt(store, "leave", key)
@@ -791,16 +795,16 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
                 now = previewed_at
             if not readonly:
                 git = Git(_configured(entry["path"]))
-                if entry.get("github"):
-                    bridgeadmin._check_origin(git, key)
+                if github:
+                    bridgeadmin._check_origin(git, github)
                 base = bridgeadmin._preview_tip(git, entry["branch"])
-                readonly = not supported_version(git, git.objects(base, ".bridge"))
+                readonly = not supported_version(git, git.objects(base, bridge))
             target = dict(entry, path=str(_configured(entry["path"])))
             local = True
             if readonly:
                 note, fields = "grp_leave_readonly", {}
             else:
-                contracts = git.contracts(base).decode()
+                contracts = git.contracts(base, bridge).decode()
                 me = entry["me"]
                 local = me not in parse_roster(contracts) or me in parse_departed(contracts)
                 note, fields = "grp_leave_absent", {}
@@ -830,7 +834,7 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
             if not local:
                 raw = contracts.encode()
                 revised = farewell.mark_departed(raw, me, str(now.date()))
-                bridgeadmin.membership_push(git, entry["branch"], base, raw, revised, store, "退出群聊成员名单")  # i18n: letter
+                bridgeadmin.membership_push(git, entry["branch"], bridge, base, raw, revised, store, "退出群聊成员名单")  # i18n: letter
             with _mutex(store.guard), _mutex(store.data / ".settings.guard"), ExitStack() as undo:
                 writes, files = _remove_plan(store, config, entry)
                 _leave_hooks(locations.root_of_config(config_path), entry, undo)

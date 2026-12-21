@@ -3,9 +3,9 @@ import re
 
 from . import i18n
 from .analyze import data_block, run_analysis
+from .bridgeroot import DEFAULT_ROOT, paths
 from .gitio import DEFAULT_MAX_LETTER_BYTES
 
-STATUS_DIR = ".bridge/status"
 CHECK_VERSION = 2
 PROPERTIES = {
     "safe": {"type": "boolean"},
@@ -69,10 +69,10 @@ def safe_blob(checked, name):
     return None
 
 
-def other_status_files(git, sha, me, roster):
-    """列出 sha 提交下成员名单内普通模式的状态文件 (name, size, oid)。"""
+def other_status_files(git, sha, me, roster, root=DEFAULT_ROOT):
+    """列出 sha 提交下、群根 root 里成员名单内普通模式的状态文件 (name, size, oid)。"""
     items = []
-    for name, (mode, size, oid) in sorted(git.objects(sha, STATUS_DIR).items()):
+    for name, (mode, size, oid) in sorted(git.objects(sha, paths(root).status).items()):
         if mode != b"100644" or not name.endswith(".md"):
             continue
         owner = name[:-3]
@@ -88,10 +88,10 @@ def current_entry(checked, name, oid):
     return {}
 
 
-def status_issues(git, sha, me, roster, checked_status):
+def status_issues(git, sha, me, roster, checked_status, root=DEFAULT_ROOT):
     checked = checked_status if isinstance(checked_status, dict) else {}
     issues = {}
-    for name, _, oid in other_status_files(git, sha, me, roster):
+    for name, _, oid in other_status_files(git, sha, me, roster, root):
         entry = current_entry(checked, name, oid)
         if entry.get("error"):
             reason = "error"
@@ -101,9 +101,9 @@ def status_issues(git, sha, me, roster, checked_status):
             continue
         else:
             reason = "pending"
-        issues[f"{STATUS_DIR}/{name}"] = reason
+        issues[f"{paths(root).status}/{name}"] = reason
     return issues
 
 
-def unverified_status(git, sha, me, roster, checked_status):
-    return list(status_issues(git, sha, me, roster, checked_status))
+def unverified_status(git, sha, me, roster, checked_status, root=DEFAULT_ROOT):
+    return list(status_issues(git, sha, me, roster, checked_status, root))

@@ -10,6 +10,7 @@ from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 
 
+INBOX, ARCHIVE = ".bridge/inbox", ".bridge/archive"
 UNREAD = "20261211-1000-unread.md"
 READ = "20261211-1001-read.md"
 ARCHIVED = "20261211-1002-archive.md"
@@ -34,8 +35,8 @@ class ClientInboxFixture(RepositoryFixture):
 
     @staticmethod
     def seed_files(root):
-        inbox = root / send.INBOX
-        archive = root / send.ARCHIVE
+        inbox = root / INBOX
+        archive = root / ARCHIVE
         inbox.mkdir(parents=True)
         archive.mkdir()
         (inbox.parent / "contracts.md").write_text(ROSTER, encoding="utf-8")
@@ -61,7 +62,7 @@ class ClientInboxFixture(RepositoryFixture):
             state["repos"]["chat"] = dict(checked_sha=self.sha)
         self.item = dict(repo="chat", filename=UNREAD, pinned=self.sha, parsed=True,
                          fingerprint=parse_letter(UNREAD, RAW.decode(), {"Alice", "Bob", "Me"}).fingerprint,
-                         blob_id=self.reader.objects(self.sha, send.INBOX)[UNREAD][2])
+                         blob_id=self.reader.objects(self.sha, INBOX)[UNREAD][2])
 
 
 class ClientMarkSeenTests(ClientInboxFixture):
@@ -121,7 +122,7 @@ class ClientMarkSeenTests(ClientInboxFixture):
         self.assertFalse(reopened.is_seen("chat", READ, self.item["blob_id"]))
 
     def test_checked_blob_drives_new_count_chat_seen_and_pending_badge(self):
-        (self.reader.repo / send.INBOX / UNREAD).write_bytes(RAW.replace(b"- [ ] Bob", b"- [x] Bob"))
+        (self.reader.repo / INBOX / UNREAD).write_bytes(RAW.replace(b"- [ ] Bob", b"- [x] Bob"))
         self.reader.run("commit", "-am", "Bob read the letter")
         tip = self.reader.text("rev-parse", "HEAD")
         with self.store.edit() as state:
@@ -147,7 +148,7 @@ class ClientMarkSeenTests(ClientInboxFixture):
         with self.store.edit() as state:
             state["repos"]["chat"]["checked_sha"] = tip
         self.store.put(dict(self.item, pinned=tip, handed_off=True,
-                            blob_id=self.reader.objects(tip, send.INBOX)[UNREAD][2]))
+                            blob_id=self.reader.objects(tip, INBOX)[UNREAD][2]))
         check_views(False)
 
     def test_handoff_counts_as_seen(self):
@@ -226,11 +227,11 @@ class ClientMarkShownTests(ClientInboxFixture):
             with self.subTest(filename=name):
                 self.assert_refused("chat", name, self.sha, webui.t("stale", "zh"))
         # A queue entry the checked tree does not hold (here: an archived letter) is not what client_body showed.
-        archived = self.reader.objects(self.sha, send.ARCHIVE)[ARCHIVED][2]
+        archived = self.reader.objects(self.sha, ARCHIVE)[ARCHIVED][2]
         self.store.put(dict(self.item, filename=ARCHIVED, blob_id=archived))
         self.assert_refused("chat", ARCHIVED, self.sha, webui.t("stale", "zh"))
         # Nor is one pinned at that commit whose blob is not the one client_body read there.
-        other = self.reader.objects(self.sha, send.INBOX)[READ][2]
+        other = self.reader.objects(self.sha, INBOX)[READ][2]
         self.store.put(dict(self.item, blob_id=other))
         self.assertEqual(len([i for i in self.store.pending() if i["filename"] == UNREAD]), 1)
         self.assert_refused("chat", UNREAD, self.sha, webui.t("stale", "zh"))
@@ -253,7 +254,7 @@ class ClientMarkShownTests(ClientInboxFixture):
     def test_refuses_a_version_the_checked_commit_replaced(self):
         changed = RAW.replace(b"---\n- [ ] Me\n", b"---\nEDITED\n- [ ] Me\n")
         self.assertNotEqual(changed, RAW)
-        (self.peer.repo / send.INBOX / UNREAD).write_bytes(changed)
+        (self.peer.repo / INBOX / UNREAD).write_bytes(changed)
         self.peer.run("commit", "-am", "Alice edited the letter")
         self.peer.run("push", "origin", "main")
         self.reader.fetch("main")
@@ -264,7 +265,7 @@ class ClientMarkShownTests(ClientInboxFixture):
         self.assert_refused("chat", UNREAD, tip, webui.t("stale", "zh"))
 
     def test_refuses_format_errors(self):
-        oid = self.reader.objects(self.sha, send.INBOX)[MALFORMED][2]
+        oid = self.reader.objects(self.sha, INBOX)[MALFORMED][2]
         self.store.put(dict(self.item, filename=MALFORMED, blob_id=oid, parsed=None, format_error="回执格式错误",
                             analysis=None))
         self.assert_refused("chat", MALFORMED, self.sha, webui.t("bad_letter", "zh"))
@@ -303,7 +304,7 @@ class ClientMarkReadTests(ClientInboxFixture):
         enqueue.assert_not_called()
         mention.assert_not_called()
         self.assertEqual(self.store.pending(), pending)
-        path = f"{send.INBOX}/{UNREAD}"
+        path = f"{INBOX}/{UNREAD}"
         self.assertEqual(self.remote.diff_modes(self.sha, "main"), {path: (b"100644", b"100644")})
         self.assertEqual(self.remote.blob("main", path), MARKED)
 
@@ -369,7 +370,7 @@ class ClientMarkReadTests(ClientInboxFixture):
 
     def test_keeps_other_receipt_ticked_since_checked_commit(self):
         # Bob marking his own receipt meanwhile must not make my mark-read fail permanently.
-        path = f"{send.INBOX}/{UNREAD}"
+        path = f"{INBOX}/{UNREAD}"
         changed = RAW.replace(b"- [ ] Bob", b"- [x] Bob")
         (self.peer.repo / path).write_bytes(changed)
         self.peer.run("commit", "-am", "Bob read the letter")

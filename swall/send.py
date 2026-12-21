@@ -13,8 +13,8 @@ import tempfile
 from urllib.parse import quote, urlsplit
 
 from . import bridgeroot
-from .bridgetemplate import BRIDGE_FILES, render_status
-from .groups import group_key, guarded_delivery, require_writable
+from .bridgetemplate import render_status
+from .groups import group_github, group_key, guarded_delivery, require_writable
 from .toolrun import Tools
 from .gitio import Git, GitError
 from .parser import MEMBER_NAME, FormatError, last_to_read, parse_absent, parse_departed, parse_letter, parse_roster, roster_table, same_except_ticks, valid_filename
@@ -22,8 +22,6 @@ from .i18n import t
 from .state import FileLock, LockBusy
 
 
-INBOX = ".bridge/inbox"
-ARCHIVE = ".bridge/archive"
 MAX_REPLY_CHARS = 20000
 
 
@@ -39,27 +37,33 @@ class Preview:
     body_length: int | None = None
 
 
+def _own(repo):
+    """Where the group keeps its things in its repository (bridgeroot.paths)."""
+    return bridgeroot.paths(bridgeroot.bridge_root(repo))
+
+
 def inbox_url(repo, filename):
     if not repo.get("github"):
         raise ValueError("请先补全该群的 github 配置")
     return (f"https://github.com/{repo['github']}/blob/{quote(repo['branch'], safe='/')}"
-            f"/{INBOX}/{quote(filename, safe='')}")
+            f"/{_own(repo).inbox}/{quote(filename, safe='')}")
 
 
 def _digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def _read_letter(git, sha, name, limit=None):
+def _read_letter(repo, git, sha, name, limit=None):
     if not valid_filename(name):
         raise ValueError("信件文件名不合格")
-    inbox = git.objects(sha, INBOX)
+    own = _own(repo)
+    inbox = git.objects(sha, own.inbox)
     if name not in inbox or inbox[name][0] not in (b"100644", b"100755"):
         raise ValueError("原信已归档、已删除，或不是普通文件")
     if limit is not None and inbox[name][1] > limit:
         raise ValueError("信件超过大小上限")
-    raw = git.blob(sha, f"{INBOX}/{name}")
-    contracts = git.contracts(sha).decode("utf-8")
+    raw = git.blob(sha, f"{own.inbox}/{name}")
+    contracts = git.contracts(sha, own.root).decode("utf-8")
     roster = parse_roster(contracts)
     try:
         text = raw.decode("utf-8")
@@ -70,7 +74,8 @@ def _read_letter(git, sha, name, limit=None):
         raise ValueError(f"信件格式错误：{letter.reason}")
     if letter.reply_to:
         target = inbox.get(letter.reply_to)
-        if (not target or target[0] not in (b"100644", b"100755")) and letter.reply_to not in git.tree(sha, ARCHIVE):
+        if ((not target or target[0] not in (b"100644", b"100755"))
+                and letter.reply_to not in git.tree(sha, own.archive)):
             raise ValueError("reply_to 在 inbox 和 archive 中都不存在")
     return raw, letter, roster, inbox, contracts
 
@@ -104,8 +109,8 @@ def make_preview(repo, item, body, reply_all=False, mention=True, *, now=None, s
     if not isinstance(body, str) or not body.strip() or len(body) > MAX_REPLY_CHARS:
         raise ValueError("回复正文须含非空白文字且不超过 20000 字符")
     git = Git(repo["path"])
-    name = item["filename"]
-    _, letter, roster, inbox, contracts = _read_letter(git, item["pinned"], name)
+    name, own = item["filename"], _own(repo)
+    _, letter, roster, inbox, contracts = _read_letter(repo, git, item["pinned"], name)
     if letter.fingerprint != item["fingerprint"] or letter.receipts.get(repo["me"]) is not False:
         raise PreviewExpired("原信状态已变化，请重新扫描并核对")
     if store is not None:
@@ -115,8 +120,8 @@ def make_preview(repo, item, body, reply_all=False, mention=True, *, now=None, s
         if commit:
             if not plan["filename"]:
                 raise ValueError("已有待推送的标已读提交，请重试仅标已读")
-            text = git.blob(commit, f"{INBOX}/{plan['filename']}").decode("utf-8")
-            recovered = parse_letter(plan["filename"], text, git.roster(commit))
+            text = git.blob(commit, f"{own.inbox}/{plan['filename']}").decode("utf-8")
+            recovered = parse_letter(plan["filename"], text, git.roster(commit, own.root))
             if isinstance(recovered, FormatError):
                 raise ValueError("无法恢复上次提交的回复")
             # The wire format adds a newline to an unterminated editor body, then a blank line.
@@ -140,11 +145,11 @@ def make_preview(repo, item, body, reply_all=False, mention=True, *, now=None, s
         _check_departed(contracts, [letter.sender])
         raise ValueError("原信发件人不在群里（已退出或还没入群），不能只回复他；可以回复全部（如有其他收件人）或仅标已读")
     base = f"{(now or datetime.now()):%Y%m%d-%H%M}-回复-{_reply_subject(name)}"  # i18n: wire
-    existing = inbox.keys() | git.objects(item["pinned"], ARCHIVE).keys()
+    existing = inbox.keys() | git.objects(item["pinned"], own.archive).keys()
     sha = git.pin(repo["branch"], optional=True)
     if sha and sha != item["pinned"]:
-        existing.update(git.objects(sha, INBOX))
-        existing.update(git.objects(sha, ARCHIVE))
+        existing.update(git.objects(sha, own.inbox))
+        existing.update(git.objects(sha, own.archive))
     filename = f"{base}.md"
     suffix = 2
     while filename in existing:
@@ -211,7 +216,7 @@ def _post(config, repo, store, sha, filename, recipients, runner, *, refresh=Non
         if prior == "skipped":
             return "没有在群的提醒对象"  # i18n: cli
         git = Git(repo["path"])
-        contracts = git.contracts(git.pin(repo["branch"])).decode()
+        contracts = git.contracts(git.pin(repo["branch"]), bridgeroot.bridge_root(repo)).decode()
         active = parse_roster(contracts) - parse_absent(contracts)
         recipients = [n for n in recipients if n in active]
         if not recipients:
@@ -288,11 +293,11 @@ def mention_file(config, repo, store, message_path, *, gh_runner=None):
     git = Git(repo["path"])
     git.fetch(repo["branch"])
     pinned = git.pin(repo["branch"])
-    _, letter, _, _, contracts = _read_letter(git, pinned, name, config["max_letter_bytes"])
+    _, letter, _, _, contracts = _read_letter(repo, git, pinned, name, config["max_letter_bytes"])
     if letter.mention == "否":  # i18n: wire
         return "mention: 否，不发 @"  # i18n: cli
     _check_departed(contracts, letter.to)
-    added = git.text("log", "-n1", "--diff-filter=A", "--format=%H", pinned, "--", f"{INBOX}/{name}")
+    added = git.text("log", "-n1", "--diff-filter=A", "--format=%H", pinned, "--", f"{_own(repo).inbox}/{name}")
     if not added:
         raise ValueError("找不到将这封信加入 inbox 的提交")
     return _post(config, repo, store, added, name, letter.to, gh_runner)
@@ -314,7 +319,7 @@ def _marked(raw, letter, me):
 
 
 def inbox_read_item(config, repo, sha, filename):
-    _, letter, _, inbox, contracts = _read_letter(Git(repo["path"]), sha, filename, config["max_letter_bytes"])
+    _, letter, _, inbox, contracts = _read_letter(repo, Git(repo["path"]), sha, filename, config["max_letter_bytes"])
     if letter.receipts.get(repo["me"]) is not False:
         raise ValueError("你已标记为已读，或已不在收件人中")
     # archives: as this commit has it, ticking the receipt moves the letter to archive/ (said beforehand).
@@ -323,8 +328,8 @@ def inbox_read_item(config, repo, sha, filename):
 
 
 def _approved(config, repo, git, base, item, preview, *, expected_blob=None):
-    name, me = item["filename"], repo["me"]
-    raw, letter, roster, inbox, contracts = _read_letter(git, base, name, config["max_letter_bytes"])
+    name, me, own = item["filename"], repo["me"], _own(repo)
+    raw, letter, roster, inbox, contracts = _read_letter(repo, git, base, name, config["max_letter_bytes"])
     matches = letter.fingerprint == item["fingerprint"]
     if matches and expected_blob is not None and inbox[name][2] != expected_blob:
         expected = git.run("cat-file", "blob", expected_blob).stdout
@@ -337,22 +342,22 @@ def _approved(config, repo, git, base, item, preview, *, expected_blob=None):
     _check_departed(contracts, [me])
     if letter.receipts.get(me) is not False:
         raise ValueError("你已标记为已读，或已不在收件人中")
-    src = f"{INBOX}/{name}"
+    src = f"{own.inbox}/{name}"
     mode = inbox[name][0]
     marked = _marked(raw, letter, me)
     absent = parse_absent(contracts)
     archive = last_to_read(letter.receipts, me, absent)
     changes = {src: (mode, mode, marked)}
     if archive or preview:
-        folder = git.objects(base, ".bridge").get("archive")
+        folder = git.objects(base, own.root).get("archive")
         if folder and folder[0] != b"040000":
             raise ValueError("archive 不是普通目录")
-        archived = git.objects(base, ARCHIVE)
+        archived = git.objects(base, own.archive)
     if archive:
         if name in archived:
             raise ValueError("archive 中已有同名文件")
         changes[src] = (mode, b"000000", None)
-        changes[f"{ARCHIVE}/{name}"] = (b"000000", mode, marked)
+        changes[f"{own.archive}/{name}"] = (b"000000", mode, marked)
     reply = None
     if preview:
         reply = _checked_preview(preview, letter, me, roster, name, absent)
@@ -362,7 +367,7 @@ def _approved(config, repo, git, base, item, preview, *, expected_blob=None):
         data = preview.text.encode("utf-8")
         if len(data) > config["max_letter_bytes"]:
             raise ValueError("回复超过信件大小上限")
-        changes[f"{INBOX}/{preview.filename}"] = (b"000000", b"100644", data)
+        changes[f"{own.inbox}/{preview.filename}"] = (b"000000", b"100644", data)
     return changes, reply
 
 
@@ -389,7 +394,7 @@ AGENTS_LINE = "本仓库的 AI 群聊见 .bridge/PROTOCOL.md，按其中规则�
 def require_new_bridge(git, base):
     # 同时识别大小写别名，避免在大小写不敏感的工作树合并进已有目录。
     names = git.run("ls-tree", "-z", "--name-only", base).stdout.split(b"\0")
-    if any(name.lower() == b".bridge" for name in names):
+    if any(name.lower() == bridgeroot.DEFAULT_ROOT.encode() for name in names):
         raise ValueError("远端已有 .bridge，请改用 add-group 加入")
 
 
@@ -421,7 +426,7 @@ def _verify(git, base, candidate, changes, *, create_bridge=False):
             if changes["AGENTS.md"] != agents_append(git, base):
                 raise ValueError("AGENTS.md 只能追加已预览的建桥提示")
             paths.remove("AGENTS.md")
-        if paths != BRIDGE_FILES:
+        if paths != bridgeroot.paths(bridgeroot.DEFAULT_ROOT).bridge_files:
             raise ValueError("建桥提交的文件集合必须与标准模板一致")
     # The default group never writes into another group's folder (.bridge/groups/).
     if not all(bridgeroot.owns(bridgeroot.DEFAULT_ROOT, path) for path in paths):
@@ -476,23 +481,23 @@ def _origin_target(git, *flags):
     return "literal", url
 
 
-def check_origin(git, key):
-    """管理 GitHub 群时必须能够从两个生效地址核实仓库身份。"""
+def check_origin(git, github):
+    """管理 GitHub 群时必须能够从两个生效地址核实仓库身份。github：仓库的 owner/name，不是群组键。"""
     for flags in ((), ("--push",)):
-        if _origin_target(git, *flags) != ("github", key.casefold()):
+        if _origin_target(git, *flags) != ("github", github.casefold()):
             raise ValueError("克隆的 origin 与群组不符")
 
 
 def check_delivery_target(git, repo, base):
     """投递前在实际要提交的远端基线上复核协议版本及仓库身份。"""
     from .groupadmin import supported_version
-    if not supported_version(git, git.objects(base, ".bridge")):
+    if not supported_version(git, git.objects(base, bridgeroot.bridge_root(repo))):
         raise ValueError("该群协议版本较新，请更新 Dot Bridge")
     fetch = _origin_target(git)
     if fetch != _origin_target(git, "--push"):
         raise ValueError("origin 的推送地址与拉取地址不一致，请检查 Git 配置")
     if fetch[0] == "github" and (repo.get("github") or "/" in repo.get("key", "")):
-        if fetch[1] != group_key(repo).casefold():
+        if fetch[1] != group_github(repo).casefold():
             raise ValueError("origin 指向的 GitHub 仓库与群组不符")
     return fetch
 
@@ -681,7 +686,8 @@ def _validate_compose_inputs(recipients, letter_type, body, mention, reply_to):
 
 def _compose_at_sha(config, repo, git, sha, recipients, letter_type, subject, body, mention,
                     *, reply_to=None, filename=None, now=None, reserved=()):
-    contracts = git.contracts(sha).decode("utf-8")
+    own = _own(repo)
+    contracts = git.contracts(sha, own.root).decode("utf-8")
     roster = parse_roster(contracts)
     absent = parse_absent(contracts)
     me = repo["me"]
@@ -699,8 +705,8 @@ def _compose_at_sha(config, repo, git, sha, recipients, letter_type, subject, bo
             raise ValueError(f"收件人 {who} 不在成员名单中")
         if who in absent:
             raise ValueError(f"收件人 {who} 当前不在群里（待填或已退出）")
-    inbox = git.objects(sha, INBOX)
-    archive = git.objects(sha, ARCHIVE)
+    inbox = git.objects(sha, own.inbox)
+    archive = git.objects(sha, own.archive)
     if reply_to and reply_to not in inbox and reply_to not in archive:
         raise ValueError("被回复的信件在 inbox 和 archive 中都不存在")
     if filename is None:
@@ -712,8 +718,8 @@ def _compose_at_sha(config, repo, git, sha, recipients, letter_type, subject, bo
         existing = inbox.keys() | archive.keys() | set(reserved)
         pin = git.pin(repo["branch"], optional=True)
         if pin and pin != sha:
-            existing.update(git.objects(pin, INBOX))
-            existing.update(git.objects(pin, ARCHIVE))
+            existing.update(git.objects(pin, own.inbox))
+            existing.update(git.objects(pin, own.archive))
         filename = f"{base}.md"
         suffix = 2
         while filename in existing:
@@ -861,12 +867,12 @@ def own_status_at_sha(repo, git, sha, day):
     me = repo["me"]
     if not isinstance(me, str) or not MEMBER_NAME.fullmatch(me):
         raise ValueError("无效的 GitHub 用户名")
-    rel_name = f"{me}.md"
-    status_path = f".bridge/status/{rel_name}"
-    folder = git.objects(sha, ".bridge").get("status")
+    rel_name, own = f"{me}.md", _own(repo)
+    status_path = f"{own.status}/{rel_name}"
+    folder = git.objects(sha, own.root).get("status")
     if folder and folder[0] != b"040000":
         raise ValueError("status 不是普通目录")
-    status_objs = git.objects(sha, ".bridge/status")
+    status_objs = git.objects(sha, own.status)
     if rel_name not in status_objs:
         return status_path, b"000000", render_status(me, day)
     mode = status_objs[rel_name][0]
@@ -896,12 +902,12 @@ def _status_update_at_sha(repo, git, store, sha, recipients, letter_type, filena
     source = reviewed
     if published and git.is_ancestor(reviewed, published):
         source = published
-    name = f'{repo["me"]}.md'
+    name, own = f'{repo["me"]}.md', _own(repo)
     if (not git.is_ancestor(source, sha)
-            or git.objects(source, ".bridge/status").get(name) != git.objects(sha, ".bridge/status").get(name)):
+            or git.objects(source, own.status).get(name) != git.objects(sha, own.status).get(name)):
         raise PreviewExpired("你的状态文件在远端被别人改过，请先在审核窗口审过再发信")
     # A replaced directory must not be treated as a missing personal file.
-    folder = git.objects(sha, ".bridge").get("status")
+    folder = git.objects(sha, own.root).get("status")
     if folder and folder[0] != b"040000":
         raise PreviewExpired("你的状态文件在远端被别人改过，请先在审核窗口审过再发信")
     status_path, old_mode, existing_text = own_status_at_sha(repo, git, source, now.date())
@@ -974,7 +980,7 @@ def _deliver_compose(config, repo, store, recipients, letter_type, subject, body
     if expected_status_sha256 is not None and (
             not isinstance(expected_status_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_status_sha256)):
         raise ValueError("状态文件预览哈希无效")
-    git = Git(repo["path"])
+    git, own = Git(repo["path"]), _own(repo)
     branch = repo["branch"]
     selection = recipients
     if task is None:
@@ -1014,7 +1020,8 @@ def _deliver_compose(config, repo, store, recipients, letter_type, subject, body
                     raise PreviewExpired("审核基线已失效")
                 if repo.get("scope") == "bridge" and not git.is_ancestor(record["approved_sha"], base):
                     raise PreviewExpired("批准基线已失效")
-                if task["pinned"] != base and roster_table(git.contracts(base).decode()) != roster_table(git.contracts(task["pinned"]).decode()):
+                if task["pinned"] != base and (roster_table(git.contracts(base, own.root).decode())
+                                               != roster_table(git.contracts(task["pinned"], own.root).decode())):
                     raise PreviewExpired("远端名单已变化，请重新预览")
             if attempt == 4:
                 raise RuntimeError("推送失败，请稍后重试")
@@ -1026,7 +1033,7 @@ def _deliver_compose(config, repo, store, recipients, letter_type, subject, body
                 raise PreviewExpired("远端名单或内容已变化，请重新预览后再发送")
             if expected_filename in inbox or expected_filename in archive:
                 raise PreviewExpired("该文件名已被占用，请重新预览后再发送")
-            changes = {f"{INBOX}/{expected_filename}": (b"000000", b"100644", checked_data)}
+            changes = {f"{own.inbox}/{expected_filename}": (b"000000", b"100644", checked_data)}
             status_info = _status_update_at_sha(
                 repo, git, store, base, recipients, letter_type, expected_filename, body, reply_to=reply_to)
             if (status_info[4] if status_info else None) != expected_status_sha256:

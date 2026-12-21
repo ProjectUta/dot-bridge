@@ -7,6 +7,7 @@ import unicodedata
 from threading import Lock
 
 from . import analyze, gitio, i18n, parser, richtext, state
+from .bridgeroot import bridge_root, paths
 from .groups import group_key, group_label
 from .send import letter_timestamp_and_title
 
@@ -33,9 +34,9 @@ def checked_commit(record):
     return sha if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha) else None
 
 
-def _trees(git, sha):
+def _trees(git, sha, root):
     return {
-        folder: {name: (size, oid) for name, (mode, size, oid) in git.objects(sha, ".bridge/" + folder).items()
+        folder: {name: (size, oid) for name, (mode, size, oid) in git.objects(sha, f"{root}/{folder}").items()
                  if mode in (b"100644", b"100755") and parser.valid_filename(name)}
         for folder in _FOLDERS
     }
@@ -184,14 +185,14 @@ def include_queue_errors(listed, queued, lang):
 
 def _load(repo, sha, max_letter_bytes, previous=None):
     git = gitio.Git(repo["path"])
-    group = group_key(repo)
-    contracts = git.contracts(sha).decode("utf-8")
+    group, root = group_key(repo), bridge_root(repo)
+    contracts = git.contracts(sha, root).decode("utf-8")
     names = parser.roster_table(contracts)
     absent = parser.parse_absent(contracts)
     departed = parser.parse_departed(contracts)
     roster = {name: name in departed for name in names}
     members = [name for name in names if name not in absent]
-    trees = _trees(git, sha)
+    trees = _trees(git, sha, root)
     semantics = (_CACHE_VERSION, max_letter_bytes, frozenset(roster))
     old_blobs, old_letters = {}, {}
     if previous and previous[0][:2] == semantics[:2]:
@@ -370,10 +371,10 @@ def get_body(repo_cfg, record, folder, filename, *, lang="zh", cache_dir=None):
     unknown = {"ok": False, "error": i18n.t("unknown_path", lang)}
     if not sha or folder not in _FOLDERS or not isinstance(filename, str) or not parser.valid_filename(filename):
         return unknown
-    group = group_key(repo_cfg)
+    group, root = group_key(repo_cfg), bridge_root(repo_cfg)
     repo_path = str(repo_cfg["path"])
     body_key = (folder, filename)
-    path = f".bridge/{folder}/{filename}"
+    path = f"{root}/{folder}/{filename}"
     cached_trees = None
     cached_roster = None
     with _group_lock(group):
@@ -395,10 +396,10 @@ def get_body(repo_cfg, record, folder, filename, *, lang="zh", cache_dir=None):
                 blob = git.blobs([oid], max_letter_bytes=max(size, gitio.DEFAULT_MAX_LETTER_BYTES))[oid]
                 raw, letter = _letter(blob, filename, cached_roster, cached_trees, folder)
             else:
-                trees = _trees(git, sha)
+                trees = _trees(git, sha, root)
                 if filename not in trees[folder]:
                     return unknown
-                raw, letter = _letter(git.blob(sha, path), filename, git.roster(sha), trees, folder)
+                raw, letter = _letter(git.blob(sha, path), filename, git.roster(sha, root), trees, folder)
         except (gitio.GitError, OSError, ValueError) as error:
             return {"ok": False, "error": i18n.diagnostic(str(error), lang)}
         malformed = isinstance(letter, parser.FormatError)
@@ -430,8 +431,9 @@ def reviewed_item(config, repo, record, filename, *, lang="zh"):
     if not sha or not parser.valid_filename(filename):
         return None, None
     git = gitio.Git(repo["path"], tools=Tools(config))
+    root = bridge_root(repo)
     for folder in _FOLDERS:
-        entry = git.objects(sha, ".bridge/" + folder).get(filename)
+        entry = git.objects(sha, f"{root}/{folder}").get(filename)
         if entry and entry[0] in (b"100644", b"100755"):
             break
     else:
@@ -439,7 +441,7 @@ def reviewed_item(config, repo, record, filename, *, lang="zh"):
     limit = config.get("max_letter_bytes") or gitio.DEFAULT_MAX_LETTER_BYTES
     if entry[1] > limit:
         return None, None
-    contracts = git.contracts(sha).decode("utf-8")
+    contracts = git.contracts(sha, root).decode("utf-8")
     roster = parser.parse_roster(contracts)
     active = roster - parser.parse_absent(contracts)
     try:
@@ -475,7 +477,7 @@ def matching_queue(items, repo, listed):
         if not oid and item.get("format_error") and not same_commit and item.get("blob_id"):
             # Links and invalid filenames have queue diagnostics but no history rows.
             if raw_inbox is None:
-                raw_inbox = gitio.Git(repo["path"]).objects(listed["sha"], ".bridge/inbox")
+                raw_inbox = gitio.Git(repo["path"]).objects(listed["sha"], paths(bridge_root(repo)).inbox)
             if name in raw_inbox:
                 oid = raw_inbox[name][2]
         if oid and item.get("blob_id"):

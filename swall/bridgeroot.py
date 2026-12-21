@@ -1,10 +1,16 @@
-"""Which group a path in a group repository belongs to.
+"""Where a group keeps its things in its repository, and which group a path there belongs to.
 
 The default group lives in .bridge/. Another group of the same repository lives in .bridge/groups/<name>/ and has
-the default group's layout. This version reads and sends only the default group: it recognizes the other groups'
-folders so that their traffic is neither reviewed as the default group's nor written by it, and it warns about names
-that a case-insensitive checkout would put into the same folder as another one.
+the default group's layout. The folder a group lives in is its root (bridge_root, from the group's own entry in
+config.json, never from a letter or a page); everything in it comes from paths(root). These paths are spelled here and
+nowhere else (tests.test_bridge_paths_static).
+
+This version joins, reads and sends only default groups: it recognizes the other groups' folders so that their traffic
+is neither reviewed as the default group's nor written by it, and it warns about names that a case-insensitive checkout
+would put into the same folder as another one.
 """
+from dataclasses import dataclass
+from functools import cache
 import os
 import re
 import unicodedata
@@ -13,9 +19,60 @@ DEFAULT_ROOT = ".bridge"
 GROUPS = DEFAULT_ROOT + "/groups"
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 TREE, FILE = b"040000", b"100644"
-# Sparse checkout of a default group's clone: its own root without the other groups' folders.
+# A group's files, by what writes them: a minor protocol upgrade, any protocol upgrade, creating the group.
+MINOR_FILES = ("PROTOCOL.md", "TEMPLATE.md")
+UPGRADE_FILES = (*MINOR_FILES, "VERSION")
+DOCUMENTS = ("PROTOCOL.md", "TEMPLATE.md", "contracts.md", "README.md", "VERSION")
+# Sparse checkout of a default group's clone: its own root without the other groups' folders. The first pattern is
+# the one from before they were left out (groupadmin.hide_subgroups).
+SPARSE_BEFORE = b"/" + DEFAULT_ROOT.encode("ascii") + b"/\n"
 EXCLUDE_GROUPS = b"!/" + GROUPS.encode("ascii") + b"/"
-SPARSE = b"/" + DEFAULT_ROOT.encode("ascii") + b"/\n" + EXCLUDE_GROUPS + b"\n"
+SPARSE = SPARSE_BEFORE + EXCLUDE_GROUPS + b"\n"
+
+
+@dataclass(frozen=True)
+class Paths:
+    """One group's paths in its repository (paths)."""
+    root: str
+    inbox: str
+    archive: str
+    status: str
+    contracts: str            # the roster
+    version: str
+    protocol: str
+    group_info: str           # GROUP.md, which a group may have
+    minor: frozenset          # what a minor protocol upgrade writes (MINOR_FILES)
+    upgrade: frozenset        # what any protocol upgrade writes (UPGRADE_FILES)
+    empty_files: tuple        # the placeholders of the folders a new group starts with
+    bridge_files: frozenset   # everything a new group starts with
+
+
+def bridge_root(repo):
+    """The root of a group, from its entry in config.json (or its scan_inputs): .bridge for the default group,
+    .bridge/groups/<name> for an entry with a subgroup."""
+    name = repo.get("subgroup")
+    if name is None:
+        return DEFAULT_ROOT
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        raise ValueError(f"invalid subgroup: {name!r}")
+    return f"{GROUPS}/{name}"
+
+
+@cache
+def paths(root):
+    """The paths of the group whose root is root (bridge_root, group_roots): no other folder is one."""
+    if root != DEFAULT_ROOT and not (root.startswith(GROUPS + "/") and NAME.fullmatch(root[len(GROUPS) + 1:])):
+        raise ValueError(f"not a group's root: {root!r}")
+
+    def files(names):
+        return tuple(f"{root}/{name}" for name in names)
+
+    empty = files(("archive/.gitkeep", "inbox/.gitkeep", "status/.gitkeep"))
+    return Paths(root=root, inbox=f"{root}/inbox", archive=f"{root}/archive", status=f"{root}/status",
+                 contracts=f"{root}/contracts.md", version=f"{root}/VERSION", protocol=f"{root}/PROTOCOL.md",
+                 group_info=f"{root}/GROUP.md", minor=frozenset(files(MINOR_FILES)),
+                 upgrade=frozenset(files(UPGRADE_FILES)), empty_files=empty,
+                 bridge_files=frozenset(files(DOCUMENTS)).union(empty))
 
 
 def owns(root, path):
@@ -33,6 +90,17 @@ def owns(root, path):
 def root_of(path, roots):
     """The root in roots that owns path, or None."""
     return next((root for root in sorted(roots, key=len, reverse=True) if owns(root, path)), None)
+
+
+def in_other_group(root, path):
+    """Whether path is under .bridge/groups/ and not in the group whose root is root: a group there, or a name there
+    that is none. By its prefix alone (not owns): a malformed path there counts too."""
+    return path.startswith(GROUPS + "/") and (root == DEFAULT_ROOT or not path.startswith(root + "/"))
+
+
+def in_bridge(path):
+    """Whether path is .bridge or in it, also under a name that a checkout may take for .bridge (tree_alarms)."""
+    return same_name(path.split("/", 1)[0], DEFAULT_ROOT)
 
 
 def same_name(first, second):
@@ -95,11 +163,16 @@ def _subgroups(git, sha, bridge):
     return frozenset(root for root in candidates if _mode(listing[root], "PROTOCOL.md") == FILE), alarms
 
 
-def subgroup_roots(git, sha):
-    """The roots of the other groups at sha: .bridge/groups and .bridge/groups/<name> are trees, the name is
-    lowercase ASCII as NAME says, and <root>/PROTOCOL.md is a plain file. A device repository has none."""
+def group_roots(git, sha):
+    """The roots of the groups at sha. The default group: .bridge/PROTOCOL.md is a file (executable too: such a
+    group can be joined, groupadmin.add_group). Another one: .bridge/groups and .bridge/groups/<name> are trees, the
+    name is lowercase ASCII as NAME says, and <root>/PROTOCOL.md is a plain file. A device repository (.bridge/DEVICES)
+    has none."""
     bridge = _listing(git, sha, DEFAULT_ROOT)[DEFAULT_ROOT]
-    return _subgroups(git, sha, bridge)[0]
+    if "DEVICES" in bridge:
+        return frozenset()
+    default = {DEFAULT_ROOT} if _mode(bridge, "PROTOCOL.md") in (FILE, b"100755") else ()
+    return _subgroups(git, sha, bridge)[0].union(default)
 
 
 def tree_alarms(git, sha):
@@ -121,8 +194,8 @@ def tree_alarms(git, sha):
                   if same_name(name, "groups") and name != "groups")
     roots, more = _subgroups(git, sha, bridge)
     alarms.update(more)
-    folders = [f"{root}/{folder}" for root in (DEFAULT_ROOT, *sorted(roots))
-               for folder in ("inbox", "archive", "status")]
+    folders = [folder for own in map(paths, (DEFAULT_ROOT, *sorted(roots)))
+               for folder in (own.inbox, own.archive, own.status)]
     for directory, entries in _listing(git, sha, *folders).items():
         alarms.update(_collisions(directory, entries))
     return dict(sorted(alarms.items()))
@@ -146,4 +219,4 @@ def subgroups_hidden(store, key, repo):
         lines = [line.strip() for line in (path / ".git" / "info" / "sparse-checkout").read_bytes().splitlines()]
     except OSError:
         return False
-    return EXCLUDE_GROUPS in lines and not os.path.lexists(path / DEFAULT_ROOT / "groups")
+    return EXCLUDE_GROUPS in lines and not os.path.lexists(path / GROUPS)

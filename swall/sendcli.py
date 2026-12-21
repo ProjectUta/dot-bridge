@@ -51,13 +51,13 @@ def _body(path):
     return body
 
 
-def _reply(git, pin, name, roster, limit):
+def _reply(git, root, pin, name, roster, limit):
     # Use the history reader's normal-file and archive rules, but load only this letter.
-    trees = history._trees(git, pin)
+    trees = history._trees(git, pin, root)
     matches = [folder for folder, tree in trees.items() if name in tree]
     if len(matches) == 1 and trees[matches[0]][name][0] <= limit:
         folder = matches[0]
-        data = git.blob(pin, f".bridge/{folder}/{name}")
+        data = git.blob(pin, f"{root}/{folder}/{name}")
         _, letter = history._letter(data, name, roster, trees, folder)
         if isinstance(letter, parser.Letter):
             return letter
@@ -88,15 +88,16 @@ def _profile_diff(git, tip, preview):
     return "\n".join(difflib.unified_diff(old.splitlines(), new.splitlines(), path, path, n=0, lineterm=""))
 
 
-def _others_only(git, reviewed, tip):
-    """Whether the commits after the reviewed one touched other groups' folders (.bridge/groups/) and nothing else,
-    so that this group's files and the rest are as reviewed, and the tip has no name that a checkout could take
-    for another (bridgeroot.tree_alarms). Another group sending on the same branch then does not stop a draft."""
+def _others_only(git, root, reviewed, tip):
+    """Whether the commits after the reviewed one touched other groups' folders under .bridge/groups/ (other than
+    the group's own root, bridgeroot.in_other_group) and nothing else, so that this group's files and the rest are
+    as reviewed, and the tip has no name that a checkout could take for another (bridgeroot.tree_alarms). Another
+    group sending on the same branch then does not stop a draft."""
     try:
         if not git.is_ancestor(reviewed, tip):
             return False
         paths = [path for _, path, *_ in git.changes_since(reviewed, tip)]
-        return (bool(paths) and all(path.startswith(bridgeroot.GROUPS + "/") for path in paths)
+        return (bool(paths) and all(bridgeroot.in_other_group(root, path) for path in paths)
                 and not bridgeroot.tree_alarms(git, tip))
     except GitError:
         return False
@@ -120,18 +121,18 @@ def _build(config, repo, store, saved, gh_runner):
     else:
         if repo.get("github") and not bridgeupgrade._has_push(config, repo, gh_runner, store):
             raise ValueError("没有推送权限")
-    tip = git.pin(repo["branch"])
+    tip, root = git.pin(repo["branch"]), bridgeroot.bridge_root(repo)
     if tip != pin:
-        if not _others_only(git, pin, tip):
+        if not _others_only(git, root, pin, tip):
             raise ValueError("请先在审核窗口审过再发信")
         pin = tip   # only other groups' folders changed since the review: draft on the remote's latest commit
-    contracts = git.contracts(pin).decode("utf-8")
+    contracts = git.contracts(pin, root).decode("utf-8")
     roster = parser.roster_table(contracts)
     absent = parser.parse_absent(contracts)
     departed = parser.parse_departed(contracts)
     active = [name for name in roster if name != repo["me"] and name not in absent]
     reply_to = options["reply_to"]
-    reply = None if reply_to is None else _reply(git, pin, reply_to, roster, config["max_letter_bytes"])
+    reply = None if reply_to is None else _reply(git, root, pin, reply_to, roster, config["max_letter_bytes"])
     recipients = _recipients(active, reply, options["to"])
     draft = dict(recipients=recipients, letter_type=options["type"], subject=options["subject"],
                  body=options["body"], mention=options["mention"], reply_to=reply_to)

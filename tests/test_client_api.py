@@ -168,7 +168,7 @@ class ClientApiTests(unittest.TestCase):
                     self.assertFalse(api.client_set_preferences({"language": bad})["ok"])
                 self.assertEqual(api.client_preferences(), prefs)
                 found = [{"path": folder, "source": "default"}]
-                with patch("swall.groupadmin.add_group", side_effect=lambda *a, **k: dict(ok=True, key="a/b", status="将加入", path="/clone", workdir=k.get("workdir"))), \
+                with patch("swall.groupadmin.add_group", side_effect=lambda *a, **k: dict(ok=True, key="a/b/side", github="a/b", status="将加入", path="/clone", workdir=k.get("workdir"))), \
                         patch("swall.workdirs.candidates", return_value=found) as search, \
                         patch.object(api, "_reload_groups"):
                     # The default folder is a clone of the repository: only suggested, the field stays empty.

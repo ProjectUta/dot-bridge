@@ -14,7 +14,8 @@ import time
 from . import apibackends, credstore, device_mail, devices, updates
 from . import device_files, device_project, hooks, locations, projects
 from .setupapi import SETUP_STEPS, SetupApi
-from .groups import analysis_allowed, group_key, group_label, require_writable
+from .bridgeroot import bridge_root, paths
+from .groups import analysis_allowed, group_github, group_key, group_label, require_writable
 from . import parser
 from .parser import valid_filename
 from . import repoinfo
@@ -646,14 +647,14 @@ class ClientApi(SetupApi):
         from .groupadmin import add_group
         result = add_group(self._group_config_path(), self._store, link, branch=branch, dry_run=True,
                            clone_dir=clone_dir, lang=self._lang())
-        if result.get("key") and result.get("code") != "already_added":
-            result["workdir_candidates"] = self._workdir_candidates(result["key"], clone=result.get("path"))
+        if result.get("github") and result.get("code") != "already_added":
+            result["workdir_candidates"] = self._workdir_candidates(result["github"], clone=result.get("path"))
         return result
 
-    def _workdir_candidates(self, key, current=None, clone=None):
+    def _workdir_candidates(self, github, current=None, clone=None):
         """The groups as the sidebar shows them (_reload_groups follows each change the window makes)."""
         from .workdirs import candidates
-        return candidates(key, self._config["repos"], default=self._default_workdir(self._settings()),
+        return candidates(github, self._config["repos"], default=self._default_workdir(self._settings()),
                           current=current, clone=clone, data=self._store.data)
 
     def client_workdir_candidates(self, group):
@@ -662,7 +663,7 @@ class ClientApi(SetupApi):
         if not isinstance(group, str) or group not in self._repos:
             raise ValueError(i18n.t("missing_repo", self._lang()))
         repo = self._repos[group]
-        found = self._workdir_candidates(group, current=repo) if repo.get("github") else []
+        found = self._workdir_candidates(repo["github"], current=repo) if repo.get("github") else []
         # The card opens with its ticks as they are: the hook in the linked folder now, else whether linking adds it;
         # the hooks for running sessions in the linked folder.
         root = locations.root_of_config(self._group_config_path())
@@ -702,7 +703,7 @@ class ClientApi(SetupApi):
             entry = cache.get(key, {})
             if refresh or not 0 <= time.time() - entry.get("at", 0) < 86400 or "admin" not in entry:
                 try:
-                    entry = dict(admin=announcements.is_admin(self._config, key, store=self._store))
+                    entry = dict(admin=announcements.is_admin(self._config, group_github(repo), store=self._store))
                 except Exception as error:
                     entry = dict(admin=False, error=str(error) or type(error).__name__)
                 with self._store.edit() as state:
@@ -1024,8 +1025,8 @@ class ClientApi(SetupApi):
             oids = cached
         if oids is None:
             # Older scans predate the persisted index.
-            oids = {name: info[2] for name, info in gitio.Git(repo["path"]).objects(sha, send.INBOX).items()
-                    if info[0] in (b"100644", b"100755")}
+            inbox = gitio.Git(repo["path"]).objects(sha, paths(bridge_root(repo)).inbox)
+            oids = {name: info[2] for name, info in inbox.items() if info[0] in (b"100644", b"100755")}
         current = oids.get(filename)
         if blob is not None and current != blob:
             return {"ok": False, "stale": True}
@@ -1057,7 +1058,7 @@ class ClientApi(SetupApi):
         if commit != sha or item is None:
             raise ValueError(i18n.t("stale", lang))
         # client_body read this blob at commit, so the text on screen is the queued version.
-        entry = gitio.Git(repo["path"]).objects(sha, send.INBOX).get(filename)
+        entry = gitio.Git(repo["path"]).objects(sha, paths(bridge_root(repo)).inbox).get(filename)
         if not entry or entry[0] not in (b"100644", b"100755") or entry[2] != item.get("blob_id"):
             raise ValueError(i18n.t("stale", lang))
         # A configured letter limit can exceed the review window's display limit.
@@ -1289,8 +1290,8 @@ class ClientApi(SetupApi):
         rows.extend(r for r in state["outbox"].values() if r["group"] == group and r["filename"] == filename)
         for row in rows:
             if row and row["kind"] == "compose":
-                return dict(ok=True, path=f"{send.INBOX}/{filename}", commit=row.get("candidate"),
-                            body=richtext.parse(row["draft"]["body"]))
+                return dict(ok=True, path=f"{paths(bridge_root(self._repos[group])).inbox}/{filename}",
+                            commit=row.get("candidate"), body=richtext.parse(row["draft"]["body"]))
         return result
 
     def client_status(self):

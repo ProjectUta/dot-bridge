@@ -172,7 +172,7 @@ class AnnouncementTextTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.store = Store(Path(temp.name) / "data")
-        self.config = dict(repos=[dict(key="Acme/one", label="one", me="me")])
+        self.config = dict(repos=[dict(key="Acme/one", github="Acme/one", label="one", me="me")])
         self.api = Api(self.config, self.store)
 
     def test_a_changed_preview_returns_its_code(self):

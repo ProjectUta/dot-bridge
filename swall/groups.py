@@ -49,6 +49,24 @@ def group_key(repo):
     return normalized["key"]
 
 
+def group_github(repo):
+    """The GitHub repository (owner/name) a group is in; "" for an old entry that has none. What is asked of the
+    repository (its links, the GitHub API, the origin of a clone) takes this, never the group's key: more than one
+    group can be in a repository, and only its default group's key is the repository's name. "" is refused there."""
+    if "key" in repo:
+        return repo.get("github") or ""
+    normalized = dict(repo)
+    normalize(normalized)
+    return normalized["github"]
+
+
+def groups_of_repo(config, github):
+    """The groups of config in the GitHub repository github (owner/name, in any case)."""
+    if not github:
+        return []
+    return [repo for repo in config.get("repos", ()) if group_github(repo).casefold() == github.casefold()]
+
+
 def group_label(repo):
     return repo.get("label") or repo.get("name") or group_key(repo)
 

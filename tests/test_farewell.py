@@ -12,11 +12,11 @@ import main
 from swall.farewell import farewell, mark_departed
 from swall.gitio import Git, GitError
 from swall.parser import Letter, parse_departed, parse_letter, parse_roster
-from swall.send import ARCHIVE, INBOX
 from swall.send import _digest
 from swall.state import FileLock, LockBusy, Store
 
 
+INBOX, ARCHIVE = ".bridge/inbox", ".bridge/archive"
 ROSTER = ("# 约定\r\n\r\n## 成员名单（2026-12-04）\r\n| GitHub 用户名 | 平台 |\r\n| --- | --- |\r\n"
           "| Alice | Mac |\r\n| Me | Windows |\r\n| Bob | Mac |\r\n| Gone | 已退出（2026-12-01） |\r\n"
           "| Newbie | 待填 |\r\n\r\n"

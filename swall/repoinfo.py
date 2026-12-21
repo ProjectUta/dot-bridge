@@ -5,6 +5,7 @@ added: a check before joining writes nothing."""
 import time
 
 from . import i18n
+from .groups import groups_of_repo
 
 PUBLIC, INTERNAL, PRIVATE, UNKNOWN = "public", "internal", "private", "unknown"
 # An answer the same as the one kept, less than this many seconds after it, is not written again: a write of
@@ -100,17 +101,12 @@ def push_ack(exposure, preview, public_ok):
     return exposure == PUBLIC
 
 
-def groups_of(config, github):
-    return [repo for repo in config.get("repos", ())
-            if isinstance(repo.get("github"), str) and repo["github"] and _slot(repo["github"]) == _slot(github)]
-
-
 def note(store, config, github, info):
     """After each lookup of an added group's repository: remember_repo in a state transaction of its own, and when the
     repository has just turned public, one repo_public notice, whichever lookup sees it first. A repository with no
     group in config is left alone."""
     from . import notices
-    groups = groups_of(config, github)
+    groups = groups_of_repo(config, github)
     if not groups or _kept(store.read(), github, info, time.time()):
         return
     with store.edit() as state:

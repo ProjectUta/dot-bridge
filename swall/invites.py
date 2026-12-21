@@ -4,8 +4,9 @@ import json
 import time
 
 from . import groupadmin as admin, i18n, notices, repoinfo, send
+from .bridgeroot import bridge_root
 from .gitio import Git
-from .groups import delivery_guard, group_key, group_label
+from .groups import delivery_guard, group_github, group_key, group_label
 from .parser import parse_absent, parse_roster
 from .project import INSTALL_URL
 from .state import _mutex, read_json
@@ -17,12 +18,12 @@ INTERVAL = 1800
 LIFETIME = 30 * 86400
 
 
-def invite_comment(key, login, *, personal):
+def invite_comment(github, login, *, personal):
     latest = f"{INSTALL_URL}/releases/latest"
     guide = f"{latest}/download/INSTALL-WITH-AI.md"
-    repo = f"https://github.com/{key}"
+    repo = f"https://github.com/{github}"
     # The comment is posted to GitHub and matched again later, so it never changes with the UI language.
-    body = (f"@{login} 你已加入群聊仓库 {key}。请安装 Dot Bridge："  # i18n: letter
+    body = (f"@{login} 你已加入群聊仓库 {github}。请安装 Dot Bridge："  # i18n: letter
             f"使用[最新版的 Windows 安装程序]({latest})，"
             f"或把最新版 [INSTALL-WITH-AI.md]({guide}) 发给你的 AI 助手。"
             f"安装后，打开 Dot Bridge → 添加群组，粘贴仓库链接 {repo}")
@@ -34,9 +35,9 @@ def invite_comment(key, login, *, personal):
             f"Then open Dot Bridge → 添加群组 (Add group) and paste {repo}")
 
 
-def _legacy_invite_comments(key, login, *, personal):
+def _legacy_invite_comments(github, login, *, personal):
     # A previous version may have posted the welcome before losing the response.
-    body = (f"@{login} 你已加入群聊仓库 {key}。请安装 Dot Bridge：{INSTALL_URL}\n"  # i18n: letter
+    body = (f"@{login} 你已加入群聊仓库 {github}。请安装 Dot Bridge：{INSTALL_URL}\n"  # i18n: letter
             '装好后在侧边栏“＋ 添加群组”粘贴本仓库链接加入。')
     if not personal:
         body += "加入后会自动获得写权限。"  # i18n: letter
@@ -66,13 +67,13 @@ def _comment(config, repo, store, item, body, runner, save_sha, *, alternatives=
     if not sha:
         git = Git(admin._configured(repo["path"]))
         git.fetch(repo["branch"])
-        sha = git.text("log", "-1", "--format=%H", git.pin(repo["branch"]), "--", ".bridge")
+        sha = git.text("log", "-1", "--format=%H", git.pin(repo["branch"]), "--", bridge_root(repo))
         if not sha:
             raise ValueError("没有找到桥目录的提交")
         with store.edit() as state:
             save_sha(state)["comment_sha"] = sha
     exe, gh = send.gh_command(config, runner, timeout=20)
-    endpoint = f"repos/{group_key(repo)}/commits/{sha}/comments"
+    endpoint = f"repos/{group_github(repo)}/commits/{sha}/comments"
     if item.get("comment_sha"):
         account = gh([exe, "api", "user", "--jq", ".login"]).strip()
         author = account.decode() if isinstance(account, bytes) else account
@@ -86,10 +87,10 @@ def _comment(config, repo, store, item, body, runner, save_sha, *, alternatives=
 
 def request_access(config, repo, store, preview=None, confirmed=False, runner=None):
     """An explicit user action. Background checks never post join requests."""
-    key = group_key(repo)
+    key, github = group_key(repo), group_github(repo)
     with delivery_guard(repo, store):
-        canonical, info, exe, gh = admin._lookup(config, key, runner, store=store)
-        if (canonical != key or info["permissions"].get("push") is not False
+        canonical, info, exe, gh = admin._lookup(config, github, runner, store=store)
+        if (canonical != github or info["permissions"].get("push") is not False
                 or repo.get("readonly_reason") != "没有推送权限"):  # i18n: wire
             raise ValueError("权限已变化，请重新检查")
         account = gh([exe, "api", "user", "--jq", ".login"]).strip()
@@ -130,15 +131,15 @@ def _requested_accounts(comments, key, pending):
 
 
 def _inviter(config, repo, store, pending, runner, comments):
-    key = group_key(repo)
+    key, github = group_key(repo), group_github(repo)
     exe, gh = send.gh_command(config, runner, timeout=20)
     invitations = requests = None
     for folded, item in pending.items():
         login = item["login"]
-        endpoint = f"repos/{key}/collaborators/{login}"
+        endpoint = f"repos/{github}/collaborators/{login}"
         if item["stage"] in ("invited", "accepted_write"):
             if invitations is None:
-                rows = _pages(exe, gh, f"repos/{key}/invitations")
+                rows = _pages(exe, gh, f"repos/{github}/invitations")
                 invitations = {row["invitee"]["login"].casefold() for row in rows if row.get("invitee")}
             if folded in invitations:
                 if item.get("unconfirmed"):
@@ -147,11 +148,11 @@ def _inviter(config, repo, store, pending, runner, comments):
                 continue
             if collaborator(exe, gh, endpoint):
                 personal = item["stage"] == "accepted_write"
-                body = invite_comment(key, login, personal=personal)
+                body = invite_comment(github, login, personal=personal)
                 _comment(config, repo, store, item, body, runner,
                          lambda state: state["pending_invites"][key][folded],
                          alternatives=(body.replace("请安装 Dot Bridge", "请安装 Sage"),  # i18n: letter
-                                       *_legacy_invite_comments(key, login, personal=personal)))
+                                       *_legacy_invite_comments(github, login, personal=personal)))
                 kind, text_key = "invite_accepted", "grp_notice_invite_accepted"
                 message = i18n.t(text_key, "zh", name=login)
                 if item["stage"] == "invited":
@@ -205,9 +206,10 @@ def _permission(path, config, repo, store, push):
         git = Git(admin._configured(repo["path"]))
         git.fetch(repo["branch"])
         tip = git.pin(repo["branch"])
-        supported = admin.supported_version(git, git.objects(tip, ".bridge"))
+        root = bridge_root(repo)
+        supported = admin.supported_version(git, git.objects(tip, root))
         if supported:
-            contracts = git.contracts(tip).decode()
+            contracts = git.contracts(tip, root).decode()
             active = parse_roster(contracts) - parse_absent(contracts)
             enroll = repo["me"].casefold() not in {name.casefold() for name in active}
     with _mutex(store.guard):
@@ -267,7 +269,7 @@ def follow_up(path, config, repo, store, runner, *, now=None):
     supplied_time = now is not None
     now = time.time() if now is None else now
     today = query_slot(now)
-    github = repo.get("github")
+    github = group_github(repo)
     if not _due(store.read(), key, now, today, github):
         return
     try:
@@ -299,14 +301,14 @@ def follow_up(path, config, repo, store, runner, *, now=None):
             if request and now - request["requested_at"] >= LIFETIME:
                 del state["join_requests"][key]
                 request = None
-        canonical, info, exe, gh = admin._lookup(config, key, runner, store=store)
-        if canonical.casefold() != key.casefold():
+        canonical, info, exe, gh = admin._lookup(config, github, runner, store=store)
+        if canonical.casefold() != github.casefold():
             raise ValueError("目标群组不符")
         push = info["permissions"].get("push") is True
         _permission(path, config, repo, store, push)
         if push and store.read().get("roster_retry", {}).get(key) and not repo.get("readonly"):
             auto_enroll(config, repo, store, runner)
-        comments = _pages(exe, gh, f"repos/{key}/comments")
+        comments = _pages(exe, gh, f"repos/{github}/comments")
         receive(config, store, repo, exe, gh, comments, now)
         if pending:
             _inviter(config, repo, store, pending, runner, comments)

@@ -2,9 +2,9 @@
 import subprocess
 
 from . import bridgeadmin, bridgemerge, bridgetemplate as template, changes, groupadmin as admin, history, i18n, notices, send
-from .bridgetemplate import MINOR_FILES, UPGRADE_FILES
+from .bridgeroot import DEFAULT_ROOT, MINOR_FILES, UPGRADE_FILES, bridge_root, paths
 from .gitio import Git, checked_sha
-from .groups import group_key, group_label, require_writable
+from .groups import group_github, group_key, group_label, require_writable
 from .state import write_json
 
 
@@ -19,8 +19,8 @@ def _files(git, entries):
     return {name: blobs[oid] for name, oid in ids.items()}
 
 
-def classify(git, approved):
-    entries = git.objects(approved, ".bridge")
+def classify(git, approved, root=DEFAULT_ROOT):
+    entries = git.objects(approved, root)
     return _classify(admin.protocol_major(git, entries), _files(git, entries))
 
 
@@ -62,9 +62,9 @@ def _baseline(repo, store):
 def _has_push(config, repo, runner, store=None):
     if not repo.get("github"):
         return False
-    key = group_key(repo)
-    canonical, info, _, _ = admin._lookup(config, key, runner, store=store)
-    if canonical.casefold() != key.casefold():
+    github = group_github(repo)
+    canonical, info, _, _ = admin._lookup(config, github, runner, store=store)
+    if canonical.casefold() != github.casefold():
         raise ValueError("目标群组不符")
     return info["permissions"].get("push") is True
 
@@ -74,10 +74,10 @@ def status(path, store, key, *, gh_runner=None, lang=None):
     repo = admin._find(config, key)
     if not repo:
         raise ValueError("群组未添加")
-    key = group_key(repo)
+    key, root = group_key(repo), bridge_root(repo)
     approved = _baseline(repo, store)
     git = Git(admin._configured(repo["path"]))
-    entries = git.objects(approved, ".bridge")
+    entries = git.objects(approved, root)
     source = _files(git, entries)
     row = _classify(admin.protocol_major(git, entries), source)
     record = store.read()["repos"][key]
@@ -86,7 +86,7 @@ def status(path, store, key, *, gh_runner=None, lang=None):
     available = row["supported"] and row["classification"] in ("older-major", "customized")
     if available and row["classification"] == "customized":
         # 只保留本群改动时不提示。未选的冲突默认保留本群原文，但仍需用户选择。
-        report, parts = _merge(git, approved, source, entries, template.upgrade_template())
+        report, parts = _merge(git, approved, source, entries, template.upgrade_template(), root)
         available = (bool(report["counts"]["conflict"])
                      or bridgemerge.render(report, parts, {}, require_all=False) != source)
     push = _has_push(config, repo, gh_runner, store)
@@ -100,20 +100,20 @@ def status(path, store, key, *, gh_runner=None, lang=None):
                 readonly=readonly, can_upgrade=can, reason=admin.shown(reason, lang), reason_code=code)
 
 
-def received(git, old, pin):
-    """检查整个区间，含桥外和中途又撤销的改动。每个写入都必须落在已发布模板上。"""
+def received(git, old, pin, root):
+    """检查整个区间，含桥外和中途又撤销的改动。每个写入都必须落在群根 root 的已发布模板上。"""
     if not git.is_ancestor(old, pin) or git.merge_parents(old, pin):
         return None
     commits = set()
     for sha, path, modes, *_ in git.changes_since(old, pin):
-        if (not sha or path not in template.MINOR_PATHS
+        if (not sha or path not in paths(root).minor
                 or modes not in ((b"100644", b"100644"), (b"000000", b"100644"))):
             return None
         commits.add(sha)
     if not commits:
         return None
     for sha in [*commits.difference({pin}), pin]:
-        entries = git.objects(sha, ".bridge")
+        entries = git.objects(sha, root)
         major = admin.protocol_major(git, entries)
         if (major not in admin.SUPPORTED_VERSIONS
                 or any(entries.get(n, (None,))[0] != b"100644" for n in MINOR_FILES)):
@@ -124,16 +124,16 @@ def received(git, old, pin):
     return version(row)
 
 
-def _original(git, approved, source, entries):
+def _original(git, approved, source, entries, root):
     known = template.identify(admin.protocol_major(git, entries), source)
     if known:
         return source, approved, known
     # 仅沿已审主线找模板，忽略跟踪分支、工作区及未合入主线的侧分支。
-    revisions = git.text("rev-list", "--first-parent", approved, "--", *sorted(template.UPGRADE_PATHS))
+    revisions = git.text("rev-list", "--first-parent", approved, "--", *sorted(paths(root).upgrade))
     for sha in revisions.splitlines():
         if sha == approved:
             continue
-        past = git.objects(sha, ".bridge")
+        past = git.objects(sha, root)
         files = _files(git, past)
         known = template.identify(admin.protocol_major(git, past), files)
         if known:
@@ -141,33 +141,33 @@ def _original(git, approved, source, entries):
     return None, None, None
 
 
-def _merge(git, approved, source, entries, target):
-    original, sha, known = _original(git, approved, source, entries)
+def _merge(git, approved, source, entries, target, root):
+    original, sha, known = _original(git, approved, source, entries, root)
     mode = "standard" if sha == approved else "three-way" if known else "overwrite"
-    return bridgemerge.plan(original, source, target, mode, sha, version(known) if known else None)
+    return bridgemerge.plan(original, source, target, mode, sha, version(known) if known else None, root)
 
 
-def receiver_merge(git, approved, pin, lang="zh"):
-    entries = git.objects(approved, ".bridge")
+def receiver_merge(git, approved, pin, root, lang="zh"):
+    entries = git.objects(approved, root)
     source = _files(git, entries)
     if template.identify(admin.protocol_major(git, entries), source):
         return None
-    after = git.objects(pin, ".bridge")
+    after = git.objects(pin, root)
     incoming = _files(git, after)
     target = template.upgrade_template()
     if (incoming.get("VERSION") != target["VERSION"] or not all(n in incoming for n in MINOR_FILES)
             or any(n in entries and n not in source for n in UPGRADE_FILES)):
         return None
-    report, parts = _merge(git, approved, source, entries, target)
+    report, parts = _merge(git, approved, source, entries, target, root)
     if report["mode"] == "three-way" and bridgemerge.match_received(report, parts, incoming):
         bridgemerge.prepare_analysis(report, lang)
         return report
     return None
 
 
-def _plan(git, approved, tip, auto, options, choices, confirming):
-    before = git.objects(approved, ".bridge")
-    remote = git.objects(tip, ".bridge")
+def _plan(git, root, approved, tip, auto, options, choices, confirming):
+    before = git.objects(approved, root)
+    remote = git.objects(tip, root)
     if (not git.is_ancestor(approved, tip)
             or any(before.get(n) != remote.get(n) for n in UPGRADE_FILES)):
         raise ValueError("远端协议文件或历史已变化，请审核后重新预览")
@@ -177,7 +177,7 @@ def _plan(git, approved, tip, auto, options, choices, confirming):
     target = template.upgrade_template()
     report = digest = None
     if not auto:
-        report, parts = _merge(git, approved, source, before, target)
+        report, parts = _merge(git, approved, source, before, target, root)
         # 绑定预览时已选择的答案、完整备选原文和目标。
         selected = options["choices"]
         if not isinstance(choices, dict) or any(k in selected and selected[k] != v for k, v in choices.items()):
@@ -187,7 +187,7 @@ def _plan(git, approved, tip, auto, options, choices, confirming):
         target = bridgemerge.render(report, parts, {**selected, **choices}, require_all=confirming)
     edits, diffs = {}, {}
     for name in MINOR_FILES if auto else UPGRADE_FILES:
-        path = ".bridge/" + name
+        path = f"{root}/{name}"
         data = target[name]
         if source.get(name) != data:
             mode = before[name][0] if name in before else b"000000"
@@ -236,9 +236,9 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
     with bridgeadmin._write_target(path, store, key) as (config, repo, git):
         if previewing and checked != repo:
             raise ValueError("群组配置已变化，请重新预览")
-        key = group_key(repo)
+        key, root = group_key(repo), bridge_root(repo)
         approved = _baseline(repo, store)
-        row = classify(git, approved)
+        row = classify(git, approved, root)
         eligible = ("clean-known",) if _auto else ("older-major", "customized")
         latest = template.PUBLISHED[-1]
         if (not row["supported"] or row["classification"] not in eligible
@@ -258,8 +258,9 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
         options = dict(key=key, branch=branch, base=tip, approved=approved, me=repo["me"],
                        version=target, notes=latest["notes"], customized=row["customized"],
                        choices=saved["choices"] if saved else choices)
-        edits, diffs, report, digest, files = _plan(git, approved, tip, _auto, options, choices, saved is not None)
-        allowed = template.MINOR_PATHS if _auto else template.UPGRADE_PATHS
+        edits, diffs, report, digest, files = _plan(git, root, approved, tip, _auto, options, choices,
+                                                    saved is not None)
+        allowed = paths(root).minor if _auto else paths(root).upgrade
         if not edits.keys() <= allowed:
             raise ValueError("升级提交只能修改指定协议文件")
         if not _auto:
@@ -272,7 +273,7 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
                 display = dict(notes=admin.shown(options["notes"], lang),
                                merge=report if lang is None else bridgemerge.localized(report, lang))
                 return dict(ok=True, **dict(options, **display), diffs=diffs, overwrite_warning=warning,
-                            merged_files={".bridge/" + n: raw.decode() for n, raw in files.items()},
+                            merged_files={f"{root}/{n}": raw.decode() for n, raw in files.items()},
                             can_confirm=ready and bool(edits), preview_hash=digest)
             if digest != preview_hash:
                 raise ValueError("预览哈希不符，请重新预览")

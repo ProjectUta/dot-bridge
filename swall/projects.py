@@ -86,13 +86,12 @@ def register(store, folder, source, repo=None, *, branch=None, name=None):
 
 
 def groups(store, config):
-    from .groups import group_key
+    from .groups import group_github
     linked = {}
     for item in config.get("repos", []):
         if item.get("workdir"):
             folder = Path(item["workdir"]).resolve()
-            key = group_key(item)
-            linked[identifier(folder)] = entry(folder, "group", key if "/" in key else origin(folder))
+            linked[identifier(folder)] = entry(folder, "group", group_github(item) or origin(folder))
     if not linked and not (store.data / "projects.json").exists():
         return
     with edit(store) as db:

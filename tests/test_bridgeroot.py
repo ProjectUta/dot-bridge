@@ -5,9 +5,11 @@ import unittest
 from unittest.mock import Mock, patch
 import uuid
 
-from swall import bridgeroot, changes, groupadmin as admin, send
+from swall import bridgeroot, changes, farewell, groupadmin as admin, history, send, statuscheck
+from swall.bridgetemplate import render_template
 from swall.gitio import Git, GitError
-from swall.scan import ack, session_report, warnings_since
+from swall.locations import reviewed_copy
+from swall.scan import Snapshot, ack, session_report, warnings_since
 from swall.state import Store, read_json
 from tests.git_fixture import RepositoryFixture
 from tests.test_groupadmin import KEY, GroupAdminFixture
@@ -56,6 +58,55 @@ def commit_files(git, files, folder, message="update"):
 
 
 class RootTests(unittest.TestCase):
+    def test_bridge_root_comes_from_the_groups_own_entry(self):
+        for repo in ({}, dict(scope="repo"), dict(scope="bridge", key="acme/chat", github="acme/chat"),
+                     dict(subgroup=None)):
+            with self.subTest(repo=repo):
+                self.assertEqual(bridgeroot.bridge_root(repo), ".bridge")
+        self.assertEqual(bridgeroot.bridge_root(dict(subgroup="chat", key="acme/chat/chat")), CHAT)
+        for name in ("", "Chat", "chat/inbox", "..", "-chat", "a" * 41, "chat\n", 7):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "invalid subgroup"):
+                bridgeroot.bridge_root(dict(subgroup=name))
+
+    def test_paths_of_the_default_and_of_another_group(self):
+        own = bridgeroot.paths(".bridge")
+        self.assertEqual((own.root, own.inbox, own.archive, own.status),
+                         (".bridge", ".bridge/inbox", ".bridge/archive", ".bridge/status"))
+        self.assertEqual((own.contracts, own.version, own.protocol, own.group_info),
+                         (".bridge/contracts.md", ".bridge/VERSION", ".bridge/PROTOCOL.md", ".bridge/GROUP.md"))
+        self.assertEqual(own.minor, {".bridge/PROTOCOL.md", ".bridge/TEMPLATE.md"})
+        self.assertEqual(own.upgrade, {".bridge/PROTOCOL.md", ".bridge/TEMPLATE.md", ".bridge/VERSION"})
+        self.assertEqual(own.empty_files, (".bridge/archive/.gitkeep", ".bridge/inbox/.gitkeep",
+                                           ".bridge/status/.gitkeep"))
+        self.assertEqual(own.bridge_files, own.upgrade.union(own.empty_files, {".bridge/contracts.md",
+                                                                               ".bridge/README.md"}))
+        self.assertEqual(set(render_template("alice", "PC")), own.bridge_files)
+        # Another group has the same files under its own root, and nothing of the default group's.
+        chat = bridgeroot.paths(CHAT)
+        for field in ("inbox", "contracts", "group_info"):
+            self.assertEqual(getattr(chat, field), getattr(own, field).replace(".bridge", CHAT, 1))
+        self.assertEqual(chat.bridge_files, {path.replace(".bridge", CHAT, 1) for path in own.bridge_files})
+        self.assertEqual(set(render_template("alice", "PC", CHAT)), chat.bridge_files)
+        self.assertTrue(all(bridgeroot.owns(CHAT, path) for path in chat.bridge_files))
+        for root in ("", ".", ".BRIDGE", ".bridge/", ".bridge/groups", ".bridge/groups/", ".bridge/groups/Chat",
+                     f"{CHAT}/inbox", ".bridge/inbox", "docs"):
+            with self.subTest(root=root), self.assertRaisesRegex(ValueError, "not a group's root"):
+                bridgeroot.paths(root)
+
+    def test_which_paths_are_another_groups_or_in_the_bridge_at_all(self):
+        for root, path, expected in ((".bridge", f"{CHAT}/run.sh", True), (".bridge", f"{CHAT}/inbox\\x.md", True),
+                                     (".bridge", f"{bridgeroot.GROUPS}/notes.md", True),
+                                     (".bridge", bridgeroot.GROUPS, False), (".bridge", ".bridge/inbox/x.md", False),
+                                     (".bridge", "src/x.py", False), (CHAT, f"{CHAT}/run.sh", False),
+                                     (CHAT, f"{CHAT}ter/run.sh", True), (CHAT, f"{SIDE}/run.sh", True),
+                                     (CHAT, ".bridge/inbox/x.md", False)):
+            with self.subTest(root=root, path=path):
+                self.assertIs(bridgeroot.in_other_group(root, path), expected)
+        for path, expected in ((".bridge", True), (".bridge/inbox/x.md", True), (".BRIDGE/x.md", True),
+                               (".bridges/x.md", False), ("docs/.bridge/x.md", False)):
+            with self.subTest(path=path):
+                self.assertIs(bridgeroot.in_bridge(path), expected)
+
     def test_owns_compares_bytes_and_leaves_other_groups_out_of_the_default(self):
         for root, path, expected in (
                 (".bridge", f".bridge/inbox/{HELLO}", True),
@@ -159,7 +210,56 @@ class ReviewTests(RepositoryFixture):
 
     def test_clean_tree_has_no_alarms_and_real_roots(self):
         self.assertEqual(bridgeroot.tree_alarms(self.reader, self.base), {})
-        self.assertEqual(bridgeroot.subgroup_roots(self.reader, self.base), {CHAT, SIDE})
+        self.assertEqual(bridgeroot.group_roots(self.reader, self.base), {".bridge", CHAT, SIDE})
+
+    def test_group_roots_of_a_repository_without_a_default_group_or_without_any(self):
+        self.commit({".bridge/PROTOCOL.md": ("100755", b"protocol")})   # such a group can be joined: it counts
+        self.reader.fetch("main")
+        self.assertEqual(bridgeroot.group_roots(self.reader, self.reader.pin("main")), {".bridge", CHAT, SIDE})
+        self.commit({".bridge/PROTOCOL.md": None})
+        self.reader.fetch("main")
+        self.assertEqual(bridgeroot.group_roots(self.reader, self.reader.pin("main")), {CHAT, SIDE})
+        self.commit({f"{CHAT}/PROTOCOL.md": None, f"{SIDE}/PROTOCOL.md": None,
+                     ".bridge/PROTOCOL.md": ("120000", b"README.md")})   # a link is no protocol
+        self.reader.fetch("main")
+        self.assertEqual(bridgeroot.group_roots(self.reader, self.reader.pin("main")), frozenset())
+
+    def test_every_reader_reads_the_group_it_is_asked_about(self):
+        """The default group's letters, roster and status files, or another group's with its root: never both."""
+        only_chat, only_default = "20261203-0900-chat.md", "20261203-0900-default.md"
+        self.commit({f"{CHAT}/inbox/{only_chat}": LETTER.encode(), f".bridge/inbox/{only_default}": LETTER.encode(),
+                     f"{CHAT}/status/bob.md": "## 当前状态\n在".encode(), ".bridge/contracts.md": roster("alice", "bob"),
+                     f"{CHAT}/contracts.md": roster("alice", "bob", "dave")})
+        self.reader.fetch("main")
+        pin = self.reader.pin("main")
+        record = dict(last_sha=pin, checked_sha=pin, approved_sha=pin, pending_warnings=[])
+        for subgroup, root, letter, members in ((None, ".bridge", only_default, {"alice", "bob"}),
+                                                ("chat", CHAT, only_chat, {"alice", "bob", "dave"})):
+            with self.subTest(root=root):
+                repo = dict(key="acme/chat" + (f"/{subgroup}" if subgroup else ""), github="acme/chat", me="bob",
+                            branch="main", scope="bridge", path=str(self.reader.repo))
+                if subgroup:
+                    repo["subgroup"] = subgroup
+                self.assertEqual(self.reader.roster(pin, root), members)
+                snapshot = Snapshot(self.reader, pin, root=root)
+                self.assertEqual((set(snapshot.inbox), snapshot.roster), ({HELLO, letter}, members))
+                self.assertEqual(set(statuscheck.status_issues(self.reader, pin, "alice", members, {}, root)),
+                                 {f"{root}/status/{name}.md" for name in (("alice", "bob") if subgroup else ("alice",))})
+                rows, active, *_ = history._load(repo, pin, 65536)
+                self.assertEqual({row["filename"] for row in rows}, {HELLO, letter, "20261130-1200-old.md"})
+                self.assertEqual(set(active), members)
+                self.assertEqual(history.get_body(repo, record, "inbox", letter)["path"], f"{root}/inbox/{letter}")
+                self.assertFalse(history.get_body(repo, record, "inbox",
+                                                  only_chat if letter == only_default else only_default)["ok"])
+                item = send.inbox_read_item(dict(max_letter_bytes=65536), repo, pin, letter)
+                changed, _ = send._approved(dict(max_letter_bytes=65536), repo, self.reader, pin, item, None)
+                self.assertEqual(set(changed), {f"{root}/inbox/{letter}", f"{root}/archive/{letter}"})
+                self.assertIn(f"/acme/chat/blob/main/{root}/inbox/", send.inbox_url(repo, letter))
+                planned, name, recipients, _ = farewell.plan(dict(max_letter_bytes=65536), repo, self.reader, pin, "leave")
+                self.assertEqual({path.rpartition("/")[0] for path in planned},
+                                 {root, f"{root}/inbox", f"{root}/archive"})
+                self.assertEqual(set(recipients), members - {"bob"})
+                self.assertEqual(reviewed_copy(repo), Path(repo["path"]).absolute() / root)
 
     def test_hidden_default_group_skips_other_groups(self):
         """T1."""
@@ -203,10 +303,10 @@ class ReviewTests(RepositoryFixture):
         self.assertCountEqual(self.warnings(scope="repo"), [
             f"{bridgeroot.GROUPS}/nogroup/inbox/{HELLO}", f"{bridgeroot.GROUPS}/exec/PROTOCOL.md",
             f"{bridgeroot.GROUPS}/exec/inbox/{HELLO}"])
-        self.assertEqual(bridgeroot.subgroup_roots(self.reader, self.reader.pin("main")), {CHAT, SIDE})
+        self.assertEqual(bridgeroot.group_roots(self.reader, self.reader.pin("main")), {".bridge", CHAT, SIDE})
         self.commit({".bridge/DEVICES": b"devices"})
         self.reader.fetch("main")
-        self.assertEqual(bridgeroot.subgroup_roots(self.reader, self.reader.pin("main")), frozenset())
+        self.assertEqual(bridgeroot.group_roots(self.reader, self.reader.pin("main")), frozenset())
 
     def test_names_spelled_like_bridge_or_groups_always_warn(self):
         """T4 (F-case): each variant warns in both scopes, also when the folder is left out; a letter does not."""
@@ -236,7 +336,8 @@ class ReviewTests(RepositoryFixture):
         # Positive control: one letter passes.
         self.assertEqual(self.warnings(), [])
         self.commit({f".bridge/inbox/{upper}": LETTER.replace("开会", "改期").encode()})
-        self.assertCountEqual(self.warnings(), [f".bridge/inbox/{lower}", f".bridge/inbox/{upper}"])
+        for hidden in (False, True):   # the group's own: also where other groups' folders are left out
+            self.assertCountEqual(self.warnings(hidden=hidden), [f".bridge/inbox/{lower}", f".bridge/inbox/{upper}"])
         self.base = self.reader.pin("main")
         self.commit({f".bridge/inbox/{upper}": None, f"{CHAT}/status/Alice.md": b"same file on Windows"})
         pair = [f"{CHAT}/status/Alice.md", f"{CHAT}/status/alice.md"]
