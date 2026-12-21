@@ -460,15 +460,15 @@ def save_default(config, data, target, *, available=None):
 
 
 def _usable_folder(value, data):
-    """An existing folder outside Dot Bridge's data and installation, not a drive root or the home folder."""
+    """The folder config.json or the settings name, when a session may work there: what groupadmin.check_workdir
+    takes without Git, and nothing in or around Dot Bridge's data or installation (its work folder too, where a
+    group's working folder may be linked)."""
     if not isinstance(value, str) or not value.strip() or not value.isprintable():
         return None
+    from .groupadmin import check_workdir
     try:
-        path = resolve_config_value(value, ROOT, strict=True)
-        home = Path.home().resolve()
+        path = check_workdir(resolve_config_value(value, ROOT, strict=True), offline=True)
     except (OSError, RuntimeError, ValueError):
-        return None
-    if not path.is_dir() or path.parent == path or path == home:
         return None
     for own in (Path(data).resolve(), ROOT.resolve()):
         if path.is_relative_to(own) or own.is_relative_to(path):
@@ -493,7 +493,7 @@ def workspace_view(repo, data, settings=None):
         return None, "missing"
     folder = _usable_folder(value, data)
     if folder is not None and repo.get("kind") != "devices" and not (folder / ".git").exists():
-        folder = None   # a working folder is a Git clone of the group's repository (groupadmin._workdir)
+        folder = None   # a working folder is a Git clone of the group's repository (groupadmin.check_workdir)
     return (folder, "linked") if folder is not None else (None, "invalid")
 
 
@@ -525,7 +525,8 @@ def check_device_folder(folder, data):
     """A folder for device-message handoffs, as chosen in the dialog: the same rules as any working folder."""
     path = _usable_folder(folder, data) if isinstance(folder, str) and Path(folder).is_absolute() else None
     if path is None:
-        raise i18n.coded(ValueError(t("workdir_invalid", i18n.current(data))), "workdir_invalid")
+        from .groupadmin import not_a_folder
+        raise not_a_folder(i18n.current(data))
     return path
 
 

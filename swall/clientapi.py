@@ -380,13 +380,8 @@ class ClientApi(SetupApi):
             raise ValueError(i18n.t("language_invalid", lang))
         folder = values.get("default_workdir")
         if folder is not None:
-            try:
-                valid = (isinstance(folder, str) and folder.isprintable() and Path(folder).is_absolute()
-                         and (Path(folder).is_dir() or (not Path(folder).exists() and Path(folder).parent.is_dir())))
-            except (OSError, ValueError):
-                valid = False
-            if not valid:
-                raise i18n.coded(ValueError(i18n.t("workdir_invalid", lang)), "workdir_invalid")
+            from .groupadmin import check_default_workdir
+            check_default_workdir(folder, lang)
         backends.update_settings(self._store.data, values)
         if "project_instructions" in values or "global_instructions" in values:
             from . import groupadmin
@@ -817,7 +812,7 @@ class ClientApi(SetupApi):
         (linking the folder linked now again with false takes them out, the hooks for running sessions with them);
         running_hooks: the handoff dialog's tick (and the card's second one), whether it gets the hooks for running
         sessions (true turns the reminder on too, false leaves it); omitted, as groupadmin.link_workdir decides."""
-        from .groupadmin import link_workdir
+        from .groupadmin import link_workdir, not_a_folder
         lang = self._lang()
         if not isinstance(group, str) or group not in self._repos:
             raise ValueError(i18n.t("missing_repo", lang))
@@ -828,8 +823,9 @@ class ClientApi(SetupApi):
         if confirmed is not True:
             return dict(ok=False, code="confirm_required", error=i18n.t("project_link_confirm", lang))
         folder = folder.strip() if isinstance(folder, str) else ""
+        # The command line takes a relative path too; the rest is groupadmin.check_workdir's.
         if not folder.isprintable() or not Path(folder).expanduser().is_absolute():
-            raise i18n.coded(ValueError(i18n.t("workdir_invalid", lang)), "workdir_invalid")
+            raise not_a_folder(lang)
         result = link_workdir(self._group_config_path(), self._store, group, folder, session_hooks=session_hooks,
                               running_hooks=running_hooks)
         self._reload_groups()

@@ -106,7 +106,8 @@ class CloneLocationTests(unittest.TestCase):
 
     def test_clone_and_workdir_must_be_separate(self):
         dest = self.root / "chosen"
-        with patch.object(admin, "_workdir", return_value=dest), self.assertRaises(ValueError) as raised:
+        dest.mkdir()
+        with patch.object(admin, "_clone_root"), self.assertRaises(ValueError) as raised:
             self.add(clone_dir=dest, workdir=dest, dry_run=True)
         self.assertEqual(raised.exception.ui_code, "workdir_overlap")
         self.clone.assert_not_called()

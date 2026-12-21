@@ -114,8 +114,7 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
     dest, reuse = admin.clone_destination(store, key, clone_dir)
     if workdir is None:
         workdir = saved.get("workdir")
-    folder = admin._workdir(workdir, key) if workdir is not None else None
-    admin._check_locations(store, config["repos"], dest, folder)
+    folder = admin.check_folders(store, config["repos"], key, dest, workdir)
     if folder:   # what register_clone writes into it, checked first (a settings file that cannot be merged)
         admin._link_hooks(locations.root_of_config(path), folder, me, key, admin.hooks.wanted(config, store.data), None,
                           preview=True)

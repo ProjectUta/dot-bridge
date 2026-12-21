@@ -74,8 +74,8 @@ def _remote(git):
     for name in sorted(names, key=lambda n: n != "origin"):
         require(re.fullmatch(r"[\w.-]+", name) and not name.startswith("-"), "远端名称无效")
         url = git.text("remote", "get-url", "--all", name)
-        if url.startswith(("https://github.com/", "git@github.com:")):
-            key = groupadmin.parse_link(url)
+        key = groupadmin.github_repo(url)
+        if key:
             require(git.text("remote", "get-url", "--push", "--all", name) == url, "请核对远端推送地址")
             return name, key
     # No GitHub remote yet: it is added as origin when the project has none, else as Dot Bridge's own (dotbridge),

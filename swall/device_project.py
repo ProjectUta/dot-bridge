@@ -15,8 +15,8 @@ from .toolrun import Tools
 INVALID = "请同时提供有效的仓库、分支和完整提交哈希"
 UNREADABLE = "无法读取仓库或分支，请检查权限和分支名"
 UNPUSHED = "提交不在该分支上，请先推送"
-MISMATCH = "工作目录的 origin 与群组不符"
-GITHUB = ("https://github.com/", "git@github.com:")
+# Why a folder is refused is said in groupadmin's words, without its codes: a card has no field to mark.
+NOT_ROOT, IN_DATA, MISMATCH = (groupadmin.WORKDIR_REFUSED[why][1] for why in ("root", "data", "origin"))
 # The remote project_archive adds beside a user's own origin that points elsewhere (it is never renamed).
 OWN_REMOTE = re.compile(r"dotbridge(?:-[0-9]+)?")
 
@@ -32,11 +32,8 @@ def remote_of(folder, key=None):
             url = git.text("remote", "get-url", "--all", name)
         except GitError:
             return None
-        if url.startswith(GITHUB):
-            found = groupadmin.parse_link(url)
-            if key is None or found.casefold() == key.casefold():
-                return found
-        return None
+        found = groupadmin.github_repo(url)
+        return found if found and (key is None or found.casefold() == key.casefold()) else None
 
     try:
         if found := repo("origin"):
@@ -102,10 +99,10 @@ def workspace(config, store, project, folder=None, *, confirm=False):
     if folder is None:
         path = default_folder(store, project)
     else:
-        require(isinstance(folder, str) and Path(folder).is_absolute(), "请选择 Git 工作树根目录")
+        require(isinstance(folder, str) and Path(folder).is_absolute(), NOT_ROOT)
         path = Path(folder)
-    require(path.resolve() == path and str(path).isprintable(), "请选择 Git 工作树根目录")
-    require(not groupadmin._overlap(path, store.data), "工作目录不能与 Dot Bridge 数据目录重叠")
+    require(path.resolve() == path and str(path).isprintable(), NOT_ROOT)
+    require(not groupadmin._overlap(path, store.data), IN_DATA)
     if not path.exists():
         if not confirm:
             return str(path)
@@ -119,7 +116,7 @@ def workspace(config, store, project, folder=None, *, confirm=False):
     # The remote that is the card's repository: origin, or Dot Bridge's own beside the user's origin (the project the
     # card was sent from). Its configured URL is checked with the folder rules, its effective one here.
     remote = remote_of(path, key)[0]
-    root = groupadmin._workdir(path, key, remote=remote or "origin")
+    root = groupadmin.check_workdir(path, key, remote=remote or "origin")
     require(remote, MISMATCH)
     return str(root)
 

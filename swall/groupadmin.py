@@ -16,7 +16,7 @@ from .gitio import Git, GitError
 from .groups import delivery_guard, group_key, group_label, normalize
 from .parser import MEMBER_NAME, parse_absent
 from .send import check_origin, gh_command
-from .settings import PER_GROUP
+from .settings import PER_GROUP, WORK
 from .state import FileLock, _plain_directory, _mutex, read_json, safe_child as _safe_child, write_json
 
 
@@ -43,6 +43,12 @@ def parse_link(link):
     return repo["key"]
 
 
+def github_repo(url):
+    """The "owner/name" a remote's URL names on GitHub; None for one that is elsewhere (or empty). ValueError, as
+    parse_link, for one on GitHub that is no repository's address (more path, or a slash at the end)."""
+    return parse_link(url) if url.startswith(("https://github.com/", "git@github.com:")) else None
+
+
 def _configured(path):
     """A group's folder as config.json has it, resolved (swall.locations.resolve_config_value)."""
     return locations.resolve_config_value(path, ROOT)
@@ -56,7 +62,7 @@ def project_folder(entry):
     exists = False
     if linked:
         try:
-            # _workdir records canonical paths. Refuse redirected links/junctions.
+            # check_workdir gives canonical paths. Refuse redirected links/junctions.
             exists = folder.resolve(strict=True) == folder and folder.is_dir()
         except (OSError, ValueError, RuntimeError):
             pass
@@ -124,6 +130,43 @@ def clone_stage(store, key, dest, preview):
         yield Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=parent)))
 
 
+# Why a folder is not taken as a group's working folder: the code, by which the window tells that it is the folder
+# that was refused, and the sentence, said in the window's language (i18n.diagnostic). Written here only; what refuses
+# a folder without the code (a clone's place, a device card's project) takes its sentence from here. Claude settings
+# that cannot be written in the folder have codes of their own (swall.hooks): the folder itself is fine then.
+WORKDIR_REFUSED = {
+    "root": ("workdir_invalid", "请选择 Git 工作树根目录"),
+    "missing": ("workdir_invalid", "找不到该文件夹"),
+    "wide": ("workdir_invalid", "工作目录不能是用户主目录或磁盘根目录"),
+    "install": ("workdir_overlap", "工作目录不能与 Dot Bridge 安装目录重叠"),
+    "data": ("workdir_overlap", "工作目录不能与 Dot Bridge 数据目录重叠"),
+    "clone": ("workdir_overlap", "工作目录与 Dot Bridge 克隆重叠"),
+    "group": ("workdir_overlap", "路径与其他群组的目录重叠"),
+    "origin": ("workdir_mismatch", "工作目录的 origin 与群组不符"),
+}
+
+
+def _refused(why):
+    code, words = WORKDIR_REFUSED[why]
+    return i18n.coded(ValueError(words), code)
+
+
+def not_a_folder(lang):
+    """For what was typed in the window and is no absolute path of a folder: refused before any other check."""
+    return i18n.coded(ValueError(i18n.t("workdir_invalid", lang)), "workdir_invalid")
+
+
+def misplaced(path, home, root):
+    """Why no working folder may be at path, whatever is in it (a key of WORKDIR_REFUSED), else None: it is the root
+    of a drive or the home folder, or in or around the installation (root; None: not looked at) other than in its
+    work folder, which is kept for working folders. All of them resolved. swall.workdirs suggests none of these."""
+    if path.parent == path or path == home:
+        return "wide"
+    if root is not None and _overlap(path, root) and not path.is_relative_to(root / WORK):
+        return "install"
+    return None
+
+
 def _check_locations(store, repos, dest, folder=None, current=None):
     for other in repos:
         if other is current:
@@ -131,33 +174,65 @@ def _check_locations(store, repos, dest, folder=None, current=None):
         for field in ("path", "workdir"):
             if other.get(field):
                 path = _configured(other[field])
-                if _overlap(path, dest):
-                    raise ValueError("路径与其他群组的目录重叠")
+                if dest is not None and _overlap(path, dest):
+                    raise ValueError(WORKDIR_REFUSED["group"][1])
                 if folder and _overlap(path, folder):
-                    raise i18n.coded(ValueError("路径与其他群组的目录重叠"), "workdir_overlap")
+                    raise _refused("group")
     if folder and _overlap(folder, store.data.resolve()):
-        raise i18n.coded(ValueError("工作目录不能与 Dot Bridge 数据目录重叠"), "workdir_overlap")
-    if folder and _overlap(folder, dest):
-        raise i18n.coded(ValueError("工作目录与 Dot Bridge 克隆重叠"), "workdir_overlap")
+        raise _refused("data")
+    if folder and dest is not None and _overlap(folder, dest):
+        raise _refused("clone")
 
 
-def _workdir(value, key=None, *, remote="origin"):
-    """A folder chosen as a group's working folder: the root of a clone of the group's repository, not the home
-    folder, a drive root or install files. The installation's work subtree is reserved for workspaces. remote: the
-    remote that is the repository (a device card's project folder may have it as Dot Bridge's own remote)."""
-    if not isinstance(value, (str, Path)) or not str(value).strip():
-        raise i18n.coded(ValueError("请选择 Git 工作树根目录"), "workdir_invalid")
+def check_workdir(folder, key=None, *, offline=False, remote="origin", store=None, repos=(), clone=None, current=None):
+    """The folder, resolved, when it may be a group's working folder; else ValueError, coded as in WORKDIR_REFUSED.
+    The one check of a working folder: when joining, creating a bridge and linking (the working folder card, the setup
+    wizard's last step, the handoff dialog, link-workdir), for a device card's project folder, and for the folder a
+    handoff works in (handoff._usable_folder, offline).
+
+    It is there, a folder, and not misplaced. Unless offline (no Git process then, and nothing in the folder is
+    looked at), it is the root of a clone of the group's repository on GitHub (key; None: of any); remote: the
+    remote that is the repository (a device card's project folder may have it as Dot Bridge's own remote). With
+    store, it also has nothing in common with Dot Bridge's data, with clone (the group's own; None: not known yet) and
+    with the folders of the other groups in repos (all but current, the group's entry)."""
+    if not isinstance(folder, (str, Path)) or not str(folder).strip():
+        raise _refused("root")
     try:
-        path = Path(value).expanduser().resolve(strict=True)
+        path = Path(folder).expanduser().resolve(strict=True)
         if not path.is_dir():
             raise FileNotFoundError(path)
     except (OSError, RuntimeError, ValueError):
-        raise i18n.coded(ValueError("找不到该文件夹"), "workdir_invalid") from None
-    if path.parent == path or path == Path.home().resolve():
-        raise i18n.coded(ValueError("工作目录不能是用户主目录或磁盘根目录"), "workdir_invalid")
-    if _overlap(path, ROOT) and not path.is_relative_to(ROOT / "work"):
-        raise i18n.coded(ValueError("工作目录不能与 Dot Bridge 安装目录重叠"), "workdir_overlap")
-    return _clone_root(path, key, remote)
+        raise _refused("missing") from None
+    why = misplaced(path, Path.home().resolve(), ROOT)
+    if why:
+        raise _refused(why)
+    if not offline:
+        _clone_root(path, key, remote)
+    if store is not None:
+        _check_locations(store, repos, clone, path, current)
+    return path
+
+
+def check_folders(store, repos, key, clone, workdir=None, current=None):
+    """The folders of a group being joined, created or linked: the working folder chosen for it, resolved
+    (check_workdir), None without one; the place of its clone is looked at either way."""
+    if workdir is not None:
+        return check_workdir(workdir, key, store=store, repos=repos, clone=clone, current=current)
+    _check_locations(store, repos, clone, current=current)
+    return None
+
+
+def check_default_workdir(folder, lang):
+    """The default working folder, as the setup wizard saves it: the absolute path of any folder, there already or
+    to be made in one that is (saving makes none). It only says where the folder picker opens and where clones are
+    looked for, so check_workdir's rules are not for it."""
+    try:
+        valid = (isinstance(folder, str) and folder.isprintable() and Path(folder).is_absolute()
+                 and (Path(folder).is_dir() or (not Path(folder).exists() and Path(folder).parent.is_dir())))
+    except (OSError, ValueError):
+        valid = False
+    if not valid:
+        raise not_a_folder(lang)
 
 
 def _clone_root(path, key, remote="origin"):
@@ -167,13 +242,14 @@ def _clone_root(path, key, remote="origin"):
     except GitError:
         top = ""
     if not top or Path(top).resolve() != path:
-        raise i18n.coded(ValueError("请选择 Git 工作树根目录"), "workdir_invalid")
+        raise _refused("root")
     origin = git.run("config", "--get", f"remote.{remote}.url", check=False).stdout.decode("utf-8", "replace").strip()
-    if not origin.startswith(("https://github.com/", "git@github.com:")):
-        raise i18n.coded(ValueError("工作目录的 origin 与群组不符"), "workdir_mismatch")
-    actual = parse_link(origin)
-    if key and actual.casefold() != key.casefold():
-        raise i18n.coded(ValueError("工作目录的 origin 与群组不符"), "workdir_mismatch")
+    try:
+        actual = github_repo(origin)
+    except ValueError:
+        actual = None   # it is the folder that is refused: nobody typed this link
+    if actual is None or key and actual.casefold() != key.casefold():
+        raise _refused("origin")
     return path
 
 
@@ -372,8 +448,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                     can_request=existing.get("readonly_reason") == "没有推送权限"  # i18n: wire
                     and not info["permissions"].get("push"))
     dest, reuse = clone_destination(store, key, clone_dir)
-    folder = _workdir(workdir, key) if workdir is not None else None
-    _check_locations(store, config["repos"], dest, folder)
+    folder = check_folders(store, config["repos"], key, dest, workdir)
     root = locations.root_of_config(config_path)
     # 未审文件不检出。预检只使用自动清理的临时克隆，发布时在目标卷上暂存。
     with clone_stage(store, key, dest, dry_run or reuse) as stage:
@@ -572,8 +647,7 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         if entry is None:
             raise ValueError("群组未添加")
         key = group_key(entry)
-        folder = _workdir(workdir, key) if workdir is not None else None
-        _check_locations(store, config["repos"], _configured(entry["path"]), folder, current=entry)
+        folder = check_folders(store, config["repos"], key, _configured(entry["path"]), workdir, current=entry)
         root = locations.root_of_config(config_path)
         previous = _configured(entry["workdir"]) if entry.get("workdir") else None
         same = previous is not None and previous == folder
@@ -699,7 +773,7 @@ def _remove_plan(store, config, entry, *, include_clone=True):
     if include_clone and path == managed:
         _check_locations(store, config["repos"], managed.parent, None, current=entry)
         if entry.get("workdir") and _overlap(managed.parent, _configured(entry["workdir"])):
-            raise ValueError("工作目录与 Dot Bridge 克隆重叠")
+            raise ValueError(WORKDIR_REFUSED["clone"][1])
         files.add(managed.parent)
     writes = {p: v for p, v in ((store.path, state), (settings_path, settings)) if v != read_json(p, {})}
     validated = {_safe_child(store.data, p.relative_to(store.data)) for p in files}
