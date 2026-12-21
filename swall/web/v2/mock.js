@@ -691,6 +691,7 @@
       {
         group: "demo/reed-songs",
         label: "芦苇声库",  // i18n: preview
+        exposure: "public",
         me: "mistfin",
         unread: 0,
         new: 0,
@@ -1938,6 +1939,12 @@
     return null;
   }
 
+  // Whether a made-up repository is public (repoinfo on the backend): by its name, for the preview.
+  function mockExposure(slug) {
+    var low = String(slug || "").toLowerCase();
+    return low.indexOf("public") !== -1 ? "public" : low.indexOf("internal") !== -1 ? "internal" : "private";
+  }
+
   function findMockGroupCasefold(key) {
     if (!key) return null;
     var low = String(key).toLowerCase();
@@ -2076,7 +2083,8 @@
         readonly: Boolean(g.readonly),
         readonly_reason: g.readonly_reason || null,
         awaiting_write: Boolean(g.awaiting_write),
-        error: g.error || null
+        error: g.error || null,
+        exposure: g.exposure || "private"
       };
       if (g.workdir) row.workdir = g.workdir;   // as drawer_data: only when one is linked
       return row;
@@ -3176,6 +3184,7 @@
         group: groupObj.group,
         label: groupObj.label || groupObj.group,
         me: groupObj.me,
+        exposure: groupObj.exposure || "private",
         sha: mockCommit,
         truncated: 0,
         members: members,
@@ -4024,7 +4033,7 @@
       if (low.indexOf("nobridge") !== -1 || low.indexOf("new") !== -1 || low.indexOf("empty") !== -1) {
         return Promise.resolve({ok: false, status: "no_bridge", code: "no_bridge", branch: branch || "develop",
           path: cloneDir || "/demo/moonfen/groups/mock-new/repo", reuse: false, can_create: !low.includes("readonly"),
-          workdir_candidates: mockCheckCandidates(slug, cloneDir)});
+          exposure: mockExposure(slug), workdir_candidates: mockCheckCandidates(slug, cloneDir)});
       }
       if (low.indexOf("nomember") !== -1 || low.indexOf("denied") !== -1) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.ask_member_to_add") });
@@ -4036,7 +4045,7 @@
           status: "只读加入",  // i18n: wire
           reason: NO_PUSH_REASON,
           code: "readonly", path: cloneDir || "/demo/moonfen/groups/mock-ro/repo",
-          workdir: null,
+          workdir: null, exposure: mockExposure(slug),
           workdir_candidates: mockCheckCandidates(slug, cloneDir),
           me: mockState.me,
           branch: branch || "develop",
@@ -4049,7 +4058,7 @@
         status: "将加入",  // i18n: wire
         reason: "",
         code: "ready", path: cloneDir || "/demo/moonfen/groups/mock-new/repo",
-        workdir: null,
+        workdir: null, exposure: mockExposure(slug),
         workdir_candidates: mockCheckCandidates(slug, cloneDir),
         me: mockState.me,
         branch: branch || "develop",
@@ -4096,6 +4105,7 @@
           not_scanned: false,
           last_activity: nowIso,
           scope: "bridge",
+          exposure: check.exposure || "private",
           reminder_mode: mockState.reminder_mode,
           reminder_follow: true,
           readonly: isReadonly,
@@ -4159,6 +4169,7 @@
         me: me,
         platform: plat,
         agents_line: withAgents,
+        exposure: mockExposure(slug), public_ack: mockExposure(slug) === "public",
         clone_dir: cloneDir || "/demo/moonfen/groups/mock-new/repo", reuse: false, code: "ready",
         workdir: workdir || null,
         files: files,
@@ -4168,11 +4179,11 @@
       return Promise.resolve(Object.assign({ ok: true }, clone(receipt)));
     },
 
-    createBridgeConfirm: function (link, previewHash, confirm, workdir) {
+    createBridgeConfirm: function (link, previewHash, confirm, workdir, publicOk) {
       var cleanWorkdir = (typeof workdir === "string" && workdir.trim()) ? workdir.trim() : null;
       var flag = confirm === true;
       if (isPywebviewPresent()) {
-        return callApi("client_create_bridge_confirm", [link, previewHash, flag, cleanWorkdir]);
+        return callApi("client_create_bridge_confirm", [link, previewHash, flag, cleanWorkdir, publicOk === true]);
       }
       if (!flag || typeof previewHash !== "string" || !previewHash) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.bridge_confirm_first") });
@@ -4881,7 +4892,8 @@
         warnings: [],
         status_path: null,
         status_line: null,
-        status_sha256: null
+        status_sha256: null,
+        exposure: (findMockGroup(group) || {}).exposure || "private"
       });
     },
 

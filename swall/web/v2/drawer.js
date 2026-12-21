@@ -159,6 +159,7 @@
   var addJoinErrorEl = document.getElementById("add-join-error");
   var addJoinProgressEl = document.getElementById("add-join-progress");
   var bridgeRepoBannerEl = document.getElementById("bridge-repo-banner");
+  var bridgeFormExposureEl = document.getElementById("bridge-form-exposure");
   var bridgePlatformEl = document.getElementById("bridge-platform");
   var bridgeAgentsLineEl = document.getElementById("bridge-agents-line");
   var bridgeWorkdirEl = document.getElementById("bridge-workdir");
@@ -166,6 +167,7 @@
   var bridgeFormErrorEl = document.getElementById("bridge-form-error");
   var bridgePreviewMetaEl = document.getElementById("bridge-preview-meta");
   var bridgeAgentsCalloutEl = document.getElementById("bridge-agents-callout");
+  var bridgeExposureCalloutEl = document.getElementById("bridge-exposure-callout");
   var bridgePreviewFilesEl = document.getElementById("bridge-preview-files");
   var bridgePushNoticeEl = document.getElementById("bridge-push-notice");
   var bridgePushProgressEl = document.getElementById("bridge-push-progress");
@@ -896,7 +898,8 @@
     write_granted: { tone: "perm" },
     joined_group: { tone: "group" },
     announcement: { tone: "announce" },
-    update: { tone: "update" }
+    update: { tone: "update" },
+    repo_public: { tone: "public" }
   };
 
   var REMIND_MODES = ["focus", "normal", "dnd"];
@@ -3258,7 +3261,16 @@
       labelEl.className = "nav-item-label";
       labelEl.textContent = labelText;
       labelEl.title = labelText !== gid ? labelText + " (" + gid + ")" : labelText;
-      labelCol.appendChild(labelEl);
+      // The name's line: the name, cut short with an ellipsis, then its tags. A tag that comes or goes leaves the
+      // row's height, and so the rows below, where they are.
+      var nameLine = document.createElement("span");
+      nameLine.className = "group-name-line";
+      nameLine.appendChild(labelEl);
+      // The tags come from group_tags.js, which drawer.html loads first (the chat card's title has the same);
+      // without it there are none.
+      var nameTags = window.DotBridgeGroupTags ? window.DotBridgeGroupTags.build(g) : null;
+      if (nameTags) nameLine.appendChild(nameTags);
+      labelCol.appendChild(nameLine);
 
       if (g.awaiting_write) {
         var awaitingRow = document.createElement("span");
@@ -3739,7 +3751,8 @@
         reminder_follow: g.reminder_follow !== false,
         readonly: Boolean(g.readonly),
         readonly_reason: g.readonly_reason || "",
-        awaiting_write: Boolean(g.awaiting_write)
+        awaiting_write: Boolean(g.awaiting_write),
+        exposure: g.exposure || ""
       };
     });
     var pending = (data.pending || []).map(function (p) {
@@ -5238,8 +5251,29 @@
       addGroupSecondaryBtnEl.textContent = T("groupadmin.back_edit_btn");
       addGroupSecondaryBtnEl.disabled = busy;
       addGroupPrimaryBtnEl.textContent = T("groupadmin.confirm_push_btn");
-      addGroupPrimaryBtnEl.disabled = busy;
+      addGroupPrimaryBtnEl.disabled = busy || Boolean(prev && prev.public_ack && !flow.publicAck);
+      var ackBox = document.getElementById("bridge-public-ack");
+      if (ackBox) ackBox.disabled = busy;
     }
+  }
+
+  // Who can read the repository, said where a group is checked and a bridge prepared (backend repoinfo): public and
+  // internal everywhere; that it could not be told only where withUnknown (the bridge's preview). "" for nothing.
+  function exposureLineKey(exposure, withUnknown) {
+    if (exposure === "public") return "common.exposure_public_line";
+    if (exposure === "internal") return "common.exposure_internal_line";
+    if (exposure === "unknown" && withUnknown) return "common.exposure_unknown_line";
+    return "";
+  }
+
+  // A fixed line under the head of a check (not a warning to close), said again in a new language.
+  function appendCheckExposure(res) {
+    var key = exposureLineKey(res.exposure, false);
+    if (!key) return;
+    var line = document.createElement("div");
+    line.className = "sheet-exposure" + (res.exposure === "public" ? " is-public" : "");
+    sayText(line, key);
+    addGroupCheckResultEl.appendChild(line);
   }
 
   function renderAddGroupCheckResult(res) {
@@ -5271,6 +5305,7 @@
         sayText(pill, "groupadmin.no_bridge_pill");
         head.appendChild(pill);
         addGroupCheckResultEl.appendChild(head);
+        appendCheckExposure(res);
 
         sayText(desc, res.can_create ? "groupadmin.can_create_desc" : "groupadmin.create_needs_push_desc");
         addGroupCheckResultEl.appendChild(desc);
@@ -5330,6 +5365,7 @@
         head.appendChild(roKey);
       }
       addGroupCheckResultEl.appendChild(head);
+      appendCheckExposure(res);
 
       sayText(desc, function () {
         var reason = readonlyReasonText(res.reason);
@@ -5347,6 +5383,7 @@
         head.appendChild(okKey);
       }
       addGroupCheckResultEl.appendChild(head);
+      appendCheckExposure(res);
 
       var readyKey = res.branch
         ? (res.me ? "groupadmin.join_ready_desc" : "groupadmin.join_ready_desc_branch")
@@ -5425,6 +5462,7 @@
       link: "",
       checkResult: null,
       bridgePreview: null,
+      publicAck: false,
       expandedFiles: {},
       busy: false
     };
@@ -5556,6 +5594,12 @@
     flow.step = "bridge-form";
     flow.bridgePreview = null;
     sayText(bridgeRepoBannerEl, "groupadmin.bridge_target_repo", { repo: flow.link });
+    var exposure = flow.checkResult && flow.checkResult.exposure;
+    var formLine = exposureLineKey(exposure, false);
+    bridgeFormExposureEl.className = "sheet-exposure" + (exposure === "public" ? " is-public" : "") +
+      (formLine ? "" : " is-hidden-el");
+    if (formLine) sayText(bridgeFormExposureEl, formLine);
+    else bridgeFormExposureEl.textContent = "";
     bridgePlatformEl.value = detectDefaultPlatform();
     bridgeAgentsLineEl.checked = false;
     if (!bridgeWorkdirEl.value.trim() && addGroupWorkdirEl.value.trim()) {
@@ -5581,6 +5625,7 @@
     }
     metaRows.push({ label: T("groupadmin.meta_preview_hash"), value: prev.preview_hash || "", isHash: true });
     renderPreviewMetaCard(bridgePreviewMetaEl, metaRows);
+    renderBridgeExposure(prev);
 
     var filesObj = (prev.files && typeof prev.files === "object") ? prev.files : {};
     var allPaths = Object.keys(filesObj).sort();
@@ -5633,6 +5678,58 @@
 
     var repoDisplay = prev.key || state.addFlow.link;
     bridgePushNoticeEl.textContent = T("groupadmin.bridge_push_notice", { repo: repoDisplay });
+    if (prev.public_ack) {   // next to the button: why it stays grey until the tick at the top of the preview
+      var ackHint = document.createElement("div");
+      ackHint.textContent = T("common.exposure_public_ack_hint");
+      bridgePushNoticeEl.appendChild(ackHint);
+    }
+  }
+
+  // Who can read the repository the bridge goes to, at the top of its preview. A public one in the style of the
+  // AGENTS.md line, with a tick of its own: the push is confirmed only once it is ticked (prev.public_ack: the
+  // backend binds the tick to the preview and wants it again with the confirmation).
+  function renderBridgeExposure(prev) {
+    var el = bridgeExposureCalloutEl;
+    clearChildren(el);
+    var key = exposureLineKey(prev.exposure, true);
+    if (!key) {
+      el.className = "is-hidden-el";
+      return;
+    }
+    if (!prev.public_ack) {
+      el.className = "sheet-exposure";
+      el.textContent = T(key);
+      return;
+    }
+    el.className = "preview-agents-callout preview-exposure-callout";
+    var head = document.createElement("div");
+    head.className = "preview-agents-head";
+    var badge = document.createElement("span");
+    badge.className = "pill-warn";
+    badge.textContent = T("common.exposure_public_badge");
+    var title = document.createElement("span");
+    title.textContent = T("common.exposure_public_body");   // the badge says "public repository"
+    head.appendChild(badge);
+    head.appendChild(title);
+    el.appendChild(head);
+    var row = document.createElement("label");
+    row.className = "sheet-check-row";
+    var box = document.createElement("input");
+    box.className = "sheet-checkbox";
+    box.type = "checkbox";
+    box.id = "bridge-public-ack";
+    box.checked = Boolean(state.addFlow.publicAck);
+    box.disabled = Boolean(state.addFlow.busy);
+    box.addEventListener("change", function () {
+      state.addFlow.publicAck = box.checked;
+      renderAddGroupSheet();
+    });
+    var copy = document.createElement("span");
+    copy.className = "setting-label";
+    copy.textContent = T("common.exposure_public_ack");
+    row.appendChild(box);
+    row.appendChild(copy);
+    el.appendChild(row);
   }
 
   function requestBridgePreview() {
@@ -5655,6 +5752,7 @@
         return;
       }
       flow.bridgePreview = res;
+      flow.publicAck = false;   // a new preview is ticked anew
       flow.expandedFiles = {};
       flow.step = "bridge-preview";
       setBoxMessage(bridgePreviewErrorEl, "");
@@ -5668,6 +5766,8 @@
   function confirmBridgePush() {
     var flow = state.addFlow;
     if (flow.busy || !flow.bridgePreview) return;
+    var publicOk = Boolean(flow.publicAck);
+    if (flow.bridgePreview.public_ack && !publicOk) return;
     var link = flow.link || flow.bridgePreview.key;
     var previewHash = flow.bridgePreview.preview_hash;
     var workdir = bridgeWorkdirEl.value.trim() || null;
@@ -5677,7 +5777,7 @@
     sayBox(bridgePushProgressEl, "groupadmin.pushing_bridge_progress");
     renderAddGroupSheet();
 
-    window.DotBridgeData.createBridgeConfirm(link, previewHash, true, workdir).then(function (res) {
+    window.DotBridgeData.createBridgeConfirm(link, previewHash, true, workdir, publicOk).then(function (res) {
       flow.busy = false;
       setBoxMessage(bridgePushProgressEl, "");
       if (!res || res.ok === false) {
@@ -6430,7 +6530,8 @@
     member_left: "notices.kind_member",
     write_granted: "notices.kind_permission",
     joined_group: "notices.kind_joined_group",
-    announcement: "notices.kind_announcement"
+    announcement: "notices.kind_announcement",
+    repo_public: "notices.kind_public"
   };
 
   // A message box of the notices sheet keeps how its text was made, so a language switch while it is on screen

@@ -40,7 +40,8 @@ ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "swall" / "web" / "v2"
 CATALOG_DIR = WEB / "i18n"
 PAGES = ("drawer.html", "chat.html", "setup.html")
-SCRIPTS = ("drawer.js", "chat.js", "mock.js", "setup.js", "devices.js", "i18n.js", "handoff_dialog.js")
+SCRIPTS = ("drawer.js", "chat.js", "mock.js", "setup.js", "devices.js", "i18n.js", "handoff_dialog.js",
+           "group_tags.js")
 LANGS = ("zh", "en", "ja")
 CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\u3000-\u303f]")
 KANA_HAN = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")

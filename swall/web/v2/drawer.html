@@ -23,6 +23,7 @@
   <script src="mock.js"></script>
   <script src="devices.js" defer></script>
   <script src="handoff_dialog.js" defer></script>
+  <script src="group_tags.js" defer></script>
   <script src="drawer.js" defer></script>
 </head>
 <body>
@@ -212,6 +213,7 @@
         <!-- 第二步：建桥选项 -->
         <div class="sheet-step is-hidden-el" id="add-step-bridge-form">
           <div class="sheet-info-box" id="bridge-repo-banner" data-i18n-js></div>
+          <div class="sheet-exposure is-hidden-el" id="bridge-form-exposure" data-i18n-js></div>
 
           <div class="sheet-field">
             <label class="setting-label" for="bridge-platform" data-i18n="groupadmin.platform_label">本机平台</label>
@@ -244,6 +246,7 @@
         <!-- 第三步：建桥预览与推送确认 -->
         <div class="sheet-step is-hidden-el" id="add-step-bridge-preview">
           <div class="preview-meta-card" id="bridge-preview-meta"></div>
+          <div class="is-hidden-el" id="bridge-exposure-callout" data-i18n-js></div>
           <div class="preview-agents-callout is-hidden-el" id="bridge-agents-callout" data-i18n-js></div>
           <div class="preview-files-list" id="bridge-preview-files"></div>
           <div class="preview-push-notice" id="bridge-push-notice" data-i18n-js></div>

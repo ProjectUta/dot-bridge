@@ -515,7 +515,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 信箱通知和待办邀请通过独立 API 获取，信件历史、未读、待审、pending、提醒弹窗及 AI 交接均不计入这两类记录。
 
-每个群含布尔字段 `awaiting_write`（只读且已发送加入请求）。关联了工作目录的群另带 `workdir`（本机的绝对路径，见 `client_link_workdir`），没关联时没有这个字段。待审信件也带有发信人的 `departed`。
+每个群含布尔字段 `awaiting_write`（只读且已发送加入请求），以及 `exposure`（本机最近一次查到的仓库可见性，取值同 `client_add_group_check`，还没查过时为 `unknown`，不联网；`public` 时群名那一行末尾一直带“公开”标签）。关联了工作目录的群另带 `workdir`（本机的绝对路径，见 `client_link_workdir`），没关联时没有这个字段。待审信件也带有发信人的 `departed`。
 
 `hotkey` 是设置里的全局快捷键（空串表示关闭）。`hotkey_ready` 表示它此刻能用：由 Windows 的托盘注册，程序运行时都能用，与登录时启不启动无关；托盘不在（它崩了）时、这个组合键被别的程序占着没注册上时（托盘写进 tray.json 后可见页面随即收到刷新通知）、以及 macOS 上为 false，页面底栏这时不显示快捷键提示，边缘呼出条的提示只写点击。
 
@@ -632,6 +632,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 信件行另有：`archives`（我未读时：我是最后一个没读的人，标为已读会把信移入 archive/）；`handled`（不在待审时，本机对它做过什么：`{status, at}`，status 为 `ignored`、`marked_read`、`read_elsewhere` 或旧数据的 `replied`，at 为时刻，旧数据为 null）；`local_unread`（本机标为未读、远端仍是已读：`{at}`；这时 `pending` 为 true，信可能已在 archive/；只给队列里的这一版，已忽略的不给）。
 
 `members` 为在群候选对象，含 `id`、`display_name`、`departed`。`member_info` 保留完整历史成员信息，`messages[].departed` 标识已退出的发信人。
+
+`exposure` 同 `drawer_data().groups[].exposure`：`public` 时标题的群名后面带同样的“公开”标签。
 
 `messages[].seen` 表示本机已打开当前 inbox 信件的这个 blob。归档行返回 false。`unread` 由本人回执决定，展开信件后仍可为 true。
 

@@ -17,6 +17,7 @@ from .setupapi import SETUP_STEPS, SetupApi
 from .groups import analysis_allowed, group_key, group_label, require_writable
 from . import parser
 from .parser import valid_filename
+from . import repoinfo
 from . import settings as prefs
 from .settings import CLOSE_ACTIONS, THEMES   # webui takes CLOSE_ACTIONS from here
 from . import analyze, announcements, outbox, backends, changes, desktop, gitio, health, history, i18n, richtext, send, verdict
@@ -469,7 +470,8 @@ class ClientApi(SetupApi):
             label = group_label(repo)
             mode, follow = backends.reminder_setting(settings, group)
             summary = dict(group=group, label=label, me=repo["me"], scope=repo.get("scope", "repo"),
-                           reminder_mode=mode, reminder_follow=follow, last_activity=None)
+                           reminder_mode=mode, reminder_follow=follow, last_activity=None,
+                           exposure=repoinfo.exposure(state, repo.get("github")))
             if repo.get("readonly"):
                 summary.update(readonly=True, readonly_reason=repo.get("readonly_reason") or _READONLY)
             if isinstance(repo.get("workdir"), str) and repo["workdir"]:
@@ -1127,7 +1129,9 @@ class ClientApi(SetupApi):
             focus = target["filename"]
             if any(w["sha"] == target.get("warning") for w in result["warnings"]):
                 focus = changes.WARNING_FOCUS_PREFIX + target["warning"]
-        return dict(result, ok=True, me=self._repos[group]["me"], messages=messages, focus=focus, theme=self.client_theme())
+        exposure = repoinfo.exposure(self._snapshot()[0], self._repos[group].get("github"))   # the title's tag
+        return dict(result, ok=True, me=self._repos[group]["me"], messages=messages, focus=focus, theme=self.client_theme(),
+                    exposure=exposure)
 
     def _topic(self, group, filename):
         if not isinstance(filename, str) or not valid_filename(filename):

@@ -1686,6 +1686,15 @@ html:not([data-preview="1"]) .edge-peek { display: none; }
 }
 
 .chat-title-col { min-width: 0; position: relative; }
+.chat-title-line {
+  display: flex;
+  align-items: center;
+  gap: var(--df-sp-3);
+  min-width: 0;
+}
+.chat-title-line .chat-title {
+  min-width: 0;
+}
 .chat-title {
   font-size: var(--df-fs-px-15p5);
   font-weight: 650;
@@ -2847,6 +2856,25 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
 .send-confirm-status.is-hidden-el {
   display: none;
 }
+/* Who can read the letter: fixed, not a warning to close. A public repository's in the warning tone. */
+.send-confirm-exposure {
+  padding: var(--df-sp-px-5) var(--df-sp-4);
+  border-radius: var(--df-rad-sm);
+  background: var(--surface-solid);
+  border: var(--df-bw-1) solid var(--hairline);
+  color: var(--ink-secondary);
+  font-size: var(--df-fs-sm);
+  line-height: 1.4;
+}
+.send-confirm-exposure.is-public {
+  background: var(--df-color-fill-warning);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+  font-weight: 600;
+}
+.send-confirm-exposure.is-hidden-el {
+  display: none;
+}
 .send-confirm-preview {
   font-size: var(--df-fs-body);
   line-height: 1.5;
@@ -3887,6 +3915,43 @@ html[data-theme="dark"] .warning-file-status.is-del {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The name's line of a group (its sidebar row, the chat card's title): the name takes the ellipsis, the small tags
+   after it ("Public") keep their width. A tag is no taller than the name, so it never moves the rows below. */
+.group-name-line {
+  display: flex;
+  align-items: center;
+  gap: var(--df-sp-3);
+  min-width: 0;
+  max-width: 100%;
+}
+.group-name-line .nav-item-label {
+  min-width: 0;
+}
+.group-name-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--df-sp-2);
+  flex-shrink: 0;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.group-nav-btn:hover .group-name-tags,
+.group-nav-btn.is-active .group-name-tags {
+  transform: translateX(var(--df-size-6));
+}
+.group-name-tag {
+  padding: 0 var(--df-sp-3);
+  border-radius: var(--df-rad-pill);
+  border: var(--df-bw-1) solid var(--card-border);
+  font-size: var(--df-fs-2xs);
+  font-weight: 550;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.group-name-tag.is-public {
+  background: var(--df-color-warning-soft);
+  border-color: var(--df-color-warning-line);
+  color: var(--amber-text);
+}
 .group-indicators {
   margin-left: auto;
   display: inline-flex;
@@ -4484,6 +4549,25 @@ html[data-theme="dark"] .status-pill--danger {
   gap: var(--df-sp-px-3);
   min-width: 0;
 }
+/* Who can read the repository, under a check's head and on the bridge's pages: a fixed line. */
+.sheet-exposure {
+  min-width: 0;
+  max-width: 100%;
+  padding: var(--df-sp-px-5) var(--df-sp-4);
+  border-radius: var(--df-rad-sm);
+  background: var(--surface-subtle);
+  border: var(--df-bw-1) solid var(--hairline);
+  color: var(--ink-secondary);
+  font-size: var(--df-fs-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.sheet-exposure.is-public {
+  background: var(--amber-surface);
+  border-color: var(--amber-border);
+  color: var(--amber-text);
+  font-weight: 600;
+}
 
 /* 预览元信息、AGENTS.md 醒目提示、文件手风琴与等宽只读代码块 */
 .preview-meta-card {
@@ -5017,6 +5101,10 @@ html[data-theme="dark"] .notice-kind-tag--group {
 .notice-kind-tag--announce {
   color: var(--amber-text);
   background: var(--amber-bg);
+}
+.notice-kind-tag--public {
+  color: var(--amber-text);
+  background: var(--df-color-warning-badge);
 }
 .notice-kind-tag--update {
   color: var(--df-color-info);
