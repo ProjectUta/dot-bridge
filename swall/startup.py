@@ -39,6 +39,15 @@ class Foreign(ValueError):
     """A shortcut by our name that is not this installation's (another installation's, or one the user changed)."""
 
 
+def left_behind(target, args, wanted):
+    """Whether a shortcut is one an installation no longer there left (its folder moved, or deleted by hand, and
+    this one installed elsewhere): our launcher with our arguments (wanted), in a folder that holds no installation
+    any more. The rule the apps entry is taken over by (registration.installation): the shortcut follows it."""
+    from . import registration
+    return (args == wanted and target.is_absolute() and target.name.casefold() == "dot bridge.exe"
+            and not registration.installation(target.parent))
+
+
 def change(root, enabled):
     """Apply a login preference. On Windows return whether an owned link existed."""
     path = special(7) / "Dot Bridge.lnk"
@@ -49,7 +58,7 @@ def change(root, enabled):
         previous, args = link(path)
         ours = (args == "--autostart" and (previous == target or (
             receipt.is_file() and receipt.read_bytes() == hashlib.sha256(path.read_bytes()).hexdigest().encode()
-            and not previous.exists())))
+            and not previous.exists()))) or left_behind(previous, args, "--autostart")
         if not ours:
             raise Foreign(str(path))
         if not enabled:
@@ -70,8 +79,9 @@ def change(root, enabled):
 
 
 def clean_links(root):
-    """Removes this installation's shortcuts: at sign-in, on the desktop, in the Start menu. One by the same name that
-    is not this installation's (another installation's, one the user changed) is kept and returned, never a failure:
+    """Removes this installation's shortcuts: at sign-in, on the desktop, in the Start menu, and those an installation
+    no longer there left (left_behind). One by the same name that is not this installation's (another
+    installation's, one the user changed) is kept and returned, never a failure:
     uninstalling does not wait on the user deleting someone else's shortcut. Raises with what could not be removed
     or checked, after trying every one, and those it kept (kept)."""
     errors, kept = [], []
@@ -92,7 +102,7 @@ def clean_links(root):
             if not os.path.lexists(path):
                 continue
             target, args = link(path)
-            if target == root / "Dot Bridge.exe" and not args:
+            if target == root / "Dot Bridge.exe" and not args or left_behind(target, args, ""):
                 path.unlink()
             elif (saved.get("root") == str(root) and
                   saved.get(key, "").lower() == hashlib.sha256(path.read_bytes()).hexdigest()):

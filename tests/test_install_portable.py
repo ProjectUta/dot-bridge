@@ -84,6 +84,46 @@ class LifecycleTests(unittest.TestCase):
                 startup.change(self.root, False)
             self.assertTrue(path.exists())
 
+    def test_shortcuts_left_by_an_installation_gone_follow_this_one(self):
+        # Installed again elsewhere after the folder was deleted by hand: its shortcuts point into a folder with no
+        # installation left in it. As with the apps entry, they are this installation's to take over: start at
+        # sign-in is set up, not refused, and uninstalling leaves no dead shortcut. Another installation's, still
+        # there, stays its own.
+        gone, other = self.base / "deleted by hand", self.base / "other"
+        for name in ("installed_commit.txt", "main.py"):
+            (other / name).parent.mkdir(exist_ok=True)
+            (other / name).touch()
+        paths = {kind: self.base / "shell" / str(kind) / "Dot Bridge.lnk" for kind in (2, 7, 16)}
+        for path in paths.values():
+            path.parent.mkdir(parents=True)
+        targets = {}
+
+        def shortcut(kind, target, args):
+            paths[kind].touch()
+            targets[paths[kind]] = (target, args)
+
+        def saved(script, **values):   # WScript saves the shortcut with its target and arguments
+            values["DB_LINK"].touch()
+            targets[values["DB_LINK"]] = (values["DB_TARGET"], "--autostart")
+
+        with (patch.object(startup, "special", side_effect=lambda kind: paths[kind].parent),
+              patch.object(startup, "link", side_effect=lambda path: targets[path]),
+              patch.object(startup, "powershell", side_effect=saved)):
+            shortcut(7, gone / "Dot Bridge.exe", "--autostart")
+            self.assertTrue(startup.change(self.root, True))
+            self.assertEqual(targets[paths[7]], (self.root / "Dot Bridge.exe", "--autostart"))
+            shortcut(2, other / "Dot Bridge.exe", "")
+            shortcut(16, gone / "Dot Bridge.exe", "")
+            self.assertEqual(startup.clean_links(self.root), [str(paths[2])])
+            self.assertEqual({kind: path.exists() for kind, path in paths.items()}, {2: True, 7: False, 16: False})
+            # Found only at uninstalling, the one at sign-in goes too.
+            shortcut(7, gone / "Dot Bridge.exe", "--autostart")
+            self.assertEqual(startup.clean_links(self.root), [str(paths[2])])
+            self.assertFalse(paths[7].exists())
+            shortcut(7, other / "Dot Bridge.exe", "--autostart")
+            with self.assertRaises(startup.Foreign):
+                startup.change(self.root, True)
+
 
     def test_relocation_and_user_paths(self):
         with patch.dict(os.environ), patch.object(tempfile, "tempdir", tempfile.tempdir):
