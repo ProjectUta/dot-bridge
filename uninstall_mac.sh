@@ -27,7 +27,7 @@ is_review_window() {
     esac
     launcher=${line%"$suffix"}
     while [[ $launcher =~ [[:space:]]-[IBSEsu]+$ ]]; do launcher=${launcher% *}; done
-    [[ $launcher == "$executable" || $launcher -ef $executable || $launcher == "$install_dir/venv/bin/python" ||
+    [[ $launcher == "$executable" || $launcher -ef $executable || $launcher == "$(dotbridge_python "$install_dir")" ||
        $launcher =~ ^[Pp]ython([0-9]+(\.[0-9]+)*t?)?$ ]]
 }
 
@@ -149,7 +149,8 @@ Enter 1, 2 or 3: ' 'アンインストール後もグループに残りますか
             *) die_local "无效选择，已取消，什么都没有改动" "Invalid choice. Cancelled; nothing was changed" "無効な選択です。キャンセルしました。何も変更していません" ;;
         esac
     fi
-    local python="$install_dir/venv/bin/python" notify_args=() unmerge_args=()
+    local python notify_args=() unmerge_args=()
+    python=$(dotbridge_python "$install_dir")
     [[ -z $note ]] || notify_args=(--note "$note")
     unmerge_args=(--unmerge-settings "$install_dir")
     # 每种卸载都撤掉本安装写进工作目录的钩子，并按记录收回本安装加的 BRIDGE_ME（使用者自己写的不动）。
