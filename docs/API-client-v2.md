@@ -135,6 +135,7 @@
 - `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
 - `project_instructions` 仅接受布尔值，默认关。打开时在各关联工作目录和「接着做」的文件夹写 `CLAUDE.local.md` 里的交接说明段（先写进该仓库自己的 Git 排除文件；Git 已跟踪它时不写，状态里说明），之后关联的文件夹也写；关闭时只删这一段，用户自己的内容不动。会话钩子不归它管，是各群“工作目录…”卡片上的勾选（见 `client_link_workdir`）。
 - `global_instructions` 仅接受布尔值，默认关。打开时必须同时带 `global_confirm`（`client_preferences` 的 `global_instructions_preview.confirm`），即窗口已经给用户看过写什么、写到哪；内容已变时返回 `code: "preview_changed"`，什么都不写。打开后只写当时给看的那些文件（Claude Code 全局 `CLAUDE.md`、Codex CLI 全局 `AGENTS.md`、Antigravity 全局 `GEMINI.md` 中存在的），以后才装的工具要重新打开才写。关闭时只删这一段。启动、升级、换语言、设备名单变化只更新已写的段，不新写。
+- `group_list_quiet_open` 仅接受布尔值，默认 false：侧边栏群列表末尾“较久没有动静”是否展开，随 `drawer_data` 返回。
 - `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。添加群组和群的“工作目录…”卡片在本机找工作目录时看它本身、它下一层的文件夹和它的 `owner/name` 子目录，找到的只列出来让用户选，不自动填（见 `client_add_group_check`）。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
 
 ```json
@@ -517,7 +518,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 `hotkey` 是设置里的全局快捷键（空串表示关闭）。`hotkey_ready` 表示它此刻能用：由 Windows 的托盘注册，程序运行时都能用，与登录时启不启动无关；托盘不在（它崩了）时、这个组合键被别的程序占着没注册上时（托盘写进 tray.json 后可见页面随即收到刷新通知）、以及 macOS 上为 false，页面底栏这时不显示快捷键提示，边缘呼出条的提示只写点击。
 
-群列表按 `last_activity` 倒序，同一时间按 `label` 升序，无时间的群排在最后。时间取已检查快照中收件箱和归档的最新信件文件名，以不含时区的 ISO 字符串返回，无可用时间时为 null。`scope` 为 repo 或 bridge。`reminder_mode` 为群的生效模式，`reminder_follow` 表示是否跟随全局。只读群包含 `readonly: true` 和 `readonly_reason`（固定的中文值，见开头的表），旧配置没有存原因时为“该群为只读”。
+群列表的顺序只在 `clientapi.group_order` 一处算（`client_groups`、星标、公告选群也用它），分三段，每个群带 `band`：`active`（有待审告警或扫描错误；或者 14 天内有新信、有未读或待审信、还没扫描过），段内按活动时间倒序，同时间按显示名；`muted`（本机静音且没有告警和错误，按显示名；现在还没有静音，这一段不出现）；`quiet`（其余，按活动时间倒序，侧边栏收进末尾的“较久没有动静”）。活动时间 `activity`（UNIX 时间，秒，可为 null）是本机扫描第一次看到新信的时刻（`state.json` 顶层的 `activity_at`：已检查提交的 inbox 里出现了上一个已检查提交的 inbox 和 archive 都没有的文件名；加入或建桥、群的第一次检查也算），没有记录时退回最新信件文件名里的时间，比现在晚一天以上的当作没有，文件名写成将来的时间不会把群钉在最上面。`last_activity` 仍是已检查快照中收件箱和归档的最新信件文件名里的时间，以不含时区的 ISO 字符串返回，无可用时间时为 null。`alarm` 表示有待审告警。`shown_name` 是显示用的名字：和另一个群的显示名忽略大小写后相同时写成“显示名 · 键”，否则同 `label`；`pending`、`starred` 各行的 `label` 也用它。`starred` 按群列表的顺序排，同一群里保持原顺序。`group_list_quiet_open` 是“较久没有动静”是否展开（本机 `settings.json`，默认 false），用 `client_set_preferences` 改。`scope` 为 repo 或 bridge。`reminder_mode` 为群的生效模式，`reminder_follow` 表示是否跟随全局。只读群包含 `readonly: true` 和 `readonly_reason`（固定的中文值，见开头的表），旧配置没有存原因时为“该群为只读”。
 
 不占用 UI 写锁。`groups[].unread` 统计已检查提交的 inbox 中本人回执未勾选的信件，扣除本机正在同步或已同步的同一版本回执。`groups[].new` 统计其中本机尚未打开当前 blob 的信件，包括已离开待审队列的信件。`groups[].pending` 是该群待审信件数。`pending` 数组先列所有群的未确认告警（`kind: "warning"`），再列信件（`kind: "letter"`）。每群当前已检查的完整提交至多对应一条告警，跨文件累计。单群扫描失败时，该群的 `error` 字段给出原因，其他群的结果照常返回。待确认期间告警的 `is_new` 为 true。待审信件的 `is_new` 表示本机尚未打开当前 blob，与转到状态无关。
 
@@ -535,6 +536,10 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
         "group": "example-org/team-chat",
         "label": "讨论组",
         "last_activity": "YYYY-MM-DDT09:00:00",
+        "activity": 1767225600,
+        "alarm": false,
+        "band": "active",
+        "shown_name": "讨论组",
         "scope": "bridge",
         "reminder_mode": "focus",
         "reminder_follow": false,
@@ -629,7 +634,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 信件行另有：`archives`（我未读时：我是最后一个没读的人，标为已读会把信移入 archive/）；`handled`（不在待审时，本机对它做过什么：`{status, at}`，status 为 `ignored`、`marked_read`、`read_elsewhere` 或旧数据的 `replied`，at 为时刻，旧数据为 null）；`local_unread`（本机标为未读、远端仍是已读：`{at}`；这时 `pending` 为 true，信可能已在 archive/；只给队列里的这一版，已忽略的不给）。
 
-`members` 为在群候选对象，含 `id`、`display_name`、`departed`。`member_info` 保留完整历史成员信息，`messages[].departed` 标识已退出的发信人。
+`shown_name` 同 `drawer_data().groups[].shown_name`，聊天卡片的标题用它。`members` 为在群候选对象，含 `id`、`display_name`、`departed`。`member_info` 保留完整历史成员信息，`messages[].departed` 标识已退出的发信人。
 
 `messages[].seen` 表示本机已打开当前 inbox 信件的这个 blob。归档行返回 false。`unread` 由本人回执决定，展开信件后仍可为 true。
 

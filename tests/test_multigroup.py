@@ -44,6 +44,7 @@ class GroupMigrationTests(unittest.TestCase):
         self.new_id = self.store.item_key(self.new)
         with self.store.edit() as state:
             state.update(repos={"chat": {"last_sha": "a" * 40}}, farewells={"chat": {"sha": "f" * 40}},
+                         activity_at={"chat": 12.5},
                          seen={self.old_id: 12}, shown={self.old_id: 13}, tray_repos=["chat"], tray_letters=[self.old_id],
                          last_ui_launch={"attention": [self.store.key("warning", "chat", "a.md", "b" * 40)]})
         write_json(self.settings, {"remarks": {"alice": "小艾"}, "starred": {"chat": [NAME]}, "language": "en"})
@@ -79,6 +80,7 @@ class GroupMigrationTests(unittest.TestCase):
         self.assertEqual(state["seen"], {self.new_id: 12})
         self.assertEqual(state["shown"], {self.new_id: 13})
         self.assertEqual(list(state["farewells"]), [LEFT])
+        self.assertEqual(state["activity_at"], {LEFT: 12.5})
         self.assertEqual(state["tray_letters"], [self.new_id])
         self.assertEqual(state["tray_repos"], [LEFT])
         self.assertEqual(json.loads(state["last_ui_launch"]["attention"][0])[1], LEFT)
@@ -221,13 +223,22 @@ class GroupScanTests(RepositoryFixture):
             self.assertNotIn(other, note)
             with self.assertRaisesRegex(ValueError, "目标群组"):
                 write_handoff(self.store, items[key], self.api._repos[other])
-        self.assertEqual([(r["group"], r["label"]) for r in self.api.client_groups()], [(LEFT, "讨论"), (RIGHT, "讨论")])
+        # The two names alike are told apart by the key (shown_name); the order is the group list's (group_order).
+        self.assertEqual(sorted((r["group"], r["label"], r["shown_name"]) for r in self.api.client_groups()),
+                         [(LEFT, "讨论", "讨论 · " + LEFT), (RIGHT, "讨论", "讨论 · " + RIGHT)])
+        with patch("swall.announcements.is_admin", return_value=True):   # so are the announcement's groups
+            self.assertEqual(sorted((r["group"], r["label"]) for r in self.api.admin_groups()["groups"]),
+                             [(LEFT, "讨论 · " + LEFT), (RIGHT, "讨论 · " + RIGHT)])
         self.assertTrue(self.api.set_remarks({"alice": "左群"}, LEFT)["ok"])
         self.assertTrue(self.api.star_topic(LEFT, NAME, True)["ok"])
         self.assertTrue(self.api.client_mark_seen(LEFT, NAME)["ok"])
+        drawer = self.api.drawer_data()
+        self.assertEqual([(s["group"], s["label"]) for s in drawer["starred"]], [(LEFT, "讨论 · " + LEFT)])
+        self.assertEqual({(p["group"], p["label"]) for p in drawer["pending"]},
+                         {(LEFT, "讨论 · " + LEFT), (RIGHT, "讨论 · " + RIGHT)})
         for key, display, selected in ((LEFT, "左群", True), (RIGHT, "alice", False)):
             chat = self.api.chat_data(key)
-            self.assertEqual((chat["group"], chat["label"]), (key, "讨论"))
+            self.assertEqual((chat["group"], chat["label"], chat["shown_name"]), (key, "讨论", "讨论 · " + key))
             row, = chat["messages"]
             self.assertEqual((row["group"], row["display_name"], row["seen"], row["starred"]),
                              (key, display, selected, selected))
@@ -333,7 +344,7 @@ class GroupScanTests(RepositoryFixture):
             failures = self.scan()
         self.assertEqual(failures, [LEFT + "：群组离线"])
         self.assertTrue(self.store.read()["repos"][RIGHT]["checked_sha"])
-        self.assertTrue(self.api.client_groups()[0]["error"])
+        self.assertTrue({r["group"]: r for r in self.api.client_groups()}[LEFT]["error"])
 
         contracts = Git.contracts
 
