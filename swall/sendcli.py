@@ -8,8 +8,8 @@ import subprocess
 import sys
 from time import time
 
-from . import bridgeadmin, bridgeupgrade, desktop, groupadmin, history, i18n, outbox, parser, richtext, send
-from .gitio import Git
+from . import bridgeadmin, bridgeroot, bridgeupgrade, desktop, groupadmin, history, i18n, outbox, parser, richtext, send
+from .gitio import Git, GitError
 from . import device_attachments, device_mail, device_project, device_protocol as protocol, device_repo
 from .state import FileLock
 from . import projects, project_archive
@@ -88,6 +88,20 @@ def _profile_diff(git, tip, preview):
     return "\n".join(difflib.unified_diff(old.splitlines(), new.splitlines(), path, path, n=0, lineterm=""))
 
 
+def _others_only(git, reviewed, tip):
+    """Whether the commits after the reviewed one touched other groups' folders (.bridge/groups/) and nothing else,
+    so that this group's files and the rest are as reviewed, and the tip has no name that a checkout could take
+    for another (bridgeroot.tree_alarms). Another group sending on the same branch then does not stop a draft."""
+    try:
+        if not git.is_ancestor(reviewed, tip):
+            return False
+        paths = [path for _, path, *_ in git.changes_since(reviewed, tip)]
+        return (bool(paths) and all(path.startswith(bridgeroot.GROUPS + "/") for path in paths)
+                and not bridgeroot.tree_alarms(git, tip))
+    except GitError:
+        return False
+
+
 def _build(config, repo, store, saved, gh_runner):
     options = saved["options"]
     filename = saved.get("filename")
@@ -106,8 +120,11 @@ def _build(config, repo, store, saved, gh_runner):
     else:
         if repo.get("github") and not bridgeupgrade._has_push(config, repo, gh_runner):
             raise ValueError("没有推送权限")
-    if git.pin(repo["branch"]) != pin:
-        raise ValueError("请先在审核窗口审过再发信")
+    tip = git.pin(repo["branch"])
+    if tip != pin:
+        if not _others_only(git, pin, tip):
+            raise ValueError("请先在审核窗口审过再发信")
+        pin = tip   # only other groups' folders changed since the review: draft on the remote's latest commit
     contracts = git.contracts(pin).decode("utf-8")
     roster = parser.roster_table(contracts)
     absent = parser.parse_absent(contracts)

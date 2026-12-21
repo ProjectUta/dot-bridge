@@ -13,7 +13,7 @@ from functools import cache, partial
 from inspect import Parameter, signature
 from pathlib import Path
 
-from . import backends, changes, desktop, i18n, statuscheck
+from . import backends, bridgeroot, changes, desktop, i18n, statuscheck
 from .bridgetemplate import MINOR_PATHS, UPGRADE_PATHS
 from .groups import analysis_allowed, group_key, group_label
 from .migration import migrate
@@ -90,18 +90,83 @@ def _resolve_authors(config, repo, store, record, gh_runner, refresh):
             live["author_pending"].pop(sha, None)
 
 
+def _roster_at(git, sha, root):
+    """Another group's roster, read as Git.roster reads the default group's."""
+    if "contracts.md" not in git.tree(sha, root):
+        raise ValueError("missing contracts.md")
+    return parse_roster(git.blob(sha, f"{root}/contracts.md").decode("utf-8"))
+
+
 def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pending=True, refresh=None,
-                   pending_authors=None, accepted=None):
+                   pending_authors=None, accepted=None, subgroups_hidden=False):
+    """subgroups_hidden: the default group's checkout leaves .bridge/groups/ out (bridgeroot.subgroups_hidden), so
+    the other groups' folders are not reviewed here. Otherwise their paths pass only by the rules of a real group.
+    The scan keeps it in scan_inputs, which says that the names in the tree at last_sha were checked (new_alarms)."""
     @cache
-    def status_files(sha):
+    def status_files(sha, root=bridgeroot.DEFAULT_ROOT):
         try:
-            return {f"{m}.md" for m in git.roster(sha) if m.upper() not in ("CLAUDE", "AGENTS")}
+            roster = git.roster(sha) if root == bridgeroot.DEFAULT_ROOT else _roster_at(git, sha, root)
+            return {f"{m}.md" for m in roster if m.upper() not in ("CLAUDE", "AGENTS")}
         except (GitError, ValueError):
             return set()
 
     @cache
-    def inbox_at(sha):
-        return git.objects(sha, INBOX)
+    def inbox_at(sha, inbox=INBOX):
+        return git.objects(sha, inbox)
+
+    @cache
+    def roots_at(sha):
+        return bridgeroot.subgroup_roots(git, sha)
+
+    def allowed(root, sha, path, modes, new_oid):
+        """Every group's own files pass by the same rules: a letter in inbox/, one moved from inbox/ to archive/
+        in the range with nothing changed but its ticks, a member's status file; plain files only."""
+        directory, _, name = path.rpartition("/")
+        inbox = f"{root}/inbox"
+        archived = False
+        if directory == f"{root}/archive" and modes == (b"000000", b"100644"):
+            for source_sha, source_oid in removals.get((sha is None, f"{inbox}/{name}"), ()):
+                if source_sha != sha and name in inbox_at(sha or pinned, inbox) and name in inbox_at(pinned, inbox):
+                    continue
+                if source_oid == new_oid:
+                    archived = True
+                else:
+                    with git.mapped_blob(source_oid) as old_raw, git.mapped_blob(new_oid) as new_raw:
+                        archived = same_except_ticks(old_raw, new_raw)
+                if archived:
+                    break
+        passed = ((directory == inbox or archived) and valid_filename(name)
+                  or directory == f"{root}/status" and name in status_files(sha or pinned, root))
+        return passed and set(modes) <= {b"000000", b"100644"}
+
+    def subgroup_path_allowed(sha, path, modes, new_oid):
+        """A path under .bridge/groups/ passes only inside a group that exists at that commit, by its rules."""
+        root = bridgeroot.root_of(path, roots_at(sha or pinned))
+        return root is not None and allowed(root, sha, path, modes, new_oid)
+
+    def tree_alarms(sha):
+        found = bridgeroot.tree_alarms(git, sha)
+        if bridge and subgroups_hidden:
+            # Inside a real group that this checkout leaves out: that group's own files, not to be shown here.
+            found = {path: entry for path, entry in found.items() if bridgeroot.root_of(path, roots_at(sha)) is None}
+        return found
+
+    def new_alarms():
+        """Names that a checkout puts into another folder, or in place of another file: the byte-wise path filter
+        does not show them all, and they never pass as letters. One that warned at the last scanned commit and has
+        not changed since does not warn again. All warn when that commit's names were not checked the same way (a
+        first scan, or the first one by a version that checks them)."""
+        checked = bool(old) and previous.get("scan_inputs", {}).get("subgroups_hidden") == subgroups_hidden
+        if checked and old == pinned:
+            return []
+        found = tree_alarms(pinned)
+        if found and checked:
+            try:
+                before = tree_alarms(old)
+            except GitError:
+                before = {}   # the remote's history was replaced and the old commit is gone
+            return [path for path, entry in found.items() if before.get(path) != entry]
+        return list(found)
 
     @cache
     def commit_author(sha):
@@ -126,16 +191,19 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
     if "pending_warnings" not in previous:
         warnings[changes.FIRST_BRIDGE if bridge else changes.FIRST_RUN] = None
     old = previous.get("last_sha")
+    alarms = new_alarms()
     if old and old != pinned:
         touches = {}
         try:
             flagged = []
             touches_in_range = list(git.changes_since(old, pinned, bridge_only=True) if bridge
                                     else git.changes_since(old, pinned))
+            owned = ([t for t in touches_in_range if bridgeroot.owns(bridgeroot.DEFAULT_ROOT, t[1])] if bridge
+                     else touches_in_range)
             # 桥范围的路径过滤不能证明整个区间纯净。免审必须从已审提交重新检查全仓历史。
-            if (touches_in_range and previous.get("pending_warnings") == [] and not previous.get("scan_incomplete")
+            if (owned and not alarms and previous.get("pending_warnings") == [] and not previous.get("scan_incomplete")
                     and (previous.get("approved_sha") if bridge else checked_sha(previous)) == old
-                    and all(t[1] in MINOR_PATHS for t in touches_in_range)
+                    and all(t[1] in MINOR_PATHS for t in owned)
                     and not previous.get("own_upgrade")):
                 from .bridgeupgrade import received
                 try:
@@ -149,29 +217,20 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
             # 分叉时两端快照的差异（sha 为 None）与逐提交历史分别配对。
             removals = defaultdict(list)
             for sha, path, modes, _, old_oid, _ in touches_in_range:
-                if modes == (b"100644", b"000000") and path.startswith(INBOX + "/"):
+                if modes == (b"100644", b"000000") and path.startswith((INBOX + "/", bridgeroot.GROUPS + "/")):
                     removals[sha is None, path].append((sha, old_oid))
             for sha, path, modes, carried, _, new_oid in touches_in_range:
                 if sha and sha == previous.get("own_upgrade") and path in UPGRADE_PATHS:
                     continue
+                if path.startswith(bridgeroot.GROUPS + "/"):
+                    # Another group's folder: out of a checkout that leaves it out, else only a group's own files.
+                    if not (bridge and subgroups_hidden or subgroup_path_allowed(sha, path, modes, new_oid)):
+                        flagged.append((sha, path, carried))
+                    continue
+                # Not bridgeroot.owns: a malformed path under .bridge/ is judged (and flagged), not skipped.
                 if bridge and not path.startswith(".bridge/"):
                     continue
-                directory, _, name = path.rpartition("/")
-                archived = False
-                if directory == ".bridge/archive" and modes == (b"000000", b"100644"):
-                    for source_sha, source_oid in removals.get((sha is None, f"{INBOX}/{name}"), ()):
-                        if source_sha != sha and name in inbox_at(sha or pinned) and name in inbox_at(pinned):
-                            continue
-                        if source_oid == new_oid:
-                            archived = True
-                        else:
-                            with git.mapped_blob(source_oid) as old_raw, git.mapped_blob(new_oid) as new_raw:
-                                archived = same_except_ticks(old_raw, new_raw)
-                        if archived:
-                            break
-                allowed = ((directory == INBOX or archived) and valid_filename(name)
-                           or directory == ".bridge/status" and name in status_files(sha or pinned))
-                if not allowed or not set(modes) <= {b"000000", b"100644"}:
+                if not allowed(bridgeroot.DEFAULT_ROOT, sha, path, modes, new_oid):
                     flagged.append((sha, path, carried))
             # A merge that only carries what another commit in the range wrote is credited to that commit. Whether a
             # status file is allowed depends on each commit's roster, so when only the merge's context flags the
@@ -195,6 +254,7 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
                 if author and author not in authors.setdefault(path, []):
                     authors[path].append(author)
                 pairs.append([sha, author])
+    warnings.update(dict.fromkeys(alarms))
     return list(warnings), authors, commits
 
 
@@ -581,6 +641,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             state, pending = store.snapshot()
                     git = Git(repo["path"])
                     record = state["repos"].get(group, {})
+                    groupadmin.hide_subgroups(store, group, repo)
                     published = state["published"].get(group, {})
                     start_ack_seq = record.get("ack_seq", 0)
                     if not record.get("pending_warnings"):
@@ -597,6 +658,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     if no_ai:
                         inputs["no_ai"] = True
                     inputs["status_check_version"] = statuscheck.CHECK_VERSION
+                    inputs["subgroups_hidden"] = bridgeroot.subgroups_hidden(store, group, repo)
                     inputs["max_letter_bytes"] = config["max_letter_bytes"]
                     previous = {item["filename"]: item for item in pending if item["repo"] == group}
                     for name, item in list(previous.items()):
@@ -646,7 +708,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     base = record.get("author_base") if pending_authors else record.get("last_sha")
                     warnings, authors, commits = warnings_since(
                         git, record, pin, config, repo, gh_runner, refresh=lock.refresh, pending_authors=pending_authors,
-                        accepted=accepted)
+                        accepted=accepted, subgroups_hidden=inputs["subgroups_hidden"])
                     details = changes.prepare(git, store, group, record, pin, warnings, lock.refresh, lang,
                                               bridge_only=repo.get("scope") == "bridge")
                     # 整仓模式没有 approved_sha。保留最后一次完整且无待审告警的协议基准。
@@ -683,6 +745,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             record["approved_sha"] = live_record.get("approved_sha")
                             if pin == live_record.get("last_sha"):
                                 # User acknowledged warnings at this exact commit while scan ran: keep cleared.
+                                # A name that only this scan warned about was not among them: the next one checks again.
+                                inputs["subgroups_hidden"] = live_record.get("scan_inputs", {}).get("subgroups_hidden")
                                 record.update(pending_warnings=[], warning_authors={}, warning_commits={},
                                               warning_base=None, first_run=False, warning_changes={},
                                               author_pending={}, author_base=None, status_warnings={})
@@ -939,7 +1003,8 @@ def _snapshot_report(config, repo, store, git, gh_runner):
     previous = changes.scoped_record(store.read()["repos"].get(group_key(repo), {}), repo)
     banner = warning_line(group_key(repo), previous.get("warning_base"), previous.get("last_sha"),
                           previous.get("pending_warnings", []))
-    warnings, _, _ = warnings_since(git, previous, pin, config, repo, gh_runner, include_pending=False)
+    warnings, _, _ = warnings_since(git, previous, pin, config, repo, gh_runner, include_pending=False,
+                                    subgroups_hidden=bridgeroot.subgroups_hidden(store, group_key(repo), repo))
     observed = warning_line(group_key(repo), previous.get("last_sha"), pin, warnings)
     if observed:
         banner = (banner + "\n" + observed + i18n.t("session_recheck", lang)).lstrip()  # i18n: cli

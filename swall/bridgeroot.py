@@ -1,0 +1,149 @@
+"""Which group a path in a group repository belongs to.
+
+The default group lives in .bridge/. Another group of the same repository lives in .bridge/groups/<name>/ and has
+the default group's layout. This version reads and sends only the default group: it recognizes the other groups'
+folders so that their traffic is neither reviewed as the default group's nor written by it, and it warns about names
+that a case-insensitive checkout would put into the same folder as another one.
+"""
+import os
+import re
+import unicodedata
+
+DEFAULT_ROOT = ".bridge"
+GROUPS = DEFAULT_ROOT + "/groups"
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+TREE, FILE = b"040000", b"100644"
+# Sparse checkout of a default group's clone: its own root without the other groups' folders.
+EXCLUDE_GROUPS = b"!/" + GROUPS.encode("ascii") + b"/"
+SPARSE = b"/" + DEFAULT_ROOT.encode("ascii") + b"/\n" + EXCLUDE_GROUPS + b"\n"
+
+
+def owns(root, path):
+    """Whether path is a well-formed file path of the group whose root is root, comparing bytes.
+
+    The default group does not own the other groups' folders under .bridge/groups/.
+    """
+    if not isinstance(path, str) or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
+        return False
+    if not path.startswith(root + "/"):
+        return False
+    return root != DEFAULT_ROOT or not path.startswith(GROUPS + "/")
+
+
+def root_of(path, roots):
+    """The root in roots that owns path, or None."""
+    return next((root for root in sorted(roots, key=len, reverse=True) if owns(root, path)), None)
+
+
+def same_name(first, second):
+    """Whether a case-insensitive file system (Windows, macOS) may take two names for one."""
+    return _fold(first) == _fold(second)
+
+
+def _fold(name):
+    # Case as Windows and macOS compare it, composed forms, and the code points HFS+ ignores in names.
+    name = unicodedata.normalize("NFC", "".join(c for c in name if c not in _IGNORED))
+    return unicodedata.normalize("NFC", name.upper().casefold())
+
+
+_IGNORED = frozenset("\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e"
+                     "\u206a\u206b\u206c\u206d\u206e\u206f\ufeff")
+
+
+def _listing(git, sha, *directories):
+    """{directory: {name: (mode, object ID)}} for the entries right inside each directory at one commit, in one ls-tree.
+    The empty string is the top of the tree. Never lists a tree recursively."""
+    found = {directory: {} for directory in directories}
+    paths = [directory + "/" for directory in directories if directory]
+    if len(paths) != len(directories) and paths:
+        raise ValueError("list the top of the tree on its own")
+    for record in git.run("ls-tree", "-z", sha, "--", *paths).stdout.split(b"\0"):
+        if not record:
+            continue
+        metadata, raw = record.split(b"\t", 1)
+        path = raw.decode("utf-8", "surrogateescape")
+        directory, _, name = path.rpartition("/")
+        if directory in found:
+            mode, _, oid = metadata.split()
+            found[directory][name] = (mode, oid)
+    return found
+
+
+def _mode(entries, name):
+    return entries.get(name, (None, None))[0]
+
+
+def _collisions(directory, entries):
+    groups = {}
+    for name in entries:
+        groups.setdefault(_fold(name), []).append(name)
+    return {f"{directory}/{name}": entries[name] for same in groups.values() if len(same) > 1 for name in same}
+
+
+def _subgroups(git, sha, bridge):
+    """(roots, warnings) for .bridge/groups/ at sha, given the entries of .bridge/."""
+    if _mode(bridge, "groups") != TREE:
+        return frozenset(), {}
+    entries = _listing(git, sha, GROUPS)[GROUPS]
+    # Two names here that differ only in case always include one that is not a valid name: that one is reported,
+    # not the real group beside it, whose letters are its own.
+    alarms = {f"{GROUPS}/{name}": entry for name, entry in entries.items() if not NAME.fullmatch(name)}
+    candidates = [f"{GROUPS}/{name}" for name, (mode, _) in entries.items() if mode == TREE and NAME.fullmatch(name)]
+    if not candidates or "DEVICES" in bridge:
+        return frozenset(), alarms
+    listing = _listing(git, sha, *candidates)
+    return frozenset(root for root in candidates if _mode(listing[root], "PROTOCOL.md") == FILE), alarms
+
+
+def subgroup_roots(git, sha):
+    """The roots of the other groups at sha: .bridge/groups and .bridge/groups/<name> are trees, the name is
+    lowercase ASCII as NAME says, and <root>/PROTOCOL.md is a plain file. A device repository has none."""
+    bridge = _listing(git, sha, DEFAULT_ROOT)[DEFAULT_ROOT]
+    return _subgroups(git, sha, bridge)[0]
+
+
+def tree_alarms(git, sha):
+    """{path: (mode, object ID)} at sha of the names that warn and never pass as letters, listing a few directories
+    level by level.
+
+    A checkout on a case-insensitive file system writes these into a folder that the path filters, which compare
+    bytes, do not review, or lets one file of a pair stand for the other: a top-level name spelled like .bridge, a
+    .bridge/ entry spelled like groups, an entry of .bridge/groups/ that is not a valid group name (which also
+    catches one spelled like a group beside it), and both names of a pair that differ only in case in a group's
+    inbox/, archive/ or status/ (where letters and status files pass unreviewed).
+    """
+    top = _listing(git, sha, "")[""]
+    alarms = {name: entry for name, entry in top.items() if same_name(name, DEFAULT_ROOT) and name != DEFAULT_ROOT}
+    if _mode(top, DEFAULT_ROOT) != TREE:
+        return dict(sorted(alarms.items()))
+    bridge = _listing(git, sha, DEFAULT_ROOT)[DEFAULT_ROOT]
+    alarms.update((f"{DEFAULT_ROOT}/{name}", entry) for name, entry in bridge.items()
+                  if same_name(name, "groups") and name != "groups")
+    roots, more = _subgroups(git, sha, bridge)
+    alarms.update(more)
+    folders = [f"{root}/{folder}" for root in (DEFAULT_ROOT, *sorted(roots))
+               for folder in ("inbox", "archive", "status")]
+    for directory, entries in _listing(git, sha, *folders).items():
+        alarms.update(_collisions(directory, entries))
+    return dict(sorted(alarms.items()))
+
+
+def subgroups_hidden(store, key, repo):
+    """Whether the default group's checkout leaves .bridge/groups/ out, so that its review may skip that folder.
+
+    Only for scope=bridge, in a clone this installation checks out (groupadmin.managed_clone), whose sparse pattern
+    excludes the folder and which has no such folder. A user's own worktree, or a clone the migration has not
+    reached yet, is reviewed with the other groups' folders in it.
+    """
+    if repo.get("scope") != "bridge":
+        return False
+    from .groupadmin import managed_clone
+    managed = managed_clone(store, key, repo)
+    if managed is None:
+        return False
+    path = managed[0]
+    try:
+        lines = [line.strip() for line in (path / ".git" / "info" / "sparse-checkout").read_bytes().splitlines()]
+    except OSError:
+        return False
+    return EXCLUDE_GROUPS in lines and not os.path.lexists(path / DEFAULT_ROOT / "groups")

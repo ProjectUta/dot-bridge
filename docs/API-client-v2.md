@@ -498,7 +498,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 不占用 UI 写锁。`groups[].unread` 统计已检查提交的 inbox 中本人回执未勾选的信件，扣除本机正在同步或已同步的同一版本回执。`groups[].new` 统计其中本机尚未打开当前 blob 的信件，包括已离开待审队列的信件。`groups[].pending` 是该群待审信件数。`pending` 数组先列所有群的未确认告警（`kind: "warning"`），再列信件（`kind: "letter"`）。每群当前已检查的完整提交至多对应一条告警，跨文件累计。单群扫描失败时，该群的 `error` 字段给出原因，其他群的结果照常返回。待确认期间告警的 `is_new` 为 true。待审信件的 `is_new` 表示本机尚未打开当前 blob，与转到状态无关。
 
-`files[].status` 描述该路径在累计区间两个端点的变化。`A` 为新增，`M` 为修改，`D` 为删除，`reverted` 表示两端相同。旧缓存或无法比较时为 `unknown`。无法比较改动时，列表里会有一项不是文件而是说明，它另带 `label`（按界面语言写），界面显示 `label`，调用 `get_change` 和 `ack` 时仍传 `path`。首次扫描按配置的 `scope` 提示审核整个仓库或整个 `.bridge/`，首次提示的 `files` 为空。后续扫描在 `bridge` 范围内只返回该目录下的改动。`explain_status` 汇总各文件的解读状态，优先级依次为 `pending`、`error`、`done`、`none`。
+`files[].status` 描述该路径在累计区间两个端点的变化。`A` 为新增，`M` 为修改，`D` 为删除，`reverted` 表示两端相同。因名字而告警的路径（大小写变体，如 `.BRIDGE`）两端相同或没有基准时记作 `A`，`get_change` 给出它的全文。旧缓存或无法比较时为 `unknown`。无法比较改动时，列表里会有一项不是文件而是说明，它另带 `label`（按界面语言写），界面显示 `label`，调用 `get_change` 和 `ack` 时仍传 `path`。首次扫描按配置的 `scope` 提示审核整个仓库或整个 `.bridge/`，首次提示的 `files` 为空。后续扫描在 `bridge` 范围内只返回该目录下的改动。`explain_status` 汇总各文件的解读状态，优先级依次为 `pending`、`error`、`done`、`none`。
 
 有提交人记录时，告警和它的 `files[]` 各带 `committers` 数组，没有记录时省略。提交人就是扫描记下的提交作者（Git author），与 `get_state` 告警文件的 `authors` 同源。告警上的数组按首次出现的顺序去重，汇总各文件的提交人。每项含 `name`、`git`、`login` 和 `member`。`name` 是 Git 名字，没有名字时用邮箱。`git` 是完整的“名字 <邮箱>”。`login` 是 GitHub 按提交邮箱对应的账号，没查到时为 null。`login` 与该群名单上的成员 ID（含已退出的）在忽略大小写后相同时，`member` 为该成员 ID，否则为 null。后端不按 Git 名字猜成员。名字和邮箱是自报的，没有验证；`login` 也是按这个自报的邮箱对上的，同样不能证明是谁提交的。后端已去掉看不见的字符并截短：`name` 最多 64 字，`git` 最多 128 字。页面只按纯文字显示它们。
 

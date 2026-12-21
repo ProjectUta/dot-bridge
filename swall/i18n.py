@@ -856,6 +856,10 @@ _DIAGNOSTICS = {
         "Change reverted (both revisions are identical).",
         "変更は取り消されました（両リビジョンの内容が同じです）。",
     ),
+    "因名字而告警：这里显示的是全文，不是改动": (
+        "Reported for its name: this is all it holds, not a change.",
+        "名前が理由の警告です。変更ではなく、内容のすべてを表示しています。",
+    ),
     "无法与上次记录的提交比较，请手动检查改动": (
         "Could not compare with the last recorded commit. Review changes manually.",
         "前回記録したコミットと比較できません。変更を手動で確認してください。",
