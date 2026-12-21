@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from swall import groups, outbox, scan, send
 from swall.gitio import Git, GitError
 from swall.state import Store, pending_keys, write_json
-from tests.test_outbox import A, B, GROUP, OutboxFixture
+from tests.test_outbox import A, ARCHIVE, B, GROUP, INBOX, OutboxFixture
 
 
 class RemedyFixture(OutboxFixture):
@@ -53,13 +53,13 @@ class RemedyFixture(OutboxFixture):
         """What waits to be reviewed, as the window lists it (not what has a receipt queued, nor what is handled)."""
         return {i["filename"]: self.store.item_key(i) for i in self.api._checked_queue()[1]}
 
-    def receipt(self, name, folder=send.INBOX):
+    def receipt(self, name, folder=INBOX):
         return self.remote.blob("main", f"{folder}/{name}")
 
     def edit_on_the_remote(self, name):
         """The sender changes the letter: a new version, my receipt unticked again on the remote."""
         self.peer.run("pull", "--ff-only", "origin", "main")
-        letter = self.peer.repo / send.INBOX / name
+        letter = self.peer.repo / INBOX / name
         letter.write_bytes(letter.read_bytes().replace(b"Fruit", b"Fruit, edited").replace(b"- [x] Wren", b"- [ ] Wren"))
         self.peer.run("commit", "-am", "edited")
         self.peer.run("push", "origin", "main")
@@ -128,7 +128,7 @@ class UndoWindowTests(RemedyFixture):
         self.assertTrue(result["archives"])
         with self.later(outbox.UNDO_SECONDS + 1):
             self.drain()
-        self.assertIn(b"- [x] Wren", self.receipt(B, send.ARCHIVE))
+        self.assertIn(b"- [x] Wren", self.receipt(B, ARCHIVE))
 
     def test_several_marked_at_once_share_the_window_and_come_back_each(self):
         keys = [self.queue_key(A), self.queue_key(B)]
@@ -327,7 +327,7 @@ class UnreadHereTests(RemedyFixture):
     def test_the_last_reader_unread_here_stays_although_the_letter_is_in_archive(self):
         key = self.queue_key(B)
         self.push(B)
-        self.assertIn(b"- [x] Wren", self.receipt(B, send.ARCHIVE))
+        self.assertIn(b"- [x] Wren", self.receipt(B, ARCHIVE))
         self.api.client_mark_unread(GROUP, B)
         self.full_scan()   # B is not in inbox any more at this commit
         self.assertEqual(self.waiting().get(B), key)
@@ -509,7 +509,7 @@ class IgnoreTests(RemedyFixture):
     def test_ignored_and_read_elsewhere_meanwhile_leaves_the_queue(self):
         key = self.queue_key(A)
         self.api.ignore(key)
-        letter = self.peer.repo / send.INBOX / A
+        letter = self.peer.repo / INBOX / A
         letter.write_bytes(letter.read_bytes().replace(b"- [ ] Wren", b"- [x] Wren"))
         self.peer.run("commit", "-am", "read elsewhere")
         self.peer.run("push", "origin", "main")

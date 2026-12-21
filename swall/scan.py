@@ -13,7 +13,6 @@ from inspect import Parameter, signature
 from pathlib import Path
 
 from . import backends, bridgeroot, changes, desktop, i18n, locations, settings as prefs, statuscheck
-from .bridgetemplate import MINOR_PATHS, UPGRADE_PATHS
 from .groups import analysis_allowed, group_key, group_label
 from .migration import migrate
 from .analyze import SCHEMA_VERSION, analysis_cache_matches, analyze_letter, gather_context, prior_risk, reviewed_letters
@@ -28,7 +27,6 @@ try:
 except Exception:   # health 坏了也照常扫描，只是不记录（同 main.entry）；钩子都经过 _hook
     health = None
 
-INBOX = ".bridge/inbox"
 UI_REMINDER_SECONDS = 30 * 60
 STATE_VERSION = 2
 
@@ -90,43 +88,37 @@ def _resolve_authors(config, repo, store, record, gh_runner, refresh):
             live["author_pending"].pop(sha, None)
 
 
-def _roster_at(git, sha, root):
-    """Another group's roster, read as Git.roster reads the default group's."""
-    if "contracts.md" not in git.tree(sha, root):
-        raise ValueError("missing contracts.md")
-    return parse_roster(git.blob(sha, f"{root}/contracts.md").decode("utf-8"))
-
-
 def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pending=True, refresh=None,
                    pending_authors=None, accepted=None, subgroups_hidden=False):
     """subgroups_hidden: the default group's checkout leaves .bridge/groups/ out (bridgeroot.subgroups_hidden), so
     the other groups' folders are not reviewed here. Otherwise their paths pass only by the rules of a real group.
     The scan keeps it in scan_inputs, which says that the names in the tree at last_sha were checked (new_alarms)."""
     @cache
-    def status_files(sha, root=bridgeroot.DEFAULT_ROOT):
+    def status_files(sha, root):
         try:
-            roster = git.roster(sha) if root == bridgeroot.DEFAULT_ROOT else _roster_at(git, sha, root)
+            roster = git.roster(sha, root)
             return {f"{m}.md" for m in roster if m.upper() not in ("CLAUDE", "AGENTS")}
         except (GitError, ValueError):
             return set()
 
     @cache
-    def inbox_at(sha, inbox=INBOX):
+    def inbox_at(sha, inbox):
         return git.objects(sha, inbox)
 
     @cache
     def roots_at(sha):
-        return bridgeroot.subgroup_roots(git, sha)
+        return bridgeroot.group_roots(git, sha)
 
     def allowed(root, sha, path, modes, new_oid):
         """Every group's own files pass by the same rules: a letter in inbox/, one moved from inbox/ to archive/
         in the range with nothing changed but its ticks, a member's status file; plain files only."""
         directory, _, name = path.rpartition("/")
-        inbox = f"{root}/inbox"
+        there = bridgeroot.paths(root)
         archived = False
-        if directory == f"{root}/archive" and modes == (b"000000", b"100644"):
-            for source_sha, source_oid in removals.get((sha is None, f"{inbox}/{name}"), ()):
-                if source_sha != sha and name in inbox_at(sha or pinned, inbox) and name in inbox_at(pinned, inbox):
+        if directory == there.archive and modes == (b"000000", b"100644"):
+            for source_sha, source_oid in removals.get((sha is None, f"{there.inbox}/{name}"), ()):
+                if (source_sha != sha and name in inbox_at(sha or pinned, there.inbox)
+                        and name in inbox_at(pinned, there.inbox)):
                     continue
                 if source_oid == new_oid:
                     archived = True
@@ -135,8 +127,8 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
                         archived = same_except_ticks(old_raw, new_raw)
                 if archived:
                     break
-        passed = ((directory == inbox or archived) and valid_filename(name)
-                  or directory == f"{root}/status" and name in status_files(sha or pinned, root))
+        passed = ((directory == there.inbox or archived) and valid_filename(name)
+                  or directory == there.status and name in status_files(sha or pinned, root))
         return passed and set(modes) <= {b"000000", b"100644"}
 
     def subgroup_path_allowed(sha, path, modes, new_oid):
@@ -147,8 +139,9 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
     def tree_alarms(sha):
         found = bridgeroot.tree_alarms(git, sha)
         if bridge and subgroups_hidden:
-            # Inside a real group that this checkout leaves out: that group's own files, not to be shown here.
-            found = {path: entry for path, entry in found.items() if bridgeroot.root_of(path, roots_at(sha)) is None}
+            # Inside another real group, which this checkout leaves out: that group's files, not to be shown here.
+            found = {path: entry for path, entry in found.items()
+                     if bridgeroot.root_of(path, roots_at(sha)) in (None, own.root)}
         return found
 
     def new_alarms():
@@ -182,6 +175,7 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
             return None
 
     bridge = repo.get("scope") == "bridge"
+    own = bridgeroot.paths(bridgeroot.bridge_root(repo))
     previous = changes.scoped_record(previous, repo)
     warnings = dict.fromkeys(previous.get("pending_warnings", []) if include_pending else ())
     authors = {path: list(names) for path, names in previous.get("warning_authors", {}).items()
@@ -196,18 +190,16 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
         touches = {}
         try:
             flagged = []
-            touches_in_range = list(git.changes_since(old, pinned, bridge_only=True) if bridge
-                                    else git.changes_since(old, pinned))
-            owned = ([t for t in touches_in_range if bridgeroot.owns(bridgeroot.DEFAULT_ROOT, t[1])] if bridge
-                     else touches_in_range)
+            touches_in_range = list(git.changes_since(old, pinned, root=own.root if bridge else None))
+            owned = [t for t in touches_in_range if bridgeroot.owns(own.root, t[1])] if bridge else touches_in_range
             # 桥范围的路径过滤不能证明整个区间纯净。免审必须从已审提交重新检查全仓历史。
             if (owned and not alarms and previous.get("pending_warnings") == [] and not previous.get("scan_incomplete")
                     and (previous.get("approved_sha") if bridge else checked_sha(previous)) == old
-                    and all(t[1] in MINOR_PATHS for t in owned)
+                    and all(t[1] in own.minor for t in owned)
                     and not previous.get("own_upgrade")):
                 from .bridgeupgrade import received
                 try:
-                    target = received(git, old, pinned)
+                    target = received(git, old, pinned, own.root)
                 except (GitError, OSError, ValueError):
                     target = None
                 if target:
@@ -217,20 +209,20 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
             # 分叉时两端快照的差异（sha 为 None）与逐提交历史分别配对。
             removals = defaultdict(list)
             for sha, path, modes, _, old_oid, _ in touches_in_range:
-                if modes == (b"100644", b"000000") and path.startswith((INBOX + "/", bridgeroot.GROUPS + "/")):
+                if modes == (b"100644", b"000000") and path.startswith((own.inbox + "/", bridgeroot.GROUPS + "/")):
                     removals[sha is None, path].append((sha, old_oid))
             for sha, path, modes, carried, _, new_oid in touches_in_range:
-                if sha and sha == previous.get("own_upgrade") and path in UPGRADE_PATHS:
+                if sha and sha == previous.get("own_upgrade") and path in own.upgrade:
                     continue
-                if path.startswith(bridgeroot.GROUPS + "/"):
+                if bridgeroot.in_other_group(own.root, path):
                     # Another group's folder: out of a checkout that leaves it out, else only a group's own files.
                     if not (bridge and subgroups_hidden or subgroup_path_allowed(sha, path, modes, new_oid)):
                         flagged.append((sha, path, carried))
                     continue
-                # Not bridgeroot.owns: a malformed path under .bridge/ is judged (and flagged), not skipped.
-                if bridge and not path.startswith(".bridge/"):
+                # Not bridgeroot.owns: a malformed path under the group's root is judged (and flagged), not skipped.
+                if bridge and not path.startswith(own.root + "/"):
                     continue
-                if not allowed(bridgeroot.DEFAULT_ROOT, sha, path, modes, new_oid):
+                if not allowed(own.root, sha, path, modes, new_oid):
                     flagged.append((sha, path, carried))
             # A merge that only carries what another commit in the range wrote is credited to that commit. Whether a
             # status file is allowed depends on each commit's roster, so when only the merge's context flags the
@@ -258,10 +250,11 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
     return list(warnings), authors, commits
 
 
-def warning_line(group, base, pin, warnings):
-    """会话报告只列固定类别和总数，路径和修改人留在审核窗口。"""
+def warning_line(group, base, pin, warnings, root=bridgeroot.DEFAULT_ROOT):
+    """会话报告只列固定类别和总数，路径和修改人留在审核窗口。root：群根，信件、名单、状态文件按它认。"""
     if not warnings:
         return ""
+    own = bridgeroot.paths(root)
     counts = Counter()
     notices = []
     for path in warnings:
@@ -269,15 +262,15 @@ def warning_line(group, base, pin, warnings):
             notices.append(path)
         elif path.startswith(".claude/"):
             counts[".claude/"] += 1
-        elif path.startswith(".bridge/archive/"):
+        elif path.startswith(own.archive + "/"):
             counts["归档"] += 1  # i18n: cli
-        elif path.startswith(".bridge/inbox/"):
+        elif path.startswith(own.inbox + "/"):
             counts["收件箱"] += 1  # i18n: cli
         elif path.startswith("scripts/") or path.lower().endswith((".py", ".sh", ".ps1", ".bat", ".cmd", ".js")):
             counts["脚本"] += 1  # i18n: cli
-        elif path == ".bridge/contracts.md":
+        elif path == own.contracts:
             counts["成员约定"] += 1  # i18n: cli
-        elif path.startswith(".bridge/status/"):
+        elif path.startswith(own.status + "/"):
             counts["状态文件"] += 1  # i18n: cli
         else:
             counts["其他"] += 1  # i18n: cli
@@ -312,12 +305,13 @@ def ack(store, group, sha, paths=None):
                 or (paths is not None and paths != visible)):
             raise ValueError("告警列表已变化，请重新查看并确认窗口显示的路径")
         base = record.get("approved_sha") or record.get("warning_base")
-        if base and ".bridge/contracts.md" in visible and inputs.get("path"):
+        own = bridgeroot.paths(bridgeroot.bridge_root(inputs))
+        if base and own.contracts in visible and inputs.get("path"):
             from .notices import reviewed
             git = Git(inputs["path"])
             try:
                 reviewed(store, state, dict(inputs, key=group, label=record.get("label", group)),
-                         git.contracts(base).decode(), git.contracts(sha).decode())
+                         git.contracts(base, own.root).decode(), git.contracts(sha, own.root).decode())
             except (GitError, ValueError):
                 # 删除或损坏的名单仍可审核。缺少有效的前后名单时无法识别成员变动。
                 pass
@@ -349,19 +343,22 @@ def ack(store, group, sha, paths=None):
 
 
 class Snapshot:
-    def __init__(self, git, pinned, reviewed=frozenset(), status_blob=None):
+    def __init__(self, git, pinned, reviewed=frozenset(), status_blob=None, root=bridgeroot.DEFAULT_ROOT):
+        """One group's letters and roster at a commit; root: the group's (bridgeroot.bridge_root)."""
         self.git = git
         self.pinned = pinned
+        self.root = root
         self.reviewed = reviewed  # (文件名, 指纹)：本机审过的信，只有它们可作背景
         self.status_blob = status_blob
-        contracts = git.contracts(pinned).decode()
+        own = bridgeroot.paths(root)
+        contracts = git.contracts(pinned, root).decode()
         self.roster = parse_roster(contracts)
         self.active = self.roster - parse_absent(contracts)
         self.departed = parse_departed(contracts)
-        self.inbox = git.objects(pinned, INBOX)
+        self.inbox = git.objects(pinned, own.inbox)
         self.targets = {name for name, (mode, _, _) in self.inbox.items()
                         if mode in (b"100644", b"100755")}
-        self.archive = git.objects(pinned, ".bridge/archive")
+        self.archive = git.objects(pinned, own.archive)
         self.targets.update(name for name, (mode, _, _) in self.archive.items()
                             if mode in (b"100644", b"100755"))
 
@@ -375,7 +372,7 @@ class Snapshot:
                 kwargs["context"] = gather_context(
                     self.git, self.pinned, me, sender, name, inbox=self.inbox, archive=self.archive,
                     roster=self.roster, max_letter_bytes=config["max_letter_bytes"], reviewed=self.reviewed,
-                    status_blob=self.status_blob)
+                    status_blob=self.status_blob, root=self.root)
             if keywords or "me" in params:
                 kwargs["me"] = me
             if keywords or "backend" in params:
@@ -563,7 +560,7 @@ def _retire_published(state, group, observed):
             del overlays[name]
 
 
-def _arrived(git, previous, pin, inbox):
+def _arrived(git, previous, pin, inbox, root):
     """Whether pin's inbox has a letter that neither the inbox nor the archive had at the commit checked before: the
     group has had something new (activity_at, the order of the group list). A group's first check counts too (joining
     or creating one dates it already: groupadmin.register_clone). The time in a letter's name is never used: the
@@ -572,8 +569,9 @@ def _arrived(git, previous, pin, inbox):
         return True
     if previous == pin:
         return False
+    own = bridgeroot.paths(root)
     try:
-        before = set(git.objects(previous, INBOX)) | set(git.objects(previous, ".bridge/archive"))
+        before = set(git.objects(previous, own.inbox)) | set(git.objects(previous, own.archive))
     except GitError:
         return False   # the commit is gone here: the next letter says it
     return any(name.endswith(".md") and name not in before for name in inbox)
@@ -656,7 +654,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         from .outbox import drain_group
                         if drain_group(config, repo, store, config_path=config_path, quitting=_quitting):
                             state, pending = store.snapshot()
-                    git = Git(repo["path"])
+                    git, root = Git(repo["path"]), bridgeroot.bridge_root(repo)
                     record = state["repos"].get(group, {})
                     groupadmin.hide_subgroups(store, group, repo)
                     published = state["published"].get(group, {})
@@ -668,6 +666,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     inputs = {key: repo[key] for key in ("me", "path", "branch")}
                     inputs["github"] = repo.get("github", "")
                     inputs["scope"] = repo.get("scope", "repo")
+                    if "subgroup" in repo:   # so that bridge_root(inputs) is the group's root (ack, changes)
+                        inputs["subgroup"] = repo["subgroup"]
                     inputs["membership_version"] = 1
                     inputs["protocol_major"] = max(groupadmin.SUPPORTED_VERSIONS)
                     inputs["readonly"] = bool(repo.get("readonly"))
@@ -719,7 +719,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         continue
                     fetch_with_retry(git, repo["branch"], sleep)
                     pin = git.pin(repo["branch"])
-                    supported = groupadmin.supported_version(git, git.objects(pin, ".bridge"))
+                    supported = groupadmin.supported_version(git, git.objects(pin, root))
                     accepted = []
                     pending_authors = dict(record.get("author_pending", {}))
                     base = record.get("author_base") if pending_authors else record.get("last_sha")
@@ -727,7 +727,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         git, record, pin, config, repo, gh_runner, refresh=lock.refresh, pending_authors=pending_authors,
                         accepted=accepted, subgroups_hidden=inputs["subgroups_hidden"])
                     details = changes.prepare(git, store, group, record, pin, warnings, lock.refresh, lang,
-                                              bridge_only=repo.get("scope") == "bridge")
+                                              bridge_only=repo.get("scope") == "bridge", root=root)
                     # 整仓模式没有 approved_sha。保留最后一次完整且无待审告警的协议基准。
                     if inputs["scope"] == "repo":
                         details["protocol_base"] = bridgeupgrade.repo_baseline(record)
@@ -774,7 +774,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         live["repos"][group] = record
                     # Letters are analysed before this scan checks status files: use the previous result.
                     snapshot = Snapshot(git, pin, reviewed_letters(state["handled"], group, state["shown"]),
-                                        statuscheck.safe_blob(prior_status, f"{repo['me']}.md"))
+                                        statuscheck.safe_blob(prior_status, f"{repo['me']}.md"), root)
                     if repo.get("scope") != "bridge" and repo["me"] not in snapshot.roster:
                         raise ValueError("配置中的本机用户不在成员名单")
                     allowed = analysis_allowed(repo, record)
@@ -862,12 +862,13 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                 store.mark_read_here(store.item_key(old))
                             continue
                         store.finish(old, "read_elsewhere")
-                    # Inspect members' .bridge/status/<member>.md via the same
+                    # Inspect members' status files (status/<member>.md) via the same
                     # tool-free analysis channel; suspicious files enter pending_warnings.
                     checked_status = {}
                     suspicious_status = []
                     status_pending = False
-                    for sname, ssize, soid in statuscheck.other_status_files(git, pin, repo["me"], snapshot.roster):
+                    for sname, ssize, soid in statuscheck.other_status_files(git, pin, repo["me"], snapshot.roster,
+                                                                             root):
                         prev_entry = statuscheck.current_entry(prior_status, sname, soid)
                         if prev_entry and not prev_entry.get("error"):
                             checked_status[sname] = prev_entry
@@ -918,7 +919,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if not safe:
                             suspicious_status.append(sname)
                             store.log("状态文件存在可疑内容", group, sname)  # i18n: log
-                    arrived = _arrived(git, record.get("checked_sha"), pin, snapshot.inbox)
+                    arrived = _arrived(git, record.get("checked_sha"), pin, snapshot.inbox, root)
                     with store.edit() as live:
                         if arrived:
                             live.setdefault("activity_at", {})[group] = time.time()
@@ -936,7 +937,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if suspicious_status:
                             pw = live_repo.setdefault("pending_warnings", [])
                             for sname in suspicious_status:
-                                spath = f"{statuscheck.STATUS_DIR}/{sname}"
+                                spath = f"{bridgeroot.paths(root).status}/{sname}"
                                 result = checked_status[sname]
                                 live_repo.setdefault("status_warnings", {})[spath] = {
                                     key: result.get(key, "") for key in ("summary", "reason")}
@@ -1058,11 +1059,12 @@ def _snapshot_report(config, repo, store, git, gh_runner):
         return f"[bridge] {mode} " + i18n.t("session_scan", lang)
     local = store.read()
     previous = changes.scoped_record(local["repos"].get(group_key(repo), {}), repo)
+    root = bridgeroot.bridge_root(repo)
     banner = warning_line(group_key(repo), previous.get("warning_base"), previous.get("last_sha"),
-                          previous.get("pending_warnings", []))
+                          previous.get("pending_warnings", []), root)
     warnings, _, _ = warnings_since(git, previous, pin, config, repo, gh_runner, include_pending=False,
                                     subgroups_hidden=bridgeroot.subgroups_hidden(store, group_key(repo), repo))
-    observed = warning_line(group_key(repo), previous.get("last_sha"), pin, warnings)
+    observed = warning_line(group_key(repo), previous.get("last_sha"), pin, warnings, root)
     if observed:
         banner = (banner + "\n" + observed + i18n.t("session_recheck", lang)).lstrip()  # i18n: cli
     bridge = repo.get("scope") == "bridge"
@@ -1075,7 +1077,7 @@ def _snapshot_report(config, repo, store, git, gh_runner):
             return f"[bridge] {mode} " + " ".join(steps)
     me = repo["me"]
     try:
-        snapshot = Snapshot(git, pin)
+        snapshot = Snapshot(git, pin, root=root)
         if not bridge and me not in snapshot.roster:
             raise ValueError("配置中的本机用户不在成员名单")
     except (GitError, ValueError) as e:
@@ -1107,7 +1109,7 @@ def _snapshot_report(config, repo, store, git, gh_runner):
     report += "\n[bridge] " + verification_steps(repo, lang)
     if warning:
         report += "\n[bridge] " + warning
-    status_issues = statuscheck.status_issues(git, pin, me, snapshot.roster, previous.get("checked_status"))
+    status_issues = statuscheck.status_issues(git, pin, me, snapshot.roster, previous.get("checked_status"), root)
     issues = Counter(status_issues.values())
     for reason, message in (("error", "状态文件检查失败，先不要读"), ("unsafe", "状态文件内容可疑，先不要读"),  # i18n: cli
                             ("pending", "状态文件尚未通过安全墙检查，先不要读")):  # i18n: cli
@@ -1154,7 +1156,7 @@ def selftest(config, data=None):
             good = False
         try:
             pin = git.pin(repo["branch"])
-            snapshot = Snapshot(git, pin)
+            snapshot = Snapshot(git, pin, root=bridgeroot.bridge_root(repo))
             errors = 0
             total = 0
             for _, _, parsed, _, _ in snapshot.letters(config["max_letter_bytes"]):
@@ -1224,7 +1226,8 @@ def install_selftest(config, store, lang="zh"):
             lines.append(say("no_baseline", group=key))
             continue
         try:
-            contracts = Git(repo["path"], create_hooks=False).contracts(sha).decode("utf-8")
+            contracts = (Git(repo["path"], create_hooks=False)
+                         .contracts(sha, bridgeroot.bridge_root(repo)).decode("utf-8"))
             active = parse_roster(contracts) - parse_absent(contracts)
             lines.append(say("member" if repo["me"] in active else "not_member", group=key, sha=sha))
         except (OSError, RuntimeError, ValueError):

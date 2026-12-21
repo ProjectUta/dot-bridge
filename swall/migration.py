@@ -9,16 +9,30 @@ import uuid
 from . import backends, changes, locations
 from .groups import delivery_guard, group_key, normalize
 from .settings import PER_GROUP
-from .state import LockBusy, Store, _mutex, read_json, write_json, write_text_atomic
+from .state import (GROUP_ITEM_FIELDS, GROUP_STATE_FIELDS, LockBusy, Store, _mutex, group_item_lists, read_json,
+                    write_json, write_text_atomic)
 
 HANDOFF_BACKUP = "state.json.pre-handoff-v2"
 _QUEUE_FIELDS = ("handed_off", "handoff_backend", "handed_off_at")
+# The tables an earlier version moved with a group's key. It left the others behind, and config.json still has the
+# old name, so a group may have an entry under its old name in those beside the one it has written since.
+_MOVED_BEFORE = frozenset({
+    "repos", "farewells", "activity_at", "handled", "handed_off_at", "handoff_backends", "handoffs", "seen", "shown",
+    "plans", "mentions", "mention_retries"})
+# When GitHub was last asked and whether the user is an admin there. Under the old name there was no repository to ask
+# about: that is not an answer about the new one, which is asked at once instead of when the old answer runs out.
+_ASKED_AGAIN = ("admin_groups", "invite_checks")
 
 
-def _rekey(mapping, convert):
+def _rekey(mapping, convert, *, strict=True):
+    """mapping with its keys converted; two that become one stop the migration, and so does a name of two groups.
+    Not strict: what is under an old name is what an earlier version left behind, which nothing has read since: it
+    goes when the new key has an entry of its own, or when it cannot be told whose it is (convert gives None)."""
     result = {}
     for old, value in mapping.items():
-        new = convert(old)
+        new = convert(old, strict=strict)
+        if not strict and (new is None or new != old and new in mapping):
+            continue
         if new in result:
             raise ValueError(f"群键迁移目标冲突：{new}")
         result[new] = value
@@ -35,19 +49,21 @@ def _plan(store, repos, config_path):
         aliases.setdefault(key, set()).add(key)
         aliases.setdefault(repo.get("name", key), set()).add(key)
 
-    def resolve(old):
+    def resolve(old, *, strict=True):
         targets = aliases.get(old, {old})
-        if len(targets) != 1:
+        if len(targets) == 1:
+            return next(iter(targets))
+        if strict:
             raise ValueError(f"旧群名 {old} 对应多个群，请先核对归属")
-        return next(iter(targets))
+        return old if old in keys else None   # the key of one of them now: that one's
 
-    def compound(old, *, attention=False):
+    def compound(old, *, attention=False, strict=True):
         parts = json.loads(old)
         if not isinstance(parts, list) or not parts:
             raise ValueError("旧群复合键格式无效")
         index = int(attention and len(parts) == 4 and parts[0] == "warning")
-        parts[index] = resolve(parts[index])
-        return Store.key(*parts)
+        parts[index] = resolve(parts[index], strict=strict)
+        return None if parts[index] is None else Store.key(*parts)
 
     writes, moves, removals = {}, {}, []
     retry = []
@@ -77,19 +93,17 @@ def _plan(store, repos, config_path):
         migrate_notices(state)
     for key in retry:
         state.setdefault("roster_retry", {})[key] = True
-    for field in ("repos", "farewells", "activity_at"):
-        if field in state:
-            state[field] = _rekey(state[field], resolve)
-    for field in ("handled", "handed_off_at", "handoff_backends", "handoffs", "seen", "shown", "plans", "mentions",
-                  "mention_retries"):
-        if field in state:
-            state[field] = _rekey(state[field], compound)
+    for field in _ASKED_AGAIN:
+        if isinstance(state.get(field), dict):
+            state[field] = {k: v for k, v in state[field].items() if resolve(k, strict=False) == k}
+    for fields, convert in ((GROUP_STATE_FIELDS, resolve), (GROUP_ITEM_FIELDS, compound)):
+        for field in fields:
+            if isinstance(state.get(field), dict):
+                state[field] = _rekey(state[field], convert, strict=field in _MOVED_BEFORE)
     if "tray_repos" in state:
         state["tray_repos"] = list(map(resolve, state["tray_repos"]))
-    for obj, field in ((state, "tray_letters"), (state, "attention_before_ack"),
-                       (state.get("last_ui_launch", {}), "attention")):
-        if field in obj:
-            obj[field] = [compound(k, attention=True) for k in obj[field]]
+    for holder, field in group_item_lists(state):
+        holder[field] = [compound(k, attention=True) for k in holder[field]]
     for repo in repos:
         key = group_key(repo)
         records = state.get("repos", {})

@@ -6,7 +6,6 @@ import re
 import shutil
 
 from . import bridgemerge, bridgeroot, i18n, richtext, statuscheck
-from .bridgetemplate import UPGRADE_PATHS
 from .analyze import DIFF_BYTES, data_block, run_analysis
 from .gitio import GitError, checked_sha
 from .state import read_json, write_json
@@ -52,20 +51,21 @@ def clear_cache(store, group):
         shutil.rmtree(directory)
 
 
-def _bridge_side(path):
-    # Also a name that a checkout may take for .bridge (bridgeroot.tree_alarms): it stays until reviewed.
-    return path.startswith(".bridge/") or bridgeroot.same_name(path.split("/", 1)[0], bridgeroot.DEFAULT_ROOT)
+def _own_paths(record):
+    """The paths (bridgeroot.paths) of the group a scan record is of."""
+    return bridgeroot.paths(bridgeroot.bridge_root(record.get("scan_inputs", {})))
 
 
 def scoped_record(record, repo):
     """切换范围后，旧的整仓告警和缓存也须经过同一边界。"""
     if repo.get("scope") != "bridge" or "pending_warnings" not in record:
         return record
+    # in_bridge: also a name that a checkout may take for .bridge (bridgeroot.tree_alarms): it stays until reviewed.
     paths = [FIRST_BRIDGE if p == FIRST_RUN else p for p in record["pending_warnings"]
-             if _bridge_side(p) or p in (*FIRST_NOTICES, COMPARE_ERROR)]
+             if bridgeroot.in_bridge(p) or p in (*FIRST_NOTICES, COMPARE_ERROR)]
     return dict(record, pending_warnings=paths,
                 warning_changes={p: v for p, v in record.get("warning_changes", {}).items()
-                                 if p in paths and _bridge_side(p)})
+                                 if p in paths and bridgeroot.in_bridge(p)})
 
 
 def first_title(record, lang):
@@ -146,9 +146,10 @@ def warning_paths(record):
 def file_state(record, path, lang="zh"):
     entry = record.get("warning_changes", {}).get(path)
     finding = record.get("status_warnings", {}).get(path)
-    if finding is None and path.startswith(".bridge/status/"):
+    status = _own_paths(record).status + "/"
+    if finding is None and path.startswith(status):
         # Existing pending warnings may only have the original checker's summary.
-        previous = record.get("checked_status", {}).get(path.removeprefix(".bridge/status/"), {})
+        previous = record.get("checked_status", {}).get(path.removeprefix(status), {})
         if previous.get("safe") is False and not previous.get("error"):
             finding = previous
     if finding is not None:
@@ -202,7 +203,7 @@ def file_detail(store, group, record, path, lang=None):
         result.update(patch, diff_note=patch["diff_note"] or entry.get("diff_note"))
     result["detail"] = _explanation(directory, entry, lang)
     result["diff_note"] = i18n.diagnostic(result["diff_note"], lang)
-    if path in UPGRADE_PATHS and (report := _merge_detail(directory, record, lang)):
+    if path in _own_paths(record).upgrade and (report := _merge_detail(directory, record, lang)):
         result["merge"] = report
     return result
 
@@ -282,10 +283,11 @@ def warning_rows(store, group, record, lang, *, with_detail=False, roster=()):
         row["committers"] = list(people.values())
     if initial:
         row["first_run"] = True
+        inputs = record.get("scan_inputs", {})
+        github = inputs.get("github") or ""
         if (FIRST_BRIDGE in record.get("pending_warnings", ()) or
-                record.get("scan_inputs", {}).get("scope") == "bridge") and re.fullmatch(
-                    r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", group):
-            row["review_url"] = f"https://github.com/{group}/tree/{sha}/.bridge"
+                inputs.get("scope") == "bridge") and re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", github):
+            row["review_url"] = f"https://github.com/{github}/tree/{sha}/{_own_paths(record).root}"
             row["baseline_notice"] = i18n.t("baseline_review", lang)
         if record.get("first_members"):
             row["members"] = record["first_members"]
@@ -303,7 +305,7 @@ def _prepare(git, directory, base, pin, path, lang, by_name):
     if base is not None:
         before, after = _entry(git, base, path), _entry(git, pin, path)
     if before == after:
-        if _bridge_side(path) and path in by_name():
+        if bridgeroot.in_bridge(path) and path in by_name():
             # Not for a change, or there is nothing to compare with: show all it holds.
             base, before, after, note = EMPTY_TREE, (None, None), _entry(git, pin, path), BY_NAME
         elif base is None:
@@ -331,8 +333,9 @@ def _prepare(git, directory, base, pin, path, lang, by_name):
     return dict(entry, diff_note=note) if note else entry
 
 
-def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, bridge_only=False):
-    """告警从空变为非空时固定基准。未确认的旧记录保留其未知基准。"""
+def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, bridge_only=False,
+            root=bridgeroot.DEFAULT_ROOT):
+    """告警从空变为非空时固定基准。未确认的旧记录保留其未知基准。root：群根（bridgeroot.bridge_root）。"""
     lang = lang or i18n.current(store.data)
     outstanding = previous.get("pending_warnings", [])
     base = previous.get("warning_base") if outstanding else previous.get("last_sha")
@@ -344,7 +347,7 @@ def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, b
     directory = _directory(store, group)
     by_name = cache(lambda: bridgeroot.tree_alarms(git, pin))
     # A first review is of the whole folder: only the names that warn beside it have an entry.
-    listed = [p for p in warnings if _bridge_side(p) and p in by_name()] if initial else warnings
+    listed = [p for p in warnings if bridgeroot.in_bridge(p) and p in by_name()] if initial else warnings
     for path in listed:
         refresh()
         if (previous.get("last_sha") == pin and path in previous.get("warning_changes", {})
@@ -362,7 +365,7 @@ def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, b
         if initial and entries[path].pop("analysis_id", None):
             entries[path]["explain_status"] = "none"   # nothing is explained before the first review is confirmed
     details = {"warning_base": base, "first_run": initial, "warning_changes": entries}
-    if base and UPGRADE_PATHS.intersection(warnings):
+    if base and bridgeroot.paths(root).upgrade.intersection(warnings):
         from .bridgeupgrade import receiver_merge, repo_baseline
         from .bridgetemplate import PUBLISHED
         approved = previous.get("approved_sha") if bridge_only else repo_baseline(previous)
@@ -372,7 +375,7 @@ def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, b
         try:
             report = read_json(directory / name)
             if report is None:
-                report = receiver_merge(git, approved, pin)
+                report = receiver_merge(git, approved, pin, root)
                 write_json(directory / name, report or {})
             if report:
                 details.update(merge_id=name, merge_pending=bool(bridgemerge.pending(report)))

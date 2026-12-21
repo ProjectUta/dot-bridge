@@ -15,6 +15,7 @@ GROUP = "garden/orchard"
 OTHER = "garden/library"
 A = "20261210-1000-pears.md"
 B = "20261210-1001-apples.md"
+INBOX, ARCHIVE = ".bridge/inbox", ".bridge/archive"
 ROSTER = "## 成员名单\n| 名字 | 平台 |\n| --- | --- |\n| Fern | PC |\n| Wren | PC |\n| Moss | PC |\n"
 
 
@@ -24,7 +25,7 @@ class OutboxFixture(RepositoryFixture):
 
     @staticmethod
     def seed_files(root):
-        inbox = root / send.INBOX
+        inbox = root / INBOX
         inbox.mkdir(parents=True)
         (inbox.parent / "contracts.md").write_text(ROSTER, encoding="utf8")
         for name, to, receipts in ((A, "Wren, Moss", "- [ ] Moss\n"), (B, "Wren", "")):
@@ -60,7 +61,7 @@ class OutboxFixture(RepositoryFixture):
         webui.backends.save_selection(self.config, self.store.data, "none")
         keys = [self.queue_key(name) for name in names]
         for item in self.store.pending():
-            raw = self.reader.blob(self.sha, f"{send.INBOX}/{item['filename']}").decode()
+            raw = self.reader.blob(self.sha, f"{INBOX}/{item['filename']}").decode()
             self.store.put(dict(item, raw=raw))
         preview = self.api.handoff_preview([{"group": GROUP, "filename": name, "blob": None} for name in names])
         with patch("swall.handoff._open_target"), \
@@ -95,9 +96,9 @@ class OutboxTests(OutboxFixture):
         self.assertEqual(state["handoffs"], before)
         self.assertEqual([state["handled"][key] for key in keys], ["marked_read", "marked_read"])
         self.assertEqual(self.api.client_groups()[0]["unread"], 0)
-        self.assertNotIn(B, self.remote.objects("main", send.INBOX))
-        for name, folder in ((A, send.INBOX), (B, send.ARCHIVE)):
-            original = self.reader.blob(self.sha, f"{send.INBOX}/{name}")
+        self.assertNotIn(B, self.remote.objects("main", INBOX))
+        for name, folder in ((A, INBOX), (B, ARCHIVE)):
+            original = self.reader.blob(self.sha, f"{INBOX}/{name}")
             self.assertEqual(self.remote.blob("main", f"{folder}/{name}"),
                              original.replace(b"- [ ] Wren", b"- [x] Wren"))
         records = list((self.store.data / "handoff").glob("*.json"))
@@ -165,7 +166,7 @@ class OutboxTests(OutboxFixture):
         self.assertEqual(state["repos"][GROUP], dict(checked_sha=self.sha, approved_sha=self.sha))
         self.assertEqual(self.remote.text("rev-parse", "main^"), self.sha)
         self.assertEqual(set(self.remote.diff_modes(self.sha, "main")),
-                         {f"{send.INBOX}/{A}", f"{send.INBOX}/{B}", f"{send.ARCHIVE}/{B}"})
+                         {f"{INBOX}/{A}", f"{INBOX}/{B}", f"{ARCHIVE}/{B}"})
 
     def test_cross_group_separate_pushes_and_incremental_view(self):
         self.peer.run("push", "origin", "HEAD:refs/heads/library")
@@ -203,19 +204,19 @@ class OutboxTests(OutboxFixture):
     def test_read_survives_another_recipient_ticking(self):
         key = self.queue_key(A)
         self.assertTrue(self.api.mark_read_many([key])["queued"])
-        path = self.peer.repo / send.INBOX / A
+        path = self.peer.repo / INBOX / A
         path.write_bytes(path.read_bytes().replace(b"- [ ] Moss", b"- [x] Moss"))
         self.peer.run("commit", "-am", "receipt")
         self.peer.run("push", "origin", "main")
         self.drain()
         self.assertEqual(self.store.read()["handled"][key], "marked_read")
-        archived = self.remote.blob("main", f"{send.ARCHIVE}/{A}")
+        archived = self.remote.blob("main", f"{ARCHIVE}/{A}")
         self.assertIn(b"- [x] Moss", archived)
         self.assertIn(b"- [x] Wren", archived)
 
     def test_read_accepts_ticks_since_bridge_approval_and_rejects_undo(self):
         repo = dict(self.repo, scope="bridge")
-        path = self.peer.repo / send.INBOX / A
+        path = self.peer.repo / INBOX / A
         original = path.read_bytes()
         approved = self.sha
         for raw, allowed in ((original.replace(b"- [ ] Moss", b"- [x] Moss"), True), (original, False)):
@@ -237,7 +238,7 @@ class OutboxTests(OutboxFixture):
     def test_changed_letter_does_not_block_other_read(self):
         keys = [self.queue_key(name) for name in (A, B)]
         self.assertTrue(self.api.mark_read_many(keys)["queued"])
-        path = self.peer.repo / send.INBOX / A
+        path = self.peer.repo / INBOX / A
         path.write_bytes(path.read_bytes().replace(b"Fruit", b"Changed"))
         self.peer.run("commit", "-am", "changed content")
         self.peer.run("push", "origin", "main")
@@ -392,7 +393,7 @@ class OutboxTests(OutboxFixture):
             self.drain()                                              # opened again; main.py send never asks
             self.assertEqual(pushes.call_count, len(left))
         self.assertEqual(waiting(), [])
-        sent = self.remote.objects("main", send.INBOX)
+        sent = self.remote.objects("main", INBOX)
         self.assertTrue(all(name in sent for name in names))
 
     def test_quitting_stops_before_the_next_mention(self):

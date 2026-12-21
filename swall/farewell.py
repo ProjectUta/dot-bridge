@@ -13,14 +13,14 @@ import re
 import subprocess
 
 from . import i18n
+from .bridgeroot import bridge_root, paths
 from .groups import delivery_guard, group_key, require_writable
 from .gitio import Git, GitError
 from .parser import (DEPARTED, FormatError, last_to_read, parse_absent, parse_departed, parse_letter, parse_roster,
                      roster_table, valid_filename)
-from .send import ARCHIVE, INBOX, _build, _digest, _marked, _post, _verify
+from .send import _build, _digest, _marked, _post, _verify
 from .state import FileLock
 
-CONTRACTS = ".bridge/contracts.md"
 MAX_NOTE_CHARS = 2000
 ATTEMPTS = 4
 RETRY_WINDOW = timedelta(days=1)  # 卸载中途失败后重跑的期限
@@ -51,13 +51,14 @@ def check_identity(repo, environ=None):
                              "请先核对是谁在卸载，改正后再重试；什么都没有改动")
 
 
-def find_sent(config, git, base, me, kind, now):
+def find_sent(config, repo, git, base, kind, now):
     """在 base 里找本人近期发过的同类通知信（推送成功、本地记录没写上时重跑用）。
 
     返回 (文件名, 送出它的提交, 收件人) 或 None。只认 RETRY_WINDOW 内、文件名与信头都对得上的信。"""
-    word = WORDS[kind]
-    roster = parse_roster(git.contracts(base).decode("utf-8"))
-    for folder in (INBOX, ARCHIVE):
+    me, word = repo["me"], WORDS[kind]
+    own = paths(bridge_root(repo))
+    roster = parse_roster(git.contracts(base, own.root).decode("utf-8"))
+    for folder in (own.inbox, own.archive):
         for name, (mode, size, _) in sorted(git.objects(base, folder).items(), reverse=True):
             match = SENT_NAME.fullmatch(name)
             if (not match or match.group(2) != me or match.group(3) != word
@@ -75,7 +76,7 @@ def find_sent(config, git, base, me, kind, now):
                 continue
             if isinstance(letter, FormatError) or letter.sender != me:
                 continue
-            sha = git.text("log", "-1", "--format=%H", "--diff-filter=A", base, "--", f"{INBOX}/{name}")
+            sha = git.text("log", "-1", "--format=%H", "--diff-filter=A", base, "--", f"{own.inbox}/{name}")
             if sha:
                 return name, sha, list(letter.to)
     return None
@@ -208,7 +209,8 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
     one of those raises ValueError (ui_code keep_unmatched)."""
     me, now = repo["me"], now or datetime.now()
     date = f"{now:%Y-%m-%d}"
-    contracts = git.contracts(base)
+    own = paths(bridge_root(repo))
+    contracts = git.contracts(base, own.root)
     text = contracts.decode("utf-8")
     roster, departed = parse_roster(text), parse_departed(text)
     if me not in roster:
@@ -222,10 +224,10 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
         raise ValueError(f"{me} 已是“{DEPARTED}”，不能再以成员身份通知")  # i18n: cli
     if kind == "leave":
         if not already:
-            mode = git.objects(base, ".bridge")["contracts.md"][0]
-            changes[CONTRACTS] = (mode, mode, mark_departed(contracts, me, date))
-        inbox = git.objects(base, INBOX)
-        archive_names = git.objects(base, ARCHIVE).keys()
+            mode = git.objects(base, own.root)["contracts.md"][0]
+            changes[own.contracts] = (mode, mode, mark_departed(contracts, me, date))
+        inbox = git.objects(base, own.inbox)
+        archive_names = git.objects(base, own.archive).keys()
         for name, (mode, size, _) in sorted(inbox.items()):
             if not name.endswith(".md"):
                 continue
@@ -234,7 +236,7 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
             if size > config["max_letter_bytes"]:
                 skipped.append(name)
                 continue
-            raw = git.blob(base, f"{INBOX}/{name}")
+            raw = git.blob(base, f"{own.inbox}/{name}")
             try:
                 letter = parse_letter(name, raw.decode("utf-8"), roster)
             except UnicodeDecodeError:
@@ -249,11 +251,11 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
                 kept.append(name)
                 continue
             marked = _marked(raw, letter, me)
-            src = f"{INBOX}/{name}"
+            src = f"{own.inbox}/{name}"
             ticked.append(name)
             if last_to_read(letter.receipts, me, absent) and name not in archive_names:
                 changes[src] = (mode, b"000000", None)
-                changes[f"{ARCHIVE}/{name}"] = (b"000000", mode, marked)
+                changes[f"{own.archive}/{name}"] = (b"000000", mode, marked)
                 archived.append(name)
             else:
                 changes[src] = (mode, mode, marked)
@@ -266,7 +268,7 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
         return None
     letter_name = None
     if recipients:
-        taken = git.objects(base, INBOX).keys() | git.objects(base, ARCHIVE).keys()
+        taken = git.objects(base, own.inbox).keys() | git.objects(base, own.archive).keys()
         letter_name = _filename(me, kind, now, taken)
         body = _letter_text(me, recipients, kind, ticked, archived, skipped, note, date, already, short)
         check = parse_letter(letter_name, body, roster)
@@ -275,7 +277,7 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
         data = body.encode("utf-8")
         if len(data) > config["max_letter_bytes"]:
             raise ValueError("通知信超过信件大小上限")  # i18n: cli
-        changes[f"{INBOX}/{letter_name}"] = (b"000000", b"100644", data)
+        changes[f"{own.inbox}/{letter_name}"] = (b"000000", b"100644", data)
     if not changes:
         return None
     summary = dict(ticked=ticked, archived=archived, skipped=skipped, kept=kept, departed=kind == "leave" and not already)
@@ -385,7 +387,7 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
             raise ValueError("远端已变化，请重新预览退出群聊")  # i18n: cli
         if not short and not recorded and not candidate:
             # 推送成功、本地记录还没写上进程就断了：远端已有本人的同类通知，就不再发第二封。
-            sent = find_sent(config, git, base, repo["me"], kind, now)
+            sent = find_sent(config, repo, git, base, kind, now)
             if sent:
                 name, sha, to = sent
                 recorded = dict(kind=kind, sha=sha, letter=name, to=to, at=now.isoformat(timespec="seconds"))
@@ -439,5 +441,5 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
                                          lang))
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
             lines.append(i18n.t("grp_bye_mention_failed", lang, detail=_cause(error, lang),
-                                path=f"{INBOX}/{letter_name}"))
+                                path=f"{paths(bridge_root(repo)).inbox}/{letter_name}"))
     return "\n".join(lines)

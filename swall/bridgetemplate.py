@@ -2,18 +2,12 @@
 import hashlib
 import json
 
+from .bridgeroot import DEFAULT_ROOT, DOCUMENTS, MINOR_FILES, UPGRADE_FILES, paths
 from .executable import ROOT
 from .parser import MEMBER_NAME
 
 TEMPLATE = ROOT / "bridge-template"
 PUBLISHED = json.loads((ROOT / "swall/bridge_templates.json").read_text("utf-8"))
-MINOR_FILES = ("PROTOCOL.md", "TEMPLATE.md")
-UPGRADE_FILES = (*MINOR_FILES, "VERSION")
-MINOR_PATHS = frozenset(".bridge/" + name for name in MINOR_FILES)
-UPGRADE_PATHS = MINOR_PATHS | {".bridge/VERSION"}
-DOCUMENTS = ("PROTOCOL.md", "TEMPLATE.md", "contracts.md", "README.md", "VERSION")
-EMPTY_FILES = (".bridge/archive/.gitkeep", ".bridge/inbox/.gitkeep", ".bridge/status/.gitkeep")
-BRIDGE_FILES = frozenset(".bridge/" + name for name in DOCUMENTS).union(EMPTY_FILES)
 
 
 def identify(major, files):
@@ -49,10 +43,11 @@ def render_status(me, day):
     return _render("status.md", me, date=day.isoformat()).decode("utf-8")
 
 
-def render_template(me, platform):
+def render_template(me, platform, root=DEFAULT_ROOT):
+    """{path: bytes} of everything a new group starts with in the folder root (bridgeroot.paths: bridge_files)."""
     if (not isinstance(platform, str) or not platform.strip() or not platform.isprintable()
             or any(c in platform for c in "|{}") or platform.strip().startswith(("待填", "已退出"))):  # i18n: wire
         raise ValueError("请输入有效的平台名称")
-    files = {".bridge/" + name: _render(name, me, platform=platform) for name in DOCUMENTS}
-    files.update(dict.fromkeys(EMPTY_FILES, b""))
+    files = {f"{root}/{name}": _render(name, me, platform=platform) for name in DOCUMENTS}
+    files.update(dict.fromkeys(paths(root).empty_files, b""))
     return files

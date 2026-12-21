@@ -10,7 +10,7 @@ from io import BytesIO
 from pathlib import Path
 
 from .executable import ROOT
-from . import identity, toolrun
+from . import bridgeroot, identity, toolrun
 from .toolrun import read_prefix as _read_prefix
 from .parser import parse_roster
 
@@ -261,13 +261,15 @@ class Git:
         return {name: size for name, (mode, size, _) in self.objects(sha, directory).items()
                 if mode in (b"100644", b"100755")}
 
-    def contracts(self, sha):
-        if "contracts.md" not in self.tree(sha, ".bridge"):
-            raise ValueError("找不到普通文件 .bridge/contracts.md")
-        return self.blob(sha, ".bridge/contracts.md")
+    def contracts(self, sha, root=bridgeroot.DEFAULT_ROOT):
+        """The roster file of the group whose root is root (bridgeroot.bridge_root)."""
+        path = bridgeroot.paths(root).contracts
+        if "contracts.md" not in self.tree(sha, root):
+            raise ValueError(f"找不到普通文件 {path}")
+        return self.blob(sha, path)
 
-    def roster(self, sha):
-        return parse_roster(self.contracts(sha).decode("utf-8"))
+    def roster(self, sha, root=bridgeroot.DEFAULT_ROOT):
+        return parse_roster(self.contracts(sha, root).decode("utf-8"))
 
     def is_ancestor(self, commit, tip):
         result = self.run("merge-base", "--is-ancestor", commit, tip, check=False)
@@ -278,17 +280,18 @@ class Git:
     def diff_modes(self, base, candidate):
         return {path: modes for _, path, modes in self._commit_changes("diff", base, candidate)}
 
-    def changes_since(self, old, pinned, *, bridge_only=False):
+    def changes_since(self, old, pinned, *, root=None):
         """(提交, 路径, 模式, carried, 旧对象 ID, 新对象 ID)。carried 为真：合并提交的这条记录只是带进了区间内别的提交写出的内容；
-        由调用方决定写出它的那条提交是否已经覆盖。合并结果等于 old 时内容的记录不交出（扫描已见过）。"""
-        paths = (".bridge/",) if bridge_only else ()
+        由调用方决定写出它的那条提交是否已经覆盖。合并结果等于 old 时内容的记录不交出（扫描已见过）。
+        root：只看这个群根（bridgeroot.bridge_root）下的改动，默认群的根下也包括别的群；None 为整个仓库。"""
+        paths = (root + "/",) if root else ()
         if not self.is_ancestor(old, pinned):
             # A change between divergent tips need not belong to the pinned commit.
             for _, path, modes, result, old_oid in self._raw_changes("diff", old, pinned, paths=paths):
                 yield None, path, modes, False, old_oid, result[1] if result else None
         records = list(self._raw_changes("log", "--format=commit%x00%H", "--no-show-signature", "--no-notes",
                                          "--root", "--diff-merges=separate",
-                                         *(("--full-history",) if bridge_only else ()), f"{old}..{pinned}", paths=paths))
+                                         *(("--full-history",) if root else ()), f"{old}..{pinned}", paths=paths))
         parents = self.merge_parents(old, pinned)
         sides = Counter((commit, path) for commit, path, _, _, _ in records if commit in parents)
 

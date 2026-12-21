@@ -14,11 +14,12 @@ from tests.git_fixture import RepositoryFixture
 from swall.gitio import Git
 from swall.parser import Letter, parse_letter
 from swall.scan import scan
-from swall.send import (ARCHIVE, INBOX, PreviewExpired, _gh, _reply_subject, deliver, letter_topic,
+from swall.send import (PreviewExpired, _gh, _reply_subject, deliver, letter_topic,
                         make_preview, mention_body, mention_file, push_candidate)
 from swall.state import Store
 
 
+INBOX, ARCHIVE = ".bridge/inbox", ".bridge/archive"
 NAME = "20261204-1830-讨论 @other#进展.md"
 NAMES = {"Alice", "Me", "Bob"}
 ROSTER = "## 成员名单\n| 名字 | 平台 |\n| --- | --- |\n| Alice | Mac |\n| Me | Windows |\n| Bob | Mac |\n"

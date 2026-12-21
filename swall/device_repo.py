@@ -10,6 +10,7 @@ from urllib.parse import quote
 
 from . import device_protocol as p, groupadmin, send
 from .gitio import Git
+from .groups import groups_of_repo
 from .parser import MEMBER_NAME
 
 MARK = ".bridge/DEVICES"
@@ -46,7 +47,7 @@ def account(config, runner):
 
 
 def binding(config, store, key, runner=None):
-    p.require(groupadmin.parse_link(key) == key and not groupadmin._find(config, key), HOST_ERROR)
+    p.require(groupadmin.parse_link(key) == key and not groups_of_repo(config, key), HOST_ERROR)
     _, _, user = account(config, runner)
     p.require(key.split("/")[0] == user["login"], HOST_ERROR)
     actual, info, _, _ = groupadmin._lookup(config, key, runner)
@@ -81,7 +82,7 @@ def discover(config, store, runner=None):
         for row in rows:
             key = row["full_name"]
             if (not row.get("private") or key.split("/")[0] != user["login"]
-                    or groupadmin._find(config, key) or groupadmin.parse_link(key) != key):
+                    or groups_of_repo(config, key) or groupadmin.parse_link(key) != key):
                 continue
             try:
                 data = json.loads(gh([exe, "api", "repos/" + key + "/contents/" + MARK]))

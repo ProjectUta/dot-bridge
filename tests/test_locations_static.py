@@ -87,9 +87,6 @@ ALLOWED = {
         "not an installation: the release this script came with, where the lock files are",
     ("swall/backends.py", "settings", 'settings = directory / "settings.json"'):
         "not ours: Antigravity's settings in the temporary folder an analysis runs it in",
-    ("swall/handoff.py", "root", "if workspace_for(repo, store.data) != copy.parent.resolve():"):
-        "not ours: the group's clone the reviewed copy (.bridge) is in, compared with where the handoff opens "
-        "(they are one for an old whole-repository group)",
     ("swall/health.py", "root",
      "own = (_fh_escape(r) for r in (str(ROOT), os.path.abspath(Path(__file__).parent.parent)))"):
         "the installation as the command line spelled it (through a junction or subst), next to the resolved "

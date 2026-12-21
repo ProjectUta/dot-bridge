@@ -53,12 +53,12 @@ _CLAUDE_LOCK = threading.Lock()
 
 def candidates(key, repos, *, default=None, current=None, clone=None, data, home=None, root=ROOT, seconds=SECONDS,
                entries=ENTRIES, clock=time.monotonic):
-    """Up to RESULTS folders for the group key, in the order found: [{"path": resolved path, "source": one of
-    SOURCES}]. repos is the configuration's list of groups, current the group's own entry in it (None while it is
-    joining), clone the folder of the group's own clone while it is joining (the one chosen for it, or Dot Bridge's
-    in its data), default the default working folder, data Dot Bridge's data folder. The look runs in a thread of
-    its own: one that hangs (a drive that does not answer) costs the caller about `seconds`, never much more, and
-    what was found until then is the answer."""
+    """Up to RESULTS folders for a group in the GitHub repository key (owner/name, groups.group_github), in the order
+    found: [{"path": resolved path, "source": one of SOURCES}]. repos is the configuration's list of groups, current
+    the group's own entry in it (None while it is joining), clone the folder of the group's own clone while it is
+    joining (the one chosen for it, or Dot Bridge's in its data), default the default working folder, data Dot
+    Bridge's data folder. The look runs in a thread of its own: one that hangs (a drive that does not answer) costs
+    the caller about `seconds`, never much more, and what was found until then is the answer."""
     try:
         home = Path(home or HOME or Path.home())
     except (KeyError, OSError, RuntimeError):

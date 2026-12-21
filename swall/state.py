@@ -26,6 +26,31 @@ except Exception:   # health 坏了也照常写（同 scan.py），只是读者�
 
 HANDOFF_REMIND_SECONDS = 24 * 3600
 
+# What state.json keeps for each group, listed here and nowhere else: removing a group takes these out
+# (groupadmin._remove_plan), and when a group's key changes they move with it (migration). A new table goes in here
+# (tests.test_group_state finds one that does not), never into repos[key], which every scan writes anew.
+# Tables by group key. group_info, muted, quiet_names, mute_prev_cell and own_commits are not written yet: the names
+# are kept for the group's own information and for muting.
+GROUP_STATE_FIELDS = (
+    "repos", "managed_clones", "farewells", "join_requests", "pending_invites", "invite_checks", "member_events",
+    "group_notices", "roster_retry", "query_dates", "announcement_ids", "announcement_outbox", "admin_groups",
+    "joined_members", "departures", "send_previews", "send_receipts", "published", "activity_at",
+    "group_info", "muted", "quiet_names", "mute_prev_cell", "own_commits")
+# Tables by Store.key(group key, ...): one entry for each letter, mention or status file.
+GROUP_ITEM_FIELDS = (
+    "handled", "handed_off_at", "handoff_backends", "handoffs", "plans", "mentions", "mention_retries", "seen",
+    "shown", "own_status_commits", "handled_at", "local_unread", "known")
+# Tables by repository (owner/name, casefolded), for every group in it: kept while one of them is.
+REPO_STATE_FIELDS = ("repo_info",)
+
+
+def group_item_lists(state):
+    """(holder, field) of each list of Store.key(group key, ...) and Store.key("warning", group key, ...) in state."""
+    for holder, field in ((state, "tray_letters"), (state, "attention_before_ack"),
+                          (state.get("last_ui_launch", {}), "attention")):
+        if field in holder:
+            yield holder, field
+
 
 class LockBusy(RuntimeError):
     pass

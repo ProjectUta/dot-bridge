@@ -1262,9 +1262,9 @@ _DIAGNOSTICS = {
         "Tracking refs for origin could overwrite local branches. Check the Git configuration.",
         "origin の追跡参照がローカルブランチを上書きする可能性があります。Git 設定を確認してください。",
     ),
-    "找不到普通文件 .bridge/contracts.md": (
-        "Missing regular file .bridge/contracts.md.",
-        "通常ファイル .bridge/contracts.md が見つかりません。",
+    "找不到普通文件 {name}": (
+        "Missing regular file {name}.",
+        "通常ファイル {name} が見つかりません。",
     ),
     "无法核实远端分支历史": (
         "Could not verify remote branch history.",

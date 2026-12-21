@@ -3,6 +3,7 @@
 import json
 
 from . import backends, i18n, richtext
+from .bridgeroot import DEFAULT_ROOT, paths
 from .parser import FormatError, parse_letter, valid_filename
 
 
@@ -135,15 +136,16 @@ def reviewed_letters(handled, repo, shown):
 
 
 def gather_context(git, pinned, me, sender, current, *, inbox, archive, roster, max_letter_bytes,
-                   reviewed=frozenset(), status_blob=None):
+                   reviewed=frozenset(), status_blob=None, root=DEFAULT_ROOT):
     """从固定树的普通 blob 选取背景。本人状态文件只在它是 100644、blob 等于 status_blob（状态检查以当前版本
-    判为安全的那一份，statuscheck.safe_blob）时才取；None 表示不取。
+    判为安全的那一份，statuscheck.safe_blob）时才取；None 表示不取。root：群根（bridgeroot.bridge_root），
+    inbox、archive 由调用方按同一个群给。
     往来信只取 reviewed 里的（文件名, 指纹）：本机审过、内容没变的信。
     树上的回执、所在目录和 from 谁都能改，不作为审过的依据。按文件名时间倒序，再按严格信头核对双方。
     摘录只含审核窗口显示的部分：文件名、from、to、type 和窗口画出来的正文（reply_to 窗口不显示，不放；代码围栏
     开头行的信息串窗口不画，也不放），并去掉画出来看不见的字符。"""
     status = ""
-    entry = git.objects(pinned, ".bridge/status").get(f"{me}.md")
+    entry = git.objects(pinned, paths(root).status).get(f"{me}.md")
     regular = (b"100644", b"100755")
     # Any member can rewrite it without a path warning. The status check reads only 100644 files, and while
     # letters are analysed only the previous scan's result exists, so a file changed since then waits a scan.

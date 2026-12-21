@@ -20,7 +20,7 @@ class AnnouncementTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.store = Store(Path(temp.name) / "data")
         self.keys = ["Acme/one", "Acme/two"]
-        self.repos = {key: dict(key=key, label=key.split("/")[1], me="me") for key in self.keys}
+        self.repos = {key: dict(key=key, github=key, label=key.split("/")[1], me="me") for key in self.keys}
         self.config = dict(repos=list(self.repos.values()))
         self.api = Api(self.config, self.store)
         self.admin = dict.fromkeys(self.keys, True)

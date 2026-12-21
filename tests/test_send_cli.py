@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from main import entry
 from swall import groups, i18n, outbox, scan, send
-from tests.test_outbox import A, GROUP, OTHER, OutboxFixture
+from tests.test_outbox import A, ARCHIVE, GROUP, INBOX, OTHER, OutboxFixture
 
 
 class SendCliTests(OutboxFixture):
@@ -36,7 +36,7 @@ class SendCliTests(OutboxFixture):
     def test_reply_and_locked_enqueue_match_ui(self):
         body = "Answer\n--to all\n@Moss"
         # A working copy edit must not influence the reviewed reply.
-        (self.reader.repo / send.INBOX / A).write_text("invalid", encoding="utf8")
+        (self.reader.repo / INBOX / A).write_text("invalid", encoding="utf8")
         p = self.preview("--reply-to", A, body=body)
         self.assertEqual((p["label"], p["to"], p["subject"], p["type"], p["mention"]),
                          ("Orchard", ["Fern"], "pears", "回复", True))
@@ -87,7 +87,7 @@ class SendCliTests(OutboxFixture):
         task_id = result["task_id"]
         self.assertEqual(self.status(task_id), dict(ok=True, status="delivered", sha=sha, task_id=task_id))
         self.assertIn(sha, self.status(task_id, human=True))
-        self.assertEqual(self.remote.blob(sha, send.INBOX + "/" + p["filename"]), p["text"].encode())
+        self.assertEqual(self.remote.blob(sha, INBOX + "/" + p["filename"]), p["text"].encode())
         self.assertEqual(self.remote.blob(sha, p["status_path"]), p["status_new_text"].encode())
         self.assertIn("- [ ] Moss", p["text"])
         self.assertIn("@Fern @Moss", self.gh.call_args.args[0][-1])
@@ -164,7 +164,7 @@ class SendCliTests(OutboxFixture):
         p = self.preview("--type", "闲聊", "--mention", "no")
         result = self.cli("--confirm", p["preview_hash"])
         self.assertEqual(self.remote.text("rev-parse", f"{result['sha']}^"), tip)
-        self.assertEqual(self.remote.blob(result["sha"], f"{send.INBOX}/{p['filename']}"), p["text"].encode())
+        self.assertEqual(self.remote.blob(result["sha"], f"{INBOX}/{p['filename']}"), p["text"].encode())
         # Positive controls: a name that a checkout would merge into chat, this group's own folder, a project file or
         # an empty commit still stops it, as does a history that was replaced.
         for files in ({".bridge/groups/CHAT/inbox/20261210-1200-figs.md": b"other"}, {".bridge/notes.txt": b"other"},
@@ -190,12 +190,12 @@ class SendCliTests(OutboxFixture):
         self.assertIn("审核", self.preview("--type", "闲聊", code=1)["error"])
 
     def test_reviewed_archive_and_invalid_reply(self):
-        archive = self.peer.repo / send.ARCHIVE
+        archive = self.peer.repo / ARCHIVE
         archive.mkdir()
-        self.peer.run("mv", f"{send.INBOX}/{A}", f"{send.ARCHIVE}/{A}")
+        self.peer.run("mv", f"{INBOX}/{A}", f"{ARCHIVE}/{A}")
         bad = "20261210-1002-broken.md"
         (archive / bad).write_bytes(b"broken")
-        self.peer.run("add", send.ARCHIVE)
+        self.peer.run("add", ARCHIVE)
         self.peer.run("commit", "-m", "archive")
         self.peer.run("push", "origin", "main")
         self.reader.fetch("main")

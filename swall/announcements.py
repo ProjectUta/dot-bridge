@@ -4,7 +4,7 @@ import json
 import uuid
 
 from . import analyze, backends, bridgeadmin, groupadmin, i18n, invites, notices, send
-from .groups import group_key
+from .groups import group_github, group_key
 from .parser import MEMBER_NAME
 from .state import read_json, write_json
 
@@ -71,7 +71,7 @@ def receive(config, store, repo, exe, gh, comments, now):
         if not MEMBER_NAME.fullmatch(author) or str(row["id"]) in seen or _created(row) < cutoff:
             continue
         try:
-            info = json.loads(gh([exe, "api", f"repos/{key}/collaborators/{author}/permission"]))
+            info = json.loads(gh([exe, "api", f"repos/{group_github(repo)}/collaborators/{author}/permission"]))
             accepted = info["permission"] == "admin"
         except send.GitHubHttpError as error:
             if error.status != 404:
@@ -99,9 +99,10 @@ def validate_body(body):
         raise ValueError("公告须为 1 至 2000 字符的纯文本")
 
 
-def is_admin(config, key, gh_runner=None, store=None):
-    canonical, info, _, _ = groupadmin._lookup(config, key, gh_runner, store=store)
-    return canonical.casefold() == key.casefold() and info["permissions"].get("admin") is True
+def is_admin(config, github, gh_runner=None, store=None):
+    """Whether the user signed in to GitHub is an admin of the repository github (groups.group_github)."""
+    canonical, info, _, _ = groupadmin._lookup(config, github, gh_runner, store=store)
+    return canonical.casefold() == github.casefold() and info["permissions"].get("admin") is True
 
 
 def saved_hash(store, key, body):
@@ -121,7 +122,7 @@ def announce(path, store, key, body, *, preview_hash=None, gh_runner=None):
         key = group_key(repo)
         if repo.get("readonly"):
             raise ValueError("只读群组无法发公告")
-        if not is_admin(config, key, gh_runner, store):
+        if not is_admin(config, group_github(repo), gh_runner, store):
             raise ValueError("只有仓库管理员能发通知")
         receipt = bridgeadmin._receipt(store, "announce", key)
         if preview_hash is None:

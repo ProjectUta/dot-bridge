@@ -6,6 +6,7 @@ import time
 import uuid
 
 from . import history, i18n, notices, send
+from .bridgeroot import bridge_root
 from .gitio import Git
 from .groups import delivery_guard, group_key, require_writable
 from .parser import roster_table
@@ -269,7 +270,7 @@ def _publish_reads(config, repo, store, tasks):
     checked = history.checked_commit(record)
     @cache
     def roster(sha):
-        return roster_table(git.contracts(sha).decode())
+        return roster_table(git.contracts(sha, bridge_root(repo)).decode())
 
     @cache
     def on_branch(sha):

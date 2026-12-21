@@ -19,7 +19,7 @@ from swall.groups import delivery_guard
 from swall.locations import reviewed_copy
 from swall.state import Store, pending_keys
 from tests.test_analyze import VALID
-from tests.test_outbox import A, B, GROUP, OutboxFixture
+from tests.test_outbox import A, ARCHIVE, B, GROUP, INBOX, OutboxFixture
 
 RELATIVE_BRIDGE = re.compile(r"(?<![\w/\\:])\.bridge/")
 AI_TARGETS = ("claude", "codex", "agy", "claude-cli", "codex-cli", "agy-cli")
@@ -245,7 +245,7 @@ class _Flow(OutboxFixture):
     def queue(self, name):
         key = self.queue_key(name)
         for item in self.store.pending():
-            raw = self.reader.blob(self.sha, f"{send.INBOX}/{item['filename']}").decode()
+            raw = self.reader.blob(self.sha, f"{INBOX}/{item['filename']}").decode()
             self.store.put(dict(item, raw=raw))
         return key
 
@@ -322,8 +322,8 @@ class HandoffFlowTests(_Flow):
             self.assertTrue(self.api.client_mark_read(GROUP, name)["ok"])
         self.assertTrue(self.drain())
         self.assertEqual({k: self.store.read()["handoffs"][k][-1]["outcome"] for k in keys}, dict.fromkeys(keys, "folder"))
-        for name, folder in ((A, send.INBOX), (B, send.ARCHIVE)):
-            original = self.reader.blob(self.sha, f"{send.INBOX}/{name}")
+        for name, folder in ((A, INBOX), (B, ARCHIVE)):
+            original = self.reader.blob(self.sha, f"{INBOX}/{name}")
             self.assertEqual(self.remote.blob("main", f"{folder}/{name}"), original.replace(b"- [ ] Wren", b"- [x] Wren"))
 
     def test_a_letter_read_since_goes_again_from_its_record_even_from_the_archive(self):
@@ -368,7 +368,7 @@ class HandoffFlowTests(_Flow):
         old = self.queue(A)
         self.hand([A], "codex")
         self.assertEqual([r["outcome"] for r in self.message(A)["handoffs"]], ["prefilled"])
-        path = self.peer.repo / send.INBOX / A
+        path = self.peer.repo / INBOX / A
         path.write_bytes(path.read_bytes().replace(b"Fruit", b"Changed"))
         self.peer.run("commit", "-am", "changed content")
         self.peer.run("push", "origin", "main")

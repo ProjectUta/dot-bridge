@@ -14,6 +14,7 @@ import uuid
 
 from . import apibackends, backends, i18n, session_inbox, settings as prefs, tools
 from .analyze import END, START, cached_analysis, prior_risk, strip_letter_markers, translation_too_long
+from .bridgeroot import bridge_root, paths
 from .executable import ROOT
 from .gitio import Git
 from .groups import analysis_allowed, group_key
@@ -76,7 +77,7 @@ def handoff_note(store, item, repo, *, rebuilt=False):
                     t("receipt_note", lang, me=repo["me"], branch=branch)]
     meta = t("handoff_meta", lang, repo=item["repo"], letter=letter, protocol=copy / "PROTOCOL.md",
              sender=sender, pin=item["pinned"], oid=oid, branch=branch)
-    if workspace_for(repo, store.data) != copy.parent.resolve():
+    if workspace_for(repo, store.data) != group_clone(repo).resolve():
         # Not when the working folder is the reviewed copy's own clone (an old whole-repository group): the letter
         # named above is in that very folder.
         meta += (" " if lang == "en" else "") + t("handoff_workdir_caution", lang)
@@ -239,7 +240,9 @@ def _load_record(store, config, token):
     return repo, record
 
 
-def _verify(git, record, limit):
+def _verify(git, record, limit, root):
+    """root: the group's (bridgeroot.bridge_root)."""
+    own = paths(root)
     branch, pin = record["branch"], record["pinned"]
     name, oid, me = record["filename"], record["blob_id"], record["me"]
     git.check_delivery_refs(branch)
@@ -247,12 +250,12 @@ def _verify(git, record, limit):
     tip = git.pin(branch)
     if not git.is_ancestor(pin, tip):
         return 2
-    original = git.objects(pin, ".bridge/inbox").get(name)
+    original = git.objects(pin, own.inbox).get(name)
     if not original or original[0] not in (b"100644", b"100755") or original[2] != oid:
         return 2
-    remote = git.objects(tip, ".bridge/inbox").get(name)
+    remote = git.objects(tip, own.inbox).get(name)
     if remote is None:
-        remote = git.objects(tip, ".bridge/archive").get(name)
+        remote = git.objects(tip, own.archive).get(name)
     if not remote or remote[0] not in (b"100644", b"100755"):
         return 2
     if remote[2] == oid:
@@ -263,7 +266,7 @@ def _verify(git, record, limit):
     raw = blobs[remote[2]]
     if not same_except_ticks(blobs[oid], raw):
         return 2
-    letter = parse_letter(name, raw.decode("utf-8"), git.roster(pin))
+    letter = parse_letter(name, raw.decode("utf-8"), git.roster(pin, root))
     if isinstance(letter, FormatError) or not letter.receipts.get(me):
         return 2
     rows = raw.split(b"\n")
@@ -296,7 +299,7 @@ def review_command(store, config_loader, token, *, fast_forward=False, yes=False
                     raise ValueError
         message = "verify_unavailable"
         git = Git(group_clone(repo), tools=Tools(config))
-        code = _verify(git, record, config["max_letter_bytes"])
+        code = _verify(git, record, config["max_letter_bytes"], bridge_root(repo))
         message = ("verify_match", "verify_receipt", "verify_mismatch")[code]
         if fast_forward and code < 2:
             message = "ff_branch"
