@@ -3111,6 +3111,12 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   font-size: var(--df-fs-xs);
   color: var(--ink-muted);
 }
+/* Why the analysis backend in use cannot be used now, under the list (its detail, as the setup pages say it). */
+.setting-backend-why {
+  margin-top: var(--df-sp-2);
+  font-size: var(--df-fs-sm);
+  color: var(--ink-muted);
+}
 .setting-select {
   width: 100%;
   cursor: pointer;

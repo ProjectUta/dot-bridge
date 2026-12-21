@@ -277,11 +277,11 @@ run(async () => {
   await page.settle();
   const select = document.getElementById("setting-language");
   const backend = () => document.getElementById("setting-backend").options.map(o => o.textContent);
-  assert.deepEqual(backend(), ["不使用 AI 分析"]);
+  assert.deepEqual(backend(), ["不使用 AI 分析", "设置 API…"]);
   select.value = "en";
   page.fire(select, "change");
   await page.settle();
-  assert.deepEqual(backend(), ["No AI analysis"]);
+  assert.deepEqual(backend(), ["No AI analysis", "Set up an API…"]);
   assert.equal(select.value, "en");
 });
 """)

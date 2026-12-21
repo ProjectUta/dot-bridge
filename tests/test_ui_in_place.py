@@ -459,6 +459,51 @@ run(async () => {
 });
 """)
 
+    def test_the_backend_list_names_only_what_can_analyse_here_and_one_way_into_the_api_settings(self):
+        # The sidebar's backend list is analysis_options as the backend gives it (here: Claude signed out, the API set
+        # up, no AI), then one entry naming no API that opens the API settings; the two APIs not set up are not
+        # listed. Choosing that entry switches nothing. Why the backend in use cannot be used is written under it.
+        self.node(SIDEBAR + r"""
+const calls = [];
+const opts = [{id: "claude", label: "Claude", available: false, detail: "Verify CLI sign-in."},
+              {id: "api-anthropic", label: "Anthropic API", available: true, detail: "m"},
+              {id: "none", label: "No AI analysis", available: true}];
+Object.assign(settings, {backend: "claude", options: opts});
+const api = {ok: true, backend: "claude", options: opts, providers: [
+  {id: "api-openai", label: "OpenAI-compatible API", configured: false, model: "m", base_url: ""},
+  {id: "api-anthropic", label: "Anthropic API", configured: true, model: "m", base_url: ""},
+  {id: "api-gemini", label: "Gemini API", configured: false, model: "m", base_url: ""}]};
+const page = sidebar({client_api_providers: () => copy(api),
+  client_set_backend: (...args) => { calls.push(args); return {ok: true}; }});
+const select = () => $("setting-backend");
+run(async () => {
+  await page.ready;
+  page.fire($("open-settings-btn"), "click");
+  await page.settle();
+  assert.deepEqual(select().children.map(o => [o.value, text(o), o.disabled]), [
+    ["claude", "Claude (unavailable)", true], ["api-anthropic", "Anthropic API", false],
+    ["none", "No AI analysis", false], ["set-up-api", "Set up an API…", false]]);
+  assert.equal(select().value, "claude");
+  assert.deepEqual([text($("setting-backend-why")), $("setting-backend-why").classList.contains("is-hidden-el")],
+                   ["Verify CLI sign-in.", false]);
+  assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
+  select().value = "set-up-api";
+  page.fire(select(), "change");
+  await page.settle();
+  assert.ok(!$("setting-api-panel").classList.contains("is-hidden-el"));   // the API settings, all three kinds
+  assert.equal($("setting-api-protocol").children.length, 3);
+  assert.equal(select().value, "set-up-api");
+  assert.deepEqual(calls, []);                                              // nothing chosen yet
+  opts[0].available = true;
+  opts[0].detail = "2.1";
+  page.fire($("open-settings-btn"), "click");
+  await page.settle();
+  assert.equal(select().value, "claude");
+  assert.ok($("setting-backend-why").classList.contains("is-hidden-el"));   // usable: nothing is said
+  assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
+});
+""")
+
     def test_a_setting_that_shows_itself_says_nothing_and_a_failure_does(self):
         self.node(SIDEBAR + r"""
 const WRITES = ["set_language", "client_set_backend", "set_backend", "set_handoff_default", "client_set_preferences",

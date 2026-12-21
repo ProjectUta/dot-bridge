@@ -53,6 +53,7 @@
   var settingAiBodyEl = document.getElementById("setting-ai-body");
   var settingBackendLabelEl = document.getElementById("setting-backend-label");
   var settingBackendEl = document.getElementById("setting-backend");
+  var settingBackendWhyEl = document.getElementById("setting-backend-why");
   var settingApiPanelEl = document.getElementById("setting-api-panel");
   var settingApiProtocolLabelEl = document.getElementById("setting-api-protocol-label");
   var settingApiProtocolEl = document.getElementById("setting-api-protocol");
@@ -633,6 +634,8 @@
     "api-anthropic": { name: "Anthropic Messages", base: HTTPS_PREFIX + "api.anthropic.com/v1", path: "/messages" },
     "api-gemini": { name: "Gemini generateContent", base: HTTPS_PREFIX + "generativelanguage.googleapis.com/v1beta", path: "/models/{model}:generateContent" }
   };
+  // The backend list's last entry: into the API settings, naming no API (an API not set up is not listed).
+  var API_SETUP = "set-up-api";
 
 
 
@@ -1007,6 +1010,7 @@
     apiFeedback: { kind: "", text: "" },
     apiBusy: false,
     apiPendingBackend: null,
+    apiViaEntry: false,   // the API settings were opened with "Set up an API…": the list shows that entry
     projectFoldersByGroup: {},
     activeDrawerDialog: null,
     inviteFlow: {
@@ -4754,6 +4758,9 @@
     if (settingAiBodyEl) settingAiBodyEl.classList.toggle("is-hidden-el", !open);
     if (settingBackendLabelEl) settingBackendLabelEl.textContent = DF("ai_backend_label");
 
+    // What can analyse on this device and the backend in use, as the backend lists them (analysis_options: the
+    // command lines detected here, the APIs set up here and no AI; one that cannot be used greyed out). An API
+    // that is not set up is not listed: the last entry, "Set up an API…", opens the API settings below.
     var mergedOpts = [];
     var seenIds = {};
     var baseOpts = (state.settings && Array.isArray(state.settings.options)) ? state.settings.options : [];
@@ -4764,16 +4771,12 @@
       }
     });
     var providers = (state.apiProviders && Array.isArray(state.apiProviders.providers)) ? state.apiProviders.providers : [];
-    providers.forEach(function (p) {
-      if (p && p.id && !seenIds[p.id]) {
-        seenIds[p.id] = true;
-        mergedOpts.push({ id: p.id, label: p.label || (DRAWER_API_FORMATS[p.id] && DRAWER_API_FORMATS[p.id].name) || p.id });
-      }
-    });
+    mergedOpts.push({ id: API_SETUP, label: DF("ai_api_setup") });
 
     var shownBackend = state.apiPendingBackend || chosenBackend(state.settings);
     if (settingBackendEl) {
-      populateSelect(settingBackendEl, mergedOpts, shownBackend);
+      var viaEntry = state.apiPendingBackend && (state.apiViaEntry || !seenIds[state.apiPendingBackend]);
+      populateSelect(settingBackendEl, mergedOpts, viaEntry ? API_SETUP : shownBackend);
       if (!shownBackend) {
         var unsetOpt = document.createElement("option");
         unsetOpt.value = "";
@@ -4783,6 +4786,13 @@
         settingBackendEl.value = "";
       }
       settingBackendEl.disabled = state.apiBusy;
+    }
+    // The backend in use cannot be used now: why, in the words the setup pages show for it (its detail).
+    var inUse = baseOpts.filter(function (opt) { return opt && opt.id === chosenBackend(state.settings); })[0];
+    var why = inUse && inUse.available === false && typeof inUse.detail === "string" ? inUse.detail : "";
+    if (settingBackendWhyEl) {
+      settingBackendWhyEl.textContent = why;
+      settingBackendWhyEl.classList.toggle("is-hidden-el", !why);
     }
 
     var isApiSelected = Boolean(DRAWER_API_FORMATS[shownBackend]);
@@ -11175,6 +11185,16 @@
     var next = settingBackendEl.value;
     var prev = state.settings ? state.settings.backend : next;
     state.apiFeedback = { kind: "", text: "" };
+    state.apiViaEntry = next === API_SETUP;
+    if (next === API_SETUP) {
+      // Into the API settings, with the kind last looked at: nothing is chosen until an API is saved.
+      var kind = DRAWER_API_FORMATS[state.apiSelectedProvider] ? state.apiSelectedProvider : Object.keys(DRAWER_API_FORMATS)[0];
+      state.apiSelectedProvider = kind;
+      state.apiPendingBackend = kind;
+      if (settingApiKeyEl) settingApiKeyEl.value = "";
+      renderSettingsAiSection();
+      return;
+    }
     if (DRAWER_API_FORMATS[next]) {
       state.apiSelectedProvider = next;
       if (settingApiKeyEl) settingApiKeyEl.value = "";
