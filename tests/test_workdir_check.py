@@ -114,8 +114,13 @@ class OneCheckTests(WorkdirFixture):
             for folder in (root / "docs", root, root.parent):   # in it, itself, and around it
                 self.assertEqual(self.refusal(groupadmin.check_workdir, folder, offline=True),
                                  groupadmin.WORKDIR_REFUSED["install"])
-            # A handoff takes nothing in the installation, its work folder neither, as before.
-            self.assertIsNone(handoff._usable_folder(str(kept), data))
+            # A handoff takes what may be linked: a clone in the installation's work folder (where clones go while no
+            # default working folder was chosen), and nothing else of the installation.
+            (kept / ".git").mkdir()
+            self.assertEqual(handoff.workspace_view(dict(scope="bridge", workdir=str(kept)), data), (kept, "linked"))
+            self.assertEqual(handoff.check_device_folder(str(kept), data), kept)
+            for folder in (root / "docs", root, root.parent, data, data / "x"):
+                self.assertIsNone(handoff._usable_folder(str(folder), data), folder)
         search = workdirs._Search(KEY, [], None, None, data, Path.home(), root, 0, 1, lambda: 0)
         search.refused, search.home_path, search.root_path = [], Path.home().resolve(), root
         for folder in (kept, root / "docs", root, root.parent, Path.home().resolve(), Path(work.anchor), work):

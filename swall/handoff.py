@@ -461,8 +461,7 @@ def save_default(config, data, target, *, available=None):
 
 def _usable_folder(value, data):
     """The folder config.json or the settings name, when a session may work there: what groupadmin.check_workdir
-    takes without Git, and nothing in or around Dot Bridge's data or installation (its work folder too, where a
-    group's working folder may be linked)."""
+    takes without Git, so what may be linked may be handed over in; nothing in or around Dot Bridge's data."""
     if not isinstance(value, str) or not value.strip() or not value.isprintable():
         return None
     from .groupadmin import check_workdir
@@ -470,10 +469,8 @@ def _usable_folder(value, data):
         path = check_workdir(resolve_config_value(value, ROOT, strict=True), offline=True)
     except (OSError, RuntimeError, ValueError):
         return None
-    for own in (Path(data).resolve(), ROOT.resolve()):
-        if path.is_relative_to(own) or own.is_relative_to(path):
-            return None
-    return path
+    own = Path(data).resolve()
+    return None if path.is_relative_to(own) or own.is_relative_to(path) else path
 
 
 def workspace_view(repo, data, settings=None):
