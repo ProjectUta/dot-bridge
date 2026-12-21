@@ -215,6 +215,7 @@
   var noticeAnnounceCountEl = document.getElementById("notice-announce-count");
   var noticeComposeErrorEl = document.getElementById("notice-compose-error");
   var noticeConfirmTargetEl = document.getElementById("notice-confirm-target");
+  var noticeConfirmExposureEl = document.getElementById("notice-confirm-exposure");
   var noticeConfirmTextEl = document.getElementById("notice-confirm-text");
   var noticeConfirmResultsEl = document.getElementById("notice-confirm-results");
   var noticeConfirmErrorEl = document.getElementById("notice-confirm-error");
@@ -7006,6 +7007,15 @@
     });
 
     noticeConfirmTargetEl.textContent = T("notices.announce_to", { groups: labels.join(DotBridgeI18n.listSep()) });
+    // An announcement is a comment on each repository: the groups in a public one are named right under it, in a
+    // fixed line (anyone can read it there, and deleting it leaves it in the history).
+    var publicLabels = (prev.groups || []).filter(function (g) {
+      return g && g.group && g.exposure === "public";
+    }).map(function (g) { return labelByKey[g.group]; });
+    noticeConfirmExposureEl.textContent = publicLabels.length
+      ? TN("notices.announce_public", publicLabels.length, { groups: publicLabels.join(DotBridgeI18n.listSep()) })
+      : "";
+    noticeConfirmExposureEl.classList.toggle("is-hidden-el", !publicLabels.length);
     noticeConfirmTextEl.textContent = typeof prev.text === "string" ? prev.text : "";
 
     clearChildren(noticeConfirmResultsEl);

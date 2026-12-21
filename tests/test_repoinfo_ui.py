@@ -311,6 +311,48 @@ const tag = document.querySelector(".notice-item .notice-kind-tag");
 assert.deepEqual([tag.className, text(tag)], ["notice-kind-tag notice-kind-tag--public", "Public repository"]);
 """)
 
+    def test_an_announcement_to_a_public_repository_says_so_before_it_is_sent(self):
+        # An announcement is a comment on each repository: the confirmation names the groups in a public one.
+        self.node(r"""
+let exposures = {"o/a": "public", "o/b": "private"};
+const page = sidebar({
+  client_notices: () => ({ok: true, unread: 0, notices: []}), client_mark_notices_read: () => ({ok: true}),
+  client_notice_history: () => ({ok: true, total: 0, notices: []}),
+  admin_groups: () => ({ok: true, groups: [{group: "o/a", label: "Alpha", admin: true},
+                                           {group: "o/b", label: "Beta", admin: true}]}),
+  announce_preview: (groups, text) => ({ok: true, text, preview_hash: "h".repeat(64),
+    groups: groups.map(g => ({group: g, label: g === "o/a" ? "Alpha" : "Beta", preview_hash: "g", exposure: exposures[g]}))})});
+await page.ready;
+page.fire($("drawer-notice-btn"), "click");
+await page.settle();
+page.fire($("notice-announce-btn"), "click");
+await page.settle();
+for (const box of [...document.querySelectorAll("#notice-announce-groups input")]) {
+  box.checked = true;
+  page.fire(box, "change");
+}
+$("notice-announce-text").value = "Friday";
+page.fire($("notice-announce-text"), "input");
+await page.settle();
+const line = () => $("notice-confirm-exposure");
+const preview = async () => { page.fire($("notice-primary-btn"), "click"); await page.settle(); };
+await preview();
+assert.equal(text($("notice-confirm-target")), "To: Alpha, Beta");
+assert.deepEqual([shown(line()), line().className, text(line())], [true, "sheet-exposure is-public",
+  "In a public repository: Alpha. Anyone can see this announcement there, and deleting it leaves it in the history."]);
+const kids = line().parentNode.children;                     // right under who it goes to
+assert.equal(kids[kids.indexOf(line()) - 1], $("notice-confirm-target"));
+await switchTo(page, "ja");
+assert.equal(text(line()), "公開リポジトリにあるグループ：Alpha。このお知らせはそこでは誰でも見られ、削除しても履歴に残ります。");
+await switchTo(page, "en");
+page.fire($("notice-back-btn"), "click");                     // back to the text; now none is public
+await page.settle();
+exposures = {"o/a": "private", "o/b": "unknown"};
+await preview();
+assert.equal(text($("notice-confirm-target")), "To: Alpha, Beta");
+assert.deepEqual([shown(line()), text(line())], [false, ""]);   // positive control: nothing said
+""")
+
     def test_the_rules_that_keep_the_row_in_place(self):
         css = sheet("dotbridge.css")
 

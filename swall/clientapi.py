@@ -671,7 +671,8 @@ class ClientApi(SetupApi):
                 return dict(ok=False, group=group,
                             error=i18n.t("api_group_error", lang, group=group, detail=i18n.diagnostic(str(error), lang)))
             hashes[group] = preview["preview_hash"]
-            rows.append(dict(group=group, label=group_label(self._repos[group]), preview_hash=hashes[group]))
+            rows.append(dict(group=group, label=group_label(self._repos[group]), preview_hash=hashes[group],
+                             exposure=preview.get("exposure", "unknown")))
         return dict(ok=True, groups=rows, text=text, preview_hash=announcements.combined_hash(hashes))
 
     def announce_send(self, groups, text, preview_hash):

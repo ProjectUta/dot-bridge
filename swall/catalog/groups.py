@@ -93,6 +93,12 @@ MESSAGES = {
         "Add --public-ok when you confirm, to say you know the repository is public.",
         "確定するときに --public-ok を付けて、公開リポジトリであることを承知していると示してください。",
     ),
+    # An announcement to a public repository (main.py announce): a comment anyone can read.
+    "grp_announce_public": (
+        "公开仓库：这条公告全世界都能看到，删掉了也会留在历史里。",
+        "Public repository: anyone can see this announcement, and deleting it leaves it in the history.",
+        "公開リポジトリ：このお知らせは誰でも見られ、削除しても履歴に残ります。",
+    ),
     "grp_diff_original": ("原文", "Original", "元の内容"),
     "grp_diff_group": ("本群", "This group", "このグループ"),
     "grp_diff_template": ("新模板", "New template", "新しいテンプレート"),

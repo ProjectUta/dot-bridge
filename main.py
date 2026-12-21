@@ -746,7 +746,11 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 result = leave_group(path, store, args.key, preview_hash=args.confirm, gh_runner=gh_runner)
             if args.confirm is None:
                 print(result["key"], result.get("branch", ""))
-                if "exposure" in result:   # a new bridge: who can read the repository, and the tick of a public one
+                if args.command == "announce":
+                    if result.get("exposure") == "public":   # a comment there: anyone can read the announcement
+                        from swall import i18n
+                        print(i18n.t("grp_announce_public", _script_language(store)))
+                elif "exposure" in result:   # a new bridge: who can read the repository, and the tick of a public one
                     from swall import repoinfo
                     for line in repoinfo.preview_lines(result["exposure"], _script_language(store), cli=True):
                         print(line)

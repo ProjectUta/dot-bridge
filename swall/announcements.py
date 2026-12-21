@@ -132,7 +132,9 @@ def announce(path, store, key, body, *, preview_hash=None, gh_runner=None):
             nonce = saved["nonce"] if retry else uuid.uuid4().hex
             digest = bridgeadmin._hash([key, body, nonce])
             write_json(receipt, dict(nonce=nonce, preview_hash=digest))
-            return dict(ok=True, key=key, description=body, preview_hash=digest)
+            from . import repoinfo   # a comment on a public repository can be read by anyone: the preview says so
+            return dict(ok=True, key=key, description=body, preview_hash=digest,
+                        exposure=repoinfo.exposure(store.read(), repo.get("github")))   # as is_admin looked it up
         if saved_hash(store, key, body) != preview_hash:
             raise i18n.coded(ValueError("公告预览已变化，请重新预览"), "preview_changed")
         with store.edit() as state:

@@ -4640,7 +4640,8 @@
         previewGroups.push({
           group: gKey,
           label: gLabel,
-          preview_hash: mockHexHash("announce:" + gKey + ":" + cleanText)
+          preview_hash: mockHexHash("announce:" + gKey + ":" + cleanText),
+          exposure: gObj.exposure || "private"
         });
       }
       var overallHash = mockHexHash("announce:" + groupList.join(",") + ":" + cleanText);

@@ -61,7 +61,7 @@
 
 在通知面板选「发公告」，选择 1 至 20 个不同的可写群，输入 1 至 2000 个字符的纯文本，禁止 NUL。群列表的管理员权限缓存 24 小时，可手动刷新。CLI 每次发一个群，使用 `main.py announce <群键> --file <UTF-8 文件> [--confirm <预览哈希>]`。
 
-预览逐群检查管理员权限。确认时核对正文、群键和哈希，复核权限后分别在各群最近涉及桥的提交下评论。为兼容旧客户端，发送时首行仍为 `sage-notice v1`。读取时也接受 `dotbridge-notice v1` 和 `dot-bridge-notice v1`。第二行为完整群键，空一行后放正文。部分失败时用同一预览重试，仅补发缺失的评论。响应丢失时按提交、作者和全文核对。
+预览逐群检查管理员权限，并写明所选群里哪些在公开仓库里：公告是仓库的提交评论，公开仓库的评论全世界都能看到，删掉了也会留在历史里（命令行 `announce` 的预览为公开仓库多打印一行）。确认时核对正文、群键和哈希，复核权限后分别在各群最近涉及桥的提交下评论。为兼容旧客户端，发送时首行仍为 `sage-notice v1`。读取时也接受 `dotbridge-notice v1` 和 `dot-bridge-notice v1`。第二行为完整群键，空一行后放正文。部分失败时用同一预览重试，仅补发缺失的评论。响应丢失时按提交、作者和全文核对。
 
 接收端检查最近 30 天内的评论，按群键和评论 ID 去重，核验作者管理员权限。本人公告直接标为已读。其他管理员的公告保留原文和作者，分析器只接收正文和作者，每群每次查询最多分析三条。摘要最多 80 字，中高风险或分析失败均显示警示。
 
@@ -74,8 +74,10 @@
 #### `announce_preview(groups, text)`
 
 ```json
-{"args": [["example-org/team-chat"], "周五开会"], "result": {"ok": true, "groups": [{"group": "example-org/team-chat", "label": "项目群", "preview_hash": "<单群哈希>"}], "text": "周五开会", "preview_hash": "<组合哈希>"}}
+{"args": [["example-org/team-chat"], "周五开会"], "result": {"ok": true, "groups": [{"group": "example-org/team-chat", "label": "项目群", "preview_hash": "<单群哈希>", "exposure": "private"}], "text": "周五开会", "preview_hash": "<组合哈希>"}}
 ```
+
+`groups[].exposure` 是预览时检查管理员权限那次查询得出的仓库可见性，取值同 `client_add_group_check`。有 `public` 的群时，确认页在收件群下面固定写一行，点名这些群。
 
 #### `announce_send(groups, text, preview_hash)`
 
