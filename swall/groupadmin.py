@@ -13,11 +13,12 @@ import install_snapshot as installer
 from . import bridgeroot, bridgetemplate, changes, history, hooks, i18n, locations, repoinfo
 from .executable import ROOT
 from .gitio import Git, GitError
-from .groups import delivery_guard, group_github, group_key, group_label, normalize
+from .groups import delivery_guard, group_github, group_key, group_label, groups_of_repo, normalize
 from .parser import MEMBER_NAME, parse_absent
 from .send import check_origin, gh_command
 from .settings import PER_GROUP
-from .state import FileLock, _plain_directory, _mutex, read_json, safe_child as _safe_child, write_json
+from .state import (GROUP_ITEM_FIELDS, GROUP_STATE_FIELDS, REPO_STATE_FIELDS, FileLock, _plain_directory, _mutex,
+                    group_item_lists, read_json, safe_child as _safe_child, write_json)
 
 
 def shown(text, lang):
@@ -650,22 +651,21 @@ def _remove_plan(store, config, entry, *, include_clone=True):
         if item["repo"] in aliases:
             files.add(path)
             handoff(item)
-    for field in ("repos", "managed_clones", "farewells", "join_requests", "pending_invites", "invite_checks", "member_events", "group_notices",
-                  "roster_retry", "query_dates", "announcement_ids", "announcement_outbox", "admin_groups",
-                  "joined_members", "departures", "send_previews", "send_receipts", "activity_at"):
+    for field in GROUP_STATE_FIELDS:
         for alias in aliases:
             state.get(field, {}).pop(alias, None)
+    github = group_github(entry)
+    if github and not any(repo is not entry for repo in groups_of_repo(config, github)):
+        for field in REPO_STATE_FIELDS:
+            state.get(field, {}).pop(github.casefold(), None)
     for token, task in list(state.get("outbox", {}).items()):
         if task["group"] in aliases:
             del state["outbox"][token]
-    for alias in aliases:
-        state.get("published", {}).pop(alias, None)
     if "notices" in state:
         state["notices"] = [row for row in state["notices"] if row["key"] not in aliases]
         ids = {row["id"] for row in state["notices"]}
         state["notice_tray"] = [i for i in state.get("notice_tray", []) if i in ids]
-    for field in ("handled", "handed_off_at", "handoff_backends", "handoffs", "plans", "mentions", "mention_retries",
-                  "seen", "shown", "own_status_commits", "handled_at", "local_unread", "known"):
+    for field in GROUP_ITEM_FIELDS:
         mapping = state.get(field, {})
         for token in list(mapping):
             parts = json.loads(token)
@@ -680,10 +680,8 @@ def _remove_plan(store, config, entry, *, include_clone=True):
 
     if "tray_repos" in state:
         state["tray_repos"] = [v for v in state["tray_repos"] if v not in aliases]
-    for obj, field in ((state, "tray_letters"), (state, "attention_before_ack"),
-                       (state.get("last_ui_launch", {}), "attention")):
-        if field in obj:
-            obj[field] = [v for v in obj[field] if not belongs(v)]
+    for holder, field in group_item_lists(state):
+        holder[field] = [v for v in holder[field] if not belongs(v)]
     remarks = settings.get("remarks", {})
     if remarks and all(isinstance(v, str) for v in remarks.values()):
         if len(config["repos"]) != 1:
