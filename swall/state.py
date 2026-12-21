@@ -247,6 +247,12 @@ class FileLock:
 
 
 def device_keys(state):
+    """The device messages and requests waiting that the tray blinks for: without those the user knows of."""
+    return device_waiting(state) - quiet_keys(state)
+
+
+def device_waiting(state):
+    """The device messages and requests waiting for the user, all of them counted as to review (scan._summary)."""
     devices = state.get("devices", {})
     if devices.get("status") != "active":
         return set()
@@ -284,11 +290,56 @@ def handed_keys(state):
             if isinstance(rows, list) and any(handed(r) for r in rows)}
 
 
+def queued_reads(state):
+    """Letters and device messages marked as read whose receipt has not gone out yet (its undo window, no network):
+    they are read for the user, and the windows list them so. One whose receipt was refused waits again."""
+    return {read_key(task) for task in state.get("outbox", {}).values()
+            if isinstance(task, dict) and task.get("status") == "pending"} - {None}
+
+
+def read_key(task):
+    """The letter or device message that a task in the outbox is the read receipt of (None: it is no receipt, or is
+    damaged). A letter marked as read while a scan had already queued the next commit's copy of it (another reader's
+    tick) has no queue_key: it is the same letter all the same."""
+    if task.get("queue_key"):
+        return task["queue_key"]
+    if task.get("kind") == "read":
+        parts = [task.get(field) for field in ("group", "filename", "fingerprint")]
+        return Store.key(*parts) if all(parts) else None
+    envelope = task.get("envelope")
+    if task.get("kind") == "device" and isinstance(envelope, dict) and "message" in envelope:
+        return Store.key("devices", envelope["message"])
+    return None
+
+
+def put_back(state, key):
+    """The user has taken back what was done with this letter or device message (its read receipt, ignoring it), and
+    it waits again: nothing new, so it is quiet (known_keys) until something else is done with it (Store.save) or it
+    is gone (Store.snapshot)."""
+    state.setdefault("known", {})[key] = time.time()
+
+
+def known_keys(state):
+    """What waits because the user put it back: marked as unread on this device (local_unread), or put_back."""
+    keys = set()
+    for field in ("local_unread", "known"):
+        rows = state.get(field)
+        keys.update(rows if isinstance(rows, dict) else ())
+    return keys
+
+
+def quiet_keys(state):
+    """What the user knows of already, and so neither makes the tray blink nor brings the window up, waiting and
+    counted or not: marked as read with the receipt still to go out (queued_reads), handed off (handed_keys), or put
+    back by the user (known_keys). What comes back without the user doing it to this letter is news, and blinks:
+    another version of it (another key), unread again on the remote, its receipt refused, no session took the handoff
+    (or it was taken back with another letter's, or with the working folder's link; one unread here stays quiet then)."""
+    return queued_reads(state) | handed_keys(state) | known_keys(state)
+
+
 def pending_keys(state, now=None):
-    """The same letter and warning identities for scan reminders and tray blinking. A letter handed off to an AI is
-    left out until it is marked as read (handed_keys): it does not blink again a day later, so nor does what the tray
-    had already shown before it went. So is one that the user has marked as unread on this device (local_unread):
-    it waits and is counted, but the user knows of it. now is not used any more (kept for callers)."""
+    """The same letter and warning identities for scan reminders and tray blinking: the letters waiting, without those
+    the user knows of (quiet_keys), and the warnings. now is not used any more (kept for callers)."""
     letters = state.get("tray_letters")
     if letters is None:
         # Before the first upgraded scan, use known letter identities from step 6.
@@ -302,15 +353,26 @@ def pending_keys(state, now=None):
                 letters.append(key)
     if not isinstance(letters, list) or not all(isinstance(key, str) for key in letters):
         raise ValueError("Invalid tray letter index")
-    local = state.get("local_unread", {})
-    keys = set(letters).difference(state.get("handled", {}), handed_keys(state),
-                                   local if isinstance(local, dict) else ())
+    keys = set(letters).difference(state.get("handled", {}), quiet_keys(state))
     records = state.get("repos", {})
     for group in state.get("tray_repos", records):
         record = records.get(group, {})
         for path in record.get("pending_warnings", []):
             keys.add(Store.key("warning", group, path, record["last_sha"]))
     return keys
+
+
+def _tray_view(state):
+    """What the tray makes of a state: what it blinks for, and what it leaves out, by reason (quiet_keys). None when
+    it cannot be read (the tray then keeps what it had)."""
+    try:
+        return pending_keys(state) | device_keys(state), queued_reads(state), handed_keys(state), known_keys(state)
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+class _Loaded(dict):
+    """state.json as read to be changed, with what the tray made of it then (Store.save)."""
 
 
 def safe_child(root, *parts):
@@ -400,6 +462,32 @@ class Store:
             state.setdefault(key, {})
         return state
 
+    def _load(self):
+        """state.json to be changed and saved, under the guard."""
+        state = _Loaded(self._read_state())
+        state.view = _tray_view(state)
+        return state
+
+    def save(self, state):
+        """Write state.json, under the guard. Every change of it is written here (all but the old group names'
+        one-time change, migration._publish, and putting back what was there when that or groupadmin._publish fails),
+        so what the user does with a letter, a warning or a device message shows
+        on the tray at once, whichever window or command did it: when what it blinks for, or leaves out, is not what
+        it was (_tray_view), its doorbell rings (health.ring: nothing happens when no tray runs)."""
+        view = state.view if isinstance(state, _Loaded) else _tray_view(self._read_state())
+        known = state.get("known")
+        if known:   # something else has been done with these since they were put back
+            for key in known.keys() & (queued_reads(state) | handed_keys(state) | state.get("handled", {}).keys()):
+                del known[key]
+        write_json(self.path, state)
+        now = _tray_view(state)
+        if isinstance(state, _Loaded):
+            state.view = now
+        if now != view:
+            with contextlib.suppress(Exception):   # as without health.replace_file: the state is written all the same
+                from .health import ring
+                ring(self.data)
+
     def read(self):
         if not self.guard.exists():
             return self._read_state()
@@ -409,9 +497,9 @@ class Store:
     @contextlib.contextmanager
     def edit(self):
         with _mutex(self.guard), self._observe_write():
-            state = self._read_state()
+            state = self._load()
             yield state
-            write_json(self.path, state)
+            self.save(state)
 
     def is_seen(self, repo, filename, blob_id, *, state=None):
         if state is None:
@@ -421,7 +509,7 @@ class Store:
     def mark_seen(self, repo, filename, blob_id, *, checked=None, cached_head=None):
         key = self.key(repo, filename, blob_id)
         with _mutex(self.guard), self._observe_write():
-            state = self._read_state()
+            state = self._load()
             if checked is not None or cached_head is not None:
                 from .history import checked_commit
                 record = state["repos"].get(repo, {})
@@ -437,7 +525,7 @@ class Store:
                         return None
             if key not in state["seen"]:
                 state["seen"][key] = time.time()
-                write_json(self.path, state)
+                self.save(state)
                 return True
             return False
 
@@ -446,10 +534,10 @@ class Store:
         analysis background (analyze.reviewed_letters); a state written before this field shows none."""
         key = self.item_key(item)
         with _mutex(self.guard), self._observe_write():
-            state = self._read_state()
+            state = self._load()
             if key not in state["shown"]:
                 state["shown"][key] = time.time()
-                write_json(self.path, state)
+                self.save(state)
 
     def _queue_path(self, repo, filename):
         name = f"{repo}__{filename}.json"
@@ -469,7 +557,7 @@ class Store:
     def snapshot(self, *, tray_repos=None):
         guarded = tray_repos is not None or self.guard.exists()
         with _mutex(self.guard) if guarded else contextlib.nullcontext():
-            state = self._read_state()
+            state = self._read_state() if tray_repos is None else self._load()
             items = [read_json(p) for p in self.queue.glob("*.json")]
             # 首次写入先创建永久状态锁。若读到一半才出现写者，持锁重取两个来源。
             if not guarded and self.guard.exists():
@@ -478,9 +566,17 @@ class Store:
                              key=lambda i: (i["filename"], i["repo"]))
             if tray_repos is not None:
                 letters = [self.item_key(i) for i in pending]
-                if letters != state.get("tray_letters") or tray_repos != state.get("tray_repos"):
+                known = state.get("known") or {}
+                gone = known.keys() - set(letters)   # put back, and another version came or it was read elsewhere
+                if gone and state.get("devices", {}).get("status") == "active":
+                    gone -= device_waiting(state)
+                else:   # what waits there is not known now
+                    gone = {key for key in gone if not key.startswith('["devices",')}
+                if gone or letters != state.get("tray_letters") or tray_repos != state.get("tray_repos"):
+                    for key in gone:
+                        del known[key]
                     state.update(tray_letters=letters, tray_repos=tray_repos)
-                    write_json(self.path, state)
+                    self.save(state)
             return state, pending
 
     def pending(self):
@@ -489,7 +585,7 @@ class Store:
     def due_handoffs(self, repo, now):
         """返回本仓库到期的交接及其到期时间；旧记录从首次扫描时起计时。"""
         with _mutex(self.guard):
-            state = self._read_state()
+            state = self._load()
             starts = state["handed_off_at"]
             due = {}
             migrated = False
@@ -503,14 +599,14 @@ class Store:
                 if deadline <= now:
                     due[key] = deadline
             if migrated:
-                write_json(self.path, state)
+                self.save(state)
             return due
 
     def put(self, item):
         """写入待审项；仅在重新入队已到期的交接时返回 True。"""
         with _mutex(self.guard):
             key = self.item_key(item)
-            state = self._read_state()
+            state = self._load()
             status = state["handled"].get(key)
             if status == "handed_off":
                 started = state["handed_off_at"].get(key)
@@ -532,7 +628,7 @@ class Store:
                     reminder = self.key(item["repo"], plan["filename"], plan["candidate"])
                     if state["mentions"].get(reminder) not in ("sent", "skipped"):
                         state["mention_retries"][reminder] = plan["to"]
-                write_json(self.path, state)
+                self.save(state)
             elif key in state["handled"]:
                 return False
             path, current = self._queue_path(item["repo"], item["filename"])
@@ -544,7 +640,7 @@ class Store:
             write_json(path, item)
             if status == "handed_off":
                 # Publish the reminder only after its provenance is back in the queue.
-                write_json(self.path, state)
+                self.save(state)
             return status == "handed_off"
 
     def _discard(self, item):
@@ -585,15 +681,16 @@ class Store:
         False when it was not ignored."""
         key = self.item_key(item)
         with _mutex(self.guard), self._observe_write():
-            state = self._read_state()
+            state = self._load()
             if state["handled"].get(key) != "ignored":
                 return False
             del state["handled"][key]
             state.get("handled_at", {}).pop(key, None)
+            put_back(state, key)
             path, current = self._queue_path(item["repo"], item["filename"])
             if not current:   # ignored by an older version, which did not keep it (another version: that one waits)
                 write_json(path, item)
-            write_json(self.path, state)
+            self.save(state)
         self.log("unignored", item["repo"], item["filename"])
         return True
 
@@ -603,7 +700,7 @@ class Store:
         handled said, for mark_read_here. Scans keep it (scan.scan) until then."""
         key = self.item_key(item)
         with _mutex(self.guard), self._observe_write():
-            state = self._read_state()
+            state = self._load()
             if key in state.get("local_unread", {}):
                 return False
             status = state["handled"].pop(key, None)
@@ -613,7 +710,7 @@ class Store:
             if current and current["fingerprint"] != item["fingerprint"]:
                 self.drop_handoff(current)
             write_json(path, item)
-            write_json(self.path, state)
+            self.save(state)
         self.log("unread_here", item["repo"], item["filename"])
         return True
 
@@ -621,7 +718,7 @@ class Store:
         """Read again after mark_unread_here: only this device changes, nothing is pushed (the remote is read). The
         letter leaves the queue; handled says what it said before (read elsewhere when it said nothing)."""
         with _mutex(self.guard), self._observe_write():
-            state = self._read_state()
+            state = self._load()
             entry = state.get("local_unread", {}).pop(key, None)
             if entry is None:
                 return False
@@ -635,7 +732,7 @@ class Store:
                                          else "read_elsewhere")
                 state.setdefault("handled_at", {})[key] = time.time()
                 withdraw_waiting(self.data, state, key)
-            write_json(self.path, state)
+            self.save(state)
             if current and self.item_key(current) == key and not ignored:
                 path.unlink()
         self.log("read_here", group, filename)
@@ -649,7 +746,7 @@ class Store:
         if status not in ("replied", "marked_read", "ignored", "read_elsewhere"):
             raise ValueError("未知的处理状态")
         with _mutex(self.guard), self._observe_write():
-            state = self._read_state()
+            state = self._load()
             key = self.item_key(item)
             if require_pending:
                 _, current = self._queue_path(item["repo"], item["filename"])
@@ -685,7 +782,7 @@ class Store:
                 self.drop_handoff(item)
             if delivery:
                 self.record_delivery(state, *delivery)
-            write_json(self.path, state)  # A crash here cannot make a handled item actionable.
+            self.save(state)  # A crash here cannot make a handled item actionable.
             # An ignored letter keeps its queue item: unignore puts it back as it was (kept_items).
             if not different_blob and not (status == "ignored" and state["handled"].get(key) == "ignored"):
                 self._discard(item)

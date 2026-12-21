@@ -9,7 +9,7 @@ from . import history, i18n, notices, send
 from .gitio import Git
 from .groups import delivery_guard, group_key, require_writable
 from .parser import roster_table
-from .state import LockBusy, Store, withdraw_waiting
+from .state import LockBusy, Store, put_back, read_key, withdraw_waiting
 
 UNDO_SECONDS = 10      # a read receipt, or a letter sent from the window, waits this long first: it can be taken back
 STUCK_ATTEMPTS = 6     # still not out after this many tries (the wait between them is 30 minutes by then): one notice
@@ -414,6 +414,8 @@ def cancel(store, repo, id):
         with store.edit() as live:
             if live["outbox"].pop(id, None) is None:
                 raise ValueError("任务已变化")
+            if read_key(row):
+                put_back(live, read_key(row))
             if outcome == "maybe_delivered" and row["kind"] == "compose" and row["draft"].get("mention"):
                 live["mention_retries"][store.key(row["group"], row["filename"], candidate)] = row["to"]
         store.log("outbox_" + outcome, row["group"], row["filename"])

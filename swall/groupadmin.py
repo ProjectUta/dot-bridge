@@ -662,7 +662,7 @@ def _remove_plan(store, config, entry, *, include_clone=True):
         ids = {row["id"] for row in state["notices"]}
         state["notice_tray"] = [i for i in state.get("notice_tray", []) if i in ids]
     for field in ("handled", "handed_off_at", "handoff_backends", "handoffs", "plans", "mentions", "mention_retries",
-                  "seen", "shown", "own_status_commits", "handled_at", "local_unread"):
+                  "seen", "shown", "own_status_commits", "handled_at", "local_unread", "known"):
         mapping = state.get(field, {})
         for token in list(mapping):
             parts = json.loads(token)
@@ -717,7 +717,10 @@ def _publish(store, writes, files):
                 undo.callback(dst.rename, src)
         for path, obj in writes.items():
             original = path.read_bytes() if path.exists() else None
-            write_json(path, obj)
+            if path == store.path:
+                store.save(obj)
+            else:
+                write_json(path, obj)
             undo.callback(_restore, path, original)
         undo.pop_all()
 

@@ -38,7 +38,7 @@ from .leaving import Leaving
 from .parser import FormatError, parse_letter
 from .scan import ack as acknowledge
 from .send import MAX_REPLY_CHARS, deliver, inbox_url, letter_timestamp_and_title, make_preview
-from .state import FileLock, LockBusy, _mutex, _plain_directory, read_json, safe_child, write_json
+from .state import FileLock, LockBusy, _mutex, _plain_directory, queued_reads, read_json, safe_child, write_json
 
 
 _METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff_preview", "handoff_confirm",
@@ -522,7 +522,7 @@ class Api(ClientApi):
 
     def _checked_queue(self):
         state, items = self._snapshot()
-        syncing = {r["queue_key"] for r in state["outbox"].values() if r.get("queue_key") and r["status"] == "pending"}
+        syncing = queued_reads(state)
         checked = []
         repinned = {}
         for item in items:

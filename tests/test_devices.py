@@ -11,7 +11,7 @@ from swall import device_mail, device_protocol as p, device_repo as remote, devi
 from swall import scan, send, webui
 from swall.groups import delivery_guard
 from swall.gitio import Git
-from swall.state import FileLock, Store, device_keys, write_json
+from swall.state import FileLock, Store, device_keys, device_waiting, write_json
 from tests.git_fixture import RepositoryFixture
 
 
@@ -435,14 +435,25 @@ class DevicesTests(RepositoryFixture):
         def read_on(side, peer):
             return next(m for m in side.client_devices_messages(peer)["messages"] if m["id"] == message["id"])
 
-        job = self.apply(self.b, "read", id=message["id"])["job"]
+        # It blinks on the tray until it is marked as read, at once (its doorbell rings), and is still counted.
+        self.assertEqual(device_keys(store.read()), {store.key("devices", message["id"])})
+        with patch("swall.health.ring") as ring:
+            job = self.apply(self.b, "read", id=message["id"])["job"]
+        ring.assert_called_with(store.data)
+        self.assertEqual((device_keys(store.read()), len(device_waiting(store.read()))), (set(), 1))
+        self.assertEqual(scan._summary(store, [])["attention"]["letters"], 1)
         with delivery_guard(store.read()["devices"]["repo"], store):   # being synced right now: nothing changes
             result = self.b.client_cancel_outbox([job])
         self.assertEqual((result["ok"], result["code"], result["results"][0]["outcome"]), (False, "busy", "busy"))
         self.assertIn(job, store.read()["outbox"])
-        result = self.b.client_cancel_outbox([job])
+        with patch("swall.health.ring") as ring:
+            result = self.b.client_cancel_outbox([job])
         self.assertEqual(result, dict(ok=True, groups=[], results=[dict(id=job, outcome="cancelled", kind="device",
                                                                        message=message["id"])]))
+        ring.assert_called_once_with(store.data)
+        self.assertEqual(device_keys(store.read()), set())      # taken back by hand: it waits, but does not blink
+        store.snapshot(tray_repos=[])                           # nor after a scan, which forgets what waits no more
+        self.assertEqual((device_keys(store.read()), len(device_waiting(store.read()))), (set(), 1))
         self.assertEqual(store.read()["outbox"], {})
         again = read_on(self.b, a)
         self.assertFalse(again["read"])

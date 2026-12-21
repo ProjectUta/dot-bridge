@@ -6,7 +6,7 @@ from . import device_attachments as attachments, device_cloud, device_project, p
 from .gitio import Git
 from . import device_files, locations
 from .groups import delivery_guard
-from .state import LockBusy
+from .state import LockBusy, put_back
 
 BAD = "已丢弃未知设备或无法验证的消息"
 STALE = "设备消息已变化，请重新同步并核对"
@@ -464,6 +464,7 @@ def cancel(store, id):
         with store.edit() as live:
             row = live["outbox"].pop(id, None)
             p.require(row is not None, STALE)
+            put_back(live, store.key("devices", row["envelope"]["message"]))
         outcome = "maybe_delivered" if row.get("attempts") else "cancelled"
         store.log("outbox_" + outcome, row["group"], row["filename"])
         return outcome, row
