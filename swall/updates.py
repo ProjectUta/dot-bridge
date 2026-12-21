@@ -110,9 +110,11 @@ def _validate(m):
     if not isinstance(notes, dict) or not all(isinstance(notes.get(k), str) and notes[k].strip()
                                               for k in i18n.LANGS):
         raise i18n.coded(ValueError("更新说明无效"), "invalid")
-    if not isinstance(files, dict) or not files or not all(
-            _safe_path(k) and isinstance(v, str) and DIGEST.fullmatch(v) for k, v in files.items()):
-        raise i18n.coded(ValueError("更新的文件清单无效"), "invalid")
+    # files: the Windows code package; mac_files (newer releases): the macOS package (_files).
+    for listed in (files, m.get("mac_files", files)):
+        if not isinstance(listed, dict) or not listed or not all(
+                _safe_path(k) and isinstance(v, str) and DIGEST.fullmatch(v) for k, v in listed.items()):
+            raise i18n.coded(ValueError("更新的文件清单无效"), "invalid")
     if not isinstance(assets, dict) or not {"INSTALL-WITH-AI.md", f"dot-bridge-{m['version']}.zip"} <= assets.keys():
         raise i18n.coded(ValueError("更新缺少发布文件"), "invalid")
     for name, info in assets.items():
@@ -279,9 +281,17 @@ def _cached(record, config, current):
 
 
 def _asset_name(m, root):
+    """The package this installation updates from: the portable Windows app, its code package (release.py
+    code_package); else Setup on Windows, and on macOS dot-bridge-X.zip, the package with install_mac.sh that Macs
+    on every version take (so it keeps that name)."""
     if sys.platform == "win32" and locations.bundled(root):
-        return f"dot-bridge-{m['version']}.zip"
+        return f"dot-bridge-windows-{m['version']}.zip"
     return _platform_asset(m, sys.platform)
+
+
+def _files(m):
+    """The files of the package this system installs (for the preview): macOS installs the macOS package."""
+    return m.get("mac_files", m["files"]) if sys.platform == "darwin" else m["files"]
 
 
 def _installable(m, current, record, root):
@@ -344,7 +354,7 @@ def _plan(store, config, lang):
     m = _cached(record, config, current)
     if not m:
         raise i18n.coded(ValueError("没有已验证的更新"), "no_update")
-    files = changed_files(_installed(locations.root_of_data(store.data)), m["files"])
+    files = changed_files(_installed(locations.root_of_data(store.data)), _files(m))
     binding = [source(config), current, sys.platform, lang, record["raw"], files]
     inventory = locations.runtime_versions(locations.root_of_data(store.data))
     if sys.platform == "win32" and inventory.is_file() and "runtime" in m:

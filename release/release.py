@@ -36,7 +36,20 @@ SEMVER = re.compile(
 
 
 MANIFEST = "release/package-manifest.txt"
+# What the macOS package adds to MANIFEST: the scripts install_mac.sh installs with (its release_files).
+MAC_MANIFEST = "release/package-manifest-mac.txt"
 SETUP_FILES = ("DotBridge.iss", "ChineseSimplified.isl")
+
+
+def code_package(version):
+    """The portable Windows app's in-app update: its code and launchers (swall.updates._asset_name)."""
+    return f"dot-bridge-windows-{version}.zip"
+
+
+def mac_package(version):
+    """The macOS package, to install with and for the in-app update of every Mac, older ones included (they take
+    this name and run the install_mac.sh in it)."""
+    return f"dot-bridge-{version}.zip"
 
 
 def snapshot(revision):
@@ -45,9 +58,9 @@ def snapshot(revision):
     # build inputs for those revisions, never program files from the checkout.
     inputs = {}
     if not any(name.startswith("release/") for name in files):
-        paths = [MANIFEST, public_check.REVIEWS, *("release/setup/" + n for n in SETUP_FILES)]
+        paths = [MANIFEST, MAC_MANIFEST, public_check.REVIEWS, *("release/setup/" + n for n in SETUP_FILES)]
         inputs = {name: (public_check.REPO / name).read_bytes() for name in paths}
-    elif MANIFEST not in files or public_check.REVIEWS not in files:
+    elif MANIFEST not in files or MAC_MANIFEST not in files or public_check.REVIEWS not in files:
         raise SystemExit("Missing package manifest or binary reviews in the selected revision")
     reviews = (inputs or files)[public_check.REVIEWS]
     require_clean(public_check.check_files(files | inputs, reviews))
@@ -61,8 +74,8 @@ def snapshot(revision):
     return package | inputs
 
 
-def selected(files):
-    entries = files[MANIFEST].decode("utf-8").splitlines()
+def selected(files, manifest=MANIFEST):
+    entries = files[manifest].decode("utf-8").splitlines()
     chosen = set()
     for entry in map(str.strip, entries):
         if not entry or entry.startswith("#"):
@@ -79,8 +92,8 @@ def require_clean(hits):
         raise SystemExit("Public deny scan failed:\n" + "\n".join(hits))
 
 
-def prepare_package(files, tree):
-    for name in selected(files):
+def prepare_package(files, tree, manifest=MANIFEST):
+    for name in selected(files, manifest):
         dest = tree / name
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(files[name])
@@ -103,8 +116,9 @@ def write_zip(tree, archive):
                 shutil.copyfileobj(source, dest)
 
 
-def render(template, version, filename, digest):
-    values = {"VERSION": version, "URL": f"{DOWNLOAD}/v{version}/{filename}", "SHA256": digest}
+def render(template, version, filename, digest, mac_digest):
+    values = {"VERSION": version, "URL": f"{DOWNLOAD}/v{version}/{filename}", "SHA256": digest,
+              "MAC_URL": f"{DOWNLOAD}/v{version}/{mac_package(version)}", "MAC_SHA256": mac_digest}
     for key, value in values.items():
         marker = "{{" + key + "}}"
         if marker not in template:
@@ -122,8 +136,10 @@ def build_setup(compiler, archive, version, attachments, files):
     for filename in SETUP_FILES:
         (folder / filename).write_bytes(files["release/setup/" + filename])
     setup = folder / "DotBridge.iss"
-    pins = json.loads(files["release/windows.json"])
-    defines = "".join(f'#define {key}Version "{pin["version"]}"\n' for key, pin in pins.items())
+    # The versions as the payload's runtime/portable.json has them (Python's names its packages too): Setup
+    # copies a component only when the installed one is another version.
+    versions = json.loads((payload / "runtime/portable.json").read_bytes())
+    defines = "".join(f'#define {key}Version "{version}"\n' for key, version in versions.items())
     setup.write_bytes((defines + setup.read_text("utf-8-sig")).encode("utf-8-sig"))
     name = f"DotBridge-Setup-{version}"
     subprocess.run([str(compiler.resolve()), f"/DAppVersion={version}", f"/DPayload={payload}",
@@ -184,7 +200,8 @@ def release_notes(tree, attachments, version, digest):
     return "\n".join([
         f"# Dot Bridge {version}\n",
         section("中文", "让 AI 帮你安装",
-                "Windows x64 或支持 x64 模拟的 Windows 11 ARM64，需 .NET 4.8，使用系统 WebView2，ZIP 仅用于更新。",
+                "Windows x64 或支持 x64 模拟的 Windows 11 ARM64，需 .NET 4.8，使用系统 WebView2，"
+                f"{code_package(version)} 仅用于更新。macOS 用 {mac_package(version)} 安装和更新。",
                 "文件",
                 "Windows 安装程序未签名，SmartScreen 可能会提醒你。打开前请先用 PowerShell 校验。",
                 "此版本不含 Windows 安装程序。",
@@ -192,7 +209,8 @@ def release_notes(tree, attachments, version, digest):
                 "可在应用内更新，或用完整 Setup 在原目录升级。要移动便携安装，请先退出，再移动整个文件夹。",
                 "若安装引导提前关闭，请重新打开 Dot Bridge。安装失败时，保存终端输出或安装日志，按提示补齐所需组件后重试。"),
         section("English", "Install with AI",
-                "Windows x64 or Windows 11 ARM64 with x64 emulation requires .NET 4.8. Uses system WebView2. ZIPs are update assets only. ",
+                "Windows x64 or Windows 11 ARM64 with x64 emulation requires .NET 4.8. Uses system WebView2. "
+                f"{code_package(version)} is an update asset only. macOS installs and updates with {mac_package(version)}.",
                 "File",
                 "The Windows installer is unsigned. SmartScreen may show a warning. "
                 "Verify the file in PowerShell before opening it.",
@@ -203,7 +221,8 @@ def release_notes(tree, attachments, version, digest):
                 "If setup closes early, reopen Dot Bridge. If installation fails, save the terminal output "
                 "or setup log, fix the problem it reports and try again."),
         section("日本語", "AI にインストールを手伝ってもらう",
-                "Windows x64 または x64 エミュレーション対応の Windows 11 ARM64 では、.NET 4.8 が必要です。システムの WebView2 を使用します。ZIP は更新専用です。",
+                "Windows x64 または x64 エミュレーション対応の Windows 11 ARM64 では、.NET 4.8 が必要です。システムの WebView2 を使用します。"
+                f"{code_package(version)} は更新専用です。macOS は {mac_package(version)} でインストール・更新します。",
                 "ファイル",
                 "Windows インストーラーは未署名のため、SmartScreen の警告が出ることがあります。開く前に PowerShell で検証してください。",
                 "このリリースには Windows インストーラーがありません。",
@@ -228,13 +247,15 @@ def json_bytes(value):
     return (json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
 
 
-def write_manifest(args, attachments, notes, hashes, reviews, runtime):
+def write_manifest(args, attachments, notes, hashes, reviews, runtime, mac_hashes):
     assets = {p.name: dict(sha256=file_hash(p), size=p.stat().st_size)
               for p in attachments.iterdir() if p.suffix != ".sha256"}
+    # files: the Windows code package, which the portable app replaces itself with; mac_files: the macOS package,
+    # for a Mac's update preview (older Macs ignore it and compare with files).
     manifest = dict(version=args.version, min_upgrade_from=args.min_upgrade_from,
                     published=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     notes=note_sections((args.notes_file or notes).read_text("utf-8-sig")),
-                    assets=assets, files=hashes, runtime=runtime)
+                    assets=assets, files=hashes, mac_files=mac_hashes, runtime=runtime)
     if not args.sign_key:
         manifest["unsigned"] = True
         print("WARNING: UNSIGNED RELEASE. Clients will reject this update!", file=sys.stderr)
@@ -261,7 +282,15 @@ def main(argv=None):
     parser.add_argument("--min-upgrade-from", help="oldest compatible installed SemVer")
     parser.add_argument("--previous-manifest", type=Path,
                         help="previous published release.json to reuse unchanged component assets")
+    parser.add_argument("--first-release", action="store_true",
+                        help="sign a release with no earlier release.json to compare its runtime components with")
     args = parser.parse_args(argv)
+    # A signed release is published: compare it with the last one, so that a component changed under the same
+    # version stops it (runtime_assets) instead of reaching nobody.
+    if args.sign_key and not args.previous_manifest and not args.first_release:
+        parser.error("a signed release needs --previous-manifest (or --first-release for the very first one)")
+    if args.previous_manifest and args.first_release:
+        parser.error("--previous-manifest and --first-release exclude each other")
     if args.min_upgrade_from is not None and not SEMVER.fullmatch(args.min_upgrade_from):
         parser.error("expected a SemVer for --min-upgrade-from")
     version = args.version
@@ -281,11 +310,21 @@ def main(argv=None):
         prepare_package(files, tree)
         catalog(tree)
 
-        archive = Path(tmp) / f"dot-bridge-{version}.zip"
+        archive = Path(tmp) / code_package(version)
         template = (tree / GUIDE).read_text("utf-8")
         (tree / GUIDE).write_text(f"[Download the rendered installation guide for v{version}]"
                                   f"({DOWNLOAD}/v{version}/{GUIDE})\n", encoding="utf-8", newline="\n")
         (tree / "swall/VERSION").write_bytes((version + "\n").encode("ascii"))
+        # macOS: the same program with the scripts install_mac.sh installs it with (no launchers, no runtime: it
+        # fetches its Python itself). Built apart, so that only the Windows package is beside Setup's payload.
+        mac = Path(tmp) / "mac"
+        shutil.copytree(tree, mac / "package")
+        prepare_package(files, mac / "package", MAC_MANIFEST)
+        mac_archive = mac / mac_package(version)
+        mac_hashes = {p.relative_to(mac / "package").as_posix(): file_hash(p)
+                      for p in (mac / "package").rglob("*") if p.is_file()}
+        write_zip(mac / "package", mac_archive)
+        mac_digest = file_hash(mac_archive)
         windows_bundle.bundle(files, tree)
         # Keep runtime out of the code receipt and update ZIP.
         runtime = Path(tmp) / "runtime"
@@ -309,10 +348,12 @@ def main(argv=None):
         if args.setup_exe:
             build_setup(args.setup_exe, archive, version, attachments, files)
         installer = attachments / f"DotBridge-Setup-{version}.exe"
-        guide = (render(template, version, installer.name, file_hash(installer)) if args.setup_exe else
+        guide = (render(template, version, installer.name, file_hash(installer), mac_digest) if args.setup_exe else
                  "Update assets only. Use a full Setup release for installation.\n")
         (attachments / GUIDE).write_bytes(guide.encode("utf-8"))
         (attachments / (archive.name + ".sha256")).write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
+        (attachments / (mac_archive.name + ".sha256")).write_bytes(
+            f"{mac_digest}  {mac_archive.name}\n".encode("ascii"))
         reviews = files[public_check.REVIEWS]
         generated = {p.name: p.read_bytes() for p in attachments.iterdir() if p.suffix in (".md", ".sha256")}
         generated[GUIDE + ".link"] = (tree / GUIDE).read_bytes()
@@ -322,13 +363,15 @@ def main(argv=None):
             raise SystemExit("Release attachments failed the deny scan:\n" + "\n".join(hits))
 
         archive.rename(attachments / archive.name)
+        mac_archive.rename(attachments / mac_archive.name)
         notes = Path(tmp) / "RELEASE-NOTES.md"
         notes.write_bytes(release_notes(tree, attachments, version, digest).encode("utf-8"))
         require_clean(public_check.check_files({notes.name: notes.read_bytes()}, reviews))
-        write_manifest(args, attachments, notes, hashes, reviews, components)
+        write_manifest(args, attachments, notes, hashes, reviews, components, mac_hashes)
         shutil.copytree(attachments, args.output, dirs_exist_ok=True)
         shutil.copyfile(notes, args.output / notes.name)
         print(f"{digest}  {archive.name}")
+        print(f"{mac_digest}  {mac_archive.name}")
 
 
 if __name__ == "__main__":

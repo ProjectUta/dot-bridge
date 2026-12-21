@@ -70,10 +70,31 @@ class InstallDocsTests(unittest.TestCase):
 
     def test_guide_requires_explicit_upgrade_and_human_control(self):
         guide = (WALL / "INSTALL-WITH-AI.md").read_text("utf-8")
-        for token in ("DotBridge-Setup-{{VERSION}}.exe", "{{SHA256}}", "{{URL}}"):
-            self.assertEqual(guide.count(token), 3)
+        for token in ("DotBridge-Setup-{{VERSION}}.exe", "{{SHA256}}", "{{URL}}",
+                      # r-install S11: macOS installs from its package again, checked before it is extracted.
+                      "{{MAC_URL}}", "'{{MAC_SHA256}}' 'dot-bridge-{{VERSION}}.zip' | shasum -a 256 -c -",
+                      "bash install_mac.sh --detect"):
+            self.assertEqual(guide.count(token), 3, token)
         for token in ("升级", "upgrade", "更新", "登录", "sign in", "ログイン"):
             self.assertIn(token, guide)
+
+    def test_readme_installs_macos_from_its_checked_package(self):
+        # r-install S11: README keeps one-step macOS install from the Release (the package it also updates from).
+        for name in ("README.md", "README.en.md", "README.ja.md"):
+            with self.subTest(name=name):
+                text = (WALL / name).read_text("utf-8")
+                section = text.split("### 3. macOS", 1)[1].split("\n### ", 1)[0]
+                block = section.split("```bash", 1)[1].split("```", 1)[0]
+                self.assertLess(block.index('shasum -a 256 -c "$zip.sha256"'), block.index("unzip"))
+                self.assertLess(block.index("unzip"), block.index("bash install_mac.sh"))
+                # Pasted into Terminal it runs in the login shell, zsh on macOS, where read -p reads from a
+                # coprocess: the prompt is printed by itself, as both shells take it. The version's dots are a
+                # bracket expression, never an escape that one shell's quoting would take away.
+                self.assertIn("printf 'Release version (e.g. 0.9.1): '\n  read -r version\n", block)
+                self.assertNotRegex(block, r"\bread\b[^\n]*\s-[A-Za-z]*p")
+                self.assertIn("=~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]", block)
+                self.assertIn("dot-bridge-<", section)
+                self.assertNotIn("源码安装（进阶）", text.split("### 2.", 1)[1].split("### 3.", 1)[0])
 
 
     def test_hook_docs_cover_extended_stale_commands(self):

@@ -37,6 +37,19 @@ def link(path):
     return Path(target), args
 
 
+class Foreign(ValueError):
+    """A shortcut by our name that is not this installation's (another installation's, or one the user changed)."""
+
+
+def left_behind(target, args, wanted):
+    """Whether a shortcut is one an installation no longer there left (its folder moved, or deleted by hand, and
+    this one installed elsewhere): our launcher with our arguments (wanted), in a folder that holds no installation
+    any more. The rule the apps entry is taken over by (registration.installation): the shortcut follows it."""
+    from . import registration
+    return (args == wanted and target.is_absolute() and target.name.casefold() == "dot bridge.exe"
+            and not registration.installation(target.parent))
+
+
 def change(root, enabled):
     """Apply a login preference. On Windows return whether an owned link existed."""
     path = special(7) / "Dot Bridge.lnk"
@@ -47,9 +60,9 @@ def change(root, enabled):
         previous, args = link(path)
         ours = (args == "--autostart" and (previous == target or (
             receipt.is_file() and receipt.read_bytes() == hashlib.sha256(path.read_bytes()).hexdigest().encode()
-            and not previous.exists())))
+            and not previous.exists()))) or left_behind(previous, args, "--autostart")
         if not ours:
-            raise ValueError(str(path))
+            raise Foreign(str(path))
         if not enabled:
             path.unlink()
     if enabled and (not existed or previous != target):
@@ -68,27 +81,40 @@ def change(root, enabled):
 
 
 def clean_links(root):
-    errors = []
+    """Removes this installation's shortcuts: at sign-in, on the desktop, in the Start menu, and those an installation
+    no longer there left (left_behind). One by the same name that is not this installation's (another
+    installation's, one the user changed) is kept and returned, never a failure:
+    uninstalling does not wait on the user deleting someone else's shortcut. Raises with what could not be removed
+    or checked, after trying every one, and those it kept (kept)."""
+    errors, kept = [], []
     try:
         change(root, False)
+    except Foreign as error:
+        kept.append(str(error))
     except Exception as error:
         errors.append(str(error))
     record = locations.data_dir(root) / "dotbridge-desktop.json"
-    saved = json.loads(record.read_bytes()) if record.exists() else {}
+    try:
+        saved = json.loads(record.read_bytes()) if record.exists() else {}
+    except (OSError, ValueError):
+        saved = {}   # only kept: without it a changed shortcut of ours counts as the user's
     for kind, key in ((2, "sha256"), (16, "shortcut_sha256")):
         try:
             path = special(kind) / "Dot Bridge.lnk"
             if not os.path.lexists(path):
                 continue
             target, args = link(path)
-            if target == root / "Dot Bridge.exe" and not args:
+            if target == root / "Dot Bridge.exe" and not args or left_behind(target, args, ""):
                 path.unlink()
             elif (saved.get("root") == str(root) and
                   saved.get(key, "").lower() == hashlib.sha256(path.read_bytes()).hexdigest()):
                 path.unlink()
             else:
-                errors.append(str(path))
+                kept.append(str(path))
         except Exception as error:
             errors.append(str(error))
     if errors:
-        raise OSError("\n".join(errors))
+        error = OSError("\n".join(errors))
+        error.kept = kept
+        raise error
+    return kept

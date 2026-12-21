@@ -9,6 +9,9 @@ from unittest.mock import MagicMock, Mock, patch
 from swall import credstore, ghauth, migration_portable as migration, registration, startup, updates
 from swall import remove_portable as replace
 
+# A group with a working folder, as config.json has it (the hooks step finds its group by github).
+GROUP = dict(path="swall/project", github="example/group", me="Alice")
+
 
 @unittest.skipUnless(sys.platform == "win32", "Windows migration")
 class UpgradeTests(unittest.TestCase):
@@ -119,6 +122,23 @@ class UpgradeTests(unittest.TestCase):
         restore()
         self.assertEqual(self.values["DisplayVersion"], "")
 
+    def test_moved_folder_takes_the_apps_entry_along(self):
+        # r-install M2: moved after the entry was written (README lets one move the folder), the entry follows at
+        # the next start; one for another installation still there is left alone.
+        self.values.clear()
+        self.values.update(InstallLocation=str(self.home / "moved from"), DisplayVersion="0.1.0")
+        (self.root / "swall/VERSION").write_text("1.2.3")
+        result = migration.upgrade(self.root)
+        self.assertNotIn("apps", result["pending"])
+        self.assertEqual((self.values["InstallLocation"], self.values["DisplayVersion"]), (str(self.root), "1.2.3"))
+        other = self.home / "other"
+        for name in ("installed_commit.txt", "main.py"):
+            (other / name).parent.mkdir(exist_ok=True)
+            (other / name).touch()
+        self.values.update(InstallLocation=str(other), DisplayVersion="0.9.0")
+        self.assertIsNone(migration.upgrade(self.root))
+        self.assertEqual((self.values["InstallLocation"], self.values["DisplayVersion"]), (str(other), "0.9.0"))
+
     def test_verified_credential_only_and_retry(self):
         key = credstore._target(credstore.PROVIDERS[0], root=self.root)
         source = {key: b"fixture"}
@@ -134,6 +154,22 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse(source)
         self.login.assert_called_once()
         self.assertEqual(credstore._local_access(credstore.PROVIDERS[0], "load", root=self.root), b"fixture")
+
+    def test_both_brands_move_once_and_leave_nothing_behind(self):
+        # r-install S4: with the newer and the older brand's key both there, the newer moves and the older goes;
+        # a key saved locally since is the one in use, and the Credential Manager's copy goes.
+        provider = credstore.PROVIDERS[0]
+        newer, older = (credstore._target(provider, brand, root=self.root) for brand in (credstore._BRAND,
+                                                                                           credstore._LEGACY))
+        source = {newer: b"new", older: b"old"}
+        self.native.side_effect = lambda action, name, blob: source.pop(name) if action == "delete" else source.get(name)
+        self.assertFalse(migration.upgrade(self.root)["pending"])
+        self.assertEqual(source, {})
+        self.assertEqual(credstore._local_access(provider, "load", root=self.root), b"new")
+        source.update({older: b"older still"})
+        migration.credentials(self.root)
+        self.assertEqual(source, {})
+        self.assertEqual(credstore._local_access(provider, "load", root=self.root), b"new")
 
     def test_only_login_retries(self):
         self.login.side_effect = ValueError("sensitive output")
@@ -175,7 +211,170 @@ class UpgradeTests(unittest.TestCase):
         self.assertFalse((self.root / "data/global_rules.json").exists())
         entries = json.loads(settings.read_bytes())["hooks"]["SessionStart"][0]["hooks"]
         self.assertEqual(entries[0]["command"], installer.hook_command(self.root, self.home))
-        self.assertEqual(entries[1]["command"], cmd + " && custom")
+        # r-install S5: the one the user added a command to keeps it and runs the bundled Python, as the venv goes.
+        self.assertEqual(entries[1]["command"], installer.hook_command(self.root, self.home) + " && custom")
+        self.assertFalse((self.root / "venv").exists())
+
+    def test_user_extended_hook_in_a_working_folder_follows_the_bundled_python(self):
+        # r-install S5: sync leaves a hook the user added commands to (theirs); migrating rewrites only its
+        # interpreter, so it still runs once the venv is deleted, and the summary is right to say done.
+        import install_snapshot as installer
+        work = self.home / "work"
+        old = self.root / "venv/Scripts/python.exe"
+        current = self.root / "runtime/cpython/python.exe"
+        cmd = installer.hook_command(self.root, work).replace(current.as_posix(), old.as_posix())
+        settings = work / ".claude/settings.local.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [{"command": cmd + " && echo mine"}]}]}}))
+        (self.root / "config.json").write_text(json.dumps({"repos": [dict(GROUP, workdir=str(work))]}))
+        result = migration.upgrade(self.root)
+        self.assertEqual(result["results"].get("files"), True, result)
+        commands = [e["command"] for g in json.loads(settings.read_bytes())["hooks"]["SessionStart"] for e in g["hooks"]]
+        self.assertIn(installer.hook_command(self.root, work) + " && echo mine", commands)
+        self.assertFalse(any(old.as_posix().casefold() in c.casefold() for c in commands))
+        self.assertFalse((self.root / "venv").exists())
+
+    def test_user_command_naming_the_old_python_keeps_it(self):
+        # Something of the user's own that names the old Python by itself (not a hook of this installation's):
+        # the venv stays, and the summary says the cleanup is still to do, until they change it.
+        old = self.root / "venv/Scripts/python.exe"
+        work = self.home / "work"
+        settings = work / ".claude/settings.local.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"command": f'"{old}" mine.py'}]}]}}))
+        (self.root / "config.json").write_text(json.dumps({"repos": [dict(GROUP, workdir=str(work))]}))
+        result = migration.upgrade(self.root)
+        self.assertEqual(result["pending"], ["files", "hooks"], result)
+        self.assertEqual(result["old_python"], [str(settings)])   # for the summary to name
+        self.assertTrue(old.exists())
+        # That mention was all that held it: changed by the user, the next start finishes the cleanup.
+        settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"command": "mine.py"}]}]}}))
+        migration.upgrade(self.root)
+        report = json.loads((self.root / migration._REPORT).read_text("utf-8"))
+        self.assertEqual((report["pending"], report["results"]["hooks"], report["results"]["files"]), ([], True, True))
+        self.assertNotIn("old_python", report)
+        self.assertFalse(old.exists())
+
+    def test_user_command_naming_the_old_python_in_a_non_ascii_folder_keeps_it(self):
+        # Settings hold other characters as they are (Claude Code and Dot Bridge write them so), not escaped: an
+        # install folder named in Chinese or Japanese (a user name often is) is told in them all the same.
+        self.root = self.root.rename(self.home / "張三 ドット")
+        old = self.root / "venv/Scripts/python.exe"
+        work = self.home / "work"
+        settings = work / ".claude/settings.local.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"command": f'"{old}" mine.py'}]}]}},
+                                       ensure_ascii=False), "utf-8")
+        (self.root / "config.json").write_text(json.dumps({"repos": [dict(GROUP, workdir=str(work))]}))
+        result = migration.upgrade(self.root)
+        self.assertEqual(result["pending"], ["files", "hooks"], result)
+        self.assertTrue(old.exists())
+
+    def recorded(self, folder):
+        """folder as a group's working folder this installation wrote its hook into (the hooks registry), the group
+        since left: no longer in config.json."""
+        (self.root / "data/hook_folders.json").write_text(json.dumps({"folders": [dict(
+            folder=str(folder), group="example/left", roots=[str(self.root)], exclude=None, lines=[], needs=[],
+            on=True, merged=True)], "globals": []}))
+
+    def extended(self, folder):
+        """In folder's settings, this installation's hook as the venv install wrote it, with a command of the user's
+        added. Returns the settings and the command it must have once moved to the bundled Python."""
+        import install_snapshot as installer
+        old = self.root / "venv/Scripts/python.exe"
+        current = self.root / "runtime/cpython/python.exe"
+        settings = folder / ".claude/settings.local.json"
+        settings.parent.mkdir(parents=True)
+        command = installer.hook_command(self.root, folder)
+        settings.write_text(json.dumps({"hooks": {"SessionStart": [{"hooks": [
+            {"command": command.replace(current.as_posix(), old.as_posix()) + " && echo mine"}]}]}}))
+        return settings, command + " && echo mine"
+
+    @staticmethod
+    def commands(settings):
+        return [e["command"] for g in json.loads(settings.read_bytes())["hooks"]["SessionStart"] for e in g["hooks"]]
+
+    def test_user_extended_hook_in_a_folder_no_longer_linked_follows_the_bundled_python(self):
+        # A working folder recorded but no longer linked (its group was left): the hook the user added commands to
+        # stays there as theirs, and runs the bundled Python too once the venv is deleted.
+        settings, expected = self.extended(self.home / "left")
+        self.recorded(self.home / "left")
+        result = migration.upgrade(self.root)
+        self.assertEqual(result["results"].get("files"), True, result)
+        self.assertEqual(self.commands(settings), [expected])
+        self.assertFalse((self.root / "venv").exists())
+
+    def test_every_folder_written_and_the_summary_names_what_keeps_the_old_python(self):
+        # One folder's settings still naming the old Python (the user's own command) neither stops the others being
+        # written, nor goes unsaid: the summary names the file, for the user to change it.
+        old = self.root / "venv/Scripts/python.exe"
+        mine = self.home / "work"
+        own = mine / ".claude/settings.local.json"
+        own.parent.mkdir(parents=True)
+        own.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"command": f'"{old}" mine.py'}]}]}}))
+        (self.root / "config.json").write_text(json.dumps({"repos": [dict(GROUP, workdir=str(mine))]}))
+        settings, expected = self.extended(self.home / "left")
+        self.recorded(self.home / "left")
+        with patch.object(migration.ctypes, "windll") as native:
+            migration.first_start(self.root)
+        self.assertEqual(self.commands(settings), [expected])
+        self.assertTrue(old.exists())
+        text = native.user32.MessageBoxW.call_args.args[1]
+        lang = migration.i18n.current(self.root / "data")
+        self.assertIn(migration.i18n.t("upgrade_old_python", lang, paths=str(own)), text)
+        self.assertNotIn(str(settings), text)
+
+    def test_old_private_python_goes_with_the_venv(self):
+        # r-install S6: the older installer's private Python (runtime\cpython-<version>+<build>-...) the venv ran
+        # on goes too, when its receipt still names its executables; anything else in runtime\ stays.
+        import hashlib
+        folders = {}
+        for name, intact in (("cpython-3.13.18+20261210-x86_64-pc-windows-msvc", True),
+                             ("cpython-3.13.9+20261001-x86_64-pc-windows-msvc", False)):
+            folder = folders[name] = self.root / "runtime" / name
+            (folder / "Lib").mkdir(parents=True)
+            (folder / "Lib/os.py").write_bytes(b"stdlib")
+            hashes = ["0" * 64]
+            for exe in ("python.exe", "pythonw.exe"):
+                (folder / exe).write_bytes(name.encode() + exe.encode())
+                hashes.append(hashlib.sha256(name.encode() + exe.encode()).hexdigest().upper())
+            if not intact:
+                (folder / "python.exe").write_bytes(b"changed since")
+            (folder / ".pbs-sha256").write_text("\n".join(hashes))
+        self.assertFalse(migration.upgrade(self.root)["pending"])
+        self.assertEqual({name: folder.exists() for name, folder in folders.items()},
+                         {"cpython-3.13.18+20261210-x86_64-pc-windows-msvc": False,
+                          "cpython-3.13.9+20261001-x86_64-pc-windows-msvc": True})
+        self.assertTrue((self.root / "runtime/keep").exists())
+        self.assertTrue((self.root / "runtime/cpython/python.exe").exists())
+
+    def test_old_private_python_deleted_half_way_is_finished_next_time(self):
+        # A file in use stops the deletion: what tells the folder as the older installer's goes last, so the next
+        # start still finds it (by the executable left) and finishes; nothing of it is left for good.
+        import hashlib
+        folder = self.root / "runtime/cpython-3.13.18+20261210-x86_64-pc-windows-msvc"
+        (folder / "Lib").mkdir(parents=True)
+        (folder / "Lib/os.py").write_bytes(b"stdlib")
+        (folder / "python313.dll").write_bytes(b"library")
+        hashes = ["0" * 64]
+        for exe in ("python.exe", "pythonw.exe"):
+            (folder / exe).write_bytes(exe.encode())
+            hashes.append(hashlib.sha256(exe.encode()).hexdigest())
+        (folder / ".pbs-sha256").write_text("\n".join(hashes))
+        unlink = Path.unlink
+
+        def in_use(path, *args, **kwargs):
+            if path.name == "pythonw.exe" and path.parent == folder:
+                raise PermissionError("in use")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", in_use):
+            self.assertIn("files", migration.upgrade(self.root)["pending"])
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), [".pbs-sha256", "pythonw.exe"])
+        self.assertEqual(migration._old_pythons(self.root), [folder])
+        migration.upgrade(self.root)
+        self.assertFalse(folder.exists())
+        self.assertEqual(json.loads((self.root / migration._REPORT).read_text("utf-8"))["pending"], [])
 
     def test_bad_manifest_and_in_use_interpreter_block_cleanup(self):
         with patch.object(migration.sys, "executable", str(self.root / "venv/Scripts/python.exe")):

@@ -52,6 +52,12 @@ language_to_save() {
     if [[ -n ${language:-} && -z ${existing_dir:-} ]] && (( ! ${owned:-0} )); then printf '%s' "$language"; fi
 }
 
+# 全新安装时给 --finish 的 --first-install：没给 --language 时，由安装目录自己的 Python 按系统显示语言存一次首选语言
+# （install_snapshot.py 的 _first_language；同 Windows 第一个窗口存的那个）。升级不给。
+first_install_flag() {
+    if [[ -z ${existing_dir:-} ]] && (( ! ${owned:-0} )); then printf '%s' --first-install; fi
+}
+
 # 卸载脚本也载入这些路径与归属检查。
 die() {
     printf '%s %s\n' "$(install_text "${action:-安装}失败：" 'Operation failed.' '処理に失敗しました。')" "$*" >&2
@@ -1060,7 +1066,8 @@ The default installation folder is ~/groupchat-safety-wall and the default label
         if (( skip == 1 )); then
             backend=none
             consent=--pending
-            printf '%s\n' "$(install_text '没有检测到 Claude、Codex 或 Antigravity，先跳过 AI 分析（none），可在安装引导中设置。' "Claude, Codex and Antigravity were not found. AI analysis paused until Setup." "Claude、Codex、Antigravity が見つかりません。セットアップまで分析を停止します。")"
+            # Names none of the AI assistants: nothing here suggests installing one (same sentence as install_windows.ps1).
+            printf '%s\n' "$(install_text '没有检测到 AI 助手，先跳过 AI 分析（none），可在安装引导中设置。' "No AI assistant found. AI analysis paused until Setup." "AI アシスタントが見つかりません。セットアップまで分析を停止します。")"
         fi
     fi
     while [[ -z $backend ]]; do
@@ -1193,10 +1200,11 @@ The default installation folder is ~/groupchat-safety-wall and the default label
     fi
     settings_saved=1
     printf "$(install_text '正在自检 Python、venv 和界面…\n' "Checking Python, venv and UI…\n" "Python、venv、画面を確認中…\n")"
-    local save_language
+    local save_language first_install
     save_language=$(language_to_save)
+    first_install=$(first_install_flag)
     PATH="$agent_path:$search_path" "$python_path" -IB "$install_dir/install_snapshot.py" \
-        --finish "$install_dir" --check-only $consent ${save_language:+--language "$save_language"}
+        --finish "$install_dir" --check-only $consent ${save_language:+--language "$save_language"} ${first_install:+"$first_install"}
     /bin/mv -f -- "$agent_stage/new/${record##*/}" "$record"
     /bin/mv -f -- "$agent_stage/new/${plist_path##*/}" "$plist_path"
     bootstrap_attempted=1

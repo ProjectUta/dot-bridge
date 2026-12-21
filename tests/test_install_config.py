@@ -179,15 +179,15 @@ esac
         return output, re.search(r'"ai_backend": "([^"]*)"', output)[1]
 
     def test_the_interactive_question_lists_only_detected_backends(self):
-        output, backend = self.choose("claude Claude\nagy Antigravity (agy)", b"4\n0\nx\n2\n")
-        self.assertIn("1) Claude  2) Antigravity (agy)  3) 先跳过", output)
+        output, backend = self.choose("claude Claude\nagy Antigravity", b"4\n0\nx\n2\n")
+        self.assertIn("1) Claude  2) Antigravity  3) 先跳过", output)
         self.assertNotIn("Codex", output)
         self.assertEqual(output.count("无效选择，请输入 1 到 3 之间的数字"), 3)
         self.assertEqual(backend, "agy")
         self.assertEqual(self.choose("codex Codex", b"1\n")[1], "codex")
         self.assertEqual(self.choose("codex Codex", b"2\n")[1], "none")
-        output, backend = self.choose("", b"")   # nothing to choose from: no question
-        self.assertIn("没有检测到 Claude、Codex 或 Antigravity", output)
+        output, backend = self.choose("", b"")   # nothing to choose from: no question, and no assistant named
+        self.assertIn("没有检测到 AI 助手，先跳过 AI 分析（none），可在安装引导中设置。", output)
         self.assertNotIn("选择你使用的 AI 助手", output)
         self.assertEqual(backend, "none")
 
@@ -1147,6 +1147,30 @@ class InstallConfigTests(unittest.TestCase):
                 check.return_value.returncode = 0
                 main()
                 self.assertEqual(json.loads(settings.read_text("utf-8"))["language"], expected)
+        # design U11: a first install on macOS (--first-install) without --language saves the system's display
+        # language as the installation's own Python reads it; a language given, or one saved already, comes first.
+        import install_snapshot
+        for flags, saved, expected in ((["--first-install"], None, "ja"), (["--first-install", "--language", "en"], None,
+                                       "en"), (["--first-install"], '{"language":"zh"}', "zh"), ([], None, None)):
+            if saved is None:
+                settings.unlink(missing_ok=True)
+            else:
+                settings.write_text(saved, "utf-8")
+            argv = ["install_snapshot.py", "--finish", str(self.root), "--check-only", *flags]
+            with self.subTest(flags=flags, saved=saved), patch.object(sys, "argv", argv), \
+                    patch.object(sys, "path", list(sys.path)), patch("install_snapshot.subprocess.run") as run:
+                run.return_value.returncode = 0
+                run.return_value.stdout = b"ja\n"
+                main()
+                self.assertEqual(json.loads(settings.read_text("utf-8")).get("language"), expected)
+                asked = [c for c in run.call_args_list if "system_language" in " ".join(map(str, c.args[0]))]
+                self.assertEqual(len(asked), int(flags == ["--first-install"]))
+                if asked:
+                    self.assertEqual(asked[0].args[0][0], str(install_snapshot.venv_python(self.root)))
+        # The installation's Python cannot say: the installer's own reading.
+        with patch("install_snapshot.subprocess.run", side_effect=OSError("no venv")), \
+                patch.object(install_snapshot, "_system_language", return_value="ja_JP"):
+            self.assertEqual(install_snapshot._first_language(self.root), "ja")
 
     def test_installer_messages_follow_dotbridge_lang_then_the_saved_language_then_the_system(self):
         import install_snapshot
@@ -1267,6 +1291,49 @@ class InstallConfigTests(unittest.TestCase):
             for broken in ("{", "[]"):
                 self.config.write_text(broken, "utf-8")
                 self.assertEqual(available_backends(self.root, str(self.root)), ["codex"])
+
+    def test_available_backends_command_prints_id_and_label_per_line(self):
+        # upstream review S-1: what the install scripts number, one "id label" line each in ASCII, the labels those
+        # Dot Bridge shows (backends.LABELS: the installer keeps no table of its own, S-3).
+        from swall import backends
+        suffix = ".exe" if os.name == "nt" else ""
+        folder = self.root / "bin"
+        folder.mkdir()
+        for name in ("agy", "claude"):
+            (folder / (name + suffix)).touch(mode=0o700)
+        home = self.root / "home"
+        home.mkdir()
+        result = subprocess.run([sys.executable, "-IB", str(Path(__file__).resolve().parents[1] / "install_snapshot.py"),
+                                 "--available-backends", str(self.root), "--search-path", str(folder)],
+                                capture_output=True, timeout=60,
+                                env=dict(os.environ, HOME=str(home), USERPROFILE=str(home), LOCALAPPDATA=str(home)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.decode("ascii").splitlines(), ["claude Claude", "agy Antigravity"])
+        self.assertEqual(result.stdout.decode("ascii").splitlines(), [f"{b} {backends.LABELS[b]}" for b in ("claude", "agy")])
+        import install_snapshot
+        self.assertFalse(hasattr(install_snapshot, "CLI_LABELS"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows wrappers")
+    def test_a_wrapper_dot_bridge_refuses_is_not_detected(self):
+        # upstream review S-2: on Windows a .cmd or .bat wrapper is not offered (Dot Bridge refuses to start it), nor
+        # does one earlier on PATH hide the program after it; detected is what backends.command_prefix starts.
+        from swall import backends
+        wrappers, programs = self.root / "wrappers", self.root / "programs"
+        for folder in (wrappers, programs):
+            folder.mkdir()
+        (wrappers / "claude.cmd").write_text("@exit /b 0\r\n", "ascii")
+        (wrappers / "agy.bat").write_text("@exit /b 0\r\n", "ascii")
+        search = os.pathsep.join(map(str, (wrappers, programs)))
+        with patch.object(Path, "home", return_value=self.root), patch.dict(os.environ, LOCALAPPDATA=str(self.root)):
+            self.assertEqual(available_backends(self.root, search), [])
+            with self.assertRaises(ValueError):
+                backends.command_prefix({"claude_path": str(wrappers / "claude.cmd")}, "claude")
+            (programs / "claude.exe").touch()
+            self.assertEqual(available_backends(self.root, search), ["claude"])
+            config = {}
+            warn_if_missing(config, "claude", self.root, search)
+            # shutil.which spells the extension as PATHEXT does (.EXE): the same file.
+            self.assertEqual(os.path.normcase(config["claude_path"]), os.path.normcase(str(programs / "claude.exe")))
 
     def test_agy_in_default_user_directory_outside_path(self):
         binary = self.root / ("agy/bin/agy.exe" if os.name == "nt" else ".local/bin/agy")
@@ -2103,6 +2170,42 @@ class InstallConfigTests(unittest.TestCase):
         self.assertTrue(backup.exists())
         self.assertEqual(json.loads(self.settings.read_text("utf-8")),
                          {"env": {"BRIDGE_ME": "Alice", "LOCAL": "changed later"}})
+
+    def test_writing_the_hook_again_from_a_moved_folder_leaves_no_backup(self):
+        # Found walking a portable install through its folder moved and then uninstalled: the hook written again
+        # with the folder's new path backed up the file that held only this installation's old hook, and taking
+        # back kept that backup ("may hold your own changes"): it stayed in the user's folder for good.
+        old, new = self.root / "before the move", self.root / "after the move"
+        (old / "runtime").mkdir(parents=True)
+        (old / "runtime/portable.json").write_text("{}", "utf-8")   # portable: the hook runs runtime/cpython
+        merge_settings(old, self.repo, "Alice", False)
+        self.assertIn("runtime/cpython", self.settings.read_text("utf-8"))
+        self.assertFalse(self.settings.with_suffix(".json.bak").exists())
+        old.rename(new)   # the old spelling has no runtime/ left to tell its layout by
+        merge_settings(new, self.repo, "Alice", False, aliases=(old,))
+        self.assertFalse(self.settings.with_suffix(".json.bak").exists())
+        self.assertNotIn(str(old.as_posix()), self.settings.read_text("utf-8"))
+        unmerge_settings(new, self.repo, "Alice", False)
+        self.assertEqual(sorted(p.name for p in self.settings.parent.iterdir()) if self.settings.parent.exists() else [],
+                         [])
+        # Something of the user's in it besides: backed up as ever.
+        self.settings.parent.mkdir(exist_ok=True)
+        self.settings.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]}}), "utf-8")
+        merge_settings(old, self.repo, "Alice", False)
+        self.assertTrue(self.settings.with_suffix(".json.bak").exists())
+
+    def test_a_portable_folder_moved_and_uninstalled_takes_its_old_hook_back(self):
+        # Moved and uninstalled before it started again: the hook written from the old spelling (recorded) runs
+        # runtime/cpython there, which the old spelling no longer has to tell its layout by. Still this installation's.
+        old, new = self.root / "before the move", self.root / "after the move"
+        (old / "runtime").mkdir(parents=True)
+        (old / "runtime/portable.json").write_text("{}", "utf-8")
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps({"permissions": {"allow": ["Bash(ls)"]}}), "utf-8")
+        merge_settings(old, self.repo, "Alice", False)
+        old.rename(new)
+        unmerge_settings(new, self.repo, "Alice", False, aliases=(old,))
+        self.assertEqual(json.loads(self.settings.read_text("utf-8")), {"permissions": {"allow": ["Bash(ls)"]}})
 
     def test_unmerge_keeps_a_backup_with_another_identity(self):
         # 安装前设置里是别的身份 Bob：收回时改回 Bob。写回之前备份是 Bob 唯一的另一份记录，不能先删：

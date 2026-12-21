@@ -121,20 +121,24 @@ class MacScriptLanguageTests(unittest.TestCase):
     def test_install_saves_the_language_for_a_new_installation_only(self):
         # The final check (--finish) saves --language as the app's language, so it gets one on a new installation
         # only. An upgrade, as every in-app update is, only speaks it. The --finish command passes what this gives.
+        # A new installation also says so (--first-install): without --language the installation's own Python saves the
+        # system's display language then (design U11), as Windows' first window does.
         command = ('export HOME="$(pwd -P)/home"; source "$HOME/wall/install_mac.sh"; '
-                   'language=$1 existing_dir=$2 owned=$3; printf "[%s]" "$(language_to_save)"')
+                   'language=$1 existing_dir=$2 owned=$3; printf "[%s][%s]" "$(language_to_save)" "$(first_install_flag)"')
         for language, existing, owned, saved in (("ja", "", "0", "ja"), ("en", "", "0", "en"), ("ja", "/wall", "1", ""),
                                                  ("ja", "", "1", ""), ("ja", "/wall", "0", ""), ("", "", "0", "")):
             with self.subTest(language=language, existing=existing, owned=owned):
                 result = subprocess.run(["bash", "-c", command, "bash", language, existing, owned], cwd=self.tmp,
                                         stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, f"[{saved}]")
+                first = "--first-install" if not existing and owned == "0" else ""
+                self.assertEqual(result.stdout, f"[{saved}][{first}]")
         script = (ROOT / "install_mac.sh").read_text("utf-8")
         finish = [line.strip() for line in script.splitlines() if "--finish" in line and "--check-only" in line]
         self.assertEqual(finish, ['--finish "$install_dir" --check-only $consent '
-                                  '${save_language:+--language "$save_language"}'])
+                                  '${save_language:+--language "$save_language"} ${first_install:+"$first_install"}'])
         self.assertEqual(script.count("save_language=$(language_to_save)"), 1)
+        self.assertEqual(script.count("first_install=$(first_install_flag)"), 1)
 
     def test_a_linked_data_folder_is_not_read_for_the_language(self):
         # saved_language (the uninstaller, the tray switch, upgrades) reads a plain data folder only: the same
@@ -345,9 +349,10 @@ esac
         for folder in (self.root, other):
             (folder / "main.py").write_text("import time\ntime.sleep(120)\n", "utf-8")
         processes = []
-        for folder, script in ((self.root, str(self.root / "main.py")), (self.root, "./main.py"),
-                               (other, "./main.py")):
-            options = ["--stay"] if script == "./main.py" else []
+        # Dot Bridge.app opens the window with ui --wait (desktop.launch): one of this installation's too.
+        for folder, script, options in ((self.root, str(self.root / "main.py"), []), (self.root, "./main.py", ["--stay"]),
+                                        (self.root, str(self.root / "main.py"), ["--wait"]),
+                                        (other, "./main.py", ["--stay"])):
             process = subprocess.Popen([sys.executable, "-I", script, "ui", *options], cwd=folder)
             self.addCleanup(process.wait)
             self.addCleanup(process.kill)
@@ -357,14 +362,14 @@ esac
         for preview in (True, False):
             flags = ["--dry-run"] if preview else []
             output = self.uninstall("--no-notify", *options, *flags, confirm=remove and not preview)
-            for process in processes[:2]:
+            for process in processes[:3]:
                 self.assertIn(f"审核窗口 PID {process.pid}\n", output)
                 if preview:
                     self.assertIsNone(process.poll())
                 else:
                     self.assertIsNotNone(process.poll())
-            self.assertNotIn(f"审核窗口 PID {processes[2].pid}\n", output)
-            self.assertIsNone(processes[2].poll())
+            self.assertNotIn(f"审核窗口 PID {processes[3].pid}\n", output)
+            self.assertIsNone(processes[3].poll())
             self.assertEqual(self.root.exists(), preview or not remove)
 
     def test_review_windows_preview_and_stop_with_files_retained(self):

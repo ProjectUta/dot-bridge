@@ -20,7 +20,6 @@ import zipfile
 
 
 CLI_BACKENDS = ("claude", "codex", "agy")
-CLI_LABELS = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity (agy)"}
 BACKENDS = (*CLI_BACKENDS, "none", "api-anthropic", "api-openai", "api-gemini")
 LANGS = ("zh", "en", "ja")   # swall.i18n.LANGS, before swall is importable (tests.test_language checks)
 MARKER = ".safety-wall-install"
@@ -173,21 +172,22 @@ def install_command(backend):
 
 
 def find_cli(config, backend, root, search_path):
-    """(path, whether config.json already names it). None: not installed."""
+    """(path, whether config.json already names it). None: not installed, or not a command line Dot Bridge can start
+    (startable): on Windows a .cmd or .bat wrapper, which it refuses, only Codex's npm shim
+    taken. The path as found, links kept (a tool's own updates move what they point to)."""
     command = config.get(backend + "_path")
+    found = []
     if isinstance(command, str) and command:
         command = os.path.expandvars(os.path.expanduser(command))
         if os.path.dirname(command):
             command = str(root / command)
-        found = shutil.which(command, path=search_path)
-        if found:
-            return os.path.abspath(found), True
-    found = shutil.which(backend, path=search_path)
-    if found:
-        return os.path.abspath(found), False
-    for path in _swall().tools.cli_fallbacks(backend):   # where Dot Bridge looks too
-        if path.is_file() and os.access(path, os.X_OK):
-            return str(path), False
+        found.append((_which(command, backend, search_path), True))
+    found.append((_which(backend, backend, search_path), False))
+    found += [(str(path), False) for path in _swall().tools.cli_fallbacks(backend)   # where Dot Bridge looks too
+              if path.is_file() and os.access(path, os.X_OK)]
+    for path, configured in found:
+        if path and startable(config, backend, path, search_path):
+            return os.path.abspath(path), configured
     return None, False
 
 
@@ -196,6 +196,50 @@ def _beside():
     there."""
     if str(Path(__file__).resolve().parent) not in sys.path:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def _which(command, backend, search_path):
+    """shutil.which, on Windows only for the kinds of program Dot Bridge starts as backend's command line (a native
+    executable; for Codex also npm's .cmd shim, swall.backends._npm_prefix): a wrapper earlier on PATH does not hide
+    the program after it."""
+    if os.name != "nt":
+        return shutil.which(command, path=search_path)
+    saved = os.environ.get("PATHEXT")
+    os.environ["PATHEXT"] = ".COM;.EXE;.CMD" if backend == "codex" else ".COM;.EXE"
+    try:
+        return shutil.which(command, path=search_path)
+    finally:
+        if saved is None:
+            os.environ.pop("PATHEXT", None)
+        else:
+            os.environ["PATHEXT"] = saved
+
+
+def startable(config, backend, path, search_path=None):
+    """Whether Dot Bridge would start path as backend's command line: its own rule, the one place
+    (swall.backends.command_prefix), with PATH as search_path (where Codex's shim finds node)."""
+    _swall()
+    from swall import backends
+    saved = os.environ.get("PATH")
+    if search_path is not None:
+        os.environ["PATH"] = search_path
+    try:
+        backends.command_prefix(dict(config, **{backend + "_path": path}), backend)
+        return True
+    except ValueError:
+        return False
+    finally:
+        if saved is None:
+            os.environ.pop("PATH", None)
+        else:
+            os.environ["PATH"] = saved
+
+
+def cli_label(backend):
+    """The name of backend's command line as Dot Bridge shows it (swall.backends.LABELS, the one table)."""
+    _swall()
+    from swall.backends import LABELS
+    return LABELS[backend]
 
 
 def _swall():
@@ -257,7 +301,7 @@ def _mac_claude():
 
 
 def available_backends(root, search_path=None):
-    """The CLIs an interactive install offers: those it would find once chosen."""
+    """The CLIs an interactive install offers: those it would find once chosen, and Dot Bridge start (find_cli)."""
     try:
         config = json.loads(_locations().config_path(root).read_text("utf-8-sig"))
     except (OSError, ValueError, RecursionError):
@@ -459,23 +503,24 @@ def hook_command(root, folder, sub=REPORT, shell=None):
     return _sh_command(root, folder, sub)
 
 
-def _sh_command(root, folder, sub=REPORT):
+def _sh_command(root, folder, sub=REPORT, python=None):
     # Run only while this installation is there; a session report always exits 0 by itself (and was written so before).
     tail = "" if sub == REPORT else " || exit 0"
-    return f"[ -f {quote_path(root / 'main.py')} ] || exit 0; {_unguarded_command(root, folder, sub)}{tail}"
+    return f"[ -f {quote_path(root / 'main.py')} ] || exit 0; {_unguarded_command(root, folder, sub, python)}{tail}"
 
 
-def _unguarded_command(root, folder, sub=REPORT):
+def _unguarded_command(root, folder, sub=REPORT, python=None):
     # The session report as versions before the guard wrote it: still recognised as this installation's, and replaced.
-    python = venv_python(root)
+    # python: the interpreter as written (_hook_forms), else root's.
+    python = python or venv_python(root)
     return f"{quote_path(python)} -I {quote_path(root / 'main.py')} {sub} --repo {quote_path(folder)}"
 
 
-def _ps_command(root, folder, sub=REPORT):
+def _ps_command(root, folder, sub=REPORT, python=None):
     # PowerShell that sh, too, parses and exits 0 with (should an older Claude Code run it in Git Bash after all): no
     # call operator, braces or parentheses, every path one quoted word, an alias naming the interpreter. A missing
     # interpreter or main.py, or any exit code of it, ends in exit 0.
-    return (f"Set-Alias dotbridge-python {_ps_quote(venv_python(root).as_posix())}; dotbridge-python -I "
+    return (f"Set-Alias dotbridge-python {_ps_quote((python or venv_python(root)).as_posix())}; dotbridge-python -I "
             f"{_ps_quote((root / 'main.py').as_posix())} {sub} --repo {_ps_quote(Path(folder).as_posix())}; exit 0")
 
 
@@ -505,8 +550,11 @@ def hook_entries(root, folder, *, running=True, shell=None):
 def _hook_forms(root, folder, aliases=()):
     """{subcommand: every command this installation writes, or wrote, for it}: the PowerShell and the sh form (which
     one is written follows the shell found: hook_shell) and, for older versions' hooks, the sh form without the guard;
-    for each spelling of the install folder."""
-    return {sub: {form(r, folder, sub) for r in (root, root.resolve(), *aliases)
+    for each spelling of the install folder, with the interpreter that spelling has now and the one where this
+    installation keeps it (a portable folder moved away from a spelling leaves no runtime/ there to tell by)."""
+    live = venv_python(root).relative_to(root)
+    return {sub: {form(r, folder, sub, python) for r in (root, root.resolve(), *aliases)
+                  for python in {venv_python(r), r / live}
                   for form in (_ps_command, _sh_command, _unguarded_command)} for sub in HOOK_SUBCOMMANDS}
 
 
@@ -695,6 +743,18 @@ def _running_there(hooks, forms, roots):
     return False
 
 
+def _only_ours(settings, root, folder, aliases, me):
+    """Whether Claude settings (as read) hold this installation's hooks (any spelling of root: aliases) and nothing
+    else of anyone's but a BRIDGE_ME of me."""
+    stripped, removed = strip_settings(settings, _hook_commands(root, folder, aliases), False)
+    env = stripped.get("env")
+    if isinstance(env, dict) and env.get("BRIDGE_ME") == me:
+        stripped = dict(stripped, env={k: v for k, v in env.items() if k != "BRIDGE_ME"})
+        if not stripped["env"]:
+            del stripped["env"]
+    return removed and not stripped
+
+
 def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, aliases=(), keep_shells=False):
     """Merges this installation's hooks (the session report; with running the three for running sessions) in the
     current form (hook_shell; what the user set on an entry, a timeout, stays) and env.BRIDGE_ME into folder's Claude
@@ -773,8 +833,11 @@ def merge_settings(root, folder, me, preview, *, keep_me=False, running=None, al
         backup = path.with_suffix(".json.bak")
         # Writing the hook again (another form of it, another BRIDGE_ME) keeps the backup made before it first went
         # in: that one, not a copy that already holds this installation's hook, is what the user may want back. A
-        # file of that name that is already there is never overwritten either (it may be the user's own).
-        if original is not None and not os.path.lexists(backup):
+        # file of that name that is already there is never overwritten either (it may be the user's own). Nor is a
+        # backup made of a file that holds this installation's hook and nothing of the user's (written again from
+        # where a moved portable folder was): there is nothing in it to want back, and uninstalling would leave it.
+        if original is not None and not os.path.lexists(backup) and not _only_ours(
+                json.loads(original.decode("utf-8-sig")), root, folder, aliases, me):
             write_settings_file(backup, original)
         write_settings_file(path, content.encode("utf-8"))
     return _installer_text("Claude 设置已合并", "Merged the Claude settings", "Claude 設定を統合しました")
@@ -1747,10 +1810,11 @@ def apply_install_backend(root, backend, pending=None, language=None):
         # Chosen now while signed out: kept, since signing in often comes after installing, and left to Setup to
         # confirm once signed in. Dot Bridge itself does not let it be chosen so (backends.selectable).
         pending = True
+        label = cli_label(backend)
         print(_installer_text(
-            f"{CLI_LABELS[backend]} 还没登录：登录并在安装引导里确认之前，不做 AI 分析。",
-            f"{CLI_LABELS[backend]} is not signed in. Nothing is analysed until you sign in and confirm it in Setup.",
-            f"{CLI_LABELS[backend]} にログインしていません。ログインしてセットアップで確定するまで、AI 分析はしません。"))
+            f"{label} 还没登录：登录并在安装引导里确认之前，不做 AI 分析。",
+            f"{label} is not signed in. Nothing is analysed until you sign in and confirm it in Setup.",
+            f"{label} にログインしていません。ログインしてセットアップで確定するまで、AI 分析はしません。"))
     if pending is None:   # going without AI stays a confirmed choice only if it was one
         pending = backend == "none" and not mode({}, previous).skip_confirmed
     changes = {"ai_backend": backend, "ai_config_backend": backend, "ai_choice_pending": pending}
@@ -1783,6 +1847,21 @@ def _system_language():
     _swall()
     from swall.i18n import system_language
     return system_language()
+
+
+def _first_language(root):
+    """A first install's language when none was given (install_mac.sh --first-install): the system's
+    display language as Dot Bridge reads it (swall.i18n.system_language), asked of the installation's own Python,
+    which has what macOS needs for it (PyObjC: the installer's Python reads only the locale). Saved at once, as
+    Windows' first window saves it (i18n.save_first_language), so what runs before any window speaks it as well."""
+    try:
+        said = subprocess.run([str(venv_python(root)), "-I", "-c",
+                               "import sys; sys.path.insert(0, sys.argv[1]); "
+                               "from swall.i18n import system_language; print(system_language())", str(root)],
+                              capture_output=True, check=True, timeout=60).stdout.decode("ascii").strip()
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        said = ""
+    return said if said in LANGS else _language_code(_system_language())
 
 
 def _language_code(value):
@@ -2016,13 +2095,16 @@ def main():
         parser.add_argument("--check-only", action="store_true")
         # 安装引导所选的语言。安装脚本只在全新安装时传；settings 里还没有合法的 language 时存为应用的界面语言。
         parser.add_argument("--language", type=_language_code)
+        # A first install (install_mac.sh): without --language, the system's display language is saved (_first_language).
+        parser.add_argument("--first-install", action="store_true")
         args = _parse(parser, sys.argv[2:])
         root = args.root
         sys.path.insert(0, str(root.resolve()))
         data = json.loads(_locations().config_path(root).read_text("utf-8-sig"))
         if sys.argv[1] == "--finish":
             pending = True if args.pending else False if args.confirmed else None
-            apply_install_backend(root, data["ai_backend"], pending, args.language)
+            language = args.language or (_first_language(root) if args.first_install else None)
+            apply_install_backend(root, data["ai_backend"], pending, language)
             report_setup(root, data, preview=False, hooks=not args.check_only)
             if args.check_only:
                 return
@@ -2067,7 +2149,7 @@ def main():
         parser.add_argument("--search-path")
         args = _parse(parser, sys.argv[2:])
         for backend in available_backends(args.root, args.search_path):
-            print(backend, CLI_LABELS[backend])
+            print(backend, cli_label(backend))
         return
     if sys.argv[1:2] == ["--config-only"]:
         parser.add_argument("root", type=Path)

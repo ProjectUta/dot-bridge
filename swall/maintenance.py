@@ -17,9 +17,18 @@ def launch_uninstall(root):
     return subprocess.Popen([root / "Uninstall.exe"], cwd=root)
 
 
+def worker_home(root, update):
+    """Where the temporary worker (a copy of the bundled Python running remove_portable) goes: an update's inside the
+    installation, in data/update (an update never replaces data/); an uninstall's beside the folder it deletes, as it
+    cannot run from inside it (the dialog says where: remove_worker). remove_portable checks the same."""
+    return root / "data/update" if update else root.parent
+
+
 def worker(root, lang, **job):
     from . import private_dir
-    work = root.parent / (".dotbridge-" + uuid.uuid4().hex)
+    home = worker_home(root, "stage" in job)
+    home.mkdir(parents=True, exist_ok=True)
+    work = home / (".dotbridge-" + uuid.uuid4().hex)
     private_dir.create(work)
     try:
         shutil.copytree(locations.bundled_python_dir(root), work / "python",
@@ -140,13 +149,68 @@ def clean_rules(root):
     return [line for line in out.getvalue().splitlines() if line.strip()]
 
 
+def clean_vault(root):
+    """API keys this installation kept in the Windows Credential Manager before it became portable (both brands; the
+    portable app keeps them in data/*.enc, deleted with data/): what the first start's migration could not move. None
+    there is fine; raises when one cannot be deleted."""
+    from . import credstore
+    for provider in credstore.PROVIDERS:
+        for brand in (credstore._BRAND, credstore._LEGACY):
+            credstore._windows("delete", credstore._target(provider, brand, root=root), None)
+
+
 def clean_entries(root):
+    """The shortcuts, the apps entry and the old credentials, each tried whatever the others did; but the apps entry
+    stays while a shortcut is left to do, as its Uninstall is how one uninstalls again. Returns the shortcuts kept as
+    not this installation's (to say: startup.clean_links); raises with what is left to do, and those (kept)."""
     from . import registration
-    startup.clean_links(root)
-    registration.unregister(root)
+    errors, kept = [], []
+    try:
+        kept.extend(startup.clean_links(root))
+    except Exception as error:
+        kept.extend(getattr(error, "kept", ()))
+        errors.append(str(error))
+    actions = [lambda: clean_vault(root)]
+    if not errors:
+        actions.insert(0, lambda: registration.unregister(root))
+    for action in actions:
+        try:
+            action()
+        except Exception as error:
+            errors.append(str(error))
+    if errors:
+        error = OSError("\n".join(errors))
+        error.kept = kept
+        raise error
+    return kept
+
+
+def pending_letters(root):
+    """How many letters the user wrote still wait to be pushed (state.json's outbox, its compose tasks; read receipts
+    and device messages wait there too, not counted as letters): deleting data/ loses them."""
+    from .state import read_json
+    try:
+        outbox = read_json(root / "data/state.json", {}).get("outbox", {})
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return sum(isinstance(task, dict) and task.get("kind") == "compose"
+               for task in (outbox.values() if isinstance(outbox, dict) else ()))
+
+
+def dialog_lines(root, lang, repos):
+    """What the uninstall dialog says it does, in its order (execute): each step, what it keeps and where its
+    temporary copy goes, that no group is told, and the letters not pushed yet, which go with data/."""
+    lines = [str(root), *(i18n.t("remove_" + key, lang) for key in ("stop", "hooks", "links", "app", "keep")), *repos,
+             i18n.t("remove_no_notice", lang), i18n.t("remove_worker", lang, folder=worker_home(root, False))]
+    count = pending_letters(root)
+    if count:
+        lines.append(i18n.tn("remove_outbox", count, lang))
+    return lines
 
 
 def execute(root, lang, delete, *, confirmed=False, shown=None):
+    """Uninstalls in steps; a step that fails stops it before anything is deleted, with what was done and what is
+    left (lines). Every step can run again: uninstalling once more after fixing it goes on from there."""
     if confirmed is not True:
         return []
     names, keep, repos = plan(root)
@@ -160,13 +224,18 @@ def execute(root, lang, delete, *, confirmed=False, shown=None):
         try:
             said = action(root)
             lines.append("✓ " + label)
-            lines.extend(said if key == "remove_hooks" and said else ())
+            if key == "remove_hooks" and said:
+                lines.extend(said)
+            elif key == "remove_links":
+                lines.extend(i18n.t("remove_kept_link", lang, path=path) for path in said)
         except Exception as error:
             failed = True
             lines.append(label + " — " + i18n.t("remove_manual", lang) + " " + str(error))
+            lines.extend(i18n.t("remove_kept_link", lang, path=path) for path in getattr(error, "kept", ()))
             if key in ("remove_stop", "remove_hooks"):
                 break
     if failed:
+        lines.append(i18n.t("remove_again", lang))
         return lines
     # Re-read after shutdown in case a new workspace appeared while the dialog was open.
     names, current, _ = plan(root)
@@ -195,8 +264,7 @@ def uninstall(root):
         panel = control(FlowLayoutPanel, FlowDirection=FlowDirection.TopDown, WrapContents=False,
                                 AutoSize=True, Dock=DockStyle.Fill)
         form.Controls.Add(panel)
-        for line in [str(root), *(text("remove_" + key) for key in ("stop", "hooks", "links", "app", "keep")),
-                     *repos]:
+        for line in dialog_lines(root, lang, repos):
             panel.Controls.Add(control(Label, Text=line, AutoSize=True, UseMnemonic=False))
         delete = control(CheckBox, Text=text("remove_all") + "  " + ", ".join(keep), AutoSize=True, Enabled=bool(keep))
         panel.Controls.Add(delete)

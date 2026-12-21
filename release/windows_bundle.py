@@ -71,6 +71,15 @@ def launchers(files, tree, work, env):
                         "/out:" + str(tree / (name + ".exe")), source], check=True, env=env)
 
 
+def python_version(pin, files):
+    """The python component's version in runtime/portable.json: CPython's, then a digest of all that goes into it
+    (the archive, and the packages requirements-ui*.txt put in its site-packages). Installed copies compare versions
+    only (Setup, the in-app update): a new build or new packages under the same CPython is a new version they take."""
+    digest = hashlib.sha256(b"\0".join((pin["sha256"].encode("ascii"), files["requirements-ui.txt"],
+                                        files["requirements-ui-build.txt"]))).hexdigest()[:12]
+    return f"{pin['version']}+{digest}"
+
+
 def bundle(files, tree):
     if sys.platform != "win32":
         raise SystemExit("Build the portable Windows release on Windows x64")
@@ -111,6 +120,7 @@ def bundle(files, tree):
         (work / name).write_bytes(files[name])
     dependencies(tree, work, pins["python"]["version"], env)
     versions = {key: pin["version"] for key, pin in pins.items()}
+    versions["python"] = python_version(pins["python"], files)
     (runtime / "portable.json").write_bytes(json.dumps(versions, sort_keys=True).encode())
     (tree / "installed_commit.txt").write_bytes((tree / "swall/VERSION").read_bytes())
     for folder in [tree / "runtime/cpython/Lib/site-packages",

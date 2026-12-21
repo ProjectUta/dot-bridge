@@ -144,6 +144,7 @@ def restart(root):
     subprocess.run([root / "runtime/cpython/python.exe", "-IB", "main.py", "--help"],
                    cwd=root, check=True, capture_output=True, timeout=25,
                    creationflags=subprocess.CREATE_NO_WINDOW)
+    # Best effort: a moved folder or an entry another Setup rewrote never rolls the update back.
     restore = registration["update_version"](root)
     try:
         subprocess.run([launcher, "--updated", uuid.uuid4().hex], cwd=root, check=True)

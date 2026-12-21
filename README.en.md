@@ -35,15 +35,35 @@ The installer is unsigned. If SmartScreen appears, first confirm that the file c
 └──────────────────────────┘       └──────────────────────────┘
 ```
 
-Choose Uninstall Dot Bridge in Settings or run Uninstall.exe. After confirmation it removes integrations, software, configuration and encrypted credentials. User files are kept by default. What it wrote into working folders and global AI instruction files is taken back as in step 1 of the scripts below; your own settings and backups never stop the uninstall, and it says at the end what it kept. Scripts below apply to source installs.
+Choose Uninstall Dot Bridge in Settings or run Uninstall.exe. After confirmation it removes integrations, software, configuration and encrypted credentials. User files are kept by default. What it wrote into working folders and global AI instruction files is taken back as in step 1 of the scripts below; your own settings and backups never stop the uninstall, and it says at the end what it kept. The Windows scripts below apply to source installs.
 
 ### 2. Windows updates
 
-Confirm an in-app update to download only the code and changed runtime components. For a manual upgrade, use full Setup in the same folder. ZIP files cannot install the app alone. Quit before moving the whole folder, then open Dot Bridge.exe. GitHub sign-in is separate. DPAPI encrypts keys and tokens for the current Windows user. On macOS use the source instructions below.
+Confirm an in-app update to download only the code and changed runtime components. For a manual upgrade, use full Setup in the same folder. The Windows update ZIP cannot install the app alone. Quit before moving the whole folder, then open Dot Bridge.exe; the entry in the Windows apps list follows it there. GitHub sign-in is separate. DPAPI encrypts keys and tokens for the current Windows user.
 
 **GitHub sign-in timed out.** If your browser can reach GitHub but the wizard never shows a code, check the connection used by GitHub CLI (gh). With only a system proxy, gh may still connect directly. Set `HTTPS_PROXY` to the HTTP proxy address supplied by your proxy app in the environment that launches Dot Bridge, or use the app’s TUN mode. Quit Dot Bridge completely, reopen it from the same environment and sign in again for a new code. Enter the code only on GitHub’s device authorization page.
 
-### 3. Install step by step with AI
+### 3. macOS
+
+From the attachments of the [latest Release](https://github.com/ProjectUta/dot-bridge/releases/latest), download `dot-bridge-<version>.zip` and its `.sha256` file. Open Terminal in the folder that holds both, run the command below and enter the version shown on the Release page. It checks SHA-256 first and only then extracts the ZIP into a new folder and runs the installer. The installer asks for the installation folder, the analysis backend and whether Dot Bridge starts at sign-in; if Dot Bridge is installed already, it upgrades it in place. You can delete the extracted folder afterwards.
+
+```bash
+(
+  set -e
+  printf 'Release version (e.g. 0.9.1): '
+  read -r version
+  [[ $version =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || { echo 'Invalid version'; exit 1; }
+  zip="dot-bridge-$version.zip"
+  shasum -a 256 -c "$zip.sha256" || { echo 'SHA-256 mismatch. STOP'; exit 1; }
+  folder=$(mktemp -d "$PWD/dotbridge.XXXXXXXX")
+  unzip -q "$zip" -d "$folder"
+  cd "$folder" && bash install_mac.sh
+)
+```
+
+Confirm an in-app update to download the same ZIP, check it and run its installer to upgrade in place. To uninstall, see `uninstall_mac.sh` below.
+
+### 4. Install step by step with AI
 
 Download [INSTALL-WITH-AI.md](https://github.com/ProjectUta/dot-bridge/releases/latest/download/INSTALL-WITH-AI.md) and copy the full set of instructions in your preferred language into Claude, Codex or Antigravity. Confirm the destination with your assistant, then launch Dot Bridge yourself to complete sign-in.
 
