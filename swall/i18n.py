@@ -46,11 +46,23 @@ _MESSAGES = {
     "remove_keep": ("保留 GitHub 仓库、设备仓库和外部工具", "Keep GitHub repositories, device repositories and external tools", "GitHub と端末のリポジトリ、外部ツールは保持"),
     "remove_all": ("一并删除以下文件和项目", "Also delete these files and projects", "以下のファイルとプロジェクトも削除"),
     "remove_manual": ("请关闭程序，检查权限并手动处理", "Close Dot Bridge, check permissions and resolve manually", "終了後に権限を確認し手動で処理してください"),
-    # The uninstall dialog (maintenance.dialog_lines): what it does not do, where its temporary copy goes, and the
-    # letters it would lose. Then what it says at the end: a shortcut kept as not this installation's, and that
-    # uninstalling once more after a step failed goes on from there.
-    "remove_no_notice": ("不通知群：要让成员知道，请先在各群退出群或发信", "No group is notified: leave your groups or write to them first",
-                         "グループには通知しません。先に退出するか手紙を送ってください"),
+    # The uninstall dialog (maintenance.dialog_lines): where its temporary copy goes and the letters it would lose; the
+    # one question it asks (maintenance.uninstall), with what each answer does; when leaving could not be pushed, the
+    # two ways on (maintenance.leave_groups). Then what it says at the end: a shortcut kept as not this
+    # installation's, and that uninstalling once more after a step failed goes on from there.
+    "remove_ask": ("这次卸载是退出群聊，还是只是重装或换电脑？", "Are you leaving your group chats, or only reinstalling or moving to another computer?",
+                   "グループチャットを退出しますか。それとも再インストールやパソコンの移行だけですか？"),
+    "remove_leave_info": ("退出群聊：先通知其余成员，名单里你标为“已退出”，你名下的未读统一标为已读",
+                          "Leave your group chats: notify the other members first, mark you as left in the member list and mark your unread letters as read",
+                          "グループチャットを退出：先にほかのメンバーに通知し、メンバーリストであなたを退出済みにして、あなた宛ての未読をすべて既読にします"),
+    "remove_reinstall_info": ("只是重装或换电脑：不通知群里，你仍是成员", "Only reinstalling or moving to another computer: no group is told and you stay a member",
+                              "再インストールやパソコンの移行だけ：グループには通知せず、メンバーのままです"),
+    "remove_leave": ("退出群聊", "Leave your group chats", "グループチャットを退出"),
+    "remove_reinstall": ("只是重装或换电脑", "Only reinstalling or moving to another computer", "再インストールやパソコンの移行だけ"),
+    "remove_leave_failed": ("退出群聊没有推送出去，还什么都没删：", "Leaving your group chats could not be pushed. Nothing has been removed yet:",
+                            "グループチャットの退出をプッシュできませんでした。まだ何も削除していません："),
+    "remove_retry": ("重试", "Retry", "再試行"),
+    "remove_skip_notice": ("不通知，直接卸载", "Uninstall without notifying", "通知せずにアンインストール"),
     "remove_worker": ("卸载时在 {folder} 临时放一个副本，完成后自动删除", "A temporary copy goes in {folder} while uninstalling and is then deleted",
                       "アンインストール中は {folder} に一時コピーを置き、終了後に削除します"),
     "remove_outbox": ("还有 {n} 封信没推送，卸载会一起删掉：请先联网让它们发出",

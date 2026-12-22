@@ -1659,7 +1659,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_uninstall()`
 
-仅 Windows 便携安装。启动本目录的 Uninstall.exe，并显示卸载清单。用户在原生窗口确认后才执行。成功表示已启动，失败返回 uninstall_unavailable 或 uninstall_failed。
+仅 Windows 便携安装。启动本目录的 Uninstall.exe，并显示卸载清单。用户在原生窗口选了退出群聊或只是重装或换电脑才执行。成功表示已启动，失败返回 uninstall_unavailable 或 uninstall_failed。
 
 ```json
 {

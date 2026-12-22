@@ -30,9 +30,12 @@ class UninstallGuardTests(unittest.TestCase):
 
     def test_failed_farewell_stops_before_task_and_cleanup(self):
         self.python.touch()
-        output = self.uninstall("Stay", farewell=2, expected=1)
-        self.assertIn("farewell --stay", output)
-        self.assertIn("通知群里失败", output)
+        # Asked in a terminal here (deleting needs one), what to do when leaving could not be pushed: no answer
+        # that goes on (this harness types the folder's path), so it stops.
+        output = self.uninstall("Leave", farewell=2, expected=1)
+        self.assertIn("farewell --leave", output)
+        self.assertIn("退出群聊没有推送出去", output)
+        self.assertIn("已取消，什么都没有删除", output)
         for operation in ("UNREGISTER-STUB", "--unmerge-settings", "PROCESS-STUB", "REMOVE-STUB"):
             self.assertNotIn(operation, output)
 

@@ -2001,7 +2001,7 @@ class InstallConfigTests(unittest.TestCase):
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
              "-File", str(scripts / "tests/fixtures/uninstall_dry_run.ps1")],
             env=dict(os.environ, FIXTURE=str(self.root), SCRIPT=str(scripts / "uninstall_windows.ps1"),
-                     MODE="Stay", REMOVE="0", PROBE="103", CLEANUP="0"),
+                     MODE="Leave", REMOVE="0", PROBE="103", CLEANUP="0"),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", timeout=30)
         self.assertEqual(result.returncode, 1, result.stdout)
         for detail in ("重建 venv", ".claude/settings.local.json", "hooks.SessionStart",

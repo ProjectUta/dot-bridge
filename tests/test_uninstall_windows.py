@@ -877,11 +877,15 @@ class UninstallTests(unittest.TestCase):
         self.python = self.root / "venv/Scripts/python.exe"
         self.python.parent.mkdir(parents=True)
 
-    def sandbox_script(self):
+    def sandbox_script(self, interactive=False):
         source = Path(__file__).resolve().parents[1]
         script = self.root / "uninstall_windows.ps1"
         # Sandbox accounts need not have shell folders. Always preview against fictional ones.
         shutil.copyfile(source / script.name, script)
+        if interactive:   # as if run in a terminal: the prompts are answered by the harness (ANSWERS)
+            script.write_text(script.read_text("utf-8-sig").replace(
+                "    function Get-FullPath([string]$Path) {",
+                "    $interactive = $true\n    function Get-FullPath([string]$Path) {", 1), "utf-8-sig")
         helper = self.root / "swall/tray/startup_windows.ps1"
         helper.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / "swall/tray/text_windows.ps1", helper.with_name("text_windows.ps1"))
@@ -893,15 +897,16 @@ class UninstallTests(unittest.TestCase):
         return script
 
     def dry_run(self, mode, *, remove=False, probe=0, cleanup=0, expected=0, lang="zh", language="", culture="",
-                script=None):
-        script = script or self.sandbox_script()
+                script=None, answers="", fails=0):
+        script = script or self.sandbox_script(interactive=bool(answers))
         harness = Path(__file__).parent / "fixtures/uninstall_dry_run.ps1"
         result = subprocess.run(
             ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned",
              "-File", str(harness)],
             env=dict(os.environ, FIXTURE=str(self.root), SCRIPT=str(script), MODE=mode,
                      REMOVE=str(int(remove)), PROBE=str(probe), CLEANUP=str(cleanup),
-                     DOTBRIDGE_LANG=lang, LANGUAGE_ARG=language, UICULTURE=culture),
+                     DOTBRIDGE_LANG=lang, LANGUAGE_ARG=language, UICULTURE=culture, ANSWERS=answers,
+                     FAREWELL_FAILS=str(fails)),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
         output = result.stdout.decode("utf-8", errors="replace")
         self.assertEqual(result.returncode, expected, output)
@@ -924,22 +929,51 @@ class UninstallTests(unittest.TestCase):
         record = self.root / "data/dotbridge-desktop.json"
         record.parent.mkdir()
         record.write_text("{}", "ascii")
-        output = self.dry_run("Stay")
+        output = self.dry_run("Leave")
         self.assertLess(output.index("保留开始菜单入口、桌面快捷方式和托盘任务"), output.index("farewell"))
 
     def test_notification_requires_working_interpreter(self):
         self.python.touch()
-        for mode in ("Leave", "Stay"):
-            with self.subTest(mode=mode):
-                output = self.dry_run(mode, probe=103, expected=1)
-                self.assertIn("Python 无法运行", output)
-                self.assertNotIn("farewell", output)
+        output = self.dry_run("Leave", probe=103, expected=1)
+        self.assertIn("Python 无法运行", output)
+        self.assertNotIn("farewell", output)
+
+    def test_one_question_with_two_answers_and_leaving_that_fails_asks_again(self):
+        # In a terminal: leaving the group chats, or only reinstalling or moving (staying in the groups and telling
+        # them is no answer any more). Leaving that cannot be pushed: try again, or uninstall without notifying;
+        # anything else stops with nothing removed. Without a terminal it stops, as before.
+        self.python.touch()
+
+        def farewells(output):
+            return [line for line in output.splitlines() if line.startswith("PY ") and " farewell --leave" in line]
+
+        output = self.dry_run("", answers="2")
+        self.assertIn("ASK 请输入 1 或 2", output)
+        self.assertIn("只是重装或换电脑", output)
+        self.assertNotIn("留在群里", output)
+        self.assertIn("不通知群里。", output)
+        self.assertEqual(farewells(output), [])
+        self.assertIn("无效选择", self.dry_run("", answers="3", expected=1))
+        self.assertEqual(len(farewells(self.dry_run("", answers="1"))), 1)
+        for answers, fails, expected, calls in (("1", 1, 0, 2), ("1,2", 2, 0, 2), ("2", 5, 0, 1), ("x", 1, 1, 1)):
+            with self.subTest(answers=answers, fails=fails):
+                output = self.dry_run("Leave", answers=answers, fails=fails, expected=expected)
+                self.assertEqual(len(farewells(output)), calls)
+                self.assertEqual(output.count("退出群聊没有推送出去"), len(answers.split(",")))
+                self.assertEqual("--unmerge-settings" in output, expected == 0)
+                if expected:
+                    self.assertIn("已取消，什么都没有删除", output)
+        output = self.dry_run("Leave", fails=1, expected=1)
+        self.assertIn("通知群里失败", output)
+        self.assertNotIn("ASK", output)
+        self.assertEqual(len(farewells(output)), 1)
+        self.assertIn("非交互卸载请指定 -Leave（退出群聊）或 -NoNotify", self.dry_run("Stay", expected=1))   # no such switch
 
     def test_every_mode_cleans_up_the_settings_with_one_identity_rule(self):
-        # Leaving, staying and not notifying (the Apps entry) alike: the hooks go and BRIDGE_ME goes back as recorded,
-        # with no option that changes it. A failure is a warning when the files stay.
+        # Leaving and not notifying (the Apps entry) alike: the hooks go and BRIDGE_ME goes back as recorded, with no
+        # option that changes it. A failure is a warning when the files stay.
         self.python.touch()
-        for mode in ("Leave", "Stay", "NoNotify"):
+        for mode in ("Leave", "NoNotify"):
             with self.subTest(mode=mode):
                 output = self.dry_run(mode, cleanup=1)
                 calls = [line for line in output.splitlines() if line.startswith("PY ")]
@@ -1023,7 +1057,7 @@ class UninstallTests(unittest.TestCase):
                 ("{}", "", "", "fr-FR", "en")):
             with self.subTest(saved=saved, language=language, lang=lang, culture=culture):
                 settings.write_text(saved, "utf-8")
-                output = self.dry_run("Stay", remove=True, lang=lang, language=language, culture=culture)
+                output = self.dry_run("Leave", remove=True, lang=lang, language=language, culture=culture)
                 self.assertIn(deleting[chosen], output)
                 helpers = [line for line in output.splitlines() if line.startswith("PYLANG")]
                 self.assertEqual(helpers, [f"PYLANG {chosen}"] * 3)  # the probe, farewell and the settings cleanup
@@ -1032,7 +1066,7 @@ class UninstallTests(unittest.TestCase):
         self.python.touch()
         cjk, kana = "[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]", "[\u3040-\u30ff]"
         for language in ("zhCN", "en", "ja"):
-            for mode, remove, cleanup in (("Leave", True, 0), ("Stay", False, 1), ("NoNotify", True, 0)):
+            for mode, remove, cleanup in (("Leave", True, 0), ("Leave", False, 1), ("NoNotify", True, 0)):
                 with self.subTest(language=language, mode=mode):
                     output = self.dry_run(mode, remove=remove, cleanup=cleanup, lang="", language=language)
                     lines = [line for line in output.splitlines() if re.search(cjk, line)]
@@ -1052,11 +1086,11 @@ class UninstallTests(unittest.TestCase):
         target.mkdir()
         (target / "settings.json").write_text('{"language": "ja"}', "utf-8")
         shutil.copytree(target, self.root / "data")
-        self.assertIn(deleting["ja"], self.dry_run("Stay", remove=True, lang="zh"))
+        self.assertIn(deleting["ja"], self.dry_run("Leave", remove=True, lang="zh"))
         shutil.rmtree(self.root / "data")
         subprocess.run(["cmd", "/c", "mklink", "/J", str(self.root / "data"), str(target)], check=True,
                        capture_output=True)
         self.addCleanup(os.rmdir, self.root / "data")
-        output = self.dry_run("Stay", remove=True, lang="zh")
+        output = self.dry_run("Leave", remove=True, lang="zh")
         self.assertIn(deleting["zh"], output)
         self.assertNotIn(deleting["ja"], output)

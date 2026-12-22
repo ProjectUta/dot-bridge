@@ -558,6 +558,16 @@ class FarewellTests(RepositoryFixture):
         self.assertIn("不在成员名单里", err.getvalue())
 
 
+class HelpTests(unittest.TestCase):
+    def test_it_offers_leaving_only(self):
+        # Staying in the groups while telling them is offered nowhere any more, as no uninstaller asks it.
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            main.cli().parse_args(["farewell", "-h"])
+        self.assertIn("--leave", out.getvalue())
+        self.assertNotRegex(out.getvalue(), "--stay|留在群里|只卸载安全墙")
+
+
 class MarkDepartedTests(unittest.TestCase):
     def test_only_the_platform_cell_changes(self):
         raw = ROSTER.encode()

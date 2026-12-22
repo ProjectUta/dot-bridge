@@ -191,10 +191,11 @@ def cli():
     mention = sub.add_parser("mention", help="为已推送的信件发送 GitHub 提醒")
     mention.add_argument("message", metavar="消息文件路径")
     mention.add_argument("--repo", metavar="群组键")
-    bye = sub.add_parser("farewell", help="卸载前通知群里（退出群聊，或只卸载安全墙、留在群里）")
+    bye = sub.add_parser("farewell", help="退出群聊并通知群里（不卸载程序）")
     kind = bye.add_mutually_exclusive_group(required=True)
     kind.add_argument("--leave", action="store_true", help="退出群聊：名单标为已退出、本人未读标已读、通知其余成员")
-    kind.add_argument("--stay", action="store_true", help="留在群里，只通知大家本机不再运行安全墙")
+    # Staying in the groups while telling them is offered nowhere any more: unlisted, until its backend goes.
+    kind.add_argument("--stay", action="store_true", help=argparse.SUPPRESS)
     bye.add_argument("--repo", metavar="群组键", help="只处理这个仓库；省略时处理全部已配置仓库")
     bye.add_argument("--note", metavar="附言", help="附在通知信末尾的一段话")
     bye.add_argument("--dry-run", action="store_true", help="只显示将要提交的改动和信件全文")
