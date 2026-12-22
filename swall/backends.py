@@ -245,10 +245,7 @@ def _api_option(row):
 
 
 def analysis_options(config, data, *, status=None):
-    """The analysis engines this device has, independently of handoff targets: the command lines detected here (one
-    that cannot be used, as one signed out, greyed out with why) and the APIs set up here. One not installed or not set
-    up is not listed at all: nothing here suggests installing an AI. The backend in use is listed even when it cannot
-    be used (greyed out, with why)."""
+    """All supported analysis engines, including unavailable ones. Handoff targets have their own list."""
     backend, _ = selection(config, data)
     if status is None:
         from .setupapi import cli_status
@@ -258,10 +255,19 @@ def analysis_options(config, data, *, status=None):
         providers, clients = status["api"], status["cli"]
     options = []
     for cli in clients:
-        available, why = selectable(config, cli["id"], status=dict(cli=clients, api=providers))
-        if cli["installed"] or cli["id"] == backend:
-            options.append(dict(id=cli["id"], label=cli["label"], available=available, detail=why or cli["version"]))
-    options.extend(_api_option(row) for row in providers if row["configured"] or row["id"] == backend)
+        available, why = cli_usable(cli)
+        if not cli["installed"]:
+            why = "未安装"
+        elif cli["logged_in"] is False:
+            why = "未登录"
+        elif not cli["version"]:
+            why = "无法运行"
+        options.append(dict(id=cli["id"], label=cli["label"], available=available, detail=why or cli["version"]))
+    for row in providers:
+        entry = _api_option(row)
+        if not row["configured"] and row.get("error") in (None, "请先保存 API 密钥", "请先配置 API 模型和地址"):
+            entry["detail"] = "未设置"
+        options.append(entry)
     from . import i18n
     options.append(option(config, "none", lang=i18n.current(data)))
     return dict(backend=backend, providers=providers, options=options)

@@ -4515,9 +4515,11 @@
     (options || []).forEach(function (opt) {
       var optionEl = document.createElement("option");
       optionEl.value = opt.id;
-      optionEl.textContent = opt.available === false ? T("shell.option_unavailable", { label: opt.label }) : opt.label;
+      optionEl.textContent = opt.label;
       if (opt.available === false) {
         optionEl.disabled = true;
+        optionEl.textContent = opt.detail ? T("shell.option_reason", { label: opt.label, reason: opt.detail })
+          : T("shell.option_unavailable", { label: opt.label });
       }
       selectEl.appendChild(optionEl);
     });
@@ -4772,15 +4774,13 @@
     if (settingAiBodyEl) settingAiBodyEl.classList.toggle("is-hidden-el", !open);
     if (settingBackendLabelEl) settingBackendLabelEl.textContent = DF("ai_backend_label");
 
-    // What can analyse on this device and the backend in use, as the backend lists them (analysis_options: the
-    // command lines detected here, the APIs set up here and no AI; one that cannot be used greyed out). An API
-    // that is not set up is not listed: the last entry, "Set up an API…", opens the API settings below.
+    // Unconfigured APIs stay disabled. One separate entry opens the settings for all protocols.
     var mergedOpts = [];
     var seenIds = {};
     var baseOpts = (state.settings && Array.isArray(state.settings.options)) ? state.settings.options : [];
     baseOpts.forEach(function (opt) {
       if (opt && opt.id && !seenIds[opt.id]) {
-        seenIds[opt.id] = true;
+        seenIds[opt.id] = opt;
         mergedOpts.push(opt);
       }
     });
@@ -4789,7 +4789,8 @@
 
     var shownBackend = state.apiPendingBackend || chosenBackend(state.settings);
     if (settingBackendEl) {
-      var viaEntry = state.apiPendingBackend && (state.apiViaEntry || !seenIds[state.apiPendingBackend]);
+      var pending = seenIds[state.apiPendingBackend];
+      var viaEntry = state.apiPendingBackend && (state.apiViaEntry || !pending || pending.available === false);
       populateSelect(settingBackendEl, mergedOpts, viaEntry ? API_SETUP : shownBackend);
       if (!shownBackend) {
         var unsetOpt = document.createElement("option");

@@ -187,6 +187,7 @@
       ai_api_billing_note: "请使用可信的接口。服务商会收到待分析的信件、上下文和改动，可能按用量收费。",
       ai_api_saved_tag: "已保存",
       ai_api_unsaved_tag: "未配置",
+      ai_api_not_set: "未设置",
       ai_api_delete_btn: "删除密钥",
       ai_api_key_label: "API 密钥",
       ai_api_key_placeholder: "输入 API 密钥",
@@ -448,6 +449,7 @@
       ai_api_billing_note: "Your endpoint receives messages, context and changes for analysis. Use a trusted service. Usage charges may apply.",
       ai_api_saved_tag: "Saved",
       ai_api_unsaved_tag: "Not configured",
+      ai_api_not_set: "Not set up",
       ai_api_delete_btn: "Delete key",
       ai_api_key_label: "API key",
       ai_api_key_placeholder: "Enter API key",
@@ -709,6 +711,7 @@
       ai_api_billing_note: "分析対象のメッセージ、関連情報、変更内容が送信され、従量料金が発生する場合があります。信頼できる接続先を指定してください。",
       ai_api_saved_tag: "保存済み",
       ai_api_unsaved_tag: "未設定",
+      ai_api_not_set: "設定なし",
       ai_api_delete_btn: "キーを削除",
       ai_api_key_label: "API キー",
       ai_api_key_placeholder: "API キーを入力",
@@ -2897,8 +2900,7 @@
   }
 
   function renderAiStep() {
-    /* Only AI command-line tools found on this computer are listed. Missing ones get no row, no
-       grey label and no install button, and the copy names no product. */
+    /* Only detected tools have sign-in controls. The chooser below includes missing ones too. */
     var cliList = ((state.status && Array.isArray(state.status.cli)) ? state.status.cli : [])
       .filter(function (c) { return c && c.installed === true; });
     var cliTab = cliList.length > 0 && state.aiTab === "cli";
@@ -3066,19 +3068,16 @@
       setLabel(aiApiSaveBtnEl, t(saving ? "ai_api_saving" : "ai_api_save_btn"), t(saving ? "ai_api_save_btn" : "ai_api_saving"));
     }
 
-    /* Default backend chooser (shown whenever >= 1 CLI/API backend is available) */
-    var availBackends = (state.status && Array.isArray(state.status.options))
-      ? state.status.options.filter(function (o) { return o && o.id !== "none" && o.available; })
+    /* All analysis backends. The first usable one still brings the chooser into view. */
+    var backends = (state.status && Array.isArray(state.status.options))
+      ? state.status.options.filter(function (o) { return o && o.id !== "none"; })
       : [];
-
-    var offered = availBackends.length > 0;
-    aiDefaultCardEl.classList.toggle("is-hidden-el", !offered);
+    var offered = backends.some(function (opt) { return opt.available; });
+    aiDefaultCardEl.classList.toggle("is-hidden-el", !backends.length);
     aiDefaultTitleEl.textContent = t("ai_default_title");
-    if (offered) {
-      renderChoices(aiDefaultOptionsEl, availBackends.map(function (opt) {
-        return { id: opt.id, label: opt.label, detail: opt.detail };
-      }), currentBackend, chooseBackend);
-    }
+    renderChoices(aiDefaultOptionsEl, backends.map(function (opt) {
+      return { id: opt.id, label: opt.label, detail: opt.detail, disabled: !opt.available };
+    }), currentBackend, chooseBackend);
 
     /* Secondary skip row */
     aiSkipDescEl.textContent = t("ai_skip_desc");
@@ -3265,10 +3264,11 @@
     if (!row) return;
     Object.assign(row, changes);
     var options = Array.isArray(state.status.options) ? state.status.options : [];
-    state.status.options = options.filter(function (o) { return !API_FORMATS[o.id] && o.id !== "none"; })
-      .concat(getProviderList().filter(function (p) { return p.configured; }).map(function (p) {
-        return { id: p.id, label: p.label, available: true, detail: p.model };
-      }), options.filter(function (o) { return o.id === "none"; }));
+    var option = options.find(function (o) { return o.id === providerId; });
+    if (option) {
+      option.available = row.configured;
+      option.detail = row.configured ? row.model : t("ai_api_not_set");
+    }
   }
 
   function handleApiTest() { confirmEndpoint(false); }

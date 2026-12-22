@@ -834,7 +834,7 @@ html[data-theme="dark"] .setup-callout--danger {
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.setup-option-chip:hover {
+.setup-option-chip:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--ink);
 }
@@ -843,6 +843,11 @@ html[data-theme="dark"] .setup-callout--danger {
   background: var(--multi-sel-bg);
   border-color: var(--blue);
   color: var(--ink);
+}
+
+.setup-option-chip:disabled {
+  color: var(--ink-muted);
+  cursor: default;
 }
 
 .setup-option-text {

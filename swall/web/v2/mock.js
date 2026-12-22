@@ -1300,6 +1300,10 @@
       zh: {
         skip_notice: "跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。转交的信件会标明“未经 AI 分析”。你随时可以在设置里改用 CLI 或 API。请确认是否跳过。",
         no_ai_label: "不使用 AI 分析",
+        not_installed: "未安装",
+        signed_out: "未登录",
+        cannot_run: "无法运行",
+        not_set_up: "未设置",
         need_key: "请先保存 API 密钥",
         invalid_argument: "参数无效",
         invalid_job: "无效的引导任务",
@@ -1318,6 +1322,10 @@
       en: {
         skip_notice: "Local checks will still run and block as usual, but AI analysis and result cards will be disabled. Handed-off letters will be marked as not analyzed by AI. You can switch to CLI or API anytime in Settings. Confirm skipping?",
         no_ai_label: "No AI analysis",
+        not_installed: "Not installed",
+        signed_out: "Not signed in",
+        cannot_run: "Cannot run",
+        not_set_up: "Not set up",
         need_key: "Save an API key first",
         invalid_argument: "Invalid argument",
         invalid_job: "Invalid setup job",
@@ -1336,6 +1344,10 @@
       ja: {
         skip_notice: "スキップ後もローカル検査は通常どおり実行・ブロックされますが、AI 分析と結果カードは表示されません。引き継ぐ手紙には「AI 分析なし」と明記されます。設定からいつでも CLI や API に変更できます。スキップしますか？",
         no_ai_label: "AI 分析なし",
+        not_installed: "未インストール",
+        signed_out: "未ログイン",
+        cannot_run: "実行できません",
+        not_set_up: "設定なし",
         need_key: "先にAPIキーを保存してください",
         invalid_argument: "引数が無効です",
         invalid_job: "無効なセットアップジョブです",
@@ -1849,24 +1861,21 @@
     var opts = [];
     st.cli.forEach(function (c) {
       var avail = Boolean(c.installed && c.version && c.logged_in !== false);   // backends.cli_usable
-      if (c.installed || st.backend === c.id) {   // backends.analysis_options: detected, greyed out when unusable
-        opts.push({
-          id: c.id,
-          label: c.label,
-          available: avail,
-          detail: c.version ? (c.id + " " + c.version) : c.id
-        });
-      }
+      var reason = !c.installed ? "not_installed" : c.logged_in === false ? "signed_out" : "cannot_run";
+      opts.push({
+        id: c.id,
+        label: c.label,
+        available: avail,
+        detail: avail ? c.id + " " + c.version : setupMockMsg(lang, reason)
+      });
     });
     providers.forEach(function (p) {
-      if (p.configured || st.backend === p.id) {
-        opts.push({
-          id: p.id,
-          label: p.label,
-          available: Boolean(p.configured),
-          detail: p.model
-        });
-      }
+      opts.push({
+        id: p.id,
+        label: p.label,
+        available: Boolean(p.configured),
+        detail: p.configured ? p.model : setupMockMsg(lang, "not_set_up")
+      });
     });
     opts.push({
       id: "none",
@@ -3755,13 +3764,10 @@
       if (isPywebviewPresent()) {
         return callApi("get_settings", group ? [group] : []);
       }
-      // Null when nothing was chosen, as from the app's backend, which always lists what was.
-      var options = buildSetupBackendOptions(setupMock).options;
-      var chosen = setupMock.backend || mockState.backend;
       return Promise.resolve(clone({
-        backend: options.some(function (o) { return o.id === chosen; }) ? chosen : null,
+        backend: setupMock.backend,
         skip_notice: setupMockMsg(setupMock.language, "skip_notice"),
-        options: options,
+        options: buildSetupBackendOptions(setupMock).options,
         language: mockState.language,
         tray_enabled: mockState.tray_enabled,
         portable: getQueryParam("portable") === "1",

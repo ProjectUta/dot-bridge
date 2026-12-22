@@ -161,7 +161,7 @@
 
 仅当 Python、Git、gh 均可用、GitHub 已登录、未发现明文回退，且 Git 提交身份完整时，`ready` 为真。AI 可跳过。Git 需要 2.30 以上，gh 需要 2.40 以上。私有包按上游发布日期计算 `age_days`，满 90 天时 `update_recommended=true`，显示“建议更新 Dot Bridge”。外部程序的发布日期、无法快速确认的 CLI 版本和登录状态可能为 null。
 
-`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导只列 `installed` 为真的 CLI，没装的不显示、不提供安装；一个都没有时只显示一句不点名产品的说明。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
+`git.download` 和 `gh.download` 给出当前平台的固定包。安装前展示 `source`、`version`、`archive`、`url` 和估算的 `size_mb`。不支持的平台返回 null。CLI 三项分别提供 `install_command` 和 `login_command`。引导的登录面板只列 `installed` 为真的 CLI，不提供安装。默认分析后端列表另列全部 CLI 和 API，不可用的置灰并注明原因。`api` 返回三种协议的配置，与 `client_api_providers().providers` 一致。引导在同一张「模型 API」表单中用下拉菜单选择协议。下面只展开一个 CLI，省略下载项和 API 明细。
 
 ```json
 {
@@ -1704,7 +1704,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 「更多设置」折叠区与引导共用 `client_preferences`、`client_setup_status`、`client_set_backend`、`client_api_providers`、`client_api_save`、`client_api_test`、`client_api_delete`。对应的 JS 方法为 `preferences`、`setupStatus`、`setSetupBackend`、`apiProviders`、`apiSave`、`apiTest`、`apiDelete`。用 `configured` 判断凭据状态。兼容旧引导的 `masked_tail` 仅为固定占位符或 null，不含密钥字符。
 
-返回当前分析后端和三种 API 协议的状态。引导和设置页用 `options` 显示本机检测到的 CLI、已配置的 API 和 `none`。没检测到的 CLI、没配置的 API 不列，也不提示安装。检测到但用不了的（例如 CLI 没登录）`available` 为 false，`detail` 写原因，设置页置灰，引导只让用户选可用的。登录状态探测不到的 CLI（Antigravity）可以选，`detail` 为“登录状态未知”。当前后端即使不可用也列出。侧边栏「更多设置」的后端下拉框同样只列 `options`，末尾另有一项不点名任何一家的“设置 API…”，选了打开下面的 API 配置（协议、地址、模型、密钥），保存之前不换后端；当前后端不可用时，下拉框下面写出它的 `detail`，与引导括号里的原因是同一句。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处；设备交接卡片可以另请已配置的 API 给建议（见 `client_device_card_continue`），不检出、不在本机打开。
+返回当前分析后端和三种 API 协议的状态。引导和设置页的 `options` 列出全部适配的 CLI、API 和 `none`（引导中单独显示为跳过）。不可用的选项（`available: false`）置灰、禁止选择，`detail` 写明未安装、未登录、未设置等原因，不弹窗、不推荐安装。登录状态探测不到的 CLI（Antigravity）可以选，`detail` 为“登录状态未知”。侧边栏「更多设置」的后端下拉框同样列出 `options`，末尾另有一项不点名任何一家的“设置 API…”，选了打开下面的 API 配置（协议、地址、模型、密钥），保存之前不换后端；当前后端不可用时，下拉框下面写出它的 `detail`，与引导括号里的原因是同一句。用 `providers` 中的 `id` 作为其他接口的 `provider`。仅当配置有效且能读取匹配的系统凭据时，`configured` 为 true。未配置时提供可编辑的默认值和原因。此查询不发网络请求。API 只用于分析，不作为交接去处；设备交接卡片可以另请已配置的 API 给建议（见 `client_device_card_continue`），不检出、不在本机打开。
 
 ```json
 {
@@ -1713,8 +1713,11 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
     "backend": "claude",
     "options": [
       {"id":"claude","label":"Claude","available":true,"detail":"2.1.3"},
-      {"id":"codex","label":"Codex","available":false,"detail":"请先确认 CLI 登录状态"},
+      {"id":"codex","label":"Codex","available":false,"detail":"未登录"},
+      {"id":"agy","label":"Antigravity","available":false,"detail":"未安装"},
+      {"id":"api-anthropic","label":"Anthropic API","available":false,"detail":"未设置"},
       {"id":"api-openai","label":"OpenAI 兼容 API","available":true,"detail":"gpt-5.4-mini"},
+      {"id":"api-gemini","label":"Gemini API","available":false,"detail":"未设置"},
       {"id":"none","label":"不使用 AI 分析","available":true,"detail":"跳过后仍会执行本地检查，但不会进行 AI 分析或弹出分析结果。请确认是否跳过。"}
     ],
     "providers": [

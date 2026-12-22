@@ -1,6 +1,4 @@
-"""Which analysis backends the settings list (the user's rule): only what this device has. A command line not detected
-or an API not set up is not listed, greyed out or suggested; one detected that cannot be used (signed out) is greyed out
-with why; the backend in use is always listed."""
+"""Analysis lists every supported backend, including those unavailable here."""
 from pathlib import Path
 import tempfile
 import unittest
@@ -32,31 +30,26 @@ class OptionsTests(unittest.TestCase):
         return [(o["id"], o["available"], o["detail"])
                 for o in backends.analysis_options({}, self.data, status=status)["options"]]
 
-    def test_only_what_this_device_has_is_listed(self):
+    def test_every_backend_is_listed_with_the_reason_when_unavailable(self):
         clis = [row("claude"), row("codex", installed=False), row("agy", logged_in=None)]
         apis = [api("api-anthropic"), api("api-openai", configured=True), api("api-gemini")]
-        listed = self.options(clis, apis)
-        self.assertEqual([o[0] for o in listed], ["claude", "agy", "api-openai", "none"])
-        self.assertEqual(listed[1], ("agy", True, backends.LOGIN_UNKNOWN))
+        self.assertEqual(self.options(clis, apis)[:-1], [
+            ("claude", True, "2.1.3"), ("codex", False, "未安装"), ("agy", True, backends.LOGIN_UNKNOWN),
+            ("api-anthropic", False, "未设置"), ("api-openai", True, "model"), ("api-gemini", False, "未设置")])
 
-    def test_one_detected_that_cannot_be_used_is_greyed_out_with_why(self):
-        listed = self.options([row("claude", logged_in=False), row("codex", installed=False),
-                               row("agy", installed=False)], [api(name) for name in backends.apibackends.LABELS])
-        self.assertEqual(listed[:-1], [("claude", False, "请先确认 CLI 登录状态")])
+    def test_no_api_settings_yet(self):
+        apis = [backends.apibackends.status({}, name) for name in backends.apibackends.LABELS]
+        self.assertEqual(self.options([], apis)[:-1], [(p["id"], False, "未设置") for p in apis])
 
-    def test_the_backend_in_use_is_listed_even_when_it_cannot_be_used(self):
-        clis = [row("claude", installed=False), row("codex", installed=False), row("agy", installed=False)]
+    def test_signed_out_and_missing_backends_stay_disabled_even_when_selected(self):
+        clis = [row("claude", logged_in=False), row("codex", installed=False), row("agy", installed=False)]
         apis = [api(name) for name in backends.apibackends.LABELS]
-        with patch.object(backends, "command_prefix", return_value=["codex"]):   # saving it needs it there
-            backends.save_selection({}, self.data, "codex")
-        self.assertEqual([o[:2] for o in self.options(clis, apis)], [("codex", False), ("none", True)])
-        backends.update_settings(self.data, {"ai_backend": "api-gemini"})
-        self.assertEqual([o[:2] for o in self.options(clis, apis)], [("api-gemini", False), ("none", True)])
-
-    def test_positive_control_nothing_installed_lists_only_none(self):
-        clis = [row(name, installed=False) for name in backends.LABELS]
-        self.assertEqual(self.options(clis, [api(name) for name in backends.apibackends.LABELS]),
-                         [("none", True, backends.option({}, "none", lang="zh")["detail"])])
+        for selected in ("claude", "codex", "api-gemini"):
+            backends.update_settings(self.data, {"ai_backend": selected})
+            listed = self.options(clis, apis)
+            self.assertEqual([o[0] for o in listed], [*backends.LABELS, *backends.apibackends.LABELS, "none"])
+            self.assertEqual([o[0] for o in listed if o[1]], ["none"])
+            self.assertEqual(listed[0][2], "未登录")
 
 
 if __name__ == "__main__":

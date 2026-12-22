@@ -459,13 +459,12 @@ run(async () => {
 });
 """)
 
-    def test_the_backend_list_names_only_what_can_analyse_here_and_one_way_into_the_api_settings(self):
-        # The sidebar's backend list is analysis_options as the backend gives it (here: Claude signed out, the API set
-        # up, no AI), then one entry naming no API that opens the API settings; the two APIs not set up are not
-        # listed. Choosing that entry switches nothing. Why the backend in use cannot be used is written under it.
+    def test_the_backend_list_shows_reasons_and_one_way_into_the_api_settings(self):
         self.node(SIDEBAR + r"""
 const calls = [];
-const opts = [{id: "claude", label: "Claude", available: false, detail: "Verify CLI sign-in."},
+const opts = [{id: "claude", label: "Claude", available: false, detail: "Not signed in"},
+              {id: "api-openai", label: "OpenAI-compatible API", available: false, detail: "Not set up"},
+              {id: "api-gemini", label: "Gemini API", available: false, detail: "Not set up"},
               {id: "api-anthropic", label: "Anthropic API", available: true, detail: "m"},
               {id: "none", label: "No AI analysis", available: true}];
 Object.assign(settings, {backend: "claude", options: opts});
@@ -481,11 +480,13 @@ run(async () => {
   page.fire($("open-settings-btn"), "click");
   await page.settle();
   assert.deepEqual(select().children.map(o => [o.value, text(o), o.disabled]), [
-    ["claude", "Claude (unavailable)", true], ["api-anthropic", "Anthropic API", false],
+    ["claude", "Claude (Not signed in)", true],
+    ["api-openai", "OpenAI-compatible API (Not set up)", true], ["api-gemini", "Gemini API (Not set up)", true],
+    ["api-anthropic", "Anthropic API", false],
     ["none", "No AI analysis", false], ["set-up-api", "Set up an API…", false]]);
   assert.equal(select().value, "claude");
   assert.deepEqual([text($("setting-backend-why")), $("setting-backend-why").classList.contains("is-hidden-el")],
-                   ["Verify CLI sign-in.", false]);
+                   ["Not signed in", false]);
   assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
   select().value = "set-up-api";
   page.fire(select(), "change");
@@ -501,6 +502,16 @@ run(async () => {
   assert.equal(select().value, "claude");
   assert.ok($("setting-backend-why").classList.contains("is-hidden-el"));   // usable: nothing is said
   assert.ok($("setting-api-panel").classList.contains("is-hidden-el"));
+  settings.backend = "api-anthropic";
+  select().value = "api-anthropic";
+  page.fire(select(), "change");
+  await page.settle();
+  assert.equal(select().value, "api-anthropic");
+  $("setting-api-protocol").value = "api-gemini";
+  page.fire($("setting-api-protocol"), "change");
+  await page.settle();
+  assert.equal(select().value, "set-up-api");    // editing an unconfigured protocol never selects a disabled row
+  assert.deepEqual(calls, [["api-anthropic", false]]);
 });
 """)
 

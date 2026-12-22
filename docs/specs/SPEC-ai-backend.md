@@ -110,7 +110,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 - **已定（2026-12 改）**：每次转交在对话框里选去处。列表先列本机装了的桌面应用，再列可用的 CLI，两组内都按 Claude、Codex、Antigravity 排序，最后总有“只打开交接单所在文件夹”和“复制交接提示”。设置里只选对话框先选好的那个（`set_handoff_default`）。
   - 已保存的去处仍可用就先选好它；已选去处本机没有了时不预选、不替换，并说明。没选过时推荐当前分析后端的桌面应用、同一后端的 CLI、列表里的第一个去处。
   - 点击当前显示的默认去处也会保存。切换分析后端后重新读取设置：已选去处仍可用时继续用它，使用默认去处时按新后端重算。
-  - 分析后端列表只列本机检测到的 CLI 和已配置的 API：没检测到的不列、不置灰、不提示安装；检测到但用不了的（例如 CLI 没登录）置灰并写原因；登录状态探测不到的（Antigravity）可以选，写“登录状态未知”。当前后端是例外：即使找不到也列出，置灰并说明原因。侧边栏「更多设置」的下拉框也只列这些，末尾另有一项不点名的“设置 API…”，进 API 配置；当前后端不可用时在下拉框下面写出原因（它的 `detail`）。安装脚本也只列检测到的 CLI。详见 [UI 接口的 AI 后端一节](../API-client-v2.md)。
+  - 设置、侧边栏和安装引导的分析后端列表都列出全部适配的 CLI 和 API。不可用的置灰、禁选，注明未安装、未登录、未设置等原因，不弹窗、不劝装。登录状态探测不到的 CLI（Antigravity）可以选，写“登录状态未知”。侧边栏「更多设置」的下拉框末尾另有一项不点名的“设置 API…”，进 API 配置；当前后端不可用时在下拉框下面写出原因（它的 `detail`）。安装脚本只列检测到的 CLI。详见 [UI 接口的 AI 后端一节](../API-client-v2.md)。
 
 ### 2.6 webui 与诊断
 
@@ -120,7 +120,7 @@ Gemini CLI 已弃用：个人 Google 账号登录被拒（"client is no longer s
 - 选 Claude Code CLI 时方式还可以是“交给正在运行的会话”（2026-12）：不起新终端，交接单放进 `data/handoff/inbox/`，工作目录里有带进交接单的钩子（用户在对话框里勾上才写）时，那里下一次发话的会话（或用户指定的那一个）由 UserPromptSubmit 钩子领取（`swall/session_inbox.py`，只用标准库、任何情况都以 0 退出）。Claude 桌面版没有供外部程序投递的入口，Codex、Antigravity 的钩子还没在真机核实，它们正在运行的会话用“复制交接提示”。
 - 转到 AI 后按结果如实提示（桌面应用只预填，要用户切过去按发送；CLI 在新终端里启动；只打开文件夹；复制了提示；交给了正在运行的会话）。任何结果都不同步回执，信件留在待审队列。
 - 新增方法，并加入 `_METHODS`：
-  - `get_settings()`：只读，完整示例见 `docs/API-client-v2.md`。`backend` 和 `options` 给出分析后端及选项，`available` 表示能否解析出可执行文件。`handoff_targets` 是转交去处（TargetView）。
+  - `get_settings()`：只读，完整示例见 `docs/API-client-v2.md`。`backend` 和 `options` 给出分析后端及选项，`available` 表示能否选择这个后端。`handoff_targets` 是转交去处（TargetView）。
   - `set_handoff_default(id)`：接受当前可用的去处（含 `file`、`clipboard`），保存到 `data/settings.json` 的 `handoff_target`；传 null 删掉。
   - `set_backend(id)`：写操作，与其他写操作共用写锁。`id` 不合法或对应后端不可用时，返回 `{"ok": false, "error": ...}`；成功时写入 `data/settings.json`，返回 `{"ok": true, "message": "已切换到 <label>，之后的分析都用它"}`。
 - 切换后端后**不重做已有的分析缓存**，新信和新改动用新后端。

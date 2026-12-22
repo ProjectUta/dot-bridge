@@ -336,7 +336,12 @@ assert.deepEqual([...seen], [options[1].textContent]);           // never back t
     def test_the_only_backend_is_not_chosen_for_the_user_and_choosing_opens_no_form(self):
         node(self, PAGE + r"""
 const page = await open("step=ai&state=logged-in");
-assert.equal($("ai-default-options").children.length, 1);
+const options = $("ai-default-options").children;
+assert.deepEqual(options.map(el => el.disabled), [false, true, true, true, true, true]);
+assert.match(options[1].textContent, /Not signed in/);
+assert.match(options[2].textContent, /Not installed/);
+assert.match(options[3].textContent, /Not set up/);
+await page.press(options[1]);
 assert.deepEqual(chosen("ai-default-options"), []);
 assert.deepEqual([$("next-btn").disabled, $("footer-note").textContent], [true, "Choose a default AI, or skip for now"]);
 await page.press($("ai-default-options").children[0]);
@@ -373,7 +378,7 @@ for (const [lang, word] of [["zh", /默认/], ["en", /default/i], ["ja", /既定
   assert.deepEqual(said, [$("ai-default-title").textContent], lang);
   // All that can be chosen are there, whichever format the form below shows, and so the chosen one always is.
   const all = $("ai-default-options").children.map(el => el.textContent);
-  assert.equal(all.length, 5);   // Claude, Codex, Antigravity (sign-in unknown) and the two APIs set up
+  assert.equal(all.length, 6);
   await page.press($("ai-mode-api-btn"));
   for (const id of ["api-anthropic", "api-gemini", "api-openai"]) {
     $("ai-api-protocol").value = id;
@@ -421,7 +426,9 @@ assert.ok(!hidden($("ai-api-delete-btn")));
 await page.press($("ai-api-delete-btn"));
 await page.confirm();
 assert.equal($("ai-api-saved-pill").textContent, "Not configured");
-assert.ok(hidden($("ai-default-card")) && hidden($("ai-api-delete-btn")));
+assert.ok(!hidden($("ai-default-card")) && hidden($("ai-api-delete-btn")));
+assert.equal($("ai-default-options").children.length, 6);
+assert.ok($("ai-default-options").children.every(el => el.disabled));
 assert.deepEqual([$("toast").textContent, $("recheck-btn").disabled], ["", false]);
 // The answer agrees with what is on screen: nothing is drawn again.
 D.setupStatus = read;
@@ -678,8 +685,8 @@ assert.deepEqual([tag(), $("recheck-btn").disabled], ["Saved", false]);
 checks[1]();
 await page.settle();
 assert.deepEqual([tag(), $("ai-api-feedback").textContent, $("toast").textContent], ["Saved", "", ""]);
-// Deleting waits as well.
-await page.press($("ai-default-options").children[1]);
+// Deleting waits as well. Select the newly available API, then switch back to the CLI.
+await page.press($("ai-default-options").children.find(el => el.textContent.includes("demo-model")));
 await page.press($("ai-default-options").children[0]);
 await page.press($("ai-api-delete-btn"));
 await page.confirm();

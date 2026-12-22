@@ -88,7 +88,7 @@
   - 待审信的气泡上多一个"审核"按钮：调用 `client_open_review(queue_key)` 再 `set_window_mode("popup")`，进入现在的审核视图。
   - 首次打开滚到底部；有未读时滚到第一封未读。
   - 不做输入框。
-- **设置**：点齿轮在窗口内打开一个面板（不另开窗口），四项：语言、AI 助手（CLI）、转到去处、界面（跟随系统 / 浅色 / 深色）。前三项用现有 `get_settings` / `set_language` / `set_backend` / `set_handoff`；第四项用 `set_theme`。只列装了的后端（`get_settings().options` 已经是这样）。
+- **设置**：点齿轮在窗口内打开一个面板（不另开窗口），四项：语言、分析后端、转到去处、界面（跟随系统 / 浅色 / 深色）。前三项用现有 `get_settings` / `set_language` / `set_backend` / `set_handoff`；第四项用 `set_theme`。`get_settings().options` 列出全部适配的 CLI 和 API，不可用的置灰并写明原因。
 
 ### 4.3 深浅色
 
