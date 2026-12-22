@@ -55,6 +55,9 @@ _MESSAGES = {
     "remove_leave_info": ("退出群聊：先通知其余成员，名单里你标为“已退出”，你名下的未读统一标为已读",
                           "Leave your group chats: notify the other members first, mark you as left in the member list and mark your unread letters as read",
                           "グループチャットを退出：先にほかのメンバーに通知し、メンバーリストであなたを退出済みにして、あなた宛ての未読をすべて既読にします"),
+    # A group that nothing can be pushed to, which leaving skips (maintenance.skipped_groups); {detail}: why.
+    "remove_leave_skipped": ("退出群聊时跳过 {group}、不通知：{detail}", "Leaving skips {group} without a notice: {detail}",
+                             "退出するとき {group} は通知せずにスキップします：{detail}"),
     "remove_reinstall_info": ("只是重装或换电脑：不通知群里，你仍是成员", "Only reinstalling or moving to another computer: no group is told and you stay a member",
                               "再インストールやパソコンの移行だけ：グループには通知せず、メンバーのままです"),
     "remove_leave": ("退出群聊", "Leave your group chats", "グループチャットを退出"),
@@ -63,6 +66,9 @@ _MESSAGES = {
                             "グループチャットの退出をプッシュできませんでした。まだ何も削除していません："),
     "remove_retry": ("重试", "Retry", "再試行"),
     "remove_skip_notice": ("不通知，直接卸载", "Uninstall without notifying", "通知せずにアンインストール"),
+    # Below the dialog's buttons while leaving takes longer than a moment (maintenance.uninstall); then what it said.
+    "remove_leave_waiting": ("正在通知群友，可能要一分钟", "Notifying the other members; this may take a minute",
+                             "ほかのメンバーに通知しています。1 分ほどかかる場合があります"),
     "remove_worker": ("卸载时在 {folder} 临时放一个副本，完成后自动删除", "A temporary copy goes in {folder} while uninstalling and is then deleted",
                       "アンインストール中は {folder} に一時コピーを置き、終了後に削除します"),
     "remove_outbox": ("还有 {n} 封信没推送，卸载会一起删掉：请先联网让它们发出",

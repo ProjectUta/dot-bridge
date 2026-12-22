@@ -324,6 +324,12 @@ MESSAGES = {
         "[{group}] Notice failed: {detail}",
         "[{group}] 通知できませんでした：{detail}",
     ),
+    # Leaving every group skips one that nothing can be pushed to however often it is tried ({detail}: why).
+    "grp_bye_skipped": (
+        "[{group}] 推送不了，跳过、不通知：{detail}",
+        "[{group}] Skipped without a notice, as it cannot be pushed to: {detail}",
+        "[{group}] プッシュできないため、通知せずにスキップしました：{detail}",
+    ),
     "grp_bye_error": ("安全墙：{detail}", "Safety wall: {detail}", "安全ウォール：{detail}"),
     "grp_bye_dry_failed": (
         "干跑未完成，具体内容请在审核窗口查看。",

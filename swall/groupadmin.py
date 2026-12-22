@@ -45,13 +45,17 @@ def parse_link(link):
 
 
 def github_repo(url):
-    """The "owner/name" a remote's URL names on GitHub; None for one that is elsewhere (or empty). One slash at the
-    end, as Git and GitHub take it, names the same repository (".../chat/", ".../chat.git/": owner/chat), wherever a
-    remote is read: linking, the folders suggested, a device card's repository and a project sent as one. ValueError,
-    as parse_link, for one on GitHub that is no repository's address (more path)."""
-    if not url.startswith(("https://github.com/", "git@github.com:")):
+    """The "owner/name" a remote's URL names on GitHub; None for one that is elsewhere (or empty). It is read as Git
+    and GitHub take it, and as a group's own clone is checked (send._origin_target): https://github.com/,
+    git@github.com: or ssh://git@github.com/, in any case; one slash at the end names the same repository
+    (".../chat/", ".../chat.git/": owner/chat). So wherever a remote is read: linking, the folders suggested, a
+    device card's repository and a project sent as one. ValueError, as parse_link, for one on GitHub that is no
+    repository's address (more path)."""
+    on_github = re.fullmatch(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)(.*)", url,
+                             re.IGNORECASE | re.ASCII | re.DOTALL)
+    if not on_github:
         return None
-    return parse_link(url.removesuffix("/"))
+    return parse_link("https://github.com/" + on_github[1].removesuffix("/"))
 
 
 def _configured(path):

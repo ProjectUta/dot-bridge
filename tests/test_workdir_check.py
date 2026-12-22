@@ -84,6 +84,21 @@ class OneCheckTests(WorkdirFixture):
         # never typed.
         self.assertEqual(groupadmin.github_repo("https://github.com/Acme/chat.git"), "Acme/chat")
         self.assertEqual([groupadmin.github_repo(url) for url in ("", "https://example.org/Acme/chat")], [None, None])
+        # A host is read as Git reads it: none that only Unicode's case rules make github.com (a dotted capital I, a
+        # long s) is on GitHub. An origin with two URLs (get-url --all gives a line each) is no repository's address,
+        # in any form: a project sent as a card is refused, as before, rather than given a remote beside it.
+        self.assertEqual([groupadmin.github_repo(url) for url in ("https://g\u0130thub.com/" + KEY,
+                                                                  "http\u017f://github.com/" + KEY)], [None, None])
+        for i, prefix in enumerate(("https://github.com/", "ssh://git@github.com/")):
+            git = Git(self.clone(f"two{i}", prefix + KEY), create_hooks=False)
+            git.run("remote", "set-url", "--add", "origin", prefix + "Acme/other")
+            url = git.text("remote", "get-url", "--all", "origin")
+            with self.subTest(url=url):
+                self.assertEqual(url.split("\n"), [prefix + KEY, prefix + "Acme/other"])
+                with self.assertRaises(ValueError):
+                    groupadmin.github_repo(url)
+                with self.assertRaises(ValueError):
+                    project_archive._remote(git)
         for name, extra in (("slashes", "//"), ("more", "/extra"), ("more-slash", "/extra/")):
             url = "https://github.com/" + KEY + extra
             folder = self.clone(name, url)
@@ -101,10 +116,12 @@ class OneCheckTests(WorkdirFixture):
     def test_a_slash_or_git_at_the_end_of_an_origin_names_the_same_repository_everywhere(self):
         # groupadmin.github_repo is the one place that reads a remote's URL: linking (check_workdir), the folders
         # suggested (workdirs), a device card's repository (device_project.remote_of) and a project sent as a card
-        # (project_archive._remote) all take these as the group's repository.
+        # (project_archive._remote) all take these as the group's repository. Written as a group's own clone is
+        # checked (send._origin_target): the ssh:// form too, and the host in any case.
         top = self.folder / "ends"
-        for i, url in enumerate(prefix + KEY + end for prefix in ("https://github.com/", "git@github.com:")
-                                for end in ("", ".git", "/", ".git/")):
+        prefixes = ("https://github.com/", "git@github.com:", "ssh://git@github.com/", "HTTPS://GitHub.COM/",
+                    "Git@GitHub.com:", "SSH://git@GITHUB.com/")
+        for i, url in enumerate(prefix + KEY + end for prefix in prefixes for end in ("", ".git", "/", ".git/")):
             folder = top / str(i) / "chat"
             folder.mkdir(parents=True)
             git = Git(folder, create_hooks=False)

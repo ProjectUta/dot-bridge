@@ -342,7 +342,8 @@ def read_key(task):
 def put_back(state, key):
     """The user has taken back what was done with this letter or device message (its read receipt, ignoring it), or
     its handoff to a running session went back with another letter of the same handoff file that the user read,
-    ignored or handed elsewhere (handoff.withdraw), and it waits again: nothing new, so it is quiet (known_keys) until
+    ignored or handed elsewhere (handoff.withdraw), or with the working folder the user unlinked, changed or turned
+    the hooks off in (handoff.withdraw_folder), and it waits again: nothing new, so it is quiet (known_keys) until
     something else is done with it (Store.save) or it is gone (Store.snapshot)."""
     state.setdefault("known", {})[key] = time.time()
 
@@ -359,10 +360,11 @@ def known_keys(state):
 def quiet_keys(state):
     """What the user knows of already, and so neither makes the tray blink nor brings the window up, waiting and
     counted or not: marked as read with the receipt still to go out (queued_reads), handed off (handed_keys), or put
-    back by the user (known_keys; also one whose handoff went back with another letter's: handoff.withdraw). What
-    comes back without the user doing it to this letter is news, and blinks: another version of it (another key),
-    unread again on the remote, its receipt refused, no session took the handoff (or it was taken back with the
-    working folder's link; one unread here stays quiet then)."""
+    back by the user (known_keys; also one whose handoff went back with another letter's, handoff.withdraw, or with
+    the working folder the user unlinked, handoff.withdraw_folder). What comes back without the user doing it to this
+    letter is news, and blinks: another version of it (another key), unread again on the remote, its receipt refused,
+    no session took the handoff (or it was taken back as the uninstaller or a sync found its folder no longer linked;
+    one unread here stays quiet then)."""
     return queued_reads(state) | handed_keys(state) | known_keys(state)
 
 

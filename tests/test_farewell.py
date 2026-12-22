@@ -557,6 +557,50 @@ class FarewellTests(RepositoryFixture):
         self.assertEqual(code, 1)
         self.assertIn("不在成员名单里", err.getvalue())
 
+    def test_leaving_every_group_skips_those_nothing_can_be_pushed_to(self):
+        # A read-only group, one on a protocol this version only reads and a bridge not confirmed yet: no retry
+        # pushes there, so leaving every group (the uninstallers) skips them, says which and why, and leaves the
+        # rest. A group whose settings changed since the last scan still fails (the next scan mends it), and a group
+        # named with --repo is tried as asked.
+        from swall import i18n
+        from swall.groups import group_key
+        entry = dict(path=self.repo["path"], me="Me", branch="main")
+        skipped = {"demo/readonly": ("该群为只读，无法发信", dict(entry, github="demo/readonly", readonly=True)),
+                   "demo/old": ("该群协议版本不受支持，只读，请更新 Dot Bridge", dict(entry, github="demo/old")),
+                   "demo/bridge": ("首次加入，请先确认整份 .bridge/", dict(entry, github="demo/bridge", scope="bridge"))}
+        changed = dict(entry, github="demo/changed", scope="bridge")
+        self.config["repos"] = [skipped["demo/readonly"][1], self.repo, skipped["demo/old"][1],
+                                skipped["demo/bridge"][1], changed]
+        with self.store.edit() as state:
+            state["repos"].update({"demo/old": {"protocol_readonly": True},
+                                   "demo/changed": {"approved_sha": "a" * 40, "scan_inputs": {"me": "Other"}}})
+
+        def said(lang, key):
+            return i18n.t("grp_bye_skipped", lang, group=key, detail=i18n.diagnostic(skipped[key][0], lang))
+
+        for lang in ("zh", "en", "ja"):
+            with self.subTest(lang=lang):
+                code, out, err = self.farewell_cli(lang, "--leave", "--dry-run")
+                lines = out.split("\n")
+                self.assertEqual([lines[0], *lines[-2:]],
+                                 [said(lang, "demo/readonly"), said(lang, "demo/old"), said(lang, "demo/bridge")])
+                self.assertTrue(lines[1].startswith("[demo/group] "), lines)   # the dry run of the group left
+                self.assertEqual((code, err), (1, i18n.t("grp_bye_failed", lang, group="demo/changed",
+                                                         detail=i18n.t("grp_bye_dry_failed", lang))))
+        self.assertEqual(i18n.t("grp_bye_skipped", "zh", group="demo/readonly", detail="该群为只读，无法发信"),
+                         "[demo/readonly] 推送不了，跳过、不通知：该群为只读，无法发信")
+        code, out, err = self.farewell_cli("zh", "--leave")
+        sha = self.remote()
+        self.assertEqual((code, err), (1, "[demo/changed] 通知失败：群组配置已变化，请重新打开群组"))
+        self.assertEqual(out.split("\n"), [said("zh", "demo/readonly"), f"[demo/group] 已推送 {sha[:12]}：Me 退出群聊",
+                                           "已向收件人发送 @", said("zh", "demo/old"), said("zh", "demo/bridge")])
+        self.assertEqual(set(self.store.read()["farewells"]), {"demo/group"})   # nothing tried for the others
+        # Named, a group is tried: it fails as it always did.
+        for key, (why, repo) in skipped.items():
+            with self.subTest(key=key):
+                self.assertEqual(self.farewell_cli("zh", "--leave", "--repo", key),
+                                 (1, "", f"[{group_key(repo)}] 通知失败：{why}"))
+
 
 class HelpTests(unittest.TestCase):
     def test_it_offers_leaving_only(self):

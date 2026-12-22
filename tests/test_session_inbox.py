@@ -917,7 +917,8 @@ class FolderWithdrawTests(HookFixture):
     """B5b: what waits for a running session in a working folder is taken back at once once the folder no longer
     takes handoffs in: unlinked, changed, the reminder or the hooks for running sessions turned off, the group left or
     removed, Dot Bridge uninstalled. No session there takes it after that (not even with the hooks back); the card
-    says so (withdrawn_folder), and no notice comes a day later. Linking the folder again as it is leaves it waiting."""
+    says so (withdrawn_folder), and no notice comes a day later. Done in Dot Bridge, the letter is put back: it does
+    not blink. Linking the folder again as it is leaves it waiting."""
 
     def setUp(self):
         super().setUp()
@@ -955,6 +956,10 @@ class FolderWithdrawTests(HookFixture):
         self.assertEqual((sorted(os.listdir(inbox)), sorted(os.listdir(expired))), ([] if every else [self.other], gone))
         if recorded:
             self.assertEqual(self.records(), [("unclaimed", "withdrawn_folder")])
+            # The user's own doing in Dot Bridge: the letter is put back, waiting and quiet, as it was handed off.
+            state = self.store.read()
+            self.assertEqual(set(state.get("known", {})), {self.key})
+            self.assertEqual(pending_keys(dict(state, tray_letters=[self.key])), set())
         handoff.settle_sessions(self.store, read_json(self.config)["repos"],
                                 now=time.time() + handoff.UNCLAIMED_SECONDS + 60)
         self.assertEqual([n for n in self.store.read().get("notices", []) if n.get("kind") == "handoff"], [])
@@ -1010,6 +1015,7 @@ class FolderWithdrawTests(HookFixture):
         self.assertFalse((self.wd / ".claude/settings.local.json").exists())
         self.taken_back(recorded=False)
         self.assertEqual(self.records(), [("unclaimed", "withdrawn_folder")])   # settled as taken back, no notice
+        self.assertIn(self.key, pending_keys(dict(self.store.read(), tray_letters=[self.key])))   # not put back
 
     def test_uninstalling(self):
         # Review N6 (round 4): the uninstaller's preview (a dry run) takes nothing back.
@@ -1022,6 +1028,7 @@ class FolderWithdrawTests(HookFixture):
         self.assertEqual(self.records(), [("queued_for_session", None)])   # the uninstaller writes no state
         self.taken_back(recorded=False, every=True)
         self.assertEqual(self.records(), [("unclaimed", "withdrawn_folder")])   # settled as taken back, no notice
+        self.assertIn(self.key, pending_keys(dict(self.store.read(), tray_letters=[self.key])))   # not put back
         # Installing over the kept files later: nothing waits there any more.
         hooks.sync(self.root, read_json(self.config))
         self.assertEqual(self.prompt(), "")
