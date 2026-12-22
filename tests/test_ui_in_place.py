@@ -459,6 +459,28 @@ run(async () => {
 });
 """)
 
+    def test_global_instructions_switch_saves_directly(self):
+        self.node(SIDEBAR + r"""
+const prefs = {ok: true, project_instructions: true, global_instructions: true};
+const changes = [];
+const page = sidebar({
+  client_preferences: () => copy(prefs),
+  client_set_preferences: values => { changes.push(values); Object.assign(prefs, values); return {ok: true}; }
+}, "?open=settings");
+run(async () => {
+  await page.ready;
+  await page.settle();
+  const button = $("setting-global-rules-btn");
+  assert.equal(button.getAttribute("aria-checked"), "true");
+  for (const value of [false, true]) {
+    page.fire(button, "click");
+    await page.settle();
+    assert.deepEqual(changes.pop(), {global_instructions: value});
+    assert.equal(button.getAttribute("aria-checked"), String(value));
+  }
+});
+""")
+
     def test_the_backend_list_shows_reasons_and_one_way_into_the_api_settings(self):
         self.node(SIDEBAR + r"""
 const calls = [];

@@ -64,9 +64,9 @@ SCHEMA = {
     "default_workdir": Key((str, type(None)), None),
     "device_save_dir": Key(str, None),         # None: device_files.receive_folder
     "device_handoff_folder": Key(str, None),   # where AI sessions for device messages work (handoff.workspace_view)
-    # Both off unless the user turned them on (hooks.setting).
-    "project_instructions": Key(bool, False),
-    "global_instructions": Key(bool, False),
+    # Both on unless the user turned them off (hooks.setting).
+    "project_instructions": Key(bool, True),
+    "global_instructions": Key(bool, True),
     "theme": Key(str, "system", THEMES.__contains__),
     "close_action": Key(str, None, CLOSE_ACTIONS.__contains__),
     # Any string the user saved is shown as it is; the tray registers the default when it cannot parse it.

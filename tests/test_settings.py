@@ -84,7 +84,9 @@ class SchemaTests(unittest.TestCase):
         self.assertIs(value({"tray_enabled": "yes"}, "tray_enabled"), False)     # only true is on
         self.assertIs(value({"drawer_on_top": "no"}, "drawer_on_top"), True)     # only false is off
         self.assertIs(value({"drawer_on_top": False}, "drawer_on_top"), False)
-        self.assertIs(value({"project_instructions": 1}, "project_instructions"), False)
+        for key in ("project_instructions", "global_instructions"):
+            self.assertIs(value({}, key), True)
+            self.assertIs(value({key: False}, key), False)
         self.assertEqual(value({"reminder_mode": "loud"}, "reminder_mode"), "normal")
         self.assertIsNone(value({"close_action": "minimize"}, "close_action"))
         self.assertIsNone(value({"handoff_target": ""}, "handoff_target"))
@@ -121,7 +123,7 @@ class SchemaTests(unittest.TestCase):
         import inspect
         accepted = set(re.findall(r'"([a-z_]+)"', re.search(r"values\.keys\(\) - \{([^}]*)\}",
                                                            inspect.getsource(clientapi.ClientApi)).group(1)))
-        self.assertEqual(accepted - {"global_confirm"} - set(SCHEMA), set())
+        self.assertEqual(accepted - set(SCHEMA), set())
 
     def test_positive_control_a_key_written_outside_the_schema_is_found(self):
         source = ('backends.update_setting(self._store.data, "secret_mode", True)\n'

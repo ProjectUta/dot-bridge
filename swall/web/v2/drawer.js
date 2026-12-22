@@ -11356,21 +11356,17 @@
     });
   }
 
-  // The global AI files: turning them on first shows which files get what (the preferences' preview); only
-  // agreeing to it turns them on, with that preview's value (the backend refuses anything else). Off at once.
-  function saveGlobalRules(next, confirm, dialog) {
+  function saveGlobalRules(next) {
     var prev = Boolean(state.preferences && state.preferences.global_instructions === true);
-    var values = next ? { global_instructions: true, global_confirm: confirm } : { global_instructions: false };
+    var values = { global_instructions: next };
     state.projRulesSaving = true;
     if (!state.preferences) state.preferences = {};
     state.preferences.global_instructions = next;
     renderProjectInstructionsSection();
-    if (dialog) dialog.setBusy(true);
     function failed(res) {
       state.projRulesSaving = false;
       state.preferences.global_instructions = prev;
       renderProjectInstructionsSection();
-      if (dialog) dialog.close();
       showToast((res && res.error) || PR("toggle_fail"));
       fetchProjectInstructionsPreferences();
     }
@@ -11380,55 +11376,15 @@
         return;
       }
       state.projRulesSaving = false;
-      if (dialog) dialog.close();
       showToast(PR(next ? "global_on" : "global_off"));
       fetchProjectInstructionsPreferences();
     }).catch(function () { failed(null); });
   }
 
-  // What would be written now is asked for first (a group or a device may have changed since the settings opened).
-  function askGlobalRules() {
-    state.projRulesSaving = true;
-    renderProjectInstructionsSection();
-    fetchProjectInstructionsPreferences().then(function () {
-      state.projRulesSaving = false;
-      renderProjectInstructionsSection();
-      showGlobalRules(state.preferences && state.preferences.global_instructions_preview);
-    });
-  }
-
-  function showGlobalRules(shown) {
-    if (!shown || typeof shown.confirm !== "string") {
-      showToast(PR("toggle_fail"));
-      return;
-    }
-    openDrawerDialog({
-      title: PR("global_title"),
-      confirmLabel: PR("global_confirm"),
-      build: function (body) {
-        var files = (Array.isArray(shown.files) ? shown.files : []).filter(function (p) { return typeof p === "string"; });
-        [PR("global_intro"), files.join("\n"),
-          Array.isArray(shown.missing) && shown.missing.length ? PR("global_missing", { tools: shown.missing.join(", ") }) : "",
-          typeof shown.body === "string" && shown.body ? shown.body : PR("global_none")].forEach(function (line) {
-          if (!line) return;
-          var p = document.createElement("p");
-          p.className = "device-dialog-hint";
-          p.textContent = line;
-          body.appendChild(p);
-        });
-      },
-      onConfirm: function (dialog) { saveGlobalRules(true, shown.confirm, dialog); }
-    });
-  }
-
   if (settingGlobalRulesBtnEl) {
     settingGlobalRulesBtnEl.addEventListener("click", function () {
       if (state.projRulesSaving) return;
-      if (state.preferences && state.preferences.global_instructions === true) {
-        saveGlobalRules(false);
-      } else {
-        askGlobalRules();
-      }
+      saveGlobalRules(!(state.preferences && state.preferences.global_instructions === true));
     });
   }
 

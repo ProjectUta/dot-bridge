@@ -335,29 +335,17 @@ class ClientApi(SetupApi):
         # wizard must wait for an explicit selection, including for opt-out.
         chosen = backends.mode(self._config, settings).chosen
         root = locations.root_of_config(self._group_config_path())
-        shown = self._global_preview()
         return dict(ok=True, language=lang, languages=[dict(id=k, label=v) for k, v in i18n.LANGS.items()],
                     handoff_targets=self._target_view(fresh=True, settings=settings),
-                    # Both off unless the user turned them on: CLAUDE.local.md in the linked working folders, and
-                    # the section in the global AI files (turned on only with global_confirm, after the window showed
-                    # global_instructions_preview: which files get what).
                     project_instructions=prefs.value(settings, "project_instructions"),
                     global_instructions=prefs.value(settings, "global_instructions"),
-                    global_instructions_preview=shown,
+                    global_instructions_preview=hooks.preview_globals(root, self._config, self._store.data),
                     project_instructions_status=hooks.status(root, self._store.data, lang),
                     project_instructions_files=hooks.files(root, self._config),
                     device_save_dir=prefs.value(settings, "device_save_dir"),
                     device_save_path=str(device_files.save_folder(self._store, prefs.value(settings, "device_save_dir"))),
                     default_workdir=self._default_workdir(settings), code="ok", backend=chosen,
                     choice_required=chosen is None, skip_notice=i18n.t("no_ai_confirm", lang))
-
-    def _global_preview(self):
-        """What turning the global AI files on writes (hooks.preview_globals, in the language it is written in) and
-        the hash that confirms it."""
-        import hashlib
-        shown = hooks.preview_globals(locations.root_of_config(self._group_config_path()), self._config, self._store.data)
-        raw = json.dumps([shown["files"], shown["body"]], ensure_ascii=False).encode("utf-8")
-        return dict(shown, confirm=hashlib.sha256(raw).hexdigest()[:16])
 
     def client_set_preferences(self, values):
         lang = self._lang()
@@ -366,13 +354,8 @@ class ClientApi(SetupApi):
                 or type(values.get("global_instructions", True)) is not bool
                 or type(values.get("group_list_quiet_open", True)) is not bool
                 or values.keys() - {"language", "default_workdir", "device_save_dir", "project_instructions",
-                                    "global_instructions", "global_confirm", "group_list_quiet_open"}
-                or ("global_confirm" in values) != (values.get("global_instructions") is True)):
+                                    "global_instructions", "group_list_quiet_open"}):
             raise ValueError(i18n.t("arg_invalid", lang))
-        if values.get("global_instructions") is True and values["global_confirm"] != self._global_preview()["confirm"]:
-            # What the window showed is not what would be written now (a group or a device changed): show it again.
-            return dict(ok=False, code="preview_changed", error=i18n.t("rules_preview_changed", lang))
-        values = {k: v for k, v in values.items() if k != "global_confirm"}
         save_dir = values.get("device_save_dir")
         if save_dir is not None and not device_files.save_folder(self._store, save_dir).is_dir():
             raise ValueError(i18n.t("arg_invalid", lang))
@@ -391,9 +374,7 @@ class ClientApi(SetupApi):
         backends.update_settings(self._store.data, values)
         if "project_instructions" in values or "global_instructions" in values:
             from . import groupadmin
-            groupadmin.apply_project_settings(self._group_config_path(), self._config, self._store,
-                                              folders=values.get("project_instructions") is True,
-                                              globals_=values.get("global_instructions") is True)
+            groupadmin.apply_project_settings(self._group_config_path(), self._config, self._store)
         elif "language" in values:
             hooks.reconcile(locations.root_of_config(self._group_config_path()), self._config, self._store.data)
         if "language" in values:

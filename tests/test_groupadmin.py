@@ -767,11 +767,7 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertEqual(original, self.config.read_bytes())
         self.assertTrue(Path(entry["path"]).is_dir())
 
-    def test_project_and_global_instructions_only_when_turned_on(self):
-        # Nothing is written into CLAUDE.local.md or the global AI files until the user turns each on; the global
-        # files only after the window was shown what goes where (global_confirm). Turning one off takes out only
-        # its section, the user's own text as it was. The session hook is the working folder's own tick, not these
-        # settings'.
+    def test_project_and_global_instructions_default_on_and_independent(self):
         global_file = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "CLAUDE.md"
         global_file.parent.mkdir()
         global_file.write_bytes(b"# mine\r\nkeep me")
@@ -781,30 +777,17 @@ class GroupAdminTests(GroupAdminFixture):
         added = self.add(workdir=self.work.repo)
         self.assertEqual(added["project_folder"]["path"], str(self.work.repo))
         self.assertTrue(added["session_hooks"])
-        self.assertFalse(path.exists())
-        self.assertEqual(global_file.read_bytes(), b"# mine\r\nkeep me")
         api = Api(read_json(self.config), self.store, config_path=self.config)
         prefs = api.client_preferences()
-        self.assertEqual((prefs["project_instructions"], prefs["global_instructions"]), (False, False))
+        self.assertEqual((prefs["project_instructions"], prefs["global_instructions"]), (True, True))
         self.assertEqual(prefs["global_instructions_preview"]["files"], [str(global_file)])
         self.assertIn(json.dumps(str(self.work.repo)), prefs["global_instructions_preview"]["body"])
-        hooked = self.settings.read_bytes()
 
-        self.assertTrue(api.client_set_preferences(dict(project_instructions=True))["ok"])
         self.assertIn(hooks.BEGIN, path.read_text("utf8"))
         self.assertIn(b"/CLAUDE.local.md", exclude.read_bytes())
-        self.assertEqual(self.settings.read_bytes(), hooked)
         self.assertEqual(self.work.run("status", "--porcelain").stdout, b"")
-        self.assertEqual(global_file.read_bytes(), b"# mine\r\nkeep me")
-
-        for values in (dict(global_instructions=True), dict(global_instructions=1),
-                       dict(global_instructions=False, global_confirm="x")):
-            self.assertFalse(api.client_set_preferences(values)["ok"], values)
-        stale = api.client_set_preferences(dict(global_instructions=True, global_confirm="0" * 16))
-        self.assertEqual((stale["ok"], stale["code"]), (False, "preview_changed"))
-        self.assertEqual(global_file.read_bytes(), b"# mine\r\nkeep me")
-        shown = api.client_preferences()["global_instructions_preview"]["confirm"]
-        self.assertTrue(api.client_set_preferences(dict(global_instructions=True, global_confirm=shown))["ok"])
+        for key in ("project_instructions", "global_instructions"):
+            self.assertFalse(api.client_set_preferences({key: 1})["ok"])
         text = global_file.read_bytes()
         self.assertTrue(text.startswith(b"# mine\r\nkeep me\r\n" + hooks.BEGIN.encode()))
         self.assertIn(json.dumps(str(self.work.repo)).encode(), text)
@@ -826,8 +809,11 @@ class GroupAdminTests(GroupAdminFixture):
         self.assertTrue(path.exists())
         self.assertIn("SessionStart", read_json(self.settings)["hooks"])
 
+        hooked = self.settings.read_bytes()
         self.assertTrue(api.client_set_preferences(dict(project_instructions=False))["ok"])
         self.assertFalse(path.exists())
+        self.assertIn(hooks.BEGIN.encode(), global_file.read_bytes())
+        self.assertEqual(self.settings.read_bytes(), hooked)
         self.assertIn("SessionStart", read_json(self.settings)["hooks"])   # the tick's, not this setting's
         self.assertTrue(api.client_set_preferences(dict(global_instructions=False))["ok"])
         self.assertEqual(global_file.read_bytes(), b"# mine\r\nkeep me")
@@ -835,8 +821,7 @@ class GroupAdminTests(GroupAdminFixture):
                          sorted(map(str, (exclude, self.settings))))
 
         self.assertTrue(api.client_set_preferences(dict(project_instructions=True))["ok"])
-        shown = api.client_preferences()["global_instructions_preview"]["confirm"]
-        self.assertTrue(api.client_set_preferences(dict(global_instructions=True, global_confirm=shown))["ok"])
+        self.assertTrue(api.client_set_preferences(dict(global_instructions=True))["ok"])
         self.push = False
         preview = api.client_leave_group_preview(KEY)
         self.assertTrue(path.exists())

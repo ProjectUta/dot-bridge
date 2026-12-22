@@ -62,6 +62,7 @@ class HookFixture(WorkdirFixture):
 
 class LifecycleTests(HookFixture):
     def test_link_off_on_leave_never_show_in_git_and_leave_nothing(self):
+        self.assertTrue(self.api().client_set_preferences(dict(project_instructions=False))["ok"])
         self.push = False   # leaving only removes the group from this device
         self.add()
         api = self.api()
@@ -110,6 +111,7 @@ class LifecycleTests(HookFixture):
         self.assertEqual(self.records(), [])
 
     def test_the_leave_preview_says_what_leaving_takes_back(self):
+        self.assertTrue(self.api().client_set_preferences(dict(project_instructions=False))["ok"])
         self.push = False
         self.add()
         api = self.api()
@@ -238,9 +240,7 @@ class LifecycleTests(HookFixture):
         self.assertEqual(rules.read_bytes(), b"my own notes\r\n")
         self.assertEqual((self.status(work), self.exclude(work)), before)
 
-    def test_upgrading_from_a_version_that_wrote_the_section_by_default_gives_the_users_file_back(self):
-        # An older version wrote its section into the user's own CLAUDE.local.md, and its exclude block, without
-        # asking; with the setting off, starting takes the section out, and the block with it.
+    def test_upgrade_updates_recorded_project_section_in_place(self):
         self.add()
         work = self.work.repo.resolve()
         config = read_json(self.config)
@@ -259,6 +259,10 @@ class LifecycleTests(HookFixture):
             separator="\r\n", created=False, exclude=str(exclude), join="\n")})
         self.assertEqual(self.status(work), "")
         self.assertTrue(hooks.startup(self.root, read_json(self.config), self.store.data))
+        self.assertTrue(rules.read_bytes().startswith(b"my own notes\r\n\r\n" + hooks.BEGIN.encode()))
+        self.assertIn(b"handoff --to DEVICE", rules.read_bytes())
+        self.assertNotIn(b"old text", rules.read_bytes())
+        self.assertTrue(self.api().client_set_preferences(dict(project_instructions=False))["ok"])
         self.assertEqual(rules.read_bytes(), b"my own notes\r\n")
         self.assertEqual((self.status(work), exclude.read_bytes()), before)
         self.assertFalse((self.store.data / "device_rules.json").exists())
@@ -410,6 +414,7 @@ class RollbackTests(HookFixture):
         self.assertEqual(self.commands(work), [self.ours(work)])
 
     def test_leaving_goes_on_when_the_settings_cannot_be_written_and_leaves_them_whole(self):
+        self.assertTrue(self.api().client_set_preferences(dict(project_instructions=False))["ok"])
         self.push = False
         self.add()
         api = self.api()
@@ -1019,6 +1024,7 @@ class SectionTests(HookFixture):
         api = self.api()
         work = self.work.repo.resolve()
         api.client_link_workdir(KEY, str(work), True, False)
+        self.assertTrue(api.client_set_preferences(dict(project_instructions=False))["ok"])
         self.assertNotIn("CLAUDE.local.md", api.client_leave_group_preview(KEY)["description"])
         self.assertTrue(api.client_set_preferences(dict(project_instructions=True))["ok"])
         self.assertIn(hooks.BEGIN, (work / hooks.RULES).read_text("utf-8"))

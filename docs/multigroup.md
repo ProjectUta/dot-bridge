@@ -41,7 +41,7 @@
 
 ### 关联工作目录
 
-加入时可选目录，也可稍后在侧边栏群名旁“⋯”菜单的“工作目录…”里关联、更改或解除（只读群也可以），或运行 `main.py link-workdir <群键> <工作目录>`。Dot Bridge 核对 `origin` 和目录边界。信件提醒打开时（分析后端是 Claude 时默认打开，卡片上可以勾掉），在关联目录的 `.claude/settings.local.json` 中合并 `BRIDGE_ME` 和 SessionStart 钩子，并让 Git 忽略它和它的备份；设置里打开“工作目录里的 AI 交接说明”时另写 `CLAUDE.local.md`。交给正在运行的会话要的三条钩子（SessionStart 登记会话、UserPromptSubmit 领取交接单、SessionEnd 注销会话）默认关闭，在工作目录卡片里勾选才写入；只有明确要求看新信才领取。解除关联、退群和卸载都照记录收回（那里还没被会话领取的交接单当场撤回）。会话报告指向 Dot Bridge 克隆中的已审副本。收发无需关联工作目录。
+加入时可选目录，也可稍后在侧边栏群名旁“⋯”菜单的“工作目录…”里关联、更改或解除（只读群也可以），或运行 `main.py link-workdir <群键> <工作目录>`。Dot Bridge 核对 `origin` 和目录边界。信件提醒打开时（分析后端是 Claude 时默认打开，卡片上可以勾掉），在关联目录的 `.claude/settings.local.json` 中合并 `BRIDGE_ME` 和 SessionStart 钩子，并让 Git 忽略它和它的备份。默认还会在 `CLAUDE.local.md` 写入交接说明，可在设置中单独关闭。交给正在运行的会话要的三条钩子（SessionStart 登记会话、UserPromptSubmit 领取交接单、SessionEnd 注销会话）默认关闭，在工作目录卡片里勾选才写入；只有明确要求看新信才领取。解除关联、退群和卸载都照记录收回（那里还没被会话领取的交接单当场撤回）。会话报告指向 Dot Bridge 克隆中的已审副本。收发无需关联工作目录。
 
 ## 邀请与授权
 

@@ -91,13 +91,45 @@ class Delivery(unittest.TestCase):
         self.sections = dict(done=["check tests"], unfinished=[], next=["review"], notes=[])
         self.card = dict(self.project, **self.sections, from_ai="AI")
 
-    def turn_on(self, *, globals_=False, project=False, folders=()):
-        """The user turning the settings on, as the window does (consent for the global files: those there now)."""
-        settings = read_json(self.store.data / "settings.json")
-        settings.update({"global_instructions": True} if globals_ else {}, **({"project_instructions": True}
-                                                                              if project else {}))
-        write_json(self.store.data / "settings.json", settings)
-        return hooks.reconcile(self.root, self.config, self.store.data, add=folders, add_globals=globals_)
+    def test_legacy_global_registry_preserves_edits_and_removals(self):
+        paths = [self.codex, self.gemini, self.claude]
+        for path in paths:
+            path.parent.mkdir()
+        old = hooks.render({}, "ja")
+        edited = old.replace(hooks.END, "my notes\n" + hooks.END).encode()
+        self.codex.write_bytes(edited)
+        self.claude.write_bytes(b"mine")
+        self.gemini.write_bytes(old.encode())
+        index = self.store.data / "global_rules.json"
+        write_json(index, {str(path): dict(created=False, separator="") for path in paths})
+        for _ in range(2):
+            self.assertFalse(hooks.startup(self.root, self.config, self.store.data))
+            self.assertFalse(index.exists())
+            self.assertEqual(self.codex.read_bytes(), edited)
+            self.assertEqual(self.claude.read_bytes(), b"mine")
+            self.assertIn(b"Notebook", self.gemini.read_bytes())
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual([r["path"] for r in hooks.clear(self.root)], [str(self.codex)])
+        self.assertEqual(self.codex.read_bytes(), edited)
+        self.assertEqual(self.gemini.read_bytes(), b"")
+
+    def test_legacy_unlinked_workspace_stays_out_until_continued_again(self):
+        folder = self.root / "project"
+        folder.mkdir()
+        Git(folder, create_hooks=False).run("init")
+        with self.store.edit() as state:
+            state["card_workspaces"] = {"fern/sample": str(folder)}
+        write_json(self.store.data / "device_rules.json", {str(folder): dict(unlinked=True)})
+        self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
+        self.assertFalse((folder / hooks.RULES).exists())
+        self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data, add=[folder]))
+        self.assertTrue((folder / hooks.RULES).exists())
+
+    def test_unreadable_settings_do_not_override_a_possible_opt_out(self):
+        self.codex.parent.mkdir()
+        (self.store.data / "settings.json").write_bytes(b"{")
+        self.assertFalse(hooks.startup(self.root, self.config, self.store.data))
+        self.assertFalse(self.codex.exists())
 
     def test_global_rules_startup_roster_and_cleanup(self):
         originals = {self.claude: b"my rules", self.codex: "个人说明\r\nkeep".encode(), self.gemini: b"\xef\xbb\xbfnotes\n"}
@@ -105,14 +137,16 @@ class Delivery(unittest.TestCase):
         for path, original in originals.items():
             path.parent.mkdir()
             path.write_bytes(original)
-        # Starting writes nothing into the global files the user did not turn on (off by default).
+        # No groups or registry yet: the resident must still find the other device.
         api = webui.Api(self.config, self.store)
         for path, original in originals.items():
             self.assertEqual(path.read_bytes(), original)
         self.assertEqual(api.client_preferences()["project_instructions_files"], [])
         shown = api.client_preferences()["global_instructions_preview"]
         self.assertEqual(shown["files"], sorted(map(str, originals), key=list(map(str, originals)).index))
-        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
+        from swall.tray import core
+        write_json(self.root / "config.json", self.config)
+        core._reform_hooks(self.store.data)
         expected = sorted(map(str, originals))
         self.assertEqual(api.client_preferences()["project_instructions_files"], expected)
         self.assertEqual(api.client_devices_status()["project_instructions_files"], expected)
@@ -128,7 +162,7 @@ class Delivery(unittest.TestCase):
                 self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
             else:
                 self.assertNotIn(b"\r", data)
-            path.write_bytes(data.replace(b"Notebook", b"stale") + b"user suffix\n")
+            path.write_bytes(data + b"user suffix\n")
         self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
         for path in originals:
             self.assertIn(b"Notebook", path.read_bytes())
@@ -143,7 +177,6 @@ class Delivery(unittest.TestCase):
             self.assertEqual(data.count(hooks.BEGIN.encode()), 1)
             self.assertIn(b"Laptop", data)
             self.assertNotIn(b"Notebook", data)
-            self.assertNotIn(b"stale", data)
         del self.snap.roster.members[self.peer["id"]]
         self.snap.roster.tail = "d"*64
         devices.remember(self.store, self.store.read()["devices"], self.snap)
@@ -160,6 +193,8 @@ class Delivery(unittest.TestCase):
         devices.remember(self.store, self.store.read()["devices"], self.snap)
         self.assertEqual(self.claude.read_bytes(), b"my rules")
         self.assertIn(b"Tablet", self.gemini.read_bytes())
+        self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
+        self.assertEqual(self.claude.read_bytes(), b"my rules")
 
     def test_global_rules_install_toggle_and_uninstall(self):
         os.environ.pop("CODEX_HOME")
@@ -169,32 +204,21 @@ class Delivery(unittest.TestCase):
             self.assertFalse(path.parent.exists())
         shown = api.client_preferences()["global_instructions_preview"]
         self.assertEqual(shown["missing"], ["Claude Code", "Codex CLI", "Antigravity"])
-        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
+        self.assertTrue(api.client_set_preferences({"global_instructions": True})["ok"])
         self.assertIn("not installed", api.client_preferences()["project_instructions_status"])
         for path in (codex, self.gemini):
             path.parent.mkdir()
-        # Installed after the user turned it on: not written without showing them first.
         self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data))
-        self.assertFalse(codex.exists() or self.gemini.exists())
-        self.assertTrue(api.client_set_preferences({"global_instructions": False})["ok"])
-        shown = api.client_preferences()["global_instructions_preview"]
-        self.assertEqual(shown["files"], [str(codex), str(self.gemini)])
-        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
         self.assertTrue(codex.exists() and self.gemini.exists())
         self.assertTrue(api.client_set_preferences({"global_instructions": False})["ok"])
         self.assertFalse(codex.exists() or self.gemini.exists())
-        shown = api.client_preferences()["global_instructions_preview"]
-        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
+        self.assertTrue(api.client_set_preferences({"global_instructions": True})["ok"])
         self.assertTrue(codex.exists() and self.gemini.exists())
-        # CODEX_HOME points elsewhere now: the old file is no longer Codex's and loses the section; the new one is
-        # not written until the user is shown it.
+        # CODEX_HOME moved: take back the old section and write into the new tool folder.
         self.codex.parent.mkdir()
         os.environ["CODEX_HOME"] = str(self.codex.parent)
         self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
-        self.assertFalse(codex.exists() or self.codex.exists())
-        shown = api.client_preferences()["global_instructions_preview"]
-        self.assertTrue(api.client_set_preferences({"global_instructions": False})["ok"])
-        self.assertTrue(api.client_set_preferences({"global_instructions": True, "global_confirm": shown["confirm"]})["ok"])
+        self.assertFalse(codex.exists())
         self.assertTrue(self.codex.exists() and self.gemini.exists())
         write_json(self.root / "config.json", self.config)
         with redirect_stdout(io.StringIO()):
@@ -208,7 +232,7 @@ class Delivery(unittest.TestCase):
         for path, data in ((self.codex, hooks.BEGIN.encode()), (self.gemini, b"\xff")):
             path.parent.mkdir()
             path.write_bytes(data)
-        self.assertFalse(self.turn_on(globals_=True))
+        self.assertFalse(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertEqual(self.codex.read_bytes(), hooks.BEGIN.encode())
         self.assertEqual(self.gemini.read_bytes(), b"\xff")
         self.assertEqual(devices.status(self.store)["project_instructions_files"], [])
@@ -230,11 +254,11 @@ class Delivery(unittest.TestCase):
             (folder / name).write_bytes(b"shared")
         with self.store.edit() as state:
             state["card_workspaces"] = {"fern/sample": str(folder)}
-        self.assertTrue(self.turn_on(globals_=True, project=True, folders=[folder]))
+        self.assertTrue(hooks.startup(self.root, self.config, self.store.data))
         first = target.read_bytes()
         self.assertIn(b"Notebook", first)
         self.assertNotIn(b"Desk", first)
-        self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data, add=[folder]))
+        self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertEqual(target.read_bytes(), first)
         self.assertEqual(exclude.read_bytes().count(b"CLAUDE.local.md"), 1)
         self.assertFalse(git.text("ls-files", "--others", "--exclude-standard", "--", target.name))
@@ -284,7 +308,7 @@ class Delivery(unittest.TestCase):
         target.write_text(partial, encoding="utf8")
         with self.store.edit() as state:
             state["card_workspaces"] = {"fern/sample": str(folder)}
-        self.assertFalse(self.turn_on(project=True, folders=[folder]))
+        self.assertFalse(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertEqual(target.read_text(encoding="utf8"), partial)
         target.unlink()
         self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data))
@@ -304,7 +328,7 @@ class Delivery(unittest.TestCase):
         exclude.write_bytes(original)
         with self.store.edit() as state:
             state["card_workspaces"] = {"fern/sample": str(self.root)}
-        self.assertTrue(self.turn_on(project=True, folders=[self.root]))
+        self.assertTrue(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertTrue(target.exists())
         with self.store.edit() as state:
             state["card_workspaces"] = {}
@@ -314,14 +338,14 @@ class Delivery(unittest.TestCase):
         with self.store.edit() as state:
             state["card_workspaces"] = {"fern/sample": str(self.root)}
         (self.root / ".gitignore").write_bytes(b"!CLAUDE.local.md\n")
-        self.assertFalse(hooks.reconcile(self.root, self.config, self.store.data, add=[self.root]))
+        self.assertFalse(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertFalse(target.exists())
         self.assertEqual(exclude.read_bytes(), original)
         (self.root / ".gitignore").unlink()
         target.write_bytes(b"tracked")
         oid = git.text("hash-object", "-w", target.name)
         git.run("update-index", "--add", "--cacheinfo", "100644", oid, target.name)
-        self.assertFalse(hooks.reconcile(self.root, self.config, self.store.data, add=[self.root]))
+        self.assertFalse(hooks.reconcile(self.root, self.config, self.store.data))
         self.assertEqual(target.read_bytes(), b"tracked")
         self.assertEqual(exclude.read_bytes(), original)
         status = devices.status(self.store)["project_instructions_status"]
@@ -971,9 +995,7 @@ class Delivery(unittest.TestCase):
         hooks.startup(self.root, self.config, self.store.data)   # Dot Bridge's start (the resident's thread)
         api = webui.Api(self.config, self.store)
         self.assertEqual(api.client_projects_list()["projects"][0]["added_by"], "group")
-        for path in (self.codex, self.gemini, self.claude):
-            self.assertFalse(path.exists())   # not turned on
-        self.assertTrue(self.turn_on(globals_=True, project=True, folders=[folder]))
+        self.assertTrue((folder / hooks.RULES).exists())
         for path in (self.codex, self.gemini, self.claude):
             text = path.read_text("utf8")
             for phrase in ("Fern/garden", "send --group KEY --body-stdin", "--reply-to", "--repo-mode shared",

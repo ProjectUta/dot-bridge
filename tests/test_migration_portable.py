@@ -45,7 +45,7 @@ class UpgradeTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.touch()
         (self.root / replace.RECEIPT).write_text(json.dumps(dict.fromkeys(self.files, "hash")))
-        (self.root / "config.json").write_text('{"repos":[{"path":"swall/project"}]}')
+        (self.root / "config.json").write_text(json.dumps({"repos": [GROUP]}))
 
     def check_scan(self):
         from swall.scan import scan
@@ -204,10 +204,12 @@ class UpgradeTests(unittest.TestCase):
         result = migration.upgrade(self.root)
         self.assertFalse(result["pending"], result)
         self.assertEqual(foreign.read_bytes(), other.encode())
-        # The global files are written only once the user turns them on in this version: the older version's
-        # sections come out, the user's own text stays, and its records are folded into this one's.
+        # Recorded sections are updated in place. An unrecorded section belongs to someone else.
         for tool in ("Claude Code", "Antigravity"):
-            self.assertEqual(targets[tool].read_bytes(), b"user\n")
+            content = targets[tool].read_bytes()
+            self.assertTrue(content.startswith(b"user\n" + hooks.BEGIN.encode()))
+            self.assertIn(b"handoff --to DEVICE", content)
+            self.assertNotIn(str(old).encode(), content)
         self.assertFalse((self.root / "data/global_rules.json").exists())
         entries = json.loads(settings.read_bytes())["hooks"]["SessionStart"][0]["hooks"]
         self.assertEqual(entries[0]["command"], installer.hook_command(self.root, self.home))

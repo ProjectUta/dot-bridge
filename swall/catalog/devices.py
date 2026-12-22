@@ -86,9 +86,9 @@ MESSAGES = {
         '作業フォルダーを開けませんでした。',
     ),
     'project_rules': (
-        '打开“工作目录里的 AI 交接说明”时，关联的工作目录里会写 CLAUDE.local.md（Git 会忽略它）；打开“全局 AI 说明”时，会在 Claude Code 的全局 CLAUDE.md、Codex CLI 的 AGENTS.md、Antigravity 的 GEMINI.md 末尾写同一段。关掉即删除这一段，你自己写的内容不动。会话开头的信件提醒在各群的“工作目录…”里设。',
-        "With AI handoff instructions in working folders on, Dot Bridge writes CLAUDE.local.md in the linked working folders (Git ignores it); with Global AI instructions on, it adds the same section at the end of the global CLAUDE.md for Claude Code, AGENTS.md for Codex CLI and GEMINI.md for Antigravity. Turning either off removes only that section; what you wrote stays. The letter reminder at the start of sessions is set in each group's Working folder….",
-        '「作業フォルダーの AI 引き継ぎ説明」がオンのときは、関連付けた作業フォルダーに CLAUDE.local.md を書き込みます（Git の対象外）。「グローバルな AI 説明」がオンのときは、Claude Code のグローバル CLAUDE.md、Codex CLI の AGENTS.md、Antigravity の GEMINI.md の末尾に同じ説明を追加します。オフにするとその説明だけを削除し、ご自身の内容はそのままです。セッション開始時の手紙のリマインダーは各グループの「作業フォルダー…」で設定します。',
+        '两项说明默认开启。工作目录里的 CLAUDE.local.md 由 Git 忽略。有群或其他可交接设备时，同一段说明也会写入已安装工具的全局文件，包括 Claude Code 的全局 CLAUDE.md、Codex CLI 的 AGENTS.md、Antigravity 的 GEMINI.md。关闭时只移除这一段，你自己写的内容不动。会话开头的信件提醒在各群的“工作目录…”里设。',
+        "Both switches are on by default. Git ignores CLAUDE.local.md in working folders. When you have a group or another device for handoffs, Dot Bridge also adds the section to installed tools’ global files, including CLAUDE.md for Claude Code, AGENTS.md for Codex CLI and GEMINI.md for Antigravity. Turning either off removes only that section. Your own text stays. The letter reminder at the start of sessions is set in each group's Working folder….",
+        'どちらも既定でオンです。作業フォルダーの CLAUDE.local.md は Git の対象外です。グループか引き継ぎ先の端末があると、インストール済みの Claude Code のグローバル CLAUDE.md、Codex CLI の AGENTS.md、Antigravity の GEMINI.md の末尾に同じ説明を追加します。オフにするとその説明だけを削除し、ご自身の内容はそのままです。セッション開始時の手紙のリマインダーは各グループの「作業フォルダー…」で設定します。',
     ),
     'project_unlinked': (
         '此群未关联工作目录。',
@@ -96,14 +96,9 @@ MESSAGES = {
         'このグループには作業フォルダーが関連付けられていません。',
     ),
     'rules_failed': (
-        '部分项目的本机交接规则未能更新，请检查 Git 跟踪、忽略规则和文件权限。',
-        'Some local handoff rules could not be updated. Check Git tracking, ignore rules and file permissions.',
-        '一部の引き継ぎルールを更新できませんでした。Git の追跡、除外設定とファイル権限を確認してください。',
-    ),
-    'rules_preview_changed': (
-        '要写的内容已经变了，请再看一遍再打开。',
-        'What would be written has changed. Look at it again before turning it on.',
-        '書き込む内容が変わりました。もう一度確認してからオンにしてください。',
+        '部分项目的本机交接规则未能更新，请检查标记内的改动、Git 跟踪、忽略规则和文件权限。',
+        'Some local handoff rules could not be updated. Check for edits inside the markers, Git tracking, ignore rules and file permissions.',
+        '一部の引き継ぎルールを更新できませんでした。マーカー内の変更、Git の追跡、除外設定とファイル権限を確認してください。',
     ),
     'rules_tracked': (
         'Git 已跟踪这些文件夹的 CLAUDE.local.md，Dot Bridge 没往里写：{folders}。请先让 Git 不再跟踪它（git rm --cached）。',

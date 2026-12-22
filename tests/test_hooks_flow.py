@@ -3,7 +3,7 @@ real Git repositories: linking, upgrading, switching the analysis backend, turni
 off, unlinking, linking again (a linked worktree, a submodule), leaving, every kind of uninstall, and an install
 folder deleted by hand. After each step: nothing shows in `git status`, the exclude files hold only the lines still
 needed, and what the user wrote (their settings, a command they added to the hook, their backup, their exclude
-lines, their text in the global files) is as they left it; nothing is written that the user did not turn on, and an
+lines, their text in the global files) is as they left it; instructions are on by default, and an
 uninstall never stops for the user's own files.
 """
 from contextlib import redirect_stdout
@@ -48,10 +48,7 @@ class FlowTests(HookFixture):
             self.assertEqual(self.status(folder), "", folder)
 
     def turn_global(self, api, on):
-        values = dict(global_instructions=on)
-        if on:
-            values["global_confirm"] = api.client_preferences()["global_instructions_preview"]["confirm"]
-        self.assertTrue(api.client_set_preferences(values)["ok"])
+        self.assertTrue(api.client_set_preferences(dict(global_instructions=on))["ok"])
 
     def uninstall(self, kind):
         """Each way of uninstalling takes back through install_snapshot.unmerge_all: the portable app's step, and the
@@ -84,13 +81,13 @@ class FlowTests(HookFixture):
         api = self.api()
 
         # Linking (Claude is the analysis backend: the hook by default): the user's settings keep what they had,
-        # Git shows nothing; CLAUDE.local.md and the global file are not written (not turned on).
+        # Git shows nothing; CLAUDE.local.md and the global file get the handoff section.
         self.assertIs(api.client_link_workdir(KEY, str(self.work_dir))["session_hooks"], True)
         merged = read_json(self.settings_file)
         self.assertEqual((merged["permissions"], merged["env"]), (USER["permissions"], {"BRIDGE_ME": "bob"}))
         self.assertEqual(self.settings_file.with_name("settings.local.json.bak").read_bytes(), self.original)
-        self.assertFalse((self.work_dir / hooks.RULES).exists())
-        self.assertEqual(self.global_file.read_bytes(), b"# my own rules\r\n")
+        self.assertTrue((self.work_dir / hooks.RULES).exists())
+        self.assertIn(hooks.BEGIN.encode(), self.global_file.read_bytes())
         self.assertTrue(self.exclude(self.work_dir).startswith(self.excluded))
         self.clean(self.work_dir)
         linked = self.settings_file.read_bytes(), self.exclude(self.work_dir)
@@ -226,36 +223,47 @@ class FlowTests(HookFixture):
         self.assertEqual(self.settings_file.read_bytes(), self.original)
         self.assertEqual(self.status(self.work_dir), shown)   # both the user's: as git status showed them before
 
-    def test_turning_the_global_files_on_needs_what_was_shown(self):
-        # Nothing reaches a global file without the user: not starting, not linking, not a request that was not
-        # shown what it writes.
-        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
+    def test_startup_discovers_tools_and_respects_saved_off(self):
         self.add(workdir=self.work_dir)
         api = self.api()
-        self.assertTrue(hooks.startup(self.root, read_json(self.config)))
-        self.assertEqual(self.global_file.read_bytes(), b"# my own rules\r\n")
-        self.assertFalse(api.client_set_preferences(dict(global_instructions=True, global_confirm="0" * 16))["ok"])
-        self.assertFalse(api.client_set_preferences(dict(global_instructions=True))["ok"])
-        self.assertEqual(self.global_file.read_bytes(), b"# my own rules\r\n")
-        self.assertFalse(read_json(self.store.data / "settings.json").get("global_instructions"))
-
-    def test_what_was_shown_includes_which_files(self):
-        # A tool installed after the window showed what turning it on writes: what was confirmed no longer fits, and
-        # nothing is written until it has been shown again with that tool's file.
-        write_json(self.store.data / "settings.json", dict(ai_backend="claude", ai_config_backend=None))
-        self.add(workdir=self.work_dir)
-        api = self.api()
-        shown = api.client_preferences()["global_instructions_preview"]
         codex = hooks.targets()["Codex CLI"]
-        self.assertEqual(shown["files"], [str(self.global_file)])
         codex.parent.mkdir()
-        result = api.client_set_preferences(dict(global_instructions=True, global_confirm=shown["confirm"]))
-        self.assertEqual((result["ok"], result["code"]), (False, "preview_changed"))
-        self.assertFalse(codex.exists())
+        self.assertTrue(hooks.startup(self.root, read_json(self.config)))
+        self.assertTrue(codex.exists())
+        self.assertIn(hooks.BEGIN.encode(), codex.read_bytes())
+        self.turn_global(api, False)
+        self.assertTrue(api.client_set_preferences(dict(project_instructions=False))["ok"])
+        self.assertTrue(hooks.startup(self.root, read_json(self.config)))
+        self.assertFalse(codex.exists() or (self.work_dir / hooks.RULES).exists())
         self.assertEqual(self.global_file.read_bytes(), b"# my own rules\r\n")
         self.turn_global(api, True)
-        self.assertIn(hooks.BEGIN.encode(), codex.read_bytes())
+        self.assertTrue(codex.exists())
 
+    def test_startup_remembers_manual_removal_in_both_files(self):
+        self.add(workdir=self.work_dir)
+        local = self.work_dir / hooks.RULES
+        self.assertTrue(local.exists())
+        self.assertIn(hooks.BEGIN.encode(), self.global_file.read_bytes())
+        local.unlink()
+        self.global_file.write_bytes(b"mine")
+        for _ in range(2):
+            self.assertTrue(hooks.startup(self.root, read_json(self.config)))
+            self.assertFalse(local.exists())
+            self.assertEqual(self.global_file.read_bytes(), b"mine")
+
+    def test_edited_sections_survive_refresh_switch_off_and_uninstall(self):
+        self.add(workdir=self.work_dir)
+        paths = [self.global_file, self.work_dir / hooks.RULES]
+        for path in paths:
+            self.assertTrue(path.exists())
+            path.write_bytes(path.read_bytes().replace(hooks.END.encode(), b"my note\n" + hooks.END.encode()))
+        before = [path.read_bytes() for path in paths]
+        self.assertFalse(hooks.startup(self.root, read_json(self.config)))
+        api = self.api()
+        self.assertTrue(api.client_set_preferences(dict(project_instructions=False, global_instructions=False))["ok"])
+        with redirect_stdout(StringIO()):
+            self.assertEqual({r["path"] for r in hooks.clear(self.root)}, set(map(str, paths)))
+        self.assertEqual([path.read_bytes() for path in paths], before)
 
 
 class PortableMoveTests(unittest.TestCase):

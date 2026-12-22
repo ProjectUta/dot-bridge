@@ -1432,6 +1432,8 @@
     var st = {
       preset: preset,
       language: lang,
+      project_instructions: true,
+      global_instructions: true,
       handoff_options: [],
       handoff_target: null,
       handoff_saved: false,
@@ -2354,7 +2356,7 @@
   }
 
   // What the preview has written: the session hook of the sample folder; CLAUDE.local.md and the global files only
-  // while their settings are on (both off until turned on, as the backend has them).
+  // while their settings are on (both on by default, as the backend has them).
   var MOCK_GLOBAL_FILES = ["/demo/.claude/CLAUDE.md", "/demo/.codex/AGENTS.md", "/demo/.gemini/GEMINI.md"];
   function instructionFiles() {
     var paths = ["/demo/project/.claude/settings.local.json"];
@@ -2364,7 +2366,7 @@
   }
 
   function mockGlobalPreview() {
-    return { files: MOCK_GLOBAL_FILES.slice(), missing: [], confirm: "mock-confirm",
+    return { files: MOCK_GLOBAL_FILES.slice(), missing: [],
       body: "<!-- BEGIN Dot Bridge -->\n" + previewText("preview.global_rules_sample") + "\n<!-- END Dot Bridge -->\n" };
   }
 
@@ -5028,7 +5030,7 @@
       if (!values || typeof values !== "object" || !Object.keys(values).length
           || Object.keys(values).some(function (k) {
             return ["language", "default_workdir", "device_save_dir", "project_instructions",
-              "global_instructions", "global_confirm", "group_list_quiet_open"].indexOf(k) === -1;
+              "global_instructions", "group_list_quiet_open"].indexOf(k) === -1;
           })) {
         return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
       }
@@ -5051,13 +5053,8 @@
         setupMock.project_instructions = values.project_instructions;
       }
       if (Object.prototype.hasOwnProperty.call(values, "global_instructions")) {
-        // Turned on only with what the window showed (global_instructions_preview.confirm).
-        if (typeof values.global_instructions !== "boolean"
-            || (values.global_instructions === true) !== Object.prototype.hasOwnProperty.call(values, "global_confirm")) {
+        if (typeof values.global_instructions !== "boolean") {
           return Promise.resolve({ok: false, error: setupMockMsg(setupMock.language, "invalid_argument")});
-        }
-        if (values.global_instructions && values.global_confirm !== "mock-confirm") {
-          return Promise.resolve({ok: false, code: "preview_changed", error: previewText("preview.global_rules_changed")});
         }
         setupMock.global_instructions = values.global_instructions;
       }

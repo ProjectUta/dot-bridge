@@ -114,8 +114,8 @@ main.py send-status TASK_ID
 - 仓库、分支、提交由程序从当前工作目录的 git 自动读取（origin 指向的 GitHub 仓库，origin 指向别处时用 Dot Bridge 加的远端 dotbridge；当前分支、HEAD）；也可用 `--repo/--branch/--commit` 指定。显式指定的提交没推送到该分支就拒绝并说明。
 - `--stdin` 读入 JSON：`done`（做了什么）、`unfinished`（没做完的）、`next`（下一步建议）、`notes`（注意事项，可空），每项是若干短句；字段和长度受限，不接受其他字段。`from_ai` 记录作者（例如 “Claude Code · claude-opus-5-5”），缺省为 “AI”。
 - 预览完整展示卡片和仓库/分支/提交；用户在 AI 对话里同意后才确认（同群聊 send 规则）。确认时联网再核对一次。
-- **AI 怎么知道这条命令：** 可交接设备、命令（本机程序的绝对路径，运行时推导）、卡片字段和发送前预览要求与项目无关。Codex CLI 和 Antigravity 分别写一份全局说明。Claude Code 沿用项目本机说明。绝不改项目共享的 `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`。
-  - 两个开关，都默认关：工作目录里的 `CLAUDE.local.md`（`project_instructions`）和全局说明文件（`global_instructions`，打开前先给用户看写什么、写到哪）。Claude 会话钩子不归它们管，是各群工作目录卡片上的勾。写入位置和清理时机见下方实现说明。
+- **AI 怎么知道这条命令：** 可交接设备、命令（本机程序的绝对路径，运行时推导）、卡片字段和发送前预览要求与项目无关。Claude Code、Codex CLI 和 Antigravity 分别写一份全局说明。Claude Code 另有项目本机说明。绝不改项目共享的 `CLAUDE.md` / `AGENTS.md` / `GEMINI.md`。
+  - 两个开关，都默认开：工作目录里的 `CLAUDE.local.md`（`project_instructions`）和全局说明文件（`global_instructions`）。Claude 会话钩子不归它们管，是各群工作目录卡片上的勾。写入位置和清理时机见下方实现说明。
   - 「接着做」交给 AI 的交接单末尾也附同样的规则，并带 `--continues <本卡片 id>`。
   - 不做「复制交接指令」按钮。
 - **网页版 AI 的退路：** 设备聊天里有「粘贴交接卡片」：用户粘贴网页版 AI 按格式写出的 JSON（同上字段，另需仓库/分支/提交），预览确认后发送，核对规则相同。
@@ -172,10 +172,10 @@ main.py send-status TASK_ID
 - Codex CLI 的 `codex.exe` 包含 `Failed to read global AGENTS.md instructions` 和 `codex-home/src/instructions/mod.rs`。全局文件为 `$CODEX_HOME/AGENTS.md`，未设置时为 `~/.codex/AGENTS.md`。
 - Antigravity 的 `agy.exe` 包含 `/.gemini/GEMINI.md`，全局文件为 `~/.gemini/GEMINI.md`。
 
-Dot Bridge 自有数据留在安装目录内。只有集成其他软件时才写入对方指定的位置，限制为最小的可识别内容。全部经 `swall/hooks.py` 一处写、记在 `data/hook_folders.json`、按同一套规则撤。不经用户打开不写：工作目录里的交接说明归 `project_instructions`，全局说明归 `global_instructions`，都默认关；全局说明打开时先列出要写的文件和整段内容，后端只认带确认值（`global_confirm`）的打开，并且只写当时列出的文件。设置中列明位置，允许关闭（只删本安装写的那一段），卸载时清理。偏好和设备状态返回三语说明 `project_instructions_status` 和实际说明文件、会话钩子的路径列表 `project_instructions_files`。
+Dot Bridge 自有数据留在安装目录内。只有集成其他软件时才写入对方指定的位置，限制为最小的可识别内容。全部经 `swall/hooks.py` 一处写、记在 `data/hook_folders.json`、按同一套规则撤。两个说明开关默认开启，升级保留已保存的关闭选择。设置中列明位置，允许关闭（只删本安装写的那一段），卸载时清理。偏好和设备状态返回三语说明 `project_instructions_status` 和实际说明文件、会话钩子的路径列表 `project_instructions_files`。
 
 - 全局文件的主目录在运行时推导。工具目录不存在就报告未安装并跳过。每个文件只写一段 BEGIN/END Dot Bridge 规则，保留标记外原始字节和换行，原子替换，不添加 BOM。遇到无效 UTF-8 或标记歧义时不改文件并提示。
-- 设备名单变化、语言变化、开关打开时刷新全局规则；启动时只更新已写的段，不新写（用户手工删掉的段不补回，之后才装的工具要重新打开才写）。关闭开关、既无群组也无可交接设备或卸载时清理。取消关联时同步更新群组目录。
+- 启动、升级、设备名单变化、语言变化和开关打开时刷新说明，原地更新旧登记的段落，并写入新安装的工具。用户手工删除的段落不补回。登记表保存新写入段落的摘要，能识别出标记内有改动时保留并提示。关闭开关、既无群组也无可交接设备或卸载时清理。取消关联时同步更新群组目录。
 - Claude 在关联或确认接手项目后写入，名单变化时刷新。已被 Git 跟踪、标记不完整或忽略规则未生效时跳过并提示。只在 Git 的 `info/exclude` 追加本机排除项，不改共享说明和 `.gitignore`。取消关联或退群时清理该项目。卸载调用 `swall.hooks.clear(root)`（由 `install_snapshot.unmerge_all` 调），返回未清理项目及原因的列表。
 
 ### 设备附件

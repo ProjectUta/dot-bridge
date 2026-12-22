@@ -126,15 +126,15 @@
 }
 ```
 
-返回的 `project_instructions` 为工作目录里的交接说明（`CLAUDE.local.md`）开关，`global_instructions` 为全局 AI 说明开关，两者都只在用户打开后为 true。`global_instructions_preview` 是打开全局说明时会写什么、写到哪：`files`（各工具现有的全局说明文件）、`missing`（未安装而跳过的工具）、`body`（要写的那一段，没有群也没有别的设备时为空）和 `confirm`（打开时要带回的确认值）。`project_instructions_status` 是本地化说明，说明写入位置、未安装的工具、Git 已跟踪而没写的文件夹和更新失败情况。`project_instructions_files` 是当前含本安装的说明段、Git 排除文件里本安装加的行或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。这些全部经 `swall/hooks.py` 一处写、一张登记表（`data/hook_folders.json`）记、按同一套规则撤。
+返回的 `project_instructions` 为工作目录里的交接说明（`CLAUDE.local.md`）开关，`global_instructions` 为全局 AI 说明开关，两者都默认为 true，已保存的 false 继续生效。`global_instructions_preview` 是打开全局说明时会写什么、写到哪：`files`（配置目录已存在的工具的全局说明文件路径）、`missing`（未安装而跳过的工具）、`body`（要写的那一段，没有群也没有别的设备时为空）。`project_instructions_status` 是本地化说明，说明写入位置、未安装的工具、Git 已跟踪而没写的文件夹和更新失败情况。`project_instructions_files` 是当前含本安装的说明段、Git 排除文件里本安装加的行或本安装 Claude 会话钩子的文件绝对路径数组，去重排序，无写入时为 `[]`。这些全部经 `swall/hooks.py` 一处写、一张登记表（`data/hook_folders.json`）记、按同一套规则撤。
 
 ### `client_set_preferences(values)`
 
 写锁。传入一个非空对象，可单独或一起修改下列字段。全部通过校验后一次保存，其他字段保持原值。
 
 - `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
-- `project_instructions` 仅接受布尔值，默认关。打开时在各关联工作目录和「接着做」的文件夹写 `CLAUDE.local.md` 里的交接说明段（先写进该仓库自己的 Git 排除文件；Git 已跟踪它时不写，状态里说明），之后关联的文件夹也写；关闭时只删这一段，用户自己的内容不动。会话钩子不归它管，是各群“工作目录…”卡片上的勾选（见 `client_link_workdir`）。
-- `global_instructions` 仅接受布尔值，默认关。打开时必须同时带 `global_confirm`（`client_preferences` 的 `global_instructions_preview.confirm`），即窗口已经给用户看过写什么、写到哪；内容已变时返回 `code: "preview_changed"`，什么都不写。打开后只写当时给看的那些文件（Claude Code 全局 `CLAUDE.md`、Codex CLI 全局 `AGENTS.md`、Antigravity 全局 `GEMINI.md` 中存在的），以后才装的工具要重新打开才写。关闭时只删这一段。启动、升级、换语言、设备名单变化只更新已写的段，不新写。
+- `project_instructions` 仅接受布尔值，默认开。打开时在各关联工作目录和「接着做」的文件夹写 `CLAUDE.local.md` 里的交接说明段（先写进该仓库自己的 Git 排除文件；Git 已跟踪它时不写，状态里说明），之后关联的文件夹也写；关闭时只删这一段，用户自己的内容不动。会话钩子不归它管，是各群“工作目录…”卡片上的勾选（见 `client_link_workdir`）。
+- `global_instructions` 仅接受布尔值，默认开。有群或其他可交接设备时，在已有的工具配置目录中写入全局说明（Claude Code 的 CLAUDE.md、Codex CLI 的 AGENTS.md、Antigravity 的 GEMINI.md）。关闭或没有群和其他可交接设备时撤下这一段。启动、升级、换语言和设备名单变化时会发现新安装的工具，并原地更新旧段落。两种说明都不自动补回用户手动删除的段落，检测到标记内有改动时保留原文并提示。
 - `group_list_quiet_open` 仅接受布尔值，默认 false：侧边栏群列表末尾“较久没有动静”是否展开，随 `drawer_data` 返回。
 - `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。添加群组和群的“工作目录…”卡片在本机找工作目录时看它本身、它下一层的文件夹和它的 `owner/name` 子目录，找到的只列出来让用户选，不自动填（见 `client_add_group_check`）。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
 
