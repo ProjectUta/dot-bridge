@@ -24,6 +24,80 @@ GITHUB = re.compile(r"https://github\.com/[a-z0-9_-]+/[a-z0-9_.-]+/?", re.I | re
 _CHILD_ERROR_MODE = 0x0001 | 0x0002 | 0x8000  # FAILCRITICALERRORS, NOGPFAULTERRORBOX, NOOPENFILEERRORBOX
 
 
+_SECURITY = "/usr/bin/security"
+_KEYCHAIN = re.compile(r'^\s*"(/[^"\x00-\x1f]+\.keychain(?:-db)?)"\s*$')
+_KEYCHAIN_TIMEOUT = 5    # seconds for all of it: a keychain that does not answer must not hold up Git
+_KEYCHAIN_RETRY = 600    # seconds until a process tries again after a failure
+_keychain_lock = Lock()
+_keychain_next = {}      # by private HOME: when to look again (time.monotonic), None once it is as it should be
+
+
+def _security(home, deadline, *args):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise subprocess.TimeoutExpired(_SECURITY, _KEYCHAIN_TIMEOUT)
+    return subprocess.run([_SECURITY, *args], env=dict(PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(home)),
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=left)
+
+
+def _keychain_state(home, account, deadline):
+    """(search list, default) for HOME, keeping only the keychains in this account's own folder."""
+    own = account / "Library/Keychains"
+
+    def read(command):
+        done = _security(home, deadline, command, "-d", "user")
+        if done.returncode:
+            return []
+        paths = [m[1] for line in done.stdout.decode("utf-8", "replace").splitlines() if (m := _KEYCHAIN.match(line))]
+        return [path.removesuffix("-db") for path in paths
+                if Path(path).is_relative_to(own) and Path(path).resolve().is_relative_to(own.resolve())]
+
+    default = read("default-keychain")
+    return read("list-keychains"), default[0] if len(default) == 1 else None
+
+
+def _mirror_keychains(home, deadline):
+    """Whether the private HOME has the account's own list and default now."""
+    import pwd
+    account = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    wanted = _keychain_state(account, account, deadline)
+    if not wanted[0] or wanted[1] is None:
+        return False
+    if _keychain_state(home, account, deadline) == wanted:
+        return True
+    preferences = home / "Library/Preferences"
+    for folder in (home / "Library", preferences):
+        if os.path.lexists(folder) and (folder.is_symlink() or not folder.is_dir()):
+            return False
+        folder.mkdir(mode=0o700, exist_ok=True)
+    if (preferences / "com.apple.security.plist").is_symlink():   # `security` would write through it
+        return False
+    _security(home, deadline, "list-keychains", "-d", "user", "-s", *wanted[0])
+    _security(home, deadline, "default-keychain", "-d", "user", "-s", wanted[1])
+    return _keychain_state(home, account, deadline) == wanted
+
+
+def _mac_keychains(home):
+    """macOS reads the user's keychains from $HOME/Library/Preferences.
+
+    In the private HOME the search list and the default keychain are empty, so gh
+    can neither read the token it stored in the login keychain (401) nor store a
+    new one. Mirror the account's own list and default into the private HOME,
+    repairing a stale or partial copy. Once per process when it works; a failure
+    leaves gh logged out, as before, and is tried again after a while. Other threads
+    wait for the first one, so that gh never starts on half of it.
+    """
+    key = str(home)
+    with _keychain_lock:
+        due = _keychain_next.get(key, 0)
+        if due is None or time.monotonic() < due:
+            return
+        done = False
+        with suppress(OSError, KeyError, RuntimeError, subprocess.SubprocessError):
+            done = _mirror_keychains(home, time.monotonic() + _KEYCHAIN_TIMEOUT)
+        _keychain_next[key] = None if done else time.monotonic() + _KEYCHAIN_RETRY
+
+
 def _suppress_dialogs():
     if os.name == "nt":
         import ctypes
@@ -235,6 +309,8 @@ class Tools:
             # A snapshot preview can run before the destination exists.
             if private.parent.is_dir():
                 home.mkdir(mode=0o700, exist_ok=True)
+                if sys.platform == "darwin":
+                    _mac_keychains(home)
             env.update(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home))
             if os.name == "nt":
                 env["HOMEDRIVE"], env["HOMEPATH"] = os.path.splitdrive(home)

@@ -3,7 +3,7 @@ import os
 import tempfile
 import subprocess
 
-from swall import desktop, health, i18n
+from swall import desktop, health, i18n, toolrun
 from swall.tray import core
 
 # With no language saved, everything Dot Bridge says is in the display language of the computer (i18n.effective). The
@@ -17,6 +17,11 @@ i18n._mac_preferred_languages = lambda: ["zh-Hans"]
 _home = tempfile.TemporaryDirectory()
 os.environ.pop("CLAUDE_CONFIG_DIR", None)
 os.environ.update(HOME=_home.name, USERPROFILE=_home.name, CODEX_HOME=os.path.join(_home.name, ".codex"))
+
+# Every private Git home a test makes would run the Mac's `security` four times. MAC_KEYCHAINS is the real step
+# (tests.test_toolrun).
+MAC_KEYCHAINS = toolrun._mac_keychains
+toolrun._mac_keychains = lambda home: None
 
 # 测试进程里不许真的设 faulthandler 自限或 SIGTERM 处理；忘了注入的测试会抛 ForbiddenInTests（TST-2）。
 health.TEST_MODE = True

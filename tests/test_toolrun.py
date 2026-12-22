@@ -5,11 +5,13 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import threading
 import unittest
 from unittest.mock import patch
 
 from swall import gitio, identity, send, toolrun
 import install_snapshot
+from tests import MAC_KEYCHAINS
 
 
 class LauncherTests(unittest.TestCase):
@@ -312,3 +314,151 @@ class LaunchBoundaryTests(unittest.TestCase):
                 command = ast.unparse(node)
                 self.assertNotRegex(command, r"""(?i)\b(?:git|gh)(?:\.exe)?\b""", f"{path.name}:{node.lineno}")
         self.assertNotIn("/usr/bin/git ", (base / "install_mac.sh").read_text("utf-8"))
+
+
+class MacKeychainTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.account = self.base / "account"
+        self.home = self.base / "data/git-home"
+        self.home.mkdir(parents=True)
+        entry = type("Entry", (), {"pw_dir": str(self.account)})
+        if os.name != "nt":
+            pwd = patch("pwd.getpwuid", return_value=entry)
+            pwd.start()
+            self.addCleanup(pwd.stop)
+        later = patch.object(toolrun, "_keychain_next", {})
+        self.next = later.start()
+        self.addCleanup(later.stop)
+        self.login = str(self.account / "Library/Keychains/login.keychain")
+        self.outside = str(self.base / "elsewhere.keychain")
+        # What `security` keeps for each HOME: [search list, default]. It takes what is set.
+        self.state = {str(self.account): [[self.login, self.outside], [self.login]], str(self.home): [[], []]}
+        self.writes, self.deaf = [], False
+
+    def security(self, args, *, env, **kwargs):
+        self.assertEqual(args[0], toolrun._SECURITY)
+        self.assertEqual(set(env), {"HOME", "PATH"})
+        self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+        self.assertLessEqual(kwargs["timeout"], 5)
+        which = ("list-keychains", "default-keychain").index(args[1])
+        if "-s" in args:
+            self.writes.append((env["HOME"], args[1:]))
+            if not self.deaf:
+                self.state[env["HOME"]][which] = args[args.index("-s") + 1:]
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+        rows = self.state[env["HOME"]][which]
+        return subprocess.CompletedProcess(args, 0 if rows else 1, "".join(f'    "{p}-db"\n' for p in rows).encode(), b"")
+
+    def prepare(self):
+        with patch.object(subprocess, "run", side_effect=self.security) as run:
+            MAC_KEYCHAINS(self.home)
+        return run.call_count
+
+    @unittest.skipIf(os.name == "nt", "macOS keychains")
+    def test_mirrors_the_account_list_and_default_into_the_private_home_once(self):
+        self.prepare()
+        # Only keychains of this account are copied, the default included.
+        self.assertEqual(self.writes, [(str(self.home), ["list-keychains", "-d", "user", "-s", self.login]),
+                                       (str(self.home), ["default-keychain", "-d", "user", "-s", self.login])])
+        self.assertTrue((self.home / "Library/Preferences").is_dir())
+        self.assertEqual(self.prepare(), 0)
+
+    @unittest.skipIf(os.name == "nt", "macOS keychains")
+    def test_matching_state_is_left_alone_and_stale_state_is_repaired(self):
+        self.state[str(self.home)] = [[self.login], [self.login]]
+        self.prepare()
+        self.assertEqual(self.writes, [])
+        self.next.clear()
+        self.state[str(self.home)] = [[self.login], []]
+        self.prepare()
+        self.assertEqual([w[1][0] for w in self.writes], ["list-keychains", "default-keychain"])
+
+    @unittest.skipIf(os.name == "nt", "macOS keychains")
+    def test_a_failure_is_tried_again_only_after_a_while(self):
+        with patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("security", 5)) as run:
+            MAC_KEYCHAINS(self.home)
+            MAC_KEYCHAINS(self.home)
+        self.assertEqual(run.call_count, 1)
+        self.next[str(self.home)] = 0
+        self.deaf = True                                  # `security` says it did, and did not
+        self.prepare()
+        self.assertIsNotNone(self.next[str(self.home)])
+        self.assertEqual(self.prepare(), 0)
+        self.next[str(self.home)], self.deaf = 0, False
+        self.prepare()
+        self.assertIsNone(self.next[str(self.home)])
+
+    @unittest.skipIf(os.name == "nt", "macOS keychains")
+    def test_all_of_it_has_one_deadline(self):
+        clock = [100.0]
+
+        def slow(args, **kwargs):
+            clock[0] += 3
+            return self.security(args, **kwargs)
+        with patch.object(toolrun.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(subprocess, "run", side_effect=slow) as run:
+            MAC_KEYCHAINS(self.home)
+        self.assertEqual((run.call_count, self.writes), (2, []))
+
+    @unittest.skipIf(os.name == "nt", "macOS keychains")
+    def test_another_thread_waits_until_it_is_done(self):
+        started, go, second = threading.Event(), threading.Event(), []
+
+        def held(args, **kwargs):
+            started.set()
+            self.assertTrue(go.wait(10))
+            return self.security(args, **kwargs)
+        with patch.object(subprocess, "run", side_effect=held):
+            first = threading.Thread(target=MAC_KEYCHAINS, args=(self.home,))
+            first.start()
+            self.assertTrue(started.wait(10))
+            other = threading.Thread(target=lambda: (MAC_KEYCHAINS(self.home), second.append(list(self.writes))))
+            other.start()
+            other.join(.2)
+            self.assertEqual(second, [])
+            go.set()
+            first.join(10)
+            other.join(10)
+        self.assertEqual([len(writes) for writes in second], [2])
+
+    @unittest.skipIf(os.name == "nt", "macOS keychains")
+    def test_links_and_keychains_elsewhere_change_nothing(self):
+        target = self.base / "target"
+        target.mkdir()
+        library, plist = self.home / "Library", self.home / "Library/Preferences/com.apple.security.plist"
+        library.symlink_to(target, target_is_directory=True)
+        self.prepare()
+        self.assertEqual((self.writes, list(target.iterdir())), ([], []))
+        library.unlink()
+        plist.parent.mkdir(parents=True)
+        plist.symlink_to(target / "account.plist")
+        self.next.clear()
+        self.prepare()
+        self.assertEqual(self.writes, [])
+        shutil.rmtree(library)
+        keychains = self.account / "Library/Keychains"
+        keychains.mkdir(parents=True)
+        (keychains / "linked.keychain-db").symlink_to(self.outside + "-db")
+        for source in ([[], [self.login]], [[self.login], []], [[self.outside], [self.outside]],
+                       [[self.login], [str(keychains / "../../../elsewhere.keychain")]],
+                       [[self.login], [str(keychains / "linked.keychain")]]):
+            self.next.clear()
+            self.state[str(self.account)] = source
+            self.prepare()
+            self.assertEqual(self.writes, [])
+            self.assertFalse(os.path.lexists(library))
+
+    def test_environment_prepares_the_list_only_on_macos(self):
+        root = self.base / "install"
+        (root / "data").mkdir(parents=True)
+        exe = Path(sys.executable).resolve()
+        tools = toolrun.Tools(dict(git_path=str(exe), gh_path=str(exe), repos=[]), root=root)
+        for platform, expected in (("darwin", 1), ("linux", 0), ("win32", 0)):
+            with patch.object(sys, "platform", platform), patch.object(toolrun, "_mac_keychains") as prepare:
+                tools.environment()
+            self.assertEqual(prepare.call_count, expected, platform)
+            if expected:
+                prepare.assert_called_once_with(root / "data/git-home")
