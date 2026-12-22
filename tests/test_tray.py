@@ -1068,7 +1068,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
             api._drawer_open = opened
             self.assertIs(win.ResidentTray.sidebar_open(resident), opened)
         # Tucked away at its edge it is open but out of sight: a click brings it out at once.
-        api._drawer_open, api._drawer_dock = True, [0, 0, 1280, 800]
+        api._drawer_open, api._drawer_dock, api._drawer_auto_hide = True, [0, 0, 1280, 800], True
         api._dock.opened()
         self.assertTrue(api._dock.tuck())
         self.assertIs(win.ResidentTray.sidebar_open(resident), False)

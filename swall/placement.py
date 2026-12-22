@@ -105,6 +105,13 @@ def snap(rect, monitors):
     return monitor, side
 
 
+def past_half(rect, work, side):
+    """For a snapped sidebar, measure the actual release width before resizing it to DOCK_WIDTH."""
+    x, _, width, _ = rect
+    outside = work[0] - x if side == "left" else x + width - work[2]
+    return outside * 2 > width
+
+
 def docked_on(bounds, side, monitors):
     """Where a sidebar docked at side of the display with bounds goes now: (rect, bounds of that display, side).
     A display that is gone is the primary one (find). If that side of it is not an outer one (any more), it floats

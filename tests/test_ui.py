@@ -1841,6 +1841,46 @@ require("./mock.js");
             reveal()
             self.assertEqual((api._drawer_dock, api._drawer_inner), ([0, 0, 1280, 800], None))
 
+    def test_auto_hide_threshold(self):
+        displays = [((0, 0, 1280, 800), (40, 0, 1240, 752))]
+        api = self.api
+        api._drawer_card, api._dock_native, api._drawer_open = Mock(), self._Native(), True
+        for side, edge in (("left", 40), ("right", 920)):
+            for outside in (161, 160, 159, 0, -8):
+                with self.subTest(side=side, outside=outside):
+                    x = edge + (outside if side == "right" else -outside)
+                    webui._drawer_dropped(api, [x, 10, 320, 600], Mock(), displays)
+                    self.assertEqual(api._drawer_rect, [edge, 0, 320, 752])
+                    saved = webui.backends.read_settings(self.store.data)
+                    self.assertIs(saved["drawer_auto_hide"], outside > 160)
+                    self.assertEqual(webui._docked_side(api), side if outside > 160 else False)
+                    if outside <= 160:
+                        self.assertEqual(webui._dock_step(api, 1.), webui._DOCK_IDLE)
+                        self.assertFalse(api._dock.tuck())
+        card = Mock(motion=Mock(origin=None))
+        card.motion.bounds.return_value = [-111, 0, 301, 600]
+        with patch.object(webui, "_monitors", return_value=displays):
+            webui._mac_window_moved(api, "drawer", card)
+        self.assertEqual(webui._docked_side(api), "left")
+        displays.append(((-1280, 0, 0, 800), (-1280, 0, 0, 800)))
+        webui._drawer_dropped(api, [-121, 0, 320, 600], Mock(), displays)
+        self.assertFalse(webui._docked_side(api))
+        self.assertIs(webui.backends.read_settings(self.store.data)["drawer_auto_hide"], False)
+
+    def test_auto_hide_restore(self):
+        from unittest.mock import MagicMock
+        displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        for extra, expected in (({}, False), ({"drawer_auto_hide": True}, "left")):
+            webui.backends.update_settings(self.store.data, dict(
+                drawer_docked={"monitor": list(displays[0][0]), "side": "left"}, **extra))
+            binding = Mock(screens=[])
+            binding.create_window.side_effect = [MagicMock(), MagicMock()]
+            with FileLock(self.store.data / "ui.lock", None) as lock, patch.object(sys, "platform", "linux"), \
+                    patch.object(webui, "_monitors", return_value=displays):
+                webui._start_shell(binding, self.api, lock.token, None, None)
+            self.assertEqual(self.api._drawer_rect, [0, 0, 320, 752])
+            self.assertEqual(webui._docked_side(self.api), expected)
+
     def test_started_beside_a_display_on_its_docked_side_it_floats_until_the_side_is_outer(self):
         from unittest.mock import MagicMock
         displays = [((0, 0, 1280, 800), (0, 0, 1280, 752)), ((1280, 0, 2560, 1024), (1280, 0, 2560, 976))]
@@ -3665,6 +3705,7 @@ function load(platform, hash, search = "") {
                 self.api._drawer_dock = None
                 self.assertFalse(card.motion.docked())
                 self.api._drawer_dock = [0, 0, 1280, 800]
+                self.api._drawer_auto_hide = True
                 self.assertEqual(card.motion.docked(), "right")
                 self.api._drawer_side = "left"     # it slides past the edge it is docked to
                 self.assertEqual(card.motion.docked(), "left")
@@ -3797,6 +3838,7 @@ function load(platform, hash, search = "") {
         api._drawer_card, api._present_chat = Mock(visible=False, closing=True, motion=None), Mock()
         api._drawer_open = True
         api._drawer_dock = [0, 0, 1280, 800]   # docked: a command can tuck it away
+        api._drawer_auto_hide = True
 
         def asked(trigger, tucked=True):
             if tucked:
@@ -4307,6 +4349,7 @@ function load(platform, hash, search = "") {
         api._chat_card, api._present_chat = cards[1], cards[1].request
         api._drawer_open = False
         api._drawer_rect, api._drawer_dock = [960, 0, 320, 752], [0, 0, 1280, 800]
+        api._drawer_auto_hide = True
         self.assertTrue(api.toggle_drawer(True)["drawer_open"])
         self.assertTrue(api.open_chat(self.item["repo"])["ok"])
         self._until(lambda: all(card.visible and card.refreshable.is_set() for card in cards), "both shown")
@@ -4352,9 +4395,9 @@ function load(platform, hash, search = "") {
         native = self._Native()
         api = self.api
         api._drawer_card, api._dock_native, api._drawer_open = card, native, True
-        api._drawer_dock, api._drawer_side = [0, 0, 1280, 800], "left"
         api._dock.opened()
         displays = [((0, 0, 1280, 800), (0, 0, 1280, 752))]
+        webui._drawer_dropped(api, [-161, 0, 320, 752], Mock(), displays)
         with patch.object(webui, "_monitors", return_value=displays):
             native.samples = [(True, False, False), (False, False, False), (False, False, False)]
             for moment in (10., 10., 10.5):
@@ -4382,6 +4425,7 @@ function load(platform, hash, search = "") {
         api = self.api
         api._drawer_card, api._dock_native, api._drawer_open = card, native, True
         api._drawer_dock = [0, 0, 1280, 800]
+        api._drawer_auto_hide = True
         api._dock.opened()
 
         def steps(samples, moments):
@@ -4416,6 +4460,7 @@ function load(platform, hash, search = "") {
         api = self.api
         api._drawer_card, api._dock_native, api._drawer_open = card, native, True
         api._drawer_dock = [0, 0, 1280, 800]
+        api._drawer_auto_hide = True
         api._dock.opened()
         api._dock.tuck()
         with patch.object(webui, "_monitors", return_value=[((0, 0, 1280, 800), (0, 0, 1280, 752))]):
@@ -4468,6 +4513,7 @@ function load(platform, hash, search = "") {
         api._drawer_card, api._present_chat, api._dock_native = card, Mock(), native
         api._drawer_open, api._chat_open = True, True
         api._drawer_dock = [0, 0, 1280, 800]
+        api._drawer_auto_hide = True
         api._dock.opened()
         with patch.object(webui, "_drawer_buried", return_value=False):
             webui._toggle_requested(api, 5)
@@ -4508,6 +4554,7 @@ function load(platform, hash, search = "") {
         api._drawer_card, api._present_chat, api._dock_native = card, Mock(), native
         api._drawer_open, api._chat_open = True, True
         api._drawer_dock = [0, 0, 1280, 800]
+        api._drawer_auto_hide = True
         api._dock.opened()
         api._dock.pointer(True, False, 1.)                      # the pointer has been on it
         with patch.object(sys, "platform", "darwin"):
@@ -4546,6 +4593,7 @@ function load(platform, hash, search = "") {
         api = self.api
         api._drawer_card, api._present_chat, api._dock_native = card, Mock(), native
         api._drawer_dock = [0, 0, 1280, 800]
+        api._drawer_auto_hide = True
         now, wall = [0.], 1_766_000_000_000              # monotonic seconds; the wall clock's ms at monotonic 0
         away, on, pressed = (False, False, False), (True, False, False), (False, True, False)
 
@@ -4618,6 +4666,7 @@ function load(platform, hash, search = "") {
         api = self.api
         api._drawer_card, api._present_chat, api._drawer_open = card, Mock(), True
         api._drawer_dock = [0, 0, 1280, 800]
+        api._drawer_auto_hide = True
         api._dock.opened()
         api._dock.tuck()
         webui._scan_open(api, [self.item["repo"], self.item["filename"]])
@@ -4649,6 +4698,7 @@ function load(platform, hash, search = "") {
         api = self.api
         api._drawer_card, api._present_chat = Mock(visible=True, closing=False, motion=None), Mock()
         api._dock_native, api._drawer_dock, api._drawer_open = self._Native(), [0, 0, 1280, 800], False
+        api._drawer_auto_hide = True
 
         def asked(trigger=None, **request):
             if trigger:
@@ -4696,6 +4746,7 @@ function load(platform, hash, search = "") {
         api = self.api
         api._window = api._chat_window = Mock(native=None)
         api._drawer_dock = [0, 0, 1280, 800]
+        api._drawer_auto_hide = True
 
         def show():
             directory = self.store.data / "ui-requests"
@@ -4748,6 +4799,7 @@ function load(platform, hash, search = "") {
         api = self.api
         api._drawer_card, api._dock_native, api._drawer_open = Mock(visible=False), native, True
         api._drawer_dock = [0, 0, 1280, 800]
+        api._drawer_auto_hide = True
         api._dock.opened()
         api._dock.tuck()
         api._dock.settled(False)
@@ -4792,6 +4844,7 @@ function load(platform, hash, search = "") {
         api = self.api
         api._window, api._drawer_card, api._dock_native, api._drawer_open = Mock(), card, native, True
         api._drawer_rect, api._drawer_dock = [1120, 25, 320, 875], [0, 0, 1440, 900]
+        api._drawer_auto_hide = True
         api._dock.opened()
         displays = [((0, 0, 1440, 900), (0, 25, 1440, 830))]          # the Dock came up
         stack, readers = self._mac_main_thread(displays)

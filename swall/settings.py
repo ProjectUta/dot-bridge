@@ -87,6 +87,7 @@ SCHEMA = {
     "drawer_bounds": Key(list, None),
     "drawer_docked": Key((dict, bool), None),
     "drawer_side": Key(str, None),
+    "drawer_auto_hide": Key(bool, False),
     "chat_bounds": Key(list, None),
     "chat_size": Key(list, None, legacy=True),
 }

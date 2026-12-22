@@ -21,7 +21,7 @@ PHASES = ("closed", "shown", "collapsing", "collapsed", "expanding")
 
 class DockState:
     def __init__(self, docked=lambda: False):
-        self.docked = docked        # whether the sidebar is docked now (the windows module knows its place)
+        self.docked = docked        # whether auto-hide is enabled on a currently outer edge
         self.phase = "closed"       # shown: on the screen, docked or floating; collapsed: only its tab is
         self.entered = False        # the pointer has been on it since it was last brought out by a command
         self.left_at = None         # when the pointer was first seen away from it, while it is out

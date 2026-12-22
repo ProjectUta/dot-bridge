@@ -452,7 +452,8 @@ class Api(ClientApi):
         self._drawer_dock = None  # bounds of the display it is docked to; None while it floats
         self._drawer_side = "right"   # the edge of that display it is docked to (the last one while it floats)
         self._drawer_inner = None  # docked, but floating on this display while its side is not an outer edge
-        self._dock = DockState(lambda: self._drawer_dock is not None)   # out, or tucked away at that edge
+        self._drawer_auto_hide = prefs.default("drawer_auto_hide")
+        self._dock = DockState(lambda: bool(_docked_side(self)))
         self._dock_native = None  # where the pointer is, the tab at the edge (win_dock, mac_dock), once windows exist
         self._dock_wake = Event()
         self._drawer_quiet = False  # the sidebar's next show leaves the keyboard where it is (the pointer brought it)
@@ -1568,8 +1569,8 @@ def _animating(card):
 
 
 def _docked_side(api):
-    """The side the sidebar is docked to, for its animator: it slides past that edge. False while it floats."""
-    return api._drawer_side if api._drawer_dock is not None else False
+    """Only a sidebar released more than halfway out slides past its edge."""
+    return api._drawer_side if api._drawer_auto_hide and api._drawer_dock is not None else False
 
 
 def _save_window(data, **values):
@@ -1586,15 +1587,19 @@ def _drawer_dropped(api, rect, place, monitors):
     place is lost)."""
     snapped = placement.snap(rect, monitors)
     side = api._drawer_side
+    auto_hide = False
     if snapped is None:
         target, dock = placement.floating(rect, monitors), None
     else:
         monitor, side = snapped
+        auto_hide = placement.past_half(rect, monitor[1], side)
         target, dock = placement.docked(monitor[1], side), list(monitor[0])
     if target != rect:
         place(target)
     api._drawer_rect, api._drawer_dock, api._drawer_side, api._drawer_inner = target, dock, side, None
-    _save_window(api._store.data, drawer_bounds=target,
+    api._drawer_auto_hide = auto_hide
+    api._dock.unseen()
+    _save_window(api._store.data, drawer_bounds=target, drawer_auto_hide=auto_hide,
                  drawer_docked={"monitor": dock, "side": side} if dock else False, drawer_side=side)
     api._dock_wake.set()
 
@@ -1691,8 +1696,8 @@ def _dock_step(api, now):
             dock.settled(True)
             api._drawer_quiet = False   # only for the show that brought it out
         return _DOCK_STEP
-    if dock.phase == "shown" and api._drawer_dock is None:
-        return _DOCK_IDLE         # floating: never tucked away
+    if dock.phase == "shown" and not _docked_side(api):
+        return _DOCK_IDLE
     seen = native.sample()   # (inside, pressed, on_tab), or None: nothing seen this time
     if seen is None:
         dock.unseen()
@@ -2799,6 +2804,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
     settings = api._settings()
     api._drawer_rect, api._drawer_dock, api._drawer_side = placement.sidebar(settings, monitors)
     kept = settings.get("drawer_docked")
+    api._drawer_auto_hide = isinstance(kept, dict) and prefs.value(settings, "drawer_auto_hide")
     if api._drawer_dock is None and kept is not False:   # docked, but a display is beside its side now
         api._drawer_inner = list(placement.find(kept.get("monitor") if isinstance(kept, dict) else None, monitors)[0])
     api._chat_rect = placement.chat(settings, monitors, api._drawer_rect, _CHAT_MIN_SIZE)
