@@ -5,9 +5,9 @@ the default group's layout. The folder a group lives in is its root (bridge_root
 config.json, never from a letter or a page); everything in it comes from paths(root). These paths are spelled here and
 nowhere else (tests.test_bridge_paths_static).
 
-This version joins, reads and sends only default groups: it recognizes the other groups' folders so that their traffic
-is neither reviewed as the default group's nor written by it, and it warns about names that a case-insensitive checkout
-would put into the same folder as another one.
+Each group is joined on its own, into a clone of its own that checks out its root alone (sparse): the default group's
+leaves the other groups' folders out. Every group's traffic is reviewed in its own root only and written there only
+(send._verify), and names that a case-insensitive checkout would put into the same folder as another one warn.
 """
 from dataclasses import dataclass
 from functools import cache
@@ -28,6 +28,19 @@ DOCUMENTS = ("PROTOCOL.md", "TEMPLATE.md", "contracts.md", "README.md", "VERSION
 SPARSE_BEFORE = b"/" + DEFAULT_ROOT.encode("ascii") + b"/\n"
 EXCLUDE_GROUPS = b"!/" + GROUPS.encode("ascii") + b"/"
 SPARSE = SPARSE_BEFORE + EXCLUDE_GROUPS + b"\n"
+
+
+def sparse(root):
+    """The sparse checkout of the clone of the group whose root is root: its own folder and nothing else."""
+    paths(root)   # a group's root, or ValueError
+    return SPARSE if root == DEFAULT_ROOT else b"/" + root.encode("ascii") + b"/\n"
+
+
+def subgroup_name(root):
+    """The folder name of the group whose root is root, None for the default group: what its comments on GitHub
+    begin with ([name]), and what this device may show of it before its GROUP.md is reviewed."""
+    paths(root)
+    return None if root == DEFAULT_ROOT else root[len(GROUPS) + 1:]
 
 
 @dataclass(frozen=True)
@@ -97,6 +110,12 @@ def in_other_group(root, path):
     """Whether path is under .bridge/groups/ and not in the group whose root is root: a group there, or a name there
     that is none. By its prefix alone (not owns): a malformed path there counts too."""
     return path.startswith(GROUPS + "/") and (root == DEFAULT_ROOT or not path.startswith(root + "/"))
+
+
+def in_another_group(root, path):
+    """Whether path is in the folder of a group other than the one whose root is root: another group's under
+    .bridge/groups/ (in_other_group), or, for a group there, the default group's (owns)."""
+    return in_other_group(root, path) or root != DEFAULT_ROOT and owns(DEFAULT_ROOT, path)
 
 
 def in_bridge(path):

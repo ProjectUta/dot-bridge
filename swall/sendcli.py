@@ -92,15 +92,15 @@ def _profile_diff(git, tip, preview):
 
 
 def _others_only(git, root, reviewed, tip):
-    """Whether the commits after the reviewed one touched other groups' folders under .bridge/groups/ (other than
-    the group's own root, bridgeroot.in_other_group) and nothing else, so that this group's files and the rest are
-    as reviewed, and the tip has no name that a checkout could take for another (bridgeroot.tree_alarms). Another
-    group sending on the same branch then does not stop a draft."""
+    """Whether the commits after the reviewed one touched other groups' folders (under .bridge/groups/ other than
+    the group's own root, and for a group there also the default group's: bridgeroot.in_another_group) and nothing
+    else, so that this group's files and the rest are as reviewed, and the tip has no name that a checkout could
+    take for another (bridgeroot.tree_alarms). Another group sending on the same branch then does not stop a draft."""
     try:
         if not git.is_ancestor(reviewed, tip):
             return False
         paths = [path for _, path, *_ in git.changes_since(reviewed, tip)]
-        return (bool(paths) and all(bridgeroot.in_other_group(root, path) for path in paths)
+        return (bool(paths) and all(bridgeroot.in_another_group(root, path) for path in paths)
                 and not bridgeroot.tree_alarms(git, tip))
     except GitError:
         return False

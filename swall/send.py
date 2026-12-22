@@ -195,9 +195,14 @@ def gh_command(config, runner, *, timeout):
     return tools.path("gh"), partial(_gh, timeout=timeout, tools=tools)
 
 
-def mention_body(sha, recipients):
+def mention_body(sha, recipients, group=None):
+    """The comment that @mentions the recipients of a letter. group: the folder name of a group that is not the
+    repository's default one (bridgeroot.subgroup_name): the comment begins with [group], so that someone in more
+    than one group of the repository sees which; never a name this device or GROUP.md gives the group. The default
+    group's comment is as it always was (a comment is not posted twice when it is there word for word)."""
     mentions = " ".join("@" + name for name in recipients)
-    return f"{mentions} 有新信，请在 Dot Bridge 查看。提交 {sha}"  # i18n: letter
+    body = f"{mentions} 有新信，请在 Dot Bridge 查看。提交 {sha}"  # i18n: letter
+    return f"[{group}] {body}" if group else body
 
 
 def _post(config, repo, store, sha, filename, recipients, runner, *, refresh=None):
@@ -221,7 +226,7 @@ def _post(config, repo, store, sha, filename, recipients, runner, *, refresh=Non
                 state["mentions"][key] = "skipped"
                 state["mention_retries"].pop(key, None)
             return "没有在群的提醒对象"  # i18n: cli
-        body = mention_body(sha, recipients)
+        body = mention_body(sha, recipients, bridgeroot.subgroup_name(_own(repo).root))
         executable, runner = gh_command(config, runner, timeout=90)
         with store.edit() as state:
             state["mentions"][key] = "pending"
@@ -401,6 +406,25 @@ def require_new_bridge(git, base):
         raise ValueError("远端已有 .bridge，请改用 add-group 加入")
 
 
+def require_new_subgroup(git, base, root):
+    """Another group may be made at root (.bridge/groups/<name>) at base: the repository's default group is there
+    (PROTOCOL.md a plain file), it is no device repository, .bridge/groups is a folder if it is there at all, and no
+    name in it is the new one's in any case (a checkout may take one for the other)."""
+    name = bridgeroot.subgroup_name(root)
+    if name is None:
+        raise ValueError("不是子群的文件夹")
+    top = git.objects(base, bridgeroot.DEFAULT_ROOT)
+    if top.get("PROTOCOL.md", (None,))[0] not in (b"100644", b"100755") or "DEVICES" in top:
+        raise ValueError("这个仓库还没有默认群（或是设备仓库），不能新建子群")
+    if any(bridgeroot.same_name(other, "groups") and other != "groups" for other in top):
+        raise ValueError("子群所在的文件夹不是普通目录")
+    folder = top.get("groups")
+    if folder is not None and folder[0] != b"040000":
+        raise ValueError("子群所在的文件夹不是普通目录")
+    if folder is not None and any(bridgeroot.same_name(other, name) for other in git.objects(base, bridgeroot.GROUPS)):
+        raise ValueError("这个仓库里已有同名的群（不分大小写）")
+
+
 def agents_append(git, base):
     """建桥唯一允许的桥外修改。保留原文件字节、模式和换行。"""
     names = git.run("ls-tree", "-z", "--name-only", base).stdout.split(b"\0")
@@ -421,18 +445,24 @@ def agents_append(git, base):
     return mode, mode if entry else b"100644", original + gap + AGENTS_LINE.encode() + newline
 
 
-def _verify(git, base, candidate, changes, *, create_bridge=False):
+def _verify(git, base, candidate, changes, *, root=bridgeroot.DEFAULT_ROOT, create_bridge=False):
+    """The candidate commit is base and changes, nothing else, and every path it writes is a file of the group whose
+    root is root (bridgeroot.owns: the default group's leaves the other groups' folders alone, another group's is its
+    own folder). create_bridge: it creates that group, with exactly its files (paths(root).bridge_files); a new
+    default group may also add the line to AGENTS.md, a new other group nothing outside its folder."""
     paths = set(changes)
     if create_bridge:
-        require_new_bridge(git, base)
-        if "AGENTS.md" in paths:
-            if changes["AGENTS.md"] != agents_append(git, base):
-                raise ValueError("AGENTS.md 只能追加已预览的建桥提示")
-            paths.remove("AGENTS.md")
-        if paths != bridgeroot.paths(bridgeroot.DEFAULT_ROOT).bridge_files:
+        if bridgeroot.subgroup_name(root) is None:
+            require_new_bridge(git, base)
+            if "AGENTS.md" in paths:
+                if changes["AGENTS.md"] != agents_append(git, base):
+                    raise ValueError("AGENTS.md 只能追加已预览的建桥提示")
+                paths.remove("AGENTS.md")
+        else:
+            require_new_subgroup(git, base, root)
+        if paths != bridgeroot.paths(root).bridge_files:
             raise ValueError("建桥提交的文件集合必须与标准模板一致")
-    # The default group never writes into another group's folder (.bridge/groups/).
-    if not all(bridgeroot.owns(bridgeroot.DEFAULT_ROOT, path) for path in paths):
+    if not all(bridgeroot.owns(root, path) for path in paths):
         raise ValueError("发信提交的路径必须全部位于 .bridge/ 下")
     modes = {path: (old, new) for path, (old, new, _) in changes.items()}
     if (git.text("show", "-s", "--format=%P", candidate) != base
@@ -592,7 +622,7 @@ def _publish(config, repo, git, store, key, item, preview, *, expected_blob=None
         message = "回复信件" if preview else "标记已读"  # i18n: wire
         if not candidate or plan["base"] != base or git.text("show", "-s", "--format=%B", candidate) != message:
             candidate = _build(git, base, changes, message, store.data)
-        _verify(git, base, candidate, changes)
+        _verify(git, base, candidate, changes, root=_own(repo).root)
         plan = {"candidate": candidate, "base": base,
                 "filename": preview.filename if preview else None, "reply_hash": reply_hash,
                 "body_length": preview.body_length if preview else None,
@@ -1081,7 +1111,7 @@ def _deliver_compose(config, repo, store, recipients, letter_type, subject, body
             message = "回复信件" if letter_type == "回复" else "发送新信"  # i18n: wire
             if not candidate or plan.get("base") != base:
                 candidate = _build(git, base, changes, message, store.data)
-            _verify(git, base, candidate, changes)
+            _verify(git, base, candidate, changes, root=own.root)
             if task:
                 with store.edit() as state:
                     latest = state["repos"].get(group_key(repo), {})

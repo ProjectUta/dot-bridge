@@ -61,16 +61,13 @@ ALLOWED = {
         "a sentence",
     ("swall/send.py", "default", "if any(name.lower() == bridgeroot.DEFAULT_ROOT.encode() for name in names):"):
         "require_new_bridge: the repository has no default group yet, nor a folder a checkout may take for its",
-    ("swall/send.py", "default", "if paths != bridgeroot.paths(bridgeroot.DEFAULT_ROOT).bridge_files:"):
-        "_verify: the only group this version creates is the default one",
-    ("swall/send.py", "default", "if not all(bridgeroot.owns(bridgeroot.DEFAULT_ROOT, path) for path in paths):"):
-        "_verify: the only group this version writes is the default one; the write gate takes a root when others are",
+    ("swall/send.py", "default", "top = git.objects(base, bridgeroot.DEFAULT_ROOT)"):
+        "require_new_subgroup: another group is made only beside the repository's default group",
+    ("swall/device_repo.py", "default", "send._verify(git, base, candidate, changes, root=DEFAULT_ROOT)"):
+        "the device repository's files are under .bridge/devices, which the default group's root owns",
     ("swall/bridgeadmin.py", "default",
      "key, root = github, DEFAULT_ROOT   # the repository's default group: its key is the repository's name"):
         "create_bridge creates the default group",
-    ("swall/groupadmin.py", "default",
-     "key, bridge = github, bridgeroot.DEFAULT_ROOT   # the repository's default group: its key is the repository's name"):
-        "add_group joins the default group",
     ("swall/device_files.py", "literal",
      'p.require(files.basename(name) == name and name.casefold() not in (".git", ".bridge"))'):
         "a name that a received file must not have",

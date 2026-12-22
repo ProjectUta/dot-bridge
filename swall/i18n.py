@@ -77,6 +77,10 @@ _MESSAGES = {
                            "初回スキャンです。リポジトリ全体を確認してください。"),
     "warning_first_bridge": ("首次加入，请确认整个 .bridge/", "First time joining. Review the entire .bridge/ directory.",
                              "初めての参加です。.bridge/ 全体を確認してください。"),
+    # The same for a group in .bridge/groups/: {root} is its folder.
+    "warning_first_group": ("首次加入，请确认这个群的整个文件夹 {root}/",
+                            "First time joining. Review the group's entire folder, {root}/.",
+                            "初めての参加です。このグループのフォルダー {root}/ 全体を確認してください。"),
     # The title of a warning in the 320px sidebar: kept short. {n} counts the changed files.
     "warning_file_count": ("仓库改动：{n} 个文件",
                            {"one": "Repo change ({n})", "other": "Repo changes ({n})"},
@@ -94,6 +98,10 @@ _MESSAGES = {
     "baseline_review": ("请打开下方链接核对整个 .bridge/。确认会把此提交设为已审基准。若有写权限且尚未登记，之后可能自动提交成员登记。",
                         "Review the entire .bridge/ tree at this commit. Approval sets the reviewed baseline. If you have write access, Dot Bridge may then commit your enrollment in the member list.",
                         "下の URL でこのコミットの .bridge/ 全体を確認してください。承認すると確認済みの基準になります。書き込み権限があれば、その後メンバー登録が自動コミットされる場合があります。"),
+    # The same for a group in .bridge/groups/ (beside warning_first_group): {root} is its folder.
+    "baseline_review_group": ("请打开下方链接核对这个群的整个文件夹 {root}/。确认会把此提交设为已审基准。若有写权限且尚未登记，之后可能自动提交成员登记。",
+                              "Review the group's entire folder, {root}/, at this commit. Approval sets the reviewed baseline. If you have write access, Dot Bridge may then commit your enrollment in the member list.",
+                              "下の URL でこのコミットのグループのフォルダー {root}/ 全体を確認してください。承認すると確認済みの基準になります。書き込み権限があれば、その後メンバー登録が自動コミットされる場合があります。"),
     "active_key": ("请先选择其他后端或确认跳过", "Choose another backend or confirm Skip first", "先に他のバックエンドを選択するかスキップを確定してください"),
     "technical_error": ("操作失败：{detail}", "Operation failed: {detail}", "操作に失敗しました：{detail}"),
     "risk_low": ("低", "low", "低"),
@@ -844,6 +852,8 @@ _DIAGNOSTICS = {
     "请先在审核窗口审过再发信": ("Review pending changes in Dot Bridge before sending.", "送信前に Dot Bridge で変更を確認してください。"),
     "该群为只读，无法发信": ("This group is read-only. Sending is disabled.", "読み取り専用のため送信できません。"),
     "首次加入，请先确认整份 .bridge/": ("Review the entire .bridge/ directory first.", "先に .bridge/ 全体を確認してください。"),
+    "首次加入，请先确认这个群的整个文件夹 {root}/": ("Review the group's entire folder, {root}/, first.",
+                                        "先にこのグループのフォルダー {root}/ 全体を確認してください。"),
     "该群协议版本不受支持，只读，请更新 Dot Bridge": ("Unsupported protocol. Update Dot Bridge to send.", "未対応のプロトコルです。Dot Bridge を更新してください。"),
     "正文须含非空白文字且不超过 20000 字符": ("Enter a nonblank body of up to 20,000 characters.", "本文は空白のみを避け、2 万文字以内で入力してください。"),
     "请至少选择一位收件人": ("Select at least one recipient.", "宛先を選択してください。"),
@@ -1354,7 +1364,8 @@ _DIAGNOSTICS = {
 # _NESTED fields are themselves translated (two levels deep).
 _NESTED = ("detail", "log_error")
 _FIELDS = {"backend": "Claude|Codex|Antigravity", "number": r"-?[0-9]+",
-           "field": r"[a-z_0-9-]+", "login": r"[^（）]+", "identity": ".+", "detail": ".*", "name": ".+"}
+           "field": r"[a-z_0-9-]+", "login": r"[^（）]+", "identity": ".+", "detail": ".*", "name": ".+",
+           "root": r"\.bridge/groups/[a-z0-9][a-z0-9-]{0,39}"}   # another group's folder (bridgeroot.bridge_root)
 
 # The modules swall/catalog/<name>.py are pure data: MESSAGES {key: (zh, en, ja)},
 # DIAGNOSTICS {Chinese original: (en, ja)}, optional FIELDS {field: regex}, optional

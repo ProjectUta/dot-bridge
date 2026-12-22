@@ -9,11 +9,12 @@ import subprocess
 import time
 
 from . import groupadmin as admin, groupinfo, i18n, locations, repoinfo, send
-from .bridgeroot import DEFAULT_ROOT, bridge_root, paths
+from .bridgeroot import DEFAULT_ROOT, bridge_root, group_roots, paths
 from .bridgetemplate import render_template
 from .gitio import Git, checked_sha
-from .groups import delivery_guard, group_github, group_key, group_label, require_writable
-from .parser import MEMBER_NAME, MUTED, Membership, invite_row, refresh_muted, set_member_cell
+from .groups import delivery_guard, group_github, group_key, group_label, normalize, require_writable
+from .parser import (MEMBER_NAME, MUTED, Membership, invite_row, parse_absent, parse_roster, refresh_muted,
+                     set_member_cell)
 from .state import read_json, write_json
 
 
@@ -61,8 +62,9 @@ def _check_history(git, start, base, path, *, creating=False, changed="远端成
         raise ValueError(changed)
 
 
-def _publish(git, options, expected, build, data_dir, message, *, creating=False, own=None):
-    """own: (store, the group's key) for a commit to a group this device is in, pushed as its own (send.push_own)."""
+def _publish(git, options, expected, build, data_dir, message, *, root=DEFAULT_ROOT, creating=False, own=None):
+    """root: the group's, where the commit writes (send._verify); creating: it creates that group. own: (store, the
+    group's key) for a commit to a group this device is in, pushed as its own (send.push_own)."""
     branch = options["branch"]
     git.require_identity()
     git.check_delivery_refs(branch)
@@ -83,7 +85,7 @@ def _publish(git, options, expected, build, data_dir, message, *, creating=False
         if not changes:
             return None
         candidate = send._build(git, base, changes, message, data_dir)
-        send._verify(git, base, candidate, changes, create_bridge=creating)
+        send._verify(git, base, candidate, changes, root=root, create_bridge=creating)
         if (send.push_own(git, branch, base, candidate, *own, changes) if own
                 else send.push_candidate(git, branch, base, candidate)):
             return candidate
@@ -153,7 +155,7 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
             result = _preview(options, build(start))
             write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
             return dict(result, code="ready")
-        sha = _publish(git, options, preview_hash, build, tmp, "创建群聊桥", creating=True)  # i18n: letter
+        sha = _publish(git, options, preview_hash, build, tmp, "创建群聊桥", root=root, creating=True)  # i18n: letter
         entry = dict(key=key, github=github, branch=branch, path=str(dest),
                      me=me, scope="bridge", workdir=str(folder) if folder else None)
         try:
@@ -173,6 +175,106 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
         shown = groupinfo.of(store.read(), key)   # the name the window shows from now on (label), as the sidebar does
         return dict(ok=True, key=key, code="created", status="已建桥", sha=sha, label=group_label(entry, shown),  # i18n: wire
                     project_folder=admin.project_folder(entry, shown), path=str(dest), reuse=reuse)
+
+
+def create_subgroup(path, store, link, group, *, platform=None, branch=None, workdir=None, preview_hash=None,
+                    gh_runner=None, clone_dir=None, public_ok=None, name=None, purpose=None, project=None):
+    """Preview (no preview_hash) or push a new group in the repository link, beside its default group: in
+    .bridge/groups/<group> (a lowercase folder name, bridgeroot.NAME), with the files a new group starts with and its
+    GROUP.md (name, by default the folder's; purpose, by default 开发; project), and nothing else (send._verify). It
+    gets a clone of its own here (groupadmin._clone_group), on the branch its default group is joined on here unless
+    branch says otherwise. As create_bridge: a public repository needs public_ok, the user's tick, and every member of
+    the repository can read the new group's letters (subgroup_preview_lines)."""
+    config = admin._read_config(path)
+    github, info, exe, gh = admin._lookup(config, link, gh_runner, store=store)
+    entry = dict(github=github, subgroup=group)
+    normalize(entry)   # the folder name, or ValueError
+    key, root = entry["key"], bridge_root(entry)
+    exposure = repoinfo.repo_exposure(info)
+    if info["permissions"].get("push") is not True:
+        raise ValueError("没有推送权限")
+    if admin._find(config, key):
+        raise ValueError("群组已添加")
+    receipt = _receipt(store, "create", key)
+    saved = _load(receipt, preview_hash) if preview_hash is not None else {}
+    public_ack = repoinfo.push_ack(exposure, saved if preview_hash is not None else None, public_ok)
+    default = admin._find(config, github)   # the repository's default group, when it is joined here
+    if branch is None:
+        branch = saved.get("branch") or (default["branch"] if default else info.get("default_branch", "main"))
+    platform = saved.get("platform", host.system()) if platform is None else platform
+    if name is None and purpose is None and project is None and "group_info" in saved:
+        about = saved["group_info"]
+    else:
+        about = groupinfo.validate(group if name is None else name, "开发" if purpose is None else purpose,  # i18n: wire
+                                   project)
+    login = gh([exe, "api", "user", "--jq", ".login"]).strip()
+    me = login.decode() if isinstance(login, bytes) else login
+    if clone_dir is None:
+        clone_dir = saved.get("clone_dir")
+    dest, reuse = admin.clone_destination(store, key, clone_dir, github=github)
+    if workdir is None:
+        workdir = saved.get("workdir")
+    folder = admin.check_folders(store, config["repos"], github, dest, workdir)
+    if folder:
+        admin._link_hooks(locations.root_of_config(path), folder, me, key, admin.hooks.wanted(config, store.data), None,
+                          preview=True)
+    with admin.clone_stage(store, key, dest, not saved or reuse) as tmp:
+        git = admin._clone_group(tmp, github, branch, root)
+        _check_origin(git, github)
+        start = saved.get("base", git.pin(branch))
+        options = dict(key=key, group=group, branch=branch, base=start, me=me, platform=platform,
+                       workdir=str(folder) if folder else None, clone_dir=str(dest), reuse=reuse,
+                       exposure=exposure, public_ack=public_ack, group_info=about)
+
+        def build(base):
+            _check_history(git, start, base, root, creating=True)
+            send.require_new_subgroup(git, base, root)
+            changes = {p: (b"000000", b"100644", data) for p, data in render_template(me, platform, root).items()}
+            changes[paths(root).group_info] = (b"000000", b"100644", groupinfo.render(about))
+            return changes
+
+        if preview_hash is None:
+            result = _preview(options, build(start))
+            write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
+            return dict(result, code="ready")
+        # The push is this device's own also where the default group's review sees the new folder (an older entry of
+        # the whole repository, a clone of the user's own): it does not warn this device there (scan.warnings_since).
+        sha = _publish(git, options, preview_hash, build, tmp, "创建子群", root=root, creating=True,  # i18n: letter
+                       own=(store, group_key(default)) if default else None)
+        entry = dict(key=key, github=github, branch=branch, path=str(dest), me=me, scope="bridge",
+                     workdir=str(folder) if folder else None, subgroup=group)
+        try:
+            if not admin.register_clone(path, store, entry, git, folder, created_sha=sha, reuse=reuse):
+                raise ValueError("群组已被另一个窗口加入")
+        except Exception as error:
+            raise RuntimeError(f"子群已推送，本机登记失败，请用 add-group --group 加入：{error}") from error
+        try:
+            with store.edit() as state:
+                repoinfo.remember_repo(state, github, info)
+        except OSError:
+            pass
+        try:
+            groupinfo.refresh(store, key, entry)
+        except (OSError, ValueError, RuntimeError):
+            pass
+        receipt.unlink(missing_ok=True)
+        shown = groupinfo.of(store.read(), key)
+        return dict(ok=True, key=key, group=group, code="created", status="已建桥", sha=sha,  # i18n: wire
+                    label=group_label(entry, shown), project_folder=admin.project_folder(entry, shown),
+                    path=str(dest), reuse=reuse)
+
+
+def subgroup_preview_lines(lang):
+    """What the preview of a new group in a repository says every time, in lang: whoever can read the repository can
+    read the group, and a member on a version that does not know such groups takes each of its changes for a warning.
+    The window says the same in its own words (groupadmin.subgroup_*)."""
+    return [i18n.t("grp_subgroup_shared", lang), i18n.t("grp_subgroup_old_versions", lang)]
+
+
+def reads_every_group(lang, **fields):
+    """The one sentence that a person given access to a repository (an invitation to it, a request for write access
+    granted) can read the letters of every group in it, not only the one they are asked into."""
+    return i18n.t("grp_reads_every_group", lang, **fields)
 
 
 @contextmanager
@@ -254,21 +356,39 @@ def invite(path, store, key, login, *, preview_hash=None, gh_runner=None, lang=N
         if login.casefold() in {n.casefold() for n in Membership(raw).active}:
             raise ValueError("他已经在群里了")
         endpoint = f"repos/{github}/collaborators/{login}"
+        # Access is to the repository: with another group in it, they can read that one's letters too.
+        shared = repo.get("subgroup") or len(group_roots(git, tip)) > 1
         if collaborator(exe, gh, endpoint):
-            raise ValueError("他已经能访问这个仓库")
+            if not shared:
+                raise ValueError("他已经能访问这个仓库")
+            # A repository of more than one group they can read already (through another of them, say): there is
+            # nothing to send. They join this group themselves (add-group, or the list of the repository's groups in
+            # the window); once they have reviewed it there, their own Dot Bridge adds their row to its roster
+            # (auto_enroll).
+            receipt.unlink(missing_ok=True)
+            group = repo.get("subgroup")
+            message = (i18n.t("grp_invite_collaborator", lang or "zh", name=login, repo=github, group=group) if group
+                       else i18n.t("grp_invite_collaborator_default", lang or "zh", name=login, repo=github))
+            return dict(ok=True, key=key, login=login, code="collaborator", github_invite=None, message=message)
         if login.casefold() in store.read().get("pending_invites", {}).get(key, {}):
             raise ValueError("本机已有该成员的待办邀请")
         owner_type = info["owner"]["type"]
         personal = owner_type == "User"
         note = "grp_invite_note_personal" if personal else "grp_invite_note"
-        comment = invite_comment(github, login, personal=personal)
+        comment = invite_comment(github, login, personal=personal, group=repo.get("subgroup"))
+
+        def said(lang):
+            text = i18n.t(note, lang, name=login)
+            return i18n.t("grp_invite_note_shared", lang, text=text, more=reads_every_group(lang, name=login)) \
+                if shared else text
+
         # The preview hash binds the Chinese note; the window gets it in its own language.
         options = dict(key=key, branch=branch, base=start, login=login, owner_type=owner_type,
-                       github_invite_note=i18n.t(note, "zh", name=login), github_invite_comment=comment)
+                       github_invite_note=said("zh"), github_invite_comment=comment)
         result = _preview(options, {})
         if preview_hash is None:
             write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
-            return dict(result, github_invite_note=i18n.t(note, lang or "zh", name=login))
+            return dict(result, github_invite_note=said(lang or "zh"))
         if result["preview_hash"] != preview_hash:
             raise ValueError("预览哈希不符，请重新预览")
         with store.edit() as state:
@@ -311,7 +431,8 @@ def membership_push(git, branch, root, base, raw, revised, store, message, key=N
         return {path: (mode, mode, revised)}
 
     expected = _preview(options, build(base))["preview_hash"]
-    return _publish(git, options, expected, build, store.data, message, own=(store, key) if key else None)
+    return _publish(git, options, expected, build, store.data, message, root=root,
+                    own=(store, key) if key else None)
 
 
 def advance_own(store, repo, base, sha):
@@ -376,7 +497,8 @@ def edit_group_info(path, store, key, name, purpose, project="", *, preview_hash
             return result
         if result["preview_hash"] != preview_hash:
             raise ValueError("预览哈希不符，请重新预览")
-        sha = _publish(git, options, preview_hash, build, store.data, "更新群信息", own=(store, key))  # i18n: letter
+        sha = _publish(git, options, preview_hash, build, store.data, "更新群信息", root=root,  # i18n: letter
+                       own=(store, key))
         receipt.unlink(missing_ok=True)
     advance_own(store, repo, git.text("rev-parse", sha + "^"), sha)
     try:

@@ -109,6 +109,7 @@ def _with_result_code(operation):
         "client_search_messages": "search_failed",
         "client_add_group_check": "join_failed", "client_add_group": "join_failed",
         "client_create_bridge_preview": "join_failed", "client_create_bridge_confirm": "join_failed",
+        "client_create_subgroup_preview": "join_failed", "client_create_subgroup_confirm": "join_failed",
         "client_preferences": "preferences_failed", "client_set_preferences": "preferences_failed",
     }.get(operation.__name__)
     if operation.__name__.startswith(("client_device_", "client_project", "client_devices_choose",
@@ -384,6 +385,8 @@ class Api(ClientApi):
     announce_send = _persist(ClientApi.announce_send)
     client_create_bridge_preview = _read(ClientApi.client_create_bridge_preview)
     client_create_bridge_confirm = _write(ClientApi.client_create_bridge_confirm)
+    client_create_subgroup_preview = _read(ClientApi.client_create_subgroup_preview)
+    client_create_subgroup_confirm = _write(ClientApi.client_create_subgroup_confirm)
     client_update_status = _read(ClientApi.client_update_status)
     client_update_preview = _read(ClientApi.client_update_preview)
     client_update_check_now = _write(ClientApi.client_update_check_now)
@@ -2286,7 +2289,8 @@ def _filled_messages(lang):
 
 def _client_result(api, name, operation, *args, **kwargs):
     result = operation(api, *args, **kwargs)
-    joining = name.startswith(("client_add_group", "client_create_bridge", "client_write_request"))
+    joining = name.startswith(("client_add_group", "client_create_bridge", "client_create_subgroup",
+                               "client_write_request"))
     if not isinstance(result, dict) or not (joining or name in SETUP_METHODS or name == "get_settings"):
         return result
     lang = api._lang()

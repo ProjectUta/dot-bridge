@@ -4074,9 +4074,12 @@
         body: "sage-join-request v1\n" + key + "\n我已安装 Dot Bridge，请求写权限"}});  // i18n: preview (the request as posted)
     },
 
-    addGroupCheck: function (link, branch, cloneDir) {
+    // group: another group of the repository (its folder in .bridge/groups/); without it, a repository with more
+    // than its default group answers with the list of them (code "groups").
+    addGroupCheck: function (link, branch, cloneDir, group) {
       if (isPywebviewPresent()) {
-        return callApi("client_add_group_check", [link, branch || null, cloneDir || null]).then(function (res) {
+        var asked = [link, branch || null, cloneDir || null].concat(group ? [group] : []);
+        return callApi("client_add_group_check", asked).then(function (res) {
           // Older bridges supply only the stable join_status wire value.
           if (!res || res.code) return res;
           var codes = { "将加入": "ready", "只读加入": "readonly", "已添加": "already_added", no_bridge: "no_bridge" };  // i18n: wire
@@ -4086,6 +4089,26 @@
       var slug = parseMockRepoLink(link);
       if (!slug) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.repo_link_invalid") });
+      }
+      if (group) {
+        var groupKey = slug + "/" + group;
+        if (findMockGroupCasefold(groupKey)) {
+          return Promise.resolve({ok: true, key: groupKey, group: group, code: "already_added", status: "已添加",  // i18n: wire
+            project_folder: mockProjectFolder(findMockGroupCasefold(groupKey))});
+        }
+        return Promise.resolve({ok: true, key: groupKey, group: group, status: "将加入", reason: "",  // i18n: wire
+          code: "ready", path: "/demo/moonfen/groups/mock-new/repo", workdir: null, exposure: mockExposure(slug),
+          me: mockState.me, branch: branch || "develop", scope: "bridge"});
+      }
+      if (/multi/i.test(slug)) {
+        // A repository with another group beside its default one: its rows, GROUP.md as the remote has it.
+        var repoName = slug.split("/")[1];
+        var rowStatus = function (key) { return findMockGroupCasefold(key) ? "已添加" : "将加入"; };  // i18n: wire
+        return Promise.resolve({ok: true, code: "groups", status: "多个群", key: slug, github: slug,  // i18n: wire
+          branch: branch || "develop", exposure: mockExposure(slug), can_create: true, groups: [
+            {group: null, key: slug, label: repoName, status: rowStatus(slug), reason: "", info: null},
+            {group: "chat", key: slug + "/chat", label: repoName + " · chat", status: rowStatus(slug + "/chat"),
+             reason: "", info: {name: "Reed lounge", purpose: "闲聊", project: ""}}]});  // i18n: wire
       }
       var existing = findMockGroupCasefold(slug);
       if (existing) {
@@ -4140,16 +4163,17 @@
       });
     },
 
-    addGroup: function (link, workdir, confirm, branch, status, cloneDir) {
+    addGroup: function (link, workdir, confirm, branch, status, cloneDir, group) {
       var cleanWorkdir = (typeof workdir === "string" && workdir.trim()) ? workdir.trim() : null;
       var flag = confirm === true;
       if (isPywebviewPresent()) {
-        return callApi("client_add_group", [link, cleanWorkdir, flag, branch, status, cloneDir || null]);
+        return callApi("client_add_group", [link, cleanWorkdir, flag, branch, status, cloneDir || null]
+          .concat(group ? [group] : []));
       }
       if (!flag) {
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.join_needs_confirm") });
       }
-      return DotBridgeData.addGroupCheck(link, branch, cloneDir).then(function (check) {
+      return DotBridgeData.addGroupCheck(link, branch, cloneDir, group).then(function (check) {
         if (check && check.code === "no_bridge") {
           // Joining goes past the check: the backend refuses with its own sentence and code.
           return { ok: false, error: previewText("preview.no_bridge_join"), code: "create_bridge" };
@@ -4164,7 +4188,7 @@
         if (refusal) return refusal;
         var isReadonly = check.code === "readonly";  // i18n: wire
         var key = check.key;
-        var label = key.split("/")[1] || key;
+        var label = check.group ? key.split("/")[1] + " · " + check.group : (key.split("/")[1] || key);
         var nowIso = new Date().toISOString();
         mockState.groups.unshift({
           group: key,
@@ -4325,6 +4349,78 @@
         label: label,
         code: "created", path: saved.clone_dir, reuse: saved.reuse, status: "已建桥",  // i18n: wire
         project_folder: mockProjectFolder(findMockGroup(key)),
+        sha: "53fd53bd14c31afdd7aa5f605bdc9f22c7ea669e"
+      });
+    },
+
+    // A new group in the repository link, in .bridge/groups/<group> (backend bridgeadmin.create_subgroup).
+    createSubgroupPreview: function (link, group, platform, branch, workdir, cloneDir, groupInfo) {
+      var plat = (typeof platform === "string" && platform.trim()) ? platform.trim() : "Windows";
+      if (isPywebviewPresent()) {
+        return callApi("client_create_subgroup_preview", [link, group, plat, branch || null, workdir || null,
+                                                          cloneDir || null, groupInfo || null]);
+      }
+      var slug = parseMockRepoLink(link);
+      if (!slug) {
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.repo_link_invalid") });
+      }
+      var key = slug + "/" + group;
+      if (findMockGroupCasefold(key)) {
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.group_already_added") });
+      }
+      var root = ".bridge/groups/" + group + "/";
+      var me = mockState.me || "mistfin";
+      var about = {
+        name: (groupInfo && typeof groupInfo.name === "string" && groupInfo.name.trim()) || group,
+        purpose: (groupInfo && groupInfo.purpose) || "开发",  // i18n: wire
+        project: (groupInfo && typeof groupInfo.project === "string") ? groupInfo.project.trim() : ""
+      };
+      var files = {};
+      ["PROTOCOL.md", "TEMPLATE.md", "README.md"].forEach(function (name) { files[root + name] = "# " + name + "\n"; });
+      files[root + "contracts.md"] = buildMockContracts([me], (function () { var p = {}; p[me] = plat; return p; })());
+      files[root + "VERSION"] = "1\n";
+      ["inbox/.gitkeep", "archive/.gitkeep", "status/.gitkeep"].forEach(function (name) { files[root + name] = ""; });
+      files[root + "GROUP.md"] = "---\nname: " + about.name + "\npurpose: " + about.purpose + "\n" +
+        (about.project ? "project: " + about.project + "\n" : "") + "---\n";
+      var receipt = {
+        key: key, group: group, branch: branch || "develop", base: "392ee7107af997bd074715564c16d01296f29eae",
+        me: me, platform: plat, exposure: mockExposure(slug), public_ack: mockExposure(slug) === "public",
+        clone_dir: cloneDir || "/demo/moonfen/groups/mock-new/repo", reuse: false, code: "ready", workdir: workdir || null,
+        group_info: about, files: files,
+        preview_hash: mockHexHash("subgroup:" + key + ":" + plat + ":" + workdir + ":" + files[root + "GROUP.md"])
+      };
+      mockState.bridgePreviews[key.toLowerCase()] = clone(receipt);
+      return Promise.resolve(Object.assign({ ok: true }, clone(receipt)));
+    },
+
+    createSubgroupConfirm: function (link, group, previewHash, confirm, workdir, publicOk) {
+      var cleanWorkdir = (typeof workdir === "string" && workdir.trim()) ? workdir.trim() : null;
+      var flag = confirm === true;
+      if (isPywebviewPresent()) {
+        return callApi("client_create_subgroup_confirm", [link, group, previewHash, flag, cleanWorkdir,
+                                                          publicOk === true]);
+      }
+      var slug = parseMockRepoLink(link);
+      var saved = slug ? mockState.bridgePreviews[(slug + "/" + group).toLowerCase()] : null;
+      if (!flag || !saved || saved.preview_hash !== previewHash) {
+        return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.preview_hash_mismatch") });
+      }
+      var label = saved.group_info.name;
+      var platforms = {};
+      platforms[saved.me] = saved.platform || "Windows";
+      mockState.groups.unshift({
+        group: saved.key, workdir: cleanWorkdir || saved.workdir, label: label, group_name: label,
+        info: clone(saved.group_info), me: saved.me, unread: 0, new: 0, pending: 0,
+        scanned_at: Math.floor(Date.now() / 1000), not_scanned: false, last_activity: new Date().toISOString(),
+        scope: "bridge", reminder_mode: mockState.reminder_mode, reminder_follow: true, readonly: false,
+        readonly_reason: null, error: null, members: [saved.me], platforms: platforms
+      });
+      mockState.messagesByGroup[saved.key] = [];
+      delete mockState.bridgePreviews[saved.key.toLowerCase()];
+      syncMockCounts();
+      return Promise.resolve({
+        ok: true, key: saved.key, group: group, label: label, code: "created", status: "已建桥",  // i18n: wire
+        path: saved.clone_dir, reuse: false, project_folder: mockProjectFolder(findMockGroup(saved.key)),
         sha: "53fd53bd14c31afdd7aa5f605bdc9f22c7ea669e"
       });
     },

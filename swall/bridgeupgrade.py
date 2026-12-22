@@ -264,7 +264,7 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
         if not edits:
             raise ValueError("合并结果与本群协议相同，无需提交")
         candidate = send._build(git, tip, edits.copy(), f"更新群聊协议到 {target}", store.data)  # i18n: letter
-        send._verify(git, tip, candidate, edits)
+        send._verify(git, tip, candidate, edits, root=root)
         require_writable(repo, store)
         if _baseline(repo, store) != approved:
             raise ValueError("已审基准变化，请重新预览")
@@ -275,10 +275,12 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
 
 
 def auto_upgrade(path, store, repo, runner):
+    """A minor protocol upgrade of a clean group, pushed in the background; what upgrade returned (it pushed), or
+    None."""
     if not template.PUBLISHED[-1]["minor"] or repo.get("readonly") or not repo.get("github"):
-        return
+        return None
     try:
-        upgrade(path, store, group_key(repo), gh_runner=runner, _auto=True)
+        return upgrade(path, store, group_key(repo), gh_runner=runner, _auto=True)
     except Exception:
         # 包括租约冲突、断网、权限变化和锁忙；下一次扫描从已审基准重新判断。
         return

@@ -1151,6 +1151,7 @@ class ReviewTests(unittest.TestCase):
                     "client_device_card_continue_options",
                     "client_device_card_continue",
                     "client_create_bridge_preview", "client_create_bridge_confirm",
+                    "client_create_subgroup_preview", "client_create_subgroup_confirm",
                     "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                     "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
                     "client_invite_preview", "client_invite_confirm",

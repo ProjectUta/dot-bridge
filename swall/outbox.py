@@ -324,7 +324,7 @@ def _publish_reads(config, repo, store, tasks):
     members_hash = send._digest(store.key(*sorted(r["id"] for r in approved)).encode())
     if plan.get("base") != base or plan.get("members_hash") != members_hash:
         candidate = send._build(git, base, changes, "标记已读", store.data)  # i18n: wire
-    send._verify(git, base, candidate, changes)
+    send._verify(git, base, candidate, changes, root=bridge_root(repo))
     with store.edit() as live:
         latest = live["repos"].get(group_key(repo), {})
         require_writable(repo, store, record=latest)

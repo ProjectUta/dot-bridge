@@ -33,6 +33,52 @@ MESSAGES = {
         "now on remind you as before.",
         "ミュート中に届いた手紙はチャットに未読のまま残り、新着の表示も通知もしません。これから届く手紙はこれまでどおり通知します。",
     ),
+    # Leaving a group that is not the repository's default one (groupadmin.leave_group), after grp_leave_also.
+    "grp_leave_subgroup": (
+        "同一个仓的其他群不受影响",
+        "The other groups of the same repository are not affected.",
+        "同じリポジトリのほかのグループには影響しません。",
+    ),
+    # A new group in a repository (bridgeadmin.subgroup_preview_lines): said in every preview, also on the command line.
+    "grp_subgroup_shared": (
+        "这个仓库的所有协作者都能读这个群的信。",
+        "Everyone with access to this repository can read this group's letters.",
+        "このリポジトリにアクセスできる人は全員、このグループの手紙を読めます。",
+    ),
+    "grp_subgroup_old_versions": (
+        "仍用旧版 Dot Bridge 的成员会把这个群的每次改动当作告警。",
+        "Members still on an older Dot Bridge will see every change in this group as a warning.",
+        "古い Dot Bridge を使っているメンバーには、このグループの変更がすべて警告として表示されます。",
+    ),
+    # Access to a repository is to all of its groups (bridgeadmin.reads_every_group): an invitation says so.
+    "grp_reads_every_group": (
+        "{name} 将能读这个仓库里所有群的信。",
+        "{name} will be able to read the letters of every group in this repository.",
+        "{name} はこのリポジトリのすべてのグループの手紙を読めるようになります。",
+    ),
+    "grp_invite_note_shared": ("{text}{more}", "{text} {more}", "{text}{more}"),
+    # Inviting someone who can read the repository already into another group of it: nothing to send.
+    "grp_invite_collaborator": (
+        "{name} 已经能访问 {repo}，不用再发邀请：请他在 Dot Bridge 的“添加”里粘贴仓库链接，从这个仓库的群里选择“{group}”加入。"
+        "他加入并审核后，Dot Bridge 会把他登记进本群名单。",
+        "{name} can access {repo} already, so no invitation is needed. Ask them to paste the repository link under Add "
+        "in Dot Bridge and join “{group}” from the groups of the repository. Once they have joined and reviewed it, Dot "
+        "Bridge adds them to this group's member list.",
+        "{name} は既に {repo} にアクセスできるため、招待は不要です。Dot Bridge の「追加」にリポジトリのリンクを貼り付け、"
+        "このリポジトリのグループから「{group}」を選んで参加するよう伝えてください。参加して確認が済むと、Dot Bridge "
+        "がこのグループのメンバーリストに登録します。",
+    ),
+    # The same for the default group of a repository that has others too: its row in that list has the repository's key.
+    "grp_invite_collaborator_default": (
+        "{name} 已经能访问 {repo}，不用再发邀请：请他在 Dot Bridge 的“添加”里粘贴仓库链接，从这个仓库的群里选择默认群（{repo}）加入。"
+        "他加入并审核后，Dot Bridge 会把他登记进本群名单。",
+        "{name} can access {repo} already, so no invitation is needed. Ask them to paste the repository link under Add "
+        "in Dot Bridge and join the default group ({repo}) from the groups of the repository. Once they have joined and "
+        "reviewed it, Dot Bridge adds them to this group's member list.",
+        "{name} は既に {repo} にアクセスできるため、招待は不要です。Dot Bridge の「追加」にリポジトリのリンクを貼り付け、"
+        "このリポジトリのグループから既定のグループ（{repo}）を選んで参加するよう伝えてください。参加して確認が済むと、"
+        "Dot Bridge がこのグループのメンバーリストに登録します。",
+    ),
     "grp_leave_readonly": (
         "只读群无法通知其他成员，只会从本机移除",
         "This group is read-only, so other members cannot be notified. It will only be removed from this device.",
@@ -287,6 +333,31 @@ MESSAGES = {
 }
 
 DIAGNOSTICS = {
+    "子群名须为 1 至 40 个小写字母、数字或连字符，以字母或数字开头": (
+        "A group's folder name is 1 to 40 lowercase letters, digits or hyphens, starting with a letter or digit.",
+        "グループのフォルダー名は、英小文字・数字・ハイフンの 1～40 文字で、英字か数字で始めてください。",
+    ),
+    "子群必须写明 github 仓库": ("Another group of a repository needs its github repository.",
+                         "リポジトリのほかのグループには github のリポジトリが必要です。"),
+    "子群只能按桥目录审核（scope 须为 bridge）": (
+        "Another group of a repository is reviewed in its own folder only (scope must be bridge).",
+        "リポジトリのほかのグループは、そのフォルダーだけを確認します（scope は bridge にしてください）。",
+    ),
+    "这个仓库里没有这个群": ("This repository has no such group.", "このリポジトリにそのグループはありません。"),
+    "不是子群的文件夹": ("That is not the folder of another group of the repository.",
+                  "リポジトリのほかのグループのフォルダーではありません。"),
+    "这个仓库还没有默认群（或是设备仓库），不能新建子群": (
+        "This repository has no default group yet (or it is a device repository), so no group can be added to it.",
+        "このリポジトリにはまだ既定のグループがない（または端末リポジトリの）ため、グループを追加できません。",
+    ),
+    "子群所在的文件夹不是普通目录": ("The folder that holds the repository's other groups is not a plain folder.",
+                       "リポジトリのほかのグループを入れるフォルダーが通常のフォルダーではありません。"),
+    "这个仓库里已有同名的群（不分大小写）": ("This repository has a group of that name already (in any case).",
+                             "このリポジトリには同じ名前のグループが既にあります（大文字・小文字を区別しません）。"),
+    "子群已推送，本机登记失败，请用 add-group --group 加入：{detail}": (
+        "The group was pushed, but registering it on this device failed. Join it with add-group --group. {detail}",
+        "グループはプッシュしましたが、この端末への登録に失敗しました。add-group --group で参加してください。{detail}",
+    ),
     "请选择新目录、空目录或此仓库的克隆根目录": (
         "Choose a new folder, an empty folder, or the root of a clone of this repository.",
         "新しいフォルダー、空のフォルダー、またはこのリポジトリのクローンのルートを選んでください。",

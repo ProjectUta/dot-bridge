@@ -220,6 +220,12 @@
           <div class="sheet-info-box" id="bridge-repo-banner" data-i18n-js></div>
           <div class="sheet-exposure is-hidden-el" id="bridge-form-exposure" data-i18n-js></div>
 
+          <!-- 只在“在这个仓里新建群”时显示：新群的文件夹名 -->
+          <div class="sheet-field is-hidden-el" id="bridge-subgroup-wrap">
+            <label class="setting-label" for="bridge-subgroup-name" data-i18n="groupadmin.subgroup_name_label">文件夹名</label>
+            <input class="remark-input" id="bridge-subgroup-name" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="例如 chat" data-i18n-attr="placeholder:groupadmin.subgroup_name_placeholder">
+            <div class="sheet-hint" id="bridge-subgroup-hint" data-i18n-js></div>
+          </div>
           <div class="sheet-field">
             <label class="setting-label" for="bridge-group-name" data-i18n="groupadmin.info_name_label">群名</label>
             <input class="remark-input" id="bridge-group-name" type="text" maxlength="40" autocomplete="off">
@@ -243,7 +249,7 @@
             </select>
           </div>
 
-          <label class="sheet-check-row" for="bridge-agents-line">
+          <label class="sheet-check-row" for="bridge-agents-line" id="bridge-agents-row">
             <input class="sheet-checkbox" id="bridge-agents-line" type="checkbox">
             <span class="sheet-check-copy">
               <span class="setting-label" data-i18n="groupadmin.agents_line_label">在 AGENTS.md 加一行指向桥</span>
@@ -314,6 +320,7 @@
             <input class="remark-input" id="invite-login-input" type="text" autocomplete="off" placeholder="例如 bob" data-i18n-attr="placeholder:groupadmin.invite_login_placeholder">
             <div class="field-note">
               <div class="sheet-error is-hidden-el" id="invite-form-error" role="alert"></div>
+              <div class="sheet-progress is-hidden-el" id="invite-form-note" role="status"></div>
               <div class="sheet-hint" data-i18n="groupadmin.invite_hint">将验证该 GitHub 账号与仓库权限并生成邀请说明，确认后才会发送邀请。</div>
             </div>
           </div>

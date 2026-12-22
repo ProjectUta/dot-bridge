@@ -282,7 +282,9 @@ def warning_line(group, base, pin, warnings, root=bridgeroot.DEFAULT_ROOT, detai
     counts = Counter()
     notices = []
     for path in warnings:
-        if path in (*changes.FIRST_NOTICES, changes.COMPARE_ERROR):
+        if path == changes.FIRST_BRIDGE and bridgeroot.subgroup_name(own.root):
+            notices.append(f"首次加入，请确认这个群的整个文件夹 {own.root}/")  # i18n: cli
+        elif path in (*changes.FIRST_NOTICES, changes.COMPARE_ERROR):
             notices.append(path)
         elif path.startswith(".claude/"):
             counts[".claude/"] += 1
@@ -622,13 +624,23 @@ def _arrived(git, previous, pin, inbox, root):
     return any(name.endswith(".md") and name not in before for name in inbox)
 
 
-def _unchanged(git, branch, record, inputs, analysis_due):
+def _unchanged(git, branch, record, inputs, analysis_due, tips=None):
+    """Whether nothing is new for the group: its remote branch is where the last complete scan left it. tips: the
+    remote's branches as one scan has asked for them, {(repository, branch): commit}, so that the groups of one
+    repository ask once (each group has a clone of its own); the scan empties it after a push of its own."""
     last = record.get("last_sha")
     if (not last or record.get("scan_error") or "warning_base" not in record or record.get("scan_incomplete")
             or record.get("scan_inputs") != inputs or analysis_due):
         return False
     try:
-        return git.remote_sha(branch) == last and git.pin(branch, optional=True) == last
+        where = (inputs.get("github", "").casefold(), branch)
+        if tips is None or not where[0] or where not in tips:
+            tip = git.remote_sha(branch)
+            if tips is not None and where[0]:
+                tips[where] = tip
+        else:
+            tip = tips[where]
+        return tip == last and git.pin(branch, optional=True) == last
     except (GitError, OSError):
         return False
 
@@ -687,6 +699,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         record["scan_incomplete"] = True
 
             repos = [dict(repo, key=group_key(repo)) for repo in config["repos"]]
+            tips = {}   # the remote's branches, asked once per repository (_unchanged)
             _hook("note_repos", repos)
             for repo in _hook("order_repos", repos, default=repos):
                 group = repo["key"]
@@ -699,6 +712,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         from .outbox import drain_group
                         if drain_group(config, repo, store, config_path=config_path, quitting=_quitting):
                             state, pending = store.snapshot()
+                            tips.clear()   # pushed: the remote has moved
                     git, root = Git(repo["path"]), bridgeroot.bridge_root(repo)
                     record = state["repos"].get(group, {})
                     groupadmin.hide_subgroups(store, group, repo)
@@ -746,7 +760,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     # 已在同一提交核对过的到期交接（如已归档）无需每轮重复 fetch。
                     handoff_check = any(deadline > record.get("handoffs_checked_at", 0)
                                         for deadline in handoffs.values())
-                    if not handoff_check and _unchanged(git, repo["branch"], record, inputs, analysis_due):
+                    if not handoff_check and _unchanged(git, repo["branch"], record, inputs, analysis_due, tips):
                         if published:
                             with store.edit() as live:
                                 _retire_published(live, group, published)
@@ -764,8 +778,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if owed and not _quitting():
                             retry_mentions(config, repo, store, git, record["last_sha"], gh_runner,
                                            _budgeted("mention", owed), refresh=lock.refresh)
-                        if not _quitting():
-                            bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner)
+                        if not _quitting() and bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner):
+                            tips.clear()
                         continue
                     fetch_with_retry(git, repo["branch"], sleep)
                     pin = git.pin(repo["branch"])
@@ -1056,8 +1070,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     if not _quitting():
                         retry_mentions(config, repo, store, git, pin, gh_runner, owed, refresh=lock.refresh)
                     store.log("扫描完成", group)  # i18n: log
-                    if not _quitting():
-                        bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner)
+                    if not _quitting() and bridgeupgrade.auto_upgrade(group_config, store, repo, gh_runner):
+                        tips.clear()
                 except LockBusy:
                     raise
                 except Exception as error:
@@ -1109,11 +1123,12 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
             updates.check(store, config)
     except (OSError, ValueError, LockBusy):
         pass  # Optional update checks never block group queries.
+    asked = {}   # the groups of one repository ask GitHub once (invites.follow_up)
     for repo in repos:
         if repo.get("github") and not _quitting():
             try:
                 follow_up(config_path or locations.config_path(locations.root_of_data(store.data)), config, repo,
-                          store, gh_runner)
+                          store, gh_runner, shared=asked)
             except Exception as error:
                 try:
                     store.log(f"群组查询失败：{error}", repo["key"])  # i18n: log

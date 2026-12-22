@@ -54,6 +54,7 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_mark_seen", "client_mark_unseen", "client_mark_shown", "client_mark_read", "client_mark_unread",
                   "client_unignore", "client_compose_preview", "client_compose_send",
                   "client_create_bridge_preview", "client_create_bridge_confirm",
+                  "client_create_subgroup_preview", "client_create_subgroup_confirm",
                   "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                   "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
                   "client_invite_preview", "client_invite_confirm", "client_group_info_preview",
@@ -663,14 +664,16 @@ class ClientApi(SetupApi):
         from .invites import request_access
         return request_access(self._config, self._repos[key], self._store, preview, confirmed)
 
-    def client_add_group_check(self, link, branch=None, clone_dir=None):
+    def client_add_group_check(self, link, branch=None, clone_dir=None, group=None):
         """The check before joining. Nothing is chosen for the user: the working folder field stays as it is, and
         workdir_candidates lists the clones of the repository found on this computer (workdirs.candidates), not the
-        clone folder the join would use (result["path"], clone_dir or Dot Bridge's own)."""
+        clone folder the join would use (result["path"], clone_dir or Dot Bridge's own). group: another group of
+        the repository (its folder name); without it, a repository with more than one group answers with the list
+        of them (code "groups", groupadmin.add_group)."""
         from .groupadmin import add_group
         result = add_group(self._group_config_path(), self._store, link, branch=branch, dry_run=True,
-                           clone_dir=clone_dir, lang=self._lang())
-        if result.get("github") and result.get("code") != "already_added":
+                           clone_dir=clone_dir, lang=self._lang(), group=group)
+        if result.get("github") and result.get("code") not in ("already_added", "groups"):
             result["workdir_candidates"] = self._workdir_candidates(result["github"], clone=result.get("path"))
         return result
 
@@ -694,12 +697,14 @@ class ClientApi(SetupApi):
         return dict(ok=True, group=group, candidates=found, session_hooks=session,
                     running_hooks=hooks.view_running(root, repo))
 
-    def client_add_group(self, link, workdir=None, confirm=False, branch=None, expected_status=None, clone_dir=None):
+    def client_add_group(self, link, workdir=None, confirm=False, branch=None, expected_status=None, clone_dir=None,
+                         group=None):
         from .groupadmin import add_group
         if confirm is not True:
             raise ValueError("加入群组需要二次确认")
         result = add_group(self._group_config_path(), self._store, link, workdir=workdir,
-                           branch=branch, expected_status=expected_status, clone_dir=clone_dir, lang=self._lang())
+                           branch=branch, expected_status=expected_status, clone_dir=clone_dir, lang=self._lang(),
+                           group=group)
         if result["ok"]:
             self._reload_groups()
         return result
@@ -722,13 +727,21 @@ class ClientApi(SetupApi):
         cache = self._store.read().get("admin_groups", {})
         rows = []
         names = shown_names(self._labels())
+        asked = {}   # being an admin is the repository's: its groups ask once
         for key, repo in self._repos.items():
             entry = cache.get(key, {})
             if refresh or not 0 <= time.time() - entry.get("at", 0) < 86400 or "admin" not in entry:
-                try:
-                    entry = dict(admin=announcements.is_admin(self._config, group_github(repo), store=self._store))
-                except Exception as error:
-                    entry = dict(admin=False, error=str(error) or type(error).__name__)
+                github = group_github(repo).casefold()
+                if github in asked:
+                    entry = dict(asked[github])
+                else:
+                    try:
+                        entry = dict(admin=announcements.is_admin(self._config, group_github(repo),
+                                                                  store=self._store))
+                    except Exception as error:
+                        entry = dict(admin=False, error=str(error) or type(error).__name__)
+                    if github:
+                        asked[github] = dict(entry)
                 with self._store.edit() as state:
                     state.setdefault("admin_groups", {})[key] = dict(entry, at=time.time())
             row = dict(group=key, label=names[key], admin=entry["admin"] and not repo.get("readonly"))
@@ -887,6 +900,28 @@ class ClientApi(SetupApi):
             raise ValueError("请先确认建桥预览")
         result = create_bridge(self._group_config_path(), self._store, link, preview_hash=preview_hash, workdir=workdir,
                                public_ok=public_ok)
+        self._reload_groups()
+        return result
+
+    def client_create_subgroup_preview(self, link, group, platform, branch=None, workdir=None, clone_dir=None,
+                                       group_info=None):
+        """A new group in the repository link, in .bridge/groups/<group> (bridgeadmin.create_subgroup); clone_dir:
+        where its clone goes (null: Dot Bridge's own folder); group_info: {name, purpose, project} of its GROUP.md
+        (null: the folder's name, 开发)."""
+        from .bridgeadmin import create_subgroup
+        if group_info is not None and not isinstance(group_info, dict):
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        about = {k: group_info.get(k) for k in ("name", "purpose", "project")} if group_info else {}
+        return create_subgroup(self._group_config_path(), self._store, link, group, platform=platform,
+                               branch=branch, workdir=workdir, clone_dir=clone_dir, **about)
+
+    def client_create_subgroup_confirm(self, link, group, preview_hash, confirm=True, workdir=None, public_ok=False):
+        """public_ok: the tick of the preview of a public repository, as for a new bridge."""
+        from .bridgeadmin import create_subgroup
+        if confirm is not True or not isinstance(preview_hash, str) or type(public_ok) is not bool:
+            raise ValueError("请先确认建桥预览")
+        result = create_subgroup(self._group_config_path(), self._store, link, group, preview_hash=preview_hash,
+                                 workdir=workdir, public_ok=public_ok)
         self._reload_groups()
         return result
 
