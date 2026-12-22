@@ -1964,6 +1964,39 @@ def _answer_mac_page_close():
         pass
 
 
+def _answer_mac_dock_click(api, token):
+    """macOS: a click on the Dock icon, or opening Dot Bridge.app again, while the windows are there shows the sidebar.
+    AppKit only activates the app, which can leave a full-screen space with nothing to see when the sidebar is closed
+    or tucked away. Asked for as "show" (desktop.queue_ui_request): one that is in sight already stays as it is, which
+    is what the Dock does elsewhere; the menu bar icon toggles. NSApplication looks up what its delegate answers when
+    the delegate is set, so this comes before the first window. If it fails, the menu bar icon still works."""
+    try:
+        import objc
+        from webview.platforms.cocoa import BrowserView
+        data = api._store.data
+
+        def show(started_ms):
+            try:
+                owner = read_json(data / "ui.lock")
+                if isinstance(owner, dict) and owner.get("token") == token:
+                    desktop.queue_ui_request(data, owner, "show", started_ms=started_ms, opens=True)
+            except (OSError, ValueError):
+                _log_window(api._store, "dock_click_failed", "drawer")
+
+        def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):
+            # Not on the main thread: the request waits for a lock that another process may hold.
+            Thread(target=show, args=(time.time_ns() // 1_000_000,), name="dotbridge-dock-click", daemon=True).start()
+            return True   # AppKit goes on as it did: a minimized window comes back
+
+        yes = objc._C_NSBOOL
+        objc.classAddMethods(BrowserView.AppDelegate, [
+            objc.selector(applicationShouldHandleReopen_hasVisibleWindows_,
+                          selector=b"applicationShouldHandleReopen:hasVisibleWindows:",
+                          signature=yes + b"@:@" + yes)])
+    except Exception:  # noqa: BLE001 - see above
+        pass
+
+
 def _ico_png(path, side=0):
     """取 .ico 里内嵌的 PNG（side=0 即 256 像素那档）；没有就返回 None。"""
     try:
@@ -3061,6 +3094,8 @@ def _run_locked(config, store, token, focus, resident=None, *, config_path=None)
     api._resident = resident
     if resident is not None:
         resident.windows = api   # the tray's icon asks whether the sidebar is open
+    if sys.platform == "darwin":
+        _answer_mac_dock_click(api, token)
     _start_shell(webview, api, token, gui, focus)
 
 
