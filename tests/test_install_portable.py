@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import sys
+import threading
 import types
 import unittest
 from unittest.mock import MagicMock, call, patch
@@ -441,10 +442,13 @@ class LifecycleTests(unittest.TestCase):
                 buttons = [(b.Text, b.DialogResult, b.TabIndex) for b in main.buttons]
                 self.assertEqual(buttons, [(i18n.t("remove_leave", "zh"), "Yes", 1001),
                                            (i18n.t("remove_reinstall", "zh"), "No", 1000)])   # Enter: not leaving
+                # The line that says leaving waits: last, below the buttons, not shown at first.
+                self.assertEqual((type(main.items[0].items[-1]).__name__, main.shown[-1]), ("Label", False))
                 for retry in forms[1:]:
                     self.assertEqual(retry.labels, ["failed"])
                     self.assertEqual([(b.Text, b.DialogResult) for b in retry.buttons],
                                      [(i18n.t("remove_retry", "zh"), "Retry"), (i18n.t("remove_skip_notice", "zh"), "Ignore")])
+                    self.assertFalse(retry.under)   # it waits for the user: the line that says it waits is not up
                 self.assertTrue(all(form.disposed for form in forms))
                 self.assertEqual([step for step in order if step == "leave"], ["leave"] if clicks[0] == "Yes" else [])
                 self.assertEqual(order.index("leave") if "leave" in order else 0, 0)   # before anything else
@@ -456,29 +460,117 @@ class LifecycleTests(unittest.TestCase):
                 else:
                     execute.assert_not_called()
 
-    def native_dialog(self, clicks, delete):
+    def test_leaving_says_in_the_dialog_that_it_waits_and_then_what_it_said(self):
+        # No window comes up for it: the uninstall dialog stays while leaving runs, handling its messages from the
+        # start, its buttons off and closing it refused, and once it takes longer than a moment, the line below the
+        # buttons says that the members are being told; then it says what leaving said (said again at the end, as
+        # before). A moment: no line at all. Asked what next (a group could not be left), it waits for the user, not
+        # for the members: no line while that is up; after "Retry", leaving again, the line comes as before.
+        waited = "正在通知群友，可能要一分钟"
+        self.assertEqual(i18n.t("remove_leave_waiting", "zh"), waited)
+        for case in ("moment", "slow", "asked"):
+            with self.subTest(case=case):
+                seen, release = [], threading.Event()
+
+                def pump(form):   # each time the dialog handles its messages while leaving runs
+                    panel, = form.items
+                    tried = types.SimpleNamespace(Cancel=False)
+                    for handler in form.FormClosing:
+                        handler(form, tried)
+                    if tried.Cancel:   # as Windows Forms does with a close refused
+                        form.DialogResult = None
+                    seen.append((panel.items[-1].Visible, getattr(panel.items[-1], "Text", ""), tried.Cancel,
+                                 [c.Enabled for c in panel.items if type(c).__name__ in ("Button", "CheckBox")]))
+                    if case == "moment" or panel.items[-1].Visible:
+                        release.set()   # leaving goes on once the line has been seen (a moment: at once)
+
+                def leave(root, lang, ask):
+                    if case == "moment":
+                        release.wait(.2)   # a moment, shorter than WAIT_SHOWN
+                    else:
+                        self.assertTrue(release.wait(10))
+                        if case == "asked":   # the line is up, then a group could not be left: "Retry"
+                            self.assertIs(ask(["failed"]), True)
+                            release.clear()
+                            self.assertTrue(release.wait(10))
+                    return ["[demo/a] pushed", "[demo/b] pushed"]
+
+                forms, order = self.native_dialog(["Yes", "Retry"] if case == "asked" else ["Yes"], False, pump)
+                with (patch.object(maintenance, "plan", return_value=([], ["文件"], [])),
+                      patch.object(maintenance, "WAIT_SHOWN", 5 if case == "moment" else 0),
+                      patch.object(maintenance, "leave_groups", side_effect=leave),
+                      patch.object(maintenance, "execute", return_value=[]) as execute,
+                      patch.object(maintenance, "ctypes") as native):
+                    self.assertEqual(maintenance.uninstall(self.root), 0)
+                native.windll.user32.MessageBoxW.assert_not_called()
+                self.assertEqual(execute.call_args.kwargs["leaving"], ["[demo/a] pushed", "[demo/b] pushed"])
+                line = forms[0].items[0].items[-1]
+                self.assertTrue(seen)   # answering all along, a moment too
+                if case == "moment":
+                    self.assertEqual([row for row in seen if row[0]], [])
+                    self.assertEqual((seen[0][2:], line.Visible), ((True, [False, False, False]), False))
+                else:
+                    self.assertEqual(seen[-1], (True, waited, True, [False, False, False]))
+                    self.assertEqual((line.Visible, line.Text), (True, "[demo/a] pushed\n[demo/b] pushed"))
+                self.assertEqual([retry.under for retry in forms[1:]], [False] if case == "asked" else [])
+                self.assertEqual(forms[0].DialogResult, "Yes")
+                tried = types.SimpleNamespace(Cancel=False)   # done: closing is the dialog's own again
+                forms[0].FormClosing[0](forms[0], tried)
+                self.assertFalse(tried.Cancel)
+        # What goes wrong in leaving is said, and nothing is removed.
+        forms, _ = self.native_dialog(["Yes"], False)
+        with (patch.object(maintenance, "plan", return_value=([], ["文件"], [])),
+              patch.object(maintenance, "leave_groups", side_effect=RuntimeError("broken")),
+              patch.object(maintenance, "execute") as execute, patch.object(maintenance, "ctypes") as native):
+            self.assertEqual(maintenance.uninstall(self.root), 1)
+        execute.assert_not_called()
+        native.windll.user32.MessageBoxW.assert_called_once_with(
+            None, i18n.t("remove_manual", "zh") + "\nbroken", "Dot Bridge", 16)
+
+    def native_dialog(self, clicks, delete, pump=None):
         """sys.modules gets clr and System.Windows.Forms stand-ins; each dialog shown answers the next of clicks (a
-        DialogResult's name), with the box to delete the files ticked or not. Returns the dialogs shown, as they are
-        made, and a list for the order of what happens."""
+        DialogResult's name), with the box to delete the files ticked or not. One that a button of the dialog gives is
+        a click on it, as Windows Forms makes it: the button's DialogResult becomes the dialog's, its Click handlers
+        run, and the dialog closes with its DialogResult then. pump(the first dialog) runs at each
+        Application.DoEvents. Returns the dialogs shown, as they are made (under: whether the first one's last line was
+        up as this one came on top of it), and a list for the order of what happens."""
         clicks, forms = iter(clicks), []
+
+        class Event(list):
+            def __iadd__(self, handler):
+                self.append(handler)
+                return self
 
         class Control:
             def __init__(self):
                 self.Controls = types.SimpleNamespace(Add=lambda item: self.items.append(item))
                 self.items = []
+                self.Visible = self.Enabled = True
+                self.Click, self.FormClosing = Event(), Event()
 
         class Form(Control):
             disposed = False
+            DialogResult = None
 
             def ShowDialog(self):
+                # On top of the first dialog: whether the line below its buttons is up meanwhile.
+                self.under = forms[0].items[0].items[-1].Visible if forms else None
                 forms.append(self)
                 panel, = self.items
-                self.labels = [c.Text for c in panel.items if isinstance(c, Label)]
+                self.labels = [c.Text for c in panel.items if isinstance(c, Label) and c.Visible]
+                self.shown = [c.Visible for c in panel.items]
                 self.buttons = [c for c in panel.items if isinstance(c, Button)]
                 for box in panel.items:
                     if isinstance(box, CheckBox):
                         box.Checked = delete
-                return next(clicks)
+                click = next(clicks)
+                for button in self.buttons:
+                    if button.DialogResult == click:
+                        self.DialogResult = click
+                        for handler in button.Click:
+                            handler(button, None)
+                        return self.DialogResult
+                return click
 
             def Dispose(self):
                 self.disposed = True
@@ -486,9 +578,11 @@ class LifecycleTests(unittest.TestCase):
         Label, Button, CheckBox = (type(name, (Control,), {}) for name in ("Label", "Button", "CheckBox"))
         names = types.SimpleNamespace(GrowAndShrink="grow", TopDown="down", Fill="fill")
         results = types.SimpleNamespace(**{name: name for name in ("OK", "Cancel", "Yes", "No", "Retry", "Ignore")})
+        application = types.SimpleNamespace(DoEvents=lambda: pump and pump(forms[0]))
         forms_module = types.ModuleType("System.Windows.Forms")
         forms_module.__dict__.update(Form=Form, FlowLayoutPanel=Control, FlowDirection=names, Label=Label, Button=Button,
-                                     CheckBox=CheckBox, DialogResult=results, DockStyle=names, AutoSizeMode=names)
+                                     CheckBox=CheckBox, DialogResult=results, DockStyle=names, AutoSizeMode=names,
+                                     Application=application)
         system = types.ModuleType("System")
         system.Windows = types.ModuleType("System.Windows")
         system.Windows.Forms = forms_module

@@ -66,6 +66,9 @@ _MESSAGES = {
                             "グループチャットの退出をプッシュできませんでした。まだ何も削除していません："),
     "remove_retry": ("重试", "Retry", "再試行"),
     "remove_skip_notice": ("不通知，直接卸载", "Uninstall without notifying", "通知せずにアンインストール"),
+    # Below the dialog's buttons while leaving takes longer than a moment (maintenance.uninstall); then what it said.
+    "remove_leave_waiting": ("正在通知群友，可能要一分钟", "Notifying the other members; this may take a minute",
+                             "ほかのメンバーに通知しています。1 分ほどかかる場合があります"),
     "remove_worker": ("卸载时在 {folder} 临时放一个副本，完成后自动删除", "A temporary copy goes in {folder} while uninstalling and is then deleted",
                       "アンインストール中は {folder} に一時コピーを置き、終了後に削除します"),
     "remove_outbox": ("还有 {n} 封信没推送，卸载会一起删掉：请先联网让它们发出",

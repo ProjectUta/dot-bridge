@@ -3,14 +3,19 @@ import ctypes
 import json
 import os
 from pathlib import Path
+import queue
 import shutil
 import subprocess
+from threading import Thread
 import time
 import uuid
 
 from . import desktop, health, i18n, locations, startup
 from .remove_portable import RECEIPT, package_names
 from .state import FileLock
+
+# How long leaving the groups may take before the uninstall dialog says that it waits: a moment needs no word.
+WAIT_SHOWN = .5
 
 
 def launch_uninstall(root):
@@ -294,14 +299,17 @@ def execute(root, lang, delete, *, confirmed=False, shown=None, leaving=()):
 def uninstall(root):
     """The dialog of Uninstall.exe, which the Windows apps entry runs too. It asks once whether the user leaves their
     group chats or is only reinstalling or moving to another computer (one button each; closing it uninstalls
-    nothing), as the uninstall scripts do."""
+    nothing), as the uninstall scripts do. Leaving runs while the dialog stays, its buttons off and closing it
+    refused: once it takes longer than a moment (WAIT_SHOWN) with nothing asked, a line below the buttons says that
+    the members are being told, and then what leaving said; a group that could not be left asks what next on top of
+    it, that line hidden meanwhile."""
     lang = i18n.current(locations.data_dir(root))
     def text(key):
         return i18n.t(key, lang)
     try:
         import clr
         clr.AddReference("System.Windows.Forms")
-        from System.Windows.Forms import (Form, FlowLayoutPanel, FlowDirection, Label, Button,
+        from System.Windows.Forms import (Application, Form, FlowLayoutPanel, FlowDirection, Label, Button,
                                           CheckBox, DialogResult, DockStyle, AutoSizeMode)
         names, keep, repos = plan(root)
         def control(cls, **properties):
@@ -322,29 +330,80 @@ def uninstall(root):
             return form
         def button(key, result, order):
             return control(Button, Text=text(key), AutoSize=True, DialogResult=result, TabIndex=order)
+        def ask(lines):
+            form = build(lines, button("remove_retry", DialogResult.Retry, 1000),
+                         button("remove_skip_notice", DialogResult.Ignore, 1001))
+            try:
+                again = form.ShowDialog()
+            finally:
+                form.Dispose()
+            return True if again == DialogResult.Retry else False if again == DialogResult.Ignore else None
         # Enter as the dialog opens neither leaves the groups nor deletes files: "only reinstalling" comes first in
         # the tab order, below "leave".
         delete = control(CheckBox, Text=text("remove_all") + "  " + ", ".join(keep), AutoSize=True, Enabled=bool(keep),
                          TabIndex=1002)
-        form = build(dialog_lines(root, lang, repos), delete, button("remove_leave", DialogResult.Yes, 1001),
-                     button("remove_reinstall", DialogResult.No, 1000))
+        leave, stay = button("remove_leave", DialogResult.Yes, 1001), button("remove_reinstall", DialogResult.No, 1000)
+        # Last, so that nothing above it moves when it shows.
+        waiting = control(Label, AutoSize=True, UseMnemonic=False, Visible=False)
+        form = build(dialog_lines(root, lang, repos), delete, leave, stay, waiting)
+        left, errors, busy = [], [], []
+        def leaving(sender, event):
+            """"Leave" clicked (the dialog closes with its DialogResult once this returns): leave_groups runs beside
+            the dialog, which keeps answering meanwhile; what it asks is shown from here, where the dialogs are."""
+            asked, answers = queue.SimpleQueue(), queue.SimpleQueue()
+            def run():
+                try:
+                    left.append(leave_groups(root, lang, lambda lines: asked.put(lines) or answers.get()))
+                except BaseException as error:
+                    left.append(error)
+            busy.append(True)
+            try:
+                for item in (delete, leave, stay):
+                    item.Enabled = False
+                thread = Thread(target=run, daemon=True)
+                thread.start()
+                since = time.monotonic()
+                while thread.is_alive():
+                    try:
+                        lines = asked.get_nowait()
+                    except queue.Empty:
+                        if not waiting.Visible and time.monotonic() - since >= WAIT_SHOWN:
+                            waiting.Text, waiting.Visible = text("remove_leave_waiting"), True
+                    else:
+                        waiting.Visible = False   # it waits for the user's answer now, not for the members
+                        answer = None
+                        try:
+                            answer = ask(lines)
+                        finally:
+                            answers.put(answer)
+                        since = time.monotonic()   # leaving again (retry), or about to end
+                    Application.DoEvents()
+                    thread.join(.05)
+                if waiting.Visible and isinstance(left[0], list):
+                    waiting.Text = "\n".join(left[0])
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                busy.clear()
+                form.DialogResult = DialogResult.Yes   # again: a close refused meanwhile has set it to None
+        def closing(sender, event):
+            if busy:   # what is pushed is pushed: leaving goes on to the end
+                event.Cancel = True
+        leave.Click += leaving
+        form.FormClosing += closing
         try:
             answer, delete_files = form.ShowDialog(), delete.Checked
         finally:
             form.Dispose()
+        if errors:
+            raise errors[0]
         if answer != DialogResult.Yes and answer != DialogResult.No:
             return 0
         said = []
         if answer == DialogResult.Yes:
-            def ask(lines):
-                form = build(lines, button("remove_retry", DialogResult.Retry, 1000),
-                             button("remove_skip_notice", DialogResult.Ignore, 1001))
-                try:
-                    again = form.ShowDialog()
-                finally:
-                    form.Dispose()
-                return True if again == DialogResult.Retry else False if again == DialogResult.Ignore else None
-            said = leave_groups(root, lang, ask)
+            said = left[0] if left else leave_groups(root, lang, ask)
+            if isinstance(said, BaseException):
+                raise said
             if said is None:
                 return 0
         with FileLock(locations.data_dir(root) / "update.lock", stale_after=None):
