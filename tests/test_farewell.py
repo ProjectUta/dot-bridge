@@ -76,6 +76,33 @@ class FarewellTests(RepositoryFixture):
         self.git.fetch("main")
         return self.git.pin("main")
 
+    def test_portable_leave_rerun(self):
+        import json
+        from swall import maintenance
+        (self.folder / "config.json").write_text(json.dumps(self.config), "utf8")
+        with (patch.object(maintenance, "plan", return_value=([], [], [])), patch.object(maintenance, "stop"),
+              patch.object(maintenance, "clean_rules"), patch.object(maintenance, "clean_entries"),
+              patch.object(maintenance, "worker") as worker,
+              patch("swall.farewell._post", side_effect=OSError("offline")) as post):
+            before = self.remote()
+            maintenance.execute(self.folder, "en", False, confirmed=True, leave=True)
+            after = self.remote()
+            self.assertNotEqual(before, after)
+            self.assertIn("Me", parse_departed(self.git.contracts(after).decode()))
+            self.assertFalse(maintenance.can_leave(self.folder))
+            with patch("swall.gitio.Git", side_effect=OSError("unavailable")):
+                self.assertFalse(maintenance.can_leave(self.folder))
+            # A crash before saving the receipt, with a stale local tracking branch. The fetch
+            # must still discover the departure without another letter or mention.
+            with self.store.edit() as state:
+                del state["farewells"]
+            self.git.run("update-ref", "refs/remotes/origin/main", before)
+            self.assertTrue(maintenance.can_leave(self.folder))
+            maintenance.execute(self.folder, "en", False, confirmed=True, leave=True)
+            self.assertEqual(self.remote(), after)
+            self.assertEqual(worker.call_count, 2)
+            post.assert_called_once()
+
     def test_leave_marks_roster_ticks_receipts_archives_and_notifies(self):
         before = self.remote()
         out = self.run_farewell("leave", note="谢谢大家")

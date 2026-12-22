@@ -49,8 +49,17 @@ _MESSAGES = {
     # The uninstall dialog (maintenance.dialog_lines): what it does not do, where its temporary copy goes, and the
     # letters it would lose. Then what it says at the end: a shortcut kept as not this installation's, and that
     # uninstalling once more after a step failed goes on from there.
-    "remove_no_notice": ("不通知群：要让成员知道，请先在各群退出群或发信", "No group is notified: leave your groups or write to them first",
-                         "グループには通知しません。先に退出するか手紙を送ってください"),
+    "remove_no_notice": ("默认不退出群，也不通知群友。勾选退出后，未读信会标为已读。",
+                         "By default you stay in your groups and nobody is notified. Leaving marks unread letters as read.",
+                         "既定ではグループに残り、通知もしません。退出すると未読の手紙は既読になります。"),
+    "remove_leave": ("同时退出所有群，并通知群友", "Also leave all groups and notify members", "すべてのグループから退出してメンバーに通知する"),
+    "remove_failed": ("以下群退出失败", "Could not leave these groups", "次のグループから退出できませんでした"),
+    "remove_left": ("已退出群 {group}", "Left group {group}", "グループ {group} から退出しました"),
+    "remove_retry": ("重试", "Retry", "再試行"),
+    "remove_skip": ("不通知，直接卸载", "Uninstall without further notices", "これ以上通知せずにアンインストール"),
+    "remove_cancel": ("取消", "Cancel", "キャンセル"),
+    "remove_cancelled": ("已取消卸载，已退出的群不会自动恢复。", "Uninstall cancelled. You remain out of groups you left.",
+                         "アンインストールをキャンセルしました。退出済みのグループには自動で戻りません。"),
     "remove_worker": ("卸载时在 {folder} 临时放一个副本，完成后自动删除", "A temporary copy goes in {folder} while uninstalling and is then deleted",
                       "アンインストール中は {folder} に一時コピーを置き、終了後に削除します"),
     "remove_outbox": ("还有 {n} 封信没推送，卸载会一起删掉：请先联网让它们发出",

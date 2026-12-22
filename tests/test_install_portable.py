@@ -51,6 +51,98 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(replace.remove(self.root, names), [])
             self.assertEqual({p.name for p in self.root.iterdir()}, {"文件", "项目", "workspace"})
 
+    def test_leave_choices_before_any_cleanup(self):
+        repos = [dict(github="demo/" + name, path="./" + name, me="Me", branch="main")
+                 for name in ("one", "two", "three", "read", "old", "protocol", "gone")]
+        repos[3]["readonly"] = True
+        state.write_json(self.root / "config.json", dict(repos=repos))
+        state.write_json(self.data / "state.json", dict(repos={
+            "demo/old": dict(scan_inputs=dict(readonly=True)), "demo/protocol": dict(protocol_readonly=True)}))
+        events = []
+
+        def leave(config, repo, store, kind, **kwargs):
+            events.append((repo["github"], kind))
+            if repo["github"] == "demo/two" and events.count(("demo/two", kind)) == 1:
+                raise RuntimeError("offline")
+            return "@ failed"
+
+        for choice in ("cancel", "retry", "skip", None):
+            events.clear()
+            def ask(errors):
+                events.append("ask")
+                self.assertIn("demo/two", str(errors))
+                self.assertIn("offline", str(errors))
+                return choice
+
+            with (self.subTest(choice=choice), patch("swall.gitio.Git") as git,
+                  patch("swall.farewell.farewell", side_effect=leave),
+                  patch.object(maintenance, "stop", lambda data: events.append("stop")),
+                  patch.object(maintenance, "clean_rules", lambda root: events.append("rules")),
+                  patch.object(maintenance, "clean_entries", lambda root: events.append("links") or []),
+                  patch.object(maintenance, "worker", lambda *a, **kw: events.append("worker"))):
+                def contracts(folder):
+                    platform = "已退出（2026-01-01）" if Path(folder).name == "gone" else "Mac"
+                    return f"## 成员名单\n| GitHub 用户名 | 平台 |\n| --- | --- |\n| Me | {platform} |\n".encode()
+                git.side_effect = lambda folder, **kw: MagicMock(**{"contracts.return_value": contracts(folder)})
+                lines = maintenance.execute(self.root, "en", True, confirmed=True, leave=choice is not None, ask=ask)
+                expected = ["stop"]
+                if choice:
+                    expected += [("demo/one", "leave"), ("demo/two", "leave"), ("demo/three", "leave"), "ask"]
+                if choice == "retry":
+                    expected.append(("demo/two", "leave"))
+                if choice == "cancel":
+                    self.assertIn("Left group demo/one", lines)
+                    self.assertIn("Left group demo/three", lines)
+                    self.assertNotIn("Left group demo/two", lines)
+                    self.assertIn("cancel", str(lines).lower())
+                else:
+                    expected += ["rules", "links", "worker"]
+                    self.assertEqual(lines, [])
+                self.assertEqual(events, expected)
+
+    def test_leave_checkbox_uses_only_eligible_groups_and_starts_unchecked(self):
+        forms = MagicMock()
+        forms.Form.return_value.ShowDialog.return_value = forms.DialogResult.Cancel
+        with patch.dict(sys.modules, {"clr": MagicMock(), "System.Windows.Forms": forms}):
+            for readonly in (True, False):
+                repo = dict(github="demo/chat", path="./missing", me="Me", branch="main", readonly=readonly)
+                state.write_json(self.root / "config.json", dict(repos=[repo]))
+                boxes = [MagicMock(), MagicMock()]
+                forms.CheckBox.side_effect = list(boxes)
+                with (patch("swall.gitio.Git", side_effect=OSError("missing")),
+                      patch.object(i18n, "current", return_value="zh")):
+                    self.assertEqual(maintenance.uninstall(self.root), 0)
+                box, = [b for b in boxes if b.Text == "同时退出所有群，并通知群友"]
+                self.assertIs(box.Enabled, not readonly)
+                self.assertIs(box.Checked, False)
+
+    def test_leave_failure_dialog_choices(self):
+        forms = MagicMock()
+        form = forms.Form.return_value
+        form.Width = form.ClientSize.Width = 400
+        forms.FlowLayoutPanel.return_value.PreferredSize.Width = 300
+        boxes = [MagicMock(), MagicMock()]
+        forms.CheckBox.side_effect = list(boxes)
+        results = iter((forms.DialogResult.Retry, forms.DialogResult.Ignore, forms.DialogResult.Cancel))
+
+        def show():
+            if not boxes[0].Checked:
+                boxes[0].Checked = True
+                return forms.DialogResult.OK
+            return next(results)
+
+        form.ShowDialog.side_effect = show
+        with (patch.dict(sys.modules, {"clr": MagicMock(), "System.Windows.Forms": forms}),
+              patch.object(maintenance, "ctypes"), patch.object(maintenance, "can_leave", return_value=True),
+              patch.object(i18n, "current", return_value="zh"),
+              patch.object(maintenance, "execute", return_value=[]) as execute):
+            self.assertEqual(maintenance.uninstall(self.root), 0)
+            self.assertIs(execute.call_args.kwargs["leave"], True)
+            ask = execute.call_args.kwargs["ask"]
+            for expected in ("retry", "skip", "cancel"):
+                self.assertEqual(ask(["demo/chat — offline"]), expected)
+                self.assertEqual(forms.TextBox.return_value.Text, "demo/chat — offline")
+
     def test_nested_clone_requires_opt_in_and_keeps_sibling(self):
         (self.root / "work/clone").mkdir(parents=True)
         other = self.root / "work/notes"
@@ -314,7 +406,7 @@ class LifecycleTests(unittest.TestCase):
             self.assertIn(i18n.t("remove_kept_link", "en", path=r"X:\Start Menu\Dot Bridge.lnk"), lines)
 
     def test_dialog_says_what_uninstalling_does(self):
-        # r-install S3: no group is told; the temporary copy's place (S10); letters not pushed yet go with data/.
+        # r-install S3: no group is told by default; the temporary copy's place (S10); letters not pushed yet go with data/.
         lines = maintenance.dialog_lines(self.root, "en", ["example/group"])
         self.assertIn(i18n.t("remove_no_notice", "en"), lines)
         self.assertIn(i18n.t("remove_worker", "en", folder=self.base), lines)

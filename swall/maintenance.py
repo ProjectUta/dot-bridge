@@ -10,7 +10,7 @@ import uuid
 
 from . import desktop, health, i18n, locations, startup
 from .remove_portable import RECEIPT, package_names
-from .state import FileLock
+from .state import FileLock, Store
 
 
 def launch_uninstall(root):
@@ -199,7 +199,7 @@ def pending_letters(root):
 
 def dialog_lines(root, lang, repos):
     """What the uninstall dialog says it does, in its order (execute): each step, what it keeps and where its
-    temporary copy goes, that no group is told, and the letters not pushed yet, which go with data/."""
+    temporary copy goes, when groups are told, and the letters not pushed yet, which go with data/."""
     lines = [str(root), *(i18n.t("remove_" + key, lang) for key in ("stop", "hooks", "links", "app", "keep")), *repos,
              i18n.t("remove_no_notice", lang), i18n.t("remove_worker", lang, folder=worker_home(root, False))]
     count = pending_letters(root)
@@ -208,7 +208,74 @@ def dialog_lines(root, lang, repos):
     return lines
 
 
-def execute(root, lang, delete, *, confirmed=False, shown=None):
+def _leave_groups(root, config, store):
+    """Use the local remote-tracking roster only. An unreadable clone should get a chance to fetch
+    (and report a failure) if the user chooses to leave."""
+    from .gitio import Git, checked_sha
+    from .groups import normalize
+    from .parser import parse_departed
+    state = store.read()
+    for repo in config["repos"]:
+        if repo.get("readonly"):
+            continue
+        normalize(repo)
+        record = state["repos"].get(repo["key"], {})
+        if record.get("protocol_readonly") or record.get("scan_inputs", {}).get("readonly"):
+            continue
+        repo["path"] = str(locations.resolve_config_value(repo["path"], root))
+        # Fall back to the push receipt only when the local roster is unavailable. A later
+        # roster can show that the member rejoined.
+        left = state.get("farewells", {}).get(repo["key"], {}).get("kind") == "leave"
+        try:
+            git = Git(repo["path"], create_hooks=False)
+            sha = git.pin(repo["branch"], optional=True) or checked_sha(record)
+            if sha:
+                left = repo["me"] in parse_departed(git.contracts(sha).decode())
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            pass
+        if not left:
+            yield repo
+
+
+def can_leave(root):
+    try:
+        config = locations.read_config(locations.config_path(root))
+        return any(_leave_groups(root, config, Store(locations.data_dir(root))))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False   # An unreadable state must not prevent the ordinary uninstall.
+
+
+def _leave_before_cleanup(root, lang, ask, lines):
+    from .farewell import farewell
+    config = locations.read_config(locations.config_path(root))
+    store = Store(locations.data_dir(root))
+    pending = list(_leave_groups(root, config, store))
+    while pending:
+        failed, errors = [], []
+        for repo in pending:
+            try:
+                # The short letter says only that we left (uninstall can still be cancelled).
+                # It also skips late unread mail if the fetched roster already marks us gone.
+                farewell(config, repo, store, kind="leave", short=True, lang=lang)
+            except Exception as error:
+                failed.append(repo)
+                reason = i18n.diagnostic(str(error), lang) or type(error).__name__
+                errors.append(repo["key"] + " — " + reason)
+            else:
+                lines.append(i18n.t("remove_left", lang, group=repo["key"]))
+        if not failed:
+            return True
+        choice = ask(errors) if ask else "cancel"
+        if choice == "skip":
+            return True
+        if choice != "retry":
+            lines.extend([i18n.t("remove_cancelled", lang), *errors])
+            return False
+        pending = failed
+    return True
+
+
+def execute(root, lang, delete, *, confirmed=False, shown=None, leave=False, ask=None):
     """Uninstalls in steps; a step that fails stops it before anything is deleted, with what was done and what is
     left (lines). Every step can run again: uninstalling once more after fixing it goes on from there."""
     if confirmed is not True:
@@ -224,6 +291,8 @@ def execute(root, lang, delete, *, confirmed=False, shown=None):
         try:
             said = action(root)
             lines.append("✓ " + label)
+            if key == "remove_stop" and leave and not _leave_before_cleanup(root, lang, ask, lines):
+                return lines
             if key == "remove_hooks" and said:
                 lines.extend(said)
             elif key == "remove_links":
@@ -253,30 +322,53 @@ def uninstall(root):
         import clr
         clr.AddReference("System.Windows.Forms")
         from System.Windows.Forms import (Form, FlowLayoutPanel, FlowDirection, Label, Button,
-                                          CheckBox, DialogResult, DockStyle, AutoSizeMode)
+                                          CheckBox, DialogResult, DockStyle, AutoSizeMode, TextBox, ScrollBars)
         names, keep, repos = plan(root)
         def control(cls, **properties):
             obj = cls()
             for name, value in properties.items():
                 setattr(obj, name, value)
             return obj
+
+        def ask(errors):
+            dialog = control(Form, Text=text("remove_failed"), MinimizeBox=False, MaximizeBox=False)
+            try:
+                buttons = control(FlowLayoutPanel, WrapContents=False, AutoSize=True, Dock=DockStyle.Bottom)
+                for key, result in (("remove_retry", DialogResult.Retry), ("remove_skip", DialogResult.Ignore),
+                                    ("remove_cancel", DialogResult.Cancel)):
+                    buttons.Controls.Add(control(Button, Text=text(key), AutoSize=True, DialogResult=result))
+                details = control(TextBox, Multiline=True, ReadOnly=True, ScrollBars=ScrollBars.Vertical,
+                                  Text="\r\n".join(errors), Dock=DockStyle.Fill)
+                dialog.Controls.Add(details)
+                dialog.Controls.Add(buttons)
+                dialog.Width = max(dialog.Width, buttons.PreferredSize.Width + dialog.Width - dialog.ClientSize.Width)
+                dialog.MinimumSize = dialog.Size
+                result = dialog.ShowDialog()
+                if result == DialogResult.Retry:
+                    return "retry"
+                return "skip" if result == DialogResult.Ignore else "cancel"
+            finally:
+                dialog.Dispose()
+
         form = control(Form, Text=text("tray_uninstall"), AutoSize=True, AutoSizeMode=AutoSizeMode.GrowAndShrink)
         panel = control(FlowLayoutPanel, FlowDirection=FlowDirection.TopDown, WrapContents=False,
                                 AutoSize=True, Dock=DockStyle.Fill)
         form.Controls.Add(panel)
         for line in dialog_lines(root, lang, repos):
             panel.Controls.Add(control(Label, Text=line, AutoSize=True, UseMnemonic=False))
+        leave = control(CheckBox, Text=text("remove_leave"), AutoSize=True, Checked=False, Enabled=can_leave(root))
+        panel.Controls.Add(leave)
         delete = control(CheckBox, Text=text("remove_all") + "  " + ", ".join(keep), AutoSize=True, Enabled=bool(keep))
         panel.Controls.Add(delete)
         panel.Controls.Add(control(Button, Text=text("tray_uninstall"), AutoSize=True, DialogResult=DialogResult.OK))
         try:
             if form.ShowDialog() != DialogResult.OK:
                 return 0
-            delete_files = delete.Checked
+            delete_files, leave_groups = delete.Checked, leave.Checked
         finally:
             form.Dispose()
         with FileLock(locations.data_dir(root) / "update.lock", stale_after=None):
-            lines = execute(root, lang, delete_files, confirmed=True, shown=keep)
+            lines = execute(root, lang, delete_files, confirmed=True, shown=keep, leave=leave_groups, ask=ask)
         if not lines:
             return 0
     except Exception as error:

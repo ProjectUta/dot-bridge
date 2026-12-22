@@ -35,7 +35,7 @@ The installer is unsigned. If SmartScreen appears, first confirm that the file c
 └──────────────────────────┘       └──────────────────────────┘
 ```
 
-Choose Uninstall Dot Bridge in Settings or run Uninstall.exe. After confirmation it removes integrations, software, configuration and encrypted credentials. User files are kept by default. What it wrote into working folders and global AI instruction files is taken back as in step 1 of the scripts below; your own settings and backups never stop the uninstall, and it says at the end what it kept. The Windows scripts below apply to source installs.
+Choose Uninstall Dot Bridge in Settings or run Uninstall.exe. After confirmation it removes integrations, software, configuration and encrypted credentials. By default you keep your files and group memberships. Select “Also leave all groups and notify members” to leave writable groups you still belong to and mark unread letters as read before cleanup. What it wrote into working folders and global AI instruction files is taken back as in step 1 of the scripts below; your own settings and backups never stop the uninstall, and it says at the end what it kept. The Windows scripts below apply to source installs.
 
 ### 2. Windows updates
 
