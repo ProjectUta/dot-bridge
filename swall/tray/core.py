@@ -441,6 +441,7 @@ class Tray:
             with contextlib.suppress(OSError):  # An unavailable tray record must not swallow the click.
                 self.refresh(acknowledge=True)
         elif action == "scan":
+            desktop.retry_status(self.data)
             self.ask_scan()
         elif action == "update":
             Thread(target=_check_updates, args=(self.data,), daemon=True).start()

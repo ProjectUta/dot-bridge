@@ -131,6 +131,18 @@ def launch_review(focus):
     return launch("review", focus=focus)
 
 
+def retry_status(data):
+    """An explicit scan also retries failed status checks, even when queued behind another scan."""
+    from .state import Store
+    try:
+        store = Store(data)
+        if any(row.get("status_pending") for row in store.read()["repos"].values()):
+            with store.edit() as state:
+                state["retry_status"] = True
+    except (ValueError, OSError, AttributeError):
+        pass  # Let the scan itself report unreadable state.
+
+
 def scan_now(data, *, start=True):
     """"Scan now" in the windows, and opening Dot Bridge while it runs. The tray starts a scan at once, or right after
     the one that runs or holds scan.lock: a request is never dropped. What happened, for the windows to say:
@@ -144,6 +156,7 @@ def scan_now(data, *, start=True):
     if not is_running(data):
         if sys.platform == "win32" or not start:
             return "closed"   # Windows: its windows live in its process, and it is on its way out
+        retry_status(data)
         launch("tray")
         return "started"
     record = health.read(data / "tray.json")
@@ -152,6 +165,8 @@ def scan_now(data, *, start=True):
         return "closed"   # its record cannot be read: there is no tray to ask
     now = health.now()
     busy = FileLock(data / "scan.lock").observed_active() or _answering(data, session, now) is True
+    if start:   # The button, not scan_on_open.
+        retry_status(data)
     write_json(data / SCAN_REQUEST, {"session": session, "at": now["wall"]})
     health.ring(data)
     return "queued" if busy else "started"

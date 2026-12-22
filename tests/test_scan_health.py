@@ -80,6 +80,8 @@ class ClassifyTests(unittest.TestCase):
         cases = {
             "network": [
                 OFFLINE,
+                "SSL certificate problem", "OpenSSL SSL_connect", "Recv failure: Connection was reset",
+                "Connection reset by peer",
                 "Git 操作失败（fetch）：ssh: Could not resolve hostname github.com: Name or service not known\n"
                 "fatal: Could not read from remote repository.",
                 "Git 操作失败（fetch）：fatal: unable to access 'https://github.com/o/r.git/': "
@@ -94,6 +96,8 @@ class ClassifyTests(unittest.TestCase):
                 "Git 操作超时（fetch，180 秒）", "Git 操作超时（ls-remote，120 秒）",
             ],
             "auth": [
+                "请先登录 GitHub", "missing credentials", "could not read Password", "not logged into GitHub",
+                "无法解密凭据，请重新输入密钥或重新登录",
                 "Git 操作失败（fetch）：remote: Invalid username or password.\n"
                 "fatal: Authentication failed for 'https://github.com/o/r.git/'",
                 "Git 操作失败（fetch）：fatal: could not read Username for 'https://github.com': "
@@ -260,6 +264,16 @@ class BudgetHookTests(HookCase):
 
 
 class OrderHookTests(HookCase):
+    def test_interrupted_before_finish_rotates_repos(self):
+        repos = [{"name": "a"}, {"name": "b"}]
+        first = self.begin()
+        health.note_repos(repos)
+        self.assertTrue(health.repo_begin("a"))
+        health.ended_by_parent(self.data, first.id, self.clock, "hang")
+        self.tick(60)
+        self.begin()
+        self.assertEqual(health.order_repos(repos), repos[::-1])
+
     def test_health_preserves_only_unambiguous_legacy_group_records(self):
         stamp = shifted(self.clock, -100, -100, -100)
         run = self.begin({"archive": {"last_ok": stamp}, "chat": {"last_ok": stamp}})
@@ -409,6 +423,74 @@ class ScanHealthCase(RepositoryFixture):
 
 
 class RepoFactTests(ScanHealthCase):
+    def test_failure_log(self):
+        message = "Connection reset\n" + "ghp_" + "x" * 32 + " https://u:secret@example.invalid " + "a" * 300
+        with patch.object(Git, "fetch", side_effect=GitError(message)):
+            self.run_scan()
+            self.run_scan()
+        self.assertNotRegex(json.dumps(self.health()), r"secret|xxx")
+        # Even after the provisional scan record replaces the previous one.
+        self.repo["me"] = "Absent"
+        for _ in range(2):
+            errors, _ = self.run_scan()
+            self.assertIn("成员名单", errors[0])
+        rows = [json.loads(line) for path in (self.data / "logs").glob("*.log")
+                for line in path.read_text("utf-8").splitlines() if line.startswith("{")]
+        reasons = [row for row in rows if row["event"] == "扫描失败" and row.get("reason")]
+        self.assertCountEqual([row["category"] for row in reasons], ["network", "roster"])
+        network = next(row for row in reasons if row["category"] == "network")
+        self.assertEqual(len(network["reason"]), 200)
+        self.assertNotRegex(network["reason"], r"secret|xxx|\n")
+
+    def test_corrupt_state(self):
+        self.data.mkdir(exist_ok=True)
+        for data in (b"", bytes(64), b"{", b"[]", b'{"repos":[]}', b"\xff"):
+            self.store.path.write_bytes(data)
+            with self.subTest(data=data), self.assertRaisesRegex(ValueError, "state.json.*备份"):
+                self.run_scan()
+            self.assertEqual(self.store.path.read_bytes(), data)
+        with patch.object(running, "look", return_value=Mock(kind=running.RUNNING)):
+            line = verdict.first_line(verdict.one_shot(self.data, self.clock), self.clock)
+        self.assertIn("state.json", line)
+        self.assertIn("备份", line)
+
+    def test_fetch_lock(self):
+        (self.inbox / THREE).write_bytes(LETTER.encode())
+        self.publish()
+        lock = self.reader.repo / ".git/refs/remotes/origin/main.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        index = self.reader.repo / ".git/index.lock"
+        for path in (index, lock):
+            path.touch()
+        with self.assertRaisesRegex(GitError, "main.lock.*Git"):
+            self.reader.fetch("main")
+        os.utime(lock, (time.time() - 901,) * 2)
+        with patch.object(gitio, "_git_running", side_effect=OSError), self.assertRaises(GitError):
+            self.reader.fetch("main")
+        with gitio.toolrun._Tree([self.reader.program, "-C", str(self.reader.repo), "hash-object", "--stdin"],
+                                 env=self.reader.tools.environment(), stdin=subprocess.PIPE,
+                                 stdout=subprocess.DEVNULL) as active:
+            try:
+                self.assertTrue(gitio._git_running())
+                with self.assertRaises(GitError):
+                    self.reader.fetch("main")
+            finally:
+                active.kill()
+        with lock.open("rb") as held:
+            if os.name != "nt":
+                import fcntl
+                fcntl.flock(held, fcntl.LOCK_EX)
+            with self.assertRaises(GitError):
+                self.reader.fetch("main")
+        self.assertTrue(lock.exists())
+        with patch.object(gitio, "_git_running", return_value=False), \
+                patch.object(self.reader, "run", wraps=self.reader.run) as run:
+            fetch_with_retry(self.reader, "main", self.fail)
+        self.assertEqual(sum(call.args[0] == "fetch" for call in run.call_args_list), 2)
+        self.assertFalse(lock.exists())
+        self.assertTrue(index.exists())
+        self.assertEqual(self.reader.pin("main"), self.writer.text("rev-parse", "HEAD"))
+
     def test_successful_device_only_scan_clears_stale_health(self):
         self.config["repos"] = []
         with self.store.edit() as state:
@@ -847,8 +929,7 @@ class BudgetTests(ScanHealthCase):
         self.assertEqual([Path(c.args[0]).name for c in made.call_args_list], ["reader", "writer"])
 
     def test_sh8_a_slowly_failing_repo_does_not_starve_the_others(self):
-        """other 排在 config 最前，每次拉取都卡到超时：它的重试用掉整个预算。按最近一次开始扫的时间排序，
-        被它挤掉的 group 下一次最先扫，之后每次都扫得到；按 last_ok 排的话 other 永远最先，group 永远轮不到。"""
+        """即使第一个群超时，另一个群也应在同一轮得到扫描机会。"""
         self.config["repos"].insert(0, dict(self.repo, name="other", github="", path=str(self.writer.repo)))
         real_fetch, real_ls_remote = Git.fetch, Git.remote_sha
 
@@ -874,11 +955,10 @@ class BudgetTests(ScanHealthCase):
                     _, record = self.run_scan()
                 runs.append(([Path(c.args[0]).name for c in made.call_args_list],
                              {g: r["status"] for g, r in record["repos"].items()}))
-        self.assertEqual(runs[0], (["writer"], {"other": "error", "local/chat": "skipped"}))
-        for order, statuses in runs[1:]:
-            self.assertEqual((order, statuses), (["reader", "writer"], {"other": "error", "local/chat": "ok"}))
+        for order, statuses in runs:
+            self.assertEqual((order, statuses), (["writer", "reader"], {"other": "error", "local/chat": "ok"}))
         self.assertIn(THREE, self.pending())
-        self.assertFalse(record["notes"]["budget_cut"])   # 两个都开始了：other 的四次拉取正好放得下
+        self.assertFalse(record["notes"]["budget_cut"])
 
 
 class SummaryTests(ScanHealthCase):
@@ -1303,13 +1383,13 @@ class FinishRuleTests(HookCase):
 class LocaleTests(ScanHealthCase):
     def test_sh12_fetch_ls_remote_and_diff_run_in_the_c_locale(self):
         seen = []
-        real = subprocess.run
+        real = gitio.toolrun._run_tree
 
         def spy(command, *args, **kwargs):
             seen.append((subcommand(command), (kwargs.get("env") or {}).get("LC_ALL")))
             return real(command, *args, **kwargs)
 
-        with patch.dict(os.environ, {"LC_ALL": "zh_CN.UTF-8"}), patch("swall.gitio.subprocess.run", spy):
+        with patch.dict(os.environ, {"LC_ALL": "zh_CN.UTF-8"}), patch("swall.toolrun._run_tree", spy):
             self.reader.fetch("main")
             self.reader.remote_sha("main")
             pin = self.reader.pin("main")
@@ -1337,7 +1417,7 @@ class LocaleTests(ScanHealthCase):
         self.writer.run("commit", "-m", "改写")
         self.writer.run("push", "--force", "origin", "main")
         seen = []
-        real_run, real_prefix = subprocess.run, gitio._read_prefix
+        real_run, real_prefix = gitio.toolrun._run_tree, gitio._read_prefix
 
         def spy_run(command, *args, **kwargs):
             seen.append((subcommand(command), (kwargs.get("env") or {}).get("LC_ALL"), command))
@@ -1347,7 +1427,7 @@ class LocaleTests(ScanHealthCase):
             seen.append((subcommand(command), env_.get("LC_ALL"), command))
             return real_prefix(command, env_, limit, timeout)
 
-        with patch.dict(os.environ, env), patch("swall.gitio.subprocess.run", spy_run), \
+        with patch.dict(os.environ, env), patch("swall.toolrun._run_tree", spy_run), \
                 patch("swall.gitio._read_prefix", spy_prefix):
             errors, record = self.run_scan()
         self.assertEqual(errors, [])

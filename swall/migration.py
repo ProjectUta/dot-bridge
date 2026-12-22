@@ -10,8 +10,8 @@ import uuid
 from . import backends, bridgeroot, changes, locations
 from .groups import default_label, delivery_guard, group_key, normalize
 from .settings import PER_GROUP
-from .state import (GROUP_ITEM_FIELDS, GROUP_STATE_FIELDS, LockBusy, Store, _mutex, group_item_lists, read_json,
-                    write_json, write_text_atomic)
+from .state import (GROUP_ITEM_FIELDS, GROUP_STATE_FIELDS, LockBusy, StateDamaged, Store, _mutex, group_item_lists,
+                    read_json, write_json, write_text_atomic)
 
 HANDOFF_BACKUP = "state.json.pre-handoff-v2"
 _QUEUE_FIELDS = ("handed_off", "handoff_backend", "handed_off_at")
@@ -202,10 +202,14 @@ def migrate(store, repos, config_path=None):
             _publish(writes, moves, removals)
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             notes["error"] = str(error)[:300]
+            if isinstance(error, StateDamaged):
+                notes["state_damaged"] = True
             try:
                 write_json(diagnostic, notes)
             except OSError:
                 pass  # 整个目录不可写时，扫描仍会将失败原因交给 health。
+            if isinstance(error, StateDamaged):
+                raise
             raise ValueError(f"群键迁移失败：{error}") from error
     try:
         migrate_handoffs(store, repos)

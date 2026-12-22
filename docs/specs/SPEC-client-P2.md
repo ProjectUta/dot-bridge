@@ -48,7 +48,7 @@
    - 扫描时只对 `blob_id` 变化或尚无当前版本结果的成员状态文件调用分析（受 `max_analyses_per_scan` 预算控制，避免无限调用）。
    - **通过**：更新 `checked_status[name]`（`safe: True`），不弹窗、不进 `pending_warnings`。
    - **发现可疑内容**（`safe: False` 或 `risk_level != "low"`）：更新 `checked_status[name]`（`safe: False`），并把 `.bridge/status/<name>` 加入 `pending_warnings`（走现有仓库改动告警流程，弹窗提醒本人人工审核确认）。
-   - **分析失败 / 预算不足**：失败按版本和 blob 记 `error: true`，两者均留待下次扫描，不计为内容可疑。
+   - **分析失败 / 预算不足**：失败按版本和 blob 记 `error: true`，5 分钟后重试，连续失败时等待时间翻倍，最多 4 小时。内容变化或用户手动扫描时跳过等待。预算不足的留到下次扫描。两者均保留未通过提示，不计为内容可疑。
 4. **会话开头提示（`session_report`）**：
    - 核对 `pin` 下每个成员 `.bridge/status/<member>.md` 的 `blob_id` 是否在 `checked_status` 里且 `safe is True`：
      - 全部通过：不额外刷屏。

@@ -215,7 +215,7 @@ class P2PrereqTests(RepositoryFixture):
         self.assertNotIn("Pal.md", report)
         self.assertIn("状态文件内容可疑，先不要读", report)
 
-    def test_failed_status_analysis_is_not_marked_safe_and_retries_next_scan(self):
+    def test_failed_status_analysis_is_not_marked_safe_and_backs_off(self):
         self.assertEqual(self.run_scan(), [])
         scan_mod.ack(self.store, "group", self.reader.pin("main"))
         status_dir = self.writer.repo / ".bridge" / "status"
@@ -234,7 +234,25 @@ class P2PrereqTests(RepositoryFixture):
         self.assertNotIn("Pal.md", report)
         self.assertEqual(scan_mod._summary(self.store, [self.repo])["notes"]["status_errors"], 1)
 
-        # Next scan retries even though remote sha did not change, and clears status_pending on success.
+        self.assertEqual(self.run_scan(status_analyzer=failing), [])
+        failing.assert_called_once()
+        self.assertEqual(scan_mod._summary(self.store, [self.repo])["notes"]["status_errors"], 1)
+        first = record["checked_status"]["Pal.md"]["retry_at"]
+        with patch("swall.scan.time.time", return_value=first + 1):
+            self.assertEqual(self.run_scan(status_analyzer=failing), [])
+        second = self.store.read()["repos"]["group"]["checked_status"]["Pal.md"]["retry_at"]
+        self.assertEqual(second - first, 601)
+        with self.store.edit() as state:
+            state["repos"]["group"]["checked_status"]["Pal.md"]["retry_delay"] = 3 * 3600
+        with patch("swall.scan.time.time", return_value=second + 1):
+            self.assertEqual(self.run_scan(status_analyzer=failing), [])
+        entry = self.store.read()["repos"]["group"]["checked_status"]["Pal.md"]
+        self.assertEqual(entry["retry_delay"], 4 * 3600)
+        (status_dir / "Pal.md").write_text("changed", "utf-8")
+        self.publish()
+        self.assertEqual(self.run_scan(status_analyzer=failing), [])
+        self.assertEqual(failing.call_count, 4)
+        scan_mod.desktop.retry_status(self.store.data)
         self.assertEqual(self.run_scan(), [])
         self.status_analyzer.assert_called_once()
         record = self.store.read()["repos"]["group"]

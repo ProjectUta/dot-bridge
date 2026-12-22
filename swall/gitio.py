@@ -2,8 +2,10 @@
 import mmap
 import os
 import re
+import stat
 import subprocess
 import tempfile
+import time
 from collections import Counter
 from contextlib import contextmanager
 from io import BytesIO
@@ -25,6 +27,95 @@ def checked_sha(record):
 
 class GitError(RuntimeError):
     pass
+
+
+class FetchLocked(GitError):
+    """No more retries in this scan."""
+
+
+LOCK_AGE = 15 * 60
+
+
+def _git_running():
+    # A snapshot cannot reliably associate a Git helper with its working tree.
+    # Err on the safe side even for a Git process working in a different clone.
+    if os.name != "nt":
+        result = toolrun._run_tree(["/bin/ps", "-A", "-o", "comm="], timeout=5, check=True,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        return not result.stdout.strip() or any(re.match(rb"git(?:-|$)", os.path.basename(line.strip()), re.I)
+                                                for line in result.stdout.splitlines())
+
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class Entry(c.Structure):  # PROCESSENTRY32W
+        _fields_ = [("header", w.DWORD * 3), ("heap", c.c_size_t), ("fields", w.DWORD * 5),
+                    ("name", w.WCHAR * 260)]
+
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = w.HANDLE
+    snapshot = w.HANDLE(kernel.CreateToolhelp32Snapshot(2, 0))  # TH32CS_SNAPPROCESS
+    if snapshot.value == w.HANDLE(-1).value:
+        return True
+    try:
+        entry = Entry()
+        entry.header[0] = c.sizeof(entry)
+        if not kernel.Process32FirstW(snapshot, c.byref(entry)):
+            return True
+        while True:
+            if re.match(r"git(?:\.exe$|-|$)", entry.name, re.I):
+                return True
+            if not kernel.Process32NextW(snapshot, c.byref(entry)):
+                return c.get_last_error() != 18  # ERROR_NO_MORE_FILES
+    finally:
+        kernel.CloseHandle(snapshot)
+
+
+def _remove_stale_lock(path):
+    try:
+        before = path.lstat()
+        if (not stat.S_ISREG(before.st_mode) or before.st_nlink != 1
+                or time.time() - before.st_mtime <= LOCK_AGE or path.resolve(strict=True) != path):
+            return False
+        if os.name == "nt":
+            import ctypes as c
+            import msvcrt
+            from ctypes import wintypes as w
+            kernel = c.WinDLL("kernel32", use_last_error=True)
+            create = kernel.CreateFileW
+            create.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
+            create.restype = w.HANDLE
+            # READ | DELETE, no sharing, OPEN_EXISTING, OPEN_REPARSE_POINT.
+            handle = create(str(path), 0x80010000, 0, None, 3, 0x00200000, None)
+            if handle == w.HANDLE(-1).value:
+                return False
+            try:
+                fd = msvcrt.open_osfhandle(handle, os.O_RDONLY)
+            except OSError:
+                kernel.CloseHandle(w.HANDLE(handle))
+                raise
+        else:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_EXLOCK", 0))
+        with os.fdopen(fd, "rb") as locked:
+            if os.name != "nt":
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if _git_running():
+                return False
+            current = os.fstat(locked.fileno())
+            if (not os.path.samestat(before, current) or current.st_mtime_ns != before.st_mtime_ns
+                    or current.st_nlink != 1):
+                return False
+            if os.name == "nt":
+                # FileDispositionInfo deletes this exact file on close, without reopening by name.
+                delete = w.BOOL(True)
+                return bool(kernel.SetFileInformationByHandle(w.HANDLE(handle), 4, c.byref(delete), c.sizeof(delete)))
+            if not os.path.samestat(current, path.lstat()):
+                return False
+            path.unlink()
+            return True
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
 
 
 class Git:
@@ -144,8 +235,24 @@ class Git:
 
     def fetch(self, branch, *, dry_run=False):
         options = ["--dry-run", "--no-write-fetch-head"] if dry_run else []
-        self.run("fetch", *options, "--refmap=", "origin",
-                 f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
+        ref = f"refs/remotes/origin/{branch}"
+        args = ("fetch", *options, "--refmap=", "origin", f"+refs/heads/{branch}:{ref}")
+        for attempt in range(2):
+            try:
+                self.run(*args)
+                return
+            except GitError as error:
+                if attempt:
+                    raise FetchLocked(str(error)) from error
+                if dry_run or f"cannot lock ref '{ref}'" not in str(error):
+                    raise
+                if self.run("check-ref-format", ref, check=False).returncode:
+                    raise
+                path = Path(self.text("rev-parse", "--path-format=absolute", "--git-path", ref + ".lock"))
+                if not path.is_absolute() or f"Unable to create '{path.as_posix()}': File exists" not in str(error):
+                    raise
+                if not _remove_stale_lock(path):
+                    raise FetchLocked(f"拉取被锁定：{path}。请关闭操作此仓库的 Git，确认锁已失效后再删除该文件并重试") from error
 
     def remote_sha(self, branch):
         ref = f"refs/heads/{branch}"

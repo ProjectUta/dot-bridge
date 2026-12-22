@@ -74,7 +74,7 @@ class PortableAuthTests(unittest.TestCase):
         report = Mock()
         with (patch.object(toolrun, "_Tree", return_value=child) as launch,
               patch.object(ghauth.webbrowser, "open"),
-              patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps(response).encode(), b"")) as check):
+              patch.object(toolrun, "_run_tree", return_value=subprocess.CompletedProcess([], 0, json.dumps(response).encode(), b"")) as check):
             result = ghauth.login(self.tools, report)
         self.assertIn("--insecure-storage", launch.call_args.args[0])
         self.assertEqual(check.call_args.kwargs["env"]["GH_TOKEN"], "fixture_token")

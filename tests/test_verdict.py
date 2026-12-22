@@ -676,6 +676,30 @@ class RecoveredTests(unittest.TestCase):
 class RunTests(DataCase):
     """用 health 的 begin/finish 和扫描钩子写出来的真记录判（V7、V8、V9、V10、V11、V12 的另一半）。"""
 
+    def test_first_failure_starts_offline_clock_and_reboot_resets_it(self):
+        error = RuntimeError(NETWORK_TEXT)
+        self.clock.advance(7 * 3600)
+        self.assertFalse(judge(self.scan_round(error), self.clock()).red)
+        self.clock.advance(7 * 3600)
+        self.assertEqual(judge(self.scan_round(error), self.clock()).codes(), ["NO_SUCCESS"])
+        self.clock.reboot(down=8 * 3600, awake=60)
+        self.assertFalse(judge(self.scan_round(error), self.clock()).red)
+
+    def test_long_offline_and_wake(self):
+        error = RuntimeError(NETWORK_TEXT)
+        self.scan_round()
+        self.clock.advance(6 * 3600 - 1)
+        self.assertFalse(judge(self.scan_round(error), self.clock()).red)
+        self.clock.advance(2)
+        report = self.scan_round(error)
+        v = judge(report, self.clock())
+        self.assertEqual(v.codes(), ["NO_SUCCESS"])
+        self.assertIn("已 6 小时没扫描，连不上 GitHub", verdict.first_line(v, self.clock()))
+        self.clock.sleep(8 * 3600)
+        self.assertFalse(judge(report, self.clock()).red)
+        self.assertEqual(judge(self.scan_round(error), self.clock()).codes(), ["NO_SUCCESS"])
+        self.assertFalse(judge(self.scan_round(), self.clock()).red)
+
     def test_v7_two_unexplained_deaths_recorded_by_begin_turn_interrupted(self):
         for _ in range(2):
             health._drop_hang(self.begin())   # 进程死了：没有结束，自限文件是空的
@@ -1101,7 +1125,7 @@ class TextTests(unittest.TestCase):
         _repo_error(h, now, "network", count=2, seen=360, text=NETWORK_TEXT)
         line = verdict.first_line(judge(h, now), now, localtime=utc(0))
         self.assertEqual(line, f"安全墙：{REPO} 已离线 6 分钟（上次成功 07:54）；这期间拉到的新信没有经过安全墙。")
-        for cls, label in (("other", "其他错误"), ("network", "网络问题")):
+        for cls, label in (("other", "其他错误"), ("network", "网络问题，请检查连接、代理和证书")):
             h = healthy(now)
             _repo_error(h, now, cls, count=1, seen=60, text="Git 操作失败（fetch）：fatal: early EOF")
             line = verdict.first_line(judge(h, now), now, localtime=utc(0))

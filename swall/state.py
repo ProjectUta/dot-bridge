@@ -136,11 +136,27 @@ def _alive(pid):
     return True
 
 
+class StateDamaged(ValueError):
+    def __init__(self):
+        super().__init__("本机扫描记录 state.json 为空或已损坏，扫描已停止。请退出 Dot Bridge，保留原文件并从备份恢复")
+
+
 def read_json(path, default=None):
     try:
         with path.open(encoding="utf-8") as f:
             from .portable import paths
-            return paths(path, json.load(f), loading=True)
+            try:
+                value = json.load(f)
+            except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as error:
+                if path.name == "state.json":
+                    raise StateDamaged() from error
+                raise
+            if path.name == "state.json":
+                if not isinstance(value, dict) or not isinstance(value.get("repos", {}), dict):
+                    raise StateDamaged()
+                if any(not isinstance(record, dict) for record in value.get("repos", {}).values()):
+                    raise StateDamaged()
+            return paths(path, value, loading=True)
     except FileNotFoundError:
         return default
 

@@ -30,6 +30,7 @@ SCHEMA = 1
 T_STALE = 300         # 多久没有新的“开始”算停了（醒着时间）
 T_KILL = 840          # 本体自限：满 14 分钟强制退出，记下卡在哪一行
 T_HANG = 960          # 进程还活着却超过自限 2 分钟没结束：多半被挂起
+T_OFFLINE = 6 * 3600  # 连续离线（醒着时间）
 T_OK = 1800           # 仓库多久没成功算红（醒着时间）
 CAP = 300             # 托盘定时器最长间隔
 G0 = 120              # 托盘重启接续后不开新事件的时长
@@ -915,6 +916,14 @@ def _begin_locked(run, stamp, alive_fn):
     if health is None:
         return False
     run.previous = health.get("repos")
+    # A killed process never reaches _facts. Keep scheduling separate from the
+    # last completed verdict until the next scan publishes its results.
+    attempts = health.get("attempts")
+    if isinstance(attempts, dict):
+        previous = dict(run.previous) if isinstance(run.previous, dict) else {}
+        for key, at in attempts.items():
+            previous[key] = {"last_try": at}
+        run.previous = previous
     run.begin_end = health.get("last_end")
     code = install_code(root_of_data(run.data))
     if health.get("code") != code:   # 更新后第一次运行：两个 streak 清零
@@ -1089,11 +1098,15 @@ def _facts(run, health, stamp):
             state = entry.get("state")
             if state in ("started", "error"):
                 record["last_try"] = entry.get("at") or stamp
+            elif isinstance(health.get("attempts"), dict) and group in health["attempts"]:
+                record["last_try"] = health["attempts"][group]
             if state is None:
                 status = "not_run"
             elif state in ("skipped", "error"):
                 status = state
                 if state == "error":
+                    if not record.get("last_seen") and not record.get("last_ok"):
+                        record.setdefault("first_failure", entry.get("at") or stamp)
                     record["error"] = entry.get("error")
                     record["fail_streak"] += 1
                     record["behind_streak"] = record["behind_streak"] + 1 if entry.get("behind") else 0
@@ -1103,6 +1116,7 @@ def _facts(run, health, stamp):
                 status = "unknown"
             else:
                 status = "partial" if entry.get("cut") else "ok"
+                record.pop("first_failure", None)
                 record["last_seen"] = stamp   # 拉到了、信都进了审核队列（partial 也算；last_ok 只记 ok）
                 if status == "partial":
                     record["cut"] = list(entry["cut"])
@@ -1150,6 +1164,8 @@ def _finish_locked(run, stamp, result, error, *, fallback=False, owns_scan=False
         if run.ui is not None:
             health["ui"] = run.ui
         health["repos"], attention, health["notes"] = facts
+        if run.configured is not None:
+            health.pop("attempts", None)
         if attention is not None:
             health["attention"] = attention
     health.setdefault("code", install_code(root_of_data(run.data)))
@@ -1236,8 +1252,13 @@ STEPS = {"repo": REPO_FIRST_STEP, "fetch": FETCH_STEP, "mention": MENTION_STEP}
 # 只认明确的字样，不分大小写。fetch 和 ls-remote 带 LC_ALL=C，git 的原文不随语言变（gitio）。
 NETWORK = ("Could not resolve host", "Could not resolve hostname", "Failed to connect",
            "Couldn't connect to server", "Connection timed out", "Operation timed out", "Network is unreachable",
-           "Connection refused")
+           "Connection refused", "Connection reset", "Connection was reset", "SSL_", "TLS handshake",
+           "certificate verify failed", "schannel:")
 AUTH = ("Authentication failed", "could not read Username", "Permission denied (publickey)",
+        "could not read Password", "missing credentials", "no credentials", "credentials not found",
+        "not logged in", "gh auth login", "invalid username or token", "bad credentials", "credentials missing",
+        "authentication required", "terminal prompts disabled",
+        "请先登录 GitHub", "未登录 GitHub", "凭据缺失", "无法解密凭据", "系统凭据无效",  # i18n: wire
         "Repository not found", "returned error: 401", "returned error: 403")
 TIMEOUTS = ("Git 操作超时（fetch", "Git 操作超时（ls-remote")   # swall/gitio.py 的超时原文  # i18n: wire
 ROSTER = "配置中的本机用户不在成员名单"                          # swall/scan.py 的原文  # i18n: wire
@@ -1252,7 +1273,8 @@ def classify(exc):
         return "disk"
     text = str(exc)
     folded = text.casefold()
-    if text.startswith(TIMEOUTS) or any(s.casefold() in folded for s in NETWORK):
+    if (isinstance(exc, ConnectionResetError) or text.startswith(TIMEOUTS)
+            or re.search(r"\b(?:open)?ssl\b", folded) or any(s.casefold() in folded for s in NETWORK)):
         return "network"
     if any(s.casefold() in folded for s in AUTH):
         return "auth"
@@ -1412,6 +1434,13 @@ def repo_begin(run, group):
     run.repos[group] = {"state": "started", "at": (run.clock or now)()}
     run.started_repos.append(group)
     run.active = group
+    if run.data is not None:
+        with guard(run.data) as held:
+            path = run.data / HEALTH
+            report = _load(path) if held else None
+            if report is not None and run.id in _open_entries(report):
+                report.setdefault("attempts", {})[group] = run.repos[group]["at"]
+                write(path, report)
     return True
 
 
@@ -1430,10 +1459,10 @@ def repos_done(run):
 
 
 @_scan_hook(_nothing)
-def repo_error(run, group, exc, *, behind=False):
+def repo_error(run, group, exc, *, behind=False, reason=None):
     """这个仓库这次失败了：类别、原文前 300 字、时间。behind 是“本机已拉到、安全墙没检查过”，
     可以是函数（只在有当前运行时调用）。"""
-    error = {"class": classify(exc), "text": str(exc)[:300], "at": (run.clock or now)()}
+    error = {"class": classify(exc), "text": (reason or str(exc))[:300], "at": (run.clock or now)()}
     entry = run.repos.setdefault(group, {"state": "started"})
     entry.update(state="error", error=error, behind=False)
     entry["behind"] = bool(behind() if callable(behind) else behind)

@@ -1326,6 +1326,14 @@ _DIAGNOSTICS = {
         "Git {field} timed out after {number} seconds.",
         "git {field} が {number} 秒でタイムアウトしました。",
     ),
+    "本机扫描记录 state.json 为空或已损坏，扫描已停止。请退出 Dot Bridge，保留原文件并从备份恢复": (
+        "Scanning stopped because state.json is empty or damaged. Quit Dot Bridge, keep the original file and restore a backup.",
+        "state.json が空か破損しているため、スキャンを停止しました。Dot Bridge を終了し、元のファイルを保管してバックアップから復元してください。",
+    ),
+    "拉取被锁定：{detail}。请关闭操作此仓库的 Git，确认锁已失效后再删除该文件并重试": (
+        "Fetch blocked by {detail}. Close Git processes using this repository. Delete this file only if the lock is stale, then retry.",
+        "{detail} が取得をブロックしています。このリポジトリを使用中の Git を終了し、ロックが無効な場合のみこのファイルを削除して再試行してください。",
+    ),
     "Git 操作失败（{field}）：{detail}": (
         "Git {field} failed: {detail}",
         "git {field} が失敗しました：{detail}",
