@@ -104,11 +104,13 @@ def main():
             return
         errors = remove(root, job["names"])
         lines.extend([job["manual"] + " " + e for e in errors] or ["✓ " + str(root)])
+        if errors:
+            lines.append(job["stopped"])
     except Exception as error:
         if "stage" in job:
             lines.extend([job["failure"], str(job["stage"])])
         else:
-            lines.append(job["manual"] + " " + str(error))
+            lines.extend([job["manual"] + " " + str(error), job["stopped"]])
     finally:
         if lines:
             ctypes.windll.user32.MessageBoxW(None, "\n".join(lines), "Dot Bridge", 0)

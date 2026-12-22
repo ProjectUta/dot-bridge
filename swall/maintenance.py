@@ -46,7 +46,10 @@ def worker(root, lang, **job):
                     job["windows"].append(owner["pid"])
             for name in ("registration.py", "replace_portable.py"):
                 shutil.copyfile(Path(__file__).with_name(name), work / name)
-        job.update(pid=os.getpid(), root=str(root), manual=i18n.t("remove_manual", lang))
+        else:
+            job["stopped"] = i18n.t("remove_stopped", lang)
+        manual = "remove_manual" if "stage" in job else "remove_cleanup"
+        job.update(pid=os.getpid(), root=str(root), manual=i18n.t(manual, lang))
         (work / "job.json").write_bytes(json.dumps(job).encode())
         child = subprocess.Popen([work / "python/pythonw.exe", "-ISB", script], cwd=work,
                                  env=dict(os.environ, TMP=str(work), TEMP=str(work), TMPDIR=str(work)))
@@ -254,8 +257,7 @@ def _leave_before_cleanup(root, lang, ask, lines):
         failed, errors = [], []
         for repo in pending:
             try:
-                # The short letter says only that we left (uninstall can still be cancelled).
-                # It also skips late unread mail if the fetched roster already marks us gone.
+                # The short letter never claims we uninstalled: the user can still cancel.
                 farewell(config, repo, store, kind="leave", short=True, lang=lang)
             except Exception as error:
                 failed.append(repo)
@@ -267,12 +269,21 @@ def _leave_before_cleanup(root, lang, ask, lines):
             return True
         choice = ask(errors) if ask else "cancel"
         if choice == "skip":
+            lines.extend(i18n.t("remove_still_member", lang, group=repo["key"]) for repo in failed)
             return True
         if choice != "retry":
             lines.extend([i18n.t("remove_cancelled", lang), *errors])
             return False
         pending = failed
     return True
+
+
+def _restart(root):
+    # The launcher's existing handshake waits for this installation's tray and WebView.
+    launcher = locations.portable_launcher(root)
+    if launcher.resolve(strict=True) != launcher:
+        raise ValueError(launcher)
+    subprocess.run([launcher, "--updated", uuid.uuid4().hex], cwd=root, check=True)
 
 
 def execute(root, lang, delete, *, confirmed=False, shown=None, leave=False, ask=None):
@@ -284,34 +295,41 @@ def execute(root, lang, delete, *, confirmed=False, shown=None, leave=False, ask
     if shown is not None and shown != keep:
         raise ValueError(root)
     lines = [i18n.t("remove_keep", lang), *repos]
-    failed = False
-    for key, action in (("remove_stop", lambda r: stop(locations.data_dir(r))),
-                        ("remove_hooks", clean_rules), ("remove_links", clean_entries)):
-        label = i18n.t(key, lang)
-        try:
+    stopped = False
+    try:
+        for key, action in (("remove_stop", lambda r: stop(locations.data_dir(r))),
+                            ("remove_hooks", clean_rules), ("remove_links", clean_entries)):
+            label = i18n.t(key, lang)
             said = action(root)
             lines.append("✓ " + label)
-            if key == "remove_stop" and leave and not _leave_before_cleanup(root, lang, ask, lines):
-                return lines
-            if key == "remove_hooks" and said:
+            if key == "remove_stop":
+                stopped = True
+                label = i18n.t("remove_leave", lang)
+                if leave and not _leave_before_cleanup(root, lang, ask, lines):
+                    try:
+                        _restart(root)
+                    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                        lines.append(i18n.t("remove_closed", lang))
+                    return lines
+            elif key == "remove_hooks" and said:
                 lines.extend(said)
             elif key == "remove_links":
                 lines.extend(i18n.t("remove_kept_link", lang, path=path) for path in said)
-        except Exception as error:
-            failed = True
-            lines.append(label + " — " + i18n.t("remove_manual", lang) + " " + str(error))
-            lines.extend(i18n.t("remove_kept_link", lang, path=path) for path in getattr(error, "kept", ()))
-            if key in ("remove_stop", "remove_hooks"):
-                break
-    if failed:
+        # Re-read after shutdown in case a new workspace appeared while the dialog was open.
+        label = i18n.t("remove_app", lang)
+        names, current, _ = plan(root)
+        if current != keep:
+            raise ValueError(root)
+        worker(root, lang, lines=lines, names=names + (keep if delete is True else []))
+        return []
+    except Exception as error:
+        manual = "remove_cleanup" if stopped else "remove_manual"
+        lines.append(label + " — " + i18n.t(manual, lang) + " " + str(error))
+        lines.extend(i18n.t("remove_kept_link", lang, path=path) for path in getattr(error, "kept", ()))
+        if stopped:
+            lines.append(i18n.t("remove_closed", lang))
         lines.append(i18n.t("remove_again", lang))
         return lines
-    # Re-read after shutdown in case a new workspace appeared while the dialog was open.
-    names, current, _ = plan(root)
-    if current != keep:
-        raise ValueError(root)
-    worker(root, lang, lines=lines, names=names + (keep if delete is True else []))
-    return []
 
 
 def uninstall(root):

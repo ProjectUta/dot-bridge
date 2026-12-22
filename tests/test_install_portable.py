@@ -75,11 +75,12 @@ class LifecycleTests(unittest.TestCase):
                 return choice
 
             with (self.subTest(choice=choice), patch("swall.gitio.Git") as git,
+                  patch("subprocess.run") as launch,
                   patch("swall.farewell.farewell", side_effect=leave),
                   patch.object(maintenance, "stop", lambda data: events.append("stop")),
                   patch.object(maintenance, "clean_rules", lambda root: events.append("rules")),
                   patch.object(maintenance, "clean_entries", lambda root: events.append("links") or []),
-                  patch.object(maintenance, "worker", lambda *a, **kw: events.append("worker"))):
+                  patch.object(maintenance, "worker", side_effect=lambda *a, **kw: events.append("worker")) as worker):
                 def contracts(folder):
                     platform = "已退出（2026-01-01）" if Path(folder).name == "gone" else "Mac"
                     return f"## 成员名单\n| GitHub 用户名 | 平台 |\n| --- | --- |\n| Me | {platform} |\n".encode()
@@ -95,10 +96,38 @@ class LifecycleTests(unittest.TestCase):
                     self.assertIn("Left group demo/three", lines)
                     self.assertNotIn("Left group demo/two", lines)
                     self.assertIn("cancel", str(lines).lower())
+                    launch.assert_called_once()
+                    self.assertEqual(launch.call_args.args[0][0], self.root / "Dot Bridge.exe")
+                    self.assertEqual(launch.call_args.args[0][1], "--updated")
+                    self.assertRegex(launch.call_args.args[0][2], "^[0-9a-f]{32}$")
+                    self.assertEqual(launch.call_args.kwargs["cwd"], self.root)
+                    self.assertTrue(launch.call_args.kwargs["check"])
+                    self.assertNotIn("closed", str(lines))
                 else:
+                    launch.assert_not_called()
+                    summary = worker.call_args.kwargs["lines"]
+                    self.assertEqual("Still a member of demo/two" in summary, choice == "skip")
                     expected += ["rules", "links", "worker"]
                     self.assertEqual(lines, [])
                 self.assertEqual(events, expected)
+
+    def test_cancel_when_restart_fails_and_worker_start_failure(self):
+        with (patch.object(maintenance, "stop"), patch.object(maintenance, "clean_rules"),
+              patch.object(maintenance, "clean_entries"), patch.object(maintenance, "worker", side_effect=OSError("busy")),
+              patch.object(maintenance, "_leave_before_cleanup", return_value=False),
+              patch("subprocess.run", side_effect=OSError("missing")) as launch):
+            for leave in (True, False):
+                with self.subTest(leave=leave):
+                    lines = maintenance.execute(self.root, "zh", False, confirmed=True, leave=leave)
+                    self.assertIn("Dot Bridge 已关闭，请重新打开", str(lines))
+            launch.assert_called_once()
+
+    def test_skip_button_explains_membership(self):
+        for lang, member, uninstall in (("zh", "成员", "卸载"), ("en", "member", "uninstall"),
+                                        ("ja", "メンバー", "アンインストール")):
+            label = i18n.t("remove_skip", lang).lower()
+            self.assertIn(member, label)
+            self.assertIn(uninstall, label)
 
     def test_leave_checkbox_uses_only_eligible_groups_and_starts_unchecked(self):
         forms = MagicMock()
@@ -158,7 +187,9 @@ class LifecycleTests(unittest.TestCase):
     def test_uninstall_failure_retains_receipts(self):
         with (patch.object(maintenance, "stop"), patch.object(maintenance, "clean_rules", side_effect=OSError("busy")),
               patch.object(maintenance, "clean_entries"), patch.object(maintenance, "worker") as worker):
-            self.assertIn("busy", str(maintenance.execute(self.root, "en", True, confirmed=True)))
+            lines = maintenance.execute(self.root, "en", True, confirmed=True)
+            self.assertIn("busy", str(lines))
+            self.assertIn("Dot Bridge is closed", str(lines))
             worker.assert_not_called()
 
     def test_autostart(self):
@@ -476,6 +507,9 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(boxes, ["updated"])
             self.assertEqual(((self.root / "main.py").read_bytes(), values["DisplayVersion"]), (b"new", "1.1.0"))
             names, _, _ = maintenance.plan(self.root)
+            maintenance.worker(self.root, "en", lines=[], names=["../outside"])
+            self.assertIn("Dot Bridge is closed", boxes.pop())
+            retired.pop()
             maintenance.worker(self.root, "en", lines=[], names=names)
         self.assertEqual(boxes, ["updated", "✓ " + str(self.root)])
         self.assertFalse(self.root.exists())

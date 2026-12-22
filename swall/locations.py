@@ -100,6 +100,10 @@ def bundled(root=None):
     return runtime_versions(root).is_file()
 
 
+def portable_launcher(root=None):
+    return _root(root) / "Dot Bridge.exe"
+
+
 def bundled_python_dir(root=None):
     """The folder of a portable install's own Python."""
     return _root(root) / PYTHON

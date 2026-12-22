@@ -498,7 +498,7 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
     whether the folder gets the letter reminder and BRIDGE_ME (the working folder card's tick; linking the folder
     linked now again with False takes them out, with the hooks for running sessions). None: the folder linked now
     keeps what it has, another one gets the reminder when hooks.wanted. running_hooks: the hooks for running
-    sessions (the handoff dialog's tick, the card's second one): True writes them, with the reminder where it is
+    sessions (the working folder card's second tick): True writes them, with the reminder where it is
     off; False takes them out of the folder linked now and leaves the reminder; None: as they are (none in another
     folder). What waited for a running session in a folder that no longer takes handoffs in is taken back at once
     (handoff.withdraw_folder)."""
@@ -520,10 +520,14 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         if previous and not same:
             hooks.take_back(root, previous, entry.get("me"), undo)   # changing or unlinking takes back first
         written = running = False
+        linking = False
         if folder:
+            # Link sends the current reminder value. Changing either tick alone must not restore instructions.
+            reminder = hooks.active(root, folder) if same else None
+            linking = not same or (running_hooks is None and session_hooks in (None, reminder))
             want = True if running_hooks else session_hooks
             if want is None:
-                want = hooks.active(root, folder) if same else hooks.wanted(config, store.data)
+                want = reminder if same else hooks.wanted(config, store.data)
             if session_hooks is False and same:
                 hooks.take_back(root, folder, entry.get("me"), undo)   # turned off
             elif running_hooks is False and same:
@@ -535,8 +539,7 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
         entry["workdir"] = str(folder) if folder else None
         write_json(config_path, config)
         undo.pop_all()
-        # CLAUDE.local.md: a new folder gets it unless turned off; the old one loses it.
-        hooks.reconcile(root, config, store.data, add=[folder] if folder and not same else ())
+        hooks.reconcile(root, config, store.data, add=[folder] if linking else ())
         status = i18n.t("project_linked" if folder else "workdir_unlinked", i18n.current(store.data))
         result = dict(ok=True, status=status, key=key, workdir=entry["workdir"], project_folder=project_folder(entry),
                       session_hooks=written, running_hooks=running)

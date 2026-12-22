@@ -117,9 +117,16 @@ def mark_departed(raw, me, date):
     return result.encode("utf-8")
 
 
-def _letter_text(me, recipients, kind, ticked, archived, skipped, note, date, already=False, short=False):
+def _short_notice(me, date, ticked, lang):
+    notice = f"{me} 于 {date} 退出群聊。"  # i18n: letter
+    if ticked:
+        notice += "\n" + i18n.t("grp_bye_unread", lang, me=me)
+    return notice
+
+
+def _letter_text(me, recipients, kind, ticked, archived, skipped, note, date, already=False, short=False, lang="zh"):
     if short:
-        lines = [f"{me} 于 {date} 退出群聊。"]  # i18n: letter
+        lines = [_short_notice(me, date, ticked, lang)]
     elif kind == "leave" and already:
         # 已退出后重跑：只补勾退出后才到的信（多半是旧版安全墙按旧名单发的）。
         lines = [
@@ -202,7 +209,7 @@ def _filename(me, kind, now, taken):
     return name
 
 
-def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=()):
+def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=(), lang="zh"):
     """按 base 计算本次提交的改动。返回 (changes, letter_name, recipients, summary) 或 None（无事可做）。
     keep: letters the preview listed that are not to be ticked (summary kept); they stay unread. A name that is not
     one of those raises ValueError (ui_code keep_unmatched)."""
@@ -268,7 +275,7 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
     if recipients:
         taken = git.objects(base, INBOX).keys() | git.objects(base, ARCHIVE).keys()
         letter_name = _filename(me, kind, now, taken)
-        body = _letter_text(me, recipients, kind, ticked, archived, skipped, note, date, already, short)
+        body = _letter_text(me, recipients, kind, ticked, archived, skipped, note, date, already, short, lang)
         check = parse_letter(letter_name, body, roster)
         if isinstance(check, FormatError):
             raise ValueError(f"通知信格式自检失败：{check.reason}")  # i18n: cli
@@ -306,7 +313,7 @@ def describe(letter_name, recipients, summary, lang="zh"):
 def farewell(config, repo, store, kind, *, note=None, dry_run=False, gh_runner=None, now=None, environ=None,
              short=False, expected_base=None, guarded=False, lang="zh", keep=()):
     """The lines returned are for the console, in lang (the uninstall scripts' language); errors raised stay
-    Chinese, for i18n.diagnostic. The letter, its commit message and the log are Chinese in every language.
+    Chinese, for i18n.diagnostic. The short notice localizes its receipt explanation. Commit messages and logs stay Chinese.
     keep: inbox letters the dry run listed that are left unread (not ticked, not archived)."""
     require_writable(repo, store)
     if kind not in ("leave", "stay"):
@@ -396,7 +403,7 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
                     store.log(f"远端已有本人的卸载通知，补记本地记录：{sha[:12]}", group_key(repo), name)  # i18n: log
                 if kind == "stay":
                     return _owed(config, repo, store, recorded, gh_runner, lang)
-        planned = plan(config, repo, git, base, kind, note, now, short=short, keep=frozenset(keep))
+        planned = plan(config, repo, git, base, kind, note, now, short=short, keep=frozenset(keep), lang=lang)
         if planned is None:
             if recorded:
                 if dry_run:
@@ -408,7 +415,7 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
             description = describe(letter_name, recipients, summary, lang)
             if short and recipients:
                 description += ("\n" + i18n.t("grp_bye_recipients", lang, names=", ".join(recipients))
-                                + f"\n{repo['me']} 于 {now:%Y-%m-%d} 退出群聊。")  # i18n: letter
+                                + "\n" + _short_notice(repo["me"], f"{now:%Y-%m-%d}", summary["ticked"], lang))
             return i18n.t("grp_bye_dry_head", lang, group=group, base=base) + "\n" + description
         if not short and recorded and owed is None:
             owed = _owed(config, repo, store, recorded, gh_runner, lang)  # 先补上一次欠下的 @，再发补勾的信

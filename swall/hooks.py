@@ -4,8 +4,8 @@
   and env.BRIDGE_ME, with two switches: the letter reminder is the session report at SessionStart (with BRIDGE_ME);
   the hooks for running sessions (install_snapshot.RUNNING: recording the session at SessionStart, taking in
   handoffs at UserPromptSubmit, forgetting the session at SessionEnd, swall.session_inbox) go in only with the
-  reminder, once the user ticks them in the handoff dialog (the working folder card has the same tick, to turn them
-  off), and turning the reminder off takes all of them out (install_snapshot.merge_settings merges them,
+  reminder, once the user ticks them on the working folder card. Turning the reminder off takes all of them out
+  (install_snapshot.merge_settings merges them,
   unmerge_settings and reclaim_identity take them back, with the rules written there). On Windows each is written
   for the shell Claude Code runs it in (install_snapshot.hook_shell: Git Bash where it finds one, else PowerShell;
   where that cannot be told, a hook already there keeps its shell: keeps_shells),
@@ -36,13 +36,14 @@ kind of uninstall, switching the analysis backend, moving a portable install fol
   back the same things by it, also from a folder no longer linked to any group. Paths inside a portable install
   folder are kept relative to it (portable.paths), so the records follow the folder when it is moved.
 - The hook goes into a folder that does not have it only when it is linked (the
-  reminder tick of the working folder card, of the setup wizard's link dialog or of the handoff dialog's folder row;
+  reminder tick on the working folder card or in the setup wizard's link dialog;
   adding a group or creating a bridge: when the analysis backend is Claude) or the tick is turned on; the hooks for
-  running sessions only by the handoff dialog's tick, never by upgrading, installing, starting or switching the
+  running sessions only by the card's second tick, never by upgrading, installing, starting or switching the
   backend (those keep them where the one taking handoffs in is there).
 - The sections are on by default (project_instructions, global_instructions). Installed tools get the global
   section while there is a group or another active device. Refresh updates recorded sections in place and finds
-  new destinations. A section taken out by hand stays out. An edited section is left for the user to check.
+  new destinations. A section removed by hand stays out until the switch is turned off and on or the folder
+  is linked again. An edited section is left for the user to check.
 - Upgrading, starting and switching the analysis backend keep existing hooks. Installing and upgrading write
   existing hooks again in the current form (keys the user added to them stay). Starting and switching the
   backend leave one already in the current form as
@@ -325,8 +326,8 @@ def active(root, folder, sub=installer.REPORT):
     install folder recorded, the current or the older form), not one the user added commands to (taking back leaves
     that one, so it is the user's). sub: which of the hooks (its main.py subcommand). The session report says the
     reminder is on: the working folder card's tick, and what upgrading keeps; handoff-inbox, whether the hooks for
-    running sessions are on, so that a running session there can take a handoff in (the handoff dialog, the card's
-    second tick, what upgrading keeps of them). Settings that cannot be read or parsed: the report as present (they
+    running sessions are on, so that a running session there can take a handoff in (the card's second
+    tick, what upgrading keeps of them). Settings that cannot be read or parsed: the report as present (they
     may hold it), the others off (Claude Code runs no hook from such a file: no session there takes a handoff in)."""
     event = next(event for event, subs in installer.HOOK_EVENTS if sub in subs)
     path = Path(folder) / ".claude" / "settings.local.json"
@@ -350,11 +351,11 @@ def active(root, folder, sub=installer.REPORT):
 
 
 def takes_handoffs(root, folder):
-    """Whether a session running in folder can take a handoff in (the handoff dialog's gate, the working folder card's
-    second tick): the hooks for running sessions on (the one taking handoffs in, active) with the reminder (the
+    """Whether a session running in folder can take a handoff in (the working folder card's second tick): the
+    hooks for running sessions on (the one taking handoffs in, active) with the reminder (the
     session report, active). They go in only with it, and only where it is does starting write them again (Git Bash
     installed or removed, a portable install folder moved): without it they may run a Python or a shell no longer
-    there, so they count as off, and the dialog's tick, offered again, writes all four as they are written now."""
+    there, so they count as off, and turning the hooks back on writes all four as they are written now."""
     return active(root, folder) and active(root, folder, installer.HANDOFF)
 
 
@@ -950,7 +951,7 @@ def sync(root, config, *, preview=False, as_is=False):
     now). as_is (starting, switching the backend: nothing the user asked for): a hook already in the current form is
     not touched at all (current), and one written again keeps a BRIDGE_ME the user set since. One that an
     uninstall which kept the files took it out of gets the reminder back (the hooks for running sessions come back by
-    the handoff dialog's tick only); nothing else gets it. The folder of an older
+    the working folder card's second tick only); nothing else gets it. The folder of an older
     whole-repository group without the workdir key is its own clone, where older versions wrote the hook
     (hook_folder for uninstalling): a hook there is written again, none is put back. A recorded folder no longer
     linked to any group is taken back. Never raises for one folder; returns the notes."""
@@ -1078,7 +1079,7 @@ def _separator(text):
     return "\n" if text and not text.endswith("\n") else ""
 
 
-def _replace(text, body, row):
+def _replace(text, body, row, name):
     """text with this installation's section replaced by body (taken out when body is empty), the user's own text
     around it as it is: its byte order mark, its line breaks, and no more than the line break added before it."""
     bom = "\ufeff" if text.startswith("\ufeff") else ""
@@ -1087,7 +1088,7 @@ def _replace(text, body, row):
     body = body.replace("\n", newline)
     match = BLOCK.search(text)
     if text.count(BEGIN) != int(bool(match)) or text.count(END) != int(bool(match)):
-        raise ValueError(RULES)  # Ambiguous or truncated user edit.
+        raise ValueError(name)  # Ambiguous or truncated user edit.
     if match:
         prefix = text[:match.start()]
         if not body and row.get("separator"):
@@ -1143,7 +1144,7 @@ def _legacy_section(section):
     return all(lines[i].endswith(" " + command) for i, command in zip((4, 5, 6, 9, 10), commands))
 
 
-def _section(path, body, row, info):
+def _section(path, body, row, info, *, restore=False):
     """Replace only a recorded section. Remember manual removal separately from an empty roster or uninstall."""
     old = _read(path)
     match = BLOCK.search(old.removeprefix("\ufeff"))
@@ -1156,10 +1157,10 @@ def _section(path, body, row, info):
         unchanged = _digest(section) == row["digest"] if "digest" in row else _legacy_section(section)
         if not unchanged:
             raise ValueError(path.name)
-    elif BEGIN not in old and END not in old and row.get("written"):
+    elif not restore and BEGIN not in old and END not in old and row.get("written"):
         row.update(written=False, removed=True)
         return
-    new = _replace(old, body, row)
+    new = _replace(old, body, row, path.name)
     if old != new:
         if not new and row.get("created"):
             path.unlink()
@@ -1171,7 +1172,7 @@ def _section(path, body, row, info):
     row["written"] = bool(body)
 
 
-def _rules_folder(root, rows, folder, body, *, group=None, rollback=None):
+def _rules_folder(root, rows, folder, body, *, reset=False, group=None, rollback=None):
     """CLAUDE.local.md of folder as body says (see _section), kept out of Git and recorded in rows. Raises
     ValueError coded workdir_tracked when Git tracks it (or a .gitignore brings it back), OSError without Git."""
     from . import i18n
@@ -1179,6 +1180,10 @@ def _rules_folder(root, rows, folder, body, *, group=None, rollback=None):
     folder = Path(folder)
     rec = record(rows, folder)
     row = dict((rec or {}).get("rules") or {})
+    if reset:
+        row.pop("removed", None)
+        if body:
+            row.pop("unlinked", None)
     if row.get("removed") or row.get("unlinked"):
         _settle(rows, rec, rollback)
         return
@@ -1191,7 +1196,7 @@ def _rules_folder(root, rows, folder, body, *, group=None, rollback=None):
             _keep(rollback, target)
             info = Path(rec["exclude"]).parent if rec.get("exclude") else folder
             _section(target, "", row, info if info.is_dir() else folder)
-        if row.get("removed"):
+        if row.get("removed") and not reset:
             rec["rules"] = row
         else:
             rec.pop("rules", None)
@@ -1213,7 +1218,7 @@ def _rules_folder(root, rows, folder, body, *, group=None, rollback=None):
     try:
         if exclude is not None and not _ignored(folder, root, (RULES,)):
             raise i18n.coded(ValueError(NOT_IGNORED), "workdir_tracked")
-        _section(target, body, row, exclude.parent if exclude is not None else folder)
+        _section(target, body, row, exclude.parent if exclude is not None else folder, restore=reset)
     except (OSError, ValueError):
         if added:
             _drop_lines(exclude, added, joined)
@@ -1247,7 +1252,7 @@ def _bodies(root, config, data, lang=None):
 def reconcile(root, config, data=None, *, add=(), lang=None):
     """CLAUDE.local.md in the working folders and the sections in the global AI instruction files, as the settings
     say: refresh linked and continued folders and installed tools, and take back obsolete sections. A new link
-    or continuation (add) supersedes a legacy unlinked record, never a manual deletion.
+    or continuation (add) restores instructions in that folder. Switching off clears the manual removal record.
     Returns whether every one is as the settings say (failures are recorded for the settings to show)."""
     root = Path(root)
     data = Path(data) if data is not None else locations.data_dir(root)
@@ -1275,15 +1280,13 @@ def reconcile(root, config, data=None, *, add=(), lang=None):
         wanted_keys = {_key(f) for f in wanted_folders}
         ok = True
         candidates = {_key(r["folder"]): Path(r["folder"]) for r in rows if r.get("rules") or r.get("rules_failed")}
+        linked = {_key(f) for f in add}
         if project:
-            for folder in add:   # explicitly continuing in a previously unlinked card workspace
-                row = (record(rows, folder) or {}).get("rules") or {}
-                row.pop("unlinked", None)
             candidates.update((_key(f), f) for f in wanted_folders)
         for key, folder in sorted(candidates.items()):
             want = project and key in wanted_keys
             try:
-                _rules_folder(root, rows, folder, body if want else "")
+                _rules_folder(root, rows, folder, body if want else "", reset=not project or key in linked)
             except (OSError, ValueError, RuntimeError) as error:
                 ok = False
                 rec = record(rows, folder)
@@ -1328,7 +1331,7 @@ def _globals(globals_, body, *, on):
             ok = False
             continue
         row.pop("failed", None)
-        if not row.get("removed") and not content:
+        if not on or (not row.get("removed") and not content):
             globals_.remove(row)
     return ok
 

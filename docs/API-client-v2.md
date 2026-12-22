@@ -134,7 +134,7 @@
 
 - `language` 允许 zh、en、ja，保存后立即生效：窗口标题换成新语言，托盘收到通知后重画提示。
 - `project_instructions` 仅接受布尔值，默认开。打开时在各关联工作目录和「接着做」的文件夹写 `CLAUDE.local.md` 里的交接说明段（先写进该仓库自己的 Git 排除文件；Git 已跟踪它时不写，状态里说明），之后关联的文件夹也写；关闭时只删这一段，用户自己的内容不动。会话钩子不归它管，是各群“工作目录…”卡片上的勾选（见 `client_link_workdir`）。
-- `global_instructions` 仅接受布尔值，默认开。有群或其他可交接设备时，在已有的工具配置目录中写入全局说明（Claude Code 的 CLAUDE.md、Codex CLI 的 AGENTS.md、Antigravity 的 GEMINI.md）。关闭或没有群和其他可交接设备时撤下这一段。启动、升级、换语言和设备名单变化时会发现新安装的工具，并原地更新旧段落。两种说明都不自动补回用户手动删除的段落，检测到标记内有改动时保留原文并提示。
+- `global_instructions` 仅接受布尔值，默认开。有群或其他可交接设备时，在已有的工具配置目录中写入全局说明（Claude Code 的 CLAUDE.md、Codex CLI 的 AGENTS.md、Antigravity 的 GEMINI.md）。关闭或没有群和其他可交接设备时撤下这一段。启动、升级、换语言和设备名单变化时会发现新安装的工具，并原地更新旧段落。两种说明都不自动补回用户手动删除的段落。关掉再打开对应开关会补回，重新关联工作目录也会补回该目录的说明。单独切换信件提醒或会话钩子不补回。检测到标记内有改动时保留原文并提示。
 - `group_list_quiet_open` 仅接受布尔值，默认 false：侧边栏群列表末尾“较久没有动静”是否展开，随 `drawer_data` 返回。
 - `default_workdir` 未设置时为安装目录下的 `work`，显式传 null 清除建议。接受现有目录或父目录存在的新目录的绝对路径。保存不会创建目录。添加群组和群的“工作目录…”卡片在本机找工作目录时看它本身、它下一层的文件夹和它的 `owner/name` 子目录，找到的只列出来让用户选，不自动填（见 `client_add_group_check`）。读取和保存偏好成功返回 `code: "ok"`，目录不合法返回 `workdir_invalid`，其余未分类失败为 `preferences_failed`。
 
@@ -1607,7 +1607,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_uninstall()`
 
-仅 Windows 便携安装。启动本目录的 Uninstall.exe，并显示卸载清单。用户在原生窗口确认后才执行。默认不退群，可勾选「同时退出所有群，并通知群友」。没有可退出的群时此项置灰。成功表示已启动，失败返回 uninstall_unavailable 或 uninstall_failed。
+仅 Windows 便携安装。启动本目录的 Uninstall.exe，并显示卸载清单。用户在原生窗口确认后才执行。默认不退群，可勾选「同时退出所有群，并通知群友」。没有可退出的群时此项置灰。退群失败后可重试、保留失败群的成员身份继续卸载，或取消卸载并重启本安装。成功表示已启动，失败返回 uninstall_unavailable 或 uninstall_failed。
 
 ```json
 {

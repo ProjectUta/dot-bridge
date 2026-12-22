@@ -134,6 +134,11 @@ MESSAGES = {
         "The invitation for {name} expired.",
         "{name} への招待の期限が切れました。",
     ),
+    "grp_bye_unread": (
+        "未读信已自动标为已读，{me} 没有看过，也不会处理。",
+        "Unread letters were automatically marked as read, but {me} did not read them and will not act on them.",
+        "未読の手紙は自動で既読になりましたが、{me} さんは読んでおらず、対応もしません。",
+    ),
     # Console lines of main.py farewell, shown by the uninstall scripts in their language (DOTBRIDGE_LANG).
     # The letter, its commit message and the log stay Chinese; {me} and {sha} are not translated.
     "grp_bye_owed": (

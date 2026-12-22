@@ -250,6 +250,56 @@ class FlowTests(HookFixture):
             self.assertTrue(hooks.startup(self.root, read_json(self.config)))
             self.assertFalse(local.exists())
             self.assertEqual(self.global_file.read_bytes(), b"mine")
+        api = self.api()
+        self.turn_global(api, False)
+        self.turn_global(api, True)
+        self.assertTrue(self.global_file.read_bytes().startswith(b"mine\n" + hooks.BEGIN.encode()))
+        self.assertFalse(local.exists())
+        for on in (False, True):
+            self.assertTrue(api.client_set_preferences(dict(project_instructions=on))["ok"])
+        self.assertIn(hooks.BEGIN.encode(), local.read_bytes())
+        self.clean(self.work_dir)
+
+    def test_relink_restores_only_the_local_section(self):
+        self.add(workdir=self.work_dir)
+        api = self.api()
+        self.global_file.write_bytes(b"mine")
+        local = self.work_dir / hooks.RULES
+        local.write_bytes(b"local")
+        self.assertTrue(api.client_unlink_workdir(KEY)["ok"])
+        self.assertTrue(api.client_link_workdir(KEY, str(self.work_dir))["ok"])
+        self.assertTrue(local.read_bytes().startswith(b"local\n" + hooks.BEGIN.encode()))
+        self.assertEqual(self.global_file.read_bytes(), b"mine")
+        self.clean(self.work_dir)
+
+    def test_explicit_relink_before_refresh_and_hook_changes(self):
+        before = self.status(self.work_dir)   # the user's settings reappear when the reminder is off
+        self.add(workdir=self.work_dir)
+        api = self.api()
+        local = self.work_dir / hooks.RULES
+        local.unlink()
+        result = api.client_link_workdir(KEY, str(self.work_dir))
+        self.assertTrue(result["ok"])
+        self.assertTrue(local.exists())
+        local.unlink()
+        # The card sends the opposite value for a toggle, the current value for Link.
+        on = not result["session_hooks"]
+        self.assertTrue(api.client_link_workdir(KEY, str(self.work_dir), session_hooks=on)["ok"])
+        self.assertFalse(local.exists())
+        self.assertTrue(api.client_link_workdir(KEY, str(self.work_dir), session_hooks=on)["ok"])
+        self.assertTrue(local.exists())
+        self.assertEqual(self.status(self.work_dir), "" if on else before)
+
+    def test_truncated_codex_section_names_its_file(self):
+        codex = hooks.targets()["Codex CLI"]
+        codex.parent.mkdir()
+        self.add(workdir=self.work_dir)
+        codex.write_text(hooks.BEGIN, encoding="utf8")
+        with redirect_stdout(StringIO()):
+            residue, = hooks.clear(self.root)
+        self.assertIn("AGENTS.md", residue["reason"])
+        self.assertNotIn(hooks.RULES, residue["reason"])
+        self.assertEqual(codex.read_text("utf8"), hooks.BEGIN)
 
     def test_edited_sections_survive_refresh_switch_off_and_uninstall(self):
         self.add(workdir=self.work_dir)

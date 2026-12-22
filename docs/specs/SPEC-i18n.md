@@ -125,7 +125,7 @@
 - 写语言只有 `client_set_preferences` 的 `language` 一处，`set_language` 是它的包装。
 - 在设置或安装引导里切换后，后端给托盘发通知，托盘按新语言重画提示，窗口标题随之更换。其他窗口从 `drawer_data`、`get_state` 返回的 `language` 跟上。
 - 安装时的提示依次看 `-Language`（macOS 为 `--language`）、`DOTBRIDGE_LANG`、已有安装存的语言，都没有时看系统：Windows 看显示语言，macOS 看环境变量 `LC_ALL`、`LC_MESSAGES`、`LANG`，不看显示语言。认不出的按英文，所以在没有设这几个变量的环境里运行 macOS 脚本，提示是英文。Windows 安装程序和应用内更新都会传这个参数。只有全新安装把明确给出的语言存为界面语言，升级只用它写这次的提示。
-- 卸载时的提示先看本安装存的界面语言，再看参数、`DOTBRIDGE_LANG`，最后看系统，看法与安装时相同。卸载脚本把定好的语言经 `DOTBRIDGE_LANG` 交给 `main.py farewell`，控制台文字用它写。发到群里的信、提交说明和日志仍是中文。
+- 卸载时的提示先看本安装存的界面语言，再看参数、`DOTBRIDGE_LANG`，最后看系统，看法与安装时相同。卸载脚本把定好的语言经 `DOTBRIDGE_LANG` 交给 `main.py farewell`，控制台文字用它写。脚本发到群里的信、提交说明和日志仍是中文。便携版退群通知信在实际补勾已读时，用卸载界面语言追加一句说明。每个群共用一封信，收件端按通常的信件翻译流程显示。
 
 ### 5.2 不翻译的
 

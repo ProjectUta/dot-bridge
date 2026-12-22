@@ -391,6 +391,15 @@ const leave = () => { $("pref-workdir-input").blur(); page.fire($("pref-workdir-
 const shown = id => hidden($(id)) ? "" : $(id).textContent;
 """
 
+    def test_preferences_disclose_global_instructions(self):
+        for lang, words in (("zh", ["全局", "末尾", "设置", "关掉"]),
+                            ("en", ["global", "end", "Settings", "turn off"]),
+                            ("ja", ["グローバル", "末尾", "設定", "オフ"])):
+            node(self, self.WIZARD.replace('language: "en"', f'language: "{lang}"') + """
+const notice = shown("pref-instructions-hint");
+for (const word of %s) assert.ok(notice.includes(word), notice);
+""" % json.dumps(["Claude Code", "Codex CLI", "Antigravity", *words]))
+
     def test_a_choice_is_saved_when_it_is_made(self):
         node(self, self.WIZARD + r"""
 assert.equal($("pref-save-btn"), null);

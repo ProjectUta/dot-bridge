@@ -88,6 +88,8 @@ class FarewellTests(RepositoryFixture):
             maintenance.execute(self.folder, "en", False, confirmed=True, leave=True)
             after = self.remote()
             self.assertNotEqual(before, after)
+            name = self.store.read()["farewells"]["demo/group"]["letter"]
+            self.assertIn(b"marked as read", self.git.blob(after, f"{INBOX}/{name}"))
             self.assertIn("Me", parse_departed(self.git.contracts(after).decode()))
             self.assertFalse(maintenance.can_leave(self.folder))
             with patch("swall.gitio.Git", side_effect=OSError("unavailable")):
@@ -102,6 +104,17 @@ class FarewellTests(RepositoryFixture):
             self.assertEqual(self.remote(), after)
             self.assertEqual(worker.call_count, 2)
             post.assert_called_once()
+
+    def test_short_notice_only_explains_receipts_actually_checked(self):
+        for lang, words in (("zh", ("标为已读", "没有看过", "不会处理")),
+                            ("en", ("marked as read", "did not read", "will not act")),
+                            ("ja", ("既読", "読んで", "対応"))):
+            with self.subTest(lang=lang):
+                preview = self.run_farewell("leave", short=True, dry_run=True, lang=lang)
+                kept = self.run_farewell("leave", short=True, dry_run=True, lang=lang, keep=list(LETTERS)[:2])
+                for word in words:
+                    self.assertIn(word, preview.splitlines()[-1])
+                    self.assertNotIn(word, kept.splitlines()[-1])
 
     def test_leave_marks_roster_ticks_receipts_archives_and_notifies(self):
         before = self.remote()

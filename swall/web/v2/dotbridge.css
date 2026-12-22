@@ -8463,16 +8463,6 @@ html[data-theme="dark"] .device-btn-danger {
   overflow-wrap: anywhere;
 }
 
-.device-handoff-caution.is-low {
-  background: var(--mint-bg);
-  border-color: var(--df-color-success-line-strong);
-  color: var(--mint-text);
-}
-
-html[data-theme="dark"] .device-handoff-caution.is-low {
-  border-color: var(--df-color-success-line-strong);
-}
-
 @media (max-width: 380px) {
   .device-kv-grid {
     grid-template-columns: 1fr;

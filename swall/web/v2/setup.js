@@ -70,6 +70,7 @@
       /* Step 1 */
       pref_lang_label: "界面语言",
       pref_lang_hint: "Dot Bridge 主界面也会一起切换。",
+      pref_instructions_hint: "有群或其他可交接设备时，Dot Bridge 会在已安装的 Claude Code、Codex CLI 和 Antigravity 的全局说明文件末尾加一段说明，可在设置里关掉。",
       pref_handoff_hint: "转交时直接使用这个去处。",
       pref_handoff_none_hint: "当前未检测到可用的桌面应用或 CLI。",
       pref_workdir_label: "默认工作文件夹（可选）",
@@ -332,6 +333,7 @@
       /* Step 1 */
       pref_lang_label: "Interface language",
       pref_lang_hint: "Dot Bridge itself switches too.",
+      pref_instructions_hint: "Once you have a group or another device for handoffs, Dot Bridge adds a section at the end of the global instructions file for each installed tool (Claude Code, Codex CLI and Antigravity). You can turn off this feature in Settings.",
       pref_handoff_hint: "Handoffs go directly to this target.",
       pref_handoff_none_hint: "No available desktop app or CLI was detected yet.",
       pref_workdir_label: "Default working folder (optional)",
@@ -594,6 +596,7 @@
       /* Step 1 */
       pref_lang_label: "表示言語",
       pref_lang_hint: "Dot Bridge 本体の表示も切り替わります。",
+      pref_instructions_hint: "グループか引き継ぎ先の端末があると、インストール済みの Claude Code、Codex CLI、Antigravity のグローバル指示ファイルの末尾に説明を追加します。設定でオフにできます。",
       pref_handoff_hint: "選択した引き継ぎ先に直接渡します。",
       pref_handoff_none_hint: "利用可能なアプリや CLI が検出されていません。",
       pref_workdir_label: "デフォルト作業フォルダー（任意）",
@@ -834,6 +837,7 @@
   var prefLangHintEl = document.getElementById("pref-lang-hint");
   var prefHandoffLabelEl = document.getElementById("pref-handoff-label");
   var prefHandoffListEl = document.getElementById("pref-handoff-list");
+  var prefInstructionsHintEl = document.getElementById("pref-instructions-hint");
   var prefHandoffHintEl = document.getElementById("pref-handoff-hint");
   var prefWorkdirLabelEl = document.getElementById("pref-workdir-label");
   var prefWorkdirInputEl = document.getElementById("pref-workdir-input");
@@ -1701,6 +1705,7 @@
     var handoffView = (state.prefs && state.prefs.handoff_targets) || {};
     var handoffOpts = Array.isArray(handoffView.options) ? handoffView.options : [];
     var handoffAi = handoffOpts.some(function (opt) { return opt.kind === "app" || opt.kind === "cli"; });
+    prefInstructionsHintEl.textContent = t("pref_instructions_hint");
     prefHandoffHintEl.textContent = t(handoffAi ? "pref_handoff_hint" : "pref_handoff_none_hint");
     var handoffChoices = handoffOpts.map(function (opt) {
       return { id: opt.id || null, label: opt.label };
