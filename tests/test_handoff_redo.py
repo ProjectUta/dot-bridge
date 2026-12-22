@@ -149,6 +149,25 @@ class WorkspaceTests(unittest.TestCase):
             handoff.check_device_folder(str(data / "handoff"), data)
         self.assertEqual(handoff.check_device_folder(str(self.work), data), self.work.resolve())
 
+    def test_a_project_in_the_installations_default_work_folder_can_be_handed_to(self):
+        """Linking allows and suggests <installation>/work, so a handoff opens there; nowhere else in it."""
+        root = self.root / "install"
+        folders = {name: root / name for name in ("work/owner/project", "swall/project", "data/project", "workshop")}
+        for folder in folders.values():
+            (folder / ".git").mkdir(parents=True)
+        project = folders.pop("work/owner/project").resolve()
+        with patch.object(handoff, "ROOT", root):
+            self.assertEqual(handoff.workspace_view(dict(self.repo, workdir=str(project)), root / "data", {}),
+                             (project, "linked"))
+            self.assertEqual(handoff.check_device_folder(str(project), root / "data"), project)
+            for folder in (root, *folders.values()):
+                with self.subTest(folder=folder):
+                    self.assertEqual(handoff.workspace_view(dict(self.repo, workdir=str(folder)), root / "data", {}),
+                                     (None, "invalid"))
+            # Data kept inside the work folder stays out of reach.
+            self.assertEqual(handoff.workspace_view(dict(self.repo, workdir=str(project)), project / "data", {}),
+                             (None, "invalid"))
+
 
 class NoteTests(unittest.TestCase):
     """T2: a handoff file names the reviewed copy by absolute path, never a relative .bridge/ path, and says that

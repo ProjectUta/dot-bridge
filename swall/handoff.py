@@ -460,7 +460,9 @@ def save_default(config, data, target, *, available=None):
 
 
 def _usable_folder(value, data):
-    """An existing folder outside Dot Bridge's data and installation, not a drive root or the home folder."""
+    """An existing folder outside Dot Bridge's data and installation, not a drive root or the home folder.
+
+    The installation's own work folder is allowed, as when linking (groupadmin._workdir): it is the default one."""
     if not isinstance(value, str) or not value.strip() or not value.isprintable():
         return None
     try:
@@ -470,9 +472,11 @@ def _usable_folder(value, data):
         return None
     if not path.is_dir() or path.parent == path or path == home:
         return None
-    for own in (Path(data).resolve(), ROOT.resolve()):
-        if path.is_relative_to(own) or own.is_relative_to(path):
-            return None
+    own, root = Path(data).resolve(), ROOT.resolve()
+    if path.is_relative_to(own) or own.is_relative_to(path):
+        return None
+    if (path.is_relative_to(root) or root.is_relative_to(path)) and not path.is_relative_to(prefs.work_folder(root)):
+        return None
     return path
 
 
