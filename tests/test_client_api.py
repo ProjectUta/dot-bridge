@@ -754,7 +754,7 @@ class ClientApiTests(unittest.TestCase):
                                                     awaiting_write=False,
                                                     last_activity="2026-12-02T09:30:00", reminder_mode="dnd",
                                                     reminder_follow=True, alarm=False, band="active", shown_name="chat",
-                                                    exposure="unknown",
+                                                    exposure="unknown", group_name="chat",
                                                     activity=datetime.fromisoformat("2026-12-02T09:30:00").timestamp())])
             self.assertIs(data["group_list_quiet_open"], False)
             self.assertEqual(data["starred"], [dict(group="chat", label="chat", filename=parent, title="topic")])

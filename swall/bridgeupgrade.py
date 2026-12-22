@@ -1,9 +1,8 @@
 """从已审快照识别模板。自动和确认发布共用一次性、带租约的推送。"""
-import subprocess
-
-from . import bridgeadmin, bridgemerge, bridgetemplate as template, changes, groupadmin as admin, history, i18n, notices, send
+from . import (bridgeadmin, bridgemerge, bridgetemplate as template, changes, groupadmin as admin, groupinfo, history,
+               i18n, notices, send)
 from .bridgeroot import DEFAULT_ROOT, MINOR_FILES, UPGRADE_FILES, bridge_root, paths
-from .gitio import Git, checked_sha
+from .gitio import Git
 from .groups import group_github, group_key, group_label, require_writable
 from .state import write_json
 
@@ -199,26 +198,11 @@ def _plan(git, root, approved, tip, auto, options, choices, confirming):
 
 
 def _published(store, repo, base, sha, target, auto):
-    key = group_key(repo)
-    with store.edit() as state:
-        record = state["repos"][key]
-        # 只有直接接在已审基准之后才能同步前移；否则下次扫描仍须审核中间的提交。
-        record["own_upgrade"] = sha
-        if (record.get("last_sha") == checked_sha(record) == base and not record.get("scan_incomplete")
-                and (repo.get("scope") != "bridge" or record.get("approved_sha") == base)
-                and record.get("pending_warnings") == []):
-            try:
-                admin.update_copy(store, key, repo, sha)
-            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
-                # 远端已成功。保留提交标记，下一次扫描重试检出，不能提前推进已审位置。
-                pass
-            else:
-                record.pop("own_upgrade")
-                record.update(last_sha=sha, checked_sha=sha)
-                if repo.get("scope") == "bridge":
-                    record["approved_sha"] = sha
-        if auto:
-            params = dict(group=group_label(repo), version=target)
+    # sha is in state.own_commits (send.push_own): moved on to at once, or seen by the next scan without a warning.
+    bridgeadmin.advance_own(store, repo, base, sha)
+    if auto:
+        with store.edit() as state:
+            params = dict(group=group_label(repo, groupinfo.of(state, group_key(repo))), version=target)
             notices.add(store, state, repo, "update", i18n.t("grp_notice_protocol_updated", "zh", **params),
                         text_key="grp_notice_protocol_updated", params=params)
 
@@ -284,7 +268,7 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
         require_writable(repo, store)
         if _baseline(repo, store) != approved:
             raise ValueError("已审基准变化，请重新预览")
-        if not send.push_candidate(git, branch, tip, candidate):
+        if not send.push_own(git, branch, tip, candidate, store, key, edits):
             raise RuntimeError("推送失败，远端可能已变化，请重新预览")
         _published(store, repo, tip, candidate, target, _auto)
         return dict(ok=True, key=key, version=target, sha=candidate)

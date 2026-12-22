@@ -4,9 +4,10 @@ import hashlib
 import json
 import platform as host
 import re
+import subprocess
 import time
 
-from . import groupadmin as admin, i18n, locations, repoinfo, send
+from . import groupadmin as admin, groupinfo, i18n, locations, repoinfo, send
 from .bridgeroot import DEFAULT_ROOT, bridge_root, paths
 from .bridgetemplate import render_template
 from .gitio import Git, checked_sha
@@ -46,8 +47,9 @@ def _preview(options, changes):
     return dict(ok=True, **options, files=files, preview_hash=_hash([options, files, modes]))
 
 
-def _check_history(git, start, base, path, *, creating=False):
-    """Nothing between the two commits touched path: the roster, or (creating) the folder of the new group."""
+def _check_history(git, start, base, path, *, creating=False, changed="远端成员名单已变化，请重新预览"):
+    """Nothing between the two commits touched path: the roster (or GROUP.md, with its own changed), or (creating)
+    the folder of the new group."""
     if start == base:
         return
     if not git.is_ancestor(start, base):
@@ -55,10 +57,11 @@ def _check_history(git, start, base, path, *, creating=False):
     if git.text("rev-list", "--full-history", "-1", f"{start}..{base}", "--", path):
         if creating:
             raise ValueError("远端已有桥变更，请改用 add-group 加入")
-        raise ValueError("远端成员名单已变化，请重新预览")
+        raise ValueError(changed)
 
 
-def _publish(git, options, expected, build, data_dir, message, *, creating=False):
+def _publish(git, options, expected, build, data_dir, message, *, creating=False, own=None):
+    """own: (store, the group's key) for a commit to a group this device is in, pushed as its own (send.push_own)."""
     branch = options["branch"]
     git.require_identity()
     git.check_delivery_refs(branch)
@@ -80,18 +83,21 @@ def _publish(git, options, expected, build, data_dir, message, *, creating=False
             return None
         candidate = send._build(git, base, changes, message, data_dir)
         send._verify(git, base, candidate, changes, create_bridge=creating)
-        if send.push_candidate(git, branch, base, candidate):
+        if (send.push_own(git, branch, base, candidate, *own, changes) if own
+                else send.push_candidate(git, branch, base, candidate)):
             return candidate
         previous = base
     raise RuntimeError("推送失败，请重新预览后重试")
 
 
 def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=None,
-                  workdir=None, preview_hash=None, gh_runner=None, clone_dir=None, public_ok=None):
+                  workdir=None, preview_hash=None, gh_runner=None, clone_dir=None, public_ok=None,
+                  name=None, purpose=None, project=None):
     """Preview (no preview_hash) or push the new bridge. A public repository (repoinfo) shows the bridge to anyone:
     the preview says so (exposure) and the push needs public_ok, the user's own tick. Both go into the options the
     preview hash binds (public_ack), and the confirmation looks the repository up again: one that has changed since
-    the preview gives the hash mismatch, to preview again."""
+    the preview gives the hash mismatch, to preview again. name, purpose, project: the group's GROUP.md (groupinfo),
+    by default the repository's name and 开发; bound by the preview as well."""
     config = admin._read_config(path)
     github, info, exe, gh = admin._lookup(config, link, gh_runner, store=store)
     key, root = github, DEFAULT_ROOT   # the repository's default group: its key is the repository's name
@@ -108,6 +114,11 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
     agents_line = saved.get("agents_line", False) if agents_line is None else agents_line
     if type(agents_line) is not bool:
         raise ValueError("建桥提示选项必须是布尔值")
+    if name is None and purpose is None and project is None and "group_info" in saved:
+        about = saved["group_info"]
+    else:
+        about = groupinfo.validate(github.split("/")[1][:groupinfo.NAME_MAX] if name is None else name,
+                                   "开发" if purpose is None else purpose, project)  # i18n: wire
     login = gh([exe, "api", "user", "--jq", ".login"]).strip()
     me = login.decode() if isinstance(login, bytes) else login
     if clone_dir is None:
@@ -126,12 +137,13 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
         preview_folder = str(folder) if folder else None
         options = dict(key=key, branch=branch, base=start, me=me, platform=platform,
                        agents_line=agents_line, workdir=preview_folder, clone_dir=str(dest), reuse=reuse,
-                       exposure=exposure, public_ack=public_ack)
+                       exposure=exposure, public_ack=public_ack, group_info=about)
 
         def build(base):
             _check_history(git, start, base, root, creating=True)
             send.require_new_bridge(git, base)
             changes = {p: (b"000000", b"100644", data) for p, data in render_template(me, platform, root).items()}
+            changes[paths(root).group_info] = (b"000000", b"100644", groupinfo.render(about))
             if agents_line:
                 changes["AGENTS.md"] = send.agents_append(git, base)
             return changes
@@ -141,7 +153,7 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
             write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
             return dict(result, code="ready")
         sha = _publish(git, options, preview_hash, build, tmp, "创建群聊桥", creating=True)  # i18n: letter
-        entry = dict(key=key, github=github, label=github.split("/")[1], branch=branch, path=str(dest),
+        entry = dict(key=key, github=github, branch=branch, path=str(dest),
                      me=me, scope="bridge", workdir=str(folder) if folder else None)
         try:
             if not admin.register_clone(path, store, entry, git, folder, created_sha=sha, reuse=reuse):
@@ -153,7 +165,13 @@ def create_bridge(path, store, link, *, platform=None, agents_line=None, branch=
                 repoinfo.remember_repo(state, github, info)
         except OSError:
             pass
-        return dict(ok=True, key=key, code="created", status="已建桥", sha=sha, project_folder=admin.project_folder(entry), path=str(dest), reuse=reuse)  # i18n: wire
+        try:   # its GROUP.md is reviewed already, the creator's own (register_clone): shown at once
+            groupinfo.refresh(store, key, entry)
+        except (OSError, ValueError, RuntimeError):
+            pass
+        shown = groupinfo.of(store.read(), key)   # the name the window shows from now on (label), as the sidebar does
+        return dict(ok=True, key=key, code="created", status="已建桥", sha=sha, label=group_label(entry, shown),  # i18n: wire
+                    project_folder=admin.project_folder(entry, shown), path=str(dest), reuse=reuse)
 
 
 @contextmanager
@@ -277,8 +295,9 @@ def _roster_reviewed(git, repo, store, base, entries):
             and entries.get("contracts.md") == git.objects(approved, bridge_root(repo)).get("contracts.md"))
 
 
-def membership_push(git, branch, root, base, raw, revised, store, message):
-    """只发布本人名单行（群根 root 下的名单）；名单在 fetch 后变化则交给下一次操作重试。"""
+def membership_push(git, branch, root, base, raw, revised, store, message, key=None):
+    """只发布本人名单行（群根 root 下的名单）；名单在 fetch 后变化则交给下一次操作重试。key：本群的键，推送算本机
+    自己的（send.push_own），本机的扫描不为它告警。"""
     options = dict(branch=branch, base=base)
     path = paths(root).contracts
 
@@ -291,7 +310,80 @@ def membership_push(git, branch, root, base, raw, revised, store, message):
         return {path: (mode, mode, revised)}
 
     expected = _preview(options, build(base))["preview_hash"]
-    return _publish(git, options, expected, build, store.data, message)
+    return _publish(git, options, expected, build, store.data, message, own=(store, key) if key else None)
+
+
+def advance_own(store, repo, base, sha):
+    """After this device pushed sha right on top of base (send.push_own): when base is the group's reviewed commit
+    with nothing left to review, the group moves on to sha at once, as a scan that has nothing to warn about would,
+    and sha is no longer waited for. Otherwise the next scan sees it, and does not warn about it. Whether it moved."""
+    key = group_key(repo)
+    with store.edit() as state:
+        record = state["repos"].get(key, {})
+        # 只有直接接在已审基准之后才能同步前移；否则下次扫描仍须审核中间的提交。
+        if not (record.get("last_sha") == checked_sha(record) == base and not record.get("scan_incomplete")
+                and (repo.get("scope") != "bridge" or record.get("approved_sha") == base)
+                and record.get("pending_warnings") == []):
+            return False
+        try:
+            admin.update_copy(store, key, repo, sha)
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+            # 远端已成功。保留提交标记，下一次扫描重试检出，不能提前推进已审位置。
+            return False
+        send.forget_own(state, key, (sha,))
+        record.update(last_sha=sha, checked_sha=sha)
+        if repo.get("scope") == "bridge":
+            record["approved_sha"] = sha
+        return True
+
+
+def edit_group_info(path, store, key, name, purpose, project="", *, preview_hash=None):
+    """Preview (no preview_hash) or push the group's GROUP.md (groupinfo) with these fields, the only file the commit
+    changes, on top of the GROUP.md this device has reviewed: one changed on the remote since is reviewed first. The
+    push is this device's own (send.push_own); the other members review it before it shows there. Done, the group goes
+    by the new name here at once when nothing else waits for review (advance_own)."""
+    about = groupinfo.validate(name, purpose, project)
+    with _write_target(path, store, key) as (config, repo, git):
+        key, root = group_key(repo), bridge_root(repo)
+        target = paths(root).group_info
+        receipt = _receipt(store, "group_info", key)
+        tip = _preview_tip(git, repo["branch"])
+        start = _load(receipt, preview_hash)["base"] if preview_hash is not None else tip
+        changed = "远端群信息已变化，请审核后重新预览"
+        _check_history(git, start, tip, target, changed=changed)
+        approved = _reviewed_base(repo, store)
+        entries = git.objects(start, root)
+        if not admin.supported_version(git, entries):
+            raise ValueError("该群协议版本较新，请更新 Dot Bridge")
+        if not git.is_ancestor(approved, start) or entries.get("GROUP.md") != git.objects(approved, root).get("GROUP.md"):
+            raise ValueError(changed)
+        raw = git.blob(start, target) if "GROUP.md" in entries else None
+        if raw is not None and entries["GROUP.md"][0] != b"100644":
+            raise ValueError("GROUP.md 不是普通文件或过大")
+        revised = groupinfo.render(about)
+        if raw == revised:
+            raise ValueError("群信息没有变化")
+        options = dict(key=key, branch=repo["branch"], base=start, **about)
+
+        def build(base):
+            _check_history(git, start, base, target, changed=changed)
+            return {target: (b"000000" if raw is None else b"100644", b"100644", revised)}
+
+        result = _preview(options, build(start))
+        if preview_hash is None:
+            write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
+            return result
+        if result["preview_hash"] != preview_hash:
+            raise ValueError("预览哈希不符，请重新预览")
+        sha = _publish(git, options, preview_hash, build, store.data, "更新群信息", own=(store, key))  # i18n: letter
+        receipt.unlink(missing_ok=True)
+    advance_own(store, repo, git.text("rev-parse", sha + "^"), sha)
+    try:
+        groupinfo.refresh(store, key, repo, git)
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return dict(ok=True, key=key, sha=sha, **about,
+                label=group_label(repo, groupinfo.of(store.read(), key)))
 
 
 def auto_enroll(config, repo, store, runner):
@@ -318,9 +410,9 @@ def auto_enroll(config, repo, store, runner):
     raw = git.contracts(base, root)
     revised = invite_row(raw, repo["me"], platform=host.system(), allow_existing=True)
     if revised != raw:
-        membership_push(git, branch, root, base, raw, revised, store, "加入群聊成员名单")  # i18n: letter
+        membership_push(git, branch, root, base, raw, revised, store, "加入群聊成员名单", key)  # i18n: letter
     with store.edit() as state:
         if state.get("roster_retry", {}).pop(key, False):
-            params = dict(group=group_label(repo))
+            params = dict(group=group_label(repo, groupinfo.of(state, key)))
             notices.add(store, state, repo, "joined_group", i18n.t("grp_notice_joined_group", "zh", **params),
                         text_key="grp_notice_joined_group", params=params)

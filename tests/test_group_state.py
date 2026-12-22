@@ -87,8 +87,9 @@ class RegistryTests(unittest.TestCase):
 
 
 def moved_state(mark):
-    """full_state(OLD, mark) after the migration: under KEY, but for what GitHub said when there was no repository."""
-    return full_state(KEY, mark) | {field: {} for field in migration._ASKED_AGAIN}
+    """full_state(OLD, mark) after the migration: under KEY, but for what GitHub said when there was no repository;
+    and the mark that config.json's labels are the user's own (M2, migration.LABELS_OWN)."""
+    return full_state(KEY, mark) | {field: {} for field in migration._ASKED_AGAIN} | {migration.LABELS_OWN: True}
 
 
 class OldNameTests(unittest.TestCase):

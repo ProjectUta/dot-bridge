@@ -202,6 +202,7 @@
 | `join_status` | 将加入、只读加入、已添加、已加入 |
 | `api_status` | 已建桥、已邀请、已退出 |
 | `readonly_reason` | 没有推送权限；该群协议版本较新，请更新 Dot Bridge；该群为只读；该群协议版本不受支持，请更新 Dot Bridge |
+| `group_purpose` | 开发、闲聊、其他（`GROUP.md` 的 `purpose`） |
 | `risk` | 低、中、高，也认 low、medium、high |
 | `file_status` | Git 的文件状态 A、D、M、R，也认 added、deleted、modified、renamed |
 

@@ -44,6 +44,7 @@ DIAGNOSTICS = {
     "请先确认建桥预览": ("Confirm the bridge creation preview first.", "先にブリッジ作成のプレビューを確認してください。"),
     "请先确认协议升级预览": ("Confirm the protocol upgrade preview first.", "先にプロトコル更新のプレビューを確認してください。"),
     "请先确认邀请预览": ("Confirm the invitation preview first.", "先に招待のプレビューを確認してください。"),
+    "请先确认群信息预览": ("Confirm the group info preview first.", "先にグループ情報のプレビューを確認してください。"),
     "群组范围无效": ("Invalid group selection.", "グループの指定が無効です。"),
     "原信版本无效": ("Invalid version of the original letter.", "原文のバージョンが無効です。"),
     "原信版本已变化": ("The original letter changed.", "原文が変わりました。"),

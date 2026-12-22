@@ -364,7 +364,8 @@ class GroupAdminTests(GroupAdminFixture):
     def test_idempotent_and_canonical_key(self):
         self.add(me="ALICE")
         entry, = read_json(self.config)["repos"]
-        self.assertEqual((entry["key"], entry["me"], entry["label"]), (KEY, "alice", "chat"))
+        # No label: one is only the user's own (groupadmin.set_group_label).
+        self.assertEqual((entry["key"], entry["me"], entry.get("label")), (KEY, "alice", None))
         before = self.config.read_bytes()
         with patch.object(admin, "_clone", side_effect=AssertionError):
             self.assertEqual(self.add()["status"], "已添加")
@@ -389,7 +390,7 @@ class GroupAdminTests(GroupAdminFixture):
         before = read_json(self.config)
         api = Api(before, self.store, config_path=self.config)
         original = self.config.read_bytes()
-        invalid = [(KEY, v) for v in ("", "   ", "字" * 41, "a\nb", "a\r", "a\x00b", None)]
+        invalid = [(KEY, v) for v in ("字" * 41, "a\nb", "a\r", "a\x00b", None)]
         for group, label in invalid + [("demo/proj", "新名")]:
             with self.subTest(group=group, label=label):
                 result = api.set_group_label(group, label)
@@ -400,6 +401,13 @@ class GroupAdminTests(GroupAdminFixture):
             self.assertEqual(api.set_group_label(KEY, "  " + name + "  "), dict(ok=True, group=KEY, label=name))
             self.assertEqual(api.drawer_data()["groups"][0]["label"], name)
             before["repos"][0]["label"] = name
+            self.assertEqual(read_json(self.config), before)
+        # Nothing but blanks: the name given here goes and the group's own is back (the repository's here).
+        del before["repos"][0]["label"]
+        for blank in ("", "   "):
+            api.set_group_label(KEY, "x")
+            self.assertEqual(api.set_group_label(KEY, blank), dict(ok=True, group=KEY, label="chat"))
+            self.assertEqual(api.drawer_data()["groups"][0]["label"], "chat")
             self.assertEqual(read_json(self.config), before)
 
     def test_remove_clears_only_its_reminder_override(self):

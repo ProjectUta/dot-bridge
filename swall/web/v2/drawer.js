@@ -163,6 +163,9 @@
   var bridgeRepoBannerEl = document.getElementById("bridge-repo-banner");
   var bridgeFormExposureEl = document.getElementById("bridge-form-exposure");
   var bridgePlatformEl = document.getElementById("bridge-platform");
+  var bridgeGroupNameEl = document.getElementById("bridge-group-name");
+  var bridgeGroupPurposeEl = document.getElementById("bridge-group-purpose");
+  var bridgeGroupProjectEl = document.getElementById("bridge-group-project");
   var bridgeAgentsLineEl = document.getElementById("bridge-agents-line");
   var bridgeWorkdirEl = document.getElementById("bridge-workdir");
   var bridgeWorkdirFoundEl = document.getElementById("bridge-workdir-found");
@@ -197,6 +200,27 @@
   var invitePreviewErrorEl = document.getElementById("invite-preview-error");
   var inviteSecondaryBtnEl = document.getElementById("invite-secondary-btn");
   var invitePrimaryBtnEl = document.getElementById("invite-primary-btn");
+  var groupInfoSheetEl = document.getElementById("group-info-sheet");
+  var groupInfoBackBtnEl = document.getElementById("group-info-back-btn");
+  var groupInfoTitleEl = document.getElementById("group-info-sheet-title");
+  var groupInfoSubEl = document.getElementById("group-info-sheet-sub");
+  var groupInfoCloseBtnEl = document.getElementById("group-info-close-btn");
+  var groupInfoStepFormEl = document.getElementById("group-info-step-form");
+  var groupInfoStepPreviewEl = document.getElementById("group-info-step-preview");
+  var groupInfoNameEl = document.getElementById("group-info-name");
+  var groupInfoPurposeEl = document.getElementById("group-info-purpose");
+  var groupInfoProjectEl = document.getElementById("group-info-project");
+  var groupInfoFormErrorEl = document.getElementById("group-info-form-error");
+  var groupInfoHintEl = document.getElementById("group-info-hint");
+  var groupInfoReadonlyEl = document.getElementById("group-info-readonly");
+  var groupInfoRenamedEl = document.getElementById("group-info-renamed");
+  var groupInfoPreviewMetaEl = document.getElementById("group-info-preview-meta");
+  var groupInfoPreviewFilesEl = document.getElementById("group-info-preview-files");
+  var groupInfoPushNoticeEl = document.getElementById("group-info-push-notice");
+  var groupInfoPushProgressEl = document.getElementById("group-info-push-progress");
+  var groupInfoPreviewErrorEl = document.getElementById("group-info-preview-error");
+  var groupInfoSecondaryBtnEl = document.getElementById("group-info-secondary-btn");
+  var groupInfoPrimaryBtnEl = document.getElementById("group-info-primary-btn");
 
   var noticeSheetEl = document.getElementById("notice-sheet");
   var noticeBackBtnEl = document.getElementById("notice-back-btn");
@@ -1028,6 +1052,18 @@
       fileExpanded: false,
       busy: false
     },
+    groupInfoFlow: {
+      open: false,
+      step: "form",
+      group: null,
+      label: "",
+      readonly: false,
+      renamed: false,
+      fields: null,
+      preview: null,
+      expandedFiles: {},
+      busy: false
+    },
     upgradeStatusByGroup: {},
     upgradeStatusSeq: {},
     upgradeBannerCollapsed: false,
@@ -1144,6 +1180,7 @@
     if (deviceFooter) return [deviceFooter];
     if (isOpen(addGroupSheetEl)) return [addGroupFooterEl];
     if (isOpen(inviteSheetEl)) return [document.getElementById("invite-footer")];
+    if (isOpen(groupInfoSheetEl)) return [document.getElementById("group-info-footer")];
     if (isOpen(noticeSheetEl)) return [noticeFooterEl];
     var card = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, workdirCardEl].find(isOpen);
     // There is room for a toast between a card and the sidebar's footer, unless the window is low.
@@ -1917,13 +1954,15 @@
   }
 
   function isAnySheetBusy() {
-    return Boolean(state.addFlow.busy || state.inviteFlow.busy || state.noticeFlow.announceBusy);
+    return Boolean(state.addFlow.busy || state.inviteFlow.busy || state.groupInfoFlow.busy ||
+      state.noticeFlow.announceBusy);
   }
 
   function hasOpenSheet() {
     return Boolean(
       (addGroupSheetEl && addGroupSheetEl.classList.contains("is-open")) ||
       (inviteSheetEl && inviteSheetEl.classList.contains("is-open")) ||
+      (groupInfoSheetEl && groupInfoSheetEl.classList.contains("is-open")) ||
       (noticeSheetEl && noticeSheetEl.classList.contains("is-open"))
     );
   }
@@ -1955,7 +1994,7 @@
 
   function closeAllSheets(force) {
     if (!force && isAnySheetBusy()) return false;
-    [addGroupSheetEl, inviteSheetEl, noticeSheetEl].forEach(function (el) {
+    [addGroupSheetEl, inviteSheetEl, groupInfoSheetEl, noticeSheetEl].forEach(function (el) {
       if (!el) return;
       el.classList.remove("is-open");
       el.classList.remove("is-instant");
@@ -1963,6 +2002,7 @@
     });
     state.addFlow.open = false;
     state.inviteFlow.open = false;
+    state.groupInfoFlow.open = false;
     state.noticeFlow.open = false;
     state.noticeFlow.request += 1;
     state.noticeFlow.adminRequest += 1;
@@ -1978,7 +2018,7 @@
     closeGroupMenu();
     closeAllCards();
     resetDrawerScroll();
-    [addGroupSheetEl, inviteSheetEl, noticeSheetEl].forEach(function (el) {
+    [addGroupSheetEl, inviteSheetEl, groupInfoSheetEl, noticeSheetEl].forEach(function (el) {
       if (el && el !== sheetEl) {
         el.classList.remove("is-open");
         el.setAttribute("aria-hidden", "true");
@@ -1986,6 +2026,7 @@
     });
     if (sheetEl !== addGroupSheetEl) state.addFlow.open = false;
     if (sheetEl !== inviteSheetEl) state.inviteFlow.open = false;
+    if (sheetEl !== groupInfoSheetEl) state.groupInfoFlow.open = false;
     if (sheetEl !== noticeSheetEl) {
       state.noticeFlow.open = false;
       state.noticeFlow.request += 1;
@@ -2047,7 +2088,8 @@
     var notices = state.noticeFlow;
     var writing = notices.open && (notices.announceBusy || notices.view === "confirm" ||
       (notices.view === "compose" && Boolean(notices.announceText.trim())));
-    return Boolean(writing || isOpen(addGroupSheetEl) || isOpen(inviteSheetEl) || state.renamingGroup ||
+    return Boolean(writing || isOpen(addGroupSheetEl) || isOpen(inviteSheetEl) || isOpen(groupInfoSheetEl) ||
+      state.renamingGroup ||
       isCloseAskOpen() || isAppUpdateModalOpen() || isUpgradeModalOpen() ||
       (devicesCtrl && devicesCtrl.isModalOpen()) ||
       [remarkCardEl, hotkeyCardEl, leaveGroupCardEl, workdirCardEl].some(isOpen));
@@ -2825,16 +2867,12 @@
 
   // fromBlur：点到别处触发的保存。失败时不把焦点拉回改名框（否则每点一次别处就再试一次、再拉回），
   // 而是退出改名并提示没保存的原因；按 Enter 失败仍留在框里让用户改。
+  // 清空了：去掉本机改的名字，恢复群名（GROUP.md 里的名字或仓库名）；本来就没改过时什么都不用做。
   function commitInlineRename(groupObj, rawValue, inputEl, fromBlur) {
     if (!groupObj || state.renameBusy) return;
     var nextLabel = String(rawValue || "").trim();
-    if (!nextLabel) {
-      showToast(T("shell.rename_empty"));
-      if (inputEl) inputEl.focus();
-      return;
-    }
     var currentLabel = groupObj.label || groupObj.group;
-    if (nextLabel === currentLabel) {
+    if (nextLabel === currentLabel || (!nextLabel && !groupObj.renamed)) {
       state.renamingGroup = null;
       renderGroups((state.data && state.data.groups) || []);
       return;
@@ -2975,6 +3013,14 @@
       label: T("shell.menu_rename"),
       onClick: function () {
         startInlineRename(groupObj);
+      }
+    }));
+
+    groupContextMenuEl.appendChild(createMenuItem({
+      label: T("shell.menu_group_info"),
+      onClick: function () {
+        closeGroupMenu();
+        openGroupInfoSheet(groupObj, false);
       }
     }));
 
@@ -3404,9 +3450,9 @@
         });
         renameInput.addEventListener("blur", function () {
           if (state.renameBusy || state.renamingGroup !== gid) return;
-          // 点到别处：改了就和按 Enter 一样保存（保存失败则退出并提示）；没改或清空了才放弃（Esc 仍是放弃）。
+          // 点到别处：改了就和按 Enter 一样保存（保存失败则退出并提示），清空了就恢复群名；没改才放弃（Esc 仍是放弃）。
           var typed = renameInput.value.trim();
-          if (typed && typed !== labelText) {
+          if (typed !== labelText && (typed || g.renamed)) {
             commitInlineRename(g, renameInput.value, renameInput, true);
           } else {
             cancelInlineRename();
@@ -3437,7 +3483,8 @@
       var labelEl = document.createElement("span");
       labelEl.className = "nav-item-label";
       labelEl.textContent = shownText;
-      labelEl.title = labelText !== gid ? labelText + " (" + gid + ")" : labelText;
+      labelEl.title = (labelText !== gid ? labelText + " (" + gid + ")" : labelText) +
+        (g.info && g.info.project ? " · " + g.info.project : "");   // the project of GROUP.md: shown only here
       // The name's line: the name, cut short with an ellipsis, then its tags. A tag that comes or goes leaves the
       // row's height, and so the rows below, where they are.
       var nameLine = document.createElement("span");
@@ -3931,7 +3978,10 @@
         awaiting_write: Boolean(g.awaiting_write),
         exposure: g.exposure || "",
         band: g.band || "",
-        shown_name: g.shown_name || ""
+        shown_name: g.shown_name || "",
+        renamed: Boolean(g.renamed),
+        group_name: g.group_name || "",
+        info: g.info ? [g.info.name || "", g.info.purpose || "", g.info.project || ""] : null
       };
     });
     var pending = (data.pending || []).map(function (p) {
@@ -5413,6 +5463,7 @@
       addGroupSubEl.title = flow.link;
       addGroupSubEl.classList.remove("is-hidden-el");
       bridgePlatformEl.disabled = busy;
+      bridgeGroupNameEl.disabled = bridgeGroupPurposeEl.disabled = bridgeGroupProjectEl.disabled = busy;
       bridgeAgentsLineEl.disabled = busy;
       waiting = bridgeWorkdirField.sync(busy);
       bridgeWorkdirEl.disabled = waiting;
@@ -5805,6 +5856,11 @@
       (formLine ? "" : " is-hidden-el");
     if (formLine) sayText(bridgeFormExposureEl, formLine);
     else bridgeFormExposureEl.textContent = "";
+    // The new group's GROUP.md: the repository's name and 开发 unless the user says otherwise.
+    var repoKey = (flow.checkResult && flow.checkResult.key) || flow.link || "";
+    bridgeGroupNameEl.value = repoKey.split("/").pop().slice(0, 40);
+    fillPurposeSelect(bridgeGroupPurposeEl, GROUP_PURPOSES[0]);
+    bridgeGroupProjectEl.value = "";
     bridgePlatformEl.value = detectDefaultPlatform();
     bridgeAgentsLineEl.checked = false;
     if (!bridgeWorkdirEl.value.trim() && addGroupWorkdirEl.value.trim()) {
@@ -5834,6 +5890,11 @@
       { label: T("groupadmin.meta_branch"), value: prev.branch || "main" },
       { label: T("groupadmin.platform_label"), value: prev.platform || bridgePlatformEl.value }
     ];
+    var about = prev.group_info || null;   // GROUP.md, whose text is among the files below
+    if (about) {
+      metaRows.push({ label: T("groupadmin.info_name_label"), value: about.name || "" });
+      metaRows.push({ label: T("groupadmin.info_purpose_label"), value: DotBridgeI18n.wire("group_purpose", about.purpose) });
+    }
     if (prev.clone_dir) metaRows.push({ label: T("groupadmin.clone_label"), value: prev.clone_dir });
     if (workdir) {
       metaRows.push({ label: T("groupadmin.meta_workdir"), value: workdir });
@@ -5953,13 +6014,15 @@
     var link = flow.link || addGroupLinkEl.value.trim();
     var platform = bridgePlatformEl.value || detectDefaultPlatform();
     var agentsLine = Boolean(bridgeAgentsLineEl.checked);
+    var groupInfo = { name: bridgeGroupNameEl.value.trim() || null, purpose: bridgeGroupPurposeEl.value || null,
+                      project: bridgeGroupProjectEl.value.trim() };
 
     flow.busy = true;
     setBoxMessage(bridgeFormErrorEl, "");
     renderAddGroupSheet();
 
     window.DotBridgeData.createBridgePreview(link, platform, agentsLine, branchEl.value.trim() || null, bridgeWorkdirEl.value.trim() || null,
-      flow.checkResult.path || cloneEl.value.trim() || null).then(function (res) {
+      flow.checkResult.path || cloneEl.value.trim() || null, groupInfo).then(function (res) {
       flow.busy = false;
       if (!res || res.ok === false) {
         bridgeWorkdirField.fail(res);
@@ -6002,7 +6065,8 @@
         return;
       }
       var newKey = res.key || flow.bridgePreview.key || link;
-      var newLabel = newKey.split("/").pop() || newKey;
+      // The name the group goes by from now on (the backend's label: its GROUP.md, reviewed as the creator's own).
+      var newLabel = res.label || newKey.split("/").pop() || newKey;
       if (res.project_folder && newKey) {
         state.projectFoldersByGroup[newKey] = res.project_folder;
       }
@@ -6252,6 +6316,178 @@
     });
   }
 
+  /* ====== 群信息（GROUP.md） ====== */
+
+  // What a group is for, as GROUP.md writes it: the wire values (swall/groupinfo.py PURPOSES), each shown in the
+  // page's language. Filled again on a language switch, keeping the choice.
+  var GROUP_PURPOSES = ["开发", "闲聊", "其他"]; // i18n: wire
+  function fillPurposeSelect(selectEl, value) {
+    var chosen = value === undefined ? selectEl.value : value;
+    clearChildren(selectEl);
+    GROUP_PURPOSES.forEach(function (purpose) {
+      var option = document.createElement("option");
+      option.value = purpose;
+      option.textContent = DotBridgeI18n.wire("group_purpose", purpose);
+      selectEl.appendChild(option);
+    });
+    selectEl.value = GROUP_PURPOSES.indexOf(chosen) >= 0 ? chosen : GROUP_PURPOSES[0];
+  }
+
+  // The group's own information from its reviewed GROUP.md (drawer_data's info): its name (never the name given on
+  // this device, which stays here), what it is for and its project. A member with write access changes it in a
+  // preview and a push of that one file, as an invitation is previewed and sent; a read-only group shows it only.
+  function renderGroupInfoSheet() {
+    var flow = state.groupInfoFlow;
+    var busy = flow.busy;
+    var isPreview = flow.step === "preview";
+    groupInfoStepFormEl.classList.toggle("is-hidden-el", isPreview);
+    groupInfoStepPreviewEl.classList.toggle("is-hidden-el", !isPreview);
+    groupInfoBackBtnEl.disabled = busy;
+    groupInfoCloseBtnEl.disabled = busy;
+    groupInfoNameEl.disabled = groupInfoPurposeEl.disabled = groupInfoProjectEl.disabled = busy || flow.readonly;
+    groupInfoHintEl.classList.toggle("is-hidden-el", flow.readonly);
+    groupInfoReadonlyEl.classList.toggle("is-hidden-el", !flow.readonly);
+    groupInfoRenamedEl.classList.toggle("is-hidden-el", !flow.renamed);
+    groupInfoTitleEl.textContent = T(isPreview ? "groupadmin.info_preview_title" : "groupadmin.info_title");
+    groupInfoSubEl.textContent = flow.label || flow.group || "";
+    groupInfoSubEl.title = flow.group || "";
+    groupInfoSecondaryBtnEl.textContent = T(isPreview ? "groupadmin.back_edit_btn" : "common.cancel");
+    groupInfoSecondaryBtnEl.disabled = busy;
+    groupInfoPrimaryBtnEl.textContent = isPreview
+      ? T("groupadmin.info_push_btn")  // while it pushes, the line above the button says so
+      : T(busy ? "groupadmin.preparing_preview_btn" : "groupadmin.preview_btn");
+    if (isPreview) groupInfoPrimaryBtnEl.removeAttribute("data-widest");
+    else keepWidth(groupInfoPrimaryBtnEl, [T("groupadmin.preparing_preview_btn"), T("groupadmin.preview_btn")]);
+    groupInfoPrimaryBtnEl.disabled = busy || flow.readonly;
+  }
+
+  function openGroupInfoSheet(groupObj, instant) {
+    if (!groupObj || !groupObj.group) return;
+    var info = groupObj.info || {};
+    state.groupInfoFlow = {
+      open: true,
+      step: "form",
+      group: groupObj.group,
+      label: groupObj.label || groupObj.group,
+      readonly: Boolean(groupObj.readonly),
+      renamed: Boolean(groupObj.renamed),
+      fields: null,
+      preview: null,
+      expandedFiles: {},
+      busy: false
+    };
+    groupInfoNameEl.value = info.name || groupObj.group_name || "";
+    fillPurposeSelect(groupInfoPurposeEl, info.purpose || GROUP_PURPOSES[0]);
+    groupInfoProjectEl.value = info.project || "";
+    setBoxMessage(groupInfoFormErrorEl, "");
+    setBoxMessage(groupInfoPreviewErrorEl, "");
+    setBoxMessage(groupInfoPushProgressEl, "");
+    renderGroupInfoSheet();
+    showDrawerSheet(groupInfoSheetEl, Boolean(instant));
+    if (!state.groupInfoFlow.readonly) {
+      requestAnimationFrame(function () {
+        focusWithoutScroll(groupInfoNameEl);
+      });
+    }
+  }
+
+  function requestGroupInfoPreview() {
+    var flow = state.groupInfoFlow;
+    if (flow.busy || flow.readonly || !flow.group) return;
+    var fields = { name: groupInfoNameEl.value.trim(), purpose: groupInfoPurposeEl.value,
+                   project: groupInfoProjectEl.value.trim() };
+    flow.busy = true;
+    setBoxMessage(groupInfoFormErrorEl, "");
+    renderGroupInfoSheet();
+    window.DotBridgeData.groupInfoPreview(flow.group, fields.name, fields.purpose, fields.project).then(function (res) {
+      flow.busy = false;
+      if (state.groupInfoFlow !== flow) return;
+      if (!res || res.ok === false) {
+        sayBox(groupInfoFormErrorEl, function () { return joinError(res, "groupadmin.info_preview_failed"); });
+        renderGroupInfoSheet();
+        return;
+      }
+      flow.fields = fields;
+      flow.preview = res;
+      flow.step = "preview";
+      flow.expandedFiles = {};
+      setBoxMessage(groupInfoPreviewErrorEl, "");
+      setBoxMessage(groupInfoPushProgressEl, "");
+      renderGroupInfoPreviewContent();
+      renderGroupInfoSheet();
+      resetSheetBodyScroll(groupInfoSheetEl);
+    });
+  }
+
+  // The preview from state.groupInfoFlow.preview: drawn when it arrives and again on a language switch. GROUP.md is
+  // the whole change, so it is open.
+  function renderGroupInfoPreviewContent() {
+    var flow = state.groupInfoFlow;
+    var res = flow.preview;
+    if (!res) return;
+    var rows = [
+      { label: T("groupadmin.meta_group"), value: res.key || flow.group },
+      { label: T("groupadmin.info_name_label"), value: res.name || "" },
+      { label: T("groupadmin.info_purpose_label"), value: DotBridgeI18n.wire("group_purpose", res.purpose) }
+    ];
+    if (res.project) rows.push({ label: T("groupadmin.meta_project"), value: res.project });
+    if (res.branch) rows.push({ label: T("groupadmin.meta_branch"), value: res.branch });
+    rows.push({ label: T("groupadmin.meta_preview_hash"), value: res.preview_hash || "", isHash: true });
+    renderPreviewMetaCard(groupInfoPreviewMetaEl, rows);
+    var filesObj = (res.files && typeof res.files === "object") ? res.files : {};
+    var fileKeys = Object.keys(filesObj).sort();
+    clearChildren(groupInfoPreviewFilesEl);
+    fileKeys.forEach(function (filePath) {
+      groupInfoPreviewFilesEl.appendChild(createFileAccordionItem({
+        path: filePath,
+        content: typeof filesObj[filePath] === "string" ? filesObj[filePath] : "",
+        expanded: flow.expandedFiles[filePath] !== false,
+        onToggle: function (isOpen) {
+          flow.expandedFiles[filePath] = isOpen;
+        }
+      }));
+    });
+    groupInfoPushNoticeEl.textContent = fileKeys.length
+      ? T("groupadmin.invite_push_notice", { repo: res.key || flow.group, file: fileKeys[0] }) : "";
+  }
+
+  function confirmGroupInfoPush() {
+    var flow = state.groupInfoFlow;
+    if (flow.busy || !flow.preview || !flow.fields) return;
+    var fields = flow.fields;
+    flow.busy = true;
+    setBoxMessage(groupInfoPreviewErrorEl, "");
+    sayBox(groupInfoPushProgressEl, "groupadmin.info_pushing_progress");
+    renderGroupInfoSheet();
+    window.DotBridgeData.groupInfoConfirm(flow.group, fields.name, fields.purpose, fields.project,
+      flow.preview.preview_hash, true).then(function (res) {
+      flow.busy = false;
+      setBoxMessage(groupInfoPushProgressEl, "");
+      if (state.groupInfoFlow !== flow) return;
+      if (!res || res.ok === false) {
+        sayBox(groupInfoPreviewErrorEl, function () { return joinError(res, "groupadmin.info_failed"); });
+        renderGroupInfoSheet();
+        return;
+      }
+      closeAllSheets(true);
+      showToast(T("groupadmin.info_pushed_toast"));
+      state.lastRenderSig = "";
+      refresh();
+    });
+  }
+
+  function groupInfoBack() {
+    var flow = state.groupInfoFlow;
+    if (flow.busy) return;
+    if (flow.step === "preview") {
+      flow.step = "form";
+      setBoxMessage(groupInfoPreviewErrorEl, "");
+      renderGroupInfoSheet();
+    } else {
+      closeAllSheets(false);
+    }
+  }
+
   /* ====== 退出群二次确认卡 ====== */
 
   // Without the details there is nothing to confirm: the card offers to load them again in place of leaving.
@@ -6403,6 +6639,12 @@
       renderInviteSheet();
       if (state.inviteFlow.step === "preview" && state.inviteFlow.preview) renderInvitePreviewContent();
       reloadInvitePreview();
+    }
+    fillPurposeSelect(bridgeGroupPurposeEl);   // the choices in the new language, the one chosen kept
+    if (state.groupInfoFlow.open) {
+      fillPurposeSelect(groupInfoPurposeEl);
+      renderGroupInfoSheet();
+      if (state.groupInfoFlow.step === "preview" && state.groupInfoFlow.preview) renderGroupInfoPreviewContent();
     }
   });
 
@@ -10790,6 +11032,8 @@
       openAddGroupSheet(true);
     } else if (openParam === "invite" && firstWritable) {
       openInviteSheet(firstWritable, true);
+    } else if (openParam === "group-info" && firstWritable) {
+      openGroupInfoSheet(firstWritable, true);
     } else if (openParam === "leave" && groups[0]) {
       openLeaveGroupCard(groups[0], true);
     } else if (openParam === "workdir" && groups[0]) {
@@ -11838,6 +12082,34 @@
       requestInvitePreview();
     } else {
       confirmInvitePush();
+    }
+  });
+
+  groupInfoCloseBtnEl.addEventListener("click", function () {
+    closeAllSheets(false);
+  });
+  groupInfoBackBtnEl.addEventListener("click", groupInfoBack);
+  groupInfoSecondaryBtnEl.addEventListener("click", groupInfoBack);
+  [groupInfoNameEl, groupInfoProjectEl].forEach(function (el) {
+    el.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        requestGroupInfoPreview();
+      }
+    });
+  });
+  groupInfoStepPreviewEl.addEventListener("keydown", blockEnterKey);
+  groupInfoPrimaryBtnEl.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" && state.groupInfoFlow.step === "preview") {
+      ev.preventDefault();
+    }
+  });
+  groupInfoPrimaryBtnEl.addEventListener("click", function () {
+    if (state.groupInfoFlow.busy) return;
+    if (state.groupInfoFlow.step === "form") {
+      requestGroupInfoPreview();
+    } else {
+      confirmGroupInfoPush();
     }
   });
 

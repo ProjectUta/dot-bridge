@@ -122,6 +122,9 @@ def cli():
     create.add_argument("--clone-dir", metavar="克隆目录")
     create.add_argument("--workdir", metavar="工作目录")
     create.add_argument("--branch", metavar="分支")
+    create.add_argument("--name", metavar="群名", help="GROUP.md 里的群名（默认仓库名）")
+    create.add_argument("--purpose", choices=("开发", "闲聊", "其他"), help="GROUP.md 里的用途（默认开发）")
+    create.add_argument("--project", metavar="项目", help="GROUP.md 里对应的项目（可省略）")
     create.add_argument("--confirm", metavar="预览哈希")
     invite = sub.add_parser("invite", help="预览或确认邀请成员")
     invite.add_argument("key", metavar="群组键")
@@ -718,7 +721,8 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 result = bridgeadmin.create_bridge(path, store, args.link, clone_dir=args.clone_dir, platform=args.platform,
                                                    agents_line=args.agents_line, workdir=args.workdir,
                                                    branch=args.branch, preview_hash=args.confirm, gh_runner=gh_runner,
-                                                   public_ok=args.public_ok)
+                                                   public_ok=args.public_ok, name=args.name, purpose=args.purpose,
+                                                   project=args.project)
             elif args.command == "upgrade-bridge":
                 from swall.bridgeupgrade import upgrade
                 choices = {}

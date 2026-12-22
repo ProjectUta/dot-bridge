@@ -4,7 +4,7 @@ from string import Formatter
 import time
 import uuid
 
-from . import backends, i18n
+from . import backends, groupinfo, i18n
 from .groups import group_key, group_label
 from .parser import parse_absent, roster_table
 
@@ -53,6 +53,11 @@ def _muted(settings, key):
     return backends.reminder_setting(settings, key)[0] == "dnd"
 
 
+def _label(state, repo):
+    """The group's name as the user reads it (groups.group_label with its reviewed GROUP.md)."""
+    return group_label(repo, groupinfo.of(state, group_key(repo)))
+
+
 def _retain(state):
     rows = state["notices"]
     rows.sort(key=lambda row: row["at"])
@@ -84,7 +89,7 @@ def add(store, state, repo, kind, text, *, at=None, read=False, sender=None, tit
     named detail holds a Chinese message that render() passes through i18n.diagnostic(). summary_key
     does the same for a fixed summary (the summary itself stays the Chinese original)."""
     key = group_key(repo)
-    row = dict(id=uuid.uuid4().hex, key=key, label=group_label(repo), kind=kind, title=title or TITLES[kind],
+    row = dict(id=uuid.uuid4().hex, key=key, label=_label(state, repo), kind=kind, title=title or TITLES[kind],
                text=text, at=time.time() if at is None else at, read=read)
     if sender is not None:
         row["sender"] = sender
@@ -203,7 +208,7 @@ def joined(store, state, repo, name):
     names = state.setdefault("joined_members", {}).setdefault(group_key(repo), [])
     if name.casefold() not in names:
         names.append(name.casefold())
-        params = dict(name=name, label=group_label(repo))
+        params = dict(name=name, label=_label(state, repo))
         add(store, state, repo, "member_joined", i18n.t("notice_member_joined", "zh", **params),
             text_key="notice_member_joined", params=params)
 

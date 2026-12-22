@@ -67,8 +67,22 @@ def groups_of_repo(config, github):
     return [repo for repo in config.get("repos", ()) if group_github(repo).casefold() == github.casefold()]
 
 
-def group_label(repo):
-    return repo.get("label") or repo.get("name") or group_key(repo)
+def default_label(repo):
+    """A group's name when nobody has named it: an old entry's own name (from before groups were keyed by their
+    repository, as earlier versions showed it), else its repository's name; another group of a repository has its
+    folder's name after it."""
+    github = repo.get("github") or ""
+    name = repo.get("name") or (github.split("/")[1] if "/" in github else group_key(repo))
+    return f"{name} · {repo['subgroup']}" if repo.get("subgroup") else name
+
+
+def group_label(repo, info=None):
+    """The one name of a group: the user's own on this device (label), else the name in the group's reviewed GROUP.md
+    (info: groupinfo.of), else default_label. info only for what the user reads (the sidebar, a chat card, a notice,
+    the review window); never for what an AI reads at the start of a session, a commit or a comment, where anyone
+    with write access to the repository could put words."""
+    name = info.get("name") if isinstance(info, dict) else None
+    return repo.get("label") or (name if isinstance(name, str) and name else None) or default_label(repo)
 
 
 def normalize(repo):
@@ -93,11 +107,11 @@ def normalize(repo):
     key = github or name
     if not github and (not name or re.search(r'[<>:"/\\|?*]', name) or name.startswith("~")):
         raise ValueError("缺少有效的旧仓库名")
-    label = repo.get("label", name or github.split("/")[-1])
-    if not isinstance(label, str) or not label or not label.isprintable():
+    # A label is the user's own name for the group on this device (groupadmin.set_group_label); none is filled in.
+    if "label" in repo and (not isinstance(repo["label"], str) or not repo["label"] or not repo["label"].isprintable()):
         raise ValueError("群组显示名无效")
     scope = repo.get("scope", "repo")
     if scope not in ("repo", "bridge"):
         raise ValueError("群组 scope 无效")
-    repo.update(key=key, label=label, github=github, scope=scope)
+    repo.update(key=key, github=github, scope=scope)
 

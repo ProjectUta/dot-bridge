@@ -663,6 +663,8 @@
         error: null,
         awaiting_write: false,
         workdir: "D:\\Projects\\field-notes",
+        group_name: "月沼观测站",  // i18n: preview
+        info: { name: "月沼观测站", purpose: "开发", project: "moonfen/field-notes" },  // i18n: preview
         members: ["mistfin", "reedfox", "pinesail"],
         departed_members: ["glowfern"],
         // Member list cells of contracts.md, never shown: "已退出（日期）" is what the file says (a wire value).
@@ -823,6 +825,7 @@
       bridgePreviews: {},
       upgradePreviews: {},
       invitePreviews: {},
+      groupInfoPreviews: {},
       leavePreviews: {},
       announcePreviews: {},
       noticesAll: createMockNotices(),
@@ -2126,9 +2129,12 @@
         exposure: g.exposure || "private",
         // As drawer_data (clientapi.group_order): the preview's groups are listed in that order already.
         band: g.band || "active",
-        shown_name: g.label || g.group
+        shown_name: g.label || g.group,
+        group_name: g.group_name || g.group.split("/").pop()
       };
       if (g.workdir) row.workdir = g.workdir;   // as drawer_data: only when one is linked
+      if (g.info) row.info = clone(g.info);   // the group's reviewed GROUP.md
+      if (g.renamed) row.renamed = true;
       return row;
     });
   }
@@ -3228,6 +3234,7 @@
         label: groupObj.label || groupObj.group,
         me: groupObj.me,
         exposure: groupObj.exposure || "private",
+        purpose: (groupObj.info && groupObj.info.purpose) || null,   // as chat_data: the reviewed GROUP.md's
         sha: mockCommit,
         truncated: 0,
         members: members,
@@ -3930,17 +3937,22 @@
       return Promise.resolve({ ok: true, reminder_mode: mode, group: null, follow: false });
     },
 
+    // Empty: the name given on this device goes, and the group goes by its own name again (GROUP.md's, else the
+    // repository's), as groupadmin.set_group_label.
     setGroupLabel: function (group, label) {
       var cleanLabel = typeof label === "string" ? label.trim() : "";
-      if (!group || !cleanLabel) {
-        return Promise.resolve({ ok: false, error: previewText("preview.display_name_empty") });
-      }
       if (isPywebviewPresent()) {
         return callApi("set_group_label", [group, cleanLabel]);
       }
-      var groupObj = findMockGroup(group);
+      var groupObj = group ? findMockGroup(group) : null;
       if (!groupObj) {
         return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
+      }
+      if (cleanLabel) {
+        groupObj.renamed = true;
+      } else {
+        delete groupObj.renamed;
+        cleanLabel = groupObj.group_name || groupObj.group.split("/").pop();
       }
       groupObj.label = cleanLabel;
       (mockState.starred || []).forEach(function (s) {
@@ -4164,11 +4176,14 @@
       });
     },
 
-    createBridgePreview: function (link, platform, agentsLine, branch, workdir, cloneDir) {
+    // groupInfo: {name, purpose, project} of the new group's GROUP.md; a field left null takes the backend's default
+    // (the repository's name, 开发).
+    createBridgePreview: function (link, platform, agentsLine, branch, workdir, cloneDir, groupInfo) {
       var plat = (typeof platform === "string" && platform.trim()) ? platform.trim() : "Windows";
       var withAgents = Boolean(agentsLine);
       if (isPywebviewPresent()) {
-        return callApi("client_create_bridge_preview", [link, plat, withAgents, branch, workdir, cloneDir || null]);
+        return callApi("client_create_bridge_preview", [link, plat, withAgents, branch, workdir, cloneDir || null,
+                                                        groupInfo || null]);
       }
       var slug = parseMockRepoLink(link);
       if (!slug) {
@@ -4197,8 +4212,16 @@
       if (withAgents) {
         files["AGENTS.md"] = "# 项目协作指南\n\n记录水位时请注明观测点和单位。\n\n本仓库的 AI 群聊见 .bridge/PROTOCOL.md，按其中规则办。\n";
       }
+      var about = {
+        name: (groupInfo && typeof groupInfo.name === "string" && groupInfo.name.trim()) || slug.split("/").pop(),
+        purpose: (groupInfo && groupInfo.purpose) || "开发",
+        project: (groupInfo && typeof groupInfo.project === "string") ? groupInfo.project.trim() : ""
+      };
+      files[".bridge/GROUP.md"] = "---\nname: " + about.name + "\npurpose: " + about.purpose + "\n" +
+        (about.project ? "project: " + about.project + "\n" : "") + "---\n";
       /* i18n-exempt-end */
-      var previewHash = mockHexHash("bridge:" + slug + ":" + plat + ":" + String(withAgents) + ":" + cloneDir + ":" + workdir);
+      var previewHash = mockHexHash("bridge:" + slug + ":" + plat + ":" + String(withAgents) + ":" + cloneDir + ":" + workdir +
+        ":" + files[".bridge/GROUP.md"]);
       var receipt = {
         key: slug,
         branch: branch || "develop",
@@ -4209,6 +4232,7 @@
         exposure: mockExposure(slug), public_ack: mockExposure(slug) === "public",
         clone_dir: cloneDir || "/demo/moonfen/groups/mock-new/repo", reuse: false, code: "ready",
         workdir: workdir || null,
+        group_info: about,
         files: files,
         preview_hash: previewHash
       };
@@ -4239,7 +4263,8 @@
         return Promise.resolve({ ok: false, code: "join_failed", error: previewText("preview.push_rejected") });
       }
       var key = saved.key;
-      var label = key.split("/")[1] || key;
+      // The creator's own GROUP.md is reviewed already: the group goes by its name at once.
+      var label = (saved.group_info && saved.group_info.name) || key.split("/")[1] || key;
       var nowIso = new Date().toISOString();
       var platforms = {};
       platforms[saved.me] = saved.platform || "Windows";
@@ -4247,6 +4272,8 @@
         group: key,
         workdir: cleanWorkdir || saved.workdir,
         label: label,
+        group_name: label,
+        info: saved.group_info ? clone(saved.group_info) : null,
         me: saved.me,
         unread: 0,
         new: 0,
@@ -4269,6 +4296,7 @@
       return Promise.resolve({
         ok: true,
         key: key,
+        label: label,
         code: "created", path: saved.clone_dir, reuse: saved.reuse, status: "已建桥",  // i18n: wire
         project_folder: mockProjectFolder(findMockGroup(key)),
         sha: "53fd53bd14c31afdd7aa5f605bdc9f22c7ea669e"
@@ -4492,6 +4520,64 @@
         github_invite: "sent",
         sha: null
       });
+    },
+
+    // The group info card (bridgeadmin.edit_group_info): GROUP.md with these fields, previewed, then pushed. The
+    // preview takes a name of 1 to 40 characters and refuses a read-only group or fields that change nothing.
+    groupInfoPreview: function (key, name, purpose, project) {
+      var fields = { name: typeof name === "string" ? name.trim() : "", purpose: purpose,
+                     project: typeof project === "string" ? project.trim() : "" };
+      if (isPywebviewPresent()) {
+        return callApi("client_group_info_preview", [key, fields.name, fields.purpose, fields.project]);
+      }
+      var groupObj = findMockGroup(key);
+      if (!groupObj) {
+        return Promise.resolve({ ok: false, error: previewText("preview.group_not_added") });
+      }
+      if (groupObj.readonly) {
+        return Promise.resolve({ ok: false, error: previewText("preview.group_info_readonly") });
+      }
+      if (!fields.name || fields.name.length > 40) {
+        return Promise.resolve({ ok: false, error: previewText("preview.group_info_name_invalid") });
+      }
+      var now = groupObj.info || {};
+      if (now.name === fields.name && now.purpose === fields.purpose && (now.project || "") === fields.project) {
+        return Promise.resolve({ ok: false, error: previewText("preview.group_info_unchanged") });
+      }
+      var text = "---\nname: " + fields.name + "\npurpose: " + fields.purpose + "\n" +
+        (fields.project ? "project: " + fields.project + "\n" : "") + "---\n";
+      var receipt = Object.assign({ key: groupObj.group, branch: "main",
+        base: "25de488e57b7b2269efdde77c5745007014964ce" }, fields, {
+        files: { ".bridge/GROUP.md": text },
+        preview_hash: mockHexHash("group-info:" + groupObj.group + ":" + text)
+      });
+      mockState.groupInfoPreviews[groupObj.group] = clone(receipt);
+      return Promise.resolve(Object.assign({ ok: true }, clone(receipt)));
+    },
+
+    groupInfoConfirm: function (key, name, purpose, project, previewHash, confirm) {
+      var flag = confirm === true;
+      if (isPywebviewPresent()) {
+        return callApi("client_group_info_confirm", [key, name, purpose, project, previewHash, flag]);
+      }
+      if (!flag || typeof previewHash !== "string" || !previewHash) {
+        return Promise.resolve({ ok: false, error: previewText("preview.group_info_confirm_first") });
+      }
+      var groupObj = findMockGroup(key);
+      if (!groupObj) {
+        return Promise.resolve({ ok: false, error: previewText("preview.group_not_added") });
+      }
+      var saved = mockState.groupInfoPreviews[groupObj.group];
+      if (!saved || saved.preview_hash !== previewHash) {
+        return Promise.resolve({ ok: false, error: previewText("preview.preview_hash_mismatch") });
+      }
+      delete mockState.groupInfoPreviews[groupObj.group];
+      // As on this device right after its own push: the group goes by the new name unless it was renamed here.
+      groupObj.info = { name: saved.name, purpose: saved.purpose, project: saved.project };
+      groupObj.group_name = saved.name;
+      if (!groupObj.renamed) groupObj.label = saved.name;
+      return Promise.resolve(Object.assign({ ok: true, sha: mockHexHash("pushed:" + previewHash).slice(0, 40),
+        label: groupObj.label }, clone(groupObj.info), { key: groupObj.group }));
     },
 
     leaveGroupPreview: function (key) {

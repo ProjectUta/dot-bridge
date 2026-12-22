@@ -393,6 +393,8 @@ class Api(ClientApi):
     client_upgrade_bridge_confirm = _write(ClientApi.client_upgrade_bridge_confirm)
     client_invite_preview = _read(ClientApi.client_invite_preview)
     client_invite_confirm = _write(ClientApi.client_invite_confirm)
+    client_group_info_preview = _read(ClientApi.client_group_info_preview)
+    client_group_info_confirm = _write(ClientApi.client_group_info_confirm)
     client_preferences = _read(ClientApi.client_preferences)
     client_set_preferences = _persist(ClientApi.client_set_preferences)
     client_add_group_check = _read(ClientApi.client_add_group_check)
@@ -665,6 +667,7 @@ class Api(ClientApi):
         backend, _ = backends.selection(self._config, settings=settings)
         no_ai = backend == "none"
         today = date.today()
+        labels = self._labels(state)
         letters = []
         default_me = next((r["me"] for r in self._repos.values()), "")
         me = default_me
@@ -678,7 +681,7 @@ class Api(ClientApi):
             status = "none" if no_ai else _translation_status(item, source, analysis, error)
             caption = _caption(item, key, today, lang)
             caption["translated_title"] = (analysis["translated_title"] or None) if status == "done" else None
-            caption.update(group=item["repo"], label=group_label(repo))
+            caption.update(group=item["repo"], label=labels.get(item["repo"]) or group_label(repo))
             if no_ai:
                 caption.update(self._unanalyzed(item, repo, state, lang))
             letters.append(caption)
@@ -711,7 +714,7 @@ class Api(ClientApi):
                               "commits": commits,
                               "summary": entry["summary"], "explain_status": entry["explain_status"]})
             # The files add up every commit after base (the last commit scanned before these warnings, i.e. with none pending) up to sha.
-            warnings.append({"group": group, "label": group_label(self._repos[group]),
+            warnings.append({"group": group, "label": labels[group],
                              "title": changes.first_title(record, lang) if initial else None, "sha": record["last_sha"],
                              "base": None if initial else record.get("warning_base"),
                              "first_run": initial, "files": files})
@@ -860,6 +863,7 @@ class Api(ClientApi):
             except ValueError as error:
                 blocked.append(dict(ref=ref, code="blocked", error=_write_error(error, lang)))
         groups = []
+        labels = self._labels(state)
         root = locations.root_of_config(self._group_config_path())
         for group in dict.fromkeys(letter["ref"]["group"] for letter in letters):
             repo = self._repos[group]
@@ -871,7 +875,7 @@ class Api(ClientApi):
             # usable, whether linking one adds it), for the tick the folder row offers when linking, and which the
             # running tick turns on as well where it is off.
             on = folder is not None and hooks.takes_handoffs(root, folder)
-            groups.append(dict(group=group, label=group_label(repo), workspace=None if folder is None else str(folder),
+            groups.append(dict(group=group, label=labels[group], workspace=None if folder is None else str(folder),
                                workspace_state=status, reviewed_copy=str(reviewed_copy(repo)), running_hooks=on,
                                session_hooks=hooks.view(root, repo, self._config, self._store.data)))
         return letters, blocked, groups, self._target_view(fresh=True, settings=settings)
@@ -2880,7 +2884,7 @@ def _start_shell(webview, api, token, gui, scan_focus):
             ClientApi.open_chat(api, startup)
     elif startup:
         # A resident background launch should remain hidden until the drawer opens.
-        api._chat_restore = dict(group=startup, label=group_label(api._repos[startup]), filename=None)
+        api._chat_restore = dict(group=startup, label=api._labels()[startup], filename=None)
     stop = Event()
 
     def close_card(quitting):

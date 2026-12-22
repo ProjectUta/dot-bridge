@@ -7,7 +7,7 @@
 | 配置字段 | 含义 |
 | --- | --- |
 | `key`、`github` | GitHub 返回的 `owner/name`，保留大小写，如 `example-org/team-chat`。同一群键只添加一次 |
-| `label` | 本机显示名，默认取仓库名，可以重名。接口传回原群键 |
+| `label` | 本机改的显示名，只在改过时才有，只存在本机。没有时显示本群已审 `GROUP.md` 里的名字，再没有时是仓库名。可以重名。接口传回原群键 |
 | `branch` | 收发使用的分支，默认 `main`。可用 `--branch` 指定已有的专用分支 |
 | `me` | 本群身份，默认使用 `gh` 登录名，大小写与名单对齐 |
 | `path` | Dot Bridge 管理的独立克隆，位于 `data/groups/<群键摘要>/repo` |
@@ -25,7 +25,11 @@
 
 ### 创建桥
 
-有推送权限时可用 `main.py create-bridge <群键>` 预览。模板生成 `.bridge/` 下的 `PROTOCOL.md`、`TEMPLATE.md`、`contracts.md`、`README.md`、`VERSION` 和 `inbox/`、`archive/`、`status/` 占位文件。初始名单只有创建者。
+有推送权限时可用 `main.py create-bridge <群键>` 预览。模板生成 `.bridge/` 下的 `PROTOCOL.md`、`TEMPLATE.md`、`contracts.md`、`README.md`、`VERSION` 和 `inbox/`、`archive/`、`status/` 占位文件，另加群信息 `GROUP.md`（见下节）。初始名单只有创建者。
+
+### 群信息 `GROUP.md`
+
+群根下的 `GROUP.md` 记着群名、用途（开发、闲聊、其他）和对应的项目，格式同信头，没有正文。群里有写权限的人都能改它：在群的“⋯”菜单“群信息…”里预览后推送一个只改这个文件的提交。Dot Bridge 只读本机审过的那一份：别人改了，你这边先是一条“群信息”告警，确认后才显示新名字；自己推的不给自己告警。名字不合规时整份当作没有。用途是“闲聊”的群，聊天窗口里新写的信类型预选“闲聊”（发信框里已有草稿时不动）。群名只显示在侧边栏、聊天窗口、通知和审核窗口里，不写进会话报告、`CLAUDE.local.md` 这类给 AI 看的文件，也不进提交说明和评论。老群可以没有 `GROUP.md`，在“群信息…”里补上即可（仍用旧版 Dot Bridge 的成员会把它当一次告警）。
 
 默认只提交桥内文件。显式选择 `--agents-line` 才在仓库根目录的 `AGENTS.md` 追加协议提示，预览单列该文件全文。确认时重新生成并核对预览哈希，推送成功后用新提交建立已审基准。若本机登记失败，用 `add-group` 加入已建好的桥。
 

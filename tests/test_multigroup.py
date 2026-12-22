@@ -12,7 +12,7 @@ from main import validate_config
 from swall import changes, health, history, migration, verdict
 from swall.analyze import reviewed_letters
 from swall.gitio import Git, GitError
-from swall.groups import normalize
+from swall.groups import group_label, normalize
 from swall.handoff import write_handoff
 from swall.parser import parse_letter
 from swall.scan import ack, scan
@@ -74,7 +74,7 @@ class GroupMigrationTests(unittest.TestCase):
         migration.migrate(self.store, [self.repo], self.config)
         config = read_json(self.config)
         self.assertTrue(config["other"])
-        self.assertEqual(config["repos"][0], dict(name="chat", key=LEFT, label="chat", github=LEFT, scope="repo"))
+        self.assertEqual(config["repos"][0], dict(name="chat", key=LEFT, github=LEFT, scope="repo"))
         state = self.store.read()
         self.assertEqual(list(state["repos"]), [LEFT])
         self.assertEqual(state["seen"], {self.new_id: 12})
@@ -123,7 +123,8 @@ class GroupMigrationTests(unittest.TestCase):
     def test_missing_github_preserves_name_and_reports_health_hint(self):
         repo = {"name": "chat"}
         normalize(repo)
-        self.assertEqual((repo["key"], repo["label"], repo["scope"]), ("chat", "chat", "repo"))
+        self.assertEqual((repo["key"], group_label(repo), repo["scope"]), ("chat", "chat", "repo"))
+        self.assertNotIn("label", repo)
         migration.migrate(self.store, [repo])
         self.assertIn(("MISSING_GITHUB", "chat"), [(f.code, f.repo) for f in
                       verdict.one_shot(self.store.data, health.now()).hints])

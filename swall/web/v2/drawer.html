@@ -221,6 +221,20 @@
           <div class="sheet-exposure is-hidden-el" id="bridge-form-exposure" data-i18n-js></div>
 
           <div class="sheet-field">
+            <label class="setting-label" for="bridge-group-name" data-i18n="groupadmin.info_name_label">群名</label>
+            <input class="remark-input" id="bridge-group-name" type="text" maxlength="40" autocomplete="off">
+          </div>
+          <div class="sheet-field">
+            <label class="setting-label" for="bridge-group-purpose" data-i18n="groupadmin.info_purpose_label">用途</label>
+            <select class="remark-input setting-select" id="bridge-group-purpose"></select>
+          </div>
+          <div class="sheet-field">
+            <label class="setting-label" for="bridge-group-project" data-i18n="groupadmin.info_project_label">对应的项目（可选）</label>
+            <input class="remark-input" id="bridge-group-project" type="text" autocomplete="off" placeholder="例如 example-org/tiny-tool" data-i18n-attr="placeholder:groupadmin.info_project_placeholder">
+            <div class="sheet-hint" data-i18n="groupadmin.bridge_info_hint">群名、用途和项目写进仓库里的 GROUP.md，群里每个人都看得到。</div>
+          </div>
+
+          <div class="sheet-field">
             <label class="setting-label" for="bridge-platform" data-i18n="groupadmin.platform_label">本机平台</label>
             <select class="remark-input setting-select" id="bridge-platform">
               <option value="Windows">Windows</option>
@@ -324,6 +338,57 @@
       <div class="sheet-footer" id="invite-footer">
         <button class="btn-soft" id="invite-secondary-btn" type="button" data-i18n-js>取消</button>
         <button class="composer-send sheet-primary-btn" id="invite-primary-btn" type="button" data-i18n-js>预览</button>
+      </div>
+    </section>
+
+    <!-- 侧边栏内滑出面板：群信息（GROUP.md） -->
+    <section class="drawer-sheet" id="group-info-sheet" role="dialog" aria-label="群信息" aria-hidden="true" data-i18n-attr="aria-label:groupadmin.info_title">
+      <div class="sheet-head">
+        <button class="sheet-back-btn" id="group-info-back-btn" type="button" aria-label="返回修改" title="返回修改" data-i18n-attr="aria-label:groupadmin.back_edit_btn;title:groupadmin.back_edit_btn">‹</button>
+        <div class="sheet-title-col">
+          <strong class="sheet-title" id="group-info-sheet-title" data-i18n-js>群信息</strong>
+          <div class="sheet-sub" id="group-info-sheet-sub"></div>
+        </div>
+        <button class="icon-close" id="group-info-close-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="sheet-step" id="group-info-step-form">
+          <div class="sheet-field">
+            <label class="setting-label" for="group-info-name" data-i18n="groupadmin.info_name_label">群名</label>
+            <input class="remark-input" id="group-info-name" type="text" maxlength="40" autocomplete="off">
+          </div>
+          <div class="sheet-field">
+            <label class="setting-label" for="group-info-purpose" data-i18n="groupadmin.info_purpose_label">用途</label>
+            <select class="remark-input setting-select" id="group-info-purpose"></select>
+          </div>
+          <div class="sheet-field">
+            <label class="setting-label" for="group-info-project" data-i18n="groupadmin.info_project_label">对应的项目（可选）</label>
+            <input class="remark-input" id="group-info-project" type="text" autocomplete="off" placeholder="例如 example-org/tiny-tool" data-i18n-attr="placeholder:groupadmin.info_project_placeholder">
+            <div class="field-note">
+              <div class="sheet-error is-hidden-el" id="group-info-form-error" role="alert"></div>
+              <div class="sheet-hint" id="group-info-hint" data-i18n="groupadmin.info_hint">写进仓库里的 GROUP.md，其他成员审核后才显示。</div>
+              <div class="sheet-hint is-hidden-el" id="group-info-readonly" data-i18n="groupadmin.info_readonly_hint">只读群：有写权限的成员才能修改群信息。</div>
+              <div class="sheet-hint is-hidden-el" id="group-info-renamed" data-i18n="groupadmin.info_renamed_hint">本机改过显示名，侧边栏仍显示它；把改名框清空即恢复群名。</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="sheet-step is-hidden-el" id="group-info-step-preview">
+          <div class="preview-meta-card" id="group-info-preview-meta"></div>
+          <div class="preview-files-list" id="group-info-preview-files"></div>
+          <div class="preview-push-notice" id="group-info-push-notice"></div>
+        </div>
+      </div>
+
+      <div class="sheet-status">
+        <div class="sheet-progress is-hidden-el" id="group-info-push-progress" role="status"></div>
+        <div class="sheet-error is-hidden-el" id="group-info-preview-error" role="alert"></div>
+      </div>
+
+      <div class="sheet-footer" id="group-info-footer">
+        <button class="btn-soft" id="group-info-secondary-btn" type="button" data-i18n-js>取消</button>
+        <button class="composer-send sheet-primary-btn" id="group-info-primary-btn" type="button" data-i18n-js>预览</button>
       </div>
     </section>
 

@@ -29,8 +29,8 @@ HANDOFF_REMIND_SECONDS = 24 * 3600
 # What state.json keeps for each group, listed here and nowhere else: removing a group takes these out
 # (groupadmin._remove_plan), and when a group's key changes they move with it (migration). A new table goes in here
 # (tests.test_group_state finds one that does not), never into repos[key], which every scan writes anew.
-# Tables by group key. group_info, muted, quiet_names, mute_prev_cell and own_commits are not written yet: the names
-# are kept for the group's own information and for muting.
+# Tables by group key. group_info (groupinfo.refresh) and own_commits (send.push_own) are the group's information and
+# this device's own pushes; muted, quiet_names and mute_prev_cell are not written yet: the names are kept for muting.
 GROUP_STATE_FIELDS = (
     "repos", "managed_clones", "farewells", "join_requests", "pending_invites", "invite_checks", "member_events",
     "group_notices", "roster_retry", "query_dates", "announcement_ids", "announcement_outbox", "admin_groups",

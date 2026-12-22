@@ -12,13 +12,13 @@ from functools import cache, partial
 from inspect import Parameter, signature
 from pathlib import Path
 
-from . import backends, bridgeroot, changes, desktop, i18n, locations, settings as prefs, statuscheck
-from .groups import analysis_allowed, group_key, group_label
+from . import backends, bridgeroot, changes, desktop, groupinfo, i18n, locations, settings as prefs, statuscheck
+from .groups import analysis_allowed, default_label, group_key, group_label
 from .migration import migrate
 from .analyze import SCHEMA_VERSION, analysis_cache_matches, analyze_letter, gather_context, prior_risk, reviewed_letters
 from .gitio import Git, GitError, checked_sha
 from .parser import FormatError, parse_absent, parse_departed, parse_roster, parse_letter, same_except_ticks, valid_filename
-from .send import gh_command, letter_timestamp_and_title, owed_mentions, retry_mentions
+from .send import forget_own, gh_command, letter_timestamp_and_title, owed_mentions, retry_mentions
 from .locations import reviewed_copy
 from .state import FileLock, LockBusy, device_waiting, handed, pending_keys, quiet_keys, read_json
 
@@ -88,11 +88,28 @@ def _resolve_authors(config, repo, store, record, gh_runner, refresh):
             live["author_pending"].pop(sha, None)
 
 
+def _own_commits(state, group):
+    """state.own_commits[group] (send.push_own): {commit: [paths]}, {} when there is none or it cannot be read."""
+    own = state.get("own_commits", {}).get(group)
+    return {sha: paths for sha, paths in own.items() if isinstance(paths, list)} if isinstance(own, dict) else {}
+
+
+def _contains(git, tip, sha):
+    """Whether sha is in the history of tip; not for a commit this clone does not have (a push that never went)."""
+    try:
+        return git.is_ancestor(sha, tip)
+    except GitError:
+        return False
+
+
 def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pending=True, refresh=None,
-                   pending_authors=None, accepted=None, subgroups_hidden=False):
+                   pending_authors=None, accepted=None, subgroups_hidden=False, own_commits=None):
     """subgroups_hidden: the default group's checkout leaves .bridge/groups/ out (bridgeroot.subgroups_hidden), so
     the other groups' folders are not reviewed here. Otherwise their paths pass only by the rules of a real group.
-    The scan keeps it in scan_inputs, which says that the names in the tree at last_sha were checked (new_alarms)."""
+    The scan keeps it in scan_inputs, which says that the names in the tree at last_sha were checked (new_alarms).
+    own_commits: {commit: [paths]} this device pushed to the group (state.own_commits, send.push_own): those paths of
+    those commits are its own and do not warn it; another member's same change does."""
+    own_commits = own_commits if isinstance(own_commits, dict) else {}
     @cache
     def status_files(sha, root):
         try:
@@ -192,11 +209,15 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
             flagged = []
             touches_in_range = list(git.changes_since(old, pinned, root=own.root if bridge else None))
             owned = [t for t in touches_in_range if bridgeroot.owns(own.root, t[1])] if bridge else touches_in_range
+            in_range = {t[0] for t in touches_in_range}
             # 桥范围的路径过滤不能证明整个区间纯净。免审必须从已审提交重新检查全仓历史。
+            # An upgrade of this device's own in the range is not someone else's to take in (and say so); its other
+            # pushes (the roster, GROUP.md) leave that to the paths.
             if (owned and not alarms and previous.get("pending_warnings") == [] and not previous.get("scan_incomplete")
                     and (previous.get("approved_sha") if bridge else checked_sha(previous)) == old
                     and all(t[1] in own.minor for t in owned)
-                    and not previous.get("own_upgrade")):
+                    and not any(sha in in_range and isinstance(written, list) and set(written) <= own.upgrade
+                                for sha, written in own_commits.items())):
                 from .bridgeupgrade import received
                 try:
                     target = received(git, old, pinned, own.root)
@@ -212,7 +233,7 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
                 if modes == (b"100644", b"000000") and path.startswith((own.inbox + "/", bridgeroot.GROUPS + "/")):
                     removals[sha is None, path].append((sha, old_oid))
             for sha, path, modes, carried, _, new_oid in touches_in_range:
-                if sha and sha == previous.get("own_upgrade") and path in own.upgrade:
+                if sha and path in (own_commits.get(sha) or ()):
                     continue
                 if bridgeroot.in_other_group(own.root, path):
                     # Another group's folder: out of a checkout that leaves it out, else only a group's own files.
@@ -270,6 +291,8 @@ def warning_line(group, base, pin, warnings, root=bridgeroot.DEFAULT_ROOT):
             counts["脚本"] += 1  # i18n: cli
         elif path == own.contracts:
             counts["成员约定"] += 1  # i18n: cli
+        elif path == own.group_info:
+            counts["群信息"] += 1  # i18n: cli
         elif path.startswith(own.status + "/"):
             counts["状态文件"] += 1  # i18n: cli
         else:
@@ -309,8 +332,13 @@ def ack(store, group, sha, paths=None):
         if base and own.contracts in visible and inputs.get("path"):
             from .notices import reviewed
             git = Git(inputs["path"])
+            target = dict(inputs, key=group)
+            # The scan keeps the group's name as group_label gives it without GROUP.md (the user's own, or the
+            # default name): only the user's own goes before the name in GROUP.md, as the notice's.
+            if isinstance(record.get("label"), str) and record["label"] and record["label"] != default_label(target):
+                target["label"] = record["label"]
             try:
-                reviewed(store, state, dict(inputs, key=group, label=record.get("label", group)),
+                reviewed(store, state, target,
                          git.contracts(base, own.root).decode(), git.contracts(sha, own.root).decode())
             except (GitError, ValueError):
                 # 删除或损坏的名单仍可审核。缺少有效的前后名单时无法识别成员变动。
@@ -340,6 +368,11 @@ def ack(store, group, sha, paths=None):
     except OSError:
         store.log("告警已确认，改动缓存将在下次扫描时清理", group)  # i18n: log
     store.log(f"已确认仓库告警 {sha[:12]}", group)  # i18n: log
+    if inputs.get("path"):
+        try:   # what was reviewed just now shows at once (a GROUP.md changed by another member, say)
+            groupinfo.refresh(store, group, inputs)
+        except (OSError, ValueError, RuntimeError):
+            pass   # the next scan reads it
 
 
 class Snapshot:
@@ -706,6 +739,9 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if not no_ai and waiting and budget == 0 and config["max_analyses_per_scan"] > 0:
                             _hook("note_cut", "analysis_count")
                         _resolve_authors(config, repo, store, record, gh_runner, lock.refresh)
+                        # Nothing new on the remote: what was reviewed meanwhile (a warning acknowledged), or a group
+                        # info this version has not read yet.
+                        groupinfo.refresh(store, group, repo, git, state=state)
                         if not analysis_allowed(repo, record):
                             continue
                         change_budget = _analyze_changes(store, group, record, config, change_budget,
@@ -719,13 +755,16 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         continue
                     fetch_with_retry(git, repo["branch"], sleep)
                     pin = git.pin(repo["branch"])
+                    # Read after the pin: a push of this device's own that is in it was noted before it went out
+                    # (send.push_own), also while this scan runs.
+                    own_commits = _own_commits(store.read(), group)
                     supported = groupadmin.supported_version(git, git.objects(pin, root))
                     accepted = []
                     pending_authors = dict(record.get("author_pending", {}))
                     base = record.get("author_base") if pending_authors else record.get("last_sha")
                     warnings, authors, commits = warnings_since(
                         git, record, pin, config, repo, gh_runner, refresh=lock.refresh, pending_authors=pending_authors,
-                        accepted=accepted, subgroups_hidden=inputs["subgroups_hidden"])
+                        accepted=accepted, subgroups_hidden=inputs["subgroups_hidden"], own_commits=own_commits)
                     details = changes.prepare(git, store, group, record, pin, warnings, lock.refresh, lang,
                                               bridge_only=repo.get("scope") == "bridge", root=root)
                     # 整仓模式没有 approved_sha。保留最后一次完整且无待审告警的协议基准。
@@ -735,14 +774,14 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         details["pending_upgrade_notice"] = accepted[0]
                     elif record.get("last_sha") == pin and record.get("pending_upgrade_notice"):
                         details["pending_upgrade_notice"] = record["pending_upgrade_notice"]
-                    own = record.get("own_upgrade")
-                    observed_own = own and git.is_ancestor(own, pin)
+                    # Seen now: taken out of own_commits once this scan is through (none pushed later is in the pin).
+                    observed_own = [sha for sha in own_commits if _contains(git, pin, sha)]
                     prior_status = record.get("checked_status", {})
                     if record.get("scan_inputs", {}).get("max_letter_bytes") != inputs["max_letter_bytes"]:
                         prior_status = {}
                     # Until completion, checked_sha still belongs to the previous reader and size limit.
                     checked_inputs = record.get("checked_inputs", record.get("scan_inputs", {}))
-                    record = dict(label=repo.get("label") or repo.get("name") or group, last_sha=pin, checked_sha=checked_sha(record), approved_sha=record.get("approved_sha"),
+                    record = dict(label=group_label(repo), last_sha=pin, checked_sha=checked_sha(record), approved_sha=record.get("approved_sha"),
                                   author_pending=pending_authors, author_base=base, protocol_readonly=not supported,
                                   pending_warnings=warnings, warning_authors=authors,
                                   warning_commits=commits, ack_seq=start_ack_seq,
@@ -754,8 +793,6 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if live_record.get("last_sha") != state["repos"].get(group, {}).get("last_sha"):
                             # 本机在扫描期间发布了升级，不能用更早的快照覆盖。
                             continue
-                        if live_record.get("own_upgrade") and (live_record["own_upgrade"] != own or not observed_own):
-                            record["own_upgrade"] = live_record["own_upgrade"]
                         live_ack_seq = live_record.get("ack_seq", 0)
                         if live_ack_seq != start_ack_seq:
                             record["ack_seq"] = live_ack_seq
@@ -924,6 +961,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if arrived:
                             live.setdefault("activity_at", {})[group] = time.time()
                         _retire_published(live, group, published)
+                        forget_own(live, group, observed_own)
                         live_repo = live["repos"][group]
                         live_repo["inbox_oids"] = {name: oid for name, (mode, _, oid) in snapshot.inbox.items()
                                                   if mode in (b"100644", b"100755")}
@@ -952,11 +990,12 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                 live_repo["approved_sha"] = pin
                         target = live_repo.pop("pending_upgrade_notice", None)
                         if target and not live_repo["pending_warnings"]:
-                            params = dict(label=group_label(repo), version=target)
+                            params = dict(label=group_label(repo, groupinfo.of(live, group)), version=target)
                             notices.add(store, live, repo, "update", i18n.t("api_notice_protocol_updated", "zh", **params),
                                         text_key="api_notice_protocol_updated", params=params)
                     record["checked_sha"] = pin
                     record["checked_status"] = checked_status
+                    groupinfo.refresh(store, group, repo, git)   # GROUP.md at the commit reviewed now
                     _resolve_authors(config, repo, store, record, gh_runner, lock.refresh)
                     if not allowed:
                         continue
@@ -1063,7 +1102,8 @@ def _snapshot_report(config, repo, store, git, gh_runner):
     banner = warning_line(group_key(repo), previous.get("warning_base"), previous.get("last_sha"),
                           previous.get("pending_warnings", []), root)
     warnings, _, _ = warnings_since(git, previous, pin, config, repo, gh_runner, include_pending=False,
-                                    subgroups_hidden=bridgeroot.subgroups_hidden(store, group_key(repo), repo))
+                                    subgroups_hidden=bridgeroot.subgroups_hidden(store, group_key(repo), repo),
+                                    own_commits=_own_commits(local, group_key(repo)))
     observed = warning_line(group_key(repo), previous.get("last_sha"), pin, warnings, root)
     if observed:
         banner = (banner + "\n" + observed + i18n.t("session_recheck", lang)).lstrip()  # i18n: cli

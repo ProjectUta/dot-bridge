@@ -3,7 +3,7 @@ from datetime import datetime
 import json
 import time
 
-from . import groupadmin as admin, i18n, notices, repoinfo, send
+from . import groupadmin as admin, groupinfo, i18n, notices, repoinfo, send
 from .bridgeroot import bridge_root
 from .gitio import Git
 from .groups import delivery_guard, group_github, group_key, group_label
@@ -229,7 +229,7 @@ def _permission(path, config, repo, store, push):
                     return
                 entry.update(readonly=True, readonly_reason=reason)
             if request or repo.get("readonly_reason") == "没有推送权限":  # i18n: wire
-                params = dict(group=group_label(entry))
+                params = dict(group=group_label(entry, groupinfo.of(state, key)))
                 notices.add(store, state, entry, "write_granted", i18n.t("grp_notice_write_granted", "zh", **params),
                             text_key="grp_notice_write_granted", params=params)
             if enroll and request and request.get("sent"):
@@ -283,7 +283,7 @@ def follow_up(path, config, repo, store, runner, *, now=None):
             if (current is None or admin._configured(current["path"]) != admin._configured(repo["path"])
                     or any(current.get(f) != repo.get(f) for f in ("branch", "me", "readonly"))):
                 return
-            repo = dict(repo, label=group_label(current))
+            repo = dict(repo, label=current.get("label"))   # the user's own name now; notices add the rest
         with store.edit() as state:
             if not _due(state, key, now, today, github):
                 return

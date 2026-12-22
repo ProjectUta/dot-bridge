@@ -61,6 +61,8 @@ STATES = {
     "invite-preview": ("open=invite", [["type", "invite-login-input", "newbie"], ["click", "invite-primary-btn"]]),
     "invite-empty": ("open=invite", [["click", "invite-primary-btn"]]),
     "leave": ("open=leave", []),
+    "group-info-preview": ("open=group-info", [["type", "group-info-name", "新名字"],
+                                               ["click", "group-info-primary-btn"]]),
 }
 
 # argv: JSON {name: [query, steps]}, then languages. For each state and language: opened in the language, and
@@ -105,7 +107,8 @@ run(async () => {
           await page.settle();
         }
         // What the open group panel shows, text and labels: the panel's own words are checked there.
-        const panel = ["add-group-sheet", "invite-sheet", "leave-group-card"].map(id => document.getElementById(id))
+        const panel = ["add-group-sheet", "invite-sheet", "group-info-sheet", "leave-group-card"]
+          .map(id => document.getElementById(id))
           .filter(root => root.classList.contains("is-open"))
           .flatMap(root => [root].concat(root.querySelectorAll("*")))
           .filter(el => !el.closest(".is-hidden-el, [hidden]"))
@@ -136,7 +139,7 @@ class GroupAdminLanguageTests(unittest.TestCase):
 
     def test_group_admin_panels_switch_in_place(self):
         assert_switch_matches_direct(self, [("drawer.html", "open=add-group"), ("drawer.html", "open=invite"),
-                                            ("drawer.html", "open=leave")])
+                                            ("drawer.html", "open=leave"), ("drawer.html", "open=group-info")])
 
     def test_every_step_reads_like_the_step_opened_in_the_language(self):
         result = subprocess.run(["node", "-e", DUMP, json.dumps(STATES), "en", "ja"], cwd=WEB, capture_output=True,
