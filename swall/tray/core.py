@@ -13,7 +13,7 @@ import uuid
 
 from .. import desktop, health, i18n, locations, running, verdict
 from ..settings import default
-from ..state import FileLock, device_keys, pending_keys, write_json
+from ..state import FileLock, Store, device_keys, pending_keys, review_count, write_json
 
 ASSETS = Path(__file__).resolve().parents[1] / "web" / "tray"
 CHECK_SECONDS = 60
@@ -292,6 +292,7 @@ class Tray:
         # TODO(B1): tray-owned wake anchors, confirmation and hysteresis.
         result = verdict.one_shot(self.data, now)
 
+        count = result.pending   # what the last scan counted (health.json), while the state cannot tell
         state = health.read(self.data / "state.json")
         if isinstance(state, dict):
             update = state.get("update")
@@ -300,6 +301,11 @@ class Tray:
                 self.current = pending_keys(state) | device_keys(state)
             except (ValueError, TypeError, KeyError, AttributeError):
                 pass  # Keep the last readable set until the next scan.
+            try:   # what waits now (review_count): whatever the user did since the scan shows at once
+                count = sum(review_count(state, Store(self.data).items(health.read),
+                                         state.get("tray_repos", state.get("repos", {}))))
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                pass
         elif state is None:
             self.current.clear()
         self.seen.intersection_update(self.current)
@@ -331,7 +337,7 @@ class Tray:
         lang = lang or self._lang()
         # Only the Windows notification area has a length limit; the macOS menu bar shows the whole text.
         self.tooltip = tooltip(verdict.first_line(result, now, lang=lang).removeprefix("[bridge] "),
-                               result.pending, lang, TOOLTIP_LIMIT if sys.platform == "win32" else None)
+                               count, lang, TOOLTIP_LIMIT if sys.platform == "win32" else None)
         self._save(now)
 
     def ask_scan(self):

@@ -435,13 +435,14 @@ class DevicesTests(RepositoryFixture):
         def read_on(side, peer):
             return next(m for m in side.client_devices_messages(peer)["messages"] if m["id"] == message["id"])
 
-        # It blinks on the tray until it is marked as read, at once (its doorbell rings), and is still counted.
+        # It blinks on the tray until it is marked as read, and is counted until then: both change at once (its
+        # doorbell rings), the receipt still to go out.
         self.assertEqual(device_keys(store.read()), {store.key("devices", message["id"])})
         with patch("swall.health.ring") as ring:
             job = self.apply(self.b, "read", id=message["id"])["job"]
         ring.assert_called_with(store.data)
         self.assertEqual((device_keys(store.read()), len(device_waiting(store.read()))), (set(), 1))
-        self.assertEqual(scan._summary(store, [])["attention"]["letters"], 1)
+        self.assertEqual(scan._summary(store, [])["attention"]["letters"], 0)
         with delivery_guard(store.read()["devices"]["repo"], store):   # being synced right now: nothing changes
             result = self.b.client_cancel_outbox([job])
         self.assertEqual((result["ok"], result["code"], result["results"][0]["outcome"]), (False, "busy", "busy"))
@@ -452,6 +453,7 @@ class DevicesTests(RepositoryFixture):
                                                                        message=message["id"])]))
         ring.assert_called_once_with(store.data)
         self.assertEqual(device_keys(store.read()), set())      # taken back by hand: it waits, but does not blink
+        self.assertEqual(scan._summary(store, [])["attention"]["letters"], 1)
         store.snapshot(tray_repos=[])                           # nor after a scan, which forgets what waits no more
         self.assertEqual((device_keys(store.read()), len(device_waiting(store.read()))), (set(), 1))
         self.assertEqual(store.read()["outbox"], {})

@@ -1,9 +1,11 @@
 """What the user does with a letter shows on the tray at once: every operation that changes what waits rings its
-doorbell (Store.save, the one place), and what the user has put back by hand does not blink again."""
+doorbell (Store.save, the one place), its tooltip counts what waits then, and what the user has put back by hand does
+not blink again."""
 import ast
 from contextlib import contextmanager, nullcontext
 import importlib.util
 from pathlib import Path
+import re
 import socket
 import sys
 from tempfile import TemporaryDirectory
@@ -133,6 +135,11 @@ class DoorbellTests(Waiting):
             self.handoff(A)
         with self.rings():
             self.store.finish(self.item(self.b), "replied", require_pending=True)   # what send.deliver writes
+
+    def test_ignoring_a_letter_handed_off_rings_although_it_did_not_blink(self):
+        self.handoff(A)
+        with self.rings(self.b):
+            self.assertTrue(self.api.ignore(self.a)["ok"])        # the tooltip counts it no more
 
     def test_confirming_a_warning(self):
         self.assertIn(self.warn(), self.news())
@@ -291,6 +298,22 @@ class KnownTests(Waiting):
         self.store.put(newer)
         self.assertEqual(self.told(), ([self.store.item_key(newer)], []))   # what came since is
 
+    def test_a_scan_counts_what_the_windows_list(self):
+        # health.json's count (the command line's "health", and the tooltip while the state cannot be read):
+        # handed off is still waiting; marked as read is not, its receipt still to go out; taken back, it is again.
+        def counted():
+            return scan._summary(self.store, [self.repo])["attention"]
+
+        self.assertEqual(counted(), dict(letters=2, warnings=0, handed_off=0))
+        self.handoff(A)
+        self.assertEqual(counted(), dict(letters=2, warnings=0, handed_off=1))
+        task = self.mark(A)
+        self.assertEqual((counted(), len(self.waiting())), (dict(letters=1, warnings=0, handed_off=0), 1))
+        self.api.client_cancel_outbox([task["id"]])
+        self.assertEqual(counted(), dict(letters=2, warnings=0, handed_off=1))
+        self.warn()
+        self.assertEqual(counted()["warnings"], 1)
+
     def test_marked_as_read_while_the_scan_has_queued_the_next_commits_copy(self):
         # Another reader ticked it: the same letter in another blob, whose commit is not the reviewed one yet.
         self.store.put(dict(self.item(self.a), blob_id="c" * 40, pinned="d" * 40))
@@ -356,6 +379,46 @@ class FollowsTests(Waiting):
             self.store.put(dict(self.item(self.a), filename="20261210-1002-plums.md", fingerprint="e" * 64))
             self.listed()
         self.assertTrue(self.tray.blinking)
+
+    def test_its_tooltip_counts_what_waits_at_once(self):
+        # What waits counts at once, whatever the user does and wherever: no scan in between.
+        def counted():
+            found = re.search(r"待审 (\d+) 封", self.tray.tooltip)
+            return int(found[1]) if found else 0
+
+        self.answer()
+        self.tray.refresh()
+        self.assertEqual(counted(), 2)
+        with self.at_once():
+            task = self.mark(A)
+        self.assertEqual(counted(), 1)                            # its receipt still to go out: read, for the user
+        with self.at_once():
+            self.api.client_cancel_outbox([task["id"]])
+        self.assertEqual(counted(), 2)                            # taken back: it waits again, quiet and counted
+        with self.at_once():
+            self.assertTrue(self.api.ignore(self.b)["ok"])
+        self.assertEqual(counted(), 1)
+        with self.at_once():
+            self.assertTrue(self.api.client_unignore(GROUP, B)["ok"])
+        self.assertEqual(counted(), 2)
+        with self.at_once():
+            self.warn()
+        self.assertEqual(counted(), 3)
+        with self.at_once():
+            self.assertTrue(self.api.ack(GROUP, self.sha, ["config.ini"])["ok"])
+        self.assertEqual(counted(), 2)
+        with self.at_once():
+            self.handoff(A)
+        self.assertEqual(counted(), 2)                            # handed off is not read: it still waits
+        with self.at_once():
+            self.assertTrue(self.api.ignore(self.a)["ok"])        # it did not blink before either
+        self.assertEqual(counted(), 1)
+        with self.at_once():
+            self.api.mark_read_many([self.b])
+        self.assertEqual(counted(), 0)
+        self.assertNotIn("待审", self.tray.tooltip)
+        self.assertEqual(scan._summary(self.store, [self.repo])["attention"],
+                         dict(letters=0, warnings=0, handed_off=0))   # and so a scan counts it now
 
     def test_read_and_undone_before_the_tray_looked(self):
         # Both within the second that the doorbell gathers rings: the tray sees only that the letter waits.

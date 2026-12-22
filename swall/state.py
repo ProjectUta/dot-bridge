@@ -387,11 +387,30 @@ def pending_keys(state, now=None):
     return keys
 
 
+def review_count(state, items, groups):
+    """How many wait for the user to review: (letters and device messages, warnings). items: the queue (Store.items),
+    without what is done with (handled) or marked as read with the receipt still to go out (queued_reads), as the
+    windows leave them out (the windows also leave out a letter they cannot match to a configured group's reviewed
+    commit; it counts here, as it always did in health.json); the device messages and requests waiting, without those
+    marked as read; the warnings of groups (group keys). Handed off or put back, they still wait. A scan counts so
+    when it ends (scan._summary, for health.json), the tray each time the state changes (its tooltip, Store.save)."""
+    read = queued_reads(state)
+    done = state.get("handled", {}).keys() | read
+    letters = sum(1 for item in items if Store.key(item["repo"], item["filename"], item["fingerprint"]) not in done)
+    records = state.get("repos", {})
+    warnings = sum(len(records.get(group, {}).get("pending_warnings") or ()) for group in groups)
+    return letters + len(device_waiting(state) - read), warnings
+
+
 def _tray_view(state):
-    """What the tray makes of a state: what it blinks for, and what it leaves out, by reason (quiet_keys). None when
-    it cannot be read (the tray then keeps what it had)."""
+    """What the tray makes of a state: what it blinks for, and what it leaves out, by reason (quiet_keys); and which
+    of the letters the last scan listed are done with since, which its tooltip counts (review_count) whether they
+    blinked or not. None when it cannot be read (the tray then keeps what it had)."""
     try:
-        return pending_keys(state) | device_keys(state), queued_reads(state), handed_keys(state), known_keys(state)
+        handled = state.get("handled", {})
+        done = frozenset(key for key in state.get("tray_letters") or () if key in handled)
+        return (pending_keys(state) | device_keys(state), queued_reads(state), handed_keys(state), known_keys(state),
+                done)
     except (ValueError, TypeError, KeyError, AttributeError):
         return None
 
@@ -579,11 +598,17 @@ class Store:
             return fallback, read_json(fallback)
         return path, existing
 
+    def items(self, read=read_json):
+        """The queue's items as they are now, one removed meanwhile left out. The tray reads them without the guard,
+        with health.read (a writer can replace a file it has open; one it cannot read is left out), to count what
+        waits (review_count); a write meanwhile rings it again (save)."""
+        return [item for item in map(read, self.queue.glob("*.json")) if isinstance(item, dict)]
+
     def snapshot(self, *, tray_repos=None):
         guarded = tray_repos is not None or self.guard.exists()
         with _mutex(self.guard) if guarded else contextlib.nullcontext():
             state = self._read_state() if tray_repos is None else self._load()
-            items = [read_json(p) for p in self.queue.glob("*.json")]
+            items = self.items()
             # 首次写入先创建永久状态锁。若读到一半才出现写者，持锁重取两个来源。
             if not guarded and self.guard.exists():
                 return self.snapshot()
