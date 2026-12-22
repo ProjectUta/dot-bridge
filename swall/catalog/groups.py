@@ -370,6 +370,29 @@ DIAGNOSTICS = {
         "The member list on the remote changed. Review it, then preview again.",
         "リモートのメンバーリストが変わりました。確認してから再プレビューしてください。",
     ),
+    # The group's own information (GROUP.md, swall/groupinfo.py) and the card that changes it.
+    "远端群信息已变化，请审核后重新预览": (
+        "The group info on the remote changed. Review it, then preview again.",
+        "リモートのグループ情報が変わりました。確認してから再プレビューしてください。",
+    ),
+    "群信息没有变化": ("The group info is unchanged.", "グループ情報は変わっていません。"),
+    "群组用途须为开发、闲聊或其他": (
+        "The group's purpose must be Development, Chat or Other.",
+        "グループの目的は開発、雑談、その他のいずれかにしてください。",
+    ),
+    "对应的项目须为 GitHub 的 owner/name 或 1 至 40 个字符的名字": (
+        "The project must be a GitHub owner/name, or a name of 1–40 characters.",
+        "対応するプロジェクトは GitHub の owner/name か、1～40 文字の名前にしてください。",
+    ),
+    "GROUP.md 过大": ("GROUP.md is too large.", "GROUP.md が大きすぎます。"),
+    "GROUP.md 应以 --- 开始和结束": ("GROUP.md must start and end with ---.", "GROUP.md は --- で始まり --- で終わる必要があります。"),
+    "GROUP.md 的每一行应为“字段: 值”": (
+        "Each line of GROUP.md must read “field: value”.",
+        "GROUP.md の各行は「項目: 値」の形にしてください。",
+    ),
+    "GROUP.md 有重复的字段": ("GROUP.md has a field twice.", "GROUP.md に同じ項目が 2 回あります。"),
+    "GROUP.md 不是普通文件或过大": ("GROUP.md is not a regular file, or it is too large.",
+                                "GROUP.md が通常のファイルでないか、大きすぎます。"),
     "无法验证 GitHub 用户，请检查账号和连接": (
         "Could not verify the GitHub user. Check the account and your connection.",
         "GitHub ユーザーを確認できません。アカウントと接続を確認してください。",

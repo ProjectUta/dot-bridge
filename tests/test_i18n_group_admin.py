@@ -209,7 +209,7 @@ class GroupTextTests(TextChecks, GroupAdminFixture):
         for lang in LANGS:
             set_language(self.store, lang)
             api = self.api()
-            for (group, label), zh in (((KEY, " "), "群组显示名须为 1 至 40 个可打印字符"),
+            for (group, label), zh in (((KEY, "字" * 41), "群组显示名须为 1 至 40 个可打印字符"),
                                        (("other/group", "x"), "群组未添加")):
                 result = api.set_group_label(group, label)
                 self.assertFalse(result["ok"])

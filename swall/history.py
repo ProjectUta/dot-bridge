@@ -253,10 +253,12 @@ def flush_disk_cache(cache_dir, pending):
 
 
 def list_letters(repo_cfg, record, *, limit=2000, lang="zh", max_letter_bytes=None, cache_dir=None, excerpt=False,
-                 with_inbox_oids=False, defer_cache=None, topics=None):
+                 with_inbox_oids=False, defer_cache=None, topics=None, info=None):
+    """info: the group's reviewed GROUP.md (groupinfo.of), for its name as the user reads it (label)."""
     group = group_key(repo_cfg)
     sha = checked_commit(record)
-    result = dict(group=group, label=group_label(repo_cfg), sha=sha, letters=[], members=[], member_info=[], truncated=0)
+    result = dict(group=group, label=group_label(repo_cfg, info), sha=sha, letters=[], members=[], member_info=[],
+                  truncated=0)
     if not sha:
         return dict(result, reason="not_scanned")
     # Keep only the last revision per configured group. Paths and readers can differ
@@ -326,8 +328,9 @@ def _fold(text):
 
 
 def search_bodies(repo, record, query, *, sender="", date_from="", date_to="", letter_type="",
-                  max_letter_bytes=None):
-    """Search parsed Git objects only. Never include overlays or trust summary files."""
+                  max_letter_bytes=None, info=None):
+    """Search parsed Git objects only. Never include overlays or trust summary files. info: the group's reviewed
+    GROUP.md (groupinfo.of), for its name as the user reads it."""
     sha = checked_commit(record)
     if not sha or not isinstance(query, str) or not query.strip():
         return []
@@ -360,7 +363,7 @@ def search_bodies(repo, record, query, *, sender="", date_from="", date_to="", l
                 or (date_from and day < date_from) or (date_to and (not day or day > date_to))):
             continue
         if needle in text:
-            matches.append(dict(group=group, label=group_label(repo), commit=sha, folder=row["folder"],
+            matches.append(dict(group=group, label=group_label(repo, info), commit=sha, folder=row["folder"],
                                 filename=row["filename"], sender=row["from"], time=row["time"],
                                 type=row["type"], title=row["title"], summary=row["summary"] or row["excerpt"]))
     return matches

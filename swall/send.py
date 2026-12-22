@@ -519,6 +519,37 @@ def push_candidate(git, branch, base, candidate):
         return False
 
 
+OWN_COMMITS_KEPT = 20   # a group's own pushes kept until a scan sees them (the oldest go first)
+
+
+def push_own(git, branch, base, candidate, store, key, paths):
+    """push_candidate for a commit of this device to the group key that its members review (the roster, GROUP.md, a
+    protocol upgrade): noted in state.own_commits[key] = {commit: [its paths]} before it can reach the remote, so that
+    no scan, even one running now, warns this device about its own push (scan.warnings_since). A scan that has seen
+    it takes it out (forget_own). One that never reaches the remote is never seen and does nothing; the oldest go
+    beyond OWN_COMMITS_KEPT (a push whose answer was lost may still have gone out, so a failure keeps it too)."""
+    with store.edit() as state:
+        own = state.setdefault("own_commits", {})
+        if not isinstance(own.get(key), dict):
+            own[key] = {}
+        own[key][candidate] = sorted(paths)
+        for sha in list(own[key])[:-OWN_COMMITS_KEPT]:
+            del own[key][sha]
+    return push_candidate(git, branch, base, candidate)
+
+
+def forget_own(state, key, commits):
+    """Takes the commits out of state.own_commits[key] (push_own), in a state being edited."""
+    table = state.get("own_commits", {})
+    own = table.get(key)
+    if not isinstance(own, dict):
+        return
+    for sha in commits:
+        own.pop(sha, None)
+    if not own:
+        del table[key]
+
+
 def _publish(config, repo, git, store, key, item, preview, *, expected_blob=None):
     branch = repo["branch"]
     git.require_identity()

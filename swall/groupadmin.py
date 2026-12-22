@@ -55,8 +55,9 @@ def _configured(path):
     return locations.resolve_config_value(path, ROOT)
 
 
-def project_folder(entry):
-    # The transport clone (path) is separate from the user's Git worktree.
+def project_folder(entry, info=None):
+    # The transport clone (path) is separate from the user's Git worktree. info: the group's (groupinfo.of), for its
+    # name as the user reads it.
     value = entry.get("workdir")
     folder = Path(value) if isinstance(value, str) and value else None
     linked = bool(folder and folder.is_absolute())
@@ -67,7 +68,7 @@ def project_folder(entry):
             exists = folder.resolve(strict=True) == folder and folder.is_dir()
         except (OSError, ValueError, RuntimeError):
             pass
-    return dict(group=group_key(entry), label=group_label(entry), path=str(folder) if linked else None,
+    return dict(group=group_key(entry), label=group_label(entry, info), path=str(folder) if linked else None,
                 exists=exists, linked=linked)
 
 
@@ -483,7 +484,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
             reason = "该群协议版本较新，请更新 Dot Bridge"  # i18n: wire
         elif info["permissions"].get("push") is not True:
             reason = "没有推送权限"  # i18n: wire
-        entry = dict(key=key, label=github.split("/")[1], github=github, path=str(dest),
+        entry = dict(key=key, github=github, path=str(dest),
                      workdir=str(folder) if folder else None, me=member, branch=branch, scope="bridge")
         needs_roster = not reason and (not members or member in absent)
         if reason:
@@ -598,19 +599,25 @@ def _remove_empty(directory):
 
 
 def set_group_label(config_path, store, key, label):
-    if not isinstance(label, str) or label.splitlines() != [label]:
-        raise ValueError("群组显示名须为单行文本")
-    label = label.strip()
-    if not 1 <= len(label) <= 40 or not label.isprintable():
-        raise ValueError("群组显示名须为 1 至 40 个可打印字符")
+    """The user's own name for the group on this device (groupinfo.check_name), or with nothing but blanks, none: the
+    group goes by its name again (groups.group_label). label in the answer is the name it goes by now."""
+    from . import groupinfo
+    if isinstance(label, str) and not label.strip():
+        label = None
+    else:
+        label = groupinfo.check_name(label)
+    state = store.read()   # before the state's lock is taken below
     with FileLock(store.data / "scan.lock"), _mutex(store.guard):
         config = _read_config(config_path)
         entry = _find(config, key)
         if entry is None:
             raise ValueError("群组未添加")
-        entry["label"] = label
-        write_json(config_path, config)
-        return dict(ok=True, group=group_key(entry), label=label)
+        if label is not None:
+            entry["label"] = label
+            write_json(config_path, config)
+        elif entry.pop("label", None) is not None:
+            write_json(config_path, config)
+        return dict(ok=True, group=group_key(entry), label=group_label(entry, groupinfo.of(state, group_key(entry))))
 
 
 def apply_project_settings(config_path, config, store, *, folders=False, globals_=False):
@@ -907,7 +914,8 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
             if not local:
                 raw = contracts.encode()
                 revised = farewell.mark_departed(raw, me, str(now.date()))
-                bridgeadmin.membership_push(git, entry["branch"], bridge, base, raw, revised, store, "退出群聊成员名单")  # i18n: letter
+                bridgeadmin.membership_push(git, entry["branch"], bridge, base, raw, revised, store, "退出群聊成员名单",  # i18n: letter
+                                            key)
             with _mutex(store.guard), _mutex(store.data / ".settings.guard"), ExitStack() as undo:
                 writes, files = _remove_plan(store, config, entry)
                 _leave_hooks(locations.root_of_config(config_path), entry, undo)

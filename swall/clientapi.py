@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import apibackends, credstore, device_mail, devices, updates
-from . import device_files, device_project, hooks, locations, projects
+from . import device_files, device_project, groupinfo, hooks, locations, projects
 from .setupapi import SETUP_STEPS, SetupApi
 from .bridgeroot import bridge_root, paths
 from .groups import analysis_allowed, group_github, group_key, group_label, require_writable
@@ -56,7 +56,8 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_create_bridge_preview", "client_create_bridge_confirm",
                   "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                   "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
-                  "client_invite_preview", "client_invite_confirm", "client_retry_outbox", "client_cancel_outbox",
+                  "client_invite_preview", "client_invite_confirm", "client_group_info_preview",
+                  "client_group_info_confirm", "client_retry_outbox", "client_cancel_outbox",
                   "client_outbox_draft", "admin_groups", "announce_preview", "announce_send")
 # readonly_reason is a wire value, never translated here: the reason saved in config.json (groupadmin and
 # invites save and compare it) or one of these two. The pages show each value in their own language.
@@ -295,8 +296,10 @@ class ClientApi(SetupApi):
         as the working folder card opens with it (hooks.view)."""
         from .groupadmin import project_folder
         root = locations.root_of_config(self._group_config_path())
-        return [dict(project_folder(repo), session_hooks=hooks.view(root, repo, self._config, self._store.data))
-                for repo in self._repos.values()]
+        state = self._store.read()
+        return [dict(project_folder(repo, groupinfo.of(state, key)),
+                     session_hooks=hooks.view(root, repo, self._config, self._store.data))
+                for key, repo in self._repos.items()]
 
     def client_open_project_folder(self, group):
         from .groupadmin import _find, _read_config, project_folder
@@ -486,7 +489,7 @@ class ClientApi(SetupApi):
         listed = history.list_letters(self._repos[group], state["repos"].get(group, {}), limit=limit,
                                     max_letter_bytes=self._config.get("max_letter_bytes"),
                                     lang=self._lang(), cache_dir=self._store.data, excerpt=excerpt, with_inbox_oids=True,
-                                    defer_cache=self._history_to_save, topics=topics)
+                                    defer_cache=self._history_to_save, topics=topics, info=groupinfo.of(state, group))
         if "inbox_oids" in listed:
             self._seen_heads[group] = (listed.get("sha"), listed["inbox_oids"])
         result = outbox.overlay(listed, state, group)
@@ -499,6 +502,13 @@ class ClientApi(SetupApi):
                 # Said before it is marked as read: the last to read it, the tick moves it to archive/.
                 row["archives"] = True
         return result
+
+    def _labels(self, state=None):
+        """{key: name} of every group as the user reads it: groups.group_label with the group's reviewed GROUP.md."""
+        if state is None:
+            view = _view.get()
+            state = view[0][0] if view else self._store.read()   # a round's (state, queue)
+        return {key: group_label(repo, groupinfo.of(state, key)) for key, repo in self._repos.items()}
 
     def _seen_inbox(self, group, state, listed):
         return {name for name, oid in listed.get("inbox_oids", {}).items()
@@ -514,16 +524,24 @@ class ClientApi(SetupApi):
         favorites = self._stars(settings)
         now = time.time()
         arrived = state.get("activity_at", {})
-        shown = shown_names({key: group_label(repo) for key, repo in self._repos.items()})
+        labels = self._labels(state)
+        shown = shown_names(labels)
         for group, repo in self._repos.items():
             if selected is not None and group not in selected:
                 continue
-            label = group_label(repo)
+            label = labels[group]
             mode, follow = backends.reminder_setting(settings, group)
             summary = dict(group=group, label=label, me=repo["me"], scope=repo.get("scope", "repo"),
                            reminder_mode=mode, reminder_follow=follow, last_activity=None,
                             exposure=repoinfo.exposure(state, repo.get("github")),
                             activity=activity_time(arrived.get(group), None, now))
+            info = groupinfo.of(state, group)
+            if info and info.get("name"):   # what the group's reviewed GROUP.md says ("群信息…")
+                summary["info"] = {k: info.get(k, "") for k in groupinfo.FIELDS}
+            # The group's own name (never the one given here, which stays on this device), and whether it has one here.
+            summary["group_name"] = group_label(dict(repo, label=None), info)
+            if repo.get("label"):
+                summary["renamed"] = True
             if repo.get("readonly"):
                 summary.update(readonly=True, readonly_reason=repo.get("readonly_reason") or _READONLY)
             if isinstance(repo.get("workdir"), str) and repo["workdir"]:
@@ -693,7 +711,7 @@ class ClientApi(SetupApi):
             raise ValueError(i18n.t("arg_invalid", self._lang()))
         cache = self._store.read().get("admin_groups", {})
         rows = []
-        names = shown_names({key: group_label(repo) for key, repo in self._repos.items()})
+        names = shown_names(self._labels())
         for key, repo in self._repos.items():
             entry = cache.get(key, {})
             if refresh or not 0 <= time.time() - entry.get("at", 0) < 86400 or "admin" not in entry:
@@ -724,7 +742,7 @@ class ClientApi(SetupApi):
 
     def announce_preview(self, groups, text):
         self._check_announcement(groups, text)
-        rows, hashes = [], {}
+        rows, hashes, labels = [], {}, self._labels()
         for group in groups:
             try:
                 preview = announcements.announce(self._group_config_path(), self._store, group, text)
@@ -733,7 +751,7 @@ class ClientApi(SetupApi):
                 return dict(ok=False, group=group,
                             error=i18n.t("api_group_error", lang, group=group, detail=i18n.diagnostic(str(error), lang)))
             hashes[group] = preview["preview_hash"]
-            rows.append(dict(group=group, label=group_label(self._repos[group]), preview_hash=hashes[group],
+            rows.append(dict(group=group, label=labels[group], preview_hash=hashes[group],
                              exposure=preview.get("exposure", "unknown")))
         return dict(ok=True, groups=rows, text=text, preview_hash=announcements.combined_hash(hashes))
 
@@ -792,10 +810,12 @@ class ClientApi(SetupApi):
         return dict(ok=True)
 
     def client_pending_invites(self):
-        pending = self._store.read().get("pending_invites", {})
-        return [dict(key=key, label=group_label(self._repos[key]), login=item["login"],
+        state = self._store.read()
+        labels = self._labels(state)
+        return [dict(key=key, label=labels[key], login=item["login"],
                      stage=item["stage"], invited_at=item["invited_at"])
-                for key, group in pending.items() if key in self._repos for item in group.values()]
+                for key, group in state.get("pending_invites", {}).items() if key in self._repos
+                for item in group.values()]
 
     def client_groups(self):
         with self._view_round(None):
@@ -840,10 +860,15 @@ class ClientApi(SetupApi):
         self._reload_groups()
         return dict(result, group=result["key"], code="unlinked")
 
-    def client_create_bridge_preview(self, link, platform, agents_line=False, branch=None, workdir=None, clone_dir=None):
+    def client_create_bridge_preview(self, link, platform, agents_line=False, branch=None, workdir=None, clone_dir=None,
+                                     group_info=None):
+        """group_info: {name, purpose, project} of the new group's GROUP.md (null: the repository's name, 开发)."""
         from .bridgeadmin import create_bridge
+        if group_info is not None and not isinstance(group_info, dict):
+            raise ValueError(i18n.t("arg_invalid", self._lang()))
+        about = {k: group_info.get(k) for k in ("name", "purpose", "project")} if group_info else {}
         return create_bridge(self._group_config_path(), self._store, link, platform=platform,
-                             agents_line=agents_line, branch=branch, workdir=workdir, clone_dir=clone_dir)
+                             agents_line=agents_line, branch=branch, workdir=workdir, clone_dir=clone_dir, **about)
 
     def client_create_bridge_confirm(self, link, preview_hash, confirm=True, workdir=None, public_ok=False):
         """public_ok: the tick of the preview of a public repository (bridgeadmin.create_bridge)."""
@@ -893,6 +918,18 @@ class ClientApi(SetupApi):
             raise ValueError("请先确认邀请预览")
         return invite(self._group_config_path(), self._store, key, login, preview_hash=preview_hash, lang=self._lang())
 
+    def client_group_info_preview(self, key, name, purpose, project=""):
+        """The group's GROUP.md as these fields make it, to confirm (bridgeadmin.edit_group_info)."""
+        from .bridgeadmin import edit_group_info
+        return edit_group_info(self._group_config_path(), self._store, key, name, purpose, project)
+
+    def client_group_info_confirm(self, key, name, purpose, project, preview_hash, confirm=True):
+        from .bridgeadmin import edit_group_info
+        if confirm is not True or not isinstance(preview_hash, str):
+            raise ValueError("请先确认群信息预览")
+        return edit_group_info(self._group_config_path(), self._store, key, name, purpose, project,
+                               preview_hash=preview_hash)
+
     def _group_filter(self, groups):
         if groups is not None and (not isinstance(groups, list) or
                                    any(not isinstance(g, str) or g not in self._repos for g in groups)):
@@ -929,7 +966,7 @@ class ClientApi(SetupApi):
             result["warnings"] = changes.warning_rows(self._store, group, record, lang, with_detail=True,
                                                      roster=_roster(result))
             for warning in result["warnings"]:
-                warning["label"] = group_label(self._repos[group])
+                warning["label"] = result["label"]
         result.pop("inbox_oids", None)
         repo = self._repos[group]
         no_ai = backends.selection(self._config, settings=self._settings())[0] == "none"
@@ -1195,10 +1232,15 @@ class ClientApi(SetupApi):
             focus = target["filename"]
             if any(w["sha"] == target.get("warning") for w in result["warnings"]):
                 focus = changes.WARNING_FOCUS_PREFIX + target["warning"]
-        exposure = repoinfo.exposure(self._snapshot()[0], self._repos[group].get("github"))   # the title's tag
-        shown = shown_names({key: group_label(repo) for key, repo in self._repos.items()})[group]
+        state = self._snapshot()[0]
+        exposure = repoinfo.exposure(state, self._repos[group].get("github"))   # the title's tag
+        shown = shown_names(self._labels(state))[group]
+        # What the group is for, from its reviewed GROUP.md (null without one): a new letter in a group for chatting
+        # starts as 闲聊.
+        info = groupinfo.of(state, group) or {}
+        purpose = info.get("purpose") if info.get("name") else None
         return dict(result, ok=True, me=self._repos[group]["me"], messages=messages, focus=focus, theme=self.client_theme(),
-                    exposure=exposure, shown_name=shown)
+                    exposure=exposure, shown_name=shown, purpose=purpose)
 
     def _topic(self, group, filename):
         if not isinstance(filename, str) or not valid_filename(filename):
@@ -1266,9 +1308,10 @@ class ClientApi(SetupApi):
         if versions.get(group, (None,))[0] != commit or (not all_groups and not commit):
             raise i18n.coded(ValueError(i18n.t("stale", self._lang())), "stale")
         matches = []
+        infos = self._store.read()
         for key, (sha, limit) in versions.items():
             matches.extend(history.search_bodies(repos[key], {"checked_sha": sha}, query, **filters,
-                                                 max_letter_bytes=limit))
+                                                 max_letter_bytes=limit, info=groupinfo.of(infos, key)))
         if checked() != versions or any(self._repos.get(key) != repo for key, repo in repos.items()):
             raise i18n.coded(ValueError(i18n.t("stale", self._lang())), "stale")
         matches.sort(key=lambda row: (row["time"], row["filename"]), reverse=True)
@@ -1460,7 +1503,7 @@ class ClientApi(SetupApi):
         if not isinstance(group, str) or group not in self._repos:
             raise ValueError(i18n.t("missing_repo", self._lang()))
         item = None
-        target = {"group": group, "label": group_label(self._repos[group]), "filename": None}
+        target = {"group": group, "label": self._labels()[group], "filename": None}
         if isinstance(focus, str) and focus.startswith(changes.WARNING_FOCUS_PREFIX):
             sha = focus.removeprefix(changes.WARNING_FOCUS_PREFIX)
             self._warning(group, sha)
@@ -1582,7 +1625,7 @@ class ClientApi(SetupApi):
             if target.get("group") not in self._repos:
                 target = {"group": self._startup_group() or next(iter(self._repos), None), "filename": None}
             repo = self._repos.get(target["group"])
-            target = dict(target, label=group_label(repo) if repo else None)
+            target = dict(target, label=self._labels()[target["group"]] if repo else None)
         result = dict(target, chat_open=self._chat_open)
         if with_version:
             result["version"] = self._refresh_version

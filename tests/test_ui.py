@@ -1132,6 +1132,7 @@ class ReviewTests(unittest.TestCase):
                     "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
                     "client_setup_health", "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
                     "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
+                    "client_group_info_preview", "client_group_info_confirm",
                     "client_setup_status", "client_setup_install", "client_setup_install_poll",
                     "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
                     "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",
@@ -5535,12 +5536,12 @@ require("./chat.js");
                 self.fail(f"the rename input allows {limit} characters but the backend rejects that: {exc}")
             with self.assertRaises(ValueError):
                 groupadmin.set_group_label(Path("unused.json"), store, "k", "x" * (limit + 1))
-        # 点到别处：改了就和 Enter 一样保存，没改或清空了才放弃；Esc 仍是放弃。
+        # 点到别处：改了就和 Enter 一样保存，清空了就恢复群名（本机改过名时），没改才放弃；Esc 仍是放弃。
         # 首行守卫也挡住 Esc：取消时重绘会把仍有焦点的输入框移走，浏览器随之发 blur，不能把它当成保存。
         blur = script[script.index('renameInput.addEventListener("blur", function () {'):]
         blur = blur[:blur.index("});")]
         self.assertIn("if (state.renameBusy || state.renamingGroup !== gid) return;", blur)
-        self.assertRegex(blur, r"if \(typed && typed !== labelText\) \{\s*"
+        self.assertRegex(blur, r"if \(typed !== labelText && \(typed \|\| g\.renamed\)\) \{\s*"
                                r"commitInlineRename\(g, renameInput\.value, renameInput, true\);\s*"
                                r"\} else \{\s*cancelInlineRename\(\);\s*\}")
         keys = script[script.index('renameInput.addEventListener("keydown", function (ev) {'):]

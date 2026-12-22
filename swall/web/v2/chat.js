@@ -3889,6 +3889,9 @@
           state.ackedKey = null;
           state.replyTarget = null;
           state.savedRecipientsBeforeReply = null;
+          // A new letter in a group for chatting (the purpose in its reviewed GROUP.md) starts as 闲聊; a draft
+          // already in the composer is left as it is.
+          if (chatData.purpose === "闲聊" && !composerInputEl.value.trim()) state.typeIdx = MSG_TYPES.indexOf("闲聊");  // i18n: wire
         }
 
         state.me = chatData.me || "";

@@ -40,11 +40,11 @@ class Paths:
     contracts: str            # the roster
     version: str
     protocol: str
-    group_info: str           # GROUP.md, which a group may have
+    group_info: str           # GROUP.md, which a group may have (groupinfo): a new one has it, an older one may not
     minor: frozenset          # what a minor protocol upgrade writes (MINOR_FILES)
     upgrade: frozenset        # what any protocol upgrade writes (UPGRADE_FILES)
     empty_files: tuple        # the placeholders of the folders a new group starts with
-    bridge_files: frozenset   # everything a new group starts with
+    bridge_files: frozenset   # everything a new group starts with: the documents, GROUP.md and the placeholders
 
 
 def bridge_root(repo):
@@ -68,11 +68,12 @@ def paths(root):
         return tuple(f"{root}/{name}" for name in names)
 
     empty = files(("archive/.gitkeep", "inbox/.gitkeep", "status/.gitkeep"))
+    group_info = f"{root}/GROUP.md"
     return Paths(root=root, inbox=f"{root}/inbox", archive=f"{root}/archive", status=f"{root}/status",
                  contracts=f"{root}/contracts.md", version=f"{root}/VERSION", protocol=f"{root}/PROTOCOL.md",
-                 group_info=f"{root}/GROUP.md", minor=frozenset(files(MINOR_FILES)),
+                 group_info=group_info, minor=frozenset(files(MINOR_FILES)),
                  upgrade=frozenset(files(UPGRADE_FILES)), empty_files=empty,
-                 bridge_files=frozenset(files(DOCUMENTS)).union(empty))
+                 bridge_files=frozenset(files(DOCUMENTS)).union(empty, {group_info}))
 
 
 def owns(root, path):

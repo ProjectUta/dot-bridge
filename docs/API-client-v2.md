@@ -236,9 +236,9 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ## 群组管理
 
-### `client_create_bridge_preview(link, platform, agents_line=false, branch=null, workdir=null, clone_dir=null)`
+### `client_create_bridge_preview(link, platform, agents_line=false, branch=null, workdir=null, clone_dir=null, group_info=null)`
 
-在仓库默认分支或明确指定的分支预览建桥。与加入群组使用相同的克隆目录规则，返回 `code: "ready"`，将 `clone_dir` 和 `reuse` 绑定到预览哈希。成功时返回 `ok, key, branch, base, me, platform, agents_line, workdir, exposure, public_ack, files, preview_hash`。`exposure` 同 `client_add_group_check`；公开仓库的 `public_ack` 为 true，表示这份预览要在用户单独勾选“我知道这是公开仓库”之后才能确认，两者都绑定到预览哈希。`files` 将仓库相对路径映射为完整 UTF-8 文本，空字符串表示空文件。选中 `agents_line` 时单列 AGENTS.md 全文。界面应以纯文本展示每个文件。以下示例展示缺少权限时的返回值。
+在仓库默认分支或明确指定的分支预览建桥。新群带一份 `.bridge/GROUP.md`（群信息，见 `client_group_info_preview`）：`group_info` 是 `{name, purpose, project}`，省略或为 null 的字段取默认值（仓库名、“开发”、空），校验同 `client_group_info_preview`；结果里的 `group_info` 是写进去的三项，绑定到预览哈希，确认时沿用。与加入群组使用相同的克隆目录规则，返回 `code: "ready"`，将 `clone_dir` 和 `reuse` 绑定到预览哈希。成功时返回 `ok, key, branch, base, me, platform, agents_line, workdir, exposure, public_ack, files, preview_hash`。`exposure` 同 `client_add_group_check`；公开仓库的 `public_ack` 为 true，表示这份预览要在用户单独勾选“我知道这是公开仓库”之后才能确认，两者都绑定到预览哈希。`files` 将仓库相对路径映射为完整 UTF-8 文本，空字符串表示空文件。选中 `agents_line` 时单列 AGENTS.md 全文。界面应以纯文本展示每个文件。以下示例展示缺少权限时的返回值。
 
 ```json
 {"args":["example-org/team-chat","Linux",false],"result":{"ok":false,"code":"join_failed","error":"没有推送权限"}}
@@ -246,13 +246,13 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_create_bridge_confirm(link, preview_hash, confirm=true, workdir=null, public_ok=false)`
 
-写锁。用户确认后传回建桥预览的哈希。后端重建并核对内容，推送后按预览中的目录登记群组，成功返回 `code: "created"`、`path` 和 `reuse`。`workdir` 可关联同一仓库的本机工作目录。确认时重新向 GitHub 查询可见性：与预览时不同就按预览哈希不符拒绝，要重新预览；仓库是公开的而 `public_ok` 不是 true（用户没勾选）时返回 `code: "public_ack_required"`，什么都不推送。
+写锁。用户确认后传回建桥预览的哈希。后端重建并核对内容，推送后按预览中的目录登记群组，成功返回 `code: "created"`、`path`、`reuse` 和 `label`（新群此后显示的名字，同 `drawer_data().groups[].label`：建桥者自己的 `GROUP.md` 已算审过，就是其中的群名；界面的提示与完成页用它，不从键里拆）。`workdir` 可关联同一仓库的本机工作目录。确认时重新向 GitHub 查询可见性：与预览时不同就按预览哈希不符拒绝，要重新预览；仓库是公开的而 `public_ok` 不是 true（用户没勾选）时返回 `code: "public_ack_required"`，什么都不推送。
 
 ```json
-{"args":["example-org/team-chat","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true,null],"result":{"ok":true,"key":"example-org/team-chat","status":"已建桥","code":"created","path":"/demo/clone","reuse":false,"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+{"args":["example-org/team-chat","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true,null],"result":{"ok":true,"key":"example-org/team-chat","label":"team-chat","status":"已建桥","code":"created","path":"/demo/clone","reuse":false,"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
 ```
 
-命令行使用 `main.py create-bridge <链接或群组键> [--platform 平台] [--agents-line] [--branch 分支] [--workdir 路径]`，默认使用本机操作系统名和 main 分支。追加 `--confirm <预览哈希>` 才推送，确认时可沿用预览选项或选择关联目录。预览在仓库名下面写明谁能读这个仓库（公开、企业内可见或未能确认）；公开仓库确认时要再加 `--public-ok`。
+命令行使用 `main.py create-bridge <链接或群组键> [--platform 平台] [--agents-line] [--branch 分支] [--workdir 路径] [--name 群名] [--purpose 开发|闲聊|其他] [--project 项目]`，默认使用本机操作系统名和 main 分支，群信息默认同上。追加 `--confirm <预览哈希>` 才推送，确认时可沿用预览选项或选择关联目录。预览在仓库名下面写明谁能读这个仓库（公开、企业内可见或未能确认）；公开仓库确认时要再加 `--public-ok`。
 
 ### `client_upgrade_bridge_status(key)`
 
@@ -327,6 +327,22 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","MistQuill","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat","status":"已邀请","github_invite":"sent","sha":null,"message":"已邀请：MistQuill"}}
 ```
 
+### `client_group_info_preview(key, name, purpose, project="")`
+
+群的“⋯”菜单“群信息…”。预览把本群根下的 `GROUP.md` 改成这三项：`name` 去掉首尾空白后 1 至 40 个可打印字符（与 `set_group_label` 同一个校验），`purpose` 是“开发”“闲聊”“其他”之一，`project` 可空，是 GitHub 的 `owner/name` 或 1 至 40 个字符、不含 `/ \ : @` 的名字。只在本机已审的 `GROUP.md` 之上改：远端的 `GROUP.md` 和本机已审基准不同时返回“远端群信息已变化，请审核后重新预览”；内容不变时返回“群信息没有变化”；只读群不能改。`files` 只有 `GROUP.md` 一个文件。
+
+```json
+{"args":["example-org/team-chat","讨论组","闲聊","example-org/tiny-tool"],"result":{"ok":true,"key":"example-org/team-chat","branch":"main","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"讨论组","purpose":"闲聊","project":"example-org/tiny-tool","files":{".bridge/GROUP.md":"---\nname: 讨论组\npurpose: 闲聊\nproject: example-org/tiny-tool\n---\n"},"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+```
+
+### `client_group_info_confirm(key, name, purpose, project, preview_hash, confirm=true)`
+
+写锁。用户看过预览后传同样的三项和预览哈希。推送一个只改 `GROUP.md` 的提交（提交说明“更新群信息”，不带群名），推送前先记进本机自己的推送（`state.json` 的 `own_commits`），本机之后的扫描不为它告警；其他成员那边是一条“群信息”类告警，审过才显示新名字。推送紧接在本机已审基准之后、又没有别的待审改动时，本机当场显示新的群信息；否则等下一次扫描。返回 `label` 是之后显示的名字（本机改过名时仍是本机的名字）。
+
+```json
+{"args":["example-org/team-chat","讨论组","闲聊","example-org/tiny-tool","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat","sha":"cccccccccccccccccccccccccccccccccccccccc","name":"讨论组","purpose":"闲聊","project":"example-org/tiny-tool","label":"讨论组"}}
+```
+
 ### `client_group_project_folders()`
 
 抽屉和引导共用 `DotBridgeData.groupProjectFolders()`，每个群返回一行。只展示关联的 `workdir`（用户的工作克隆）。加入群组结果顶层的 `path` 是 Dot Bridge 收发用的独立克隆，不能作为工作目录。加入、建桥确认及命令行 `link-workdir` 的成功结果用 `project_folder` 返回同一结构（不带 `session_hooks`）。这里每行另带 `session_hooks`：引导关联该群文件夹时“在这个文件夹的 Claude Code 会话开头提醒信件”那个勾的初始值，与 `client_workdir_candidates` 的同名字段相同（已关联时是该文件夹里现在有没有，未关联时是分析后端是不是 Claude）。
@@ -377,7 +393,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `set_group_label(group, label)`
 
-修改本机显示名。去掉首尾空白后须有 1 至 40 个可打印字符，输入中不能有换行。成功后重新载入群配置，抽屉和群列表立即使用新名称。群不存在或名称无效时返回 `{"ok":false,"error":"错误说明"}`。
+修改本机显示名，只存在本机的 `config.json`，不进仓库、提交和评论。去掉首尾空白后须有 1 至 40 个可打印字符，输入中不能有换行；只有空白（含空串）时去掉本机改的名字，恢复群名（已审 `GROUP.md` 里的名字，没有时是仓库名）。返回的 `label` 是之后显示的名字。成功后重新载入群配置，抽屉和群列表立即使用新名称。群不存在或名称无效时返回 `{"ok":false,"error":"错误说明"}`。
 
 ```json
 {"args":["example-org/team-chat","  讨论组  "],"result":{"ok":true,"group":"example-org/team-chat","label":"讨论组"}}
@@ -516,6 +532,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 信箱通知和待办邀请通过独立 API 获取，信件历史、未读、待审、pending、提醒弹窗及 AI 交接均不计入这两类记录。
 
+`label` 是群的显示名，只在 `groups.group_label` 一处算：本机改过的名字（`set_group_label`）优先，其次是本群已审的 `GROUP.md` 里的名字，都没有时是仓库名。`group_name` 是不算本机改名的那个名字（`GROUP.md` 的或仓库名），本机改过时另带 `renamed: true`。本群已审的 `GROUP.md` 合规时带 `info`：`{name, purpose, project}`，`purpose` 是线上值“开发”“闲聊”“其他”之一（显示时经 `DotBridgeI18n.wire("group_purpose", …)`），`project` 可为空串，只用来显示；没审过或不合规时没有 `info`。
+
 每个群含布尔字段 `awaiting_write`（只读且已发送加入请求），以及 `exposure`（本机最近一次查到的仓库可见性，取值同 `client_add_group_check`，还没查过时为 `unknown`，不联网；`public` 时群名那一行末尾一直带“公开”标签）。关联了工作目录的群另带 `workdir`（本机的绝对路径，见 `client_link_workdir`），没关联时没有这个字段。待审信件也带有发信人的 `departed`。
 
 `hotkey` 是设置里的全局快捷键（空串表示关闭）。`hotkey_ready` 表示它此刻能用：由 Windows 的托盘注册，程序运行时都能用，与登录时启不启动无关；托盘不在（它崩了）时、这个组合键被别的程序占着没注册上时（托盘写进 tray.json 后可见页面随即收到刷新通知）、以及 macOS 上为 false，页面底栏这时不显示快捷键提示，边缘呼出条的提示只写点击。
@@ -639,6 +657,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 `shown_name` 同 `drawer_data().groups[].shown_name`，聊天卡片的标题用它。`members` 为在群候选对象，含 `id`、`display_name`、`departed`。`member_info` 保留完整历史成员信息，`messages[].departed` 标识已退出的发信人。
 
 `exposure` 同 `drawer_data().groups[].exposure`：`public` 时标题的群名后面带同样的“公开”标签。
+
+`purpose` 是本机已审的 `GROUP.md` 里的用途（线上值 `开发`、`闲聊`、`其他`，同 `drawer_data().groups[].info.purpose`），没有合规的已审 `GROUP.md` 时为 null。打开 `闲聊` 群时，发信框里还没有字的新信类型预选“闲聊”；已有草稿时不动。
 
 `messages[].seen` 表示本机已打开当前 inbox 信件的这个 blob。归档行返回 false。`unread` 由本人回执决定，展开信件后仍可为 true。
 

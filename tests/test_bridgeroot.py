@@ -79,14 +79,15 @@ class RootTests(unittest.TestCase):
         self.assertEqual(own.empty_files, (".bridge/archive/.gitkeep", ".bridge/inbox/.gitkeep",
                                            ".bridge/status/.gitkeep"))
         self.assertEqual(own.bridge_files, own.upgrade.union(own.empty_files, {".bridge/contracts.md",
-                                                                               ".bridge/README.md"}))
-        self.assertEqual(set(render_template("alice", "PC")), own.bridge_files)
+                                                                               ".bridge/README.md", own.group_info}))
+        # GROUP.md holds what the user gives (groupinfo.render, bridgeadmin.create_bridge): not from the template.
+        self.assertEqual(set(render_template("alice", "PC")), own.bridge_files - {own.group_info})
         # Another group has the same files under its own root, and nothing of the default group's.
         chat = bridgeroot.paths(CHAT)
         for field in ("inbox", "contracts", "group_info"):
             self.assertEqual(getattr(chat, field), getattr(own, field).replace(".bridge", CHAT, 1))
         self.assertEqual(chat.bridge_files, {path.replace(".bridge", CHAT, 1) for path in own.bridge_files})
-        self.assertEqual(set(render_template("alice", "PC", CHAT)), chat.bridge_files)
+        self.assertEqual(set(render_template("alice", "PC", CHAT)), chat.bridge_files - {chat.group_info})
         self.assertTrue(all(bridgeroot.owns(CHAT, path) for path in chat.bridge_files))
         for root in ("", ".", ".BRIDGE", ".bridge/", ".bridge/groups", ".bridge/groups/", ".bridge/groups/Chat",
                      f"{CHAT}/inbox", ".bridge/inbox", "docs"):

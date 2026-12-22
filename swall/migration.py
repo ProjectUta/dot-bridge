@@ -3,11 +3,12 @@ import copy
 import hashlib
 import json
 from contextlib import ExitStack
+import re
 import time
 import uuid
 
-from . import backends, changes, locations
-from .groups import delivery_guard, group_key, normalize
+from . import backends, bridgeroot, changes, locations
+from .groups import default_label, delivery_guard, group_key, normalize
 from .settings import PER_GROUP
 from .state import (GROUP_ITEM_FIELDS, GROUP_STATE_FIELDS, LockBusy, Store, _mutex, group_item_lists, read_json,
                     write_json, write_text_atomic)
@@ -22,6 +23,9 @@ _MOVED_BEFORE = frozenset({
 # When GitHub was last asked and whether the user is an admin there. Under the old name there was no repository to ask
 # about: that is not an answer about the new one, which is asked at once instead of when the old answer runs out.
 _ASKED_AGAIN = ("admin_groups", "invite_checks")
+# In state.json once M2 has run: the labels in config.json are the user's own names (groups.group_label). An earlier
+# version wrote each group's default name there; one the user writes now, even the same, stays.
+LABELS_OWN = "labels_own"
 
 
 def _rekey(mapping, convert, *, strict=True):
@@ -37,6 +41,25 @@ def _rekey(mapping, convert, *, strict=True):
             raise ValueError(f"群键迁移目标冲突：{new}")
         result[new] = value
     return result
+
+
+def _own_upgrades(state):
+    """M4: an upgrade this device pushed, which an earlier version kept in the group's scan record (own_upgrade), is
+    one of its own pushes (send.push_own: state.own_commits[key] = {commit: [paths]}). One that cannot be read goes."""
+    for key, record in state.get("repos", {}).items():
+        if not isinstance(record, dict) or "own_upgrade" not in record:
+            continue
+        sha = record.pop("own_upgrade")
+        try:
+            root = bridgeroot.bridge_root(record.get("scan_inputs", {}))
+        except (AttributeError, ValueError):
+            continue
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha):
+            continue
+        table = state.setdefault("own_commits", {})
+        if not isinstance(table.get(key), dict):
+            table[key] = {}
+        table[key].setdefault(sha, sorted(bridgeroot.paths(root).upgrade))
 
 
 def _plan(store, repos, config_path):
@@ -67,6 +90,8 @@ def _plan(store, repos, config_path):
 
     writes, moves, removals = {}, {}, []
     retry = []
+    old_state = read_json(store.path, {})
+    labels_own = bool(old_state.get(LABELS_OWN))
     if config_path is not None:
         config = locations.read_config(config_path)
         updated = copy.deepcopy(config)
@@ -74,12 +99,15 @@ def _plan(store, repos, config_path):
             normalize(entry)
             if entry.pop("needs_roster", False):
                 retry.append(group_key(entry))
+            # M2, once: an earlier version wrote every group's default name as its label, which would go before the
+            # name in GROUP.md. A label is the user's own name from now on (groupadmin.set_group_label).
+            if not labels_own and entry.get("label") == default_label(entry):
+                del entry["label"]
         if [r["key"] for r in updated["repos"]] != [group_key(r) for r in repos]:
             raise ValueError("迁移期间配置已更改，请重试")
         if updated != config:
             writes[config_path] = updated
 
-    old_state = read_json(store.path, {})
     for old, record in old_state.get("repos", {}).items():
         previous = record.get("scan_inputs", {}).get("github")
         if previous and old != resolve(old):
@@ -100,6 +128,11 @@ def _plan(store, repos, config_path):
         for field in fields:
             if isinstance(state.get(field), dict):
                 state[field] = _rekey(state[field], convert, strict=field in _MOVED_BEFORE)
+    # Also with no group yet (once there is a state.json to keep it): the first group's label, written by this version
+    # only when the user renames it, is the user's own as well.
+    if config_path is not None and (updated["repos"] or old_state) and not labels_own:
+        state[LABELS_OWN] = True
+    _own_upgrades(state)
     if "tray_repos" in state:
         state["tray_repos"] = list(map(resolve, state["tray_repos"]))
     for holder, field in group_item_lists(state):

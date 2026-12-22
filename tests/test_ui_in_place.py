@@ -733,7 +733,7 @@ run(async () => {
         # The rule works on what follows the error, so the error comes first in the markup of each note.
         page = (WEB / "drawer.html").read_text("utf-8")
         notes = re.findall(r'<div class="field-note[^"]*">\s*<(\w+) class="([^"]*)"', page)
-        self.assertEqual(notes, [("div", "sheet-error is-hidden-el")] * 4)
+        self.assertEqual(notes, [("div", "sheet-error is-hidden-el")] * 5)
 
     def test_the_group_list_scrolls_in_itself_and_the_add_button_stays_out_of_it(self):
         # T39: past its height the group list scrolls by itself (a low window keeps what is below it), and reaching
@@ -755,7 +755,7 @@ run(async () => {
     def test_a_screen_reader_hears_every_failure(self):
         page = (WEB / "drawer.html").read_text("utf-8")
         errors = re.findall(r'<div class="sheet-error[^>]*>', page)
-        self.assertEqual(len(errors), 13)
+        self.assertEqual(len(errors), 15)
         for tag in errors:
             self.assertIn(' role="alert"', tag)
         for name in ("drawer.html", "chat.html"):

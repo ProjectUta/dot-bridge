@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import main
 from swall import bridgeupgrade as upgrade, bridgetemplate as template, changes, groupadmin, groups, scan, send
-from swall import bridgemerge
+from swall import bridgeadmin, bridgemerge, parser
 from swall.gitio import Git
 from swall.state import read_json, write_json
 from swall.webui import Api
@@ -692,6 +692,47 @@ class UpgradeTests(GroupAdminFixture):
         self.assertFalse(self.record()["pending_warnings"])
         self.assertEqual(self.record()["approved_sha"], restored)
         self.assertIn("1.1", self.store.read()["notices"][0]["text"])
+
+    def own_roster_push(self):
+        raw = self.work.contracts(self.tip)
+        revised = parser.invite_row(raw, "carol", platform="Linux")
+        return bridgeadmin.membership_push(self.work, "main", ".bridge", self.tip, raw, revised, self.store,
+                                           "加入群聊成员名单", KEY)
+
+    def test_an_own_roster_push_does_not_hold_back_the_upgrade_taken_in_next(self):
+        # T15: a push of this device's own (send.push_own) is seen by the next scan, without a warning, and is no
+        # longer waited for; another member's upgrade to the published template right after is taken in as usual,
+        # also while an own push of the roster that never went out is still noted.
+        target = self.release()
+        self.push = False
+        mine = self.own_roster_push()
+        self.assertEqual(self.store.read()["own_commits"], {KEY: {mine: [".bridge/contracts.md"]}})
+        self.run_scan()
+        self.assertEqual((self.record()["pending_warnings"], self.record()["approved_sha"]), ([], mine))
+        self.assertFalse(self.store.read().get("own_commits"))
+        self.writer.run("pull", "--ff-only")
+        (self.writer.repo / ".bridge/TEMPLATE.md").write_bytes(target["TEMPLATE.md"])
+        sha = self.publish(".bridge/PROTOCOL.md", target["PROTOCOL.md"])
+        with self.store.edit() as state:
+            state["own_commits"] = {KEY: {"d" * 40: [".bridge/contracts.md"]}}
+        self.run_scan()
+        self.assertEqual((self.record()["pending_warnings"], self.record()["approved_sha"]), ([], sha))
+        notice, = self.store.read()["notices"]
+        self.assertIn("1.2", notice["text"])
+
+    def test_control_an_own_upgrade_in_the_range_is_not_taken_in_as_another_members(self):
+        # The same upgrade noted as this device's own: no warning (its paths are its own) and no notice that another
+        # member's upgrade was taken in.
+        target = self.release()
+        self.push = False
+        (self.writer.repo / ".bridge/TEMPLATE.md").write_bytes(target["TEMPLATE.md"])
+        sha = self.publish(".bridge/PROTOCOL.md", target["PROTOCOL.md"])
+        with self.store.edit() as state:
+            state["own_commits"] = {KEY: {sha: [".bridge/PROTOCOL.md", ".bridge/TEMPLATE.md"]}}
+        self.run_scan()
+        self.assertEqual((self.record()["pending_warnings"], self.record()["approved_sha"]), ([], sha))
+        self.assertFalse(self.store.read().get("notices"))
+        self.assertFalse(self.store.read().get("own_commits"))
 
     def test_reject_mixed_range_and_unknown_versions(self):
         target = self.release()

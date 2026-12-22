@@ -15,7 +15,7 @@
   var changes = 0;
 
   // Wire values stay as the backend and the letter format write them; only their display goes through a key.
-  /* i18n-exempt-begin: wire values (letter types, join status, announcement risk, API status, read-only reasons) */
+  /* i18n-exempt-begin: wire values (letter types, join status, announcement risk, API status, read-only reasons, group purposes) */
   var WIRE = {
     letter_type: { "提问": "common.letter_type_question", "请求": "common.letter_type_request",
       "交接": "common.letter_type_handoff", "回复": "common.letter_type_reply", "闲聊": "common.letter_type_chat" },
@@ -33,7 +33,10 @@
     readonly_reason: { "没有推送权限": "common.readonly_reason_no_push",
       "该群协议版本较新，请更新 Dot Bridge": "common.readonly_reason_newer_protocol",
       "该群为只读": "common.readonly_reason_read_only",
-      "该群协议版本不受支持，请更新 Dot Bridge": "common.readonly_reason_unsupported_protocol" }
+      "该群协议版本不受支持，请更新 Dot Bridge": "common.readonly_reason_unsupported_protocol" },
+    // What a group is for, as GROUP.md writes it (swall/groupinfo.py PURPOSES).
+    group_purpose: { "开发": "common.group_purpose_dev", "闲聊": "common.group_purpose_chat",
+      "其他": "common.group_purpose_other" }
   };
   /* i18n-exempt-end */
 

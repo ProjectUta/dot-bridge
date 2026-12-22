@@ -44,7 +44,8 @@ def render_status(me, day):
 
 
 def render_template(me, platform, root=DEFAULT_ROOT):
-    """{path: bytes} of everything a new group starts with in the folder root (bridgeroot.paths: bridge_files)."""
+    """{path: bytes} of everything a new group starts with in the folder root (bridgeroot.paths: bridge_files) but its
+    GROUP.md, which holds what the user gives (groupinfo.render)."""
     if (not isinstance(platform, str) or not platform.strip() or not platform.isprintable()
             or any(c in platform for c in "|{}") or platform.strip().startswith(("待填", "已退出"))):  # i18n: wire
         raise ValueError("请输入有效的平台名称")

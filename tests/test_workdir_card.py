@@ -72,8 +72,9 @@ run(async () => {
     const page = openPage("drawer.html", {search: "?preview=1&lang=" + lang, hash: ""});
     await page.ready;
     const item = {zh: "工作目录…", en: "Working folder…", ja: "作業フォルダー…"}[lang];
-    // A writable group with a folder, one without, a read-only one: the same item, second in the menu.
-    result[lang + " menu"] = (await openFromMenu(page, "月沼观测站", item)).slice(0, 2);
+    // A writable group with a folder, one without, a read-only one: the same item, third in the menu (after Rename
+    // and Group info).
+    result[lang + " menu"] = (await openFromMenu(page, "月沼观测站", item)).slice(0, 3);
     result[lang + " linked"] = card();
     result[lang + " linked found"] = found();
     page.fire(byId("close-workdir-btn"), "click");
@@ -796,7 +797,7 @@ class WorkdirCardTests(unittest.TestCase):
         nothing = {"zh": "未关联", "en": "Not linked", "ja": "関連付けなし"}
         for lang in ("zh", "en", "ja"):
             with self.subTest(lang=lang):
-                self.assertEqual(out[lang + " menu"][1], {"zh": "工作目录…", "en": "Working folder…",
+                self.assertEqual(out[lang + " menu"][2], {"zh": "工作目录…", "en": "Working folder…",
                                                           "ja": "作業フォルダー…"}[lang])
                 linked = out[lang + " linked"]
                 self.assertEqual((linked["open"], linked["now"], linked["none"], linked["unlink"], linked["link"]),
