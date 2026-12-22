@@ -220,11 +220,12 @@ class PlacesTests(SearchFixture):
         self.assertEqual(self.paths(), [str(self.default / name) for name in ("c1", "c2", "c3", "c4", "c5")])
 
     def test_the_origin_must_name_the_group_as_a_link_does_when_joining(self):
+        # One slash at the end is the same repository (groupadmin.github_repo); more path, or two, is none.
         good = ("https://github.com/acme/chat", "https://github.com/Acme/chat.git", "git@github.com:acme/chat.git",
-                "git@github.com:acme/chat")
+                "git@github.com:acme/chat", "https://github.com/acme/chat/")
         bad = ("https://github.com/acme/chat-extra", "https://gitlab.com/acme/chat", "file:///srv/acme/chat",
                "https://user@github.com/acme/chat", "https://github.com/acme/chat.git.git", "acme/chat",
-               "https://github.com/acme/chat/")
+               "https://github.com/acme/chat//", "https://github.com/acme/chat/extra")
         for index, url in enumerate(good + bad):
             clone(self.default / ("r%02d" % index), url)
         with patch.object(workdirs, "RESULTS", 20):

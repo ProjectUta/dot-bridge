@@ -45,9 +45,13 @@ def parse_link(link):
 
 
 def github_repo(url):
-    """The "owner/name" a remote's URL names on GitHub; None for one that is elsewhere (or empty). ValueError, as
-    parse_link, for one on GitHub that is no repository's address (more path, or a slash at the end)."""
-    return parse_link(url) if url.startswith(("https://github.com/", "git@github.com:")) else None
+    """The "owner/name" a remote's URL names on GitHub; None for one that is elsewhere (or empty). One slash at the
+    end, as Git and GitHub take it, names the same repository (".../chat/", ".../chat.git/": owner/chat), wherever a
+    remote is read: linking, the folders suggested, a device card's repository and a project sent as one. ValueError,
+    as parse_link, for one on GitHub that is no repository's address (more path)."""
+    if not url.startswith(("https://github.com/", "git@github.com:")):
+        return None
+    return parse_link(url.removesuffix("/"))
 
 
 def _configured(path):

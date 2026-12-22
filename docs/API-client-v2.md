@@ -1966,7 +1966,7 @@ main.py send-status ID [--json]
 | `launch_failed` | 同上 | 安装程序没有启动 |
 | `busy` | 同上 | 另一次安装正在进行。更新本身没有问题，稍后再试 |
 | `workdir_invalid` | `client_link_workdir`，以及选了工作目录的 `client_add_group`、`client_create_bridge_*` | 文件夹不存在、不是 Git 工作树的根目录，或是用户主目录、磁盘根目录。`client_set_preferences` 的 `default_workdir` 与 `client_set_device_handoff_folder` 不收某个文件夹时也用它，规则见各自一节 |
-| `workdir_mismatch` | 同上 | 文件夹的 `origin` 不是这个群的仓库，或不是一个仓库的地址（例如末尾多一个斜杠） |
+| `workdir_mismatch` | 同上 | 文件夹的 `origin` 不是这个群的仓库，或不是一个仓库的地址（例如多一段路径）；地址末尾的一个斜杠或 `.git` 不算不同 |
 | `workdir_overlap` | 同上 | 文件夹与 Dot Bridge 的安装目录、数据目录或别的群的目录重叠 |
 | `workdir_settings` | 同上，以及 `client_unlink_workdir` | 关联时：文件夹的 `.claude/settings.local.json`（或它所在的目录）是链接或读不懂，不能自动合并。更改或解除时：旧文件夹的设置里还有本安装的钩子，但它（或它所在的目录、它的备份）是链接或读不懂，不能自动撤掉。文件原样留着，改好后再试 |
 | `workdir_tracked` | `client_link_workdir`（`session_hooks` 或 `running_hooks` 为 `true`） | 文件夹的 `.claude/settings.local.json` 或它的备份已被 Git 跟踪，或该仓库的 `.gitignore` 让 Git 不忽略它们：写进去的本机路径和账号会被提交进群仓库，所以不写。让 Git 不再跟踪它（`git rm --cached`），或不勾信件提醒再关联 |
