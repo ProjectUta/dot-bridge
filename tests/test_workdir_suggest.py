@@ -220,12 +220,16 @@ class PlacesTests(SearchFixture):
         self.assertEqual(self.paths(), [str(self.default / name) for name in ("c1", "c2", "c3", "c4", "c5")])
 
     def test_the_origin_must_name_the_group_as_a_link_does_when_joining(self):
-        # One slash at the end is the same repository (groupadmin.github_repo); more path, or two, is none.
+        # One slash at the end is the same repository (groupadmin.github_repo), so are the ssh:// form and the host in
+        # any case; more path, or two slashes, is none, nor a host that only Unicode's case rules make github.com.
         good = ("https://github.com/acme/chat", "https://github.com/Acme/chat.git", "git@github.com:acme/chat.git",
-                "git@github.com:acme/chat", "https://github.com/acme/chat/")
+                "git@github.com:acme/chat", "https://github.com/acme/chat/", "ssh://git@github.com/acme/chat.git",
+                "HTTPS://GitHub.com/acme/chat", "git@GITHUB.COM:acme/chat/")
         bad = ("https://github.com/acme/chat-extra", "https://gitlab.com/acme/chat", "file:///srv/acme/chat",
                "https://user@github.com/acme/chat", "https://github.com/acme/chat.git.git", "acme/chat",
-               "https://github.com/acme/chat//", "https://github.com/acme/chat/extra")
+               "https://github.com/acme/chat//", "https://github.com/acme/chat/extra",
+               "ssh://git@github.com/acme/chat/extra", "ssh://github.com/acme/chat",
+               "https://g\u0130thub.com/acme/chat")
         for index, url in enumerate(good + bad):
             clone(self.default / ("r%02d" % index), url)
         with patch.object(workdirs, "RESULTS", 20):
