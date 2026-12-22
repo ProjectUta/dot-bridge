@@ -754,18 +754,21 @@ def withdraw_folder(store, folder, now=None):
     """What waits for a running session in a working folder, taken back at once once the folder no longer takes it in
     (unlinked, changed, its hooks turned off, the group left or removed; uninstalling does the same: install_snapshot):
     no session there takes it in after that, nor later should the hooks come back. Its records are unclaimed, code
-    withdrawn_folder, with no notice (the user's own doing): the letters wait to go again, the card says why. Never
-    raises (a record not written now is settled by settle_sessions). Returns how many it took back."""
+    withdrawn_folder, with no notice (the user's own doing): the letters wait to go again, the card says why, and
+    they are put back (state.put_back), as the others of a handoff file withdraw takes back: the user handed them off
+    and knows of them, so they make the tray blink no more than they did, nor come up as new. Never raises (a record
+    not written now is settled by settle_sessions, as the uninstaller's are). Returns how many it took back."""
     try:
         gone = session_inbox.withdraw_folder(store.data, folder)
         if gone:
             now = time.time() if now is None else now
             with store.edit() as state:
-                for records in state.get("handoffs", {}).values():
+                for key, records in state.get("handoffs", {}).items():
                     for record in records if isinstance(records, list) else ():
                         if (isinstance(record, dict) and record.get("outcome") == "queued_for_session"
                                 and record.get("delivery") in gone):
                             record.update(outcome="unclaimed", code="withdrawn_folder", unclaimed_at=now)
+                            put_back(state, key)
     except (OSError, ValueError):
         return 0
     return len(gone)
