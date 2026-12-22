@@ -13,7 +13,9 @@ from .send import letter_timestamp_and_title
 
 _FOLDERS = ("inbox", "archive")
 _BODY_BYTES = 200 * 1024
-_CACHE_VERSION = 6
+# 7: the readers of a letter leave a muted member out of the count, the user's own unread is their own receipt, each
+# row has its reply defaults, the roster each member's state (L4): a row worked out by version 6 is never used.
+_CACHE_VERSION = 7
 _cache = {}
 _body_cache = {}
 _cache_lock = Lock()
@@ -101,7 +103,7 @@ def _cache_slot(key):
 def _read_disk_cache(cache_dir, key, revision):
     if cache_dir is None:
         return None
-    sha, max_letter_bytes = revision
+    sha, max_letter_bytes, muted = revision
     try:
         data = json.loads(_cache_path(cache_dir, key[0]).read_text("utf-8"))
         if not isinstance(data, dict) or data.get("version") != _CACHE_VERSION:
@@ -109,7 +111,8 @@ def _read_disk_cache(cache_dir, key, revision):
         entry = (data.get("entries") or {}).get(_cache_slot(key))
         if not isinstance(entry, dict):
             return None
-        if entry.get("sha") != sha or entry.get("max_letter_bytes") != max_letter_bytes:
+        if (entry.get("sha") != sha or entry.get("max_letter_bytes") != max_letter_bytes
+                or entry.get("muted") != list(muted)):
             return None
         rows = entry["rows"]
         members = entry["members"]
@@ -131,7 +134,7 @@ def _read_disk_cache(cache_dir, key, revision):
 def _write_disk_cache(cache_dir, key, revision, rows, members, trees, roster):
     if cache_dir is None:
         return
-    sha, max_letter_bytes = revision
+    sha, max_letter_bytes, muted = revision
     path = _cache_path(cache_dir, key[0])
     try:
         try:
@@ -146,6 +149,7 @@ def _write_disk_cache(cache_dir, key, revision, rows, members, trees, roster):
         entries[_cache_slot(key)] = {
             "sha": sha,
             "max_letter_bytes": max_letter_bytes,
+            "muted": list(muted),
             "rows": rows,
             "members": members,
             "roster": roster,
@@ -183,15 +187,15 @@ def include_queue_errors(listed, queued, lang):
         listed["letters"].sort(key=lambda r: (r["time"], r["filename"]))
 
 
-def _load(repo, sha, max_letter_bytes, previous=None):
+def _load(repo, sha, max_letter_bytes, previous=None, muted=()):
+    """muted: who has muted the group, in effect here (state.muted): not counted as readers to wait for, and left out of
+    the others of a reply to all (parser.Membership.skip)."""
     git = gitio.Git(repo["path"])
     group, root = group_key(repo), bridge_root(repo)
     contracts = git.contracts(sha, root).decode("utf-8")
-    names = parser.roster_table(contracts)
-    absent = parser.parse_absent(contracts)
-    departed = parser.parse_departed(contracts)
-    roster = {name: name in departed for name in names}
-    members = [name for name in names if name not in absent]
+    group_members = parser.Membership(contracts, muted=muted)
+    roster = {name: group_members.state(name) for name in group_members.names}
+    members = [name for name in group_members.names if name not in group_members.absent]
     trees = _trees(git, sha, root)
     semantics = (_CACHE_VERSION, max_letter_bytes, frozenset(roster))
     old_blobs, old_letters = {}, {}
@@ -227,14 +231,22 @@ def _load(repo, sha, max_letter_bytes, previous=None):
             if isinstance(letter, parser.FormatError):
                 row.update(format_error=True, error=letter.reason)
             else:
-                current = {n: checked for n, checked in letter.receipts.items() if n not in absent}
-                read = current.get(repo["me"])
-                row.update({"from": letter.sender}, departed=letter.sender in departed, to=letter.to, type=letter.type, mention=letter.mention == "是",  # i18n: wire
+                # Each receipt of one in the group has its chip (readers); a muted one's is not waited for, nor
+                # counted in readers_total. The user's own read or unread is their own receipt alone (C-S6, U2).
+                current = {n: checked for n, checked in letter.receipts.items() if n not in group_members.absent}
+                read = letter.receipts.get(repo["me"])
+                reply_default, reply_all_default = parser.reply_defaults(letter, repo["me"], group_members)
+                row.update({"from": letter.sender}, departed=letter.sender in group_members.departed, to=letter.to, type=letter.type, mention=letter.mention == "是",  # i18n: wire
                            reply_to=letter.reply_to, title=title, summary=_summary(letter.body),
                            excerpt=_excerpt(letter.body),
                            read_by=[member for member, checked in current.items() if checked],
                            readers=list(current),
-                           readers_total=len(current), read_by_me=read, unread=folder == "inbox" and read is False)
+                           readers_total=sum(1 for n in current if n not in group_members.muted),
+                           read_by_me=read, unread=folder == "inbox" and read is False,
+                           reply_default=reply_default, reply_all_default=reply_all_default)
+                muted_readers = [n for n in current if n in group_members.muted]
+                if muted_readers:
+                    row["muted_readers"] = muted_readers
             rows.append(row)
     rows.sort(key=lambda row: (row["time"], row["filename"]))
     return rows, members, trees, roster, bodies, (semantics, blobs, parsed)
@@ -253,8 +265,9 @@ def flush_disk_cache(cache_dir, pending):
 
 
 def list_letters(repo_cfg, record, *, limit=2000, lang="zh", max_letter_bytes=None, cache_dir=None, excerpt=False,
-                 with_inbox_oids=False, defer_cache=None, topics=None, info=None):
-    """info: the group's reviewed GROUP.md (groupinfo.of), for its name as the user reads it (label)."""
+                 with_inbox_oids=False, defer_cache=None, topics=None, info=None, muted=None):
+    """info: the group's reviewed GROUP.md (groupinfo.of), for its name as the user reads it (label). muted: who has
+    muted the group, in effect here (state.muted[key]): the rows' readers and reply defaults are worked out with it."""
     group = group_key(repo_cfg)
     sha = checked_commit(record)
     result = dict(group=group, label=group_label(repo_cfg, info), sha=sha, letters=[], members=[], member_info=[],
@@ -267,7 +280,8 @@ def list_letters(repo_cfg, record, *, limit=2000, lang="zh", max_letter_bytes=No
     key = (group, repo_path, repo_cfg["me"])
     if max_letter_bytes is None:
         max_letter_bytes = gitio.DEFAULT_MAX_LETTER_BYTES
-    revision = (sha, max_letter_bytes)
+    muted = tuple(sorted(name for name in muted or () if isinstance(name, str)))
+    revision = (sha, max_letter_bytes, muted)
     with _group_lock(group):
         cached = _cache.get(key)
         if cached and cached[0] == revision:
@@ -281,7 +295,7 @@ def list_letters(repo_cfg, record, *, limit=2000, lang="zh", max_letter_bytes=No
                 _objects.pop(key, None)
             else:
                 rows, members, trees, roster, bodies, objects = _load(
-                    repo_cfg, sha, max_letter_bytes, _objects.get(key) if cached else None)
+                    repo_cfg, sha, max_letter_bytes, _objects.get(key) if cached else None, muted)
                 _objects[key] = objects
                 _cache[key] = revision, rows, members, trees, roster
                 _body_cache[group, repo_path] = (sha, bodies)
@@ -308,14 +322,16 @@ def list_letters(repo_cfg, record, *, limit=2000, lang="zh", max_letter_bytes=No
     if with_inbox_oids:
         result["inbox_oids"] = {name: oid for name, (_, oid) in trees["inbox"].items()}
     result["members"] = list(members)
-    result["member_info"] = [dict(id=n, departed=left) for n, left in roster.items()]
+    # state: active, muted, not_joined or departed (parser.Membership.state); departed kept for older pages.
+    result["member_info"] = [dict(id=n, departed=state == "departed", state=state) for n, state in roster.items()]
     start = max(0, len(rows) - max(0, limit)) if limit is not None else 0
     result["truncated"] = start
     for row in rows[start:]:
         if "error" in row:
             row = dict(row, error=i18n.diagnostic(row["error"], lang, fallback="format_error"))
         else:
-            row = dict(row, to=list(row["to"]), read_by=list(row["read_by"]), readers=list(row["readers"]))
+            row = dict(row, to=list(row["to"]), read_by=list(row["read_by"]), readers=list(row["readers"]),
+                       reply_default=list(row["reply_default"]), reply_all_default=list(row["reply_all_default"]))
             first_line = row.pop("excerpt", "")
             if excerpt and not row["summary"]:
                 row["summary"] = first_line
@@ -344,7 +360,7 @@ def search_bodies(repo, record, query, *, sender="", date_from="", date_to="", l
             index = cached[1]
         else:
             entry = _cache.get(key)
-            if entry and entry[0] == revision and key in _objects:
+            if entry and entry[0][:2] == revision and key in _objects:
                 rows, objects = entry[1], _objects[key]
             else:
                 # Cold start or summaries only. _load batch-reads immutable blobs at sha.
@@ -424,11 +440,12 @@ def get_body(repo_cfg, record, folder, filename, *, lang="zh", cache_dir=None):
     return result
 
 
-def reviewed_item(config, repo, record, filename, *, lang="zh"):
+def reviewed_item(config, repo, record, filename, *, lang="zh", state):
     """One letter's queue item as a scan makes it, from the reviewed copy at the checked commit: in inbox, or in
     archive/ once the last reader ticked it (blob_id None there: no inbox blob to match). For a letter that waits
     again without a scan: unread here, unignored, handed off again. Its analysis is to be done
-    (analysis_pending). Returns (item, receipts); (None, None): not a well-formed letter there."""
+    (analysis_pending). Returns (item, receipts); (None, None): not a well-formed letter there. state: state.json as
+    read, for who has muted the group (parser.membership), as the scan's item has it."""
     from .toolrun import Tools
     sha = checked_commit(record)
     if not sha or not parser.valid_filename(filename):
@@ -445,8 +462,8 @@ def reviewed_item(config, repo, record, filename, *, lang="zh"):
     if entry[1] > limit:
         return None, None
     contracts = git.contracts(sha, root).decode("utf-8")
-    roster = parser.parse_roster(contracts)
-    active = roster - parser.parse_absent(contracts)
+    members = parser.membership(state, group_key(repo), contracts)
+    roster = members.roster
     try:
         raw = git.blobs([entry[2]], max_letter_bytes=limit)[entry[2]].decode("utf-8")
     except UnicodeDecodeError:
@@ -457,8 +474,8 @@ def reviewed_item(config, repo, record, filename, *, lang="zh"):
     item = dict(repo=group_key(repo), filename=filename, pinned=sha, raw=raw, fingerprint=letter.fingerprint,
                 blob_id=entry[2] if folder == "inbox" else None,
                 parsed=dict(sender=letter.sender, to=list(letter.to), type=letter.type, body=letter.body,
-                            departed=letter.sender in parser.parse_departed(contracts),
-                            active_to=[n for n in letter.to if n in active]),
+                            departed=letter.sender in members.departed,
+                            active_to=[n for n in letter.to if n not in members.skip]),
                 format_error=None, analysis_version=analyze.SCHEMA_VERSION,
                 analysis_language=lang, analysis_me=repo["me"], analysis_backend=None, analysis=None,
                 analysis_error=None, analysis_pending=folder == "inbox")

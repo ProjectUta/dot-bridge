@@ -3,13 +3,14 @@ from collections import defaultdict
 from functools import cache
 from itertools import takewhile
 import time
+from types import SimpleNamespace
 import uuid
 
 from . import history, i18n, notices, send
 from .bridgeroot import bridge_root
 from .gitio import Git
 from .groups import delivery_guard, group_key, require_writable
-from .parser import roster_table
+from .parser import reply_defaults, roster_table
 from .state import LockBusy, Store, put_back, read_key, withdraw_waiting
 
 UNDO_SECONDS = 10      # a read receipt, or a letter sent from the window, waits this long first: it can be taken back
@@ -47,7 +48,7 @@ def read_task(config, repo, store, item, queue_key=None, *, checked=None, record
                 and repo["me"] in parsed.get("to", [])):
             checked = item
         else:
-            checked = send.inbox_read_item(config, repo, item["pinned"], item["filename"])
+            checked = send.inbox_read_item(config, repo, item["pinned"], item["filename"], state=store.read())
     if (item["fingerprint"] != checked["fingerprint"]
             or item.get("blob_id") and item["blob_id"] != checked["blob_id"]):
         raise ValueError("原信版本已变化")
@@ -56,7 +57,8 @@ def read_task(config, repo, store, item, queue_key=None, *, checked=None, record
         if reviewed != checked["pinned"]:
             if not reviewed:
                 raise ValueError("原信与已批准版本不一致")
-            send._approved(config, repo, Git(repo["path"]), reviewed, checked, None, expected_blob=checked["blob_id"])
+            send._approved(config, repo, Git(repo["path"]), reviewed, checked, None, expected_blob=checked["blob_id"],
+                           state=store.read())
     return _task(repo, "read", item["filename"], checked["pinned"], undo=True, blob=checked["blob_id"],
                  fingerprint=checked["fingerprint"], queue_key=queue_key)
 
@@ -76,7 +78,8 @@ def compose_task(config, repo, store, draft, *, undo=False):
     if not isinstance(name, str) or not send.valid_filename(name):
         raise ValueError("预览文件名无效")
     _, _, data, letter, inbox, archive = send._compose_at_sha(
-        config, repo, git, pinned, recipients, kind, draft["subject"], body, mention, filename=name, reply_to=reply_to)
+        config, repo, git, pinned, recipients, kind, draft["subject"], body, mention, filename=name, reply_to=reply_to,
+        state=store.read())
     if name in inbox or name in archive or send._digest(data) != draft["expected_sha256"]:
         raise send.PreviewExpired("预览内容已变化，请重新预览")
     info = send._status_update_at_sha(repo, git, store, git.pin(repo["branch"]), letter.to, kind,
@@ -140,6 +143,11 @@ def overlay(result, state, group):
             row["blob"] = oids.get(row["filename"])
     entries = list(state["published"].get(group, {}).values())
     entries.extend(r for r in state["outbox"].values() if r["group"] == group)
+    # The members as the history read them (member_info's state), for whom a reply to a letter of mine on its way
+    # goes to: parser.reply_defaults, as for any letter a scan has read.
+    states = {info.get("id"): info.get("state") for info in result.get("member_info") or ()}
+    absent = {name for name, kind in states.items() if kind in ("departed", "not_joined")}
+    members = SimpleNamespace(absent=absent, skip=absent | {name for name, kind in states.items() if kind == "muted"})
     for task in entries:
         name = task["filename"]
         row = by_name.get(name)
@@ -169,6 +177,9 @@ def overlay(result, state, group):
                        mention=draft["mention"], reply_to=draft["reply_to"], title=title,
                        summary=history._summary(draft["body"]) or draft["body"][:200], unread=False, send_pending=not failed and not sent,
                        local_body=draft["body"])
+            me = task["identity"][1]
+            row["reply_default"], row["reply_all_default"] = reply_defaults(
+                SimpleNamespace(sender=me, to=list(task["to"])), me, members)
             if failed or not sent:
                 row["key"] = task["id"]
             messages.append(row)
@@ -296,10 +307,12 @@ def _publish_reads(config, repo, store, tasks):
                     raise ValueError("批准基线已失效")
                 versions.add(record["approved_sha"])
             for version in versions - {row["pinned"], base}:
-                send._approved(config, repo, git, version, item, None, expected_blob=row["blob"])
+                send._approved(config, repo, git, version, item, None, expected_blob=row["blob"], state=state)
             if row["pinned"] != base and roster(row["pinned"]) != roster(base):
                 raise ValueError("群组名单已变化")
-            paths, _ = send._approved(config, repo, git, base, item, None, expected_blob=row["blob"])
+            # With who has muted the group in effect here, as the window said beforehand (archives): the tick of the
+            # last one waited for moves the letter to archive/, a muted member not waited for.
+            paths, _ = send._approved(config, repo, git, base, item, None, expected_blob=row["blob"], state=state)
             if changes.keys() & paths.keys():
                 raise ValueError("批量回执路径冲突")
             changes.update(paths)

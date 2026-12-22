@@ -376,7 +376,7 @@ class HandoffFlowTests(_Flow):
         tip = self.reader.pin("main")
         with self.store.edit() as state:
             state["repos"][GROUP].update(checked_sha=tip, approved_sha=tip)
-        item = send.inbox_read_item(self.config, self.repo, tip, A)
+        item = send.inbox_read_item(self.config, self.repo, tip, A, state=None)
         self.store.put(dict(item, parsed={"sender": "Fern", "to": ["Wren", "Moss"]}))
         self.assertNotEqual(self.store.item_key(item), old)
         message = self.message(A)

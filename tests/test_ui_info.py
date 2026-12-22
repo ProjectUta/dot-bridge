@@ -346,8 +346,10 @@ class MemberLineTests(unittest.TestCase):
     def test_line_counts_members_and_puts_me_first(self):
         script = read("chat.js")
         roster = part(script, "function memberRoster() {", "function renderMemberLine() {")
-        self.assertIn("active: active.filter(function (m) { return m.id === me; }).concat(active.filter(function (m) "
-                      "{ return m.id !== me; }))", roster)
+        # Everyone in the group, me first; those who muted the group are in it too, in a group of their own (L4).
+        self.assertIn("var meFirst = inGroup.filter(function (m) { return m.id === me; }).concat(inGroup.filter("
+                      "function (m) { return m.id !== me; }));", roster)
+        self.assertIn("active: meFirst.filter(function (m) { return !m.muted; }),", roster)
         self.assertIn("departed: rest.filter(function (m) { return m.departed; })", roster)
         line = part(script, "function renderMemberLine() {", "function renderMembersPanel(")
         # 人数加名字：我写“我”、排第一，其余照名单顺序，有备注的写备注；没入群的和退出的不算。
@@ -541,7 +543,7 @@ class RecipientsTests(unittest.TestCase):
         script = read("chat.js")
         to = part(script, "function formatRecipients(msg) {", "function mentionsMe(msg) {")
         self.assertIn('var senderId = msg.sender || msg.from || "";', to)
-        self.assertIn("return !m.departed && m.id !== senderId;", to)
+        self.assertIn("return !m.departed && !m.muted && m.id !== senderId;", to)   # everyone: not those who muted it
         self.assertIn('if (everyone.length > 1 && everyone.every(function (m) { return to.indexOf(m.id) !== -1; })) '
                       'return ', to)
         # “我”排第一；超过三人时折叠。

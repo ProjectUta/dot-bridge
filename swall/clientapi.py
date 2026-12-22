@@ -57,7 +57,8 @@ CLIENT_METHODS = SETUP_METHODS + ("open_setup_wizard", "client_setup_health", "c
                   "client_update_status", "client_update_preview", "client_update_install", "client_update_check_now",
                   "client_upgrade_bridge_status", "client_upgrade_bridge_preview", "client_upgrade_bridge_confirm",
                   "client_invite_preview", "client_invite_confirm", "client_group_info_preview",
-                  "client_group_info_confirm", "client_retry_outbox", "client_cancel_outbox",
+                  "client_group_info_confirm", "client_mute_preview", "client_mute_confirm",
+                  "client_retry_outbox", "client_cancel_outbox",
                   "client_outbox_draft", "admin_groups", "announce_preview", "announce_send")
 # readonly_reason is a wire value, never translated here: the reason saved in config.json (groupadmin and
 # invites save and compare it) or one of these two. The pages show each value in their own language.
@@ -122,7 +123,7 @@ def group_order(groups, now):
 
     - active: an alarm or an error; or, not muted, a new letter in QUIET_AFTER, an unread or pending letter, or no
       scan yet. Newest activity first, then by name.
-    - muted: muted here and no alarm or error. By name, not moved up by a new letter. (No summary has "muted" yet.)
+    - muted: muted here (the summary's muted) and no alarm or error. By name, not moved up by a new letter.
     - quiet: the others. Newest activity first."""
     names = shown_names({g["group"]: g["label"] for g in groups})
     for g in groups:
@@ -489,7 +490,8 @@ class ClientApi(SetupApi):
         listed = history.list_letters(self._repos[group], state["repos"].get(group, {}), limit=limit,
                                     max_letter_bytes=self._config.get("max_letter_bytes"),
                                     lang=self._lang(), cache_dir=self._store.data, excerpt=excerpt, with_inbox_oids=True,
-                                    defer_cache=self._history_to_save, topics=topics, info=groupinfo.of(state, group))
+                                    defer_cache=self._history_to_save, topics=topics, info=groupinfo.of(state, group),
+                                    muted=(state.get("muted") or {}).get(group))
         if "inbox_oids" in listed:
             self._seen_heads[group] = (listed.get("sha"), listed["inbox_oids"])
         result = outbox.overlay(listed, state, group)
@@ -498,7 +500,7 @@ class ClientApi(SetupApi):
             if row.get("last_error"):   # A failed delivery keeps its error in Chinese in state.json.
                 row["last_error"] = i18n.diagnostic(row["last_error"], self._lang())
             if row.get("unread") and isinstance(row.get("readers"), list) and parser.last_to_read(
-                    {n: n in row.get("read_by", ()) for n in row["readers"]}, me):
+                    {n: n in row.get("read_by", ()) for n in row["readers"]}, me, row.get("muted_readers") or ()):
                 # Said before it is marked as read: the last to read it, the tick moves it to archive/.
                 row["archives"] = True
         return result
@@ -560,6 +562,8 @@ class ClientApi(SetupApi):
             summary["alarm"] = bool(record.get("pending_warnings"))
             if record.get("protocol_readonly") and not repo.get("readonly"):
                 summary.update(readonly=True, readonly_reason=_READONLY_PROTOCOL)
+            # Muted here (in effect: parser.muted_here): a tag on the row, no unread or new count, its own band.
+            summary["muted"] = parser.muted_here(state, group, repo["me"])
             try:
                 topics = {i["filename"] for i in items if i["repo"] == group}
                 topics.update(favorites.get(group, ()))
@@ -581,7 +585,13 @@ class ClientApi(SetupApi):
             oids = listed.get("inbox_oids", {})
             opened = {name for name in unread | queued.keys() if name in oids
                       and self._store.is_seen(group, name, oids[name], state=state)}
-            summary.update(unread=len(unread), new=len(unread - opened), pending=len(queued),
+            # What came while the group was muted here is unread, never new (quiet_names), also once unmuted.
+            quiet = set(state.get("quiet_names", {}).get(group) or ())
+            mine = next((m.get("state") for m in listed.get("member_info") or () if m.get("id") == repo["me"]), None)
+            from .bridgeadmin import can_mute
+            allowed, reason = can_mute(summary.get("readonly"), mine)
+            summary.update(can_mute=allowed, mute_reason=reason)
+            summary.update(unread=len(unread), new=len(unread - opened - quiet), pending=len(queued),
                            last_activity=max((r["time"] for r in listed["letters"]), default=listed.get("last_activity") or "") or None,
                            not_scanned=not listed["sha"],
                            scanned_at=seen.get("wall") if listed["sha"] and isinstance(seen, dict) else None)
@@ -930,6 +940,18 @@ class ClientApi(SetupApi):
         return edit_group_info(self._group_config_path(), self._store, key, name, purpose, project,
                                preview_hash=preview_hash)
 
+    def client_mute_preview(self, key, on, platform=None):
+        """The card that mutes (on) or unmutes the group (bridgeadmin.mute), its lines in the page's language: what
+        others do, what this device does, the review; unmuting, the platform to go back to (platform: as typed)."""
+        from .bridgeadmin import mute
+        return mute(self._group_config_path(), self._store, key, on, platform, lang=self._lang())
+
+    def client_mute_confirm(self, key, on, preview_hash, platform=None, confirm=True):
+        from .bridgeadmin import mute
+        if confirm is not True or not isinstance(preview_hash, str):
+            raise ValueError("请先确认静音预览")
+        return mute(self._group_config_path(), self._store, key, on, platform, preview_hash=preview_hash)
+
     def _group_filter(self, groups):
         if groups is not None and (not isinstance(groups, list) or
                                    any(not isinstance(g, str) or g not in self._repos for g in groups)):
@@ -961,6 +983,9 @@ class ClientApi(SetupApi):
         lang = self._lang()
         if full:
             opened = self._seen_inbox(group, state, result)
+            # What came while the group was muted here is unread, never new (quiet_names), as its row in the sidebar
+            # has it (_drawer), also once unmuted: seen, and not to be made new again (quiet).
+            quiet = set(state.get("quiet_names", {}).get(group) or ())
             history.include_queue_errors(result, queued, lang)
             record = changes.scoped_record(state["repos"].get(group, {}), self._repos[group])
             result["warnings"] = changes.warning_rows(self._store, group, record, lang, with_detail=True,
@@ -998,7 +1023,9 @@ class ClientApi(SetupApi):
                 # is marked as read; one that is not can be handed off again from these.
                 row["handoffs"] = handed[row["filename"]]
             if full:
-                row["seen"] = row["folder"] == "inbox" and row["filename"] in opened
+                row["seen"] = row["folder"] == "inbox" and (row["filename"] in opened or row["filename"] in quiet)
+                if row["folder"] == "inbox" and row["filename"] in quiet:
+                    row["quiet"] = True
                 row.setdefault("key_points", [])
         return result
 
@@ -1128,7 +1155,7 @@ class ClientApi(SetupApi):
         sha = history.checked_commit(state["repos"].get(group, {}))
         if not sha:
             raise ValueError(i18n.t("bad_sha", lang))
-        item = send.inbox_read_item(self._config, repo, sha, filename)
+        item = send.inbox_read_item(self._config, repo, sha, filename, state=state)
         if blob is not None and blob != item["blob_id"]:
             return {"ok": False, "stale": True, "error": i18n.diagnostic("原信版本已变化", lang)}
         listed = dict(sha=sha, inbox_oids={filename: item["blob_id"]})
@@ -1149,7 +1176,8 @@ class ClientApi(SetupApi):
         if any(r["group"] == group and r["filename"] == filename and r["kind"] == "read"
                for r in state["outbox"].values()):
             raise i18n.coded(ValueError(i18n.t("unread_here_queued", lang)), "queued")
-        item, receipts = history.reviewed_item(self._config, repo, state["repos"].get(group, {}), filename, lang=lang)
+        item, receipts = history.reviewed_item(self._config, repo, state["repos"].get(group, {}), filename, lang=lang,
+                                               state=state)
         if item is None or repo["me"] not in (receipts or {}):
             raise ValueError(i18n.t("stale", lang))
         key = self._store.item_key(item)
@@ -1180,7 +1208,7 @@ class ClientApi(SetupApi):
             item = kept.get(key)
             if item is None:
                 fresh, receipts = history.reviewed_item(self._config, repo, state["repos"].get(group, {}), filename,
-                                                        lang=lang)
+                                                        lang=lang, state=state)
                 if fresh is not None and self._store.item_key(fresh) == key and receipts.get(repo["me"]) is False:
                     item = fresh
             if item is not None:
@@ -1225,7 +1253,10 @@ class ClientApi(SetupApi):
             row.update(sender=sender, display_name=remarks.get(sender, sender), title=row.get("title", name),
                        summary=row.get("summary", ""), pending=bool(row.get("pending")), risk_level=row.get("risk_level"),
                        reply_count=replies[name], starred=name in stars)
-        result["members"] = [dict(id=n, display_name=remarks.get(n, n), departed=False) for n in result["members"]]
+        # Each member with their state (parser.Membership.state): the chat card draws from it, never judges it.
+        states = {m["id"]: m.get("state", "active") for m in result.get("member_info") or ()}
+        result["members"] = [dict(id=n, display_name=remarks.get(n, n), departed=False, state=states.get(n, "active"))
+                             for n in result["members"]]
         target = self.client_chat_target()
         focus = None
         if group == target.get("group"):
@@ -1240,7 +1271,8 @@ class ClientApi(SetupApi):
         info = groupinfo.of(state, group) or {}
         purpose = info.get("purpose") if info.get("name") else None
         return dict(result, ok=True, me=self._repos[group]["me"], messages=messages, focus=focus, theme=self.client_theme(),
-                    exposure=exposure, shown_name=shown, purpose=purpose)
+                    exposure=exposure, shown_name=shown, purpose=purpose,
+                    muted=parser.muted_here(state, group, self._repos[group]["me"]))
 
     def _topic(self, group, filename):
         if not isinstance(filename, str) or not valid_filename(filename):
@@ -1746,7 +1778,8 @@ class ClientApi(SetupApi):
         record = state["repos"].get(row["group"], {})
         require_writable(repo, self._store, record=record)
         sha = history.checked_commit(record)
-        if not sha or send.inbox_read_item(self._config, repo, sha, row["filename"])["blob_id"] != row["blob"]:
+        if not sha or send.inbox_read_item(self._config, repo, sha, row["filename"],
+                                           state=state)["blob_id"] != row["blob"]:
             raise ValueError("原信版本已变化，请重新核对")
         with self._store.edit() as state:
             latest = state["repos"].get(row["group"], {})

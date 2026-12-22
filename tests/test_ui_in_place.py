@@ -755,7 +755,7 @@ run(async () => {
     def test_a_screen_reader_hears_every_failure(self):
         page = (WEB / "drawer.html").read_text("utf-8")
         errors = re.findall(r'<div class="sheet-error[^>]*>', page)
-        self.assertEqual(len(errors), 15)
+        self.assertEqual(len(errors), 16)   # the mute card's is the 16th
         for tag in errors:
             self.assertIn(' role="alert"', tag)
         for name in ("drawer.html", "chat.html"):

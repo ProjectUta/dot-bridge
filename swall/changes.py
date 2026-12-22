@@ -5,7 +5,7 @@ import json
 import re
 import shutil
 
-from . import bridgemerge, bridgeroot, i18n, richtext, statuscheck
+from . import bridgemerge, bridgeroot, i18n, parser, richtext, statuscheck
 from .analyze import DIFF_BYTES, data_block, run_analysis
 from .gitio import GitError, checked_sha
 from .state import read_json, write_json
@@ -238,6 +238,47 @@ def committer(author, roster=()):
             "login": login, "member": member}
 
 
+def member_status(before, after):
+    """The member whose own platform cell is all that differs between two rosters (contracts.md bytes), and it went
+    into or out of 已静音 (a mute, an unmute): their name; else None. Anything else changed with it (another row, the
+    text around the table) and it is a change of the roster as any other (design §4.7, S-S8)."""
+    try:
+        old, new = parser.roster_table(before.decode("utf-8")), parser.roster_table(after.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    changed = [name for name in old if new.get(name) != old[name]]
+    if old.keys() != new.keys() or len(changed) != 1:
+        return None
+    name = changed[0]
+    if old[name][0].startswith(parser.MUTED) == new[name][0].startswith(parser.MUTED):
+        return None
+    try:
+        return name if parser.set_member_cell(before, name, new[name][0]) == after else None
+    except ValueError:
+        return None
+
+
+def member_status_note(record, path, roster, lang):
+    """What the review says of a roster change that is one member's mute or unmute (member_status): who and which,
+    and whether the committer is that member, as far as GitHub says (committer's member): nothing more when so,
+    "another account" when the account is another member's, "not confirmed" when there is none. Never "proven". None
+    for any other change."""
+    entry = record.get("warning_changes", {}).get(path) or {}
+    name = entry.get("member_status")
+    if not isinstance(name, str) or path != _own_paths(record).contracts:
+        return None
+    lines = [i18n.t("warning_member_muted" if entry.get("member_muted") else "warning_member_unmuted", lang,
+                    name=name)]
+    people = committers(record, path, roster)
+    members = {person["member"] for person in people}
+    if not people or None in members:
+        lines.append(i18n.t("warning_member_unconfirmed", lang))
+    elif members != {name}:
+        lines.append(i18n.t("warning_member_other", lang,
+                            login=", ".join(sorted(m for m in members if m != name))))
+    return " ".join(lines)
+
+
 def committers(record, path, roster=()):
     authors = record.get("warning_authors", {}).get(path, [])
     return [committer(a, roster) for a in authors if isinstance(a, str) and a]
@@ -262,6 +303,9 @@ def warning_rows(store, group, record, lang, *, with_detail=False, roster=()):
             files[-1]["committers"] = by_path
             for person in by_path:
                 people.setdefault((person["git"], person["login"]), person)
+        note = member_status_note(record, path, roster, lang)
+        if note:
+            files[-1]["member_status_note"] = note
         statuses.add(entry["explain_status"])
         if with_detail:
             try:
@@ -364,6 +408,15 @@ def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, b
                              "diff_note": "无法读取该路径的 diff"}
         if initial and entries[path].pop("analysis_id", None):
             entries[path]["explain_status"] = "none"   # nothing is explained before the first review is confirmed
+        if base and path == bridgeroot.paths(root).contracts and "member_status" not in entries[path]:
+            try:
+                before, after = git.contracts(base, root), git.contracts(pin, root)
+            except (GitError, OSError, ValueError):
+                before = after = None
+            name = member_status(before, after) if before is not None else None
+            if name:
+                cell = parser.roster_table(after.decode("utf-8"))[name][0]
+                entries[path] = dict(entries[path], member_status=name, member_muted=cell.startswith(parser.MUTED))
     details = {"warning_base": base, "first_run": initial, "warning_changes": entries}
     if base and bridgeroot.paths(root).upgrade.intersection(warnings):
         from .bridgeupgrade import receiver_merge, repo_baseline

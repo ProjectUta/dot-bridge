@@ -162,6 +162,7 @@ class HistoryTests(RepositoryFixture):
                                "time": "2026-12-01T10:10:00", "from": "Pal", "departed": False, "to": ["Me"], "type": "提问",
                                "mention": True, "reply_to": "", "read_by_me": False, "unread": True,
                                "read_by": [], "readers_total": 1, "readers": ["Me"],
+                               "reply_default": ["Pal"], "reply_all_default": ["Pal"],
                                "title": "new", "summary": "first line"})
         self.assertEqual(set(bad), {"key", "group", "label", "folder", "filename", "time", "format_error", "error"})
         self.assertTrue(bad["format_error"])
@@ -184,7 +185,8 @@ class HistoryTests(RepositoryFixture):
             self.assertEqual(result["members"], members)
             self.assertEqual(result["letters"][0]["from"], "Pal")
             self.assertIs(result["letters"][0]["departed"], sha == tip)
-            self.assertIn(dict(id="Pal", departed=sha == tip), result["member_info"])
+            self.assertIn(dict(id="Pal", departed=sha == tip, state="departed" if sha == tip else "active"),
+                          result["member_info"])
         self.assertEqual(api.set_remarks({"Pal": "old", "Alpha": "active"}, "chat")["remarks"], {"Alpha": "active"})
         self.assertEqual(api.get_settings("chat")["remarks"], {"Alpha": "active"})
         historical = next(row for row in result["letters"] if row["filename"] == OWN)
@@ -313,14 +315,17 @@ class HistoryTests(RepositoryFixture):
                            summary="first line" if name == NEW else "", read_by_me=read,
                            read_by=[who for who, checked in letter.receipts.items() if checked],
                            readers_total=len(letter.receipts), readers=list(letter.receipts),
-                           unread=folder == "inbox" and read is False)
+                           unread=folder == "inbox" and read is False,
+                           reply_default=[letter.sender] if letter.sender != "Me" else list(letter.to),
+                           reply_all_default=[letter.sender] + [n for n in letter.to if n not in ("Me", letter.sender)]
+                           if letter.sender != "Me" else list(letter.to))
             expected.append(row)
         with patch.object(self.reader, "blobs", wraps=self.reader.blobs) as batch, patch.object(
                 gitio, "Git", return_value=self.reader):
             result = history.list_letters(self.repo, self.record)
         batch.assert_called_once()
         self.assertEqual(result, dict(group="chat", label="chat", sha=self.sha, letters=expected,
-                                      members=["Me", "Pal"], member_info=[dict(id=n, departed=False)
+                                      members=["Me", "Pal"], member_info=[dict(id=n, departed=False, state="active")
                                                                         for n in ("Me", "Pal")], truncated=0))
 
     def test_client_size_limit_skips_large_objects_and_invalidates_cached_rows(self):

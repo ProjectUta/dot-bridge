@@ -698,19 +698,26 @@ class ClientApiTests(unittest.TestCase):
                               second: dict(last_sha=sha, checked_sha=sha, pending_warnings=["notice.txt"])}
         self.store.put(dict(repo=first, filename=name, fingerprint="abc", pinned=sha))
         popup = Mock()
+        # A warning is of the security kind (notices.reminds): it reminds in do not disturb too, as on Windows. Before
+        # L4 this way left out every group in do not disturb, warnings too (design §4.4, S-N2).
         self.assertTrue(api.set_reminder_mode("dnd")["ok"])
-        maybe_launch_ui(self.store, repos, popup)
-        popup.assert_not_called()
-        self.assertTrue(api.set_reminder_mode("normal", second)["ok"])
         maybe_launch_ui(self.store, repos, popup)
         popup.assert_called_once_with([second, "warning:" + sha])
         popup.reset_mock()
+        self.assertTrue(api.set_reminder_mode("normal", second)["ok"])
+        maybe_launch_ui(self.store, repos, popup)
+        popup.assert_not_called()   # the same warning, shown already
         # 换成新告警，以免上一次弹窗的去重掩盖跟随全局免打扰的效果。
         with self.store.edit() as state:
             state["repos"][second]["pending_warnings"] = ["next.txt"]
         self.assertTrue(api.set_reminder_mode("follow", second)["ok"])
         maybe_launch_ui(self.store, repos, popup)
-        popup.assert_not_called()
+        popup.assert_called_once_with([second, "warning:" + sha])
+        popup.reset_mock()
+        with self.store.edit() as state:
+            state["repos"][second]["pending_warnings"] = []
+        state = self.store.read()
+        self.assertNotIn(self.store.key(first, name, "abc"), state["last_ui_launch"]["attention"])   # dnd: no letter
         self.assertTrue(api.set_reminder_mode("focus")["ok"])
         self.assertTrue(api.set_reminder_mode("dnd", second)["ok"])
         maybe_launch_ui(self.store, repos, popup)
@@ -755,6 +762,8 @@ class ClientApiTests(unittest.TestCase):
                                                     last_activity="2026-12-02T09:30:00", reminder_mode="dnd",
                                                     reminder_follow=True, alarm=False, band="active", shown_name="chat",
                                                     exposure="unknown", group_name="chat",
+                                                    # The listing here has no member_info: not on the roster.
+                                                    muted=False, can_mute=False, mute_reason="not_member",
                                                     activity=datetime.fromisoformat("2026-12-02T09:30:00").timestamp())])
             self.assertIs(data["group_list_quiet_open"], False)
             self.assertEqual(data["starred"], [dict(group="chat", label="chat", filename=parent, title="topic")])
@@ -766,7 +775,7 @@ class ClientApiTests(unittest.TestCase):
             self.assertTrue(self.api.client_open_review(self.store.item_key(item))["ok"])
             chat = self.api.chat_data("chat")
             self.assertEqual(chat["focus"], parent)
-            self.assertEqual(chat["members"], [dict(id="Pal", display_name="friend", departed=False)])
+            self.assertEqual(chat["members"], [dict(id="Pal", display_name="friend", departed=False, state="active")])
             a, b = chat["messages"]
             self.assertEqual([a[k] for k in ("display_name", "time", "title", "summary", "risk_level",
                                               "pending", "reply_count", "starred")],

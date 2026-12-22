@@ -343,6 +343,24 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","讨论组","闲聊","example-org/tiny-tool","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat","sha":"cccccccccccccccccccccccccccccccccccccccc","name":"讨论组","purpose":"闲聊","project":"example-org/tiny-tool","label":"讨论组"}}
 ```
 
+### `client_mute_preview(key, on, platform=null)`
+
+群的“⋯”菜单“静音此群…”（`on` 为 true）或“解除静音…”（false）。预览只改本人在名单里的平台一格：静音写成“已静音（YYYY-MM-DD）”（UTC 日期），解除写回静音前那一格（本机 `state.json` 的 `mute_prev_cell`；没有记录时是本机系统名），`platform` 给出时写它。只在本机已审的名单之上改：远端名单和本机已审基准不同时返回“远端成员名单已变化，请审核后重新预览”。只读群、本人不在名单上、还没入群、已退出时拒绝（侧边栏的 `can_mute` 与 `mute_reason` 是同一个结论）。`lines` 是卡片上的说明，用当前界面语言：静音三行（别人那边、本机、每位成员要审一次），解除一行；`waiting` 是本群待审里会移出的信数（格式错误的、忽略的、本机标为未读的不移出，不算）；`row_before`、`row_after` 是名单那一行改前改后的原样（线上值是中文），放在可展开的“将推送的改动”里；`platform` 是解除时写回的那一格（卡片里可改）。
+
+```json
+{"args":["example-org/team-chat",true,null],"result":{"ok":true,"key":"example-org/team-chat","branch":"main","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","on":true,"cell":"已静音（2026-12-20）","previous":"Windows","files":{".bridge/contracts.md":"…"},"lines":["别人：…","本机：…","每位成员要审一次这条名单改动。"],"waiting":2,"row_before":"| alice | Windows |","row_after":"| alice | 已静音（2026-12-20） |","platform":null,"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+```
+
+### `client_mute_confirm(key, on, preview_hash, platform=null, confirm=true)`
+
+写锁。用户看过预览后传同样的 `on`、`platform` 和预览哈希。推送一个只改 `contracts.md` 的提交（提交说明“更新成员状态”，不带群名），推送前记进本机自己的推送（`own_commits`），本机不为它告警；其他成员那边是一条名单告警（只改了这一格时归为“成员状态”），审过才生效。推送成功后本机当场生效（`state.json` 的 `muted`），静音时记下原来那一格（`mute_prev_cell`），本群待审的信（`waiting` 算的那些）移出待审、以后也不提醒（`quiet_names`）；推送时本群正在扫描的话，这一轮收尾不覆盖它。失败时给出原因，可重试，不自动重试。
+
+```json
+{"args":["example-org/team-chat",true,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",null,true],"result":{"ok":true,"key":"example-org/team-chat","on":true,"sha":"cccccccccccccccccccccccccccccccccccccccc","muted":true}}
+```
+
+命令行：`main.py mute <群组键> [--off] [--platform <平台>] [--confirm <预览哈希>]`，规则与上面相同。
+
 ### `client_group_project_folders()`
 
 抽屉和引导共用 `DotBridgeData.groupProjectFolders()`，每个群返回一行。只展示关联的 `workdir`（用户的工作克隆）。加入群组结果顶层的 `path` 是 Dot Bridge 收发用的独立克隆，不能作为工作目录。加入、建桥确认及命令行 `link-workdir` 的成功结果用 `project_folder` 返回同一结构（不带 `session_hooks`）。这里每行另带 `session_hooks`：引导关联该群文件夹时“在这个文件夹的 Claude Code 会话开头提醒信件”那个勾的初始值，与 `client_workdir_candidates` 的同名字段相同（已关联时是该文件夹里现在有没有，未关联时是分析后端是不是 Claude）。
@@ -532,6 +550,8 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 信箱通知和待办邀请通过独立 API 获取，信件历史、未读、待审、pending、提醒弹窗及 AI 交接均不计入这两类记录。
 
+`muted` 为 true 时本人已静音这个群（本机生效的，见 [多群组](multigroup.md#静音)）：群行显示“已静音”标签，不显示未读和新信数字，排在“已静音”一段。`new` 不算静音期间到的信（解除后也不算）。`can_mute` 是菜单能不能静音或解除，不能时 `mute_reason` 是 `readonly`、`not_member`、`not_joined` 或 `departed` 之一，菜单按它给出禁用原因。
+
 `label` 是群的显示名，只在 `groups.group_label` 一处算：本机改过的名字（`set_group_label`）优先，其次是本群已审的 `GROUP.md` 里的名字，都没有时是仓库名。`group_name` 是不算本机改名的那个名字（`GROUP.md` 的或仓库名），本机改过时另带 `renamed: true`。本群已审的 `GROUP.md` 合规时带 `info`：`{name, purpose, project}`，`purpose` 是线上值“开发”“闲聊”“其他”之一（显示时经 `DotBridgeI18n.wire("group_purpose", …)`），`project` 可为空串，只用来显示；没审过或不合规时没有 `info`。
 
 每个群含布尔字段 `awaiting_write`（只读且已发送加入请求），以及 `exposure`（本机最近一次查到的仓库可见性，取值同 `client_add_group_check`，还没查过时为 `unknown`，不联网；`public` 时群名那一行末尾一直带“公开”标签）。关联了工作目录的群另带 `workdir`（本机的绝对路径，见 `client_link_workdir`），没关联时没有这个字段。待审信件也带有发信人的 `departed`。
@@ -664,7 +684,9 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 `messages[].handoffs` 是这封信的转交记录（从早到晚，见 `handoff_confirm`）。`outcome` 另有交给正在运行的会话的三种：`queued_for_session`（等会话领取）、`claimed`（已被会话领取，`claimed_at` 是领取的时刻）、`unclaimed`（24 小时没有会话领取，`code` 为 `expired`；或指定的会话没领取就结束了，`code` 为 `session_ended`；或会话领取前撤回了，`code` 为 `withdrawn`（这封信又转到了别处、标为已读、回复、忽略或在别处已读）或 `withdrawn_other`（同一份交接单里的另一封信这样了，这封回到待审、可以再转），或 `withdrawn_folder`（工作目录不再带进交接单：解除关联、换了文件夹、关掉提醒或带进交接单的钩子、退群、卸载；回到待审、可以再转））。还在待审的信只列待审的这一版的记录：发信人改了信以后，转出去的是旧版，新版的卡片上不写“已转给”。不在待审的信列出各版的记录。
 
-有效信件的 `read_by` 按原信回执顺序列出已勾选的在群成员 ID，`readers_total` 是在群收件人数，`readers` 按原顺序列出这些收件人。格式错误项省略这三个字段。
+有效信件的 `read_by` 按原信回执顺序列出已勾选的在群成员 ID，`readers` 按原顺序列出在群的收件人（已静音的也在，聊天卡片把他的小框标成灰色的“已静音”），`readers_total` 是其中要等的人数（不算已静音的）；有已静音的收件人时另带 `muted_readers`。`read_by_me` 与 `unread` 只看本人那一格回执。`reply_default` 是回复这封信默认发给谁（原发件人，已静音的也是；原发件人已退出或还没入群时为空，只能回复全部），`reply_all_default` 是回复全部时发给谁（再加上原收件人中不是自己、不在群里也没静音的人）；本人自己的信两者都是原收件人中在群、没静音的人（都已静音时是其中还在群里的人），发件箱里还没扫描到的本人信件也带这两项。界面和命令行都只读这两个字段。静音期间到的信 `seen` 为 true（不标新，解除后也不），另带 `quiet: true`（没有“标为新信”）。格式错误项省略这些字段。
+
+`members[].state` 与 `member_info[].state` 是成员的状态：`active`、`muted`（已静音，本机已审）、`not_joined`、`departed`。`muted` 为 true 时本人已静音这个群（标题旁的标签）。
 
 `me` 为当前用户在这个群的成员标识，供群聊卡片渲染成员和收件人。
 
@@ -977,7 +999,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 列表使用与聊天相同的投递状态字段，包含同步中回执、待发草稿、失败任务和扫描追上前的已发布补充项。
 
-`members` 只含在群成员。`member_info` 给出完整名单的 `{id, departed}`。有效信件的 `departed` 表示发信人已退出，`to` 保留历史收件人；`readers`、`read_by`、`readers_total`、`unread` 只计算在群收件人。
+`members` 只含在群成员（含已静音的）。`member_info` 给出完整名单的 `{id, departed, state}`。有效信件的 `departed` 表示发信人已退出，`to` 保留历史收件人；`readers`、`read_by`、`readers_total`、`unread` 只计算在群收件人。
 
 不占用 UI 写锁。最多返回最近 2000 条，`truncated` 是省略的数量。`read_by_me` 为 null 时本机未列为收件人。`members` 是当前群的活跃用户名。
 

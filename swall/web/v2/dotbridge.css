@@ -1823,6 +1823,7 @@ html:not([data-preview="1"]) .edge-peek { display: none; }
 }
 .members-panel-row.is-me { font-weight: 600; }
 .members-panel-row.is-departed { color: var(--ink-muted); }
+.members-panel-row.is-silenced { color: var(--ink-muted); }
 
 .chat-head-right {
   display: flex;
@@ -2307,6 +2308,13 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   color: var(--read-chip-read-text);
   font-weight: 550;
 }
+/* A muted member's chip: shown, grey, not waited for (not counted in "all read"). */
+.read-chip.is-silenced {
+  border-color: var(--hairline);
+  background: var(--surface-subtle);
+  color: var(--ink-muted);
+  font-weight: 450;
+}
 .digest-action-btn {
   display: inline-flex;
   align-items: center;
@@ -2767,6 +2775,14 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* "Muted" after a member who has muted the group: listed, not chosen by default, can be chosen. */
+.to-option-tag {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: var(--df-fs-sm);
+  font-weight: 450;
+  color: var(--ink-muted);
 }
 .to-divider {
   height: var(--df-size-1);
@@ -4008,6 +4024,9 @@ html[data-theme="dark"] .warning-file-status.is-del {
   border-color: var(--df-color-warning-line);
   color: var(--amber-text);
 }
+.group-name-tag.is-silenced {
+  color: var(--ink-muted);
+}
 .group-indicators {
   margin-left: auto;
   display: inline-flex;
@@ -4068,6 +4087,10 @@ html[data-theme="dark"] .group-err-icon {
   font-size: var(--df-fs-xs);
   font-weight: 600;
   line-height: 1.4;
+}
+/* A muted group's count: its place kept, unseen (the row is as high as with it). */
+.pill-unread.is-placeholder {
+  visibility: hidden;
 }
 .pill-unread.is-new {
   background: var(--mint-bg);
@@ -4908,6 +4931,29 @@ html[data-theme="dark"] .status-pill--danger {
 }
 .leave-group-note.is-hidden-el {
   display: none;
+}
+
+/* 静音 / 解除静音卡：说明几行、解除时平台一格、可展开的“将推送的改动”。 */
+.mute-group-lines {
+  margin-top: var(--df-sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-sp-3);
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  font-size: var(--df-fs-md);
+}
+.mute-group-platform {
+  margin-top: var(--df-sp-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-sp-px-3);
+}
+.mute-group-platform.is-hidden-el {
+  display: none;
+}
+.mute-group-files {
+  margin-top: var(--df-sp-5);
 }
 
 /* 工作目录卡片：现在关联的文件夹只占一行（完整路径在 title 里），点了什么都不挪位。 */

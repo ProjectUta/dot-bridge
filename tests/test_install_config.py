@@ -1420,8 +1420,8 @@ class InstallConfigTests(unittest.TestCase):
             out = []
             with (patch("swall.scan.Git", side_effect=git), patch.object(store, "read", return_value=dict(repos=records)),
                   patch("swall.scan.group_key", side_effect=lambda repo: repo["name"]),
-                  patch("swall.scan.parse_roster", side_effect=lambda text: {"Pal"} if text == "in" else set()),
-                  patch("swall.scan.parse_absent", return_value=set()), patch.dict(sys.modules, webview=object())):
+                  patch("swall.scan.Membership", side_effect=lambda text: Mock(active={"Pal"} if text == "in" else set())),
+                  patch.dict(sys.modules, webview=object())):
                 out += scan.install_selftest(dict(config, ai_backend="claude"), store, lang)[0]
                 with patch.object(sys, "prefix", str(self.root / "venv")):
                     out += scan.install_selftest(dict(config, repos=[], ai_backend="none"), store, lang)[0]

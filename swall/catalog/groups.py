@@ -1,6 +1,38 @@
 """Group administration texts: adding, inviting, leaving, bridges and protocol upgrades. Pure data."""
 
 MESSAGES = {
+    # The mute card (bridgeadmin.mute), each said once (design §4.2): what the others do, what this device does, the
+    # review each member does. The unmute card's one line.
+    "grp_mute_others": (
+        "别人：不再默认发给你、不 @ 你、不等你的回执；群里的决定视为你同意。仍用旧版 Dot Bridge 的成员照旧 @ 你、等你，"
+        "他们的信要你标已读才能归档。",
+        "Others: letters no longer go to you by default, you are not @mentioned and no one waits for your read receipt; "
+        "the group's decisions count as agreed by you. Members still on an older Dot Bridge @mention you and wait for "
+        "you as before: their letters are archived only once you mark them as read.",
+        "ほかのメンバー：既定の宛先に含めず、メンションせず、既読も待ちません。グループの決定には同意したものとみなします。"
+        "旧バージョンの Dot Bridge を使うメンバーはこれまでどおりメンションして待つため、その手紙はあなたが既読にするまで"
+        "アーカイブされません。",
+    ),
+    "grp_mute_here": (
+        "本机：信照收，不提醒、不算待办（待审里的 {n} 封会移出）；安全告警照常。",
+        {"one": "This device: letters still come, with no reminders and not as to-dos ({n} letter waiting to be "
+                "reviewed leaves the list); security warnings as before.",
+         "other": "This device: letters still come, with no reminders and not as to-dos ({n} letters waiting to be "
+                  "reviewed leave the list); security warnings as before."},
+        "この端末：手紙は届きますが通知せず、対応待ちにもしません（レビュー待ちの {n} 件は一覧から外れます）。"
+        "セキュリティ警告はこれまでどおりです。",
+    ),
+    "grp_mute_review": (
+        "每位成员要审一次这条名单改动。",
+        "Every member reviews this change of the member list once.",
+        "メンバーはそれぞれ、このメンバーリストの変更を一度レビューします。",
+    ),
+    "grp_unmute_note": (
+        "静音期间到的信留在聊天里，算未读，不标新、不提醒；之后的新信照常提醒。",
+        "Letters that came while muted stay in the chat, unread, not marked new and not reminded of; new letters from "
+        "now on remind you as before.",
+        "ミュート中に届いた手紙はチャットに未読のまま残り、新着の表示も通知もしません。これから届く手紙はこれまでどおり通知します。",
+    ),
     "grp_leave_readonly": (
         "只读群无法通知其他成员，只会从本机移除",
         "This group is read-only, so other members cannot be notified. It will only be removed from this device.",
@@ -376,6 +408,15 @@ DIAGNOSTICS = {
         "リモートのグループ情報が変わりました。確認してから再プレビューしてください。",
     ),
     "群信息没有变化": ("The group info is unchanged.", "グループ情報は変わっていません。"),
+    # Muting the group (bridgeadmin.mute): who cannot, and a card that no longer fits the roster.
+    "静音选项必须是布尔值": ("The mute option must be true or false.", "ミュートの指定は true か false にしてください。"),
+    "只读群不能静音": ("A read-only group cannot be muted.", "読み取り専用のグループはミュートできません。"),
+    "你不在成员名单里": ("You are not on the member list.", "あなたはメンバーリストにいません。"),
+    "你还没有入群，不能静音": ("You have not joined the group yet, so you cannot mute it.",
+                       "まだグループに参加していないため、ミュートできません。"),
+    "你已退出该群": ("You have left this group.", "このグループは退出済みです。"),
+    "你已静音该群": ("You have muted this group already.", "このグループはすでにミュートしています。"),
+    "你没有静音该群": ("You have not muted this group.", "このグループはミュートしていません。"),
     "群组用途须为开发、闲聊或其他": (
         "The group's purpose must be Development, Chat or Other.",
         "グループの目的は開発、雑談、その他のいずれかにしてください。",

@@ -39,6 +39,9 @@ def _cells(row: str) -> list[str]:
 
 DEPARTED = "已退出"  # i18n: wire
 NOT_JOINED = "待填"  # i18n: wire
+# A member who muted the group: "已静音（YYYY-MM-DD）" in their own platform cell (set_member_cell). Still a member, who
+# gets and sends letters; not one others write to by default, @mention or wait for once it is in effect (Membership).
+MUTED = "已静音"  # i18n: wire
 MEMBER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
 
@@ -58,9 +61,113 @@ def parse_absent(text: str) -> set[str]:
 
 
 def last_to_read(receipts, me, absent=()):
-    """Whether ticking me's receipt moves the letter to archive/: everyone else on it (not absent) has read it. The one
-    rule for the receipt commit (send._approved), a farewell (farewell.plan) and what the pages say beforehand."""
+    """Whether ticking me's receipt moves the letter to archive/: everyone else on it has read it, but those not waited
+    for (Membership.skip: not in the group, or muted). The one rule for the receipt commit (send._approved), a farewell
+    (farewell.plan) and what the pages say beforehand."""
     return all(mark for who, mark in receipts.items() if who != me and who not in absent)
+
+
+class Membership:
+    """Who is in a group, from one reading of its roster (contracts.md), for every place that asks (send, sendcli, the
+    scan, history, the windows, farewell, invitations): one rule, not one in each.
+
+    - roster: the names, in the roster's order (names); departed: "已退出"; not_joined: "待填"; absent: both of them.
+    - muted: listed as "已静音" and in effect (muted, the group's state.muted, refresh_muted): one that another member
+      put in is not, until this device has reviewed it.
+    - active: in the group (roster - absent), the muted ones too: they get letters, send them, are written to when
+      chosen, and a reply to one of theirs goes to them.
+    - skip: absent and muted: not a default recipient (a new letter, "everyone", the others of a reply to all), not
+      @mentioned, not waited for (a letter's read receipts, archiving).
+    state(name): "active", "muted", "not_joined" or "departed" (None for a name not on the roster)."""
+
+    def __init__(self, text, muted=()):
+        table = roster_table(text)
+        self.names = list(table)
+        self.roster = set(table)
+        self.departed = {name for name, cells in table.items() if cells[0].startswith(DEPARTED)}
+        self.not_joined = {name for name, cells in table.items() if cells[0].startswith(NOT_JOINED)}
+        self.absent = self.departed | self.not_joined
+        self.listed_muted = {name for name, cells in table.items() if cells[0].startswith(MUTED)}
+        self.muted = self.listed_muted & set(muted or ())
+        self.active = self.roster - self.absent
+        self.skip = self.absent | self.muted
+
+    def state(self, name):
+        if name not in self.roster:
+            return None
+        return ("departed" if name in self.departed else "not_joined" if name in self.not_joined
+                else "muted" if name in self.muted else "active")
+
+    def everyone(self, me):
+        """A new letter's default recipients, and what "everyone" (全体) is: the others in the group, in the roster's
+        order, but those in skip."""
+        return [name for name in self.names if name != me and name not in self.skip]
+
+
+def membership(state, key, text):
+    """Membership of the group key's roster text, with the group's muted members in effect (state.muted[key])."""
+    table = (state or {}).get("muted")
+    names = table.get(key) if isinstance(table, dict) else None
+    return Membership(text, muted=names if isinstance(names, list) else ())
+
+
+def effective_muted(text, before, pending):
+    """What refresh_muted writes, worked out without writing it (the scan needs it before its letters, and writes it
+    when it is through): before, the names in effect so far."""
+    try:
+        listed = Membership(text).listed_muted
+    except ValueError:
+        listed = set()
+    return sorted(listed.intersection(before if isinstance(before, list) else ()) if pending else listed)
+
+
+def refresh_muted(state, key, text, pending):
+    """The one writer of state.muted[key]: who has muted the group, in effect on this device (design §4.3). text: the
+    group's roster as last checked; pending: that roster has a change still to be reviewed (a warning on contracts.md,
+    or the whole first review). Not pending: everyone listed as muted. Pending: only those muted already and still
+    listed. A mute that someone pushed takes effect once this device has reviewed it (another member's mute, forged,
+    never stops this device writing to them or waiting for them unseen), an unmute at once (written to and waited for
+    again: no harm). The roster unreadable, nobody is. Called when a scan has checked a commit, after a warning is
+    acknowledged (scan.ack), and after this device pushed its own mute or unmute (bridgeadmin.mute). Returns the names."""
+    table = state.get("muted") if isinstance(state.get("muted"), dict) else None
+    names = effective_muted(text, table.get(key) if table is not None else None, pending)
+    if names:
+        if table is None:
+            table = state["muted"] = {}
+        table[key] = names
+    elif table is not None:   # nobody muted: no table made for nothing
+        table.pop(key, None)
+    return names
+
+
+def muted_here(state, key, me=None):
+    """Whether this device's user (me; else the one the group's last scan read for: scan_inputs) has muted the group
+    key, in effect (refresh_muted): letters still come, but nothing reminds of them or waits for them here."""
+    if me is None:
+        record = ((state or {}).get("repos") or {}).get(key)
+        me = record.get("scan_inputs", {}).get("me") if isinstance(record, dict) else None
+    table = (state or {}).get("muted")
+    names = table.get(key) if isinstance(table, dict) else None
+    return isinstance(me, str) and isinstance(names, list) and me in names
+
+
+def reply_defaults(letter, me, members):
+    """Who a reply to letter goes to by default, as me, the group's Membership: (reply_default, reply_all_default).
+    The one rule for the history rows the windows read, the review window (send.make_preview) and the command line
+    (sendcli). No other fallback: when the sender has left (or never joined) there is no plain reply, only to all.
+
+    - reply_default: the sender, muted or not (a reply to a muted member's letter goes to them); [] when absent.
+    - reply_all_default: that, and the letter's other recipients but me and those in skip.
+    A letter of me's own, for both: its recipients but those in skip (the others of a reply to all, as on anyone's
+    letter: one who has muted the group since is not written to by default, design §4.3); when that leaves nobody
+    (it went to muted members only), its recipients still in the group, as a reply to a muted member's letter goes to
+    them."""
+    if letter.sender == me:
+        mine = [name for name in letter.to if name != me and name not in members.absent]
+        mine = [name for name in mine if name not in members.skip] or mine
+        return mine, list(mine)
+    first = [] if letter.sender in members.absent else [letter.sender]
+    return first, first + [name for name in letter.to if name != me and name not in members.skip and name not in first]
 
 
 def roster_table(text: str) -> dict[str, tuple[str, ...]]:
@@ -133,6 +240,41 @@ def invite_row(raw, login, *, allow_existing=False, platform=NOT_JOINED):
         previous = lines[end - 2]
         lines.insert(end, previous[len(previous.splitlines()[0]):] + row)
     return "".join(lines).encode("utf-8")
+
+
+def set_member_cell(raw, me, cell):
+    """The roster (contracts.md, bytes) with only me's platform cell written as cell: muting, unmuting, leaving
+    (farewell.mark_departed). Every other byte stays (line endings, a BOM, other columns, the rest of the file); read
+    again afterwards: the same names, the same other rows, me's cell as given, else ValueError. invite_row adds a row
+    or fills one that waits (待填) or has left (已退出); this rewrites one that is there."""
+    if not isinstance(cell, str) or not cell.strip() or not cell.isprintable() or "|" in cell:
+        raise ValueError("平台无效")
+    cell = cell.strip()
+    text = raw.decode("utf-8")
+    before = roster_table(text)
+    if me not in before:
+        raise ValueError("在 contracts.md 里找不到唯一的本人名单行")
+    rows = text.split("\n")
+    # Only in the roster section (found as roster_table finds it): a row of the same name elsewhere is not it.
+    heads = [i for i, row in enumerate(rows)
+             if re.fullmatch(r"##\s+成员名单(?:\s*[（(].*?[)）])?\s*", row.rstrip("\r").removeprefix("\ufeff"))]  # i18n: letter
+    if len(heads) != 1:
+        raise ValueError("contracts.md 需要唯一的“成员名单”章节")
+    end = next((i for i in range(heads[0] + 1, len(rows)) if re.match(r"^#{1,2}\s", rows[i])), len(rows))
+    pattern = re.compile(r"^(\s*\|\s*" + re.escape(me) + r"\s*\|)([^|]*)(\|.*)$")
+    hits = [i for i in range(heads[0] + 1, end) if pattern.match(rows[i].rstrip("\r"))]
+    if len(hits) != 1:
+        raise ValueError("在 contracts.md 里找不到唯一的本人名单行")
+    index = hits[0]
+    ending = "\r" if rows[index].endswith("\r") else ""
+    head, _, tail = pattern.match(rows[index].rstrip("\r")).groups()
+    rows[index] = f"{head} {cell} {tail}{ending}"
+    result = "\n".join(rows)
+    after = roster_table(result)
+    if (after.keys() != before.keys() or after[me][0] != cell or after[me][1:] != before[me][1:]
+            or any(after[name] != cells for name, cells in before.items() if name != me)):
+        raise ValueError("修改名单后核对失败，已取消")
+    return result.encode("utf-8")
 
 
 def parse_header(lines, roster, *, memo=False):

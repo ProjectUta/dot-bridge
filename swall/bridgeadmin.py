@@ -1,5 +1,6 @@
 """建桥和邀请的预览、复核及发布。预览凭据只保存在本机。"""
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import hashlib
 import json
 import platform as host
@@ -12,7 +13,7 @@ from .bridgeroot import DEFAULT_ROOT, bridge_root, paths
 from .bridgetemplate import render_template
 from .gitio import Git, checked_sha
 from .groups import delivery_guard, group_github, group_key, group_label, require_writable
-from .parser import MEMBER_NAME, invite_row, parse_absent, parse_roster
+from .parser import MEMBER_NAME, MUTED, Membership, invite_row, refresh_muted, set_member_cell
 from .state import read_json, write_json
 
 
@@ -250,7 +251,7 @@ def invite(path, store, key, login, *, preview_hash=None, gh_runner=None, lang=N
         start = _load(receipt, preview_hash)["base"] if preview_hash is not None else tip
         _check_history(git, start, tip, paths(bridge_root(repo)).contracts)
         raw = _members_at(git, repo, store, tip).decode()
-        if login.casefold() in {n.casefold() for n in parse_roster(raw) - parse_absent(raw)}:
+        if login.casefold() in {n.casefold() for n in Membership(raw).active}:
             raise ValueError("他已经在群里了")
         endpoint = f"repos/{github}/collaborators/{login}"
         if collaborator(exe, gh, endpoint):
@@ -384,6 +385,115 @@ def edit_group_info(path, store, key, name, purpose, project="", *, preview_hash
         pass
     return dict(ok=True, key=key, sha=sha, **about,
                 label=group_label(repo, groupinfo.of(store.read(), key)))
+
+
+MUTE_REASONS = ("readonly", "not_member", "not_joined", "departed")
+
+
+def can_mute(readonly, state):
+    """Whether this device's user can mute (or unmute) a group, and why not: one of MUTE_REASONS, which the sidebar's
+    menu and the command line say in their words. readonly: the group is read-only here (as the sidebar shows it: its
+    configuration, or a protocol too new); state: the user's own, parser.Membership.state (None: not on the roster).
+    A read-only member cannot push the roster; do not disturb keeps this device quiet then."""
+    if readonly:
+        return False, "readonly"
+    if state is None:
+        return False, "not_member"
+    if state in ("not_joined", "departed"):
+        return False, state
+    return True, None
+
+
+def mute(path, store, key, on, platform=None, *, preview_hash=None, lang=None):
+    """Preview (no preview_hash) or push this device's user muting the group (on) or unmuting it (design §4.2): their
+    own platform cell of the roster becomes "已静音（today, UTC）", or back to what it was (mute_prev_cell, which the
+    card shows and the user may change: platform; else this computer's system). The roster pushed is the one this
+    device has reviewed (no change waits for review, _members_at), as the push of its own (send.push_own: no warning
+    here, the others review it). Done, it is in effect here at once (refresh_muted), the cell before muting is kept
+    (mute_prev_cell), and the group's letters waiting here leave the queue for good (quiet_names), as the scan does.
+    lang: the card's lines (description), in the page's language."""
+    from . import parser
+    if type(on) is not bool:
+        raise ValueError("静音选项必须是布尔值")
+    with _write_target(path, store, key, writable=False) as (config, repo, git):
+        key, root = group_key(repo), bridge_root(repo)
+        target = paths(root).contracts
+        record = store.read()["repos"].get(key, {})
+        me = repo["me"]
+        readonly = bool(repo.get("readonly") or record.get("protocol_readonly"))
+        receipt = _receipt(store, "mute", key)
+        tip = _preview_tip(git, repo["branch"])
+        previewed = _load(receipt, preview_hash) if preview_hash is not None else None
+        start = previewed["base"] if previewed else tip
+        _check_history(git, start, tip, target)
+        raw = _members_at(git, repo, store, start)
+        members = Membership(raw.decode("utf-8"))
+        allowed, reason = can_mute(readonly, members.state(me))
+        if reason == "readonly":
+            raise ValueError("只读群不能静音")
+        if reason == "not_member":
+            raise ValueError("你不在成员名单里")
+        if reason == "not_joined":
+            raise ValueError("你还没有入群，不能静音")
+        if not allowed:
+            raise ValueError("你已退出该群")
+        require_writable(repo, store)
+        cell = parser.roster_table(raw.decode("utf-8"))[me][0]
+        if on == cell.startswith(MUTED):
+            raise ValueError("你已静音该群" if on else "你没有静音该群")
+        state = store.read()
+        if on:
+            # The day of the preview (UTC), so that one confirmed after midnight still has its hash.
+            kept = previewed.get("cell") if previewed else None
+            dated = isinstance(kept, str) and re.fullmatch(MUTED + r"（\d{4}-\d{2}-\d{2}）", kept)  # i18n: letter
+            revised_cell = kept if dated else f"{MUTED}（{datetime.now(timezone.utc).date().isoformat()}）"  # i18n: letter
+        else:
+            saved = state.get("mute_prev_cell", {}).get(key)
+            revised_cell = platform if platform is not None else saved if isinstance(saved, str) else host.system()
+            if (not isinstance(revised_cell, str) or not revised_cell.strip()
+                    or revised_cell.strip().startswith((parser.DEPARTED, parser.NOT_JOINED, MUTED))):
+                raise ValueError("请输入有效的平台名称")
+            revised_cell = revised_cell.strip()
+        revised = set_member_cell(raw, me, revised_cell)
+        change = [(before.strip(), after.strip()) for before, after in
+                  zip(raw.decode("utf-8").splitlines(), revised.decode("utf-8").splitlines()) if before != after]
+        options = dict(key=key, branch=repo["branch"], base=start, on=on, cell=revised_cell, previous=cell)
+
+        def build(base):
+            _check_history(git, start, base, target)
+            mode = git.objects(base, root)["contracts.md"][0]
+            return {target: (mode, mode, revised)}
+
+        result = _preview(options, build(start))
+        if preview_hash is None:
+            write_json(receipt, dict(options=options, preview_hash=result["preview_hash"]))
+            waiting = len(store.quiet_items(store.read(), key))
+            words = lang or "zh"
+            lines = ([i18n.t("grp_mute_others", words), i18n.tn("grp_mute_here", waiting, words),
+                      i18n.t("grp_mute_review", words)] if on else [i18n.t("grp_unmute_note", words)])
+            return dict(result, lines=lines, waiting=waiting, row_before=change[0][0] if change else "",
+                        row_after=change[0][1] if change else "", platform=None if on else revised_cell)
+        if result["preview_hash"] != preview_hash:
+            raise ValueError("预览哈希不符，请重新预览")
+        sha = membership_push(git, repo["branch"], root, start, raw, revised, store, "更新成员状态", key)  # i18n: letter
+        receipt.unlink(missing_ok=True)
+        with store.edit() as live:
+            if on:
+                live.setdefault("mute_prev_cell", {})[key] = cell
+            else:
+                live.get("mute_prev_cell", {}).pop(key, None)
+            pending = target in live["repos"].get(key, {}).get("pending_warnings", ())
+            refresh_muted(live, key, revised.decode("utf-8"), pending)
+            if on:
+                # What waits here leaves the queue for good, as the card said (quiet_names), as the next scan
+                # would have it; a scan running meanwhile leaves it so (scan.scan).
+                names = store.drop_quiet(live, key)
+                if names:
+                    table = live.setdefault("quiet_names", {})
+                    table[key] = sorted(names.union(table.get(key) or ()))
+    if sha:
+        advance_own(store, repo, git.text("rev-parse", sha + "^"), sha)
+    return dict(ok=True, key=key, on=on, sha=sha, muted=on)
 
 
 def auto_enroll(config, repo, store, runner):

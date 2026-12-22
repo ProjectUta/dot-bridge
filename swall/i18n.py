@@ -579,6 +579,18 @@ _MESSAGES = {
         "User {me}. {unread} unread letters and {errors} malformed letters. Open Dot Bridge for details. AI backend: {label}",
         "ユーザーは {me} です。未読 {unread} 件、形式エラー {errors} 件です。詳細は Dot Bridge で確認してください。AI バックエンド：{label}",
     ),
+    # The session report of a group someone has muted (design §4.6): only in that group's part.
+    "session_muted_self": (
+        "你已静音本群：信照收，不提醒、不算待办（上面的未读不是待办）。",
+        "You have muted this group: letters still come, with no reminders, and none is a to-do (nor the unread "
+        "above).",
+        "このグループはミュート中です。手紙は届きますが通知せず、対応待ちにもしません（上の未読も対応待ちではありません）。",
+    ),
+    "session_muted_others": (
+        "已静音：{names}（不 @、不等回应，群里的决定视为同意）。",
+        "Muted: {names} (not @mentioned, no answer waited for; the group's decisions count as agreed by them).",
+        "ミュート中：{names}（メンションせず、返事も待ちません。グループの決定には同意したものとみなします）。",
+    ),
     "session_checked": (
         "安全墙已检查 {pin}。",
         "Dot Bridge checked {pin}.",
@@ -621,9 +633,12 @@ _MESSAGES = {
         "プレビュー全体をユーザーに示し、同意を得てから send --confirm {digest} を実行してください。",
     ),
     "send_summary": (
-        "群组 {label} ({group})\n收件人 {to}\n未选中 {excluded}\n已退出 {departed}\n类型 {kind}    主题 {subject}    @ 提醒 {mention}",
-        "Group {label} ({group})\nRecipients {to}\nExcluded {excluded}\nDeparted {departed}\nType {kind}    Subject {subject}    Mention {mention}",
-        "グループ {label} ({group})\n宛先 {to}\n対象外 {excluded}\n退会済み {departed}\n種類 {kind}    件名 {subject}    メンション {mention}",
+        "群组 {label} ({group})\n收件人 {to}\n未选中 {excluded}\n已退出 {departed}\n已静音（不在默认收件人） {muted}\n"
+        "类型 {kind}    主题 {subject}    @ 提醒 {mention}",
+        "Group {label} ({group})\nRecipients {to}\nExcluded {excluded}\nDeparted {departed}\n"
+        "Muted (not a default recipient) {muted}\nType {kind}    Subject {subject}    Mention {mention}",
+        "グループ {label} ({group})\n宛先 {to}\n対象外 {excluded}\n退会済み {departed}\nミュート中（既定の宛先外） {muted}\n"
+        "種類 {kind}    件名 {subject}    メンション {mention}",
     ),
     "send_public": (   # the words of the window's send confirmation (common.exposure_send_public)
         "此仓公开：这封信全世界都能看到，删掉了也会留在历史里。",
@@ -977,6 +992,12 @@ _DIAGNOSTICS = {
         "Reply to all (if there are other recipients) or just mark it read.",
         "元の送信者はグループにいない（退出済み、または未参加）ため、送信者だけには返信できません。"
         "全員に返信する（ほかに宛先がある場合）か、既読にするだけにしてください。",
+    ),
+    "原信发件人不在群里（已退出或还没入群），不能只回复他；可以用 --to 名字,名字 选收件人，或仅标已读": (
+        "The original sender is not in the group (left, or has not joined yet), so you cannot reply only to them. "
+        "Choose the recipients with --to NAME,NAME, or just mark it read.",
+        "元の送信者はグループにいない（退出済み、または未参加）ため、送信者だけには返信できません。"
+        "--to 名前,名前 で宛先を選ぶか、既読にするだけにしてください。",
     ),
     "交接单路径无效": (
         "Invalid handoff file path.",

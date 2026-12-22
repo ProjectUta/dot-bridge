@@ -982,7 +982,8 @@ def rebuild_note(store, config, repo, key):
     group, name, fingerprint = json.loads(key)
     item = None
     if group == group_key(repo) and valid_filename(name):
-        item, _ = reviewed_item(config, repo, store.read()["repos"].get(group, {}), name, lang=lang)
+        state = store.read()
+        item, _ = reviewed_item(config, repo, state["repos"].get(group, {}), name, lang=lang, state=state)
     if item is None or item["fingerprint"] != fingerprint:
         raise i18n.coded(ValueError(t("handoff_note_gone", lang)), "stale")
     return handoff_note(store, item, repo, rebuilt=True)

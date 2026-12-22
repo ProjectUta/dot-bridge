@@ -634,6 +634,26 @@
       </div>
     </div>
 
+    <div class="remark-card" id="mute-group-card" role="dialog" aria-label="静音此群" data-i18n-attr="aria-label:groupadmin.mute_title">
+      <div class="remark-head">
+        <strong class="remark-title" id="mute-group-title" data-i18n-js>静音此群</strong>
+        <button class="icon-close" id="close-mute-group-btn" type="button" aria-label="关闭" data-i18n-attr="aria-label:common.close">✕</button>
+      </div>
+      <div class="leave-group-target" id="mute-group-target"></div>
+      <div class="mute-group-lines" id="mute-group-lines"></div>
+      <label class="mute-group-platform is-hidden-el" id="mute-group-platform-row" for="mute-group-platform">
+        <span class="setting-label" data-i18n="groupadmin.unmute_platform_label">平台恢复为</span>
+        <input class="remark-input" id="mute-group-platform" type="text" maxlength="60" autocomplete="off" spellcheck="false">
+      </label>
+      <div class="mute-group-files" id="mute-group-files"></div>
+      <div class="card-error"><div class="sheet-error is-hidden-el" id="mute-group-error" role="alert"></div></div>
+      <div class="remark-actions remark-actions--split">
+        <button class="btn-soft" id="cancel-mute-group-btn" type="button" data-i18n="common.cancel">取消</button>
+        <button class="btn-soft is-hidden-el" id="retry-mute-group-btn" type="button" data-i18n="common.retry">重试</button>
+        <button class="composer-send remark-save-btn" id="confirm-mute-group-btn" type="button" disabled data-i18n-js>静音此群</button>
+      </div>
+    </div>
+
     <div class="remark-card workdir-card" id="workdir-card" role="dialog" aria-label="工作目录" data-i18n-attr="aria-label:groupadmin.workdir_title">
       <div class="remark-head">
         <strong class="remark-title" data-i18n="groupadmin.workdir_title">工作目录</strong>

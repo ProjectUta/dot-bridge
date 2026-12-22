@@ -17,7 +17,8 @@ from .groups import analysis_allowed, default_label, group_key, group_label
 from .migration import migrate
 from .analyze import SCHEMA_VERSION, analysis_cache_matches, analyze_letter, gather_context, prior_risk, reviewed_letters
 from .gitio import Git, GitError, checked_sha
-from .parser import FormatError, parse_absent, parse_departed, parse_roster, parse_letter, same_except_ticks, valid_filename
+from .parser import (FormatError, Membership, effective_muted, membership, muted_here, parse_letter, refresh_muted,
+                     same_except_ticks, valid_filename)
 from .send import forget_own, gh_command, letter_timestamp_and_title, owed_mentions, retry_mentions
 from .locations import reviewed_copy
 from .state import FileLock, LockBusy, handed, pending_keys, queued_reads, quiet_keys, read_json, review_count
@@ -271,8 +272,10 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
     return list(warnings), authors, commits
 
 
-def warning_line(group, base, pin, warnings, root=bridgeroot.DEFAULT_ROOT):
-    """会话报告只列固定类别和总数，路径和修改人留在审核窗口。root：群根，信件、名单、状态文件按它认。"""
+def warning_line(group, base, pin, warnings, root=bridgeroot.DEFAULT_ROOT, details=None):
+    """会话报告只列固定类别和总数，路径和修改人留在审核窗口。root：群根，信件、名单、状态文件按它认。
+    details: the scan's warning_changes; a roster whose only change is one member's own cell into or out of 已静音
+    (changes.member_status) is 成员状态, any other roster change 成员约定."""
     if not warnings:
         return ""
     own = bridgeroot.paths(root)
@@ -289,6 +292,8 @@ def warning_line(group, base, pin, warnings, root=bridgeroot.DEFAULT_ROOT):
             counts["收件箱"] += 1  # i18n: cli
         elif path.startswith("scripts/") or path.lower().endswith((".py", ".sh", ".ps1", ".bat", ".cmd", ".js")):
             counts["脚本"] += 1  # i18n: cli
+        elif path == own.contracts and ((details or {}).get(path) or {}).get("member_status"):
+            counts["成员状态"] += 1  # i18n: cli
         elif path == own.contracts:
             counts["成员约定"] += 1  # i18n: cli
         elif path == own.group_info:
@@ -342,6 +347,14 @@ def ack(store, group, sha, paths=None):
         record.pop("author_base", None)
         record.pop("merge_id", None)
         record.pop("merge_pending", None)
+        if inputs.get("path"):
+            # Reviewed now, nothing left to review: who has muted the group takes effect (refresh_muted).
+            try:
+                text = Git(inputs["path"]).contracts(sha, own.root).decode("utf-8")
+            except (GitError, OSError, ValueError):
+                text = None
+            if text is not None:
+                refresh_muted(state, group, text, False)
         # Restart reminder timing, but keep the identities already presented.
         # Old mail must not steal focus from a warning on the next scan.
         previous = state.pop("last_ui_launch", None)
@@ -374,9 +387,9 @@ class Snapshot:
         self.status_blob = status_blob
         own = bridgeroot.paths(root)
         contracts = git.contracts(pinned, root).decode()
-        self.roster = parse_roster(contracts)
-        self.active = self.roster - parse_absent(contracts)
-        self.departed = parse_departed(contracts)
+        self.contracts = contracts
+        members = Membership(contracts)
+        self.roster, self.active, self.departed = members.roster, members.active, members.departed
         self.inbox = git.objects(pinned, own.inbox)
         self.targets = {name for name, (mode, _, _) in self.inbox.items()
                         if mode in (b"100644", b"100755")}
@@ -475,9 +488,11 @@ def resident_notifications():
 def maybe_launch_ui(store, repos, launch, config=None):
     """config: config.json as the scan read it; None: this installation's (toolrun.configuration), as main.py health
     reads it. Judged against none, every installed copy would count as paused (backends.mode)."""
+    from .notices import LETTER, reminds
     # The tray needs fresh letter identities even while the review window is open.
     state, items = store.snapshot(tray_repos=[group_key(repo) for repo in repos])
     settings = prefs.load(store.data)
+    mes = {group_key(repo): repo.get("me") for repo in repos}
 
     if resident_notifications():
         # The resident consumes identities, never untrusted message bodies. Manual checks when
@@ -491,7 +506,7 @@ def maybe_launch_ui(store, repos, launch, config=None):
         errors = {store.item_key(item) for item in items if item.get("format_error")}
         security = pending.difference(state.get("tray_letters", ())) | errors
         mail = {store.item_key(item) for item in items
-                if backends.reminder_setting(settings, item["repo"])[0] != "dnd"} - security
+                if reminds(settings, state, item["repo"], LETTER, mes.get(item["repo"]))} - security
         # Confirming a warning starts the reminder timing again (ack), but does not make the letters new.
         previous = set((state.get("last_ui_launch") or {}).get("attention", ())).union(
             state.get("attention_before_ack", ()))
@@ -508,9 +523,9 @@ def maybe_launch_ui(store, repos, launch, config=None):
         _hook("note_ui", "ok")
         return
 
-    # 托盘保留完整队列，只有允许提醒的群参与弹窗去重和焦点选择。
-    groups = {group for group in state["tray_repos"]
-              if backends.reminder_setting(settings, group)[0] != "dnd"}
+    # 托盘保留完整队列，只有允许提醒的群的信参与弹窗去重和焦点选择。Warnings and malformed letters are of the security
+    # kind (notices.reminds): they remind in every group, in do not disturb too, as on Windows.
+    groups = {group for group in state["tray_repos"] if reminds(settings, state, group, LETTER, mes.get(group))}
     # Normal unread mail stays in the drawer/tray. Local format errors and
     # repository warnings still need attention even without analysis.
     if config is None:
@@ -520,9 +535,10 @@ def maybe_launch_ui(store, repos, launch, config=None):
         except (OSError, ValueError, RecursionError):
             config = None   # unreadable: paused, as the scan is then
     no_ai = backends.mode(config, settings).backend == "none"
-    items = [item for item in items if item["repo"] in groups and (not no_ai or item.get("format_error"))]
+    items = [item for item in items if (item["repo"] in groups or item.get("format_error"))
+             and (not no_ai or item.get("format_error"))]
     letters = [store.item_key(item) for item in items]
-    attention = pending_keys(dict(state, tray_repos=groups, tray_letters=letters))
+    attention = pending_keys(dict(state, tray_letters=letters))
     if not attention:
         return
 
@@ -573,6 +589,13 @@ def maybe_launch_ui(store, repos, launch, config=None):
     with store.edit() as state:
         state["last_ui_launch"] = {"time": now, "attention": sorted(attention)}
         state.pop("attention_before_ack", None)
+
+
+def _roster_pending(warnings, root):
+    """Whether the group's roster at the commit checked waits for review (refresh_muted): a warning on it, the whole
+    first review, or a range that could not be compared."""
+    return bool({bridgeroot.paths(root).contracts, changes.FIRST_BRIDGE, changes.FIRST_RUN,
+                 changes.COMPARE_ERROR}.intersection(warnings or ()))
 
 
 def _retire_published(state, group, observed):
@@ -690,7 +713,9 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     inputs["scope"] = repo.get("scope", "repo")
                     if "subgroup" in repo:   # so that bridge_root(inputs) is the group's root (ack, changes)
                         inputs["subgroup"] = repo["subgroup"]
-                    inputs["membership_version"] = 1
+                    # 2: who has muted the group counts (parser.Membership): a scan of each group once after the
+                    # upgrade works it out, even with nothing new on the remote (_unchanged).
+                    inputs["membership_version"] = 2
                     inputs["protocol_major"] = max(groupadmin.SUPPORTED_VERSIONS)
                     inputs["readonly"] = bool(repo.get("readonly"))
                     inputs["analysis_language"] = lang
@@ -803,6 +828,18 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                         statuscheck.safe_blob(prior_status, f"{repo['me']}.md"), root)
                     if repo.get("scope") != "bridge" and repo["me"] not in snapshot.roster:
                         raise ValueError("配置中的本机用户不在成员名单")
+                    # Who has muted the group, in effect as of this commit (refresh_muted writes it when the scan is
+                    # through): another member's mute waits for review, an unmute does not.
+                    muted_now = effective_muted(snapshot.contracts, state.get("muted", {}).get(group),
+                                                _roster_pending(record.get("pending_warnings", ()), root))
+                    members = Membership(snapshot.contracts, muted=muted_now)
+                    # Muted here: the letters in the inbox now (quiet_names) are never queued, so never reminded of,
+                    # not even once unmuted, ticked by another member meanwhile (design §4.4). Gone from the inbox,
+                    # a name goes from the list too.
+                    letter_names = {name for name in snapshot.inbox if name.endswith(".md")}
+                    quiet = letter_names.intersection(state.get("quiet_names", {}).get(group) or ())
+                    if repo["me"] in members.muted:
+                        quiet = letter_names
                     allowed = analysis_allowed(repo, record)
                     # Unread on this device only (Store.mark_unread_here): its receipt is ticked on the remote, and it
                     # waits all the same, also once moved to archive/ (critic M2).
@@ -826,6 +863,14 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         # Not popped when not addressed: what stays in previous is read elsewhere (below).
                         if not addressed:
                             continue
+                        if name in quiet and not invalid and key not in local:
+                            # Not one to remind of (quiet): taken out of the queue (one there from before muting goes,
+                            # as the mute card says), and not as read either (not handled, not background for the AI).
+                            # One ignored keeps its item, to be unignored. Marked as unread here, it waits as asked.
+                            old = previous.pop(name, None)
+                            if old and state["handled"].get(store.item_key(old)) != "ignored":
+                                store.remove_stale(old)
+                            continue
                         # Popped before the handled check (critic M5): a handled letter whose queue item is kept
                         # (ignored) still waits for me, and is not taken as read elsewhere below.
                         old = previous.pop(name, {})
@@ -845,7 +890,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                     parsed=None if invalid else dict(
                                         sender=parsed.sender, to=parsed.to, type=parsed.type, body=parsed.body,
                                         departed=parsed.sender in snapshot.departed,
-                                        active_to=[n for n in parsed.to if n in snapshot.active]),
+                                        active_to=[n for n in parsed.to if n not in members.skip]),
                                     format_error=parsed.reason if invalid else None,
                                     analysis_version=SCHEMA_VERSION, analysis_language=lang, analysis_me=repo["me"],
                                     analysis_backend=old.get("analysis_backend", "claude") if cached else None,
@@ -951,6 +996,18 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             live.setdefault("activity_at", {})[group] = time.time()
                         _retire_published(live, group, published)
                         forget_own(live, group, observed_own)
+                        # Who has muted the group changed while this scan ran: this device's own mute or unmute was
+                        # pushed (bridgeadmin.mute) or a review acknowledged (ack), on a roster newer than this
+                        # scan's or as reviewed now. That stays (not refresh_muted below); muted here now, what this
+                        # scan queued meanwhile leaves the queue, as the push took out what waited then.
+                        meanwhile = (live.get("muted") or {}).get(group) != (state.get("muted") or {}).get(group)
+                        if meanwhile and muted_here(live, group, repo["me"]):
+                            quiet = quiet | letter_names
+                            store.drop_quiet(live, group, quiet)
+                        if quiet:
+                            live.setdefault("quiet_names", {})[group] = sorted(quiet)
+                        else:
+                            live.get("quiet_names", {}).pop(group, None)
                         live_repo = live["repos"][group]
                         live_repo["inbox_oids"] = {name: oid for name, (mode, _, oid) in snapshot.inbox.items()
                                                   if mode in (b"100644", b"100755")}
@@ -977,6 +1034,11 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                                 from .groupadmin import update_copy
                                 update_copy(store, group, inputs, pin)
                                 live_repo["approved_sha"] = pin
+                        # A review acknowledged meanwhile counts (scan.ack cleared its warning); one that changed who is
+                        # muted wrote that already (meanwhile).
+                        if not meanwhile:
+                            refresh_muted(live, group, snapshot.contracts,
+                                          _roster_pending(live_repo.get("pending_warnings", ()), root))
                         target = live_repo.pop("pending_upgrade_notice", None)
                         if target and not live_repo["pending_warnings"]:
                             params = dict(label=group_label(repo, groupinfo.of(live, group)), version=target)
@@ -1089,7 +1151,7 @@ def _snapshot_report(config, repo, store, git, gh_runner):
     previous = changes.scoped_record(local["repos"].get(group_key(repo), {}), repo)
     root = bridgeroot.bridge_root(repo)
     banner = warning_line(group_key(repo), previous.get("warning_base"), previous.get("last_sha"),
-                          previous.get("pending_warnings", []), root)
+                          previous.get("pending_warnings", []), root, previous.get("warning_changes"))
     warnings, _, _ = warnings_since(git, previous, pin, config, repo, gh_runner, include_pending=False,
                                     subgroups_hidden=bridgeroot.subgroups_hidden(store, group_key(repo), repo),
                                     own_commits=_own_commits(local, group_key(repo)))
@@ -1123,6 +1185,12 @@ def _snapshot_report(config, repo, store, git, gh_runner):
             unread += me in snapshot.active and parsed.receipts.get(me) is False
     report = "[bridge] " + i18n.t("session_inbox", lang, me=me, unread=unread, errors=errors,
                                    label=mode)
+    members = membership(local, group_key(repo), snapshot.contracts)
+    if me in members.muted:
+        report += "\n[bridge] " + i18n.t("session_muted_self", lang)
+    others = [name for name in members.names if name in members.muted and name != me]
+    if others:
+        report += "\n[bridge] " + i18n.t("session_muted_others", lang, names=", ".join(others))
     if repoinfo.exposure(local, repo.get("github")) == repoinfo.PUBLIC:
         report += "\n[bridge] " + i18n.t("session_public", lang)
     checked = checked_sha(previous)
@@ -1257,8 +1325,8 @@ def install_selftest(config, store, lang="zh"):
         try:
             contracts = (Git(repo["path"], create_hooks=False)
                          .contracts(sha, bridgeroot.bridge_root(repo)).decode("utf-8"))
-            active = parse_roster(contracts) - parse_absent(contracts)
-            lines.append(say("member" if repo["me"] in active else "not_member", group=key, sha=sha))
+            lines.append(say("member" if repo["me"] in Membership(contracts).active else "not_member", group=key,
+                             sha=sha))
         except (OSError, RuntimeError, ValueError):
             lines.append(say("roster_unreadable", group=key))
     return _runtime_checks(config, store.data, lines, good, installing=True, lang=lang)

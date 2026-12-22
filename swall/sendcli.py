@@ -64,17 +64,20 @@ def _reply(git, root, pin, name, roster, limit):
     raise ValueError("请指定已审副本中的有效信件")
 
 
-def _recipients(active, reply, selection):
+def _recipients(active, reply, selection, me, members):
+    """active: a new letter's default recipients (parser.Membership.everyone: those muted left out). A reply goes to
+    its default as the chat card's Reply has it (parser.reply_defaults): the sender, muted or not; none other instead
+    when the sender is not in the group (choose with --to)."""
     if selection == "all":
         return active
     if selection is not None:
         return [name.strip() for name in selection.split(",")]
-    # chat.js resolveDefaultReplySender, including its reply-all fallback.
     if reply is None:
         return active
-    if reply.sender in active:
-        return [reply.sender]
-    return [who for who in reply.to if who in active] or active
+    default = parser.reply_defaults(reply, me, members)[0]
+    if not default:
+        raise ValueError("原信发件人不在群里（已退出或还没入群），不能只回复他；可以用 --to 名字,名字 选收件人，或仅标已读")
+    return default
 
 
 def _profile_diff(git, tip, preview):
@@ -128,19 +131,19 @@ def _build(config, repo, store, saved, gh_runner):
         pin = tip   # only other groups' folders changed since the review: draft on the remote's latest commit
     contracts = git.contracts(pin, root).decode("utf-8")
     roster = parser.roster_table(contracts)
-    absent = parser.parse_absent(contracts)
-    departed = parser.parse_departed(contracts)
-    active = [name for name in roster if name != repo["me"] and name not in absent]
+    members = parser.membership(store.read(), group_key(repo), contracts)
+    active = members.everyone(repo["me"])
     reply_to = options["reply_to"]
     reply = None if reply_to is None else _reply(git, root, pin, reply_to, roster, config["max_letter_bytes"])
-    recipients = _recipients(active, reply, options["to"])
+    recipients = _recipients(active, reply, options["to"], repo["me"], members)
     draft = dict(recipients=recipients, letter_type=options["type"], subject=options["subject"],
                  body=options["body"], mention=options["mention"], reply_to=reply_to)
     preview = send.compose_preview(config, repo, store, **draft, filename=filename, reviewed=pin)
     name = preview["filename"]
     preview.update(group=group_key(repo), label=group_label(repo), subject=send.letter_topic(name),
                    excluded=[n for n in roster if n not in preview["to"]],
-                   departed=[n for n in roster if n in departed])
+                   departed=[n for n in roster if n in members.departed],
+                   muted=[n for n in roster if n in members.muted and n != repo["me"]])
     preview["status_diff"] = _profile_diff(git, pin, preview)
     draft.update(expected_filename=name, expected_sha256=preview["sha256"],
                  expected_status_sha256=preview["status_sha256"])
@@ -337,6 +340,7 @@ def _print(result, lang):
         return
     print(t("summary", group=result["group"], label=result["label"], to=", ".join(result["to"]),
             excluded=", ".join(result["excluded"]) or "—", departed=", ".join(result["departed"]) or "—",
+            muted=", ".join(result.get("muted") or ()) or "—",
             kind=result["type"], subject=result["subject"], mention="yes" if result["mention"] else "no"))
     if result.get("exposure_note"):   # in the summary the user is shown
         print(result["exposure_note"])

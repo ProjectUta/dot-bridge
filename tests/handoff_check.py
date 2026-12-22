@@ -152,7 +152,7 @@ class HandoffJourney(RepositoryFixture):
             state["repos"][GROUP] = dict(checked_sha=self.sha, approved_sha=self.sha,
                                          scan_inputs={"me": "Wren"})
         for name in (FIRST, SECOND):
-            item = send.inbox_read_item(self.api._config, self.api._repos[GROUP], self.sha, name)
+            item = send.inbox_read_item(self.api._config, self.api._repos[GROUP], self.sha, name, state=None)
             raw = self.reader.blob(self.sha, f"{INBOX}/{name}").decode()
             self.store.put(dict(item, raw=raw, parsed={"sender": "Fern", "to": ["Wren"], "type": "请求",
                                                        "body": raw}))

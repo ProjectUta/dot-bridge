@@ -122,6 +122,19 @@
   var cancelLeaveGroupBtnEl = document.getElementById("cancel-leave-group-btn");
   var closeLeaveGroupBtnEl = document.getElementById("close-leave-group-btn");
 
+  var muteGroupCardEl = document.getElementById("mute-group-card");
+  var muteGroupTitleEl = document.getElementById("mute-group-title");
+  var muteGroupTargetEl = document.getElementById("mute-group-target");
+  var muteGroupLinesEl = document.getElementById("mute-group-lines");
+  var muteGroupPlatformRowEl = document.getElementById("mute-group-platform-row");
+  var muteGroupPlatformEl = document.getElementById("mute-group-platform");
+  var muteGroupFilesEl = document.getElementById("mute-group-files");
+  var muteGroupErrorEl = document.getElementById("mute-group-error");
+  var confirmMuteGroupBtnEl = document.getElementById("confirm-mute-group-btn");
+  var retryMuteGroupBtnEl = document.getElementById("retry-mute-group-btn");
+  var cancelMuteGroupBtnEl = document.getElementById("cancel-mute-group-btn");
+  var closeMuteGroupBtnEl = document.getElementById("close-mute-group-btn");
+
   var workdirCardEl = document.getElementById("workdir-card");
   var workdirTargetEl = document.getElementById("workdir-target");
   var workdirNowEl = document.getElementById("workdir-now");
@@ -988,6 +1001,11 @@
     leaveLoading: false,
     leaveBusy: false,
     leaveRequest: 0,
+    // The mute card ({group, label, on, previewHash, platform: what the preview put back, reload}), while open.
+    muteTarget: null,
+    muteLoading: false,
+    muteBusy: false,
+    muteRequest: 0,
     // The working folder card: the group it is about while it is open ({group, label, workdir, own: the card has
     // changed the folder itself}), and whether a call it made is out. workdirAsk counts the times it was asked to
     // open or close, so the folders found that come back for an earlier one do not open it. Escape, a menu or a
@@ -1182,7 +1200,7 @@
     if (isOpen(inviteSheetEl)) return [document.getElementById("invite-footer")];
     if (isOpen(groupInfoSheetEl)) return [document.getElementById("group-info-footer")];
     if (isOpen(noticeSheetEl)) return [noticeFooterEl];
-    var card = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, workdirCardEl].find(isOpen);
+    var card = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, muteGroupCardEl, workdirCardEl].find(isOpen);
     // There is room for a toast between a card and the sidebar's footer, unless the window is low.
     if (card && footerEl.getBoundingClientRect().top - card.getBoundingClientRect().bottom < 60) {
       return [card.querySelector(".setting-update-actions, .remark-actions")];
@@ -1536,13 +1554,17 @@
   }
 
   function closeAllCards() {
-    if (state.leaveBusy) return;
+    if (state.leaveBusy || state.muteBusy) return;
     closeContextMenu();
     resetRemarksState();
     if (settingApiKeyEl) settingApiKeyEl.value = "";
     state.leaveRequest += 1;
     state.leaveLoading = false;
-    var cards = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, workdirCardEl, cardBackdropEl];
+    state.muteRequest += 1;
+    state.muteLoading = false;
+    state.muteTarget = null;
+    var cards = [remarkCardEl, hotkeyCardEl, settingsCardEl, leaveGroupCardEl, muteGroupCardEl, workdirCardEl,
+      cardBackdropEl];
     cards.forEach(function (el) {
       if (!el) return;
       el.classList.remove("is-open");
@@ -2076,6 +2098,7 @@
       hotkeyCardEl.classList.contains("is-open") ||
       settingsCardEl.classList.contains("is-open") ||
       (leaveGroupCardEl && leaveGroupCardEl.classList.contains("is-open")) ||
+      (muteGroupCardEl && muteGroupCardEl.classList.contains("is-open")) ||
       (workdirCardEl && workdirCardEl.classList.contains("is-open"))
     );
   }
@@ -2092,7 +2115,7 @@
       state.renamingGroup ||
       isCloseAskOpen() || isAppUpdateModalOpen() || isUpgradeModalOpen() ||
       (devicesCtrl && devicesCtrl.isModalOpen()) ||
-      [remarkCardEl, hotkeyCardEl, leaveGroupCardEl, workdirCardEl].some(isOpen));
+      [remarkCardEl, hotkeyCardEl, leaveGroupCardEl, muteGroupCardEl, workdirCardEl].some(isOpen));
   }
 
   function setRemindExpanded(open) {
@@ -2996,6 +3019,14 @@
     });
   }
 
+  // Why the menu cannot mute the group (bridgeadmin.can_mute's reason), said in the item's tooltip.
+  var MUTE_REASON_KEYS = {
+    readonly: "shell.mute_reason_readonly",
+    not_member: "shell.mute_reason_not_member",
+    not_joined: "shell.mute_reason_not_joined",
+    departed: "shell.mute_reason_departed"
+  };
+
   function openGroupMenu(groupObj, x, y, rowEl, opts) {
     if (!groupContextMenuEl || !groupObj || !drawerEl) return;
     closeGroupMenu();
@@ -3034,9 +3065,12 @@
 
     addMenuDivider(groupContextMenuEl);
 
+    // Muted, the reminder modes stay (the menu keeps its height) but none can be chosen: nothing reminds of the
+    // group's letters while it is muted.
+    var isMuted = groupObj.muted === true;
     var remindTitle = document.createElement("div");
     remindTitle.className = "group-menu-section";
-    remindTitle.textContent = T("shell.remind_mode");
+    remindTitle.textContent = T(isMuted ? "shell.remind_mode_muted" : "shell.remind_mode");
     groupContextMenuEl.appendChild(remindTitle);
 
     var isFollow = groupObj.reminder_follow !== false;
@@ -3049,6 +3083,7 @@
       iconId: "icon-remind-follow-tpl",
       role: "menuitemradio",
       checked: isFollow,
+      disabled: isMuted,
       onClick: function () {
         selectGroupReminderMode(groupObj, "follow");
       }
@@ -3065,6 +3100,7 @@
         iconId: entry.iconId,
         role: "menuitemradio",
         checked: !isFollow && activeGroupMode === entry.id,
+        disabled: isMuted,
         onClick: function () {
           selectGroupReminderMode(groupObj, entry.id);
         }
@@ -3103,6 +3139,19 @@
       onClick: function () {
         closeGroupMenu();
         openInviteSheet(groupObj, false);
+      }
+    }));
+
+    // Mute or unmute (a push of the user's own row): the backend says whether it can, and why not (can_mute).
+    var canMute = groupObj.can_mute === true;
+    var muteWhyNot = MUTE_REASON_KEYS[groupObj.mute_reason];
+    groupContextMenuEl.appendChild(createMenuItem({
+      label: T(isMuted ? "shell.menu_unmute" : "shell.menu_mute"),
+      disabled: !canMute,
+      title: canMute ? "" : (muteWhyNot ? T(muteWhyNot) : ""),
+      onClick: function () {
+        closeGroupMenu();
+        openMuteCard(groupObj, false);
       }
     }));
 
@@ -3547,7 +3596,15 @@
         indicators.appendChild(errIcon);
       }
 
-      if (unreadCount > 0) {
+      if (unreadCount > 0 && g.muted === true) {
+        // Muted: the tag says it, no count (its letters wait for nothing). The count keeps its place unseen, as the
+        // row is as high with it: muting or unmuting moves no row below (design §5.6).
+        var placeEl = document.createElement("span");
+        placeEl.className = "pill-unread is-placeholder";
+        placeEl.setAttribute("aria-hidden", "true");
+        placeEl.textContent = String(unreadCount);
+        indicators.appendChild(placeEl);
+      } else if (unreadCount > 0) {
         var unreadEl = document.createElement("span");
         unreadEl.className = "pill-unread" + (newCount > 0 ? " is-new" : "");
         unreadEl.textContent = String(unreadCount);
@@ -3977,6 +4034,9 @@
         readonly_reason: g.readonly_reason || "",
         awaiting_write: Boolean(g.awaiting_write),
         exposure: g.exposure || "",
+        muted: g.muted === true,
+        can_mute: g.can_mute === true,
+        mute_reason: g.mute_reason || "",
         band: g.band || "",
         shown_name: g.shown_name || "",
         renamed: Boolean(g.renamed),
@@ -5325,7 +5385,9 @@
 
     var tagSpan = document.createElement("span");
     tagSpan.className = "preview-file-tag";
-    if (isEmpty) {
+    if (typeof opts.tag === "string") {   // what the item shows is not the file (the mute card's two lines)
+      tagSpan.textContent = opts.tag;
+    } else if (isEmpty) {
       tagSpan.textContent = T("groupadmin.file_empty_tag");
     } else {
       tagSpan.textContent = getUtf8ByteLength(content) + " B";
@@ -6562,6 +6624,159 @@
     });
   }
 
+  /* ====== 静音 / 解除静音卡 ====== */
+
+  // Without the preview there is nothing to confirm: the card offers to load it again in place of pushing.
+  function showMuteRetry(failed) {
+    retryMuteGroupBtnEl.classList.toggle("is-hidden-el", !failed);
+    confirmMuteGroupBtnEl.classList.toggle("is-hidden-el", failed);
+  }
+
+  // The card's lines (the backend's, in the page's language) and the change to push, folded as a new bridge's files.
+  function applyMutePreview(target, res) {
+    target.previewHash = typeof res.preview_hash === "string" ? res.preview_hash : "";
+    clearChildren(muteGroupLinesEl);
+    (Array.isArray(res.lines) ? res.lines : []).forEach(function (line) {
+      var p = document.createElement("p");
+      p.className = "remark-desc";
+      p.textContent = String(line);
+      muteGroupLinesEl.appendChild(p);
+    });
+    if (!target.on && target.platform === null && typeof res.platform === "string") {
+      target.platform = res.platform;
+      muteGroupPlatformEl.value = res.platform;
+    }
+    muteGroupPlatformRowEl.classList.toggle("is-hidden-el", target.on);
+    clearChildren(muteGroupFilesEl);
+    var files = res.files && typeof res.files === "object" ? Object.keys(res.files) : [];
+    if (files.length && (res.row_before || res.row_after)) {
+      muteGroupFilesEl.appendChild(createFileAccordionItem({
+        path: T("groupadmin.mute_changes") + " · " + files[0],
+        content: "- " + (res.row_before || "") + "\n+ " + (res.row_after || ""),
+        tag: getUtf8ByteLength(String(res.files[files[0]] || "")) + " B",   // the file pushed, not these lines
+        expanded: Boolean(target.filesOpen),
+        onToggle: function (isOpen) { target.filesOpen = isOpen; }
+      }));
+    }
+    confirmMuteGroupBtnEl.disabled = !target.previewHash;
+    showMuteRetry(false);
+  }
+
+  function askMutePreview(target, platform) {
+    return askInPageLanguage(function () {
+      return window.DotBridgeData.mutePreview(target.group, target.on, target.on ? null : platform);
+    }, function () { return state.muteTarget === target; });
+  }
+
+  function openMuteCard(groupObj, instant) {
+    if (!groupObj || !groupObj.group) return;
+    closeGroupMenu();
+    closeAllCards();
+    var reqId = ++state.muteRequest;
+    var target = {
+      group: groupObj.group,
+      label: groupObj.label || groupObj.group,
+      on: groupObj.muted !== true,
+      previewHash: "",
+      platform: null,
+      filesOpen: false
+    };
+    state.muteTarget = target;
+    state.muteBusy = false;
+    state.muteLoading = true;
+    sayText(muteGroupTitleEl, target.on ? "groupadmin.mute_title" : "groupadmin.unmute_title");
+    clearChildren(muteGroupTargetEl);
+    var labelEl = document.createElement("div");
+    labelEl.className = "leave-group-label";
+    labelEl.textContent = target.label;
+    muteGroupTargetEl.appendChild(labelEl);
+    if (target.label !== target.group) {
+      var keyEl = document.createElement("div");
+      keyEl.className = "leave-group-key";
+      keyEl.textContent = target.group;
+      muteGroupTargetEl.appendChild(keyEl);
+    }
+    clearChildren(muteGroupLinesEl);
+    var loading = document.createElement("p");
+    loading.className = "remark-desc";
+    muteGroupLinesEl.appendChild(loading);
+    sayText(loading, "groupadmin.mute_loading");
+    muteGroupPlatformEl.value = "";
+    muteGroupPlatformRowEl.classList.add("is-hidden-el");
+    clearChildren(muteGroupFilesEl);
+    setBoxMessage(muteGroupErrorEl, "");
+    confirmMuteGroupBtnEl.disabled = true;
+    sayText(confirmMuteGroupBtnEl, target.on ? "groupadmin.mute_title" : "groupadmin.unmute_title");
+    showMuteRetry(false);
+    cancelMuteGroupBtnEl.disabled = false;
+    closeMuteGroupBtnEl.disabled = false;
+    showFloatingCard(muteGroupCardEl, Boolean(instant));
+
+    askMutePreview(target, null).then(function (res) {
+      if (reqId !== state.muteRequest || state.muteTarget !== target) return;
+      state.muteLoading = false;
+      if (!res || res.ok === false) {
+        clearChildren(muteGroupLinesEl);
+        sayBox(muteGroupErrorEl, function () { return joinError(res, "groupadmin.mute_preview_failed"); });
+        confirmMuteGroupBtnEl.disabled = true;
+        showMuteRetry(true);
+        return;
+      }
+      applyMutePreview(target, res);
+    });
+  }
+
+  function confirmMute() {
+    var target = state.muteTarget;
+    if (state.muteBusy || state.muteLoading || !target || !target.previewHash) return;
+    state.muteBusy = true;
+    setBoxMessage(muteGroupErrorEl, "");
+    confirmMuteGroupBtnEl.disabled = true;
+    sayText(confirmMuteGroupBtnEl, "groupadmin.muting_btn");
+    cancelMuteGroupBtnEl.disabled = true;
+    closeMuteGroupBtnEl.disabled = true;
+    var typed = target.on ? null : muteGroupPlatformEl.value.trim();
+
+    // A reload for a language switch finishes first. A platform typed since the preview is previewed again, and
+    // that is what is pushed.
+    Promise.resolve(target.reload).then(function () {
+      if (target.on || typed === target.platform) return { ok: true, preview_hash: target.previewHash };
+      return askMutePreview(target, typed).then(function (res) {
+        if (res && res.ok !== false) target.platform = typed;
+        return res;
+      });
+    }).then(function (res) {
+      if (!res || res.ok === false) return res;
+      return window.DotBridgeData.muteConfirm(target.group, target.on, res.preview_hash, typed, true);
+    }).then(function (res) {
+      state.muteBusy = false;
+      if (state.muteTarget !== target) return;
+      if (!res || res.ok === false) {
+        confirmMuteGroupBtnEl.disabled = false;
+        sayText(confirmMuteGroupBtnEl, target.on ? "groupadmin.mute_title" : "groupadmin.unmute_title");
+        cancelMuteGroupBtnEl.disabled = false;
+        closeMuteGroupBtnEl.disabled = false;
+        sayBox(muteGroupErrorEl, function () { return joinError(res, "groupadmin.mute_failed"); });
+        return;
+      }
+      closeAllCards();
+      showToast(T(target.on ? "shell.mute_pushed_toast" : "shell.unmute_pushed_toast", { group: target.label }));
+      state.lastRenderSig = "";
+      refresh();
+    });
+  }
+
+  // A language switch asks for the card's lines again and draws them in place; what was typed stays.
+  function reloadMutePreview() {
+    var target = state.muteTarget;
+    if (!target || state.muteBusy || state.muteLoading || target.reload || !target.previewHash) return;
+    target.reload = askMutePreview(target, target.platform).catch(function () { return null; }).then(function (res) {
+      target.reload = null;
+      if (state.muteTarget !== target || !res || res.ok === false) return;
+      applyMutePreview(target, res);
+    });
+  }
+
   function confirmLeaveGroup() {
     if (state.leaveBusy || state.leaveLoading || !state.leaveTarget || !state.leaveTarget.previewHash) return;
     var target = state.leaveTarget;
@@ -6631,6 +6846,7 @@
   DotBridgeI18n.onChange(function () {
     resayPanelTexts();
     reloadLeavePreview();
+    reloadMutePreview();
     if (state.addFlow.open) {
       renderAddGroupSheet();
       if (state.addFlow.step === "bridge-preview" && state.addFlow.bridgePreview) renderBridgePreviewContent();
@@ -11036,6 +11252,8 @@
       openGroupInfoSheet(firstWritable, true);
     } else if (openParam === "leave" && groups[0]) {
       openLeaveGroupCard(groups[0], true);
+    } else if (openParam === "mute" && firstWritable) {
+      openMuteCard(firstWritable, true);
     } else if (openParam === "workdir" && groups[0]) {
       var qWorkdirGroup = window.DotBridgeData.getQueryParam("group");
       openWorkdirCard(groups.find(function (g) { return g && g.group === qWorkdirGroup; }) || groups[0], true);
@@ -12121,6 +12339,16 @@
   leaveGroupCardEl.addEventListener("keydown", blockEnterKey);
   confirmLeaveGroupBtnEl.addEventListener("keydown", blockEnterKey);
   confirmLeaveGroupBtnEl.addEventListener("click", confirmLeaveGroup);
+
+  closeMuteGroupBtnEl.addEventListener("click", closeAllCards);
+  cancelMuteGroupBtnEl.addEventListener("click", closeAllCards);
+  retryMuteGroupBtnEl.addEventListener("click", function () {
+    var target = state.muteTarget;
+    if (target) openMuteCard({ group: target.group, label: target.label, muted: !target.on }, true);
+  });
+  muteGroupCardEl.addEventListener("keydown", blockEnterKey);
+  confirmMuteGroupBtnEl.addEventListener("keydown", blockEnterKey);
+  confirmMuteGroupBtnEl.addEventListener("click", confirmMute);
 
   document.getElementById("close-workdir-btn").addEventListener("click", closeAllCards);
   workdirInputEl.addEventListener("keydown", function (ev) {

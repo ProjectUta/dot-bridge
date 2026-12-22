@@ -1,6 +1,7 @@
 /* Dot Bridge v2: the small tags at the end of a group's name line. One builder for the group's row on the sidebar
  * (drawer.js) and the chat card's title (chat.js), so both show the same tags: "Public" for a group whose
- * repository is public (exposure). A tag added later (muted) is added here once. Only what is so is tagged. */
+ * repository is public (exposure), "Muted" for one the user has muted (muted: in effect here). A tag added later is
+ * added here once. Only what is so is tagged. */
 (function () {
   "use strict";
 
@@ -11,6 +12,10 @@
     var tags = [];
     if (g && g.exposure === "public") {
       tags.push({ cls: "is-public", text: "common.exposure_public_tag", tip: "common.exposure_public_tip" });
+    }
+    // is-silenced, not is-muted: "muted" already names a look (--ink-muted, .status-pill--muted, .is-muted).
+    if (g && g.muted === true) {
+      tags.push({ cls: "is-silenced", text: "common.muted_tag", tip: "common.muted_tag_tip" });
     }
     return tags;
   }
