@@ -588,7 +588,7 @@ class ScopeTests(RepositoryFixture):
         self.assertNotIn("canary", "\n".join(lines))   # 也就没有 Bravocanary
         # 正对照：Bravocanary 自己的报告、main.py health 都说它
         bravo = self.report(self.writer.repo)
-        self.assertTrue(bravo[0].startswith(f"[bridge] 安全墙异常：{BRAVO}：GitHub 拒绝了安全墙的拉取"), bravo)
+        self.assertTrue(bravo[0].startswith(f"[bridge] 安全墙异常：{BRAVO}：GitHub 连续 {health.K_REPO} 次拒绝拉取"), bravo)
         self.assertIn(BRAVO, self.health_text())
 
     def test_linked_workdir_scopes_all_lines_by_group_key(self):
@@ -997,7 +997,7 @@ class ScopeTests(RepositoryFixture):
             with self.subTest(args=args):
                 self.assertEqual(tool.cli().parse_args(["session-report", *args]).repo, alpha)   # 正对照
                 lines = self.report(None, args=args)
-                self.assertTrue(lines[0].startswith(f"[bridge] 安全墙异常：{ALPHA}：GitHub 拒绝了"), lines)
+                self.assertTrue(lines[0].startswith(f"[bridge] 安全墙异常：{ALPHA}：GitHub 连续 {health.K_REPO} 次拒绝拉取"), lines)
                 self.assertTrue(any(line.startswith("[bridge] 当前用户：Me。") for line in lines), lines)
         # 参数解析不了（main() 不会跑）：认不出；认的时候什么都不打印
         out, err = io.StringIO(), io.StringIO()

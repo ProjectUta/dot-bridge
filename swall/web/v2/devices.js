@@ -5210,7 +5210,7 @@
       var ticket = ++st.actionSerial;
       var values = { id: msg.id };
       btn.disabled = true;
-      function confirm(plan) {
+      function handOver(plan) {
         if (ticket !== st.actionSerial || !plan || !plan.ok) return plan;
         if (!plan.workspace && plan.needs_folder) return { ok: false, error: t("handoff_folder_none") };
         return window.DotBridgeData.devicesConfirm("handoff", values, plan.preview_hash, true).then(function (res) {
@@ -5228,11 +5228,11 @@
             if (!picked || !picked.path || ticket !== st.actionSerial) return picked;
             return window.DotBridgeData.setDeviceHandoffFolder(picked.path).then(function (saved) {
               if (!saved || !saved.ok || ticket !== st.actionSerial) return saved;
-              return window.DotBridgeData.devicesPreview("handoff", values).then(confirm);
+              return window.DotBridgeData.devicesPreview("handoff", values).then(handOver);
             });
           });
         }
-        return confirm(plan);
+        return handOver(plan);
       }).then(function (res) {
         btn.disabled = false;
         if (ticket === st.actionSerial && res && res.ok === false) toast(res.error || t("op_failed"));

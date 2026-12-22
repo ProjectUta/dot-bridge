@@ -306,9 +306,11 @@ class CancelSignInTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows job objects")
     def test_a_sign_in_that_cannot_be_started_leaves_no_process(self):
-        launched = []
+        launched, resume = [], toolrun._resume
 
         def refuse(child):
+            if "login" not in child.args:   # the sign-in only, not the status asked before it
+                return resume(child)
             launched.append(child.pid)
             raise OSError("NtResumeProcess")
 

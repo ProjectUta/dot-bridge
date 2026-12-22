@@ -11,7 +11,7 @@ from .groups import delivery_guard, group_key, require_writable
 from .parser import roster_table
 from .state import LockBusy, Store, put_back, read_key, write_json
 
-UNDO_SECONDS = 10      # a read receipt, or a letter sent from the window, waits this long first: it can be taken back
+UNDO_SECONDS = 10      # a letter sent from the window waits this long first: it can be taken back
 STUCK_ATTEMPTS = 6     # still not out after this many tries (the wait between them is 30 minutes by then): one notice
 CANCELLED = ("cancelled", "busy", "already_delivered", "maybe_delivered")   # what cancel() can say
 
@@ -30,7 +30,7 @@ def _task(repo, kind, name, pinned, *, undo=False, **fields):
 
 
 def read_task(config, repo, store, item, queue_key=None, *, checked=None, record=None):
-    """Marking as read: the receipt waits UNDO_SECONDS before it goes out (every read task comes from the user)."""
+    """Marking as read: the receipt goes out at once (every read task comes from the user)."""
     group = group_key(repo)
     if record is None:
         record = store.read()["repos"].get(group, {})
