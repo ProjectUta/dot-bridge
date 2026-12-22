@@ -676,6 +676,13 @@ class Store:
             items = [read_json(p) for p in self.queue.glob("*.json")]
         return [i for i in items if i and i["repo"] == group and handled.get(self.item_key(i)) == "ignored"]
 
+    def refresh_kept(self, item, pin, oid, raw):
+        """Another recipient ticked the same letter. Keep the analysis and the live ignore decision."""
+        with _mutex(self.guard):
+            path, current = self._queue_path(item["repo"], item["filename"])
+            if current and self.item_key(current) == self.item_key(item):
+                write_json(path, dict(current, pinned=pin, blob_id=oid, raw=raw))
+
     def unignore(self, item):
         """Undo ignore: the letter waits to be reviewed again (its queue item was kept, or is item now). Returns
         False when it was not ignored."""

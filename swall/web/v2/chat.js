@@ -862,7 +862,8 @@
   function takeBack(m, btn) {
     var visit = state.groupVisit;
     var isLetter = !m.read_pending && Boolean(m.send_pending || m.delivery_failed === "compose");
-    if (isLetter && composerInputEl.value.trim() && composerInputEl.value.trim() !== (m.local_body || "").trim()) {
+    var before = composerInputEl.value;
+    if (isLetter && before.trim() && before.trim() !== (m.local_body || "").trim()) {
       showToast(T("chat.draft_back_busy"));
       return;
     }
@@ -876,10 +877,16 @@
       }
       if (row.outcome === "already_delivered") showToast(T("chat.undo_too_late"));
       else if (row.outcome === "gone") showToast(T("chat.undo_gone"));
-      else if (row.outcome === "maybe_delivered") showToast(T("chat.undo_maybe"), 4000);
-      // The draft in the composer says itself; another group shown meanwhile gets it when its own is shown again.
-      if (row.draft && visit === state.groupVisit) fillComposer(row.draft, null);
-      else if (row.draft) returnedDrafts.set(row.draft.group, row.draft);
+      var notice = row.outcome === "maybe_delivered" ? T("chat.undo_maybe") : "";
+      if (row.draft) {
+        if (visit === state.groupVisit && (!composerInputEl.value || composerInputEl.value === before)) {
+          fillComposer(row.draft, null);
+        } else {
+          returnedDrafts.set(row.draft.group, row.draft);
+          if (visit === state.groupVisit) notice = [notice, T("chat.draft_waiting")].filter(Boolean).join(" ");
+        }
+      }
+      if (notice) showToast(notice, 4000);
       refreshLocal();
     }).catch(function () {
       if (btn) btn.disabled = false;
@@ -3439,6 +3446,7 @@
         }
         showToast(T("chat.send_queued"));
         endReplyAfterSend(draft);
+        if (!composerInputEl.value) applyReturnedDraft();
         return;
       }
       if (draft.kind === "reply") {
@@ -3626,8 +3634,7 @@
   }
 
   var composerDrafts = new Map();
-  // Letters taken back while another group (or a device chat) was shown: each draft waits for its group's composer,
-  // and goes in once that is free (never over other text).
+  // A returned draft waits until its own group is shown and the composer is free.
   var returnedDrafts = new Map();
   function applyReturnedDraft() {
     var draft = returnedDrafts.get(state.groupId);
@@ -4167,7 +4174,10 @@
   }
 
   composerInputEl.addEventListener("input", function () {
-    if (!(devicesChat && devicesChat.isActive())) invalidateComposerDraft();
+    if (!(devicesChat && devicesChat.isActive())) {
+      invalidateComposerDraft();
+      if (!composerInputEl.value) applyReturnedDraft();
+    }
   });
 
   composerInputEl.addEventListener("keydown", function (ev) {

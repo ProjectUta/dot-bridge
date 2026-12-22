@@ -917,6 +917,18 @@ def _compose_source(repo, git, store):
     return record.get("checked_sha") or record.get("last_sha") or git.pin(repo["branch"])
 
 
+class StatusPending(ValueError):
+    pass
+
+
+def check_status_pending(state, group, letter_type):
+    if letter_type == "闲聊":  # i18n: wire
+        return
+    if any(task["kind"] == "compose" and task["group"] == group and task["status"] == "pending"
+           and task["draft"].get("expected_status_sha256") for task in state["outbox"].values()):
+        raise StatusPending("本群上一封更新状态文件的信还没发出，请稍后再试。")
+
+
 def compose_preview(config, repo, store, recipients, letter_type, subject, body, mention=True,
                     *, reply_to=None, filename=None, now=None, reviewed=None):
     """Build a strict letter preview + SHA-256 hash + local warning hints (+ optional own status update), and whether
@@ -925,6 +937,8 @@ def compose_preview(config, repo, store, recipients, letter_type, subject, body,
     require_writable(repo, store)
     _validate_compose_inputs(recipients, letter_type, body, mention, reply_to)
     git = Git(repo["path"])
+    group = group_key(repo)
+    check_status_pending(store.read(), group, letter_type)
     # The CLI has already fetched and checked its snapshot before selecting recipients.
     sha = reviewed or _compose_source(repo, git, store)
     status_sha = sha
@@ -933,7 +947,6 @@ def compose_preview(config, repo, store, recipients, letter_type, subject, body,
         git.fetch(repo["branch"])
         status_sha = git.pin(repo["branch"])
     local = store.read()
-    group = group_key(repo)
     reserved = {r["filename"] for r in local["outbox"].values() if r["group"] == group and r["kind"] == "compose"}
     reserved.update(local["published"].get(group, {}))
     name, text, data, letter, _, _ = _compose_at_sha(

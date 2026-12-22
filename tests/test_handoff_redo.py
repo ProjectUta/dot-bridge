@@ -247,6 +247,8 @@ class _Flow(OutboxFixture):
 
     def setUp(self):
         super().setUp()
+        # The temporary repository can itself be under the checkout. Give the fixture its own install root.
+        self.enterContext(patch.object(handoff, "ROOT", self.folder / "install"))
         self.work = _clone(self.folder / "work")
         self.repo["workdir"] = str(self.work)
         self.api = webui.Api(self.config, self.store)

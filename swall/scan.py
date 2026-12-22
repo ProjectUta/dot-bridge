@@ -804,7 +804,10 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         # (ignored) still waits for me, and is not taken as read elsewhere below.
                         old = previous.pop(name, {})
                         if state["handled"].get(key) not in (None, "read_elsewhere") and key not in handoffs:
-                            if old and store.item_key(old) != key and store.item_key(old) not in state["handled"]:
+                            if (state["handled"][key] == "ignored" and old and store.item_key(old) == key
+                                    and old.get("blob_id") != oid):
+                                store.refresh_kept(old, pin, oid, raw)
+                            elif old and store.item_key(old) != key and store.item_key(old) not in state["handled"]:
                                 previous[name] = old   # another version, waiting: settled below as before
                             continue
                         if old and store.item_key(old) != key and store.item_key(old) in local:

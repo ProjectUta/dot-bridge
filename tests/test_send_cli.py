@@ -72,6 +72,35 @@ class SendCliTests(OutboxFixture):
         self.assertEqual(task, expected)
         self.cli("--confirm", p["preview_hash"], code=1)
 
+    def test_status_preview_waits_for_the_previous_letter(self):
+        args = (GROUP, ["Fern"], "提问", "pears", "Fruit", False)
+        earlier = self.preview()
+        first = self.api.client_compose_preview(*args)
+        second = self.api.client_compose_preview(*args[:3], "apples", *args[4:])
+        with patch.object(outbox, "UNDO_SECONDS", 10):
+            result = self.api.client_compose_send(*args, first["filename"], first["sha256"],
+                                                  None, first["status_sha256"])
+        self.assertTrue(result["queued"], result)
+        task = result["tasks"][0]["id"]
+        for attempts in (0, 1):
+            with self.store.edit() as state:
+                state["outbox"][task].update(attempts=attempts, next_attempt=9999999999)
+            error = self.api.client_compose_preview(*args)
+            self.assertFalse(error["ok"])
+            self.assertIn("上一封", error["error"])
+            self.assertEqual(self.preview(code=1)["error"], error["error"])
+            if not attempts:
+                self.assertEqual(self.cli("--confirm", earlier["preview_hash"], code=1)["error"], error["error"])
+            self.assertTrue(self.preview("--type", "闲聊")["ok"])
+        # Both previews could have been open before the first confirmation.
+        refused = self.api.client_compose_send(*args[:3], "apples", *args[4:], second["filename"], second["sha256"],
+                                               None, second["status_sha256"])
+        self.assertIn("上一封", refused["error"])
+        with self.store.edit() as state:
+            self.assertEqual(list(state["outbox"]), [task])
+            state["outbox"][task]["status"] = "failed"
+        self.assertTrue(self.preview()["ok"])
+
     def test_defaults_delivery_receipts_and_memory(self):
         p = self.preview()
         self.assertEqual((p["type"], p["to"], p["mention"]), ("提问", ["Fern", "Moss"], True))
