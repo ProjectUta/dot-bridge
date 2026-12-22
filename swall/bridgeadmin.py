@@ -354,24 +354,26 @@ def invite(path, store, key, login, *, preview_hash=None, gh_runner=None, lang=N
         if login.casefold() in {n.casefold() for n in parse_roster(raw) - parse_absent(raw)}:
             raise ValueError("他已经在群里了")
         endpoint = f"repos/{github}/collaborators/{login}"
+        # Access is to the repository: with another group in it, they can read that one's letters too.
+        shared = repo.get("subgroup") or len(group_roots(git, tip)) > 1
         if collaborator(exe, gh, endpoint):
-            if not repo.get("subgroup"):
+            if not shared:
                 raise ValueError("他已经能访问这个仓库")
-            # Another group of a repository they can read already: there is nothing to send. They join it
-            # themselves (add-group --group, or the list of the repository's groups in the window); once they have
-            # reviewed it there, their own Dot Bridge adds their row to its roster (auto_enroll).
+            # A repository of more than one group they can read already (through another of them, say): there is
+            # nothing to send. They join this group themselves (add-group, or the list of the repository's groups in
+            # the window); once they have reviewed it there, their own Dot Bridge adds their row to its roster
+            # (auto_enroll).
             receipt.unlink(missing_ok=True)
-            return dict(ok=True, key=key, login=login, code="collaborator", github_invite=None,
-                        message=i18n.t("grp_invite_collaborator", lang or "zh", name=login, repo=github,
-                                       group=repo["subgroup"]))
+            group = repo.get("subgroup")
+            message = (i18n.t("grp_invite_collaborator", lang or "zh", name=login, repo=github, group=group) if group
+                       else i18n.t("grp_invite_collaborator_default", lang or "zh", name=login, repo=github))
+            return dict(ok=True, key=key, login=login, code="collaborator", github_invite=None, message=message)
         if login.casefold() in store.read().get("pending_invites", {}).get(key, {}):
             raise ValueError("本机已有该成员的待办邀请")
         owner_type = info["owner"]["type"]
         personal = owner_type == "User"
         note = "grp_invite_note_personal" if personal else "grp_invite_note"
         comment = invite_comment(github, login, personal=personal, group=repo.get("subgroup"))
-        # Access is to the repository: with another group in it, they can read that one's letters too.
-        shared = repo.get("subgroup") or len(group_roots(git, tip)) > 1
 
         def said(lang):
             text = i18n.t(note, lang, name=login)

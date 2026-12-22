@@ -329,7 +329,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_invite_preview(key, login)`
 
-管理员预览协作者邀请。`owner_type` 来自仓库 `owner.type`，与权限说明一起计入哈希。权限是整个仓库的：仓库里有不止一个群（或邀请进的是 `.bridge/groups/` 下的群）时，`github_invite_note` 另写一句“他将能读这个仓库里所有群的信”；邀请进 `.bridge/groups/` 下的群时，`github_invite_comment` 以 `[<文件夹名>]` 开头。对方已能访问这个仓库而邀请的是 `.bridge/groups/` 下的群时，不发邀请，返回 `code: "collaborator"` 和按界面语言写的 `message`（请他在“添加”里选择这个群加入，加入并审核后 Dot Bridge 登记他的名单行）。组织仓库先给只读权限。个人仓库在 GitHub 上只能给写权限，对方接受后直接能写。`github_invite_note` 说明授权方式，`github_invite_comment` 为接受邀请后的提醒预览，安装链接指向 [ProjectUta/dot-bridge](https://github.com/ProjectUta/dot-bridge)。`files` 为空。账号无效、缺少管理员权限、对方已在群中或已是协作者时返回错误。
+管理员预览协作者邀请。`owner_type` 来自仓库 `owner.type`，与权限说明一起计入哈希。权限是整个仓库的：仓库里有不止一个群（或邀请进的是 `.bridge/groups/` 下的群）时，`github_invite_note` 另写一句“他将能读这个仓库里所有群的信”；邀请进 `.bridge/groups/` 下的群时，`github_invite_comment` 以 `[<文件夹名>]` 开头。对方已能访问这个仓库、而仓库里有不止一个群（或邀请进的是 `.bridge/groups/` 下的群）时，不发邀请，返回 `code: "collaborator"` 和按界面语言写的 `message`（请他在“添加”里从这个仓库的群里选择这个群加入，默认群写作“默认群（`owner/name`）”；加入并审核后 Dot Bridge 登记他的名单行）；只有默认群的仓库照旧报错“已能访问”。组织仓库先给只读权限。个人仓库在 GitHub 上只能给写权限，对方接受后直接能写。`github_invite_note` 说明授权方式，`github_invite_comment` 为接受邀请后的提醒预览，安装链接指向 [ProjectUta/dot-bridge](https://github.com/ProjectUta/dot-bridge)。`files` 为空。账号无效、缺少管理员权限、对方已在群中或已是协作者时返回错误。
 
 ```json
 {"args":["example-org/team-chat","MistQuill"],"result":{"ok":true,"key":"example-org/team-chat","branch":"main","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","login":"MistQuill","owner_type":"Organization","github_invite_note":"给 MistQuill 发只读仓库邀请；接受后自动 @ 他并附安装链接；装好 Dot Bridge 加入后自动升为写权限。","files":{},"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}

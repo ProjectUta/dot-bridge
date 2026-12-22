@@ -711,6 +711,10 @@ class InviteTests(SubgroupFixture):
         shared = bridgeadmin.reads_every_group("zh", name="bob")
         control = bridgeadmin.invite(self.config, self.store, KEY, "bob")
         self.assertNotIn(shared, control["github_invite_note"])   # one group in the repository: not said
+        self.collaborator = True   # and someone who can read it already is refused, as before
+        with self.assertRaisesRegex(ValueError, "^他已经能访问这个仓库$"):
+            bridgeadmin.invite(self.config, self.store, KEY, "bob")
+        self.collaborator = False
         self.make_group("chat")
         self.reviewed("alice", KEY, CHAT)
         for key in (CHAT, KEY):
@@ -730,8 +734,14 @@ class InviteTests(SubgroupFixture):
         self.assertEqual(told["code"], "collaborator")
         self.assertIn("chat", told["message"])
         self.assertEqual(len(self.puts), 1)
-        with self.assertRaisesRegex(ValueError, "他已经能访问这个仓库"):   # control: the default group as before
-            bridgeadmin.invite(self.config, self.store, KEY, "bob")
+        # So is the default group of a repository with more than one group: they join it from the same list.
+        for lang in LANGS:
+            told = bridgeadmin.invite(self.config, self.store, KEY, "bob", lang=lang)
+            self.assertEqual((told["code"], told["message"]),
+                             ("collaborator", i18n.t("grp_invite_collaborator_default", lang, name="bob", repo=KEY)))
+        english = bridgeadmin.invite(self.config, self.store, KEY, "bob", lang="en")["message"]
+        self.assertIn(f"join the default group ({KEY})", english)
+        self.assertEqual(len(self.puts), 1)
 
     def test_the_welcome_after_the_invitation_is_accepted_names_the_group(self):
         self.make_group("chat")

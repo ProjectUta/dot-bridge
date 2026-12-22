@@ -36,6 +36,17 @@ MESSAGES = {
         "このリポジトリのグループから「{group}」を選んで参加するよう伝えてください。参加して確認が済むと、Dot Bridge "
         "がこのグループのメンバーリストに登録します。",
     ),
+    # The same for the default group of a repository that has others too: its row in that list has the repository's key.
+    "grp_invite_collaborator_default": (
+        "{name} 已经能访问 {repo}，不用再发邀请：请他在 Dot Bridge 的“添加”里粘贴仓库链接，从这个仓库的群里选择默认群（{repo}）加入。"
+        "他加入并审核后，Dot Bridge 会把他登记进本群名单。",
+        "{name} can access {repo} already, so no invitation is needed. Ask them to paste the repository link under Add "
+        "in Dot Bridge and join the default group ({repo}) from the groups of the repository. Once they have joined and "
+        "reviewed it, Dot Bridge adds them to this group's member list.",
+        "{name} は既に {repo} にアクセスできるため、招待は不要です。Dot Bridge の「追加」にリポジトリのリンクを貼り付け、"
+        "このリポジトリのグループから既定のグループ（{repo}）を選んで参加するよう伝えてください。参加して確認が済むと、"
+        "Dot Bridge がこのグループのメンバーリストに登録します。",
+    ),
     "grp_leave_readonly": (
         "只读群无法通知其他成员，只会从本机移除",
         "This group is read-only, so other members cannot be notified. It will only be removed from this device.",
