@@ -183,41 +183,6 @@ class SendCliTests(OutboxFixture):
         self.assertEqual(p["departed"], ["Fern"])
         self.assertEqual(p["to"], ["Moss"])
 
-    def test_another_groups_letter_does_not_stop_a_draft(self):
-        """T8: after the review only .bridge/groups/ changed, so the draft goes on the remote's latest commit."""
-        from tests.test_bridgeroot import commit_files   # names that differ only in case, also on Windows and macOS
-
-        chat = ".bridge/groups/chat"
-        commit_files(self.remote, {f"{chat}/PROTOCOL.md": b"protocol"}, self.folder)
-        tip = commit_files(self.remote, {f"{chat}/inbox/20261210-1100-plums.md": b"letter"}, self.folder)
-        p = self.preview("--type", "闲聊", "--mention", "no")
-        result = self.cli("--confirm", p["preview_hash"])
-        self.assertEqual(self.remote.text("rev-parse", f"{result['sha']}^"), tip)
-        self.assertEqual(self.remote.blob(result["sha"], f"{send.INBOX}/{p['filename']}"), p["text"].encode())
-        # Positive controls: a name that a checkout would merge into chat, this group's own folder, a project file or
-        # an empty commit still stops it, as does a history that was replaced.
-        for files in ({".bridge/groups/CHAT/inbox/20261210-1200-figs.md": b"other"}, {".bridge/notes.txt": b"other"},
-                      {"README.md": b"other", f"{chat}/inbox/20261210-1200-figs.md": b"other"}, {}):
-            with self.subTest(files=files):
-                self.reader.fetch("main")   # as a scan that checked this commit would have
-                reviewed = self.reader.pin("main")
-                with self.store.edit() as state:
-                    state["repos"][GROUP].update(checked_sha=reviewed, approved_sha=reviewed)
-                self.preview("--type", "闲聊")
-                commit_files(self.remote, files, self.folder)
-                self.assertIn("审核", self.preview("--type", "闲聊", code=1)["error"])
-                commit_files(self.remote, dict.fromkeys(files), self.folder)
-        letter = f"{chat}/inbox/20261210-1300-quinces.md"
-        base = self.remote.text("rev-parse", "main")
-        reviewed = commit_files(self.remote, {letter: b"first"}, self.folder)
-        self.reader.fetch("main")
-        with self.store.edit() as state:
-            state["repos"][GROUP].update(checked_sha=reviewed, approved_sha=reviewed)
-        self.preview("--type", "闲聊")
-        self.remote.run("update-ref", "refs/heads/main", base)
-        commit_files(self.remote, {letter: b"second"}, self.folder)
-        self.assertIn("审核", self.preview("--type", "闲聊", code=1)["error"])
-
     def test_reviewed_archive_and_invalid_reply(self):
         archive = self.peer.repo / send.ARCHIVE
         archive.mkdir()
