@@ -1,7 +1,8 @@
 """从已审快照识别模板。自动和确认发布共用一次性、带租约的推送。"""
 import subprocess
 
-from . import bridgeadmin, bridgemerge, bridgetemplate as template, changes, groupadmin as admin, history, i18n, notices, send
+from . import bridgeadmin, bridgemerge, bridgeroot, bridgetemplate as template, changes, groupadmin as admin
+from . import history, i18n, notices, send
 from .bridgetemplate import MINOR_FILES, UPGRADE_FILES
 from .gitio import Git, checked_sha
 from .groups import group_key, group_label, require_writable
@@ -280,6 +281,11 @@ def upgrade(path, store, key, *, preview_hash=None, choices=None, gh_runner=None
             raise ValueError("合并结果与本群协议相同，无需提交")
         candidate = send._build(git, tip, edits.copy(), f"更新群聊协议到 {target}", store.data)  # i18n: letter
         send._verify(git, tip, candidate, edits)
+        # A new template file can also collide with a name already present at the reviewed base.
+        record = store.read()["repos"][key]
+        alarms = bridgeroot.tree_alarms(git, candidate)
+        if alarms and (record.get("pending_warnings") or bridgeroot.new_alarms(git, record, candidate, alarms)):
+            raise ValueError("远端协议文件或历史已变化，请审核后重新预览")
         require_writable(repo, store)
         if _baseline(repo, store) != approved:
             raise ValueError("已审基准变化，请重新预览")

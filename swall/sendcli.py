@@ -8,7 +8,7 @@ import subprocess
 import sys
 from time import time
 
-from . import bridgeadmin, bridgeupgrade, desktop, groupadmin, history, i18n, outbox, parser, richtext, send
+from . import bridgeadmin, bridgeroot, bridgeupgrade, desktop, groupadmin, history, i18n, outbox, parser, richtext, send
 from .gitio import Git
 from . import device_attachments, device_mail, device_project, device_protocol as protocol, device_repo
 from .state import FileLock
@@ -108,7 +108,8 @@ def _build(config, repo, store, saved, gh_runner):
     else:
         if repo.get("github") and not bridgeupgrade._has_push(config, repo, gh_runner, store):
             raise ValueError("没有推送权限")
-    if git.pin(repo["branch"]) != pin:
+    record = state["repos"][group_key(repo)]
+    if git.pin(repo["branch"]) != pin or bridgeroot.new_alarms(git, record, pin):
         raise ValueError("请先在审核窗口审过再发信")
     contracts = git.contracts(pin).decode("utf-8")
     roster = parser.roster_table(contracts)

@@ -183,6 +183,14 @@ class SendCliTests(OutboxFixture):
         self.assertEqual(p["departed"], ["Fern"])
         self.assertEqual(p["to"], ["Moss"])
 
+    def test_unchecked_legacy_tip_with_alias_needs_review(self):
+        from tests.test_bridgeroot import commit_files
+        tip = commit_files(self.remote, {".Bridge/PROTOCOL.md": b"other"}, self.folder)
+        self.reader.fetch("main")
+        with self.store.edit() as state:
+            state["repos"][GROUP].update(last_sha=tip, checked_sha=tip, approved_sha=tip)
+        self.assertIn("审核", self.preview("--type", "闲聊", code=1)["error"])
+
     def test_reviewed_archive_and_invalid_reply(self):
         archive = self.peer.repo / send.ARCHIVE
         archive.mkdir()

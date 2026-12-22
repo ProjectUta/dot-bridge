@@ -596,6 +596,15 @@ class UpgradeTests(GroupAdminFixture):
         self.assertEqual(self.remote.blob(current, path), self.original["PROTOCOL.md"])
         self.assertIn(b"main.py send --confirm", self.remote.blob(current, path))
 
+    def test_auto_upgrade_does_not_publish_over_a_name_warning(self):
+        from tests.test_bridgeroot import commit_files
+        self.release()
+        tip = commit_files(self.remote, {".Bridge/PROTOCOL.md": b"other"}, self.folder)
+        self.run_scan()
+        self.assertEqual(self.head(), tip)
+        self.assertIn(".Bridge", self.record()["pending_warnings"])
+        self.assertEqual(self.record()["approved_sha"], self.tip)
+
     def test_minor_automatic_one_lease_attempt_and_success(self):
         expected = self.release()
         self.push = False

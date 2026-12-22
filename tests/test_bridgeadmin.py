@@ -183,6 +183,12 @@ class BridgeAdminTests(GroupAdminFixture):
             self.create(preview_hash=preview["preview_hash"], platform="其他平台")
         self.assert_no_group()
 
+    def test_create_rejects_unicode_alias_of_bridge(self):
+        from tests.test_bridgeroot import commit_files
+        commit_files(Git(self.origin), {".brıdge/PROTOCOL.md": b"other"}, self.folder)
+        with self.assertRaisesRegex(ValueError, "add-group"):
+            self.create()
+
     def test_remote_bridge_created_then_removed(self):
         preview = self.create()
         (self.writer.repo / ".bridge").mkdir()

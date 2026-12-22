@@ -32,6 +32,7 @@ class Git:
         self.repo = Path(repo).resolve()
         self.tools = tools or toolrun.Tools(repos=(self.repo,))
         self.program = self.tools.path("git")
+        self._snapshot_dirs = {}
         self._driver_options = None
         self._commit_identity = None
         if create_hooks:
@@ -233,8 +234,19 @@ class Git:
             raise GitError("Git cat-file 批量输出含多余数据")
         return blobs
 
+    def preload_tree(self, sha, directory):
+        """Reuse a scan's recursive listing for subsequent reads of the same pinned directories."""
+        entries = self.objects(sha, directory, recursive=True)
+        self._snapshot_dirs = {}
+        for path, entry in entries.items():
+            parent, _, name = (directory + "/" + path).rpartition("/")
+            self._snapshot_dirs.setdefault((sha, parent), {})[name] = entry
+        return entries
+
     def objects(self, sha, directory, *, recursive=False):
         """Read modes, sizes and IDs at one commit. Recursive listings include directories."""
+        if not recursive and (sha, directory) in self._snapshot_dirs:
+            return self._snapshot_dirs[sha, directory].copy()
         prefix = directory.rstrip("/") + "/"
         if recursive:
             limit = 16 * 1024 * 1024

@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 from urllib.parse import quote, urlsplit
 
+from . import bridgeroot
 from .bridgetemplate import BRIDGE_FILES, render_status
 from .groups import group_key, guarded_delivery, require_writable
 from .toolrun import Tools
@@ -388,7 +389,7 @@ AGENTS_LINE = "本仓库的 AI 群聊见 .bridge/PROTOCOL.md，按其中规则�
 def require_new_bridge(git, base):
     # 同时识别大小写别名，避免在大小写不敏感的工作树合并进已有目录。
     names = git.run("ls-tree", "-z", "--name-only", base).stdout.split(b"\0")
-    if any(name.lower() == b".bridge" for name in names):
+    if any(bridgeroot.same_name(name.decode("utf-8", "surrogateescape"), ".bridge") for name in names):
         raise ValueError("远端已有 .bridge，请改用 add-group 加入")
 
 

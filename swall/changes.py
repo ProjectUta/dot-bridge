@@ -4,7 +4,7 @@ import json
 import re
 import shutil
 
-from . import bridgemerge, i18n, richtext, statuscheck
+from . import bridgemerge, bridgeroot, i18n, richtext, statuscheck
 from .bridgetemplate import UPGRADE_PATHS
 from .analyze import DIFF_BYTES, data_block, run_analysis
 from .gitio import GitError, checked_sha
@@ -18,6 +18,7 @@ WARNING_FOCUS_PREFIX = "warning:"
 COMPARE_ERROR = "无法与上次记录的提交比较，请手动检查改动"
 LEGACY = "旧版本告警，无法显示改动内容"
 REVERTED = "改动已被撤销（两端内容相同）"
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"   # Git empty tree for a full diff
 MAX_LINES = 2000
 MAX_BYTES = 200 * 1024
 DEFAULT_BUDGET = 5
@@ -49,15 +50,19 @@ def clear_cache(store, group):
         shutil.rmtree(directory)
 
 
+def _bridge_side(path):
+    return path.startswith(".bridge/") or bridgeroot.same_name(path.partition("/")[0], ".bridge")
+
+
 def scoped_record(record, repo):
     """切换范围后，旧的整仓告警和缓存也须经过同一边界。"""
     if repo.get("scope") != "bridge" or "pending_warnings" not in record:
         return record
     paths = [FIRST_BRIDGE if p == FIRST_RUN else p for p in record["pending_warnings"]
-             if p.startswith(".bridge/") or p in (*FIRST_NOTICES, COMPARE_ERROR)]
+             if _bridge_side(p) or p in (*FIRST_NOTICES, COMPARE_ERROR)]
     return dict(record, pending_warnings=paths,
                 warning_changes={p: v for p, v in record.get("warning_changes", {}).items()
-                                 if p in paths and p.startswith(".bridge/")})
+                                 if p in paths and _bridge_side(p)})
 
 
 def first_title(record, lang):
@@ -194,6 +199,9 @@ def file_detail(store, group, record, path, lang=None):
         result.update(patch)
     result["detail"] = _explanation(directory, entry, lang)
     result["diff_note"] = i18n.diagnostic(result["diff_note"], lang)
+    if record.get("warning_changes", {}).get(path, {}).get("name_alarm"):
+        note = i18n.t("warning_name_collision", lang)
+        result["diff_note"] = " ".join(filter(None, (note, result["diff_note"])))
     if path in UPGRADE_PATHS and (report := _merge_detail(directory, record, lang)):
         result["merge"] = report
     return result
@@ -245,6 +253,8 @@ def warning_rows(store, group, record, lang, *, with_detail=False, roster=()):
         entry = file_state(record, path, lang)
         files.append({"path": path, "status": entry.get("status", "unknown")})
         shown = path
+        if record.get("warning_changes", {}).get(path, {}).get("name_alarm"):
+            shown = files[-1]["label"] = path + " — " + i18n.t("warning_name_collision", lang)
         if path == COMPARE_ERROR:
             # Not a file but a note. Its Chinese path stays the key (get_change, ack); the label is what to show.
             shown = files[-1]["label"] = i18n.diagnostic(path, lang)
@@ -289,11 +299,15 @@ def warning_rows(store, group, record, lang, *, with_detail=False, roster=()):
     return [row]
 
 
-def _prepare(git, directory, base, pin, path, lang):
-    if base is None:
+def _prepare(git, directory, base, pin, path, lang, by_name):
+    if base is None and not by_name:
         return _unavailable(LEGACY)
-    before, after = _entry(git, base, path), _entry(git, pin, path)
-    if before == after:
+    before = _entry(git, base, path) if base else (None, None)
+    after = _entry(git, pin, path)
+    if by_name and (not base or before == after):
+        # The unchanged side of a pair also needs to be visible, including on first review.
+        base, before = EMPTY_TREE, (None, None)
+    elif before == after:
         if path == COMPARE_ERROR:
             return _unavailable(COMPARE_ERROR)
         return dict(_unavailable(REVERTED), status="reverted")
@@ -315,7 +329,7 @@ def _prepare(git, directory, base, pin, path, lang):
             "summary": report.get("summary", ""), "explain_status": report.get("explain_status", "pending")}
 
 
-def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, bridge_only=False):
+def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, bridge_only=False, alarms=None):
     """告警从空变为非空时固定基准。未确认的旧记录保留其未知基准。"""
     lang = lang or i18n.current(store.data)
     outstanding = previous.get("pending_warnings", [])
@@ -325,22 +339,31 @@ def prepare(git, store, group, previous, pin, warnings, refresh, lang=None, *, b
     if not warnings or initial:
         base = None
     entries = {}
-    if not initial:
-        directory = _directory(store, group)
-        for path in warnings:
-            refresh()
-            if (previous.get("last_sha") == pin and path in previous.get("warning_changes", {})
-                    and previous.get("scan_inputs", {}).get("analysis_language", "zh") == lang):
-                entries[path] = previous["warning_changes"][path]
-                continue
-            if bridge_only and path == COMPARE_ERROR:
-                entries[path] = _unavailable(COMPARE_ERROR)
-                continue
-            try:
-                entries[path] = _prepare(git, directory, base, pin, path, lang)
-            except (GitError, OSError, ValueError) as error:
-                entries[path] = {"summary": "", "explain_status": "error", "detail": str(error),
-                                 "diff_note": "无法读取该路径的 diff"}
+    if alarms is None:
+        alarms = bridgeroot.tree_alarms(git, pin) if any(map(_bridge_side, warnings)) else {}
+    directory = _directory(store, group)
+    for path in warnings:
+        by_name = path in alarms
+        if initial and not by_name:
+            continue
+        refresh()
+        cached = previous.get("warning_changes", {}).get(path)
+        if (previous.get("last_sha") == pin and cached and bool(cached.get("name_alarm")) == by_name
+                and previous.get("scan_inputs", {}).get("analysis_language", "zh") == lang):
+            entries[path] = cached
+            continue
+        if bridge_only and path == COMPARE_ERROR:
+            entries[path] = _unavailable(COMPARE_ERROR)
+            continue
+        try:
+            entries[path] = _prepare(git, directory, base, pin, path, lang, by_name)
+        except (GitError, OSError, ValueError) as error:
+            entries[path] = {"summary": "", "explain_status": "error", "detail": str(error),
+                             "diff_note": "无法读取该路径的 diff"}
+        if by_name:
+            entries[path]["name_alarm"] = True
+        if initial and entries[path].pop("analysis_id", None):
+            entries[path]["explain_status"] = "none"
     details = {"warning_base": base, "first_run": initial, "warning_changes": entries}
     if base and UPGRADE_PATHS.intersection(warnings):
         from .bridgeupgrade import receiver_merge, repo_baseline

@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from functools import cache, partial
 from inspect import Parameter, signature
 
-from . import backends, changes, desktop, i18n, locations, settings as prefs, statuscheck
+from . import backends, bridgeroot, changes, desktop, i18n, locations, settings as prefs, statuscheck
 from .bridgetemplate import MINOR_PATHS, UPGRADE_PATHS
 from .groups import analysis_allowed, group_key, group_label
 from .migration import migrate
@@ -90,7 +90,7 @@ def _resolve_authors(config, repo, store, record, gh_runner, refresh):
 
 
 def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pending=True, refresh=None,
-                   pending_authors=None, accepted=None):
+                   pending_authors=None, accepted=None, alarms=None):
     @cache
     def status_files(sha):
         try:
@@ -125,6 +125,7 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
     if "pending_warnings" not in previous:
         warnings[changes.FIRST_BRIDGE if bridge else changes.FIRST_RUN] = None
     old = previous.get("last_sha")
+    names = dict.fromkeys(bridgeroot.new_alarms(git, previous, pinned, alarms))
     if old and old != pinned:
         touches = {}
         try:
@@ -132,7 +133,8 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
             touches_in_range = list(git.changes_since(old, pinned, bridge_only=True) if bridge
                                     else git.changes_since(old, pinned))
             # 桥范围的路径过滤不能证明整个区间纯净。免审必须从已审提交重新检查全仓历史。
-            if (touches_in_range and previous.get("pending_warnings") == [] and not previous.get("scan_incomplete")
+            if (touches_in_range and not names and previous.get("pending_warnings") == []
+                    and not previous.get("scan_incomplete")
                     and (previous.get("approved_sha") if bridge else checked_sha(previous)) == old
                     and all(t[1] in MINOR_PATHS for t in touches_in_range)
                     and not previous.get("own_upgrade")):
@@ -170,7 +172,7 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
                             break
                 allowed = ((directory == INBOX or archived) and valid_filename(name)
                            or directory == ".bridge/status" and name in status_files(sha or pinned))
-                if not allowed or not set(modes) <= {b"000000", b"100644"}:
+                if path in names or not allowed or not set(modes) <= {b"000000", b"100644"}:
                     flagged.append((sha, path, carried))
             # A merge that only carries what another commit in the range wrote is credited to that commit. Whether a
             # status file is allowed depends on each commit's roster, so when only the merge's context flags the
@@ -194,6 +196,7 @@ def warnings_since(git, previous, pinned, config, repo, gh_runner, *, include_pe
                 if author and author not in authors.setdefault(path, []):
                     authors[path].append(author)
                 pairs.append([sha, author])
+    warnings.update(names)
     return list(warnings), authors, commits
 
 
@@ -250,6 +253,12 @@ def ack(store, group, sha, paths=None):
         if ((paths is None and record.get("status_warnings"))
                 or (paths is not None and paths != visible)):
             raise ValueError("告警列表已变化，请重新查看并确认窗口显示的路径")
+        # A window opened before the first scan after upgrading may still show the old list.
+        if inputs.get("path") and not bridgeroot.checked(record):
+            alarms = bridgeroot.new_alarms(Git(inputs["path"]), record, sha)
+            if set(alarms) - set(visible):
+                raise ValueError("告警列表已变化，请重新查看并确认窗口显示的路径")
+            inputs["name_check_version"] = bridgeroot.CHECK_VERSION
         base = record.get("approved_sha") or record.get("warning_base")
         if base and ".bridge/contracts.md" in visible and inputs.get("path"):
             from .notices import reviewed
@@ -606,6 +615,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     inputs = {key: repo[key] for key in ("me", "path", "branch")}
                     inputs["github"] = repo.get("github", "")
                     inputs["scope"] = repo.get("scope", "repo")
+                    inputs["name_check_version"] = bridgeroot.CHECK_VERSION
                     inputs["membership_version"] = 1
                     inputs["protocol_major"] = max(groupadmin.SUPPORTED_VERSIONS)
                     inputs["readonly"] = bool(repo.get("readonly"))
@@ -656,15 +666,20 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         continue
                     fetch_with_retry(git, repo["branch"], sleep)
                     pin = git.pin(repo["branch"])
+                    if pin == record.get("last_sha") and bridgeroot.checked(record):
+                        # Work deferred at this same commit needs only the pending names, not another tree walk.
+                        alarms = {p for p, entry in record.get("warning_changes", {}).items() if entry.get("name_alarm")}
+                    else:
+                        alarms = bridgeroot.tree_alarms(git, pin, git.preload_tree(pin, ".bridge"))
                     supported = groupadmin.supported_version(git, git.objects(pin, ".bridge"))
                     accepted = []
                     pending_authors = dict(record.get("author_pending", {}))
                     base = record.get("author_base") if pending_authors else record.get("last_sha")
                     warnings, authors, commits = warnings_since(
                         git, record, pin, config, repo, gh_runner, refresh=lock.refresh, pending_authors=pending_authors,
-                        accepted=accepted)
+                        accepted=accepted, alarms=alarms)
                     details = changes.prepare(git, store, group, record, pin, warnings, lock.refresh, lang,
-                                              bridge_only=repo.get("scope") == "bridge")
+                                              bridge_only=repo.get("scope") == "bridge", alarms=alarms)
                     # 整仓模式没有 approved_sha。保留最后一次完整且无待审告警的协议基准。
                     if inputs["scope"] == "repo":
                         details["protocol_base"] = bridgeupgrade.repo_baseline(record)
@@ -697,13 +712,13 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         if live_ack_seq != start_ack_seq:
                             record["ack_seq"] = live_ack_seq
                             record["approved_sha"] = live_record.get("approved_sha")
-                            if pin == live_record.get("last_sha"):
-                                # User acknowledged warnings at this exact commit while scan ran: keep cleared.
+                            if pin == live_record.get("last_sha") and (not alarms or bridgeroot.checked(live_record)):
+                                # The acknowledgement covered the names at this exact commit.
                                 record.update(pending_warnings=[], warning_authors={}, warning_commits={},
                                               warning_base=None, first_run=False, warning_changes={},
                                               author_pending={}, author_base=None, status_warnings={})
                             else:
-                                # Commit also advanced during ack: defer warning diff to next scan from live_record.
+                                # The commit or the list of names changed. Recheck from the live record.
                                 live_record["scan_incomplete"] = True
                                 continue
                         live["repos"][group] = record

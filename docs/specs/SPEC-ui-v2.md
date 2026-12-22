@@ -129,7 +129,7 @@ JS 在启动时调用，每次操作后调用，空闲时每 2 秒轮询一次�
 - `handoff`：`null`；或者 `{"opened": bool, "path": str}`，用来显示"已转到 Claude"或"请手动打开交接单"。
 - `warnings[].files[].explain_status`：`pending`（解读生成中）、`done`、`error`（此时 `detail` 是错误原因）、`none`（首次运行，或者两端内容相同不需要解读）。
 - `diff` 为 `null` 时，`diff_note` 写原因，比如"二进制文件""改动已被撤销（两端内容相同）""diff 过大，已截断显示前 2000 行"。
-- `first_run` 为 `true` 时，`files` 为空，前端显示"首次运行，请确认整个仓库"。
+- `first_run` 为 `true` 时，`files` 仍列出可能互相覆盖的名字，前端显示"首次运行，请确认整个仓库"。
 - `diff` 和 `detail` 体积较大。`get_state` 可以只返回 `summary`，前端展开某个文件时再调用 `get_change(group, sha, path)` 取 `detail`/`diff`/`diff_note`。Codex 可以自己决定用哪种方式，但必须在 `docs/API-client-v2.md` 里写清楚，并通知前端。
 
 ### 4.2 写操作
@@ -161,6 +161,7 @@ JS 在启动时调用，每次操作后调用，空闲时每 2 秒轮询一次�
 - 升级前就已存在的旧告警没有基准：这些文件标 `diff=null`、`diff_note="旧版本告警，无法显示改动内容"`、`explain_status=none`，不要猜基准。确认之后，新产生的告警就都有基准了。
 - 每个告警路径的 diff：`git diff --no-color --no-ext-diff --no-textconv --no-renames <warning_base> <pinned> -- <path>`。**必须带 `--no-ext-diff --no-textconv`**，防止仓库配置借 diff 驱动执行命令。路径用 `--` 隔开。
 - 两端内容相同时，标 `diff_note="改动已被撤销（两端内容相同）"`，`explain_status=none`。二进制文件只标注，不解读。
+- 两种审核范围都检查顶层与 `.bridge` 同名的其他写法及其内部各层的同名项。没有基准或两端相同的同名项按新增展示全文，首次审核不解读。升级后补查旧版未检查的名字，保留未确认告警。确认后，同名项未变就不再提醒。
 - 每个文件的 diff 最多保留 2000 行或 200 KB，超出的截断并在 `diff_note` 里说明。
 
 ### 6.2 AI 解读

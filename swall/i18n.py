@@ -70,6 +70,11 @@ _MESSAGES = {
                          "このインストールのものではないショートカットを残しました · {path}"),
     "remove_again": ("处理好上面的问题后再卸载一次，会接着做完", "Fix the problem above and uninstall again to finish",
                      "上の問題を解決してからもう一度アンインストールすると、続きから完了します"),
+    "warning_name_collision": (
+        "电脑可能把两个名字当成同一个，更新时会覆盖已审核的内容。请先核对这两个名字和内容。",
+        "Your computer may treat two names as identical and overwrite reviewed files. Check both names and their contents.",
+        "パソコンが2つの名前を同じものとみなし、確認済みの内容を上書きするおそれがあります。両方の名前と内容を確認してください。",
+    ),
     "warning_first_scan": ("首次运行，请确认整个仓库", "First scan. Review the whole repository.",
                            "初回スキャンです。リポジトリ全体を確認してください。"),
     "warning_first_bridge": ("首次加入，请确认整个 .bridge/", "First time joining. Review the entire .bridge/ directory.",
