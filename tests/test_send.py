@@ -30,11 +30,19 @@ BODY = "## 一句话摘要\n已经核对完毕。"
 
 class GhTests(unittest.TestCase):
     def test_gh_runs_without_console_window(self):
-        done = subprocess.CompletedProcess(["gh"], 0, b"ok", b"")
         with patch("swall.toolrun.resolve_executable", return_value=sys.executable), \
-                patch("swall.send.subprocess.run", return_value=done) as run:
+                patch("swall.toolrun._Tree") as tree:
+            child = tree.return_value.__enter__.return_value
+            child.communicate.return_value = (b"ok", b"")
+            child.returncode = 0
             self.assertEqual(_gh(["gh", "api"], timeout=5), b"ok")
-        self.assertEqual(run.call_args.kwargs["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        tree.assert_called_once()
+        if sys.platform == "win32":
+            with patch("swall.toolrun.resolve_executable", return_value=sys.executable), \
+                    patch.object(subprocess.Popen, "__init__", side_effect=OSError) as spawn:
+                with self.assertRaises(OSError):
+                    _gh(["gh", "api"], timeout=5)
+            self.assertTrue(spawn.call_args.kwargs["creationflags"] & subprocess.CREATE_NO_WINDOW)
 
 
 class LeaseTests(unittest.TestCase):

@@ -21,7 +21,7 @@ class TemplateTests(unittest.TestCase):
         endpoint = "repos/fiction/studio/collaborators/nova"
         for code in (404, 403, 500):
             process = Mock(returncode=1, stdout=b"", stderr=f"gh: request failed (HTTP {code})\n".encode())
-            with patch.object(send.subprocess, "run", return_value=process):
+            with patch("swall.toolrun._run_tree", return_value=process):
                 def run(args):
                     return send._gh(args, timeout=20)
 

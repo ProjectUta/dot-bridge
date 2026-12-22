@@ -1046,7 +1046,8 @@ class RunTests(RunCase):
             text = "Stack (most recent call first):\n" + frame(escaped, 12)
             self.assertEqual(health._hang_where(text), "swall/scan.py:12")
         # main.py 那一帧是命令行的写法（junction、subst）：和 ROOT 对不上也认得出主线程，它的目录也算工具目录。
-        link = os.path.join(tempfile.gettempdir(), "link-to-install")
+        # Synthetic path outside ROOT even when the test temp directory is inside it.
+        link = os.path.join(os.path.dirname(root), "link-to-install")
         dump = ("Thread 0x2 (most recent call first):\n" + frame(os.path.join(root, "swall", "gitio.py"), 99)
                 + frame(os.path.join(os.path.dirname(os.__file__), "threading.py"), 1)
                 + "\nThread 0x1 (most recent call first):\n" + frame(os.path.join(root, "swall", "backends.py"), 258)

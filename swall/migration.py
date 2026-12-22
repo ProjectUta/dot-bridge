@@ -6,7 +6,7 @@ from contextlib import ExitStack
 from . import backends, changes, locations
 from .groups import group_key, normalize
 from .settings import PER_GROUP
-from .state import Store, _mutex, read_json, write_json, write_text_atomic
+from .state import StateDamaged, Store, _mutex, read_json, write_json, write_text_atomic
 
 
 def _rekey(mapping, convert):
@@ -149,10 +149,14 @@ def migrate(store, repos, config_path=None):
             _publish(writes, moves, removals)
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             notes["error"] = str(error)[:300]
+            if isinstance(error, StateDamaged):
+                notes["state_damaged"] = True
             try:
                 write_json(diagnostic, notes)
             except OSError:
                 pass  # 整个目录不可写时，扫描仍会将失败原因交给 health。
+            if isinstance(error, StateDamaged):
+                raise
             raise ValueError(f"群键迁移失败：{error}") from error
 
 

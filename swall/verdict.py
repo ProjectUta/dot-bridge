@@ -373,9 +373,17 @@ def evaluate(h, now, anchor, *, alive):
             v.red.append(Finding("REPO_FAIL", "red", name, {"class": cls, "count": record["fail_streak"],
                                                             "text": _text(error)}))
             flagged = True
-        # 离线不红：没人能把信拉进这台电脑；拉到了就是 BEHIND。被时间预算跳过的仓库还带着上次的网络错误时
-        # 也一样：跳过的仓库下一次排在最前、第一步联网总是做，不会一直被跳过。
-        if cls != "network":
+        if cls == "network":
+            # Count awake time only. A failure before sleep cannot turn the icon red upon wake.
+            offline = age(seen or record.get("first_failure") or error["at"], now, anchor)
+            slept = health.slept(error["at"], now)
+            if offline < health.T_OFFLINE:
+                deadline(health.T_OFFLINE - offline)
+            elif not flagged and slept is not None and slept <= health.SLEPT_MIN and fresh(error["at"], now, anchor):
+                v.red.append(Finding("NO_SUCCESS", "red", name, {
+                    "seconds": offline, "class": cls, "status": status, "seen": seen_wall}))
+                flagged = True
+        else:
             if seen_age >= health.T_OK:
                 v.red.append(Finding("NO_SUCCESS", "red", name, {
                     "seconds": seen_age, "class": cls or "other", "status": status, "text": _text(error),
@@ -627,7 +635,10 @@ def one_shot(data, now, *, alive=None, report=_UNREAD):
     diagnostics = health.read(data / "group-diagnostics.json")
     if isinstance(diagnostics, dict):
         if diagnostics.get("error"):
-            v.red.append(Finding("GROUP_MIGRATION", "red", facts={"text": diagnostics["error"]}))
+            if diagnostics.get("state_damaged"):
+                v.red.insert(0, Finding("GROUP_MIGRATION", "red", facts={"damaged": True}))
+            else:
+                v.red.append(Finding("GROUP_MIGRATION", "red", facts={"text": diagnostics["error"]}))
         v.hints.extend(Finding("MISSING_GITHUB", "hint", name)
                        for name in diagnostics.get("missing_github", []) if isinstance(name, str))
     return v
@@ -717,8 +728,8 @@ _ZH = {
     "vd_never_succeeded": "还没有成功过",  # i18n: cli
     "vd_list_sep": "、",  # i18n: cli
     "vd_claude_signed_out": "Claude 没登录？",  # i18n: cli
-    "vd_class_network": CLASS_TEXT["network"],
-    "vd_class_auth": CLASS_TEXT["auth"],
+    "vd_class_network": "网络问题，请检查连接、代理和证书",  # i18n: cli
+    "vd_class_auth": "登录被拒，请重新登录 GitHub 并确认仓库权限",  # i18n: cli
     "vd_class_roster": CLASS_TEXT["roster"],
     "vd_class_disk": CLASS_TEXT["disk"],
     "vd_class_other": CLASS_TEXT["other"],
@@ -741,6 +752,7 @@ _ZH = {
     "vd_status_unknown": STATUS_TEXT["unknown"],
     "vd_app_crashed": "Dot Bridge 意外停止了（约 {hm}），没有自动重新打开",  # i18n: cli
     "vd_app_crashed_often": "Dot Bridge 1 小时内启动了 {n} 次，都意外停止了（最后一次约 {hm}）",  # i18n: cli
+    "vd_state_damaged": "本机扫描记录 state.json 为空或已损坏，扫描已停止。请退出 Dot Bridge，保留原文件并从备份恢复",  # i18n: cli
     "vd_group_migration_plain": "群键迁移失败，请查看 health 详情",  # i18n: cli
     "vd_group_migration": "群键迁移失败：{text}",  # i18n: cli
     "vd_no_file_missing": "还没有任何扫描记录（data/health.json 不存在）：安装后的第一次扫描还没跑，或者扫描一开始就失败了",  # i18n: cli
@@ -761,7 +773,7 @@ _ZH = {
     "vd_interrupted": "最近 {n} 次扫描都没跑完，最后停在：{where}",  # i18n: cli
     "vd_behind_plain": "{repo}：本机拉到了安全墙还没检查过的提交（{cls}，连续 {n} 次）",  # i18n: cli
     "vd_behind": "{repo}：这台电脑已经拉到了新提交（可能有新信），但安全墙拉不到，没法检查它们（安全墙这边的错误：{text}）",  # i18n: cli
-    "vd_repo_fail_auth": "{repo}：GitHub 拒绝了安全墙的拉取（登录失效？），已连续 {n} 次",  # i18n: cli
+    "vd_repo_fail_auth": "{repo}：GitHub 连续 {n} 次拒绝拉取，请重新登录并确认仓库权限",  # i18n: cli
     "vd_repo_fail_roster": "{repo}：config 里的你（me）不在成员名单里",  # i18n: cli
     "vd_repo_fail_disk": "{repo}：写不进磁盘（满了或没有权限）",  # i18n: cli
     "vd_ui_crashed_plain": "审核窗口刚打开就退出了",  # i18n: cli
@@ -778,6 +790,7 @@ _ZH = {
     "vd_no_success_status": "{repo}：已经 {dur}没有扫描成功（上次的状态：{status}）",  # i18n: cli
     "vd_update_unverified": "Dot Bridge 更新签名验证失败，已忽略此版本",  # i18n: cli
     "vd_missing_github": "{repo} 缺少 github，请在配置中补全所有者/仓库名",  # i18n: cli
+    "vd_long_offline": "{repo} 已 {n} 小时没扫描，连不上 GitHub。请检查网络、代理和证书",  # i18n: cli
     "vd_offline": "{repo} 离线 {dur}（{seen}；联网后自动恢复）",  # i18n: cli
     "vd_fetch_status_unreadable": "{repo} 的仓库状态读不出",  # i18n: cli
     "vd_fetch_failed_plain": "{repo} 最近一次拉取失败（{cls}，{seen}）",  # i18n: cli
@@ -976,6 +989,8 @@ def reason(f, now, *, localtime=time.localtime, plain=False, lang=None):
             return _say(lang, "vd_app_crashed_often", x["starts"], hm=hm)
         return _say(lang, "vd_app_crashed", hm=hm)
     if f.code == "GROUP_MIGRATION":
+        if x.get("damaged"):
+            return _say(lang, "vd_state_damaged")
         if plain:
             return _say(lang, "vd_group_migration_plain")
         return _say(lang, "vd_group_migration", text=_clip(_orig(x.get("text"), lang), 300))
@@ -1018,6 +1033,8 @@ def reason(f, now, *, localtime=time.localtime, plain=False, lang=None):
         return _say(lang, "vd_ui_broken" if letters is not None else "vd_ui_broken_unknown", letters,
                     text=_detail(x.get("text"), lang, 120))
     if f.code == "NO_SUCCESS":
+        if x.get("class") == "network" and (x.get("seconds") or 0) >= health.T_OFFLINE:
+            return _say(lang, "vd_long_offline", int(x["seconds"] // 3600), repo=f.repo)
         dur = _dur(x["seconds"], lang)
         # 一直被占、一直没轮到：这两句本来就只有固定原因，会话里也照说（不然两种情况说法完全一样）
         if x.get("busy"):
@@ -1176,6 +1193,8 @@ def first_line(v, now, *, localtime=time.localtime, lang=None):
     if v.red:
         # Keep the existing, non-diagnostic session line for a single failed check.
         first = v.red[0]
+        if first.code == "GROUP_MIGRATION" and first.facts.get("damaged"):
+            return reason(first, now, lang=lang)
         if first.code == "FAILING" and first.facts["count"] == 1:
             return _say(lang, "vd_line_last_failed", result=_result(first.facts["result"], lang, "vd_result_unknown"))
         return _say(lang, "vd_line_red", reason=reason(first, now, localtime=localtime, plain=True, lang=lang))

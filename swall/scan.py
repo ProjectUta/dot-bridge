@@ -16,7 +16,7 @@ from .bridgetemplate import MINOR_PATHS, UPGRADE_PATHS
 from .groups import analysis_allowed, group_key, group_label
 from .migration import migrate
 from .analyze import SCHEMA_VERSION, analysis_cache_matches, analyze_letter, gather_context, prior_risk, reviewed_letters
-from .gitio import Git, GitError, checked_sha
+from .gitio import FetchLocked, Git, GitError, checked_sha
 from .parser import FormatError, parse_absent, parse_departed, parse_roster, parse_letter, same_except_ticks, valid_filename
 from .send import gh_command, letter_timestamp_and_title, owed_mentions, retry_mentions
 from .locations import reviewed_copy
@@ -30,6 +30,15 @@ except Exception:   # health 坏了也照常扫描，只是不记录（同 main.
 INBOX = ".bridge/inbox"
 UI_REMINDER_SECONDS = 30 * 60
 STATE_VERSION = 2
+STATUS_RETRY_FIRST = 5 * 60
+STATUS_RETRY_MAX = 4 * 3600
+
+
+def _scan_reason(error):
+    from .ghauth import TOKEN
+    text = re.sub(r"(?i)(https?://)[^/\s]+@", r"\1[redacted]@", str(error))
+    text = re.sub(r"(?i)(?:authorization:\s*(?:basic|bearer)|password\s*[:=])\s*\S+", "[redacted]", text)
+    return " ".join(TOKEN.sub("[redacted]", text).splitlines()) or type(error).__name__
 
 
 UNVERIFIED = "（未核实）"  # i18n: wire
@@ -378,7 +387,9 @@ def fetch_with_retry(git, branch, sleep):
         try:
             git.fetch(branch)
             return
-        except GitError:
+        except GitError as error:
+            if isinstance(error, FetchLocked) or str(error).startswith("Git 操作超时（"):  # i18n: wire
+                raise
             if attempt == 3 or not _may("fetch", network=True):
                 raise
             sleep(20)
@@ -534,7 +545,9 @@ def _unchanged(git, branch, record, inputs, analysis_due):
         return False
     try:
         return git.remote_sha(branch) == last and git.pin(branch, optional=True) == last
-    except (GitError, OSError):
+    except (GitError, OSError) as error:
+        if isinstance(error.__cause__, subprocess.TimeoutExpired):
+            raise
         return False
 
 
@@ -579,7 +592,12 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
             sleep = _refreshing(sleep, lock.refresh)
             from .handoff import sweep
             failures.extend(sweep(store))
-            migrating = store.read().get("version", 0) < STATE_VERSION
+            state = store.read()
+            migrating = state.get("version", 0) < STATE_VERSION
+            retry_status = state.get("retry_status")
+            if retry_status:
+                with store.edit() as state:
+                    state.pop("retry_status", None)
             if migrating:
                 with store.edit() as state:
                     for record in state["repos"].values():
@@ -598,6 +616,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                 if not _hook("repo_begin", group, default=True):
                     continue
                 git = record = None
+                previous_error = None
                 try:
                     state, pending = store.snapshot()
                     if not _quitting() and any(row["group"] == group and row["status"] == "pending" for row in state["outbox"].values()):
@@ -606,6 +625,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             state, pending = store.snapshot()
                     git = Git(repo["path"])
                     record = state["repos"].get(group, {})
+                    # The provisional record written after fetch replaces these fields.
+                    previous_error = (record.get("scan_category"), record.get("scan_error"))
                     published = state["published"].get(group, {})
                     start_ack_seq = record.get("ack_seq", 0)
                     if not record.get("pending_warnings"):
@@ -638,7 +659,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     legacy_analysis = any(not i.get("format_error") and not analysis_cache_matches(i, repo["me"], lang)
                                           for i in previous.values())
                     waiting = any(i.get("analysis_pending") for i in previous.values())
-                    status_waiting = bool(record.get("status_pending"))
+                    status_waiting = record.get("status_pending") and (
+                        retry_status or not 0 < record.get("status_retry_at", 0) - time.time() <= STATUS_RETRY_MAX)
                     analysis_due = not no_ai and analysis_allowed(repo, record) and (
                         legacy_analysis or (budget > 0 and (waiting or status_waiting)))
                     checked_at = time.time()
@@ -820,10 +842,15 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     checked_status = {}
                     suspicious_status = []
                     status_pending = False
+                    retry_at = []
                     for sname, ssize, soid in statuscheck.other_status_files(git, pin, repo["me"], snapshot.roster):
                         prev_entry = statuscheck.current_entry(prior_status, sname, soid)
                         if prev_entry and not prev_entry.get("error"):
                             checked_status[sname] = prev_entry
+                            continue
+                        if not retry_status and 0 < prev_entry.get("retry_at", 0) - time.time() <= STATUS_RETRY_MAX:
+                            checked_status[sname] = prev_entry
+                            retry_at.append(prev_entry["retry_at"])
                             continue
                         identity = {"version": statuscheck.CHECK_VERSION, "blob_id": soid, "sha": pin}
                         if ssize > config["max_letter_bytes"]:
@@ -858,8 +885,10 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             sresult, serror = None, str(error) or type(error).__name__
                         lock.refresh()
                         if serror or not isinstance(sresult, dict):
-                            checked_status[sname] = {**identity, "error": True, "safe": False}
-                            status_pending = True
+                            delay = min(STATUS_RETRY_MAX, max(STATUS_RETRY_FIRST, 2 * prev_entry.get("retry_delay", 0)))
+                            retry_at.append(time.time() + delay)
+                            checked_status[sname] = {**identity, "error": True, "safe": False,
+                                                     "retry_delay": delay, "retry_at": retry_at[-1]}
                             store.log(f"状态文件检查失败：{serror}", group, sname)  # i18n: log
                             continue
                         safe = statuscheck.is_safe(sresult)
@@ -882,7 +911,9 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         live_repo["checked_sha"] = pin
                         live_repo.pop("checked_inputs", None)
                         live_repo["checked_status"] = checked_status
-                        live_repo["status_pending"] = status_pending
+                        live_repo["status_pending"] = status_pending or bool(retry_at)
+                        if retry_at and not status_pending:
+                            live_repo["status_retry_at"] = min(retry_at)
                         live_repo.pop("scan_incomplete", None)
                         if handoffs:
                             live_repo["handoffs_checked_at"] = checked_at
@@ -924,14 +955,20 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                     raise
                 except Exception as error:
                     lock.refresh()
+                    reason = _scan_reason(error)
+                    category = _hook("classify", error, default="other")
                     with store.edit() as live:
-                        live["repos"].setdefault(group, {})["scan_error"] = str(error)[:300] or type(error).__name__
-                    _hook("repo_error", group, error, behind=partial(_behind, git, repo, record))
+                        failed = live["repos"].setdefault(group, {})
+                        if previous_error is None:
+                            previous_error = (failed.get("scan_category"), failed.get("scan_error"))
+                        failed.update(scan_error=reason[:300], scan_category=category)
+                    _hook("repo_error", group, error, reason=reason, behind=partial(_behind, git, repo, record))
                     # Stored in Chinese in health.json, one line per failure, and shown on the status line when
                     # the run failed. A catalog template (GitHub owner/name keys) lets each line be translated
                     # where it is shown, the group's error with it.
-                    failures.append(f"{group}：{error}")
-                    store.log("扫描失败", group)  # i18n: log
+                    failures.append(f"{group}：{reason}")
+                    if previous_error != (category, reason[:300]):
+                        store.log_event("扫描失败", repo=group, category=category, reason=reason[:200])  # i18n: log
             if store.read().get("devices") and not _quitting():
                 from . import devices
                 try:

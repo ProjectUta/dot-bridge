@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -26,13 +27,24 @@ class LauncherTests(unittest.TestCase):
         hooks.start()
         self.addCleanup(hooks.stop)
 
+    def test_timeout_includes_children_holding_pipes(self):
+        args = ["-c", "import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(6)']); "
+                      "import time; time.sleep(6)"]
+        for run in (lambda: self.tools.run("git", args, timeout=1, env=dict(os.environ)),
+                    lambda: toolrun.read_prefix([str(self.exe), *args], dict(os.environ), 10, 1)):
+            with self.subTest(run=run):
+                start = time.monotonic()
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    run()
+                self.assertLess(time.monotonic() - start, 4)
+
     def test_process_environment_for_git_gh_login_and_snapshot(self):
         hostile = dict(GIT_CONFIG_COUNT="4", GIT_DIR="bad", GH_HOST="bad", GH_TOKEN="bad",
                        GITHUB_TOKEN="bad", GITHUB_ENTERPRISE_TOKEN="bad", SSH_ASKPASS="bad",
                        GIT_CONFIG_SYSTEM="bad", GH_CONFIG_DIR="bad", GH_DEBUG="api", NETRC="bad")
         done = subprocess.CompletedProcess([], 0, b"", b"")
         with patch.dict(os.environ, hostile, PATH="untrusted", XDG_CONFIG_HOME=str(self.root / "xdg")), \
-                patch.object(subprocess, "run", return_value=done) as run, \
+                patch.object(toolrun, "_run_tree", return_value=done) as run, \
                 patch.object(toolrun, "_Tree") as popen:
             gitio.Git(self.repo, tools=self.tools).run("rev-parse", "HEAD")
             program, gh = send.gh_command(self.config, None, timeout=20)
@@ -73,6 +85,7 @@ class LauncherTests(unittest.TestCase):
                 set_mode.reset_mock()
                 child = MagicMock()
                 child.__enter__.return_value.stdout.read.return_value = b""
+                child.__enter__.return_value.communicate.return_value = (b"", b"")
                 return child
 
             with patch.object(subprocess, "run", side_effect=spawn), \
@@ -125,7 +138,7 @@ class LauncherTests(unittest.TestCase):
             for args in (("fetch", "origin"), ("push", "origin"), ("ls-remote", "origin", "HEAD"),
                          ("clone", "--", remote, "repo"), ("ls-remote", "--get-url", url), ("log",)):
                 done = subprocess.CompletedProcess([], 0, remote.encode(), b"")
-                with self.subTest(remote=remote, args=args), patch.object(subprocess, "run", return_value=done) as run:
+                with self.subTest(remote=remote, args=args), patch.object(toolrun, "_run_tree", return_value=done) as run:
                     git.run(*args)
                     command = run.call_args.args[0]
                     expected = remote == url and "--get-url" not in args and args[0] != "log"
@@ -200,7 +213,7 @@ class IdentityTests(unittest.TestCase):
         before = self.tools.run("git", ["-c", "user.useConfigOnly=true", "commit-tree", tree, "-m", "test"],
                                 cwd=self.repo, timeout=10)
         self.assertNotEqual(before.returncode, 0)
-        with patch.object(subprocess, "run", wraps=subprocess.run) as run:
+        with patch.object(toolrun, "_run_tree", wraps=toolrun._run_tree) as run:
             oid = self.git.text("commit-tree", tree, "-m", "test")
             self.assertEqual(self.git.commit_author(oid), ["Sample #1", "sample@example.invalid"])
             self.global_config.unlink()

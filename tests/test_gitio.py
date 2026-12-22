@@ -17,7 +17,7 @@ class GitTimeoutTests(unittest.TestCase):
         self.addCleanup(hooks.stop)
         git = Git(root)
         for command, seconds in (("ls-tree", 120), ("fetch", 180), ("push", 180)):
-            with self.subTest(command=command), patch("swall.gitio.subprocess.run") as run:
+            with self.subTest(command=command), patch("swall.toolrun._run_tree") as run:
                 run.side_effect = subprocess.TimeoutExpired(command, seconds)
                 with self.assertRaisesRegex(GitError, f"超时.*{command}.*{seconds}"):
                     git.run(command, check=False)

@@ -7,7 +7,7 @@ import signal
 import subprocess
 import sys
 import time
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from io import BytesIO
 from threading import Event, Lock, Timer
 
@@ -126,7 +126,7 @@ class _Tree(subprocess.Popen):
         # Suspended (CREATE_SUSPENDED) until the job holds it: what it starts is in the job from the first one on.
         super().__init__(command, creationflags=NO_WINDOW | 0x4, **kwargs)
         try:
-            self._job = _own_job(self)
+            self._job = _own_job(self)   # None: kill() ends the program only; it still has to run
             _resume(self)
         except BaseException:
             self.kill()
@@ -158,6 +158,41 @@ class _Tree(subprocess.Popen):
                 while _job_running(kernel, job) and time.monotonic() < deadline:
                     time.sleep(0.01)
                 kernel.CloseHandle(job)
+
+
+@contextmanager
+def _timed_tree(command, timeout, **kwargs):
+    # Cover blocking stdin writes and prefix reads as well as waiting for exit.
+    with _Tree(command, **kwargs) as process:
+        expired = Event()
+
+        def expire():
+            expired.set()
+            process.kill()
+
+        timer = Timer(timeout, expire)
+        timer.start()
+        try:
+            yield process
+        except BaseException:
+            process.kill()
+            raise
+        finally:
+            timer.cancel()
+            timer.join()
+            if expired.is_set():
+                raise subprocess.TimeoutExpired(command, timeout)
+
+
+def _run_tree(command, *, timeout, input=None, check=False, **kwargs):
+    if input is not None:
+        kwargs["stdin"] = subprocess.PIPE
+    with _timed_tree(command, timeout, **kwargs) as process:
+        stdout, stderr = process.communicate(input)
+        result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    if check:
+        result.check_returncode()
+    return result
 
 
 class Tools:
@@ -291,8 +326,7 @@ class Tools:
         kwargs.setdefault("stdout", subprocess.PIPE)
         kwargs.setdefault("stderr", subprocess.PIPE)
         _suppress_dialogs()
-        result = subprocess.run([program, *args], cwd=cwd or ROOT, env=env, timeout=timeout,
-                                creationflags=NO_WINDOW, **kwargs)
+        result = _run_tree([program, *args], cwd=cwd or ROOT, env=env, timeout=timeout, **kwargs)
         if name == "gh" and env.get("GH_TOKEN"):
             token = env["GH_TOKEN"]
             for stream in ("stdout", "stderr"):
@@ -336,33 +370,18 @@ class Tools:
 def read_prefix(command, env, limit, timeout, stdin=subprocess.DEVNULL):
     """关闭足够长的输出流；大对象和单行 diff 都不需要完整存入内存或临时文件。"""
     _suppress_dialogs()
-    with subprocess.Popen(command, cwd=ROOT, env=env, stdin=stdin,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          creationflags=NO_WINDOW) as process:
-        expired = Event()
-
-        def expire():
-            expired.set()
+    with _timed_tree(command, timeout, cwd=ROOT, env=env, stdin=stdin,
+                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        # A batch budget covers many possible full-size letters. Allocate for
+        # the bytes Git actually returns, even if the configured limit is huge.
+        output = BytesIO()
+        while output.tell() <= limit:
+            chunk = process.stdout.read(min(65536, limit + 1 - output.tell()))
+            if not chunk:
+                break
+            output.write(chunk)
+        data = output.getvalue()
+        if len(data) > limit:
             process.kill()
-
-        timer = Timer(timeout, expire)
-        timer.start()
-        try:
-            # A batch budget covers many possible full-size letters. Allocate for
-            # the bytes Git actually returns, even if the configured limit is huge.
-            output = BytesIO()
-            while output.tell() <= limit:
-                chunk = process.stdout.read(min(65536, limit + 1 - output.tell()))
-                if not chunk:
-                    break
-                output.write(chunk)
-            data = output.getvalue()
-            if len(data) > limit:
-                process.kill()
-            code = process.wait()
-            if expired.is_set():
-                raise subprocess.TimeoutExpired(command, timeout)
-            return subprocess.CompletedProcess(command, 0 if len(data) > limit else code, data[:limit], b"")
-        finally:
-            timer.cancel()
-            timer.join()
+        code = process.wait()
+        return subprocess.CompletedProcess(command, 0 if len(data) > limit else code, data[:limit], b"")

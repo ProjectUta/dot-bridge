@@ -810,6 +810,9 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             from swall.webui import run_ui
             run_ui(config, store, stay=args.stay, client=args.client, wait=args.wait, config_path=config_path)
         elif args.command == "scan":
+            if args.manual:
+                from swall import desktop
+                desktop.retry_status(store.data)
             errors = scan(config, store, gh_runner=gh_runner, config_path=config_path)
             _note("scan", errors)
             for error in errors:
