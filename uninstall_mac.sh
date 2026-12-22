@@ -32,7 +32,7 @@ stop_review_windows() {
 }
 
 uninstall_main() {
-    local action=卸载 remove_files=0 dry_run=0 confirmation change_lock='' mode='' note='' language
+    local action=卸载 remove_files=0 dry_run=0 confirmation answer change_lock='' mode='' note='' language
     local home_dir script_dir install_dir label agent_dir marker plist_path record domain owned loaded
     init_mac_paths "$input_script_dir"
     # When run from a deployed copy, default to its own verified location and label.
@@ -43,33 +43,33 @@ uninstall_main() {
     while (( $# )); do
         case "$1" in
             -h|--help)
-                install_text '用法：bash uninstall_mac.sh (--leave | --stay | --no-notify) [--note 附言] [--install-dir 绝对路径] [--label 名称] [--language zh|en|ja] [--remove-files] [--dry-run]
+                install_text '用法：bash uninstall_mac.sh (--leave | --no-notify) [--note 附言] [--install-dir 绝对路径] [--label 名称] [--language zh|en|ja] [--remove-files] [--dry-run]
 从安装目录运行时默认卸载本安装，保留程序和数据。
 保留文件时也停止本安装的托盘，清理其 LaunchAgent 和登记的 Dot Bridge.app。
 --leave 退出群聊：先通知其余成员，名单里本人平台标为“已退出”，本人名下未读统一标为已读。
---stay 留在群里，只卸载安全墙：先通知其余成员。
---no-notify 不通知（例如马上重装）。三者必选其一；在终端运行且未指定时会询问。
-三者都会撤掉本安装写进关联工作目录设置的 Claude 钩子和 BRIDGE_ME（你自己写的 BRIDGE_ME 保留）。
+--no-notify 只是重装或换电脑：不通知群里。两者必选其一；在终端运行且未指定时会询问。
+退出群聊推不出去时，在终端里可以选重试，或不通知直接卸载；不在终端就停下，什么都不删。
+两者都会撤掉本安装写进关联工作目录设置的 Claude 钩子和 BRIDGE_ME（你自己写的 BRIDGE_ME 保留）。
 --remove-files 需从终端输入完整安装路径确认，再删除工具、venv、安装时下载的 Python、配置、数据、设备私钥和本安装的 API 密钥。
 --language 提示语言（zh、en 或 ja）；本安装存的界面语言优先。
 --dry-run 校验目录和安装记录并显示操作（含将推送的通知信全文），无需确认。' \
-"Usage: bash uninstall_mac.sh (--leave | --stay | --no-notify) [--note text] [--install-dir path] [--label name] [--language zh|en|ja] [--remove-files] [--dry-run]
+"Usage: bash uninstall_mac.sh (--leave | --no-notify) [--note text] [--install-dir path] [--label name] [--language zh|en|ja] [--remove-files] [--dry-run]
 Run from an installation folder, it uninstalls that installation and keeps the program and data.
 Even when keeping files, it stops this installation's tray and removes its LaunchAgents and the registered Dot Bridge.app.
 --leave leaves your group chats: notifies the other members first, marks you as left in the member list and marks your unread letters as read.
---stay keeps you in your groups and uninstalls only the safety wall: notifies the other members first.
---no-notify notifies no one (for example, to reinstall right away). Choose one of the three; in a terminal you are asked if none is given.
-All three remove the Claude hooks and BRIDGE_ME this installation wrote into the settings of your linked work folders (a BRIDGE_ME you set yourself stays).
+--no-notify is for only reinstalling or moving to another computer: notifies no one. Choose one of the two; in a terminal you are asked if neither is given.
+If leaving cannot be pushed, in a terminal you can retry or uninstall without notifying; without a terminal it stops and deletes nothing.
+Both remove the Claude hooks and BRIDGE_ME this installation wrote into the settings of your linked work folders (a BRIDGE_ME you set yourself stays).
 --remove-files, once you type the full installation path in a terminal, also deletes the tools, venv, the Python downloaded during install, configuration, data, device private keys and this installation's API keys.
 --language sets the language of the messages (zh, en or ja). The language saved in the installation comes first.
 --dry-run checks the folder and the installation record and shows what would be done (including the full notice letter to be pushed), with no confirmation." \
-'使い方：bash uninstall_mac.sh (--leave | --stay | --no-notify) [--note 追記] [--install-dir 絶対パス] [--label 名前] [--language zh|en|ja] [--remove-files] [--dry-run]
+'使い方：bash uninstall_mac.sh (--leave | --no-notify) [--note 追記] [--install-dir 絶対パス] [--label 名前] [--language zh|en|ja] [--remove-files] [--dry-run]
 インストール先から実行すると、そのインストールをアンインストールし、プログラムとデータは残します。
 ファイルを残す場合も、このインストールのトレイを終了し、LaunchAgent と登録済みの Dot Bridge.app を片付けます。
 --leave グループチャットを退出します。先にほかのメンバーに通知し、メンバー名簿であなたを退出済みにして、あなた宛ての未読をすべて既読にします。
---stay グループに残り、安全ウォールだけをアンインストールします。先にほかのメンバーに通知します。
---no-notify 通知しません（すぐに再インストールする場合など）。3 つのうち 1 つを必ず指定します。ターミナルで指定しなかった場合は確認します。
-3 つのどれでも、このインストールが関連付けた作業フォルダーの設定に書き込んだ Claude フックと BRIDGE_ME を片付けます（ご自身で設定した BRIDGE_ME は残します）。
+--no-notify 再インストールやパソコンの移行だけのときに使います。通知しません。2 つのうちどちらかを必ず指定します。ターミナルで指定しなかった場合は確認します。
+退出をプッシュできなかったときは、ターミナルなら再試行か、通知せずにアンインストールを選べます。ターミナルでなければ中止し、何も削除しません。
+どちらでも、このインストールが関連付けた作業フォルダーの設定に書き込んだ Claude フックと BRIDGE_ME を片付けます（ご自身で設定した BRIDGE_ME は残します）。
 --remove-files は、ターミナルでインストール先のフルパスを入力して確認すると、ツール、venv、インストール時にダウンロードした Python、構成、データ、端末の秘密鍵、このインストールの API キーも削除します。
 --language メッセージの言語（zh、en、ja）を指定します。インストールに保存された言語が優先されます。
 --dry-run フォルダーとインストール記録を確認し、実行内容（プッシュする通知の手紙の全文を含む）を表示します。確認は不要です。'
@@ -86,8 +86,8 @@ All three remove the Claude hooks and BRIDGE_ME this installation wrote into the
                 shift 2
                 ;;
             --remove-files) remove_files=1; shift ;;
-            --leave|--stay|--no-notify)
-                [[ -z $mode ]] || die_local "--leave、--stay、--no-notify 只能选一个" "Choose only one of --leave, --stay and --no-notify" "--leave、--stay、--no-notify はどれか 1 つだけ指定してください"
+            --leave|--no-notify)
+                [[ -z $mode ]] || die_local "--leave、--no-notify 只能选一个" "Choose only one of --leave and --no-notify" "--leave、--no-notify はどちらか 1 つだけ指定してください"
                 mode=${1#--}; shift ;;
             --note)
                 [[ -n ${2:-} && $2 != --dry-run ]] || die_local "--note 需要非空参数" "--note requires a value" "--note の値を指定してください"
@@ -109,25 +109,21 @@ All three remove the Claude hooks and BRIDGE_ME this installation wrote into the
         die_local "删除目录需要与安装记录匹配的安装标记" "Deleting the folder needs an installation marker that matches the receipt" "フォルダーを削除するには、記録と一致するインストールマーカーが必要です"
     fi
     if [[ -z $mode ]]; then
-        [[ -t 0 ]] || die_local "非交互卸载请指定 --leave（退出群聊）、--stay（留在群里）或 --no-notify（不通知）" "Without a prompt, specify --leave (leave your group chats), --stay (stay in your groups) or --no-notify (notify no one)" "対話なしでアンインストールするときは、--leave（グループチャットを退出）、--stay（グループに残る）、--no-notify（通知しない）のいずれかを指定してください"
-        printf '%s' "$(install_text '卸载后你还留在群里吗？
-  1) 退出群聊
-  2) 留在群里，只卸载安全墙
-  3) 不通知（马上重装）
-请输入 1、2 或 3：' 'Will you stay in your groups after uninstalling?
-  1) Leave your group chats
-  2) Stay in your groups and uninstall only the safety wall
-  3) Do not notify (reinstall right away)
-Enter 1, 2 or 3: ' 'アンインストール後もグループに残りますか？
-  1) グループチャットを退出
-  2) グループに残り、安全ウォールだけをアンインストール
-  3) 通知しない（すぐに再インストール）
-1、2、3 のいずれかを入力してください：')" >&2
-        IFS= read -r confirmation || die_local "已取消" "Cancelled" "キャンセルしました"
-        case "$confirmation" in
+        [[ -t 0 ]] || die_local "非交互卸载请指定 --leave（退出群聊）或 --no-notify（只是重装或换电脑，不通知）" "Without a prompt, specify --leave (leave your group chats) or --no-notify (only reinstalling or moving to another computer: notify no one)" "対話なしでアンインストールするときは、--leave（グループチャットを退出）か --no-notify（再インストールやパソコンの移行だけ。通知しない）を指定してください"
+        printf '%s' "$(install_text '这次卸载是退出群聊，还是只是重装或换电脑？
+  1) 退出群聊：先通知其余成员，名单里你标为“已退出”，你名下的未读统一标为已读
+  2) 只是重装或换电脑：不通知群里，你仍是成员
+请输入 1 或 2：' 'Are you leaving your group chats, or only reinstalling or moving to another computer?
+  1) Leave your group chats: notify the other members first, mark you as left in the member list and mark your unread letters as read
+  2) Only reinstalling or moving to another computer: no group is told and you stay a member
+Enter 1 or 2: ' 'グループチャットを退出しますか。それとも再インストールやパソコンの移行だけですか？
+  1) グループチャットを退出：先にほかのメンバーに通知し、メンバーリストであなたを退出済みにして、あなた宛ての未読をすべて既読にします
+  2) 再インストールやパソコンの移行だけ：グループには通知せず、メンバーのままです
+1 または 2 を入力してください：')" >&2
+        IFS= read -r answer || die_local "已取消" "Cancelled" "キャンセルしました"
+        case "$answer" in
             1) mode=leave ;;
-            2) mode=stay ;;
-            3) mode=no-notify ;;
+            2) mode=no-notify ;;
             *) die_local "无效选择，已取消，什么都没有改动" "Invalid choice. Cancelled; nothing was changed" "無効な選択です。キャンセルしました。何も変更していません" ;;
         esac
     fi
@@ -198,12 +194,29 @@ Enter 1, 2 or 3: ' 'アンインストール後もグループに残りますか
         check_service
     fi
 
-    if [[ $mode != no-notify ]]; then
-        PATH=$(agent_search_path) "$python" -IB "$install_dir/main.py" farewell "--$mode" ${notify_args[@]+"${notify_args[@]}"} ||
-            die_local "通知群里失败，卸载已停止，什么都没有删除。检查网络和 gh 登录后重试（已推送的通知不会重复发），或改用 --no-notify" \
-                "Could not notify your groups. Uninstall stopped and nothing was deleted. Check the network and your gh login and retry (notices already pushed are not sent twice), or use --no-notify" \
-                "グループへの通知に失敗したため、アンインストールを中止しました。何も削除していません。ネットワークと gh のログインを確認して再試行するか（プッシュ済みの通知は二重に送られません）、--no-notify を使ってください"
-    fi
+    # 退出群聊推不出去时：在终端里让用户选重试，或不通知直接卸载（已推送的通知不会重复发）；不在终端就停下，什么都不删。
+    while [[ $mode == leave ]] &&
+            ! PATH=$(agent_search_path) "$python" -IB "$install_dir/main.py" farewell --leave ${notify_args[@]+"${notify_args[@]}"}; do
+        [[ -t 0 ]] || die_local "通知群里失败，卸载已停止，什么都没有删除。检查网络和 gh 登录后重试（已推送的通知不会重复发），或改用 --no-notify" \
+            "Could not notify your groups. Uninstall stopped and nothing was deleted. Check the network and your gh login and retry (notices already pushed are not sent twice), or use --no-notify" \
+            "グループへの通知に失敗したため、アンインストールを中止しました。何も削除していません。ネットワークと gh のログインを確認して再試行するか（プッシュ済みの通知は二重に送られません）、--no-notify を使ってください"
+        printf '%s' "$(install_text '退出群聊没有推送出去，还什么都没删。
+  1) 重试
+  2) 不通知，直接卸载
+请输入 1 或 2：' 'Leaving your group chats could not be pushed. Nothing has been removed yet.
+  1) Retry
+  2) Uninstall without notifying
+Enter 1 or 2: ' 'グループチャットの退出をプッシュできませんでした。まだ何も削除していません。
+  1) 再試行する
+  2) 通知せずにアンインストール
+1 または 2 を入力してください：')" >&2
+        IFS= read -r answer || die_local "已取消，什么都没有删除" "Cancelled; nothing was deleted" "キャンセルしました。何も削除していません"
+        case "$answer" in
+            1) ;;
+            2) mode=no-notify ;;
+            *) die_local "已取消，什么都没有删除" "Cancelled; nothing was deleted" "キャンセルしました。何も削除していません" ;;
+        esac
+    done
     if (( loaded )); then
         printf "$(install_text '卸载任务 %s\n' 'Unloading job %s\n' 'タスク %s を解除します\n')" "$domain/$label"
         (( dry_run )) || /bin/launchctl bootout "$domain/$label" || die_local "无法卸载任务" "Cannot unload job" "タスクを解除できません"

@@ -672,9 +672,15 @@ class WithdrawTests(_On):
         self.assertEqual(self.prompt("later-session"), "")
         self.assertEqual((self.outcomes(A), self.outcomes(B)),
                          ([("unclaimed", "withdrawn")], [("unclaimed", "withdrawn_other")]))
-        # The other letter waits to go again (it blinks), with no notice.
-        self.assertNotIn(keys[1], handed_keys(self.store.read()))
+        # The other letter waits to go again, with no notice; the user handed it off: it does not blink (put back).
+        state = self.store.read()
+        self.assertNotIn(keys[1], handed_keys(state))
+        self.assertEqual(set(state["known"]), {keys[1]})
+        self.assertEqual(pending_keys(dict(state, tray_letters=keys)), set())
         self.assertEqual(self.handoff_notices(), [])
+        # Handed off again, it is known no more: should that one go unclaimed, it blinks, as any would.
+        self.running(B)
+        self.assertEqual(self.store.read()["known"], {})
 
     def test_a_session_that_took_it_first_keeps_it(self):
         self.running()

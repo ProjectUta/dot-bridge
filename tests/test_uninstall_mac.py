@@ -44,7 +44,7 @@ class MacScriptLanguageTests(unittest.TestCase):
 
     def test_uninstall_speaks_the_saved_language_then_the_given_one(self):
         # The language the app shows (data/settings.json), then --language (given on the command line), then
-        # DOTBRIDGE_LANG and the system's; anything else is English. Stops: no --leave, --stay or --no-notify.
+        # DOTBRIDGE_LANG and the system's; anything else is English. Stops: neither --leave nor --no-notify.
         stop = {"zh": "非交互卸载请指定", "en": "Without a prompt, specify", "ja": "対話なしでアンインストール"}
         for saved, language, lang, chosen in (('{"language": "ja"}', "en", "zh", "ja"),
                                               ('\ufeff{"language": "en"}', "ja", "zh", "en"),
@@ -178,7 +178,9 @@ class MacUninstallTests(unittest.TestCase):
         python.write_text("""#!/bin/bash
 case " $* " in
   *' -c pass '*) exit "${PROBE:-0}" ;;
-  *' farewell '*) echo "farewell $*" >> "$LOG"; exit "${FAREWELL:-0}" ;;
+  *' farewell '*) echo "farewell $*" >> "$LOG"
+                  (( $(/usr/bin/grep -c '^farewell' "$LOG") > ${FAREWELL_FAILS:-0} )) || exit 3
+                  exit "${FAREWELL:-0}" ;;
   *' --remove-api-credentials '*) echo "credentials $*" >> "$LOG"; exit 0 ;;
   *' --unmerge-settings '*) echo "cleanup $*" >> "$LOG"; exit "${CLEANUP:-0}" ;;
   *) exit 99 ;;
@@ -228,14 +230,16 @@ esac
         self.command = ["bash", str(scripts / "uninstall_mac.sh"), "--install-dir", str(self.root),
                         "--label", self.label]
 
-    def uninstall(self, *options, confirm=False, expected=0, **codes):
+    def uninstall(self, *options, confirm=False, expected=0, answers=(), **codes):
+        """answers: what is typed at the prompts, in a terminal (after the installation's path, with confirm)."""
         import pty
         master, slave = pty.openpty()
         try:
-            if confirm:
-                os.write(master, os.fsencode(self.root) + b"\n")
+            typed = [os.fsencode(self.root)] if confirm else []
+            for line in [*typed, *(answer.encode() for answer in answers)]:
+                os.write(master, line + b"\n")
             result = subprocess.run(
-                self.command + list(options), stdin=slave if confirm else subprocess.DEVNULL,
+                self.command + list(options), stdin=slave if confirm or answers else subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=20, text=True,
                 env={**os.environ, "HOME": str(self.home), "LOG": str(self.log), "LABEL": self.label,
                      "PLIST": str(self.plist), "PROBE": "0", "FAREWELL": "0", "CLEANUP": "0",
@@ -246,19 +250,40 @@ esac
         self.assertEqual(result.returncode, expected, result.stdout)
         return result.stdout
 
-    def test_preview_leave_and_stay_preserve_files_and_task(self):
-        for mode in ("--leave", "--stay"):
-            with self.subTest(mode=mode):
+    def test_preview_leave_preserves_files_and_task(self):
+        before = [path.read_bytes() for path in (self.plist, self.record)]
+        self.uninstall("--leave", "--dry-run")
+        farewell, cleanup = self.log.read_text().splitlines()
+        self.assertIn("farewell --leave --dry-run", farewell)
+        self.assertIn("--unmerge-settings", cleanup)
+        self.assertIn("--dry-run", cleanup)
+        self.assertNotIn("--drop-identity", cleanup)
+        self.assertEqual(before, [path.read_bytes() for path in (self.plist, self.record)])
+        self.assertTrue(self.loaded.exists())
+
+    def test_one_question_with_two_answers_and_leaving_that_fails_asks_again(self):
+        # In a terminal: leaving the group chats, or only reinstalling or moving (staying in the groups and telling
+        # them is no answer any more). Leaving that cannot be pushed: try again, or uninstall without notifying;
+        # anything else stops with nothing removed. Without a terminal it stops (test_failed_farewell_...).
+        output = self.uninstall("--dry-run", answers=["2"])
+        self.assertIn("只是重装或换电脑", output)
+        self.assertNotIn("留在群里", output)
+        self.assertNotIn("farewell", self.log.read_text())
+        self.assertIn("无效选择", self.uninstall("--dry-run", answers=["3"], expected=1))
+        self.assertIn("未知参数 --stay", self.uninstall("--stay", "--dry-run", expected=1))
+        for answers, fails, expected, calls in ((["1"], 1, 0, 2), (["1", "2"], 2, 0, 2), (["2"], 5, 0, 1),
+                                                (["x"], 1, 1, 1)):
+            with self.subTest(answers=answers, fails=fails):
                 self.log.write_text("", "utf-8")
-                before = [path.read_bytes() for path in (self.plist, self.record)]
-                self.uninstall(mode, "--dry-run")
-                farewell, cleanup = self.log.read_text().splitlines()
-                self.assertIn(f"farewell {mode} --dry-run", farewell)
-                self.assertIn("--unmerge-settings", cleanup)
-                self.assertIn("--dry-run", cleanup)
-                self.assertNotIn("--drop-identity", cleanup)
-                self.assertEqual(before, [path.read_bytes() for path in (self.plist, self.record)])
-                self.assertTrue(self.loaded.exists())
+                output = self.uninstall("--leave", "--dry-run", answers=answers, expected=expected,
+                                        FAREWELL_FAILS=str(fails))
+                log = [line.split()[0] for line in self.log.read_text().splitlines()]
+                self.assertEqual(log, ["farewell"] * calls + ([] if expected else ["cleanup"]))
+                self.assertEqual(output.count("退出群聊没有推送出去"), len(answers))
+                if expected:
+                    self.assertIn("已取消，什么都没有删除", output)
+                for path in (self.loaded, self.plist, self.record, self.root):
+                    self.assertTrue(path.exists())
 
     def test_failed_farewell_preserves_task_and_installation(self):
         self.uninstall("--leave", expected=1, FAREWELL="3")
@@ -271,7 +296,7 @@ esac
         for preview in (True, False):
             with self.subTest(preview=preview):
                 options = ["--dry-run"] if preview else []
-                output = self.uninstall("--stay", *options, expected=1, PROBE="103")
+                output = self.uninstall("--leave", *options, expected=1, PROBE="103")
                 self.assertIn("Python 无法运行", output)
                 self.assertIn("重建 venv", output)
                 self.assertIn(".claude/settings.local.json", output)
@@ -318,7 +343,7 @@ esac
         self.assertTrue(self.retained.exists())
 
     def test_note_cannot_consume_dry_run(self):
-        for mode in ("--no-notify", "--stay", "--leave"):
+        for mode in ("--no-notify", "--leave"):
             for options in ([], ["--remove-files"]):
                 with self.subTest(mode=mode, options=options):
                     output = self.uninstall(mode, *options, "--note", "--dry-run",
@@ -329,7 +354,7 @@ esac
                         self.assertTrue(path.exists())
 
     def test_valid_note_and_dry_run_preview_in_either_order(self):
-        for mode in ("--no-notify", "--stay", "--leave"):
+        for mode in ("--no-notify", "--leave"):
             for options in (["--note", "附言", "--dry-run"], ["--dry-run", "--note", "附言"]):
                 with self.subTest(mode=mode, options=options):
                     self.log.write_text("", "utf-8")
@@ -399,7 +424,7 @@ esac
             with self.subTest(preview=preview):
                 self.log.write_text("", "utf-8")
                 options = ["--dry-run"] if preview else []
-                output = self.uninstall("--stay", "--remove-files", *options, confirm=not preview,
+                output = self.uninstall("--leave", "--remove-files", *options, confirm=not preview,
                                         expected=1, CLEANUP="4")
                 self.assertIn("Claude 设置清理失败", output)
                 log = self.log.read_text().splitlines()

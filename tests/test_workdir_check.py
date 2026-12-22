@@ -9,7 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from swall import groupadmin, handoff, i18n, workdirs
+from swall import device_project, groupadmin, handoff, i18n, project_archive, workdirs
+from swall.gitio import Git
 from swall.state import read_json, write_json
 from tests.test_groupadmin import KEY
 from tests.test_workdir_link import WorkdirFixture
@@ -79,10 +80,11 @@ class OneCheckTests(WorkdirFixture):
         self.assertEqual(self.refusal(check, plain, offline=True, store=self.store, repos=[used]), why["group"])
 
     def test_an_origin_on_github_that_is_no_repositorys_address_refuses_the_folder(self):
-        # A slash at the end, or more path: said of the folder, with its code, not of a link the user never typed.
+        # More path, or more than one slash at the end: said of the folder, with its code, not of a link the user
+        # never typed.
         self.assertEqual(groupadmin.github_repo("https://github.com/Acme/chat.git"), "Acme/chat")
         self.assertEqual([groupadmin.github_repo(url) for url in ("", "https://example.org/Acme/chat")], [None, None])
-        for name, extra in (("slash", "/"), ("more", "/extra")):
+        for name, extra in (("slashes", "//"), ("more", "/extra"), ("more-slash", "/extra/")):
             url = "https://github.com/" + KEY + extra
             folder = self.clone(name, url)
             with self.subTest(url=url):
@@ -95,6 +97,40 @@ class OneCheckTests(WorkdirFixture):
                     code, words = groupadmin.WORKDIR_REFUSED["origin"]
                     self.assertEqual(self.api().client_add_group(KEY, str(folder), True),
                                      dict(ok=False, code=code, error=i18n.diagnostic(words, lang)))
+
+    def test_a_slash_or_git_at_the_end_of_an_origin_names_the_same_repository_everywhere(self):
+        # groupadmin.github_repo is the one place that reads a remote's URL: linking (check_workdir), the folders
+        # suggested (workdirs), a device card's repository (device_project.remote_of) and a project sent as a card
+        # (project_archive._remote) all take these as the group's repository.
+        top = self.folder / "ends"
+        for i, url in enumerate(prefix + KEY + end for prefix in ("https://github.com/", "git@github.com:")
+                                for end in ("", ".git", "/", ".git/")):
+            folder = top / str(i) / "chat"
+            folder.mkdir(parents=True)
+            git = Git(folder, create_hooks=False)
+            git.run("init", "-q")
+            git.run("remote", "add", "origin", url)
+            folder = folder.resolve()
+            with self.subTest(url=url):
+                self.assertEqual(groupadmin.github_repo(url), KEY)
+                self.assertEqual(groupadmin.check_workdir(folder, KEY), folder)
+                self.assertEqual(groupadmin.check_workdir(folder, KEY.upper()), folder)
+                self.assertEqual(workdirs.candidates(KEY, [], default=str(top / str(i)), data=self.store.data,
+                                                     home=self.folder / "home"), [{"path": str(folder), "source": "default"}])
+                self.assertEqual(device_project.remote_of(folder), ("origin", KEY))
+                self.assertEqual(device_project.remote_of(folder, KEY.lower()), ("origin", KEY))
+                self.assertEqual(project_archive._remote(git), ("origin", KEY))
+        # Positive control: another repository's, in each of the four.
+        other = top / "other"
+        other.mkdir()
+        git = Git(other, create_hooks=False)
+        git.run("init", "-q")
+        git.run("remote", "add", "origin", "https://github.com/Acme/other/")
+        other = other.resolve()
+        self.assertEqual(self.refusal(groupadmin.check_workdir, other, KEY), groupadmin.WORKDIR_REFUSED["origin"])
+        self.assertEqual(workdirs.candidates(KEY, [], default=str(top), data=self.store.data, home=self.folder / "home"), [])
+        self.assertEqual(device_project.remote_of(other, KEY), (None, None))
+        self.assertEqual(project_archive._remote(git), ("origin", "Acme/other"))
 
     def test_a_handoff_and_the_suggestions_go_by_the_same_rules(self):
         data = self.store.data

@@ -199,24 +199,49 @@ def pending_letters(root):
 
 def dialog_lines(root, lang, repos):
     """What the uninstall dialog says it does, in its order (execute): each step, what it keeps and where its
-    temporary copy goes, that no group is told, and the letters not pushed yet, which go with data/."""
+    temporary copy goes, and the letters not pushed yet, which go with data/. Then its question (uninstall), with what
+    each answer does."""
     lines = [str(root), *(i18n.t("remove_" + key, lang) for key in ("stop", "hooks", "links", "app", "keep")), *repos,
-             i18n.t("remove_no_notice", lang), i18n.t("remove_worker", lang, folder=worker_home(root, False))]
+             i18n.t("remove_worker", lang, folder=worker_home(root, False))]
     count = pending_letters(root)
     if count:
         lines.append(i18n.tn("remove_outbox", count, lang))
-    return lines
+    return lines + [i18n.t(key, lang) for key in ("remove_ask", "remove_leave_info", "remove_reinstall_info")]
 
 
-def execute(root, lang, delete, *, confirmed=False, shown=None):
+def leave_groups(root, lang, ask):
+    """"Leave your group chats", before anything is removed: what the uninstall scripts run for it (main.py farewell
+    --leave: every group of config.json is left, the other members told), in lang. Returns what it said, to be said
+    at the end; None to stop, nothing removed. When a group could not be left (no network, the push refused, a group
+    that cannot be written to), ask(lines) shows what it said, and the user chooses: True tries again (a group left
+    already is not told twice: farewell keeps a record), False uninstalls without telling the rest, None stops."""
+    while True:
+        try:
+            result = subprocess.run([locations.bundled_python(root), "-IB", root / "main.py", "farewell", "--leave"],
+                                    cwd=root, capture_output=True, timeout=600, env=dict(os.environ, DOTBRIDGE_LANG=lang),
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            said = (result.stdout + result.stderr).decode("utf-8", "replace").splitlines()
+            failed = result.returncode != 0
+        except (OSError, subprocess.SubprocessError) as error:
+            said, failed = [str(error)], True
+        said = [line for line in said if line.strip()]
+        if not failed:
+            return said
+        answer = ask([i18n.t("remove_leave_failed", lang), *said])
+        if answer is not True:
+            return None if answer is None else said
+
+
+def execute(root, lang, delete, *, confirmed=False, shown=None, leaving=()):
     """Uninstalls in steps; a step that fails stops it before anything is deleted, with what was done and what is
-    left (lines). Every step can run again: uninstalling once more after fixing it goes on from there."""
+    left (lines). Every step can run again: uninstalling once more after fixing it goes on from there. leaving: what
+    leaving the groups said before (leave_groups), said again at the end."""
     if confirmed is not True:
         return []
     names, keep, repos = plan(root)
     if shown is not None and shown != keep:
         raise ValueError(root)
-    lines = [i18n.t("remove_keep", lang), *repos]
+    lines = [*leaving, i18n.t("remove_keep", lang), *repos]
     failed = False
     for key, action in (("remove_stop", lambda r: stop(locations.data_dir(r))),
                         ("remove_hooks", clean_rules), ("remove_links", clean_entries)):
@@ -246,6 +271,9 @@ def execute(root, lang, delete, *, confirmed=False, shown=None):
 
 
 def uninstall(root):
+    """The dialog of Uninstall.exe, which the Windows apps entry runs too. It asks once whether the user leaves their
+    group chats or is only reinstalling or moving to another computer (one button each; closing it uninstalls
+    nothing), as the uninstall scripts do."""
     lang = i18n.current(locations.data_dir(root))
     def text(key):
         return i18n.t(key, lang)
@@ -260,23 +288,46 @@ def uninstall(root):
             for name, value in properties.items():
                 setattr(obj, name, value)
             return obj
-        form = control(Form, Text=text("tray_uninstall"), AutoSize=True, AutoSizeMode=AutoSizeMode.GrowAndShrink)
-        panel = control(FlowLayoutPanel, FlowDirection=FlowDirection.TopDown, WrapContents=False,
-                                AutoSize=True, Dock=DockStyle.Fill)
-        form.Controls.Add(panel)
-        for line in dialog_lines(root, lang, repos):
-            panel.Controls.Add(control(Label, Text=line, AutoSize=True, UseMnemonic=False))
-        delete = control(CheckBox, Text=text("remove_all") + "  " + ", ".join(keep), AutoSize=True, Enabled=bool(keep))
-        panel.Controls.Add(delete)
-        panel.Controls.Add(control(Button, Text=text("tray_uninstall"), AutoSize=True, DialogResult=DialogResult.OK))
+        def build(lines, *controls):
+            """A dialog with lines and controls below them, to show (a button's DialogResult; Cancel: closed)."""
+            form = control(Form, Text=text("tray_uninstall"), AutoSize=True, AutoSizeMode=AutoSizeMode.GrowAndShrink)
+            panel = control(FlowLayoutPanel, FlowDirection=FlowDirection.TopDown, WrapContents=False,
+                            AutoSize=True, Dock=DockStyle.Fill)
+            form.Controls.Add(panel)
+            for line in lines:
+                panel.Controls.Add(control(Label, Text=line, AutoSize=True, UseMnemonic=False))
+            for item in controls:
+                panel.Controls.Add(item)
+            return form
+        def button(key, result, order):
+            return control(Button, Text=text(key), AutoSize=True, DialogResult=result, TabIndex=order)
+        # Enter as the dialog opens neither leaves the groups nor deletes files: "only reinstalling" comes first in
+        # the tab order, below "leave".
+        delete = control(CheckBox, Text=text("remove_all") + "  " + ", ".join(keep), AutoSize=True, Enabled=bool(keep),
+                         TabIndex=1002)
+        form = build(dialog_lines(root, lang, repos), delete, button("remove_leave", DialogResult.Yes, 1001),
+                     button("remove_reinstall", DialogResult.No, 1000))
         try:
-            if form.ShowDialog() != DialogResult.OK:
-                return 0
-            delete_files = delete.Checked
+            answer, delete_files = form.ShowDialog(), delete.Checked
         finally:
             form.Dispose()
+        if answer != DialogResult.Yes and answer != DialogResult.No:
+            return 0
+        said = []
+        if answer == DialogResult.Yes:
+            def ask(lines):
+                form = build(lines, button("remove_retry", DialogResult.Retry, 1000),
+                             button("remove_skip_notice", DialogResult.Ignore, 1001))
+                try:
+                    again = form.ShowDialog()
+                finally:
+                    form.Dispose()
+                return True if again == DialogResult.Retry else False if again == DialogResult.Ignore else None
+            said = leave_groups(root, lang, ask)
+            if said is None:
+                return 0
         with FileLock(locations.data_dir(root) / "update.lock", stale_after=None):
-            lines = execute(root, lang, delete_files, confirmed=True, shown=keep)
+            lines = execute(root, lang, delete_files, confirmed=True, shown=keep, leaving=said)
         if not lines:
             return 0
     except Exception as error:

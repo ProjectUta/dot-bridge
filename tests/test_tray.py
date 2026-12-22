@@ -46,6 +46,12 @@ class TrayTests(unittest.TestCase):
     def put(self, name, value):
         write_json(self.data / (name + ".json"), value)
 
+    def queue(self, key):
+        """The letter of key waits in the queue, as a scan puts it there."""
+        group, filename, fingerprint = json.loads(key)
+        write_json(self.data / "queue" / (group + "__" + filename + ".json"),
+                   dict(repo=group, filename=filename, fingerprint=fingerprint))
+
     def record(self):
         return health.read(self.data / "tray.json")
 
@@ -553,8 +559,9 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertEqual(tray.visible_icon, "normal")
         now = self.clock()
         line = verdict.first_line(verdict.one_shot(self.data, now), now)
-        self.assertEqual(tray.tooltip, line + "待审 3 封。")
+        self.assertEqual(tray.tooltip, line + "待审 3 封。")         # no state yet: the last scan's count
         self.put("state", {"tray_letters": [self.key]})
+        self.queue(self.key)
         tray.refresh()
         tray.blink()
         self.assertEqual(tray.visible_icon, "blank")
@@ -570,7 +577,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertEqual(tray.visible_icon, "red")
         self.assertFalse(tray.blinking)
         line = verdict.first_line(verdict.one_shot(self.data, now), now)
-        self.assertEqual(tray.tooltip, line + "待审 3 封。")
+        self.assertEqual(tray.tooltip, line + "待审 1 封。")         # what waits now, as the state says it
         (self.data / "health.json").unlink()
         self.clock.reboot(awake=1)
         self.put("state", {})
@@ -671,6 +678,7 @@ assert not blocked.intersection(loaded), blocked.intersection(loaded)
         self.assertTrue(tray.blinking)                             # waiting as such
         self.put("state", {"tray_letters": [self.key],
                            "local_unread": {self.key: {"at": 1.0, "status": "marked_read"}}})
+        self.queue(self.key)
         tray.refresh()
         self.assertFalse(tray.blinking)                            # the user marked it so: still counted
         self.assertIn("待审 1 封", tray.tooltip)

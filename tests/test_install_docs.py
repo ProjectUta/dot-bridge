@@ -119,7 +119,15 @@ class InstallDocsTests(unittest.TestCase):
     def test_readme_explains_default_cleanup_and_optional_removal(self):
         text = (WALL / "README.md").read_text("utf-8")
         section = text.split("## 卸载与退出群聊", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("三种选择都执行第 1 步", section)
+        self.assertIn("两种选择都执行第 1 步", section)
+        # Two choices on uninstalling: leaving the group chats, or only reinstalling or moving (no "stay" any more).
+        for name, heading in (("README.md", "## 卸载与退出群聊"), ("README.en.md", "## Uninstall or leave groups"),
+                              ("README.ja.md", "## アンインストールとグループからの退会")):
+            whole = (WALL / name).read_text("utf-8")
+            part = whole.split(heading, 1)[1].split("\n## ", 1)[0]
+            self.assertNotRegex(whole, r"-Stay\b|--stay\b")   # the command table neither
+            self.assertIn("uninstall_windows.ps1 -Leave -DryRun", part)
+            self.assertIn("uninstall_mac.sh --leave --dry-run", part)
         self.assertRegex(section, r"1\. [^。]*SessionStart[^。]*接了自己操作的保留")
         self.assertRegex(section, r"BRIDGE_ME[^。]*记录收回：原来没有的删掉，原来是别的值的改回")
         self.assertIn("默认卸载保留安装目录和数据", section)

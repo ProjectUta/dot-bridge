@@ -326,6 +326,10 @@ class TrayLanguageTests(unittest.TestCase):
                            " 3 to review."),
                     "ja": ("Dot Bridge の通知", "Nova が 星图 に参加しました", "Nova が招待を承諾しました",
                            "レビュー待ち 3 件。")}
+        # What waits, as the tooltip counts it (state.review_count): a letter in the queue, two warnings of the group.
+        write_json(self.data / "state.json", {"tray_repos": [self.repo["key"]], "repos": {self.repo["key"]: {
+            "pending_warnings": ["a.ini", "b.ini"], "last_sha": "c" * 40}}})
+        write_json(self.data / "queue/one.json", dict(repo=self.repo["key"], filename="one.md", fingerprint="f" * 64))
         with self.system("en"):
             tray = core.Tray(self.data, None)
             for lang, (title, joined, accepted, pending) in expected.items():

@@ -23,7 +23,7 @@ from .parser import FormatError, parse_letter, same_except_ticks, valid_filename
 from .toolrun import Tools
 from .tools import APP_FOLDER, URL_SCHEMES
 from .i18n import t
-from .state import HANDOFF_REMIND_SECONDS, handed, read_json, safe_child, write_json, write_text_atomic
+from .state import HANDOFF_REMIND_SECONDS, handed, put_back, read_json, safe_child, write_json, write_text_atomic
 
 
 def require_analysis(item, me, lang, *, data=None):
@@ -728,7 +728,9 @@ def withdraw(data, state, keys, now=None):
     it in after that. A delivery leaves the inbox in one rename against a session's claim (session_inbox.withdraw):
     one a session took first stays claimed (settle_sessions says so). A delivery for several letters (their merged
     handoff file) goes as a whole: the others' records say so (withdrawn_other), and they wait to go again. Such a
-    record is unclaimed, with no notice: it is the user's own doing. Returns whether a record changed."""
+    record is unclaimed, with no notice: it is the user's own doing. The others are put back (state.put_back): the
+    user handed them off and knows of them, so they make the tray blink no more than they did, nor come up as new.
+    Returns whether a record changed."""
     rows = state.get("handoffs")
     if not isinstance(rows, dict):
         return False
@@ -743,6 +745,8 @@ def withdraw(data, state, keys, now=None):
                     and record.get("delivery") in gone):
                 record.update(outcome="unclaimed", code="withdrawn" if key in keys else "withdrawn_other",
                               unclaimed_at=now)
+                if key not in keys:
+                    put_back(state, key)
     return bool(gone)
 
 

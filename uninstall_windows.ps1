@@ -1,7 +1,6 @@
 ﻿param(
     [string]$InstallDir,
     [switch]$Leave,
-    [switch]$Stay,
     [switch]$NoNotify,
     [switch]$RemoveFiles,
     [ValidateSet('zhCN','zh','en','ja')][string]$Language,
@@ -47,26 +46,23 @@ try {
     $python = Get-DotBridgePython $dir
     $hasConfig = Test-Path -LiteralPath (Join-Path $dir 'config.json') -PathType Leaf
 
-    # 卸载后还在不在群里：决定要不要通知、通知什么。
+    # 卸载后还在不在群里：退出群聊（先通知群里），或只是重装或换电脑（不通知）。
     $chosen = @()
     if ($Leave) { $chosen += 'leave' }
-    if ($Stay) { $chosen += 'stay' }
     if ($NoNotify) { $chosen += 'none' }
-    if ($chosen.Count -gt 1) { throw (Get-DotBridgeText '-Leave、-Stay、-NoNotify 只能选一个。' 'Choose only one of -Leave, -Stay and -NoNotify.' '-Leave、-Stay、-NoNotify はどれか 1 つだけ指定してください。') }
+    if ($chosen.Count -gt 1) { throw (Get-DotBridgeText '-Leave、-NoNotify 只能选一个。' 'Choose only one of -Leave and -NoNotify.' '-Leave、-NoNotify はどちらか 1 つだけ指定してください。') }
     if ($chosen.Count -eq 1) {
         $mode = $chosen[0]
     } elseif (-not $interactive) {
-        throw (Get-DotBridgeText '非交互卸载请指定 -Leave（退出群聊）、-Stay（留在群里，只卸载安全墙）或 -NoNotify（不通知，例如马上重装）。' 'Without a prompt, specify -Leave (leave your group chats), -Stay (stay in your groups and uninstall only the safety wall) or -NoNotify (notify no one, for example to reinstall right away).' '対話なしでアンインストールするときは、-Leave（グループチャットを退出）、-Stay（グループに残り、安全ウォールだけをアンインストール）、-NoNotify（通知しない。すぐに再インストールする場合など）のいずれかを指定してください。')
+        throw (Get-DotBridgeText '非交互卸载请指定 -Leave（退出群聊）或 -NoNotify（只是重装或换电脑，不通知）。' 'Without a prompt, specify -Leave (leave your group chats) or -NoNotify (only reinstalling or moving to another computer: notify no one).' '対話なしでアンインストールするときは、-Leave（グループチャットを退出）か -NoNotify（再インストールやパソコンの移行だけ。通知しない）を指定してください。')
     } else {
-        Write-Output (Get-DotBridgeText '卸载后你还留在群里吗？' 'Will you stay in your groups after uninstalling?' 'アンインストール後もグループに残りますか？')
-        Write-Output (Get-DotBridgeText '  1) 退出群聊：通知其余成员，名单里你的平台标为“已退出”，你名下的未读统一标为已读' '  1) Leave your group chats: notify the other members, mark you as left in the member list and mark your unread letters as read' '  1) グループチャットを退出：ほかのメンバーに通知し、メンバー名簿であなたを退出済みにして、あなた宛ての未読をすべて既読にします')
-        Write-Output (Get-DotBridgeText '  2) 留在群里，只卸载安全墙：通知其余成员' '  2) Stay in your groups and uninstall only the safety wall: notify the other members' '  2) グループに残り、安全ウォールだけをアンインストール：ほかのメンバーに通知します')
-        Write-Output (Get-DotBridgeText '  3) 不通知：马上原地重装' "  3) Don't notify: reinstall in place right away" '  3) 通知しない：すぐに同じ場所へ再インストールします')
+        Write-Output (Get-DotBridgeText '这次卸载是退出群聊，还是只是重装或换电脑？' 'Are you leaving your group chats, or only reinstalling or moving to another computer?' 'グループチャットを退出しますか。それとも再インストールやパソコンの移行だけですか？')
+        Write-Output (Get-DotBridgeText '  1) 退出群聊：先通知其余成员，名单里你标为“已退出”，你名下的未读统一标为已读' '  1) Leave your group chats: notify the other members first, mark you as left in the member list and mark your unread letters as read' '  1) グループチャットを退出：先にほかのメンバーに通知し、メンバーリストであなたを退出済みにして、あなた宛ての未読をすべて既読にします')
+        Write-Output (Get-DotBridgeText '  2) 只是重装或换电脑：不通知群里，你仍是成员' '  2) Only reinstalling or moving to another computer: no group is told and you stay a member' '  2) 再インストールやパソコンの移行だけ：グループには通知せず、メンバーのままです')
         Write-Output (Get-DotBridgeText '换目录时请保留旧文件并在空目录重装，重新关联工作目录、加入群组并重新输入 API 密钥。不要复制 config.json 或 data。核实新安装后再删除原件。' 'To move to another folder, keep the old files and reinstall into an empty folder, then link your work folders, join your groups and enter your API keys again. Do not copy config.json or data. Delete the originals only after checking the new installation.' '別のフォルダーへ移すときは、古いファイルを残したまま空のフォルダーに再インストールし、作業フォルダーの関連付け、グループへの参加、API キーの入力をやり直してください。config.json や data はコピーしないでください。新しいインストールを確認してから元のファイルを削除してください。')
-        $mode = switch (Read-Host (Get-DotBridgeText '请输入 1、2 或 3' 'Enter 1, 2 or 3' '1、2、3 のいずれかを入力してください')) {
+        $mode = switch (Read-Host (Get-DotBridgeText '请输入 1 或 2' 'Enter 1 or 2' '1 または 2 を入力してください')) {
             '1' { 'leave' }
-            '2' { 'stay' }
-            '3' { 'none' }
+            '2' { 'none' }
             default { throw (Get-DotBridgeText '无效选择，已取消，什么都没有改动。' 'Invalid choice. Cancelled; nothing was changed.' '無効な選択です。キャンセルしました。何も変更していません。') }
         }
     }
@@ -181,8 +177,20 @@ try {
         if ($Note) { $notifyArgs += @('--note', $Note) }
         if ($DryRun) { $notifyArgs += '--dry-run' }
         & $python @notifyArgs
-        if ($LASTEXITCODE -ne 0) {
-            throw (Get-DotBridgeText '通知群里失败，卸载已停止，什么都没有删除。请检查网络和 gh 登录后重试（已推送的通知不会重复发），或改用 -NoNotify。' 'Could not notify your groups. Uninstall stopped and nothing was deleted. Check the network and your gh login and retry (notices already pushed are not sent twice), or use -NoNotify.' 'グループへの通知に失敗したため、アンインストールを中止しました。何も削除していません。ネットワークと gh のログインを確認して再試行するか（プッシュ済みの通知は二重に送られません）、-NoNotify を使ってください。')
+        $failed = $LASTEXITCODE -ne 0
+        # 推不出去时：在终端里让用户选重试，或不通知直接卸载（已推送的通知不会重复发）；不在终端就停下，什么都不删。
+        while ($failed) {
+            if (-not $interactive) {
+                throw (Get-DotBridgeText '通知群里失败，卸载已停止，什么都没有删除。请检查网络和 gh 登录后重试（已推送的通知不会重复发），或改用 -NoNotify。' 'Could not notify your groups. Uninstall stopped and nothing was deleted. Check the network and your gh login and retry (notices already pushed are not sent twice), or use -NoNotify.' 'グループへの通知に失敗したため、アンインストールを中止しました。何も削除していません。ネットワークと gh のログインを確認して再試行するか（プッシュ済みの通知は二重に送られません）、-NoNotify を使ってください。')
+            }
+            Write-Output (Get-DotBridgeText '退出群聊没有推送出去，还什么都没删。' 'Leaving your group chats could not be pushed. Nothing has been removed yet.' 'グループチャットの退出をプッシュできませんでした。まだ何も削除していません。')
+            Write-Output (Get-DotBridgeText '  1) 重试' '  1) Retry' '  1) 再試行する')
+            Write-Output (Get-DotBridgeText '  2) 不通知，直接卸载' '  2) Uninstall without notifying' '  2) 通知せずにアンインストール')
+            switch (Read-Host (Get-DotBridgeText '请输入 1 或 2' 'Enter 1 or 2' '1 または 2 を入力してください')) {
+                '1' { & $python @notifyArgs; $failed = $LASTEXITCODE -ne 0 }
+                '2' { $failed = $false }
+                default { throw (Get-DotBridgeText '已取消，什么都没有删除。' 'Cancelled; nothing was deleted.' 'キャンセルしました。何も削除していません。') }
+            }
         }
         # Sending may take time. Recheck the task and shortcut before removing either.
         if ($dotBridgeObjects -and -not $DryRun) { $dotBridgeObjects = Get-DesktopForRemoval }

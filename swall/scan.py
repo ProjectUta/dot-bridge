@@ -20,7 +20,7 @@ from .gitio import Git, GitError, checked_sha
 from .parser import FormatError, parse_absent, parse_departed, parse_roster, parse_letter, same_except_ticks, valid_filename
 from .send import forget_own, gh_command, letter_timestamp_and_title, owed_mentions, retry_mentions
 from .locations import reviewed_copy
-from .state import FileLock, LockBusy, device_waiting, handed, pending_keys, quiet_keys, read_json
+from .state import FileLock, LockBusy, handed, pending_keys, queued_reads, quiet_keys, read_json, review_count
 
 try:
     from . import health
@@ -300,17 +300,6 @@ def warning_line(group, base, pin, warnings, root=bridgeroot.DEFAULT_ROOT):
     notices.extend(f"{label} {count} 个" for label, count in sorted(counts.items()))  # i18n: cli
     span = f"{base} 之后到 {pin} 的累计改动" if base else f"截至 {pin}"  # i18n: cli
     return f"[{group}] 拉取前请先看这些改动（{span}）：{'、'.join(notices)}。具体内容请在审核窗口查看。"  # i18n: cli
-
-
-def pending_warnings(state, repos):
-    records = state["repos"]
-    notices = {}
-    for group in (group_key(repo) for repo in repos):
-        record = records.get(group, {})
-        if record.get("pending_warnings"):
-            notices[group] = (record["last_sha"], tuple(record["pending_warnings"]),
-                              record.get("warning_authors", {}))
-    return notices
 
 
 def ack(store, group, sha, paths=None):
@@ -1432,16 +1421,15 @@ def _summary(store, repos, *, no_ai=False):
     try:
         state, pending = store.snapshot()
         errors = [] if no_ai else [item for item in pending if item.get("analysis_error")]
-        warnings = pending_warnings(state, repos).values()
+        letters, warnings = review_count(state, pending, [group_key(repo) for repo in repos])
         explain = sum(1 for repo in repos
                       for entry in state["repos"].get(group_key(repo), {}).get("warning_changes", {}).values()
                       if entry.get("explain_status") == "error")
-        handoffs = state.get("handoffs", {})
-        return {"attention": {"letters": len(pending) + len(device_waiting(state)),
-                              "warnings": sum(len(paths) for _, paths, _ in warnings),
+        handoffs, read = state.get("handoffs", {}), queued_reads(state)
+        return {"attention": {"letters": letters, "warnings": warnings,
                               # Handed off to an AI and still not marked as read.
-                              "handed_off": sum(1 for item in pending
-                                                if any(map(handed, handoffs.get(store.item_key(item), ()))))},
+                              "handed_off": sum(1 for item in pending if store.item_key(item) not in read
+                                                and any(map(handed, handoffs.get(store.item_key(item), ()))))},
                 "notes": {"analysis_errors": len(errors),
                           "analysis_error_text": str(errors[0]["analysis_error"])[:200] if errors else None,
                           "analysis_waiting": 0 if no_ai else sum(1 for item in pending if item.get("analysis_pending")),

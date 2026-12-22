@@ -3,10 +3,12 @@ import hashlib
 import os
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import sys
+import types
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 from swall import locations, maintenance, portable, remove_portable as replace
 from swall import startup
@@ -304,19 +306,26 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(maintenance.execute(self.root, "en", False, confirmed=True), [])
             self.assertIn(i18n.t("remove_kept_link", "en", path=r"X:\Desktop\Dot Bridge.lnk"),
                           worker.call_args.kwargs["lines"])
+            # What leaving the groups said before (leave_groups) is said first at the end.
+            maintenance.execute(self.root, "en", False, confirmed=True, leaving=["[demo/a] left", "[demo/b] left"])
+            self.assertEqual(worker.call_args.kwargs["lines"][:3],
+                             ["[demo/a] left", "[demo/b] left", i18n.t("remove_keep", "en")])
+            worker.reset_mock()
             locked = OSError("locked")
             locked.kept = [r"X:\Start Menu\Dot Bridge.lnk"]
             maintenance.clean_entries.side_effect = locked
             lines = maintenance.execute(self.root, "en", False, confirmed=True)
-            self.assertEqual(worker.call_count, 1)
+            self.assertEqual(worker.call_count, 0)
             self.assertEqual(lines[-1], i18n.t("remove_again", "en"))
             self.assertIn("✓ " + i18n.t("remove_hooks", "en"), lines)
             self.assertIn(i18n.t("remove_kept_link", "en", path=r"X:\Start Menu\Dot Bridge.lnk"), lines)
 
     def test_dialog_says_what_uninstalling_does(self):
-        # r-install S3: no group is told; the temporary copy's place (S10); letters not pushed yet go with data/.
+        # The temporary copy's place (r-install S10); letters not pushed yet go with data/; last, its one question,
+        # with what each answer does.
+        question = [i18n.t(key, "en") for key in ("remove_ask", "remove_leave_info", "remove_reinstall_info")]
         lines = maintenance.dialog_lines(self.root, "en", ["example/group"])
-        self.assertIn(i18n.t("remove_no_notice", "en"), lines)
+        self.assertEqual(lines[-3:], question)
         self.assertIn(i18n.t("remove_worker", "en", folder=self.base), lines)
         self.assertIn("example/group", lines)
         self.assertFalse(any("pushed" in line for line in lines))
@@ -324,14 +333,139 @@ class LifecycleTests(unittest.TestCase):
         # leaving a group is said as the glossary says it.
         for language, vault in (("zh", "凭据管理器"), ("en", "Credential Manager"), ("ja", "資格情報マネージャー")):
             self.assertIn(vault, i18n.t("remove_links", language))
-        self.assertIn("退出群", i18n.t("remove_no_notice", "zh"))
+        for language, leave in (("zh", "退出群"), ("en", "Leave"), ("ja", "退出")):
+            self.assertIn(leave, i18n.t("remove_leave", language))
+            self.assertIn(i18n.t("remove_leave", language), i18n.t("remove_leave_info", language))
+            self.assertIn(i18n.t("remove_reinstall", language), i18n.t("remove_reinstall_info", language))
         # Letters: the compose tasks; read receipts and device messages wait in the outbox too, not as letters.
         state.write_json(self.data / "state.json", dict(outbox={
             "a": dict(kind="compose"), "b": dict(kind="compose", status="failed"), "c": dict(kind="read"),
             "d": dict(kind="device")}))
-        self.assertEqual(maintenance.dialog_lines(self.root, "en", [])[-1], i18n.tn("remove_outbox", 2, "en"))
+        self.assertEqual(maintenance.dialog_lines(self.root, "en", [])[-4:], [i18n.tn("remove_outbox", 2, "en"), *question])
         state.write_json(self.data / "state.json", dict(outbox={"c": dict(kind="read")}))
         self.assertFalse(any("pushed" in line for line in maintenance.dialog_lines(self.root, "en", [])))
+
+    def test_leaving_runs_what_the_uninstall_scripts_run_and_a_failure_asks_what_next(self):
+        # main.py farewell --leave on the installation's own Python, in the dialog's language. One that could not
+        # push asks: try again, go on without telling the rest, or stop (closed: nothing removed).
+        def ran(code, out=b"", err=b""):
+            return subprocess.CompletedProcess([], code, out, err)
+
+        argv = [locations.bundled_python(self.root), "-IB", self.root / "main.py", "farewell", "--leave"]
+        failure = ran(1, "[demo/a] 已推送 1234：退出\n".encode(), b"[demo/b] push refused\r\n")
+        cases = (([ran(0, b"[demo/a] pushed\n\n")], [], ["[demo/a] pushed"]),
+                 ([failure, ran(0, b"[demo/a] done\n[demo/b] pushed\n")], [True], ["[demo/a] done", "[demo/b] pushed"]),
+                 ([failure], [False], ["[demo/a] 已推送 1234：退出", "[demo/b] push refused"]),
+                 ([failure], [None], None),
+                 ([OSError("no python"), failure, failure], [True, True, None], None))
+        for runs, answers, result in cases:
+            with self.subTest(answers=answers), patch.object(maintenance.subprocess, "run", side_effect=runs) as run:
+                ask = MagicMock(side_effect=answers)
+                self.assertEqual(maintenance.leave_groups(self.root, "ja", ask), result)
+                self.assertEqual(run.call_count, len(runs))
+                for made in run.call_args_list:
+                    self.assertEqual(made.args, (argv,))
+                    self.assertEqual((made.kwargs["cwd"], made.kwargs["env"]["DOTBRIDGE_LANG"]), (self.root, "ja"))
+                    # No console window comes up, and a network that hangs does not hold the uninstall for good.
+                    self.assertEqual((made.kwargs["creationflags"], made.kwargs["timeout"]),
+                                     (getattr(subprocess, "CREATE_NO_WINDOW", 0), 600))
+                head = i18n.t("remove_leave_failed", "ja")
+                self.assertEqual([c.args[0][0] for c in ask.call_args_list], [head] * len(answers))
+                if answers and isinstance(runs[0], OSError):
+                    self.assertEqual(ask.call_args_list[0], call([head, "no python"]))
+                elif answers:
+                    self.assertEqual(ask.call_args_list[0], call([head, "[demo/a] 已推送 1234：退出", "[demo/b] push refused"]))
+
+    def test_the_dialog_asks_once_and_leaves_before_anything_is_removed(self):
+        # Uninstall.exe and the apps entry: its native dialog, with stand-ins for Windows Forms.
+        for clicks, leaving, delete, reached in (
+                (["Cancel"], None, False, False),                         # closed: nothing at all
+                (["No"], None, True, True),                                # only reinstalling: nobody is told
+                (["Yes"], [["[demo/a] pushed"]], False, True),             # leaving first, said at the end
+                (["Yes", "Retry", "Ignore"], [None, None], False, True),   # could not push: once more, then go on
+                (["Yes", "Cancel"], [None], False, False)):                # could not push, closed: nothing removed
+            with self.subTest(clicks=clicks):
+                forms, order = self.native_dialog(clicks, delete)
+                answers = iter(leaving or ())
+
+                def leave(root, lang, ask):
+                    order.append("leave")
+                    while True:
+                        said = next(answers)
+                        if said is not None:
+                            return said
+                        again = ask(["failed"])
+                        if again is not True:
+                            return None if again is None else ["told nobody"]
+
+                with (patch.object(maintenance, "plan", return_value=([], ["文件"], ["demo/a"])),
+                      patch.object(maintenance, "leave_groups", side_effect=leave),
+                      patch.object(maintenance, "execute", side_effect=lambda *a, **k: order.append(("execute", a, k)) or [])
+                      as execute, patch.object(maintenance, "ctypes") as native):
+                    self.assertEqual(maintenance.uninstall(self.root), 0)
+                native.windll.user32.MessageBoxW.assert_not_called()
+                self.assertEqual(len(forms), len(clicks))
+                main = forms[0]
+                self.assertEqual(main.labels[-3:], [i18n.t(k, "zh") for k in ("remove_ask", "remove_leave_info",
+                                                                             "remove_reinstall_info")])
+                buttons = [(b.Text, b.DialogResult, b.TabIndex) for b in main.buttons]
+                self.assertEqual(buttons, [(i18n.t("remove_leave", "zh"), "Yes", 1001),
+                                           (i18n.t("remove_reinstall", "zh"), "No", 1000)])   # Enter: not leaving
+                for retry in forms[1:]:
+                    self.assertEqual(retry.labels, ["failed"])
+                    self.assertEqual([(b.Text, b.DialogResult) for b in retry.buttons],
+                                     [(i18n.t("remove_retry", "zh"), "Retry"), (i18n.t("remove_skip_notice", "zh"), "Ignore")])
+                self.assertTrue(all(form.disposed for form in forms))
+                self.assertEqual([step for step in order if step == "leave"], ["leave"] if clicks[0] == "Yes" else [])
+                self.assertEqual(order.index("leave") if "leave" in order else 0, 0)   # before anything else
+                if reached:
+                    _, args, kwargs = order[-1]
+                    self.assertEqual(args, (self.root, "zh", delete))
+                    said = leaving[-1] if leaving and leaving[-1] else ["told nobody"] if leaving else []
+                    self.assertEqual(kwargs, dict(confirmed=True, shown=["文件"], leaving=said))
+                else:
+                    execute.assert_not_called()
+
+    def native_dialog(self, clicks, delete):
+        """sys.modules gets clr and System.Windows.Forms stand-ins; each dialog shown answers the next of clicks (a
+        DialogResult's name), with the box to delete the files ticked or not. Returns the dialogs shown, as they are
+        made, and a list for the order of what happens."""
+        clicks, forms = iter(clicks), []
+
+        class Control:
+            def __init__(self):
+                self.Controls = types.SimpleNamespace(Add=lambda item: self.items.append(item))
+                self.items = []
+
+        class Form(Control):
+            disposed = False
+
+            def ShowDialog(self):
+                forms.append(self)
+                panel, = self.items
+                self.labels = [c.Text for c in panel.items if isinstance(c, Label)]
+                self.buttons = [c for c in panel.items if isinstance(c, Button)]
+                for box in panel.items:
+                    if isinstance(box, CheckBox):
+                        box.Checked = delete
+                return next(clicks)
+
+            def Dispose(self):
+                self.disposed = True
+
+        Label, Button, CheckBox = (type(name, (Control,), {}) for name in ("Label", "Button", "CheckBox"))
+        names = types.SimpleNamespace(GrowAndShrink="grow", TopDown="down", Fill="fill")
+        results = types.SimpleNamespace(**{name: name for name in ("OK", "Cancel", "Yes", "No", "Retry", "Ignore")})
+        forms_module = types.ModuleType("System.Windows.Forms")
+        forms_module.__dict__.update(Form=Form, FlowLayoutPanel=Control, FlowDirection=names, Label=Label, Button=Button,
+                                     CheckBox=CheckBox, DialogResult=results, DockStyle=names, AutoSizeMode=names)
+        system = types.ModuleType("System")
+        system.Windows = types.ModuleType("System.Windows")
+        system.Windows.Forms = forms_module
+        self.enterContext(patch.dict(sys.modules, {"clr": MagicMock(), "System": system, "System.Windows": system.Windows,
+                                                   "System.Windows.Forms": forms_module}))
+        self.enterContext(patch.object(i18n, "current", return_value="zh"))
+        return forms, []
 
     def test_worker_copies_go_where_they_are_allowed(self):
         # r-install S10: an update's copy stays in data/update; an uninstall's goes beside the folder it deletes.
