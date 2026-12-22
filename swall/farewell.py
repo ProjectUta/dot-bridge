@@ -421,7 +421,7 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
             message = f"{repo['me']} {WORDS[kind]}"
             pushed = f"grp_bye_pushed_{kind}"
         candidate = _build(git, base, changes, message, store.data)
-        _verify(git, base, candidate, changes)
+        _verify(git, base, candidate, changes, root=bridge_root(repo))
         try:
             if git.run("push", f"--force-with-lease={ref}:{base}", "origin",
                        f"{candidate}:{ref}", check=False).returncode == 0:

@@ -162,6 +162,10 @@
   var addJoinProgressEl = document.getElementById("add-join-progress");
   var bridgeRepoBannerEl = document.getElementById("bridge-repo-banner");
   var bridgeFormExposureEl = document.getElementById("bridge-form-exposure");
+  var bridgeSubgroupWrapEl = document.getElementById("bridge-subgroup-wrap");
+  var bridgeSubgroupNameEl = document.getElementById("bridge-subgroup-name");
+  var bridgeSubgroupHintEl = document.getElementById("bridge-subgroup-hint");
+  var bridgeAgentsRowEl = document.getElementById("bridge-agents-row");
   var bridgePlatformEl = document.getElementById("bridge-platform");
   var bridgeGroupNameEl = document.getElementById("bridge-group-name");
   var bridgeGroupPurposeEl = document.getElementById("bridge-group-purpose");
@@ -191,6 +195,7 @@
   var inviteStepPreviewEl = document.getElementById("invite-step-preview");
   var inviteLoginInputEl = document.getElementById("invite-login-input");
   var inviteFormErrorEl = document.getElementById("invite-form-error");
+  var inviteFormNoteEl = document.getElementById("invite-form-note");
   var invitePreviewMetaEl = document.getElementById("invite-preview-meta");
   var inviteAddedCardEl = document.getElementById("invite-added-card");
   var inviteAddedRowEl = document.getElementById("invite-added-row");
@@ -389,9 +394,9 @@
       confirm_title: "现在升级吗？",
       confirm_batch_title: "现在升级这 {n} 个群吗？",
       confirm_single_title: "现在升级这 1 个群吗？",
-      confirm_desc: "将向 {group}（分支 {branch}）推送一个只包含 .bridge/PROTOCOL.md、.bridge/TEMPLATE.md 与 .bridge/VERSION 的提交，升级协议到 {version}。",
-      confirm_batch_desc: "将依次向以上 {n} 个群各自推送一个只包含 .bridge/PROTOCOL.md、.bridge/TEMPLATE.md 与 .bridge/VERSION 的提交。",
-      confirm_single_desc: "将向这个群推送一个只包含 .bridge/PROTOCOL.md、.bridge/TEMPLATE.md 与 .bridge/VERSION 的提交。",
+      confirm_desc: "将向 {group}（分支 {branch}）推送一个只包含本群文件夹里 PROTOCOL.md、TEMPLATE.md 与 VERSION 的提交，升级协议到 {version}。",
+      confirm_batch_desc: "将依次向以上 {n} 个群各自推送一个只包含本群文件夹里 PROTOCOL.md、TEMPLATE.md 与 VERSION 的提交。",
+      confirm_single_desc: "将向这个群推送一个只包含本群文件夹里 PROTOCOL.md、TEMPLATE.md 与 VERSION 的提交。",
       confirm_overwrite_note: "注意：当前为整份覆盖模式，本群对协议文件的改动会被覆盖。",
       confirm_overwrite_groups: "注意：以下群组为整份覆盖模式，本群对协议文件的改动会被覆盖：{groups}",
       confirm_tag_overwrite: "整份覆盖",
@@ -501,9 +506,9 @@
       confirm_title: "Upgrade now?",
       confirm_batch_title: "Upgrade these {n} groups now?",
       confirm_single_title: "Upgrade this 1 group now?",
-      confirm_desc: "Push a single commit to {group} (branch {branch}) updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION to protocol {version}.",
-      confirm_batch_desc: "Push one commit to each group above ({n}), updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION.",
-      confirm_single_desc: "Push one commit to this group, updating only .bridge/PROTOCOL.md, .bridge/TEMPLATE.md, and .bridge/VERSION.",
+      confirm_desc: "Push a single commit to {group} (branch {branch}) updating only PROTOCOL.md, TEMPLATE.md, and VERSION in the group's folder to protocol {version}.",
+      confirm_batch_desc: "Push one commit to each group above ({n}), updating only PROTOCOL.md, TEMPLATE.md, and VERSION in the group's folder.",
+      confirm_single_desc: "Push one commit to this group, updating only PROTOCOL.md, TEMPLATE.md, and VERSION in the group's folder.",
       confirm_overwrite_note: "Warning: Overwrite mode will replace this group's customizations to protocol files.",
       confirm_overwrite_groups: "Warning: Overwrite mode will replace group customizations for: {groups}",
       confirm_tag_overwrite: "Overwrite",
@@ -613,9 +618,9 @@
       confirm_title: "今すぐ更新しますか？",
       confirm_batch_title: "これら {n} 件のグループのプロトコルを今すぐ更新しますか？",
       confirm_single_title: "この 1 件のグループのプロトコルを今すぐ更新しますか？",
-      confirm_desc: "{group}（ブランチ {branch}）へ .bridge/PROTOCOL.md、.bridge/TEMPLATE.md、.bridge/VERSION のみを含むコミットをプッシュし、プロトコルを {version} に更新します。",
-      confirm_batch_desc: "上の {n} 件のグループそれぞれに、.bridge/ の PROTOCOL.md、TEMPLATE.md、VERSION だけを更新するコミットを順次プッシュします。",
-      confirm_single_desc: "このグループに、.bridge/ の PROTOCOL.md、TEMPLATE.md、VERSION だけを更新するコミットをプッシュします。",
+      confirm_desc: "{group}（ブランチ {branch}）へ、グループのフォルダーの PROTOCOL.md、TEMPLATE.md、VERSION のみを含むコミットをプッシュし、プロトコルを {version} に更新します。",
+      confirm_batch_desc: "上の {n} 件のグループそれぞれに、グループのフォルダーの PROTOCOL.md、TEMPLATE.md、VERSION だけを更新するコミットを順次プッシュします。",
+      confirm_single_desc: "このグループに、グループのフォルダーの PROTOCOL.md、TEMPLATE.md、VERSION だけを更新するコミットをプッシュします。",
       confirm_overwrite_note: "注意：全面上書きモードのため、このグループの独自変更は上書きされます。",
       confirm_overwrite_groups: "注意：全面上書きモードのため独自変更が上書きされます：{groups}",
       confirm_tag_overwrite: "全面上書き",
@@ -3029,6 +3034,21 @@
       iconId: "icon-folder-tpl",
       onClick: function () {
         openWorkdirCard(groupObj, false);
+      }
+    }));
+
+    // Another group in this group's repository (.bridge/groups/): the add sheet, at the new group's form.
+    var subgroupRepo = groupRepository(groupObj);
+    var subgroupBlocked = Boolean(groupObj.readonly) || !subgroupRepo;
+    groupContextMenuEl.appendChild(createMenuItem({
+      label: T("shell.menu_new_subgroup"),
+      disabled: subgroupBlocked,
+      title: groupObj.readonly
+        ? (DotBridgeI18n.wire("readonly_reason", groupObj.readonly_reason) || T("shell.menu_readonly_hint"))
+        : (subgroupRepo ? "" : T("shell.menu_new_subgroup_no_repo")),
+      onClick: function () {
+        closeGroupMenu();
+        openSubgroupSheet(subgroupRepo);
       }
     }));
 
@@ -5458,13 +5478,16 @@
           T(res.code === "readonly" ? "groupadmin.join_read_only_btn" : "groupadmin.join_btn");
       }
     } else if (step === "bridge-form") {
-      addGroupTitleEl.textContent = T("groupadmin.create_bridge_here");
+      addGroupTitleEl.textContent = T(flow.subgroup ? "groupadmin.create_subgroup_title" : "groupadmin.create_bridge_here");
       addGroupSubEl.textContent = flow.link;
       addGroupSubEl.title = flow.link;
       addGroupSubEl.classList.remove("is-hidden-el");
       bridgePlatformEl.disabled = busy;
       bridgeGroupNameEl.disabled = bridgeGroupPurposeEl.disabled = bridgeGroupProjectEl.disabled = busy;
       bridgeAgentsLineEl.disabled = busy;
+      bridgeSubgroupWrapEl.classList.toggle("is-hidden-el", !flow.subgroup);
+      bridgeAgentsRowEl.classList.toggle("is-hidden-el", Boolean(flow.subgroup));
+      bridgeSubgroupNameEl.disabled = busy;
       waiting = bridgeWorkdirField.sync(busy);
       bridgeWorkdirEl.disabled = waiting;
 
@@ -5474,11 +5497,12 @@
       addGroupSecondaryBtnEl.disabled = busy;
       addGroupPrimaryBtnEl.textContent = T(busy ? "groupadmin.preparing_preview_btn" : "groupadmin.preview_btn");
       keepWidth(addGroupPrimaryBtnEl, [T("groupadmin.preparing_preview_btn"), T("groupadmin.preview_btn")]);
-      addGroupPrimaryBtnEl.disabled = waiting;
+      addGroupPrimaryBtnEl.disabled = waiting || Boolean(flow.subgroup) &&
+        !validSubgroupName(bridgeSubgroupNameEl.value.trim());
     } else if (step === "bridge-preview") {
       var prev = flow.bridgePreview;
       var subText = (prev && prev.key) || flow.link;
-      addGroupTitleEl.textContent = T("groupadmin.bridge_preview_title");
+      addGroupTitleEl.textContent = T(flow.subgroup ? "groupadmin.subgroup_preview_title" : "groupadmin.bridge_preview_title");
       addGroupSubEl.textContent = subText;
       addGroupSubEl.title = subText;
       addGroupSubEl.classList.remove("is-hidden-el");
@@ -5564,6 +5588,19 @@
         sayText(desc, function () { return joinError(res); });
         addGroupCheckResultEl.appendChild(desc);
       }
+    } else if (res.code === "groups") {
+      pill.classList.add("status-pill--muted");
+      sayText(pill, function () { return DotBridgeI18n.wire("join_status", res.status); });
+      head.appendChild(pill);
+      var repoKey = document.createElement("span");
+      repoKey.className = "sheet-result-key";
+      repoKey.textContent = res.key;
+      head.appendChild(repoKey);
+      addGroupCheckResultEl.appendChild(head);
+      appendCheckExposure(res);
+      sayText(desc, "groupadmin.groups_desc");
+      addGroupCheckResultEl.appendChild(desc);
+      appendGroupRows(res);
     } else if (res.code === "already_added") {
       pill.classList.add(res.justJoined ? "status-pill--ok" : "status-pill--muted");
       if (res.justJoined) sayText(pill, "groupadmin.readonly_joined_pill");
@@ -5638,7 +5675,7 @@
       addGroupCheckResultEl.appendChild(destination);
     }
 
-    if (res.can_request && res.code === "already_added") {
+    if (res.can_request && (res.code === "already_added" || res.code === "groups")) {
       var button = document.createElement("button");
       button.className = "btn-soft sheet-result-action";
       sayText(button, "groupadmin.write_request_btn");
@@ -5692,10 +5729,158 @@
     renderAddGroupSheet();
   }
 
+  // The groups of a repository that has more than its default one (backend groupadmin._listed, code "groups"), one
+  // row each, joined on its own with the button in its row; that button becomes the group's open button where it
+  // is. Name and purpose are the remote's GROUP.md, which nobody has reviewed here: text only, marked as such.
+  function appendGroupRows(res) {
+    var list = document.createElement("div");
+    list.className = "sheet-group-list";
+    var buttons = [];
+    (Array.isArray(res.groups) ? res.groups : []).forEach(function (row) {
+      list.appendChild(buildGroupRow(res, row, buttons));
+    });
+    addGroupCheckResultEl.appendChild(list);
+    if (res.can_create) {
+      var createBtn = document.createElement("button");
+      createBtn.className = "btn-soft sheet-result-action";
+      createBtn.type = "button";
+      sayText(createBtn, "groupadmin.create_subgroup_btn");
+      createBtn.addEventListener("click", function () {
+        if (!state.addFlow.busy) openSubgroupFormStep();
+      });
+      buttons.push(createBtn);
+      addGroupCheckResultEl.appendChild(createBtn);
+    }
+  }
+
+  function groupRowPill(pill, status) {
+    pill.className = "status-pill " + (status === "只读加入" ? "status-pill--warn"  // i18n: wire
+      : status === "将加入" || status === "已加入" ? "status-pill--ok" : "status-pill--muted");  // i18n: wire
+    sayText(pill, function () { return DotBridgeI18n.wire("join_status", status); });
+  }
+
+  function buildGroupRow(res, row, buttons) {
+    var item = document.createElement("div");
+    item.className = "sheet-group-row";
+    var main = document.createElement("div");
+    main.className = "sheet-group-main";
+    var name = document.createElement("div");
+    name.className = "sheet-group-name";
+    var title = document.createElement("span");
+    title.className = "sheet-group-title";
+    title.textContent = (row.info && row.info.name) || row.label || row.key;
+    name.appendChild(title);
+    if (row.info) {
+      var unreviewed = document.createElement("span");
+      unreviewed.className = "sheet-group-pending";
+      sayText(unreviewed, "groupadmin.groups_unreviewed");
+      name.appendChild(unreviewed);
+    }
+    main.appendChild(name);
+    var meta = document.createElement("div");
+    meta.className = "sheet-group-meta";
+    sayText(meta, function () {
+      var purpose = row.info && row.info.purpose ? DotBridgeI18n.wire("group_purpose", row.info.purpose) : "";
+      return row.key + (purpose ? " · " + purpose : "");
+    });
+    main.appendChild(meta);
+    item.appendChild(main);
+    var pill = document.createElement("span");
+    groupRowPill(pill, row.status);
+    item.appendChild(pill);
+    var button = document.createElement("button");
+    button.className = "btn-soft sheet-group-btn";
+    button.type = "button";
+    keepWidth(button, [T("groupadmin.groups_join_btn"), T("groupadmin.groups_joining_btn"),
+      T("groupadmin.groups_open_btn")]);
+    var added = row.status === "已添加";  // i18n: wire
+    sayText(button, added ? "groupadmin.groups_open_btn" : "groupadmin.groups_join_btn");
+    button.addEventListener("click", function () {
+      var flow = state.addFlow;
+      if (flow.busy) return;
+      if (added) {
+        closeAllSheets(true);
+        selectAndOpenNewGroup(row.key, getGroupLabel(row.key));
+        return;
+      }
+      flow.busy = true;
+      buttons.forEach(function (b) { b.disabled = true; });
+      sayText(button, "groupadmin.groups_joining_btn");
+      setBoxMessage(addJoinErrorEl, "");
+      renderAddGroupSheet();
+      // The branch and the clone folder the repository was checked with, as the join below a single group takes them.
+      window.DotBridgeData.addGroup(flow.link, null, true, res.branch, row.status, cloneEl.value.trim() || null,
+        row.group).then(function (done) {
+        flow.busy = false;
+        buttons.forEach(function (b) { b.disabled = false; });
+        if (!done || done.ok === false || done.code === "already_added") {
+          sayText(button, "groupadmin.groups_join_btn");
+          if (!done || done.ok === false) sayBox(addJoinErrorEl, function () { return joinError(done); });
+          renderAddGroupSheet();
+          return;
+        }
+        // Joined: the row stays where it is and says so; its button now opens the group.
+        added = true;
+        row.status = done.status;
+        groupRowPill(pill, row.status);
+        sayText(button, "groupadmin.groups_open_btn");
+        var label = (done.project_folder && done.project_folder.label) || row.label || row.key;
+        showToast((done.code === "readonly" ? T("groupadmin.readonly_joined_pill") : DF("joined")) + " · " + label);
+        renderAddGroupSheet();
+        refresh();
+      });
+    });
+    buttons.push(button);
+    item.appendChild(button);
+    return item;
+  }
+
+  // A folder name a group in .bridge/groups/ may have (backend bridgeroot.NAME).
+  function validSubgroupName(name) {
+    return /^[a-z0-9][a-z0-9-]{0,39}$/.test(name);
+  }
+
+  // The repository (owner/name) of a group, for its link: the first two parts of its key, which is the repository's
+  // name for its default group and owner/name/<folder> for another group of it (backend groups.normalize). A group
+  // of an old configuration, known by a name of its own, has none.
+  function groupRepository(groupObj) {
+    var parts = String((groupObj && groupObj.group) || "").split("/");
+    return parts.length >= 2 && parts[0] && parts[1] ? parts[0] + "/" + parts[1] : "";
+  }
+
+  // The add sheet opened from a group's menu, its link filled in, at the form of a new group in that repository.
+  function openSubgroupSheet(repo) {
+    openAddGroupSheet(false);
+    addGroupLinkEl.value = repo;
+    state.addFlow.link = repo;
+    openSubgroupFormStep();
+  }
+
+  function openSubgroupFormStep() {
+    state.addFlow.subgroup = true;
+    openBridgeFormStep();
+    requestAnimationFrame(function () {
+      focusWithoutScroll(bridgeSubgroupNameEl);
+    });
+  }
+
+  // The folder name's rule under its field turns red, as it is typed, while the name breaks it: the same sentence
+  // in the same place, so nothing below it moves.
+  function sayBridgeSubgroupHint() {
+    var name = bridgeSubgroupNameEl.value.trim();
+    var wrong = Boolean(name) && !validSubgroupName(name);
+    bridgeSubgroupHintEl.className = "sheet-hint" + (wrong ? " is-wrong" : "");
+    bridgeSubgroupNameEl.setAttribute("aria-invalid", wrong ? "true" : "false");
+    sayText(bridgeSubgroupHintEl, "groupadmin.subgroup_name_hint");
+    // The group's name left empty is the folder's (the backend's default): shown greyed in its field.
+    bridgeGroupNameEl.placeholder = state.addFlow.subgroup && validSubgroupName(name) ? name : "";
+  }
+
   function openAddGroupSheet(instant) {
     state.addFlow = {
       open: true,
       step: "check",
+      subgroup: false,
       link: "",
       checkResult: null,
       bridgePreview: null,
@@ -5711,6 +5896,7 @@
     showAddGroupWorkdirFound(null);
     bridgePlatformEl.value = detectDefaultPlatform();
     bridgeAgentsLineEl.checked = false;
+    bridgeSubgroupNameEl.value = "";
     sayText(addGroupCheckBtnEl, "groupadmin.check_btn");
     setBoxMessage(addLinkErrorEl, "");
     setBoxMessage(addJoinErrorEl, "");
@@ -5811,7 +5997,7 @@
         return;
       }
       var newKey = res.key || (flow.checkResult && flow.checkResult.key) || link;
-      var newLabel = newKey.split("/").pop() || newKey;
+      var newLabel = (res.project_folder && res.project_folder.label) || getGroupLabel(newKey) || newKey;
       if (res.project_folder && newKey) {
         state.projectFoldersByGroup[newKey] = res.project_folder;
       }
@@ -5849,16 +6035,19 @@
     var flow = state.addFlow;
     flow.step = "bridge-form";
     flow.bridgePreview = null;
-    sayText(bridgeRepoBannerEl, "groupadmin.bridge_target_repo", { repo: flow.link });
+    sayText(bridgeRepoBannerEl, flow.subgroup ? "groupadmin.subgroup_target_repo" : "groupadmin.bridge_target_repo",
+      { repo: flow.link });
+    sayBridgeSubgroupHint();
     var exposure = flow.checkResult && flow.checkResult.exposure;
     var formLine = exposureLineKey(exposure, false);
     bridgeFormExposureEl.className = "sheet-exposure" + (exposure === "public" ? " is-public" : "") +
       (formLine ? "" : " is-hidden-el");
     if (formLine) sayText(bridgeFormExposureEl, formLine);
     else bridgeFormExposureEl.textContent = "";
-    // The new group's GROUP.md: the repository's name and 开发 unless the user says otherwise.
+    // The new group's GROUP.md: the repository's name (another group in it: its folder's, the backend's default)
+    // and 开发 unless the user says otherwise.
     var repoKey = (flow.checkResult && flow.checkResult.key) || flow.link || "";
-    bridgeGroupNameEl.value = repoKey.split("/").pop().slice(0, 40);
+    bridgeGroupNameEl.value = flow.subgroup ? "" : repoKey.split("/").pop().slice(0, 40);
     fillPurposeSelect(bridgeGroupPurposeEl, GROUP_PURPOSES[0]);
     bridgeGroupProjectEl.value = "";
     bridgePlatformEl.value = detectDefaultPlatform();
@@ -5885,11 +6074,14 @@
     var prev = state.addFlow.bridgePreview;
     if (!prev) return;
     var workdir = bridgeWorkdirEl.value.trim();
+    // The repository: a new group's key is the repository's name and its folder (owner/name/<folder>).
+    var repoName = prev.group && prev.key ? prev.key.slice(0, -(prev.group.length + 1)) : prev.key;
     var metaRows = [
-      { label: T("groupadmin.meta_repo"), value: prev.key || state.addFlow.link },
+      { label: T("groupadmin.meta_repo"), value: repoName || state.addFlow.link },
       { label: T("groupadmin.meta_branch"), value: prev.branch || "main" },
       { label: T("groupadmin.platform_label"), value: prev.platform || bridgePlatformEl.value }
     ];
+    if (prev.group) metaRows.splice(1, 0, { label: T("groupadmin.meta_subgroup"), value: prev.group });
     var about = prev.group_info || null;   // GROUP.md, whose text is among the files below
     if (about) {
       metaRows.push({ label: T("groupadmin.info_name_label"), value: about.name || "" });
@@ -5952,8 +6144,15 @@
       }));
     });
 
-    var repoDisplay = prev.key || state.addFlow.link;
+    var repoDisplay = repoName || state.addFlow.link;
     bridgePushNoticeEl.textContent = T("groupadmin.bridge_push_notice", { repo: repoDisplay });
+    if (prev.group) {   // a new group in the repository: who reads it, and what older versions make of it
+      ["groupadmin.subgroup_shared", "groupadmin.subgroup_old_versions"].forEach(function (key) {
+        var line = document.createElement("div");
+        line.textContent = T(key);
+        bridgePushNoticeEl.appendChild(line);
+      });
+    }
     if (prev.public_ack) {   // next to the button: why it stays grey until the tick at the top of the preview
       var ackHint = document.createElement("div");
       ackHint.textContent = T("common.exposure_public_ack_hint");
@@ -6016,13 +6215,20 @@
     var agentsLine = Boolean(bridgeAgentsLineEl.checked);
     var groupInfo = { name: bridgeGroupNameEl.value.trim() || null, purpose: bridgeGroupPurposeEl.value || null,
                       project: bridgeGroupProjectEl.value.trim() };
+    var subgroup = flow.subgroup ? bridgeSubgroupNameEl.value.trim() : null;
+    if (flow.subgroup && !validSubgroupName(subgroup)) return;
 
     flow.busy = true;
     setBoxMessage(bridgeFormErrorEl, "");
     renderAddGroupSheet();
 
-    window.DotBridgeData.createBridgePreview(link, platform, agentsLine, branchEl.value.trim() || null, bridgeWorkdirEl.value.trim() || null,
-      flow.checkResult.path || cloneEl.value.trim() || null, groupInfo).then(function (res) {
+    var asked = subgroup
+      ? window.DotBridgeData.createSubgroupPreview(link, subgroup, platform, branchEl.value.trim() || null,
+          bridgeWorkdirEl.value.trim() || null, cloneEl.value.trim() || null, groupInfo)
+      : window.DotBridgeData.createBridgePreview(link, platform, agentsLine, branchEl.value.trim() || null,
+          bridgeWorkdirEl.value.trim() || null, (flow.checkResult && flow.checkResult.path) || cloneEl.value.trim() || null,
+          groupInfo);
+    asked.then(function (res) {
       flow.busy = false;
       if (!res || res.ok === false) {
         bridgeWorkdirField.fail(res);
@@ -6053,10 +6259,14 @@
 
     flow.busy = true;
     setBoxMessage(bridgePreviewErrorEl, "");
-    sayBox(bridgePushProgressEl, "groupadmin.pushing_bridge_progress");
+    var subgroup = flow.subgroup ? flow.bridgePreview.group : null;
+    sayBox(bridgePushProgressEl, subgroup ? "groupadmin.subgroup_pushing_progress" : "groupadmin.pushing_bridge_progress");
     renderAddGroupSheet();
 
-    window.DotBridgeData.createBridgeConfirm(link, previewHash, true, workdir, publicOk).then(function (res) {
+    var asked = subgroup
+      ? window.DotBridgeData.createSubgroupConfirm(link, subgroup, previewHash, true, workdir, publicOk)
+      : window.DotBridgeData.createBridgeConfirm(link, previewHash, true, workdir, publicOk);
+    asked.then(function (res) {
       flow.busy = false;
       setBoxMessage(bridgePushProgressEl, "");
       if (!res || res.ok === false) {
@@ -6079,7 +6289,7 @@
       flow.doneLabel = newLabel;
       flow.doneFolder = res.project_folder;
       flow.step = "done";
-      showToast(DF("created") + " · " + newLabel);
+      showToast((subgroup ? T("groupadmin.subgroup_created_toast") : DF("created")) + " · " + newLabel);
       renderAddGroupSheet();
       resetSheetBodyScroll(addGroupSheetEl);
       refresh();
@@ -6153,6 +6363,7 @@
     };
     inviteLoginInputEl.value = "";
     setBoxMessage(inviteFormErrorEl, "");
+    setBoxMessage(inviteFormNoteEl, "");
     setBoxMessage(invitePreviewErrorEl, "");
     setBoxMessage(invitePushProgressEl, "");
     renderInviteSheet();
@@ -6173,6 +6384,7 @@
     }
     flow.busy = true;
     setBoxMessage(inviteFormErrorEl, "");
+    setBoxMessage(inviteFormNoteEl, "");
     renderInviteSheet();
 
     // After a reload for a language switch that is still out (the user went back to the form meanwhile).
@@ -6183,6 +6395,12 @@
       flow.busy = false;
       if (!res || res.ok === false) {
         sayBox(inviteFormErrorEl, function () { return joinError(res, "groupadmin.invite_preview_failed"); });
+        renderInviteSheet();
+        return;
+      }
+      if (res.code === "collaborator") {
+        // They can read the repository already: they join the group themselves (in the backend's language).
+        setBoxMessage(inviteFormNoteEl, res.message || "");
         renderInviteSheet();
         return;
       }
@@ -6233,9 +6451,7 @@
 
     clearChildren(inviteFullFileEl);
     if (hasFiles) {
-      var contractsPath = Object.prototype.hasOwnProperty.call(filesObj, ".bridge/contracts.md")
-        ? ".bridge/contracts.md"
-        : fileKeys[0];
+      var contractsPath = fileKeys.filter(function (p) { return /(^|\/)contracts\.md$/.test(p); })[0] || fileKeys[0];
       var contractsContent = typeof filesObj[contractsPath] === "string" ? filesObj[contractsPath] : "";
       if (inviteAddedCardEl) {
         if (contractsContent) {
@@ -8970,7 +9186,11 @@
 
     /* Collapsed full diff section with the three file diffs */
     var diffsObj = (prev.diffs && typeof prev.diffs === "object") ? prev.diffs : {};
-    var canonicalPaths = [".bridge/PROTOCOL.md", ".bridge/TEMPLATE.md", ".bridge/VERSION"];
+    // The group's own folder: the default group's or another's in .bridge/groups/ (the merged files say which).
+    var mergedPaths = Object.keys((prev.merged_files && typeof prev.merged_files === "object") ? prev.merged_files : {});
+    var anyPath = Object.keys(diffsObj)[0] || mergedPaths[0] || "";
+    var groupFolder = anyPath.lastIndexOf("/") > 0 ? anyPath.slice(0, anyPath.lastIndexOf("/")) : ".bridge";
+    var canonicalPaths = ["PROTOCOL.md", "TEMPLATE.md", "VERSION"].map(function (n) { return groupFolder + "/" + n; });
     var diffPaths = [];
     canonicalPaths.forEach(function (p) {
       if (Object.prototype.hasOwnProperty.call(diffsObj, p)) {
@@ -11940,6 +12160,7 @@
       backToBridgeForm();
     } else if (state.addFlow.step === "bridge-form") {
       state.addFlow.step = "check";
+      state.addFlow.subgroup = false;
       setBoxMessage(bridgeFormErrorEl, "");
       renderAddGroupSheet();
     } else {
@@ -11994,6 +12215,16 @@
     }
   });
 
+  bridgeSubgroupNameEl.addEventListener("input", function () {
+    sayBridgeSubgroupHint();
+    renderAddGroupSheet();
+  });
+  bridgeSubgroupNameEl.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+    }
+  });
+
   // 预览确认步骤屏蔽回车键，防止误触发推送
   function blockEnterKey(ev) {
     if (ev.key === "Enter") {
@@ -12015,6 +12246,7 @@
       backToBridgeForm();
     } else if (state.addFlow.step === "bridge-form") {
       state.addFlow.step = "check";
+      state.addFlow.subgroup = false;
       setBoxMessage(bridgeFormErrorEl, "");
       renderAddGroupSheet();
     }

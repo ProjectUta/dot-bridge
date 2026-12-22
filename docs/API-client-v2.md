@@ -254,6 +254,22 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 命令行使用 `main.py create-bridge <链接或群组键> [--platform 平台] [--agents-line] [--branch 分支] [--workdir 路径] [--name 群名] [--purpose 开发|闲聊|其他] [--project 项目]`，默认使用本机操作系统名和 main 分支，群信息默认同上。追加 `--confirm <预览哈希>` 才推送，确认时可沿用预览选项或选择关联目录。预览在仓库名下面写明谁能读这个仓库（公开、企业内可见或未能确认）；公开仓库确认时要再加 `--public-ok`。
 
+### `client_create_subgroup_preview(link, group, platform, branch=null, workdir=null, clone_dir=null, group_info=null)`
+
+在仓库里默认群的旁边预览一个新群，放在 `.bridge/groups/<group>/`（同一仓库里的几个群见[多群组指南](multigroup.md#同一个仓库里的几个群)）。`group` 是文件夹名：小写字母、数字或连字符，以字母或数字开头，最多 40 个字符。仓库里要先有默认群（`.bridge/PROTOCOL.md` 是普通文件），设备仓库不行，`.bridge/groups` 在时要是文件夹，里面不能已有不分大小写同名的文件夹。文件同建桥：`PROTOCOL.md`、`TEMPLATE.md`、`contracts.md`、`README.md`、`VERSION`、三个占位文件和 `GROUP.md`，都在新群的文件夹里，不碰别的路径（不写 `AGENTS.md`）。`group_info` 省略的字段默认为文件夹名、“开发”、空。分支默认用本机默认群的分支，没有时用仓库默认分支。新群有自己的克隆，只检出它的文件夹；`clone_dir` 同 `client_add_group_check`，留空用 Dot Bridge 自己的目录。结果同 `client_create_bridge_preview`，另带 `group`；公开仓库同样要勾选。界面的预览固定写两句：这个仓库的所有协作者都能读这个群的信；仍用旧版 Dot Bridge 的成员会把这个群的每次改动当作告警。
+
+```json
+{"args":["example-org/team-chat","chat","Linux"],"result":{"ok":true,"code":"ready","key":"example-org/team-chat/chat","group":"chat","branch":"main","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","me":"MistQuill","platform":"Linux","workdir":null,"clone_dir":"/demo/clone","reuse":false,"exposure":"private","public_ack":false,"group_info":{"name":"chat","purpose":"开发","project":""},"files":{".bridge/groups/chat/VERSION":"1\n"},"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+```
+
+### `client_create_subgroup_confirm(link, group, preview_hash, confirm=true, workdir=null, public_ok=false)`
+
+写锁。同 `client_create_bridge_confirm`：重建并核对预览，预览之后有人动过这个文件夹就要重新预览；推送一个只含新群文件的提交，按群键 `owner/name/<group>` 登记，成功返回 `code: "created"`、`key`、`group` 和 `label`。命令行为 `main.py create-subgroup <链接> <文件夹名> [--name 群名] [--purpose 开发|闲聊|其他] [--project 项目] [--platform 平台] [--branch 分支] [--workdir 路径]`，预览另外打印上面那两句，追加 `--confirm <预览哈希>` 才推送，公开仓库再加 `--public-ok`。
+
+```json
+{"args":["example-org/team-chat","chat","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",true],"result":{"ok":true,"key":"example-org/team-chat/chat","group":"chat","label":"chat","status":"已建桥","code":"created","path":"/demo/clone","reuse":false,"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+```
+
 ### `client_upgrade_bridge_status(key)`
 
 按群键查询横幅。版本只取本机已审基准，推送权限向 GitHub 查询。尚无基准或查询失败返回 `{ok:false,error}`。以下示例使用虚构的 2.0。
@@ -313,7 +329,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 ### `client_invite_preview(key, login)`
 
-管理员预览协作者邀请。`owner_type` 来自仓库 `owner.type`，与权限说明一起计入哈希。组织仓库先给只读权限。个人仓库在 GitHub 上只能给写权限，对方接受后直接能写。`github_invite_note` 说明授权方式，`github_invite_comment` 为接受邀请后的提醒预览，安装链接指向 [ProjectUta/dot-bridge](https://github.com/ProjectUta/dot-bridge)。`files` 为空。账号无效、缺少管理员权限、对方已在群中或已是协作者时返回错误。
+管理员预览协作者邀请。`owner_type` 来自仓库 `owner.type`，与权限说明一起计入哈希。权限是整个仓库的：仓库里有不止一个群（或邀请进的是 `.bridge/groups/` 下的群）时，`github_invite_note` 另写一句“他将能读这个仓库里所有群的信”；邀请进 `.bridge/groups/` 下的群时，`github_invite_comment` 以 `[<文件夹名>]` 开头。对方已能访问这个仓库而邀请的是 `.bridge/groups/` 下的群时，不发邀请，返回 `code: "collaborator"` 和按界面语言写的 `message`（请他在“添加”里选择这个群加入，加入并审核后 Dot Bridge 登记他的名单行）。组织仓库先给只读权限。个人仓库在 GitHub 上只能给写权限，对方接受后直接能写。`github_invite_note` 说明授权方式，`github_invite_comment` 为接受邀请后的提醒预览，安装链接指向 [ProjectUta/dot-bridge](https://github.com/ProjectUta/dot-bridge)。`files` 为空。账号无效、缺少管理员权限、对方已在群中或已是协作者时返回错误。
 
 ```json
 {"args":["example-org/team-chat","MistQuill"],"result":{"ok":true,"key":"example-org/team-chat","branch":"main","base":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","login":"MistQuill","owner_type":"Organization","github_invite_note":"给 MistQuill 发只读仓库邀请；接受后自动 @ 他并附安装链接；装好 Dot Bridge 加入后自动升为写权限。","files":{},"preview_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
@@ -365,13 +381,13 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat"],"result":{"ok":true}}
 ```
 
-### `client_add_group_check(link, branch=null, clone_dir=null)`
+### `client_add_group_check(link, branch=null, clone_dir=null, group=null)`
 
 预检接受本人尚未列入名单的群，返回 `awaiting_write`，不发送加入请求。
 
 克隆目录 `clone_dir` 与工作目录 `workdir` 独立，不能重叠。前者留空使用安装数据目录内的默认克隆。也可传绝对路径，选择新目录、空目录或同一 GitHub 仓库的克隆根目录。预检返回目标 `path` 和是否复用已有克隆的 `reuse`，不创建目标目录。复用时核对拉取和推送地址，只更新 Git 引用，不检出文件。退出群组保留自选目录。命令行 `add-group` 和 `create-bridge` 均接受 `--clone-dir`。
 
-页面依据 `code` 判断结果。预检可加入、只读、已添加分别为 `ready`、`readonly`、`already_added`。加入和建桥的目录错误包括 `clone_invalid`、`clone_exists`（默认目标已存在）、`workdir_overlap`，未分类失败为 `join_failed`。保留原有状态和错误说明。
+页面依据 `code` 判断结果。预检可加入、只读、已添加分别为 `ready`、`readonly`、`already_added`。`group` 是同一仓库里另一个群的文件夹名（`.bridge/groups/<group>/`），结果另带 `group`，键为 `owner/name/<group>`，分支默认用本机默认群的分支；仓库里没有这个群时返回 `no_group`。不带 `group` 而仓库里除了默认群还有别的群时，预检不加入任何群，返回 `code: "groups"`、`status: "多个群"`、`key`（仓库）、`branch`、`exposure`、`can_create`（有默认群且有推送权限，可以在这个仓库里新建群）和 `groups`：默认群在前，每项为 `{group, key, label, status, reason, info}`，`group` 为 null 表示默认群，`status` 是对这个群预检的结果（“将加入”“只读加入”或“已添加”），`info` 是远端 `GROUP.md` 的`{name, purpose, project}`（还没人审过，页面只当文字画、标“未审”），没有或不合规时为 null。页面列出这些群，每行用自己的按钮调 `client_add_group(..., group=…)` 分别加入（带上预检时的分支和克隆目录；一个克隆目录只能给一个群用，第二个群加入时会被拒），那一行原地变成已加入。只有默认群的仓库，结果和以前一样。加入和建桥的目录错误包括 `clone_invalid`、`clone_exists`（默认目标已存在）、`workdir_overlap`，未分类失败为 `join_failed`。保留原有状态和错误说明。
 
 预检不替用户选工作目录：结果不带 `workdir`，带了也是 null。状态不是“已添加”时（含下面的 `no_bridge`），结果另带 `workdir_candidates`：在本机找到的该仓库的克隆，最多 5 个，按找到的先后排列，每项为 `{"path": 绝对路径, "source": 来源}`。`source` 是 `default`（默认工作文件夹本身、它下一层的文件夹和它的 `owner/name` 子目录）、`claude`（用户主目录下 `.claude.json` 里 `projects` 的键名，即 Claude Code 打开过的文件夹；只取键名，文件的其他内容不读、不存、不记日志）或 `sibling`（别的群工作目录的同级文件夹）。只看这三处，不往更深找。认定方法：直接读文件夹里 `.git`（目录，或写着 `gitdir:` 的文件；链接工作树按 `commondir` 找共用目录）所指的 Git 配置文件，取 `[remote "origin"]` 的 `url`（不跟 `include`），像加群时解析链接那样得出 `owner/name`，与群的键比较（不分大小写）。找的时候不起 Git 进程，也不联网：跳过链接和连接点（默认工作文件夹本身除外；云盘的文件夹不算链接，照常看）；读之前先看属性，内容不在本机、一读就要从云端取回的文件夹和文件（Windows 的脱机、打开时取回、读取时取回属性，macOS 的 dataless）跳过；Windows 上共享文件夹和网络驱动器里 Claude Code 打开过的文件夹不看；macOS 上桌面、文稿、下载、资源库等受系统保护的文件夹和其他卷，只在默认工作文件夹或某个群的工作目录也在里面时才看，Claude Code 打开过的文件夹路径上有链接时不看。关联时一定被拒的不列：用户主目录、磁盘根目录、与 Dot Bridge 的安装目录（其中的 `work` 文件夹除外）或数据目录重叠的、与这次加入要用的克隆目录 `path` 重叠的、与别的群的目录重叠的。检查的条目（目录项、项目名、文件夹；项目名与它的文件夹只记一次，从最后一个往前看）约 4000 个、耗时约 1 秒封顶，到了就只列已找到的。页面把它们列在工作目录栏下，点“用这个”只把路径填进栏，不加群。确认时将用户最终选择传给 `client_add_group`，传 null 表示不关联。根据 GitHub 返回的仓库键、推送权限、桥版本和成员名单做只读预检。成功时 `status` 为“将加入”“只读加入”或“已添加”。只读时 `reason` 说明原因。缺少 `.bridge/PROTOCOL.md` 时返回下例，`code` 与 `status` 都是 `no_bridge`，仅当 `can_create == true` 时显示建桥入口。
 
@@ -381,7 +397,7 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 
 预检、加入（含 `no_bridge` 和已添加）的结果都带 `exposure`，是同一次向 GitHub 查询得出的仓库可见性：`public`（公开仓库，信件、成员名单和状态全世界都能看到）、`internal`（企业内所有成员都能读）、`private` 或 `unknown`（GitHub 的回应里没有 `visibility` 也没有 `private`，或者值不认识）。判定只在 `swall/repoinfo.py` 的 `repo_exposure` 一处：有 `visibility` 时只看它，没有时 `private` 为 false 算公开、为 true 算私有。页面在结果头部为 `public` 和 `internal` 各写一行，`unknown` 不写、不拦。命令行 `add-group` 的 JSON 这时另带 `exposure_note`，是同一句话。预检不写任何文件；已添加的群，每次查询的结果按仓库记在本机 `state.json` 的 `repo_info`，加入或建桥成功时记下当时的结果作为基准。
 
-### `client_add_group(link, workdir=null, confirm=false, branch=null, expected_status=null, clone_dir=null)`
+### `client_add_group(link, workdir=null, confirm=false, branch=null, expected_status=null, clone_dir=null, group=null)`
 
 传入预检的状态和克隆目录，成功代码为 `joined`、`readonly` 或 `already_added`。状态变化后重新确认。只读加入仅在本机登记。申请写权限须另外预览并确认仓库可见的评论（见 `client_write_request`），失败不会自动重试。有写权限且本人尚未入群时，Dot Bridge 等待首次审核。远端名单与已审基准一致后，自动登记本人和本机平台，失败后在后台重试。
 

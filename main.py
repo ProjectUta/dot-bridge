@@ -113,6 +113,7 @@ def cli():
     add.add_argument("--workdir", metavar="工作目录")
     add.add_argument("--me", metavar="成员名")
     add.add_argument("--branch", metavar="分支")
+    add.add_argument("--group", metavar="子群名", help="加入仓库里这个文件夹名的群（不写时加入仓库的默认群）")
     add.add_argument("--dry-run", action="store_true", help="预检加入操作")
     create = sub.add_parser("create-bridge", help="预览或确认建桥")
     create.add_argument("link", metavar="链接或群组键")
@@ -126,6 +127,18 @@ def cli():
     create.add_argument("--purpose", choices=("开发", "闲聊", "其他"), help="GROUP.md 里的用途（默认开发）")
     create.add_argument("--project", metavar="项目", help="GROUP.md 里对应的项目（可省略）")
     create.add_argument("--confirm", metavar="预览哈希")
+    subgroup = sub.add_parser("create-subgroup", help="预览或确认在已有桥的仓库里新建一个群")
+    subgroup.add_argument("link", metavar="链接或群组键")
+    subgroup.add_argument("group", metavar="子群名", help="新群的文件夹名：小写字母、数字或连字符")
+    subgroup.add_argument("--platform", metavar="平台")
+    subgroup.add_argument("--public-ok", action="store_true", help="确认推送到公开仓库（知道全世界都能看到）")
+    subgroup.add_argument("--clone-dir", metavar="克隆目录")
+    subgroup.add_argument("--workdir", metavar="工作目录")
+    subgroup.add_argument("--branch", metavar="分支", help="默认用本机默认群的分支")
+    subgroup.add_argument("--name", metavar="群名", help="GROUP.md 里的群名（默认子群名）")
+    subgroup.add_argument("--purpose", choices=("开发", "闲聊", "其他"), help="GROUP.md 里的用途（默认开发）")
+    subgroup.add_argument("--project", metavar="项目", help="GROUP.md 里对应的项目（可省略）")
+    subgroup.add_argument("--confirm", metavar="预览哈希")
     invite = sub.add_parser("invite", help="预览或确认邀请成员")
     invite.add_argument("key", metavar="群组键")
     invite.add_argument("login", metavar="GitHub用户名")
@@ -715,7 +728,8 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 return 1
             _say(backends.label(args.id, lang))
             return 0
-        if args.command in ("create-bridge", "invite", "announce", "leave-group", "upgrade-bridge"):
+        if args.command in ("create-bridge", "create-subgroup", "invite", "announce", "leave-group",
+                            "upgrade-bridge"):
             from swall import bridgeadmin
             path = config_path or locations.config_path(locations.root_of_data(store.data))
             if args.command == "create-bridge":
@@ -724,6 +738,12 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                                                    branch=args.branch, preview_hash=args.confirm, gh_runner=gh_runner,
                                                    public_ok=args.public_ok, name=args.name, purpose=args.purpose,
                                                    project=args.project)
+            elif args.command == "create-subgroup":
+                result = bridgeadmin.create_subgroup(path, store, args.link, args.group, clone_dir=args.clone_dir,
+                                                     platform=args.platform, workdir=args.workdir, branch=args.branch,
+                                                     preview_hash=args.confirm, gh_runner=gh_runner,
+                                                     public_ok=args.public_ok, name=args.name,
+                                                     purpose=args.purpose, project=args.project)
             elif args.command == "upgrade-bridge":
                 from swall.bridgeupgrade import upgrade
                 choices = {}
@@ -752,6 +772,9 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             elif args.command == "invite":
                 result = bridgeadmin.invite(path, store, args.key, args.login,
                                             preview_hash=args.confirm, gh_runner=gh_runner)
+                if result.get("code") == "collaborator":   # another group of a repository they can read
+                    print(result["message"])
+                    return 0
             elif args.command == "announce":
                 from swall.announcements import announce
                 body = args.file.read_text(encoding="utf-8-sig")
@@ -768,6 +791,9 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 elif "exposure" in result:   # a new bridge: who can read the repository, and the tick of a public one
                     from swall import repoinfo
                     for line in repoinfo.preview_lines(result["exposure"], _script_language(store), cli=True):
+                        print(line)
+                if args.command == "create-subgroup":   # every member of the repository reads it; older versions
+                    for line in bridgeadmin.subgroup_preview_lines(_script_language(store)):
                         print(line)
                 if "description" in result:
                     print(result["description"])
@@ -787,7 +813,8 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             path = config_path or locations.config_path(locations.root_of_data(store.data))
             if args.command == "add-group":
                 result = groupadmin.add_group(path, store, args.link, clone_dir=args.clone_dir, workdir=args.workdir, me=args.me,
-                                              branch=args.branch, dry_run=args.dry_run, gh_runner=gh_runner)
+                                              branch=args.branch, dry_run=args.dry_run, gh_runner=gh_runner,
+                                              group=args.group)
                 if result["status"] == "no_bridge":
                     result["error"] += "。可使用 create-bridge 命令预览建桥"
                 from swall import repoinfo

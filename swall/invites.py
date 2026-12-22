@@ -4,7 +4,7 @@ import json
 import time
 
 from . import groupadmin as admin, groupinfo, i18n, notices, repoinfo, send
-from .bridgeroot import bridge_root
+from .bridgeroot import GROUPS, bridge_root, subgroup_name
 from .gitio import Git
 from .groups import delivery_guard, group_github, group_key, group_label
 from .parser import parse_absent, parse_roster
@@ -18,7 +18,9 @@ INTERVAL = 1800
 LIFETIME = 30 * 86400
 
 
-def invite_comment(github, login, *, personal):
+def invite_comment(github, login, *, personal, group=None):
+    """The welcome posted once the invitation is accepted. group: the folder name of the group they are asked into,
+    when it is not the repository's default one: the comment begins with it ([group], send.mention_body)."""
     latest = f"{INSTALL_URL}/releases/latest"
     guide = f"{latest}/download/INSTALL-WITH-AI.md"
     repo = f"https://github.com/{github}"
@@ -27,12 +29,18 @@ def invite_comment(github, login, *, personal):
             f"使用[最新版的 Windows 安装程序]({latest})，"
             f"或把最新版 [INSTALL-WITH-AI.md]({guide}) 发给你的 AI 助手。"
             f"安装后，打开 Dot Bridge → 添加群组，粘贴仓库链接 {repo}")
+    pick = ""
+    if group:   # the repository's groups are listed there: which one to join
+        body += f"，在列出的群里选 {group} 加入"  # i18n: letter
+        pick = f", then join {group} in the list of its groups"
     if not personal:
         body += "\n加入后会自动获得写权限。"  # i18n: letter
+    if group:
+        body = f"[{group}] {body}"
     return (body + "\n\n"
             f"Use the [Windows installer from the latest release]({latest}) or send "  # i18n: letter
             f"[INSTALL-WITH-AI.md]({guide}) to your AI assistant. "
-            f"Then open Dot Bridge → 添加群组 (Add group) and paste {repo}")
+            f"Then open Dot Bridge → 添加群组 (Add group) and paste {repo}{pick}")
 
 
 def _legacy_invite_comments(github, login, *, personal):
@@ -42,6 +50,15 @@ def _legacy_invite_comments(github, login, *, personal):
     if not personal:
         body += "加入后会自动获得写权限。"  # i18n: letter
     return body, body.replace("请安装 Dot Bridge", "请安装 Sage")  # i18n: letter
+
+
+def last_change(git, tip, root):
+    """The newest commit in tip's history that changed the folder of the group whose root is root, its comments' place:
+    for the default group, not one that changed another group's folder only (.bridge/groups/). "" for none."""
+    if subgroup_name(root) is not None:
+        return git.text("log", "-1", "--format=%H", tip, "--", root)
+    names = [f"{root}/{name}" for name in git.objects(tip, root) if f"{root}/{name}" != GROUPS]
+    return git.text("log", "-1", "--format=%H", tip, "--", *names) if names else ""
 
 
 def collaborator(exe, gh, endpoint):
@@ -67,7 +84,7 @@ def _comment(config, repo, store, item, body, runner, save_sha, *, alternatives=
     if not sha:
         git = Git(admin._configured(repo["path"]))
         git.fetch(repo["branch"])
-        sha = git.text("log", "-1", "--format=%H", git.pin(repo["branch"]), "--", bridge_root(repo))
+        sha = last_change(git, git.pin(repo["branch"]), bridge_root(repo))
         if not sha:
             raise ValueError("没有找到桥目录的提交")
         with store.edit() as state:
@@ -148,7 +165,7 @@ def _inviter(config, repo, store, pending, runner, comments):
                 continue
             if collaborator(exe, gh, endpoint):
                 personal = item["stage"] == "accepted_write"
-                body = invite_comment(github, login, personal=personal)
+                body = invite_comment(github, login, personal=personal, group=repo.get("subgroup"))
                 _comment(config, repo, store, item, body, runner,
                          lambda state: state["pending_invites"][key][folded],
                          alternatives=(body.replace("请安装 Dot Bridge", "请安装 Sage"),  # i18n: letter
@@ -262,7 +279,11 @@ def _due(state, key, now, today, github=None):
             and now - state.get("invite_checks", {}).get(key, -INTERVAL) >= INTERVAL)
 
 
-def follow_up(path, config, repo, store, runner, *, now=None):
+def follow_up(path, config, repo, store, runner, *, now=None, shared=None):
+    """What GitHub says of the group's repository, twice a day (sooner while an invitation or a request waits):
+    write access, invitations, join requests and announcements. shared: a dict kept for one round of these (a
+    scan's), in which the repository's answer and its comments are kept for its other groups: each group takes
+    the comments whose second line is its own key, and GitHub is asked once per repository."""
     from .bridgeadmin import auto_enroll
     from .announcements import receive
     key = group_key(repo)
@@ -301,14 +322,22 @@ def follow_up(path, config, repo, store, runner, *, now=None):
             if request and now - request["requested_at"] >= LIFETIME:
                 del state["join_requests"][key]
                 request = None
-        canonical, info, exe, gh = admin._lookup(config, github, runner, store=store)
+        known = shared.get(github.casefold()) if shared is not None else None
+        if known:
+            canonical, info, exe, gh, comments = known
+        else:
+            canonical, info, exe, gh = admin._lookup(config, github, runner, store=store)
+            comments = None
         if canonical.casefold() != github.casefold():
             raise ValueError("目标群组不符")
         push = info["permissions"].get("push") is True
         _permission(path, config, repo, store, push)
         if push and store.read().get("roster_retry", {}).get(key) and not repo.get("readonly"):
             auto_enroll(config, repo, store, runner)
-        comments = _pages(exe, gh, f"repos/{github}/comments")
+        if comments is None:
+            comments = _pages(exe, gh, f"repos/{github}/comments")
+            if shared is not None:
+                shared[github.casefold()] = (canonical, info, exe, gh, comments)
         receive(config, store, repo, exe, gh, comments, now)
         if pending:
             _inviter(config, repo, store, pending, runner, comments)

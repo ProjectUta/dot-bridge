@@ -70,6 +70,9 @@ def scoped_record(record, repo):
 
 def first_title(record, lang):
     bridge = FIRST_BRIDGE in record.get("pending_warnings", ())
+    root = _own_paths(record).root
+    if bridge and bridgeroot.subgroup_name(root):   # another group of the repository: its own folder
+        return i18n.t("warning_first_group", lang, root=root)
     return i18n.t("warning_first_bridge" if bridge else "warning_first_scan", lang)
 
 
@@ -287,8 +290,11 @@ def warning_rows(store, group, record, lang, *, with_detail=False, roster=()):
         github = inputs.get("github") or ""
         if (FIRST_BRIDGE in record.get("pending_warnings", ()) or
                 inputs.get("scope") == "bridge") and re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", github):
-            row["review_url"] = f"https://github.com/{github}/tree/{sha}/{_own_paths(record).root}"
-            row["baseline_notice"] = i18n.t("baseline_review", lang)
+            root = _own_paths(record).root
+            row["review_url"] = f"https://github.com/{github}/tree/{sha}/{root}"
+            # Under the title (first_title): the same folder.
+            row["baseline_notice"] = (i18n.t("baseline_review_group", lang, root=root) if bridgeroot.subgroup_name(root)
+                                      else i18n.t("baseline_review", lang))
         if record.get("first_members"):
             row["members"] = record["first_members"]
             if with_detail:

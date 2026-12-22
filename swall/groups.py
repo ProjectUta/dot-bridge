@@ -37,6 +37,9 @@ def require_writable(repo, store, *, record=None):
         if any(inputs.get(field, repo[field]) != repo[field] for field in ("me", "path", "branch")):
             raise ValueError("群组配置已变化，请重新打开群组")
         if not analysis_allowed(repo, record):
+            if repo.get("subgroup"):   # another group of the repository: its own folder is reviewed
+                from .bridgeroot import bridge_root
+                raise ValueError(f"首次加入，请先确认这个群的整个文件夹 {bridge_root(repo)}/")
             raise ValueError("首次加入，请先确认整份 .bridge/")
 
 
@@ -110,8 +113,20 @@ def normalize(repo):
     # A label is the user's own name for the group on this device (groupadmin.set_group_label); none is filled in.
     if "label" in repo and (not isinstance(repo["label"], str) or not repo["label"] or not repo["label"].isprintable()):
         raise ValueError("群组显示名无效")
-    scope = repo.get("scope", "repo")
+    subgroup = repo.get("subgroup")
+    scope = repo.get("scope", "repo" if subgroup is None else "bridge")
     if scope not in ("repo", "bridge"):
         raise ValueError("群组 scope 无效")
+    if subgroup is not None:
+        # Another group of the repository (.bridge/groups/<subgroup>): its key has a third part, which no link to
+        # GitHub has (parse_link), so a key taken for the repository's name is refused there.
+        from .bridgeroot import NAME
+        if not isinstance(subgroup, str) or not NAME.fullmatch(subgroup):
+            raise ValueError("子群名须为 1 至 40 个小写字母、数字或连字符，以字母或数字开头")
+        if not github:
+            raise ValueError("子群必须写明 github 仓库")
+        if scope != "bridge":
+            raise ValueError("子群只能按桥目录审核（scope 须为 bridge）")
+        key = f"{github}/{subgroup}"
     repo.update(key=key, github=github, scope=scope)
 

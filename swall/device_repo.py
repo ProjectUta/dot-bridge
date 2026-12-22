@@ -9,6 +9,7 @@ import time
 from urllib.parse import quote
 
 from . import device_protocol as p, groupadmin, send
+from .bridgeroot import DEFAULT_ROOT
 from .gitio import Git
 from .groups import groups_of_repo
 from .parser import MEMBER_NAME
@@ -238,7 +239,8 @@ class HeadChanged(send.DeliveryOffline):
 def publish(store, git, branch, base, changes):
     git.check_delivery_refs(branch)
     candidate = send._build(git, base, changes, "Sync signed device data", store.data)
-    send._verify(git, base, candidate, changes)
+    # The device repository's files are under .bridge/devices, which the default group's root owns.
+    send._verify(git, base, candidate, changes, root=DEFAULT_ROOT)
     if not send.push_candidate(git, branch, base, candidate):
         git.fetch(branch)
         tip = git.pin(branch)

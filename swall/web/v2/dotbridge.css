@@ -4595,6 +4595,9 @@ html[data-theme="dark"] .status-pill--danger {
   border: var(--df-bw-1) solid var(--hairline);
   cursor: pointer;
 }
+.sheet-check-row.is-hidden-el {
+  display: none;
+}
 .sheet-checkbox {
   margin: var(--df-sp-1) 0 0;
   width: var(--df-size-15);
@@ -4627,6 +4630,70 @@ html[data-theme="dark"] .status-pill--danger {
   border-color: var(--amber-border);
   color: var(--amber-text);
   font-weight: 600;
+}
+/* The groups of a repository with more than its default one, in a check's result: a row each, in two lines at the
+   sidebar's width (its name and key; its status and its own button, as wide as its longest label, so that the row
+   keeps its layout when the label changes). */
+.sheet-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-sp-3);
+  min-width: 0;
+}
+.sheet-group-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--df-sp-3) var(--df-sp-4);
+  min-width: 0;
+  padding: var(--df-sp-3) var(--df-sp-4);
+  border-radius: var(--df-rad-sm);
+  background: var(--surface-card);
+  border: var(--df-bw-1) solid var(--hairline);
+}
+.sheet-group-main {
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--df-sp-px-1);
+}
+.sheet-group-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--df-sp-3);
+  min-width: 0;
+}
+.sheet-group-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--df-fs-md);
+  font-weight: 600;
+  color: var(--ink);
+}
+.sheet-group-pending {
+  flex-shrink: 0;
+  font-size: var(--df-fs-xs);
+  color: var(--ink-muted);
+}
+.sheet-group-meta {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--df-fs-xs);
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+.sheet-group-row > .status-pill {
+  margin-right: auto;
+}
+.sheet-group-btn {
+  flex-shrink: 0;
+}
+/* A rule under a field that what is typed breaks: the same line, in the error colour (no other box). */
+.sheet-hint.is-wrong {
+  color: var(--danger);
 }
 
 /* 预览元信息、AGENTS.md 醒目提示、文件手风琴与等宽只读代码块 */

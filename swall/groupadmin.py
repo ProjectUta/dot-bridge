@@ -322,6 +322,68 @@ def _clone(stage, github, branch):
     return repo
 
 
+def _clone_group(stage, github, branch, root):
+    """_clone for the group whose root is root: its clone checks out that folder alone (bridgeroot.sparse). Nothing
+    is checked out yet, so the pattern is in place before anything is."""
+    git = _clone(stage, github, branch)
+    pattern = bridgeroot.sparse(root)
+    if pattern != bridgeroot.SPARSE:
+        (git.repo / ".git" / "info" / "sparse-checkout").write_bytes(pattern)
+    return git
+
+
+# The status (a wire value) of the check of a repository with more than one group: it lists them (_listed).
+GROUPS_STATUS = "多个群"  # i18n: wire
+
+
+def _group_rows(config, git, sha, github, push, roots):
+    """The groups of the repository github at sha (roots: bridgeroot.group_roots), its default group first: what a
+    check lists to join. Each row: group (its folder name, None for the default group), key, label, status (已添加,
+    将加入 or 只读加入, as a check of that group says), reason, and info, its GROUP.md as the remote has it: nobody has
+    reviewed it, so it is only ever shown as text, next to a word that says so."""
+    from . import groupinfo
+    from .groups import default_label
+    rows = []
+    for root in sorted(roots, key=lambda r: (bridgeroot.subgroup_name(r) is not None, r)):
+        name = bridgeroot.subgroup_name(root)
+        entry = dict(github=github, **({} if name is None else dict(subgroup=name)))
+        normalize(entry)
+        added = _find(config, entry["key"])
+        reason = ""
+        if added:
+            status = "已添加"  # i18n: wire
+        else:
+            if not supported_version(git, git.objects(sha, root)):
+                reason = "该群协议版本较新，请更新 Dot Bridge"  # i18n: wire
+            elif not push:
+                reason = "没有推送权限"  # i18n: wire
+            status = "只读加入" if reason else "将加入"  # i18n: wire
+        try:
+            info, _ = groupinfo.read(git, sha, root)
+        except (GitError, OSError, ValueError):
+            info = None
+        rows.append(dict(group=name, key=entry["key"], label=group_label(added) if added else default_label(entry),
+                         status=status, reason=reason, info=info))
+    return rows
+
+
+def _listed(config, git, sha, branch, github, info, exposure):
+    """The check's answer for a repository that has other groups besides (or instead of) its default one at sha, or
+    None for one that has none: the window lists them to join one by one (code "groups"). can_create: a new group may
+    be made in it (create_subgroup): there is a default group and the user may push."""
+    try:
+        roots = bridgeroot.group_roots(git, sha)
+        if not any(bridgeroot.subgroup_name(root) for root in roots):
+            return None
+        push = info["permissions"].get("push") is True
+        rows = _group_rows(config, git, sha, github, push, roots)
+    except GitError:
+        return None
+    return dict(ok=True, code="groups", status=GROUPS_STATUS, key=github, github=github, branch=branch,
+                exposure=exposure, groups=rows,
+                can_create=push and any(row["group"] is None for row in rows))
+
+
 def protocol_major(git, entries):
     if "VERSION" not in entries:
         return 1
@@ -442,30 +504,56 @@ def _link_hooks(root, folder, me, key, want, rollback, *, preview=False, explici
 
 
 def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, dry_run=False, gh_runner=None,
-              expected_status=None, lang=None, clone_dir=None):
+              expected_status=None, lang=None, clone_dir=None, group=None):
+    """Joins (or checks, dry_run) a group of the repository link: its default group, or with group the one in
+    .bridge/groups/<group>, whose branch is by default the one its default group is joined on here. A check without
+    group of a repository that has other groups lists them all (_listed, code "groups") and joins none; with only the
+    default group it answers as it always has."""
     config = _read_config(config_path)
     github, info, program, gh = _lookup(config, link, gh_runner, store=store)
-    key, bridge = github, bridgeroot.DEFAULT_ROOT   # the repository's default group: its key is the repository's name
+    asked = dict(github=github) if group is None else dict(github=github, subgroup=group)
+    normalize(asked)   # a folder name a group may have, or ValueError
+    key, bridge = asked["key"], bridgeroot.bridge_root(asked)   # the default group's key is the repository's name
+    named = {} if group is None else dict(group=group)
     exposure = repoinfo.repo_exposure(info)
     if branch is None:
-        branch = info.get("default_branch", "main")
+        default = _find(config, github) if group is not None else None
+        branch = default["branch"] if default else info.get("default_branch", "main")
     existing = _find(config, key)
     if existing:
-        return dict(ok=True, code="already_added", status="已添加", key=key, github=github, exposure=exposure,  # i18n: wire
-                    project_folder=project_folder(existing),
-                    can_request=existing.get("readonly_reason") == "没有推送权限"  # i18n: wire
-                    and not info["permissions"].get("push"))
+        added = dict(ok=True, code="already_added", status="已添加", key=key, github=github, exposure=exposure,  # i18n: wire
+                     project_folder=project_folder(existing),
+                     can_request=existing.get("readonly_reason") == "没有推送权限"  # i18n: wire
+                     and not info["permissions"].get("push"), **named)
+        if dry_run and group is None:
+            # The other groups as the default group's own clone has them (no new clone, nothing checked out).
+            try:
+                git = Git(_configured(existing["path"]), create_hooks=False)
+                sha = git.pin(existing["branch"], optional=True)
+            except (GitError, OSError):
+                sha = None
+            listed = sha and _listed(config, git, sha, existing["branch"], github, info, exposure)
+            if listed:
+                return dict(listed, can_request=added["can_request"])
+        return added
     dest, reuse = clone_destination(store, key, clone_dir, github=github)
     folder = check_folders(store, config["repos"], github, dest, workdir)
     root = locations.root_of_config(config_path)
     # 未审文件不检出。预检只使用自动清理的临时克隆，发布时在目标卷上暂存。
     with clone_stage(store, key, dest, dry_run or reuse) as stage:
-        git = _clone(stage, github, branch)
+        git = _clone_group(stage, github, branch, bridge)
         sha = git.pin(branch)
         entries = git.objects(sha, bridge)
-        if "DEVICES" in entries:
+        if dry_run and group is None and entries.get("groups", (None,))[0] == bridgeroot.TREE:
+            listed = _listed(config, git, sha, branch, github, info, exposure)
+            if listed:
+                return listed
+        if group is not None:
+            if bridge not in bridgeroot.group_roots(git, sha):
+                raise i18n.coded(ValueError("这个仓库里没有这个群"), "no_group")
+        elif "DEVICES" in entries:
             raise ValueError("请从“我的设备”加入")
-        if "PROTOCOL.md" not in entries:
+        elif "PROTOCOL.md" not in entries:
             return dict(ok=False, status="no_bridge", key=key, github=github, branch=branch, path=str(dest),
                         reuse=reuse, can_create=info["permissions"].get("push") is True,
                         error=shown("该仓库还没有桥", lang), code="no_bridge", exposure=exposure)
@@ -490,6 +578,8 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
             reason = "没有推送权限"  # i18n: wire
         entry = dict(key=key, github=github, path=str(dest),
                      workdir=str(folder) if folder else None, me=member, branch=branch, scope="bridge")
+        if group is not None:
+            entry["subgroup"] = group
         needs_roster = not reason and (not members or member in absent)
         if reason:
             entry["readonly"] = True
@@ -497,7 +587,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         result = dict(ok=True, key=key, github=github, code="readonly" if reason else "ready", reuse=reuse,
                       status="只读加入" if reason else "将加入", reason=reason,  # i18n: wire
                       awaiting_write=False, can_request=reason == "没有推送权限", path=str(dest), workdir=entry["workdir"],  # i18n: wire
-                      me=member, branch=branch, scope="bridge", exposure=exposure)
+                      me=member, branch=branch, scope="bridge", exposure=exposure, **named)
         if dry_run:
             if folder:
                 result["session_hooks"] = _link_hooks(root, folder, member, key, hooks.wanted(config, store.data),
@@ -510,7 +600,8 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
                                  skipped=skipped)
         if not written:
             return dict(ok=True, code="already_added", status="已添加", key=key, github=github,  # i18n: wire
-                        exposure=exposure, project_folder=project_folder(_find(_read_config(config_path), key)))
+                        exposure=exposure, project_folder=project_folder(_find(_read_config(config_path), key)),
+                        **named)
         try:   # what the check said is the baseline: a later lookup that finds it public after private says so
             with store.edit() as state:
                 repoinfo.remember_repo(state, github, info)
@@ -577,9 +668,11 @@ def register_clone(config_path, store, entry, git, folder, *, created_sha=None, 
             state.setdefault("roster_retry", {})[key] = True
         if created_sha:
             state = writes.setdefault(store.path, read_json(store.path, {}))
+            # subgroup too: until the first scan, the group's root is read from here (bridgeroot.bridge_root).
             state.setdefault("repos", {})[key] = dict(
                 last_sha=created_sha, checked_sha=created_sha, approved_sha=created_sha,
-                pending_warnings=[], scan_inputs={k: entry[k] for k in ("scope", "me", "path", "branch")})
+                pending_warnings=[], scan_inputs={k: entry[k] for k in ("scope", "me", "path", "branch", "subgroup")
+                                                  if k in entry})
         # Joined or created just now: the group is new here, so it starts in the group list's active band
         # (clientapi.group_order) and not in the quiet fold. A bridge created here has its checked commit already,
         # and its first scan is not a first check (scan._arrived).
@@ -912,6 +1005,9 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
                 if folder is not None and hooks.has_section(locations.root_of_config(config_path), folder):
                     more = i18n.t("grp_leave_workdir_rules", lang or "zh", folder=str(folder))
                     description = i18n.t("grp_leave_also", lang or "zh", text=description, more=more)
+                if entry.get("subgroup"):   # one group of the repository goes; its clone is its own (clone_path)
+                    description = i18n.t("grp_leave_also", lang or "zh", text=description,
+                                         more=i18n.t("grp_leave_subgroup", lang or "zh"))
                 return dict(ok=True, key=key, preview_hash=digest, description=description, local_only=local)
             if preview_hash != digest:
                 raise ValueError("退出预览已变化，请重新预览")
