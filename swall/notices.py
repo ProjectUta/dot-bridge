@@ -6,23 +6,28 @@ import uuid
 
 from . import backends, groupinfo, i18n
 from .groups import group_key, group_label
-from .parser import parse_absent, roster_table
+from .parser import MUTED, Membership, muted_here, roster_table
 
 LIFETIME = 30 * 86400
 # 存进行里的中文标题（旧版本也读）；显示时 render() 按 kind 换成读者的语言。
 TITLES = dict(invite_accepted="邀请已接受", invite_declined="邀请已结束", member_joined="成员加入",  # i18n: wire
               member_left="成员退出", write_granted="已获得写权限", joined_group="已加入群组",  # i18n: wire
               announcement="管理员公告", update="更新", delivery_failed="投递失败",  # i18n: wire
-              handoff="转交后还没标为已读", repo_public="仓库已变为公开")  # i18n: wire
+              handoff="转交后还没标为已读", repo_public="仓库已变为公开",  # i18n: wire
+              member_muted="成员静音", member_unmuted="成员解除静音")  # i18n: wire
 TITLE_KEYS = dict(invite_accepted="notice_title_invite_accepted", invite_declined="notice_title_invite_declined",
                   member_joined="notice_title_member_joined", member_left="notice_title_member_left",
                   write_granted="notice_title_write_granted", joined_group="notice_title_joined_group",
                   announcement="notice_title_announcement", update="notice_title_update",
                   delivery_failed="notice_title_delivery_failed", handoff="notice_title_handoff",
-                  repo_public="notice_title_repo_public")
-# Kinds that do-not-disturb never holds back: what can no longer be taken back is said at once (a repository that
-# has turned public shows its letters to anyone).
+                  repo_public="notice_title_repo_public", member_muted="notice_title_member_muted",
+                  member_unmuted="notice_title_member_unmuted")
+# Kinds of the security kind (reminds): neither do-not-disturb nor muting holds them back, what can no longer be taken
+# back is said at once (a repository that has turned public shows its letters to anyone).
 ALWAYS = frozenset({"repo_public"})
+# Kinds of the own kind (reminds): what came of the user's own doing (their letter or receipt that could not be
+# pushed), not the group's goings-on: muting does not hold them back, do not disturb holds their balloon back.
+OWN_KINDS = frozenset({"delivery_failed"})
 # 写入方自己定的标题（没有 title_key 的旧行）：中文原文 → 键。
 OTHER_TITLES = ("notice_title_read_unsynced", "notice_title_letter_unsent")
 # 没有 text_key 的旧行：按 kind 只试这几句的中文模板，认出来就按键显示；公告的正文是用户内容，从不翻。
@@ -48,9 +53,31 @@ def _settings(store):
         return {"reminder_mode": "dnd"}
 
 
-def _muted(settings, key):
+def _quiet(settings, key):
     """The group's reminder mode is dnd (backends.reminder_setting: its own setting comes before the global one)."""
     return backends.reminder_setting(settings, key)[0] == "dnd"
+
+
+SECURITY, OWN, LETTER, NOTICE = "security", "own", "letter", "notice"
+
+
+def reminds(settings, state, key, kind, me=None):
+    """Whether something of the group key reminds this device's user of it: a balloon, the tray blinking, the window
+    coming up, the bell's count. The one rule for the scan (scan.maybe_launch_ui, both ways it reminds), the notices
+    (add, pop_notice) and so the tray (design §4.4):
+    - kind SECURITY (a warning to review, a malformed letter, a repository turned public: ALWAYS): always, muted or
+      not, do not disturb or not, on Windows and elsewhere alike;
+    - OWN (what came of the user's own doing: OWN_KINDS): muted or not, but not in do not disturb;
+    - LETTER, NOTICE: not when the user has muted the group (parser.muted_here; me: the group's me, else the one its
+      last scan read for), nor in do not disturb (the group's own mode, else the global one)."""
+    if kind == SECURITY:
+        return True
+    return (kind == OWN or not muted_here(state, key, me)) and not _quiet(settings, key)
+
+
+def _kind(kind):
+    """The notice kind's kind for reminds."""
+    return SECURITY if kind in ALWAYS else OWN if kind in OWN_KINDS else NOTICE
 
 
 def _label(state, repo):
@@ -87,8 +114,13 @@ def add(store, state, repo, kind, text, *, at=None, read=False, sender=None, tit
     """text and title stay the Chinese originals for older readers; title_key, text_key and params, when
     given, are stored with them so that render() can show the notice in the reader's language. A param
     named detail holds a Chinese message that render() passes through i18n.diagnostic(). summary_key
-    does the same for a fixed summary (the summary itself stays the Chinese original)."""
+    does the same for a fixed summary (the summary itself stays the Chinese original).
+    In a group the user has muted, one of the group's goings-on (NOTICE: not of the security kind, nor of the user's
+    own doing) is kept as read: in the list, with no balloon and not in the bell's count (design §4.4). Do not disturb
+    only holds the balloon back (reminds)."""
     key = group_key(repo)
+    if not read and _kind(kind) == NOTICE and muted_here(state, key, repo.get("me")):
+        read = True
     row = dict(id=uuid.uuid4().hex, key=key, label=_label(state, repo), kind=kind, title=title or TITLES[kind],
                text=text, at=time.time() if at is None else at, read=read)
     if sender is not None:
@@ -98,7 +130,7 @@ def add(store, state, repo, kind, text, *, at=None, read=False, sender=None, tit
                   summary_key=summary_key)
     row.update((k, v) for k, v in fields.items() if v is not None)
     state.setdefault("notices", []).append(row)
-    if not read and (kind in ALWAYS or not _muted(_settings(store), key)):
+    if not read and reminds(_settings(store), state, key, _kind(kind), repo.get("me")):
         state.setdefault("notice_tray", []).append(row["id"])
     _retain(state)
 
@@ -194,7 +226,7 @@ def pop_notice(store, *, full=False):
         message = None
         for row in state.get("notices", []):
             if (row["id"] not in pending or row["read"] or row["at"] < cutoff
-                    or row["kind"] not in ALWAYS and _muted(settings, row["key"])):
+                    or not reminds(settings, state, row["key"], _kind(row["kind"]))):
                 continue
             if message is None:
                 message = row if full else row["text"]
@@ -216,8 +248,8 @@ def joined(store, state, repo, name):
 def reviewed(store, state, repo, before, after):
     key = group_key(repo)
     previous, current = roster_table(before), roster_table(after)
-    old = {n.casefold() for n in previous.keys() - parse_absent(before)}
-    active = {n.casefold() for n in current.keys() - parse_absent(after)}
+    old = {n.casefold() for n in Membership(before).active}
+    active = {n.casefold() for n in Membership(after).active}
     names = state.get("joined_members", {}).get(key, [])
     removed = old - active
     names[:] = [n for n in names if n not in removed]
@@ -237,3 +269,10 @@ def reviewed(store, state, repo, before, after):
                 params = dict(name=name, date=match[1])
                 add(store, state, repo, "member_left", i18n.t("notice_member_left", "zh", **params),
                     text_key="notice_member_left", params=params)
+        # Muting or unmuting, as reviewed now: another member's own platform cell into or out of "已静音".
+        was, now = previous.get(name, ("",))[0].startswith(MUTED), cells[0].startswith(MUTED)
+        if was != now and name.casefold() in active:
+            kind, text = (("member_muted", "notice_member_muted") if now
+                          else ("member_unmuted", "notice_member_unmuted"))
+            params = dict(name=name, label=_label(state, repo))
+            add(store, state, repo, kind, i18n.t(text, "zh", **params), text_key=text, params=params)

@@ -826,6 +826,7 @@
       upgradePreviews: {},
       invitePreviews: {},
       groupInfoPreviews: {},
+      mutePreviews: {},
       leavePreviews: {},
       announcePreviews: {},
       noticesAll: createMockNotices(),
@@ -2127,6 +2128,10 @@
         awaiting_write: Boolean(g.awaiting_write),
         error: g.error || null,
         exposure: g.exposure || "private",
+        // Muted here, and whether the menu can mute it (bridgeadmin.can_mute).
+        muted: g.muted === true,
+        can_mute: !g.readonly,
+        mute_reason: g.readonly ? "readonly" : null,
         // As drawer_data (clientapi.group_order): the preview's groups are listed in that order already.
         band: g.band || "active",
         shown_name: g.label || g.group,
@@ -3203,22 +3208,42 @@
         var copy = clone(m);
         copy.label = groupObj.label || groupObj.group;
         copy.display_name = mockDisplayName(copy.sender, groupObj.group);
+        if (!Array.isArray(copy.reply_default) && !copy.format_error) {
+          // Whom a reply goes to, as the backend works it out (parser.reply_defaults): the sender unless gone (a muted
+          // one too); to all, with the others but me and those gone or muted. A letter of mine: its recipients but
+          // those gone or muted; none left, those still in.
+          var gone = groupObj.departed_members || [];
+          var silenced = groupObj.muted_members || [];
+          var from = copy.sender || copy.from;
+          var to = Array.isArray(copy.to) ? copy.to : [];
+          var mine = to.filter(function (id) { return id !== groupObj.me && gone.indexOf(id) === -1; });
+          var unmuted = mine.filter(function (id) { return silenced.indexOf(id) === -1; });
+          if (unmuted.length) mine = unmuted;
+          var first = from === groupObj.me ? mine : (gone.indexOf(from) === -1 ? [from] : []);
+          copy.reply_default = first;
+          copy.reply_all_default = from === groupObj.me ? mine.slice() : first.concat(to.filter(function (id) {
+            return id !== groupObj.me && id !== from && gone.indexOf(id) === -1 && silenced.indexOf(id) === -1;
+          }));
+        }
         copy.seen = copy.folder === "inbox" && !copy.is_new;
         delete copy.is_new;
         return copy;
       });
+      var mutedMembers = groupObj.muted_members || [];
       var members = (groupObj.members || []).map(function (id) {
         return {
           id: id,
           display_name: id === groupObj.me ? id : mockDisplayName(id, groupObj.group),
-          departed: false
+          departed: false,
+          state: mutedMembers.indexOf(id) !== -1 ? "muted" : "active"
         };
       });
       var memberInfo = members.concat((groupObj.departed_members || []).map(function (id) {
         return {
           id: id,
           display_name: mockDisplayName(id, groupObj.group),
-          departed: true
+          departed: true,
+          state: "departed"
         };
       }));
       var groupWarnings = (mockState.warnings || [])
@@ -3234,6 +3259,7 @@
         label: groupObj.label || groupObj.group,
         me: groupObj.me,
         exposure: groupObj.exposure || "private",
+        muted: groupObj.muted === true,
         purpose: (groupObj.info && groupObj.info.purpose) || null,   // as chat_data: the reviewed GROUP.md's
         sha: mockCommit,
         truncated: 0,
@@ -4578,6 +4604,65 @@
       if (!groupObj.renamed) groupObj.label = saved.name;
       return Promise.resolve(Object.assign({ ok: true, sha: mockHexHash("pushed:" + previewHash).slice(0, 40),
         label: groupObj.label }, clone(groupObj.info), { key: groupObj.group }));
+    },
+
+    // The mute card (bridgeadmin.mute): the user's own row of the member list, previewed, then pushed. Muting puts
+    // "已静音（date）" in the platform cell; unmuting puts back the cell from before (or what was typed).
+    mutePreview: function (key, on, platform) {
+      var typed = typeof platform === "string" ? platform : null;
+      if (isPywebviewPresent()) {
+        return callApi("client_mute_preview", [key, on === true, typed]);
+      }
+      var groupObj = findMockGroup(key);
+      if (!groupObj) {
+        return Promise.resolve({ ok: false, error: previewText("preview.group_missing") });
+      }
+      var cells = groupObj.platforms || {};
+      var before = cells[groupObj.me] || "Windows";
+      var after = on === true ? "已静音（2032-04-11）"  // i18n: preview
+        : (typed && typed.trim() ? typed.trim() : (groupObj.mute_prev_cell || "Windows"));
+      var waiting = on === true ? (groupObj.pending || 0) : 0;
+      var receipt = {
+        key: groupObj.group,
+        on: on === true,
+        platform: on === true ? null : after,
+        cell: after,
+        row_before: "| " + groupObj.me + " | " + before + " |",
+        row_after: "| " + groupObj.me + " | " + after + " |",
+        files: { ".bridge/contracts.md": "" },
+        waiting: waiting,
+        lines: on === true
+          ? [previewText("preview.mute_others"), previewText("preview.mute_here", { n: waiting }),
+            previewText("preview.mute_review")]
+          : [previewText("preview.unmute_note")],
+        preview_hash: mockHexHash("mute:" + groupObj.group + ":" + String(on === true) + ":" + after)
+      };
+      mockState.mutePreviews[groupObj.group] = clone(receipt);
+      return Promise.resolve(Object.assign({ ok: true }, clone(receipt)));
+    },
+
+    muteConfirm: function (key, on, previewHash, platform, confirm) {
+      var flag = confirm === true;
+      if (isPywebviewPresent()) {
+        return callApi("client_mute_confirm", [key, on === true, previewHash,
+          typeof platform === "string" ? platform : null, flag]);
+      }
+      var groupObj = findMockGroup(key);
+      var saved = groupObj && mockState.mutePreviews[groupObj.group];
+      if (!flag || !saved || saved.preview_hash !== previewHash) {
+        return Promise.resolve({ ok: false, error: previewText("preview.preview_hash_mismatch_redo") });
+      }
+      delete mockState.mutePreviews[groupObj.group];
+      var cells = groupObj.platforms || (groupObj.platforms = {});
+      if (saved.on) {
+        groupObj.mute_prev_cell = cells[groupObj.me] || "Windows";
+        groupObj.new = 0;
+        groupObj.pending = 0;
+      }
+      cells[groupObj.me] = saved.cell;
+      groupObj.muted = saved.on;
+      return Promise.resolve({ ok: true, key: groupObj.group, on: saved.on, muted: saved.on,
+        sha: mockHexHash("pushed:" + previewHash).slice(0, 40) });
     },
 
     leaveGroupPreview: function (key) {

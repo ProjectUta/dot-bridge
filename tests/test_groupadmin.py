@@ -379,7 +379,7 @@ class GroupAdminTests(GroupAdminFixture):
         api = Api(read_json(self.config), self.store, config_path=self.config)
         chat = api.chat_data(KEY)
         self.assertEqual([m["id"] for m in chat["members"]], ["bob"])
-        self.assertIn(dict(id="alice", departed=True), chat["member_info"])
+        self.assertIn(dict(id="alice", departed=True, state="departed"), chat["member_info"])
         row, = chat["messages"]
         self.assertTrue(row["departed"])
         self.assertEqual(row["sender"], "alice")

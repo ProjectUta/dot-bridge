@@ -7,7 +7,7 @@ from . import groupadmin as admin, groupinfo, i18n, notices, repoinfo, send
 from .bridgeroot import bridge_root
 from .gitio import Git
 from .groups import delivery_guard, group_github, group_key, group_label
-from .parser import parse_absent, parse_roster
+from .parser import Membership
 from .project import INSTALL_URL
 from .state import _mutex, read_json
 
@@ -210,7 +210,7 @@ def _permission(path, config, repo, store, push):
         supported = admin.supported_version(git, git.objects(tip, root))
         if supported:
             contracts = git.contracts(tip, root).decode()
-            active = parse_roster(contracts) - parse_absent(contracts)
+            active = Membership(contracts).active
             enroll = repo["me"].casefold() not in {name.casefold() for name in active}
     with _mutex(store.guard):
         current = admin._read_config(path)

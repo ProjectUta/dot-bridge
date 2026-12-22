@@ -17,11 +17,12 @@ class RuleTests(unittest.TestCase):
     def test_a_groups_own_mode_comes_before_the_global_one_for_notices_too(self):
         settings = {"reminder_mode": "dnd", "group_reminder_modes": {"acme/one": "normal"}}
         self.assertEqual(backends.reminder_setting(settings, "acme/one"), ("normal", False))
-        # notices._muted used to let a global dnd win over the group's own normal (map-config 2.6).
-        self.assertFalse(notices._muted(settings, "acme/one"))
-        self.assertTrue(notices._muted(settings, "acme/two"))
-        self.assertTrue(notices._muted({"group_reminder_modes": {"acme/one": "dnd"}}, "acme/one"))
-        self.assertFalse(notices._muted({}, "acme/one"))
+        # notices._quiet (_muted before L4: it is do not disturb, not muting a group) used to let a global dnd win
+        # over the group's own normal (map-config 2.6).
+        self.assertFalse(notices._quiet(settings, "acme/one"))
+        self.assertTrue(notices._quiet(settings, "acme/two"))
+        self.assertTrue(notices._quiet({"group_reminder_modes": {"acme/one": "dnd"}}, "acme/one"))
+        self.assertFalse(notices._quiet({}, "acme/one"))
 
     def test_focus_is_wanted_while_any_group_is_in_focus_mode(self):
         for saved, wanted in (({}, False), ({"reminder_mode": "focus"}, True),

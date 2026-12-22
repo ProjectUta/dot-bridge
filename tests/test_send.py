@@ -272,7 +272,7 @@ class DeliveryTests(RepositoryFixture):
         from swall.send import _approved, _build
 
         self.store.put(self.item)
-        changes, _ = _approved(self.config, self.repo, self.git, self.pinned, self.item, None)
+        changes, _ = _approved(self.config, self.repo, self.git, self.pinned, self.item, None, state=None)
         candidate = _build(self.git, self.pinned, changes, f"Mark {NAME} as read", self.store.data)
         with self.store.edit() as state:
             state["plans"][self.store.item_key(self.item)] = dict(base=self.pinned, candidate=candidate, filename=None)

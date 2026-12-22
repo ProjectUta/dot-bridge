@@ -166,6 +166,11 @@ def cli():
     link.add_argument("workdir", metavar="工作目录")
     link.add_argument("--session-hooks", choices=("on", "off"),
                       help="是否在该文件夹的 Claude Code 会话开头报告群聊（写入 .claude/settings.local.json 并排除出 Git）")
+    silence = sub.add_parser("mute", help="预览或确认静音本群：信照收，不提醒；别人不再默认发给你、不 @ 你、不等你")
+    silence.add_argument("key", metavar="群组键")
+    silence.add_argument("--off", action="store_true", help="解除静音")
+    silence.add_argument("--platform", help="解除时平台一格写回什么（默认静音前的那一格）")
+    silence.add_argument("--confirm", metavar="预览哈希")
     for name, help_text in (("leave-group", "退出群聊"), ("announce", "发送管理员公告")):
         command = sub.add_parser(name, help=help_text)
         command.add_argument("key", metavar="群组键")
@@ -715,7 +720,7 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 return 1
             _say(backends.label(args.id, lang))
             return 0
-        if args.command in ("create-bridge", "invite", "announce", "leave-group", "upgrade-bridge"):
+        if args.command in ("create-bridge", "invite", "announce", "leave-group", "upgrade-bridge", "mute"):
             from swall import bridgeadmin
             path = config_path or locations.config_path(locations.root_of_data(store.data))
             if args.command == "create-bridge":
@@ -752,6 +757,10 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
             elif args.command == "invite":
                 result = bridgeadmin.invite(path, store, args.key, args.login,
                                             preview_hash=args.confirm, gh_runner=gh_runner)
+            elif args.command == "mute":
+                # The same refusal as the sidebar's menu (bridgeadmin.can_mute), the card's lines in the script's language.
+                result = bridgeadmin.mute(path, store, args.key, not args.off, args.platform,
+                                          preview_hash=args.confirm, lang=_script_language(store))
             elif args.command == "announce":
                 from swall.announcements import announce
                 body = args.file.read_text(encoding="utf-8-sig")
@@ -771,6 +780,8 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                         print(line)
                 if "description" in result:
                     print(result["description"])
+                for line in result.get("lines", ()):
+                    print(line)
                 if result.get("workdir"):
                     print("关联工作目录", result["workdir"])
                 for name, content in result.get("files", {}).items():

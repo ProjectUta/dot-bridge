@@ -1132,7 +1132,7 @@ class ReviewTests(unittest.TestCase):
                     "client_handshake", "client_preferences", "client_set_preferences", "client_set_backend", "open_setup_wizard",
                     "client_setup_health", "client_group_project_folders", "client_open_project_folder", "client_link_workdir",
                     "client_add_group_check", "client_add_group", "client_write_request", "client_leave_group_preview", "client_leave_group_confirm",
-                    "client_group_info_preview", "client_group_info_confirm",
+                    "client_group_info_preview", "client_group_info_confirm", "client_mute_preview", "client_mute_confirm",
                     "client_setup_status", "client_setup_install", "client_setup_install_poll",
                     "client_setup_gh_login", "client_setup_gh_poll", "client_setup_gh_cancel", "client_setup_open_cli",
                     "client_api_providers", "client_api_save", "client_api_delete", "client_api_test",

@@ -14,7 +14,7 @@ from . import bridgeroot, bridgetemplate, changes, history, hooks, i18n, locatio
 from .executable import ROOT
 from .gitio import Git, GitError
 from .groups import delivery_guard, group_github, group_key, group_label, groups_of_repo, normalize
-from .parser import MEMBER_NAME, parse_absent
+from .parser import MEMBER_NAME, Membership
 from .send import check_origin, gh_command
 from .settings import PER_GROUP, WORK
 from .state import (GROUP_ITEM_FIELDS, GROUP_STATE_FIELDS, REPO_STATE_FIELDS, FileLock, _plain_directory, _mutex,
@@ -482,7 +482,7 @@ def add_group(config_path, store, link, *, workdir=None, me=None, branch=None, d
         if len(members) > 1:
             raise ValueError("成员名单存在大小写重复的身份")
         member = members[0] if members else login
-        absent = parse_absent(git.contracts(sha, bridge).decode())
+        absent = Membership(git.contracts(sha, bridge).decode()).absent
         reason = ""
         if not supported_version(git, entries):
             reason = "该群协议版本较新，请更新 Dot Bridge"  # i18n: wire
@@ -850,7 +850,7 @@ def remove_group(config_path, store, key, *, dry_run=False):
 def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, lang=None):
     from datetime import datetime
     from . import bridgeadmin, farewell
-    from .parser import parse_departed, parse_roster
+    from .parser import Membership
 
     with FileLock(store.data / "scan.lock", stale_after=None):
         config = _read_config(config_path)
@@ -890,7 +890,8 @@ def leave_group(config_path, store, key, *, preview_hash=None, gh_runner=None, l
             else:
                 contracts = git.contracts(base, bridge).decode()
                 me = entry["me"]
-                local = me not in parse_roster(contracts) or me in parse_departed(contracts)
+                members = Membership(contracts)
+                local = me not in members.roster or me in members.departed
                 note, fields = "grp_leave_absent", {}
                 if not local:
                     from .groups import require_writable

@@ -47,7 +47,7 @@ class OutboxFixture(RepositoryFixture):
             state["repos"][GROUP] = dict(checked_sha=self.sha, approved_sha=self.sha)
 
     def queue_key(self, name):
-        item = send.inbox_read_item(self.config, self.repo, self.sha, name)
+        item = send.inbox_read_item(self.config, self.repo, self.sha, name, state=None)
         self.store.put(dict(item, parsed={"sender": "Fern", "to": ["Wren", "Moss"] if name == A else ["Wren"]}))
         return self.store.item_key(item)
 
@@ -175,7 +175,7 @@ class OutboxTests(OutboxFixture):
         self.api = webui.Api(self.config, self.store)
         with self.store.edit() as state:
             state["repos"][OTHER] = dict(checked_sha=self.sha)
-        other = send.inbox_read_item(self.config, repo, self.sha, B)
+        other = send.inbox_read_item(self.config, repo, self.sha, B, state=None)
         self.store.put(dict(other, parsed={"sender": "Fern", "to": ["Wren"]}))
         self.api.drawer_data()
         with patch.object(self.api, "_history", wraps=self.api._history) as listing:
@@ -225,7 +225,7 @@ class OutboxTests(OutboxFixture):
             self.peer.run("push", "origin", "main")
             self.reader.fetch("main")
             checked = self.reader.pin("main")
-            item = send.inbox_read_item(self.config, repo, checked, A)
+            item = send.inbox_read_item(self.config, repo, checked, A, state=None)
             record = dict(approved_sha=approved, checked_sha=checked)
             if allowed:
                 task = outbox.read_task(self.config, repo, self.store, item, record=record)

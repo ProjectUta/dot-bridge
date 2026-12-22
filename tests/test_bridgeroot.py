@@ -252,11 +252,13 @@ class ReviewTests(RepositoryFixture):
                 self.assertEqual(history.get_body(repo, record, "inbox", letter)["path"], f"{root}/inbox/{letter}")
                 self.assertFalse(history.get_body(repo, record, "inbox",
                                                   only_chat if letter == only_default else only_default)["ok"])
-                item = send.inbox_read_item(dict(max_letter_bytes=65536), repo, pin, letter)
-                changed, _ = send._approved(dict(max_letter_bytes=65536), repo, self.reader, pin, item, None)
+                item = send.inbox_read_item(dict(max_letter_bytes=65536), repo, pin, letter, state=None)
+                changed, _ = send._approved(dict(max_letter_bytes=65536), repo, self.reader, pin, item, None,
+                                            state=None)
                 self.assertEqual(set(changed), {f"{root}/inbox/{letter}", f"{root}/archive/{letter}"})
                 self.assertIn(f"/acme/chat/blob/main/{root}/inbox/", send.inbox_url(repo, letter))
-                planned, name, recipients, _ = farewell.plan(dict(max_letter_bytes=65536), repo, self.reader, pin, "leave")
+                planned, name, recipients, _ = farewell.plan(dict(max_letter_bytes=65536), repo, self.reader, pin, "leave",
+                                                             state=None)
                 self.assertEqual({path.rpartition("/")[0] for path in planned},
                                  {root, f"{root}/inbox", f"{root}/archive"})
                 self.assertEqual(set(recipients), members - {"bob"})

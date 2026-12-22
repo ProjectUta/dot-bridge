@@ -164,7 +164,14 @@ class SendCliTests(OutboxFixture):
         sha = self.reader.pin("main")
         with self.store.edit() as state:
             state["repos"][GROUP].update(approved_sha=sha, checked_sha=sha)
-        p = self.preview("--reply-to", A)
+        # The sender has left: no reply to them, and none goes to the others instead unless chosen (U1: the reply
+        # used to fall back on the other recipients unasked, parser.reply_defaults).
+        error = self.preview("--reply-to", A, code=1)["error"]
+        self.assertIn("原信发件人不在群里", error)
+        self.assertIn("--to 名字,名字", error)   # there is no reply to all here
+        self.assertIn("--to NAME,NAME", i18n.diagnostic(error, "en"))
+        self.assertIn("--to 名前,名前", i18n.diagnostic(error, "ja"))
+        p = self.preview("--reply-to", A, "--to", "Moss")
         self.assertEqual(p["departed"], ["Fern"])
         self.assertEqual(p["to"], ["Moss"])
 

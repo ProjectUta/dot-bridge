@@ -17,7 +17,8 @@ from .bridgetemplate import render_status
 from .groups import group_github, group_key, guarded_delivery, require_writable
 from .toolrun import Tools
 from .gitio import Git, GitError
-from .parser import MEMBER_NAME, FormatError, last_to_read, parse_absent, parse_departed, parse_letter, parse_roster, roster_table, same_except_ticks, valid_filename
+from .parser import (MEMBER_NAME, FormatError, last_to_read, membership, parse_departed, parse_letter, parse_roster,
+                     reply_defaults, roster_table, same_except_ticks, valid_filename)
 from .i18n import t
 from .state import FileLock, LockBusy
 
@@ -80,12 +81,6 @@ def _read_letter(repo, git, sha, name, limit=None):
     return raw, letter, roster, inbox, contracts
 
 
-def _recipients(letter, me, reply_all, absent=frozenset()):
-    # 不在群里的成员（已退出、还没入群）不收信，否则这封回复的已读确认永远勾不全、无法归档。
-    names = [letter.sender] + ([n for n in letter.to if n != me] if reply_all else [])
-    return [n for n in names if n not in absent]
-
-
 def letter_topic(filename):
     topic = filename[14:-3]
     return re.sub(r"^(?:回复-)+", "", topic) or topic  # i18n: wire
@@ -138,9 +133,11 @@ def make_preview(repo, item, body, reply_all=False, mention=True, *, now=None, s
                            body_length=len(saved))
     if body.startswith("---") or any(line.rstrip() == "## 已读确认" for line in body.split("\n")):  # i18n: letter
         raise ValueError("正文不能以 --- 开头，也不能包含单独一行的已读确认标题")
-    absent = parse_absent(contracts)
+    # parser.reply_defaults: the sender (a muted one too), unless not in the group; to all, the others but those not
+    # in the group or muted. No one else instead.
+    members = membership(store.read() if store is not None else None, group_key(repo), contracts)
     _check_departed(contracts, [repo["me"]], body)
-    recipients = _recipients(letter, repo["me"], reply_all, absent)
+    recipients = reply_defaults(letter, repo["me"], members)[1 if reply_all else 0]
     if not recipients:
         _check_departed(contracts, [letter.sender])
         raise ValueError("原信发件人不在群里（已退出或还没入群），不能只回复他；可以回复全部（如有其他收件人）或仅标已读")
@@ -160,17 +157,16 @@ def make_preview(repo, item, body, reply_all=False, mention=True, *, now=None, s
             + body + ("" if body.endswith("\n") else "\n")
             + "\n## 已读确认\n" + "".join(f"- [ ] {n}\n" for n in recipients))  # i18n: letter
     preview = Preview(filename, text, body_length=len(body))
-    _checked_preview(preview, letter, repo["me"], roster, name, absent)
+    _checked_preview(preview, letter, repo["me"], roster, name, members)
     return preview
 
 
-def _checked_preview(preview, original, me, roster, original_name, absent=frozenset()):
+def _checked_preview(preview, original, me, roster, original_name, members):
     reply = parse_letter(preview.filename, preview.text, roster)
     if isinstance(reply, FormatError):
         raise ValueError(f"回复格式错误：{reply.reason}")
     if (reply.sender != me or reply.type != "回复" or reply.reply_to != original_name  # i18n: wire
-            or list(reply.to) not in [_recipients(original, me, False, absent),
-                                      _recipients(original, me, True, absent)]
+            or list(reply.to) not in reply_defaults(original, me, members)
             or any(reply.receipts.values())):
         raise PreviewExpired("回复与当前原信或成员名单不符，请重新扫描并核对")
     return reply
@@ -217,8 +213,9 @@ def _post(config, repo, store, sha, filename, recipients, runner, *, refresh=Non
             return "没有在群的提醒对象"  # i18n: cli
         git = Git(repo["path"])
         contracts = git.contracts(git.pin(repo["branch"]), bridgeroot.bridge_root(repo)).decode()
-        active = parse_roster(contracts) - parse_absent(contracts)
-        recipients = [n for n in recipients if n in active]
+        # Only those in the group and not muted are @mentioned; one written to while muted gets the letter, no @.
+        members = membership(store.read(), group_key(repo), contracts)
+        recipients = [n for n in recipients if n in members.active and n not in members.skip]
         if not recipients:
             with store.edit() as state:
                 state["mentions"][key] = "skipped"
@@ -318,16 +315,22 @@ def _marked(raw, letter, me):
     return b"\n".join(rows)
 
 
-def inbox_read_item(config, repo, sha, filename):
+def inbox_read_item(config, repo, sha, filename, *, state):
+    """state: state.json as read, for who has muted the group (parser.membership): none of them is waited for. Always
+    given (None: nobody muted, as a test with no state.json has it), here as in _approved, _compose_at_sha,
+    history.reviewed_item and farewell.plan: one left out would wait for a muted member, or write to them."""
     _, letter, _, inbox, contracts = _read_letter(repo, Git(repo["path"]), sha, filename, config["max_letter_bytes"])
     if letter.receipts.get(repo["me"]) is not False:
         raise ValueError("你已标记为已读，或已不在收件人中")
     # archives: as this commit has it, ticking the receipt moves the letter to archive/ (said beforehand).
+    skip = membership(state, group_key(repo), contracts).skip
     return dict(repo=group_key(repo), filename=filename, pinned=sha, fingerprint=letter.fingerprint,
-                blob_id=inbox[filename][2], archives=last_to_read(letter.receipts, repo["me"], parse_absent(contracts)))
+                blob_id=inbox[filename][2], archives=last_to_read(letter.receipts, repo["me"], skip))
 
 
-def _approved(config, repo, git, base, item, preview, *, expected_blob=None):
+def _approved(config, repo, git, base, item, preview, *, expected_blob=None, state):
+    """state: state.json as read (parser.membership): a muted member is not waited for to archive, and the reply's
+    recipients are reply_defaults' with them."""
     name, me, own = item["filename"], repo["me"], _own(repo)
     raw, letter, roster, inbox, contracts = _read_letter(repo, git, base, name, config["max_letter_bytes"])
     matches = letter.fingerprint == item["fingerprint"]
@@ -345,8 +348,8 @@ def _approved(config, repo, git, base, item, preview, *, expected_blob=None):
     src = f"{own.inbox}/{name}"
     mode = inbox[name][0]
     marked = _marked(raw, letter, me)
-    absent = parse_absent(contracts)
-    archive = last_to_read(letter.receipts, me, absent)
+    members = membership(state, group_key(repo), contracts)
+    archive = last_to_read(letter.receipts, me, members.skip)
     changes = {src: (mode, mode, marked)}
     if archive or preview:
         folder = git.objects(base, own.root).get("archive")
@@ -360,7 +363,7 @@ def _approved(config, repo, git, base, item, preview, *, expected_blob=None):
         changes[f"{own.archive}/{name}"] = (b"000000", mode, marked)
     reply = None
     if preview:
-        reply = _checked_preview(preview, letter, me, roster, name, absent)
+        reply = _checked_preview(preview, letter, me, roster, name, members)
         _check_departed(contracts, reply.to, reply.body)
         if preview.filename in inbox or preview.filename in archived:
             raise PreviewExpired("回复文件名已被占用，请重新点击发送")
@@ -578,7 +581,8 @@ def _publish(config, repo, git, store, key, item, preview, *, expected_blob=None
             break
         try:
             check_delivery_target(git, repo, base)
-            changes, reply = _approved(config, repo, git, base, item, preview, expected_blob=expected_blob)
+            changes, reply = _approved(config, repo, git, base, item, preview, expected_blob=expected_blob,
+                                       state=state)
         except ValueError:
             if candidate and base != plan["base"]:
                 # 已确认旧候选未发布，释放过期的计划以便重新构造回复。
@@ -716,14 +720,17 @@ def _validate_compose_inputs(recipients, letter_type, body, mention, reply_to):
 
 
 def _compose_at_sha(config, repo, git, sha, recipients, letter_type, subject, body, mention,
-                    *, reply_to=None, filename=None, now=None, reserved=()):
+                    *, reply_to=None, filename=None, now=None, reserved=(), state):
+    """state: state.json as read (parser.membership): "everyone" is the others in the group but those who have
+    muted it; one of them chosen by name is written to all the same."""
     own = _own(repo)
     contracts = git.contracts(sha, own.root).decode("utf-8")
     roster = parse_roster(contracts)
-    absent = parse_absent(contracts)
+    members = membership(state, group_key(repo), contracts)
+    absent = members.absent
     me = repo["me"]
     if recipients in (["全体"], ["所有人"]):  # i18n: wire
-        recipients = [n for n in roster_table(contracts) if n != me and n not in absent]
+        recipients = members.everyone(me)
         if not recipients:
             raise ValueError("没有其他在群成员")
     _check_departed(contracts, [me, *recipients], body)
@@ -975,7 +982,7 @@ def compose_preview(config, repo, store, recipients, letter_type, subject, body,
     reserved.update(local["published"].get(group, {}))
     name, text, data, letter, _, _ = _compose_at_sha(
         config, repo, git, sha, recipients, letter_type, subject, body, mention,
-        reply_to=reply_to, filename=filename, now=now, reserved=reserved)
+        reply_to=reply_to, filename=filename, now=now, reserved=reserved, state=local)
     recipients = list(letter.to)
     status_info = _status_update_at_sha(
         repo, git, store, status_sha, recipients, letter_type, name, body, reply_to=reply_to, now=now)
@@ -1017,7 +1024,7 @@ def _deliver_compose(config, repo, store, recipients, letter_type, subject, body
     if task is None:
         _, _, data, letter, _, _ = _compose_at_sha(
             config, repo, git, _compose_source(repo, git, store), recipients, letter_type,
-            subject, body, mention, reply_to=reply_to, filename=expected_filename)
+            subject, body, mention, reply_to=reply_to, filename=expected_filename, state=store.read())
         recipients = list(letter.to)
         if _digest(data) != expected_sha256:
             raise PreviewExpired("预览内容已变化，请重新预览后再发送")
@@ -1059,7 +1066,7 @@ def _deliver_compose(config, repo, store, recipients, letter_type, subject, body
             check_delivery_target(git, repo, base)
             _, _, checked_data, _, inbox, archive = _compose_at_sha(
                 config, repo, git, base, selection, letter_type, subject, body, mention,
-                reply_to=reply_to, filename=expected_filename)
+                reply_to=reply_to, filename=expected_filename, state=store.read())
             if _digest(checked_data) != expected_sha256:
                 raise PreviewExpired("远端名单或内容已变化，请重新预览后再发送")
             if expected_filename in inbox or expected_filename in archive:

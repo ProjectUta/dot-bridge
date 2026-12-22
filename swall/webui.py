@@ -395,6 +395,8 @@ class Api(ClientApi):
     client_invite_confirm = _write(ClientApi.client_invite_confirm)
     client_group_info_preview = _read(ClientApi.client_group_info_preview)
     client_group_info_confirm = _write(ClientApi.client_group_info_confirm)
+    client_mute_preview = _read(ClientApi.client_mute_preview)
+    client_mute_confirm = _write(ClientApi.client_mute_confirm)
     client_preferences = _read(ClientApi.client_preferences)
     client_set_preferences = _persist(ClientApi.client_set_preferences)
     client_add_group_check = _read(ClientApi.client_add_group_check)

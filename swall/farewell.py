@@ -16,8 +16,8 @@ from . import i18n
 from .bridgeroot import bridge_root, paths
 from .groups import delivery_guard, group_key, require_writable
 from .gitio import Git, GitError
-from .parser import (DEPARTED, FormatError, last_to_read, parse_absent, parse_departed, parse_letter, parse_roster,
-                     roster_table, valid_filename)
+from .parser import (DEPARTED, FormatError, last_to_read, membership, parse_departed, parse_letter, parse_roster,
+                     set_member_cell, valid_filename)
 from .send import _build, _digest, _marked, _post, _verify
 from .state import FileLock
 
@@ -94,28 +94,13 @@ def _check_note(note):
 
 
 def mark_departed(raw, me, date):
-    """只改名单表格里本人那一行的平台一格，其余字节不动；改后重新解析核对。"""
+    """只改名单表格里本人那一行的平台一格（parser.set_member_cell），其余字节不动；改后重新解析核对。
+    已静音的成员照样可以退出：那一格直接从“已静音”改成“已退出”。"""
     text = raw.decode("utf-8")
-    before = parse_roster(text)
-    rows = text.split("\n")
-    # 只在“成员名单”一节里找（章节界定同 parser.roster_table），别处同名的表格行不算。
-    heads = [i for i, row in enumerate(rows)
-             if re.fullmatch(r"##\s+成员名单(?:\s*[（(].*?[)）])?\s*", row.rstrip("\r").removeprefix("\ufeff"))]  # i18n: letter
-    if len(heads) != 1:
-        raise ValueError("contracts.md 需要唯一的“成员名单”章节")
-    end = next((i for i in range(heads[0] + 1, len(rows)) if re.match(r"^#{1,2}\s", rows[i])), len(rows))
-    pattern = re.compile(r"^(\s*\|\s*" + re.escape(me) + r"\s*\|)([^|]*)(\|.*)$")
-    hits = [i for i in range(heads[0] + 1, end) if pattern.match(rows[i].rstrip("\r"))]
-    if len(hits) != 1:
-        raise ValueError("在 contracts.md 里找不到唯一的本人名单行")
-    index = hits[0]
-    ending = "\r" if rows[index].endswith("\r") else ""
-    head, _, tail = pattern.match(rows[index].rstrip("\r")).groups()
-    rows[index] = f"{head} {DEPARTED}（{date}） {tail}{ending}"  # i18n: letter
-    result = "\n".join(rows)
-    if parse_roster(result) != before or parse_departed(result) != parse_departed(text) | {me}:
+    result = set_member_cell(raw, me, f"{DEPARTED}（{date}）")  # i18n: letter
+    if parse_departed(result.decode("utf-8")) != parse_departed(text) | {me}:
         raise ValueError("修改名单后核对失败，已取消")
-    return result.encode("utf-8")
+    return result
 
 
 def _letter_text(me, recipients, kind, ticked, archived, skipped, note, date, already=False, short=False):
@@ -203,8 +188,10 @@ def _filename(me, kind, now, taken):
     return name
 
 
-def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=()):
+def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=(), state):
     """按 base 计算本次提交的改动。返回 (changes, letter_name, recipients, summary) 或 None（无事可做）。
+    state: state.json as read (parser.membership: who has muted the group, in effect here): the notice goes to the
+    others in the group but those, and a letter waits for none of them to be archived.
     keep: letters the preview listed that are not to be ticked (summary kept); they stay unread. A name that is not
     one of those raises ValueError (ui_code keep_unmatched)."""
     me, now = repo["me"], now or datetime.now()
@@ -219,7 +206,7 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
     already = me in departed
     if short and already:
         return None
-    absent = parse_absent(text)
+    skip = membership(state, group_key(repo), text).skip
     if kind == "stay" and already:
         raise ValueError(f"{me} 已是“{DEPARTED}”，不能再以成员身份通知")  # i18n: cli
     if kind == "leave":
@@ -253,7 +240,7 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
             marked = _marked(raw, letter, me)
             src = f"{own.inbox}/{name}"
             ticked.append(name)
-            if last_to_read(letter.receipts, me, absent) and name not in archive_names:
+            if last_to_read(letter.receipts, me, skip) and name not in archive_names:
                 changes[src] = (mode, b"000000", None)
                 changes[f"{own.archive}/{name}"] = (b"000000", mode, marked)
                 archived.append(name)
@@ -263,7 +250,7 @@ def plan(config, repo, git, base, kind, note="", now=None, *, short=False, keep=
     if unmatched:
         # A name mistyped would leave nothing out, and the letter it meant would be ticked: refused, dry run too.
         raise i18n.coded(ValueError("--keep 没对上要勾选的信：" + ", ".join(unmatched)), "keep_unmatched")  # i18n: cli
-    recipients = [n for n in roster_table(text) if n != me and n not in absent]
+    recipients = membership(state, group_key(repo), text).everyone(me)
     if kind == "leave" and already and not ticked:
         return None
     letter_name = None
@@ -398,7 +385,8 @@ def _farewell(config, repo, store, kind, note, dry_run, gh_runner, now, short=Fa
                     store.log(f"远端已有本人的卸载通知，补记本地记录：{sha[:12]}", group_key(repo), name)  # i18n: log
                 if kind == "stay":
                     return _owed(config, repo, store, recorded, gh_runner, lang)
-        planned = plan(config, repo, git, base, kind, note, now, short=short, keep=frozenset(keep))
+        planned = plan(config, repo, git, base, kind, note, now, short=short, keep=frozenset(keep),
+                       state=store.read())
         if planned is None:
             if recorded:
                 if dry_run:

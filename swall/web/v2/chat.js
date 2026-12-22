@@ -270,6 +270,14 @@
     return DOT_PALETTE[idx];
   }
 
+  // Each member's state comes from the backend (parser.Membership.state: active, muted, not_joined, departed); the
+  // card draws from it and never works it out. muted: a member who muted the group, still in it (written to when
+  // chosen, a reply to their letter goes to them), not a default recipient nor waited for.
+  function memberState(m) {
+    if (m.state === "active" || m.state === "muted" || m.state === "not_joined" || m.state === "departed") return m.state;
+    return m.departed ? "departed" : "active";
+  }
+
   function normalizeMembers(rawMembers) {
     return (rawMembers || []).map(function (m) {
       if (typeof m === "string") {
@@ -277,17 +285,22 @@
           id: m,
           displayName: m,
           shortName: m,
-          departed: false
+          departed: false,
+          muted: false,
+          state: "active"
         };
       }
       var id = m.id || "";
       var dn = m.display_name || "";
       var hasRemark = Boolean(dn && dn !== id);
+      var st = memberState(m);
       return {
         id: id,
         displayName: hasRemark ? dn + " (" + id + ")" : id,
         shortName: hasRemark ? dn : id,
-        departed: Boolean(m.departed)
+        departed: st === "departed",
+        muted: st === "muted",
+        state: st
       };
     }).filter(function (m) { return Boolean(m.id); });
   }
@@ -309,11 +322,14 @@
       if (raw && typeof raw === "object") {
         var dn = raw.display_name || "";
         var hasRemark = Boolean(dn && dn !== userId);
+        var rawState = memberState(raw);
         return {
           id: userId,
           displayName: hasRemark ? dn + " (" + userId + ")" : userId,
           shortName: hasRemark ? dn : userId,
-          departed: Boolean(raw.departed)
+          departed: rawState === "departed",
+          muted: rawState === "muted",
+          state: rawState
         };
       }
     }
@@ -325,6 +341,16 @@
     if (!userId) return false;
     var entry = findMemberInfoEntry(userId);
     return Boolean(entry && entry.departed);
+  }
+
+  function isMemberMuted(userId) {
+    var entry = userId ? findMemberInfoEntry(userId) : null;
+    return Boolean(entry && entry.muted);
+  }
+
+  // The others a new letter goes to by default, and "everyone" (全体): in the group, not muted.
+  function defaultRecipients() {
+    return state.otherMembers.filter(function (m) { return !m.muted; });
   }
 
   function displayName(userId) {
@@ -354,14 +380,14 @@
   }
 
   // 卡片上发件人后面用浅色小字写发给谁：“→ 我”“→ 全体”“→ 我、pinesail”。发给除发件人以外的
-  // 全部在群成员（至少两人）时写“全体”；人多时写“甲、乙 等 N 人”。只显示，不影响回复给谁。
+  // 全部在群成员（至少两人，静音的不算）时写“全体”；人多时写“甲、乙 等 N 人”。只显示，不影响回复给谁。
   function formatRecipients(msg) {
     var to = Array.isArray(msg.to) ? msg.to.filter(function (id) { return typeof id === "string" && id; }) : [];
     if (!to.length) return "";
     var me = state.me || "";
     var senderId = msg.sender || msg.from || "";
     var everyone = normalizeMembers(state.data && state.data.members).filter(function (m) {
-      return !m.departed && m.id !== senderId;
+      return !m.departed && !m.muted && m.id !== senderId;
     });
     if (everyone.length > 1 && everyone.every(function (m) { return to.indexOf(m.id) !== -1; })) return T("chat.to_everyone");
     var ordered = to.filter(function (id) { return id === me; }).concat(to.filter(function (id) { return id !== me; }));
@@ -385,8 +411,9 @@
   }
 
   function isAllRecipientsSelected() {
-    if (!state.otherMembers.length) return false;
-    return state.otherMembers.every(function (m) {
+    var all = defaultRecipients();
+    if (!all.length) return false;
+    return all.every(function (m) {
       return state.selectedRecipients.indexOf(m.id) !== -1;
     });
   }
@@ -394,9 +421,10 @@
   function formatRecipientsSummary(recipientIds) {
     var ids = Array.isArray(recipientIds) ? recipientIds : [];
     if (!ids.length) return T("chat.recipients_none");
-    var allSelected =
-      state.otherMembers.length > 0 &&
-      state.otherMembers.every(function (m) { return ids.indexOf(m.id) !== -1; });
+    var all = defaultRecipients();
+    // "Everyone" is exactly the default ones: one who muted the group, chosen too, is named.
+    var allSelected = all.length > 0 && ids.length === all.length &&
+      all.every(function (m) { return ids.indexOf(m.id) !== -1; });
     if (allSelected) return T("chat.recipients_all");
     if (ids.length === 1) return shortDisplayName(ids[0]);
     if (ids.length === 2) return [shortDisplayName(ids[0]), shortDisplayName(ids[1])].join(DotBridgeI18n.listSep());
@@ -486,6 +514,12 @@
 
       optBtn.appendChild(checkBox);
       optBtn.appendChild(nameSpan);
+      if (member.muted) {   // listed, not chosen by default, can be chosen
+        var mutedTag = document.createElement("span");
+        mutedTag.className = "to-option-tag";
+        mutedTag.textContent = T("common.muted_tag");
+        optBtn.appendChild(mutedTag);
+      }
 
       optBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
@@ -503,53 +537,26 @@
     }));
   }
 
-  function resolveReplyRecipients(msg) {
-    var me = state.me || "";
-    var activeIds = state.otherMembers.map(function (m) { return m.id; });
-    var out = [];
-    var senderId = msg.sender || msg.from || "";
-    if (
-      senderId &&
-      senderId !== me &&
-      !isMemberDeparted(senderId, msg) &&
-      (!activeIds.length || activeIds.indexOf(senderId) !== -1)
-    ) {
-      out.push(senderId);
+  // Who a reply goes to by default: the backend works it out once for each letter (parser.reply_defaults, the same
+  // rule as the review window and the command line): reply_default, the sender (a muted one too) unless they are not
+  // in the group; reply_all_default, that and the letter's other recipients but me and those not in the group or
+  // muted. Nobody else instead. A letter of mine on its way (the outbox's, before a scan has it) has both too
+  // (outbox.overlay); one without them (a malformed letter): nobody, chosen by hand.
+  function replyDefaults(msg) {
+    if (Array.isArray(msg.reply_default) && Array.isArray(msg.reply_all_default)) {
+      return { one: msg.reply_default.slice(), all: msg.reply_all_default.slice() };
     }
-    if (Array.isArray(msg.to)) {
-      msg.to.forEach(function (u) {
-        if (
-          u &&
-          u !== me &&
-          !isMemberDeparted(u, null) &&
-          out.indexOf(u) === -1 &&
-          (!activeIds.length || activeIds.indexOf(u) !== -1)
-        ) {
-          out.push(u);
-        }
-      });
-    }
-    if (!out.length) {
-      state.otherMembers.forEach(function (m) {
-        if (out.indexOf(m.id) === -1) out.push(m.id);
-      });
-    }
-    return out;
+    return { one: [], all: [] };
   }
 
+  function resolveReplyRecipients(msg) {
+    return replyDefaults(msg || {}).all;
+  }
+
+  // The plain reply; when the sender is not in the group there is none, only to all.
   function resolveDefaultReplySender(msg) {
-    var me = state.me || "";
-    var activeIds = state.otherMembers.map(function (m) { return m.id; });
-    var senderId = (msg && (msg.sender || msg.from)) || "";
-    if (
-      senderId &&
-      senderId !== me &&
-      !isMemberDeparted(senderId, msg) &&
-      (!activeIds.length || activeIds.indexOf(senderId) !== -1)
-    ) {
-      return [senderId];
-    }
-    return resolveReplyRecipients(msg || {});
+    var defaults = replyDefaults(msg || {});
+    return defaults.one.length ? defaults.one : defaults.all;
   }
 
   function selectTypeIdx(idx, shouldFocus) {
@@ -683,9 +690,9 @@
         var restored = state.savedRecipientsBeforeReply.filter(function (id) {
           return validIds.indexOf(id) !== -1;
         });
-        state.selectedRecipients = restored.length ? restored : validIds.slice();
+        state.selectedRecipients = restored.length ? restored : defaultRecipients().map(function (m) { return m.id; });
       } else {
-        state.selectedRecipients = validIds.slice();
+        state.selectedRecipients = defaultRecipients().map(function (m) { return m.id; });
       }
     }
     state.savedRecipientsBeforeReply = null;
@@ -1436,6 +1443,15 @@
       fileByEl.textContent = fileBy.text;
       fileByEl.title = fileBy.title;
       itemEl.appendChild(fileByEl);
+    }
+
+    // A roster change that is one member's own mute or unmute: who, and whether that member committed it as far as
+    // GitHub tells (changes.member_status_note, in the page's language).
+    if (f.member_status_note) {
+      var statusEl = document.createElement("div");
+      statusEl.className = "warning-file-summary";
+      statusEl.textContent = f.member_status_note;
+      itemEl.appendChild(statusEl);
     }
 
     if (f.summary) {
@@ -2333,7 +2349,9 @@
       // Seen since it was opened: New again, from here (the line is kept for it). Done, it goes grey in its place.
       var seenKey = JSON.stringify([letterGroup, msg.filename, msg.blob]);
       var keptNew = Boolean(state.keptUnseen[seenKey]);
-      if (msg.folder === "inbox" && msg.unread && (msg.seen || keptNew) && msg.blob && !msg.format_error) {
+      // Not for one that came while the group was muted here (quiet): it is never new.
+      if (msg.folder === "inbox" && msg.unread && (msg.seen || keptNew) && msg.blob && !msg.format_error
+          && !msg.quiet) {
         var unseenBtn = recordLink("chat.unseen_btn", function () {
           // New until it is opened again: the refreshes while it stays open do not see it again.
           state.keptUnseen[seenKey] = true;
@@ -2476,19 +2494,24 @@
       readRow.appendChild(readLabel);
 
       var readList = Array.isArray(msg.read_by) ? msg.read_by : [];
+      var mutedReaders = Array.isArray(msg.muted_readers) ? msg.muted_readers : [];
       var chipsWrap = document.createElement("div");
       chipsWrap.className = "msg-read-chips";
       readersList.forEach(function (uid) {
         if (!uid) return;
         var hasRead = readList.indexOf(uid) !== -1;
         var departed = isMemberDeparted(uid, null);
+        // A muted member's chip: grey, "muted", whether read or not; not waited for (readers_total leaves them out).
+        var silenced = !departed && mutedReaders.indexOf(uid) !== -1;
         var chip = document.createElement("span");
-        chip.className = "read-chip" + (hasRead ? " is-read" : " is-unread") + (departed ? " is-departed" : "");
+        chip.className = "read-chip" + (hasRead ? " is-read" : " is-unread") + (departed ? " is-departed" : "") +
+          (silenced ? " is-silenced" : "");
         var shownName = uid === state.me ? T("chat.me") : shortDisplayName(uid);
         var chipKey = departed ? (hasRead ? "chat.departed_name" : "chat.read_chip_left_unread")
-          : (hasRead ? "" : "chat.read_chip_unread");
+          : silenced ? "chat.member_muted" : (hasRead ? "" : "chat.read_chip_unread");
         chip.textContent = chipKey ? T(chipKey, { name: shownName }) : shownName;
-        var chipName = departed ? T("chat.departed_name", { name: displayName(uid) }) : displayName(uid);
+        var chipName = departed ? T("chat.departed_name", { name: displayName(uid) })
+          : silenced ? T("chat.member_muted", { name: displayName(uid) }) : displayName(uid);
         chip.title = T(hasRead ? "chat.read_chip_read_tip" : "chat.read_chip_unread_tip", { name: chipName });
         chipsWrap.appendChild(chip);
       });
@@ -2508,12 +2531,13 @@
     var gid = state.data.group || state.groupId;
     var allMembers = normalizeMembers(state.data.members);
     var me = state.me || "";
+    // Everyone in the group but me is listed, the muted ones too; those are not chosen by default.
     var others = allMembers.filter(function (m) { return m.id !== me && !m.departed; });
     state.otherMembers = others;
 
     if (state.loadedGroupId !== gid) {
       state.loadedGroupId = gid;
-      state.selectedRecipients = others.map(function (m) { return m.id; });
+      state.selectedRecipients = defaultRecipients().map(function (m) { return m.id; });
     } else {
       var validIds = others.map(function (m) { return m.id; });
       state.selectedRecipients = state.selectedRecipients.filter(function (id) {
@@ -2522,18 +2546,21 @@
     }
   }
 
-  // 标题下的成员行写“N 位成员：我、甲、乙”，放不下就省略号；点它列出全部成员：“我”排第一，
-  // 其他人写“备注（id）”或 id，还没入群的和已退出的灰色放在后面。
+  // 标题下的成员行写“N 位成员：我、甲、乙”，放不下就省略号；点它列出全部成员，分四组：在群（“我”排第一，
+  // 其他人写“备注（id）”或 id）、已静音、未入群、已退出，后三组灰色。静音的人仍是成员，算在 N 里。
   function memberRoster() {
     var me = state.me || "";
-    var active = normalizeMembers(state.data && state.data.members).filter(function (m) { return !m.departed; });
+    var inGroup = normalizeMembers(state.data && state.data.members).filter(function (m) { return !m.departed; });
     var listed = {};
-    active.forEach(function (m) { listed[m.id] = true; });
+    inGroup.forEach(function (m) { listed[m.id] = true; });
     var info = state.data && Array.isArray(state.data.member_info) ? normalizeMembers(state.data.member_info) : [];
     var rest = info.filter(function (m) { return !listed[m.id]; });
+    var meFirst = inGroup.filter(function (m) { return m.id === me; }).concat(inGroup.filter(function (m) { return m.id !== me; }));
     return {
       me: me,
-      active: active.filter(function (m) { return m.id === me; }).concat(active.filter(function (m) { return m.id !== me; })),
+      all: meFirst,
+      active: meFirst.filter(function (m) { return !m.muted; }),
+      muted: meFirst.filter(function (m) { return m.muted; }),
       notJoined: rest.filter(function (m) { return !m.departed; }),
       departed: rest.filter(function (m) { return m.departed; })
     };
@@ -2542,14 +2569,17 @@
   function renderMemberLine() {
     if (!chatMembersEl || !chatMembersTextEl) return;
     var roster = state.groupId && state.data ? memberRoster() : null;
-    if (!roster || !roster.active.length) {
+    if (!roster || !roster.all.length) {
       chatMembersTextEl.textContent = "";
       chatMembersEl.classList.add("is-hidden-el");
       setMembersPanelOpen(false);
       return;
     }
-    var names = roster.active.map(function (m) { return m.id === roster.me ? T("chat.me") : m.shortName; });
-    chatMembersTextEl.textContent = TN("chat.member_line", roster.active.length,
+    var names = roster.all.map(function (m) {
+      var name = m.id === roster.me ? T("chat.me") : m.shortName;
+      return m.muted ? T("chat.member_muted", { name: name }) : name;
+    });
+    chatMembersTextEl.textContent = TN("chat.member_line", roster.all.length,
       { names: names.join(DotBridgeI18n.listSep()) });
     chatMembersEl.classList.remove("is-hidden-el");
     if (membersPanelOpen) renderMembersPanel(roster);
@@ -2559,7 +2589,7 @@
     clearChildren(membersPanelEl);
     var title = document.createElement("div");
     title.className = "members-panel-title";
-    title.textContent = T("chat.members_panel_title", { n: roster.active.length });
+    title.textContent = T("chat.members_panel_title", { n: roster.all.length });
     membersPanelEl.appendChild(title);
     function row(text, extraClass) {
       var el = document.createElement("div");
@@ -2573,6 +2603,10 @@
     }
     roster.active.forEach(function (m) {
       row(m.id === roster.me ? T("chat.member_me", { id: m.id }) : named(m), m.id === roster.me ? "is-me" : "");
+    });
+    roster.muted.forEach(function (m) {
+      var name = m.id === roster.me ? T("chat.member_me", { id: m.id }) : named(m);
+      row(T("chat.member_muted", { name: name }), "is-silenced");
     });
     roster.notJoined.forEach(function (m) { row(T("chat.member_not_joined", { name: named(m) }), "is-departed"); });
     roster.departed.forEach(function (m) { row(T("chat.departed_name", { name: named(m) }), "is-departed"); });
@@ -2966,7 +3000,9 @@
         ignored.textContent = T("chat.ignored_badge");
         who.appendChild(ignored);
       } else if (!m.format_error) {
-        var readBy = Array.isArray(m.read_by) ? m.read_by : [];
+        var mutedBy = Array.isArray(m.muted_readers) ? m.muted_readers : [];
+        // Read by all that are waited for: a muted member's tick neither counts nor is waited for.
+        var readBy = (Array.isArray(m.read_by) ? m.read_by : []).filter(function (id) { return mutedBy.indexOf(id) === -1; });
         var readersTotal = typeof m.readers_total === "number" ? m.readers_total : 0;
         if (readersTotal > 0 && readBy.length >= readersTotal) {
           var allReadBadge = document.createElement("span");
@@ -3264,6 +3300,11 @@
     metaParts.push(T("chat.confirm_to", { who: formatRecipientsSummary(shownTo) }));
     // An @mention is a comment on GitHub once the letter is out: it cannot be taken back then.
     if (shownMention) metaParts.push(T("chat.confirm_mention"), T("chat.send_mention_note"));
+    // Chosen by name, a muted member gets the letter but no @ (send._post): said only then.
+    var mutedTo = shownMention ? shownTo.filter(isMemberMuted) : [];
+    if (mutedTo.length) {
+      metaParts.push(T("chat.confirm_muted_no_mention", { names: mutedTo.map(shortDisplayName).join(DotBridgeI18n.listSep()) }));
+    }
     if (draft.replyTitle) metaParts.push(T("chat.confirm_reply_to", { title: draft.replyTitle }));
     sendConfirmMetaEl.textContent = metaParts.join(" · ");
     // Who can read the letter: a fixed line for a public repository, and one when that could not be told.
@@ -3551,6 +3592,7 @@
         pending: Boolean(m.pending),
         unread: Boolean(m.unread),
         seen: Boolean(m.seen),
+        quiet: Boolean(m.quiet),
         // Every handoff record shows on the card: a new one (handed off again) or a handoff file gone redraws it.
         handoffs: (Array.isArray(m.handoffs) ? m.handoffs : []).map(function (r) {
           return [r.id, r.outcome, r.note, r.label];
@@ -3566,6 +3608,9 @@
         read_by: Array.isArray(m.read_by) ? m.read_by : null,
         readers: Array.isArray(m.readers) ? m.readers : null,
         readers_total: typeof m.readers_total === "number" ? m.readers_total : null,
+        muted_readers: Array.isArray(m.muted_readers) ? m.muted_readers : null,
+        reply_default: Array.isArray(m.reply_default) ? m.reply_default : null,
+        reply_all_default: Array.isArray(m.reply_all_default) ? m.reply_all_default : null,
         format_error: Boolean(m.format_error),
         error: m.error || ""
       };
@@ -3585,14 +3630,15 @@
             status: f.status || "",
             summary: f.summary || "",
             explain_status: f.explain_status || "",
-            committers: f.committers || null
+            committers: f.committers || null,
+            member_status_note: f.member_status_note || ""
           };
         })
       };
     });
     var members = (chatData.members || []).map(function (mem) {
       if (typeof mem === "string") return mem;
-      return (mem.id || "") + ":" + (mem.display_name || "") + ":" + (mem.departed ? "1" : "0");
+      return (mem.id || "") + ":" + (mem.display_name || "") + ":" + (mem.departed ? "1" : "0") + ":" + (mem.state || "");
     });
     var memberInfoSig = chatData.member_info ? JSON.stringify(chatData.member_info) : "";
     var revLetter = reviewState && reviewState.letter ? {
@@ -3611,7 +3657,8 @@
       group: chatData.group || "",
       sha: chatData.sha || "",
       label: chatData.label || "",
-      exposure: chatData.exposure || "",   // the title's tag
+      exposure: chatData.exposure || "",   // the title's tags
+      muted: chatData.muted === true,
       me: chatData.me || "",
       reason: chatData.reason || "",
       truncated: chatData.truncated || 0,
@@ -4148,7 +4195,7 @@
     if (isAllRecipientsSelected()) {
       state.selectedRecipients = [];
     } else {
-      state.selectedRecipients = state.otherMembers.map(function (m) { return m.id; });
+      state.selectedRecipients = defaultRecipients().map(function (m) { return m.id; });
     }
     invalidateComposerDraft();
     renderRecipientPicker();
