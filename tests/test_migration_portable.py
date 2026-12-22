@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
-from swall import credstore, ghauth, migration_portable as migration, registration, startup, updates
+from swall import credstore, ghauth, hooks, migration_portable as migration, registration, startup, updates  # noqa: F401 (hooks: loaded before sys.modules is patched)
 from swall import remove_portable as replace
 
 # A group with a working folder, as config.json has it (the hooks step finds its group by github).
