@@ -65,6 +65,7 @@ class Delivery(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
+        self.enterContext(patch("swall.groupadmin.ROOT", self.root / "install"))
         self.home = self.root / "home"
         self.home.mkdir()
         self.codex = self.root / "custom codex" / "AGENTS.md"
@@ -1382,7 +1383,7 @@ class Delivery(unittest.TestCase):
                      "handoff --confirm", "send-status", *self.sections):
             self.assertIn(part, text)
 
-    def test_card_continues_again_with_a_record_each_time_and_no_receipt(self):
+    def test_card_retries_a_failed_launch_then_continues_once(self):
         api = webui.Api(self.config, self.store)
         messages = {}
         for index, (sender, recipient) in enumerate([(self.peer, self.me), (self.me, self.peer), (self.peer, self.me)]):
@@ -1420,38 +1421,29 @@ class Delivery(unittest.TestCase):
             match.assert_called_with(folder, "Fern/sample", remote="origin")
             # The TargetView of every handoff: no API is set up here, and "manual" is gone.
             self.assertEqual([o["id"] for o in options["targets"]["options"]], ["codex", "file", "clipboard"])
-            key = self.store.key("devices", item["id"])
-            for count, target in enumerate(("file", "codex"), 1):
-                args = item["id"], target, str(folder)
+            opened.side_effect = [OSError("failed"), None]
+            args = item["id"], "codex", str(folder)
+            for success in (False, True):
                 preview = api.client_device_card_continue(*args)
                 self.assertTrue(preview["ok"], preview)
-                self.assertEqual(checkout.call_count, count - 1)
                 self.assertFalse(api.client_device_card_continue(*args, preview["preview_hash"], False)["ok"])
                 result = api.client_device_card_continue(*args, preview["preview_hash"], True)
-                self.assertTrue(result["ok"], result)
-                # Continuing is not reading: no receipt is queued, the card stays unread.
-                self.assertFalse(result["queued"])
-                self.assertEqual(self.store.read()["outbox"], {})
-                self.assertFalse(self.store.read()["devices"]["messages"][item["id"]]["read"])
-                records = self.store.read()["handoffs"][key]
-                self.assertEqual(len(records), count)
-                self.assertEqual((records[-1]["target"], records[-1]["workspace"]), (target, str(folder)))
-                last = mail.messages(self.store, self.peer["id"])["messages"][-1]
-                self.assertEqual((last["card_state"], last["continued_by"]), ("continued", target))
-                self.assertTrue(last["continued_at"] and last["handoff_ready"])
-                self.assertEqual(len(last["handoffs"]), count)
-                # Still offered: it can be continued again, elsewhere.
-                self.assertTrue(api.client_device_card_continue_options(item["id"])["ok"])
-            note = handoff.note_path(self.store, records[-1]["note"]).read_text(encoding="utf-8")
+                self.assertEqual(result["ok"], success, result)
+                self.assertEqual(bool(self.store.read()["outbox"]), success)
+            self.assertFalse(api.client_device_card_continue(*args)["ok"])
+            self.assertFalse(api.client_device_card_continue_options(item["id"])["ok"])
+            last = mail.messages(self.store, self.peer["id"])["messages"][-1]
+            self.assertFalse(last["handoff_ready"])
+            self.assertEqual(last["card_state"], "continued")
+            self.assertNotIn("handoffs", last)
+            note = self.store.handoff_path(item).read_text("utf-8")
             self.assertIn("--continues " + item["id"], note)
             self.assertIn("check tests", note)
             self.assertEqual(update_rules.call_count, 2)
             # Its CLAUDE.local.md (when the user has turned it on) is the hooks module's: the folder may get one now.
             update_rules.assert_called_with(self.store.data.parent, self.config, self.store.data, add=[str(folder)])
             checkout.assert_called_with(self.config, str(folder), self.project)
-            first, second = opened.call_args_list
-            self.assertEqual(first.args, (str(handoff.note_path(self.store, records[0]["note"]).parent),))
-            self.assertTrue(second.args[0].startswith("codex://new?") and "&path=" in second.args[0])
+            self.assertTrue(opened.call_args.args[0].startswith("codex://new?"))
 
     def test_dirty_stop_and_exact_checkout(self):
         with patch.object(project, "Git") as constructor, \
@@ -1546,7 +1538,7 @@ class Delivery(unittest.TestCase):
             self.assertEqual((preview["host"], preview["workspace"]), ("api.example.invalid", None))
             result = api.client_device_card_continue(item["id"], provider, None, preview["preview_hash"], True)
             self.assertTrue(result["ok"], result)
-            self.assertEqual((result["outcome"], result["response"], result["queued"]), ("advised", "Review changes", False))
+            self.assertEqual((result["outcome"], result["response"], result["queued"]), ("advised", "Review changes", True))
             # Nothing is checked, checked out or opened for an API, and it is sent nothing local.
             check.assert_not_called()
             checkout.assert_not_called()
@@ -1558,90 +1550,23 @@ class Delivery(unittest.TestCase):
             self.assertNotIn(handoff.t("device_brief", "en"), sent)
             for local in (sys.executable, str(Path(main.__file__).resolve()), str(self.root), "handoff --to DEVICE"):
                 self.assertNotIn(local, sent)
-        record, = self.store.read()["handoffs"][self.store.key("devices", item["id"])]
-        self.assertEqual((record["target"], record["outcome"], record["mode"]), (provider, "advised", "advice"))
-        reply = handoff.note_path(self.store, record["note"]).read_text(encoding="utf-8")
-        self.assertTrue(reply.startswith("# Advice from ") and "Review changes" in reply and "check tests" in reply)
         row, = mail.messages(self.store, self.peer["id"])["messages"]
-        # Advice does not continue the card; it is still unread and can be continued.
-        self.assertEqual((row["card_state"], row["read"], row["handoffs"][0]["outcome"]), ("pending", False, "advised"))
-        self.assertEqual(self.store.read()["outbox"], {})
+        self.assertEqual(row["card_state"], "continued")
+        self.assertFalse(row["handoff_ready"])
+        self.assertNotIn("handoffs", row)
 
-    def test_a_card_goes_to_an_api_an_ai_and_again_after_it_is_marked_as_read(self):
-        provider = next(iter(handoff.apibackends.LABELS))
+    def test_legacy_card_cannot_continue_twice(self):
         item = self.card_item()
-        key = self.store.key("devices", item["id"])
         api = webui.Api(self.config, self.store)
-        folder = self.root / "linked" / "sample"
-        folder.mkdir(parents=True)
-        data = lambda: self.store.read()["devices"]
-        state = lambda: mail.messages(self.store, self.peer["id"])["messages"][0]["card_state"]
-        with patch.object(handoff, "available_targets", return_value=["codex"]), \
-                patch.object(api, "_available_targets", return_value=["codex"]), \
-                patch.object(handoff.backends, "option", side_effect=lambda _, k: dict(available=k == provider)), \
-                patch.object(handoff.apibackends, "status", return_value=dict(base_url="https://api.example.invalid/v1")), \
-                patch.object(handoff.apibackends, "analyze", return_value={"response": "Advice"}), \
-                patch.object(project, "Git") as git, patch.object(project.groupadmin, "_workdir", return_value=folder), \
-                patch.object(mail.remote, "current", return_value=self.snap), patch.object(mail, "check_original"), \
-                patch.object(hooks, "reconcile"), patch.object(project, "check"), \
-                patch.object(project, "checkout") as checkout, patch.object(mail, "check_handoff"), \
-                patch.object(handoff, "_open_target") as opened, patch.object(handoff, "_copy_text") as copied:
-            git.return_value.text.return_value = "https://github.com/Fern/sample.git"
+        for outcome in ("legacy", "advised", "started"):
+            with self.store.edit() as state:
+                record = dict(id="old", at=1.0, target="codex", mode="new", outcome=outcome)
+                state["handoffs"] = {self.store.key("devices", item["id"]): [record]}
+            row, = mail.messages(self.store, self.peer["id"])["messages"]
+            self.assertFalse(row["handoff_ready"])
+            self.assertFalse(api.client_device_card_continue_options(item["id"])["ok"])
 
-            def go(target):
-                ws = None if target == provider else str(folder)
-                preview = api.client_device_card_continue(item["id"], target, ws)
-                self.assertTrue(preview["ok"], preview)
-                result = api.client_device_card_continue(item["id"], target, ws, preview["preview_hash"], True)
-                return result["outcome"], state()
-            steps = [go(provider), go("codex")]
-            plan, original = mail.plan(self.config, self.store, data(), self.snap, "read", dict(id=item["id"]),
-                                       preview=False)
-            self.assertTrue(mail.confirm(self.config, self.store, data(), self.snap, plan, original)["queued"])
-            steps.append(go("file"))                                 # its receipt is on its way
-            with self.store.edit() as saved:                         # the receipt went out
-                saved["outbox"] = {}
-                saved["devices"]["messages"][item["id"]]["read"] = True
-            self.assertTrue(mail.messages(self.store, self.peer["id"])["messages"][0]["handoff_ready"])
-            steps.append(go("clipboard"))
-            self.assertEqual(steps, [("advised", "pending"), ("prefilled", "continued"), ("folder", "continued"),
-                                     ("clipboard", "continued")])
-            self.assertEqual(checkout.call_count, 3)                  # not for the API
-            self.assertEqual(copied.call_count, 1)
-            self.assertEqual([r["outcome"] for r in self.store.read()["handoffs"][key]],
-                             ["advised", "prefilled", "folder", "clipboard"])
-            ai, opened_folder = [c.args[0] for c in opened.call_args_list]
-            self.assertTrue(ai.startswith("codex://new?") and handoff.quote(str(folder), safe="") in ai)
-            self.assertTrue(opened_folder.startswith(str(self.store.data / "handoff")))   # file: its own folder
-            self.assertEqual(self.store.read()["outbox"], {})
-
-    def test_a_card_continued_by_the_previous_version_is_still_continued_and_can_go_again(self):
-        from swall import migration
-        item = self.card_item()
-        asked = "e" * 64
-        with self.store.edit() as state:
-            state["card_history"] = {item["id"]: dict(card_state="continued", continued_at="2026-01-02T03:04:05Z",
-                                                      continued_by="codex"),
-                                     asked: dict(card_state="continued", continued_by="api-openai")}
-            state["last_card_target"] = "codex"
-        migration.migrate_handoffs(self.store, [])
-        state = self.store.read()
-        self.assertNotIn("card_history", state)
-        self.assertNotIn("last_card_target", state)
-        record, = state["handoffs"][self.store.key("devices", item["id"])]
-        self.assertEqual((record["outcome"], record["target"], record["at"]),
-                         ("legacy", "codex", p.timestamp("2026-01-02T03:04:05Z")))
-        # One an API answered was not continued by it: advice, as an API gives now.
-        record, = state["handoffs"][self.store.key("devices", asked)]
-        self.assertEqual((record["outcome"], record["mode"], record["target"]), ("advised", "advice", "api-openai"))
-        before = self.store.path.read_bytes()
-        migration.migrate_handoffs(self.store, [])
-        self.assertEqual(self.store.path.read_bytes(), before)
-        row, = mail.messages(self.store, self.peer["id"])["messages"]
-        self.assertEqual((row["card_state"], row["continued_by"], row["handoff_ready"]), ("continued", "codex", True))
-        self.assertEqual(row["handoffs"][0]["label"], handoff.target_label("codex"))
-
-    def test_a_read_device_message_handed_off_before_can_go_again(self):
+    def test_a_read_device_message_cannot_go_again(self):
         message = self.incoming()[:-2]
         with self.store.edit() as state:
             state["devices"]["messages"][message]["read"] = True
@@ -1653,48 +1578,9 @@ class Delivery(unittest.TestCase):
                 id="r", at=1.0, target="file", mode="folder", workspace=None, note=None, token=None, outcome="folder",
                 session=None, claimed_at=None)]}
         row, = mail.messages(self.store, self.peer["id"])["messages"]
-        self.assertTrue(row["handoff_ready"])
-        data = self.store.read()["devices"]
-        with patch.object(mail, "check_original"):
-            plan, _ = mail.plan(self.config, self.store, data, self.snap, "handoff", dict(id=message, target="file"))
-            self.assertEqual((plan["target"], plan["workspace_state"]), ("file", "missing"))
-            with self.assertRaises(ValueError):                # marking it as read again is refused
-                mail.plan(self.config, self.store, data, self.snap, "read", dict(id=message))
-
-    def test_a_device_message_handed_off_goes_again_while_its_receipt_is_on_its_way(self):
-        message = self.incoming()[:-2]
-        with self.store.edit() as state:
-            state["devices"]["limit"] = self.config["max_letter_bytes"]
-        key = self.store.key("devices", message)
-        args = lambda: (self.config, self.store, self.store.read()["devices"], self.snap)
-        row = lambda: mail.messages(self.store, self.peer["id"])["messages"][0]
-
-        def go(action, **values):
-            plan, item = mail.plan(*args(), action, dict(values, id=message), preview=False)
-            return mail.confirm(*args(), plan, item)
-        with patch.object(mail, "check_original"), patch.object(mail, "check_handoff"), \
-                patch.object(handoff, "_open_target") as opened:
-            # Positive control: marked as read and never handed off, it has no handoff (as once it is read).
-            self.assertTrue(go("read")["queued"])
-            self.assertEqual((row()["receipt"], row()["handoff_ready"]), ("pending", False))
-            with self.store.edit() as state:
-                state["outbox"] = {}
-            self.assertTrue(go("handoff", target="file")["ok"])
-            self.assertEqual(self.store.read()["outbox"], {})
-            # Handed off, then marked as read: while the receipt is on its way (or kept after a failure) it goes again.
-            self.assertTrue(go("read")["queued"])
-            for status in ("pending", "failed"):
-                with self.store.edit() as state:
-                    task, = state["outbox"].values()
-                    task["status"] = status
-                self.assertEqual((row()["receipt"], row()["handoff_ready"]), (status, True))
-                result = go("handoff", target="file")
-                self.assertTrue(result["ok"] and not result["queued"], result)
-            self.assertEqual(len(self.store.read()["handoffs"][key]), 3)
-            self.assertEqual(len(self.store.read()["outbox"]), 1)    # still only the one receipt
-            self.assertEqual(opened.call_count, 3)
-            with self.assertRaisesRegex(ValueError, "回执已在队列"):  # marking it as read again is what waits
-                go("read")
+        self.assertFalse(row["handoff_ready"])
+        with patch.object(mail, "check_original"), self.assertRaises(ValueError):
+            mail.plan(self.config, self.store, self.store.read()["devices"], self.snap, "handoff", dict(id=message))
 
     def test_a_device_messages_records_stay_while_the_message_does(self):
         item = self.card_item()
@@ -1708,6 +1594,7 @@ class Delivery(unittest.TestCase):
         self.assertEqual(mail.messages(self.store, self.peer["id"])["messages"][0]["card_state"], "continued")
 
     def test_a_device_message_opens_in_its_tagged_project_never_in_the_data_folder(self):
+        self.enterContext(patch.object(handoff, "ROOT", self.root / "install"))
         folder = self.root / "work" / "sample"
         folder.mkdir(parents=True)
         projects.register(self.store, folder, "user", "Fern/sample")

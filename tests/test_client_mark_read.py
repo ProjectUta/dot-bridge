@@ -1,6 +1,6 @@
 from unittest.mock import Mock, patch
 
-from swall import handoff, outbox, send, webui
+from swall import outbox, send, webui
 from swall.analyze import SCHEMA_VERSION
 from swall.gitio import Git
 from swall.parser import parse_letter
@@ -158,9 +158,7 @@ class ClientMarkSeenTests(ClientInboxFixture):
                 other = dict(self.item, filename=READ, blob_id="0" * 40)
                 self.store.finish(other, status)
                 self.assertFalse(self.store.is_seen("chat", READ, "0" * 40))
-        # What handoff_confirm writes: a record, and the letter counts as seen (it stays waiting).
-        handoff.add_records(self.store, [(self.store.item_key(self.item), handoff.new_record(
-            "file", {"outcome": "folder"}, at=1.0))], seen=[("chat", UNREAD, self.item["blob_id"])])
+        self.store.finish(self.item, "handed_off")
         self.assertTrue(self.store.is_seen("chat", UNREAD, self.item["blob_id"]))
         self.assertEqual(self.api.client_groups()[0]["new"], 0)
 
@@ -241,11 +239,7 @@ class ClientMarkShownTests(ClientInboxFixture):
         for status in ("marked_read", "handed_off", "ignored"):
             with self.subTest(status=status):
                 self.store.put(self.item)
-                if status == "handed_off":   # left by a version before the handoff redo, until it is migrated
-                    with self.store.edit() as state:
-                        state["handled"][self.store.item_key(self.item)] = status
-                else:
-                    self.store.finish(self.item, status)
+                self.store.finish(self.item, status)
                 self.assert_refused("chat", UNREAD, self.sha, webui.t("stale", "zh"))
                 with self.store.edit() as state:
                     state["handled"].clear()

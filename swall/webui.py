@@ -5,7 +5,6 @@ from functools import lru_cache, partial, wraps
 from inspect import signature
 from pathlib import Path
 import base64
-import hashlib
 import json
 import os
 import re
@@ -18,10 +17,10 @@ import time
 import uuid
 import webbrowser
 
-from . import backends, changes, desktop, gitio, health, history, i18n, notices, outbox, placement, richtext, setupapi
+from . import backends, changes, desktop, gitio, health, history, i18n, outbox, placement, richtext, setupapi
 from . import device_attachments, device_files, device_staging, hooks, private_dir
 from .dock import PAGE_HOLDS, DockState
-from .groups import analysis_allowed, group_key, group_label
+from .groups import group_key, group_label
 from .migration import migrate
 from .gitio import checked_sha
 from .desktop import dark_mode
@@ -32,7 +31,6 @@ from . import handoff, session_inbox
 from . import settings as prefs
 from .handoff import available_targets, open_handoff, require_analysis, write_merged_handoff
 from . import locations
-from .locations import reviewed_copy
 from .i18n import t
 from .leaving import Leaving
 from .parser import FormatError, parse_letter
@@ -41,8 +39,8 @@ from .send import MAX_REPLY_CHARS, deliver, inbox_url, letter_timestamp_and_titl
 from .state import FileLock, LockBusy, _mutex, _plain_directory, queued_reads, read_json, safe_child, write_json
 
 
-_METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff_preview", "handoff_confirm",
-            "client_open_handoff_note", "client_set_device_handoff_folder", "ignore", "open_letter",
+_METHODS = ("get_state", "select", "send", "mark_read", "mark_read_many", "handoff", "handoff_many",
+            "client_set_device_handoff_folder", "ignore", "open_letter",
             "ack", "close", "get_change", "get_settings", "set_backend", "set_language",
             "client_window_drag", "client_window_moved", "client_drawer_on_top", "set_drawer_on_top",
             "client_drawer_minimize", "client_drawer_close", "client_chat_minimize", "client_drawer_hold") + CLIENT_METHODS
@@ -483,8 +481,7 @@ class Api(ClientApi):
         self._close_shell = None  # what closing the sidebar window does, set once the windows exist
         self._quit_shell = None   # ends their process, set with it
         self._closed_at = None
-        self._handoff_lock = Lock()
-        self._handoff_previews = {}   # handoff_preview's token: the letters it showed
+
 
     def _refresh_device_title(self):
         # A rename can arrive while the card stays open, without a new presentation.
@@ -746,7 +743,7 @@ class Api(ClientApi):
         return {"ok": True, "message": deliver(self._config, repo, self._store, item, preview, lang=self._lang())}
 
     def _mark_read(self, key):
-        """As client_mark_read: queued with its undo window; one unread here only is read here again (local)."""
+        """As client_mark_read: queued immediately; one unread here only is read here again (local)."""
         _string(key, 65536, self._lang())
         if self._store.mark_read_here(key):
             return dict(ok=True, local=True, groups=[json.loads(key)[0]])
@@ -788,8 +785,8 @@ class Api(ClientApi):
         return result
 
     def _target_view(self, *, fresh=False, settings=None):
-        """The one TargetView (handoff.targets) every reader gets: settings, preferences, the review state, the
-        handoff dialog and device handoffs."""
+        """The one TargetView (handoff.targets) every reader gets: settings, preferences, the review state and
+        device handoffs."""
         if settings is None:
             settings = self._settings()
         return handoff.targets(self._config, self._store.data, available=self._available_targets(fresh=fresh),
@@ -797,7 +794,7 @@ class Api(ClientApi):
 
     @_persist
     def set_handoff_default(self, id):
-        """The only writer of the target the handoff dialog preselects. None: none saved, it suggests one."""
+        """The only writer of the saved handoff target. None restores the recommendation."""
         if id is not None:
             _string(id, 32, self._lang())
         handoff.save_default(self._config, self._store.data, id, available=self._available_targets(fresh=True))
@@ -808,251 +805,116 @@ class Api(ClientApi):
             result["message"] = t("handoff_set", lang, label=handoff.target_label(id, lang))
         return result
 
-    def _handoff_refs(self, refs):
-        lang = self._lang()
-        if not isinstance(refs, list) or not 1 <= len(refs) <= 50:
-            raise ValueError(t("bad_args", lang))
-        checked = []
-        for ref in refs:
-            if (not isinstance(ref, dict) or ref.keys() - {"group", "filename", "blob"}
-                    or not isinstance(ref.get("group"), str) or not isinstance(ref.get("filename"), str)
-                    or not 0 < len(ref["filename"]) <= 1024 or not 0 < len(ref["group"]) <= 32768
-                    or ref.get("blob") is not None and not isinstance(ref["blob"], str)):
-                raise ValueError(t("bad_args", lang))
-            checked.append({"group": ref["group"], "filename": ref["filename"], "blob": ref.get("blob")})
-        if len({(r["group"], r["filename"]) for r in checked}) != len(checked):
-            raise ValueError(t("bad_args", lang))
-        return checked
-
-    def _handoff_plan(self, refs):
-        """What handing these letters off would do now. A letter waiting to be reviewed goes as it is (after its
-        analysis, like before); one that is not waiting any more (read, or marked read by an older version when it
-        was handed off) goes again with its handoff file, made again from the reviewed copy when it has gone."""
-        lang = self._lang()
-        settings = self._settings()
-        state, checked = self._checked_queue()
-        waiting = {(i["repo"], i["filename"]): i for i in checked}
-        queued = {(i["repo"], i["filename"]): self._store.item_key(i) for i in self._snapshot()[1]}
-        letters, blocked = [], []
-        for ref in refs:
-            group, name = ref["group"], ref["filename"]
-            try:
-                repo = self._repos.get(group)
-                if repo is None:
-                    raise ValueError(t("missing_repo", lang))
-                item = waiting.get((group, name))
-                if item is not None:
-                    if ref["blob"] is not None and ref["blob"] != item.get("blob_id"):
-                        raise ValueError(t("stale", lang))
-                    report = require_analysis(item, repo["me"], lang, data=self._store.data)
-                    if not item.get("blob_id"):
-                        raise ValueError(t("missing_oid", lang))
-                    if report is None and not analysis_allowed(repo, state["repos"].get(group, {})):
-                        raise ValueError(t("handoff_blocked", lang))
-                    letters.append(dict(ref=ref, key=self._store.item_key(item), source="pending", item=item))
-                    continue
-                key = handoff.latest_key(state, group, name)
-                if key is None or queued.get((group, name), key) != key:
-                    # Never handed off; or another version is waiting and not yet checked: never an older one instead.
-                    raise ValueError(t("stale", lang))
-                parts = json.loads(key)
-                own = self._store.handoff_path(dict(repo=parts[0], filename=parts[1], fingerprint=parts[2]))
-                letters.append(dict(ref=ref, key=key, source="note" if own.is_file() else "rebuild"))
-            except ValueError as error:
-                blocked.append(dict(ref=ref, code="blocked", error=_write_error(error, lang)))
-        groups = []
-        root = locations.root_of_config(self._group_config_path())
-        for group in dict.fromkeys(letter["ref"]["group"] for letter in letters):
-            repo = self._repos[group]
-            folder, status = handoff.workspace_view(repo, self._store.data, settings)
-            # running_hooks: whether a session running there can take a handoff in, the folder's UserPromptSubmit hook
-            # is there with the session report (hooks.takes_handoffs; the dialog's tick writes them with the other
-            # hooks for running sessions; one taken out by hand, the tick is offered again). session_hooks: the letter
-            # reminder's tick as the working folder card has it (hooks.view: the linked folder's reminder; with none
-            # usable, whether linking one adds it), for the tick the folder row offers when linking, and which the
-            # running tick turns on as well where it is off.
-            on = folder is not None and hooks.takes_handoffs(root, folder)
-            groups.append(dict(group=group, label=group_label(repo), workspace=None if folder is None else str(folder),
-                               workspace_state=status, reviewed_copy=str(reviewed_copy(repo)), running_hooks=on,
-                               session_hooks=hooks.view(root, repo, self._config, self._store.data)))
-        return letters, blocked, groups, self._target_view(fresh=True, settings=settings)
-
-    @staticmethod
-    def _handoff_token(letters, blocked, groups, view):
-        bound = dict(letters=[[letter["key"], letter["source"]] for letter in letters],
-                     blocked=[[row["ref"]["group"], row["ref"]["filename"]] for row in blocked], groups=groups,
-                     targets=[option["id"] for option in view["options"]])
-        return hashlib.sha256(json.dumps(bound, sort_keys=True, ensure_ascii=True).encode("ascii")).hexdigest()[:32]
-
-    @_read
-    def handoff_preview(self, refs):
-        """Step one of every group-letter handoff: what would go, where each group's AI would work, and where it
-        can go (TargetView). Nothing is written. The token binds these to handoff_confirm."""
-        refs = self._handoff_refs(refs)
-        letters, blocked, groups, view = self._handoff_plan(refs)
-        token = self._handoff_token(letters, blocked, groups, view)
-        with self._handoff_lock:
-            self._handoff_previews[token] = refs
-            while len(self._handoff_previews) > 16:
-                self._handoff_previews.pop(next(iter(self._handoff_previews)))
-        rows = [dict(group=letter["ref"]["group"], filename=letter["ref"]["filename"], source=letter["source"],
-                     title=letter_timestamp_and_title(letter["ref"]["filename"])[1] or letter["ref"]["filename"])
-                for letter in letters]
-        # The Claude Code sessions recorded in each group's working folder (not bound to the token: they come and go).
-        sessions = [dict(row, group=g["group"], tool=session_inbox.TOOL, folder=g["workspace"])
-                    for g in groups if g["workspace_state"] == "linked"
-                    for row in handoff.session_view(self._store, g["workspace"])]
-        return {"ok": True, "token": token, "letters": rows, "groups": groups, "targets": view,
-                "sessions": sessions,
-                "blocked": [dict(row["ref"], code=row["code"], error=row["error"]) for row in blocked]}
-
-    def _handoff_failure(self, code):
-        return {"ok": False, "code": code, "error": t("handoff_failed_" + code, self._lang())}
+    def _handoff_target(self):
+        backend, _ = backends.selection(self._config, self._store.data)
+        return handoff.handoff_target(self._store.data, backend, self._available_targets(fresh=True))[0]
 
     @_persist
-    def handoff_confirm(self, token, target, mode=None, session=None):
-        """Hand off what handoff_preview showed to the target the user chose. Whatever happens, no read receipt is
-        queued and the letters stay where they were (waiting ones keep waiting): each gets a record in
-        handoffs[key], a failed attempt too. mode "running" (a target with that mode): each group's handoff file
-        waits for a Claude Code session running in its working folder, the next one to take a prompt there, or only
-        the session given (one of preview's sessions, one group only). Returns a HandoffResult."""
-        lang = self._lang()
-        _string(token, 64, lang)
-        _string(target, 32, lang)
-        if session is not None and not (isinstance(session, str) and session_inbox.SESSION.fullmatch(session)):
-            raise ValueError(t("arg_invalid", lang))
-        with self._handoff_lock:
-            refs = self._handoff_previews.get(token)
-        if refs is None:
-            return self._handoff_failure("preview_changed")
-        letters, blocked, groups, view = self._handoff_plan(refs)
-        if self._handoff_token(letters, blocked, groups, view) != token:
-            return self._handoff_failure("preview_changed")
-        option = next((o for o in view["options"] if o["id"] == target), None)
-        if option is None:
-            return self._handoff_failure("target_missing")
-        if mode is not None and mode not in option["modes"]:
-            raise ValueError(t("arg_invalid", lang))
-        mode = option["modes"][0] if mode is None else mode
-        if session is not None and (mode != "running" or len(groups) != 1):
-            raise ValueError(t("arg_invalid", lang))
-        if not letters:
-            return {"ok": False, "code": "blocked", "error": blocked[0]["error"] if blocked else t("stale", lang),
-                    "results": [], "groups": []}
-        now = time.time()
-        folders = {row["group"]: row for row in groups}
-        available = self._available_targets()
-        results, records, seen, notes, done, deliveries = [], [], [], {}, [], {}
-        for group in dict.fromkeys(letter["ref"]["group"] for letter in letters):
-            repo = self._repos[group]
-            entries = [letter for letter in letters if letter["ref"]["group"] == group]
-            tokens, note, outcome = {}, None, None
-            try:
-                files = {}
-                for entry in entries:
-                    path, tokens[entry["key"]] = self._handoff_file(repo, entry)
-                    files[entry["key"]] = path
-                    if entry["source"] == "pending" and entry["item"].get("blob_id"):
-                        seen.append((group, entry["item"]["filename"], entry["item"]["blob_id"]))
-                if len(entries) == 1:
-                    note = files[entries[0]["key"]]
-                else:
-                    note = write_merged_handoff(self._store, group, {key: path.read_text(encoding="utf-8")
-                                                                     for key, path in files.items()}, lang)
-                if mode == "running":
-                    outcome = self._to_session(folders[group], note, session, deliveries, lang,
-                                               {entry["key"] for entry in entries})
-                elif target != "clipboard":
-                    # Each group's AI works in that group's own folder.
-                    outcome = open_handoff(repo, note, target, config=self._config, data=self._store.data,
-                                           workspace=folders[group]["workspace"], available=available)
-            except Exception as error:
-                outcome = {"outcome": "failed", "code": "blocked", "error": _write_error(error, lang)}
-            notes[group] = note
-            done.append((group, entries, note, tokens, outcome))
-        # The clipboard holds one text: one prompt names every group's handoff file, or the last would replace the rest.
-        copied = [note for _, _, note, _, outcome in done if outcome is None]
-        shared = handoff.copy_prompt(copied, data=self._store.data) if copied else None
-        for group, entries, note, tokens, outcome in done:
-            outcome = shared if outcome is None else outcome
-            workspace = folders[group]["workspace"]
-            name = None if note is None else handoff.note_name(self._store, note)
-            for entry in entries:
-                running = dict(mode=mode, session=session, delivery=deliveries.get(group)) if mode == "running" else {}
-                records.append((entry["key"], handoff.new_record(target, outcome, at=now, workspace=workspace,
-                                                                 note=name, token=tokens.get(entry["key"]), **running)))
-                row = dict(entry["ref"], outcome=outcome["outcome"])
-                row.update((k, outcome[k]) for k in ("code", "error") if outcome.get(k))
-                results.append(row)
-        handoff.add_records(self._store, records, seen=seen)
-        result = {"ok": any(row["outcome"] != "failed" for row in results),
-                  "target": {"id": target, "label": option["label"]}, "mode": mode, "results": results,
-                  "blocked": [dict(row["ref"], code=row["code"], error=row["error"]) for row in blocked],
-                  "groups": list(folders)}
-        if len(folders) == 1:
-            group = next(iter(folders))
-            result.update(workspace=folders[group]["workspace"],
-                          note_path=None if notes.get(group) is None else str(notes[group]))
-        if result["ok"]:
-            with self._handoff_lock:
-                self._handoff_previews.pop(token, None)   # done: the same preview does not go twice
-        else:
-            # Nothing reached its target: the preview stays, another target can be confirmed with it.
-            failed = next(row for row in results if row["outcome"] == "failed")
-            result.update(code=failed.get("code"), error=failed.get("error"))
+    def handoff(self, key):
+        result = self._handoff_many([key])
+        if result.get("failed"):
+            result["error"] = result["failed"][0]["error"]
         return result
 
-    def _to_session(self, folder, note, session, deliveries, lang, keys):
-        """One group's handoff file, left for a session running in its working folder (folder: the preview's row).
-        Only where the hooks that take it in are on, and the session chosen is still there. What still waited for a
-        session with these letters (keys) is taken back first, as add_records would after: in between, a prompt
-        could take both, or one each in two sessions."""
-        if folder["workspace_state"] != "linked":
-            return handoff._failed("no_workspace", lang)
-        if not folder["running_hooks"]:
-            return handoff._failed("session_hooks_off", lang)
-        if session is not None and session not in {s["id"] for s in handoff.session_view(self._store,
-                                                                                         folder["workspace"])}:
-            return handoff._failed("session_gone", lang)
-        records = self._store.read().get("handoffs", {})
-        if any(isinstance(r, dict) and r.get("outcome") == "queued_for_session" for key in keys
-               for r in (records.get(key) if isinstance(records.get(key), list) else ())):
-            with self._store.edit() as state:
-                handoff.withdraw(self._store.data, state, keys)
-        deliveries[folder["group"]] = handoff.queue_for_session(self._store, folder["workspace"], note, session=session,
-                                                                lang=lang)
-        return dict(outcome="queued_for_session")
+    @_persist
+    def handoff_many(self, keys):
+        return self._handoff_many(keys)
 
-    def _handoff_file(self, repo, entry):
-        """The handoff file of one planned letter and its verification ID."""
-        if entry["source"] == "pending":
-            return handoff.handoff_note(self._store, entry["item"], repo)
-        parts = json.loads(entry["key"])
-        path = self._store.handoff_path(dict(repo=parts[0], filename=parts[1], fingerprint=parts[2]))
-        if entry["source"] == "note" and path.is_file():
-            records = self._store.read().get("handoffs", {}).get(entry["key"], [])
-            token = next((r.get("token") for r in reversed(records) if r.get("token")), None)
-            return path, token
-        return handoff.rebuild_note(self._store, self._config, repo, entry["key"])
-
-    @_read
-    def client_open_handoff_note(self, record_id):
-        """Open the handoff file of one record (the letter's history on its card) in the system's own viewer."""
+    def _handoff_many(self, keys):
         lang = self._lang()
-        _string(record_id, 64, lang)
-        for records in self._store.read().get("handoffs", {}).values():
-            for record in records if isinstance(records, list) else ():
-                if isinstance(record, dict) and record.get("id") == record_id:
-                    path = handoff.note_path(self._store, record.get("note"))
-                    if path is None or not path.is_file():
-                        return {"ok": False, "code": "note_missing", "error": t("handoff_note_missing", lang)}
-                    handoff._open_target(str(path))
-                    return {"ok": True}
-        return {"ok": False, "code": "note_missing", "error": t("handoff_note_missing", lang)}
+        if not _valid_keys(keys):
+            raise ValueError(t("bad_args", lang))
+        target = self._handoff_target()
+        store = self._store
+        groups, errors = {}, {}
+        state, checked = self._checked_queue()
+        waiting = {store.item_key(item): item for item in checked}
+        for key in keys:
+            try:
+                item = waiting.get(key)
+                if not item or handoff.already_sent(state, key, item):
+                    raise ValueError(t("stale", lang))
+                repo = self._repos[item["repo"]]
+                require_analysis(item, repo["me"], lang, data=store.data)
+                if not item.get("blob_id"):
+                    raise ValueError(t("missing_oid", lang))
+                path, token = handoff.handoff_note(store, item, repo)
+                groups.setdefault(item["repo"], []).append((key, item, path, token))
+            except Exception as error:
+                errors[key] = _write_error(error, lang)
+
+        queued = running = False
+        copied = []
+        for group, entries in groups.items():
+            try:
+                repo = self._repos[group]
+                batch = {key for key, *_ in entries}
+                retry = handoff.waiting_deliveries(state, batch)
+                if retry:
+                    # Withdraw a merged delivery as a whole before rebuilding the batch. Only
+                    # a successful withdrawal lets us open it again. A hook may win the rename.
+                    with store.edit() as live:
+                        handoff.withdraw(store.data, live, batch)
+                    remaining = handoff.waiting_deliveries(live, batch)
+                    if remaining:
+                        handoff.settle_sessions(store, self._config, config_path=self._config_path, retrying=remaining)
+                        live = store.read()
+                    queued |= bool(batch & queued_reads(live))
+                    entries = [entry for entry in entries if not handoff.already_sent(live, entry[0], entry[1])]
+                    if not entries:
+                        continue
+                    if handoff.waiting_deliveries(live, batch):
+                        raise ValueError(t("busy", lang))
+                folder = None if handoff.APP_FOLDER.get(target) == "no" else handoff.workspace_for(repo, store.data)
+                note = entries[0][2] if len(entries) == 1 else write_merged_handoff(
+                    store, group, {key: path.read_text(encoding="utf-8") for key, _, path, _ in entries}, lang)
+                if target == "clipboard":
+                    copied.append(note)
+                    continue
+                if (not retry and target in handoff.RUNNING and folder
+                        and hooks.takes_handoffs(locations.root_of_config(self._group_config_path()), folder)
+                        and handoff.session_view(store, folder)):
+                    delivery = handoff.queue_for_session(store, folder, note, lang=lang)
+                    records = [(key, dict(outcome="queued_for_session", at=time.time(), delivery=delivery, target=target,
+                                          note=handoff.note_name(store, note), token=token))
+                               for key, _, _, token in entries]
+                    handoff.add_records(store, records)
+                    running = True
+                    continue
+                outcome = open_handoff(repo, note, target, config=self._config, data=store.data, workspace=folder,
+                                       available=[target])
+                if outcome["outcome"] == "failed":
+                    raise ValueError(outcome["error"])
+                if outcome["outcome"] not in ("prefilled", "started"):
+                    continue
+            except Exception as error:
+                errors.update((key, _write_error(error, lang)) for key, *_ in entries)
+                continue
+            for key, item, _, _ in entries:
+                try:
+                    if handoff.finish_handoff(self._config, repo, store, self._config_path, item, target):
+                        queued = True
+                except Exception as error:
+                    errors[key] = _write_error(error, lang)
+        if copied:
+            outcome = handoff.copy_prompt(copied, data=store.data)
+            if outcome["outcome"] == "failed":
+                errors.update((key, outcome["error"]) for key in keys if key not in errors)
+        result = _batch_result(keys, errors, "batch_handoff_summary", lang)
+        result.update(groups=list(groups), queued=queued)
+        if not result["ok"]:
+            return result
+        if running:
+            result["message"] = t("handoff_waiting_session", lang)
+        elif target in handoff.FIXED:
+            result["message"] = t("manual_open" if target == "file" else "handoff_copied", lang)
+        elif len(keys) == 1:
+            result["message"] = t("handed_off", lang, label=handoff.target_label(target, lang))
+        return result
 
     @_persist
     def client_set_device_handoff_folder(self, folder):
-        """The folder AI sessions for device messages work in, as chosen in the handoff dialog (device messages
+        """The folder AI sessions for device messages work in (device messages
         have no working folder of a group)."""
         path = handoff.check_device_folder(folder, self._store.data)
         backends.update_setting(self._store.data, "device_handoff_folder", str(path))
@@ -2462,7 +2324,6 @@ def _watch_devices(api, stop, *, setup=False):
                 next_probe, failures = now + interval, 0
             if next_probe > time.monotonic():
                 delay = min(delay, max(0.1, next_probe - time.monotonic()))
-            # A read receipt goes out when its undo window ends, not up to a delay later.
             delay = outbox.wait_seconds(state, delay, device=True)
         except LockBusy:
             delay = 1
@@ -2565,7 +2426,8 @@ def _watch_ui(api, token, stop, wait_request=None):
             if taken != sessions_seen:
                 sessions_seen = taken
                 with suppress(OSError, ValueError):
-                    handoff.settle_sessions(api._store, api._config["repos"])
+                    if handoff.settle_sessions(api._store, api._config, config_path=api._config_path):
+                        api._outbox_wake.set()
             if not (api._drawer_open or api._chat_open):
                 continue
             # External processes publish atomically. Only changing files trigger

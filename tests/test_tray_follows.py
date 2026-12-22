@@ -15,7 +15,7 @@ from unittest.mock import ANY, Mock, call, patch
 
 from swall import desktop, health, outbox, scan, send
 from swall.gitio import Git, GitError
-from swall.handoff import add_records, new_record, settle_sessions
+from swall.handoff import add_records, settle_sessions
 from swall.state import Store, known_keys, pending_keys, read_json, write_json
 from swall.tray import core
 from tests.helpers import app
@@ -218,14 +218,13 @@ class KnownTests(Waiting):
 
     def test_a_handoff_nobody_took_is_news_although_the_letter_was_put_back_before(self):
         self.api.client_cancel_outbox([self.mark(A)["id"]])
-        record = new_record("claude-cli", {"outcome": "queued_for_session"}, at=time.time(), mode="running",
-                            delivery="1-any-0a1b2c3d.json")
+        record = dict(outcome="queued_for_session", at=time.time(), delivery="1-any-0a1b2c3d.json")
         add_records(self.store, [(self.a, record)])
         self.assertEqual((self.news(), self.store.read()["known"]), ({self.b}, {}))
         with self.store.edit() as state:                          # as settle_sessions writes it a day later
             state["handoffs"][self.a][0].update(outcome="unclaimed", code="expired")
         self.assertEqual(self.news(), {self.a, self.b})
-        self.assertFalse(settle_sessions(self.store, [self.repo]))
+        self.assertFalse(settle_sessions(self.store, self.config))
 
     def test_unignored_although_it_was_not_found_and_a_scan_finds_it_after_all(self):
         item = self.item(self.a)
@@ -267,7 +266,8 @@ class KnownTests(Waiting):
         silent(lambda: self.mark(A))                              # known no more, its receipt still to go out
         silent(lambda: self.api.ignore(self.b))
         silent(lambda: self.api.client_unignore(GROUP, B))
-        silent(lambda: self.handoff(B))
+        record = dict(outcome="queued_for_session", at=time.time(), delivery="1-any-0a1b2c3d.json")
+        silent(lambda: add_records(self.store, [(self.b, record)]))
         self.assertEqual((self.news(), self.store.read()["known"]), (set(), {}))
         with self.store.edit() as state:                          # the receipt refused, the handoff not taken
             for task in state["outbox"].values():

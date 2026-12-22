@@ -2341,20 +2341,18 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   padding: var(--df-sp-2) var(--df-sp-px-15);
   background: var(--surface-subtle);
 }
-/* Where a letter or a device message was handed off last, under its buttons (handoff_dialog.js recordText). */
-.msg-handoff {
+.msg-record-status {
   margin-top: var(--df-sp-3);
-  min-height: var(--df-size-18);   /* kept, empty, for one that can be handed off: its first record moves nothing */
+  min-height: var(--df-size-18);
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: var(--df-sp-2) var(--df-sp-5);
   font-size: var(--df-fs-md);
   line-height: var(--df-size-18);
   color: var(--ink-muted);
 }
 /* The record's status: one line (a long error is cut short, whole in its title), its links whole after it. */
-.msg-record-status { flex-wrap: nowrap; }
 .msg-record-text {
   min-width: 0;
   overflow: hidden;
@@ -2365,8 +2363,6 @@ html[data-theme="dark"] .jump-latest-btn:focus-visible {
   flex-shrink: 0;
   white-space: nowrap;
 }
-/* The record's links: open the handoff file; the earlier handoffs, New again, Retry now, Cancel. */
-.msg-handoff-note,
 .msg-record-link {
   font-size: var(--df-fs-md);
   line-height: var(--df-size-18);
@@ -3403,18 +3399,6 @@ html[data-theme="dark"] .setting-select.remark-group-select:focus-visible {
   transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .toast.is-show { opacity: 1; transform: translateX(-50%) translateY(0); }
-/* A toast with Undo (read receipts in their undo window): its button can be pressed. */
-.toast.has-action.is-show { pointer-events: auto; }
-.toast-action {
-  margin-left: var(--df-sp-3);
-  padding: 0 var(--df-sp-1);
-  font: inherit;
-  font-weight: 650;
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: var(--df-sp-1);
-}
-.toast-action:disabled { opacity: 0.6; }
 .toast:lang(ja) { line-break: strict; word-break: auto-phrase; overflow-wrap: anywhere; }
 .device-banner:lang(ja),
 .device-modal-body:lang(ja),
@@ -8462,29 +8446,11 @@ html[data-theme="dark"] .device-btn-danger {
   min-width: var(--df-size-150);
 }
 
-/* The handoff dialog: what the chosen target does (one line, kept even when empty, so nothing moves). */
+/* The device card dialog: what the chosen target does (one line, kept even when empty, so nothing moves). */
 .handoff-target-hint {
   min-height: var(--df-size-1p5em);
 }
 
-.handoff-folder-row > .device-dialog-hint {
-  flex: 1;
-  min-width: var(--df-size-150);
-}
-
-/* What linking a folder writes there, on a line of its own under the button, with the reminder's tick (the working
-   folder card's) above it. */
-.handoff-folder-row > .handoff-link-note,
-.handoff-folder-row > .handoff-link-tick {
-  flex-basis: 100%;
-}
-
-/* What a running session needs: its room is kept while another way is chosen, unseen, so choosing moves nothing. */
-.handoff-running.is-unseen {
-  visibility: hidden;
-}
-
-.device-handoff-caution,
 .handoff-default-missing {
   padding: var(--df-sp-4) var(--df-sp-px-11);
   border-radius: var(--df-rad-md);

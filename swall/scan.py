@@ -10,7 +10,6 @@ import time
 from collections import Counter, defaultdict
 from functools import cache, partial
 from inspect import Parameter, signature
-from pathlib import Path
 
 from . import backends, bridgeroot, changes, desktop, i18n, locations, settings as prefs, statuscheck
 from .bridgetemplate import MINOR_PATHS, UPGRADE_PATHS
@@ -998,9 +997,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                 with store.edit() as state:
                     state["version"] = STATE_VERSION
             try:
-                from .handoff import remind, settle_sessions
-                settle_sessions(store, config["repos"])   # what running sessions took in, or did not in a day
-                remind(store, config["repos"])   # a letter handed off a day ago and still not marked as read
+                from .handoff import settle_sessions
+                settle_sessions(store, config, config_path=config_path)
             except (OSError, ValueError):
                 pass   # a reminder never stops the scan; the next one tries again
             _hook("note_summary", partial(_summary, store, config["repos"], no_ai=no_ai))

@@ -423,7 +423,7 @@ assert.ok(!visibleTexts("").some(text => /saved|saving|recommended/i.test(text))
         node(self, self.WIZARD + r"""
 const words = () => [$("pref-handoff-label").textContent, $("pref-handoff-hint").textContent,
                      [...$("pref-handoff-list").children].map(el => el.textContent.trim())];
-assert.deepEqual(words(), ["Preselected handoff target", "Each handoff still asks where it goes; this only preselects one.",
+assert.deepEqual(words(), ["Handoff target", "Handoffs go directly to this target.",
   ["Codex CLI", "Claude Code CLI", "Just open the handoff folder", "Copy the handoff prompt", "Suggested (Codex CLI)"]]);
 assert.equal($("pref-handoff-label").textContent, DotBridgeI18n.T("shell.settings_handoff_label"));
 // Saved, then gone from this device: said so, chosen and greyed, not taken for the suggestion.
@@ -759,237 +759,38 @@ for (const [lang, heading, read] of [["en", "Working folder note (does not grant
 }
 """)
 
-    def test_a_device_message_handed_off_says_where_it_went(self):
-        # As on a letter's card: the last record and its handoff file under the buttons, the line kept while empty.
+    def test_device_message_uses_saved_target_without_dialog(self):
         node(self, r"""
 const opened = [];
+let folder = null;
 const message = (id, extra) => Object.assign({id, from: "b", to: "a", at: "2032-04-11T10:00:00Z", body: "Body " + id,
   task: false, directory: "", delivery: "published", handoff_ready: true}, extra);
 const page = openPage("chat.html", {api: {
   client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
   client_preferences: () => ({ok: true, language: "en"}), client_theme: () => "light",
   client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
-  client_devices_messages: () => ({ok: true, messages: [
-    message("m1", {handoffs: [{id: "r1", at: 1767315600, target: "codex-cli", label: "Codex CLI", mode: "new",
-                               outcome: "started", code: null, note: true}]}),
-    message("m2"), message("m3", {handoff_ready: false, read: true})]}),
-  client_open_handoff_note: id => { opened.push(id); return {ok: true}; }}});
+  client_devices_messages: () => ({ok: true, messages: [message("m1", {read: false})]}),
+  client_choose_workdir: () => ({ok: true, path: "/work"}),
+  client_set_device_handoff_folder: path => { folder = path; return {ok: true, folder}; },
+  client_devices_preview: (action, values) => {
+    opened.push([action, values.id]);
+    return {ok: true, label: "Codex", needs_folder: true, workspace: folder, preview_hash: "hash"};
+  },
+  client_devices_confirm: (action, values, token, confirmed) => {
+    opened.push([action, values.id, token, confirmed]);
+    return {ok: true, outcome: "started"};
+  } }});
 await page.ready;
 await page.settle();
-const lines = [...document.querySelectorAll(".device-msg-card")].map(card => {
-  const line = card.querySelector(".msg-handoff");
-  return line ? line.querySelector(".msg-handoff-text").textContent.split(" · ")[0] : null;
-});
-assert.deepEqual(lines, ["Handed off to Codex CLI", "", null]);
-page.fire(document.querySelector(".device-msg-card .msg-handoff-note"), "click");
+page.fire(document.querySelector(".device-msg-card .msg-actions button"), "click");
 await page.settle();
-assert.deepEqual(opened, ["r1"]);
-""")
-
-    def test_a_device_card_can_be_continued_again_and_an_api_only_advises(self):
-        # Continuing is not reading: the card keeps "Continue again…" and its own "Mark as read"; its dialog is the
-        # target picker of every handoff, where an API says what it is sent and to which host, and uses no folder.
-        node(self, r"""
-const calls = [];
-const card = {repo: "example-org/orchard", branch: "main", commit: "c".repeat(40), from_ai: "AI",
-              done: ["Sorted the pears"], unfinished: [], next: ["Check the tests"], notes: []};
-const record = {id: "r1", at: 1767315600, target: "codex", label: "Codex", mode: "new", outcome: "prefilled",
-                code: null, note: true};
-const message = (id, extra) => Object.assign({id, from: "b", to: "a", at: "2032-04-11T10:00:00Z", seq: 1, body: "", card,
-  delivery: "published", read: false, handoff_ready: true, chain: [], card_state: "pending"}, extra);
-let advised = false;
-const view = {options: [{id: "codex", label: "Codex", kind: "app", folder: "yes", modes: ["new"]},
-                        {id: "file", label: "Just open the handoff folder", kind: "file", folder: "no", modes: ["folder"]},
-                        {id: "api-openai", label: "OpenAI API", kind: "api", folder: "no", modes: ["advice"],
-                         host: "api.example.invalid"}],
-              default: null, default_missing: null, default_missing_label: null, suggested: "codex"};
-const page = openPage("chat.html", {api: {
-  client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
-  client_preferences: () => ({ok: true, language: "en"}), client_theme: () => "light",
-  client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
-  client_devices_messages: () => ({ok: true, messages: [
-    message("c1", {card_state: "continued", continued_by: "codex", continued_at: "2032-04-11T11:00:00Z", read: true,
-                   handoffs: advised ? [record, Object.assign({}, record, {id: "r2", target: "api-openai",
-                     label: "OpenAI API", mode: "advice", outcome: "advised"})] : [record]}),
-    message("c2", {seq: 2})]}),
-  client_device_card_continue_options: id => ({ok: true, targets: view, workspace: "/demo/orchard"}),
-  client_device_card_continue: (id, target, workspace, hash, confirmed) => {
-    calls.push([id, target, workspace, hash, confirmed]);
-    if (!hash) return {ok: true, preview_hash: "h", target, workspace, host: target === "api-openai" ? "api.example.invalid" : undefined,
-                       card, raw: "Desk → Here"};
-    advised = true;
-    return {ok: true, outcome: "advised", response: "Check the headers first.", queued: false, launched: false};
-  }}});
-await page.ready;
+assert.deepEqual(opened, [["handoff", "m1"]]);  // folder chosen, nothing opened yet
+assert.equal(folder, "/work");
+opened.length = 0;
+page.fire(document.querySelector(".device-msg-card .msg-actions button"), "click");
 await page.settle();
-const cards = () => [...document.querySelectorAll(".device-handoff-card")];
-const buttons = c => [...c.querySelectorAll(".device-hc-actions button")].map(b => b.textContent);
-assert.deepEqual(buttons(cards()[0]), ["Continue again…"]);
-assert.deepEqual(buttons(cards()[1]), ["Continue…", "Mark as read"]);
-assert.equal(cards()[0].querySelector(".msg-handoff-text").textContent.split(" · ")[0], "Handed off to Codex");
-assert.equal(cards()[1].querySelector(".msg-handoff-text").textContent, "");     // kept, empty: nothing moves
-page.fire(cards()[0].querySelector(".device-handoff-btn"), "click");
-await page.settle();
-const dialog = () => document.querySelector(".device-modal");
-const select = dialog().querySelector(".device-handoff-select");
-assert.deepEqual([...select.options].map(o => o.value), ["", "codex", "file", "api-openai"]);
-assert.equal(select.value, "codex");                     // where it went last
-const ws = dialog().querySelector(".device-hc-ws-input");
-assert.equal(ws.disabled, false);
-select.value = "api-openai";
-page.fire(select, "change");
-await page.settle();
-const hint = dialog().querySelector(".handoff-target-hint").textContent;
-assert.ok(hint.includes("api.example.invalid") && hint.includes("checks out nothing"), hint);
-assert.equal(ws.disabled, true);                         // kept in place, unused: nothing is checked out
-page.fire(dialog().querySelector(".device-hc-preview-btn"), "click");
-await page.settle();
-assert.deepEqual(calls[0], ["c1", "api-openai", null, null, false]);
-const summary = dialog().querySelector(".device-hc-preview-summary").textContent;
-assert.ok(summary.includes("api.example.invalid") && summary.includes("without the handoff file, local paths"), summary);
-page.fire(dialog().querySelector(".device-modal-confirm"), "click");
-await page.settle();
-assert.deepEqual(calls[1], ["c1", "api-openai", null, "h", true]);
-assert.ok(dialog().textContent.includes("Check the headers first."));
-const line = cards()[0].querySelector(".msg-handoff");
-assert.equal(line.querySelector(".msg-handoff-text").textContent.split(" · ")[0], "Asked OpenAI API for advice");
-assert.equal(line.querySelector(".msg-handoff-note").textContent, "Open answer");
-""")
-
-    def test_a_card_reopened_after_advice_preselects_the_ai_and_its_badge_names_what_continued_it(self):
-        # Reopening the dialog of a card an API last advised on preselects the AI that continued it, never the API
-        # (a quick preview and confirm would send the message out again). The badge names the record's AI; the
-        # handoff folder and the clipboard name none.
-        node(self, r"""
-const card = {repo: "example-org/orchard", branch: "main", commit: "c".repeat(40), from_ai: "AI",
-              done: ["Sorted the pears"], unfinished: [], next: ["Check the tests"], notes: []};
-const record = (id, target, label, outcome) => ({id, at: 1767315600, target, label, mode: "new", outcome, code: null,
-                                                 note: true});
-const message = (id, seq, continued_by, handoffs) => ({id, from: "b", to: "a", at: "2032-04-11T10:00:00Z", seq,
-  body: "", card, delivery: "published", read: false, handoff_ready: true, chain: [], card_state: "continued",
-  continued_by, continued_at: "2032-04-11T11:00:00Z", handoffs});
-const view = {options: [{id: "codex", label: "Codex", kind: "app", folder: "yes", modes: ["new"]},
-                        {id: "claude-cli", label: "Claude Code CLI", kind: "cli", folder: "yes", modes: ["new"]},
-                        {id: "file", label: "Just open the handoff folder", kind: "file", folder: "no", modes: ["folder"]},
-                        {id: "api-openai", label: "OpenAI API", kind: "api", folder: "no", modes: ["advice"],
-                         host: "api.example.invalid"}],
-              default: null, default_missing: null, default_missing_label: null, suggested: "file"};
-const page = openPage("chat.html", {api: {
-  client_handshake: () => ({ok: true, language: "en"}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
-  client_preferences: () => ({ok: true, language: "en"}), client_theme: () => "light",
-  client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
-  client_devices_messages: () => ({ok: true, messages: [
-    message("c1", 1, "codex", [record("r1", "codex", "Codex", "prefilled"),
-                               record("r2", "api-openai", "OpenAI API", "advised")]),
-    message("c2", 2, "claude-cli", [record("r3", "claude-cli", "Claude Code CLI", "started")]),
-    message("c3", 3, "file", [record("r4", "file", "Just open the handoff folder", "folder")])]}),
-  client_device_card_continue_options: id => ({ok: true, targets: view, workspace: "/demo/orchard"})}});
-await page.ready;
-await page.settle();
-const cards = [...document.querySelectorAll(".device-handoff-card")];
-const badge = c => c.querySelector(".device-hc-badge").textContent.split(" · ");
-assert.equal(badge(cards[0]).slice(-1)[0], "Codex");
-assert.equal(badge(cards[1]).slice(-1)[0], "Claude Code CLI");
-assert.equal(badge(cards[2]).length, 2);                    // "Continued · time": no "Manual"
-assert.ok(!cards[2].querySelector(".device-hc-badge").textContent.includes("Manual"));
-page.fire(cards[0].querySelector(".device-handoff-btn"), "click");
-await page.settle();
-assert.equal(document.querySelector(".device-modal .device-handoff-select").value, "codex");
-""")
-
-    def test_a_device_read_receipt_is_taken_back_in_its_undo_window_in_a_letters_words(self):
-        node(self, r"""
-for (const [lang, undo, syncing, read] of [["en", "Read · Undo (10s)", "Read · Syncing", "Mark as read"],
-                                           ["zh", "已读 · 撤销（10 秒）", "已读 · 同步中", "标为已读"],
-                                           ["ja", "既読 · 元に戻す（10 秒）", "既読 · 同期中", "既読にする"]]) {
-  const cancels = [];
-  let receipt = {receipt: "pending", outbox_id: "job1", undo_until: Date.now() / 1000 + 9.5, attempts: 0};
-  const page = openPage("chat.html", {api: {
-    client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
-    client_preferences: () => ({ok: true, language: lang}), client_theme: () => "light",
-    client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
-    client_devices_messages: () => ({ok: true, messages: [Object.assign({id: "m", from: "b", to: "a", at: "2032-04-11T10:00:00Z",
-      body: "Hello", task: false, directory: "", delivery: "published", read: false, handoff_ready: false}, receipt)]}),
-    client_cancel_outbox: ids => {
-      cancels.push(ids);
-      receipt = {};
-      return {ok: true, results: [{id: ids[0], outcome: "cancelled", kind: "device", message: "m"}], groups: []};
-    }}});
-  await page.ready;
-  await page.settle();
-  // The group chat's own words for a letter's receipt (chat.read_undo), counting down in place.
-  const pill = document.querySelector(".device-msg-card [data-device-undo-until]");
-  assert.equal(pill.textContent, undo, lang);
-  assert.equal(pill.textContent, DotBridgeI18n.T("chat.read_undo", {n: 10}));
-  assert.ok(!button($("chat-feed"), read), lang);
-  page.fire(pill, "click");
-  await page.settle();
-  assert.deepEqual(cancels, [["job1"]]);
-  assert.ok(!document.querySelector("[data-device-undo-until]"), lang);
-  assert.ok(button($("chat-feed"), read), lang);                      // unread again: it can be marked again
-  // Its window over (or never one, from an older version): syncing, nothing to take back.
-  receipt = {receipt: "pending", outbox_id: "job2", undo_until: Date.now() / 1000 - 1, attempts: 0};
-  await window.DotBridgeV2.refresh({groups: [], kinds: ["devices"]});
-  await page.settle();
-  assert.ok(!document.querySelector("[data-device-undo-until]"), lang);
-  assert.equal(document.querySelector(".device-msg-card .device-delivery-pill--pending").textContent, syncing);
-}
-""")
-
-    def test_a_device_read_receipts_countdown_ends_in_syncing_by_itself(self):
-        # Only time passes, the backend says the same: the page's own ticker counts down in place, and once the
-        # window is over it fetches the conversation again. A busy answer leaves the button there, usable.
-        node(self, r"""
-for (const [lang, ten, six, syncing] of [["en", "Read · Undo (10s)", "Read · Undo (6s)", "Read · Syncing"],
-                                         ["zh", "已读 · 撤销（10 秒）", "已读 · 撤销（6 秒）", "已读 · 同步中"],
-                                         ["ja", "既読 · 元に戻す（10 秒）", "既読 · 元に戻す（6 秒）", "既読 · 同期中"]]) {
-  let msgs = 0;
-  let receipt = {};
-  const cancels = [];
-  const page = openPage("chat.html", {api: {
-    client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
-    client_preferences: () => ({ok: true, language: lang}), client_theme: () => "light",
-    client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
-    client_devices_messages: () => {
-      msgs += 1;
-      return {ok: true, messages: [Object.assign({id: "m", from: "b", to: "a", at: "2032-04-11T10:00:00Z", body: "Hello",
-        task: false, directory: "", delivery: "published", read: false, handoff_ready: false}, receipt)]};
-    },
-    client_cancel_outbox: ids => {
-      cancels.push(ids);
-      return {ok: false, code: "busy", error: "BUSY", results: [{id: ids[0], outcome: "busy", kind: "device"}], groups: []};
-    }}});
-  await page.ready;
-  await page.settle();
-  const ticks = [];
-  globalThis.setInterval = (fn, ms) => { ticks.push([fn, ms]); return 4242; };
-  const real = Date.now;
-  const base = real();
-  Date.now = () => base;
-  receipt = {receipt: "pending", outbox_id: "job1", undo_until: base / 1000 + 9.5, attempts: 0};
-  await window.DotBridgeV2.refresh({groups: [], kinds: ["devices"]});
-  await page.settle();
-  let pill = document.querySelector(".device-msg-card [data-device-undo-until]");
-  assert.equal(pill.textContent, ten, lang);
-  assert.deepEqual(ticks.map(t => t[1]), [250], lang);
-  page.fire(pill, "click");                                 // busy: nothing taken back
-  await page.settle();
-  assert.deepEqual(cancels, [["job1"]], lang);
-  pill = document.querySelector(".device-msg-card [data-device-undo-until]");
-  assert.ok(pill && !pill.disabled, lang);
-  assert.equal($("toast").textContent, "BUSY", lang);
-  Date.now = () => base + 4000;
-  ticks[0][0]();
-  assert.equal(pill.textContent, six, lang);                // in place
-  const before = msgs;
-  Date.now = () => base + 11000;                            // the window is over
-  ticks[0][0]();
-  await page.settle();
-  assert.ok(msgs > before, lang);
-  assert.ok(!document.querySelector("[data-device-undo-until]"), lang);
-  assert.equal(document.querySelector(".device-msg-card .device-delivery-pill--pending").textContent, syncing, lang);
-  Date.now = real;
-}
+assert.deepEqual(opened, [["handoff", "m1"], ["handoff", "m1", "hash", true]]);
+assert.ok(!document.querySelector(".msg-handoff"));
 """)
 
     def test_a_device_read_receipt_tried_or_failed_is_taken_back_where_it_was_marked_read(self):
@@ -1059,75 +860,12 @@ for (const [lang, failed, discard, sure, syncing, cancel, read] of [
 }
 """)
 
-    def test_a_device_cards_read_receipt_is_taken_back_where_mark_as_read_was(self):
-        # A task card has no receipt badge: its countdown, Cancel and Discard stand in its button row where "Mark as
-        # read" was, after "Continue…", which stays as it is; nothing for one about to go out.
+    def test_a_device_message_marked_as_read_has_no_countdown(self):
         node(self, r"""
-for (const [lang, undo, cancel, discard, sure, read] of [
-    ["en", "Read · Undo (10s)", "Cancel", "Discard", "Discard?", "Mark as read"],
-    ["zh", "已读 · 撤销（10 秒）", "取消", "丢弃", "确认丢弃？", "标为已读"],
-    ["ja", "既読 · 元に戻す（10 秒）", "キャンセル", "破棄", "破棄しますか？", "既読にする"]]) {
-  const cancels = [];
-  const card = {repo: "example-org/orchard", branch: "main", commit: "c".repeat(40), from_ai: "AI",
-                done: ["Sorted the pears"], unfinished: [], next: ["Check the tests"], notes: []};
-  let receipt = {receipt: "pending", outbox_id: "job1", undo_until: Date.now() / 1000 + 9.5, attempts: 0};
-  const page = openPage("chat.html", {api: {
-    client_handshake: () => ({ok: true, language: lang}), client_chat_target: () => ({ok: true, device: "b", chat_open: true}),
-    client_preferences: () => ({ok: true, language: lang}), client_theme: () => "light",
-    client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
-    client_devices_messages: () => ({ok: true, messages: [Object.assign({id: "c1", from: "b", to: "a",
-      at: "2032-04-11T10:00:00Z", seq: 1, body: "", card, delivery: "published", read: false, handoff_ready: true,
-      chain: [], card_state: "pending"}, receipt)]}),
-    client_cancel_outbox: ids => {
-      cancels.push(ids);
-      receipt = {};
-      return {ok: true, results: [{id: ids[0], outcome: "cancelled", kind: "device", message: "c1"}], groups: []};
-    }}});
-  await page.ready;
-  await page.settle();
-  const acts = () => [...document.querySelectorAll(".device-hc-actions button")];
-  const again = async () => {
-    await window.DotBridgeV2.refresh({groups: [], kinds: ["devices"]});
-    await page.settle();
-  };
-  const first = acts()[0].textContent;
-  assert.equal(acts().length, 2, lang);
-  assert.equal(acts()[1].textContent, undo, lang);                  // the group chat's words, counting down
-  assert.ok(acts()[1].hasAttribute("data-device-undo-until"), lang);
-  assert.ok(!button(document, read), lang);
-  page.fire(acts()[1], "click");
-  await page.settle();
-  assert.deepEqual(cancels, [["job1"]], lang);
-  assert.deepEqual(acts().map(b => b.textContent), [first, read], lang);   // unread again, in the same place
-  receipt = {receipt: "pending", outbox_id: "job2", undo_until: Date.now() / 1000 - 1, attempts: 1};
-  await again();
-  assert.deepEqual(acts().map(b => b.textContent), [first, cancel], lang);
-  receipt = {receipt: "failed", outbox_id: "job3", attempts: 2};
-  await again();
-  assert.deepEqual(acts().map(b => b.textContent), [first, discard], lang);
-  page.fire(acts()[1], "click");                                   // asks once more
-  await page.settle();
-  assert.deepEqual([acts()[1].textContent, cancels.length], [sure, 1], lang);
-  page.fire(acts()[1], "click");
-  await page.settle();
-  assert.deepEqual(cancels, [["job1"], ["job3"]], lang);
-  assert.deepEqual(acts().map(b => b.textContent), [first, read], lang);
-  receipt = {receipt: "pending", outbox_id: "job4", undo_until: Date.now() / 1000 - 1, attempts: 0};
-  await again();
-  assert.deepEqual(acts().map(b => b.textContent), [first], lang);  // about to go out: nothing to press
-}
-""")
-
-    def test_a_device_message_marked_as_read_counts_down_where_it_was_pressed_and_its_row_stays(self):
-        # A message from the peer, however high: its countdown stands where "Mark as read" was pressed (no toast
-        # says it again), the handoff it no longer offers grey in its place. Taken back, the same buttons are there
-        # again; gone out, the row stays grey until another conversation is shown. Nothing below moves.
-        node(self, r"""
-for (const [lang, handoff, read, undo, syncing] of [
-    ["en", "Hand off to AI…", "Mark as read", "Read · Undo (10s)", "Read · Syncing"],
-    ["zh", "转到 AI…", "标为已读", "已读 · 撤销（10 秒）", "已读 · 同步中"],
-    ["ja", "AI に引き継ぐ…", "既読にする", "既読 · 元に戻す（10 秒）", "既読 · 同期中"]]) {
-  const cancels = [];
+for (const [lang, handoff, read] of [
+    ["en", "Hand off to AI", "Mark as read"],
+    ["zh", "转到 AI", "标为已读"],
+    ["ja", "AI に引き継ぐ", "既読にする"]]) {
   let peer = "b";
   // One object, changed in place as the preview's backend does: what the row had is taken when it is pressed.
   const message = {id: "m", from: "b", to: "a", at: "2032-04-11T10:00:00Z", body: "Hello", task: false, directory: "",
@@ -1145,12 +883,7 @@ for (const [lang, handoff, read, undo, syncing] of [
                               undo_until: Date.now() / 1000 + 9.5, attempts: 0});
       return {ok: true, queued: true, job: "job1", launched: false, groups: [], undo_until: message.undo_until};
     },
-    client_cancel_outbox: ids => {
-      cancels.push(ids);
-      RECEIPT.forEach(k => delete message[k]);
-      message.handoff_ready = true;
-      return {ok: true, results: [{id: ids[0], outcome: "cancelled", kind: "device", message: "m"}], groups: []};
-    }}});
+  }});
   await page.ready;
   await page.settle();
   const card = () => document.querySelector(".device-msg-card");
@@ -1165,31 +898,14 @@ for (const [lang, handoff, read, undo, syncing] of [
     await page.settle();
   };
   await mark();
-  assert.deepEqual(row(), [[handoff, true], [undo, false]], lang);
-  const slot = card().querySelectorAll(".msg-actions button")[1];
-  assert.ok(slot.hasAttribute("data-device-undo-until"), lang);
-  // Only there: the title row already says what it will once the window is over (one countdown on the screen).
-  assert.equal(card().querySelectorAll("[data-device-undo-until]").length, 1, lang);
-  assert.equal(card().querySelector(".msg-meta .device-delivery-pill--pending").textContent, syncing, lang);
-  assert.deepEqual([parts(), $("toast").textContent], [shape, ""], lang);
-  page.fire(slot, "click");
-  await page.settle();
-  assert.deepEqual(cancels, [["job1"]], lang);
-  assert.deepEqual([row(), parts()], [[[handoff, false], [read, false]], shape], lang);   // unread again, in place
-  await mark();
+  assert.deepEqual(row(), [[handoff, true], [read, true]], lang);
+  assert.ok(!card().querySelector("[data-device-undo-until]"));
   RECEIPT.forEach(k => delete message[k]);                           // its window over, the receipt went out
   Object.assign(message, {read: true, handoff_ready: false});
   await window.DotBridgeV2.refresh({groups: [], kinds: ["devices"]});
   await page.settle();
   assert.deepEqual([row(), parts()], [[[handoff, true], [read, true]], shape], lang);
-  peer = "c";
-  await window.DotBridgeV2.refresh();
-  await page.settle();
-  peer = "b";
-  await window.DotBridgeV2.refresh();
-  await page.settle();
-  assert.ok(!card().querySelector(".msg-actions"), lang);          // shown again: read, nothing to press
-  assert.ok(card().querySelector(".device-delivery-pill--read"), lang);
+
 }
 """)
 

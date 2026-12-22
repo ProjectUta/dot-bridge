@@ -12,7 +12,7 @@ import sys
 import time
 
 from . import apibackends, credstore, device_mail, devices, updates
-from . import device_files, device_project, hooks, locations, projects
+from . import device_files, device_project, handoff, hooks, locations, projects
 from .setupapi import SETUP_STEPS, SetupApi
 from .groups import analysis_allowed, group_key, group_label, require_writable
 from . import parser
@@ -172,12 +172,13 @@ class ClientApi(SetupApi):
 
     def client_device_card_continue_options(self, card_id):
         """Where a card can be continued: the TargetView of every handoff (with the APIs, for advice only) and the
-        folder suggested for its project. A card continued before can be continued again, elsewhere."""
+        folder suggested for its project."""
         from .handoff import targets
         state = self._store.read()
         data = state.get("devices", {})
         item = data.get("messages", {}).get(card_id)
-        if (data.get("status") != "active" or not item or "card" not in item or item["to"] != data["repo"]["me"]):
+        if (data.get("status") != "active" or not item or "card" not in item or item["to"] != data["repo"]["me"]
+                or device_mail.completed(self._store, state, item)):
             raise ValueError(device_mail.STALE)
         settings = self._settings()
         view = targets(self._config, self._store.data, available=self._available_targets(fresh=True),
@@ -815,7 +816,7 @@ class ClientApi(SetupApi):
         """Links (or changes) a group's working folder; a read-only group too: only this device's files change.
         session_hooks: the working folder card's tick, whether the folder gets the letter reminder and BRIDGE_ME
         (linking the folder linked now again with false takes them out, the hooks for running sessions with them);
-        running_hooks: the handoff dialog's tick (and the card's second one), whether it gets the hooks for running
+        running_hooks: the working folder card's second tick, whether it gets the hooks for running
         sessions (true turns the reminder on too, false leaves it); omitted, as groupadmin.link_workdir decides."""
         from .groupadmin import link_workdir
         lang = self._lang()
@@ -938,10 +939,12 @@ class ClientApi(SetupApi):
         no_ai = backends.selection(self._config, settings=self._settings())[0] == "none"
         index = history.pending_index(self._store, queued, reader=None if no_ai else repo["me"],
                                       lang=lang, with_points=full)
-        if no_ai:
-            for item in queued:
-                index[group, item["filename"]].update(self._unanalyzed(item, repo, state, lang))
-        from .handoff import records_by_letter
+        for item in queued:
+            entry = index[group, item["filename"]]
+            if no_ai:
+                entry.update(self._unanalyzed(item, repo, state, lang))
+            if handoff.already_sent(state, self._store.item_key(item), item):
+                entry["can_handoff"] = False
         handled, local = self._handled_rows(state, group, {self._store.item_key(i) for i in queued})
         for row in result["letters"]:
             entry = index.get((group, row["filename"]))
@@ -954,15 +957,6 @@ class ClientApi(SetupApi):
             elif row["filename"] in handled and not row.get("pending"):
                 # What was done with it here, and when: ignored, marked as read, read elsewhere.
                 row["handled"] = handled[row["filename"]]
-        # A waiting letter shows only its own version's records: one its sender changed since was not handed off.
-        current = {row["filename"]: row["queue_key"] for row in result["letters"]
-                   if row.get("pending") and row.get("queue_key")}
-        handed = records_by_letter(self._store, state, group, lang, current)
-        for row in result["letters"]:
-            if row["filename"] in handed:
-                # Every handoff of this letter, oldest first: where it went, when, and how. It stays waiting until it
-                # is marked as read; one that is not can be handed off again from these.
-                row["handoffs"] = handed[row["filename"]]
             if full:
                 row["seen"] = row["folder"] == "inbox" and row["filename"] in opened
                 row.setdefault("key_points", [])
@@ -982,7 +976,7 @@ class ClientApi(SetupApi):
             at = times.get(key)
             previous = handled.get(parts[1])
             if previous is None or (at or 0) >= (previous["at"] or 0):
-                handled[parts[1]] = dict(status=status, at=at)
+                handled[parts[1]] = dict(status="marked_read" if status == "handed_off" else status, at=at)
         local = {}
         for key, entry in state.get("local_unread", {}).items():
             parts = _key_parts(key)
@@ -1080,9 +1074,7 @@ class ClientApi(SetupApi):
         return [key for key in state.get("local_unread", {}) if key in waiting]
 
     def client_mark_read(self, group, filename, blob=None):
-        """The read receipt is queued and goes out after its undo window (undo_until; client_cancel_outbox takes it
-        back until then). archives: being the last to read it moves the letter to archive/. A letter unread here
-        only is read here again: its receipt is ticked on the remote already, nothing is pushed (local)."""
+        """Queue the receipt immediately. A local unread mark needs no remote change."""
         repo = self._inbox_repo(group, filename)
         lang = self._lang()
         state, items = self._store.snapshot()
@@ -1622,11 +1614,12 @@ class ClientApi(SetupApi):
         for group in {task["group"] for task in tasks}:
             self._check_enqueue_target(group)
         outbox.enqueue(self._store, tasks, replace_id=replace_id)
-        # undo_until: until then client_cancel_outbox takes each back (the read receipt or the letter).
-        rows = [dict(id=t["id"], group=t["group"], filename=t["filename"], kind=t["kind"],
-                     undo_until=t.get("undo_until")) for t in tasks]
-        return dict(ok=True, queued=True, groups=sorted({row["group"] for row in tasks}), tasks=rows,
-                    undo_until=max((t.get("undo_until") or 0 for t in tasks), default=0) or None)
+        rows = [{k: t[k] for k in ("id", "group", "filename", "kind", "undo_until") if k in t} for t in tasks]
+        result = dict(ok=True, queued=True, groups=sorted({row["group"] for row in tasks}), tasks=rows)
+        until = max((t.get("undo_until") or 0 for t in tasks), default=0)
+        if until:
+            result["undo_until"] = until
+        return result
 
     def _failed_task(self, id):
         row = self._store.read()["outbox"].get(id)

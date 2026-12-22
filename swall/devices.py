@@ -438,7 +438,7 @@ def change(config, store, action, values, token=None, runner=None):
     allowed = {"enable": {"name", "repository"}, "join": {"key", "name", "tail"},
                "reset": {"key", "name", "tail"}, "approve": {"id", "request_hash"},
                "reject": {"id", "request_hash"}, "rename": {"id", "name"}, "remove": {"id"},
-               "send": {"to", "body"}, "read": {"id"}, "handoff": {"id", "target"},
+               "send": {"to", "body"}, "read": {"id"}, "handoff": {"id"},
                "continue": {"id", "target", "workspace"}}
     p.require(action in allowed and values.keys() <= allowed[action], "无效的设备操作")
     if token is None and action in ("approve", "reject"):

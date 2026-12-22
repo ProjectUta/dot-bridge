@@ -56,7 +56,7 @@ def read_task(config, repo, store, item, queue_key=None, *, checked=None, record
             if not reviewed:
                 raise ValueError("原信与已批准版本不一致")
             send._approved(config, repo, Git(repo["path"]), reviewed, checked, None, expected_blob=checked["blob_id"])
-    return _task(repo, "read", item["filename"], checked["pinned"], undo=True, blob=checked["blob_id"],
+    return _task(repo, "read", item["filename"], checked["pinned"], blob=checked["blob_id"],
                  fingerprint=checked["fingerprint"], queue_key=queue_key)
 
 
@@ -112,7 +112,7 @@ def enqueue_task(store, state, task):
         if state["plans"].get(key, {}).get("filename"):
             raise ValueError("已有待推送的回复")
         if task["kind"] == "read":
-            # Marked as read from now on (the undo window aside): no running session is to take it in after this.
+            # Marked as read from now on: no running session is to take it in after this.
             withdraw_waiting(store.data, state, key)
     published = state["published"].get(task["group"], {}).get(task["filename"])
     if (published and published["kind"] == task["kind"] and published.get("blob") == task.get("blob")
@@ -176,7 +176,9 @@ def overlay(result, state, group):
         if not sent:
             row["outbox_id"] = task["id"]
             # Still to go out: until when it can be taken back, and, once tried, how often, why not and when next.
-            row.update(undo_until=task.get("undo_until"), attempts=task.get("attempts", 0))
+            row["attempts"] = task.get("attempts", 0)
+            if task["kind"] == "compose":
+                row["undo_until"] = task.get("undo_until")
             if not failed and task.get("attempts"):
                 row.update(last_error=task.get("last_error", ""), next_attempt=task.get("next_attempt"))
         if failed:

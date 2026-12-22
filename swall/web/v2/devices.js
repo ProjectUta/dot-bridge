@@ -29,7 +29,6 @@
       send_btn: "发送",
       empty_feed_title: "与「{name}」开始互传",
       handoff_wait_analysis: "等待分析完成",
-      handoff_already_read: "已读",
       delivery_pending: "发送中",
       delivery_failed: "发送失败",
       delivery_read: "已读",
@@ -107,7 +106,6 @@
       send_btn: "Send",
       empty_feed_title: "Start messaging {name}",
       handoff_wait_analysis: "Waiting for analysis",
-      handoff_already_read: "Read",
       delivery_pending: "Sending",
       delivery_failed: "Failed",
       delivery_read: "Read",
@@ -185,7 +183,6 @@
       send_btn: "送信",
       empty_feed_title: "「{name}」とメッセージを開始",
       handoff_wait_analysis: "分析完了待ち",
-      handoff_already_read: "既読",
       delivery_pending: "送信中",
       delivery_failed: "送信失敗",
       delivery_read: "既読",
@@ -2294,7 +2291,6 @@
       lastFeedSig: "",
       lastSidebarSig: "",
       scrollToLatest: false,
-      undoTicker: null,
       // Messages marked as read here while their conversation is shown: id -> {handoff: the words their handoff
       // button had then, or null}. Their button row stays as it was until another conversation is shown.
       markedHere: new Map()
@@ -3209,7 +3205,7 @@
 
       var feedSig = JSON.stringify([
         getLang(), st.activePeerId, st.activeFilter, statusKind, st.status && st.status.warning,
-        st.messagesError, st.messages, Array.from(st.expandedRiskyFiles).sort(), st.messages.map(undoOn),
+        st.messagesError, st.messages, Array.from(st.expandedRiskyFiles).sort(),
         Array.from(st.markedHere.keys())
       ]);
       if (st.lastFeedSig === feedSig) return;
@@ -3249,9 +3245,6 @@
         st.messages.forEach(function (msg) {
           feed.appendChild(buildMessageCard(msg, peerName));
         });
-      }
-      if (st.undoTicker === null && feed.querySelector("[data-device-undo-until]")) {
-        st.undoTicker = setInterval(tickUndo, 250);
       }
 
       if (st.scrollToLatest || (wasAtBottom && savedScroll > 0)) {
@@ -3741,15 +3734,8 @@
       return map[id] ? t(map[id]) : id;
     }
 
-    // What a continued card's badge names: the AI of the last record that continued it, as the record line does
-    // ("Claude Code CLI" is not "Claude Code"). The handoff folder and the clipboard are no AI: only the time shows.
     function continuedLabel(msg) {
-      var done = (Array.isArray(msg.handoffs) ? msg.handoffs : []).filter(function (r) {
-        return r && ["prefilled", "started", "folder", "clipboard", "legacy"].indexOf(r.outcome) >= 0;
-      });
-      var last = done.length ? done[done.length - 1] : { target: msg.continued_by };
-      if (!last.target || last.target === "file" || last.target === "clipboard") return "";
-      return (typeof last.label === "string" && last.label.trim()) || formatTargetLabel(last.target);
+      return msg.continued_by && !["file", "clipboard"].includes(msg.continued_by) ? formatTargetLabel(msg.continued_by) : "";
     }
 
     function scrollToCardById(cardId) {
@@ -3993,31 +3979,6 @@
       return null;
     }
 
-    // A read receipt that has not gone out can be taken back until undo_until, as a letter's (chat.js): the same
-    // words, counting down in place; once the window has ended the conversation is fetched again (syncing now).
-    function undoLeft(msg) {
-      return typeof msg.undo_until === "number" ? Math.ceil(msg.undo_until - Date.now() / 1000) : 0;
-    }
-
-    function undoOn(msg) {
-      return msg.receipt === "pending" && Boolean(msg.outbox_id) && undoLeft(msg) > 0;
-    }
-
-    function tickUndo() {
-      var ended = false;
-      var shown = host.chatFeedEl.querySelectorAll("[data-device-undo-until]");
-      Array.prototype.forEach.call(shown, function (btn) {
-        var left = Math.ceil(Number(btn.getAttribute("data-device-undo-until")) - Date.now() / 1000);
-        if (left <= 0) ended = true;
-        else btn.textContent = DotBridgeI18n.T("chat.read_undo", { n: left });
-      });
-      if (ended || !shown.length) {
-        clearInterval(st.undoTicker);
-        st.undoTicker = null;
-      }
-      if (ended) refresh();
-    }
-
     // Take the receipt back (client_cancel_outbox: device_mail.cancel), as a letter's (chat.js takeBack): the
     // message is unread again. failedKey: what is said when that could not be done.
     function takeBack(msg, btn, failedKey) {
@@ -4038,25 +3999,8 @@
       });
     }
 
-    // The countdown button, in the button row where "Mark as read" was pressed (readSlot). The title row of a
-    // message says Syncing meanwhile, as it will once the window is over: one countdown on the screen.
-    function undoButton(msg) {
-      var btn = el("button", "btn-soft");
-      btn.setAttribute("data-device-undo-until", String(msg.undo_until));
-      keepWidth(btn, [DotBridgeI18n.T("chat.read_undo", { n: 10 })]);
-      btn.textContent = DotBridgeI18n.T("chat.read_undo", { n: undoLeft(msg) });
-      btn.addEventListener("click", function (ev) {
-        ev.stopPropagation();
-        if (!btn.disabled) takeBack(msg, btn, "chat.undo_failed");
-      });
-      return btn;
-    }
-
-    // Its window over, a receipt that was tried and has not gone out (offline) can be cancelled, and one that
-    // failed (it is not tried again) discarded, pressed twice (the group chat's twoStep), as a letter's and in its
-    // words. The button stands where "Mark as read" was, which comes back there. None for a receipt about to go out.
     function receiptAction(msg) {
-      if (!msg.outbox_id || undoOn(msg)) return null;
+      if (!msg.outbox_id) return null;
       if (msg.receipt === "failed") {
         var discard = el("button", "btn-soft", DotBridgeI18n.T("chat.discard_btn"));
         host.twoStep(discard, "chat.discard_btn", "chat.discard_confirm", function () {
@@ -4074,7 +4018,7 @@
     }
 
     // What stands where "Mark as read" is on a message from the peer: that button while no receipt is queued; the
-    // receipt's countdown, Cancel or Discard while one is. Else (read, or its receipt about to go out) nothing, or,
+    // Cancel or Discard for a stalled or failed receipt. Else (read, or its receipt about to go out) nothing, or,
     // marked as read here (st.markedHere), that button grey in its place.
     function readSlot(msg) {
       if (!msg.read && !msg.receipt) {
@@ -4085,7 +4029,7 @@
         });
         return readBtn;
       }
-      var action = msg.read ? null : undoOn(msg) ? undoButton(msg) : receiptAction(msg);
+      var action = msg.read ? null : receiptAction(msg);
       if (action || !st.markedHere.has(msg.id)) return action;
       var done = el("button", "btn-soft", t("mark_read_btn"));
       done.disabled = true;
@@ -4159,26 +4103,19 @@
       }
 
       if (!isMine && msg.delivery === "published") {
-        // Continuing is not reading: a card continued before can be continued again, elsewhere, and marking it as
-        // read is its own button.
         var acts = el("div", "msg-actions device-hc-actions");
-        // Unread, it keeps its words when continued (and its width): the button beside it does not move.
-        var continueBtn = el("button", "device-handoff-btn", !msg.handoff_ready ? t("handoff_wait_analysis")
-          : t(isContinued && msg.read ? "card_continue_again" : "card_continue_btn"));
-        continueBtn.disabled = !msg.handoff_ready;
-        continueBtn.addEventListener("click", function (ev) {
-          ev.stopPropagation();
-          if (!continueBtn.disabled) openContinueCardModal(msg, continueBtn);
-        });
-        acts.appendChild(continueBtn);
-        // A receipt waiting or failed: no "Mark as read" (it would be refused, the receipt is queued), but its
-        // countdown, Cancel or Discard in its place (readSlot).
+        if (!isContinued) {
+          var continueBtn = el("button", "device-handoff-btn", t(msg.handoff_ready ? "card_continue_btn" : "handoff_wait_analysis"));
+          continueBtn.disabled = !msg.handoff_ready;
+          continueBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            if (!continueBtn.disabled) openContinueCardModal(msg, continueBtn);
+          });
+          acts.appendChild(continueBtn);
+        }
         var cardReadSlot = readSlot(msg);
         if (cardReadSlot) acts.appendChild(cardReadSlot);
         article.appendChild(acts);
-        var cardRecords = Array.isArray(msg.handoffs) ? msg.handoffs : [];
-        article.appendChild(window.DotBridgeHandoff.recordLine(
-          cardRecords.length ? cardRecords[cardRecords.length - 1] : null, function (text) { toast(text); }));
       }
 
       return article;
@@ -4225,7 +4162,6 @@
         if (msg.read) {
           who.appendChild(el("span", "device-delivery-pill device-delivery-pill--read", t("delivery_read")));
         } else if (msg.receipt === "pending") {
-          // Also while it can be taken back: its countdown is in the button row, where it was marked as read.
           who.appendChild(el("span", "device-delivery-pill device-delivery-pill--pending", t("receipt_pending")));
         } else if (msg.receipt === "failed") {
           who.appendChild(el("span", "device-delivery-pill device-delivery-pill--failed", t("receipt_failed")));
@@ -4266,24 +4202,19 @@
         var acts = el("div", "msg-actions");
         var hasActs = false;
 
-        // Marked as read here, its row stays as it was until another conversation is shown: a handoff it no longer
-        // offers (it is marked as read) grey in its place, and the countdown where "Mark as read" was pressed.
-        // Nothing below moves, and it is taken back where it was done.
         var kept = st.markedHere.get(msg.id);
         if (msg.handoff_ready || (kept && kept.handoff)) {
           var softHandoff = el("button", "btn-soft",
-            t(!msg.handoff_ready ? kept.handoff : msg.read ? "handoff_again" : "handoff_btn"));
+            t(!msg.handoff_ready ? kept.handoff : "handoff_btn"));
           softHandoff.disabled = !msg.handoff_ready;
           softHandoff.addEventListener("click", function (ev) {
             ev.stopPropagation();
-            if (!softHandoff.disabled) openHandoffModal(msg, softHandoff);
+            if (!softHandoff.disabled) handoffMessage(msg, softHandoff);
           });
           acts.appendChild(softHandoff);
           hasActs = true;
         }
 
-        // A receipt waiting or failed: no "Mark as read" (it would be refused, the receipt is queued), but its
-        // countdown, Cancel or Discard in its place (readSlot; the title row says Syncing meanwhile).
         var readSlotBtn = readSlot(msg);
         if (readSlotBtn) {
           acts.appendChild(readSlotBtn);
@@ -4291,13 +4222,6 @@
         }
 
         if (hasActs) card.appendChild(acts);
-        // Where it was handed off last, as on a letter's card: kept, empty, while it can be handed off (or could,
-        // before it was marked as read here).
-        var records = Array.isArray(msg.handoffs) ? msg.handoffs : [];
-        if (records.length || msg.handoff_ready || (kept && kept.handoff)) {
-          card.appendChild(window.DotBridgeHandoff.recordLine(records.length ? records[records.length - 1] : null,
-            function (text) { toast(text); }));
-        }
       }
 
       return card;
@@ -4348,9 +4272,8 @@
                 toast((res && res.error) || t("op_failed"));
                 return;
               }
-              // Its countdown takes the place of the button that was pressed, which says it: no toast.
               st.markedHere.set(msg.id, kept);
-              refresh();  // the message then says "Read · Undo (10s)", then "Read · Syncing"
+              refresh();
             }).catch(function () {
               if (!modal.isOpen()) return;
               modal.close();
@@ -4364,31 +4287,82 @@
       });
     }
 
-    // The saved handoff target and what this device has (the one TargetView of every handoff), before the first
-    // preview: that preview needs a target, and a saved one that has gone is never swapped for another.
-    function fetchHandoffTargets() {
-      return Promise.resolve(window.DotBridgeData.preferences()).then(function (res) {
-        return (res && res.ok !== false && res.handoff_targets) || null;
-      }).catch(function () {
-        return null;
-      });
-    }
-
-    function initialTarget(view) {
-      var ids = ((view && view.options) || []).map(function (o) { return o.id; });
-      if (view && view.default && ids.indexOf(view.default) !== -1) return view.default;
-      if (view && view.default_missing) return "";
-      return view && ids.indexOf(view.suggested) !== -1 ? view.suggested : "";
-    }
-
     /* ====== Handoff Card Continue Dialog (Step 3) ====== */
 
-    // Continue a card's work: the target picker of every handoff (the TargetView; each API that is set up is
-    // listed as its own kind, which is only sent the handoff file for advice), the folder the card's commit is
-    // checked out in, a preview, then the confirmation. Each time adds one record; none of it is a read.
+    var T = DotBridgeI18n.T;
+
+    function outcomeText(res) {
+      if (!res || res.outcome === "failed") return (res && res.error) || T("handoff.failed");
+      var outcome = res.outcome;
+      var label = (res.target && res.target.label) || "";
+      if (outcome === "prefilled") return T("handoff.outcome_prefilled", { label: label });
+      if (outcome === "started") return T("handoff.outcome_started", { label: label });
+      if (outcome === "folder") return T("handoff.outcome_folder");
+      if (outcome === "clipboard") return T("handoff.outcome_clipboard");
+      if (outcome === "advised") return T("handoff.outcome_advised", { label: label });
+      return T("handoff.failed");
+    }
+
+    function isAi(option) {
+      return Boolean(option && (option.kind === "app" || option.kind === "cli"));
+    }
+
+    // Only project cards ask where to continue after checkout.
+    function targetPicker(view) {
+      var row = el("div", "device-handoff-row");
+      var label = el("span", "device-dialog-label", T("handoff.target_label"));
+      var select = el("select", "remark-input setting-select device-handoff-select");
+      select.setAttribute("aria-label", T("handoff.target_label"));
+      row.appendChild(label);
+      row.appendChild(select);
+      var hint = el("div", "device-dialog-hint handoff-target-hint");
+      var missing = el("div", "handoff-default-missing is-hidden-el");
+      var current = view || { options: [] };
+
+      function option(id) {
+        return ((current && current.options) || []).filter(function (o) { return o.id === id; })[0] || null;
+      }
+
+      // Where the chosen target opens, when that is not simply the working folder below.
+      function paintHint() {
+        var chosen = option(select.value);
+        hint.textContent = !chosen ? ""
+          : chosen.kind === "file" ? T("handoff.hint_file")
+            : chosen.kind === "api" ? T("handoff.hint_api", { host: chosen.host || "" })
+            : isAi(chosen) && chosen.project ? T("handoff.hint_project", { project: chosen.project })
+              : isAi(chosen) && chosen.folder === "no" ? T("handoff.hint_no_folder")
+                : isAi(chosen) && chosen.folder === "unverified" ? T("handoff.hint_unverified") : "";
+      }
+
+      var blank = el("option", "", T("handoff.choose"));
+      blank.value = "";
+      blank.disabled = true;
+      select.appendChild(blank);
+      var suggest = !current.default && !current.default_missing ? current.suggested : null;
+      (current.options || []).forEach(function (o) {
+        var item = el("option", "", o.id === suggest ? T("handoff.suggested", { label: o.label }) : o.label);
+        item.value = o.id;
+        select.appendChild(item);
+      });
+      var pick = current.default || suggest;
+      select.value = option(pick) ? pick : "";
+      missing.textContent = current.default_missing
+        ? T("handoff.default_missing", { label: current.default_missing_label || current.default_missing }) : "";
+      missing.classList.toggle("is-hidden-el", !missing.textContent);
+      paintHint();
+      select.addEventListener("change", paintHint);
+      return {
+        row: row,
+        select: select,
+        hint: hint,
+        missing: missing,
+        value: function () { return select.value || ""; },
+        option: function () { return option(select.value); }
+      };
+    }
+
     function openContinueCardModal(msg, triggerBtn) {
       if (!msg || !msg.id || msg.from !== st.activePeerId || modalHost.isOpen()) return;
-      var Handoff = window.DotBridgeHandoff;
       var ticket = ++st.actionSerial;
       if (triggerBtn) triggerBtn.disabled = true;
 
@@ -4401,10 +4375,7 @@
         }
 
         var view = opts.targets || { options: [] };
-        // Continued before: the target it reached last, when this device still has it (as for a letter). An API it
-        // asked for advice is not preselected again: that did not continue it.
-        var picker = Handoff.targetPicker(view, Handoff.lastTarget((Array.isArray(msg.handoffs) ? msg.handoffs : [])
-          .filter(function (r) { return r && r.outcome !== "advised"; })));
+        var picker = targetPicker(view);
         var activePreview = null;
         var previewKey = "";
         var busy = false;
@@ -4436,7 +4407,7 @@
               body.appendChild(summaryEl);
             }
 
-            /* Where it goes: the picker of every handoff, and what the chosen one does */
+            /* Where it goes: the target and what it does */
             body.appendChild(picker.row);
             body.appendChild(picker.hint);
             body.appendChild(picker.missing);
@@ -4752,14 +4723,14 @@
             }
             if (res && res.ok !== false) {
               modal.close();
-              toast(Handoff.outcomeText(Object.assign({ target: { label: targetLabel(chosenTarget) } }, res)), 4000);
+              toast(outcomeText(Object.assign({ target: { label: targetLabel(chosenTarget) } }, res)), 4000);
               return;
             }
             // Nothing was opened anywhere else, and its review was used up: another preview for another try.
             activePreview = null;
             previewKey = "";
             if (previewWrap) previewWrap.classList.add("is-hidden-el");
-            showErr(res && res.outcome ? Handoff.outcomeText(res) : ((res && res.error) || t("op_failed")));
+            showErr(res && res.outcome ? outcomeText(res) : ((res && res.error) || t("op_failed")));
             syncButtons();
           }).catch(function () {
             if (seq !== reqSeq || !modal.isOpen()) return;
@@ -5234,180 +5205,30 @@
       if (textarea) textarea.focus();
     }
 
-    function openHandoffModal(msg, btn) {
-      if (msg.from !== st.activePeerId || modalHost.isOpen()) return;
+    function handoffMessage(msg, btn) {
+      if (msg.from !== st.activePeerId || btn.disabled) return;
       var ticket = ++st.actionSerial;
-      var Handoff = window.DotBridgeHandoff;
+      var values = { id: msg.id };
       btn.disabled = true;
-      fetchHandoffTargets().then(function (view) {
-        if (ticket !== st.actionSerial) {
-          btn.disabled = false;
-          return;
-        }
-        // Handed off before: the target it reached last, when this device still has it (as on a letter's card).
-        var again = Handoff.lastTarget(msg.handoffs);
-        var chosen = again && ((view && view.options) || []).some(function (o) { return o.id === again; })
-          ? again : initialTarget(view);
-        // Nothing chosen yet (the saved target has gone): the preview is made for "file", which is always there,
-        // and the picker shows no choice until one is made.
-        var currentValues = { id: msg.id, target: chosen || "file" };
-        return window.DotBridgeData.devicesPreview("handoff", currentValues).then(function (firstPreview) {
-          btn.disabled = false;
-          if (ticket !== st.actionSerial) return;
-          if (!firstPreview || firstPreview.ok === false) {
-            toast((firstPreview && firstPreview.error) || t("op_failed"));
-            return;
-          }
-          var activePreview = firstPreview;
-          var reqSeq = 0;
-          var picker = Handoff.targetPicker(firstPreview.targets || view, chosen);
-          var goalEl = el("div", "device-dialog-hint");
-          var cautionEl = el("div", "device-handoff-caution");
-          var folderEl = el("div", "device-dialog-field");
-          var rawEl = el("pre", "device-raw-pre");
-          var errEl = el("div", "device-dialog-error is-hidden-el");
-          errEl.setAttribute("role", "alert");
-          var modal = null;
-
-          function showError(text) {
-            errEl.textContent = text || "";
-            errEl.classList.toggle("is-hidden-el", !text);
-          }
-
-          function ready() {
-            var option = picker.option();
-            return Boolean(option && activePreview && activePreview.preview_hash
-              && currentValues.target === option.id
-              && (!Handoff.needsFolder(option) || activePreview.workspace_state === "linked"));
-          }
-
-          function syncConfirm() {
-            if (modal && modal.confirmBtn && !modal.isBusy()) modal.confirmBtn.disabled = !ready();
-          }
-
-          function paintPreview(p) {
-            goalEl.textContent = t("handoff_goal_brief");
-            var analysis = (p && p.analysis !== undefined) ? p.analysis : msg.analysis;
-            if (!analysis) {
-              var manualText = t("analysis_manual_notice");
-              if ((p && p.prior_risk) || msg.prior_risk) {
-                manualText += "\n" + priorRiskNote((p && p.prior_risk) || msg.prior_risk);
-              }
-              cautionEl.textContent = manualText;
-              cautionEl.classList.remove("is-low");
-            } else {
-              var risk = analysis.risk_level || "unknown";
-              var flags = riskFlags(analysis);
-              cautionEl.textContent = riskLabel(risk) + flags;
-              cautionEl.classList.toggle("is-low", risk === "low" && !flags);
-            }
-            rawEl.textContent = shownRaw(p && p.raw, msg.directory) || msg.body || "";
-            while (folderEl.firstChild) folderEl.removeChild(folderEl.firstChild);
-            folderEl.appendChild(Handoff.folderRow(p, {
-              buttonLabel: t("handoff_folder_btn"),
-              missingText: t("handoff_folder_none"),
-              onLink: function (linkBtn) {
-                linkBtn.disabled = true;
-                Handoff.chooseAndLink(p.workspace, function (folder) {
-                  return window.DotBridgeData.setDeviceHandoffFolder(folder);
-                }, function (error, cancelled) {
-                  linkBtn.disabled = false;
-                  if (cancelled) return;
-                  if (error) {
-                    showError(error);
-                    return;
-                  }
-                  repreview(currentValues.target);
-                });
-              }
-            }));
-            syncConfirm();
-          }
-
-          // A preview for the chosen target (it binds the target, the folder and the TargetView to the review).
-          function repreview(target) {
-            var nextValues = { id: msg.id, target: target || "file" };
-            var seq = ++reqSeq;
-            if (modal) modal.setBusy(true, t("processing"));
-            return window.DotBridgeData.devicesPreview("handoff", nextValues).then(function (nextP) {
-              if (seq !== reqSeq || !modal || !modal.isOpen()) return;
-              modal.setBusy(false, t("handoff_confirm_btn"));
-              if (!nextP || nextP.ok === false) {
-                showError((nextP && nextP.error) || t("op_failed"));
-                activePreview = null;
-                syncConfirm();
-                return;
-              }
-              currentValues = nextValues;
-              activePreview = nextP;
-              picker.set(nextP.targets, picker.value());
-              paintPreview(activePreview);
-            }).catch(function () {
-              if (seq !== reqSeq || !modal || !modal.isOpen()) return;
-              modal.setBusy(false, t("handoff_confirm_btn"));
-              showError(t("op_failed"));
-              activePreview = null;
-              syncConfirm();
-            });
-          }
-
-          modal = modalHost.open({
-            title: t("handoff_title"),
-            confirmLabel: t("handoff_confirm_btn"),
-            blockEnter: true,
-            build: function (body, api) {
-              var senderName = (activePreview.sender && activePreview.sender.name) ||
-                ((findDevice(msg.from) || {}).name) || "";
-              if (senderName) {
-                var senderGrid = el("div", "device-kv-grid");
-                addKv(senderGrid, t("kv_sender"), senderName, { full: true });
-                body.appendChild(senderGrid);
-              }
-              body.appendChild(picker.row);
-              body.appendChild(picker.hint);
-              body.appendChild(picker.missing);
-              body.appendChild(folderEl);
-              body.appendChild(goalEl);
-              body.appendChild(cautionEl);
-              body.appendChild(rawEl);
-              body.appendChild(el("div", "device-dialog-hint", t("handoff_note")));
-              body.appendChild(errEl);
-
-              picker.select.addEventListener("change", function () {
-                if (!api.isOpen() || picker.select.disabled) return;
-                showError("");
-                repreview(picker.value());
-              });
-            },
-            onConfirm: function (api) {
-              if (!ready()) return;
-              var option = picker.option();
-              picker.select.disabled = true;
-              api.setBusy(true, t("processing"));
-              window.DotBridgeData.devicesConfirm("handoff", currentValues, activePreview.preview_hash, true).then(function (res) {
-                if (!api.isOpen()) return;
-                picker.select.disabled = false;
-                if (res && res.ok) {
-                  api.close();
-                  toast(Handoff.outcomeText(Object.assign({ target: { label: option.label } }, res)), 4000);
-                  refresh();
-                  return;
-                }
-                // Nothing was opened anywhere else. Its review was used up: a new one for another try.
-                api.setBusy(false, t("handoff_confirm_btn"));
-                showError(res && res.outcome ? Handoff.outcomeText(res) : ((res && res.error) || t("op_failed")));
-                refresh();
-                repreview(currentValues.target);
-              }).catch(function () {
-                if (!api.isOpen()) return;
-                picker.select.disabled = false;
-                api.setBusy(false, t("handoff_confirm_btn"));
-                showError(t("op_failed"));
-              });
-            }
+      window.DotBridgeData.devicesPreview("handoff", values).then(function (plan) {
+        if (ticket !== st.actionSerial || !plan || !plan.ok) return plan;
+        if (!plan.workspace && plan.needs_folder) {
+          toast(t("handoff_folder_none"));
+          return window.DotBridgeData.chooseWorkdir(null).then(function (picked) {
+            if (!picked || !picked.path || ticket !== st.actionSerial) return picked;
+            return window.DotBridgeData.setDeviceHandoffFolder(picked.path);
           });
-          paintPreview(activePreview);
+        }
+        return window.DotBridgeData.devicesConfirm("handoff", values, plan.preview_hash, true).then(function (res) {
+          if (res && res.ok) {
+            toast(outcomeText(Object.assign({ target: { label: plan.label } }, res)), 4000);
+            refresh();
+          }
+          return res;
         });
+      }).then(function (res) {
+        btn.disabled = false;
+        if (ticket === st.actionSerial && res && res.ok === false) toast(res.error || t("op_failed"));
       }).catch(function () {
         btn.disabled = false;
         if (ticket === st.actionSerial) toast(t("op_failed"));

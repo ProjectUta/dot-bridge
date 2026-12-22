@@ -223,7 +223,7 @@ class HandoffTests(unittest.TestCase):
             opener.assert_not_called()
 
     def test_an_old_handed_off_letter_still_comes_back_after_a_day_until_migrated(self):
-        # The state of the version before the handoff redo, as long as migration.migrate_handoffs has not run.
+        # A handed-off letter whose receipt has not reached the remote.
         self.store.put(self.item)
         key = self.store.item_key(self.item)
         with self.store.edit() as state:
@@ -294,6 +294,13 @@ class HandoffTests(unittest.TestCase):
             for provider in providers:
                 self.assertFalse(tools.app_installed(provider))
 
+    def test_legacy_null_and_missing_target_are_different(self):
+        choose = handoff.handoff_target
+        data = self.store.data
+        self.assertEqual(choose(data, "claude", ["codex", "claude-cli"], settings={}), ("claude-cli", False))
+        self.assertEqual(choose(data, "claude", ["codex"], settings={"handoff_target": None}), ("file", True))
+        self.assertEqual(choose(data, "claude", [], settings={"handoff_target": "clipboard"}), ("clipboard", True))
+
     def test_available_targets_follow_what_is_installed(self):
         def prefix(config, backend):
             if backend not in clis:
@@ -323,7 +330,9 @@ class HandoffTests(unittest.TestCase):
                 self.assertEqual(available, listed)
                 view = handoff.targets({}, data, available=available)
                 self.assertEqual([o["id"] for o in view["options"]], [*listed, "file", "clipboard"])
-                # A saved target this device lost is never swapped for another (it used to fall back silently).
+                # Settings identify a missing tool, but direct handoff falls back to the first available one.
+                selected = listed[0] if missing else default or suggested
+                self.assertEqual(handoff.handoff_target(data, analysis, available), (selected, bool(default)))
                 self.assertEqual((view["default"], view["default_missing"], view["suggested"]),
                                  (default, missing, suggested))
         with patch("swall.tools.app_installed", return_value=False), \

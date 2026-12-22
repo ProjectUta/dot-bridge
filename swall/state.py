@@ -282,16 +282,14 @@ def handed(record):
 
 
 def handed_keys(state):
-    """Letters handed off to where they went (handed). They stay waiting and counted until they are marked as read,
-    but make neither the tray blink nor the window come up again, not after a day either: one notice a day after
-    says they are still not marked as read (handoff.remind). Another version of the letter is another key."""
+    """While waiting for a session or already handed off by an earlier version, do not alert again."""
     records = state.get("handoffs", {})
     return {key for key, rows in (records.items() if isinstance(records, dict) else ())
             if isinstance(rows, list) and any(handed(r) for r in rows)}
 
 
 def queued_reads(state):
-    """Letters and device messages marked as read whose receipt has not gone out yet (its undo window, no network):
+    """Letters and device messages marked as read whose receipt has not gone out yet (e.g. no network):
     they are read for the user, and the windows list them so. One whose receipt was refused waits again."""
     return {read_key(task) for task in state.get("outbox", {}).values()
             if isinstance(task, dict) and task.get("status") == "pending"} - {None}
@@ -747,10 +745,8 @@ class Store:
 
     @contextlib.contextmanager
     def finishing(self, item, status, *, require_pending=False, delivery=None):
-        """Allow a receipt to be queued against the pending item in the same state write. A handoff is not one of
-        these: it only adds to handoffs[key] (handoff.add_records). "handed_off" is still read in an older state
-        until the migration has moved it (migration.migrate_handoffs)."""
-        if status not in ("replied", "marked_read", "ignored", "read_elsewhere"):
+        """Queue a receipt and finish the pending item in the same state write."""
+        if status not in ("replied", "marked_read", "ignored", "handed_off", "read_elsewhere"):
             raise ValueError("未知的处理状态")
         with _mutex(self.guard), self._observe_write():
             state = self._load()
@@ -782,7 +778,13 @@ class Store:
                     # Ignored, it stays unread here underneath: unignore brings it back as it was, and a scan meanwhile
                     # does not take it as read elsewhere (its receipt is ticked on the remote).
                     state.get("local_unread", {}).pop(key, None)
-            if not different_blob and not keep_handoff:
+            if status == "handed_off":
+                state["handed_off_at"][key] = time.time()
+                state.setdefault("handoff_backends", {})[key] = item.get("handoff_backend", "claude")
+                if item.get("blob_id"):
+                    # Handing a letter off counts as having seen it.
+                    state["seen"].setdefault(self.key(item["repo"], item["filename"], item["blob_id"]), time.time())
+            elif not different_blob and not keep_handoff:
                 state["handed_off_at"].pop(key, None)
                 state.get("handoff_backends", {}).pop(key, None)
             if status == "read_elsewhere" and not keep_handoff:

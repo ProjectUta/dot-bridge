@@ -41,11 +41,11 @@ const target = {ok: true, group: null, filename: null, chat_open: false};
 const upgrade = {ok: true, available: true, can_upgrade: true, target_version: "2.0"};
 const settings = {ok: true, language: "en", theme: "light", backend: "claude", tray_enabled: true,
   options: [{id: "claude", label: "Claude"}, {id: "codex", label: "Codex"}], languages: [{id: "zh", label: "中文"}, {id: "en", label: "English"}],
-  handoff_targets: {options: [{id: "claude", label: "Claude", kind: "app", folder: "unverified", modes: ["new"], logged_in: null},
-             {id: "codex", label: "Codex", kind: "app", folder: "yes", modes: ["new"], logged_in: null},
-             {id: "file", label: "Just open the handoff folder", kind: "file", folder: "no", modes: ["folder"], logged_in: null},
+  handoff_targets: {options: [{id: "claude", label: "Claude", kind: "app", folder: "unverified", logged_in: null},
+             {id: "codex", label: "Codex", kind: "app", folder: "yes", logged_in: null},
+             {id: "file", label: "Just open the handoff folder", kind: "file", folder: "no", logged_in: null},
              {id: "clipboard", label: "Copy the handoff prompt and paste it into a session you are using", kind: "clipboard",
-              folder: "no", modes: ["clipboard"], logged_in: null}],
+              folder: "no", logged_in: null}],
     default: "claude", default_missing: null, default_missing_label: null, suggested: "claude"}, remarks: {}};
 const ok = message => () => ({ok: true, message});
 const sidebar = (api, search) => openPage("drawer.html", {search: search || "", api: Object.assign({
@@ -1035,283 +1035,26 @@ run(async () => {
 });
 """)
 
-    def test_a_letter_read_before_goes_again_and_its_record_says_what_was_done(self):
-        # A letter no longer waiting has "Hand off again…" from its record; each record line is a sentence.
+    def test_handoff_goes_directly_and_read_receipts_have_no_countdown(self):
         self.node(CHAT + r"""
-const rec = over => Object.assign({id: "r1", at: 1767315600, target: "codex", label: "Codex", mode: "new",
-  outcome: "prefilled", code: null, note: true}, over);
-chat.messages[0].handoffs = [rec({outcome: "legacy"})];
-chat.messages[2].handoffs = [rec({target: null, label: "Unknown target", outcome: "legacy", note: false})];
-const page = card();
+const calls = [];
+chat.messages[0].handoffs = [{outcome: "legacy", label: "Old target"}];
+const page = card({handoff: key => {
+  calls.push(key);
+  Object.assign(chat.messages[1], {pending: false, unread: false, read_by_me: true, read_pending: true,
+    outbox_id: "t2", undo_until: Date.now() / 1000 + 9});
+  return {ok: true, message: "Done"};
+}});
 run(async () => {
   await page.ready;
   await page.settle();
   await open(page, "Title 1.md");
-  const labels = all(".msg-actions .btn-soft").map(text);
-  assert.ok(labels.includes("Hand off again…") && !labels.includes("Hand off to AI…"), labels.join("|"));
-  assert.ok(text(one(".msg-handoff-text")).startsWith("Handed off to Codex by an older version · "));
-  assert.equal(text(one(".msg-handoff-note")), "Open handoff file");
-  await open(page, "Title 3.md");
-  assert.ok(text(one(".msg-handoff-text")).startsWith("Handed off by an older version (target unknown)"));
-  assert.equal(one(".msg-handoff-note"), null);
-  const say = r => window.DotBridgeHandoff.recordText(r).split(" · ")[0];
-  assert.deepEqual([say(rec({target: "file", label: "Just open the handoff folder", outcome: "folder"})),
-                    say(rec({target: "clipboard", label: "Copy the handoff prompt", outcome: "clipboard"})),
-                    say(rec({target: "clipboard", outcome: "failed"})), say(rec({outcome: "failed"})),
-                    say(rec({target: "file", outcome: "legacy"}))],
-                   ["Opened the handoff folder", "Copied the handoff prompt", "Could not copy the handoff prompt",
-                    "Handoff to Codex failed", "An older version opened the handoff folder"]);
-  assert.equal(window.DotBridgeHandoff.lastTarget([rec({target: "codex-cli"}), rec({outcome: "failed"})]), "codex-cli");
-  // Handed to a running session: waiting, picked up (when), none took it, or taken back before one did.
-  const session = over => rec(Object.assign({target: "claude-cli", label: "Claude Code CLI", mode: "running"}, over));
-  assert.deepEqual([say(session({outcome: "queued_for_session"})), say(session({outcome: "claimed"})),
-                    say(session({outcome: "unclaimed", code: "expired"})),
-                    say(session({outcome: "unclaimed", code: "session_ended"})),
-                    say(session({outcome: "unclaimed", code: "withdrawn"})),
-                    say(session({outcome: "unclaimed", code: "withdrawn_other"})),
-                    say(session({outcome: "unclaimed", code: "withdrawn_folder"}))],
-                   ["Handed to a running session, waiting for its next prompt",
-                    "Picked up by a session (maybe not on your own prompt)",
-                    "No session picked it up in 24 hours; you can hand it off elsewhere",
-                    "The chosen session ended without picking it up; you can hand it off elsewhere",
-                    "Taken back before a session picked it up: this letter was handed off elsewhere or dealt with",
-                    "Taken back before a session picked it up: another letter in the same handoff file was handed off "
-                    + "elsewhere or dealt with; you can hand this one off again",
-                    "Taken back before a session picked it up: the working folder no longer takes handoffs in; you can "
-                    + "hand it off elsewhere"]);
-  assert.equal(window.DotBridgeHandoff.lastTarget([rec({target: "codex-cli"}),
-                                                   session({outcome: "unclaimed", code: "withdrawn"})]), "codex-cli");
-});
-""")
-
-    def test_the_handoff_dialog_links_a_folder_saying_what_it_writes_and_keeps_the_letters_version(self):
-        self.node(CHAT + r"""
-const option = (id, label, kind, folder, extra) => Object.assign({id, label, kind, folder,
-  modes: [kind === "file" ? "folder" : "new"], logged_in: null}, extra);
-const view = {options: [option("claude", "Claude", "app", "unverified"),
-                        option("agy", "Antigravity", "app", "no", {project: "moon-7"}),
-                        option("codex", "Codex", "app", "yes"), option("file", "Just open the handoff folder", "file", "no")],
-  default: null, default_missing: null, default_missing_label: null, suggested: "codex"};
-const asked = [];
-let linked = false;
-const preview = refs => {
-  asked.push(copy(refs));
-  return {ok: true, token: "t" + asked.length, letters: [{group: "o/g", filename: "2.md", source: "pending", title: "Title 2.md"}],
-    groups: [{group: "o/g", label: "G", workspace: linked ? "/work/g" : null, workspace_state: linked ? "linked" : "missing",
-              reviewed_copy: "/data/g/.bridge"}], targets: copy(view), sessions: [], blocked: []};
-};
-const page = card({handoff_preview: preview, client_choose_workdir: () => ({path: "/work/g"}),
-                   client_link_workdir: () => { linked = true; return {ok: true}; }});
-run(async () => {
-  await page.ready;
-  await page.settle();
+  assert.ok(!one(".msg-handoff") && !all(".msg-actions button").some(b => text(b).includes("Hand off")));
   await open(page, "Title 2.md");
-  page.fire(all(".msg-actions .btn-soft").find(el => text(el) === "Hand off to AI…"), "click");
+  page.fire(all(".msg-actions .btn-soft").find(el => text(el) === "Hand off to AI"), "click");
   await page.settle();
-  const modal = one(".handoff-modal");
-  const select = modal.querySelector("select");
-  const hint = () => text(modal.querySelector(".handoff-target-hint"));
-  assert.equal(select.value, "codex");
-  assert.equal(text(modal.querySelector(".handoff-link-note")), window.DotBridgeI18n.T("groupadmin.workdir_card_desc"));
-  for (const [id, said] of [["agy", "Does not switch to the working folder; opens in the Antigravity project moon-7"],
-                            ["claude", "May not switch to the working folder (not verified)"], ["codex", ""]]) {
-    select.value = id;
-    page.fire(select, "change");
-    assert.equal(hint(), said);
-  }
-  assert.ok(modal.querySelector(".device-modal-confirm").disabled);   // an AI needs the folder first
-  page.fire(modal.querySelectorAll("button").find(el => text(el) === "Link a working folder…"), "click");
-  await page.settle();
-  // Previewed again with the version the card showed: one that came meanwhile is said, never handed off instead.
-  assert.deepEqual(asked, [[{group: "o/g", filename: "2.md", blob: "b2.md"}], [{group: "o/g", filename: "2.md", blob: "b2.md"}]]);
-  assert.ok(text(modal.querySelector(".handoff-folder-row")).includes("/work/g"));
-  assert.ok(modal.querySelector(".handoff-link-note"));               // what linking wrote stays said
-  assert.equal(modal.querySelector(".device-modal-confirm").disabled, false);
-});
-""")
-
-    def test_linking_from_the_handoff_dialog_offers_the_reminders_tick(self):
-        # Round three left it to this line (its review N4): linking a folder from the handoff dialog says what it
-        # writes and offers the working folder card's reminder tick, as the setup wizard's link dialog does; it
-        # starts as the card would (session_hooks), and what it says goes with the link. Once linked it stays where
-        # it was, greyed, saying what the folder has. Positive control: left as it was, linking writes the reminder.
-        self.node(CHAT + r"""
-const option = (id, label, kind, folder) => ({id, label, kind, folder, modes: [kind === "file" ? "folder" : "new"],
-  logged_in: null});
-const view = {options: [option("codex", "Codex", "app", "yes"), option("file", "Just open the handoff folder", "file", "no")],
-  default: null, default_missing: null, default_missing_label: null, suggested: "codex"};
-const calls = [];
-let linked = null;
-const preview = () => ({ok: true, token: "t" + calls.length, letters: [{group: "o/g", filename: "2.md", source: "pending",
-  title: "Title 2.md"}], groups: [{group: "o/g", label: "G", workspace: linked ? "/work/g" : null,
-  workspace_state: linked ? "linked" : "missing", reviewed_copy: "/data/g/.bridge", running_hooks: false,
-  session_hooks: linked ? linked.hooks : true}], targets: copy(view), sessions: [], blocked: []});
-const page = card({handoff_preview: preview, client_choose_workdir: () => ({path: "/work/g"}),
-                   client_link_workdir: (...args) => { calls.push(args); linked = {hooks: args[3]};
-                                                      return {ok: true, session_hooks: args[3]}; }});
-const dialog = async () => {
-  page.fire(all(".msg-actions .btn-soft").find(el => text(el) === "Hand off to AI…"), "click");
-  await page.settle();
-  return one(".handoff-modal");
-};
-run(async () => {
-  await page.ready;
-  await page.settle();
-  await open(page, "Title 2.md");
-  let modal = await dialog();
-  const tick = () => modal.querySelector(".handoff-link-tick input");
-  assert.equal(text(modal.querySelector(".handoff-link-tick")), window.DotBridgeI18n.T("groupadmin.workdir_hooks_label"));
-  assert.deepEqual([tick().checked, tick().disabled, tick().className], [true, false, "sheet-checkbox"]);
-  const row = modal.querySelector(".handoff-folder-row");
-  const before = [...row.children].map(el => el.className);
-  tick().checked = false;
-  page.fire(tick(), "change");
-  page.fire(modal.querySelectorAll("button").find(el => text(el) === "Link a working folder…"), "click");
-  await page.settle();
-  assert.deepEqual(calls, [["o/g", "/work/g", true, false]]);   // the tick goes with the link
-  assert.deepEqual([tick().checked, tick().disabled], [false, true]);   // what the folder has now, greyed
-  assert.deepEqual([...modal.querySelector(".handoff-folder-row").children].map(el => el.className),
-                   before.filter(name => name !== "btn-soft"));   // the tick and the note stay where they were
-  page.fire(modal.querySelector(".icon-close"), "click");
-  await page.settle();
-  // Positive control: the tick left as the card would have it, linking writes the reminder.
-  linked = null;
-  modal = await dialog();
-  page.fire(modal.querySelectorAll("button").find(el => text(el) === "Link a working folder…"), "click");
-  await page.settle();
-  assert.deepEqual(calls[1], ["o/g", "/work/g", true, true]);
-  assert.deepEqual([tick().checked, tick().disabled], [true, true]);
-});
-""")
-
-    def test_the_handoff_dialog_hands_to_a_running_session_once_the_user_ticks_its_hooks(self):
-        # Claude Code CLI can go to a session running in the working folder: the way and what it needs are in place
-        # from the start (nothing moves), unseen until chosen; without the folder's hooks for running sessions it
-        # cannot go, and only the user's tick here writes them (B5b; the working folder card has the same tick, to
-        # turn them off), saying what it writes. The reminder was off: ticked off again, both go off. The session
-        # chosen goes with the confirmation. Codex has one way only.
-        # Review N5 (round 4): unseen by its class, it keeps its room (the page below only sees the class).
-        found = re.search(r"\n\.handoff-running\.is-unseen \{([^}]*)\}", sheet("dotbridge.css"))
-        self.assertIsNotNone(found)
-        self.assertEqual(found[1].split(), ["visibility:", "hidden;"])
-        self.node(CHAT + r"""
-const option = (id, label, kind, modes) => ({id, label, kind, folder: kind === "file" ? "no" : "yes", modes, logged_in: null});
-const view = {options: [option("claude-cli", "Claude Code CLI", "cli", ["new", "running"]),
-                        option("codex-cli", "Codex CLI", "cli", ["new"]), option("file", "Just open the handoff folder", "file", ["folder"])],
-  default: null, default_missing: null, default_missing_label: null, suggested: "codex-cli"};
-let hooks = false;
-const linked = [], confirmed = [];
-const session = {id: "0123456789abcdef01234567", short: "c0ffee00", started_at: null, source: "resume", title: null,
-                 last_active: null, group: "o/g", tool: "claude-code", folder: "/work/g"};
-const preview = () => ({ok: true, token: hooks ? "t2" : "t1", blocked: [], targets: copy(view), sessions: [session],
-  letters: [{group: "o/g", filename: "2.md", source: "pending", title: "Title 2.md"}],
-  groups: [{group: "o/g", label: "G", workspace: "/work/g", workspace_state: "linked", reviewed_copy: "/data/g/.bridge",
-            running_hooks: hooks, session_hooks: hooks}]});
-const page = card({handoff_preview: preview,
-  client_link_workdir: (group, folder, confirmed, reminder, on) => {
-    linked.push([group, folder, confirmed, reminder, on]); hooks = on;
-    return {ok: true, group, workdir: folder, session_hooks: on, running_hooks: on}; },
-  handoff_confirm: (...args) => { confirmed.push(args);
-    return {ok: true, target: {id: "claude-cli", label: "Claude Code CLI"}, mode: "running", blocked: [], groups: ["o/g"],
-            results: [{group: "o/g", filename: "2.md", blob: null, outcome: "queued_for_session"}]}; }});
-run(async () => {
-  await page.ready;
-  await page.settle();
-  await open(page, "Title 2.md");
-  page.fire(all(".msg-actions .btn-soft").find(el => text(el) === "Hand off to AI…"), "click");
-  await page.settle();
-  const modal = one(".handoff-modal");
-  const [target, mode] = modal.querySelectorAll("select");
-  const running = modal.querySelector(".handoff-running");
-  const confirm = modal.querySelector(".device-modal-confirm");
-  assert.equal(target.value, "codex-cli");
-  assert.ok(mode.disabled);
-  assert.ok(mode.title.includes("Copy the handoff prompt"));
-  assert.ok(running.classList.contains("is-unseen"));                  // there already, unseen
-  assert.equal(running.getAttribute("style"), null);                  // by its class: no style from the page
-  target.value = "claude-cli";
-  page.fire(target, "change");
-  assert.equal(mode.disabled, false);
-  mode.value = "running";
-  page.fire(mode, "change");
-  assert.equal(running.classList.contains("is-unseen"), false);
-  assert.ok(text(running).includes("An idle session does not wake up by itself"));
-  assert.ok(confirm.disabled);                                        // the folder's hooks are off
-  const tick = running.querySelector(".handoff-hooks-row input");
-  assert.equal(text(tick.closest("label")), window.DotBridgeI18n.T("groupadmin.workdir_running_label"));
-  assert.equal(text(running.querySelector(".handoff-running-note")), window.DotBridgeI18n.T("handoff.running_hooks_desc"));
-  assert.ok(text(running.querySelector(".handoff-running-note")).includes("Where the letter reminder is off, it goes in too"));
-  tick.checked = true;
-  page.fire(tick, "change");
-  await page.settle();
-  assert.deepEqual(linked, [["o/g", "/work/g", true, null, true]]);
-  assert.equal(confirm.disabled, false);
-  assert.ok(running.querySelector(".handoff-hooks-row input").checked);   // the tick stays where it was
-  // Ticked off again: the reminder was off before, so both go off; then on again for the handoff.
-  running.querySelector(".handoff-hooks-row input").checked = false;
-  page.fire(running.querySelector(".handoff-hooks-row input"), "change");
-  await page.settle();
-  assert.ok(confirm.disabled);
-  running.querySelector(".handoff-hooks-row input").checked = true;
-  page.fire(running.querySelector(".handoff-hooks-row input"), "change");
-  await page.settle();
-  assert.deepEqual(linked, [["o/g", "/work/g", true, null, true], ["o/g", "/work/g", true, false, false],
-                            ["o/g", "/work/g", true, null, true]]);
-  const sessions = running.querySelector(".handoff-session-row select");
-  assert.deepEqual(sessions.options.map(o => [o.value, text(o)]),
-                   [["", "The next session to speak in this folder"], [session.id, "Session c0ffee00"]]);
-  sessions.value = session.id;
-  page.fire(sessions, "change");
-  page.fire(confirm, "click");
-  await page.settle();
-  assert.deepEqual(confirmed, [["t2", "claude-cli", "running", session.id]]);
-  assert.equal(toast(), "Handed to a running session: it goes in with the next thing you say there");
-});
-""")
-
-    def test_a_chosen_session_that_ended_is_listed_again_without_it(self):
-        # Review N3: the session chosen ended before the confirmation: the dialog says so and lists the sessions
-        # again (that one gone, the next session to speak chosen instead), and nothing moves.
-        self.node(CHAT + r"""
-const option = (id, label, kind, modes) => ({id, label, kind, folder: kind === "file" ? "no" : "yes", modes, logged_in: null});
-const view = {options: [option("claude-cli", "Claude Code CLI", "cli", ["new", "running"]),
-                        option("file", "Just open the handoff folder", "file", ["folder"])],
-  default: "claude-cli", default_missing: null, default_missing_label: null, suggested: "claude-cli"};
-const session = {id: "0123456789abcdef01234567", short: "c0ffee00", started_at: null, source: null, title: null,
-                 last_active: null, group: "o/g", tool: "claude-code", folder: "/work/g"};
-let sessions = [session], previews = 0;
-const confirmed = [];
-const gone = "The session you chose has ended. Choose another one, or the next session to speak in this folder.";
-const page = card({
-  handoff_preview: () => { previews += 1; return {ok: true, token: "t1", blocked: [], targets: copy(view),
-    sessions: copy(sessions), letters: [{group: "o/g", filename: "2.md", source: "pending", title: "Title 2.md"}],
-    groups: [{group: "o/g", label: "G", workspace: "/work/g", workspace_state: "linked",
-              reviewed_copy: "/data/g/.bridge", running_hooks: true, session_hooks: true}]}; },
-  handoff_confirm: (...args) => { confirmed.push(args); sessions = [];
-    return {ok: false, code: "session_gone", error: gone, target: {id: "claude-cli", label: "Claude Code CLI"},
-            mode: "running", blocked: [], groups: ["o/g"],
-            results: [{group: "o/g", filename: "2.md", blob: null, outcome: "failed", code: "session_gone", error: gone}]}; }});
-run(async () => {
-  await page.ready;
-  await page.settle();
-  await open(page, "Title 2.md");
-  page.fire(all(".msg-actions .btn-soft").find(el => text(el) === "Hand off to AI…"), "click");
-  await page.settle();
-  const modal = one(".handoff-modal");
-  const mode = modal.querySelector(".handoff-mode-row select");
-  mode.value = "running";
-  page.fire(mode, "change");
-  const pick = () => modal.querySelector(".handoff-session-row select");
-  pick().value = session.id;
-  page.fire(pick(), "change");
-  page.fire(modal.querySelector(".device-modal-confirm"), "click");
-  await page.settle();
-  assert.deepEqual(confirmed, [["t1", "claude-cli", "running", session.id]]);
-  assert.equal(previews, 2);                                              // listed again
-  assert.deepEqual(pick().options.map(o => o.value), [""]);              // without the one that ended
-  assert.equal(pick().value, "");
-  assert.ok(text(modal).includes(gone));                                  // what the confirmation said stays
-  assert.equal(modal.querySelector(".device-modal-confirm").disabled, false);
+  assert.deepEqual(calls, ["q2"]);
+  assert.ok(!one("[data-undo-until]") && !one(".msg-handoff"));
 });
 """)
 
@@ -1371,13 +1114,13 @@ run(async () => {
   assert.equal(text(cards()[3].querySelector(".msg-title")), "Renamed");
   // Read: nothing is said, the actions go grey where they are, and the card is the same one.
   const actions = () => second.querySelectorAll(".msg-actions .btn-soft").map(el => [text(el), el.disabled]);
-  assert.deepEqual(actions(), [["Mark as read", false], ["Hand off to AI…", false], ["Ignore", false], ["Add reply", false]]);
+  assert.deepEqual(actions(), [["Mark as read", false], ["Hand off to AI", false], ["Ignore", false], ["Add reply", false]]);
   page.fire(second.querySelector(".msg-actions .btn-soft"), "click");
   Object.assign(chat.messages[1], {pending: false, unread: false, read_by_me: true, queue_key: null, handoff_ready: undefined, reply_count: 1});
   marked.resolve({ok: true});
   await page.settle();
   assert.ok(same(cards(), before));
-  assert.deepEqual(actions(), [["Mark as read", true], ["Hand off to AI…", true], ["Ignore", true], ["Add reply", true]]);
+  assert.deepEqual(actions(), [["Mark as read", true], ["Hand off to AI", true], ["Ignore", true], ["Add reply", true]]);
   assert.equal(toast(), "");
   await open(page, "Title 2.md");                                      // closed and opened again: they are gone
   await open(page, "Title 2.md");
@@ -1625,12 +1368,12 @@ run(async () => {
     def test_a_handoff_or_an_ignore_that_fails_is_said(self):
         self.node(CHAT + r"""
 const refused = () => ({ok: false, error: ""});
-const page = card({handoff_preview: refused, ignore: refused});
+const page = card({handoff: refused, ignore: refused});
 run(async () => {
   await page.ready;
   await page.settle();
   await open(page, "Title 2.md");
-  for (const [label, said] of [["Hand off to AI…", "Could not hand off"], ["Ignore", "Could not ignore"]]) {
+  for (const [label, said] of [["Hand off to AI", "Could not hand off"], ["Ignore", "Could not ignore"]]) {
     page.fire(all(".msg-actions .btn-soft").find(el => text(el) === label), "click");
     await page.settle();
     assert.equal(toast(), said);
@@ -1645,9 +1388,9 @@ run(async () => {
         self.node(CHAT + r"""
 chat.messages[1].key_points = ["A point"];
 run(async () => {
-  for (const [lang, labels] of [["en", ["Mark as read", "Hand off to AI…", "Ignore", "Add reply"]],
-                                ["zh", ["标为已读", "转到 AI…", "忽略", "追加回复"]],
-                                ["ja", ["既読にする", "AI に引き継ぐ…", "無視", "返信を追加"]]]) {
+  for (const [lang, labels] of [["en", ["Mark as read", "Hand off to AI", "Ignore", "Add reply"]],
+                                ["zh", ["标为已读", "转到 AI", "忽略", "追加回复"]],
+                                ["ja", ["既読にする", "AI に引き継ぐ", "無視", "返信を追加"]]]) {
     const page = card({client_handshake: () => ({ok: true, language: lang}), get_state: () => ({ok: true, language: lang})});
     await page.ready;
     await page.settle();
@@ -1655,8 +1398,7 @@ run(async () => {
     const dig = one(".ai-digest");
     const kids = () => [...dig.children];
     const at = selector => kids().findIndex(el => el.matches(selector));
-    const order = () => [".ai-digest-head", ".msg-full-body", ".msg-actions", ".msg-record-status",
-                         ".msg-handoff:not(.msg-record-status)"].map(at);
+    const order = () => [".ai-digest-head", ".msg-full-body", ".msg-actions", ".msg-record-status"].map(at);
     const before = order();
     assert.ok(before.every(i => i >= 0), lang + ": " + before);
     assert.deepEqual([...before].sort((a, b) => a - b), before, lang);   // digest, text, buttons, records
@@ -1666,128 +1408,8 @@ run(async () => {
     page.fire(row.querySelectorAll("button").find(b => text(b) === labels[3]), "click");   // Add reply
     await page.settle();
     assert.ok(parts.every((el, i) => kids()[i] === el), lang);          // the same parts, in their places
-    assert.ok(at(".replies-wrap") > at(".msg-handoff:not(.msg-record-status)"), lang);   // what opens comes below
+    assert.ok(at(".replies-wrap") > at(".msg-record-status"), lang);   // what opens comes below
     assert.ok(dig.querySelector(".msg-actions") === row, lang);
-    page.close && page.close();
-  }
-});
-""")
-
-    def test_a_letter_marked_as_read_from_its_buttons_counts_down_in_that_place(self):
-        # The row may be far from the title row (after a long text, kept at the feed's edge): the countdown takes the
-        # place of the button that was pressed, as wide, and the other buttons stay. Pressed, the letter waits again
-        # with the button back in its place; once the window is over, the button is grey there.
-        self.node(CHAT + r"""
-const waiting = {pending: true, unread: true, queue_key: "q2", read_by_me: false, read_pending: false, outbox_id: null,
-                 undo_until: null};
-const cancels = [];
-const queued = () => {
-  Object.assign(chat.messages[1], {pending: false, unread: false, queue_key: null, read_by_me: true, read_pending: true,
-                                   outbox_id: "t2", undo_until: Date.now() / 1000 + 9.5});
-  return {ok: true, queued: true, groups: ["o/g"]};
-};
-run(async () => {
-  for (const [lang, labels, undo] of [["en", ["Mark as read", "Hand off to AI…", "Ignore", "Add reply"], "Read · Undo (10s)"],
-                                      ["zh", ["标为已读", "转到 AI…", "忽略", "追加回复"], "已读 · 撤销（10 秒）"],
-                                      ["ja", ["既読にする", "AI に引き継ぐ…", "無視", "返信を追加"], "既読 · 元に戻す（10 秒）"]]) {
-    Object.assign(chat.messages[1], waiting);
-    const page = card({client_handshake: () => ({ok: true, language: lang}), get_state: () => ({ok: true, language: lang}),
-      mark_read: queued, client_mark_read: queued,
-      client_cancel_outbox: ids => {
-        cancels.push(ids);
-        Object.assign(chat.messages[1], waiting);
-        return {ok: true, results: [{id: ids[0], outcome: "cancelled", group: "o/g", filename: "2.md", kind: "read"}],
-                groups: ["o/g"]};
-      }});
-    await page.ready;
-    await page.settle();
-    await open(page, "Title 2.md");
-    const buttons = () => one(".msg-actions").querySelectorAll("button");
-    const shown = () => buttons().map(b => [text(b), b.disabled]);
-    const widest = labels[0] + "\n" + undo;
-    assert.deepEqual(shown(), labels.map(l => [l, false]), lang);
-    assert.equal(buttons()[0].getAttribute("data-widest"), widest, lang);
-    const mark = async () => {
-      page.fire(buttons()[0], "click");
-      await page.settle();
-      await window.DotBridgeV2.refresh();                 // the event that brings the snapshot with the receipt
-      await page.settle();
-    };
-    await mark();
-    const slot = buttons()[0];
-    assert.deepEqual(shown(), [[undo, false], [labels[1], true], [labels[2], true], [labels[3], false]], lang);
-    assert.ok(slot.hasAttribute("data-undo-until") && slot.getAttribute("data-widest") === widest, lang);
-    assert.ok(!one(".msg-meta [data-undo-until]"), lang);               // only there: one countdown on the screen
-    page.fire(slot, "click");
-    await page.settle();
-    assert.deepEqual(cancels.at(-1), ["t2"], lang);
-    assert.deepEqual(shown(), labels.map(l => [l, false]), lang);       // waiting again, each button in its place
-    assert.equal(all("[data-undo-until]").length, 0, lang);
-    await mark();
-    chat.messages[1].undo_until = Date.now() / 1000 - 1;                // its window over
-    await window.DotBridgeV2.refresh();
-    await page.settle();
-    assert.deepEqual(shown()[0], [labels[0], true], lang);
-    assert.equal(buttons()[0].getAttribute("data-widest"), widest, lang);
-    page.close && page.close();
-  }
-});
-""")
-
-    def test_an_open_letter_counts_down_only_where_it_was_marked_as_read(self):
-        # One countdown on the screen. Open, a letter counts down in its button row, where "Mark as read" is, and
-        # its title row already says what it will once the window is over; closed, it counts down in its title row,
-        # and opened again in its button row. A letter of one's own on its way out counts down in its title row,
-        # open or not: its row has no place for it. Nor has the row of a letter opened when it could not be marked
-        # as read and marked while open (nothing joins the row of an open letter): its title row counts down.
-        self.node(CHAT + r"""
-const queued = () => {
-  Object.assign(chat.messages[1], {pending: false, unread: false, queue_key: null, read_by_me: true, read_pending: true,
-                                   outbox_id: "t2", undo_until: Date.now() / 1000 + 9.5});
-  return {ok: true, queued: true, groups: ["o/g"]};
-};
-run(async () => {
-  for (const [lang, read, syncing] of [["en", "Mark as read", "Read · Syncing"], ["zh", "标为已读", "已读 · 同步中"],
-                                       ["ja", "既読にする", "既読 · 同期中"]]) {
-    Object.assign(chat.messages[1], {pending: true, unread: true, queue_key: "q2", read_by_me: false,
-                                     read_pending: false, outbox_id: null, undo_until: null});
-    chat.messages[0] = letter("1.md");
-    chat.messages[3] = letter("4.md", {sender: "me", to: ["ann"], send_pending: true, outbox_id: "t4",
-                                       undo_until: Date.now() / 1000 + 9.5});
-    const page = card({client_handshake: () => ({ok: true, language: lang}), get_state: () => ({ok: true, language: lang}),
-      mark_read: queued, client_mark_read: queued});
-    await page.ready;
-    await page.settle();
-    // In the card: [countdowns, one in the title row, one in the button row, the title row's Syncing]
-    const said = n => [cards()[n].querySelectorAll("[data-undo-until]").length,
-                       Boolean(cards()[n].querySelector(".msg-meta [data-undo-until]")),
-                       Boolean(cards()[n].querySelector(".msg-actions [data-undo-until]")),
-                       text(cards()[n].querySelector(".msg-meta .pill-read"))];
-    await open(page, "Title 2.md");
-    page.fire(one(".msg-actions").querySelectorAll("button").find(b => text(b) === read), "click");
-    await page.settle();
-    await window.DotBridgeV2.refresh();                   // the event that brings the snapshot with the receipt
-    await page.settle();
-    assert.deepEqual(said(2), [1, false, true, syncing], lang);
-    await open(page, "Title 2.md");                       // closed
-    assert.deepEqual(said(2), [1, true, false, ""], lang);
-    await open(page, "Title 2.md");                       // and opened again
-    assert.deepEqual(said(2), [1, false, true, syncing], lang);
-    assert.deepEqual(said(4), [1, true, false, ""], lang);
-    await open(page, "Title 4.md");
-    assert.deepEqual(said(4), [1, true, false, ""], lang);
-    assert.deepEqual(said(2), [1, true, false, ""], lang);
-    // Opened when it could not be marked as read (it was read), then marked from the sidebar while open
-    const first = () => cards()[1];
-    await open(page, "Title 1.md");
-    assert.equal(text(first().querySelector(".msg-title")), "Title 1.md", lang);
-    assert.ok(first().querySelector(".msg-actions") && !first().querySelector("[data-read-for]"), lang);
-    Object.assign(chat.messages[0], {read_by_me: true, read_pending: true, outbox_id: "t1",
-                                     undo_until: Date.now() / 1000 + 9.5});
-    await window.DotBridgeV2.refresh();
-    await page.settle();
-    assert.ok(first().querySelector(".msg-actions"), lang);                 // still open
-    assert.deepEqual(said(1), [1, true, false, ""], lang);
     page.close && page.close();
   }
 });

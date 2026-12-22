@@ -57,10 +57,8 @@ ALLOWED = {
         "the installer stops at a tray_enabled that is neither true nor false instead of reading it as off",
     ("install_snapshot.py", 'previous["tray_enabled"]'):
         "the installer stops at a tray_enabled that is neither true nor false instead of reading it as off",
-    ("swall/migration.py", '"handoff_target" in settings'):
-        'the old "not set" (null): moved to a target chosen each time',
-    ("swall/migration.py", 'settings["handoff_target"]'):
-        'the old "not set" (null): moved to a target chosen each time',
+    ("swall/handoff.py", '"handoff_target" in settings'):
+        "a saved null means file on older installations, an absent key means use the recommendation",
     ("swall/maintenance.py", 'settings.get("device_save_dir")'):
         "a portable copy's uninstaller keeps the folders the saved paths name; one that is not a path is skipped",
     ("swall/maintenance.py", 'settings.get("default_workdir")'):

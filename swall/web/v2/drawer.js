@@ -1154,7 +1154,6 @@
   function showToast(text, duration) {
     if (!text) return;
     toastEl.textContent = String(text);
-    toastEl.classList.remove("has-action");
     window.DotBridgeData.placeToast(toastEl, toastAnchors());
     toastEl.classList.add("is-show");
     clearTimeout(toastTimer);
@@ -1163,48 +1162,6 @@
     }, typeof duration === "number" && duration > 0 ? duration : 2400);
   }
 
-  // A toast with Undo for read receipts just queued (their undo window): it stays while the window lasts, and so
-  // does a docked sidebar, a toast being a hold (critic S9). Undo takes back each (client_cancel_outbox).
-  function showUndoToast(text, tasks) {
-    var ids = tasks.map(function (task) { return task.id; });
-    var until = Math.max.apply(null, tasks.map(function (task) { return task.undo_until || 0; }));
-    var left = until - Date.now() / 1000;
-    if (!ids.length || !(left > 0)) {
-      showToast(text, 3800);
-      return;
-    }
-    toastEl.textContent = String(text) + " ";
-    var undoBtn = document.createElement("button");
-    undoBtn.type = "button";
-    undoBtn.className = "toast-action";
-    undoBtn.textContent = T("shell.batch_undo_btn");
-    undoBtn.addEventListener("click", function () {
-      undoBtn.disabled = true;
-      Promise.resolve(window.DotBridgeData.cancelOutbox(ids)).then(function (res) {
-        var rows = res && Array.isArray(res.results) ? res.results : [];
-        function count(outcome) {
-          return rows.filter(function (row) { return row.outcome === outcome; }).length;
-        }
-        // Being pushed right now is not pushed already: its result is not known yet. Gone ones were taken back.
-        var busy = count("busy"), late = count("already_delivered");
-        showToast(!res || res.ok === false ? ((res && res.error) || T("shell.batch_read_failed"))
-          : busy ? TN("shell.batch_undo_busy", busy)
-          : late ? TN("shell.batch_undo_partial", late) : T("shell.batch_undone"), 3800);
-        refresh();
-      }).catch(function () {
-        showToast(T("shell.batch_read_failed"), 3800);
-      });
-    });
-    toastEl.appendChild(undoBtn);
-    toastEl.classList.add("has-action");
-    window.DotBridgeData.placeToast(toastEl, toastAnchors());
-    toastEl.classList.add("is-show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () {
-      toastEl.classList.remove("is-show");
-      toastEl.classList.remove("has-action");
-    }, Math.ceil(left * 1000));
-  }
 
   // What keeps a docked sidebar out while the pointer is away (client_drawer_hold): typing in a field, an input
   // method composing, the open list of a select, a menu, a dialog or card, a toast, and whatever withHold or
@@ -2616,31 +2573,11 @@
     if (res.ok === false) {
       return res.error || res.message || failedText;
     }
+    if (action === "handoff" && res.message) return res.message;
     if (done > 0) {
       return TN(action === "markRead" ? "shell.batch_read_done" : "shell.batch_handoff_done", done);
     }
     return res.message || T(action === "markRead" ? "shell.batch_read_marked" : "shell.batch_handoff_created");
-  }
-
-  // The selected letters in the shared handoff dialog (handoff_dialog.js): one preview, one target for all.
-  function openBatchHandoff(keys) {
-    var rows = getVisiblePendingLetters(state.data, state.pendingLead).filter(function (p) {
-      return keys.indexOf(p.queue_key) !== -1;
-    });
-    closeContextMenu();
-    if (!rows.length) return;
-    state.batchBusy = true;
-    window.DotBridgeHandoff.open({
-      refs: rows.map(function (p) { return { group: p.group, filename: p.filename, blob: p.blob || null }; }),
-      onDone: function (res) {
-        clearPendingSelection();
-        showToast(window.DotBridgeHandoff.outcomeText(res), 3800);
-      },
-      onSettled: refresh
-    }).then(function (res) {
-      state.batchBusy = false;
-      if (res && res.ok === false) showToast(res.error || T("shell.batch_handoff_failed"), 3800);
-    });
   }
 
   function runPendingBatchAction(action) {
@@ -2650,19 +2587,15 @@
       closeContextMenu();
       return;
     }
-    if (action !== "markRead") {
-      openBatchHandoff(keys);
-      return;
-    }
-    if (keys.length > 1) {
+    if (action === "markRead" && keys.length > 1) {
       askBatchRead(keys);
       return;
     }
-    markReadBatch(keys);
+    runBatch(keys, action);
   }
 
   // Several letters at once: one confirmation that says how many, and which of them are archived (the last to read
-  // them). One letter is not asked: its undo window stands in for that.
+  // them). One letter goes immediately.
   var readAskHost = null;
   function askBatchRead(keys) {
     var rows = getVisiblePendingLetters(state.data, state.pendingLead).filter(function (p) {
@@ -2686,17 +2619,16 @@
       },
       onConfirm: function (api) {
         api.close();
-        markReadBatch(keys);
+        runBatch(keys, "markRead");
       }
     });
   }
 
-  function markReadBatch(keys) {
-    var action = "markRead";
+  function runBatch(keys, action) {
     state.batchBusy = true;
     setContextMenuBusy(true);
 
-    var op = window.DotBridgeData.markReadMany(keys);
+    var op = action === "markRead" ? window.DotBridgeData.markReadMany(keys) : window.DotBridgeData.handoffMany(keys);
 
     Promise.resolve(op).then(function (res) {
       state.batchBusy = false;
@@ -2708,8 +2640,7 @@
         (Array.isArray(res.failed) && res.failed.length > 0)
       );
       var message = formatBatchToast(action, res, keys.length);
-      if (res && Array.isArray(res.tasks) && res.tasks.length) showUndoToast(message, res.tasks);
-      else showToast(res && res.queued ? T("shell.batch_queued", { message: message }) : message, hasFailure ? 3800 : 2400);
+      showToast(res && res.queued ? T("shell.batch_queued", { message: message }) : message, hasFailure ? 3800 : 2400);
       clearPendingSelection();
       if (!res || !res.queued) refresh();
     }).catch(function () {
@@ -5084,8 +5015,7 @@
     }
   }
 
-  // The target the handoff dialog preselects (TargetView, the backend's list with its own labels). Nothing saved:
-  // its suggestion. A saved one this device no longer has is shown as such, never replaced by another.
+  // Show the saved target or the recommendation, and flag a missing tool.
   function renderHandoffDefault(view) {
     var options = (view && Array.isArray(view.options)) ? view.options : [];
     if (!options.length) {   // nothing read yet
@@ -6391,10 +6321,7 @@
     workdirUnlinkBtnEl.disabled = busy || !linked;
     workdirUnlinkBtnEl.classList.toggle("is-unoffered", !linked);
     workdirHooksEl.disabled = busy;
-    // The hooks for running sessions go with the reminder: off while it is. Ticked off, it is there to tick on
-    // again only for that folder while the reminder stays on (runningOff); else only the handoff dialog writes them.
-    workdirRunningEl.disabled = busy || !(target && target.workdir && target.hooks
-                                          && (target.running || target.runningOff === target.workdir));
+    workdirRunningEl.disabled = busy || !linked;
     syncWorkdirFound(workdirFoundEl, busy, target && target.workdir);
     workdirCardEl.setAttribute("aria-busy", busy ? "true" : "false");
   }
@@ -6466,7 +6393,7 @@
     sayText(workdirNowEl, function () { return target.workdir || T("groupadmin.workdir_none"); });
     workdirHooksEl.checked = Boolean(target.hooks);
     workdirRunningEl.checked = Boolean(target.running);
-    workdirRunningRowEl.classList.toggle("is-hidden-el", !target.runningShown);
+    workdirRunningRowEl.classList.toggle("is-hidden-el", !target.workdir);
     syncWorkdirButtons();
   }
 
@@ -6499,7 +6426,7 @@
     });
   }
 
-  // What is modal on the page: the sidebar's dialogs (those of a device and of the handoff are the same kind), the
+  // What is modal on the page: the sidebar's dialogs, the
   // update dialogs and their questions, the question on closing.
   function dialogsOnScreen() {
     return Array.prototype.slice.call(document.querySelectorAll(
@@ -6508,10 +6435,7 @@
 
   // hooks: the reminder's tick as the backend has it (the hook in the linked folder now; with none linked, whether
   // linking adds it: when Claude is the analysis backend). Not known (the call failed): not ticked, so that nothing
-  // is written into the folder unless the user ticks it. running: the linked folder has the hooks for running
-  // sessions. Their tick is there only then (only the handoff dialog's tick writes them; here they can be turned
-  // off, and on again at once), and stays while the card is open, greyed once the folder changes or the reminder
-  // goes off.
+  // is written into the folder unless the user ticks it. running: the linked folder has the hooks for running sessions.
   function showWorkdirCard(groupObj, found, instant, hooks, running) {
     var fresh = findGroupByKey(groupObj.group) || groupObj;
     state.workdirTarget = {
@@ -6520,8 +6444,6 @@
       workdir: typeof fresh.workdir === "string" && fresh.workdir ? fresh.workdir : null,
       hooks: hooks === true,
       running: Boolean(running),
-      runningShown: Boolean(running),
-      runningOff: null,
       own: false
     };
     state.workdirBusy = false;
@@ -6618,7 +6540,6 @@
       target.workdir = typeof res.workdir === "string" && res.workdir ? res.workdir : folder;
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : hooks;
       target.running = res.running_hooks === true;
-      target.runningOff = null;
       target.own = true;
       workdirInputEl.value = "";
       setBoxMessage(workdirErrorEl, "");
@@ -6636,7 +6557,6 @@
     callWorkdir(function () { return window.DotBridgeData.unlinkWorkdir(target.group); }, function () {
       target.workdir = null;
       target.running = false;
-      target.runningOff = null;
       target.own = true;
       // The folder unlinked goes into an empty field, so Link brings it back; what the user typed stays.
       if (!workdirInputEl.value.trim()) workdirInputEl.value = unlinked;
@@ -6663,7 +6583,6 @@
     callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, want); }, function (res) {
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : want;
       target.running = res.running_hooks === true;
-      target.runningOff = null;
       target.own = true;
       renderWorkdirCard();
       state.lastRenderSig = "";
@@ -6682,7 +6601,6 @@
     callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, null, want); }, function (res) {
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : target.hooks;
       target.running = res.running_hooks === true;
-      target.runningOff = target.running ? null : folder;
       target.own = true;
       renderWorkdirCard();
       state.lastRenderSig = "";

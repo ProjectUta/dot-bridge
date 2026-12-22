@@ -1,18 +1,12 @@
 """在状态锁和设置锁内迁移旧群键；所有目标先校验，逐文件原子发布。"""
 import copy
-import hashlib
 import json
 from contextlib import ExitStack
-import time
-import uuid
 
 from . import backends, changes, locations
-from .groups import delivery_guard, group_key, normalize
+from .groups import group_key, normalize
 from .settings import PER_GROUP
-from .state import LockBusy, Store, _mutex, read_json, write_json, write_text_atomic
-
-HANDOFF_BACKUP = "state.json.pre-handoff-v2"
-_QUEUE_FIELDS = ("handed_off", "handoff_backend", "handed_off_at")
+from .state import Store, _mutex, read_json, write_json, write_text_atomic
 
 
 def _rekey(mapping, convert):
@@ -160,177 +154,6 @@ def migrate(store, repos, config_path=None):
             except OSError:
                 pass  # 整个目录不可写时，扫描仍会将失败原因交给 health。
             raise ValueError(f"群键迁移失败：{error}") from error
-    try:
-        migrate_handoffs(store, repos)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-        # The old state still works as it did (state.put, Store.finishing); the next run tries again.
-        store.log(f"转交记录迁移失败：{error}")  # i18n: log
-
-
-def _legacy(store, state):
-    """Whether anything is left of the version that marked a letter as read when it was handed off."""
-    if any(status == "handed_off" for status in state.get("handled", {}).values()):
-        return True
-    if state.get("handed_off_at") or state.get("handoff_backends"):
-        return True
-    if "card_history" in state or "last_card_target" in state:
-        return True
-    try:
-        settings = backends.read_settings(store.data)
-    except (OSError, ValueError):
-        settings = {}
-    if "handoff_target" in settings and settings["handoff_target"] is None:
-        return True
-    return any(any(field in (read_json(path) or {}) for field in _QUEUE_FIELDS) for path in store.queue.glob("*.json"))
-
-
-def migrate_handoffs(store, repos):
-    """The old handoff marked the letter as read at once ("handed_off" and a queued receipt). Now a handoff is a
-    record in handoffs[key] and only the user marks a letter as read (design 4.10):
-
-    - each handed_off letter gets a "legacy" record (target unknown when none was kept, never taken for Claude);
-    - a receipt that version queued and that has not gone out is withdrawn, the letter is scanned again and comes
-      back to review, and one notice per group says so;
-    - with no receipt queued any more, nothing here says whether it went out (queuing it may have failed, or the
-      failed task was discarded): the letter is no longer taken as read and its group is scanned again in full, so
-      the remote decides. Checked there, it stays out of review; still unchecked, it comes back;
-    - the per-letter fields of the old model go, and a saved "no target" (null) becomes no saved target. A group no
-      longer configured has nothing left to scan or deliver here: its old keys without a queued receipt just go;
-    - a device card continued once ("card_history", which refused a second time) gets a "legacy" record: it still
-      shows as continued and can be continued again; one an API answered gets an "advised" record and is not
-      continued. Its read receipt is left as it is.
-
-    Each group's delivery guard is taken first, as delivery takes it before the state, so a receipt that is being
-    pushed is never deleted under it; a busy group is left for the next run, and so is a receipt that may already
-    have reached the remote (its plan has a candidate commit). state.json is copied to HANDOFF_BACKUP once, before
-    the first change, and written only when something changed. Running it again changes nothing."""
-    if not store.path.exists() or not _legacy(store, read_json(store.path, {}) or {}):
-        return
-    from . import notices
-    from .i18n import t
-    by_group = {group_key(repo): repo for repo in repos}
-    with ExitStack() as stack:
-        held = set()
-        for group in sorted(by_group):
-            try:
-                stack.enter_context(delivery_guard(by_group[group], store))
-                held.add(group)
-            except LockBusy:
-                continue
-        with _mutex(store.guard), _mutex(store.data / ".settings.guard"):
-            backup = store.data / HANDOFF_BACKUP
-            if not backup.exists():
-                write_text_atomic(backup, store.path.read_bytes().decode("utf-8"))
-            state = store._read_state()
-            before = json.dumps(state, sort_keys=True, ensure_ascii=True)
-            now = time.time()
-            handled = state["handled"]
-            started = state.get("handed_off_at", {})
-            targets = state.get("handoff_backends", {})
-            withdrawn = {}
-            for key in [k for k, status in handled.items() if status == "handed_off"]:
-                group, filename, fingerprint = json.loads(key)
-                tasks = [task for task in state["outbox"].values() if task.get("kind") == "read"
-                         and task.get("queue_key") == key and task.get("status") in ("pending", "failed")]
-                if group not in by_group:
-                    if not tasks:
-                        del handled[key]
-                        started.pop(key, None)
-                        targets.pop(key, None)
-                    continue
-                if group not in held or any(task.get("plan", {}).get("candidate") for task in tasks):
-                    continue
-                item = dict(repo=group, filename=filename, fingerprint=fingerprint)
-                note = None
-                old = locations.handoff_dir(store.data) / (hashlib.sha256(key.encode("utf-8", "surrogatepass"))
-                                                .hexdigest()[:24] + ".md")
-                new = store.handoff_path(item)
-                if old.is_file() and not old.is_symlink():
-                    if not new.exists():
-                        new.parent.mkdir(parents=True, exist_ok=True)
-                        old.rename(new)
-                    old.with_suffix(".command").unlink(missing_ok=True)
-                if new.is_file():
-                    note = new.relative_to(locations.handoff_dir(store.data.absolute())).as_posix()
-                target = targets.get(key)
-                records = state.setdefault("handoffs", {}).setdefault(key, [])
-                if not any(r.get("outcome") == "legacy" for r in records):
-                    records.insert(0, dict(id=uuid.uuid4().hex, at=started.get(key),
-                                           target=target if isinstance(target, str) else None, mode="new",
-                                           workspace=None, note=note, token=None, outcome="legacy",
-                                           session=None, claimed_at=None, migrated_at=now))
-                for task in tasks:
-                    del state["outbox"][task["id"]]
-                if tasks:
-                    withdrawn[group] = withdrawn.get(group, 0) + 1
-                # Read or not is for the remote to say: the next full scan of the group puts the letter back to
-                # review only while its receipt there is still unchecked.
-                del handled[key]
-                state["repos"].setdefault(group, {})["scan_incomplete"] = True
-                started.pop(key, None)
-                targets.pop(key, None)
-            for mapping in (started, targets):
-                for key in [k for k in mapping if handled.get(k) != "handed_off"]:
-                    del mapping[key]
-            history = state.pop("card_history", None)
-            state.pop("last_card_target", None)
-            for card, row in history.items() if isinstance(history, dict) else ():
-                if not isinstance(row, dict):
-                    continue
-                records = state.setdefault("handoffs", {}).setdefault(store.key("devices", card), [])
-                if any("migrated_at" in r for r in records):
-                    continue
-                from .apibackends import LABELS
-                from .device_protocol import timestamp
-                try:
-                    at = timestamp(row.get("continued_at"))
-                except (ValueError, TypeError):
-                    at = None
-                target = row.get("continued_by")
-                # An API that version "continued" it with only answered: it is advice now, and the card is not
-                # continued (no reply was kept, so there is nothing to open).
-                api = target in LABELS
-                records.insert(0, dict(id=uuid.uuid4().hex, at=at, target=target if isinstance(target, str) else None,
-                                       mode="advice" if api else "new", workspace=None, note=None, token=None,
-                                       outcome="advised" if api else "legacy", session=None, claimed_at=None,
-                                       migrated_at=now))
-            if "handoff_backends" in state and not targets:
-                del state["handoff_backends"]
-            for group, count in withdrawn.items():
-                params = dict(n=count)
-                notices.add(store, state, by_group[group], "handoff", t("notice_handoff_legacy", "zh", **params),
-                            title=t("notice_title_handoff", "zh"), title_key="notice_title_handoff",
-                            text_key="notice_handoff_legacy", params=params)
-            queued = {}
-            for path in store.queue.glob("*.json"):
-                item = read_json(path)
-                if not isinstance(item, dict) or not any(field in item for field in _QUEUE_FIELDS):
-                    continue
-                queued[path] = {k: v for k, v in item.items() if k not in _QUEUE_FIELDS}
-                key = store.item_key(item)
-                records = state.setdefault("handoffs", {}).setdefault(key, [])
-                if item.get("handed_off") and not any(r.get("outcome") == "legacy" for r in records):
-                    # Back in review a day after an old handoff: where it went is kept as a record.
-                    target = item.get("handoff_backend")
-                    records.insert(0, dict(id=uuid.uuid4().hex, at=item.get("handed_off_at"),
-                                           target=target if isinstance(target, str) else None, mode="new",
-                                           workspace=None, note=None, token=None, outcome="legacy",
-                                           session=None, claimed_at=None, migrated_at=now))
-                if not records:
-                    del state["handoffs"][key]
-            if not state.get("handoffs"):
-                state.pop("handoffs", None)   # as it was read: nothing recorded, nothing written
-            if json.dumps(state, sort_keys=True, ensure_ascii=True) != before:
-                store.save(state)
-            for path, item in queued.items():
-                write_json(path, item)
-            try:
-                settings = backends.read_settings(store.data)
-            except FileNotFoundError:
-                settings = {}
-            if "handoff_target" in settings and settings["handoff_target"] is None:
-                del settings["handoff_target"]   # the old "not set" (only open the folder): now chosen each time
-                write_json(locations.settings_file(store.data), settings)
 
 
 def _publish(writes, moves, removals):

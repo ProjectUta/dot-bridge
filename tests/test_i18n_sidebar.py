@@ -196,7 +196,7 @@ run(async () => {
   for (const handoff of [true, false]) {
     let page = await opened("zh", handoff);
     const zh = card();
-    assert.ok(zh[0].includes("转交时先选好") && zh[0].includes(handoff ? "按推荐（Claude Code）" : "按推荐（只打开交接单所在文件夹）"), zh[0].join(" | "));
+    assert.ok(zh[0].includes("转交去处") && zh[0].includes(handoff ? "按推荐（Claude Code）" : "按推荐（只打开交接单所在文件夹）"), zh[0].join(" | "));
     await switchTo(page, "en");
     await page.settle();
     const switched = card();
@@ -206,7 +206,7 @@ run(async () => {
     page = await opened("en", handoff);
     const direct = card();
     assert.deepEqual(switched, direct);
-    for (const want of ["More settings", "Language", "AI analysis backend", "Preselected handoff target", "Shortcut",
+    for (const want of ["More settings", "Language", "AI analysis backend", "Handoff target", "Shortcut",
                         "Start Dot Bridge at sign-in", "When closing the window", "Codex (unavailable)",
                         handoff ? "Suggested (Claude Code)" : "Suggested (Just open the handoff folder)"]) {
       assert.ok(direct[0].includes(want), want + " in " + direct[0].join(" | "));

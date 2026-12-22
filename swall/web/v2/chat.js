@@ -100,7 +100,6 @@
     bodyCache: {},
     bodyLoading: {},
     repliesOpen: {},
-    recordsOpen: {},
     warningFileOpen: {},
     warningGroupOpen: {},
     warningChangeCache: {},
@@ -705,23 +704,22 @@
     return null;
   }
 
-  // The one handoff dialog (handoff_dialog.js) for this letter; the last target it reached is preselected again.
-  function openHandoffDialog(msg, btn) {
-    btn.disabled = true;
-    var ref = { group: msg.group || state.groupId, filename: msg.filename, blob: msg.blob || null };
-    window.DotBridgeHandoff.open({
-      refs: [ref],
-      lastTarget: window.DotBridgeHandoff.lastTarget(msg.handoffs),
-      onDone: function (res) {
-        refreshLocal();
-        showToast(window.DotBridgeHandoff.outcomeText(res), 4000);
-      },
-      onSettled: refreshLocal
-    }).then(function (res) {
-      btn.disabled = false;
-      if (res && res.ok === false) showToast(res.error || T("chat.handoff_failed"));
-    });
+  function pad(n) {
+    return String(n).padStart(2, "0");
   }
+
+  // A record's time (seconds since the epoch): hh:mm today, MM-DD hh:mm before.
+  function timeText(at) {
+    if (typeof at !== "number" || !isFinite(at) || at <= 0) return "";
+    var d = new Date(at * 1000);
+    var now = new Date();
+    var hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+    if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate()) {
+      return hm;
+    }
+    return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + hm;
+  }
+
 
   // Unread, or unread here only (read on the remote: marking it as read again pushes nothing).
   function canMarkMessageRead(msg) {
@@ -804,36 +802,24 @@
     composerInputEl.focus();
   }
 
-  // Seconds left to take back a read receipt or a letter that has not gone out yet (undo_until from the backend).
+  // Seconds left to take back a letter that has not gone out yet (undo_until from the backend).
   function undoLeft(m) {
     return m && typeof m.undo_until === "number" ? Math.ceil(m.undo_until - Date.now() / 1000) : 0;
   }
 
-  function undoKey(m) {
-    return m.read_pending ? "chat.read_undo" : "chat.send_undo";
-  }
-
-  // The countdown of what has not gone out yet; pressed, it is taken back. In the title row ("pill-action"), or, on
-  // an open letter, where "Mark as read" was pressed ("btn-soft"). widest: the labels it keeps the width of.
   function undoButton(m, cls, widest) {
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = cls;
     btn.setAttribute("data-undo-until", String(m.undo_until));
-    btn.setAttribute("data-undo-label", undoKey(m));
+    btn.setAttribute("data-undo-label", "chat.send_undo");
     keepWidth(btn, widest);
-    btn.textContent = T(undoKey(m), { n: undoLeft(m) });
+    btn.textContent = T("chat.send_undo", { n: undoLeft(m) });
     btn.addEventListener("click", function (ev) {
       ev.stopPropagation();
       takeBack(m, btn);
     });
     return btn;
-  }
-
-  // An open letter's "Mark as read", its countdown in its place once pressed and the grey button after that: one
-  // width, so the buttons beside it stay where they are.
-  function readSlotLabels() {
-    return [T("chat.mark_read_btn"), T("chat.read_undo", { n: 10 })];
   }
 
   // The countdowns on the cards count down in place; once one has ended the feed is fetched again (syncing now).
@@ -918,13 +904,13 @@
     read_elsewhere: "chat.record_read_elsewhere", replied: "chat.record_replied" };
   function recordStatusText(msg) {
     function when(text, at) {
-      var time = window.DotBridgeHandoff.timeText(at);
+      var time = timeText(at);
       return time ? text + " · " + time : text;
     }
     if (msg.delivery_failed) return T("chat.record_failed", { error: msg.last_error || "" });
     if ((msg.read_pending || msg.send_pending) && msg.attempts > 0) {
       // Retried now (next_attempt 0), or due already: no time to say.
-      var next = msg.next_attempt > Date.now() / 1000 ? window.DotBridgeHandoff.timeText(msg.next_attempt) : "";
+      var next = msg.next_attempt > Date.now() / 1000 ? timeText(msg.next_attempt) : "";
       return T(next ? "chat.sync_stuck" : "chat.sync_stuck_now", { error: msg.last_error || "", n: msg.attempts,
         time: next });
     }
@@ -2172,35 +2158,32 @@
       readBtn.disabled = isReadBusy;
       readBtn.setAttribute("data-read-for", msgKey);
       readBtn.textContent = T("chat.mark_read_btn");
-      keepWidth(readBtn, readSlotLabels());
       readBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         handleMarkMessageRead(msg);
       });
       offer("read", readBtn, "chat.mark_read_btn");
-    } else if (msg.read_pending && msg.outbox_id && undoLeft(msg) > 0) {
-      // Pressed, its countdown takes its place, where the reader of a long letter is (the title row says Syncing
-      // meanwhile): pressed in turn, the letter waits again. Once the window is over the button is grey there.
-      offer("read", undoButton(msg, "btn-soft", readSlotLabels()), "chat.mark_read_btn");
     }
 
-    var handoffs = Array.isArray(msg.handoffs) ? msg.handoffs : [];
-    var lastHandoff = handoffs.length ? handoffs[handoffs.length - 1] : null;
-    // Handing off is not reading: a waiting letter keeps its button, and one that is no longer waiting can go
-    // again from its record (its handoff file, made again from the reviewed copy when it has gone).
-    if ((msg.pending && msg.queue_key) || (lastHandoff && !msg.format_error)) {
+    if (msg.pending && msg.queue_key && msg.can_handoff !== false) {
       var aiBtn = document.createElement("button");
       aiBtn.className = "btn-soft";
       aiBtn.type = "button";
-      aiBtn.disabled = msg.pending ? Boolean(msg.format_error
-        || (msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true)) : false;
-      // Read while it is open, the button keeps its words (and its width): nothing next to it moves.
-      var aiLabel = aiBtn.disabled ? "chat.handoff_wait"
-        : (msg.pending || offered.handoff === "chat.handoff_btn" ? "chat.handoff_btn" : "chat.handoff_again");
+      aiBtn.disabled = msg.format_error || (msg.handoff_ready === undefined ? !msg.risk_level : msg.handoff_ready !== true);
+      var aiLabel = aiBtn.disabled ? "chat.handoff_wait" : "chat.handoff_btn";
       aiBtn.textContent = T(aiLabel);
       aiBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
-        openHandoffDialog(msg, aiBtn);
+        aiBtn.disabled = true;
+        window.DotBridgeData.handoff(msg.queue_key).then(function (res) {
+          aiBtn.disabled = false;
+          if (!res || !res.ok) return showToast((res && res.error) || T("chat.handoff_failed"));
+          refreshLocal();
+          showToast(res.message, 4000);
+        }).catch(function () {
+          aiBtn.disabled = false;
+          showToast(T("chat.handoff_failed"));
+        });
       });
       offer("handoff", aiBtn, aiLabel);
     }
@@ -2304,24 +2287,18 @@
         btn.type = "button";
         btn.disabled = true;
         btn.textContent = T(offered[name]);
-        if (name === "read") keepWidth(btn, readSlotLabels());
       }
       if (btn) acts.appendChild(btn);
     });
     dig.appendChild(acts);
 
-    // Where the letter went last, below the buttons. A letter that can be handed off keeps the line, empty until
-    // then, and so does an open letter that had it (read meanwhile): nothing moves when a record comes or the
-    // letter is marked as read (the feed keeps its end in view).
-    // Above it, what was done with the letter here and when, or its receipt or letter not out yet: kept (empty) the
-    // same way for a letter that can be marked as read.
-    // Both lines are there from when the letter is opened, or not at all until it is opened again (fresh).
+    // Keep the status line in place while the letter is open, including during delivery.
     var statusText = recordStatusText(msg);
     var statusWanted = Boolean(statusText || canMarkMessageRead(msg) || msg.read_pending || msg.send_pending);
     if (fresh ? statusWanted : offered.statusLine) {
       offered.statusLine = true;
       var statusLine = document.createElement("div");
-      statusLine.className = "msg-handoff msg-record-status";
+      statusLine.className = "msg-record-status";
       if (statusText) {
         // One line: a long error is cut short here, and whole when pointed at.
         var statusSpan = document.createElement("span");
@@ -2352,31 +2329,6 @@
         statusLine.appendChild(unseenBtn);
       }
       dig.appendChild(part(statusLine, "status"));
-    }
-    if (fresh ? Boolean(lastHandoff || (msg.pending && msg.queue_key)) : offered.handoffLine) {
-      offered.handoffLine = true;
-      var handoffLine = window.DotBridgeHandoff.recordLine(lastHandoff, function (text) { showToast(text); });
-      if (handoffs.length > 1) {
-        // Every handoff before the last, on request (a new one changes this line only).
-        var earlier = document.createElement("button");
-        earlier.type = "button";
-        earlier.className = "link-btn msg-record-link";
-        earlier.textContent = T("chat.earlier_records", { n: handoffs.length - 1 });
-        earlier.setAttribute("aria-expanded", String(Boolean(state.recordsOpen[msgKey])));
-        earlier.addEventListener("click", function (ev) {
-          ev.stopPropagation();
-          state.recordsOpen[msgKey] = !state.recordsOpen[msgKey];
-          renderFeed({ preserveAnim: true });
-        });
-        handoffLine.appendChild(earlier);
-      }
-      part(handoffLine, "handoff");
-      dig.appendChild(handoffLine);
-      if (handoffs.length > 1 && state.recordsOpen[msgKey]) {
-        handoffs.slice(0, -1).reverse().forEach(function (record) {
-          dig.appendChild(window.DotBridgeHandoff.recordLine(record, function (text) { showToast(text); }));
-        });
-      }
     }
 
     if (replyCount > 0 || state.repliesOpen[msgKey]) {
@@ -2880,7 +2832,6 @@
       card.setAttribute("aria-expanded", String(Boolean(state.expandedId === msgKey && state.fullBodyOpen[msgKey])));
       card.dotBridgeMessage = m;
       var hadDigest = Boolean(existing && existing.querySelector(".ai-digest"));
-      // An open letter's digest, text and buttons, made first: a countdown in its button row is said only there.
       var digest = state.expandedId === msgKey ? buildDigestBox(m, allMsgs, preserveAnim || hadDigest) : null;
       var inside = [];
       if (state.focusId && state.focusId === msgKey) focusedEl = card;
@@ -2947,11 +2898,8 @@
         discard.textContent = T("chat.discard_btn");
         twoStep(discard, "chat.discard_btn", "chat.discard_confirm", function (btn) { takeBack(m, btn); });
         who.appendChild(discard);
-      } else if ((m.read_pending || m.send_pending) && m.outbox_id && undoLeft(m) > 0
-        && !(digest && digest.querySelector(".msg-actions [data-undo-until]"))) {
-        // Not gone out yet: it can be taken back until undo_until (counting down in place). Open, a letter counts
-        // down where "Mark as read" was pressed, and its title row says Syncing as it will once the window is over.
-        who.appendChild(undoButton(m, "pill-action", [T(undoKey(m), { n: 10 })]));
+      } else if (m.send_pending && m.outbox_id && undoLeft(m) > 0) {
+        who.appendChild(undoButton(m, "pill-action", [T("chat.send_undo", { n: 10 })]));
       } else if (m.read_pending || m.send_pending || m.mention_pending) {
         var sync = document.createElement("span");
         sync.className = "pill-read";
@@ -3559,14 +3507,11 @@
         pending: Boolean(m.pending),
         unread: Boolean(m.unread),
         seen: Boolean(m.seen),
-        // Every handoff record shows on the card: a new one (handed off again) or a handoff file gone redraws it.
-        handoffs: (Array.isArray(m.handoffs) ? m.handoffs : []).map(function (r) {
-          return [r.id, r.outcome, r.note, r.label];
-        }),
         starred: Boolean(m.starred),
         risk_level: m.risk_level || null,
         suspicious_instructions: m.suspicious_instructions || [],
         handoff_ready: m.handoff_ready,
+        can_handoff: m.can_handoff,
         analysis_notice: m.analysis_notice,
         key_points: Array.isArray(m.key_points) ? m.key_points : [],
         reply_count: typeof m.reply_count === "number" ? m.reply_count : 0,
@@ -3885,7 +3830,6 @@
           state.lastAppliedFocus = null;
           state.fullBodyOpen = {};
           state.repliesOpen = {};
-          state.recordsOpen = {};
           state.warningFileOpen = {};
           state.warningGroupOpen = {};
           state.warningChangeCache = {};

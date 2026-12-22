@@ -429,12 +429,12 @@ def handoff(gh, a, b, sender, peer):
         with patch.object(mail.handoff, "_open_target") as opened:
             result = change(b, "continue", id=item["id"], target="file", workspace=str(folder))
             opened.assert_called_once()
-        check(result["outcome"] == "folder" and not result["queued"], "not continued as a record")
+        check(result["outcome"] == "folder" and result["queued"], "missing receipt")
         git = gitio.Git(folder)
         check(git.text("rev-parse", "HEAD") == project["commit"], "wrong checkout")
         check(git.text("branch", "--show-current") == "handoff-" + project["commit"][:7], "wrong branch")
-        record = b.read()["handoffs"][b.key("devices", item["id"])][-1]
-        note = mail.handoff.note_path(b, record["note"]).read_text(encoding="utf-8")
+        original = b.read()["devices"]["messages"][item["id"]]
+        note = b.handoff_path(original).read_text(encoding="utf-8")
         check("--continues " + item["id"] in note, "missing relay instructions")
         sync(b)
         check(any(m.get("card_state") == "continued" for m in mail.messages(b, sender)["messages"]), "lost state")

@@ -22,7 +22,6 @@
   <script src="i18n/wizard.js"></script>
   <script src="mock.js"></script>
   <script src="devices.js" defer></script>
-  <script src="handoff_dialog.js" defer></script>
   <script src="group_tags.js" defer></script>
   <script src="drawer.js" defer></script>
 </head>
@@ -476,7 +475,7 @@
           </div>
         </div>
         <div class="setting-field">
-          <label class="setting-label" for="setting-handoff" data-i18n="shell.settings_handoff_label">转交时先选好</label>
+          <label class="setting-label" for="setting-handoff" data-i18n="shell.settings_handoff_label">转交去处</label>
           <select class="remark-input setting-select" id="setting-handoff"></select>
         </div>
         <div class="setting-field">
@@ -589,7 +588,7 @@
       <label class="sheet-check-row workdir-hooks-row workdir-running-row is-hidden-el" for="workdir-running" id="workdir-running-row">
         <input class="sheet-checkbox" id="workdir-running" type="checkbox">
         <span class="sheet-check-copy">
-          <span class="setting-label" data-i18n="groupadmin.workdir_running_label">在这个文件夹的会话里带进交接单</span>
+          <span class="setting-label" data-i18n="groupadmin.workdir_running_label">在此文件夹的 Claude Code 会话里说“看新信”时领取交接单（同时开启信件提醒）</span>
         </span>
       </label>
       <div class="field-note">

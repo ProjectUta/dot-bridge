@@ -5,9 +5,8 @@ The hook commands run in the real shells of this platform (Windows PowerShell an
 on a minimal installation in a temporary folder (main.py and swall/session_inbox.py only, with a venv of its own):
 they never exit 2, whatever is missing or older; one session takes each delivery; nothing waiting, or input that is
 not what Claude Code sends, prints nothing; the input is read as UTF-8 and the folder comes from the command. Then the
-app's side: the dialog lists the sessions of the working folder, a handoff waits for the next one or for the chosen
-one, and the card follows what became of it: taken back when the letter goes elsewhere or is no longer
-waiting. Fictional groups, members and sessions only."""
+app's side: delivery to any running session, read only on a request for new letters, expiry and withdrawal.
+Fictional groups, members and sessions only."""
 import io
 import json
 import locale
@@ -24,7 +23,7 @@ from unittest.mock import Mock, patch
 
 import install_snapshot as installer
 from swall import handoff, hooks, session_inbox, webui
-from swall.state import handed_keys, pending_keys
+from swall.state import handed_keys
 from swall.state import read_json, write_json
 from tests.test_groupadmin import KEY, LETTER
 from tests.test_handoff_redo import _Flow
@@ -76,9 +75,8 @@ def run_shell(argv, command, stdin=b""):
 
 
 def event(session_id="9f1c2a7e-0001", **fields):
-    """A hook's input as Claude Code sends it (UTF-8 JSON). The prompt has text no ANSI code page here decodes as
-    it is sent (à ends in a byte cp932 has no character for)."""
-    value = dict(session_id=session_id, hook_event_name="UserPromptSubmit", prompt="继续 よろしく voilà")
+    """A hook input as Claude Code sends it (UTF-8 JSON)."""
+    value = dict(session_id=session_id, hook_event_name="UserPromptSubmit", prompt="看新信")
     value.update(fields)
     return json.dumps(value, ensure_ascii=False).encode("utf-8")
 
@@ -405,15 +403,10 @@ class _Running(_Flow):
         self.root = self.api._group_config_path().parent.resolve()
         self.work = self.work.resolve()
 
-    def preview(self, *names):
-        preview = self.api.handoff_preview([{"group": GROUP, "filename": name, "blob": None} for name in names])
-        self.assertTrue(preview["ok"], preview)
-        return preview
-
-    def prompt(self, session_id, folder=None):
+    def prompt(self, session_id, folder=None, prompt="看新信"):
         """What the UserPromptSubmit hook prints for one prompt in that session."""
         out = io.StringIO()
-        stdin = io.TextIOWrapper(io.BytesIO(event(session_id)), encoding="utf-8")
+        stdin = io.TextIOWrapper(io.BytesIO(event(session_id, prompt=prompt)), encoding="utf-8")
         self.assertEqual(session_inbox.run(["handoff-inbox", "--repo", str(folder or self.work)], self.store.data,
                                            stdin=stdin, stdout=out), 0)
         return out.getvalue()
@@ -423,48 +416,154 @@ class _Running(_Flow):
                 for r in rows]
 
 
-class DialogTests(_Running):
-    def test_the_dialog_lists_the_sessions_of_the_working_folder(self):
-        self.queue(A)
-        session_inbox.register(self.store.data, self.work, "first-session", source="startup", started=time.time() - 60)
-        session_inbox.register(self.store.data, self.work, "second-session", source="resume", started=time.time())
-        session_inbox.register(self.store.data, self.folder / "elsewhere", "third-session")
-        os.utime(Path(session_inbox.sessions_dir(self.store.data)) / (session_inbox.session_key("first-session") + ".json"),
-                 (time.time() + 5, time.time() + 5))
-        preview = self.preview(A)
-        self.assertEqual([(s["short"], s["source"], s["group"], s["tool"]) for s in preview["sessions"]],
-                         [("first-se", "startup", GROUP, "claude-code"), ("second-s", "resume", GROUP, "claude-code")])
-        self.assertNotIn("session_id", json.dumps(preview))   # only its key, never the session's own ID
-        self.assertFalse(preview["groups"][0]["running_hooks"])
-        modes = {o["id"]: o["modes"] for o in preview["targets"]["options"]}
-        self.assertEqual((modes["claude-cli"], modes["codex"]), (["new", "running"], ["new"]))
-        _hooks_on(self.root, self.work)
-        self.assertTrue(self.preview(A)["groups"][0]["running_hooks"])
+class _On(_Running):
+    """A working folder with the reminder on (its hooks), letter A waiting."""
 
-    def test_without_the_hooks_nothing_waits_for_a_session(self):
-        self.queue(A)
-        result = self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running")
-        self.assertEqual((result["ok"], result["code"]), (False, "session_hooks_off"))
-        self.assertEqual([r["outcome"] for r in self.records()], ["failed"])
-        self.assertFalse(Path(session_inbox.inbox_dir(self.store.data)).exists())
-        self.calls["launcher"].assert_not_called()
-        # Not a target that can go to a running session.
-        self.assertFalse(self.api.handoff_confirm(self.preview(A)["token"], "codex", "running")["ok"])
-
-
-class DeliveryTests(_Running):
     def setUp(self):
         super().setUp()
         _hooks_on(self.root, self.work)
         self.key = self.queue(A)
 
-    def test_the_next_session_to_speak_takes_it_and_the_card_says_so(self):
-        before = self.store.read()
-        result = self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running")
+        self.api.set_handoff_default("claude-cli")
+
+    def running(self, *names):
+        session_inbox.register(self.store.data, self.work, "live")
+        keys = [next(self.store.item_key(i) for i in self.store.pending() if i["filename"] == name) for name in (names or (A,))]
+        result = self.api.handoff_many(keys)
         self.assertTrue(result["ok"], result)
-        self.assertEqual((result["mode"], result["results"][0]["outcome"]), ("running", "queued_for_session"))
+        return result
+
+    def outcomes(self, name=A):
+        return [(r["outcome"], r.get("code")) for r in self.records(name)]
+
+    def files(self, folder):
+        path = Path(folder(self.store.data))
+        return sorted(os.listdir(path)) if path.is_dir() else []
+
+    def handoff_notices(self):
+        return [n for n in self.store.read().get("notices", []) if n.get("kind") == "handoff"]
+
+
+class RequestTests(unittest.TestCase):
+    def test_requests_inside_clauses(self):
+        for prompt in ("看下新信，讲讲说了什么", "有没有新信", "有新的信吗", "来新信了吗", "新信看一下",
+                       "你先看一下群里的新信再继续", "继续做，顺便看下新信", "帮我收下新来的信", "新信到了没",
+                       "不用等，读下新的信", "Please check for new letters and summarize them.",
+                       "Could you read the new letter now?", "続ける前に新しい手紙を見てください", "ところで新着の手紙ある？",
+                       "啊" * 3997 + "看新信"):
+            self.assertTrue(session_inbox._asks_for_mail(prompt), prompt)
+
+    def test_exclusions_and_limits(self):
+        self.assertTrue(session_inbox._asks_for_mail("先别处理新信，等一下再看新信"))
+        for prompt in ("看新信息", "有新信号吗", "查新信用", "读新信任", "看新信封", "查新信箱",
+                       "先别看新信", "不要看新信", "不用再查新信", "先不处理新信", "勿收新信", "没必要读新信",
+                       "新信先别看", "新信没必要看", "看新信的功能", "查新信的按钮", "查看新信的钩子", "看新信的提示", "读新信的时候",
+                       "看一下，新信", "新信。继续看", "看" + "啊" * 100 + "新信", "啊" * 3998 + "看新信",
+                       "please don't check new letters", "do not read the new letter", "no need to check new letters",
+                       "check new letterbox", "新しい手紙を見てはいけない"):
+            self.assertFalse(session_inbox._asks_for_mail(prompt), prompt)
+
+
+class DeliveryTests(_On):
+    def test_desktop_uses_the_inbox_and_keeps_the_original_target(self):
+        with patch.object(webui, "available_targets", return_value=["claude", "claude-cli"]):
+            self.assertTrue(self.api.set_handoff_default("claude")["ok"])
+            self.assertIn("看新信", self.running()["message"])
+            self.calls["opener"].assert_not_called()
+            self.api.set_handoff_default("claude-cli")
+        self.assertTrue(self.prompt("desktop", prompt="继续做，顺便看下新信"))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        self.assertEqual(self.store.read()["handoff_backends"][self.key], "claude")
+
+    def test_inactive_session_opens_new(self):
+        session_inbox.register(self.store.data, self.work, "live")
+        row, = Path(session_inbox.sessions_dir(self.store.data)).glob("*.json")
+        old = time.time() - 12 * 3600 - 1
+        os.utime(row, (old, old))
+        self.assertTrue(self.api.handoff(self.key)["queued"])
+        self.calls["launcher"].assert_called_once()
+
+    def test_second_click_opens_new_once(self):
+        self.running()
+        self.assertTrue(self.api.handoff(self.key)["queued"])
+        self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn")])
+        self.assertEqual(self.prompt("live"), "")
+        self.assertFalse(self.api.handoff(self.key)["ok"])
+        self.calls["launcher"].assert_called_once()
+
+    def test_second_batch_click_withdraws_one_merged_delivery(self):
+        keys = [self.key, self.queue(B)]
+        self.running(A, B)
+        self.assertTrue(self.api.handoff_many(keys)["queued"])
+        self.calls["launcher"].assert_called_once()
+        self.assertEqual(self.prompt("live"), "")
+        self.assertEqual({r["queue_key"] for r in self.store.read()["outbox"].values()}, set(keys))
+
+    def test_claim_beats_second_click(self):
+        self.running()
+        self.assertTrue(self.prompt("live"))
+        self.assertTrue(self.api.handoff(self.key)["ok"])
+        self.calls["launcher"].assert_not_called()
+        self.assertEqual(self.outcomes(), [("claimed", None)])
+        self.assertEqual(len(self.store.read()["outbox"]), 1)
+
+    def test_second_click_during_claim_leaves_the_hook_its_input(self):
+        self.running()
+        delivery = self.records()[0]["delivery"]
+        taking = (Path(session_inbox.claimed_dir(self.store.data)) / delivery).with_suffix(".taking")
+        taking.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(Path(session_inbox.inbox_dir(self.store.data)) / delivery, taking)
+        self.assertTrue(self.api.handoff(self.key)["queued"])
+        self.calls["launcher"].assert_not_called()
+        self.assertTrue(taking.is_file())
+        self.assertEqual(self.outcomes(), [("claimed", None)])
+
+    def test_without_live_session_opens_new(self):
+        self.assertTrue(self.api.handoff(self.key)["queued"])
+        self.calls["launcher"].assert_called_once()
+
+    def test_without_hooks_opens_new(self):
+        session_inbox.register(self.store.data, self.work, "live")
+        (self.work / ".claude/settings.local.json").unlink()
+        self.assertTrue(self.api.handoff(self.key)["queued"])
+        self.calls["launcher"].assert_called_once()
+
+    def test_expires_once_and_can_retry(self):
+        self.assertIn("看新信", self.running()["message"])
+        later = time.time() + 86401
+        self.assertTrue(handoff.settle_sessions(self.store, self.config, now=later))
+        self.assertFalse(handoff.settle_sessions(self.store, self.config, now=later))
+        self.assertEqual(len(self.handoff_notices()), 1)
+        self.assertFalse(self.store.read()["outbox"])
+        self.running()
+        self.assertTrue(self.prompt("next"))
+
+    def test_only_explicit_requests_take_mail(self):
+        data = self.store.data
+        session_inbox.deliver(data, self.work, "waiting")
+        for prompt in ("继续", "新信息", "看新信号", "查新信用卡", "读新信任", "先别看新信", "不要看新信",
+                       "don't check new letters", "do not read the new letter", "check new letterbox", None):
+            self.assertEqual(self.prompt("quiet", prompt=prompt), "", prompt)
+        self.assertTrue(any(row["short"] == "quiet" for row in session_inbox.sessions(data, self.work)))
+        for raw in (event()[:-1], event() + b" " * session_inbox.INPUT_MAX, event() + b"\xff"):
+            out = io.StringIO()
+            session_inbox.run(["handoff-inbox", "--repo", str(self.work)], data,
+                              stdin=io.TextIOWrapper(io.BytesIO(raw)), stdout=out)
+            self.assertEqual(out.getvalue(), "")
+        self.assertFalse(self.store.read()["outbox"])
+        self.assertEqual(self.prompt("quiet", prompt="看新信"), "waiting\n")
+        for prompt in ("看下新信", "看一下新信", "看看新信", "查一下有没有新信", "有新信吗", "读新来的信", "处理下新信",
+                       "check new letters", "any new letters?", "read the new letter", "新しい手紙を見て", "新着の手紙ある？"):
+            session_inbox.deliver(data, self.work, "ok")
+            self.assertEqual(self.prompt("quiet", prompt=prompt), "ok\n", prompt)
+
+    def test_claim_reads_once(self):
+        before = self.store.read()
+        self.running()
+        self.assertTrue(self.message(A).get("can_handoff", True))
         record, = self.records()
-        self.assertEqual((record["mode"], record["session"], record["outcome"]), ("running", None, "queued_for_session"))
+        self.assertEqual(record["outcome"], "queued_for_session")
+        self.assertIn("-any-", record["delivery"])
         self.assertTrue(record["delivery"])
         # Not a read, nothing opened: T3 for this outcome too.
         state = self.store.read()
@@ -479,18 +578,22 @@ class DeliveryTests(_Running):
         note = self.store.handoff_path(next(i for i in self.store.pending() if i["filename"] == A))
         self.assertEqual(said, f"[Dot Bridge] 新交接单：请读 {note}（编号 {record['delivery'].split('-')[-1][:8]}）\n")
         self.assertEqual(self.prompt("this-session"), "")
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         record, = self.records()
         self.assertEqual((record["outcome"], record["claimed_by"]), ("claimed", session_inbox.session_key("this-session")))
         self.assertAlmostEqual(record["claimed_at"], time.time(), delta=60)
         self.assertEqual(os.listdir(session_inbox.claimed_dir(self.store.data)), [])
-        self.assertEqual([(h["outcome"], bool(h["claimed_at"])) for h in self.message(A)["handoffs"]], [("claimed", True)])
-        self.assertFalse(handoff.settle_sessions(self.store, self.config["repos"]))   # nothing more to settle
+        self.assertFalse(self.store.pending())
+        task, = self.store.read()["outbox"].values()
+        self.assertEqual(task["queue_key"], self.key)
+        self.assertEqual(self.store.read()["handoff_backends"][self.key], "claude-cli")
+        self.assertNotIn("undo_until", task)
+        self.assertFalse(handoff.settle_sessions(self.store, self.config))   # nothing more to settle
 
     def test_a_portable_folder_moved_while_it_waited_the_line_names_where_the_file_is_now(self):
         # Review N1 (round 4): the handoff file goes with the data folder of a portable install folder moved since;
         # the hook, run from where the folder is now, names it there. Not moved: the line as it was written.
-        self.assertTrue(self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running")["ok"])
+        self.running()
         tag = self.records()[0]["delivery"].split("-")[-1][:8]
         note = self.store.handoff_path(next(i for i in self.store.pending() if i["filename"] == A))
         moved = self.folder / "moved" / "data"
@@ -508,142 +611,10 @@ class DeliveryTests(_Running):
         self.assertEqual(out.getvalue(), f"[Dot Bridge] 新交接单：请读 {there}（编号 {tag}）\n")
         self.assertEqual(self.prompt("this-session"), f"[Dot Bridge] 新交接单：请读 {note}（编号 {tag}）\n")
 
-    def test_a_chosen_session_only(self):
-        session_inbox.register(self.store.data, self.work, "chosen-session")
-        session_inbox.register(self.store.data, self.work, "other-session")
-        chosen = session_inbox.session_key("chosen-session")
-        result = self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running", chosen)
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(self.records()[0]["session"], chosen)
-        self.assertEqual(self.prompt("other-session"), "")
-        self.assertIn("[Dot Bridge]", self.prompt("chosen-session"))
-        # One no longer there cannot be chosen; a session is only for a running session, of one group.
-        session_inbox.forget(self.store.data, "other-session")
-        gone = self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running",
-                                        session_inbox.session_key("other-session"))
-        self.assertEqual((gone["ok"], gone["code"]), (False, "session_gone"))
-        for args in (("claude-cli", None, chosen), ("claude-cli", "running", "not a key")):
-            with self.subTest(args=args):
-                self.assertFalse(self.api.handoff_confirm(self.preview(A)["token"], *args)["ok"])
-
-    def test_no_session_in_a_day_or_the_chosen_one_ended_says_so_once(self):
-        session_inbox.register(self.store.data, self.work, "ending-session")
-        self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running")
-        self.queue(B)
-        self.api.handoff_confirm(self.preview(B)["token"], "claude-cli", "running",
-                                 session_inbox.session_key("ending-session"))
-        session_inbox.forget(self.store.data, "ending-session")   # its SessionEnd hook
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
-        self.assertEqual([(r["outcome"], r["code"]) for r in self.records(B)], [("unclaimed", "session_ended")])
-        self.assertEqual(self.records(A)[0]["outcome"], "queued_for_session")
-        later = time.time() + handoff.UNCLAIMED_SECONDS + 60
-        # A day on, still waiting for a session: no "handed off a day ago, not marked as read" for it.
-        self.assertEqual(handoff.remind(self.store, self.config["repos"], now=later), 0)
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"], now=later))
-        written = self.store.path.read_bytes()
-        os.utime(self.store.path, (1, 1))
-        self.assertFalse(handoff.settle_sessions(self.store, self.config["repos"], now=later))
-        # Nothing more to settle: state.json is not even written again (the windows would refresh for nothing).
-        self.assertEqual((self.store.path.stat().st_mtime, self.store.path.read_bytes()), (1, written))
-        self.assertEqual([(r["outcome"], r["code"]) for r in self.records(A)], [("unclaimed", "expired")])
-        state = self.store.read()
-        said = [(n["kind"], n["title_key"], n["text_key"], n["params"]["filename"]) for n in state["notices"]]
-        self.assertEqual(sorted(said), [("handoff", "notice_title_handoff_unclaimed", "notice_handoff_expired", A),
-                                        ("handoff", "notice_title_handoff_unclaimed", "notice_handoff_session_ended", B)])
-        # Out of the inbox: no session takes it any more; the letter is not handed off (it blinks again).
-        self.assertEqual(self.prompt("late-session"), "")
-        self.assertNotIn(self.key, handed_keys(state))
-        self.assertIn(self.key, pending_keys(dict(state, tray_letters=[self.key])))
-        self.assertEqual(handoff.remind(self.store, self.config["repos"], now=later), 0)
-        # A week later the expired deliveries and the sessions with no prompt go.
-        session_inbox.register(self.store.data, self.work, "quiet-session")
-        week = later + handoff.SESSION_DAYS * 86400 + 60
-        handoff.sweep(self.store, now=week)
-        self.assertEqual(os.listdir(session_inbox.expired_dir(self.store.data)), [])
-        self.assertEqual(os.listdir(session_inbox.sessions_dir(self.store.data)), [])
-
-
-class _On(_Running):
-    """A working folder with the reminder on (its hooks), letter A waiting."""
-
-    def setUp(self):
-        super().setUp()
-        _hooks_on(self.root, self.work)
-        self.key = self.queue(A)
-
-    def running(self, *names, session=None):
-        args = ("claude-cli", "running") + ((session,) if session else ())
-        result = self.api.handoff_confirm(self.preview(*(names or (A,)))["token"], *args)
-        self.assertTrue(result["ok"], result)
-        return result
-
-    def outcomes(self, name=A):
-        return [(r["outcome"], r.get("code")) for r in self.records(name)]
-
-    def files(self, folder):
-        path = Path(folder(self.store.data))
-        return sorted(os.listdir(path)) if path.is_dir() else []
-
-    def handoff_notices(self):
-        return [n for n in self.store.read().get("notices", []) if n.get("kind") == "handoff"]
-
-
 class WithdrawTests(_On):
-    """Review R1: a delivery still waiting for a session is taken back when its letter goes elsewhere or is no longer
-    waiting (read, replied to, ignored): no session takes it in after that, and two sessions never both get it. A
-    session that took it first keeps it; a failed try elsewhere leaves it waiting."""
-
-    def test_handing_it_elsewhere_takes_it_back(self):
-        self.running()
-        delivery = self.records()[0]["delivery"]
-        self.assertTrue(self.api.handoff_confirm(self.preview(A)["token"], "file")["ok"])
-        self.assertEqual(self.prompt("later-session"), "")   # it went to the folder target, not to a session too
-        self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn"), ("folder", None)])
-        self.assertEqual((self.files(session_inbox.inbox_dir), self.files(session_inbox.expired_dir)),
-                         ([], [delivery[:-5] + ".withdrawn.json"]))
-        self.assertIn(self.key, handed_keys(self.store.read()))   # handed off: to the folder
-        self.assertFalse(handoff.settle_sessions(self.store, self.config["repos"]))
-        self.assertEqual(self.handoff_notices(), [])   # the user's own doing: no notice
-        self.assertEqual([h["code"] for h in self.message(A)["handoffs"]], ["withdrawn", None])
-
-    def test_handed_again_to_a_running_session_two_sessions_never_both_get_it(self):
-        session_inbox.register(self.store.data, self.work, "chosen-session")
-        self.running()                                                  # the next session to speak here
-        self.running(session=session_inbox.session_key("chosen-session"))   # then, again, the chosen one
-        said = [self.prompt("other-session"), self.prompt("chosen-session")]
-        self.assertEqual([("[Dot Bridge]" in s) for s in said], [False, True], said)
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
-        self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn"), ("claimed", None)])
-
-    def test_handed_again_the_old_one_goes_before_the_new_one_comes(self):
-        # Between the new delivery and taking back the old one a prompt could take both, or one each in two sessions:
-        # the old one is out of the inbox before the new one is in.
-        self.running()
-        old = self.records()[0]["delivery"]
-        seen = []
-        real = session_inbox.deliver
-
-        def deliver(*args, **kwargs):
-            seen.append(self.files(session_inbox.inbox_dir))
-            return real(*args, **kwargs)
-
-        with patch.object(session_inbox, "deliver", deliver):
-            self.running()
-        self.assertEqual(seen, [[]])
-        self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn"), ("queued_for_session", None)])
-        self.assertEqual(self.files(session_inbox.expired_dir), [old[:-5] + ".withdrawn.json"])
-
-    def test_a_failed_try_leaves_it_waiting(self):
-        self.running()
-        gone = self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running",
-                                        session_inbox.session_key("never-there"))
-        self.assertEqual((gone["ok"], gone["code"]), (False, "session_gone"))
-        self.assertEqual(self.outcomes(), [("queued_for_session", None), ("failed", "session_gone")])
-        self.assertIn("[Dot Bridge]", self.prompt("later-session"))
-
     def test_marking_it_read_takes_it_back_at_once(self):
         self.running()
-        self.assertTrue(self.api.client_mark_read(GROUP, A)["ok"])   # the receipt only queued (its undo window)
+        self.assertTrue(self.api.client_mark_read(GROUP, A)["ok"])
         self.assertEqual(self.prompt("later-session"), "")
         self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn")])
         # Read here again (unread here only before): taken back as well.
@@ -676,20 +647,13 @@ class WithdrawTests(_On):
         self.assertNotIn(keys[1], handed_keys(self.store.read()))
         self.assertEqual(self.handoff_notices(), [])
 
-    def test_a_session_that_took_it_first_keeps_it(self):
-        self.running()
-        self.assertIn("[Dot Bridge]", self.prompt("fast-session"))
-        self.assertTrue(self.api.handoff_confirm(self.preview(A)["token"], "file")["ok"])   # handed again after that
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
-        self.assertEqual(self.outcomes(), [("claimed", None), ("folder", None)])
-
     def test_taken_back_before_its_record_was_written_it_is_settled_all_the_same(self):
         # The rename done, the state write after it lost (another task of the same batch failed, the app ended).
         self.running()
         delivery = self.records()[0]["delivery"]
         self.assertTrue(session_inbox.withdraw(self.store.data, delivery))
         self.assertEqual(self.prompt("later-session"), "")
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn")])
         self.assertEqual(self.handoff_notices(), [])
 
@@ -703,20 +667,20 @@ class SettleTests(_On):
 
         def racing(store, records, **kwargs):
             self.assertIn("[Dot Bridge]", self.prompt("fast-session"))   # the session took it at once
-            handoff.settle_sessions(self.store, self.config["repos"])   # the scan or the window settles meanwhile
+            handoff.settle_sessions(self.store, self.config)   # the scan or the window settles meanwhile
             self.assertEqual(len(self.files(session_inbox.claimed_dir)), 1)   # kept for its record
             return original(store, records, **kwargs)
 
         with patch.object(handoff, "add_records", racing):
             self.running()
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         record, = self.records()
         self.assertEqual((record["outcome"], record["claimed_by"]), ("claimed", session_inbox.session_key("fast-session")))
         self.assertEqual(self.files(session_inbox.claimed_dir), [])
         # One no record ever names goes after a week (sweep).
         session_inbox.deliver(self.store.data, self.work, "[Dot Bridge] x")
         self.assertIn("[Dot Bridge] x", self.prompt("fast-session"))
-        handoff.settle_sessions(self.store, self.config["repos"])
+        handoff.settle_sessions(self.store, self.config)
         self.assertEqual(len(self.files(session_inbox.claimed_dir)), 1)
         handoff.sweep(self.store, now=time.time() + handoff.SESSION_DAYS * 86400 + 60)
         self.assertEqual(self.files(session_inbox.claimed_dir), [])
@@ -728,60 +692,13 @@ class SettleTests(_On):
         claimed.mkdir(parents=True, exist_ok=True)
         os.replace(Path(session_inbox.inbox_dir(self.store.data)) / delivery, claimed / (delivery[:-5] + ".taking"))
         self.assertEqual(self.prompt("later-session"), "")
-        self.assertFalse(handoff.settle_sessions(self.store, self.config["repos"]))   # it may still be writing it
+        self.assertFalse(handoff.settle_sessions(self.store, self.config))   # it may still be writing it
         old = time.time() - 700
         os.utime(claimed / (delivery[:-5] + ".taking"), (old, old))
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
         record, = self.records()
         self.assertEqual((record["outcome"], record["claimed_by"]), ("claimed", None))
         self.assertEqual(self.files(session_inbox.claimed_dir), [])
-
-
-class GateTests(_On):
-    """Review R3: the dialog offers a running session where the folder's UserPromptSubmit hook is, not where the
-    report alone is (the card's tick)."""
-
-    def test_without_the_prompt_hook_no_running_session_takes_it(self):
-        path = self.work / ".claude/settings.local.json"
-        settings = json.loads(path.read_text("utf-8"))
-        command = settings["hooks"].pop("UserPromptSubmit")[0]["hooks"][0]["command"]   # taken out by hand
-        path.write_text(json.dumps(settings), encoding="utf-8")
-        self.assertTrue(hooks.active(self.root, self.work))   # the card: the reminder is on
-        self.assertTrue(self.preview(A)["groups"][0]["session_hooks"])
-        self.assertFalse(self.preview(A)["groups"][0]["running_hooks"])
-        result = self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running")
-        self.assertEqual((result["ok"], result["code"]), (False, "session_hooks_off"))
-        # With commands of the user's after it, it is theirs: as not there.
-        settings["hooks"]["UserPromptSubmit"] = [{"hooks": [{"type": "command", "command": command + "; echo mine"}]}]
-        path.write_text(json.dumps(settings), encoding="utf-8")
-        self.assertFalse(self.preview(A)["groups"][0]["running_hooks"])
-        _hooks_on(self.root, self.work)   # what the tick writes
-        self.assertTrue(self.preview(A)["groups"][0]["running_hooks"])
-
-    def test_without_the_session_report_or_in_settings_that_do_not_parse_they_are_off(self):
-        # Review S1 (round 4): the three go only with the reminder, and starting writes them again only where the
-        # session report is (Git Bash installed or removed, a portable install folder moved): with the report taken
-        # out by hand they may run nothing, so the dialog offers the tick again (it writes all four). Settings Claude
-        # Code cannot parse run no hook. Positive control: the one taking handoffs in is there all the same (all the
-        # gate looked at before).
-        path = self.work / ".claude/settings.local.json"
-        settings = json.loads(path.read_text("utf-8"))
-        settings["hooks"]["SessionStart"][0]["hooks"] = [
-            entry for entry in settings["hooks"]["SessionStart"][0]["hooks"]
-            if installer._hook_call(entry["command"], (self.root,))[1] != installer.REPORT]   # taken out by hand
-        path.write_text(json.dumps(settings), encoding="utf-8")
-        self.assertTrue(hooks.active(self.root, self.work, installer.HANDOFF))
-        group = self.preview(A)["groups"][0]
-        self.assertEqual((group["session_hooks"], group["running_hooks"]), (False, False))
-        result = self.api.handoff_confirm(self.preview(A)["token"], "claude-cli", "running")
-        self.assertEqual((result["ok"], result["code"]), (False, "session_hooks_off"))
-        # Settings that do not parse, with this installation's commands in them: the report as there (taking back
-        # looks there), the hooks for running sessions off.
-        _hooks_on(self.root, self.work)
-        path.write_text(path.read_text("utf-8") + ", oops", encoding="utf-8")
-        self.assertEqual((hooks.active(self.root, self.work), hooks.active(self.root, self.work, installer.HANDOFF)),
-                         (True, False))
-        self.assertFalse(self.preview(A)["groups"][0]["running_hooks"])
 
 
 class WindowTests(_On):
@@ -789,7 +706,7 @@ class WindowTests(_On):
     data/handoff/claimed and data/sessions) and draws the card again at once, not after the next scan; while those
     stay as they are it does not look again."""
 
-    def test_the_card_says_claimed_as_soon_as_a_session_takes_it(self):
+    def test_the_window_settles_the_claim_immediately(self):
         self.running()
         looks = []
         real = handoff.settle_sessions
@@ -839,17 +756,6 @@ class SessionRecordTests(_On):
         self.prompt("busy-session")   # a prompt: active again
         handoff.sweep(self.store)
         self.assertEqual([s["short"] for s in session_inbox.sessions(self.store.data, self.work)], ["busy-ses"])
-
-    def test_the_reminder_day_counts_from_the_claim(self):
-        self.running()
-        self.prompt("taking-session")
-        self.assertTrue(handoff.settle_sessions(self.store, self.config["repos"]))
-        with self.store.edit() as live:
-            record, = live["handoffs"][self.key]
-            record["at"] = record["claimed_at"] - 20 * 3600   # handed 20 hours before a session took it
-            claimed = record["claimed_at"]
-        self.assertEqual(handoff.remind(self.store, self.config["repos"], now=claimed + 5 * 3600), 0)
-        self.assertEqual(handoff.remind(self.store, self.config["repos"], now=claimed + 25 * 3600), 1)
 
     def test_compacting_keeps_when_and_how_the_session_started(self):
         self.start("long-session", "resume")
@@ -915,6 +821,7 @@ class FolderWithdrawTests(HookFixture):
 
     def setUp(self):
         super().setUp()
+        self.enterContext(patch("swall.groupadmin.ROOT", self.folder / "install"))
         self.push = False   # leaving only removes the group from this device
         self.add()
         self.wd = self.work.repo.resolve()
@@ -922,9 +829,8 @@ class FolderWithdrawTests(HookFixture):
         self.assertTrue(self.app.client_link_workdir(KEY, str(self.wd), True, None, True)["running_hooks"])
         self.key = self.store.key(KEY, LETTER, "f" * 40)
         self.name = handoff.queue_for_session(self.store, self.wd, self.store.data / "handoff" / "note.md")
-        handoff.add_records(self.store, [(self.key, handoff.new_record(
-            "claude-cli", {"outcome": "queued_for_session"}, at=time.time(), workspace=self.wd, mode="running",
-            delivery=self.name))])
+        handoff.add_records(self.store, [(self.key, dict(outcome="queued_for_session", at=time.time(),
+                                                        delivery=self.name))])
         # Another folder's: never taken back with this one (uninstalling takes back every folder's).
         self.other = session_inbox.deliver(self.store.data, self.folder / "elsewhere", "[Dot Bridge] elsewhere")
 
@@ -949,7 +855,7 @@ class FolderWithdrawTests(HookFixture):
         self.assertEqual((sorted(os.listdir(inbox)), sorted(os.listdir(expired))), ([] if every else [self.other], gone))
         if recorded:
             self.assertEqual(self.records(), [("unclaimed", "withdrawn_folder")])
-        handoff.settle_sessions(self.store, read_json(self.config)["repos"],
+        handoff.settle_sessions(self.store, read_json(self.config),
                                 now=time.time() + handoff.UNCLAIMED_SECONDS + 60)
         self.assertEqual([n for n in self.store.read().get("notices", []) if n.get("kind") == "handoff"], [])
 

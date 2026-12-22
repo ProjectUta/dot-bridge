@@ -228,14 +228,9 @@ _MESSAGES = {
         "今後の分析には {label} を使用します。",
     ),
     "handoff_set": (
-        "转交时会先选好 {label}",
-        "{label} will be preselected for handoffs.",
-        "引き継ぎのときに {label} をあらかじめ選択します。",
-    ),
-    "handoff_set_file": (
-        "之后“转到”只打开交接单所在文件夹，由你自己交给 AI",
-        "Hand-offs will now just open the handoff folder; pass the file to your AI yourself.",
-        "今後の引き継ぎでは引き継ぎファイルのフォルダーを開くだけです。AI へはご自身で渡してください。",
+        "转交去处已设为 {label}",
+        "Handoffs will go to {label}.",
+        "引き継ぎ先を {label} に設定しました。",
     ),
     "handoff_target_file": (
         "只打开交接单所在文件夹",
@@ -263,35 +258,14 @@ _MESSAGES = {
         "Could not open this target. Choose another one.",
         "この引き継ぎ先を開けませんでした。別の引き継ぎ先を選んでください。",
     ),
-    "handoff_failed_session_hooks_off": (
-        "这个文件夹的会话还没开“带进交接单”，正在运行的会话收不到交接单。请在对话框里勾上它，或换个方式。",
-        "Handoffs are not taken into the sessions in this folder, so a running session cannot take the handoff. Tick it in the dialog, or choose another way.",
-        "このフォルダーのセッションに引き継ぎを渡す設定がオンになっていないため、実行中のセッションは引き継ぎを受け取れません。ダイアログでオンにするか、別の方法を選んでください。",
+    "handoff_waiting_session": (
+        "在 Claude Code 里说“看新信”就会读。",
+        "Say “check new letters” in Claude Code to read the handoff.",
+        "Claude Code で「新しい手紙を見て」と言うと読み込みます。",
     ),
-    "handoff_failed_session_gone": (
-        "选的会话已经结束了，请另选一个，或交给下一个在这个文件夹里发话的会话。",
-        "The session you chose has ended. Choose another one, or the next session to speak in this folder.",
-        "選んだセッションは終了しています。別のセッションか、このフォルダーで次に発言するセッションを選んでください。",
-    ),
-    "handoff_failed_preview_changed": (
-        "信件或去处已变化，请重新转交。",
-        "The letters or targets have changed. Hand off again.",
-        "手紙か引き継ぎ先が変わりました。もう一度引き継いでください。",
-    ),
-    "handoff_rebuilt_notice": (
-        "本单由已审副本重新生成：上次转交时的安全墙分析已不在本机，原文没有重新分析，请自己核对内容。",
-        "This handoff file was made again from the reviewed copy. The safety-wall analysis from the earlier handoff is no longer on this device and the letter was not analyzed again. Please check the contents yourself.",
-        "この引き継ぎファイルは確認済みコピーから作り直したものです。前回の引き継ぎ時の安全ウォールの分析はこの端末になく、原文は再分析していません。ご自身で内容を確認してください。",
-    ),
-    "handoff_note_gone": (
-        "这封信的交接单已不在本机，已审副本里也没有这一版，无法再转。",
-        "The handoff file of this letter is gone and the reviewed copy no longer has this version, so it cannot be handed off again.",
-        "この手紙の引き継ぎファイルはなく、確認済みコピーにもこの版がないため、もう一度引き継ぐことはできません。",
-    ),
-    "handoff_note_missing": (
-        "交接单已不在本机。可以再转一次，重新生成交接单。",
-        "The handoff file is no longer on this device. Hand the letter off again to make a new one.",
-        "引き継ぎファイルはこの端末にもうありません。もう一度引き継ぐと新しく作成されます。",
+    "handoff_copied": (
+        "已复制交接提示，请粘贴到会话里。", "Handoff prompt copied. Paste it into your session.",
+        "引き継ぎの指示をコピーしました。セッションに貼り付けてください。",
     ),
     "handoff_reply_title": ("# {label} 的建议", "# Advice from {label}", "# {label} からの提案"),
     "handoff_reply_sent": ("发给它的内容", "What was sent to it", "送信した内容"),
@@ -321,9 +295,9 @@ _MESSAGES = {
         "この手紙はまだ既読にしていません。",
     ),
     "unread_here_queued": (
-        "这封信的已读确认还没推送，可以直接撤销",
-        "Its read receipt has not been pushed yet. Undo that instead.",
-        "この手紙の既読確認はまだプッシュしていません。そちらを取り消してください。",
+        "这封信的已读确认还没推送，请等同步完成后再标为未读",
+        "Wait for the read receipt to sync before marking this letter unread.",
+        "既読確認の同期が完了してから、この手紙を未読に戻してください。",
     ),
     "unread_here_ignored": (
         "这封信已忽略，请用“取消忽略”",
@@ -653,9 +627,9 @@ _MESSAGES = {
         "下書きは標準入力で渡し、返信には照合済みの元のファイル名を使います。プレビュー全体をユーザーに示し、同意を得てから PREVIEW_HASH を返されたハッシュに置き換えて確定してください。送信待ちの場合は TASK_ID を返されたタスク ID に置き換えて確認し、再送しないでください。橋のファイルを自分でコミットしないでください。",
     ),
     "receipt_note": (
-        "转交不会勾选 {me} 的回执。处理完后，由用户在 Dot Bridge 里点“标为已读”；AI 不要勾选回执，也不要归档。要回复时，请在 Dot Bridge 中预览收件人、正文、提醒设置和相关的聊天记忆，经用户确认后再由 Dot Bridge 发送到本群配置的分支 {branch}。回信里不要写本机路径（例如本单里的文件路径）。不要直接修改、提交或推送桥文件。",
-        "A handoff does not check {me}’s read receipt. When the work is done, the user marks the letter as read in Dot Bridge; the AI does not check receipts or archive letters. For replies, preview the recipients, body, mentions and any conversation memory changes in Dot Bridge. Only after the user confirms should Dot Bridge send the reply to this group’s configured branch {branch}. Do not put local paths (such as the file paths in this handoff file) in a reply. Do not edit, commit or push bridge files directly.",
-        "引き継いでも {me} の既読確認にはチェックが入りません。処理が済んだら、ユーザーが Dot Bridge で既読にします。AI は既読確認にチェックを入れたり、アーカイブしたりしないでください。返信するときは、Dot Bridge で宛先、本文、メンション設定、会話記録の変更をプレビューし、ユーザーの確認を得てから Dot Bridge でこのグループの設定先ブランチ {branch} に送信してください。返信にローカルのパス（この引き継ぎファイル内のファイルパスなど）を書かないでください。橋のファイルを直接編集、コミット、プッシュしないでください。",
+        "交给 AI 后，Dot Bridge 会为 {me} 排队发送已读回执。AI 不要勾选回执，也不要归档。要回复时，请在 Dot Bridge 中预览收件人、正文、提醒设置和相关的聊天记忆，经用户确认后再由 Dot Bridge 发送到本群配置的分支 {branch}。回信里不要写本机路径（例如本单里的文件路径）。不要直接修改、提交或推送桥文件。",
+        "Dot Bridge queues {me}’s read receipt when the AI takes the handoff. The AI does not check receipts or archive letters. For replies, preview the recipients, body, mentions and any conversation memory changes in Dot Bridge. Only after the user confirms should Dot Bridge send the reply to this group’s configured branch {branch}. Do not put local paths (such as the file paths in this handoff file) in a reply. Do not edit, commit or push bridge files directly.",
+        "AI に引き継ぐと、Dot Bridge が {me} の既読確認を送信キューに入れます。AI は既読確認にチェックを入れたり、アーカイブしたりしないでください。返信するときは、Dot Bridge で宛先、本文、メンション設定、会話記録の変更をプレビューし、ユーザーの確認を得てから Dot Bridge でこのグループの設定先ブランチ {branch} に送信してください。返信にローカルのパス（この引き継ぎファイル内のファイルパスなど）を書かないでください。橋のファイルを直接編集、コミット、プッシュしないでください。",
     ),
     "receipt_invalid": (
         "此信格式错误，安全墙仅交接。请勿再勾选回执或归档。",

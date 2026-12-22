@@ -1,11 +1,6 @@
-"""Handing a letter off to an AI: where it opens, what the handoff file says, that it is not a read, that it can go
-again, the one view of targets, and the migration of the old state. Fictional groups and members only."""
-import hashlib
-import json
+"""Direct handoff, working folders and note lifetime."""
 import os
 import re
-import shutil
-import subprocess
 import tempfile
 import time
 import unittest
@@ -13,11 +8,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from swall import handoff, i18n, migration, send, session_inbox, state as state_module, webui
+from swall import handoff, i18n, migration, send, webui
 from swall.analyze import SCHEMA_VERSION
-from swall.groups import delivery_guard
 from swall.locations import reviewed_copy
-from swall.state import Store, pending_keys
+from swall.state import Store
 from tests.test_analyze import VALID
 from tests.test_outbox import A, B, GROUP, OutboxFixture
 
@@ -39,6 +33,7 @@ class WorkspaceTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        self.enterContext(patch.object(handoff, "ROOT", self.root / "install"))
         self.store = Store(self.root / "install" / "data")
         self.work = _clone(self.root / "work" / "team chat & #")
         self.clone = self.store.data / "groups" / "0a1b" / "repo"
@@ -81,17 +76,15 @@ class WorkspaceTests(unittest.TestCase):
                     calls["launcher"].assert_not_called()
                 calls["copier"].assert_not_called()
 
-    def test_without_a_working_folder_no_ai_is_opened_at_all(self):
+    def test_only_antigravity_desktop_can_open_without_a_working_folder(self):
         inside = _clone(self.store.data / "groups" / "0a1b" / "repo" / "sub")
         for workspace in (None, self.store.data, inside, self.store.data / "handoff"):
             for target in AI_TARGETS:
                 with self.subTest(target=target, workspace=workspace):
                     result, calls = self.open(target, workspace)
                     if target == "agy":
-                        # Its link takes no folder: it needs none, and gets none, whatever was linked.
-                        self.assertEqual(result, {"outcome": "prefilled"})
-                        query = parse_qs(urlsplit(calls["opener"].call_args.args[0]).query)
-                        self.assertEqual(sorted(query), ["prompt"])   # no folder, path or project
+                        self.assertEqual(result["outcome"], "prefilled")
+                        self.assertEqual(set(parse_qs(urlsplit(calls["opener"].call_args.args[0]).query)), {"prompt"})
                         continue
                     self.assertEqual((result["outcome"], result["code"]), ("failed", "no_workspace"))
                     self.assertTrue(result["error"])
@@ -110,7 +103,7 @@ class WorkspaceTests(unittest.TestCase):
         calls["opener"].assert_not_called()
 
     def test_a_target_this_device_lost_or_an_open_failure_is_reported_and_nothing_else_opens(self):
-        result, calls = self.open("codex", self.work, )
+        result, calls = self.open("codex", self.work)
         self.assertEqual(result["outcome"], "prefilled")
         calls = dict(opener=Mock(side_effect=OSError("no handler")), launcher=Mock(), copier=Mock())
         result = handoff.open_handoff(self.repo, self.note, "codex", config={}, data=self.store.data,
@@ -181,6 +174,7 @@ class NoteTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.store = Store(Path(temp.name) / "data")
         self.clone = Path(temp.name) / "clones" / "team-chat"
+        self.enterContext(patch.object(handoff, "ROOT", Path(temp.name) / "install"))
         self.repo = dict(github="example-org/team-chat", branch="main", me="Wren", path=str(self.clone), scope="bridge")
         self.item = dict(repo="example-org/team-chat", filename="20260101-0900-plan.md", fingerprint="f" * 64,
                          blob_id="b" * 40, pinned="a" * 40, parsed={"sender": "Fern"}, raw="See .bridge/inbox/x.md\n",
@@ -250,6 +244,7 @@ class _Flow(OutboxFixture):
         # The temporary repository can itself be under the checkout. Give the fixture its own install root.
         self.enterContext(patch.object(handoff, "ROOT", self.folder / "install"))
         self.work = _clone(self.folder / "work")
+        self.enterContext(patch.object(handoff, "ROOT", self.folder / "install"))
         self.repo["workdir"] = str(self.work)
         self.api = webui.Api(self.config, self.store)
         webui.backends.save_selection(self.config, self.store.data, "none")
@@ -270,260 +265,57 @@ class _Flow(OutboxFixture):
             self.store.put(dict(item, raw=raw))
         return key
 
-    def hand(self, names, target):
-        preview = self.api.handoff_preview([{"group": GROUP, "filename": name, "blob": None} for name in names])
-        self.assertTrue(preview["ok"], preview)
-        return preview, self.api.handoff_confirm(preview["token"], target)
 
-
-class HandoffFlowTests(_Flow):
-    """T3, T4: a handoff of any outcome is not a read, and the same letter can go again, elsewhere."""
-
-    def test_no_outcome_reads_the_letter_and_it_can_go_again_elsewhere(self):
-        key = self.queue(A)
-        before = self.store.read()
-        unread = self.api.drawer_data()["groups"][0]["unread"]
-        outcomes = []
-        for target, outcome in (("codex", "prefilled"), ("claude-cli", "started"), ("file", "folder"),
-                                ("clipboard", "clipboard")):
-            with self.subTest(target=target):
-                preview, result = self.hand([A], target)
-                self.assertTrue(result["ok"], result)
-                self.assertEqual(result["results"][0]["outcome"], outcome)
-                outcomes.append(outcome)
-                state = self.store.read()
-                self.assertEqual(state["outbox"], {})
-                self.assertEqual(state["handled"], before["handled"])
-                self.assertIn(key, {self.store.item_key(i) for i in self.store.pending()})
-                self.assertEqual(self.api.drawer_data()["groups"][0]["unread"], unread)
-                message = self.message(A)
-                self.assertTrue(message["pending"])
-                self.assertEqual([r["outcome"] for r in message["handoffs"]], outcomes)
-        self.assertFalse(self.api._outbox_wake.is_set())
-        self.assertEqual(len(self.store.read()["handoffs"][key]), 4)
-        self.assertEqual(self.calls["launcher"].call_args.args[1], self.work)
-
-    def test_a_failed_handoff_is_recorded_and_opens_nothing(self):
-        key = self.queue(A)
-        self.repo.pop("workdir")
-        self.repo["scope"] = "bridge"   # its clone is no working folder: nothing is linked
-        self.api = webui.Api(self.config, self.store)
-        preview, result = self.hand([A], "codex")
-        self.assertEqual(preview["groups"][0]["workspace_state"], "missing")
-        self.assertEqual((result["ok"], result["code"]), (False, "no_workspace"))
-        for call in self.calls.values():
-            call.assert_not_called()
-        self.assertEqual(self.store.read()["handoffs"][key][-1]["outcome"], "failed")
-        # The same preview, another target: nothing that needs the folder.
-        result = self.api.handoff_confirm(preview["token"], "file")
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(self.store.read()["outbox"], {})
-
-    def test_preview_token_binds_the_letters_and_targets(self):
-        self.queue(A)
-        preview = self.api.handoff_preview([{"group": GROUP, "filename": A, "blob": None}])
-        self.assertEqual(self.api.handoff_confirm("0" * 32, "file")["code"], "preview_changed")
-        self.assertEqual(self.api.handoff_confirm(preview["token"], "agy")["code"], "target_missing")
-        with patch.object(webui, "available_targets", return_value=["codex"]):
-            self.assertEqual(self.api.handoff_confirm(preview["token"], "codex")["code"], "preview_changed")
-        result = self.api.handoff_confirm(preview["token"], "codex")
-        self.assertTrue(result["ok"], result)
-        self.assertEqual(self.api.handoff_confirm(preview["token"], "codex")["code"], "preview_changed")   # used up
-
-    def test_batch_goes_in_one_file_per_group_and_receipts_wait_for_mark_read(self):
-        keys = [self.queue(A), self.queue(B)]
-        preview, result = self.hand([A, B], "file")
-        self.assertTrue(result["ok"], result)
-        note = Path(result["note_path"])
-        self.assertTrue(note.name.startswith("batch-"))
-        self.assertEqual(note.parent, self.store.handoff_dir(GROUP).resolve())
-        self.assertEqual(self.calls["opener"].call_args.args[0], str(note.parent))
-        self.assertEqual(self.store.read()["outbox"], {})
-        for name in (A, B):
-            self.assertTrue(self.api.client_mark_read(GROUP, name)["ok"])
-        self.assertTrue(self.drain())
-        self.assertEqual({k: self.store.read()["handoffs"][k][-1]["outcome"] for k in keys}, dict.fromkeys(keys, "folder"))
-        for name, folder in ((A, send.INBOX), (B, send.ARCHIVE)):
-            original = self.reader.blob(self.sha, f"{send.INBOX}/{name}")
-            self.assertEqual(self.remote.blob("main", f"{folder}/{name}"), original.replace(b"- [ ] Wren", b"- [x] Wren"))
-
-    def test_a_letter_read_since_goes_again_from_its_record_even_from_the_archive(self):
+class DirectTests(_Flow):
+    def test_saved_target_reads_once_and_the_receipt_survives_restart(self):
         key = self.queue(B)
-        self.hand([B], "file")
-        self.assertTrue(self.api.client_mark_read(GROUP, B)["ok"])
+        self.api.set_handoff_default("claude-cli")
+        result = self.api.handoff(key)
+        self.assertTrue(result["queued"], result)
+        self.assertEqual(self.calls["launcher"].call_args.args[1], self.work.resolve())
+        self.assertFalse(self.api.handoff(key)["ok"])
+        self.calls["launcher"].assert_called_once()
+        self.assertFalse(self.store.pending())
+        migration.migrate(self.store, self.config["repos"])
+        self.assertNotIn("handoffs", self.message(B))
         self.assertTrue(self.drain())
-        self.assertNotIn(key, {self.store.item_key(i) for i in self.store.pending()})
-        # Kept note: it goes again as it is.
-        preview, result = self.hand([B], "clipboard")
-        self.assertEqual(preview["letters"][0]["source"], "note")
-        self.assertTrue(result["ok"], result)
-        # Note gone, and the letter now only in the archive of the checked commit: made again from there.
-        self.reader.fetch("main")
-        tip = self.reader.pin("main")
-        with self.store.edit() as state:
-            state["repos"][GROUP].update(checked_sha=tip, approved_sha=tip)
-        parts = json.loads(key)
-        self.store.handoff_path(dict(repo=parts[0], filename=parts[1], fingerprint=parts[2])).unlink()
-        preview, result = self.hand([B], "file")
-        self.assertEqual(preview["letters"][0]["source"], "rebuild")
-        self.assertTrue(result["ok"], result)
-        text = Path(result["note_path"]).read_text("utf-8")
-        self.assertTrue(text.startswith(i18n.t("handoff_rebuilt_notice", "zh")))
-        self.assertIn("Fruit", text)
-        self.assertEqual(self.store.read()["outbox"], {})
-        # Never handed off: nothing to go again from.
-        preview = self.api.handoff_preview([{"group": GROUP, "filename": A, "blob": None}])
-        self.assertEqual((preview["letters"], preview["blocked"][0]["code"]), ([], "blocked"))
+        self.assertIn(b"- [x] Wren", self.remote.blob("main", f"{send.ARCHIVE}/{B}"))
 
-    def test_another_waiting_version_is_never_replaced_by_the_one_handed_off(self):
-        old = self.queue(A)
-        self.hand([A], "file")
-        # The sender changed it: another version is queued, not yet checked (no Git blob at the checked commit).
-        item = next(i for i in self.store.pending() if i["filename"] == A)
-        self.store.put(dict(item, fingerprint="0" * 64, blob_id=None, pinned="1" * 40))
-        self.assertNotIn(old, {self.store.item_key(i) for i in self.store.pending()})
-        preview = self.api.handoff_preview([{"group": GROUP, "filename": A, "blob": None}])
-        self.assertEqual((preview["letters"], preview["blocked"][0]["code"]), ([], "blocked"))
-
-    def test_a_new_version_waits_without_the_old_versions_records(self):
-        old = self.queue(A)
-        self.hand([A], "codex")
-        self.assertEqual([r["outcome"] for r in self.message(A)["handoffs"]], ["prefilled"])
-        path = self.peer.repo / send.INBOX / A
-        path.write_bytes(path.read_bytes().replace(b"Fruit", b"Changed"))
-        self.peer.run("commit", "-am", "changed content")
-        self.peer.run("push", "origin", "main")
-        self.reader.fetch("main")
-        tip = self.reader.pin("main")
-        with self.store.edit() as state:
-            state["repos"][GROUP].update(checked_sha=tip, approved_sha=tip)
-        item = send.inbox_read_item(self.config, self.repo, tip, A)
-        self.store.put(dict(item, parsed={"sender": "Fern", "to": ["Wren", "Moss"]}))
-        self.assertNotEqual(self.store.item_key(item), old)
-        message = self.message(A)
-        self.assertTrue(message["pending"])
-        self.assertNotIn("handoffs", message)   # the version handed off was the old one
-        self.assertIn(old, self.store.read()["handoffs"])
-
-    def test_opening_a_records_handoff_file(self):
+    def test_missing_folder_and_manual_open_leave_it_available(self):
         key = self.queue(A)
-        self.hand([A], "file")
-        record = self.store.read()["handoffs"][key][-1]
-        self.calls["opener"].reset_mock()
-        self.assertEqual(self.api.client_open_handoff_note(record["id"]), {"ok": True})
-        self.assertTrue(self.calls["opener"].call_args.args[0].endswith(".md"))
-        handoff.note_path(self.store, record["note"]).unlink()
-        self.assertEqual(self.api.client_open_handoff_note(record["id"])["code"], "note_missing")
-        self.assertEqual(self.api.client_open_handoff_note("f" * 32)["code"], "note_missing")
+        folder = self.repo["workdir"]
+        self.repo["workdir"] = str(self.folder / "gone")
+        self.assertFalse(self.api.handoff(key)["ok"])
+        self.calls["opener"].assert_not_called()
+        self.repo["workdir"] = folder
+        for target in ("file", "clipboard"):
+            self.api.set_handoff_default(target)
+            self.assertTrue(self.api.handoff(key)["ok"])
+            self.assertFalse(self.store.read()["outbox"])
+        self.api.set_handoff_default(None)
+        self.assertTrue(self.api.handoff(key)["queued"])
+        self.assertTrue(self.calls["opener"].call_args.args[0].startswith("codex://"))
 
+    def test_batch_has_one_note_and_two_immediate_receipts(self):
+        keys = [self.queue(A), self.queue(B)]
+        self.assertTrue(self.api.handoff_many(keys)["queued"])
+        self.calls["opener"].assert_called_once()
+        self.assertEqual(len(list(self.store.handoff_dir(GROUP).glob("batch-*.md"))), 1)
+        self.assertEqual({r["queue_key"] for r in self.store.read()["outbox"].values()
+                          if "undo_until" not in r}, set(keys))
 
-class TwoGroupTests(_Flow):
-    """A batch over two groups: each group's AI works in that group's folder, and the clipboard gets one prompt."""
-
-    SECOND = "example-org/second-chat"
-
-    def hand_both(self, target):
-        work = {GROUP: self.work, self.SECOND: _clone(self.folder / "work-second")}
-        self.api._repos[self.SECOND] = dict(github=self.SECOND, branch="main", me="Wren", workdir=str(work[self.SECOND]),
-                                            path=str(self.folder / "second"), scope="bridge")
-        letters, groups, notes = [], [], {}
-        for digit, group in (("1", GROUP), ("2", self.SECOND)):
-            folder = self.store.handoff_dir(group)
-            folder.mkdir(parents=True, exist_ok=True)
-            notes[group] = folder / (digit * 24 + ".md")
-            notes[group].write_text("note of " + group, encoding="utf-8")
-            letters.append(dict(ref={"group": group, "filename": A, "blob": None},
-                                key=self.store.key(group, A, digit * 64), source="note"))
-            groups.append(dict(group=group, label=group, workspace=str(work[group].resolve()),
-                               workspace_state="linked", reviewed_copy=str(self.folder)))
-        plan = (letters, [], groups, self.api._target_view())
-        with patch.object(webui.Api, "_handoff_plan", return_value=plan), \
-                patch.object(webui.Api, "_handoff_file", lambda api, repo, entry: (notes[entry["ref"]["group"]], None)):
-            preview = self.api.handoff_preview([letter["ref"] for letter in letters])
-            result = self.api.handoff_confirm(preview["token"], target)
-        self.assertTrue(result["ok"], result)
-        return result, work, notes
-
-    def test_each_group_works_in_its_own_folder(self):
-        result, work, _ = self.hand_both("claude-cli")
-        cwds = [call.args[1] for call in self.calls["launcher"].call_args_list]
-        self.assertEqual(cwds, [work[GROUP].resolve(), work[self.SECOND].resolve()])
-        self.assertEqual([r["outcome"] for r in result["results"]], ["started", "started"])
-
-    def test_the_clipboard_gets_one_prompt_naming_every_group(self):
-        result, _, notes = self.hand_both("clipboard")
-        prompt, = [call.args[0] for call in self.calls["copier"].call_args_list]   # one copy: none replaced
-        for note in notes.values():
-            self.assertIn(str(note.resolve()), prompt)
-        self.assertEqual([r["outcome"] for r in result["results"]], ["clipboard", "clipboard"])
-        self.assertEqual({r["outcome"] for rows in self.store.read()["handoffs"].values() for r in rows}, {"clipboard"})
-
-
-def shape(value):
-    """The keys of a result at every level (lists by their first row), without the values."""
-    if isinstance(value, dict):
-        return {key: shape(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [shape(value[0])] if value else []
-    return None
-
-
-@unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
-class ShapeTests(_Flow):
-    """T11 (handoff part): the backend, the preview's mock and the API document give the same keys."""
-
-    METHODS = ("handoff_preview", "handoff_confirm", "set_handoff_default", "client_preferences")
-
-    def mock(self):
-        web = Path(__file__).resolve().parents[1] / "swall/web/v2"
-        script = r"""
-const {openPage, run} = require("../../../tests/fake_dom.js");
-run(async () => {
-  const page = openPage("drawer.html", {search: "?preview=1&lang=zh", hash: ""});
-  await page.ready;
-  const D = window.DotBridgeData;
-  const preview = await D.handoffPreview([{group: "moonfen/field-notes", filename: "m1", blob: null}]);
-  const out = {handoff_preview: preview, handoff_confirm: await D.handoffConfirm(preview.token, "file"),
-               set_handoff_default: await D.setHandoffDefault("file"), client_preferences: await D.preferences()};
-  process.stdout.write(JSON.stringify(out));
-  await page.settle();
-});
-"""
-        result = subprocess.run(["node", "-e", script], cwd=web, capture_output=True, encoding="utf-8",
-                                errors="replace", timeout=120)
-        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
-        return json.loads(result.stdout[result.stdout.index("{"):])
-
-    def document(self):
-        text = (Path(__file__).resolve().parents[1] / "docs/API-client-v2.md").read_text("utf8")
-        found = {}
-        for part in re.split(r"(?m)^#{3,4} (?=`\w+\()", text)[1:]:
-            name = part[1:part.index("(")]
-            if name in self.METHODS:
-                found[name] = json.loads(part.split("```json", 1)[1].split("```", 1)[0])["result"]
-        return found
-
-    def test_backend_mock_and_document_agree(self):
-        self.queue(A)
-        # A Claude Code session recorded in the working folder: the preview lists it (a row of every shape).
-        session_inbox.register(self.store.data, self.work, "shape-session", source="startup", started=time.time())
-        preview = self.api.handoff_preview([{"group": GROUP, "filename": A, "blob": None}])
-        self.assertTrue(preview["sessions"])
-        real = {"handoff_preview": preview, "handoff_confirm": self.api.handoff_confirm(preview["token"], "file"),
-                "set_handoff_default": self.api.set_handoff_default("file"),
-                "client_preferences": self.api.client_preferences()}
-        mock, document = self.mock(), self.document()
-        # client_preferences: its handoff part (the other keys are the wizard's and the devices', checked there).
-        part = {"client_preferences": lambda result: result["handoff_targets"]}
-        for name in self.METHODS:
-            pick = part.get(name, lambda result: result)
-            with self.subTest(name=name):
-                self.assertEqual(shape(pick(mock[name])), shape(pick(real[name])), name + ": mock")
-                self.assertEqual(shape(pick(document[name])), shape(pick(real[name])), name + ": document")
-        # The check sees a key the mock forgot (positive control).
-        broken = json.loads(json.dumps(mock["handoff_preview"]))
-        del broken["targets"]["options"][0]["folder"]
-        self.assertNotEqual(shape(broken), shape(real["handoff_preview"]))
+    def test_failed_attempt_can_retry_but_legacy_success_cannot(self):
+        key = self.queue(A)
+        with self.store.edit() as state:
+            state["handoffs"] = {key: [dict(id="old", outcome="legacy", at=1.0, target="codex", mode="new")]}
+        self.assertFalse(self.message(A)["can_handoff"])
+        self.assertFalse(self.api.handoff(key)["ok"])
+        self.calls["opener"].assert_not_called()
+        with self.store.edit() as state:
+            state["handoffs"][key] = [{"outcome": "failed"}]
+        self.calls["opener"].side_effect = [OSError("failed"), None]
+        self.assertFalse(self.api.handoff(key)["ok"])
+        self.assertTrue(self.api.handoff(key)["queued"])
 
 
 class TargetViewTests(unittest.TestCase):
@@ -542,9 +334,8 @@ class TargetViewTests(unittest.TestCase):
     def views(self, available):
         with patch.object(webui, "available_targets", return_value=available):
             self.api._targets = None
-            refs = [{"group": "example-org/team-chat", "filename": "20260101-0900-plan.md", "blob": None}]
             return [self.api.client_preferences()["handoff_targets"], self.api.get_settings()["handoff_targets"],
-                    self.api.get_state()["handoff_targets"], self.api.handoff_preview(refs)["targets"],
+                    self.api.get_state()["handoff_targets"],
                     handoff.targets(self.config, self.store.data, available=available)]
 
     def test_four_settings_give_one_view(self):
@@ -562,6 +353,7 @@ class TargetViewTests(unittest.TestCase):
                 for view in views[1:]:
                     self.assertEqual(view, views[0])
                 view = views[0]
+                self.assertTrue(all("modes" not in o for o in view["options"]))
                 self.assertEqual([o["id"] for o in view["options"]], [*available, "file", "clipboard"])
                 self.assertEqual((view["default"], view["default_missing"], view["suggested"]), (default, missing, suggested))
                 if missing:
@@ -597,8 +389,6 @@ class TargetViewTests(unittest.TestCase):
 
 
 class ReminderTests(unittest.TestCase):
-    """critic S12: a handed-off letter stays counted, makes no blink or pop-up for a day, then one notice."""
-
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -609,28 +399,6 @@ class ReminderTests(unittest.TestCase):
         self.store.put(self.item)
         self.key = self.store.item_key(self.item)
         self.store.snapshot(tray_repos=["example-org/team-chat"])
-
-    def record(self, outcome, at):
-        handoff.add_records(self.store, [(self.key, handoff.new_record("codex", {"outcome": outcome}, at=at))])
-
-    def test_no_blink_for_a_day_then_one_notice(self):
-        now = time.time()
-        self.assertIn(self.key, pending_keys(self.store.read(), now))
-        self.record("failed", now)
-        self.assertIn(self.key, pending_keys(self.store.read(), now))   # a failed attempt counts for nothing
-        self.record("prefilled", now)
-        self.assertNotIn(self.key, pending_keys(self.store.read(), now))
-        self.assertEqual(len(self.store.pending()), 1)   # still waiting and counted
-        # Quiet until it is marked as read, a day later too: only the one notice says so.
-        self.assertNotIn(self.key, pending_keys(self.store.read(), now + 3 * handoff.REMIND_SECONDS))
-        self.assertEqual(handoff.remind(self.store, [self.repo], now + 60), 0)
-        self.assertEqual(handoff.remind(self.store, [self.repo], now + handoff.REMIND_SECONDS), 1)
-        self.assertEqual(handoff.remind(self.store, [self.repo], now + 2 * handoff.REMIND_SECONDS), 0)
-        notice, = self.store.read()["notices"]
-        self.assertEqual((notice["kind"], notice["text_key"]), ("handoff", "notice_handoff_unread"))
-        self.store.finish(self.item, "marked_read")
-        self.record("started", now)
-        self.assertEqual(handoff.remind(self.store, [self.repo], now + 3 * handoff.REMIND_SECONDS), 0)
 
     def test_sweep_keeps_what_records_name_while_the_letter_waits(self):
         now = time.time()
@@ -644,114 +412,11 @@ class ReminderTests(unittest.TestCase):
         for path in (own, batch, loose, legacy):
             path.write_text("x", encoding="utf-8")
             os.utime(path, (old, old))
-        handoff.add_records(self.store, [(self.key, handoff.new_record(
-            "file", {"outcome": "folder"}, at=old, note=handoff.note_name(self.store, batch)))])
+        handoff.add_records(self.store, [(self.key, dict(outcome="folder", at=old,
+                                                        note=handoff.note_name(self.store, batch)))])
         self.assertEqual(handoff.sweep(self.store, now), [])
         self.assertEqual([p.exists() for p in (own, batch, loose, legacy)], [True, True, False, False])
         self.store.finish(self.item, "marked_read")
         handoff.sweep(self.store, now)
         self.assertEqual([p.exists() for p in (own, batch)], [False, False])
         self.assertNotIn(self.key, self.store.read().get("handoffs", {}))   # nothing newer for 90 days: records go
-
-
-class MigrationTests(unittest.TestCase):
-    """T21: the old "handed_off" state, moved once and only once."""
-
-    def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.store = Store(Path(temp.name) / "data")
-        self.repo = dict(github="example-org/team-chat", key="example-org/team-chat", me="Wren", branch="main",
-                         path=temp.name)
-        self.keys = {}
-        for label in ("pushed", "pending", "failed", "maybe"):
-            item = dict(repo="example-org/team-chat", filename=f"20260101-090{len(self.keys)}-{label}.md",
-                        fingerprint=label[0] * 64, blob_id="b" * 40, pinned="a" * 40)
-            self.keys[label] = self.store.item_key(item)
-        old = self.store.data / "handoff" / (hashlib.sha256(
-            self.keys["pushed"].encode()).hexdigest()[:24] + ".md")
-        old.parent.mkdir(parents=True)
-        old.write_text("old note", encoding="utf-8")
-        with self.store.edit() as state:
-            state["handled"] = dict.fromkeys(self.keys.values(), "handed_off")
-            state["handed_off_at"] = dict.fromkeys(self.keys.values(), 1000.0)
-            state["handoff_backends"] = {self.keys["pushed"]: "codex-cli", self.keys["pending"]: "claude"}
-            for label, status, plan in (("pending", "pending", {}), ("failed", "failed", {}),
-                                        ("maybe", "pending", {"candidate": "c" * 40})):
-                state["outbox"][label] = dict(id=label, group="example-org/team-chat", kind="read", status=status,
-                                              filename="x", queue_key=self.keys[label], handoff=True, plan=plan)
-        queued = dict(repo="example-org/team-chat", filename="20260101-1000-back.md", fingerprint="e" * 64,
-                      handed_off=True, handoff_backend="claude", handed_off_at=5.0)
-        self.store.put(queued)
-        webui.backends.update_setting(self.store.data, "handoff_target", None)
-
-    def test_moves_once_and_twice_is_the_same(self):
-        migration.migrate_handoffs(self.store, [self.repo])
-        state = self.store.read()
-        handled = state["handled"]
-        # No task left: nothing here says its receipt went out, so it is not taken as read (the scan decides).
-        self.assertNotIn(self.keys["pushed"], handled)
-        self.assertNotIn(self.keys["pending"], handled)
-        self.assertNotIn(self.keys["failed"], handled)
-        self.assertEqual(handled[self.keys["maybe"]], "handed_off")   # maybe already pushed: left as it was
-        self.assertEqual(set(state["outbox"]), {"maybe"})
-        self.assertTrue(state["repos"]["example-org/team-chat"]["scan_incomplete"])
-        self.assertEqual(state["handoffs"][self.keys["pushed"]][0]["target"], "codex-cli")
-        self.assertIsNone(state["handoffs"][self.keys["failed"]][0]["target"])   # unknown, never taken for Claude
-        self.assertEqual({r[0]["outcome"] for r in state["handoffs"].values()}, {"legacy"})
-        note = handoff.note_path(self.store, state["handoffs"][self.keys["pushed"]][0]["note"])
-        self.assertEqual(note.read_text("utf-8"), "old note")
-        notice, = state["notices"]
-        self.assertEqual((notice["kind"], notice["params"]), ("handoff", {"n": 2}))
-        self.assertEqual(set(state["handed_off_at"]), {self.keys["maybe"]})
-        back, = self.store.pending()
-        self.assertNotIn("handed_off", back)
-        self.assertEqual(state["handoffs"][self.store.item_key(back)][0]["outcome"], "legacy")   # its old handoff
-        self.assertNotIn("handoff_target", webui.backends.read_settings(self.store.data))
-        backup = self.store.data / migration.HANDOFF_BACKUP
-        first = backup.read_bytes()
-        self.assertIn(b'"handed_off"', first)
-        after = self.store.path.read_bytes()
-        migration.migrate_handoffs(self.store, [self.repo])
-        self.assertEqual(self.store.path.read_bytes(), after)
-        self.assertEqual(backup.read_bytes(), first)
-
-    def test_a_group_whose_receipts_are_being_pushed_waits_for_the_next_run(self):
-        with delivery_guard(self.repo, self.store):
-            migration.migrate_handoffs(self.store, [self.repo])
-            state = self.store.read()
-            self.assertEqual(set(state["outbox"]), {"pending", "failed", "maybe"})
-            self.assertEqual(state["handled"][self.keys["pending"]], "handed_off")
-        migration.migrate_handoffs(self.store, [self.repo])
-        self.assertEqual(set(self.store.read()["outbox"]), {"maybe"})
-
-    def test_it_settles_and_writes_nothing_once_done(self):
-        # A group no longer configured: its old key without a receipt goes; one with a receipt queued stays as it is.
-        gone = self.store.key("example-org/gone", "20260101-0900-x.md", "f" * 64)
-        stuck = self.store.key("example-org/gone", "20260101-0901-y.md", "e" * 64)
-        with self.store.edit() as state:
-            state["handled"].update({gone: "handed_off", stuck: "handed_off"})
-            state["handed_off_at"].update({gone: 1000.0, stuck: 1000.0})
-            state["outbox"]["stuck"] = dict(id="stuck", group="example-org/gone", kind="read", status="failed",
-                                            filename="y", queue_key=stuck, handoff=True, plan={})
-        writes = []
-        real = state_module.write_json
-
-        def counting(path, value):
-            if path == self.store.path:
-                writes.append(1)
-            return real(path, value)
-
-        with patch.object(state_module, "write_json", counting):   # Store.save writes the state
-            for _ in range(3):
-                migration.migrate_handoffs(self.store, [self.repo])
-        state = self.store.read()
-        self.assertNotIn(gone, state["handled"])
-        self.assertNotIn(gone, state["handed_off_at"])
-        self.assertEqual(state["handled"][stuck], "handed_off")
-        self.assertIn("stuck", state["outbox"])
-        self.assertEqual(len(writes), 1)   # the first run only: nothing changed after it
-
-
-if __name__ == "__main__":
-    unittest.main()

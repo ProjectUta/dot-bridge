@@ -712,10 +712,6 @@ run(async () => {
 """
 
 RUNNING = HEAD + r"""
-// B5b: the tick of the hooks for running sessions. Only the handoff dialog's tick writes them; the card has the
-// same tick only while the linked folder has them, to turn them off (and on again at once, for that folder, while
-// the reminder stays on). It goes with the reminder: off and unticked once the reminder is, and greyed after (as
-// after another folder is linked). Its row stays where it is (nothing moves).
 let groups = [{group: "o/g", label: "G", me: "ann", members: ["ann"], workdir: "/work/g"}];
 const calls = [];
 let answer = null, running = false;
@@ -731,12 +727,12 @@ const row = () => [shown("workdir-running-row"), tick().checked, tick().disabled
 run(async () => {
   await page.ready;
   await openFromMenu(page, "G", "工作目录…");
-  assert.deepEqual(row(), [false, false, true]);   // the folder has none: no tick to write them here
+  assert.deepEqual(row(), [true, false, false]);   // opt in here
   page.fire(byId("close-workdir-btn"), "click");
   running = true;
   await openFromMenu(page, "G", "工作目录…");
   assert.deepEqual(row(), [true, true, false]);
-  assert.equal(tick().closest("label").textContent.trim(), "在这个文件夹的会话里带进交接单");
+  assert.equal(tick().closest("label").textContent.trim(), DotBridgeI18n.T("groupadmin.workdir_running_label"));
   // Off: the folder linked again with them taken out, the reminder left as it is.
   answer = {ok: true, group: "o/g", workdir: "/work/g", session_hooks: true, running_hooks: false};
   tick().checked = false;
@@ -759,17 +755,15 @@ run(async () => {
   byId("workdir-hooks").checked = false;
   page.fire(byId("workdir-hooks"), "change");
   await page.settle();
-  assert.deepEqual(row(), [true, false, true]);
-  // The reminder on again: the tick stays greyed (only the handoff dialog writes them now), where it is.
+  assert.deepEqual(row(), [true, false, false]);
   answer = {ok: true, group: "o/g", workdir: "/work/g", session_hooks: true, running_hooks: false};
   byId("workdir-hooks").checked = true;
   page.fire(byId("workdir-hooks"), "change");
   await page.settle();
-  assert.deepEqual(row(), [true, false, true]);
+  assert.deepEqual(row(), [true, false, false]);
   assert.deepEqual(calls, [["o/g", "/work/g", true, null, false], ["o/g", "/work/g", true, null, true],
                            ["o/g", "/work/g", true, null, true], ["o/g", "/work/g", true, false],
                            ["o/g", "/work/g", true, true]]);
-  // Another folder linked while the card is open (the reminder on): greyed too, never a way to write them there.
   page.fire(byId("close-workdir-btn"), "click");
   await openFromMenu(page, "G", "工作目录…");
   assert.deepEqual(row(), [true, true, false]);
@@ -777,7 +771,7 @@ run(async () => {
   type(page, "/work/h");
   page.fire(byId("workdir-link-btn"), "click");
   await page.settle();
-  assert.deepEqual(row(), [true, false, true]);
+  assert.deepEqual(row(), [true, false, false]);
   console.log("ok");
 });
 """
@@ -837,7 +831,7 @@ class WorkdirCardTests(unittest.TestCase):
     def test_the_reminder_tick_says_and_changes_what_the_folder_has(self):
         self.assertEqual(self.node(HOOKS), "ok")
 
-    def test_the_running_sessions_tick_is_there_only_to_turn_them_off(self):
+    def test_the_running_sessions_tick_enables_and_disables_hooks(self):
         self.assertEqual(self.node(RUNNING), "ok")
         # Review N5 (round 4): hidden, the row is not there at all; .is-hidden-el alone loses to the display of
         # .sheet-check-row, which comes later in the sheet (the page above only sees the class).

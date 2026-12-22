@@ -18,7 +18,7 @@ from unittest.mock import Mock, patch
 
 import swall
 from main import main
-from swall import changes, desktop, gitio, handoff, health, running, verdict
+from swall import changes, desktop, gitio, health, running, verdict
 from swall import scan as scanner
 from swall.gitio import Git, GitError
 from swall.scan import fetch_with_retry, scan
@@ -893,7 +893,8 @@ class SummaryTests(ScanHealthCase):
         self.assertEqual(self.ack(self.reader.pin("main")), 0)
         # Handed off to an AI and not marked as read: still waiting, and counted as such.
         one = self.store.item_key(self.pending()[ONE])
-        handoff.add_records(self.store, [(one, handoff.new_record("codex", {"outcome": "prefilled"}, at=time.time()))])
+        with self.store.edit() as state:
+            state.setdefault("handoffs", {})[one] = [dict(outcome="prefilled", at=time.time())]
         (self.writer.repo / "notes.txt").write_bytes(b"new")
         self.publish()
         self.change_analyzer.return_value = (None, "解读失败")

@@ -56,7 +56,7 @@
         "安装检查与完成"
       ],
       step_descs: [
-        "设置界面语言、转交时先选好的去处与工作文件夹，之后随时可在设置中修改。",
+        "设置界面语言、转交去处与工作文件夹，之后随时可在设置中修改。",
         "Dot Bridge 使用独立的私有 Git 与 GitHub CLI，不修改全局 Git 配置。",
         "登录 GitHub 账号以便收发群聊信件，并确认用于提交的署名信息。",
         "选择本机已有的 AI 命令行工具，或模型 API。",
@@ -70,7 +70,7 @@
       /* Step 1 */
       pref_lang_label: "界面语言",
       pref_lang_hint: "Dot Bridge 主界面也会一起切换。",
-      pref_handoff_hint: "每次转交仍会问去处，这里只是先选好。",
+      pref_handoff_hint: "转交时直接使用这个去处。",
       pref_handoff_none_hint: "当前未检测到可用的桌面应用或 CLI。",
       pref_workdir_label: "默认工作文件夹（可选）",
       pref_workdir_placeholder: "留空，或填绝对路径",
@@ -318,7 +318,7 @@
         "Summary and finish"
       ],
       step_descs: [
-        "Choose your interface language, preselected handoff target and default working folder. You can change them later in Settings.",
+        "Choose your interface language, handoff target and default working folder. You can change them later in Settings.",
         "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your global Git config.",
         "Sign in to GitHub to send and receive group letters, and verify your Git commit identity.",
         "Choose an AI command-line tool on this device, or a model API.",
@@ -332,7 +332,7 @@
       /* Step 1 */
       pref_lang_label: "Interface language",
       pref_lang_hint: "Dot Bridge itself switches too.",
-      pref_handoff_hint: "Each handoff still asks where it goes; this only preselects one.",
+      pref_handoff_hint: "Handoffs go directly to this target.",
       pref_handoff_none_hint: "No available desktop app or CLI was detected yet.",
       pref_workdir_label: "Default working folder (optional)",
       pref_workdir_placeholder: "Leave empty, or a full path",
@@ -580,7 +580,7 @@
         "確認と完了"
       ],
       step_descs: [
-        "表示言語、あらかじめ選ぶ引き継ぎ先、デフォルト作業フォルダーを設定します。後から設定でいつでも変更できます。",
+        "表示言語、引き継ぎ先、デフォルト作業フォルダーを設定します。後から設定でいつでも変更できます。",
         "Dot Bridge 専用の Git と GitHub CLI を利用します。グローバル Git 設定は変更しません。",
         "グループの手紙の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
         "この端末にある AI のコマンドラインツールか、モデル API を選びます。",
@@ -594,7 +594,7 @@
       /* Step 1 */
       pref_lang_label: "表示言語",
       pref_lang_hint: "Dot Bridge 本体の表示も切り替わります。",
-      pref_handoff_hint: "引き継ぐたびに引き継ぎ先を確認します。ここではあらかじめ選んでおくだけです。",
+      pref_handoff_hint: "選択した引き継ぎ先に直接渡します。",
       pref_handoff_none_hint: "利用可能なアプリや CLI が検出されていません。",
       pref_workdir_label: "デフォルト作業フォルダー（任意）",
       pref_workdir_placeholder: "空欄、または絶対パス",
@@ -1133,7 +1133,7 @@
     markChosen(listEl, options, chosen);
   }
 
-  // "Suggested (X)": nothing saved, the handoff dialog preselects the backend's suggestion (as the sidebar says).
+  // "Suggested (X)": nothing saved, use the backend's suggestion (as the sidebar says).
   function handoffAutoLabel(view) {
     var suggested = ((view && view.options) || []).filter(function (o) { return o.id === (view && view.suggested); })[0];
     return DotBridgeI18n.T("shell.handoff_auto", { label: suggested ? suggested.label : "" });
@@ -1697,9 +1697,7 @@
     });
     markChosen(prefLangGridEl, langs, state.lang);
 
-    /* Handoff targets: the target the handoff dialog preselects (the backend's TargetView, its labels and its
-       order), in the sidebar's words. Nothing saved: its suggestion. A saved one this device no longer has is
-       shown as such and cannot be chosen. Each handoff still asks where it goes. */
+    /* As in the sidebar, keep a missing saved target visible but disabled. */
     var handoffView = (state.prefs && state.prefs.handoff_targets) || {};
     var handoffOpts = Array.isArray(handoffView.options) ? handoffView.options : [];
     var handoffAi = handoffOpts.some(function (opt) { return opt.kind === "app" || opt.kind === "cli"; });

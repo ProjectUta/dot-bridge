@@ -1,5 +1,4 @@
-"""从审核中的固定版本生成本机交接单，并按用户每次选的去处打开：桌面应用、新终端里的 CLI、只打开交接单所在
-文件夹，或复制交接提示。转交只交接，不算已读：回执只由用户点“标为已读”产生（bridge-template/PROTOCOL.md）。"""
+"""从审核中的固定版本生成本机交接单，按设置的去处打开。交给 AI 后排队发送已读回执。"""
 import hashlib
 import json
 import os
@@ -22,7 +21,7 @@ from .parser import FormatError, parse_letter, same_except_ticks, valid_filename
 from .toolrun import Tools
 from .tools import APP_FOLDER, URL_SCHEMES
 from .i18n import t
-from .state import HANDOFF_REMIND_SECONDS, handed, read_json, safe_child, write_json, write_text_atomic
+from .state import HANDOFF_REMIND_SECONDS, read_json, safe_child, write_json, write_text_atomic
 
 
 def require_analysis(item, me, lang, *, data=None):
@@ -42,17 +41,16 @@ def require_analysis(item, me, lang, *, data=None):
     return report
 
 
-def write_handoff(store, item, repo, *, rebuilt=False):
-    return handoff_note(store, item, repo, rebuilt=rebuilt)[0]
+def write_handoff(store, item, repo):
+    return handoff_note(store, item, repo)[0]
 
 
-def handoff_note(store, item, repo, *, rebuilt=False):
-    """The handoff file of one letter and its verification ID. rebuilt: the letter is no longer waiting and its file
-    had gone; it is written again from the reviewed copy, without the analysis that is no longer on this device."""
+def handoff_note(store, item, repo):
+    """The handoff file of one letter and its verification ID."""
     lang = i18n.current(store.data)
     if item["repo"] != group_key(repo):
         raise ValueError("交接信与目标群组不一致")
-    report = None if rebuilt else require_analysis(item, repo["me"], lang, data=store.data)
+    report = require_analysis(item, repo["me"], lang, data=store.data)
     if report is None and not analysis_allowed(repo, store.read()["repos"].get(item["repo"], {})):
         raise ValueError(t("handoff_blocked", lang))
     path = store.handoff_path(item)
@@ -83,7 +81,7 @@ def handoff_note(store, item, repo, *, rebuilt=False):
     sections = [meta,
                 (" ".join(instructions) if lang == "en" else "".join(instructions)),
                 send_steps(repo, lang, filename=filename)]
-    _append_review(sections, item, report, lang, notice=t("handoff_rebuilt_notice", lang) if rebuilt else None)
+    _append_review(sections, item, report, lang)
     write_json(safe_child(store.data, HANDOFF, token + ".json"), record)
     write_text_atomic(path, "\n\n".join(sections) + "\n")
     return path, token
@@ -127,11 +125,9 @@ def api_payload(store, item, plan):
     return "\n\n".join(sections) + "\n"
 
 
-def _append_review(sections, item, report, lang, *, notice=None):
+def _append_review(sections, item, report, lang):
     parsed = item.get("parsed") or {}
-    if notice is not None:
-        sections.insert(0, notice)
-    elif report is None:
+    if report is None:
         sections.insert(0, t("no_ai_notice", lang))
     if report is not None:
         suspicious = "\n".join("- " + s for s in report["suspicious_instructions"])
@@ -340,21 +336,12 @@ TARGETS = ("claude", "codex", "agy", "claude-cli", "codex-cli", "agy-cli", "file
 FIXED = ("file", "clipboard")
 CLI_LABELS = {"claude": "Claude Code CLI", "codex": "Codex CLI", "agy": "Antigravity CLI"}
 CREATE_NEW_CONSOLE = 0x00000010
-# "advised": an API was sent a device card's handoff file and answered. It opens nothing on this device and checks
-# nothing out, so a card it advised on has not been continued.
-# "queued_for_session": the handoff file waits for a Claude Code session running in the working folder; "claimed":
-# a session took it in; "unclaimed": none did (a day went by, the chosen session ended, or it was taken back).
-OUTCOMES = ("prefilled", "started", "folder", "clipboard", "advised", "queued_for_session", "claimed", "unclaimed",
-            "failed")
-CONTINUED = ("prefilled", "started", "folder", "clipboard")
-# Targets that can also go to a session already running in the working folder (the hooks there take it in: swall.
-# session_inbox): Claude Code. The Claude desktop app offers no way in from outside; Codex and Antigravity have hooks of
-# their own, not checked on a real device yet: for those, "copy the handoff prompt" is the way into a running session.
-RUNNING = ("claude-cli",)
+# Claude Code runs the same folder hooks in the desktop app and the CLI.
+RUNNING = ("claude", "claude-cli")
+SESSION_ACTIVE_SECONDS = 12 * 3600
 UNCLAIMED_SECONDS = HANDOFF_REMIND_SECONDS   # a delivery no session took this long: one notice, the user hands it again
 SESSION_DAYS = 7          # a session record with no prompt for this long goes, and so does an expired delivery
 RECORDS_KEPT = 20          # handoffs[key] keeps the last ones
-REMIND_SECONDS = HANDOFF_REMIND_SECONDS  # a letter handed off this long ago and still waiting: one notice
 RECORD_DAYS = 90           # records of a letter no longer waiting go after this many days
 
 
@@ -389,9 +376,23 @@ def _settings(data):
     return prefs.load(data)
 
 
-def known(target):
-    """A target a record may name: an AI tool, file, clipboard, or an API asked for advice on a device card."""
-    return target in TARGETS or target in apibackends.LABELS
+def handoff_target(data, analysis_backend, available, *, settings=None):
+    """返回 (当前去处, 是否来自已保存的选择)。"""
+    try:
+        if settings is None:
+            settings = _settings(data)
+    except (OSError, ValueError):
+        settings = {}
+    fallback = available[0] if available else "file"
+    if "handoff_target" in settings:
+        saved = prefs.value(settings, "handoff_target")
+        if saved is None:
+            return "file", True
+        return (saved, True) if saved in (*available, *FIXED) else (fallback, False)
+    for candidate in (analysis_backend, f"{analysis_backend}-cli"):
+        if candidate in available:
+            return candidate, False
+    return fallback, False
 
 
 def api_host(config, target):
@@ -400,28 +401,19 @@ def api_host(config, target):
     return urlsplit(apibackends.status(config, target)["base_url"]).hostname or ""
 
 
-def _option(target, lang, running=True):
+def _option(target, lang):
     if target in FIXED:
-        kind, folder, mode = target, "no", "folder" if target == "file" else "clipboard"
+        kind, folder = target, "no"
     elif target.endswith("-cli"):
-        kind, folder, mode = "cli", "yes", "new"
+        kind, folder = "cli", "yes"
     else:
-        kind, folder, mode = "app", APP_FOLDER[target], "new"
-    modes = [mode, "running"] if running and target in RUNNING else [mode]
-    return dict(id=target, label=target_label(target, lang), kind=kind, folder=folder, modes=modes, logged_in=None)
+        kind, folder = "app", APP_FOLDER[target]
+    return dict(id=target, label=target_label(target, lang), kind=kind, folder=folder, logged_in=None)
 
 
 def targets(config, data, *, available=None, settings=None, lang=None, devices=False, cards=False):
-    """The one view of where a handoff can go, for every page and dialog (TargetView).
-
-    options: the AI tools detected on this device, then "file" and "clipboard". default: the saved choice when this
-    device still has it. default_missing: a saved choice this device no longer has; it is never replaced by another
-    one, the dialog then preselects nothing and says so. suggested: preselected when nothing is saved, after the
-    analysis backend. The Antigravity app's option has "project" when config.json names one: a group letter opens
-    there, not in a working folder, and the dialog says so (device messages never pass it: devices). cards: a device
-    card's dialog also lists each API that is set up, last, as kind "api": it is sent the handoff file (to "host") and
-    answers with advice; it opens nothing and checks nothing out. It is never saved or suggested as a default. modes:
-    "new" and, for RUNNING, "running" (a session already open in the working folder; never for device messages)."""
+    """Settings and device cards share the detected tools, manual options and recommendation.
+    A missing saved choice is named in settings. Only device cards offer configured APIs for advice."""
     if settings is None:
         settings = _settings(data)
     if available is None:
@@ -433,7 +425,7 @@ def targets(config, data, *, available=None, settings=None, lang=None, devices=F
     missing = saved if saved is not None and default is None else None
     backend = backends.selection(config, settings=settings)[0]
     suggested = next((c for c in (backend, backend + "-cli") if c in available), available[0] if available else "file")
-    options = [_option(target, lang, running=not devices) for target in ids]
+    options = [_option(target, lang) for target in ids]
     project = None if devices else _agy_project(config, None)
     for option in options:
         if option["id"] == "agy" and project:
@@ -441,14 +433,14 @@ def targets(config, data, *, available=None, settings=None, lang=None, devices=F
     if cards:
         for key in apibackends.LABELS:
             if backends.option(config, key)["available"]:
-                options.append(dict(id=key, label=target_label(key, lang), kind="api", folder="no", modes=["advice"],
+                options.append(dict(id=key, label=target_label(key, lang), kind="api", folder="no",
                                     logged_in=None, host=api_host(config, key)))
     return dict(options=options, default=default, default_missing=missing,
                 default_missing_label=target_label(missing, lang) if missing else None, suggested=suggested)
 
 
 def save_default(config, data, target, *, available=None):
-    """The only writer of the saved target. None removes it: the dialog goes back to suggesting one."""
+    """The only writer of the saved target. None removes it: use the recommendation again."""
     if target is not None:
         if available is None:
             available = available_targets(config)
@@ -637,10 +629,10 @@ def _failed(code, lang, error=None):
 
 def open_handoff(repo, path, target, *, config=None, data, workspace=None, available=None, opener=None,
                  launcher=None, copier=None):
-    """Open one handoff file at the target the user chose. Returns {"outcome": …} (OUTCOMES), with "code" and
+    """Open one handoff file at the target the user chose. Returns {"outcome": …}, with "code" and
     "error" when it failed: what the user can change (another target, a working folder) is never raised, and
-    nothing is opened anywhere else instead. AI sessions only ever start in workspace, never under data; only
-    "file" opens a folder of Dot Bridge's own, the one this handoff file is in."""
+    nothing is opened anywhere else instead. Targets accepting a folder only get workspace, never data.
+    Antigravity desktop takes no folder. Only "file" opens the handoff file's own folder."""
     data = Path(data)
     path = _check_path(path, data)
     lang = i18n.current(data)
@@ -656,13 +648,9 @@ def open_handoff(repo, path, target, *, config=None, data, workspace=None, avail
             available = available_targets(config or {})
         if target not in TARGETS or target not in available:
             return _failed("target_missing", lang)
-        if APP_FOLDER.get(target) == "no":
-            # Its link takes no folder (the dialog says it does not switch to the working folder): none is needed,
-            # and none is passed, linked or not.
-            workspace = None
-        elif workspace is None or _inside(workspace, data):
-            return _failed("no_workspace", lang)
-        else:
+        if APP_FOLDER.get(target) != "no":
+            if workspace is None or _inside(workspace, data):
+                return _failed("no_workspace", lang)
             workspace = Path(workspace)
         if target.endswith("-cli"):
             name = target[:-4]
@@ -670,11 +658,10 @@ def open_handoff(repo, path, target, *, config=None, data, workspace=None, avail
             (launcher or _launch_cli)(argv, workspace, path.with_suffix(".command"))
             return dict(outcome="started")
         prompt = quote(text, safe="")
-        folder = quote(str(workspace), safe="")
         if target == "claude":
-            url = f"claude://code/new?q={prompt}&folder={folder}"
+            url = f"claude://code/new?q={prompt}&folder={quote(str(workspace), safe='')}"
         elif target == "codex":
-            url = f"codex://new?prompt={prompt}&path={folder}"
+            url = f"codex://new?prompt={prompt}&path={quote(str(workspace), safe='')}"
         else:
             url = f"antigravity://new?prompt={prompt}"
             project = _agy_project(config, repo)
@@ -704,15 +691,16 @@ def copy_prompt(paths, *, data, copier=None):
 
 
 def session_view(store, folder):
-    """The Claude Code sessions recorded in a working folder (session_inbox.sessions), for the dialog to choose one."""
+    """Ignore sessions that may have ended without a SessionEnd hook."""
     try:
-        return session_inbox.sessions(store.data, folder)
+        cutoff = time.time() - SESSION_ACTIVE_SECONDS
+        return [row for row in session_inbox.sessions(store.data, folder) if row["last_active"] >= cutoff]
     except (OSError, ValueError):
         return []
 
 
 def queue_for_session(store, folder, note, *, session=None, lang="zh"):
-    """Leave a handoff file for a session running in folder: the next prompt there (in that session only, given its
+    """Leave a handoff file for a session running in folder: the next request for new letters there (in that session only, given its
     key) takes it in, with the line saying which file to read (and where the file is in the data folder, for the hook
     to name it there should a portable install folder move meanwhile). Returns the delivery's name (records keep it)."""
     tag = uuid.uuid4().hex[:8]
@@ -735,9 +723,7 @@ def withdraw(data, state, keys, now=None):
     rows = state.get("handoffs")
     if not isinstance(rows, dict):
         return False
-    names = {r["delivery"] for key in keys for r in (rows.get(key) if isinstance(rows.get(key), list) else ())
-             if isinstance(r, dict) and r.get("outcome") == "queued_for_session"
-             and session_inbox.NAME.fullmatch(str(r.get("delivery")))}
+    names = waiting_deliveries(state, keys)
     gone = {name for name in sorted(names) if session_inbox.withdraw(data, name)}
     now = time.time() if now is None else now
     for key, records in rows.items() if gone else ():
@@ -770,10 +756,59 @@ def withdraw_folder(store, folder, now=None):
     return len(gone)
 
 
-def settle_sessions(store, repos, now=None):
+def waiting_deliveries(state, keys):
+    rows = state.get("handoffs", {})
+    return {r["delivery"] for key in keys for r in (rows.get(key) if isinstance(rows.get(key), list) else ())
+            if isinstance(r, dict) and r.get("outcome") == "queued_for_session"
+            and session_inbox.NAME.fullmatch(str(r.get("delivery")))}
+
+
+def already_sent(state, key, item):
+    """Only completed handoffs block another click, even after marking unread locally."""
+    if item.get("handed_off") or state.get("local_unread", {}).get(key, {}).get("status") == "handed_off":
+        return True
+    return any(isinstance(r, dict) and r.get("outcome") in
+               ("prefilled", "started", "legacy", "claimed")
+               for r in state.get("handoffs", {}).get(key, ()))
+
+
+def finish_handoff(config, repo, store, config_path, item, target, *, claim=None):
+    """Prepare outside the state lock. A refusal must not undo an opened handoff."""
+    from . import notices, outbox
+    key = store.item_key(item)
+    item["handoff_backend"] = target
+    local = key in store.read().get("local_unread", {})
+    failure = task = None
+    if not local:
+        try:
+            outbox.check_enqueue_target(config, repo, store, config_path)
+            task = outbox.read_task(config, repo, store, item, key)
+            task["handoff"] = True
+        except Exception as error:
+            failure = error
+    with store.finishing(item, "handed_off", require_pending=True) as state:
+        if claim:
+            name, (at, session) = claim
+            for record in state["handoffs"][key]:
+                if record.get("delivery") == name and record.get("outcome") == "queued_for_session":
+                    record.update(outcome="claimed", claimed_at=at, claimed_by=session)
+        if task:
+            try:
+                outbox.enqueue_task(store, state, task)
+            except (ValueError, RuntimeError, OSError) as error:
+                failure = error
+        if failure is not None:
+            params = dict(filename=item["filename"], detail=i18n.diagnostic(str(failure), "zh") or t("failed", "zh"))
+            notices.add(store, state, repo, "delivery_failed", t("api_notice_delivery_failed", "zh", **params),
+                        title=t("api_notice_read_unsynced", "zh"), title_key="api_notice_read_unsynced",
+                        text_key="api_notice_delivery_failed", params=params)
+    return bool(task and failure is None)
+
+
+def settle_sessions(store, config, now=None, *, config_path=None, retrying=()):
     """What the hooks did, into the handoff records: a delivery a session took is claimed (when, by which session).
     One no session took in UNCLAIMED_SECONDS, or whose chosen session has ended, moves to expired/ and is unclaimed,
-    with one notice for each of its letters: the card offers to hand it off elsewhere (one withdraw took back has
+    with one notice for each of its letters: the user can hand it off again (one withdraw took back has
     none). Returns whether anything changed. With withdraw, the only place where a delivery ends (a session cannot
     take it once it is out of the inbox)."""
     from . import notices
@@ -791,12 +826,19 @@ def settle_sessions(store, repos, now=None):
             # A session renaming it this moment wins: then it is claimed, not expired.
             session_inbox.withdraw(data, path.name, "late" if late else "ended")
     taken, files = {}, []
+    # A second click lost the rename. Count the claim immediately, but leave the
+    # hook its input until it publishes the JSON with the session and timestamp.
+    for name in retrying:
+        if (claimed_dir / name).with_suffix(".taking").is_file():
+            taken[name] = (now, None)
     for path in sorted(claimed_dir.iterdir()) if claimed_dir.is_dir() else ():
         if path.suffix == ".json" and session_inbox.NAME.fullmatch(path.name):
             row = session_inbox.read(path) or {}
             taken[path.name] = (row.get("claimed_at") or now, row.get("claimed_by"))
             files.append(path)
         elif path.suffix == ".taking" and session_inbox.NAME.fullmatch(path.stem + ".json"):
+            if path.stem + ".json" in retrying:
+                continue
             # Taken, and the hook stopped before it said when (a while ago): it was taken all the same.
             try:
                 stale = now - path.stat().st_mtime > 600
@@ -817,7 +859,20 @@ def settle_sessions(store, repos, now=None):
     state = store.read()
     named = _deliveries(state)
     if _deliveries(state, waiting=True) & (set(taken) | set(gone)):
-        by_group = {group_key(repo): repo for repo in repos}
+        by_group = {group_key(repo): repo for repo in config["repos"]}
+        for item in store.pending() if taken else ():
+            key = store.item_key(item)
+            repo = by_group.get(item["repo"])
+            for record in state.get("handoffs", {}).get(key, ()):
+                name = record.get("delivery")
+                if repo and record.get("outcome") == "queued_for_session" and name in taken:
+                    try:
+                        target = record.get("target") or "claude-cli"  # older deliveries were CLI only
+                        finish_handoff(config, repo, store, config_path, item, target, claim=(name, taken[name]))
+                        changed = True
+                    except ValueError:
+                        pass  # already handled by a concurrent reader
+                    break
         with store.edit() as live:
             for key, records in live.get("handoffs", {}).items():
                 for record in records if isinstance(records, list) else ():
@@ -839,7 +894,7 @@ def settle_sessions(store, repos, now=None):
                                         params=dict(filename=filename))
             named = _deliveries(live)
     for path in files:
-        # In the records now. One no record names yet stays: a session took it before handoff_confirm wrote the
+        # In the records now. One no record names yet stays: a session took it before the caller wrote the
         # record, which the next settle finds (sweep removes one never named after SESSION_DAYS).
         if (path.stem + ".json" if path.suffix == ".taking" else path.name) in named:
             path.unlink(missing_ok=True)
@@ -856,14 +911,6 @@ def _deliveries(state, *, waiting=False):
 def note_name(store, path):
     """Where a handoff file is, relative to the handoff folder (as records keep it)."""
     return Path(path).resolve().relative_to(handoff_dir(store.data).resolve()).as_posix()
-
-
-def note_path(store, name):
-    """The file a record names, or None when the name is not one of this folder's handoff files (or an API's reply)."""
-    if not isinstance(name, str) or not re.fullmatch(r"(?:g-[0-9a-f]{16}/)?(?:batch-)?[0-9a-f]{24}(?:\.reply)?\.md",
-                                                     name):
-        return None
-    return safe_child(store.data, HANDOFF, *name.split("/"))
 
 
 def ask_api(config, store, item, target, payload):
@@ -889,139 +936,14 @@ def ask_api(config, store, item, target, payload):
         return dict(outcome="failed", code="open_failed", error=detail)
 
 
-def new_record(target, outcome, *, at, workspace=None, note=None, token=None, mode=None, session=None,
-               delivery=None):
-    """One entry of handoffs[key]. mode follows the target unless given ("running"); for a running session, session
-    is the chosen one (its key, None for the next one to speak there) and delivery the name of what waits for it;
-    claimed_at comes once a session took it (settle_sessions)."""
-    if mode is None:
-        mode = ("folder" if target == "file" else "clipboard" if target == "clipboard"
-                else "advice" if target in apibackends.LABELS else "new")
-    record = dict(id=uuid.uuid4().hex, at=at, target=target, mode=mode,
-                  workspace=None if workspace is None else str(workspace), note=note, token=token,
-                  outcome=outcome["outcome"], session=session, claimed_at=None)
-    if delivery is not None:
-        record["delivery"] = delivery
-    if outcome.get("code"):
-        record["code"] = outcome["code"]
-    return record
-
-
-def add_records(store, entries, *, seen=()):
-    """Append records in one state write: entries are (key, record). Handing a letter off counts as having seen it
-    (seen: its (group, filename, blob)). A letter that reached its new target is not for a running session any more:
-    what still waited for one with it is taken back first (withdraw; a failed try leaves it waiting). Nothing else
-    changes: a handoff is not a read."""
+def add_records(store, entries):
+    """Keep the delivery and note references until the hooks take them or they expire."""
     with store.edit() as state:
-        withdraw(store.data, state, {key for key, record in entries if handed(record)})
         records = state.setdefault("handoffs", {})
         for key, record in entries:
             rows = records.setdefault(key, [])
             rows.append(record)
             del rows[:-RECORDS_KEPT]
-        for group, filename, blob in seen:
-            if blob:
-                state["seen"].setdefault(store.key(group, filename, blob), time.time())
-
-
-def record_view(store, record, lang):
-    target = record.get("target") if known(record.get("target")) else None   # None: not known (older versions)
-    return dict(id=record["id"], at=record.get("at"), target=target, label=target_label(target, lang),
-                mode=record.get("mode"), outcome=record.get("outcome"), code=record.get("code"),
-                claimed_at=record.get("claimed_at"),
-                note=bool(record.get("note")) and _exists(note_path(store, record["note"])))
-
-
-def _exists(path):
-    try:
-        return path is not None and path.is_file()
-    except (OSError, ValueError):
-        return False
-
-
-def records_by_letter(store, state, group, lang, current=None):
-    """handoffs of a group's letters by filename, oldest first, as letter rows show them. current: {filename: key}
-    of the versions waiting now; such a letter shows only that version's records (an earlier version handed off is
-    not this one, whose sender has changed it since)."""
-    rows = {}
-    current = current or {}
-    for key, records in state.get("handoffs", {}).items():
-        try:
-            parts = json.loads(key)
-        except ValueError:
-            continue
-        if (isinstance(parts, list) and len(parts) == 3 and parts[0] == group and isinstance(records, list)
-                and current.get(parts[1], key) == key):
-            rows.setdefault(parts[1], []).extend(record_view(store, r, lang) for r in records if isinstance(r, dict))
-    for views in rows.values():
-        views.sort(key=lambda r: r["at"] or 0)
-    return rows
-
-
-def latest_key(state, group, filename):
-    """The key (group, filename, fingerprint) of the newest handoff of that letter, or None."""
-    best = None
-    for key, records in state.get("handoffs", {}).items():
-        try:
-            parts = json.loads(key)
-        except ValueError:
-            continue
-        if isinstance(parts, list) and parts[:2] == [group, filename] and records:
-            at = max(((r.get("at") or 0) for r in records if isinstance(r, dict)), default=0)
-            if best is None or at > best[0]:
-                best = (at, key)
-    return best and best[1]
-
-
-def rebuild_note(store, config, repo, key):
-    """A letter that is no longer waiting, handed off before, whose handoff file has gone: the file again from the
-    reviewed copy at the checked commit (inbox or archive), when that copy still has this version of it."""
-    from .history import reviewed_item
-    lang = i18n.current(store.data)
-    group, name, fingerprint = json.loads(key)
-    item = None
-    if group == group_key(repo) and valid_filename(name):
-        item, _ = reviewed_item(config, repo, store.read()["repos"].get(group, {}), name, lang=lang)
-    if item is None or item["fingerprint"] != fingerprint:
-        raise i18n.coded(ValueError(t("handoff_note_gone", lang)), "stale")
-    return handoff_note(store, item, repo, rebuilt=True)
-
-
-def remind(store, repos, now=None):
-    """One notice for each letter handed off REMIND_SECONDS ago and still not marked as read."""
-    from . import notices
-    now = time.time() if now is None else now
-    state, pending = store.snapshot()
-    waiting = {store.item_key(item) for item in pending}
-    by_group = {group_key(repo): repo for repo in repos}
-    due = [key for key, records in state.get("handoffs", {}).items()
-           if key in waiting and json.loads(key)[0] in by_group and _due(records, now)]
-    if not due:
-        return 0
-    with store.edit() as live:
-        count = 0
-        for key in due:
-            records = live.get("handoffs", {}).get(key) or []
-            if not _due(records, now):
-                continue
-            group, filename, _ = json.loads(key)
-            params = dict(filename=filename)
-            notices.add(store, live, by_group[group], "handoff", t("notice_handoff_unread", "zh", **params),
-                        title=t("notice_title_handoff", "zh"), title_key="notice_title_handoff",
-                        text_key="notice_handoff_unread", params=params)
-            [r for r in records if handed(r)][-1]["reminded_at"] = now
-            count += 1
-        return count
-
-
-def _due(records, now):
-    # Not for a handoff moved from the old state: its letter came back with the migration's own notice, or had
-    # come back to review a day after that handoff already. Not for one still waiting for a running session either
-    # (settle_sessions says when none took it); one a session took counts from then.
-    done = [r for r in records if handed(r)] if isinstance(records, list) else []
-    last = done[-1] if done else {}
-    return (bool(done) and last.get("outcome") not in ("legacy", "queued_for_session") and not last.get("reminded_at")
-            and now - (last.get("claimed_at") or last.get("at") or now) >= REMIND_SECONDS)
 
 
 _NOTE = re.compile(r"(?:batch-)?[0-9a-f]{24}(?:\.reply\.md|\.md|\.command)")

@@ -2136,10 +2136,6 @@
   var HANDOFF_LABELS = { claude: "Claude", codex: "Codex", agy: "Antigravity", "claude-cli": "Claude Code CLI",
     "codex-cli": "Codex CLI", "agy-cli": "Antigravity CLI" };
   var HANDOFF_APP_FOLDER = { claude: "unverified", codex: "yes", agy: "no" };
-  // Targets that can also go to a session already running in the working folder (swall/handoff.py RUNNING).
-  var HANDOFF_RUNNING = ["claude-cli"];
-  var mockHandoffPreviews = {};
-  var mockHandoffCounter = 0;
   var mockDeviceFolder = null;
 
   // The one TargetView (swall/handoff.py targets()): every reader of handoff targets returns this shape. ai: the
@@ -2148,13 +2144,12 @@
     var options = (ai || []).map(function (o) {
       var cli = /-cli$/.test(o.id);
       return { id: o.id, label: o.label, kind: cli ? "cli" : "app",
-        folder: cli ? "yes" : (HANDOFF_APP_FOLDER[o.id] || "no"),
-        modes: HANDOFF_RUNNING.indexOf(o.id) !== -1 ? ["new", "running"] : ["new"], logged_in: null };
+        folder: cli ? "yes" : (HANDOFF_APP_FOLDER[o.id] || "no"), logged_in: null };
     });
     options.push({ id: "file", label: previewText("preview.handoff_target_file"), kind: "file", folder: "no",
-      modes: ["folder"], logged_in: null });
+      logged_in: null });
     options.push({ id: "clipboard", label: previewText("preview.handoff_target_clipboard"), kind: "clipboard",
-      folder: "no", modes: ["clipboard"], logged_in: null });
+      folder: "no", logged_in: null });
     var ids = options.map(function (o) { return o.id; });
     var chosen = typeof saved === "string" && saved ? saved : null;
     var def = chosen && ids.indexOf(chosen) !== -1 ? chosen : null;
@@ -2171,17 +2166,14 @@
     return mockTargetView(mockState.handoff_options, mockState.handoff_default, mockState.backend);
   }
 
-  function mockHandoffOutcome(option, folder, mode, hooksOn) {
-    if (mode === "running") {
-      if (!folder) return { outcome: "failed", code: "no_workspace", error: previewText("preview.handoff_no_workspace") };
-      if (!hooksOn) {
-        return { outcome: "failed", code: "session_hooks_off", error: previewText("preview.handoff_session_hooks_off") };
-      }
-      return { outcome: "queued_for_session" };
-    }
+  function mockTarget() {
+    var view = mockDrawerTargets();
+    return view.options.find(function (o) { return o.id === (view.default || view.suggested); });
+  }
+
+  function mockHandoffOutcome(option, folder) {
     if (option.kind === "file") return { outcome: "folder" };
     if (option.kind === "clipboard") return { outcome: "clipboard" };
-    // As handoff.open_handoff: a target whose link takes no folder (the Antigravity app) needs none.
     if (!folder && option.folder !== "no") {
       return { outcome: "failed", code: "no_workspace", error: previewText("preview.handoff_no_workspace") };
     }
@@ -2198,7 +2190,7 @@
     var chain = Promise.resolve();
     keys.forEach(function (key) {
       chain = chain.then(function () {
-        var op = DotBridgeData.markRead(key);
+        var op = action === "markRead" ? DotBridgeData.markRead(key) : DotBridgeData.handoff(key);
         return Promise.resolve(op).then(function (res) {
           if (res && res.ok) {
             done += 1;
@@ -2280,7 +2272,6 @@
   var deviceRequests = [deviceRequest];
   var deviceReceipt = null;
   // Whether a message marked as read could be handed off before: it can again once its receipt is taken back.
-  var deviceHandoffBefore = {};
   var previewCounter = 0;
   var deviceLetters = [
     {from: laptop.id, to: desk.id, id: "a".repeat(64), seq: 1, at: "2026-01-02T12:00:00Z",
@@ -2329,9 +2320,7 @@
     if (parent && parent.card) row.chain = parent.chain.concat({id: parent.id,
       device: parent.from === laptop.id ? laptop.name : desk.name, from_ai: parent.card.from_ai});
     if (state === "continued") {
-      Object.assign(row, {continued_at: row.at, continued_by: lastTarget, handoffs: [{id: "rec-card-" + id.slice(0, 4),
-        at: Date.parse(row.at) / 1000, target: lastTarget, label: HANDOFF_LABELS[lastTarget] || lastTarget, mode: "new",
-        outcome: "prefilled", code: null, note: true}]});
+      Object.assign(row, {continued_at: row.at, continued_by: lastTarget, handoff_ready: false});
     }
     if (state !== "sent") Object.assign(row, {analysis_state: "none", analysis: null, analysis_error: null,
       prior_risk: null, analysis_notice: "请核对交接单与代码是否一致"});  // i18n: preview
@@ -2428,8 +2417,10 @@
       if (action === "enable") Object.assign(result, {private: true, visibility: previewText("preview.device_repo_visibility"),
         files: [".bridge/DEVICES", ".bridge/devices/log.jsonl"]});
       if (action === "handoff" && item) {
-        Object.assign(result, { goal: "brief", targets: mockDrawerTargets(),
-          workspace: mockDeviceFolder, workspace_state: mockDeviceFolder ? "linked" : "missing" });
+        var target = mockTarget();
+        Object.assign(result, { goal: "brief", label: target.label, needs_folder: target.folder !== "no",
+          workspace: target.folder === "no" ? null : mockDeviceFolder,
+          workspace_state: target.folder === "no" ? "none" : mockDeviceFolder ? "linked" : "missing" });
       }
       if (action === "reset") result.warning = previewText("preview.device_reset_all_warning");
       if (request) result.warning = previewText("preview.device_pair_check");
@@ -2462,20 +2453,16 @@
     if (["approve", "reject"].includes(action))
       deviceRequests = deviceRequests.filter(function (m) { return m !== request; });
     if (action === "read" && item) {
-      deviceHandoffBefore[item.id] = item.handoff_ready;
-      // As the backend: the receipt waits its undo window (cancelOutbox until then), then it is read; it goes
-      // again only when it was handed off before (a card always can).
-      Object.assign(item, { receipt: "pending", outbox_id: "device-read-" + item.id.slice(0, 16),
-        undo_until: Date.now() / 1000 + 10, attempts: 0,
-        handoff_ready: Boolean(item.handoff_ready && (item.card || (item.handoffs || []).length)) });
+      Object.assign(item, { read: true, handoff_ready: Boolean(item.card && item.handoff_ready) });
     }
     if (action === "send") deviceLetters.push(Object.assign({}, envelope, {id: hash, seq: deviceLetters.length + 1,
       from: laptop.id, at: new Date().toISOString(), delivery: "pending", read: false}));
     if (action === "handoff") {
-      var chosen = mockDrawerTargets().options.find(function (o) { return o.id === values.target; });
+      var chosen = mockTarget();
       var handed = chosen ? mockHandoffOutcome(chosen, mockDeviceFolder)
         : { outcome: "failed", code: "target_missing", error: previewText("preview.handoff_target_unavailable") };
-      return Promise.resolve(Object.assign({ok: handed.outcome !== "failed", queued: false, groups: [],
+      if (["prefilled", "started"].includes(handed.outcome)) Object.assign(item, {read: true, handoff_ready: false});
+      return Promise.resolve(Object.assign({ok: handed.outcome !== "failed", queued: item.read, groups: [],
         launched: handed.outcome === "prefilled" || handed.outcome === "started"}, handed));
     }
     if (["read", "send"].includes(action))
@@ -2615,7 +2602,7 @@
     deviceCardContinueOptions: function (id) {
       if (isPywebviewPresent()) return callApi("client_device_card_continue_options", [id]);
       var view = mockDrawerTargets();
-      view.options.push({id: "api-openai", label: "OpenAI API", kind: "api", folder: "no", modes: ["advice"],
+      view.options.push({id: "api-openai", label: "OpenAI API", kind: "api", folder: "no",
         logged_in: null, host: "api.openai.com"});
       return Promise.resolve({ok: true, targets: view, workspace: "/demo/projects/orchard"});
     },
@@ -2623,7 +2610,7 @@
       if (isPywebviewPresent()) return callApi("client_device_card_continue", [id, target, workspace, hash || null, confirmed === true]);
       var row = deviceLetters.find(function (r) { return r.id === id && r.card && r.to === laptop.id; });
       var api = target === "api-openai";
-      if (!row || (!api && /bad|wrong|dirty/i.test(workspace || ""))) return Promise.resolve({ok: false, error: previewText("transfer.workspace")});
+      if (!row || row.card_state === "continued" || (!api && /bad|wrong|dirty/i.test(workspace || ""))) return Promise.resolve({ok: false, error: previewText("transfer.workspace")});
       var key = JSON.stringify([id, target, api ? null : workspace]);
       if (!hash) {
         deviceReceipt = {hash: (++previewCounter).toString(16).padStart(64, "0"), identity: key};
@@ -2633,19 +2620,15 @@
       if (!confirmed || !deviceReceipt || hash !== deviceReceipt.hash || key !== deviceReceipt.identity)
         return Promise.resolve({ok: false, error: previewText("transfer.retry")});
       deviceReceipt = null;
-      // One record each time; continuing is not reading, and an API's advice does not continue the card.
       var option = api ? {label: "OpenAI API", kind: "api"}
         : mockDrawerTargets().options.find(function (o) { return o.id === target; }) || {label: target, kind: "app"};
       var outcome = api ? {outcome: "advised"} : mockHandoffOutcome(option, workspace);
       var at = Date.now() / 1000;
-      row.handoffs = (row.handoffs || []).concat([{id: "rec-" + (++mockHandoffCounter), at: at, target: target,
-        label: option.label, mode: api ? "advice" : option.kind === "file" ? "folder" : option.kind === "clipboard" ? "clipboard" : "new",
-        outcome: outcome.outcome, code: outcome.code || null, note: outcome.outcome !== "failed"}]);
-      if (outcome.outcome !== "failed" && !api) {
+      if (outcome.outcome !== "failed") {
         lastTarget = target;
-        Object.assign(row, {card_state: "continued", continued_at: new Date(at * 1000).toISOString(), continued_by: target});
+        Object.assign(row, {card_state: "continued", read: true, handoff_ready: false, continued_at: new Date(at * 1000).toISOString(), continued_by: target});
       }
-      return Promise.resolve(Object.assign({ok: outcome.outcome !== "failed", queued: false, groups: [],
+      return Promise.resolve(Object.assign({ok: outcome.outcome !== "failed", queued: outcome.outcome !== "failed", groups: [],
         launched: outcome.outcome === "prefilled" || outcome.outcome === "started"}, outcome,
         api ? {response: previewText("preview.device_api_reply")} : {}));
     },
@@ -2839,12 +2822,6 @@
     devicesMessages: function (peer, project) {
       if (isPywebviewPresent()) return callApi("client_devices_messages", [peer, project || "all"]);
       if (deviceMode !== "active") return Promise.resolve({ok: false, error: previewText("transfer.disabled")});
-      deviceLetters.forEach(function (r) {   // its undo window over: the receipt has gone out
-        if (r.receipt === "pending" && !(r.undo_until > Date.now() / 1000)) {
-          r.read = true;
-          ["receipt", "outbox_id", "undo_until", "attempts"].forEach(function (k) { delete r[k]; });
-        }
-      });
       return Promise.resolve({ok: true, messages: deviceLetters.filter(function (r) {
         if (!thread(r, peer)) return false;
         if (!project || project === "all") return true;
@@ -3175,12 +3152,6 @@
         return Promise.resolve({ ok: false, error: previewText("preview.no_groups") });
       }
       var msgs = (mockState.messagesByGroup[groupObj.group] || []).map(function (m) {
-        if (m.read_pending && m.undo_until && m.undo_until <= Date.now() / 1000) {
-          // Its undo window is over: pushed, as far as the preview goes.
-          m.read_pending = false;
-          delete m.outbox_id;
-          delete m.undo_until;
-        }
         var copy = clone(m);
         copy.label = groupObj.label || groupObj.group;
         copy.display_name = mockDisplayName(copy.sender, groupObj.group);
@@ -3459,7 +3430,7 @@
     },
 
     retryOutbox: function (id) { return callApi("client_retry_outbox", [id]); },
-    // Take back read receipts (or letters) that have not gone out: in the preview, a read in its undo window.
+    // Take back read receipts (or letters) that have not gone out.
     cancelOutbox: function (ids) {
       if (isPywebviewPresent()) return callApi("client_cancel_outbox", [ids]);
       if (!Array.isArray(ids) || !ids.length) {
@@ -3467,15 +3438,6 @@
       }
       var groups = [];
       var results = ids.map(function (id) {
-        var receipt = deviceLetters.find(function (r) { return r.outbox_id === id; });
-        if (receipt) {   // a device message's read receipt: unread again (device_mail.cancel), it names no group
-          if (!(receipt.undo_until > Date.now() / 1000)) return { id: id, outcome: "gone", kind: "device" };
-          ["receipt", "outbox_id", "undo_until", "attempts"].forEach(function (k) { delete receipt[k]; });
-          receipt.handoff_ready = receipt.id in deviceHandoffBefore ? deviceHandoffBefore[receipt.id]
-            : receipt.analysis_state === "ready";   // as before it was marked as read
-          delete deviceHandoffBefore[receipt.id];
-          return { id: id, outcome: "cancelled", kind: "device", message: receipt.id };
-        }
         var found = null;
         Object.keys(mockState.messagesByGroup).forEach(function (group) {
           (mockState.messagesByGroup[group] || []).forEach(function (m) {
@@ -3567,19 +3529,15 @@
         return Promise.resolve({ ok: true, local: true, groups: [group] });
       }
       if (!msg || !msg.unread) return Promise.resolve({ ok: false, error: previewText("preview.unread_letter_missing") });
-      // As the backend: read at once on the card, pushed after the undo window (cancelOutbox until then).
-      var undoUntil = Date.now() / 1000 + 10;
       msg.pending = false;
       msg.unread = false;
       msg.read_by_me = true;
-      msg.read_pending = true;
-      msg.undo_until = undoUntil;
       msg.outbox_id = "mock-read-" + filename;
       if (msg.read_by.indexOf(mockState.me) === -1) msg.read_by.push(mockState.me);
       syncMockCounts();
       // No "queued" (as markRead): the preview pushes no refresh, the page fetches the card again itself.
-      return Promise.resolve({ ok: true, groups: [group], undo_until: undoUntil, archives: Boolean(msg.archives),
-                               tasks: [{ id: msg.outbox_id, group: group, filename: filename, kind: "read", undo_until: undoUntil }] });
+      return Promise.resolve({ ok: true, groups: [group], archives: Boolean(msg.archives),
+                               tasks: [{ id: msg.outbox_id, group: group, filename: filename, kind: "read" }] });
     },
 
     markRead: function (queueKey) {
@@ -3596,112 +3554,42 @@
       }
       return DotBridgeData.clientMarkRead(msg.group, msg.filename).then(function (result) {
         // No "queued": the preview has no backend to push a refresh, so the page fetches the card again itself.
-        return result.ok ? { ok: true, message: previewText("preview.read_pushed"), tasks: result.tasks,
-                             undo_until: result.undo_until } : result;
+        return result.ok ? { ok: true, message: previewText("preview.read_pushed"), tasks: result.tasks } : result;
       });
     },
 
-    // The handoff dialog: what would go and where it can go (handoff_preview), then the chosen target
-    // (handoff_confirm). A handoff is not a read: the letters stay as they are and get a record.
-    handoffPreview: function (refs) {
-      if (isPywebviewPresent()) return callApi("handoff_preview", [refs]);
-      if (!Array.isArray(refs) || !refs.length) {
-        return Promise.resolve({ ok: false, error: previewText("preview.invalid_args") });
-      }
-      var letters = [];
-      var blocked = [];
-      var groups = [];
-      refs.forEach(function (ref) {
-        var msg = (mockState.messagesByGroup[ref.group] || []).find(function (m) { return m.filename === ref.filename; });
-        var again = msg && !msg.pending && Array.isArray(msg.handoffs) && msg.handoffs.length;
-        var error = !msg || !(msg.pending || again) ? previewText("preview.pending_letter_missing")
-          : msg.pending && msg.mock_fail_handoff_error ? msg.mock_fail_handoff_error : null;
-        if (error) {
-          blocked.push({ group: ref.group, filename: ref.filename, blob: ref.blob || null, code: "blocked", error: error });
-          return;
-        }
-        letters.push({ group: ref.group, filename: ref.filename, source: msg.pending ? "pending" : "note",
-          title: msg.title || ref.filename });
-        if (!groups.some(function (g) { return g.group === ref.group; })) {
-          var groupObj = findMockGroup(ref.group);
-          var folder = groupObj && groupObj.workdir ? groupObj.workdir : null;
-          groups.push({ group: ref.group, label: groupObj ? groupObj.label : ref.group, workspace: folder,
-            workspace_state: folder ? "linked" : "missing",
-            reviewed_copy: "D:\\DotBridge\\data\\groups\\" + ref.group.replace(/\W/g, "-") + "\\repo\\.bridge",
-            running_hooks: Boolean(folder && groupObj.session_hooks !== false && groupObj.running_hooks === true),
-            // The reminder's tick as the working folder card has it: with no folder, what linking adds (Claude
-            // is the sample analysis backend).
-            session_hooks: Boolean(!folder || groupObj.session_hooks !== false) });
-        }
-      });
-      var token = "mock-handoff-" + (++mockHandoffCounter);
-      mockHandoffPreviews[token] = refs;
-      // One Claude Code session recorded in each linked working folder (handoff_preview's sessions: listed whether
-      // or not the hooks for running sessions are on there now).
-      var now = Date.now() / 1000;
-      var sessions = groups.filter(function (g) { return g.workspace_state === "linked"; }).map(function (g, i) {
-        return { id: ("0123456789abcdef0123456" + i).slice(0, 24), short: "1a2b3c4" + i, started_at: now - 5400,
-          source: "startup", title: null, last_active: now - 300, group: g.group, tool: "claude-code",
-          folder: g.workspace };
-      });
-      return Promise.resolve(clone({ ok: true, token: token, letters: letters, groups: groups,
-        targets: mockDrawerTargets(), sessions: sessions, blocked: blocked }));
-    },
-
-    handoffConfirm: function (token, target, mode, session) {
+    handoff: function (queueKey) {
       if (isPywebviewPresent()) {
-        var args = [token, target];
-        if (mode !== undefined || session) args.push(mode === undefined ? null : mode);
-        if (session) args.push(session);
-        return callApi("handoff_confirm", args);
-      }
-      var refs = mockHandoffPreviews[token];
-      if (!refs) {
-        return Promise.resolve({ ok: false, code: "preview_changed", error: previewText("preview.handoff_preview_changed") });
-      }
-      var view = mockDrawerTargets();
-      var option = view.options.find(function (o) { return o.id === target; });
-      if (!option) {
-        return Promise.resolve({ ok: false, code: "target_missing", error: previewText("preview.handoff_target_unavailable") });
-      }
-      var running = mode === "running" && option.modes.indexOf("running") !== -1;
-      return DotBridgeData.handoffPreview(refs).then(function (preview) {
-        var results = [];
-        var now = Date.now() / 1000;
-        preview.groups.forEach(function (g) {
-          var outcome = mockHandoffOutcome(option, g.workspace, running ? "running" : null, g.running_hooks);
-          preview.letters.filter(function (l) { return l.group === g.group; }).forEach(function (l) {
-            var msg = (mockState.messagesByGroup[l.group] || []).find(function (m) { return m.filename === l.filename; });
-            msg.handoffs = (msg.handoffs || []).concat([{ id: "rec-" + (++mockHandoffCounter), at: now, target: target,
-              label: option.label, mode: running ? "running" : option.modes[0], outcome: outcome.outcome,
-              code: outcome.code || null, claimed_at: null, note: outcome.outcome !== "failed" }]);
-            results.push(Object.assign({ group: l.group, filename: l.filename, blob: null }, outcome));
-          });
-        });
-        var ok = results.some(function (r) { return r.outcome !== "failed"; });
-        var result = { ok: ok, target: { id: target, label: option.label }, mode: running ? "running" : option.modes[0],
-          results: results,
-          blocked: preview.blocked, groups: preview.groups.map(function (g) { return g.group; }) };
-        if (preview.groups.length === 1) {
-          result.workspace = preview.groups[0].workspace;
-          result.note_path = ok ? "D:\\DotBridge\\data\\handoff\\g-0000000000000000\\0000.md" : null;
+        if (!queueKey) {
+          return Promise.resolve({ ok: false, error: previewText("preview.review_key_missing") });
         }
-        if (ok) {
-          delete mockHandoffPreviews[token];
-        } else {
-          result.code = results[0].code;
-          result.error = results[0].error;
-        }
-        return result;
+        return callApi("handoff", [queueKey]);
+      }
+      var msg = findMockMessageByQueueKey(queueKey);
+      if (!msg || !msg.pending) {
+        return Promise.resolve({ ok: false, error: previewText("preview.pending_letter_missing") });
+      }
+      if (msg.mock_fail_handoff_error) {
+        return Promise.resolve({ ok: false, error: msg.mock_fail_handoff_error });
+      }
+      var result = mockHandoffOutcome(mockTarget(), (findMockGroup(msg.group) || {}).workdir);
+      if (result.outcome === "failed") return Promise.resolve({ok: false, error: result.error});
+      if (["folder", "clipboard"].includes(result.outcome)) {
+        return Promise.resolve({ok: true, message: previewText("preview.handoff_file_created")});
+      }
+      return DotBridgeData.clientMarkRead(msg.group, msg.filename).then(function () {
+        syncMockCounts();
+        return { ok: true, message: previewText("preview.handoff_file_created") };
       });
     },
 
-    openHandoffNote: function (recordId) {
-      if (isPywebviewPresent()) return callApi("client_open_handoff_note", [recordId]);
-      return Promise.resolve({ ok: true });
+    handoffMany: function (keys) {
+      if (isPywebviewPresent()) {
+        return callApi("handoff_many", [keys]);
+      }
+      return runMockBatch(keys, "handoff");
     },
 
-    // The only writer of the preselected target; null: none saved, the dialog suggests one.
     setHandoffDefault: function (id) {
       if (isPywebviewPresent()) return callApi("set_handoff_default", [id]);
       var view = mockDrawerTargets();
@@ -3940,8 +3828,7 @@
     // ones that name what goes wrong: "missing" (no such folder), "other" (a clone of another repository) and, with
     // the reminder ticked, "tracked" (Git tracks its .claude/settings.local.json). sessionHooks: the card's tick;
     // omitted, the folder linked now keeps what it has and another one gets the reminder (Claude is the sample
-    // analysis backend). runningHooks: the tick of the hooks for running sessions (the handoff dialog's, the
-    // card's second one): true turns the reminder on as well, false takes only them out.
+    // analysis backend). runningHooks: the tick of the hooks for running sessions (the card's second tick): true turns the reminder on as well, false takes only them out.
     linkWorkdir: function (group, folder, confirmed, sessionHooks, runningHooks) {
       if (confirmed !== undefined && confirmed !== true) return Promise.resolve({ok: false, code: "confirm_required"});
       if (isPywebviewPresent()) {

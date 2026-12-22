@@ -5,8 +5,8 @@ handoff-inbox on every prompt, before Claude sees it.
 - session-start (SessionStart): records the session in data/sessions/<session key>.json: its folder (the hook's
   --repo, never the working directory the input reports, which may be a subfolder and is read in the console's code
   page), when it started and how (startup, resume, ...; compacting keeps what it said).
-- handoff-inbox (UserPromptSubmit): marks the session active (the file's time), then claims the deliveries waiting in
-  data/handoff/inbox for this folder, for any session or for this one, by renaming each out of the inbox: one rename
+- handoff-inbox (UserPromptSubmit): marks the session active (the file's time), and only on a request for new letters
+  claims deliveries in data/handoff/inbox for this folder, for any session or for this one, by renaming each out of the inbox: one rename
   wins, so one session gets each delivery. For each it prints the line Dot Bridge wrote for it, which Claude Code adds
   to that prompt's context (naming the handoff file where it is now, should a portable install folder have moved
   since: _line). It prints nothing else, ever.
@@ -17,7 +17,7 @@ longer waiting; withdraw_folder: the folder no longer takes handoffs in), or onc
 
 Claude Code does not say whether a prompt is one the user typed: the hook also runs on turns it starts itself (a
 scheduled task, a message from another session, a background agent reporting back), so a delivery may be taken in on
-one of those (the card says so).
+one of those only if it too explicitly requests new letters.
 
 None of them fails: no data folder, input that is not what Claude Code sends, a layout this version does not know,
 anything at all, and it does nothing and exits 0. An exit code 2 of a UserPromptSubmit hook would block what the user
@@ -100,7 +100,7 @@ def read(path):
 
 
 def deliver(data, folder, line, *, session=None, tag=None, **fields):
-    """Leave a delivery for the next prompt in folder (session: a session key, only that session takes it). line: what
+    """Leave a delivery for the next mail request in folder (session: a session key, only that session takes it). line: what
     the hook prints; tag: 8 hex digits that end the name (the ID the line may give). Returns its name."""
     if session is not None and not SESSION.fullmatch(session):
         raise ValueError(session)
@@ -242,13 +242,37 @@ def _event(raw):
     """The hook's input as Claude Code sends it (UTF-8 JSON, read as bytes: never in the console's code page), or {}.
     A prompt too large to read whole still gives its session ID."""
     try:
-        event = json.loads(raw[:INPUT_MAX].decode("utf-8"))
+        event = json.loads(raw.decode("utf-8")) if len(raw) <= INPUT_MAX else None
         if isinstance(event, dict):
             return event
     except ValueError:
         pass
     found = re.search(rb'"session_id"\s*:\s*"([0-9A-Za-z_.:-]{1,200})"', raw[:1024 * 1024])
     return {"session_id": found[1].decode("ascii")} if found else {}
+
+
+# Keep every look-around and gap bounded, even in a clause full of repeated verbs.
+_LETTER = r"新(?:来的|的)?信(?![息号用任封箱]| ?(?:的|这个)? ?(?:功能|按钮|钩子|提示|时候))"  # i18n: wire
+_REQUEST = re.compile(
+    r"(?:[看读查收有来]|处理).{0,12}?" + _LETTER  # i18n: wire
+    + r"|" + _LETTER + r".{0,12}?(?:[看读查吗没]|处理)"  # i18n: wire
+    r"|\b(?:check|read|process|any)\b.{0,24}?\bnew letters?\b"
+    r"|(?:新しい|新着の?)手紙.{0,12}?(?:見て|読んで|確認して|ある)(?!はいけない|ほしくない)")
+_NEGATION = re.compile(r"别|不要|不用|先不|勿|没必要|\b(?:don['’]t|do not|no need to)\b")  # i18n: wire
+
+
+def _asks_for_mail(prompt):
+    """Only a request within one clause, with no preceding negation in that clause."""
+    if not isinstance(prompt, str):
+        return False
+    for part in re.split(r"[，。！？、；,.!?;\r\n]", prompt[:4000].lower()):  # i18n: wire
+        clause = " ".join(part.split())
+        request = _REQUEST.search(clause)
+        # A reverse request can end at the first character of a longer negation.
+        negation = _NEGATION.search(clause)
+        if request and (not negation or negation.start() >= request.end()):
+            return True
+    return False
 
 
 def _session_id(event):
@@ -285,7 +309,7 @@ def run(args, data, stdin=None, stdout=None):
         if command == "session-start":
             row = read(_row(data, session_id)) if event.get("source") == "compact" else None
             if row and row.get("folder_key") == folder_key(folder):
-                # The same session, compacted: when and how it started stay what the dialog lists.
+                # The same session, compacted: keep when and how it started.
                 register(data, folder, session_id, source=row.get("source"),
                          title=event.get("session_title") or row.get("title"), started=row.get("started_at"))
             else:
@@ -295,6 +319,12 @@ def run(args, data, stdin=None, stdout=None):
             forget(data, session_id)
         else:
             out = sys.stdout if stdout is None else stdout
+            try:
+                touch(data, folder, session_id, title=event.get("session_title"))
+            except OSError:
+                pass
+            if not _asks_for_mail(event.get("prompt")):
+                return 0
             for payload in claim(data, folder, session_id):
                 line = _line(data, payload)
                 if isinstance(line, str) and line.strip():
@@ -303,10 +333,6 @@ def run(args, data, stdin=None, stdout=None):
                         out.flush()
                     except (OSError, ValueError):
                         pass
-            try:
-                touch(data, folder, session_id, title=event.get("session_title"))
-            except OSError:
-                pass
     except BaseException:   # a hook never fails: whatever went wrong, the prompt goes through as typed
         pass
     return 0

@@ -7,11 +7,10 @@ from unittest.mock import Mock, patch
 from tests.helpers.backend import confirm_backend
 from tests.test_analyze import VALID
 
-from swall import device_mail, device_protocol as p, device_repo as remote, devices, groupadmin, handoff, outbox
+from swall import device_protocol as p, device_repo as remote, devices, groupadmin, handoff, outbox
 from swall import scan, send, webui
-from swall.groups import delivery_guard
 from swall.gitio import Git
-from swall.state import FileLock, Store, device_keys, device_waiting, write_json
+from swall.state import FileLock, Store, device_keys, write_json
 from tests.git_fixture import RepositoryFixture
 
 
@@ -406,78 +405,15 @@ class DevicesTests(RepositoryFixture):
             review = target.client_devices_preview("read", dict(id=message["id"]))
             self.assertEqual(review["raw"], raw)
             queued = self.apply(target, "read", id=message["id"])
-            # As a letter's: the receipt waits its undo window first, a sync meanwhile leaves it queued.
-            self.assertGreaterEqual(queued["undo_until"], time.time() + outbox.UNDO_SECONDS - 5)
-            waiting, = [m for m in target.client_devices_messages(sender)["messages"] if m["id"] == message["id"]]
-            self.assertEqual([waiting[k] for k in ("receipt", "outbox_id", "undo_until", "attempts", "read")],
-                             ["pending", queued["job"], queued["undo_until"], 0, False])
-            self.sync(target)
-            self.assertIn(queued["job"], target._store.read()["outbox"])
-            self.assertNotIn(message["id"] + ".json", Git(self.origin).objects("main", remote.RECEIPTS))
-            with patch("swall.devices.time.time", return_value=queued["undo_until"] + 1):
-                delivered = self.sync(target)
+            self.assertNotIn("undo_until", queued)
+            self.assertNotIn("undo_until", target._store.read()["outbox"][queued["job"]])
+            delivered = self.sync(target)
             self.assertFalse(target._store.read()["outbox"], target._store.read()["outbox"])
             self.assertFalse(delivered["notices"])
             self.assertTrue(Git(self.origin).objects("main", remote.RECEIPTS))
             self.assertFalse(self.sync(source)["notices"])
             rows = source.client_devices_messages(peer)["messages"]
             self.assertTrue(next(m for m in rows if m["id"] == message["id"])["read"])
-
-    def test_a_read_receipt_is_taken_back_in_its_undo_window_as_a_letters_is(self):
-        a, b = self.pair()
-        tail = self.a.client_devices_status()["tail"]
-        self.assertTrue(self.a.client_devices_send(dict(me=a, to=b, tail=tail, body="Hello"))["queued"])
-        self.assertTrue(devices.drain(self.config, self.a._store))
-        self.sync(self.b)
-        store = self.b._store
-        message, = self.b.client_devices_messages(a)["messages"]
-
-        def read_on(side, peer):
-            return next(m for m in side.client_devices_messages(peer)["messages"] if m["id"] == message["id"])
-
-        # It blinks on the tray until it is marked as read, at once (its doorbell rings), and is still counted.
-        self.assertEqual(device_keys(store.read()), {store.key("devices", message["id"])})
-        with patch("swall.health.ring") as ring:
-            job = self.apply(self.b, "read", id=message["id"])["job"]
-        ring.assert_called_with(store.data)
-        self.assertEqual((device_keys(store.read()), len(device_waiting(store.read()))), (set(), 1))
-        self.assertEqual(scan._summary(store, [])["attention"]["letters"], 1)
-        with delivery_guard(store.read()["devices"]["repo"], store):   # being synced right now: nothing changes
-            result = self.b.client_cancel_outbox([job])
-        self.assertEqual((result["ok"], result["code"], result["results"][0]["outcome"]), (False, "busy", "busy"))
-        self.assertIn(job, store.read()["outbox"])
-        with patch("swall.health.ring") as ring:
-            result = self.b.client_cancel_outbox([job])
-        self.assertEqual(result, dict(ok=True, groups=[], results=[dict(id=job, outcome="cancelled", kind="device",
-                                                                       message=message["id"])]))
-        ring.assert_called_once_with(store.data)
-        self.assertEqual(device_keys(store.read()), set())      # taken back by hand: it waits, but does not blink
-        store.snapshot(tray_repos=[])                           # nor after a scan, which forgets what waits no more
-        self.assertEqual((device_keys(store.read()), len(device_waiting(store.read()))), (set(), 1))
-        self.assertEqual(store.read()["outbox"], {})
-        again = read_on(self.b, a)
-        self.assertFalse(again["read"])
-        self.assertNotIn("receipt", again)
-        self.assertEqual(self.b.client_cancel_outbox([job])["results"][0]["outcome"], "gone")
-        with patch("swall.devices.time.time", return_value=time.time() + outbox.UNDO_SECONDS + 1):
-            self.sync(self.b)
-            self.sync(self.a)
-        self.assertNotIn(message["id"] + ".json", Git(self.origin).objects("main", remote.RECEIPTS))
-        self.assertFalse(read_on(self.a, b)["read"])
-        # One that has been tried may have gone out: taken back all the same, and said so.
-        job = self.apply(self.b, "read", id=message["id"])["job"]
-        with store.edit() as state:
-            state["outbox"][job]["attempts"] = 1
-        self.assertEqual(device_mail.cancel(store, job)[0], "maybe_delivered")
-        # Read again and left alone: it goes out once its window is over.
-        queued = self.apply(self.b, "read", id=message["id"])
-        self.assertAlmostEqual(outbox.wait_seconds(store.read(), 60, queued["undo_until"] - 4, device=True), 4, 3)
-        self.assertEqual(outbox.wait_seconds(store.read(), 60, queued["undo_until"] - 4), 60)   # not the groups'
-        with patch("swall.devices.time.time", return_value=queued["undo_until"] + 1):
-            self.sync(self.b)
-            self.sync(self.a)
-        self.assertTrue(read_on(self.a, b)["read"])
-        self.assertTrue(read_on(self.b, a)["read"])
 
     def test_a_failed_read_receipt_is_discarded_and_the_message_can_be_read_again(self):
         # A receipt that failed is not tried again, and marking the message as read again is refused while it is
@@ -513,9 +449,8 @@ class DevicesTests(RepositoryFixture):
         self.assertEqual(store.read()["outbox"], {})
         self.assertNotIn("receipt", read_on(self.b, a))
         queued = self.apply(self.b, "read", id=message["id"])
-        with patch("swall.devices.time.time", return_value=queued["undo_until"] + 1):
-            self.sync(self.b)
-            self.sync(self.a)
+        self.sync(self.b)
+        self.sync(self.a)
         self.assertTrue(read_on(self.a, b)["read"])
         self.assertTrue(read_on(self.b, a)["read"])
 
@@ -545,7 +480,11 @@ class DevicesTests(RepositoryFixture):
             self.assertTrue(self.b.client_devices_status()["notices"])
             item, = self.b.client_devices_messages(a)["messages"]
             self.assertTrue(item["handoff_ready"])
-            args = dict(id=item["id"], target="codex")
+            args = dict(id=item["id"])
+            with patch("swall.handoff.available_targets", return_value=["agy"]):
+                desktop = self.b.client_devices_preview("handoff", args)
+                self.assertFalse(desktop["needs_folder"])
+                self.assertIsNone(desktop["workspace"])
             preview = self.b.client_devices_preview("handoff", args)
             self.assertTrue(preview["ok"], preview)
             self.assertEqual(preview["raw"], "Desk → Notebook\n\nPlan")
@@ -554,6 +493,11 @@ class DevicesTests(RepositoryFixture):
                 self.assertFalse(self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)["ok"])
             self.assertFalse(self.b.client_devices_confirm("handoff", args, "a"*64, True)["ok"])
             launch.assert_not_called()
+            launch.return_value = {"outcome": "failed", "error": "failed"}
+            self.assertFalse(self.b.client_devices_confirm("handoff", args, preview["preview_hash"], True)["ok"])
+            self.assertFalse(self.b._store.read()["outbox"])
+            launch.reset_mock()
+            launch.return_value = {"outcome": "prefilled"}
             result = self.apply(self.b, "handoff", **args)
             self.assertTrue(result["launched"])
             launch.assert_called_once()
@@ -571,13 +515,15 @@ class DevicesTests(RepositoryFixture):
                                  available=["codex"])
             self.assertEqual(result["code"], "no_workspace")
             opened.assert_not_called()
-            # A handoff is not a read: no receipt is queued, the message stays unread and can go again.
-            state = self.b._store.read()
-            self.assertEqual(state["outbox"], {})
-            self.assertEqual(state["handoffs"][self.b._store.key("devices", item["id"])][-1]["outcome"], "prefilled")
+            task, = self.b._store.read()["outbox"].values()
+            self.assertNotIn("undo_until", task)
             again, = self.b.client_devices_messages(a)["messages"]
-            self.assertTrue(again["handoff_ready"] and not again["read"])
-            self.assertEqual([r["outcome"] for r in again["handoffs"]], ["prefilled"])
+            self.assertFalse(again["handoff_ready"])
+            self.assertNotIn("handoffs", again)
+            self.assertFalse(self.b.client_devices_preview("handoff", args)["ok"])
+            with self.b._store.edit() as state:
+                state["outbox"].clear()   # a discarded receipt does not allow another handoff
+            self.assertFalse(self.b.client_devices_preview("handoff", args)["ok"])
 
     def test_rename_requires_fresh_analysis_and_review_of_the_same_envelope(self):
         a, b = self.pair()
@@ -590,7 +536,8 @@ class DevicesTests(RepositoryFixture):
         devices.sync(self.config, store, analyzer=analyzer, budget=1)
         message, = self.b.client_devices_messages(a)["messages"]
         self.assertEqual(message["body"], body)
-        args = dict(id=message["id"], target="file")
+        self.b.set_handoff_default("file")
+        args = dict(id=message["id"])
         old = self.b.client_devices_preview("handoff", args)
         before = store.read()["devices"]["messages"][message["id"]]
         self.assertEqual(old["raw"], analyzer.call_args.args[0])
@@ -625,7 +572,8 @@ class DevicesTests(RepositoryFixture):
         confirm_backend(self.config, self.b._store.data)
         self.sync(self.b)
         item, = self.b.client_devices_messages(a)["messages"]
-        args = dict(id=item["id"], target="file")
+        self.b.set_handoff_default("file")
+        args = dict(id=item["id"])
         self.assertFalse(item["handoff_ready"])
         self.assertFalse(self.b.client_devices_preview("handoff", args)["ok"])
         with patch("swall.handoff.open_handoff") as launch:
