@@ -1480,6 +1480,30 @@ run(async () => {
 });
 """)
 
+    def test_typing_while_undo_is_pending_keeps_both_drafts(self):
+        self.node(CHAT + r"""
+chat.messages.push(letter("4.md", {sender: "me", to: ["ann"], send_pending: true, outbox_id: "t4",
+  undo_until: Date.now() / 1000 + 9}));
+const answer = defer(), page = card({client_cancel_outbox: () => answer.promise});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  page.fire(one("[data-undo-until]"), "click");
+  const input = $("composer-input");
+  input.value = "New text";
+  page.fire(input, "input");
+  chat.messages.pop();
+  answer.resolve({ok: true, results: [{outcome: "cancelled", draft: {group: "o/g", to: ["ann"],
+    letter_type: "闲聊", subject: "s", body: "Taken back", mention: false}}]});
+  await page.settle();
+  assert.equal(input.value, "New text");
+  assert.match(toast(), /draft/i);
+  input.value = "";
+  page.fire(input, "input");
+  assert.equal(input.value, "Taken back");
+});
+""")
+
     def test_a_letter_taken_back_while_another_group_is_shown_gives_its_draft_to_its_own_group(self):
         self.node(CHAT + r"""
 chat.messages.push(letter("4.md", {sender: "me", to: ["ann"], send_pending: true, outbox_id: "t4",

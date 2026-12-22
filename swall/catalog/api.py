@@ -72,6 +72,9 @@ DIAGNOSTICS = {
     "请先扫描并核对群组": ("Scan and review the group first.", "先にグループをスキャンして確認してください。"),
     "预览文件名无效": ("Invalid preview filename.", "プレビューのファイル名が無効です。"),
     "预览内容已变化，请重新预览": ("The preview changed. Preview again.", "プレビューの内容が変わりました。再プレビューしてください。"),
+    "本群上一封更新状态文件的信还没发出，请稍后再试。": (
+        "The previous letter that updates your status file in this group is still waiting to be sent. Try again later.",
+        "このグループで状態ファイルを更新する前の手紙がまだ送信されていません。しばらくしてから再試行してください。"),
     "状态文件已变化，请重新预览": ("The status file changed. Preview again.", "状態ファイルが変わりました。再プレビューしてください。"),
     "原草稿已变化": ("The original draft changed.", "元の下書きが変わりました。"),
     "审核版本或群组权限已变化": ("The reviewed version or the group permissions changed.",

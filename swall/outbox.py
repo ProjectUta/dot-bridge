@@ -130,6 +130,8 @@ def enqueue_task(store, state, task):
                 or existing.get("blob") != task.get("blob")):
             raise ValueError("该信已有投递任务，请先处理")
         return
+    if task["kind"] == "compose":
+        send.check_status_pending(state, task["group"], task["draft"]["letter_type"])
     state["outbox"][task["id"]] = task
 
 

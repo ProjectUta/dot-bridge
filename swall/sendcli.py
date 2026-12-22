@@ -109,7 +109,9 @@ def _others_only(git, root, reviewed, tip):
 def _build(config, repo, store, saved, gh_runner):
     options = saved["options"]
     filename = saved.get("filename")
-    reviewed = _reviewed(repo, store.read())
+    state = store.read()
+    send.check_status_pending(state, group_key(repo), options["type"])
+    reviewed = _reviewed(repo, state)
     pin, _ = reviewed
     git = Git(repo["path"])
     origin = send.check_delivery_target(git, repo, pin)
@@ -291,6 +293,8 @@ def _confirm(args, config, store, config_path, gh_runner):
             if task["id"] not in state["outbox"]:
                 raise ValueError(_CHANGED)
             del pending[group]
+    except send.StatusPending:
+        raise
     except (ValueError, KeyError, TypeError, OSError) as exc:
         raise ValueError(_CHANGED) from exc
     return _deliver(config, repo, store, config_path, task, gh_runner)
