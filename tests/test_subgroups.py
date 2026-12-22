@@ -425,7 +425,8 @@ class SubgroupJourneyTests(SubgroupFixture):
         repo = self.entry("bob", CHAT)
         sha = self.b_store.read()["repos"][CHAT]["last_sha"]
         send.deliver_inbox_read(read_json(self.b_config), repo, self.b_store,
-                                send.inbox_read_item(read_json(self.b_config), repo, sha, second), lang="zh")
+                                send.inbox_read_item(read_json(self.b_config), repo, sha, second,
+                                                     state=self.b_store.read()), lang="zh")
         self.writer.run("pull", "--ff-only")
         for back in (1, 0):
             commit = self.writer.text("rev-parse", f"HEAD~{back}")
