@@ -223,7 +223,9 @@ class BackendTests(unittest.TestCase):
         fake.write_bytes(b"")
         fake.chmod(0o755)
         repo = dict(path=str(self.data / "clone"), workdir=str(work), me="bob", branch="main")
-        with patch("swall.executable.os.get_exec_path", return_value=[str(work)]):
+        # Only PATH: a claude installed on this device is not to be found instead.
+        with (patch("swall.executable.os.get_exec_path", return_value=[str(work)]),
+              patch.dict(tools.CLI_FALLBACKS, claude={})):
             with self.assertRaisesRegex(ValueError, "群聊仓库"):
                 backends.command_prefix({"repos": [repo]}, "claude")
             # Without the working folder in the configuration the same program is found: that is what refuses it.
