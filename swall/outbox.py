@@ -9,7 +9,7 @@ from . import history, i18n, notices, send
 from .gitio import Git
 from .groups import delivery_guard, group_key, require_writable
 from .parser import roster_table
-from .state import LockBusy, Store, put_back, read_key, withdraw_waiting
+from .state import LockBusy, Store, put_back, read_key, write_json
 
 UNDO_SECONDS = 10      # a read receipt, or a letter sent from the window, waits this long first: it can be taken back
 STUCK_ATTEMPTS = 6     # still not out after this many tries (the wait between them is 30 minutes by then): one notice
@@ -96,6 +96,15 @@ def enqueue(store, tasks, *, replace_id=None):
             del state["outbox"][replace_id]
         for task in tasks:
             enqueue_task(store, state, task)
+        # Withdraw once, after validating the entire batch, so none of its members are requeued.
+        keys = {read_key(task) for task in tasks if task["kind"] == "read"} - {None}
+        if keys:
+            from .handoff import withdraw
+            withdraw(store, state, keys)
+
+
+def _replaceable_failure(receipt, blob):
+    return receipt["status"] == "failed" and (receipt["blob"] != blob or bool(receipt.get("handoff")))
 
 
 def enqueue_task(store, state, task):
@@ -111,9 +120,6 @@ def enqueue_task(store, state, task):
             raise ValueError("待审项已变化")
         if state["plans"].get(key, {}).get("filename"):
             raise ValueError("已有待推送的回复")
-        if task["kind"] == "read":
-            # Marked as read from now on: no running session is to take it in after this.
-            withdraw_waiting(store.data, state, key)
     published = state["published"].get(task["group"], {}).get(task["filename"])
     if (published and published["kind"] == task["kind"] and published.get("blob") == task.get("blob")
             and published.get("draft") == task.get("draft")):
@@ -121,6 +127,14 @@ def enqueue_task(store, state, task):
     existing = next((other for other in state["outbox"].values()
                      if (other["group"], other["filename"], other["kind"]) ==
                      (task["group"], task["filename"], task["kind"])), None)
+    if existing and task["kind"] == "read":
+        # A failed handoff can return to review even with the same blob. A different letter cannot
+        # satisfy the old receipt, but a candidate might be on the remote already.
+        obsolete = (existing["blob"] != task["blob"] and existing["fingerprint"] != task["fingerprint"]
+                    and not _candidate(store, state, existing))
+        if _replaceable_failure(existing, task["blob"]) or obsolete:
+            del state["outbox"][existing["id"]]
+            existing = None
     if existing:
         if (existing["status"] != "pending" or existing.get("draft") != task.get("draft")
                 or existing.get("blob") != task.get("blob")):
@@ -154,6 +168,8 @@ def overlay(result, state, group):
                 messages.append(row)
             if row is None or (not failed and row.get("blob") != task["blob"]):
                 continue
+            if failed and row.get("blob") and _replaceable_failure(task, row["blob"]):
+                row["receipt_replaceable"] = True
             if not failed:
                 if "unread_names" in result:
                     result["unread_names"].discard(name)
@@ -322,6 +338,8 @@ def _publish_reads(config, repo, store, tasks):
             raise ValueError("审核基线已变化")
         if any(_already_handled(live, row) for row in approved):
             raise ValueError("待审项已处理")
+        if any(row["id"] not in live["outbox"] for row in approved):
+            return  # replaced before a candidate was recorded; retry the surviving tasks next round
         for row in approved:
             live["outbox"][row["id"]]["plan"] = dict(base=base, candidate=candidate, members_hash=members_hash)
     if not send.push_candidate(git, branch, base, candidate):
@@ -384,7 +402,7 @@ def _candidate(store, state, row):
     return candidate
 
 
-def cancel(store, repo, id):
+def cancel(store, repo, id, *, config=None):
     """Take back a task that has not gone out: a read receipt (the letter waits again) or a letter (its draft is
     returned, for the composer). Returns (outcome, row) with outcome one of CANCELLED:
 
@@ -415,11 +433,22 @@ def cancel(store, repo, id):
             if delivered:
                 _finish(store, repo, [row], candidate)
                 return "already_delivered", row
+        key = read_key(row)
+        restored = None
+        if row.get("handoff") and state["handled"].get(key) == "handed_off":
+            item, receipts = history.reviewed_item(config or {}, repo, state["repos"].get(row["group"], {}),
+                                                   row["filename"], lang=i18n.current(store.data))
+            if item and store.item_key(item) == key and receipts.get(repo["me"]) is False:
+                restored = item
         with store.edit() as live:
             if live["outbox"].pop(id, None) is None:
                 raise ValueError("任务已变化")
-            if read_key(row):
-                put_back(live, read_key(row))
+            if restored and live["handled"].get(key) == "handed_off":
+                path, current = store._queue_path(row["group"], row["filename"])
+                if not current or store.item_key(current) == key:
+                    write_json(path, store.restore_handoff(live, restored))
+            if key:
+                put_back(live, key)
             if outcome == "maybe_delivered" and row["kind"] == "compose" and row["draft"].get("mention"):
                 live["mention_retries"][store.key(row["group"], row["filename"], candidate)] = row["to"]
         store.log("outbox_" + outcome, row["group"], row["filename"])

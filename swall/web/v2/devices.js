@@ -5210,15 +5210,9 @@
       var ticket = ++st.actionSerial;
       var values = { id: msg.id };
       btn.disabled = true;
-      window.DotBridgeData.devicesPreview("handoff", values).then(function (plan) {
+      function confirm(plan) {
         if (ticket !== st.actionSerial || !plan || !plan.ok) return plan;
-        if (!plan.workspace && plan.needs_folder) {
-          toast(t("handoff_folder_none"));
-          return window.DotBridgeData.chooseWorkdir(null).then(function (picked) {
-            if (!picked || !picked.path || ticket !== st.actionSerial) return picked;
-            return window.DotBridgeData.setDeviceHandoffFolder(picked.path);
-          });
-        }
+        if (!plan.workspace && plan.needs_folder) return { ok: false, error: t("handoff_folder_none") };
         return window.DotBridgeData.devicesConfirm("handoff", values, plan.preview_hash, true).then(function (res) {
           if (res && res.ok) {
             toast(outcomeText(Object.assign({ target: { label: plan.label } }, res)), 4000);
@@ -5226,6 +5220,19 @@
           }
           return res;
         });
+      }
+      window.DotBridgeData.devicesPreview("handoff", values).then(function (plan) {
+        if (ticket !== st.actionSerial || !plan || !plan.ok) return plan;
+        if (!plan.workspace && plan.needs_folder) {
+          return window.DotBridgeData.chooseWorkdir(null).then(function (picked) {
+            if (!picked || !picked.path || ticket !== st.actionSerial) return picked;
+            return window.DotBridgeData.setDeviceHandoffFolder(picked.path).then(function (saved) {
+              if (!saved || !saved.ok || ticket !== st.actionSerial) return saved;
+              return window.DotBridgeData.devicesPreview("handoff", values).then(confirm);
+            });
+          });
+        }
+        return confirm(plan);
       }).then(function (res) {
         btn.disabled = false;
         if (ticket === st.actionSerial && res && res.ok === false) toast(res.error || t("op_failed"));

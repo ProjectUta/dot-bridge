@@ -1573,20 +1573,34 @@ class Delivery(unittest.TestCase):
             for local in (sys.executable, str(Path(main.__file__).resolve()), str(self.root), "handoff --to DEVICE"):
                 self.assertNotIn(local, sent)
         row, = mail.messages(self.store, self.peer["id"])["messages"]
-        self.assertEqual(row["card_state"], "continued")
-        self.assertFalse(row["handoff_ready"])
+        self.assertEqual(row["card_state"], "pending")
+        self.assertTrue(row["handoff_ready"])
         self.assertNotIn("handoffs", row)
+        with self.store.edit() as state:
+            state["card_history"] = {item["id"]: dict(card_state="continued", continued_by=provider)}
+        self.assertIsNone(mail.completed(self.store, self.store.read(), item))
 
     def test_legacy_card_cannot_continue_twice(self):
         item = self.card_item()
         api = webui.Api(self.config, self.store)
-        for outcome in ("legacy", "advised", "started"):
+        with self.store.edit() as state:
+            state["handoffs"] = {self.store.key("devices", item["id"]): [dict(outcome="advised")]}
+        self.assertIsNone(mail.completed(self.store, self.store.read(), item))
+        for outcome in ("legacy", "started"):
             with self.store.edit() as state:
                 record = dict(id="old", at=1.0, target="codex", mode="new", outcome=outcome)
                 state["handoffs"] = {self.store.key("devices", item["id"]): [record]}
             row, = mail.messages(self.store, self.peer["id"])["messages"]
             self.assertFalse(row["handoff_ready"])
             self.assertFalse(api.client_device_card_continue_options(item["id"])["ok"])
+
+    def test_missing_device_target_cannot_fall_back(self):
+        message = self.incoming()[:-2]
+        handoff.backends.update_setting(self.store.data, "handoff_target", "agy")
+        with patch.object(mail, "check_original"), patch.object(handoff, "available_targets", return_value=["codex"]):
+            with self.assertRaises(ValueError) as caught:
+                mail.plan(self.config, self.store, self.store.read()["devices"], self.snap, "handoff", dict(id=message))
+        self.assertEqual(caught.exception.ui_code, "target_missing")
 
     def test_a_read_device_message_cannot_go_again(self):
         message = self.incoming()[:-2]

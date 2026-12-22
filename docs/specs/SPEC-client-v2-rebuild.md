@@ -103,7 +103,7 @@ v2 第一版漏了告警：`drawer_data().pending` 只有信件，前端没有�
 - 新增 `mark_read_many(keys)`、`handoff_many(keys)`，都走 `@_write`（一次调用只拿一次写锁、只刷新一次）。
 - 参数校验：`keys` 必须是 1–50 个互不相同的非空字符串，否则整体拒绝（`bad_args`），什么都不做。
 - `mark_read_many` 逐封校验，成功的回执立即一起排队，失败的单独列出。
-- `handoff_many`：每封先过现有单封的全部前置检查（`require_analysis`、`blob_id`）；不过的记为失败。通过的按群组（仓库）分组，每组：为每封照常 `write_handoff`，再把这些交接单原文按顺序拼成一份"合并交接单"（`data/handoff/` 下，路径过 `_check_path`，文件名由这组 item_key 排序后哈希得出），只调一次 `open_handoff` 打开它——一个群组只开一个 AI 会话。打开成功后每封 `finish(..., "handed_off", require_pending=True)`；只打开文件夹或复制提示时和单封一样不标记。合并交接单开头写明"本单含 N 封信，逐封处理，每封的说明只管那一封"。 去处为 Claude 桌面版或 Claude Code CLI、该群已勾选会话钩子且关联目录有过去 12 小时内活跃的 Claude Code 会话时，先投到该目录的会话收件箱。任一会话收到“看新信”等明确请求时才能领取，其他消息只更新活动时间。领取后才标已读，24 小时无人领取则提醒一次，可重新转交。等待时再点转交会撤回投递并新开会话，若已被领取则不重复打开。没有活跃会话时照常新开。
+- `handoff_many`：跳过已转交的信，其余每封先过现有单封的全部前置检查（`require_analysis`、`blob_id`）；不过的记为失败。通过的按群组（仓库）分组，每组：为每封照常 `write_handoff`，再把这些交接单原文按顺序拼成一份"合并交接单"（`data/handoff/` 下，路径过 `_check_path`，文件名由这组 item_key 排序后哈希得出），只调一次 `open_handoff` 打开它——一个群组只开一个 AI 会话。打开成功后每封 `finish(..., "handed_off", require_pending=True)`；只打开文件夹或复制提示时和单封一样不标记。合并交接单开头写明"本单含 N 封信，逐封处理，每封的说明只管那一封"。 去处为 Claude 桌面版或 Claude Code CLI、该群已勾选会话钩子且关联目录有过去 12 小时内活跃的 Claude Code 会话时，先投到该目录的会话收件箱。任一会话收到“看新信”等明确请求时才能领取，其他消息只更新活动时间。领取后才标已读，24 小时无人领取则提醒一次，可重新转交。等待时再点转交会撤回投递并新开会话，若已被领取则不重复打开。没有活跃会话时照常新开。
 - 返回 `{"ok": 成功数 > 0, "done": 成功数, "failed": [{"key", "error"}], "message": 本地化汇总}`；全失败时 `ok: false`，`error` 为汇总。
 - 告警（kind=warning）不是信，不接受（它的 key 本来也不是 queue_key，`_repo_item` 会拒）。
 - 测试（每条改回去就失败）：参数校验各情形；部分失败继续处理其余；一组只调用一次 `open_handoff` 且合并单含每封原文标记；跨两个群组开两次；未分析的信被记失败不被标记；manual_open 时不标记。更新 `docs/API-client-v2.md`。

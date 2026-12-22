@@ -267,6 +267,27 @@ class _Flow(OutboxFixture):
 
 
 class DirectTests(_Flow):
+    def test_missing_saved_target_stops_single_and_batch(self):
+        keys = [self.queue(A), self.queue(B)]
+        webui.backends.update_setting(self.store.data, "handoff_target", "agy")
+        for result in (self.api.handoff(keys[0]), self.api.handoff_many(keys)):
+            self.assertFalse(result["ok"], result)
+            self.assertEqual(result["code"], "target_missing")
+        self.calls["opener"].assert_not_called()
+        self.assertFalse(self.store.read()["outbox"])
+        self.assertEqual(len(self.store.pending()), 2)
+
+    def test_batch_skips_completed_letters(self):
+        a, b = self.queue(A), self.queue(B)
+        with self.store.edit() as state:
+            state["handoffs"] = {a: [dict(outcome="legacy", at=time.time())]}
+        only = self.api.handoff_many([a])
+        self.assertFalse(only["ok"])
+        result = self.api.handoff_many([a, b])
+        self.assertEqual((result["done"], result["failed"]), (1, []))
+        self.assertEqual(only["error"], i18n.t("handoff_already_sent", self.api._lang()))
+        self.calls["opener"].assert_called_once()
+
     def test_saved_target_reads_once_and_the_receipt_survives_restart(self):
         key = self.queue(B)
         self.api.set_handoff_default("claude-cli")

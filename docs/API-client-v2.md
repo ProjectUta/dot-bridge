@@ -1309,7 +1309,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_mark_read(group, filename, blob=null)`
 
-将已检查收件箱中本人的未勾选回执入队。传入列表中的 blob 时，同时核对点击版本。匹配待审项时保留其队列键，已忽略或未入审核队列的信也可使用。回执立即入队（同 `mark_read`），`archives` 为 true 表示这一推会把信移入 archive/。网络故障保留同步中状态，拒绝时恢复原显示并产生通知。连续 6 次没推出去（重试间隔已到 30 分钟）时加一条通知，任务照旧等网络恢复后自动推送。本机标为未读的信再标已读只改本机，返回 `local: true`。
+将已检查收件箱中本人的未勾选回执入队。传入列表中的 blob 时，同时核对点击版本。匹配待审项时保留其队列键，已忽略或未入审核队列的信也可使用。标已读或转交时，新回执替换同名旧版本已失败或确定无法完成的回执。可能已推送、仍待核实的任务保留。失败回执可由新回执替换时，信件行带 `receipt_replaceable: true`，回到待审的信仍可标已读。回执立即入队（同 `mark_read`），`archives` 为 true 表示这一推会把信移入 archive/。网络故障保留同步中状态，拒绝时恢复原显示并产生通知。连续 6 次没推出去（重试间隔已到 30 分钟）时加一条通知，任务照旧等网络恢复后自动推送。本机标为未读的信再标已读只改本机，返回 `local: true`。
 
 ```json
 {"args":["example-org/team-chat","YYYYMMDD-0900-接口.md"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"archives":false,"tasks":[{"id":"回执任务编号","group":"example-org/team-chat","filename":"YYYYMMDD-0900-接口.md","kind":"read"}]}}
@@ -1328,14 +1328,14 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 `get_settings`、`client_preferences`、`get_state`、`set_handoff_default` 和设备转交预览共用 TargetView。
 
 - `options` 先列本机检测到的 AI（桌面应用按 URL 协议登记，CLI 按能否找到可执行文件），再固定列出 `file`（只打开交接单所在文件夹，那是 Dot Bridge 自己的文件夹）和 `clipboard`（复制交接提示，由用户粘贴到正在用的会话）。`kind` 为 `app`、`cli`、`file`、`clipboard`。`folder` 说明这个去处会不会切到工作目录：`yes`、`no`（Antigravity 桌面版的链接没有文件夹参数，所以不要工作目录，没有关联也能转）、`unverified`（Claude 桌面版的 `folder` 参数没有公开文档）。config.json 设了 `antigravity_project` 时，Antigravity 桌面版那一项另有 `project`（群信会在这个项目里打开；设备消息不用它，它的预览里没有）。`logged_in` 本版为 null（未检测）。只有设备交接卡片的对话框（`client_device_card_continue_options`）另把已配置的 API 列在最后：`kind` 为 `api`、`host` 是交接单会发去的主机；它只请 API 给建议，不检出、不打开，永远不是 `default` 或 `suggested`。
-- `default` 是保存的默认去处，本机还有时才给。`default_missing` 是保存了、本机却已经没有的那个，`default_missing_label` 是它的名字。保存的去处失效时使用本机第一个可用去处，没有 AI 时打开交接单文件夹。没存过时用 `suggested`，优先分析后端的桌面版、同名 CLI。
+- `default` 是保存的默认去处，本机还有时才给。`default_missing` 是保存了、本机却已经没有的那个，`default_missing_label` 是它的名字。保存的去处失效时，群信、批量转交和设备消息都返回 `target_missing`，提示在设置里重选，不标已读。没存过时用 `suggested`，优先分析后端的桌面版、同名 CLI，没有可用 AI 时打开交接单文件夹。
 - 保存只经 `set_handoff_default`。旧设置中显式的 null 表示只打开文件夹。
 
 ### `handoff(key)`
 
 按设置直接转交待审信。先核对队列键、已审版本、分析和 blob，交接单按群分目录，使用绝对路径。除 Antigravity 桌面版外，打开 AI 前必须有关联的工作目录（旧整仓群可用其外部克隆），缺失时提示关联。桌面应用成功预填或 CLI 启动后移出待审并立即排已读回执。打开文件夹、复制提示不标已读。失败可重试。
 
-去处为 `claude` 或 `claude-cli`，且关联目录启用了会话钩子、过去 12 小时内有 Claude Code 会话活动时，向该目录投递一份交接单。任一会话收到“看新信”等请求时领取并输出交接单路径，其他输入只更新活动时间。领取后才完成转交并排回执，记录投递时的去处。24 小时无人领取则提醒一次，可重新转交。手动已读、回复、忽略或关闭钩子会撤回未领取的投递。等待时仍可点击转交，单封和批量都会先撤回投递再按当前去处新开。会话抢先领取的信按已交接处理，不重复打开。已转交的信在 `chat_data` 和 `client_letters` 的待审列表中带 `can_handoff: false`，不再提供转交按钮。
+去处为 `claude` 或 `claude-cli`，且关联目录启用了会话钩子、过去 12 小时内有 Claude Code 会话活动时，向该目录投递一份交接单。任一会话收到“看新信”等请求时领取并输出交接单路径，其他输入只更新活动时间。领取后才完成转交并排回执，记录投递时的去处。24 小时无人领取则提醒一次，可重新转交。手动已读、回复、忽略、扫描发现原信被改写或关闭钩子会撤回未领取的投递。原信改写后，新版本重新待审。合并投递只撤回部分信时，重新投递其余信件，重建失败则通知用户再转一次。等待时仍可点击转交，单封和批量都会先撤回投递再按当前去处新开。会话抢先领取的信按已交接处理，不重复打开。已转交的信在 `chat_data` 和 `client_letters` 的待审列表中带 `can_handoff: false`，不再提供转交按钮。
 
 ```json
 {"args":["队列键"],"result":{"ok":true,"done":1,"failed":[],"message":"已交给 Codex 处理","groups":["example-org/team-chat"],"queued":true}}
@@ -1343,7 +1343,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `handoff_many(keys)`
 
-接受 1–50 个不同队列键，逐封校验，按群合并交接单，每群只打开一次。复制提示时一次列出所有群的交接单。`failed` 按输入顺序列出失败的键和原因。
+接受 1–50 个不同队列键，跳过已转交的信，不计入 `done` 或 `failed`。全部已转交时返回提示。其余逐封校验，按群合并交接单，每群只打开一次。复制提示时一次列出所有群的交接单。`failed` 按输入顺序列出失败的键和原因。
 
 ```json
 {"args":[["队列键一","队列键二"]],"result":{"ok":true,"done":2,"failed":[],"message":"已转交 2 封","groups":["example-org/team-chat"],"queued":true}}
@@ -1470,7 +1470,7 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 `reminder_mode` 始终返回全局模式。显式传入群键时，额外返回 `group_reminder_mode`，值为该群的覆盖模式或 `"follow"`。
 
-`handoff_targets` 是转交去处（见“转交去处（TargetView）”）：保存的去处失效时使用首个可用去处，`default` 为 null、`default_missing` 给出它。
+`handoff_targets` 是转交去处（见“转交去处（TargetView）”）：保存的去处失效时暂停转交，`default` 为 null、`default_missing` 给出它。
 
 不占用 UI 写锁。选择框的 ID 和文字使用各 options 数组。无效或未保存的选项使用本机默认值。
 
@@ -1870,7 +1870,7 @@ main.py send-status ID [--json]
 
 写锁。取代只收失败任务的 `client_discard_outbox`。`ids` 为 1 至 50 个回执或发信任务编号：撤销窗口里的、同步中的、失败的都可以撤回。每个的 `outcome`：
 
-- `cancelled`：撤回了，没有推出去过。回执对应的信（或设备消息）回到待审，托盘不因此重新闪；发信的 `draft`（同 `client_outbox_draft` 的形状）由页面放回写信框。等待撤回期间写了新内容时，保留新内容并提示，清空写信框后再恢复该群的草稿。
+- `cancelled`：撤回了，没有推出去过。回执对应的信（或设备消息）回到待审，托盘不因此重新闪。已转交的群信显示“已转交过”，可标已读，不能重复转交。发信的 `draft`（同 `client_outbox_draft` 的形状）由页面放回写信框。等待撤回期间写了新内容时，保留新内容并提示，清空写信框后再恢复该群的草稿。
 - `busy`：正在推送（群的投递锁被占着），什么都没改，几秒后看结果。全部是 busy 时返回 `ok: false`、`code: "busy"`。
 - `already_delivered`：已经推出去了（候选提交已在远端，按已送达收尾；或任务已经送达），撤不回。
 - `maybe_delivered`：撤下了，但联不上网，没能核对候选提交是否已推出去：回执若其实推出去了，下次扫描记为别处已读；发信若带 @ 提醒，提醒仍记为欠发，信确实到了远端才会发出。
@@ -2079,7 +2079,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |
 | send | `{to,body}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |
 | read | `{id}` | 来信 ID，核对原文后将本机签名回执入队 |
-| handoff | `{id}` | 按设置转交普通消息。预览核对原文、分析、去处和工作目录，返回 `label`、`needs_folder`、`workspace` 和 `workspace_state`。缺少需要的目录时先选择文件夹，再点转交。 |
+| handoff | `{id}` | 按设置转交普通消息。预览核对原文、分析、去处和工作目录，返回 `label`、`needs_folder`、`workspace` 和 `workspace_state`。需要目录时选好文件夹即重新预览并用新哈希确认，取消选择则停止。 |
 
 #### `client_devices_start_preview(action, values)`
 
@@ -2137,7 +2137,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 {"args":["<对端 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":1,"body":"列出交付清单","read":false,"delivery":"published","handoff_ready":false}]}}
 ```
 
-会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id`、`attempts`。试过还没推出去的（`attempts` 大于 0）可以取消；失败的（`receipt` 为 failed）不再重试，再确认已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。普通消息打开 AI 后自动排回执，不能再转。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单、复制过提示或收到 API 回复后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（目标 ID），不能重复接手。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
+会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id`、`attempts`。试过还没推出去的（`attempts` 大于 0）可以取消；失败的（`receipt` 为 failed）不再重试，再确认已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。普通消息打开 AI 后自动排回执，不能再转。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（目标 ID），不能重复接手。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
 
 #### 文件气泡与管理
 
@@ -2184,8 +2184,8 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 先传前三项，展示返回的原文、分析结果、目标和工作目录。用户同意后原参数追加 `preview_hash,true`。`target` 取 `client_device_card_continue_options` 的 `targets.options`。
 
 - 本机去处（桌面应用、CLI、`file`、`clipboard`）：确认后复核签名、分析和分支，检查或克隆指定目录。目录已在 `handoff-<SHA 前七位>` 分支上且含指定提交（在这里接着做过）时不再 fetch、不再检出，前一个 AI 的改动留着；否则有未提交改动时停止，从该仓库的远端（origin 或 `dotbridge`）fetch 后检出指定提交到 `handoff-<SHA 前七位>`，重试仅复用指向同一提交的同名分支。然后写交接单（末尾带 `--continues` 指令），按去处打开：Antigravity 桌面版不传目录，其他 AI 在这个目录里打开，`file` 打开交接单所在文件夹，`clipboard` 复制交接提示。
-- API（`kind:"api"`）：预览返回 `host`，不传也不检查工作目录。确认后不检出、不在本机打开任何东西，只把审核内容（来信原文、安全墙分析和固定说明，不含本机路径、命令和设备名单）发给 `host`，返回 `outcome:"advised"` 和 `response`。回复连同发出的内容存在交接单旁边。
-- 返回 `ok`、`outcome`、`launched`、`queued`，失败另有 `code`、`error`。接手成功后记为已继续，尚未读且没有回执在排队时立即排回执。失败可重试。
+- API（`kind:"api"`）：预览返回 `host`，不传也不检查工作目录。确认后不检出、不在本机打开任何东西，只把审核内容（来信原文、安全墙分析和固定说明，不含本机路径、命令和设备名单）发给 `host`，返回 `outcome:"advised"` 和 `response`。回复连同发出的内容存在交接单旁边。仅收到建议的卡片仍为 pending，可以接着做。
+- 返回 `ok`、`outcome`、`launched`、`queued`，失败另有 `code`、`error`。本机接手成功后记为已继续。接手成功或收到 API 建议时，尚未读且没有回执在排队就立即排回执。失败可重试。
 
 ```json
 {"args":["<卡片 ID>","file","/demo/项目/orchard"],"result":{"ok":true,"action":"continue","target":"file","workspace":"/demo/项目/orchard","workspace_state":"linked","raw":"…","analysis":null,"preview_hash":"<预览哈希>"}}

@@ -1641,7 +1641,7 @@ class ClientApi(SetupApi):
                     outcome = "gone"
             elif row["group"] in self._repos:
                 try:
-                    outcome, row = outbox.cancel(self._store, self._repos[row["group"]], id)
+                    outcome, row = outbox.cancel(self._store, self._repos[row["group"]], id, config=self._config)
                 except ValueError:
                     outcome = "gone"
             entry = dict(id=id, outcome=outcome)

@@ -388,7 +388,10 @@ def handoff_target(data, analysis_backend, available, *, settings=None):
         saved = prefs.value(settings, "handoff_target")
         if saved is None:
             return "file", True
-        return (saved, True) if saved in (*available, *FIXED) else (fallback, False)
+        if saved not in (*available, *FIXED):
+            message = t("handoff_failed_target_missing", i18n.effective(settings))
+            raise i18n.coded(ValueError(message), "target_missing")
+        return saved, True
     for candidate in (analysis_backend, f"{analysis_backend}-cli"):
         if candidate in available:
             return candidate, False
@@ -713,18 +716,52 @@ def queue_for_session(store, folder, note, *, session=None, lang="zh"):
                                  note_in_data=inside)
 
 
-def withdraw(data, state, keys, now=None):
-    """Take back what still waits for a running session for these letters (keys of handoffs), in state (the caller
-    writes it): each went elsewhere, or is no longer waiting (read, replied to, ignored), and no session is to take
-    it in after that. A delivery leaves the inbox in one rename against a session's claim (session_inbox.withdraw):
-    one a session took first stays claimed (settle_sessions says so). A delivery for several letters (their merged
-    handoff file) goes as a whole: the others' records say so (withdrawn_other), and they wait to go again. Such a
-    record is unclaimed, with no notice: it is the user's own doing. Returns whether a record changed."""
+def _requeue_others(store, state, name, others):
+    """Keep the original folder and session. Reuse only the individual notes, never the withdrawn batch."""
+    from . import notices
+    match = session_inbox.NAME.fullmatch(name)
+    path = Path(session_inbox.expired_dir(store.data)) / (name[:-5] + ".withdrawn.json")
+    original = session_inbox.read(path) or {}
+    folder = original.get("folder")
+    group = json.loads(next(iter(others)))[0]
+    try:
+        if not isinstance(folder, str) or session_inbox.folder_key(folder) != match[1]:
+            raise ValueError
+        notes = {}
+        for key in others:
+            repo, filename, _ = json.loads(key)
+            _, item = store._queue_path(repo, filename)
+            if repo != group or not item or store.item_key(item) != key:
+                raise ValueError
+            note = _check_path(store.handoff_path(item), store.data)
+            notes[key] = note.read_text(encoding="utf-8")
+        lang = i18n.current(store.data)
+        if len(notes) > 1:
+            note = write_merged_handoff(store, group, notes, lang)
+        relative = note_name(store, note)
+        session = None if match[2] == "any" else match[2]
+        delivery = queue_for_session(store, folder, note, session=session, lang=lang)
+    except (OSError, ValueError):
+        text_key = "notice_handoff_batch_withdrawn"
+        params = dict(filename=", ".join(json.loads(key)[1] for key in others))
+        notices.add(store, state, dict(key=group), "handoff", t(text_key, "zh", **params),
+                    title=t("notice_title_handoff_unclaimed", "zh"), title_key="notice_title_handoff_unclaimed",
+                    text_key=text_key, params=params)
+        return
+    for key, record in others.items():
+        rows = state["handoffs"][key]
+        rows.append(dict(outcome="queued_for_session", at=time.time(), delivery=delivery, note=relative,
+                         target=record.get("target"), token=record.get("token")))
+        del rows[:-RECORDS_KEPT]
+
+
+def withdraw(store, state, keys, now=None):
+    """Only the winner of the rename can withdraw a delivery and requeue its remaining letters."""
     rows = state.get("handoffs")
     if not isinstance(rows, dict):
         return False
     names = waiting_deliveries(state, keys)
-    gone = {name for name in sorted(names) if session_inbox.withdraw(data, name)}
+    gone = {name: {} for name in sorted(names) if session_inbox.withdraw(store.data, name)}
     now = time.time() if now is None else now
     for key, records in rows.items() if gone else ():
         for record in records if isinstance(records, list) else ():
@@ -732,6 +769,11 @@ def withdraw(data, state, keys, now=None):
                     and record.get("delivery") in gone):
                 record.update(outcome="unclaimed", code="withdrawn" if key in keys else "withdrawn_other",
                               unclaimed_at=now)
+                if key not in keys:
+                    gone[record["delivery"]][key] = record
+    for name, others in gone.items():
+        if others:
+            _requeue_others(store, state, name, others)
     return bool(gone)
 
 

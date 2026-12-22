@@ -723,7 +723,7 @@
 
   // Unread, or unread here only (read on the remote: marking it as read again pushes nothing).
   function canMarkMessageRead(msg) {
-    return Boolean(msg && !msg.delivery_failed
+    return Boolean(msg && (!msg.delivery_failed || (msg.pending && msg.receipt_replaceable))
       && ((msg.folder === "inbox" && msg.unread) || (msg.local_unread && msg.pending)));
   }
 
@@ -2137,14 +2137,15 @@
     part(acts, "actions").className = "msg-actions";
     // The actions seen since the letter was opened. One that is done with (read, handed off, the reply field is
     // open) goes grey in its place until the letter is closed: the others and the text below do not move.
-    // fresh: the first drawing since the letter was opened. What is offered then stays, greyed when done; nothing
-    // new joins the row while it is open (it would move what is below): unread here or unignored, the letter waits
+    // fresh: the first drawing since the letter was opened. What is offered then stays, greyed when done.
+    // Except for a returned handoff, nothing joins the row: unread here or unignored, the letter waits
     // again, and its other actions are there once it is opened again. So too the record's lines below.
     var fresh = !state.actionsOffered;
     var offered = state.actionsOffered = state.actionsOffered || {};
     var now = {};
     function offer(name, btn, label) {
-      if (!fresh && !offered[name]) return;
+      // Cancelling a handoff receipt makes the letter readable again on the open card.
+      if (!fresh && !offered[name] && !(name === "read" && msg.can_handoff === false)) return;
       now[name] = btn;
       offered[name] = label;
     }
@@ -2294,6 +2295,9 @@
 
     // Keep the status line in place while the letter is open, including during delivery.
     var statusText = recordStatusText(msg);
+    if (msg.pending && msg.can_handoff === false) {
+      statusText = [T("chat.already_handed_off"), statusText].filter(Boolean).join(" · ");
+    }
     var statusWanted = Boolean(statusText || canMarkMessageRead(msg) || msg.read_pending || msg.send_pending);
     if (fresh ? statusWanted : offered.statusLine) {
       offered.statusLine = true;
@@ -3512,6 +3516,7 @@
         suspicious_instructions: m.suspicious_instructions || [],
         handoff_ready: m.handoff_ready,
         can_handoff: m.can_handoff,
+        receipt_replaceable: m.receipt_replaceable,
         analysis_notice: m.analysis_notice,
         key_points: Array.isArray(m.key_points) ? m.key_points : [],
         reply_count: typeof m.reply_count === "number" ? m.reply_count : 0,

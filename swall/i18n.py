@@ -253,10 +253,11 @@ _MESSAGES = {
         "This group has no working folder linked, so the AI is not opened anywhere else. Link a working folder first, or choose another target.",
         "このグループには作業フォルダーが関連付けられていないため、AI をほかの場所で開くことはしません。先に作業フォルダーを関連付けるか、別の引き継ぎ先を選んでください。",
     ),
+    "handoff_already_sent": ("这封已经转交过。", "This letter has already been handed off.", "この手紙は引き継ぎ済みです。"),
     "handoff_failed_target_missing": (
-        "本机已经没有这个去处，请换一个。",
-        "This target is no longer on this device. Choose another one.",
-        "この引き継ぎ先はこの端末にもうありません。別の引き継ぎ先を選んでください。",
+        "本机已经没有这个去处，请在设置里换一个。",
+        "This target is no longer on this device. Choose another one in Settings.",
+        "この引き継ぎ先はこの端末にもうありません。設定で別の引き継ぎ先を選んでください。",
     ),
     "handoff_failed_open_failed": (
         "没能打开这个去处，请换一个。",

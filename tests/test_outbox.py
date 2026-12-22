@@ -72,6 +72,63 @@ class OutboxFixture(RepositoryFixture):
 
 
 class OutboxTests(OutboxFixture):
+    def test_cancel_or_discard_handoff_receipt_restores_review_even_after_scan(self):
+        keys = self.handoff(A, B)
+        with self.store.edit() as state:
+            first, second = state["outbox"].values()
+            first.update(attempts=1)
+            second.update(status="failed", last_error="refused")
+        result = self.api.client_cancel_outbox([first["id"], second["id"]])
+        self.assertEqual([r["outcome"] for r in result["results"]], ["cancelled"] * 2)
+        self.assertEqual({self.store.item_key(i) for i in self.store.pending()}, set(keys))
+        self.config.update(max_analyses_per_scan=0, max_change_analyses_per_scan=0)
+        with patch("swall.invites.follow_up"):
+            self.assertEqual(scan.scan(self.config, self.store, launch=Mock(), gh_runner=Mock(return_value="[]")), [])
+        for name in (A, B):
+            row = self.message(name)
+            self.assertTrue(row["pending"])
+            self.assertFalse(row["can_handoff"])
+        self.assertTrue(self.api.mark_read_many(keys)["queued"])
+        self.assertTrue(self.drain())
+        self.assertFalse(self.store.pending())
+
+    def test_failed_handoff_receipt_after_reminder_can_be_marked_read(self):
+        key, = self.handoff(A)
+        with self.store.edit() as state:
+            old, = state["outbox"].values()
+            old.update(status="failed", last_error="refused")
+            state["handed_off_at"][key] -= 86401
+        self.assertTrue(self.store.put(send.inbox_read_item(self.config, self.repo, self.sha, A)))
+        message = self.message(A)
+        self.assertTrue(self.api.client_mark_read(GROUP, A)["ok"])
+        self.assertTrue(message["receipt_replaceable"])
+        new, = self.store.read()["outbox"].values()
+        self.assertNotEqual(old["id"], new["id"])
+        self.assertTrue(self.drain())
+
+    def test_obsolete_receipts_replaced_unless_push_is_uncertain(self):
+        for name in (A, B):
+            self.assertTrue(self.api.client_mark_read(GROUP, name)["ok"])
+        with self.store.edit() as state:
+            a, b = state["outbox"].values()
+            for row in (a, b):
+                row.update(blob="a" * 40, fingerprint="b" * 64, queue_key=None, attempts=1)
+            a.update(status="failed", last_error="old")
+            b.update(plan=dict(candidate="c" * 40))
+        message = self.message(A)
+        self.assertFalse(self.api.client_mark_read(GROUP, B)["ok"])
+        self.assertEqual(self.store.read()["outbox"][b["id"]], b)
+        with self.store.edit() as state:
+            del state["outbox"][b["id"]]["plan"]
+        self.assertTrue(self.api.client_mark_read(GROUP, B)["ok"])
+        self.handoff(A)
+        rows = self.store.read()["outbox"]
+        self.assertFalse({a["id"], b["id"]} & rows.keys())
+        self.assertTrue(message["receipt_replaceable"])
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(self.drain())
+        self.assertFalse(self.store.read()["outbox"])
+
     def test_handoff_queues_receipt_and_updates_group_immediately(self):
         self.assertEqual(self.api.drawer_data()["groups"][0]["unread"], 2)
         key, = self.handoff(A)

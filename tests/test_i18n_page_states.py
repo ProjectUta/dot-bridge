@@ -762,7 +762,7 @@ for (const [lang, heading, read] of [["en", "Working folder note (does not grant
     def test_device_message_uses_saved_target_without_dialog(self):
         node(self, r"""
 const opened = [];
-let folder = null;
+let folder = null, picked = null;
 const message = (id, extra) => Object.assign({id, from: "b", to: "a", at: "2032-04-11T10:00:00Z", body: "Body " + id,
   task: false, directory: "", delivery: "published", handoff_ready: true}, extra);
 const page = openPage("chat.html", {api: {
@@ -770,11 +770,11 @@ const page = openPage("chat.html", {api: {
   client_preferences: () => ({ok: true, language: "en"}), client_theme: () => "light",
   client_devices_status: () => ({ok: true, status: "active", me: "a", devices: [{id: "a", local: true}, {id: "b", name: "Desk"}]}),
   client_devices_messages: () => ({ok: true, messages: [message("m1", {read: false})]}),
-  client_choose_workdir: () => ({ok: true, path: "/work"}),
+  client_choose_workdir: () => ({ok: true, path: picked}),
   client_set_device_handoff_folder: path => { folder = path; return {ok: true, folder}; },
   client_devices_preview: (action, values) => {
     opened.push([action, values.id]);
-    return {ok: true, label: "Codex", needs_folder: true, workspace: folder, preview_hash: "hash"};
+    return {ok: true, label: "Codex", needs_folder: true, workspace: folder, preview_hash: folder ? "hash" : "old"};
   },
   client_devices_confirm: (action, values, token, confirmed) => {
     opened.push([action, values.id, token, confirmed]);
@@ -784,12 +784,14 @@ await page.ready;
 await page.settle();
 page.fire(document.querySelector(".device-msg-card .msg-actions button"), "click");
 await page.settle();
-assert.deepEqual(opened, [["handoff", "m1"]]);  // folder chosen, nothing opened yet
-assert.equal(folder, "/work");
+assert.deepEqual(opened, [["handoff", "m1"]]);
+assert.equal(folder, null);
+picked = "/work";
 opened.length = 0;
 page.fire(document.querySelector(".device-msg-card .msg-actions button"), "click");
 await page.settle();
-assert.deepEqual(opened, [["handoff", "m1"], ["handoff", "m1", "hash", true]]);
+assert.equal(folder, "/work");
+assert.deepEqual(opened, [["handoff", "m1"], ["handoff", "m1"], ["handoff", "m1", "hash", true]]);
 assert.ok(!document.querySelector(".msg-handoff"));
 """)
 

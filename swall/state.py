@@ -265,14 +265,14 @@ def device_waiting(state):
     return keys
 
 
-def withdraw_waiting(data, state, key):
+def withdraw_waiting(store, state, key):
     """A letter no longer waiting (read, replied to, ignored): what still waits for a running session with it is taken
     back in the same state write (handoff.withdraw), so that no session takes it in after that."""
     records = state.get("handoffs")
     rows = records.get(key) if isinstance(records, dict) else None
     if isinstance(rows, list) and any(isinstance(r, dict) and r.get("outcome") == "queued_for_session" for r in rows):
         from .handoff import withdraw
-        withdraw(data, state, {key})
+        return withdraw(store, state, {key})
 
 
 def handed(record):
@@ -434,11 +434,19 @@ class Store:
     def item_key(self, item):
         return self.key(item["repo"], item["filename"], item["fingerprint"])
 
-    def drop_handoff(self, item):
-        """删交接单，连同 macOS 上为它生成的终端启动脚本（交给 CLI 时才有）。"""
+    def drop_handoff(self, item, state=None):
+        """Withdraw before removing the note. Callers already holding the guard pass their live state."""
+        if state is None:
+            with _mutex(self.guard):
+                state = self._load()
+                if self.drop_handoff(item, state):
+                    self.save(state)
+            return
+        withdrawn = withdraw_waiting(self, state, self.item_key(item))
         path = self.handoff_path(item)
         path.unlink(missing_ok=True)
         path.with_suffix(".command").unlink(missing_ok=True)
+        return withdrawn
 
     def handoff_dir(self, group):
         """Each group's handoff files are in a folder of their own: opening one shows no other group's."""
@@ -600,6 +608,18 @@ class Store:
                 self.save(state)
             return due
 
+    def restore_handoff(self, state, item):
+        """Return a handoff to review with its provenance, on reminder or receipt cancellation."""
+        key = self.item_key(item)
+        del state["handled"][key]
+        state.get("handled_at", {}).pop(key, None)
+        started = state["handed_off_at"].pop(key, None)
+        backend = state.get("handoff_backends", {}).pop(key, None)
+        attention = state.get("last_ui_launch", {}).get("attention", [])
+        if key in attention:
+            attention.remove(key)
+        return dict(item, handed_off=True, handoff_backend=backend, handed_off_at=started)
+
     def put(self, item):
         """写入待审项；仅在重新入队已到期的交接时返回 True。"""
         with _mutex(self.guard):
@@ -610,13 +630,7 @@ class Store:
                 started = state["handed_off_at"].get(key)
                 if started is None or time.time() < started + HANDOFF_REMIND_SECONDS:
                     return False
-                del state["handled"][key]
-                del state["handed_off_at"][key]
-                backend = state.get("handoff_backends", {}).pop(key, None)   # none kept: where it went is unknown
-                attention = state.get("last_ui_launch", {}).get("attention", [])
-                if key in attention:
-                    attention.remove(key)
-                item = dict(item, handed_off=True, handoff_backend=backend, handed_off_at=started)
+                item = self.restore_handoff(state, item)
             elif status == "read_elsewhere":
                 # 远端恢复了同一封未读信；上次的发送计划属于此前的回执。
                 del state["handled"][key]
@@ -630,13 +644,14 @@ class Store:
             elif key in state["handled"]:
                 return False
             path, current = self._queue_path(item["repo"], item["filename"])
+            withdrawn = False
             if current and current["fingerprint"] != item["fingerprint"]:
-                self.drop_handoff(current)
+                withdrawn = self.drop_handoff(current, state)
             elif current and current.get("handed_off"):
                 item = dict(item, handed_off=True, handoff_backend=current.get("handoff_backend"),
                             handed_off_at=current.get("handed_off_at"))
             write_json(path, item)
-            if status == "handed_off":
+            if withdrawn or status == "handed_off":
                 # Publish the reminder only after its provenance is back in the queue.
                 self.save(state)
             return status == "handed_off"
@@ -649,7 +664,9 @@ class Store:
     def remove_stale(self, item):
         with _mutex(self.guard):
             self._discard(item)
-            self.drop_handoff(item)
+            state = self._load()
+            if self.drop_handoff(item, state):
+                self.save(state)
 
     def record_delivery(self, state, task, candidate):
         group = task["group"]
@@ -713,7 +730,7 @@ class Store:
             state.setdefault("local_unread", {})[key] = dict(at=time.time(), status=status)
             path, current = self._queue_path(item["repo"], item["filename"])
             if current and current["fingerprint"] != item["fingerprint"]:
-                self.drop_handoff(current)
+                self.drop_handoff(current, state)
             write_json(path, item)
             self.save(state)
         self.log("unread_here", item["repo"], item["filename"])
@@ -736,7 +753,7 @@ class Store:
                 state["handled"][key] = (status if status in ("replied", "marked_read", "read_elsewhere")
                                          else "read_elsewhere")
                 state.setdefault("handled_at", {})[key] = time.time()
-                withdraw_waiting(self.data, state, key)
+                withdraw_waiting(self, state, key)
             self.save(state)
             if current and self.item_key(current) == key and not ignored:
                 path.unlink()
@@ -773,7 +790,7 @@ class Store:
             if not different_blob and not keep_handoff and (status != "read_elsewhere" or key not in state["handled"]):
                 state["handled"][key] = status
                 state.setdefault("handled_at", {})[key] = time.time()
-                withdraw_waiting(self.data, state, key)
+                withdraw_waiting(self, state, key)
                 if status != "ignored":   # handled here now: no longer unread here only
                     # Ignored, it stays unread here underneath: unignore brings it back as it was, and a scan meanwhile
                     # does not take it as read elsewhere (its receipt is ticked on the remote).
@@ -788,7 +805,7 @@ class Store:
                 state["handed_off_at"].pop(key, None)
                 state.get("handoff_backends", {}).pop(key, None)
             if status == "read_elsewhere" and not keep_handoff:
-                self.drop_handoff(item)
+                self.drop_handoff(item, state)
             if delivery:
                 self.record_delivery(state, *delivery)
             self.save(state)  # A crash here cannot make a handled item actionable.

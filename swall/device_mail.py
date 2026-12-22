@@ -195,11 +195,11 @@ def copy_reviews(destination, source):
 def completed(store, state, item):
     """Recognize both old card history and already migrated handoffs."""
     history = state.get("card_history", {}).get(item["id"])
-    if history:
+    if history and history.get("continued_by") not in handoff.apibackends.LABELS:
         return history
     records = state.get("handoffs", {}).get(store.key("devices", item["id"]), [])
     for record in reversed(records):
-        if record.get("outcome") in ("prefilled", "started", "legacy", "advised", "claimed") or (
+        if record.get("outcome") in ("prefilled", "started", "legacy", "claimed") or (
                 "card" in item and record.get("outcome") in ("folder", "clipboard")):
             at = record.get("at")
             return dict(card_state="continued", continued_by=record.get("target"),
@@ -458,7 +458,7 @@ def confirm(config, store, data, snap, plan, item):
             # A discarded receipt does not undo an AI launch.
             state.setdefault("handoffs", {})[store.key("devices", item["id"])] = [
                 dict(at=time.time(), outcome=result["outcome"])]
-        if action == "continue":
+        if action == "continue" and result["outcome"] != "advised":
             state.setdefault("card_history", {})[item["id"]] = dict(
                 card_state="continued", continued_at=now, continued_by=plan["target"])
     return result

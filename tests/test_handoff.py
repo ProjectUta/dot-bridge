@@ -330,9 +330,12 @@ class HandoffTests(unittest.TestCase):
                 self.assertEqual(available, listed)
                 view = handoff.targets({}, data, available=available)
                 self.assertEqual([o["id"] for o in view["options"]], [*listed, "file", "clipboard"])
-                # Settings identify a missing tool, but direct handoff falls back to the first available one.
-                selected = listed[0] if missing else default or suggested
-                self.assertEqual(handoff.handoff_target(data, analysis, available), (selected, bool(default)))
+                if missing:
+                    with self.assertRaises(ValueError) as caught:
+                        handoff.handoff_target(data, analysis, available)
+                    self.assertEqual(caught.exception.ui_code, "target_missing")
+                else:
+                    self.assertEqual(handoff.handoff_target(data, analysis, available), (default or suggested, bool(default)))
                 self.assertEqual((view["default"], view["default_missing"], view["suggested"]),
                                  (default, missing, suggested))
         with patch("swall.tools.app_installed", return_value=False), \

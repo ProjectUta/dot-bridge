@@ -22,7 +22,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 import install_snapshot as installer
-from swall import handoff, hooks, session_inbox, webui
+from swall import handoff, hooks, scan, send, session_inbox, webui
 from swall.state import handed_keys
 from swall.state import read_json, write_json
 from tests.test_groupadmin import KEY, LETTER
@@ -635,17 +635,61 @@ class WithdrawTests(_On):
         self.assertEqual(self.prompt("later-session"), "")
         self.assertEqual((self.outcomes(A), self.outcomes(B)), ([("unclaimed", "withdrawn")], [("unclaimed", "withdrawn")]))
 
-    def test_one_handoff_file_for_two_letters_goes_back_whole(self):
-        keys = [self.key, self.queue(B)]
-        self.running(A, B)   # one merged handoff file, one delivery
-        self.assertEqual(len({r["delivery"] for n in (A, B) for r in self.records(n)}), 1)
-        self.assertTrue(self.api.mark_read_many([keys[0]])["ok"])
+    def test_changed_letter_withdraws_the_old_delivery(self):
+        old, = self.store.pending()
+        self.store.put(dict(old, analysis_version=scan.SCHEMA_VERSION))
+        self.running()
+        letter = self.peer.repo / send.INBOX / A
+        letter.write_bytes(letter.read_bytes().replace(b"Fruit", b"Fruit, edited"))
+        self.peer.run("commit", "-am", "edited")
+        self.peer.run("push", "origin", "main")
+        self.config.update(max_analyses_per_scan=0, max_change_analyses_per_scan=0)
+        with patch("swall.invites.follow_up"):
+            self.assertEqual(scan.scan(self.config, self.store, launch=Mock(), gh_runner=Mock(return_value="[]")), [])
+        self.assertFalse(self.store.handoff_path(old).exists())
         self.assertEqual(self.prompt("later-session"), "")
-        self.assertEqual((self.outcomes(A), self.outcomes(B)),
-                         ([("unclaimed", "withdrawn")], [("unclaimed", "withdrawn_other")]))
-        # The other letter waits to go again (it blinks), with no notice.
-        self.assertNotIn(keys[1], handed_keys(self.store.read()))
+        self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn")])
+        current = next(i for i in self.store.pending() if i["filename"] == A)
+        self.assertNotEqual(self.store.item_key(current), self.key)
+        self.assertIn("Fruit, edited", current["raw"])
+        self.assertTrue(self.api.handoff(self.store.item_key(current))["ok"])
+
+    def test_reading_one_leaves_the_other_for_the_session(self):
+        key = self.queue(B)
+        self.running(A, B)
+        self.assertTrue(self.api.mark_read_many([self.key])["ok"])
+        self.assertEqual(self.outcomes(), [("unclaimed", "withdrawn")])
+        self.assertIn(key, handed_keys(self.store.read()))
+        note = self.store.handoff_path(next(i for i in self.store.pending() if i["filename"] == B))
+        self.assertIn(str(note), self.prompt("later-session"))
+        self.assertTrue(handoff.settle_sessions(self.store, self.config))
+        self.assertEqual(self.outcomes(B)[-1][0], "claimed")
         self.assertEqual(self.handoff_notices(), [])
+
+    def test_ignore_rebuilds_a_batch_without_the_ignored_letter(self):
+        self.queue(B)
+        third = "20261210-1002-plums.md"
+        self.store.put(dict(self.store.pending()[0], filename=third))
+        self.running(A, B, third)
+        self.assertTrue(self.api.ignore(self.key)["ok"])
+        record = self.records(B)[-1]
+        self.assertEqual(record["delivery"], self.records(third)[-1]["delivery"])
+        note = self.store.handoff_dir(GROUP) / Path(record["note"]).name
+        self.assertIn(str(note), self.prompt("later-session"))
+        text = note.read_text(encoding="utf-8")
+        self.assertNotIn(A, text)
+        self.assertIn(B, text)
+        self.assertIn(third, text)
+
+    def test_ignore_warns_if_the_remaining_note_is_missing(self):
+        self.queue(B)
+        self.running(A, B)
+        self.store.handoff_path(next(i for i in self.store.pending() if i["filename"] == B)).unlink()
+        self.assertTrue(self.api.ignore(self.key)["ok"])
+        self.assertEqual(self.prompt("later-session"), "")
+        notice, = self.handoff_notices()
+        self.assertIn(B, notice["text"])
+        self.assertEqual(self.outcomes(B), [("unclaimed", "withdrawn_other")])
 
     def test_taken_back_before_its_record_was_written_it_is_settled_all_the_same(self):
         # The rename done, the state write after it lost (another task of the same batch failed, the app ended).

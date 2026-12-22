@@ -824,15 +824,20 @@ class Api(ClientApi):
         lang = self._lang()
         if not _valid_keys(keys):
             raise ValueError(t("bad_args", lang))
-        target = self._handoff_target()
         store = self._store
         groups, errors = {}, {}
         state, checked = self._checked_queue()
         waiting = {store.item_key(item): item for item in checked}
+        keys = [key for key in keys if state["handled"].get(key) != "handed_off"
+                and not handoff.already_sent(state, key, waiting.get(key, {}))]
+        if not keys:
+            message = t("handoff_already_sent", lang)
+            return dict(ok=False, done=0, failed=[], queued=False, groups=[], error=message, message=message)
+        target = self._handoff_target()
         for key in keys:
             try:
                 item = waiting.get(key)
-                if not item or handoff.already_sent(state, key, item):
+                if not item:
                     raise ValueError(t("stale", lang))
                 repo = self._repos[item["repo"]]
                 require_analysis(item, repo["me"], lang, data=store.data)
@@ -854,7 +859,7 @@ class Api(ClientApi):
                     # Withdraw a merged delivery as a whole before rebuilding the batch. Only
                     # a successful withdrawal lets us open it again. A hook may win the rename.
                     with store.edit() as live:
-                        handoff.withdraw(store.data, live, batch)
+                        handoff.withdraw(store, live, batch)
                     remaining = handoff.waiting_deliveries(live, batch)
                     if remaining:
                         handoff.settle_sessions(store, self._config, config_path=self._config_path, retrying=remaining)

@@ -1057,6 +1057,38 @@ run(async () => {
 });
 """)
 
+    def test_returned_handoff_is_explained_and_readable(self):
+        self.node(CHAT + r"""
+Object.assign(chat.messages[1], {can_handoff: false, delivery_failed: "read", outbox_id: "t2",
+  last_error: "offline", receipt_replaceable: true});
+const page = card({});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  assert.ok(text(one(".msg-record-status")).includes("Already handed off"));
+  assert.ok(all(".msg-actions button").some(b => text(b) === "Mark as read"));
+});
+""")
+
+    def test_cancel_handoff_offers_read_on_the_open_card(self):
+        self.node(CHAT + r"""
+chat.messages[1] = letter("2.md", {read_pending: true, read_by_me: true, outbox_id: "t2", attempts: 1});
+const page = card({client_cancel_outbox: () => {
+  chat.messages[1] = letter("2.md", {pending: true, unread: true, seen: true, queue_key: "q2", can_handoff: false});
+  return {ok: true, results: [{outcome: "cancelled"}], groups: ["o/g"]};
+}});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  page.fire(all(".msg-record-link").find(b => text(b) === "Cancel"), "click");
+  await page.settle();
+  assert.ok(text(one(".msg-record-status")).includes("Already handed off"));
+  assert.ok(all(".msg-actions button").some(b => text(b) === "Mark as read" && !b.disabled));
+});
+""")
+
     def test_handoff_goes_directly_and_read_receipts_have_no_countdown(self):
         self.node(CHAT + r"""
 const calls = [];
