@@ -55,6 +55,9 @@ _MESSAGES = {
     "remove_leave_info": ("退出群聊：先通知其余成员，名单里你标为“已退出”，你名下的未读统一标为已读",
                           "Leave your group chats: notify the other members first, mark you as left in the member list and mark your unread letters as read",
                           "グループチャットを退出：先にほかのメンバーに通知し、メンバーリストであなたを退出済みにして、あなた宛ての未読をすべて既読にします"),
+    # A group that nothing can be pushed to, which leaving skips (maintenance.skipped_groups); {detail}: why.
+    "remove_leave_skipped": ("退出群聊时跳过 {group}、不通知：{detail}", "Leaving skips {group} without a notice: {detail}",
+                             "退出するとき {group} は通知せずにスキップします：{detail}"),
     "remove_reinstall_info": ("只是重装或换电脑：不通知群里，你仍是成员", "Only reinstalling or moving to another computer: no group is told and you stay a member",
                               "再インストールやパソコンの移行だけ：グループには通知せず、メンバーのままです"),
     "remove_leave": ("退出群聊", "Leave your group chats", "グループチャットを退出"),

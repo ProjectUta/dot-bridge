@@ -856,8 +856,16 @@ def main(argv=None, *, config=None, store=None, gh_runner=None, report_project=N
                 raise ValueError("--keep 要和 --repo 一起用：文件名按群算")
             if not args.dry_run:
                 migrate(store, config["repos"], config_path)
+            from swall.groups import write_refusal
             failed = False
             for repo in repos:
+                # Every group: one that nothing can be pushed to, however often it is tried, is skipped and said
+                # (the uninstall dialog lists them first: maintenance.skipped_groups). A group named is tried.
+                refusal = None if args.repo is not None else write_refusal(repo, store)
+                if refusal and refusal[1]:
+                    print(i18n.t("grp_bye_skipped", lang, group=group_key(repo),
+                                 detail=i18n.diagnostic(refusal[0], lang)))
+                    continue
                 try:
                     print(farewell(config, repo, store, "leave" if args.leave else "stay",
                                    note=args.note, dry_run=args.dry_run, gh_runner=gh_runner, lang=lang,

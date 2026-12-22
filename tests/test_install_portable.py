@@ -345,6 +345,36 @@ class LifecycleTests(unittest.TestCase):
         state.write_json(self.data / "state.json", dict(outbox={"c": dict(kind="read")}))
         self.assertFalse(any("pushed" in line for line in maintenance.dialog_lines(self.root, "en", [])))
 
+    def test_the_dialog_names_the_groups_leaving_skips_and_why(self):
+        # Those main.py farewell skips when it leaves every group (groups.write_refusal: no retry pushes there), right
+        # after what leaving does; not one that can be written to, nor one whose settings changed since the last scan.
+        entry = dict(path="clones/x", me="Me", branch="main")
+        repos = [dict(entry, github="demo/readonly", readonly=True), dict(entry, github="demo/open"),
+                 dict(entry, github="demo/old"), dict(entry, github="demo/bridge", scope="bridge"),
+                 dict(entry, github="demo/changed", scope="bridge"),
+                 dict(entry, github="demo/approved", scope="bridge")]
+        (self.root / "config.json").write_text(json.dumps(dict(repos=repos)), "utf8")
+        folder = str((self.root / "clones/x").resolve())   # as main.validate_config has it, and a scan compares
+        state.write_json(self.data / "state.json", dict(repos={
+            "demo/old": dict(protocol_readonly=True), "demo/bridge": dict(scan_inputs=dict(path=folder)),
+            "demo/changed": dict(approved_sha="a" * 40, scan_inputs=dict(path=folder, me="Other")),
+            "demo/approved": dict(approved_sha="a" * 40, scan_inputs=dict(path=folder))}))
+        why = {"demo/readonly": "该群为只读，无法发信", "demo/old": "该群协议版本不受支持，只读，请更新 Dot Bridge",
+               "demo/bridge": "首次加入，请先确认整份 .bridge/"}
+        for lang in ("zh", "en", "ja"):
+            with self.subTest(lang=lang):
+                lines = maintenance.dialog_lines(self.root, lang, [])
+                question = [i18n.t(key, lang) for key in ("remove_ask", "remove_leave_info", "remove_reinstall_info")]
+                self.assertEqual(lines[-6:], [*question[:2], *(
+                    i18n.t("remove_leave_skipped", lang, group=key, detail=i18n.diagnostic(text, lang))
+                    for key, text in why.items()), question[2]])
+        self.assertEqual(lines[-4], "退出するとき demo/readonly は通知せずにスキップします：読み取り専用のため送信できません。")
+        # None to skip, or config.json unreadable: the question only (farewell then says what it says).
+        question = [i18n.t(key, "en") for key in ("remove_ask", "remove_leave_info", "remove_reinstall_info")]
+        for config in ('{"repos":[]}', "{"):
+            (self.root / "config.json").write_text(config, "utf8")
+            self.assertEqual(maintenance.dialog_lines(self.root, "en", [])[-3:], question)
+
     def test_leaving_runs_what_the_uninstall_scripts_run_and_a_failure_asks_what_next(self):
         # main.py farewell --leave on the installation's own Python, in the dialog's language. One that could not
         # push asks: try again, go on without telling the rest, or stop (closed: nothing removed).

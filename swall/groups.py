@@ -24,20 +24,31 @@ def guarded_delivery(method):
     return guarded
 
 
-def require_writable(repo, store, *, record=None):
+def write_refusal(repo, store, *, record=None):
+    """Why nothing can be written to the group, or None: (the sentence require_writable raises, whether it lasts).
+    It lasts for a read-only group, one whose protocol this version only reads and a bridge whose whole .bridge/ is
+    not confirmed yet: no retry changes it, and leaving every group skips them (main.py farewell, the uninstall
+    dialog); a group whose settings changed since the last scan can be written to after the next one."""
     if record is None and store is not None:
         record = store.read()["repos"].get(group_key(repo), {})
     if record and record.get("protocol_readonly"):
-        raise ValueError("该群协议版本不受支持，只读，请更新 Dot Bridge")
+        return "该群协议版本不受支持，只读，请更新 Dot Bridge", True
     if repo.get("readonly") or record and record.get("scan_inputs", {}).get("readonly"):
-        raise ValueError("该群为只读，无法发信")
+        return "该群为只读，无法发信", True
     if repo.get("scope") == "bridge":
         record = record or {}
         inputs = record.get("scan_inputs", {})
         if any(inputs.get(field, repo[field]) != repo[field] for field in ("me", "path", "branch")):
-            raise ValueError("群组配置已变化，请重新打开群组")
+            return "群组配置已变化，请重新打开群组", False
         if not analysis_allowed(repo, record):
-            raise ValueError("首次加入，请先确认整份 .bridge/")
+            return "首次加入，请先确认整份 .bridge/", True
+    return None
+
+
+def require_writable(repo, store, *, record=None):
+    refusal = write_refusal(repo, store, record=record)
+    if refusal:
+        raise ValueError(refusal[0])
 
 
 def group_key(repo):

@@ -197,24 +197,45 @@ def pending_letters(root):
                for task in (outbox.values() if isinstance(outbox, dict) else ()))
 
 
+def skipped_groups(root, lang):
+    """The groups leaving skips, as main.py farewell does for every group: those nothing can be pushed to however
+    often it is tried (groups.write_refusal: read-only, a protocol this version only reads, a bridge not confirmed
+    yet). One line each, with why, in lang; none when config.json or state.json cannot be read (farewell says why)."""
+    from .groups import group_key, write_refusal
+    from .state import Store
+    try:
+        store, lines = Store(locations.data_dir(root)), []
+        for repo in locations.read_config(locations.config_path(root))["repos"]:
+            # Its folder as main.validate_config has it, which a bridge's last scan compares.
+            refusal = write_refusal(dict(repo, path=str(locations.resolve_config_value(repo["path"], root))), store)
+            if refusal and refusal[1]:
+                lines.append(i18n.t("remove_leave_skipped", lang, group=group_key(repo),
+                                    detail=i18n.diagnostic(refusal[0], lang)))
+        return lines
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return []
+
+
 def dialog_lines(root, lang, repos):
     """What the uninstall dialog says it does, in its order (execute): each step, what it keeps and where its
     temporary copy goes, and the letters not pushed yet, which go with data/. Then its question (uninstall), with what
-    each answer does."""
+    each answer does, and the groups leaving skips."""
     lines = [str(root), *(i18n.t("remove_" + key, lang) for key in ("stop", "hooks", "links", "app", "keep")), *repos,
              i18n.t("remove_worker", lang, folder=worker_home(root, False))]
     count = pending_letters(root)
     if count:
         lines.append(i18n.tn("remove_outbox", count, lang))
-    return lines + [i18n.t(key, lang) for key in ("remove_ask", "remove_leave_info", "remove_reinstall_info")]
+    ask, leave, stay = (i18n.t(key, lang) for key in ("remove_ask", "remove_leave_info", "remove_reinstall_info"))
+    return lines + [ask, leave, *skipped_groups(root, lang), stay]
 
 
 def leave_groups(root, lang, ask):
     """"Leave your group chats", before anything is removed: what the uninstall scripts run for it (main.py farewell
     --leave: every group of config.json is left, the other members told), in lang. Returns what it said, to be said
-    at the end; None to stop, nothing removed. When a group could not be left (no network, the push refused, a group
-    that cannot be written to), ask(lines) shows what it said, and the user chooses: True tries again (a group left
-    already is not told twice: farewell keeps a record), False uninstalls without telling the rest, None stops."""
+    at the end; None to stop, nothing removed (one that nothing can be pushed to is skipped: skipped_groups). When a
+    group could not be left (no network, the push refused, its settings changed since the last scan), ask(lines)
+    shows what it said, and the user chooses: True tries again (a group left already is not told twice: farewell
+    keeps a record), False uninstalls without telling the rest, None stops."""
     while True:
         try:
             result = subprocess.run([locations.bundled_python(root), "-IB", root / "main.py", "farewell", "--leave"],
