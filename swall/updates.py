@@ -7,7 +7,6 @@ import http.client
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -18,6 +17,7 @@ import zipfile
 
 from . import analyze, backends, health, i18n, locations, notices
 from .ed25519 import BASE, L, P, _decode, _multiply, ed25519_verify
+from .remove_portable import rmtree
 from .state import FileLock, LockBusy
 
 DEFAULT_SOURCE = "ProjectUta/dot-bridge"
@@ -453,7 +453,7 @@ def _download(root, m, url, name, fetch):
     parent.mkdir(parents=True, exist_ok=True)
     with ExitStack() as cleanup:
         folder = Path(tempfile.mkdtemp(dir=parent))
-        cleanup.callback(shutil.rmtree, folder, ignore_errors=True)
+        cleanup.callback(rmtree, folder, ignore_errors=True)
         asset = folder / name
         expected = m["assets"][name]
         remaining = expected["size"]
@@ -488,7 +488,7 @@ def _download(root, m, url, name, fetch):
             try:
                 archive.extractall(unpacked)
             except BaseException:
-                shutil.rmtree(unpacked, ignore_errors=True)
+                rmtree(unpacked, ignore_errors=True)
                 raise
         return unpacked, unpacked
 
@@ -510,7 +510,7 @@ def _stage(root, manifest, payload, repo, fetch):
         try:
             worker.extract_component(asset, stage, key, version)
         finally:
-            shutil.rmtree(folder, ignore_errors=True)
+            rmtree(folder, ignore_errors=True)
     if any(local.get(key) != version for key, version in versions.items()):
         (stage / worker.VERSIONS).write_bytes(json.dumps(versions, sort_keys=True).encode())
     return stage
@@ -537,7 +537,7 @@ def install(store, config, lang, preview_hash, confirm=False, *, fetch=None):
                     try:
                         stage = _stage(root, manifest, payload, source(config), fetch or _fetch)
                     except (OSError, http.client.HTTPException):
-                        shutil.rmtree(folder, ignore_errors=True)
+                        rmtree(folder, ignore_errors=True)
                         return dict(ok=False, error=i18n.t("setup_update_download_failed", lang), code="download_failed")
                     success = i18n.t("update_installed", lang, version=manifest["version"])
                     maintenance.worker(root, lang, lines=[], stage=str(stage), success=success)
@@ -547,7 +547,7 @@ def install(store, config, lang, preview_hash, confirm=False, *, fetch=None):
                 tray = health.read(store.data / "tray.json") or {}
                 _launch(root, command, folder)
             except BaseException:
-                shutil.rmtree(folder, ignore_errors=True)
+                rmtree(folder, ignore_errors=True)
                 raise
             # Once launched, never tell the user to retry on a notification
             # failure. Both installers also stop an existing tray before replacement.

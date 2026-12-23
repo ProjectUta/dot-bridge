@@ -134,17 +134,38 @@ def reviewable(item):
     return not item["read"] or "card" in item
 
 
+def handoff_records(store, state, ids):
+    """The handoff records of each of these messages (state: state.json as read), and the ids handed off before."""
+    records = {}
+    for key in ids:
+        rows = state.get("handoffs", {}).get(store.key("devices", key))
+        records[key] = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+    return records, {key for key, rows in records.items() if any(map(handoff.handed, rows))}
+
+
+def _analyzed(item, old, handed, me, lang):
+    """Whether it is to have an analysis: what waits to be read, a card, a message handed off before (it can go again)
+    and one marked as read while it waited for its analysis, by mistake perhaps (old: what was saved of it). One only
+    read is not analysed again when a new version or another language makes its analysis void."""
+    return (reviewable(item) or item["id"] in handed or bool(old.get("analysis_pending"))
+            and old.get("raw") == item["raw"] and analyze.analysis_cache_matches(old, me, lang))
+
+
 def review(config, store, data, messages, analyzer, budget, refresh):
     from .scan import _may_analyze
     me = data["repo"]["me"]
     lang = i18n.current(store.data)
     backend = None
-    for item in messages.values():
+    _, handed = handoff_records(store, store.read(), messages)
+    # What waits to be read comes before a read message whose analysis is to be redone.
+    for item in sorted(messages.values(), key=lambda item: not reviewable(item)):
         if item["to"] != me or item["from"] == me:
             continue
         old = data.get("messages", {}).get(item["id"], {})
+        due = _analyzed(item, old, handed, me, lang)
         if (old.get("raw") == item["raw"] and analyze.analysis_cache_matches(old, me, lang)
-                and not old.get("analysis_pending") and old.get("analysis_backend") != "none"):
+                and not old.get("analysis_pending") and old.get("analysis_backend") != "none"
+                and (old.get("analysis") or old.get("analysis_error") or not due)):
             item.update({k: v for k, v in old.items() if k.startswith("analysis") or k == "prior_risk"})
             continue
         # A fast sync only labels mail. Read settings once per batch, but
@@ -152,11 +173,11 @@ def review(config, store, data, messages, analyzer, budget, refresh):
         if backend is None or (analyzer and budget):
             backend, _ = backends.selection(config, store.data)
         item.update(analysis_version=analyze.SCHEMA_VERSION, analysis_language=lang, analysis_me=me,
-                    analysis_backend=backend, analysis_pending=True, analysis=None, analysis_error=None)
+                    analysis_backend=backend, analysis_pending=due, analysis=None, analysis_error=None)
         risk = analyze.prior_risk(old, me)
         if risk:
             item["prior_risk"] = risk
-        if reviewable(item) and backend != "none" and analyzer and _may_analyze(budget, config):
+        if due and backend != "none" and analyzer and _may_analyze(budget, config):
             refresh()
             budget -= 1
             try:
@@ -184,9 +205,8 @@ def merge_reviews(store, repo, messages):
 def copy_reviews(destination, source):
     for key, item in source.items():
         current = destination.get(key)
-        # One marked as read meanwhile keeps the analysis that was under way: it can still be handed off.
-        if (item.get("analysis_pending") is not False or not current
-                or not current.get("analysis_pending") or current["raw"] != item["raw"]
+        if (item.get("analysis_pending") is not False or not (item.get("analysis") or item.get("analysis_error"))
+                or not current or not current.get("analysis_pending") or current["raw"] != item["raw"]
                 or any(current.get(k) != item.get(k) for k in ("analysis_backend", "analysis_language",
                                                               "analysis_version", "analysis_me"))):
             continue
@@ -204,10 +224,7 @@ def messages(store, peer, project="all"):
     rows = []
     lang = i18n.current(store.data)
     manual = backends.confirmed_skip(store.data)
-    records = {}
-    for item in data.get("messages", {}).values():
-        rows_of = state.get("handoffs", {}).get(store.key("devices", item["id"]))
-        records[item["id"]] = [r for r in rows_of if isinstance(r, dict)] if isinstance(rows_of, list) else []
+    records, handed = handoff_records(store, state, data.get("messages", {}))
     for item in data.get("messages", {}).values():
         if peer != (item["to"] if item["from"] == me else item["from"]):
             continue
@@ -218,9 +235,10 @@ def messages(store, peer, project="all"):
                              for i, f in enumerate(item["files"])]
         if item["to"] == me != item["from"]:
             report, error = analyze.cached_analysis(item, me, lang)
+            waiting = "pending" if _analyzed(item, item, handed, me, lang) else None
             view.update(analysis=None if manual else report, analysis_error=None if manual else i18n.diagnostic(error, lang),
                         analysis_notice=i18n.t("no_ai_notice", lang) if manual else None,
-                        analysis_state="none" if manual else "error" if error else "ready" if report else "pending",
+                        analysis_state="none" if manual else "error" if error else "ready" if report else waiting,
                         prior_risk=analyze.prior_risk(item, me),
                         # Read or not: marked as read by mistake, it can still go to an AI.
                         handoff_ready=manual or bool(report and not error))

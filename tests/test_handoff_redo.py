@@ -484,6 +484,20 @@ class HandoffFlowTests(_Flow):
         self.assertTrue(result["ok"], result)
         self.assertEqual(self.store.read()["outbox"], {})
 
+    def test_an_old_groups_clone_that_is_no_working_folder_offers_the_tick_of_the_one_to_link(self):
+        # On where linking writes the reminder. Where the clone is the working folder, the tick is that folder's: no
+        # hook there.
+        self.queue(A)
+        self.repo.pop("workdir")
+        self.repo["scope"] = "repo"
+        api = webui.Api(self.config, self.store)
+        for view, tick in (((self.work, "linked"), False), ((None, "invalid"), True)):
+            with (self.subTest(view[1]), patch.object(handoff, "workspace_view", return_value=view),
+                  patch("swall.hooks.wanted", return_value=True)):
+                group, = api.handoff_preview([{"group": GROUP, "filename": A, "blob": None}])["groups"]
+                self.assertEqual((group["workspace_state"], group["session_hooks"], group["legacy_hooks"]),
+                                 (view[1], tick, view[0] is not None))   # the ticks change that clone, linking nothing
+
     def test_preview_token_binds_the_letters_and_targets(self):
         self.queue(A)
         preview = self.api.handoff_preview([{"group": GROUP, "filename": A, "blob": None}])

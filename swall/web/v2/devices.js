@@ -243,6 +243,10 @@
     }
   };
 
+  // The fields of a message's analysis, in the order and with the titles of a letter's digest (chat.js).
+  var DIGEST_FIELDS = [["situation", "chat.digest_situation"], ["differs", "chat.digest_differs"],
+    ["said", "chat.digest_said"], ["did", "chat.digest_did"]];
+
   function resolveLang(override) {
     var l = override || (window.DotBridgeData && window.DotBridgeData.language);
     return (l === "en" || l === "ja" || l === "zh") ? l : "zh";
@@ -3993,12 +3997,12 @@
 
         var groups = el("div", "digest-groups");
         var hasGroup = false;
-        [["did", "kp_did"], ["situation", "kp_situation"], ["said", "kp_said"]].forEach(function (pair) {
+        DIGEST_FIELDS.forEach(function (pair) {
           var val = analysis[pair[0]];
           if (typeof val === "string" && val.trim()) {
             hasGroup = true;
             var sec = el("div", "digest-group");
-            sec.appendChild(el("div", "digest-group-title", t(pair[1])));
+            sec.appendChild(el("div", "digest-group-title", DotBridgeI18n.T(pair[1])));
             sec.appendChild(el("div", "device-task-dir-val", val.trim()));
             groups.appendChild(sec);
           }
@@ -4499,9 +4503,9 @@
           if (typeof val.risk_level === "string" && val.risk_level.trim()) {
             parts.push(riskLabel(val.risk_level.trim()));
           }
-          [["did", "kp_did"], ["situation", "kp_situation"], ["said", "kp_said"]].forEach(function (pair) {
+          DIGEST_FIELDS.forEach(function (pair) {
             if (typeof val[pair[0]] === "string" && val[pair[0]].trim()) {
-              parts.push(t(pair[1]) + val[pair[0]].trim());
+              parts.push(DotBridgeI18n.T(pair[1]) + val[pair[0]].trim());
             }
           });
           if (Array.isArray(val.suspicious_instructions) && val.suspicious_instructions.length) {

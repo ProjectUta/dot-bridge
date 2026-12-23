@@ -18,11 +18,14 @@ import zipfile
 
 import main
 import install_snapshot
+from tests.helpers.backend import confirm_backend
+from tests.test_analyze import VALID
 from swall import device_paths, hooks, webui, projects, project_archive, sendcli, send, toolrun
 from swall import device_files as transfers
 from swall import device_thumbs as thumbs
 from swall import device_attachments as files, device_cloud as cloud, device_mail as mail
 from swall import device_project as project, device_protocol as p, device_scan, devices, handoff
+from swall.analyze import SCHEMA_VERSION
 from swall.gitio import Git
 from swall.state import Store, read_json, write_json
 
@@ -1659,6 +1662,40 @@ class Delivery(unittest.TestCase):
             self.assertEqual((plan["target"], plan["workspace_state"]), ("file", "missing"))
             with self.assertRaises(ValueError):                # marking it as read again is refused
                 mail.queue_receipt(self.store, message)
+
+    def test_after_an_upgrade_a_read_message_handed_off_before_is_analysed_again_and_one_only_read_is_not(self):
+        self.config.update(max_analyses_per_scan=5, claude_path=sys.executable)
+        confirm_backend(self.config, self.store.data)
+        old = {k: v for k, v in VALID.items() if k != "differs"}
+        # The order they came in; the unread one is the newest.
+        rows = {"current": (SCHEMA_VERSION, VALID, True), "handed": (SCHEMA_VERSION - 1, old, True),
+                "read": (SCHEMA_VERSION - 1, old, True), "unread": (SCHEMA_VERSION - 1, old, False)}
+        fresh, saved = {}, {}
+        for seq, (name, (version, report, read)) in enumerate(rows.items(), 1):
+            fresh[name] = {"id": name, "from": self.peer["id"], "to": self.me["id"], "at": p.now(), "seq": seq, "body": name,
+                           "raw": "Notebook → Desk\n\n" + name, "parsed": {"body": name}, "read": read}
+            saved[name] = dict(fresh[name], analysis_version=version, analysis_language="en", analysis_me=self.me["id"],
+                               analysis_backend="claude", analysis=report, analysis_error=None, analysis_pending=False)
+        with self.store.edit() as state:
+            state["devices"]["messages"] = saved
+            state["handoffs"] = {self.store.key("devices", name): [dict(
+                id="r", at=1.0, target="codex", mode="new", workspace=None, note=None, token=None, outcome="prefilled",
+                session=None, claimed_at=None)] for name in ("current", "handed")}
+        analyzer = Mock(return_value=(VALID, None))
+
+        def sync(budget):
+            messages = {name: dict(item) for name, item in fresh.items()}
+            left = mail.review(self.config, self.store, self.store.read()["devices"], messages, analyzer, budget, lambda: None)
+            with self.store.edit() as state:
+                state["devices"]["messages"] = messages
+            return left, {m["id"]: (m["analysis_state"], m["handoff_ready"])
+                          for m in mail.messages(self.store, self.peer["id"])["messages"]}
+        done = {"current": ("ready", True), "read": (None, False), "unread": ("ready", True)}
+        self.assertEqual(sync(1), (0, dict(done, handed=("pending", False))))   # What waits to be read comes first.
+        self.assertEqual([c.args[0] for c in analyzer.call_args_list], [fresh["unread"]["raw"]])
+        self.assertEqual(sync(5), (4, dict(done, handed=("ready", True))))
+        self.assertEqual(sync(5), (5, dict(done, handed=("ready", True))))      # Once each.
+        self.assertEqual(analyzer.call_count, 2)
 
     def test_a_device_message_handed_off_goes_again_while_its_receipt_is_on_its_way(self):
         message = self.incoming()[:-2]

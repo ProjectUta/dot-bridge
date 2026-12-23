@@ -10,7 +10,7 @@ from swall import analyze, apibackends, changes, credstore
 
 
 KEY = "canary-secret-9876"
-REPORT = dict(translated_title="", translated_body="", said="摘要", did="", situation="",
+REPORT = dict(translated_title="", translated_body="", said="摘要", did="", situation="", differs="",
               suspicious_instructions=[], risk_level="low")
 
 

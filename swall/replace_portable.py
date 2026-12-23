@@ -12,7 +12,7 @@ import uuid
 import zipfile
 
 if __package__:
-    from .remove_portable import RECEIPT, package_names
+    from .remove_portable import RECEIPT, package_names, rmtree
 
 
 def digest(path):
@@ -134,7 +134,7 @@ def swap(root, stage, restart):
                 errors.append(error)
         if errors:
             raise OSError(backup) from errors[0]
-        shutil.rmtree(backup)
+        rmtree(backup)
         raise
 
 
@@ -178,4 +178,4 @@ def apply(root, stage):
         if not (stage.parent / "old").exists():
             subprocess.Popen([root / "Dot Bridge.exe"], cwd=root)
         raise
-    shutil.rmtree(stage.parent, ignore_errors=True)
+    rmtree(stage.parent, ignore_errors=True)

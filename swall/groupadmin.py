@@ -805,7 +805,7 @@ def apply_project_settings(config_path, config, store, *, turned_on=()):
         return hooks.reconcile(locations.root_of_config(config_path), config, store.data, turned_on=turned_on)
 
 
-def link_workdir(config_path, store, key, workdir, *, session_hooks=None, running_hooks=None):
+def link_workdir(config_path, store, key, workdir, *, session_hooks=None, running_hooks=None, legacy_hooks=False):
     """Links a working folder, or changes it (changing is unlinking the old one first); None unlinks. session_hooks:
     whether the folder gets the letter reminder and BRIDGE_ME (the working folder card's tick; linking the folder
     linked now again with False takes them out, with the hooks for running sessions). None: the folder linked now
@@ -815,7 +815,9 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
     folder). What waited for a running session in a folder that no longer takes handoffs in is taken back at once
     (handoff.withdraw_folder). A folder that other groups of the repository work in too keeps what is written in it
     when it is unlinked or changed (hooks.take_back); the ticks are the folder's, so they turn it off for all. A
-    borrowed folder that is no longer one to link (projects came into it) can still have its ticks turned off."""
+    borrowed folder that is no longer one to link (projects came into it) can still have its ticks turned off.
+    legacy_hooks changes only the ticks in an older whole-repository group's own clone (hooks.legacy_hook_target).
+    Recheck the target under lock so a stale card cannot link a folder or change a different clone."""
     if session_hooks is not None and type(session_hooks) is not bool:
         raise ValueError("会话钩子选项必须是布尔值")
     if running_hooks is not None and type(running_hooks) is not bool or session_hooks is False and running_hooks:
@@ -827,13 +829,23 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
             raise ValueError("群组未添加")
         key = group_key(entry)
         root = locations.root_of_config(config_path)
+        dest = _configured(entry["path"])
         previous = _configured(entry["workdir"]) if entry.get("workdir") else None
+        if legacy_hooks:
+            if (not hooks.legacy_hook_target(entry) or workdir is None or _configured(workdir) != dest
+                    or session_hooks is None and running_hooks is None):
+                raise _refused("clone")
+            previous = dest
+        if (session_hooks is not None or running_hooks is not None) and hooks.load(root) is None:
+            # Background maintenance can skip a corrupt registry. A switch must not claim a change it cannot record.
+            raise i18n.coded(ValueError(i18n.t("workdir_registry", i18n.current(store.data))), "workdir_settings")
         off = session_hooks is False or running_hooks is False and session_hooks is None   # nothing new is written
-        if (off and entry.get("subgroup") and workdir is not None and previous is not None and previous.is_dir()
-                and Path(workdir) == previous):
+        if (off and (legacy_hooks or entry.get("subgroup")) and workdir is not None and previous is not None
+                and previous.is_dir() and Path(workdir) == previous):
             folder = previous
         else:
-            folder = check_folders(store, config["repos"], entry, _configured(entry["path"]), workdir, current=entry)
+            folder = check_folders(store, config["repos"], entry, None if legacy_hooks else dest, workdir,
+                                   current=entry)
         same = previous is not None and previous == folder
         kept = False
         if previous and not same:   # changing or unlinking takes back first
@@ -853,14 +865,16 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
             if not same and hooks.kept_by(root, config, folder, entry):
                 written = hooks.active(root, folder)   # what the other groups there have stays, ticked here or not
             running = written and hooks.active(root, folder, installer.HANDOFF)
-        entry["workdir"] = str(folder) if folder else None
-        write_json(config_path, config)
+        if not legacy_hooks:
+            entry["workdir"] = str(folder) if folder else None
+            write_json(config_path, config)
         undo.pop_all()
-        # CLAUDE.local.md: a new folder gets it unless the user has turned it off; the old one loses it.
-        hooks.reconcile(root, config, store.data, add=[folder] if folder and not same else ())
+        if not legacy_hooks:
+            # CLAUDE.local.md: a new folder gets it unless the user has turned it off; the old one loses it.
+            hooks.reconcile(root, config, store.data, add=[folder] if folder and not same else ())
         status = i18n.t("project_linked" if folder else "workdir_unlinked", i18n.current(store.data))
-        result = dict(ok=True, status=status, key=key, workdir=entry["workdir"], project_folder=project_folder(entry),
-                      session_hooks=written, running_hooks=running)
+        result = dict(ok=True, status=status, key=key, workdir=entry.get("workdir"),
+                      project_folder=project_folder(entry), session_hooks=written, running_hooks=running)
     if previous and not same:
         _withdraw(store, previous, key if kept else None)
     if folder and not running:

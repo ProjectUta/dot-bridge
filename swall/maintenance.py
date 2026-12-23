@@ -12,7 +12,7 @@ import time
 import uuid
 
 from . import desktop, health, i18n, locations, startup
-from .remove_portable import RECEIPT, package_names
+from .remove_portable import RECEIPT, package_names, rmtree
 from .state import FileLock
 
 # How long leaving the groups may take before the uninstall dialog says that it waits: a moment needs no word.
@@ -52,8 +52,10 @@ def worker(root, lang, **job):
                     job["windows"].append(owner["pid"])
             for name in ("registration.py", "replace_portable.py"):
                 shutil.copyfile(Path(__file__).with_name(name), work / name)
-        else:   # what an uninstall that fails there says: before anything is deleted, and after
-            job.update(closed=closed_lines(root, lang), partly=i18n.t("remove_partly", lang))
+        else:   # what an uninstall that fails there says: its step; before anything is deleted, and after
+            job.update(label=i18n.t("remove_app", lang), closed=closed_lines(root, lang),
+                       partly=i18n.t("remove_partly", lang),
+                       again=i18n.t("remove_again_here", lang, path=root / "Uninstall.exe"))
         manual = "remove_manual" if "stage" in job else "remove_cleanup"
         job.update(pid=os.getpid(), root=str(root), manual=i18n.t(manual, lang))
         (work / "job.json").write_bytes(json.dumps(job).encode())
@@ -69,7 +71,7 @@ def worker(root, lang, **job):
         child.wait()
         raise TimeoutError(script)
     except BaseException:
-        shutil.rmtree(work)
+        rmtree(work)
         raise
 
 
@@ -103,7 +105,8 @@ def plan(root):
         program.add("runtime")
     if not {"main.py", "swall", "Uninstall.exe", "runtime"} <= program:
         raise ValueError(root)
-    program.update({"tmp", "cache", "data", "tools", "config.json", "__pycache__", "empty-hooks"})
+    mutable = {"tmp", "cache", "tools", "__pycache__", "empty-hooks"}
+    program.update(mutable, {locations.DATA, locations.CONFIG})
     from .state import read_json
     config = locations.read_config(locations.config_path(root))
     keep = {"文件", "项目"}  # i18n: wire
@@ -137,21 +140,42 @@ def plan(root):
         else:
             yield str(path)
     names = [n for item in root.iterdir() if item.name in program for n in deletable(Path(item.name))]
-    return sorted(names), sorted(map(str, protected)), [r.get("github", "") for r in config["repos"]]
+
+    # Stop on a busy clone before touching anything needed to run Uninstall.exe
+    # again. The records that name the folders above go last of all: after a stop
+    # at any other file, the next uninstall must still keep those folders. So data
+    # deleted whole is named by what is in it too, then itself (what came since).
+    data = locations.data_dir(root)
+    records = {locations.settings_file(data), data / "projects.json"}
+    if locations.DATA in names:
+        names += [str(item.relative_to(root)) for item in data.iterdir() if item.resolve() == item]
+
+    def order(name):
+        path = root / name
+        if Path(name).parts[0] in mutable:
+            return 0, name
+        if path == data:
+            return 4, name
+        if path.is_relative_to(data):
+            return (3 if path in records else 1), name
+        return 2, name
+
+    return sorted(names, key=order), sorted(map(str, protected)), [r.get("github", "") for r in config["repos"]]
 
 
-def clean_rules(root):
+def clean_rules(root, lang="zh"):
     """Takes back what this installation wrote outside its folder (install_snapshot.unmerge_all, for every kind of
     uninstall: the session hooks and the BRIDGE_ME it added, CLAUDE.local.md, the sections in the global AI files,
     the exclude lines). Raises with what is left to do by hand (the hook in settings it cannot read, parse or write;
     a file with a section it cannot read or write), so that nothing is deleted before. Returns what it did and kept,
     said at the end: a backup of the user kept because it differs from the settings, BRIDGE_ME it cannot tell is its
-    own, a section the user changed, exclude lines left for files still there. None of these stops the uninstall."""
+    own, a section the user changed, exclude lines left for files still there. None of these stops the uninstall.
+    Both in lang (install_snapshot.speaking)."""
     from contextlib import redirect_stdout
     from io import StringIO
     import install_snapshot as integrations
     out = StringIO()
-    with redirect_stdout(out):
+    with redirect_stdout(out), integrations.speaking(lang):
         residue = integrations.unmerge_all(root, False, portable=True)
     if residue:
         raise RuntimeError("\n".join(str(r["path"]) + " " + r["reason"] for r in residue))
@@ -353,7 +377,7 @@ def execute(root, lang, delete, *, confirmed=False, shown=None, leaving=()):
     stopped = False
     try:
         for key, action in (("remove_stop", lambda r: stop(locations.data_dir(r))),
-                            ("remove_hooks", clean_rules), ("remove_links", clean_entries)):
+                            ("remove_hooks", lambda r: clean_rules(r, lang)), ("remove_links", clean_entries)):
             label = i18n.t(key, lang)
             said = action(root)
             lines.append("✓ " + label)
@@ -368,7 +392,7 @@ def execute(root, lang, delete, *, confirmed=False, shown=None, leaving=()):
         names, current, _ = plan(root)
         if current != keep:
             raise ValueError(root)
-        worker(root, lang, lines=lines, names=names + (keep if delete is True else []))
+        worker(root, lang, lines=lines, names=(keep if delete is True else []) + names)
         return []
     except Exception as error:
         manual = "remove_cleanup" if stopped else "remove_manual"

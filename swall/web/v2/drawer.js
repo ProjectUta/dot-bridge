@@ -7147,8 +7147,9 @@
     var linked = Boolean(target && target.workdir);
     workdirInputEl.readOnly = busy;
     workdirLinkBtnEl.disabled = busy || !workdirInputEl.value.trim();
-    workdirUnlinkBtnEl.disabled = busy || !linked;
-    workdirUnlinkBtnEl.classList.toggle("is-unoffered", !linked);
+    var canUnlink = linked && !target.legacy;
+    workdirUnlinkBtnEl.disabled = busy || !canUnlink;
+    workdirUnlinkBtnEl.classList.toggle("is-unoffered", !canUnlink);
     workdirHooksEl.disabled = busy;
     // The hooks for running sessions go with the reminder: off while it is. Ticked off, it is there to tick on
     // again only for that folder while the reminder stays on (runningOff); else only the handoff dialog writes them.
@@ -7233,13 +7234,15 @@
   // is written into the folder unless the user ticks it. running: the linked folder has the hooks for running
   // sessions. Their tick is there only then (only the handoff dialog's tick writes them; here they can be turned
   // off, and on again at once), and stays while the card is open, greyed once the folder changes or the reminder
-  // goes off.
+  // goes off. A group linked the old way (legacy: the folder is its own clone, legacy_hook_folder) has the ticks of
+  // that folder and nothing to unlink.
   function showWorkdirCard(groupObj, found, instant, hooks, running) {
     var fresh = findGroupByKey(groupObj.group) || groupObj;
     state.workdirTarget = {
       group: fresh.group,
       label: fresh.label || fresh.group,
-      workdir: typeof fresh.workdir === "string" && fresh.workdir ? fresh.workdir : null,
+      workdir: fresh.workdir || fresh.legacy_hook_folder || null,
+      legacy: Boolean(!fresh.workdir && fresh.legacy_hook_folder),
       hooks: hooks === true,
       running: Boolean(running),
       runningShown: Boolean(running),
@@ -7292,9 +7295,11 @@
       closeAllCards();
       return;
     }
-    var workdir = typeof fresh.workdir === "string" && fresh.workdir ? fresh.workdir : null;
-    if (workdir === target.workdir) return;
+    var workdir = fresh.workdir || fresh.legacy_hook_folder || null;
+    var legacy = Boolean(!fresh.workdir && fresh.legacy_hook_folder);
+    if (workdir === target.workdir && legacy === target.legacy) return;
     target.workdir = workdir;
+    target.legacy = legacy;
     renderWorkdirCard();
   }
 
@@ -7331,6 +7336,7 @@
     var hooks = workdirHooksEl.checked;
     callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, hooks); }, function (res) {
       target.workdir = typeof res.workdir === "string" && res.workdir ? res.workdir : folder;
+      target.legacy = false;
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : hooks;
       target.running = res.running_hooks === true;
       target.runningOff = null;
@@ -7346,7 +7352,7 @@
 
   function unlinkWorkdir() {
     var target = state.workdirTarget;
-    if (!target || !target.workdir) return;
+    if (!target || !target.workdir || target.legacy) return;
     var unlinked = target.workdir;
     callWorkdir(function () { return window.DotBridgeData.unlinkWorkdir(target.group); }, function () {
       target.workdir = null;
@@ -7375,7 +7381,9 @@
       return;
     }
     var folder = target.workdir;
-    callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, want); }, function (res) {
+    callWorkdir(function () {
+      return window.DotBridgeData.linkWorkdir(target.group, folder, true, want, null, target.legacy);
+    }, function (res) {
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : want;
       target.running = res.running_hooks === true;
       target.runningOff = null;
@@ -7394,7 +7402,9 @@
     var want = workdirRunningEl.checked;
     var folder = target.workdir;
     setBoxMessage(workdirErrorEl, "");
-    callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, null, want); }, function (res) {
+    callWorkdir(function () {
+      return window.DotBridgeData.linkWorkdir(target.group, folder, true, null, want, target.legacy);
+    }, function (res) {
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : target.hooks;
       target.running = res.running_hooks === true;
       target.runningOff = target.running ? null : folder;

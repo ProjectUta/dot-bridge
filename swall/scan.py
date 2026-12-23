@@ -15,7 +15,8 @@ from pathlib import Path
 from . import backends, bridgeroot, changes, desktop, groupinfo, i18n, locations, settings as prefs, statuscheck
 from .groups import analysis_allowed, default_label, group_key, group_label
 from .migration import migrate
-from .analyze import SCHEMA_VERSION, analysis_cache_matches, analyze_letter, gather_context, prior_risk, reviewed_letters
+from .analyze import (SCHEMA_VERSION, analysis_cache_matches, analyze_letter, gather_context, own_letters, prior_risk,
+                      reviewed_letters)
 from .gitio import FetchLocked, Git, GitError, checked_sha
 from .parser import (FormatError, Membership, effective_muted, membership, muted_here, parse_letter, refresh_muted,
                      same_except_ticks, valid_filename)
@@ -375,8 +376,11 @@ def ack(store, group, sha, paths=None):
 
 
 class Snapshot:
-    def __init__(self, git, pinned, reviewed=frozenset(), status_blob=None, root=bridgeroot.DEFAULT_ROOT):
-        """One group's letters and roster at a commit; root: the group's (bridgeroot.bridge_root)."""
+    def __init__(self, git, pinned, reviewed=frozenset(), status_blob=None, root=bridgeroot.DEFAULT_ROOT, sent=()):
+        """One group's letters and roster at a commit; root: the group's (bridgeroot.bridge_root); sent: the commits this
+        device pushed for the letters written on it (analyze.own_letters)."""
+        self.sent = tuple(sent)
+        self._own = None
         self.git = git
         self.pinned = pinned
         self.root = root
@@ -405,6 +409,11 @@ class Snapshot:
                     self.git, self.pinned, me, sender, name, inbox=self.inbox, archive=self.archive,
                     roster=self.roster, max_letter_bytes=config["max_letter_bytes"], reviewed=self.reviewed,
                     status_blob=self.status_blob, root=self.root)
+            if keywords or "own" in params:
+                if self._own is None:   # Once for all letters of a scan.
+                    self._own = own_letters(self.git, self.sent, me, roster=self.roster, root=self.root,
+                                            max_letter_bytes=config["max_letter_bytes"])
+                kwargs["own"] = self._own
             if keywords or "me" in params:
                 kwargs["me"] = me
             if keywords or "backend" in params:
@@ -702,6 +711,21 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
             ai_answered()
         return result, error
 
+    def analyze_item(item, snapshot):
+        """The analysis of one queue item (it has budget and may be made). Returns whether it is still to be made."""
+        nonlocal budget
+        lock.refresh()
+        budget -= 1
+        backend, _ = backends.selection(config, store.data)
+        item["analysis_backend"] = backend
+        item["analysis"], item["analysis_error"] = snapshot.analyze(
+            item["filename"], item["raw"], item["parsed"]["sender"], item["analysis_me"], config, analyzer, backend,
+            store.data, lang=lang, body=item["parsed"]["body"])
+        if item["analysis"] and backend != "none":
+            ai_answered()
+        lock.refresh()
+        return backend == "none" or (item["analysis"] is None and _quitting())
+
     try:
         with FileLock(store.data / "scan.lock") as lock, _end_record(lock, failures):
             _hook("note_locked")
@@ -879,7 +903,8 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                         live["repos"][group] = record
                     # Letters are analysed before this scan checks status files: use the previous result.
                     snapshot = Snapshot(git, pin, reviewed_letters(state["handled"], group, state["shown"]),
-                                        statuscheck.safe_blob(prior_status, f"{repo['me']}.md"), root)
+                                        statuscheck.safe_blob(prior_status, f"{repo['me']}.md"), root,
+                                        state.get("send_receipts", {}).get(group, {}).values())
                     if repo.get("scope") != "bridge" and repo["me"] not in snapshot.roster:
                         raise ValueError("配置中的本机用户不在成员名单")
                     # Who has muted the group, in effect as of this commit (refresh_muted writes it when the scan is
@@ -959,17 +984,7 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             item.update(analysis_backend="none", analysis_error=None)
                             due = True
                         if not no_ai and allowed and due and _may_analyze(budget, config):
-                            lock.refresh()
-                            budget -= 1
-                            backend, _ = backends.selection(config, store.data)
-                            item["analysis_backend"] = backend
-                            item["analysis"], item["analysis_error"] = snapshot.analyze(
-                                name, raw, parsed.sender, repo["me"], config, analyzer, backend, store.data,
-                                lang=lang, body=parsed.body)
-                            if item["analysis"] and backend != "none":
-                                ai_answered()
-                            lock.refresh()
-                            due = backend == "none" or (item["analysis"] is None and _quitting())
+                            due = analyze_item(item, snapshot)
                         if same and item["analysis"] is None:
                             risk = prior_risk(old, repo["me"])
                             if risk:
@@ -987,7 +1002,20 @@ def scan(config, store, *, analyzer=analyze_letter, change_analyzer=changes.expl
                             # commit. Gone from both, or replaced by a version read on the remote: nothing is left to
                             # read, it is read here again.
                             if old["filename"] in snapshot.archive:
-                                store.put(dict(old, pinned=pin, blob_id=None, analysis_pending=False))
+                                item = dict(old, pinned=pin, blob_id=None)
+                                # It keeps its analysis. One made by an older version or in another language is
+                                # redone, as an inbox letter's is.
+                                due = not old.get("format_error") and (
+                                    old.get("analysis_pending") or not analysis_cache_matches(old, repo["me"], lang))
+                                if due:
+                                    item.update(analysis_version=SCHEMA_VERSION, analysis_language=lang,
+                                                analysis_me=repo["me"], analysis=None, analysis_error=None)
+                                    if not no_ai and allowed and _may_analyze(budget, config):
+                                        due = analyze_item(item, snapshot) or (
+                                            item["analysis"] is None and bool(item.get("prior_risk")))
+                                    if item["analysis"]:
+                                        item.pop("prior_risk", None)
+                                store.put(dict(item, analysis_pending=bool(due)))
                             else:
                                 store.mark_read_here(store.item_key(old))
                             continue
