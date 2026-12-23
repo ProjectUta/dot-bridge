@@ -6,7 +6,8 @@ tool's own installer puts it, CLI_FALLBACKS; never one inside a group's folders,
 lists all six with what is known of each without asking them anything; cli(probed=True) also asks a command line for
 its version and whether it is signed in (None: it cannot be asked, as Antigravity's cannot, or it did not say).
 Everything that offers an AI (the analysis backends, the handoff targets, the installer's list) takes it from here,
-and offers only what is detected: nothing here says what to install.
+and offers only what is detected. NAMES is the one list of the supported AIs by product name; the setup wizard shows
+all of it, and only while none of the six is detected.
 
 Standard library at import: the installer looks in CLI_FALLBACKS before Dot Bridge's own environment exists.
 """
@@ -23,6 +24,8 @@ import time
 Tool = namedtuple("Tool", "id kind installed version logged_in folder_param")
 URL_SCHEMES = {"claude": "claude", "codex": "codex", "agy": "antigravity"}
 IDS = tuple(URL_SCHEMES)   # each has a desktop app and a command line
+# Each one's product name, in the order it is listed (tests/test_ai_list.py names what else to change for a new one).
+NAMES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
 # Whether a desktop app opens in the working folder: Codex documents path=; Claude's folder= is not in its
 # documentation; Antigravity's link has no folder at all.
 APP_FOLDER = {"claude": "unverified", "codex": "yes", "agy": "no"}

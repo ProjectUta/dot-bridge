@@ -351,17 +351,22 @@ async function checkApiForm(query) {
       const rows = ai.get("ai-cli-list").children;
       assert.deepEqual(rows.map(row => row.children[0].children[0].children[0].textContent), names, preset);
       assert.equal(ai.get("ai-mode-cli-btn").classList.contains("is-hidden-el"), !names.length, preset);
-      // It suggests nothing, so it stays when AI analysis is skipped.
+      // It stays when AI analysis is skipped. It suggests nothing, but on a computer with no AI tool at all it names
+      // the supported ones as the backend does ("skip" has the Claude app).
       assert.equal(ai.get("ai-cli-none-note").classList.contains("is-hidden-el"), names.length > 0, preset);
+      const {supported, none_detected} = await ai.api.setupStatus();
+      assert.equal(none_detected, preset === "missing", preset);
+      assert.equal(supported.every(name => ai.get("ai-cli-none-note").textContent.includes(name)), none_detected, preset);
+      const neutral = id => !(none_detected && id === "ai-cli-none-note");
       if (!names.length) {
         ai.get("ai-mode-cli-btn").onclick();
         assert.equal(ai.get("ai-cli-panel").classList.contains("is-hidden-el"), true);
       }
       for (const id of ["step-subheading", "ai-mode-cli-desc", "ai-mode-api-desc", "ai-cli-recheck-hint",
-        "ai-cli-none-note", "ai-skip-desc"]) {
+        "ai-cli-none-note", "ai-skip-desc"].filter(neutral)) {
         assert.ok(ai.get(id).textContent && !products.test(ai.get(id).textContent), preset + " " + id);
       }
-      for (const id of ["step-subheading", ...stepIds]) {
+      for (const id of ["step-subheading", ...stepIds].filter(neutral)) {
         assert.ok(!products.test(textOf(ai.get(id))), preset + " " + id + ": " + textOf(ai.get(id)));
       }
       if (preset === "skip") assert.ok(textOf(ai.get("ai-skip-active-banner")).trim(), preset);

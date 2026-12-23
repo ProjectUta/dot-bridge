@@ -67,7 +67,7 @@ def choice_ready(config, data):
 
 
 def open_cli(name, action, confirmed, config, expected):
-    if confirmed is not True or name not in ("claude", "codex", "agy") or action not in ("install", "login"):
+    if confirmed is not True or name not in ai_tools.IDS or action not in ("install", "login"):
         return dict(ok=False, error="请确认有效的终端命令")
     try:
         if action == "install":
@@ -220,6 +220,9 @@ class SetupApi:
         options = backends.analysis_options(self._config, self._store.data, status=status)
         lang = self._lang()
         status["options"] = [dict(o, detail=i18n.diagnostic(o["detail"], lang)) for o in options["options"]]
+        # For the wizard's note while this device has none of the AI tools, neither a desktop app nor a command line.
+        status["supported"] = list(ai_tools.NAMES.values())
+        status["none_detected"] = not any(tool.installed for tool in ai_tools.detect(self._config, fresh=True))
         status["project_folders"] = self.client_group_project_folders()
         cli = next((row for row in status["cli"] if row["id"] == options["backend"]), None)
         self._cache_health(status, status["github"], cli)

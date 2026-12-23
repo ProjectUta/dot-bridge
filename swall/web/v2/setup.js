@@ -56,7 +56,7 @@
         "安装检查与完成"
       ],
       step_descs: [
-        "设置界面语言、转交时先选好的去处与工作文件夹，之后随时可在设置中修改。",
+        "设置界面语言、转交的默认去处与工作文件夹，之后随时可以修改。",
         "Dot Bridge 使用独立的私有 Git 与 GitHub CLI，不修改全局 Git 配置。",
         "登录 GitHub 账号以便收发群聊信件，并确认用于提交的署名信息。",
         "选择本机已有的 AI 命令行工具，或模型 API。",
@@ -70,8 +70,7 @@
       /* Step 1 */
       pref_lang_label: "界面语言",
       pref_lang_hint: "Dot Bridge 主界面也会一起切换。",
-      pref_handoff_hint: "每次转交仍会问去处，这里只是先选好。",
-      pref_handoff_none_hint: "当前未检测到可用的桌面应用或 CLI。",
+      pref_handoff_hint: "选好一个，转交就直接转到那里；选“{ask}”则每次弹出来选。以后在侧边栏和聊天窗口里也能改。",
       pref_workdir_label: "默认工作文件夹（可选）",
       pref_workdir_placeholder: "留空，或填绝对路径",
       pref_workdir_choose: "选择文件夹…",
@@ -176,6 +175,12 @@
       ai_cli_heading: "命令行 AI 工具",
       ai_cli_recheck_hint: "已在终端登录？请点击右上角“重新检测”。",
       ai_cli_none_found: "本机没有检测到可用的 AI 命令行工具。",
+      /* {names}: the supported AIs, from the backend; the last two are joined with ai_names_pair or, in a longer
+         list, ai_names_last */
+      ai_none_note: "这台电脑上还没有检测到 AI 工具。Dot Bridge 是配合 AI 订阅使用的辅助工具，目前支持 {names}。装好其中一个后，点右上角“重新检测”。",
+      ai_none_short: "还没有检测到 AI 工具，目前支持 {names}。装好其中一个后，点右上角“重新检测”。",
+      ai_names_pair: " 和 ",
+      ai_names_last: " 和 ",
       ai_cli_logged_in: "已登录",
       ai_cli_not_logged_in: "未登录",
       ai_cli_login_unknown: "登录状态需确认",
@@ -317,7 +322,7 @@
         "Summary and finish"
       ],
       step_descs: [
-        "Choose your interface language, preselected handoff target and default working folder. You can change them later in Settings.",
+        "Choose your interface language, default handoff target and default working folder. You can change them anytime later.",
         "Dot Bridge uses isolated private copies of Git and GitHub CLI without modifying your global Git config.",
         "Sign in to GitHub to send and receive group letters, and verify your Git commit identity.",
         "Choose an AI command-line tool on this device, or a model API.",
@@ -331,8 +336,7 @@
       /* Step 1 */
       pref_lang_label: "Interface language",
       pref_lang_hint: "Dot Bridge itself switches too.",
-      pref_handoff_hint: "Each handoff still asks where it goes; this only preselects one.",
-      pref_handoff_none_hint: "No available desktop app or CLI was detected yet.",
+      pref_handoff_hint: "Pick one and handoffs go straight there. With “{ask}”, a dialog lets you choose every time. You can change this later in the sidebar and the chat window.",
       pref_workdir_label: "Default working folder (optional)",
       pref_workdir_placeholder: "Leave empty, or a full path",
       pref_workdir_choose: "Choose folder…",
@@ -437,6 +441,10 @@
       ai_cli_heading: "AI command-line tools",
       ai_cli_recheck_hint: "Signed in via terminal? Click Re-check.",
       ai_cli_none_found: "No AI command-line tool was found on this device.",
+      ai_none_note: "No AI tool was found on this computer yet. Dot Bridge is a companion to your AI subscription and currently supports {names}. Once you have set one up, click Re-check at the top right.",
+      ai_none_short: "No AI tool was found yet. Dot Bridge currently supports {names}. Once you have set one up, click Re-check at the top right.",
+      ai_names_pair: " and ",
+      ai_names_last: ", and ",
       ai_cli_logged_in: "Signed in",
       ai_cli_not_logged_in: "Not signed in",
       ai_cli_login_unknown: "Sign-in status unknown",
@@ -578,7 +586,7 @@
         "確認と完了"
       ],
       step_descs: [
-        "表示言語、あらかじめ選ぶ引き継ぎ先、デフォルト作業フォルダーを設定します。後から設定でいつでも変更できます。",
+        "表示言語、既定の引き継ぎ先、デフォルト作業フォルダーを設定します。後からいつでも変更できます。",
         "Dot Bridge 専用の Git と GitHub CLI を利用します。グローバル Git 設定は変更しません。",
         "グループの手紙の送受信に必要な GitHub ログインとコミット作成者情報を確認します。",
         "この端末にある AI のコマンドラインツールか、モデル API を選びます。",
@@ -592,8 +600,7 @@
       /* Step 1 */
       pref_lang_label: "表示言語",
       pref_lang_hint: "Dot Bridge 本体の表示も切り替わります。",
-      pref_handoff_hint: "引き継ぐたびに引き継ぎ先を確認します。ここではあらかじめ選んでおくだけです。",
-      pref_handoff_none_hint: "利用可能なアプリや CLI が検出されていません。",
+      pref_handoff_hint: "選んでおくと、そのままそこに引き継ぎます。「{ask}」を選ぶと、引き継ぐたびに選択画面が開きます。あとからサイドバーとチャットウィンドウで変更できます。",
       pref_workdir_label: "デフォルト作業フォルダー（任意）",
       pref_workdir_placeholder: "空欄、または絶対パス",
       pref_workdir_choose: "フォルダーを選択…",
@@ -698,6 +705,10 @@
       ai_cli_heading: "CLI AI ツール",
       ai_cli_recheck_hint: "ターミナルでログインしたら、右上の「再検出」を押してください。",
       ai_cli_none_found: "この端末では AI のコマンドラインツールが見つかりませんでした。",
+      ai_none_note: "この PC ではまだ AI ツールが見つかっていません。Dot Bridge は AI のサブスクリプションと組み合わせて使う補助ツールで、現在 {names} に対応しています。いずれかを使えるようにしたら、右上の「再検出」を押してください。",
+      ai_none_short: "AI ツールがまだ見つかっていません。現在 {names} に対応しています。いずれかを使えるようにしたら、右上の「再検出」を押してください。",
+      ai_names_pair: "、",
+      ai_names_last: "、",
       ai_cli_logged_in: "ログイン済み",
       ai_cli_not_logged_in: "未ログイン",
       ai_cli_login_unknown: "ログイン状態未確認",
@@ -832,6 +843,7 @@
   var prefHandoffLabelEl = document.getElementById("pref-handoff-label");
   var prefHandoffListEl = document.getElementById("pref-handoff-list");
   var prefHandoffHintEl = document.getElementById("pref-handoff-hint");
+  var prefHandoffNoneNoteEl = document.getElementById("pref-handoff-none-note");
   var prefWorkdirLabelEl = document.getElementById("pref-workdir-label");
   var prefWorkdirInputEl = document.getElementById("pref-workdir-input");
   var prefWorkdirChooseBtnEl = document.getElementById("pref-workdir-choose-btn");
@@ -1129,10 +1141,31 @@
     markChosen(listEl, options, chosen);
   }
 
-  // "Suggested (X)": nothing saved, the handoff dialog preselects the backend's suggestion (as the sidebar says).
-  function handoffAutoLabel(view) {
-    var suggested = ((view && view.options) || []).filter(function (o) { return o.id === (view && view.suggested); })[0];
-    return DotBridgeI18n.T("shell.handoff_auto", { label: suggested ? suggested.label : "" });
+  // Nothing saved: every handoff asks where it goes (as the sidebar and the chat window say).
+  function handoffAskLabel() {
+    return DotBridgeI18n.T("shell.handoff_ask");
+  }
+
+  // Where a handoff can go (the backend's TargetView): the AI tools of this device, then the fixed ones.
+  function handoffOptions() {
+    var view = (state.prefs && state.prefs.handoff_targets) || {};
+    return Array.isArray(view.options) ? view.options : [];
+  }
+
+  /* This computer has none of the AI tools, neither an app nor a command line (the backend's none_detected). A saved
+     choice brings targets newer than that check: with an AI among them there is one after all (reloadPrefs). */
+  function noAiTool() {
+    return Boolean(state.status && state.status.none_detected) &&
+      !handoffOptions().some(function (opt) { return opt.kind === "app" || opt.kind === "cli"; });
+  }
+
+  // ai_none_note or ai_none_short, with the AIs the backend supports: "A", "A and B", "A, B, and C".
+  function noAiText(key) {
+    var names = (state.status && state.status.supported) || [];
+    var last = names.slice(-1).join("");
+    var list = names.length < 2 ? last
+      : names.slice(0, -1).join(DotBridgeI18n.listSep()) + t(names.length > 2 ? "ai_names_last" : "ai_names_pair") + last;
+    return t(key).replace("{names}", list);
   }
 
   function markChosen(listEl, options, chosen) {
@@ -1693,16 +1726,16 @@
     });
     markChosen(prefLangGridEl, langs, state.lang);
 
-    /* Handoff targets: the target the handoff dialog preselects (the backend's TargetView, its labels and its
-       order), in the sidebar's words. Nothing saved: its suggestion. A saved one this device no longer has is
-       shown as such and cannot be chosen. Each handoff still asks where it goes. */
+    /* Where a handoff goes without asking (the backend's TargetView, its labels and its order), in the sidebar's
+       words. Nothing saved: it asks each time. A saved one this device no longer has is shown as such and cannot
+       be chosen. */
     var handoffView = (state.prefs && state.prefs.handoff_targets) || {};
-    var handoffOpts = Array.isArray(handoffView.options) ? handoffView.options : [];
-    var handoffAi = handoffOpts.some(function (opt) { return opt.kind === "app" || opt.kind === "cli"; });
-    prefHandoffHintEl.textContent = t(handoffAi ? "pref_handoff_hint" : "pref_handoff_none_hint");
-    var handoffChoices = handoffOpts.map(function (opt) {
+    prefHandoffHintEl.textContent = t("pref_handoff_hint").replace("{ask}", handoffAskLabel());
+    setText(prefHandoffNoneNoteEl, noAiTool() ? noAiText("ai_none_short") : "");
+    prefHandoffNoneNoteEl.classList.toggle("is-hidden-el", !noAiTool());
+    var handoffChoices = handoffOptions().map(function (opt) {
       return { id: opt.id || null, label: opt.label };
-    }).concat([{ id: null, label: handoffAutoLabel(handoffView) }]);
+    }).concat([{ id: null, label: handoffAskLabel() }]);
     var handoffChosen = state.prefDraft.handoff_target || null;
     // Once shown it stays, last and greyed, for as long as the page is open: choosing another moves nothing.
     if (handoffView.default_missing) {
@@ -1892,6 +1925,8 @@
       if (prefs && prefs.ok !== false) {
         state.prefs = prefs;
         syncDraftsFromLoadedData(false, true);
+        // An AI tool set up since the last check is among the targets: step 4 has to have it as well.
+        if (state.status && state.status.none_detected && !noAiTool()) refreshStatusAndProviders();
       }
       renderPrefStatus();
       return true;
@@ -2884,7 +2919,8 @@
 
   function renderAiStep() {
     /* Only AI command-line tools found on this computer are listed. Missing ones get no row, no
-       grey label and no install button, and the copy names no product. */
+       grey label and no install button, and the copy names no product. Only while the computer has no
+       AI tool at all does the note say which ones are supported (the backend's list). */
     var cliList = ((state.status && Array.isArray(state.status.cli)) ? state.status.cli : [])
       .filter(function (c) { return c && c.installed === true; });
     var cliTab = cliList.length > 0 && state.aiTab === "cli";
@@ -2896,8 +2932,9 @@
     var readyCliCount = cliList.filter(function (c) { return c && c.ready === true; }).length;
     var configuredApiCount = providers.filter(function (p) { return p && p.configured; }).length;
 
-    setText(aiCliNoneNoteEl, t("ai_cli_none_found"));
-    aiCliNoneNoteEl.classList.toggle("is-hidden-el", cliList.length > 0 || state.aiTab === "api");
+    setText(aiCliNoneNoteEl, noAiTool() ? noAiText("ai_none_note") : t("ai_cli_none_found"));
+    // Without an answer (the check failed) nothing is said of what this computer has, as on step 1.
+    aiCliNoneNoteEl.classList.toggle("is-hidden-el", !state.status || cliList.length > 0 || (state.aiTab === "api" && !noAiTool()));
     aiModeCliBtnEl.classList.toggle("is-hidden-el", !cliList.length);
     aiModeCliTitleEl.textContent = t("ai_choice_cli_title");
     aiModeCliDescEl.textContent = t("ai_choice_cli_desc");
@@ -3168,7 +3205,7 @@
           showToast((res && res.error) || t("setup_failed"), 3400);
           return null;
         }
-        return reloadPrefs().then(renderAll);  // the handoff target it suggests can depend on the backend
+        return reloadPrefs().then(renderAll);  // the preferences as the backend has them now
       });
     });
   }
@@ -3393,7 +3430,7 @@
     var savedView = pr.handoff_targets || {};
     var handoffLabel = savedView.default_missing
       ? DotBridgeI18n.T("shell.handoff_missing", { label: savedView.default_missing_label || savedView.default_missing })
-      : handoffAutoLabel(savedView);
+      : handoffAskLabel();
     if (savedView.default && Array.isArray(savedView.options)) {
       var matchH = savedView.options.find(function (h) { return h && h.id === savedView.default; });
       if (matchH) handoffLabel = matchH.label;

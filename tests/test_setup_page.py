@@ -104,6 +104,7 @@ class PlaceTests(unittest.TestCase):
                            ("gh-auth-pill", 'role="status"'), ("gh-login-phase-text", 'aria-live="polite"'),
                            ("gh-device-box", 'aria-live="polite"'), ("ai-api-saved-pill", 'role="status"'),
                            ("ai-api-feedback", 'aria-live="polite"'), ("ai-skip-active-banner", 'tabindex="-1"'),
+                           ("pref-handoff-none-note", 'role="status"'), ("ai-cli-none-note", 'role="status"'),
                            ("pref-handoff-list", 'role="radiogroup"'), ("ai-default-options", 'role="radiogroup"'),
                            ("ai-default-options", 'aria-labelledby="ai-default-title"')):
             tag = re.search(r'<[^>]*\bid="' + name + r'"[^>]*>', page).group()
@@ -997,6 +998,148 @@ D.preferences = () => read().then(now => Object.assign({}, now, {handoff_targets
   {default: "codex-cli"})}));
 await page.press($("ai-default-options").children[1]);
 assert.deepEqual(chosen("pref-handoff-list"), ["Codex CLI"]);
+""")
+
+
+@unittest.skipUnless(shutil.which("node"), "JavaScript runtime")
+class NoAiToolTests(unittest.TestCase):
+    """A computer with no AI tool, neither an app nor a command line: steps 1 and 4 say which ones are supported."""
+
+    NOTES = r"""
+const step1 = () => $("pref-handoff-none-note"), step4 = () => $("ai-cli-none-note");
+// What the backend says from now on: found: {id: [app, command line]}; supported: the product names.
+const device = (D, found, supported) => {
+  const status = D.setupStatus.bind(D), prefs = D.preferences.bind(D);
+  D.setupStatus = () => status().then(now => Object.assign(now, supported ? {supported} : {}, {
+    none_detected: !Object.values(found).some(tools => tools.includes(true)),
+    cli: now.cli.map(row => Object.assign(row, {installed: Boolean((found[row.id] || [])[1])}))}));
+  D.preferences = () => prefs().then(now => {
+    const ai = Object.entries(found).flatMap(([id, [app, cli]]) => [
+      ...(app ? [{id, label: id + " app", kind: "app"}] : []), ...(cli ? [{id: id + "-cli", label: id + " CLI", kind: "cli"}] : [])]);
+    const fixed = now.handoff_targets.options.filter(o => o.kind === "file" || o.kind === "clipboard");
+    return Object.assign(now, {handoff_targets: Object.assign(now.handoff_targets, {options: [...ai, ...fixed]})});
+  });
+};
+"""
+
+    def test_the_names_are_the_backends_joined_as_the_language_does(self):
+        node(self, PAGE + self.NOTES + r"""
+const LISTS = {
+  zh: ["甲", "甲 和 乙", "甲、乙 和 丙", "甲、乙、丙 和 丁"],
+  en: ["甲", "甲 and 乙", "甲, 乙, and 丙", "甲, 乙, 丙, and 丁"],
+  ja: ["甲", "甲、乙", "甲、乙、丙", "甲、乙、丙、丁"]};
+const AROUND = {zh: ["目前支持 ", "。装好其中一个后，点右上角“重新检测”。"], en: ["currently supports ", ". Once you have set one up, click Re-check at the top right."],
+  ja: ["現在 ", " に対応しています。いずれかを使えるようにしたら、右上の「再検出」を押してください。"]};
+for (const lang of ["zh", "en", "ja"]) for (const count of [1, 2, 3, 4]) {
+  const page = await open("step=prefs&state=missing", lang);
+  device(window.DotBridgeData, {}, ["甲", "乙", "丙", "丁"].slice(0, count));
+  await page.press($("recheck-btn"));
+  const text = AROUND[lang][0] + LISTS[lang][count - 1] + AROUND[lang][1];
+  assert.ok(!hidden(step1()) && step1().textContent.endsWith(text), step1().textContent);
+  await page.press($("setup-step-list").children[3].children[0]);
+  assert.ok(!hidden(step4()) && step4().textContent.endsWith(text), step4().textContent);
+  assert.ok(step4().textContent.includes("Dot Bridge") && step4().textContent.length > step1().textContent.length);
+  assert.ok(![step1(), step4()].some(el => /[{}]|Claude|Codex|Antigravity/.test(el.textContent)));   // no name of the page's own
+}
+""")
+
+    def test_it_is_there_only_while_none_of_the_six_is_detected(self):
+        node(self, PAGE + self.NOTES + r"""
+const NO_CLI = "No AI command-line tool was found on this device.";
+for (const id of ["claude", "codex", "agy"]) for (const kind of [0, 1]) {
+  const page = await open("step=prefs&state=missing"), D = window.DotBridgeData, before = [D.setupStatus, D.preferences];
+  const goTo = at => page.press($("setup-step-list").children[at].children[0]);
+  const labels = () => $("pref-handoff-list").children.map(el => el.textContent);
+  const notes = async () => { const one = !hidden(step1()); await goTo(3); const four = !hidden(step4()) && step4().textContent; await goTo(0); return [one, four]; };
+  const NONE = [true, "No AI tool was found on this computer yet. Dot Bridge is a companion to your AI subscription and currently supports "
+    + "Claude Code, Codex, and Antigravity. Once you have set one up, click Re-check at the top right."];
+  assert.deepEqual(await notes(), NONE);
+  assert.deepEqual(labels(), ["Just open the handoff folder", "Copy the handoff prompt and paste it into a session you are using", "Ask each time"]);
+  // One is there after a check: the note goes and the list has it. With an app alone, step 4 has no command line to offer.
+  device(D, {[id]: [kind === 0, kind === 1]});
+  await page.press($("recheck-btn"));
+  assert.deepEqual(await notes(), [false, kind ? false : NO_CLI], id + kind);
+  assert.equal(labels()[0], id + (kind ? " CLI" : " app"));
+  await goTo(3);
+  assert.equal(hidden($("ai-mode-cli-btn")), !kind);
+  await goTo(0);
+  // And gone again.
+  [D.setupStatus, D.preferences] = before;
+  await page.press($("recheck-btn"));
+  assert.deepEqual(await notes(), NONE);
+}
+// A check that failed says nothing about the AI tools, on either step.
+const page = await open("step=prefs&state=missing");
+window.DotBridgeData.setupStatus = () => Promise.resolve({ok: false, error: "x"});
+await page.press($("recheck-btn"));
+assert.ok(hidden(step1()));
+await page.press($("setup-step-list").children[3].children[0]);
+assert.ok(hidden(step4()), step4().textContent);
+""")
+
+    def test_no_click_brings_it_or_takes_it_away(self):
+        node(self, PAGE + self.NOTES + r"""
+let page = await open("step=prefs&state=missing");
+let before = elements("#pane-prefs"), words = step1().textContent;
+for (const at of [0, 1, 2]) {
+  await page.press($("pref-handoff-list").children[at]);
+  assert.equal($("pref-handoff-list").children[at].getAttribute("aria-checked"), "true");   // file and clipboard can be chosen
+  assert.ok(!hidden(step1()) && step1().textContent === words);
+}
+same(before, "step 1", "#pane-prefs");
+page = await open("step=ai&state=missing");
+words = step4().textContent;
+for (const id of ["ai-mode-api-btn", "ai-mode-api-btn", "ai-skip-btn"]) {
+  await page.press($(id));
+  assert.ok(!hidden(step4()) && step4().textContent === words, id);
+}
+await page.confirm();
+assert.ok(!hidden(step4()));
+""")
+
+    def test_both_steps_know_of_an_ai_set_up_since_the_last_check_once_a_choice_is_saved(self):
+        node(self, PAGE + self.NOTES + r"""
+for (const kind of [0, 1]) {
+  const page = await open("step=prefs&state=missing"), D = window.DotBridgeData;
+  const goTo = at => page.press($("setup-step-list").children[at].children[0]);
+  assert.ok(!hidden(step1()));
+  await goTo(3);
+  assert.ok(!hidden(step4()) && step4().textContent.startsWith("No AI tool was found"));
+  await goTo(0);
+  // Codex is set up. Saving a choice brings the targets with it, and asks for one more check.
+  device(D, {codex: [kind === 0, kind === 1]});
+  const checks = hold("setupStatus");
+  await page.press($("pref-handoff-list").children[0]);
+  assert.equal(checks.length, 1);
+  await goTo(3);   // while that check runs
+  assert.ok(!step4().textContent.startsWith("No AI tool was found"), step4().textContent);
+  await goTo(0);
+  assert.ok(hidden(step1()));
+  await goTo(3);
+  checks[0]();
+  await page.settle();
+  assert.deepEqual([hidden(step4()), hidden($("ai-mode-cli-btn"))], kind ? [true, false] : [false, true]);
+  await goTo(0);
+  assert.ok(hidden(step1()));
+  assert.equal($("pref-handoff-list").children[0].textContent, kind ? "codex CLI" : "codex app");
+  // The check and the targets agree again: another choice asks for none.
+  await page.press($("pref-handoff-list").children[1]);
+  assert.equal(checks.length, 1);
+}
+""")
+
+    def test_without_a_saved_target_the_summary_says_ask_each_time(self):
+        node(self, PAGE + r"""
+for (const [lang, ask] of [["zh", "每次询问"], ["en", "Ask each time"], ["ja", "毎回確認する"]]) {
+  const page = await open("step=prefs&state=missing", lang);
+  assert.deepEqual(chosen("pref-handoff-list"), [ask]);
+  assert.ok($("pref-handoff-hint").textContent.includes(ask));
+  const line = () => $("finish-summary-list").textContent;
+  assert.ok(line().includes(ask), line());
+  await page.press($("pref-handoff-list").children[0]);
+  await page.press($("setup-step-list").children[4].children[0]);
+  assert.ok(!line().includes(ask), line());
+}
 """)
 
 

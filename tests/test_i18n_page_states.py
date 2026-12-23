@@ -423,8 +423,12 @@ assert.ok(!visibleTexts("").some(text => /saved|saving|recommended/i.test(text))
         node(self, self.WIZARD + r"""
 const words = () => [$("pref-handoff-label").textContent, $("pref-handoff-hint").textContent,
                      [...$("pref-handoff-list").children].map(el => el.textContent.trim())];
-assert.deepEqual(words(), ["Hand off by default to", "Each handoff still asks where it goes; this only preselects one.",
-  ["Codex CLI", "Claude Code CLI", "Just open the handoff folder", "Copy the handoff prompt", "Suggested (Codex CLI)"]]);
+assert.deepEqual(words(), ["Hand off by default to",
+  "Pick one and handoffs go straight there. With “Ask each time”, a dialog lets you choose every time. You can change this later in the sidebar and the chat window.",
+  ["Codex CLI", "Claude Code CLI", "Just open the handoff folder", "Copy the handoff prompt", "Ask each time"]]);
+// Nothing saved: "Ask each time" is the chosen one, and no target is.
+const picked = () => [...$("pref-handoff-list").children].filter(el => el.getAttribute("aria-checked") === "true").map(el => el.textContent.trim());
+assert.deepEqual(picked(), [DotBridgeI18n.T("shell.handoff_ask")]);
 assert.equal($("pref-handoff-label").textContent, DotBridgeI18n.T("shell.settings_handoff_label"));
 // Saved, then gone from this device: said so, chosen and greyed, not taken for the suggestion.
 await page.settle();
