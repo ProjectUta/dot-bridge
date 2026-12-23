@@ -60,6 +60,95 @@ class HookFixture(WorkdirFixture):
         return any((folder / name).exists() for name in hooks.FILES)
 
 
+class LegacySwitchTests(HookFixture):
+    def setUp(self):
+        super().setUp()
+        self.wd = self.work.repo.resolve()
+        config = read_json(self.config)
+        config["repos"] = [dict(key=KEY, github=KEY, name="chat", scope="repo", path=str(self.wd),
+                                me="bob", branch="main")]
+        write_json(self.config, config)
+        self.original = self.config.read_bytes()
+        # Restoring the installation brought back the registry but not the working folder's settings.
+        self.settings.parent.mkdir()
+        write_json(self.settings, {})
+        hooks.install(self.root, self.wd, "bob", group=KEY)
+        self.settings.unlink()
+        self.settings.with_suffix(".json.bak").unlink(missing_ok=True)
+        self.assertIn(OURS[0], self.rows()[0]["existed"])
+        self.client = self.api()
+
+    def switch(self, on):
+        group = self.client.drawer_data()["groups"][0]
+        self.assertNotIn("workdir", group)
+        self.assertEqual(group["legacy_hook_folder"], str(self.wd))
+        return self.client.client_link_workdir(KEY, group["legacy_hook_folder"], True, on, None, True)
+
+    def test_only_explicit_on_restores_missing_file_or_entry(self):
+        hooks.startup(self.root, read_json(self.config), self.store.data)
+        self.assertFalse(self.settings.exists())
+        self.assertFalse(self.client.client_workdir_candidates(KEY)["session_hooks"])
+        self.assertTrue(self.switch(True)["session_hooks"])
+        self.assertEqual(self.commands(self.wd), [self.ours(self.wd)])
+        row, = self.rows()
+        self.assertTrue(row["on"] and row["merged"])
+        self.assertNotIn(OURS[0], row.get("existed", []))
+        write_json(self.settings, {"permissions": {"allow": ["Read"]}})
+        hooks.startup(self.root, read_json(self.config), self.store.data)
+        self.assertFalse(self.commands(self.wd))
+        self.assertTrue(self.switch(True)["session_hooks"])
+        self.assertEqual(self.commands(self.wd), [self.ours(self.wd)])
+        self.assertEqual(read_json(self.settings)["permissions"], {"allow": ["Read"]})
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+    def test_off_with_no_file_clears_record_and_can_be_turned_back_on(self):
+        self.assertIs(self.switch(False)["session_hooks"], False)
+        self.assertFalse(self.settings.exists())
+        self.assertFalse(any(row.get("on") or row.get("merged") for row in self.rows()))
+        self.assertTrue(self.switch(True)["session_hooks"])
+        self.assertTrue(self.client.client_workdir_candidates(KEY)["session_hooks"])
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+    def test_write_failure_returns_message_and_rolls_back(self):
+        self.language("en")
+        before = self.rows()
+        write = installer.write_settings_file
+
+        def fail(path, content):
+            if path == self.settings:
+                raise PermissionError("private detail")
+            return write(path, content)
+
+        with patch.object(installer, "write_settings_file", fail):
+            result = self.switch(True)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], "workdir_settings")
+        self.assertIn("write permissions", result["error"])
+        self.assertNotIn("private detail", result["error"])
+        self.assertFalse(self.settings.exists())
+        self.assertEqual(self.rows(), before)
+
+    def test_unreadable_registry_cannot_silently_lose_a_switch_change(self):
+        hooks.registry(self.root).write_bytes(b"{")
+        for on in (True, False):
+            result = self.switch(on)
+            self.assertFalse(result["ok"])
+            self.assertIn("hook_folders.json", result["error"])
+        self.assertFalse(self.settings.exists())
+
+    def test_legacy_switch_cannot_link_a_folder_or_override_explicit_unlink(self):
+        self.assertFalse(self.client.client_link_workdir(KEY, str(self.wd), True, True)["ok"])
+        other = self.clone("other")
+        self.assertFalse(self.client.client_link_workdir(KEY, str(other), True, True, None, True)["ok"])
+        config = read_json(self.config)
+        config["repos"][0]["workdir"] = None
+        write_json(self.config, config)
+        self.assertFalse(self.client.client_link_workdir(KEY, str(self.wd), True, True, None, True)["ok"])
+        self.assertNotIn("legacy_hook_folder", self.api().drawer_data()["groups"][0])
+        self.assertFalse(self.settings.exists())
+        self.assertFalse(self.written(other))
+
+
 class LifecycleTests(HookFixture):
     def test_link_off_on_leave_never_show_in_git_and_leave_nothing(self):
         self.assertTrue(self.api().client_set_preferences(dict(project_instructions=False))["ok"])

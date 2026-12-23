@@ -6370,8 +6370,9 @@
     workdirInputEl.readOnly = busy;
     workdirChooseBtnEl.disabled = busy;
     workdirLinkBtnEl.disabled = busy || !workdirInputEl.value.trim();
-    workdirUnlinkBtnEl.disabled = busy || !linked;
-    workdirUnlinkBtnEl.classList.toggle("is-unoffered", !linked);
+    var canUnlink = linked && !target.legacy;
+    workdirUnlinkBtnEl.disabled = busy || !canUnlink;
+    workdirUnlinkBtnEl.classList.toggle("is-unoffered", !canUnlink);
     workdirHooksEl.disabled = busy;
     workdirRunningEl.disabled = busy || !linked;
     syncWorkdirFound(workdirFoundEl, busy, target && target.workdir);
@@ -6493,7 +6494,8 @@
     state.workdirTarget = {
       group: fresh.group,
       label: fresh.label || fresh.group,
-      workdir: typeof fresh.workdir === "string" && fresh.workdir ? fresh.workdir : null,
+      workdir: fresh.workdir || fresh.legacy_hook_folder || null,
+      legacy: Boolean(!fresh.workdir && fresh.legacy_hook_folder),
       hooks: hooks === true,
       running: Boolean(running),
       own: false
@@ -6552,9 +6554,11 @@
       closeAllCards();
       return;
     }
-    var workdir = typeof fresh.workdir === "string" && fresh.workdir ? fresh.workdir : null;
-    if (workdir === target.workdir) return;
+    var workdir = fresh.workdir || fresh.legacy_hook_folder || null;
+    var legacy = Boolean(!fresh.workdir && fresh.legacy_hook_folder);
+    if (workdir === target.workdir && legacy === target.legacy) return;
     target.workdir = workdir;
+    target.legacy = legacy;
     renderWorkdirCard();
   }
 
@@ -6590,6 +6594,7 @@
     var hooks = workdirHooksEl.checked;
     callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, hooks); }, function (res) {
       target.workdir = typeof res.workdir === "string" && res.workdir ? res.workdir : folder;
+      target.legacy = false;
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : hooks;
       target.running = res.running_hooks === true;
       target.own = true;
@@ -6604,7 +6609,7 @@
 
   function unlinkWorkdir() {
     var target = state.workdirTarget;
-    if (!target || !target.workdir) return;
+    if (!target || !target.workdir || target.legacy) return;
     var unlinked = target.workdir;
     callWorkdir(function () { return window.DotBridgeData.unlinkWorkdir(target.group); }, function () {
       target.workdir = null;
@@ -6632,7 +6637,9 @@
       return;
     }
     var folder = target.workdir;
-    callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, want); }, function (res) {
+    callWorkdir(function () {
+      return window.DotBridgeData.linkWorkdir(target.group, folder, true, want, null, target.legacy);
+    }, function (res) {
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : want;
       target.running = res.running_hooks === true;
       target.own = true;
@@ -6650,7 +6657,9 @@
     var want = workdirRunningEl.checked;
     var folder = target.workdir;
     setBoxMessage(workdirErrorEl, "");
-    callWorkdir(function () { return window.DotBridgeData.linkWorkdir(target.group, folder, true, null, want); }, function (res) {
+    callWorkdir(function () {
+      return window.DotBridgeData.linkWorkdir(target.group, folder, true, null, want, target.legacy);
+    }, function (res) {
       target.hooks = typeof res.session_hooks === "boolean" ? res.session_hooks : target.hooks;
       target.running = res.running_hooks === true;
       target.own = true;

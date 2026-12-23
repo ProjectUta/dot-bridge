@@ -124,7 +124,7 @@ def clone_stage(store, key, dest, preview):
         yield Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=parent)))
 
 
-def _check_locations(store, repos, dest, folder=None, current=None):
+def _check_locations(store, repos, dest, folder=None, current=None, *, legacy_hooks=False):
     for other in repos:
         if other is current:
             continue
@@ -137,7 +137,7 @@ def _check_locations(store, repos, dest, folder=None, current=None):
                     raise i18n.coded(ValueError("路径与其他群组的目录重叠"), "workdir_overlap")
     if folder and _overlap(folder, store.data.resolve()):
         raise i18n.coded(ValueError("工作目录不能与 Dot Bridge 数据目录重叠"), "workdir_overlap")
-    if folder and _overlap(folder, dest):
+    if folder and _overlap(folder, dest) and not (legacy_hooks and folder == dest):
         raise i18n.coded(ValueError("工作目录与 Dot Bridge 克隆重叠"), "workdir_overlap")
 
 
@@ -493,7 +493,7 @@ def apply_project_settings(config_path, config, store):
         return hooks.reconcile(root, config, store.data)
 
 
-def link_workdir(config_path, store, key, workdir, *, session_hooks=None, running_hooks=None):
+def link_workdir(config_path, store, key, workdir, *, session_hooks=None, running_hooks=None, legacy_hooks=False):
     """Links a working folder, or changes it (changing is unlinking the old one first); None unlinks. session_hooks:
     whether the folder gets the letter reminder and BRIDGE_ME (the working folder card's tick; linking the folder
     linked now again with False takes them out, with the hooks for running sessions). None: the folder linked now
@@ -501,7 +501,8 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
     sessions (the working folder card's second tick): True writes them, with the reminder where it is
     off; False takes them out of the folder linked now and leaves the reminder; None: as they are (none in another
     folder). What waited for a running session in a folder that no longer takes handoffs in is taken back at once
-    (handoff.withdraw_folder)."""
+    (handoff.withdraw_folder). legacy_hooks changes only the ticks in an older whole-repository group's own
+    clone. Recheck the target under lock so a stale card cannot link a folder or change a different clone."""
     if session_hooks is not None and type(session_hooks) is not bool:
         raise ValueError("会话钩子选项必须是布尔值")
     if running_hooks is not None and type(running_hooks) is not bool or session_hooks is False and running_hooks:
@@ -513,9 +514,18 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
             raise ValueError("群组未添加")
         key = group_key(entry)
         folder = _workdir(workdir, key) if workdir is not None else None
-        _check_locations(store, config["repos"], _configured(entry["path"]), folder, current=entry)
         root = locations.root_of_config(config_path)
+        dest = hooks.configured(root, entry["path"])
+        if legacy_hooks and (not hooks.legacy_hook_target(entry) or folder != dest
+                             or session_hooks is None and running_hooks is None):
+            raise i18n.coded(ValueError("工作目录与 Dot Bridge 克隆重叠"), "workdir_overlap")
+        _check_locations(store, config["repos"], dest, folder, current=entry, legacy_hooks=legacy_hooks)
+        if (session_hooks is not None or running_hooks is not None) and hooks.load(root) is None:
+            # Background maintenance can skip a corrupt registry. A switch must not claim a change it cannot record.
+            raise i18n.coded(ValueError(i18n.t("workdir_registry", i18n.current(store.data))), "workdir_settings")
         previous = _configured(entry["workdir"]) if entry.get("workdir") else None
+        if legacy_hooks:
+            previous = dest
         same = previous is not None and previous == folder
         if previous and not same:
             hooks.take_back(root, previous, entry.get("me"), undo)   # changing or unlinking takes back first
@@ -536,12 +546,14 @@ def link_workdir(config_path, store, key, workdir, *, session_hooks=None, runnin
                                   explicit=session_hooks is True or running_hooks is True,
                                   running=True if running_hooks else None)
             running = written and hooks.active(root, folder, installer.HANDOFF)
-        entry["workdir"] = str(folder) if folder else None
-        write_json(config_path, config)
+        if not legacy_hooks:
+            entry["workdir"] = str(folder) if folder else None
+            write_json(config_path, config)
         undo.pop_all()
-        hooks.reconcile(root, config, store.data, add=[folder] if linking else ())
+        if not legacy_hooks:
+            hooks.reconcile(root, config, store.data, add=[folder] if linking else ())
         status = i18n.t("project_linked" if folder else "workdir_unlinked", i18n.current(store.data))
-        result = dict(ok=True, status=status, key=key, workdir=entry["workdir"], project_folder=project_folder(entry),
+        result = dict(ok=True, status=status, key=key, workdir=entry.get("workdir"), project_folder=project_folder(entry),
                       session_hooks=written, running_hooks=running)
     _withdraw(store, previous if previous and not same else None, None if running else folder)
     return result

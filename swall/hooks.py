@@ -134,6 +134,11 @@ def settings_path(entry, root=ROOT):
     return None if folder is None else folder / ".claude" / "settings.local.json"
 
 
+def legacy_hook_target(entry):
+    """The card can change an older group's own clone only when it can verify its GitHub origin."""
+    return "workdir" not in entry and entry.get("scope") != "bridge" and bool(entry.get("github"))
+
+
 def commands(root, folder):
     """The commands of the hooks this installation writes into folder, by event."""
     return {event: [installer.hook_command(Path(root), Path(folder), sub) for sub in subs]
@@ -273,6 +278,11 @@ def _save(root, rows, rollback=None, globals_=None):
     _keep(rollback, path)
     data = locations.data_dir(root)
     for name in OLD_INDEX:
+        # A redirected install path forbids deletion even with missing_ok. Nothing to remove in a fresh install.
+        try:
+            (data / name).lstat()
+        except FileNotFoundError:
+            continue
         _keep(rollback, data / name)
         unlink(data / name, missing_ok=True)   # folded into this registry
     if not rows and not globals_:
@@ -568,7 +578,8 @@ def _note(rows, rec, root, exclude, lines, added, joined, rollback, there=()):
         rec["needs"] = []
         rec.pop("joined", None)
     needs = rec.get("needs") or []
-    existed = [line for line in rec.get("existed", []) if line in needs] + [
+    # A file gone since the last merge and recreated now is no longer a pre-existing user file.
+    existed = [line for line in rec.get("existed", []) if line in needs and (line not in lines or line in there)] + [
         line for line in lines if line not in needs and line in there]
     rec.update(exclude=where, needs=needs + [line for line in lines if line not in needs] if where else [],
                lines=rec["lines"] + [line for line in added if line not in rec["lines"]])
@@ -931,7 +942,7 @@ def drop_running(root, folder, rollback=None):
 def view(root, entry, config, data):
     """For the working folder card: whether the hook in the linked folder's settings is on now (active); with none
     linked, whether linking puts it there (wanted)."""
-    folder = workdir(entry, root) if entry.get("workdir") else None
+    folder = workdir(entry, root) if entry.get("workdir") or legacy_hook_target(entry) else None
     if folder is None:
         return wanted(config, data)
     return active(root, folder)
@@ -939,7 +950,7 @@ def view(root, entry, config, data):
 
 def view_running(root, entry):
     """For the working folder card: whether the linked folder has the hooks for running sessions (takes_handoffs)."""
-    folder = workdir(entry, root) if entry.get("workdir") else None
+    folder = workdir(entry, root) if entry.get("workdir") or legacy_hook_target(entry) else None
     return folder is not None and takes_handoffs(root, folder)
 
 

@@ -407,7 +407,11 @@ Git 和 gh 的路径保存在 `config.json` 的 `git_path`、`gh_path`。Dot Bri
 {"args":["example-org/team-chat","  讨论组  "],"result":{"ok":true,"group":"example-org/team-chat","label":"讨论组"}}
 ```
 
-### `client_link_workdir(group, folder, confirmed=true, session_hooks=null, running_hooks=null)`
+### `client_link_workdir(group, folder, confirmed=true, session_hooks=null, running_hooks=null, legacy_hooks=false)`
+
+早期整仓群（配置中没有 `workdir` 键，且 `scope` 不是 `bridge`）直接在群仓库里使用钩子。群配置里有 GitHub 仓库名可供核对时，`drawer_data` 的群行用 `legacy_hook_folder` 返回这个目录，工作目录卡片显示它，两个勾的初始值取自实际文件。切换时传 `legacy_hooks=true` 和对应的布尔选项，只改这个目录的钩子，不写入 `workdir`。后端在锁内核对目录仍是该群的 `path`，常规关联仍禁止与群克隆重叠。已有 `workdir: null` 的群不适用。
+
+启动或扫描时，记录显示已合并但文件或提醒已被删除，按用户手动移除处理。显式打开提醒会重新合并，文件已不存在时关闭提醒也会清掉启用状态。
 
 抽屉和引导复用此接口。两参数调用保持原有行为。显式传第三个参数时只接受布尔值 true，否则返回 `confirm_required`。关联和解除关联分别返回 `code=linked`、`code=unlinked`，保留 `group` 和 `workdir`，另带 `project_folder`。群行文件夹按钮打开的卡片要选文件夹时转到“工作目录…”卡片；引导先展示群名、路径、与“工作目录…”卡片相同的信件提醒勾（初始值取 `client_group_project_folders` 该行的 `session_hooks`，确认时作为 `session_hooks` 传入）和“工作目录里的 AI 交接说明”是否打开（它只管 `CLAUDE.local.md`），用户确认后再关联。
 
