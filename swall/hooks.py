@@ -68,6 +68,7 @@ import install_snapshot as installer
 
 from . import locations
 from .executable import ROOT
+from .remove_portable import unlink
 
 REGISTRY = "hook_folders.json"   # in the data folder
 EVENTS = tuple(event for event, _ in installer.HOOK_EVENTS)
@@ -273,9 +274,9 @@ def _save(root, rows, rollback=None, globals_=None):
     data = locations.data_dir(root)
     for name in OLD_INDEX:
         _keep(rollback, data / name)
-        (data / name).unlink(missing_ok=True)   # folded into this registry
+        unlink(data / name, missing_ok=True)   # folded into this registry
     if not rows and not globals_:
-        path.unlink(missing_ok=True)
+        unlink(path, missing_ok=True)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     value = installer.portable_paths(path, {"folders": rows, "globals": globals_}, False)

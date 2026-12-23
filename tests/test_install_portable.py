@@ -3,6 +3,7 @@ import hashlib
 import os
 import json
 from pathlib import Path
+import stat
 import tempfile
 import sys
 import unittest
@@ -35,6 +36,87 @@ class LifecycleTests(unittest.TestCase):
         files.pop(replace.RECEIPT, None)
         files[replace.RECEIPT] = json.dumps({k: hashlib.sha256(v).hexdigest() for k, v in files.items()}).encode()
         return {k: hashlib.sha256(v).hexdigest() for k, v in files.items()}
+
+    @staticmethod
+    def readonly_clone(folder):
+        obj = folder / ".git/objects/05/fixture"
+        obj.parent.mkdir(parents=True)
+        obj.write_bytes(b"object")
+        os.chmod(obj, stat.S_IREAD)
+        return obj
+
+    def test_remove_readonly_tree_and_file_without_following_links(self):
+        self.readonly_clone(self.data / "groups/example/repo")
+        os.chmod(self.root / "config.json", stat.S_IREAD)
+        outside = self.base / "outside"
+        sentinel = self.readonly_clone(outside)
+        link = self.data / "nested"
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(link))
+            with self.assertRaises(OSError):
+                replace.rmtree(link / ".git")
+            with self.assertRaises(OSError):
+                replace.unlink(link / sentinel.relative_to(outside))
+        else:
+            link.symlink_to(outside, target_is_directory=True)
+        self.assertTrue(replace.remove(self.root, ["data/nested/.git"]))
+        self.assertEqual(replace.remove(self.root, ["data", "config.json"]), [])
+        self.assertFalse(self.data.exists())
+        self.assertFalse((self.root / "config.json").exists())
+        self.assertEqual(sentinel.read_bytes(), b"object")
+        self.assertFalse(sentinel.stat().st_mode & stat.S_IWRITE)
+
+    @unittest.skipUnless(os.name == "nt", "Windows read-only attributes")
+    def test_readonly_hard_link_does_not_change_outside_file(self):
+        outside = self.readonly_clone(self.base / "outside")
+        alias = self.data / "alias"
+        alias.hardlink_to(outside)
+        self.assertTrue(replace.remove(self.root, ["data"]))
+        self.assertFalse(outside.stat().st_mode & stat.S_IWRITE)
+
+    def test_readonly_staging_and_change_cache(self):
+        from swall import changes, private_dir
+        with private_dir.staging(self.root, "stage-") as stage:
+            self.readonly_clone(stage)
+        self.assertFalse(stage.exists())
+        store = state.Store(self.data)
+        directory = changes._directory(store, "example")
+        self.readonly_clone(directory)
+        changes.clear_cache(store, "example")
+        self.assertFalse(directory.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_uninstall_again_after_busy_clone(self):
+        import install_snapshot
+        folder = self.base / "workspace"
+        hook = folder / ".claude/settings.local.json"
+        entry = dict(type="command", command=install_snapshot.hook_command(self.root, folder))
+        state.write_json(hook, dict(hooks=dict(SessionStart=[dict(hooks=[entry])])))
+        state.write_json(self.root / "config.json", dict(repos=[dict(workdir=str(folder))]))
+        registry = self.registry(dict(InstallLocation=str(self.root)))
+        obj = self.readonly_clone(self.data / "groups/example/repo")
+        (self.root / "cache").mkdir()
+        results = []
+
+        def worker(root, lang, *, lines, names):
+            results.append(replace.remove(root, names))
+
+        with (patch.object(maintenance, "stop"), patch.object(maintenance, "worker", worker),
+              patch.object(maintenance, "clean_vault"), patch.object(startup, "special", return_value=self.base),
+              patch.dict(sys.modules, winreg=registry)):
+            with obj.open("rb"):
+                self.assertEqual(maintenance.execute(self.root, "en", False, confirmed=True), [])
+            self.assertIn(repr(str(obj)), results[0][0])
+            self.assertFalse(hook.exists())
+            registry.DeleteKey.assert_called_once()
+            self.assertFalse((self.root / "cache").exists())
+            for name in ("Uninstall.exe", "main.py", "runtime/cpython/pythonw.exe", replace.RECEIPT, "config.json"):
+                self.assertTrue((self.root / name).is_file(), name)
+            registry.OpenKey.side_effect = FileNotFoundError
+            self.assertEqual(maintenance.execute(self.root, "en", False, confirmed=True), [])
+        self.assertEqual(results[1], [])
+        self.assertFalse(self.root.exists())
 
     def test_uninstall(self):
         for name in ("文件", "项目", "workspace/.git", "tools"):
@@ -120,6 +202,8 @@ class LifecycleTests(unittest.TestCase):
                 with self.subTest(leave=leave):
                     lines = maintenance.execute(self.root, "zh", False, confirmed=True, leave=leave)
                     self.assertIn("Dot Bridge 已关闭，请重新打开", str(lines))
+                    if not leave:
+                        self.assertIn(i18n.t("remove_app", "zh") + " — " + i18n.t("remove_cleanup", "zh") + " busy", lines)
             launch.assert_called_once()
 
     def test_skip_button_explains_membership(self):
@@ -500,6 +584,7 @@ class LifecycleTests(unittest.TestCase):
             (stage / name).parent.mkdir(parents=True, exist_ok=True)
             (stage / name).write_bytes(content)
         values = dict(InstallLocation=str(self.root), DisplayVersion="1.0.0")
+        os.chmod(self.root / "main.py", stat.S_IREAD)
         with (patch("subprocess.Popen", side_effect=popen), patch("subprocess.run"),
               patch.object(_winapi, "OpenProcess", side_effect=OSError(0, "ended", None, 87)),
               patch.object(ctypes.windll.user32, "MessageBoxW",
@@ -507,11 +592,16 @@ class LifecycleTests(unittest.TestCase):
               patch.dict(sys.modules, winreg=self.registry(values))):
             maintenance.worker(self.root, "en", lines=[], stage=str(stage), success="updated")
             self.assertEqual(boxes, ["updated"])
+            self.assertFalse(stage.parent.exists())
             self.assertEqual(((self.root / "main.py").read_bytes(), values["DisplayVersion"]), (b"new", "1.1.0"))
             names, _, _ = maintenance.plan(self.root)
             maintenance.worker(self.root, "en", lines=[], names=["../outside"])
-            self.assertIn("Dot Bridge is closed", boxes.pop())
+            failure = boxes.pop()
+            self.assertIn("Dot Bridge is closed", failure)
+            self.assertIn(i18n.t("remove_app", "en") + " — " + i18n.t("remove_cleanup", "en"), failure)
             retired.pop()
+            self.readonly_clone(self.data / "groups/example/repo")
+            os.chmod(self.root / "config.json", stat.S_IREAD)
             maintenance.worker(self.root, "en", lines=[], names=names)
         self.assertEqual(boxes, ["updated", "✓ " + str(self.root)])
         self.assertFalse(self.root.exists())

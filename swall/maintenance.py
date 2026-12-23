@@ -9,7 +9,7 @@ import time
 import uuid
 
 from . import desktop, health, i18n, locations, startup
-from .remove_portable import RECEIPT, package_names
+from .remove_portable import RECEIPT, package_names, rmtree
 from .state import FileLock, Store
 
 
@@ -47,6 +47,7 @@ def worker(root, lang, **job):
             for name in ("registration.py", "replace_portable.py"):
                 shutil.copyfile(Path(__file__).with_name(name), work / name)
         else:
+            job["label"] = i18n.t("remove_app", lang)
             job["stopped"] = i18n.t("remove_stopped", lang)
         manual = "remove_manual" if "stage" in job else "remove_cleanup"
         job.update(pid=os.getpid(), root=str(root), manual=i18n.t(manual, lang))
@@ -63,7 +64,7 @@ def worker(root, lang, **job):
         child.wait()
         raise TimeoutError(script)
     except BaseException:
-        shutil.rmtree(work)
+        rmtree(work)
         raise
 
 
@@ -97,7 +98,8 @@ def plan(root):
         program.add("runtime")
     if not {"main.py", "swall", "Uninstall.exe", "runtime"} <= program:
         raise ValueError(root)
-    program.update({"tmp", "cache", "data", "tools", "config.json", "__pycache__", "empty-hooks"})
+    mutable = {"tmp", "cache", "tools", "__pycache__", "empty-hooks"}
+    program.update(mutable, {locations.DATA, locations.CONFIG})
     from .state import read_json
     config = locations.read_config(locations.config_path(root))
     keep = {"文件", "项目"}  # i18n: wire
@@ -131,7 +133,21 @@ def plan(root):
         else:
             yield str(path)
     names = [n for item in root.iterdir() if item.name in program for n in deletable(Path(item.name))]
-    return sorted(names), sorted(map(str, protected)), [r.get("github", "") for r in config["repos"]]
+
+    # Stop on a busy clone before touching anything needed to run Uninstall.exe
+    # again. When data is split around a kept folder, keep its records until last.
+    data = locations.data_dir(root)
+    records = {locations.settings_file(data), data / "projects.json"}
+
+    def order(name):
+        path = root / name
+        if Path(name).parts[0] in mutable:
+            return 0, name
+        if path.is_relative_to(data):
+            return (2 if path in records else 1), name
+        return 3, name
+
+    return sorted(names, key=order), sorted(map(str, protected)), [r.get("github", "") for r in config["repos"]]
 
 
 def clean_rules(root):
@@ -320,7 +336,7 @@ def execute(root, lang, delete, *, confirmed=False, shown=None, leave=False, ask
         names, current, _ = plan(root)
         if current != keep:
             raise ValueError(root)
-        worker(root, lang, lines=lines, names=names + (keep if delete is True else []))
+        worker(root, lang, lines=lines, names=(keep if delete is True else []) + names)
         return []
     except Exception as error:
         manual = "remove_cleanup" if stopped else "remove_manual"

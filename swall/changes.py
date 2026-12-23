@@ -2,12 +2,12 @@
 import hashlib
 import json
 import re
-import shutil
 
 from . import bridgemerge, bridgeroot, i18n, richtext, statuscheck
 from .bridgetemplate import UPGRADE_PATHS
 from .analyze import DIFF_BYTES, data_block, run_analysis
 from .gitio import GitError, checked_sha
+from .remove_portable import rmtree
 from .state import read_json, write_json
 
 
@@ -47,7 +47,7 @@ def _directory(store, group):
 def clear_cache(store, group):
     directory = _directory(store, group)
     if directory.exists():
-        shutil.rmtree(directory)
+        rmtree(directory)
 
 
 def _bridge_side(path):
