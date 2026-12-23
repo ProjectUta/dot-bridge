@@ -9,11 +9,13 @@ once its installation is gone. The readers of BRIDGE_ME read the file it is writ
 """
 from contextlib import redirect_stdout
 from io import StringIO
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -1451,6 +1453,84 @@ class FormFollowsShellTests(HookFixture):
             core._reform_hooks(self.store.data)
             self.assertEqual(ours(), {sub: installer.hook_entry(self.root, work, sub, "powershell")
                                       for sub in installer.HOOK_SUBCOMMANDS})
+
+
+class InstalledVersionTests(unittest.TestCase):
+    def setUp(self):
+        base = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.root = base / "install"
+        self.data = self.root / "data"
+        self.version = self.root / "swall/VERSION"
+        self.version.parent.mkdir(parents=True)
+        self.groups = []
+        self.globals = {name: base / "home" / name for name in hooks.GLOBAL_NAMES}
+        (base / "home").mkdir()
+        self.enterContext(patch.object(hooks, "targets", return_value=self.globals))
+
+    def link(self, name, *, legacy=False):
+        folder = self.root.parent / name
+        folder.mkdir()
+        Git(folder, create_hooks=False).run("init", "-q")
+        key = "Acme/" + name
+        entry = dict(key=key, github=key, me="bob", path=str(folder), scope="repo")
+        if not legacy:
+            entry.update(path=str(self.root / name), workdir=str(folder))
+        self.groups.append(entry)
+        write_json(self.root / "config.json", dict(repos=self.groups, ai_backend="none"))
+        hooks.install(self.root, folder, "bob", group=key)
+        return folder / hooks.FILES[0]
+
+    def start(self, version):
+        from swall.tray import core
+        if version:
+            self.version.write_text(version, "ascii")
+        core._reform_hooks(self.data)
+
+    def events(self):
+        return [row for path in sorted((self.data / "logs").glob("*.log"))
+                for row in map(json.loads, path.read_text("utf-8").splitlines())
+                if row["event"].startswith("hook_restore")]
+
+    def test_upgrade_restores_only_enabled_reminder_once_and_respects_removed_sections(self):
+        enabled = self.link("enabled")
+        disabled = self.link("disabled")
+        self.start("1.0.0")
+        hooks.take_back(self.root, disabled.parent.parent, "bob", None)
+        enabled.unlink()
+        for path in self.globals.values():
+            self.assertIn(hooks.BEGIN, path.read_text("utf-8"))
+            path.write_text("Personal instructions", "utf-8")
+        self.start("1.1.0")
+        self.assertTrue(hooks.current(self.root, enabled.parent.parent))
+        self.assertFalse(hooks.view_running(self.root, self.groups[0]))
+        self.assertFalse(disabled.exists())
+        for path in self.globals.values():
+            self.assertEqual(path.read_text("utf-8"), "Personal instructions")
+        event, = self.events()
+        self.assertEqual((event["event"], event["folder"], event["version"]),
+                         ("hook_restored", str(enabled.parent.parent), "1.1.0"))
+        enabled.unlink()
+        self.start("1.1.0")
+        self.assertFalse(enabled.exists())
+        self.assertEqual(self.events(), [event])
+
+    def test_first_version_merges_legacy_reminder_after_a_failed_folder(self):
+        broken = self.link("broken")
+        legacy = self.link("legacy", legacy=True)
+        broken.write_text("{", "utf-8")
+        write_json(legacy, {"permissions": {"allow": ["Read"]}})
+        self.start(None)
+        self.assertNotIn("hooks", read_json(legacy))
+        self.start("2.0.0")
+        self.assertEqual(broken.read_text("utf-8"), "{")
+        self.assertTrue(hooks.current(self.root, legacy.parent.parent))
+        self.assertEqual(read_json(legacy)["permissions"], {"allow": ["Read"]})
+        self.assertEqual([(e["event"], e["repo"]) for e in self.events()],
+                         [("hook_restore_failed", "Acme/broken"), ("hook_restored", "Acme/legacy")])
+        broken.unlink()
+        self.start("2.0.0")
+        self.assertFalse(broken.exists())
+        self.assertEqual(len(self.events()), 2)
 
 
 class StartTests(HookFixture):

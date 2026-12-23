@@ -37,7 +37,8 @@ kind of uninstall, switching the analysis backend, moving a portable install fol
   folder are kept relative to it (portable.paths), so the records follow the folder when it is moved.
 - The hook goes into a folder that does not have it only when it is linked (the
   reminder tick on the working folder card or in the setup wizard's link dialog;
-  adding a group or creating a bridge: when the analysis backend is Claude) or the tick is turned on; the hooks for
+  adding a group or creating a bridge: when the analysis backend is Claude), the tick is turned on, or the first
+  start of an installed version restores a recorded reminder that is still switched on. The hooks for
   running sessions only by the card's second tick, never by upgrading, installing, starting or switching the
   backend (those keep them where the one taking handoffs in is there).
 - The sections are on by default (project_instructions, global_instructions). Installed tools get the global
@@ -52,7 +53,7 @@ kind of uninstall, switching the analysis backend, moving a portable install fol
 - What only the user wrote is never changed: their own settings, hooks and backups, their own text around a section.
   A .claude folder made for the settings goes with them when nothing else is left in it.
 """
-from contextlib import contextmanager, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stdout, suppress
 from io import StringIO
 import hashlib
 import json
@@ -954,7 +955,31 @@ def view_running(root, entry):
     return folder is not None and takes_handoffs(root, folder)
 
 
-def sync(root, config, *, preview=False, as_is=False):
+def _restore_reminder(root, folder, me, group, version):
+    """First start of a version, for a recorded 'on'. Refresh existing hooks as on any start.
+    For a missing reminder use the switch's merge and rollback, leaving the running-session choice alone."""
+    from .state import Store
+    fields = dict(folder=str(folder), repo=group, version=version)
+    try:
+        if not folder.is_dir():
+            raise FileNotFoundError(folder)
+        if current(root, folder):
+            return
+        on = active(root, folder)
+        with ExitStack() as undo:
+            install(root, folder, me, group=group, rollback=undo, keep_me=on)
+            undo.pop_all()
+        if on:
+            return   # only the usual refresh of an older form
+    except Exception as error:
+        # A broken folder must not prevent the remaining folders from being checked.
+        fields["error"] = getattr(error, "ui_code", None) or type(error).__name__
+    with suppress(OSError, ValueError):
+        Store(locations.data_dir(root)).log_event(
+            "hook_restore_failed" if "error" in fields else "hook_restored", **fields)
+
+
+def sync(root, config, *, preview=False, as_is=False, restore_version=None):
     """Keep what is there (installing, upgrading, starting, switching the analysis backend): each linked folder whose
     hook is on (active) gets it again in the current form (the hooks for running sessions with it where the one taking
     handoffs in is there; never added), kept out of Git and recorded, with BRIDGE_ME as the
@@ -963,9 +988,10 @@ def sync(root, config, *, preview=False, as_is=False):
     now). as_is (starting, switching the backend: nothing the user asked for): a hook already in the current form is
     not touched at all (current), and one written again keeps a BRIDGE_ME the user set since. One that an
     uninstall which kept the files took it out of gets the reminder back (the hooks for running sessions come back by
-    the working folder card's second tick only); nothing else gets it. The folder of an older
+    the working folder card's second tick only). The folder of an older
     whole-repository group without the workdir key is its own clone, where older versions wrote the hook
-    (hook_folder for uninstalling): a hook there is written again, none is put back. A recorded folder no longer
+    (hook_folder for uninstalling). On the first start of an installed version (restore_version), both kinds of
+    folder also get a missing reminder back if the registry says it is on. A recorded folder no longer
     linked to any group is taken back. Never raises for one folder; returns the notes."""
     root = Path(root)
     notes = []
@@ -974,13 +1000,18 @@ def sync(root, config, *, preview=False, as_is=False):
         if not isinstance(entry, dict):
             continue
         folder = installer.hook_folder(root, entry)
-        older = folder is None   # then only a hook already there is written again: none is put back there
+        older = folder is None
         folder = folder or installer.hook_folder(root, entry, uninstall=True)
         me = entry.get("me")
         if not folder or not isinstance(me, str) or not me.strip():
             continue
+        if restore_version and _key(folder) in linked:
+            continue
         linked.add(_key(folder))
         rec = record(load(root), folder)
+        if restore_version and not preview and rec and rec.get("on") is True:
+            _restore_reminder(root, folder, me, entry.get("key") or entry.get("github"), restore_version)
+            continue
         if not folder.is_dir():
             if rec is not None:
                 # The installer's console, in its language (install_snapshot._installer_text), as its other notes.
@@ -1414,12 +1445,27 @@ def startup(root, config, data=None):
     """Starting: refresh sections and existing hooks (a hook written before the portable
     folder was moved runs from where it is now; sections say what is true now; what the settings turned off goes).
     Never raises; returns whether everything is as it should be."""
+    from . import health
+    from .state import read_json, write_json
     root = Path(root)
+    data = Path(data) if data is not None else locations.data_dir(root)
     try:
-        if not config.get("repos") and not locations.data_dir(root).exists():
+        if not config.get("repos") and not data.exists():
             return True
         with _guard(root, data):
-            sync(root, config, as_is=True)
+            # The resident on both platforms reaches here after Setup or an in-app update.
+            # An unversioned checkout has no install event. Scans and backend changes never consume it.
+            version = health.install_code(root)
+            marker = data / "hook_version.json"
+            restore = None
+            if version:
+                with suppress(OSError, ValueError):
+                    if read_json(marker) != version:
+                        restore = version
+            sync(root, config, as_is=True, restore_version=restore)
+            if restore:
+                with suppress(OSError):
+                    write_json(marker, restore)
             return reconcile(root, config, data)
     except (OSError, ValueError, RuntimeError):
         return False
