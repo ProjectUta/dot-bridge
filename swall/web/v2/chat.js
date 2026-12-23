@@ -821,25 +821,19 @@
     composerInputEl.focus();
   }
 
-  // Seconds left to take back a read receipt or a letter that has not gone out yet (undo_until from the backend).
+  // Seconds left to take back a letter that has not gone out yet (undo_until from the backend).
   function undoLeft(m) {
     return m && typeof m.undo_until === "number" ? Math.ceil(m.undo_until - Date.now() / 1000) : 0;
   }
 
-  function undoKey(m) {
-    return m.read_pending ? "chat.read_undo" : "chat.send_undo";
-  }
-
-  // The countdown of what has not gone out yet; pressed, it is taken back. In the title row ("pill-action"), or, on
-  // an open letter, where "Mark as read" was pressed ("btn-soft"). widest: the labels it keeps the width of.
-  function undoButton(m, cls, widest) {
+  // The countdown of a letter that has not gone out yet, in its title row; pressed, it is taken back.
+  function undoButton(m) {
     var btn = document.createElement("button");
     btn.type = "button";
-    btn.className = cls;
+    btn.className = "pill-action";
     btn.setAttribute("data-undo-until", String(m.undo_until));
-    btn.setAttribute("data-undo-label", undoKey(m));
-    keepWidth(btn, widest);
-    btn.textContent = T(undoKey(m), { n: undoLeft(m) });
+    keepWidth(btn, [T("chat.send_undo", { n: 10 })]);
+    btn.textContent = T("chat.send_undo", { n: undoLeft(m) });
     btn.addEventListener("click", function (ev) {
       ev.stopPropagation();
       takeBack(m, btn);
@@ -847,13 +841,7 @@
     return btn;
   }
 
-  // An open letter's "Mark as read", its countdown in its place once pressed and the grey button after that: one
-  // width, so the buttons beside it stay where they are.
-  function readSlotLabels() {
-    return [T("chat.mark_read_btn"), T("chat.read_undo", { n: 10 })];
-  }
-
-  // The countdowns on the cards count down in place; once one has ended the feed is fetched again (syncing now).
+  // The countdowns on the cards count down in place; once one has ended the feed is fetched again (sending now).
   var undoTicker = null;
   function tickUndo() {
     var ended = false;
@@ -861,7 +849,7 @@
     shown.forEach(function (btn) {
       var left = Math.ceil(Number(btn.getAttribute("data-undo-until")) - Date.now() / 1000);
       if (left <= 0) ended = true;
-      else btn.textContent = T(btn.getAttribute("data-undo-label"), { n: left });
+      else btn.textContent = T("chat.send_undo", { n: left });
     });
     if (ended || !shown.length) {
       clearInterval(undoTicker);
@@ -992,8 +980,8 @@
   }
 
   // Pressed, the button only goes grey: the backend answers at once that the receipt is queued, and the snapshot
-  // that follows takes the button away and puts "Read · Undo" on the card (a letter unread here only is read here
-  // again: nothing is queued, and the card is fetched again here).
+  // that follows says on the card that it is read (an open letter keeps the button, grey). A letter unread here only is
+  // read here again: nothing is queued, and the card is fetched again here.
   function handleMarkMessageRead(msg) {
     if (!canMarkMessageRead(msg) || !msg.filename) return;
     var group = msg.group || state.groupId;
@@ -2027,20 +2015,36 @@
     return JSON.stringify([key, msg.blob || state.loadedSha, Boolean(msg.format_error)]);
   }
 
-  function loadFullBody(msg, focusCall, refreshing) {
+  // Whether an open letter's original text is open. As the reader left it until the letter is closed (renderFeed starts
+  // anew then); until they touch it, closed under the AI's key points, and open when there are none, or nothing would
+  // say what is in the letter. Once open it stays so: key points that come later do not close it.
+  function bodyIsOpen(msg) {
+    var msgKey = msg.filename;
+    if (state.fullBodyOpen[msgKey] === undefined && !groupKeyPoints(msg).length) state.fullBodyOpen[msgKey] = true;
+    return state.fullBodyOpen[msgKey] === true;
+  }
+
+  // Draws a letter opened just now, wherever that was done, or whose original was just opened or closed.
+  function drawOpened(msg, focusCall, draw) {
+    if (bodyIsOpen(msg)) loadFullBody(msg, focusCall, draw);
+    else renderFeed(draw);
+  }
+
+  // draw: how the feed is drawn while the text is on its way (renderFeed); null: it stays as it is until then.
+  function loadFullBody(msg, focusCall, draw) {
     var cacheKey = bodyCacheKey(msg);
     if (typeof msg.local_body === "string") {
       state.bodyCache[cacheKey] = { body: [{ type: "code", text: msg.local_body }], truncated: false };
     }
     // Pending cards can outlive a commit change. Fetch the text and its commit together on each open.
     if (state.bodyCache[cacheKey] && !msg.pending) {
-      renderFeed({ preserveAnim: true });
+      renderFeed(draw || { preserveAnim: true });
       return;
     }
     var loading = state.bodyLoading;
     var alreadyLoading = loading[cacheKey];
     loading[cacheKey] = true;
-    if (!refreshing) renderFeed({ preserveAnim: true });
+    if (draw) renderFeed(draw);
     if (alreadyLoading) return;
 
     if (msg.format_error && msg.queue_key) {
@@ -2165,8 +2169,31 @@
       dig.appendChild(warnBox);
     }
 
-    // The text comes first, then what can be done with the letter: the buttons, and under them what was done.
-    if (state.fullBodyOpen[msgKey]) {
+    // Then the letter itself, under a line that opens and closes it: only what is below that line moves.
+    var bodyOpen = bodyIsOpen(msg);
+    var bodyToggle = document.createElement("button");
+    part(bodyToggle, "body-toggle").className = "body-toggle";
+    bodyToggle.type = "button";
+    bodyToggle.setAttribute("aria-expanded", String(bodyOpen));
+    var bodyArrow = document.createElement("span");
+    bodyArrow.className = "body-toggle-arrow";
+    bodyArrow.setAttribute("aria-hidden", "true");
+    bodyArrow.textContent = "›";
+    bodyToggle.appendChild(bodyArrow);
+    bodyToggle.appendChild(document.createTextNode(T(bodyOpen ? "chat.original_hide" : "chat.original_show")));
+    bodyToggle.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      var card = bodyToggle.closest(".msg-card");
+      state.pressedCard = { card: card, top: card.getBoundingClientRect().top, keep: true };
+      state.revealCard = null;
+      state.fullBodyOpen[msgKey] = !bodyIsOpen(msg);
+      drawOpened(msg, null, { preserveAnim: true });
+    });
+    dig.appendChild(bodyToggle);
+    var textBox = null;   // the text with the buttons after it (the style sheet says why together)
+    if (bodyOpen) {
+      textBox = document.createElement("div");
+      part(textBox, "text").className = "msg-text";
       var bodyBox = document.createElement("div");
       bodyBox.className = "msg-full-body";
       bodyBox.dotBridgeFilename = msgKey;
@@ -2177,9 +2204,11 @@
       } else {
         bodyBox.textContent = T("chat.body_load_failed_retry");
       }
-      dig.appendChild(bodyBox);
+      textBox.appendChild(bodyBox);
+      dig.appendChild(textBox);
     }
 
+    // What can be done with the letter comes after its text: the buttons, and under them what was done.
     var acts = document.createElement("div");
     // After the text: a long letter's row stays at the feed's lower edge until its place scrolls into view (CSS).
     part(acts, "actions").className = "msg-actions";
@@ -2206,16 +2235,11 @@
       readBtn.disabled = isReadBusy;
       readBtn.setAttribute("data-read-for", msgKey);
       readBtn.textContent = T("chat.mark_read_btn");
-      keepWidth(readBtn, readSlotLabels());
       readBtn.addEventListener("click", function (ev) {
         ev.stopPropagation();
         handleMarkMessageRead(msg);
       });
       offer("read", readBtn, "chat.mark_read_btn");
-    } else if (msg.read_pending && msg.outbox_id && undoLeft(msg) > 0) {
-      // Pressed, its countdown takes its place, where the reader of a long letter is (the title row says Syncing
-      // meanwhile): pressed in turn, the letter waits again. Once the window is over the button is grey there.
-      offer("read", undoButton(msg, "btn-soft", readSlotLabels()), "chat.mark_read_btn");
     }
 
     var handoffs = Array.isArray(msg.handoffs) ? msg.handoffs : [];
@@ -2344,11 +2368,10 @@
         btn.type = "button";
         btn.disabled = true;
         btn.textContent = T(offered[name]);
-        if (name === "read") keepWidth(btn, readSlotLabels());
       }
       if (btn) acts.appendChild(btn);
     });
-    dig.appendChild(acts);
+    (textBox || dig).appendChild(acts);
 
     // Where the letter went last, below the buttons. A letter that can be handed off keeps the line, empty until
     // then, and so does an open letter that had it (read meanwhile): nothing moves when a record comes or the
@@ -2744,6 +2767,30 @@
     Array.prototype.forEach.call(chatFeedEl.children, function (card) {
       if (card.dotBridgeTitleHeight) keepTitleRow(card, 0);
     });
+    setFeedRoom(0);
+  }
+
+  // Room below the last card. With an original closed near the end of the feed there would be too little left below
+  // to scroll, and the line just pressed would come down: the feed keeps as much room as holds it in its place. What
+  // has gone below the feed's lower edge is given up (trimFeedRoom), and all of it when the cards move anyway.
+  var feedRoom = 0;
+
+  function setFeedRoom(height) {
+    if (height === feedRoom) return;
+    feedRoom = height;
+    chatFeedEl.classList.toggle("has-room", height > 0);
+    chatFeedEl.style.setProperty("--feed-room", height ? height + "px" : "");
+  }
+
+  function trimFeedRoom() {
+    if (!feedRoom) return;
+    var below = chatFeedEl.scrollHeight - chatFeedEl.scrollTop - chatFeedEl.clientHeight;
+    if (below > 1) setFeedRoom(Math.max(0, feedRoom - below));
+  }
+
+  function scrollToEnd() {
+    setFeedRoom(0);
+    chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
   }
 
   window.addEventListener("resize", function () {
@@ -2777,17 +2824,20 @@
     feedDrawn = true;
     var preserveAnim = Boolean(opts && opts.preserveAnim);
     var savedScrollTop = chatFeedEl.scrollTop;
-    var pressed = state.pressedCard;  // {card, top}: a letter just clicked, and where it is to stay
+    // {card, top}: a letter just clicked, and where it is to stay; keep: there whatever is below it (its original was
+    // opened or closed).
+    var pressed = state.pressedCard;
     state.pressedCard = null;
     var openBody = preserveAnim && chatFeedEl.querySelector(".msg-full-body");
     var bodyTop = openBody && openBody.getBoundingClientRect().top;
     if (state.actionsOfferedFor !== state.expandedId) {
       state.actionsOffered = null;
       state.keptUnseen = {};   // closed, or another one opened: opened again it is seen again
+      state.fullBodyOpen = {};   // and its original is open or not as at first (bodyIsOpen)
     }
     state.actionsOfferedFor = state.expandedId;
     // 原本就在底部（差不到一行）时，新信进来后继续贴底。
-    var wasAtBottom = chatFeedEl.scrollHeight - chatFeedEl.scrollTop - chatFeedEl.clientHeight < 40;
+    var wasAtBottom = !feedRoom && chatFeedEl.scrollHeight - chatFeedEl.scrollTop - chatFeedEl.clientHeight < 40;
     var savedReplyInputs = {};
     var focusedReplyFor = null;
     var focusedReplySel = null;
@@ -2936,10 +2986,9 @@
       var card = existing || document.createElement("article");
       card.className = "msg-card" + (isMine ? " is-mine" : "") + (state.focusId && state.focusId === msgKey ? " is-focused" : "");
       card.tabIndex = 0;
-      card.setAttribute("aria-expanded", String(Boolean(state.expandedId === msgKey && state.fullBodyOpen[msgKey])));
+      card.setAttribute("aria-expanded", String(state.expandedId === msgKey));
       card.dotBridgeMessage = m;
       var hadDigest = Boolean(existing && existing.querySelector(".ai-digest"));
-      // An open letter's digest, text and buttons, made first: a countdown in its button row is said only there.
       var digest = state.expandedId === msgKey ? buildDigestBox(m, allMsgs, preserveAnim || hadDigest) : null;
       var inside = [];
       if (state.focusId && state.focusId === msgKey) focusedEl = card;
@@ -3006,11 +3055,9 @@
         discard.textContent = T("chat.discard_btn");
         twoStep(discard, "chat.discard_btn", "chat.discard_confirm", function (btn) { takeBack(m, btn); });
         who.appendChild(discard);
-      } else if ((m.read_pending || m.send_pending) && m.outbox_id && undoLeft(m) > 0
-        && !(digest && digest.querySelector(".msg-actions [data-undo-until]"))) {
-        // Not gone out yet: it can be taken back until undo_until (counting down in place). Open, a letter counts
-        // down where "Mark as read" was pressed, and its title row says Syncing as it will once the window is over.
-        who.appendChild(undoButton(m, "pill-action", [T(undoKey(m), { n: 10 })]));
+      } else if (m.send_pending && m.outbox_id && undoLeft(m) > 0) {
+        // Not gone out yet: it can be taken back until undo_until (counting down in place).
+        who.appendChild(undoButton(m));
       } else if (m.read_pending || m.send_pending || m.mention_pending) {
         var sync = document.createElement("span");
         sync.className = "pill-read";
@@ -3159,12 +3206,11 @@
 
       function toggleLetter() {
         var m = card.dotBridgeMessage;  // the latest snapshot's: the card outlives the one it was made from
-        var isCurrentlyOpen = state.expandedId === msgKey && state.fullBodyOpen[msgKey];
+        var isCurrentlyOpen = state.expandedId === msgKey;
         state.pressedCard = { card: card, top: card.getBoundingClientRect().top };
         state.revealCard = card;
         releaseTitleRows();
         state.focusWarningSha = null;
-        state.fullBodyOpen = {};
         if (isCurrentlyOpen) {
           state.expandedId = null;
           state.focusId = null;
@@ -3176,14 +3222,13 @@
           }
         } else {
           state.expandedId = msgKey;
-          state.fullBodyOpen[msgKey] = true;
           state.focusId = msgKey;
           state.lastAppliedFocus = msgKey;
           activateReplyForMessage(m);
           var focusCall = state.groupId
             ? window.DotBridgeData.chatFocus(state.groupId, msgKey)
             : Promise.resolve(null);
-          loadFullBody(m, focusCall);
+          drawOpened(m, focusCall, { preserveAnim: true });
           markMessageSeen(m, true);
           if (m.pending && m.queue_key && !m.format_error && !getMatchingReviewLetter(m)) {
             focusCall.then(function (focused) {
@@ -3246,7 +3291,8 @@
 
     var newBody = openBody && chatFeedEl.querySelector(".msg-full-body");
     if (state.shouldScrollFocus && focusedEl && typeof focusedEl.scrollIntoView === "function") {
-      state.shouldScrollFocus = false;
+      // Its text may still be on its way: once it is there the letter is brought into view as high as it is then.
+      state.shouldScrollFocus = Boolean(state.bodyLoading[openedBodyKey()]);
       // 告警卡、以及展开后比消息区还高的信都顶部对齐：居中会把顶上写发件人和标题的那一行滚出显示区。
       var blockPos = (focusedEl.classList.contains("warning-card") ||
         focusedEl.offsetHeight > chatFeedEl.clientHeight) ? "start" : "center";
@@ -3255,6 +3301,11 @@
     } else if (pressed && pressed.card.isConnected) {
       // The letter above it may just have closed.
       chatFeedEl.scrollTop += pressed.card.getBoundingClientRect().top - pressed.top;
+      var fell = pressed.keep ? pressed.card.getBoundingClientRect().top - pressed.top : 0;
+      if (fell > 0.5) {
+        setFeedRoom(feedRoom + fell);
+        chatFeedEl.scrollTop += fell;
+      }
     } else if (newBody && newBody.dotBridgeFilename === openBody.dotBridgeFilename) {
       // Keep the same line in view even when cards above the letter change height. Setting the place stops a
       // scroll that is under way (revealCard), so only when it did change.
@@ -3262,10 +3313,11 @@
       if (Math.abs(shift) > 0.5) chatFeedEl.scrollTop += shift;
     } else if (state.scrollToLatest || (wasAtBottom && savedScrollTop > 0 && !state.fullBodyOpen[state.expandedId])) {
       if (state.data && (state.data.messages || []).length) state.scrollToLatest = false;
-      chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
+      scrollToEnd();
     } else {
       chatFeedEl.scrollTop = savedScrollTop;
     }
+    trimFeedRoom();
     if (state.revealCard && state.revealCard.isConnected) {
       var shown = state.revealCard;
       revealCard(shown);
@@ -3534,7 +3586,7 @@
         composerInputEl.value = "";
         endReplyAfterSend(draft);
         refreshLocal().then(function () {
-          chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
+          scrollToEnd();
           updateJumpLatestVisibility();
         });
         showToast((res && res.message) || T("chat.sent"));
@@ -3562,7 +3614,7 @@
       if (targetMsg) {
         state.expandedId = targetMsg.filename;
         state.repliesOpen[targetMsg.filename] = true;
-        renderFeed();
+        drawOpened(targetMsg, null, {});
         markMessageSeen(targetMsg, true);
         requestSendConfirm({
           kind: "reply",
@@ -3736,6 +3788,7 @@
     setToDropdownOpen(false);
     setMembersPanelOpen(false);
     hideSendConfirm(false);
+    setFeedRoom(0);
   }
 
   function switchComposerGroup(group) {
@@ -3866,7 +3919,7 @@
       if (target && typeof target.chat_open === "boolean") state.chatOpenSeen = target.chat_open;
       if (reopened && !hasExplicitFocus && !(target.focus || target.filename || target.warning)) {
         state.scrollToLatest = true;
-        chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
+        scrollToEnd();
       }
       var targetFocus = target
         ? (target.focus || target.filename || (target.warning ? "warning:" + target.warning : null))
@@ -4046,8 +4099,7 @@
         var sha = chatData.sha || null;
         var revisionChanged = groupChanged || sha !== state.loadedSha;
         state.loadedSha = sha;
-        var openKey = expanded && state.fullBodyOpen[expanded.filename] && bodyCacheKey(expanded);
-        if (!openKey) state.fullBodyOpen = {};
+        var openKey = expanded && bodyIsOpen(expanded) && bodyCacheKey(expanded);
         if (revisionChanged) {
           // Only retain the open text if its blob still matches the new scan.
           var cachedBody = openKey && state.bodyCache[openKey];
@@ -4058,11 +4110,14 @@
 
         var wasInitialized = state.initialized;
         state.initialized = true;
-        if (openKey && !state.bodyCache[openKey]) {
+        var draw = { preserveAnim: wasInitialized && !groupChanged && !focusDidChange };
+        if (expanded && prevExpanded !== expanded.filename) {
+          drawOpened(expanded, null, draw);
+        } else if (openKey && !state.bodyCache[openKey]) {
           // Leave the old card in place until the replacement text is ready.
-          loadFullBody(expanded, null, true);
+          loadFullBody(expanded, null, null);
         } else {
-          renderFeed({ preserveAnim: wasInitialized && !groupChanged && !focusDidChange });
+          renderFeed(draw);
         }
         if (!(opts && opts.useCache) && state.expandedId) {
           markMessageSeen(findMessageByFilename(state.expandedId));
@@ -4518,15 +4573,21 @@
           window.DotBridgeData.chatFocus(state.groupId, null);
         }
       }
-      chatFeedEl.scrollTop = chatFeedEl.scrollHeight;
+      scrollToEnd();
       updateJumpLatestVisibility();
     });
   }
 
-  chatFeedEl.addEventListener("scroll", scheduleJumpLatestUpdate, { passive: true });
+  chatFeedEl.addEventListener("scroll", function () {
+    trimFeedRoom();
+    scheduleJumpLatestUpdate();
+  }, { passive: true });
   // The reader scrolls: a letter whose text is still on its way is not brought into view again.
   ["wheel", "touchmove", "mousedown", "keydown"].forEach(function (type) {
-    chatFeedEl.addEventListener(type, function () { state.revealCard = null; }, { passive: true, capture: true });
+    chatFeedEl.addEventListener(type, function () {
+      state.revealCard = null;
+      state.shouldScrollFocus = false;
+    }, { passive: true, capture: true });
   });
   window.addEventListener("resize", scheduleJumpLatestUpdate);
 

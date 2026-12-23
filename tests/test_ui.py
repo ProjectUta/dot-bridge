@@ -1330,14 +1330,12 @@ const assert = require("node:assert/strict");
       const row = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
       assert.deepEqual([row.handoffs.length, row.card_state, row.read], [records, "continued", false]);
     }
-    // Marked as read and taken back in its undo window: unread, and it can be continued as before.
+    // Marked as read: at once, with nothing waiting to go out, and the card can still be continued.
     const readPlan = await api.devicesPreview("read", {id: pending.id});
     assert.equal((await api.devicesConfirm("read", {id: pending.id}, readPlan.preview_hash, true)).queued, true);
-    let marked = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
-    assert.deepEqual([marked.receipt, marked.handoff_ready], ["pending", true]);
-    assert.equal((await api.cancelOutbox([marked.outbox_id])).results[0].outcome, "cancelled");
-    marked = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
-    assert.deepEqual([marked.receipt, marked.read, marked.handoff_ready], [undefined, false, true]);
+    const marked = (await api.devicesMessages(peer)).messages.find(m => m.id === pending.id);
+    assert.deepEqual([marked.receipt, marked.outbox_id, marked.read, marked.handoff_ready], [undefined, undefined, true, true]);
+    assert.equal((await api.cancelOutbox(["any"])).results[0].outcome, "gone");
     const paste = await api.deviceCardPreview(peer, JSON.stringify(pending.card));
     assert.ok((await api.deviceCardConfirm(paste.preview_hash)).ok);
     assert.ok(rows.some(m => m.read));
@@ -3908,9 +3906,9 @@ function load(platform, hash, search = "") {
             webui._watch_devices(self.api, stop)
         refresh.assert_called_once_with(groups=[], kinds=["devices"])
 
-    def test_device_worker_wakes_when_a_read_receipts_undo_window_ends(self):
-        # A device message's read receipt goes out once its undo window is over, not up to the worker's usual sleep
-        # later; a letter's receipt (the groups' worker) does not wake it.
+    def test_device_worker_wakes_when_a_read_receipt_is_due_again(self):
+        # A device message's read receipt that did not go out is tried again when it is due, not up to the worker's
+        # usual sleep later; a letter's receipt (the groups' worker) does not wake it.
         import time
         self.api._drawer_open = self.api._chat_open = False
         for kind, low, high in (("device", 1, 2.5), ("read", 5, 5), (None, 5, 5)):
@@ -5623,9 +5621,19 @@ require("./handoff_dialog.js"); require("./chat.js");
   click();
   await tick();
   assert.equal(text(), "text 3");
+  // Another group opens its letter anew: its original is closed under key points, though this one's was open, and
+  // open without them (the control).
   chat.group = "other";
+  letter.key_points = ["A point"];
   await scan();
+  await tick();
+  assert.ok(feed.querySelector(".body-toggle"));
   assert.equal(feed.querySelector(".msg-full-body"), undefined);
+  chat.group = "third";
+  delete letter.key_points;
+  await scan();
+  await tick();
+  assert.match(text(), /^text \d$/);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         subprocess.run(["node", "-e", i18n_prelude() + script], cwd=WEB / "v2", check=True, timeout=10)
@@ -5633,7 +5641,7 @@ require("./handoff_dialog.js"); require("./chat.js");
     def test_v2_records_a_pending_letter_as_shown_only_after_drawing_its_full_text(self):
         script = (WEB / "v2/chat.js").read_text("utf-8")
         load = script[script.index("function loadFullBody("):script.index("function buildDigestBox(")]
-        # A pending letter is not drawn from the cache here: each 查看全文 reads it again, draws it, then records it
+        # A pending letter is not drawn from the cache here: each 查看原文 reads it again, draws it, then records it
         # with the commit that read returned.
         self.assertIn("if (state.bodyCache[cacheKey] && !msg.pending) {", load)
         self.assertIn("renderFeed({ preserveAnim: true });\n"

@@ -25,8 +25,8 @@ SUCCESS = {"ok": True, "queued": True, "groups": ["chat"]}
 
 
 def queued(result):
-    """What the tests here compare: the undo window's fields (test_remedy) aside."""
-    return {k: v for k, v in result.items() if k not in ("tasks", "undo_until", "archives")}
+    """What the tests here compare: the receipts' rows and archives (test_remedy) aside."""
+    return {k: v for k, v in result.items() if k not in ("tasks", "archives")}
 
 
 class ClientInboxFixture(RepositoryFixture):
@@ -49,8 +49,6 @@ class ClientInboxFixture(RepositoryFixture):
 
     def setUp(self):
         super().setUp()
-        # Delivery itself is tested here: no undo window first (test_remedy has the window's own tests).
-        self.enterContext(patch.object(outbox, "UNDO_SECONDS", 0))
         self.reader, self.peer = self.clones
         self.remote = Git(self.origin)
         self.sha = self.reader.pin("main")

@@ -724,7 +724,7 @@ Dot Bridge 自动推送本人名单行。原手动 CLI 同步移除。
 
 ### `chat_data(group, groups=null, version=null)`
 
-返回指定群的数据。groups 给出本次变更的群，目标群不在范围内时复用缓存。messages 的 blob 标识当前原信版本。read_pending 表示本地已读同步中，send_pending 表示发送中，mention_pending 表示提醒待发送。还没推送的行带 outbox_id、`undo_until`（撤销窗口到期的时刻，秒；过了这个时刻才推送）和 `attempts`；试过还没推出去时另有 `last_error` 和 `next_attempt`（下次重试的时刻）。delivery_failed 为 read 或 compose 时可使用 outbox_id 操作失败任务，last_error 为原因。失败的回执是这封信旧的一版的（或旧版转交时自动排的）时另有 `receipt_replaceable: true`：现在这一版照样可以标为已读，新回执换掉它。发布成功到扫描追上之间会显示本地补充记录。
+返回指定群的数据。groups 给出本次变更的群，目标群不在范围内时复用缓存。messages 的 blob 标识当前原信版本。read_pending 表示本地已读同步中，send_pending 表示发送中，mention_pending 表示提醒待发送。还没推送的行带 outbox_id 和 `attempts`，窗口里发的信另带 `undo_until`（撤销窗口到期的时刻，秒；过了这个时刻才推送）；试过还没推出去时另有 `last_error` 和 `next_attempt`（下次重试的时刻）。delivery_failed 为 read 或 compose 时可使用 outbox_id 操作失败任务，last_error 为原因。失败的回执是这封信旧的一版的（或旧版转交时自动排的）时另有 `receipt_replaceable: true`：现在这一版照样可以标为已读，新回执换掉它。发布成功到扫描追上之间会显示本地补充记录。
 
 信件行另有：`archives`（我未读时：我是最后一个没读的人，标为已读会把信移入 archive/）；`handled`（不在待审时，本机对它做过什么：`{status, at}`，status 为 `ignored`、`marked_read`、`read_elsewhere` 或旧数据的 `replied`，at 为时刻，旧数据为 null）；`local_unread`（本机标为未读、远端仍是已读：`{at}`；这时 `pending` 为 true，信可能已在 archive/；只给队列里的这一版，已忽略的不给）。
 
@@ -1426,15 +1426,15 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `mark_read(key)`
 
-校验待审项、群写权限和已检查版本的原信 blob 后持久入队。成功时待审列表移除此项，聊天显示“已读 · 撤销（N 秒）”：信打开着时倒数在按钮行“标为已读”的位置，标题行这时已经是窗口过后的“已读 · 同步中”（同一屏只有一个倒数）；信收起着时倒数在标题行。回执先等 10 秒撤销窗口（`undo_until`），期间 `client_cancel_outbox` 可以撤回，之后才推送。后台推送成功后才写入 handled 并记审计。本机标为未读的信（`local_unread`）再标已读只改本机：远端早已勾上，不排任务，返回 `local: true`。
+校验待审项、群写权限和已检查版本的原信 blob 后持久入队。成功时待审列表移除此项，回执马上推送，推完之前标题行显示“已读 · 同步中”；信打开着时“标为已读”在原处变灰。试过还没推出去的、推送失败的，可以用 `client_cancel_outbox` 撤回。后台推送成功后才写入 handled 并记审计。本机标为未读的信（`local_unread`）再标已读只改本机：远端早已勾上，不排任务，返回 `local: true`。
 
 ```json
-{"args":["队列键"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"undo_until":1800000010.0,"tasks":[{"id":"回执任务编号","group":"example-org/team-chat","filename":"YYYYMMDD-0900-接口.md","kind":"read","undo_until":1800000010.0}]}}
+{"args":["队列键"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"tasks":[{"id":"回执任务编号","group":"example-org/team-chat","filename":"YYYYMMDD-0900-接口.md","kind":"read"}]}}
 ```
 
 ### `mark_read_many(keys)`
 
-接受 1–50 个互异的非空队列键。按输入顺序返回本地校验失败明细，通过的条目在同一事务入队。至少一封入队时返回 `queued: true` 和各自的 `tasks`（同 `mark_read`，共用一个撤销窗口），`done` 是本地接受数。全部失败时返回 `ok: false` 和 `error`。后台逐封核对，每个群用一个候选提交和一次正常推送。侧边栏批量标已读前确认一次，写明封数和其中哪些会移入 archive/（待审行的 `archives`）；单封不确认，用撤销窗口代替。
+接受 1–50 个互异的非空队列键。按输入顺序返回本地校验失败明细，通过的条目在同一事务入队。至少一封入队时返回 `queued: true` 和各自的 `tasks`（同 `mark_read`），`done` 是本地接受数。全部失败时返回 `ok: false` 和 `error`。后台逐封核对，每个群用一个候选提交和一次正常推送。侧边栏批量标已读前确认一次，写明封数和其中哪些会移入 archive/（待审行的 `archives`）；单封不确认。
 
 ```json
 {"args":[["队列键","过期键"]],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"done":1,"failed":[{"key":"过期键","error":"此信已移出队列或内容已更新"}],"message":"已标记 1 封为已读，1 封失败。"}}
@@ -1458,9 +1458,9 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_mark_shown(group, filename, commit)`
 
-待审信每次点“查看全文”都重新调用 `client_body`。画出完整正文后，传回这次返回的 `commit` 和原群键、文件名。只展开卡片、从缓存重绘、正文被截断或返回时已切群、已收起，都不记。`client_mark_seen` 只影响本机已看提示。
+待审信的原文每次展开（点“查看原文”，或没有帮读要点、打开信时就展开）都重新调用 `client_body`。画出完整正文后，传回这次返回的 `commit` 和原群键、文件名。只打开卡片而原文收着、从缓存重绘、正文被截断或返回时已切群、已收起，都不记。`client_mark_seen` 只影响本机已看提示。
 
-后端核对本群最近已检查的提交、收件箱 blob 和待审项。信件须格式正确，并已有当前用户、当前语言、当前版本的成功分析。分析未完成或失败时，须等分析成功后重新点“查看全文”。校验失败返回 `{"ok": false, "error": "..."}`，前端不提示。
+后端核对本群最近已检查的提交、收件箱 blob 和待审项。信件须格式正确，并已有当前用户、当前语言、当前版本的成功分析。分析未完成或失败时，须等分析成功后重新展开原文。校验失败返回 `{"ok": false, "error": "..."}`，前端不提示。
 
 首次通过时按（群键、文件名、指纹）写入本机 `shown`，只用状态文件锁，不占 UI 写锁，也不刷新窗口。此记录和同一版本的已回复、已标已读或已转到记录共同决定能否作分析背景，详见[分析与交接](../SPEC.md#4-分析与交接)。
 
@@ -1473,15 +1473,15 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 
 ### `client_mark_read(group, filename, blob=null)`
 
-将已检查收件箱中本人的未勾选回执入队。传入列表中的 blob 时，同时核对点击版本。匹配待审项时保留其队列键，已忽略或未入审核队列的信也可使用。旧版本留下的失败回执不拦着，由新回执换掉（`receipt_replaceable`）。回执先等撤销窗口（同 `mark_read`），`archives` 为 true 表示这一推会把信移入 archive/。网络故障保留同步中状态，拒绝时恢复原显示并产生通知。连续 6 次没推出去（重试间隔已到 30 分钟）时加一条通知，任务照旧等网络恢复后自动推送。本机标为未读的信再标已读只改本机，返回 `local: true`。
+将已检查收件箱中本人的未勾选回执入队。传入列表中的 blob 时，同时核对点击版本。匹配待审项时保留其队列键，已忽略或未入审核队列的信也可使用。旧版本留下的失败回执不拦着，由新回执换掉（`receipt_replaceable`）。回执马上推送（同 `mark_read`），`archives` 为 true 表示这一推会把信移入 archive/。网络故障保留同步中状态，拒绝时恢复原显示并产生通知。连续 6 次没推出去（重试间隔已到 30 分钟）时加一条通知，任务照旧等网络恢复后自动推送。本机标为未读的信再标已读只改本机，返回 `local: true`。
 
 ```json
-{"args":["example-org/team-chat","YYYYMMDD-0900-接口.md"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"archives":false,"undo_until":1800000010.0,"tasks":[{"id":"回执任务编号","group":"example-org/team-chat","filename":"YYYYMMDD-0900-接口.md","kind":"read","undo_until":1800000010.0}]}}
+{"args":["example-org/team-chat","YYYYMMDD-0900-接口.md"],"result":{"ok":true,"queued":true,"groups":["example-org/team-chat"],"archives":false,"tasks":[{"id":"回执任务编号","group":"example-org/team-chat","filename":"YYYYMMDD-0900-接口.md","kind":"read"}]}}
 ```
 
 ### `client_mark_unread(group, filename)`
 
-写锁。本机标为未读：只用于远端已经勾上的信（本机推过回执，或在别处读过）。远端不改（撤勾是协议变更，本版不做）：信从已审副本重建队列项（在 inbox 或已移入 archive/ 的都行），在本机回到待审，信件行带 `local_unread`，完整扫描也不会收掉。它算在待审数里，但不触发托盘闪烁、扫描时的自动弹出和 Windows 上扫描后的新信通知（这是用户自己标的）。再点“标为已读”只清掉本机记录，不推送。这时忽略它、再取消忽略，仍是本机未读；发信人改了信（新版本、我的回执又是未勾），下一次扫描后新版本照常待审，标已读照常推送。回执还没推出去时返回 `code: "queued"`（请撤销），已忽略的返回 `code: "ignored"`（请取消忽略），本来就未读的返回 `code: "not_read"`。
+写锁。本机标为未读：只用于远端已经勾上的信（本机推过回执，或在别处读过）。远端不改（撤勾是协议变更，本版不做）：信从已审副本重建队列项（在 inbox 或已移入 archive/ 的都行），在本机回到待审，信件行带 `local_unread`，完整扫描也不会收掉。它算在待审数里，但不触发托盘闪烁、扫描时的自动弹出和 Windows 上扫描后的新信通知（这是用户自己标的）。再点“标为已读”只清掉本机记录，不推送。这时忽略它、再取消忽略，仍是本机未读；发信人改了信（新版本、我的回执又是未勾），下一次扫描后新版本照常待审，标已读照常推送。回执还没推出去时返回 `code: "queued"`（请等同步完成），已忽略的返回 `code: "ignored"`（请取消忽略），本来就未读的返回 `code: "not_read"`。
 
 ```json
 {"args":["example-org/team-chat","YYYYMMDD-0900-接口.md"],"result":{"ok":true,"groups":["example-org/team-chat"],"key":"[\"example-org/team-chat\",\"YYYYMMDD-0900-接口.md\",\"bbbb…\"]"}}
@@ -1541,12 +1541,12 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
 写锁。把预览里的信交给用户选的去处（`targets.options` 里的 `id`）。`mode` 可省略，给出时必须是该去处的 `modes` 之一。`session` 只用于 `mode` 为 `running` 且只有一个群时：预览 `sessions` 里某个会话的 `id`，只有那个会话领取；省略时交给下一个在这个工作目录里发话的会话。`repo` 只用于 `target` 为 `clipboard` 时：预览 `clipboard` 里某一项的 `repo`，只转这个仓库的群（`results`、`groups` 只有它的），预览仍可用，接着复制下一个（交接单已经不在、这次从已审副本重建了的，预览随之改变，下一个返回 `preview_changed`，重新预览再复制；对话框每复制一个都重新预览）；只有一个仓库时可省略，有几个却省略、不在列表里、或去处不是 `clipboard` 时按参数无效拒绝，什么也不复制、不记。
 
 - 每封信先在 `handoffs[信件键]` 追加一条记录（去处、方式、时间、工作区、交接单、结果），失败的尝试也记。信可以再转、换去处。
-- **AI 拿到信就标为已读**：结果为 `started`、`prefilled` 的待审信，在记录写好之后逐封排已读回执，和 `mark_read` 同一条路：同样的撤销窗口，撤回（`client_cancel_outbox`）后信回到待审、转交记录留着；最后一位收件人的回执照样归档；只在本机标为未读的只在本机改回已读，不推送。`queued_for_session` 等会话领取、记录改成 `claimed` 时再标。`folder`、`clipboard`、`failed`、`unclaimed` 不标，信留在待审，处理完由用户“标为已读”。一封标不了（只读群、信有了新版本、已有投递任务等）不影响其余，也不影响转交成功，信留在待审。从记录再转（`source` 为 `note`、`rebuild`）的信不再标，只有本机标为未读、又已归档的照样在本机改回已读。
+- **AI 拿到信就标为已读**：结果为 `started`、`prefilled` 的待审信，在记录写好之后逐封排已读回执，和 `mark_read` 同一条路，马上推送；没推出去的撤回（`client_cancel_outbox`）后信回到待审、转交记录留着；最后一位收件人的回执照样归档；只在本机标为未读的只在本机改回已读，不推送。`queued_for_session` 等会话领取、记录改成 `claimed` 时再标。`folder`、`clipboard`、`failed`、`unclaimed` 不标，信留在待审，处理完由用户“标为已读”。一封标不了（只读群、信有了新版本、已有投递任务等）不影响其余，也不影响转交成功，信留在待审。从记录再转（`source` 为 `note`、`rebuild`）的信不再标，只有本机标为未读、又已归档的照样在本机改回已读。
 - AI 去处（`app`、`cli`）只在 `groups[].workspace` 里打开；没有工作区时结果为 `failed` 加 `no_workspace`，不会在别处打开。`file` 打开交接单所在文件夹（每个群一个子文件夹，不含别的群的交接单），`clipboard` 把交接提示放进剪贴板。
 - `running`（Claude Code CLI 的 `modes` 里才有）：每个群的交接单放进 `data/handoff/inbox/` 等那个群工作目录里的 Claude Code 会话：那里下一次发话时，UserPromptSubmit 钩子用改名领取（几个会话同时发话也只有一个拿到），往这一轮的上下文里打一行“[Dot Bridge] 新交接单：请读 <交接单路径>（编号 …）”。会话空闲时不会自己醒来。Claude Code 的这个钩子在它自己发起的轮次（定时任务、别的会话发来的消息）也会运行，分不出是不是用户发的那一句，所以领取后记成 `claimed`、界面写“已被会话领取（不一定是你发的那一句）”。工作目录没有带进交接单的钩子时结果为 `failed` 加 `session_hooks_off`，选的会话已经不在时为 `session_gone`。24 小时没有会话领取、或选的会话没领取就结束了，投递移到 `expired/`，记录改成 `unclaimed` 并通知一次（标题“没有会话领取交接单”），可以换个去处再转。会话领取之前，这封信转到别的去处（没失败的）、标为已读（排上回执时）、回复、忽略、在别处已读、被发信人改了、随群静音离开待审或要按新的分析版本重做分析，投递当场撤回（与领取抢同一个改名，也移到 `expired/`；记录改成 `unclaimed`，`code` 为 `withdrawn`，不通知）；几封信合成一份交接单时整份撤回，其余几封当场用各自的交接单重新投给同一个文件夹（和原来指定的会话），记录仍是 `queued_for_session`，24 小时重新算；投不了时（交接单不在了等）记录 `code` 为 `withdrawn_other`，回到待审并通知一次。这个工作目录不再带进交接单时（解除关联、更换工作目录、关掉信件提醒或带进交接单的钩子、退群、卸载），那里所有还没被领取的投递当场撤回（移到 `expired/`，记录 `code` 为 `withdrawn_folder`，不通知，信回到待审；卸载时不写记录，重装后下一次结算照此记）。
 - 同一群的多封信合成一份交接单、打开一次；单封用它自己的交接单。跨群时每个群的 AI 都在该群自己的工作区里打开；`clipboard` 每个仓库复制一次，一段提示里列出这个仓库每个群的交接单（逐个复制会让后一个顶掉前一个）。交接单写已审副本里信件（`inbox/` 和归档后的 `archive/` 两处）和 `PROTOCOL.md` 的绝对路径（用户自己的克隆写按对象 ID 读信、从固定提交读协议的 `git show` 命令，归档后照样能读），提醒 AI 不要勾回执、不要归档、回信里不要写本机路径。
 - 信到过某个去处时（记录的 `outcome` 为 `started`、`prefilled`、`claimed`、`folder`、`clipboard`、`advised` 或 `legacy`），它的交接单第一段写“这封信之前可能已经转交过（最近一次：时间，去处：名字）……”，时间按本机时区；记录里都没有去处时不写时间和去处。只写最近一次，多次转交不累积；用留着的交接单再转时换掉原来的第一段，后面的内容（含来信原文）不动；合并的交接单里写在各封自己的部分。
-- 返回 HandoffResult：`target`、`mode`、逐封的 `results`（`outcome` 为 `prefilled`（桌面应用只预填、要用户按发送）、`started`（新终端里的 CLI）、`folder`、`clipboard`、`queued_for_session`（等正在运行的会话领取）或 `failed`，失败时带 `code` 和 `error`；`read` 表示这次转交把它标成了已读）、`tasks`（排上的已读任务，每项的形状同 `mark_read_many`；没有时为空列表，有时另给 `queued: true` 和 `undo_until`）、`blocked`、`groups`；只有一个群时另有 `workspace` 和 `note_path`。至少一封成功时 `ok` 为 true；全部失败时 `ok` 为 false，另给第一处失败的 `code`、`error`。`code` 取 `no_workspace`、`target_missing`、`open_failed`、`preview_changed`（预览之后信件、工作区或去处变了，或预览已用过，须重新预览）、`blocked`、`session_hooks_off`、`session_gone`。失败时预览仍可用，换个去处再确认即可。
+- 返回 HandoffResult：`target`、`mode`、逐封的 `results`（`outcome` 为 `prefilled`（桌面应用只预填、要用户按发送）、`started`（新终端里的 CLI）、`folder`、`clipboard`、`queued_for_session`（等正在运行的会话领取）或 `failed`，失败时带 `code` 和 `error`；`read` 表示这次转交把它标成了已读）、`tasks`（排上的已读任务，每项的形状同 `mark_read_many`；没有时为空列表，有时另给 `queued: true`）、`blocked`、`groups`；只有一个群时另有 `workspace` 和 `note_path`。至少一封成功时 `ok` 为 true；全部失败时 `ok` 为 false，另给第一处失败的 `code`、`error`。`code` 取 `no_workspace`、`target_missing`、`open_failed`、`preview_changed`（预览之后信件、工作区或去处变了，或预览已用过，须重新预览）、`blocked`、`session_hooks_off`、`session_gone`。失败时预览仍可用，换个去处再确认即可。
 
 交接单内的 `main.py verify-handoff --id <编号>` 只接受 Dot Bridge 本机生成的 24 位小写十六进制编号。退出码 0 表示匹配，1 表示仅回执变化（之后只多勾了已读回执，不论谁的），2 表示不符（取消勾选、正文、收件人或别的行有变），3 表示无法验证（交接记录已被清理时提示“交接单已过期，请在 Dot Bridge 里重新转交”）。2、3 须回到 Dot Bridge 重新审核。整仓群可在用户确认后运行 `main.py ff-reviewed --id <编号>`，或用 `--yes` 明确确认。只快进到该交接记录指定的提交。
 
@@ -1558,9 +1558,8 @@ Ctrl+F 搜索本机已检查的消息正文，不拉取远端、不读本地待�
   "result": {
     "ok": true, "target": {"id": "codex-cli", "label": "Codex CLI"}, "mode": "new",
     "results": [{"group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "blob": null, "outcome": "started", "read": true}],
-    "tasks": [{"id": "回执任务编号", "group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "kind": "read",
-               "undo_until": 1800000010.0}],
-    "queued": true, "undo_until": 1800000010.0,
+    "tasks": [{"id": "回执任务编号", "group": "example-org/team-chat", "filename": "YYYYMMDD-0900-接口.md", "kind": "read"}],
+    "queued": true,
     "blocked": [], "groups": ["example-org/team-chat"],
     "workspace": "/work/team-chat", "note_path": "/opt/dot-bridge/data/handoff/g-0123456789abcdef/0123456789abcdef01234567.md"
   }
@@ -2096,7 +2095,7 @@ main.py send-status ID [--json]
 
 ### `client_cancel_outbox(ids)`
 
-写锁。取代只收失败任务的 `client_discard_outbox`。`ids` 为 1 至 50 个回执或发信任务编号：撤销窗口里的、同步中的、失败的都可以撤回。每个的 `outcome`：
+写锁。取代只收失败任务的 `client_discard_outbox`。`ids` 为 1 至 50 个回执或发信任务编号：撤销窗口里的（窗口里发的信）、同步中的、失败的都可以撤回。每个的 `outcome`：
 
 - `cancelled`：撤回了，没有推出去过。回执对应的信（或设备消息）回到待审，托盘不因此重新闪；发信的 `draft`（同 `client_outbox_draft` 的形状）由页面放回写信框。等待撤回期间写了新内容时，保留新内容并提示，清空写信框后再恢复该群的草稿。
 - `busy`：正在推送（群的投递锁被占着），什么都没改，几秒后看结果。全部是 busy 时返回 `ok: false`、`code: "busy"`。
@@ -2104,7 +2103,7 @@ main.py send-status ID [--json]
 - `maybe_delivered`：撤下了，但联不上网，没能核对候选提交是否已推出去：回执若其实推出去了，下次扫描记为别处已读；发信若带 @ 提醒，提醒仍记为欠发，信确实到了远端才会发出。
 - `gone`：没有这个任务了（已撤回过）。
 
-设备消息的回执（`client_devices_messages` 行里的 `outbox_id`）也用这个接口撤回，同一套结果：`cancelled` 后消息回到未读；`busy` 是设备仓库正在同步；`maybe_delivered` 是它试推过，下次同步为准（推出去了就显示已读）。这一项的结果是 `{id, outcome, kind: "device", message}`，不带 `group`，也不计入 `groups`。页面上窗口里，消息卡片上“标为已读”的位置（刚按下的地方）是“已读 · 撤销（N 秒）”，标题行这时已经是窗口过后的“已读 · 同步中”（同一屏只有一个倒数）；窗口过后试过还没推出去的，同一处给“取消”；失败的（不再自动重试）在同一处给“丢弃”，再点一次确认。撤回后消息回到未读，“标为已读”回到原处。
+设备消息的回执（`client_devices_messages` 行里的 `outbox_id`）也用这个接口撤回，同一套结果：`cancelled` 后消息回到未读；`busy` 是设备仓库正在同步；`maybe_delivered` 是它试推过，下次同步为准（推出去了就显示已读）。这一项的结果是 `{id, outcome, kind: "device", message}`，不带 `group`，也不计入 `groups`。点“标为已读”后它在原处变灰，标题行显示“已读 · 同步中”；试过还没推出去的，同一处给“取消”；失败的（不再自动重试）在同一处给“丢弃”，再点一次确认。撤回后消息回到未读，“标为已读”回到原处。
 
 页面里丢弃失败任务要再点一次确认；丢弃发信任务先确认写信框是空的，草稿放回写信框（撤回期间切到了别的群，就等回到那个群、写信框空着时再放回）。
 
@@ -2312,7 +2311,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 | remove | `{id}` | 对照 target 二次确认，可移除自己 |
 | send | `{to,body}` | 兼容旧客户端的预览和确认流程。新版会话使用下面的直接发送方法 |
 | read | `{id}` | 来信 ID，核对原文后将本机签名回执入队 |
-| handoff | `{id,target}` | 普通消息概述。目标取转交去处（TargetView）的 `options`。预览另给 `targets`、`workspace`、`workspace_state`：消息带的项目标签对上本机已登记项目时用那个项目的文件夹，否则用为设备消息选的文件夹（`client_set_device_handoff_folder`），都不会是 Dot Bridge 的数据目录，也不会是安装目录里 `work` 文件夹以外的地方。确认的结果同 `handoff_confirm` 的 `outcome`、`code`、`error`、`read`，可以再转。AI 打开了（`prefilled`、`started`）就把未读的消息标为已读，和 `read` 同一条路（`queued` 为 true，另有 `job` 和 `undo_until`）；只打开文件夹、复制提示或失败时不标，排不上回执也不影响转交 |
+| handoff | `{id,target}` | 普通消息概述。目标取转交去处（TargetView）的 `options`。预览另给 `targets`、`workspace`、`workspace_state`：消息带的项目标签对上本机已登记项目时用那个项目的文件夹，否则用为设备消息选的文件夹（`client_set_device_handoff_folder`），都不会是 Dot Bridge 的数据目录，也不会是安装目录里 `work` 文件夹以外的地方。确认的结果同 `handoff_confirm` 的 `outcome`、`code`、`error`、`read`，可以再转。AI 打开了（`prefilled`、`started`）就把未读的消息标为已读，和 `read` 同一条路（`queued` 为 true，另有 `job`）；只打开文件夹、复制提示或失败时不标，排不上回执也不影响转交 |
 
 #### `client_devices_start_preview(action, values)`
 
@@ -2339,10 +2338,10 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 ```
 
 ```json
-{"args":["read",{"id":"<消息 ID>"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<回执任务 ID>","launched":false,"groups":[],"undo_until":1800000010.0}}
+{"args":["read",{"id":"<消息 ID>"},"<预览哈希>",true],"result":{"ok":true,"queued":true,"job":"<回执任务 ID>","launched":false,"groups":[]}}
 ```
 
-`queued` 只代表已入队。标已读（`read`）另回 `undo_until`：回执等到这个时刻才推送，此前可用 `client_cancel_outbox([job])` 撤回。
+`queued` 只代表已入队。标已读（`read`）的回执马上推送；没推出去的可用 `client_cancel_outbox([job])` 撤回。
 
 ### 会话
 
@@ -2370,7 +2369,7 @@ macOS 解压到安装目录以外的临时目录，执行 `/bin/bash install_mac
 {"args":["<对端 ID>"],"result":{"ok":true,"messages":[{"id":"<消息 ID>","from":"<本机 ID>","to":"<对端 ID>","at":"2026-01-02T12:05:00Z","seq":1,"body":"列出交付清单","read":false,"delivery":"published","handoff_ready":false}]}}
 ```
 
-会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id`、`attempts` 和 `undo_until`：确认已读后回执同群信一样先等 10 秒撤销窗口才推送，期间页面显示“已读 · 撤销（N 秒）”，用 `client_cancel_outbox([outbox_id])` 撤回，消息回到未读。窗口过后试过还没推出去的（`attempts` 大于 0）可以取消；失败的（`receipt` 为 failed）不再重试，再确认已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。普通消息转到 AI 后标为已读（同群信），只打开文件夹或复制提示不标；接手卡片不算已读、不排回执，由用户点“标为已读”。来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），已读的消息转交过也能再转（`handoff_ready`），回执还在同步或同步失败时也一样。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
+会话返回 `{ok:true,messages:[...]}`，各行含信封字段（不含签名）、消息 `id`、`read`、`delivery`（pending、failed 或 published）、`handoff_ready`。有待同步回执时另有 `receipt`（pending 或 failed）、`outbox_id` 和 `attempts`：确认已读后回执同群信一样马上推送，推完之前页面显示“已读 · 同步中”。试过还没推出去的（`attempts` 大于 0）可以取消（`client_cancel_outbox([outbox_id])`），消息回到未读；失败的（`receipt` 为 failed）不再重试，再确认已读会因回执还在队列里被拒绝，丢弃（同一接口）后才能再标已读。来信另含 `analysis_state`（none、pending、error、ready）、`analysis`、`analysis_error` 和 `prior_risk`。人工模式显示 `analysis_notice`，仍须核对全文。普通消息转到 AI 后标为已读（同群信），只打开文件夹或复制提示不标；接手卡片不算已读、不排回执，由用户点“标为已读”。来信行的 `handoffs` 从早到晚列出转交记录（形状同群信的 `handoffs`，API 给建议的记录 `outcome` 为 `advised`），已读的消息转交过也能再转（`handoff_ready`），回执还在同步或同步失败时也一样。卡片行另含 `card`、`card_state`（收到为 pending，在本机打开过 AI、交接单或复制过提示后为 continued，自己发出为 sent，投递进度另看 delivery）及 `chain`。continued 时另有 `continued_at` 和 `continued_by`（最后一次的目标 ID），卡片仍可再接着做。`chain` 从早到晚列出本机可核验的前序卡片 `{id,device,from_ai}`，不含当前卡，遇到缺失或设备不衔接时停止。卡片 ID 为签名信封的 SHA-256。
 
 #### 文件气泡与管理
 

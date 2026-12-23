@@ -1,6 +1,7 @@
-"""Every step that used to be one way has a way back (design §4.8, §5 rows 5-12, 18): marking as read waits an
-undo window, what has not gone out can be taken back, a letter read on the remote can be unread here, ignoring and
-seeing can be undone, a notification can be unread again. Real Git remotes, fictional members only."""
+"""Every step that used to be one way has a way back (design §4.8, §5 rows 5-12, 18): a letter sent from the window
+waits an undo window (a read receipt goes out at once), what has not gone out can be taken back, a letter read on the
+remote can be unread here, ignoring and seeing can be undone, a notification can be unread again. Real Git remotes,
+fictional members only."""
 import json
 from pathlib import Path
 import tempfile
@@ -35,10 +36,9 @@ class RemedyFixture(OutboxFixture):
         return task
 
     def push(self, name):
-        """Marked as read and pushed (after its undo window)."""
+        """Marked as read and pushed."""
         task = self.mark(name)
-        with self.later(outbox.UNDO_SECONDS + 1):
-            self.assertTrue(self.drain())
+        self.assertTrue(self.drain())
         self.assertNotIn(task["id"], self.store.read()["outbox"])
         return task
 
@@ -65,28 +65,56 @@ class RemedyFixture(OutboxFixture):
         self.peer.run("push", "origin", "main")
 
 
-class UndoWindowTests(RemedyFixture):
-    """T5: a read receipt goes out only after its undo window; taken back before, nothing is pushed."""
+class OutgoingTests(RemedyFixture):
+    """T5: a read receipt goes out at once, a letter sent from the window after its undo window; what has not gone out
+    is taken back, and nothing is pushed."""
 
-    def test_taken_back_within_the_window_nothing_goes_out_and_the_letter_waits_again(self):
+    def test_a_read_receipt_goes_out_at_once(self):
         key = self.queue_key(A)
-        before = self.tip()
-        started = time.time()
-        task = self.mark(A)
-        self.assertGreaterEqual(task["undo_until"], started + outbox.UNDO_SECONDS)
+        self.api._outbox_wake.clear()
+        result = self.api.client_mark_read(GROUP, A)
+        task, = result["tasks"]
+        self.assertEqual(sorted(task), ["filename", "group", "id", "kind"])
+        self.assertNotIn("undo_until", result)
         row = self.store.read()["outbox"][task["id"]]
-        self.assertEqual(row["next_attempt"], row["undo_until"])
-        self.assertTrue(self.api._outbox_wake.is_set())   # the worker wakes, and waits out the window
+        self.assertFalse({"undo_until", "next_attempt"} & set(row))
+        self.assertTrue(self.api._outbox_wake.is_set())   # the worker sends it now
+        self.assertEqual(outbox.wait_seconds(self.store.read(), 5), 5)   # nothing to wait for after that
         self.assertEqual(self.waiting(), {})
         message = self.message(A)
-        self.assertTrue(message["read_pending"])
-        self.assertEqual((message["outbox_id"], message["undo_until"]), (task["id"], task["undo_until"]))
-        for seconds in (0, 5):
-            with self.later(seconds):
-                self.assertFalse(self.drain())
-        self.assertEqual(self.tip(), before)
-        with self.later(5):
-            result = self.api.client_cancel_outbox([task["id"]])
+        self.assertEqual((message["read_pending"], message["outbox_id"], message["attempts"]), (True, task["id"], 0))
+        self.assertNotIn("undo_until", message)
+        self.assertTrue(self.drain())
+        self.assertIn(b"- [x] Wren", self.receipt(A))
+        self.assertEqual(self.store.read()["handled"][key], "marked_read")
+
+    def test_closed_before_it_went_out_it_goes_out_the_next_time(self):
+        self.queue_key(A)
+        self.mark(A)   # the window closes here: its worker sends nothing any more
+        self.assertIn(b"- [ ] Wren", self.receipt(A))
+        again = Store(self.store.data)
+        self.assertTrue(outbox.drain_group(self.config, self.repo, again))
+        self.assertIn(b"- [x] Wren", self.receipt(A))
+        self.assertEqual(again.read()["outbox"], {})
+
+    def test_one_queued_with_a_window_by_an_older_version_still_goes_out(self):
+        self.queue_key(A)
+        task = self.mark(A)
+        due = time.time() + 10
+        with self.store.edit() as state:   # as the version before queued it
+            state["outbox"][task["id"]].update(undo_until=due, next_attempt=due)
+        self.assertNotIn("undo_until", self.message(A))   # the page counts nothing down
+        self.assertFalse(self.drain())
+        with self.later(11):
+            self.assertTrue(self.drain())
+        self.assertIn(b"- [x] Wren", self.receipt(A))
+        self.assertEqual(self.store.read()["outbox"], {})
+
+    def test_taken_back_before_it_went_out_nothing_is_pushed_and_the_letter_waits_again(self):
+        key = self.queue_key(A)
+        before = self.tip()
+        task = self.mark(A)
+        result = self.api.client_cancel_outbox([task["id"]])
         self.assertEqual(result["results"][0]["outcome"], "cancelled")
         self.assertEqual(result["groups"], [GROUP])
         self.assertEqual(self.store.read()["outbox"], {})
@@ -97,20 +125,9 @@ class UndoWindowTests(RemedyFixture):
         self.assertEqual(self.tip(), before)
         self.assertIn(b"- [ ] Wren", self.receipt(A))
 
-    def test_left_alone_it_goes_out_once_the_window_is_over(self):
-        key = self.queue_key(A)
-        self.mark(A)
-        with self.later(outbox.UNDO_SECONDS - 1):
-            self.assertFalse(self.drain())
-        self.assertIn(b"- [ ] Wren", self.receipt(A))
-        with self.later(outbox.UNDO_SECONDS + 1):
-            self.assertTrue(self.drain())
-        self.assertIn(b"- [x] Wren", self.receipt(A))
-        self.assertEqual(self.store.read()["handled"][key], "marked_read")
-
-    def test_the_worker_sleeps_until_the_window_ends(self):
+    def test_the_worker_sleeps_until_the_next_one_is_due(self):
         now = time.time()
-        state = dict(outbox={"r": dict(status="pending", kind="read", next_attempt=now + 3),
+        state = dict(outbox={"r": dict(status="pending", kind="compose", next_attempt=now + 3),
                              "d": dict(status="pending", kind="device", next_attempt=now + 1),
                              "f": dict(status="failed", kind="read", next_attempt=now + 1)})
         self.assertAlmostEqual(outbox.wait_seconds(state, 5, now), 3)
@@ -126,21 +143,27 @@ class UndoWindowTests(RemedyFixture):
         self.assertEqual((rows[A].get("archives"), rows[B].get("archives")), (None, True))
         result = self.api.client_mark_read(GROUP, B)
         self.assertTrue(result["archives"])
-        with self.later(outbox.UNDO_SECONDS + 1):
-            self.drain()
+        self.drain()
         self.assertIn(b"- [x] Wren", self.receipt(B, ARCHIVE))
 
-    def test_several_marked_at_once_share_the_window_and_come_back_each(self):
+    def test_several_marked_at_once_come_back_each_or_go_out_at_once(self):
         keys = [self.queue_key(A), self.queue_key(B)]
-        result = self.api.mark_read_many(keys)
-        self.assertTrue(result["queued"])
-        ids = [task["id"] for task in result["tasks"]]
-        self.assertEqual(len(ids), 2)
-        result = self.api.client_cancel_outbox(ids)
-        self.assertEqual([row["outcome"] for row in result["results"]], ["cancelled", "cancelled"])
-        self.assertEqual(sorted(self.waiting()), sorted([A, B]))
+        for taken_back in (True, False):
+            result = self.api.mark_read_many(keys)
+            self.assertTrue(result["queued"])
+            self.assertNotIn("undo_until", result)
+            ids = [task["id"] for task in result["tasks"] if "undo_until" not in task]
+            self.assertEqual(len(ids), 2)
+            if taken_back:
+                result = self.api.client_cancel_outbox(ids)
+                self.assertEqual([row["outcome"] for row in result["results"]], ["cancelled", "cancelled"])
+                self.assertEqual(sorted(self.waiting()), sorted([A, B]))
+        self.assertTrue(self.drain())
+        self.assertEqual((self.store.read()["outbox"], self.waiting()), ({}, {}))
+        self.assertIn(b"- [x] Wren", self.receipt(A))
+        self.assertIn(b"- [x] Wren", self.receipt(B, ARCHIVE))
 
-    def test_a_letter_sent_from_the_window_waits_too_and_its_draft_comes_back(self):
+    def test_a_letter_sent_from_the_window_waits_its_window_and_its_draft_comes_back(self):
         before = self.tip()
         args = (GROUP, ["Fern"], "闲聊", "pears", "Review the pear harvest.", False)
         preview = self.api.client_compose_preview(*args)
@@ -176,7 +199,7 @@ class CancelRaceTests(RemedyFixture):
             self.assertTrue(push(*args))
             return False
 
-        with self.later(outbox.UNDO_SECONDS + 1), patch.object(send, "push_candidate", side_effect=lost_response):
+        with patch.object(send, "push_candidate", side_effect=lost_response):
             self.drain()
         row = self.store.read()["outbox"][task["id"]]
         self.assertTrue(row["plan"]["candidate"])
@@ -259,7 +282,7 @@ class StuckTests(RemedyFixture):
         key = self.queue_key(A)
         task = self.mark(A)
         self.assertFalse(self.api.client_retry_outbox(task["id"])["ok"])   # not tried yet: nothing to hurry
-        self.offline(outbox.UNDO_SECONDS + 1)
+        self.offline(1)
         message = self.message(A)
         self.assertTrue(message["read_pending"])
         self.assertEqual(message["attempts"], 1)
@@ -275,7 +298,7 @@ class StuckTests(RemedyFixture):
         task = self.mark(A)
         for attempt in range(1, 9):
             row = self.store.read()["outbox"][task["id"]]
-            self.offline(row["next_attempt"] - time.time() + 1)
+            self.offline(max(0, row.get("next_attempt", 0) - time.time()) + 1)   # each when it is due
             notices = [n for n in self.store.read()["notices"] if n.get("text_key") == "notice_delivery_stuck"]
             self.assertEqual(len(notices), int(attempt > outbox.STUCK_ATTEMPTS), attempt)
         # The tries made, as the card says them (it said "tries: 7" when the notice came).

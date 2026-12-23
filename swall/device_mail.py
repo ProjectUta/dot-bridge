@@ -237,9 +237,7 @@ def messages(store, peer, project="all"):
             for view in rows:
                 if view["id"] == row["message"]:
                     view["receipt"] = task["status"]
-                    # Not gone out yet: until when it can be taken back (cancel), as a letter's read receipt.
-                    view.update(outbox_id=task["id"], undo_until=task.get("undo_until"),
-                                attempts=task.get("attempts", 0))
+                    view.update(outbox_id=task["id"], attempts=task.get("attempts", 0))   # not gone out yet: cancel()
                     # Marked as read and never handed off: no handoff (as once it is read). One handed off before
                     # goes again, whatever its receipt does; so does a card.
                     if "card" not in view and view["id"] not in handed:
@@ -438,7 +436,7 @@ def confirm(config, store, data, snap, plan, item):
         if action == "handoff" and result["outcome"] in handoff.OPENED and not item["read"] and not pending:
             try:
                 receipt = _queue_receipt(store, repo, snap, seed, item, path)
-                result.update(read=True, **{k: receipt[k] for k in ("queued", "job", "undo_until")})
+                result.update(read=True, **{k: receipt[k] for k in ("queued", "job")})
             except Exception as error:   # the AI has it whatever goes wrong here: it only stays unread
                 handoff.log_unread(store, repo["key"], error)
         return result
@@ -450,11 +448,10 @@ def confirm(config, store, data, snap, plan, item):
 
 def _queue_receipt(store, repo, snap, seed, item, path):
     row = p.sign(seed, "receipt", {"from": repo["me"], "to": item["from"], "at": p.now(), "message": item["id"]})
-    # As a letter's: the receipt waits its undo window (outbox.UNDO_SECONDS) before it goes out; cancel() until then.
-    task = outbox._task(repo, "device", path, snap.pin, undo=True, envelope=row)
+    task = outbox._task(repo, "device", path, snap.pin, envelope=row)
     with store.edit() as state:
         state["outbox"][task["id"]] = task
-    return dict(ok=True, queued=True, job=task["id"], launched=False, groups=[], undo_until=task.get("undo_until"))
+    return dict(ok=True, queued=True, job=task["id"], launched=False, groups=[])
 
 
 def cancel(store, id):

@@ -773,10 +773,14 @@ run(async () => {
         self.assertIn("padding: 13px 15px;", rule(".ai-digest"))
         self.assertIn("padding: 20px 24px 24px;", rule(".chat-feed"))
         # A letter's buttons come after its text: while a long text runs on below the feed, they stay at its edge.
-        actions = rule(".ai-digest > .msg-actions")
-        for declaration in ("position: sticky;", "bottom: calc(-1 * 24px);", "margin: 0 calc(-1 * 15px);",
-                            "padding: 4px 15px;", "background: var(--surface-subtle);", "z-index: 1;"):
-            self.assertIn(declaration, actions)
+        for declaration in ("margin: 0 calc(-1 * 15px);", "padding: 4px 15px;", "background: var(--surface-subtle);"):
+            self.assertIn(declaration, rule(".ai-digest .msg-actions"))
+        # They leave the text its first lines: the one's margin above is what the other gives back below.
+        for declaration in ("position: sticky;", "bottom: calc(-1 * 24px);", "z-index: 1;", "margin-top: 72px;"):
+            self.assertIn(declaration, rule(".msg-text > .msg-actions"))
+        self.assertIn("margin-bottom: calc(-1 * 72px);", rule(".msg-text > .msg-full-body"))
+        self.assertNotIn("position: sticky", rule(".ai-digest .msg-actions"))   # a closed text: they would cover its line
+        self.assertIn("width: 100%;", rule(".body-toggle"))
         self.assertIn("flex: 0 1 auto;", rule(".to-picker"))
         self.assertIn("min-height: 1.45em;", rule(".card-error"))
         # The rule works on what follows the error, so the error comes first in the markup of each note.
@@ -1742,14 +1746,15 @@ run(async () => {
 """)
 
     def test_an_open_letters_buttons_come_after_its_text_with_their_records_under_them(self):
-        # Mark as read, Hand off to AI, Ignore and Add reply come after the text, not between the digest and it; what
-        # was done stays under them. Pressing one moves nothing else of the letter.
+        # The digest, the line that opens the original, the original, then Mark as read, Hand off to AI, Ignore and
+        # Add reply, and what was done under them. Opening the original, or pressing a button, moves nothing above.
         self.node(CHAT + r"""
 chat.messages[1].key_points = ["A point"];
 run(async () => {
-  for (const [lang, labels] of [["en", ["Mark as read", "Hand off to AI…", "Ignore", "Add reply"]],
-                                ["zh", ["标为已读", "转到 AI…", "忽略", "追加回复"]],
-                                ["ja", ["既読にする", "AI に引き継ぐ…", "無視", "返信を追加"]]]) {
+  for (const [lang, show, hide, labels] of [
+      ["en", "Show original", "Hide original", ["Mark as read", "Hand off to AI…", "Ignore", "Add reply"]],
+      ["zh", "查看原文", "收起原文", ["标为已读", "转到 AI…", "忽略", "追加回复"]],
+      ["ja", "原文を表示", "原文を閉じる", ["既読にする", "AI に引き継ぐ…", "無視", "返信を追加"]]]) {
     const page = card({client_handshake: () => ({ok: true, language: lang}), get_state: () => ({ok: true, language: lang})});
     await page.ready;
     await page.settle();
@@ -1757,139 +1762,238 @@ run(async () => {
     const dig = one(".ai-digest");
     const kids = () => [...dig.children];
     const at = selector => kids().findIndex(el => el.matches(selector));
-    const order = () => [".ai-digest-head", ".msg-full-body", ".msg-actions", ".msg-record-status",
-                         ".msg-handoff:not(.msg-record-status)"].map(at);
-    const before = order();
-    assert.ok(before.every(i => i >= 0), lang + ": " + before);
-    assert.deepEqual([...before].sort((a, b) => a - b), before, lang);   // digest, text, buttons, records
-    const row = dig.querySelector(".msg-actions");
-    assert.deepEqual(row.querySelectorAll(".btn-soft").map(text), labels, lang);
-    const parts = kids();
+    const inOrder = selectors => {
+      const found = selectors.map(at);
+      assert.ok(found.every((i, n) => i >= 0 && (n === 0 || i > found[n - 1])), lang + ": " + selectors + ": " + found);
+    };
+    const records = [".msg-record-status", ".msg-handoff:not(.msg-record-status)"];
+    const toggle = dig.querySelector(".body-toggle");
+    const says = () => [toggle.childNodes.at(-1).textContent, toggle.getAttribute("aria-expanded")];
+    const above = () => kids().slice(0, at(".body-toggle") + 1);
+    const buttons = () => dig.querySelectorAll(".msg-actions .btn-soft").map(text);
+    inOrder([".ai-digest-head", ".body-toggle", ".msg-actions", ...records]);
+    assert.deepEqual([says(), dig.querySelector(".msg-full-body"), buttons()], [[show, "false"], null, labels], lang);
+    const kept = above();
+    page.fire(toggle, "click");
+    await page.settle();
+    inOrder([".ai-digest-head", ".body-toggle", ".msg-text", ...records]);
+    assert.deepEqual(dig.querySelector(".msg-text").children.map(el => el.className), ["msg-full-body", "msg-actions"], lang);
+    assert.deepEqual([says(), text(dig.querySelector(".msg-full-body")), buttons()], [[hide, "true"], "Full text", labels], lang);
+    assert.ok(same(above(), kept), lang);                               // the line pressed is the same one, too
+    const row = dig.querySelector(".msg-actions"), parts = kids();
     page.fire(row.querySelectorAll("button").find(b => text(b) === labels[3]), "click");   // Add reply
     await page.settle();
     assert.ok(parts.every((el, i) => kids()[i] === el), lang);          // the same parts, in their places
-    assert.ok(at(".replies-wrap") > at(".msg-handoff:not(.msg-record-status)"), lang);   // what opens comes below
+    assert.ok(at(".replies-wrap") > at(records[1]), lang);              // what opens comes below
     assert.ok(dig.querySelector(".msg-actions") === row, lang);
+    page.fire(toggle, "click");
+    await page.settle();
+    assert.deepEqual([says(), dig.querySelector(".msg-full-body")], [[show, "false"], null], lang);
+    assert.ok(same(above(), kept), lang);
     page.close && page.close();
   }
 });
 """)
 
-    def test_a_letter_marked_as_read_from_its_buttons_counts_down_in_that_place(self):
-        # The row may be far from the title row (after a long text, kept at the feed's edge): the countdown takes the
-        # place of the button that was pressed, as wide, and the other buttons stay. Pressed, the letter waits again
-        # with the button back in its place; once the window is over, the button is grey there.
+    def test_an_original_is_closed_under_key_points_and_open_without_them_however_it_is_opened(self):
+        # Clicked, or opened by the sidebar, a notification or a scan (the backend's target): the same. Without key
+        # points (not analyzed, analysis failed, format error, a letter of mine) the text is there at once.
         self.node(CHAT + r"""
-const waiting = {pending: true, unread: true, queue_key: "q2", read_by_me: false, read_pending: false, outbox_id: null,
-                 undo_until: null};
-const cancels = [];
-const queued = () => {
-  Object.assign(chat.messages[1], {pending: false, unread: false, queue_key: null, read_by_me: true, read_pending: true,
-                                   outbox_id: "t2", undo_until: Date.now() / 1000 + 9.5});
-  return {ok: true, queued: true, groups: ["o/g"]};
-};
+const points = {key_points: [{kind: "did", text: "A point"}], analysis_status: "ok"};
+const kinds = {
+  points: [points, false], none: [{}, true], empty: [{key_points: []}, true],
+  failed: [{key_points: null, analysis_notice: "Analysis failed.", handoff_ready: false}, true],
+  format: [{format_error: "No header", handoff_ready: false}, true],
+  mine: [{sender: "me", to: ["ann"], pending: false, unread: false, queue_key: null}, true]};
 run(async () => {
-  for (const [lang, labels, undo] of [["en", ["Mark as read", "Hand off to AI…", "Ignore", "Add reply"], "Read · Undo (10s)"],
-                                      ["zh", ["标为已读", "转到 AI…", "忽略", "追加回复"], "已读 · 撤销（10 秒）"],
-                                      ["ja", ["既読にする", "AI に引き継ぐ…", "無視", "返信を追加"], "既読 · 元に戻す（10 秒）"]]) {
-    Object.assign(chat.messages[1], waiting);
-    const page = card({client_handshake: () => ({ok: true, language: lang}), get_state: () => ({ok: true, language: lang}),
-      mark_read: queued, client_mark_read: queued,
-      client_cancel_outbox: ids => {
-        cancels.push(ids);
-        Object.assign(chat.messages[1], waiting);
-        return {ok: true, results: [{id: ids[0], outcome: "cancelled", group: "o/g", filename: "2.md", kind: "read"}],
-                groups: ["o/g"]};
-      }});
-    await page.ready;
-    await page.settle();
-    await open(page, "Title 2.md");
-    const buttons = () => one(".msg-actions").querySelectorAll(".btn-soft");
-    const shown = () => buttons().map(b => [text(b), b.disabled]);
-    const widest = labels[0] + "\n" + undo;
-    assert.deepEqual(shown(), labels.map(l => [l, false]), lang);
-    assert.equal(buttons()[0].getAttribute("data-widest"), widest, lang);
-    const mark = async () => {
-      page.fire(buttons()[0], "click");
+  for (const [kind, [over, opened]] of Object.entries(kinds)) {
+    for (const way of ["click", "target at the start", "target later"]) {
+      const said = kind + ", " + way;
+      chat.messages[1] = letter("2.md", Object.assign({pending: true, unread: true, seen: true, queue_key: "q2",
+                                                       handoff_ready: true}, over));
+      let target = way === "target at the start" ? "2.md" : null;
+      const page = card({client_chat_target: () => ({ok: true, group: "o/g", chat_open: true, filename: target})});
+      await page.ready;
       await page.settle();
-      await window.DotBridgeV2.refresh();                 // the event that brings the snapshot with the receipt
-      await page.settle();
-    };
-    await mark();
-    const slot = buttons()[0];
-    assert.deepEqual(shown(), [[undo, false], [labels[1], true], [labels[2], true], [labels[3], false]], lang);
-    assert.ok(slot.hasAttribute("data-undo-until") && slot.getAttribute("data-widest") === widest, lang);
-    assert.ok(!one(".msg-meta [data-undo-until]"), lang);               // only there: one countdown on the screen
-    page.fire(slot, "click");
-    await page.settle();
-    assert.deepEqual(cancels.at(-1), ["t2"], lang);
-    assert.deepEqual(shown(), labels.map(l => [l, false]), lang);       // waiting again, each button in its place
-    assert.equal(all("[data-undo-until]").length, 0, lang);
-    await mark();
-    chat.messages[1].undo_until = Date.now() / 1000 - 1;                // its window over
-    await window.DotBridgeV2.refresh();
-    await page.settle();
-    assert.deepEqual(shown()[0], [labels[0], true], lang);
-    assert.equal(buttons()[0].getAttribute("data-widest"), widest, lang);
-    page.close && page.close();
+      if (way === "click") await open(page, "Title 2.md");
+      if (way === "target later") {
+        assert.equal(one(".ai-digest"), null, said);
+        target = "2.md";
+        await window.DotBridgeV2.refresh();
+        await page.settle();
+      }
+      const second = cards()[2], toggle = second.querySelector(".body-toggle");
+      assert.equal(second.getAttribute("aria-expanded"), "true", said);
+      assert.deepEqual([toggle.getAttribute("aria-expanded"), Boolean(second.querySelector(".msg-full-body"))],
+                       [String(opened), opened], said);
+      page.close && page.close();
+    }
   }
 });
 """)
 
-    def test_an_open_letter_counts_down_only_where_it_was_marked_as_read(self):
-        # One countdown on the screen. Open, a letter counts down in its button row, where "Mark as read" is, and
-        # its title row already says what it will once the window is over; closed, it counts down in its title row,
-        # and opened again in its button row. A letter of one's own on its way out counts down in its title row,
-        # open or not: its row has no place for it. Nor has the row of a letter opened when it could not be marked
-        # as read and marked while open (nothing joins the row of an open letter): its title row counts down.
+    def test_an_original_stays_as_the_reader_left_it_until_the_letter_is_closed(self):
         self.node(CHAT + r"""
-const queued = () => {
+const points = {key_points: ["A point"]};
+const page = card();
+const shown = () => [Boolean(one(".ai-digest .msg-full-body")), one(".body-toggle") && one(".body-toggle").getAttribute("aria-expanded")];
+const scan = async over => {
+  Object.assign(chat.messages[1], over);
+  chat.sha += "+";
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+};
+const press = async () => { page.fire(one(".body-toggle"), "click"); await page.settle(); };
+const OPEN = [true, "true"], SHUT = [false, "false"];
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  assert.deepEqual(shown(), OPEN);                                     // no key points yet
+  await scan(points);
+  assert.ok(text(one(".ai-digest")).includes("A point"));
+  assert.deepEqual(shown(), OPEN);                                     // they do not take the text away
+  await press();
+  assert.deepEqual(shown(), SHUT);
+  await scan({starred: true});
+  assert.deepEqual(shown(), SHUT);
+  await open(page, "Title 2.md");                                      // the card: the whole letter closes
+  assert.deepEqual([one(".ai-digest"), cards()[2].getAttribute("aria-expanded")], [null, "false"]);
+  await open(page, "Title 2.md");
+  await press();
+  assert.deepEqual(shown(), OPEN);
+  await scan({starred: false});
+  assert.deepEqual(shown(), OPEN);
+  await open(page, "Title 2.md");                                      // open or not, the card closes it all
+  assert.equal(one(".ai-digest"), null);
+  await open(page, "Title 2.md");
+  assert.deepEqual(shown(), SHUT);                                     // and it starts anew
+  // Closed without key points, it stays closed as well.
+  await scan({key_points: undefined});
+  await open(page, "Title 2.md");
+  await open(page, "Title 2.md");
+  assert.deepEqual(shown(), OPEN);
+  await press();
+  await scan({starred: true});
+  assert.deepEqual(shown(), SHUT);
+});
+""")
+
+    def test_a_letter_counts_as_read_in_full_only_once_its_original_was_drawn(self):
+        self.node(CHAT + r"""
+chat.messages[1].key_points = ["A point"];
+const asked = [], shown = [];
+const page = card({client_body: (_group, _folder, name) => { asked.push(name);
+                     return {ok: true, commit: "c" + asked.length, body: [{type: "paragraph", text: "Full text"}]}; },
+                   client_mark_shown: (...args) => { shown.push(args); return {ok: true}; }});
+run(async () => {
+  await page.ready;
+  await page.settle();
+  await open(page, "Title 2.md");
+  await window.DotBridgeV2.refresh();
+  await page.settle();
+  assert.deepEqual([asked, shown], [[], []]);                          // only the AI's points were there to read
+  page.fire(one(".body-toggle"), "click");
+  await page.settle();
+  assert.deepEqual([asked, shown], [["2.md"], [["o/g", "2.md", "c1"]]]);
+  page.fire(one(".body-toggle"), "click");
+  await page.settle();
+  assert.equal(shown.length, 1);
+});
+""")
+
+    def test_closing_an_original_at_the_end_of_the_feed_leaves_its_line_where_it_was_pressed(self):
+        # What is left below is less than the feed is high: it would scroll, and the line would come down from under
+        # the pointer. The feed keeps room below for as long as it is in view.
+        self.node(CHAT + r"""
+chat.messages[2].key_points = ["A point"];
+const room = () => parseFloat($("chat-feed").style["--feed-room"]) || 0;
+const page = card();
+run(async () => {
+  await page.ready;
+  await page.settle();
+""" + LAYOUT.replace("? openHeight :", '? (el.querySelector(".msg-full-body") ? 900 : 300) :')
+            .replace("heightOf(el), 0) - VIEW)", "heightOf(el), 0) + room() - VIEW)") + r"""
+  const third = cards()[3], press = async () => { page.fire(third.querySelector(".body-toggle"), "click"); await page.settle(); };
+  const scroll = y => { feed.scrollTop = y; page.fire(feed, "scroll"); };
+  await open(page, "Title 3.md");
+  const top = topOf(third);
+  await press();
+  assert.deepEqual([topOf(third), room()], [top, 0]);                  // opened: there is more below, not less
+  scroll(800);
+  assert.equal(topOf(third), -350);
+  await press();
+  assert.deepEqual([topOf(third), room(), feed.classList.contains("has-room")], [-350, 550, true]);
+  assert.equal(450 - (end() - room()), 200);                           // where it would have come down to without
+  await press();
+  assert.deepEqual([topOf(third), room()], [-350, 0]);                 // opened again: the text takes the room's place
+  await press();
+  scroll(700);
+  assert.deepEqual([topOf(third), room()], [-250, 450]);               // scrolled back: only what is still in view
+  scroll(0);
+  assert.deepEqual([room(), feed.classList.contains("has-room"), end()], [0, false, 250]);
+  scroll(250);
+  await press();
+  scroll(800);
+  await press();
+  assert.equal(room(), 550);
+  await open(page, "Title 3.md");                                      // the letter closed: the room goes with it
+  assert.equal(room(), 0);
+});
+""")
+
+    def test_a_letter_marked_as_read_from_its_buttons_goes_grey_in_that_place_with_no_undo(self):
+        # The row may be far from the title row (after a long text, kept at the feed's edge): the button that was
+        # pressed goes grey where it is and the others stay. The title row says that the receipt is on its way, then
+        # that it is out: nothing counts down, whatever the backend says of a time to undo.
+        # Positive control: a letter of one's own on its way out does count down, in its title row.
+        self.node(CHAT + r"""
+const calls = [];
+const queued = (...args) => {
+  calls.push(args);
   Object.assign(chat.messages[1], {pending: false, unread: false, queue_key: null, read_by_me: true, read_pending: true,
-                                   outbox_id: "t2", undo_until: Date.now() / 1000 + 9.5});
-  return {ok: true, queued: true, groups: ["o/g"]};
+                                   outbox_id: "t2", attempts: 0, undo_until: Date.now() / 1000 + 9.5});
+  return {ok: true, queued: true, groups: ["o/g"], tasks: [{id: "t2", group: "o/g", filename: "2.md", kind: "read"}]};
 };
 run(async () => {
-  for (const [lang, read, syncing] of [["en", "Mark as read", "Read · Syncing"], ["zh", "标为已读", "已读 · 同步中"],
-                                       ["ja", "既読にする", "既読 · 同期中"]]) {
-    Object.assign(chat.messages[1], {pending: true, unread: true, queue_key: "q2", read_by_me: false,
-                                     read_pending: false, outbox_id: null, undo_until: null});
+  for (const [lang, labels, syncing, read, sending] of [
+      ["en", ["Mark as read", "Hand off to AI…", "Ignore", "Add reply"], "Read · Syncing", "Read", "Sending · Undo (10s)"],
+      ["zh", ["标为已读", "转到 AI…", "忽略", "追加回复"], "已读 · 同步中", "已读", "发送中 · 撤销（10 秒）"],
+      ["ja", ["既読にする", "AI に引き継ぐ…", "無視", "返信を追加"], "既読 · 同期中", "既読", "送信中 · 元に戻す（10 秒）"]]) {
     chat.messages[0] = letter("1.md");
+    chat.messages[1] = letter("2.md", {pending: true, unread: true, seen: true, queue_key: "q2", risk_level: "low",
+                                       handoff_ready: true});
     chat.messages[3] = letter("4.md", {sender: "me", to: ["ann"], send_pending: true, outbox_id: "t4",
                                        undo_until: Date.now() / 1000 + 9.5});
     const page = card({client_handshake: () => ({ok: true, language: lang}), get_state: () => ({ok: true, language: lang}),
       mark_read: queued, client_mark_read: queued});
     await page.ready;
     await page.settle();
-    // In the card: [countdowns, one in the title row, one in the button row, the title row's Syncing]
-    const said = n => [cards()[n].querySelectorAll("[data-undo-until]").length,
-                       Boolean(cards()[n].querySelector(".msg-meta [data-undo-until]")),
-                       Boolean(cards()[n].querySelector(".msg-actions [data-undo-until]")),
-                       text(cards()[n].querySelector(".msg-meta .pill-read"))];
     await open(page, "Title 2.md");
-    page.fire(one(".msg-actions").querySelectorAll("button").find(b => text(b) === read), "click");
+    const second = cards()[2];
+    const buttons = () => second.querySelectorAll(".msg-actions .btn-soft").map(b => [text(b), b.disabled]);
+    const badge = n => text(cards()[n].querySelector(".msg-meta .pill-read"));
+    const refresh = async () => { await window.DotBridgeV2.refresh(); await page.settle(); };
+    assert.deepEqual(buttons(), labels.map(l => [l, false]), lang);
+    calls.length = 0;
+    page.fire(second.querySelector(".msg-actions .btn-soft"), "click");
     await page.settle();
-    await window.DotBridgeV2.refresh();                   // the event that brings the snapshot with the receipt
-    await page.settle();
-    assert.deepEqual(said(2), [1, false, true, syncing], lang);
-    await open(page, "Title 2.md");                       // closed
-    assert.deepEqual(said(2), [1, true, false, ""], lang);
-    await open(page, "Title 2.md");                       // and opened again
-    assert.deepEqual(said(2), [1, false, true, syncing], lang);
-    assert.deepEqual(said(4), [1, true, false, ""], lang);
-    await open(page, "Title 4.md");
-    assert.deepEqual(said(4), [1, true, false, ""], lang);
-    assert.deepEqual(said(2), [1, true, false, ""], lang);
-    // Opened when it could not be marked as read (it was read), then marked from the sidebar while open
-    const first = () => cards()[1];
+    await refresh();                                       // the event that brings the snapshot with the receipt
+    const grey = [[labels[0], true], [labels[1], true], [labels[2], true], [labels[3], false]];
+    assert.deepEqual([calls.length, buttons(), badge(2), toast()], [1, grey, syncing, ""], lang);
+    assert.equal(second.querySelectorAll("[data-undo-until]").length, 0, lang);
+    Object.assign(chat.messages[1], {read_pending: false, outbox_id: null, attempts: undefined, undo_until: undefined});
+    await refresh();                                       // pushed
+    assert.deepEqual([buttons(), badge(2)], [grey, read], lang);
+    const own = cards()[4].querySelectorAll("[data-undo-until]");
+    assert.deepEqual([own.length, text(own[0]), Boolean(own[0].closest(".msg-meta"))], [1, sending, true], lang);
+    // Opened when it could not be marked as read, then marked from the sidebar while open: nothing joins its row.
     await open(page, "Title 1.md");
-    assert.equal(text(first().querySelector(".msg-title")), "Title 1.md", lang);
-    assert.ok(first().querySelector(".msg-actions") && !first().querySelector("[data-read-for]"), lang);
-    Object.assign(chat.messages[0], {read_by_me: true, read_pending: true, outbox_id: "t1",
-                                     undo_until: Date.now() / 1000 + 9.5});
-    await window.DotBridgeV2.refresh();
-    await page.settle();
-    assert.ok(first().querySelector(".msg-actions"), lang);                 // still open
-    assert.deepEqual(said(1), [1, true, false, ""], lang);
+    const row = () => cards()[1].querySelectorAll(".msg-actions .btn-soft").map(text);
+    const before = row();
+    Object.assign(chat.messages[0], {read_by_me: true, read_pending: true, outbox_id: "t1", attempts: 0});
+    await refresh();
+    assert.deepEqual([row(), badge(1)], [before, syncing], lang);
     page.close && page.close();
   }
 });
@@ -1981,10 +2085,11 @@ run(async () => {
 """)
 
     def test_a_letter_higher_than_the_feed_keeps_the_readers_place(self):
-        # The sidebar opened it without its full text. Clicked further down, it opens where it is: its top has been
-        # scrolled past. Closed from down there, what is left of it comes back into view.
+        # The sidebar opened it with its original closed. Opened further down, the letter stays where it is: its top has
+        # been scrolled past. The letter closed from down there, what is left of it comes back into view.
         self.node(CHAT + r"""
 chat.messages.push(letter("4.md"), letter("5.md"), letter("6.md"), letter("7.md"), letter("8.md"), letter("9.md"));
+chat.messages[0].key_points = ["A point"];
 const page = card({client_chat_target: () => ({ok: true, group: "o/g", filename: "1.md", chat_open: true})});
 run(async () => {
   await page.ready;
@@ -1994,7 +2099,8 @@ run(async () => {
   openHeight = 600;
   assert.ok(first.querySelector(".ai-digest") && !first.querySelector(".msg-full-body"));
   feed.scrollTop = 550;
-  page.fire(first.querySelector(".msg-title"), "click");
+  scrolled.length = 0;
+  page.fire(first.querySelector(".body-toggle"), "click");
   await page.settle();
   assert.ok(first.querySelector(".msg-full-body"));
   assert.deepEqual([topOf(first), scrolled], [-300, []]);
@@ -2148,6 +2254,40 @@ run(async () => {
   page.fire(collapse, "click");
   assert.ok(collapse.isConnected && $("devices-section").classList.contains("is-collapsed"));
   assert.equal(collapse.getAttribute("aria-expanded"), "false");
+});
+""")
+
+    def test_a_message_is_marked_as_read_where_the_button_is_pressed_with_no_box_asking_again(self):
+        self.node(CHAT + DEVICES + r"""
+const message = {id: ID(7), from: ID(2), to: ID(1), at: "2026-01-01T00:00:00Z", seq: 1, body: "Whole text", read: false,
+  handoff_ready: false, delivery: "published"};
+const calls = [];
+let refuse = true;
+const page = card({client_chat_target: () => ({ok: true, device: ID(2), chat_open: true}),
+  client_devices_status: () => copy(status), client_devices_messages: () => ({ok: true, messages: [copy(message)]}),
+  client_devices_preview: (action, values) => { calls.push(["preview", action, values.id]); return {ok: true, preview_hash: "h", raw: "Whole text"}; },
+  client_devices_confirm: (action, values, hash) => {
+    calls.push(["confirm", action, values.id, hash]);
+    if (refuse) return {ok: false, error: "Scan again"};
+    message.receipt = "pending"; message.outbox_id = "t1";
+    return {ok: true, queued: true, job: "t1"};
+  }});
+const button = () => all(".device-msg-card button").find(el => text(el) === "Mark as read");
+run(async () => {
+  await page.ready;
+  await page.settle();
+  assert.ok(text(one(".device-msg-card")).includes("Whole text"));
+  page.fire(button(), "click");
+  await page.settle();
+  assert.equal(one(".device-modal"), null);
+  assert.deepEqual([toast(), button().disabled], ["Scan again", false]);          // refused: it can be pressed again
+  refuse = false;
+  page.fire(button(), "click");
+  await page.settle();
+  assert.equal(one(".device-modal"), null);
+  assert.deepEqual(calls.slice(2), [["preview", "read", ID(7)], ["confirm", "read", ID(7), "h"]]);
+  assert.ok(button().disabled);
+  assert.ok(text(one(".device-msg-card")).includes("Syncing"));
 });
 """)
 

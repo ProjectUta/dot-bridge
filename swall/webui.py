@@ -758,7 +758,7 @@ class Api(ClientApi):
         return {"ok": True, "message": deliver(self._config, repo, self._store, item, preview, lang=self._lang())}
 
     def _mark_read(self, key):
-        """As client_mark_read: queued with its undo window; one unread here only is read here again (local)."""
+        """As client_mark_read: queued to go out at once; one unread here only is read here again (local)."""
         _string(key, 65536, self._lang())
         if self._store.mark_read_here(key):
             return dict(ok=True, local=True, groups=[json.loads(key)[0]])
@@ -1048,7 +1048,7 @@ class Api(ClientApi):
             failed = next(row for row in results if row["outcome"] == "failed")
             result.update(code=failed.get("code"), error=failed.get("error"))
         if result["tasks"]:
-            result.update(queued=True, undo_until=max(task["undo_until"] or 0 for task in result["tasks"]) or None)
+            result["queued"] = True
         return result
 
     def _mark_opened(self, opened):
@@ -2519,7 +2519,7 @@ def _deliver_outbox(api, stop):
                 api._store.log("后台投递暂缓：" + str(error)[:300])  # i18n: log
             except OSError:
                 pass  # A temporarily unavailable data directory must not stop the worker.
-        try:   # up when an undo window ends, not up to 5 seconds later
+        try:   # up when a letter's undo window ends, not up to 5 seconds later
             wait = outbox.wait_seconds(api._store.read(), 5)
         except (OSError, ValueError):
             wait = 5
@@ -2579,7 +2579,7 @@ def _watch_devices(api, stop, *, setup=False):
                 next_probe, failures = now + interval, 0
             if next_probe > time.monotonic():
                 delay = min(delay, max(0.1, next_probe - time.monotonic()))
-            # A read receipt goes out when its undo window ends, not up to a delay later.
+            # One that did not go out is tried again when it is due, not up to a delay later.
             delay = outbox.wait_seconds(state, delay, device=True)
         except LockBusy:
             delay = 1
