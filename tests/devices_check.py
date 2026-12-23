@@ -88,7 +88,7 @@ class DevicesJourney(unittest.TestCase):
 
         field = page.locator("#composer-input")
         send = page.locator("#composer-send")
-        page.locator(".msg-card.is-focused").press("Enter")
+        page.locator(".msg-card.is-focused .body-toggle").click()   # the original is read once it is opened
         field.fill("群聊草稿")
         send.click()
         switch({"device": peer})

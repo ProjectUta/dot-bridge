@@ -165,7 +165,7 @@ Handing messages to a running session needs five more hooks (SessionStart record
 
 Messages in a group are carried out on arrival, without asking each time. Dot Bridge only obeys the computers on your own list: a message whose device signature does not match is discarded. Each message is begun at most once, and nothing is repeated by itself after a power cut or an interruption. To stop a computer from taking work, pause or leave the group under its **Settings**, or select **Pause all remote work** in the **Remote Sessions** menu.
 
-New sessions use your usual permission settings, and anything that needs a confirmation waits for someone at that computer. You can change this under the group's **Settings**. Folder paths stay on their own computer. Dot Bridge must be running on both computers, with the command-line tool of Claude Code, Codex or Antigravity installed.
+Reading the message and sending the result back need no confirmation. Anything else that needs one waits until someone is back at that computer: an open session goes by the permission mode it is in, a new one by your usual settings, which you can change in the group's **Settings**. Folder paths stay on their own computer. Dot Bridge must be running on both computers, with the command-line tool of Claude Code, Codex or Antigravity installed.
 
 While pairing or chatting, the client checks for device updates between scheduled scans. To reconnect a removed computer, select **Reconnect** in **Remote Sessions** and verify a new pairing code.
 
